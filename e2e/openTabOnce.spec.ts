@@ -74,10 +74,10 @@ for (const width of [1440, 960]) {
     await expect(tabsOf(window, "Tides")).toHaveAttribute("data-preview", "true");
 
     // The User reads the Document: its group has the keyboard's focus, and the page is
-    // somewhere else when the Citation is opened again. ⌘2 gives the group's tab the focus
+    // somewhere else when the Citation is opened again. ⌘1 gives the group's tab the focus
     // once the core has answered, and a page number typed before that move lands is cleared
     // when the tab takes it (#1741): the tab having the focus is that move's end.
-    await window.keyboard.press("ControlOrMeta+2");
+    await window.keyboard.press("ControlOrMeta+1");
     await expect(tabsOf(window, "Tides")).toBeFocused();
     const page = window.getByTestId("pdf-page-number");
     await page.fill("3");
@@ -111,28 +111,28 @@ test("a Document previewed in another group, behind that group's other tab, is s
   await setWindowSize(app, window, 1440, 800);
   const chip = await askAboutTides(window);
 
-  // Tides is a preview in the group to the right of the Mind, at its first page; a new Mind
+  // Tides is a preview in the group to the left of the Mind, at its first page; a new Mind
   // opened in that group comes in front of it.
   await openDocumentAt(window, { documentId: await documentIdOf(window, "Tides") });
   const groups = window.getByTestId("tab-group");
   await expect(groups).toHaveCount(2);
-  await window.keyboard.press("ControlOrMeta+2");
-  await newMind(window);
-  const right = groups.nth(1);
-  await expect(right.getByRole("tab")).toHaveCount(2);
-  await expect(right.getByRole("tab", { selected: true })).not.toContainText("Tides");
+  await window.keyboard.press("ControlOrMeta+1");
+  await window.keyboard.press("ControlOrMeta+t");
+  const left = groups.nth(0);
+  await expect(left.getByRole("tab")).toHaveCount(2);
+  await expect(left.getByRole("tab", { selected: true })).not.toContainText("Tides");
 
   // Back in the first Mind, as a Citation in it is opened.
-  await window.keyboard.press("ControlOrMeta+1");
+  await window.keyboard.press("ControlOrMeta+2");
   await openThePage(window, chip);
 
   await expect(groups).toHaveCount(2);
   await expect(tabsOf(window, "Tides")).toHaveCount(1);
-  await expect(right.getByRole("tab", { selected: true })).toContainText("Tides");
-  await expect(right.getByRole("tab")).toHaveCount(2);
+  await expect(left.getByRole("tab", { selected: true })).toContainText("Tides");
+  await expect(left.getByRole("tab")).toHaveCount(2);
   await expect(tabsOf(window, "Tides")).not.toHaveAttribute("data-preview");
-  await expect(right.getByTestId("pdf-page-number")).toHaveValue("2");
-  const highlights = right.locator('[data-page-number="2"] [data-quote-highlight]');
+  await expect(left.getByTestId("pdf-page-number")).toHaveValue("2");
+  const highlights = left.locator('[data-page-number="2"] [data-quote-highlight]');
   await expect(highlights).toHaveText([QUOTE]);
   await expect(highlights.first()).toBeInViewport();
   await app.close();
@@ -166,15 +166,16 @@ test("a Document in a tab behind the Mind, in the Mind's own group, moves to the
 
   await openThePage(window, chip);
 
-  // One tab, in a new group to the right, at its quote; the Mind stays shown where it was.
+  // One tab, in a new group to the left, at its quote; the Mind stays shown where it was.
   await expect(groups).toHaveCount(2);
   await expect(tabsOf(window, "Tides")).toHaveCount(1);
-  await expect(groups.first().getByTestId("document-tab")).toHaveCount(0);
-  await expect(groups.first().getByTestId("mind-tab")).toHaveAttribute("aria-selected", "true");
+  const left = groups.first();
   const right = groups.nth(1);
-  await expect(right.getByTestId("document-tab")).toHaveAttribute("aria-selected", "true");
-  await expect(right.getByTestId("pdf-page-number")).toHaveValue("2");
-  const highlights = right.locator('[data-page-number="2"] [data-quote-highlight]');
+  await expect(right.getByTestId("document-tab")).toHaveCount(0);
+  await expect(right.getByTestId("mind-tab")).toHaveAttribute("aria-selected", "true");
+  await expect(left.getByTestId("document-tab")).toHaveAttribute("aria-selected", "true");
+  await expect(left.getByTestId("pdf-page-number")).toHaveValue("2");
+  const highlights = left.locator('[data-page-number="2"] [data-quote-highlight]');
   await expect(highlights).toHaveText([QUOTE]);
   await expect(highlights.first()).toBeInViewport();
   await app.close();

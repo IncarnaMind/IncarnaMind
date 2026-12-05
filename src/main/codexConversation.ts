@@ -8,7 +8,16 @@
 import { realpath } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import type { Writable } from "node:stream";
-import type { OwnAiAsk, OwnAiEnd, OwnAiFailure, OwnAiModel, OwnAiProgress } from "../core/adapters";
+import {
+  type OwnAiAsk,
+  type OwnAiEnd,
+  type OwnAiFailure,
+  type OwnAiLimit,
+  type OwnAiModel,
+  type OwnAiProgress,
+  type OwnAiPrompt,
+  resolveOwnAiPrompt,
+} from "../core/adapters";
 import { SERVER_KEY } from "../core/agents/clients";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
 import { MAX_LINE_BYTES, object, processes, readJsonLines, wholeTree } from "./agentCommand";
@@ -23,6 +32,7 @@ import {
 } from "./codexAsks";
 import { createCodexDeliveryTracker } from "./codexDelivery";
 import { keptBytes, told } from "./keptBytes";
+import { extractOwnAiLimit, mergeOwnAiLimit } from "./ownAiLimit";
 import {
   agentSteering,
   codexHomeOf,
@@ -124,13 +134,14 @@ export interface CodexConversation {
   tools: readonly string[] | "all";
   instructions: string;
   prompt: string;
+  deliverPrompt?: () => string;
   /** The thread Codex keeps the conversation as, to continue; null for a new one. */
   thread: string | null;
   /** Told the thread's id once Codex opened it, before the prompt goes. */
   kept(threadId: string): Promise<void>;
   own: {
     ask(asked: OwnAiAsk, signal: AbortSignal): Promise<NoteAnswer>;
-    meanwhile?(send: (id: string, prompt: string) => void): void;
+    meanwhile?(send: (id: string, prompt: OwnAiPrompt) => void): void;
   };
   model?: string;
   listModels?: boolean;
@@ -202,8 +213,8 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
   let turning = false;
   let first = true;
   // Requests sent meanwhile (#3765): steered into the turn going, or waiting for the next.
-  const queued: { id: string; prompt: string }[] = [];
-  const steered = new Map<string, string>();
+  const queued: { id: string; prompt: OwnAiPrompt }[] = [];
+  const steered = new Map<string, OwnAiPrompt>();
   // Each user-sent message gets at most one byte-cap reset (#3815).
   const knownSent = new Set<string>();
   const bytesReset = new Set<string>();
@@ -232,6 +243,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
   // The User said no where Codex offers only "cancel", which ends its turn: the request is over.
   let cancelled = false;
   let failure: OwnAiFailure | null = null;
+  let limitInfo: OwnAiLimit | undefined;
   let reply = "";
   // The words of each message as they come, by its item's id, until the message comes whole.
   const written = new Map<string, string>();
@@ -276,7 +288,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     tool_output_token_limit: TOOL_OUTPUT_TOKENS,
   };
 
-  const startTurn = (prompt: string, id: string | null) => {
+  const startTurn = (prompt: OwnAiPrompt, id: string | null) => {
     if (!rpc || threadId === null) return;
     if (first) run.started?.();
     first = false;
@@ -289,7 +301,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       "turn/start",
       {
         threadId,
-        input: [{ type: "text", text: prompt }],
+        input: [{ type: "text", text: resolveOwnAiPrompt(prompt) }],
         ...(id !== null && { clientUserMessageId: id }),
       },
       (message) => {
@@ -304,14 +316,14 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     );
   };
 
-  const steer = (id: string, prompt: string) => {
+  const steer = (id: string, prompt: OwnAiPrompt) => {
     if (!rpc || threadId === null || turnId === null) return;
     steered.set(id, prompt);
     rpc.request(
       "turn/steer",
       {
         threadId,
-        input: [{ type: "text", text: prompt }],
+        input: [{ type: "text", text: resolveOwnAiPrompt(prompt) }],
         expectedTurnId: turnId,
         clientUserMessageId: id,
       },
@@ -328,7 +340,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     for (const { id, prompt } of queued.splice(0)) steer(id, prompt);
   };
   // One line for every request sent meanwhile: a later one never goes ahead of one still waiting.
-  const send = (id: string, prompt: string) => {
+  const send = (id: string, prompt: OwnAiPrompt) => {
     knownSent.add(id);
     queued.push({ id, prompt });
     flush();
@@ -359,7 +371,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       if (set.error !== undefined)
         throw new Error("Codex didn't keep the thread out of its memories.");
       void run.kept(id).then(
-        () => startTurn(run.prompt, null),
+        () => startTurn(run.deliverPrompt ?? run.prompt, null),
         (error: unknown) => {
           console.warn("Could not keep the id of Codex's thread:", error);
           tree.end();
@@ -635,6 +647,12 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     openSubagents.clear();
     openCommands.clear();
     ourTools.clear();
+    const failedReason =
+      failureOf(turn.error) ?? failure ?? (turn.status === "failed" ? "service" : "other");
+    const failedLimit =
+      failedReason === "plan-limit"
+        ? mergeOwnAiLimit(limitInfo, extractOwnAiLimit([turn.error]))
+        : undefined;
     const end: OwnAiEnd =
       turn.status === "completed"
         ? {
@@ -646,12 +664,11 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
           ? { kind: "finished", reply, endedAtAsk: true }
           : {
               kind: "failed",
-              reason:
-                failureOf(turn.error) ??
-                failure ??
-                (turn.status === "failed" ? "service" : "other"),
+              reason: failedReason,
+              ...(failedLimit && { limit: failedLimit }),
             };
     failure = null;
+    limitInfo = undefined;
     cancelled = false;
     // Steered in as the turn ended, and never taken: it goes as the next turn.
     for (const [id, prompt] of steered) queued.push({ id, prompt });
@@ -783,7 +800,11 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
           questions.get(id)?.abort();
           questions.delete(id);
         } else if (method === "error") {
-          failure = failureOf(params.error) ?? failure;
+          const nextFailure = failureOf(params.error);
+          failure = nextFailure ?? failure;
+          if (nextFailure === "plan-limit" || failure === "plan-limit") {
+            limitInfo = mergeOwnAiLimit(limitInfo, extractOwnAiLimit([params.error, params]));
+          }
         }
         return undefined;
       },

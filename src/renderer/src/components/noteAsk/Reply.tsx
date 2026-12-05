@@ -139,6 +139,7 @@ export function Reply({
   const editor = useEditor(
     {
       editable: false,
+      enableCoreExtensions: { clipboardTextSerializer: false },
       shouldRerenderOnTransaction: false,
       content: nextDoc,
       editorProps: PROPS,

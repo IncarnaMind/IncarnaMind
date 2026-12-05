@@ -139,6 +139,12 @@ const CONSENT_FACTS = [
   // What a check sends to the decision model's host, where its switch is turned on or it is on by default (#3118).
   "ai.jobs.checks.sends",
   "ai.jobs.checks.sendsByDefault",
+  // What each found command-line AI program runs, reads and writes, shown beside its consent tick.
+  "agents.programs.consent.claude",
+  "agents.programs.consent.codex",
+  "agents.programs.consent.opencode",
+  "agents.programs.consent.qwen",
+  "agents.programs.consent.kimi",
 ];
 
 describe("The Settings pages", () => {

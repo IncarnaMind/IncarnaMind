@@ -162,6 +162,10 @@ for (const asar of asars) {
 	}
 	const notice = readFileSync(join(dirname(asar), "notices", "python.txt"), "utf8");
 	for (const problem of noticeProblems(notice, packages, fonts)) failures.push(`${asar}: ${problem}`);
+	const rootNotice = join(dirname(asar), "notices", "NOTICE");
+	if (!existsSync(rootNotice) || !readFileSync(rootNotice).equals(readFileSync("NOTICE"))) {
+		failures.push(`${asar} is missing notices/NOTICE matching root NOTICE`);
+	}
 }
 
 /** The platform of the Python run_code downloads for the app of `asar`; null where there is none. */

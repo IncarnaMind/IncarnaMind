@@ -1862,6 +1862,8 @@ export type OwnAiFailure =
    * doesn't help.
    */
   | "unusable-path"
+  /** The command-line program is no longer installed on this computer. */
+  | "missing"
   | "other";
 
 /**
@@ -1937,6 +1939,13 @@ export type OwnAiProgress =
    */
   | { kind: "outside" };
 
+/** Details reported by the User's own AI when a plan or API key hits its usage limit. */
+export interface OwnAiLimit {
+  kind?: "plan" | "key";
+  /** ISO 8601 UTC timestamp when the limit resets, if the program gave one. */
+  resetsAt?: string;
+}
+
 /** How a run of the User's own AI ended, or one of its requests before the last (#3765). */
 export type OwnAiEnd =
   | {
@@ -1960,8 +1969,9 @@ export type OwnAiEnd =
        * them, or a limit while work in the background still ran. The words aren't its answer.
        */
       endedBy?: OwnAiFailure;
+      endedLimit?: OwnAiLimit;
     }
-  | { kind: "failed"; reason: OwnAiFailure };
+  | { kind: "failed"; reason: OwnAiFailure; limit?: OwnAiLimit };
 
 /**
  * What a run with its own abilities asks before it does something with a tool of its own (#3653):
@@ -1991,6 +2001,13 @@ export interface OwnAiModel {
  * The User's own command-line AI, started once for a job the User pressed, with no window and no
  * chat kept (ADR-0032). The desktop app runs Claude Code and Codex (src/main/ownAi.ts).
  */
+/** A prompt handed to a running agent: either ready text or a lazy builder evaluated at delivery (#4059). */
+export type OwnAiPrompt = string | (() => string);
+
+/** Evaluates a lazy or static agent prompt right when the adapter sends it (#4059). */
+export const resolveOwnAiPrompt = (prompt: OwnAiPrompt): string =>
+  typeof prompt === "function" ? prompt() : prompt;
+
 export interface OwnAiRunner {
   /** Whether the agent's command is on this computer, found without starting anything of it. */
   installed(client: OwnAiClient): Promise<boolean>;
@@ -2000,6 +2017,17 @@ export interface OwnAiRunner {
    */
   choosesModes(client: OwnAiClient): boolean;
   status(client: OwnAiClient): Promise<OwnAiStatus>;
+  /**
+   * Whether the remembered preflight for `client` still matches the current launch environment
+   * and resolved executable on disk (cheap filesystem check, no subprocesses). When false,
+   * cached preflight for `client` has been invalidated so the next check re-probes it.
+   */
+  preflightFresh?(client: OwnAiClient): Promise<boolean>;
+  /**
+   * Clears remembered installed/version/sign-in preflight checks for `client` (or every program
+   * when omitted) so the next request rechecks.
+   */
+  invalidatePreflight?(client?: OwnAiClient): void;
   /**
    * One run, resolved when it ends. `server`: IncarnaMind's server as the agent starts it, with a
    * grant; `tools`: the only ones of it the agent may call, or all of them; `instructions`:
@@ -2032,10 +2060,12 @@ export interface OwnAiRunner {
        * (#3765), each with an id its "taken" step names. The agent takes them in order, at its next
        * step or once its reply ends, and the run goes on until each one has its answer.
        */
-      meanwhile?(send: (id: string, prompt: string) => void): void;
+      meanwhile?(send: (id: string, prompt: OwnAiPrompt) => void): void;
     };
     instructions: string;
     prompt: string;
+    /** Optional lazy prompt builder evaluated right when the adapter delivers the initial turn (#4059). */
+    deliverPrompt?: () => string;
     /** Optional deferred prompt builder invoked after `initialize` reports the program's version (#4043). */
     buildPrompt?(): string;
     /** Called once `initialize` reports the program's version when the run configured its output limit (#4043). */

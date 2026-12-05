@@ -32,6 +32,7 @@ import type { CheckShare } from "../answers/checks/judgedOutside";
 import {
   AGENT_TOOLS,
   type AgentActivity,
+  type AgentClientId,
   type AgentLaunch,
   type AgentPairing,
   type AgentProblem,
@@ -65,6 +66,7 @@ import {
   createAgentAccess,
   createCheckRuns,
   deckReachedByPairing,
+  documentsForPairing,
   documentsReadBy,
   forgetTold,
   type Lent,
@@ -85,7 +87,7 @@ import {
   replyTargetId,
 } from "./askedChecks";
 import { createAgentCitations } from "./citations";
-import { clientDefinition, NOTE_CONVERSATION_CLIENTS } from "./clients";
+import { clientDefinition, isNoteConversationClient, NOTE_CONVERSATION_CLIENTS } from "./clients";
 import { createHandOverTurns } from "./handedFiles";
 import type { AgentChallengeSession, OpenedAgentConnection, ServedConnection } from "./mcp";
 import { createPassageCiteRegistry } from "./passageCites";
@@ -143,6 +145,8 @@ const HOSTED_UNNAMED: Readonly<Record<string, readonly DataKind[]>> = {
 const ENABLED_KEY = "agentsEnabled";
 /** The device setting remembering pairings that last connected with a legacy v1 shim (ADR-0036). */
 const LEGACY_SHIMS_KEY = "agentLegacyShims";
+/** The device setting remembering pairings created only by ticking a program (no external setup). */
+const TICKED_ONLY_KEY = "agentTickedOnly";
 /** Each pairing's token, in ../secrets. */
 const secretName = (pairingId: string) => `agent-pairing:${pairingId}`;
 /** How a pairing is named as a service of the "agents" and "hosted-agents" data flows. */
@@ -173,7 +177,7 @@ export interface PairingEvents {
   /** The pairing's agent reached IncarnaMind's server, as it does at every start. */
   connected(pairingId: string): void;
   /** Waited for: the pairing's disconnect is done once it has returned. */
-  disconnected(pairingId: string): Promise<void>;
+  disconnected(pairingId: string, options?: { keepConversations?: boolean }): Promise<void>;
 }
 
 /** What `connectAgain` changed on a connection, for `putBack` to take back. */
@@ -201,7 +205,7 @@ export interface AgentsOptions {
   now(): string;
   clock(): number;
   secrets: Pick<Secrets, "set" | "tryGet" | "delete">;
-  consent: Pick<Consent, "status" | "choose" | "putBack" | "revoke" | "registry">;
+  consent: Pick<Consent, "status" | "allows" | "choose" | "putBack" | "revoke" | "registry">;
   readValue(key: string): unknown;
   writeValue(key: string, value: unknown): void;
   /** Local mode is on: every pairing is paused. */
@@ -377,6 +381,26 @@ export function createAgents(options: AgentsOptions) {
   const saveLegacyShims = () => {
     options.writeValue(LEGACY_SHIMS_KEY, [...legacyShims]);
   };
+  const readTickedOnly = (): Set<string> => {
+    const raw = options.readValue(TICKED_ONLY_KEY);
+    return new Set(
+      Array.isArray(raw) ? raw.filter((each): each is string => typeof each === "string") : [],
+    );
+  };
+  const tickedOnly = readTickedOnly();
+  const saveTickedOnly = () => {
+    options.writeValue(TICKED_ONLY_KEY, [...tickedOnly]);
+  };
+  const markTickedOnly = (pairingId: string, value: boolean) => {
+    const had = tickedOnly.has(pairingId);
+    if (value && !had) {
+      tickedOnly.add(pairingId);
+      saveTickedOnly();
+    } else if (!value && had) {
+      tickedOnly.delete(pairingId);
+      saveTickedOnly();
+    }
+  };
   const markHandshakeVersion = (pairingId: string, version: 1 | 2) => {
     const had = legacyShims.has(pairingId);
     if (version === 1 && !had) {
@@ -389,6 +413,8 @@ export function createAgents(options: AgentsOptions) {
   };
   /** Starting and stopping the listener, one after another, so two quick toggles can't race. */
   let listening: Promise<void> = Promise.resolve();
+  /** Per-program queue for `setOwnAiProgram` so overlapping tick/untick calls never race. */
+  const programQueues = new Map<AgentClientId, Promise<unknown>>();
   let closed = false;
   const closing = new AbortController();
   let mcp: Promise<typeof import("./mcp")> | null = null;
@@ -397,6 +423,15 @@ export function createAgents(options: AgentsOptions) {
 
   const turnedOn = () => options.readValue(ENABLED_KEY) === true;
   const enabled = () => options.offered && turnedOn();
+  const hasHostedProgram = () =>
+    options.offered &&
+    livePairings().some(
+      (each) =>
+        each.client !== null &&
+        isNoteConversationClient(each.client) &&
+        options.consent.allows("hosted-agents", serviceOf(each)),
+    );
+  const shouldListen = () => enabled() || hasHostedProgram();
   const say = options.access.say;
 
   const livePairings = () =>
@@ -447,6 +482,20 @@ export function createAgents(options: AgentsOptions) {
   const settings = (): AgentSettings => {
     const pairings = livePairings();
     const skills = pairings.map((each) => ({ id: each.id, ...options.skillState(each.client) }));
+    const hostedEnabled: AgentClientId[] = [];
+    const checksOnly: AgentClientId[] = [];
+    for (const pairing of pairings) {
+      if (!pairing.client || !isNoteConversationClient(pairing.client)) continue;
+      const service = serviceOf(pairing);
+      if (options.consent.status("hosted-agents", service) === "accepted") {
+        if (!hostedEnabled.includes(pairing.client)) hostedEnabled.push(pairing.client);
+      } else if (
+        options.consent.allows("hosted-agents", service) &&
+        !checksOnly.includes(pairing.client)
+      ) {
+        checksOnly.push(pairing.client);
+      }
+    }
     const disconnectedRows = db.all<{ id: string; name: string }>(
       "SELECT id, name FROM agent_pairings WHERE deleted_at IS NOT NULL",
     );
@@ -462,6 +511,9 @@ export function createAgents(options: AgentsOptions) {
       skillsOutOfDate: skills.filter((each) => each.outOfDate).map((each) => each.id),
       awaitingInstall: awaitingInstall(pairings),
       shimsOutOfDate: pairings.filter((each) => legacyShims.has(each.id)).map((each) => each.id),
+      hostedEnabled,
+      checksOnly: checksOnly.filter((id) => !hostedEnabled.includes(id)),
+      tickedOnly: pairings.filter((each) => tickedOnly.has(each.id)).map((each) => each.id),
       ...(disconnectedNames && { disconnectedNames }),
     };
   };
@@ -472,7 +524,10 @@ export function createAgents(options: AgentsOptions) {
     options.consent.registry.register({
       id: "agents",
       sends: AGENT_FLOW_SENDS,
-      services: async () => livePairings().map(agentServiceOf),
+      services: async () =>
+        livePairings()
+          .filter((pairing) => !tickedOnly.has(pairing.id))
+          .map(agentServiceOf),
     });
     options.consent.registry.register({
       id: "hosted-agents",
@@ -573,12 +628,17 @@ export function createAgents(options: AgentsOptions) {
    * The User confirmed what the agent may read and where that goes before this is called, and, for
    * an agent IncarnaMind can start for a check, that it may (the connect sheet says so).
    */
-  const chooseFlows = (pairing: { id: string; name: string }, client: string | null) =>
-    options.consent.choose(
-      HOSTED_ON_CONNECT.includes(client ?? "") ? ["agents", "hosted-agents"] : ["agents"],
-      serviceOf(pairing),
-      HOSTED_UNNAMED[client ?? ""],
+  const chooseFlows = (pairing: { id: string; name: string }, client: string | null) => {
+    const service = serviceOf(pairing);
+    const alreadyHosted = options.consent.status("hosted-agents", service) === "accepted";
+    return options.consent.choose(
+      HOSTED_ON_CONNECT.includes(client ?? "") || alreadyHosted
+        ? ["agents", "hosted-agents"]
+        : ["agents"],
+      service,
+      alreadyHosted ? [] : HOSTED_UNNAMED[client ?? ""],
     );
+  };
 
   const writeReach = (pairingId: string, folderIds: readonly string[], propose: boolean) =>
     db.run("UPDATE agent_pairings SET folder_ids = ?, propose = ?, updated_at = ? WHERE id = ?", [
@@ -626,13 +686,22 @@ export function createAgents(options: AgentsOptions) {
   };
 
   /** The pairing as a call is let in now; `use` notes the call, which a mere look at it isn't. */
-  const admissible = (pairingId: string, use?: (pairingId: string) => void): AdmittedPairing => {
+  const admissible = (
+    pairingId: string,
+    use?: (pairingId: string) => void,
+    hosted = false,
+  ): AdmittedPairing => {
     if (closed) throw refusal("off");
     const pairing = findPairing(pairingId);
     if (!pairing) throw refusal("unpaired");
-    if (!enabled()) throw refusal("off");
+    if (hosted ? !options.offered : !enabled()) throw refusal("off");
     if (options.localOnly()) throw refusal("local-mode");
-    if (options.consent.status("agents", serviceOf(pairing)) !== "accepted") {
+    const service = serviceOf(pairing);
+    const allowed = hosted
+      ? options.consent.allows("hosted-agents", service) ||
+        (enabled() && options.consent.status("agents", service) === "accepted")
+      : !tickedOnly.has(pairing.id) && options.consent.status("agents", service) === "accepted";
+    if (!allowed) {
       throw refusal("consent");
     }
     use?.(pairing.id);
@@ -652,6 +721,7 @@ export function createAgents(options: AgentsOptions) {
     };
   };
   const admit = (pairingId: string) => admissible(pairingId, touch);
+  const admitHosted = (pairingId: string) => admissible(pairingId, touch, true);
   /** The pairing's reach, read for IncarnaMind's own record of it: no use is recorded. */
   const reachOf = (pairingId: string): AdmittedPairing => {
     const pairing = findPairing(pairingId);
@@ -782,6 +852,8 @@ export function createAgents(options: AgentsOptions) {
     reportError: options.reportError,
   };
 
+  const hostedAccessDeps: AgentAccessDeps = { ...accessDeps, admit: admitHosted };
+
   /**
    * What the pairing reads asked in this Note now: with the examples lent to it, this one too,
    * read only once something is out of its Folders' reach.
@@ -865,7 +937,7 @@ export function createAgents(options: AgentsOptions) {
     if (grant) {
       return {
         pairingId: grant.pairingId,
-        access: createAgentAccess(accessDeps, grant.pairingId, grant.grant),
+        access: createAgentAccess(hostedAccessDeps, grant.pairingId, grant.grant),
         grant: key,
       };
     }
@@ -902,7 +974,7 @@ export function createAgents(options: AgentsOptions) {
           if (!active) return null;
           return {
             pairingId: active.pairingId,
-            access: createAgentAccess(accessDeps, active.pairingId, active.grant),
+            access: createAgentAccess(hostedAccessDeps, active.pairingId, active.grant),
             grant: key,
           };
         },
@@ -1045,19 +1117,19 @@ export function createAgents(options: AgentsOptions) {
       listenProblemPath = defaultSocketProblemPath();
       throw socketError();
     }
-    if (enabled() && !listener) {
+    if (shouldListen() && !listener) {
       await syncListening();
       if (!listener) throw socketError();
-    } else if (!enabled() && listenProblem !== null) {
+    } else if (!shouldListen() && listenProblem !== null) {
       throw socketError();
     }
   };
 
-  /** Listens while connecting agents is on; stops when it is turned off. */
+  /** Listens while connecting agents or any hosted program is on; stops when neither is on. */
   const syncListening = (): Promise<void> => {
     listening = listening.then(async () => {
       if (closed) return;
-      if (enabled() && !listener) {
+      if (shouldListen() && !listener) {
         try {
           const opened = await listenForAgents(options.socketPath, serve, {
             signal: closing.signal,
@@ -1087,7 +1159,7 @@ export function createAgents(options: AgentsOptions) {
           // Another copy of IncarnaMind on this data folder is listening already, or the socket can't open.
           options.reportError(error);
         }
-      } else if (!enabled() && listener) {
+      } else if (!shouldListen() && listener) {
         listenProblem = null;
         listenProblemPath = null;
         await stopListening();
@@ -1117,6 +1189,92 @@ export function createAgents(options: AgentsOptions) {
     await stopping?.close();
   };
 
+  const connectPairing = async (
+    input: unknown,
+    extra?: { tickedOnly?: boolean; hostedOnly?: boolean },
+  ): Promise<ConnectedAgent> => {
+    if (!isRecord(input)) throw new InvalidInputError("connectAgent expects an object.");
+    const name = parseName(input.name, null);
+    const folderIds = parseFolders(input.folderIds);
+    const client = parseClient(input.client);
+    const propose = parsePropose(input.propose, false);
+    await ensureReachable();
+    const id = randomUUID();
+    const token = `im_${randomBytes(32).toString("base64url")}`;
+    // The token is stored first: a pairing without one could never be used.
+    await options.secrets.set(secretName(id), token);
+    const at = options.now();
+    db.run(
+      `INSERT INTO agent_pairings (id, name, folder_ids, client, propose, share_tag_names, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 1, ?, ?)`,
+      [id, name, JSON.stringify(folderIds), client, propose ? 1 : 0, at, at],
+    );
+    tokens.set(id, token);
+    const pairing = requirePairing(id);
+    if (extra?.tickedOnly) markTickedOnly(id, true);
+    if (extra?.hostedOnly) {
+      options.consent.choose(["hosted-agents"], agentServiceOf(pairing));
+    } else {
+      chooseFlows({ id, name }, client);
+    }
+    changed();
+    return { pairing, launch: launchFor(token) } satisfies ConnectedAgent;
+  };
+
+  const disconnectPairing = async (
+    pairingIdInput: unknown,
+    disconnectOptions?: { keepConversations?: boolean },
+  ): Promise<void> => {
+    const pairing = requirePairing(pairingIdInput);
+    options.outsideUsage?.onDisconnected(pairing.id);
+    const at = options.now();
+    db.transaction(() => {
+      db.run(
+        "UPDATE agent_pairings SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL",
+        [at, at, pairing.id],
+      );
+      db.run(
+        `UPDATE agent_activity SET deleted_at = ?, updated_at = ?
+         WHERE pairing_id = ? AND deleted_at IS NULL`,
+        [at, at, pairing.id],
+      );
+      requests.forget(pairing.id, at);
+      if (!disconnectOptions?.keepConversations) {
+        passageCites.forgetPairing(pairing.id, at);
+      }
+    });
+    tokens.delete(pairing.id);
+    forgetTold(accessDeps.versions, (pairingId) => pairingId === pairing.id);
+    const removedLegacy = legacyShims.delete(pairing.id);
+    const removedTicked = tickedOnly.delete(pairing.id);
+    if (!disconnectOptions?.keepConversations) {
+      options.consent.revoke("agents", serviceOf(pairing).id);
+    }
+    options.consent.revoke("hosted-agents", serviceOf(pairing).id);
+    changed();
+    await closeConnections(pairing.id);
+    await options.secrets.delete(secretName(pairing.id));
+    await Promise.all(
+      [...watchers].map((watcher) =>
+        watcher.disconnected(pairing.id, disconnectOptions).catch(options.reportError),
+      ),
+    );
+    if (removedLegacy) {
+      try {
+        saveLegacyShims();
+      } catch (error) {
+        options.reportError(error);
+      }
+    }
+    if (removedTicked) {
+      try {
+        saveTickedOnly();
+      } catch (error) {
+        options.reportError(error);
+      }
+    }
+  };
+
   return {
     settings,
 
@@ -1129,12 +1287,19 @@ export function createAgents(options: AgentsOptions) {
     /** Rejects unless IncarnaMind's local agent socket can be reached (#3598). */
     ensureReachable,
 
+    /** Starts or stops the local listener to match outside-agent and hosted-program state. */
+    syncListening,
+
     /**
      * The agents the User can ask about this Note now (#3373): each would be let in, and reads it
      * as `read_mind` does; with no Note, each that would be let in. The one connected or used
      * last comes first. In an example, those asking there would lend it (`lentExamples`, #3791).
      */
-    askable(mindId: string | null, documentId?: string): AgentPairing[] {
+    askable(
+      mindId: string | null,
+      documentId?: string,
+      askableOptions?: { hosted?: boolean },
+    ): AgentPairing[] {
       if (listenProblem !== null) return [];
       const mind =
         mindId === null ? null : options.access.minds().find((each) => each.id === mindId);
@@ -1143,11 +1308,12 @@ export function createAgents(options: AgentsOptions) {
         pairing.lastUsedAt !== null && pairing.lastUsedAt > pairing.createdAt
           ? pairing.lastUsedAt
           : pairing.createdAt;
+      const hosted = askableOptions?.hosted === true;
       return livePairings()
         .reverse()
         .filter((pairing) => {
           try {
-            const admitted = admissible(pairing.id);
+            const admitted = admissible(pairing.id, undefined, hosted);
             const deps = lendingIn(admitted, mindId);
             const reached = reachedFolders(deps, admitted);
             if (mind && !pairingReaches(deps, admitted, mind, reached)) return false;
@@ -1188,6 +1354,38 @@ export function createAgents(options: AgentsOptions) {
       }
     },
 
+    /**
+     * Live Documents filed in `folderIds` (and reachable sub-Folders) within the pairing's reach,
+     * honoring work walls and Transcript isolation (#3977).
+     */
+    folderDocuments(
+      pairingId: string,
+      folderIds: readonly string[],
+      mindId: string | null = null,
+    ): string[] {
+      if (folderIds.length === 0) return [];
+      try {
+        const admitted = admissible(pairingId);
+        const deps = lendingIn(admitted, mindId);
+        const reached = reachedFolders(deps, admitted);
+        const expanded = new Set<string>();
+        for (const id of folderIds) {
+          if (!reached.has(id)) continue;
+          if (id === NOT_IN_A_FOLDER_ID) expanded.add(id);
+          else {
+            for (const sub of deps.foldersInside(id)) {
+              if (reached.has(sub)) expanded.add(sub);
+            }
+          }
+        }
+        if (expanded.size === 0) return [];
+        return documentsForPairing(deps, admitted, [...expanded], reached);
+      } catch (error) {
+        if (error instanceof AgentRefusedError) return [];
+        throw error;
+      }
+    },
+
     async setEnabled(value: unknown): Promise<AgentSettings> {
       if (typeof value !== "boolean") throw new InvalidInputError("enabled must be true or false.");
       if (value && !isSocketPathUsable(options.socketPath)) {
@@ -1207,26 +1405,7 @@ export function createAgents(options: AgentsOptions) {
     },
 
     async connect(input: unknown) {
-      if (!isRecord(input)) throw new InvalidInputError("connectAgent expects an object.");
-      const name = parseName(input.name, null);
-      const folderIds = parseFolders(input.folderIds);
-      const client = parseClient(input.client);
-      const propose = parsePropose(input.propose, false);
-      await ensureReachable();
-      const id = randomUUID();
-      const token = `im_${randomBytes(32).toString("base64url")}`;
-      // The token is stored first: a pairing without one could never be used.
-      await options.secrets.set(secretName(id), token);
-      const at = options.now();
-      db.run(
-        `INSERT INTO agent_pairings (id, name, folder_ids, client, propose, share_tag_names, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 1, ?, ?)`,
-        [id, name, JSON.stringify(folderIds), client, propose ? 1 : 0, at, at],
-      );
-      tokens.set(id, token);
-      chooseFlows({ id, name }, client);
-      changed();
-      return { pairing: requirePairing(id), launch: launchFor(token) } satisfies ConnectedAgent;
+      return connectPairing(input);
     },
 
     /**
@@ -1291,38 +1470,98 @@ export function createAgents(options: AgentsOptions) {
     },
 
     async disconnect(pairingIdInput: unknown): Promise<void> {
-      const pairing = requirePairing(pairingIdInput);
-      options.outsideUsage?.onDisconnected(pairing.id);
-      const at = options.now();
-      db.transaction(() => {
-        db.run(
-          "UPDATE agent_pairings SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL",
-          [at, at, pairing.id],
-        );
-        db.run(
-          `UPDATE agent_activity SET deleted_at = ?, updated_at = ?
-           WHERE pairing_id = ? AND deleted_at IS NULL`,
-          [at, at, pairing.id],
-        );
-        requests.forget(pairing.id, at);
-        passageCites.forgetPairing(pairing.id, at);
-      });
-      tokens.delete(pairing.id);
-      forgetTold(accessDeps.versions, (pairingId) => pairingId === pairing.id);
-      const removedLegacy = legacyShims.delete(pairing.id);
-      options.consent.revoke("agents", serviceOf(pairing).id);
-      options.consent.revoke("hosted-agents", serviceOf(pairing).id);
-      changed();
-      await closeConnections(pairing.id);
-      await options.secrets.delete(secretName(pairing.id));
-      await Promise.all(
-        [...watchers].map((watcher) => watcher.disconnected(pairing.id).catch(options.reportError)),
-      );
-      if (removedLegacy) {
-        try {
-          saveLegacyShims();
-        } catch (error) {
-          options.reportError(error);
+      return disconnectPairing(pairingIdInput);
+    },
+
+    isTickedOnly: (pairingId: string): boolean => tickedOnly.has(pairingId),
+
+    markTickedOnly,
+
+    /**
+     * Ticks or unticks a found command-line AI program without writing any settings file or Skill.
+     * Ticking grants hosted Note use only (never changing external outside-access consent);
+     * unticking revokes hosted-agents consent and keeps saved conversations intact.
+     */
+    async setOwnAiProgram(
+      clientInput: unknown,
+      onInput: unknown,
+    ): Promise<{ settings: AgentSettings; newlyConnected: boolean }> {
+      if (typeof clientInput !== "string" || !isNoteConversationClient(clientInput)) {
+        throw new InvalidInputError({ key: "error.agent.unknownProgram" });
+      }
+      if (typeof onInput !== "boolean") {
+        throw new InvalidInputError({ key: "error.agent.enabledChoice" });
+      }
+      const def = clientDefinition(clientInput);
+      if (!def) throw new InvalidInputError({ key: "error.agent.unknownProgram" });
+      const prev = programQueues.get(clientInput) ?? Promise.resolve();
+      const next = prev
+        .catch(() => undefined)
+        .then(async () => {
+          const existing = livePairings().filter((each) => each.client === clientInput);
+          if (onInput) {
+            if (!isSocketPathUsable(options.socketPath)) {
+              listenProblem = isWindowsPipe(options.socketPath) ? "untrusted" : "too-long";
+              listenProblemPath = defaultSocketProblemPath();
+              throw socketError();
+            }
+            let newlyConnected = false;
+            let createdId: string | null = null;
+            const previousConsents: ReturnType<typeof options.consent.choose>[] = [];
+            if (existing.length === 0) {
+              const taken = new Set(livePairings().map((each) => each.name.toLocaleLowerCase()));
+              let name = def.name;
+              for (let n = 2; taken.has(name.toLocaleLowerCase()); n += 1)
+                name = `${def.name} ${n}`;
+              const created = await connectPairing(
+                {
+                  name,
+                  client: clientInput,
+                  folderIds: [ALL_SHARED_ID],
+                  propose: true,
+                },
+                { tickedOnly: true, hostedOnly: true },
+              );
+              createdId = created.pairing.id;
+              newlyConnected = true;
+            } else {
+              for (const pairing of existing) {
+                previousConsents.push(
+                  options.consent.choose(["hosted-agents"], agentServiceOf(pairing)),
+                );
+              }
+            }
+            await syncListening();
+            if (!listener) {
+              const error = socketError();
+              if (createdId !== null) {
+                await disconnectPairing(createdId, { keepConversations: true });
+              } else {
+                for (const prevConsent of previousConsents) options.consent.putBack(prevConsent);
+              }
+              if (!shouldListen()) {
+                listenProblem = null;
+                listenProblemPath = null;
+              }
+              changed();
+              throw error;
+            }
+            if (!newlyConnected) changed();
+            return { settings: settings(), newlyConnected };
+          }
+          for (const pairing of existing) {
+            options.consent.revoke("hosted-agents", serviceOf(pairing).id);
+          }
+          await syncListening();
+          changed();
+          return { settings: settings(), newlyConnected: false };
+        });
+      programQueues.set(clientInput, next);
+      try {
+        return await next;
+      } finally {
+        if (programQueues.get(clientInput) === next) {
+          programQueues.delete(clientInput);
         }
       }
     },
@@ -1521,10 +1760,10 @@ export function createAgents(options: AgentsOptions) {
       if (tokens.length === 0) return [];
       const scoped = mindId !== undefined && accessDeps.exampleNotes().includes(mindId);
       let access = scoped
-        ? createAgentAccess(accessDeps, pairingId, undefined, mindId)
+        ? createAgentAccess(hostedAccessDeps, pairingId, undefined, mindId)
         : replyCitations.get(pairingId);
       if (!access) {
-        access = createAgentAccess(accessDeps, pairingId);
+        access = createAgentAccess(hostedAccessDeps, pairingId);
         replyCitations.set(pairingId, access);
       }
       let checked: ReturnType<typeof access.citationsNow>;
@@ -1533,7 +1772,11 @@ export function createAgents(options: AgentsOptions) {
       } catch (error) {
         if (!(error instanceof AgentRefusedError)) throw error;
         if (!scoped) replyCitations.delete(pairingId);
-        return [];
+        if (!stored) return [];
+        return tokens.flatMap((token) => {
+          const saved = stored.get(token);
+          return saved ? [saved] : [];
+        });
       }
       return checked.flatMap(({ report, citation }, index) => {
         const token = tokens[index];
@@ -1562,10 +1805,10 @@ export function createAgents(options: AgentsOptions) {
       if (!reply.includes("[cite:") && !reply.includes("[:")) return { reply, citations: [] };
       const scoped = mindId !== undefined && accessDeps.exampleNotes().includes(mindId);
       let access = scoped
-        ? createAgentAccess(accessDeps, pairingId, undefined, mindId)
+        ? createAgentAccess(hostedAccessDeps, pairingId, undefined, mindId)
         : replyCitations.get(pairingId);
       if (!access) {
-        access = createAgentAccess(accessDeps, pairingId);
+        access = createAgentAccess(hostedAccessDeps, pairingId);
         replyCitations.set(pairingId, access);
       }
       try {
@@ -1616,7 +1859,7 @@ export function createAgents(options: AgentsOptions) {
     ): AgentNoteFolderParts | null {
       // Counted as the run IncarnaMind starts with this request reads them.
       const started = {
-        ...accessDeps,
+        ...hostedAccessDeps,
         partBound: (id: string) => partBoundOf(id, true, startedVersion, deliveryVerified),
       };
       try {
@@ -1634,7 +1877,7 @@ export function createAgents(options: AgentsOptions) {
       version?: string,
     ) {
       try {
-        return createAgentAccess(accessDeps, pairingId).draftTarget(mindId, front, version);
+        return createAgentAccess(hostedAccessDeps, pairingId).draftTarget(mindId, front, version);
       } catch (error) {
         if (!(error instanceof AgentRefusedError)) throw error;
         return null;
@@ -1644,7 +1887,7 @@ export function createAgents(options: AgentsOptions) {
     readNamed(pairingId: string, ref: AgentReadNamedRef) {
       let access = replyCitations.get(pairingId);
       if (!access) {
-        access = createAgentAccess(accessDeps, pairingId);
+        access = createAgentAccess(hostedAccessDeps, pairingId);
         replyCitations.set(pairingId, access);
       }
       try {

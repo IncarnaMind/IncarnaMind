@@ -1,3 +1,4 @@
+import { writeClipboardText } from "../../clipboard";
 import { useT } from "../../i18n";
 import { useAppStore } from "../../store";
 import { CopyLineIcon } from "../icons";
@@ -11,9 +12,7 @@ export function CopyRequest({ words }: { words: string }) {
       data-testid="note-column-copy-request"
       aria-label={t("noteColumn.copy")}
       title={t("noteColumn.copy")}
-      onClick={() =>
-        void navigator.clipboard.writeText(words).catch(useAppStore.getState().reportError)
-      }
+      onClick={() => void writeClipboardText(words).catch(useAppStore.getState().reportError)}
       className="note-column-icon"
     >
       <CopyLineIcon />

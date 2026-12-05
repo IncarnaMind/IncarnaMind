@@ -7,6 +7,7 @@
  */
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentPairing, Document } from "../../../../core/api";
+import { writeClipboardText } from "../../clipboard";
 import { useViewerHandle } from "../../commands/handles";
 import { AskArrowIcon, RemoveIcon, StopLineIcon } from "../../components/icons";
 import { TypingTextarea } from "../../components/TypingTextarea";
@@ -170,10 +171,7 @@ export function DeckAskBox({
         });
         if (result.kind === "copy") {
           try {
-            if (!navigator.clipboard?.writeText) {
-              throw new Error("Clipboard unavailable");
-            }
-            await navigator.clipboard.writeText(result.text);
+            await writeClipboardText(result.text);
           } catch (clipError) {
             console.error("Couldn't copy deck ask request to clipboard.", clipError);
             setAskError(t("viewer.deck.ask.copyFailed"));

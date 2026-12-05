@@ -3292,6 +3292,57 @@
   .note-ask > .note-ask-box {
     box-shadow: var(--shadow-popover);
   }
+  .note-ask-other-note {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    padding: 9px var(--note-ask-end) 8px var(--note-ask-start);
+    border-bottom: 1px solid var(--color-rule);
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+    color: var(--color-ink-secondary);
+  }
+  .note-ask-other-note-name {
+    display: inline-flex;
+    flex: 0 1 auto;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    max-width: 40%;
+    font-weight: 500;
+    color: var(--color-ink);
+    &:hover {
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+  }
+  .note-ask-other-note-sep {
+    flex: none;
+    color: var(--color-ink-meta);
+  }
+  .note-ask-other-note-detail {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .note-ask-other-note-dismiss {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 4px;
+    color: var(--color-ink-meta);
+    &:hover {
+      background: var(--color-hover);
+      color: var(--color-ink);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 1px;
+    }
+  }
   /* The top row: the AI's line, shrinking first, and the check badge at its right end. */
   .note-ask-top {
     display: flex;
@@ -3304,6 +3355,54 @@
       flex: 1 1 auto;
       min-width: 0;
     }
+  }
+  .note-ask-queued-stub {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: calc(100% - var(--note-ask-start) - var(--note-ask-end));
+    margin: 6px var(--note-ask-end) 0 var(--note-ask-start);
+    padding: 5px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--color-rule);
+    background: var(--color-sidebar);
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+    color: var(--color-ink-secondary);
+    text-align: left;
+    min-width: 0;
+    &:hover {
+      background: var(--color-hover);
+      color: var(--color-ink);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 1px;
+    }
+  }
+  .note-ask-queued-count {
+    flex: none;
+    font-weight: 500;
+    color: var(--color-ink);
+  }
+  .note-ask-queued-sep {
+    flex: none;
+    color: var(--color-ink-meta);
+  }
+  .note-ask-queued-preview {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .note-column-working {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--text-ui);
+    line-height: var(--text-ui--line-height);
+    color: var(--color-ink-meta);
   }
   /* The typing row: the words, and Send or Stop at their last line's end (#3900). */
   .note-ask-row {
@@ -4113,6 +4212,142 @@
     font-size: var(--text-small);
     line-height: 16px;
     color: var(--color-ink-meta);
+  }
+  .note-column-reading {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    margin-top: 4px;
+    width: 100%;
+  }
+  .note-column-reading-toggle {
+    margin: 0 0 0 -6px;
+    max-width: calc(100% + 6px);
+    align-items: flex-start;
+    text-align: left;
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+    color: var(--color-ink-meta);
+    &[aria-expanded="true"] {
+      color: var(--color-ink-secondary);
+    }
+    .answer-steps-icon {
+      margin-top: 2px;
+      flex-shrink: 0;
+    }
+  }
+  .note-column-reading-incomplete .note-column-reading-toggle {
+    color: var(--color-warning);
+    &[aria-expanded="true"] {
+      color: var(--color-warning);
+    }
+  }
+  button.note-column-reading-toggle:hover {
+    background: var(--color-hover);
+    color: var(--color-ink-secondary);
+  }
+  .note-column-reading-incomplete button.note-column-reading-toggle:hover {
+    color: var(--color-warning);
+  }
+  button.note-column-reading-toggle:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+  .note-column-reading-text {
+    min-width: 0;
+    white-space: normal;
+  }
+  .note-column-reading-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: calc(100% - 6px);
+    margin: 0 0 4px 6px;
+    padding: 4px 0 4px 12px;
+    border-left: 1px solid var(--color-rule);
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+  }
+  .note-column-reading-group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .note-column-reading-group-label {
+    font-weight: 500;
+    color: var(--color-ink-meta);
+  }
+  .note-column-reading-group[data-group="untouched"] .note-column-reading-group-label,
+  .note-column-reading-group[data-group="searched"] .note-column-reading-group-label,
+  .note-column-reading-group[data-group="partial"] .note-column-reading-group-label,
+  .note-column-reading-group[data-group="unreadable"] .note-column-reading-group-label {
+    color: var(--color-warning);
+  }
+  .note-column-reading-items {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    min-width: 0;
+  }
+  .note-column-reading-item {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+  }
+  .note-column-reading-doc {
+    display: inline-flex;
+    align-items: baseline;
+    max-width: 100%;
+    min-width: 0;
+    padding: 1px 4px;
+    margin: 0 0 0 -4px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--color-ink-secondary);
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+    text-align: left;
+    cursor: pointer;
+    &:hover {
+      background: var(--color-hover);
+      color: var(--color-ink);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 1px;
+    }
+  }
+  .note-column-reading-doc-plain {
+    min-width: 0;
+    color: var(--color-ink-meta);
+  }
+  .note-column-reading-meta {
+    flex-shrink: 0;
+    color: var(--color-ink-meta);
+  }
+  .note-ask-unread {
+    flex-shrink: 0;
+    margin-left: 8px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+    color: var(--color-warning);
+    white-space: nowrap;
+    cursor: pointer;
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 1px;
+      border-radius: 3px;
+    }
   }
   .note-column-reply-actions {
     display: inline-flex;

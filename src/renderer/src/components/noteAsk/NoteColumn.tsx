@@ -14,10 +14,12 @@ import { mindName } from "../../../../shared/naming";
 import { countUniqueReads } from "../../../../shared/noteRead";
 import { decisionsOn } from "../../../../shared/proposals";
 import { useAiOutputsSubscription } from "../../aiOutputsStore";
+import { writeClipboardText } from "../../clipboard";
 import { pendingIn } from "../../editor/proposalReview";
 import { useLanguage, useT } from "../../i18n";
 import {
   askAgainInNote,
+  askFromStoredTurn,
   discardUnsentInNote,
   editRequest,
   isGoing,
@@ -47,9 +49,10 @@ import { CopyRequest } from "./CopyRequest";
 import { failedStepsOf, groupNoteSteps, liveReadRun } from "./groupNoteSteps";
 import { HeldMessage } from "./HeldMessage";
 import { madeStepsOf } from "./madeSteps";
-import { EndAction, FailureLine, keptLine } from "./NoteAskPill";
+import { EndAction, FailureLine, failureProblemText, keptLine } from "./NoteAskPill";
 import { ASKS_NOTHING, OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
-import { AGENT_DOING, AGENT_STARTED, backgroundWords } from "./ownAskWords";
+import { AGENT_DOING, AGENT_STARTED, backgroundWords, doingOf } from "./ownAskWords";
+import { ReadingLine } from "./ReadingLine";
 import { Reply } from "./Reply";
 import { ReplyCheckButton } from "./ReplyCheckButton";
 import { FailedStepsList, GroupedStepsList, ReadLabel, StepLine } from "./StepRows";
@@ -73,11 +76,13 @@ const secondsOf = (trail: NoteTrail, waitedMs = 0) =>
   );
 
 /** How long it worked, the time its questions waited on the User left out. */
-const workedOf = (trail: NoteTrail) => secondsOf(trail, trail.waitedMs);
+const workedOf = (trail: NoteTrail) =>
+  trail.workedMs !== undefined
+    ? Math.max(1, Math.floor(trail.workedMs / 1000))
+    : secondsOf(trail, trail.waitedMs);
 
 /** The steps folded to one line after the reply (#3940): how long the request worked. */
-const foldedOf = (trail: NoteTrail, t: Translate): string =>
-  t("noteColumn.worked", { seconds: workedOf(trail) });
+const foldedOf = (seconds: number, t: Translate): string => t("noteColumn.worked", { seconds });
 
 /** Whether a step is one the AI took with a tool of its own and didn't ask about. */
 export const unasked = (step: NoteStep) => step.kind === "own" && step.by === undefined;
@@ -288,9 +293,10 @@ export function NoteConversationBody({
   const working = ask?.state === "working";
   const going = isGoing(ask);
   const trails = useNoteTrails((state) => state.byTurn);
+  const displayedTurns = turns;
   // The last request that ran: a request sent meanwhile may stand after it, waiting or never sent.
   const ranAt =
-    turns
+    displayedTurns
       ?.map((turn) => !isHeld(turn) && turn.outcome !== "waiting" && turn.outcome !== "unsent")
       .lastIndexOf(true) ?? -1;
   const at = useNoteColumns((state) => state.at);
@@ -298,7 +304,7 @@ export function NoteConversationBody({
   // Once in the conversation, above the first step the AI took with a tool of its own, a line says
   // it does so (#3653), unless that step asked, whose card said it already; and once, at the first
   // request its own mode asks nothing in.
-  const firstStep = turns
+  const firstStep = displayedTurns
     ?.flatMap((turn) =>
       (trails[turn.id]?.steps ?? []).flatMap((step) =>
         step.kind === "own" ? [{ turn: turn.id, step }] : [],
@@ -307,12 +313,15 @@ export function NoteConversationBody({
     .at(0);
   const firstOwn = firstStep && unasked(firstStep.step) ? firstStep.turn : null;
   const modeTurn =
-    turns?.find((turn) => ASKS_NOTHING.has(trails[turn.id]?.mode ?? turn.mode ?? ""))?.id ?? null;
+    displayedTurns?.find((turn) => ASKS_NOTHING.has(trails[turn.id]?.mode ?? turn.mode ?? ""))
+      ?.id ?? null;
 
   const atEnd = useRef(true);
   const pinnedRunningTurn = useRef<string | null>(null);
   pinnedRunningTurn.current =
-    going && ask?.turnId && turns?.some((each, i) => i > ranAt && isHeld(each)) ? ask.turnId : null;
+    going && ask?.turnId && displayedTurns?.some((each, i) => i > ranAt && isHeld(each))
+      ? ask.turnId
+      : null;
   const shown = useRef({
     conversationId: null as string | null,
     mindId: "",
@@ -333,7 +342,7 @@ export function NoteConversationBody({
     const now = {
       conversationId,
       mindId,
-      turns: turns?.length ?? 0,
+      turns: displayedTurns?.length ?? 0,
       questions: ask?.questions.length ?? 0,
       at,
     };
@@ -354,7 +363,7 @@ export function NoteConversationBody({
       if (Math.abs(element.scrollTop - target) > 1) element.scrollTop = target;
     }
     markScrolled(element);
-  }, [conversationId, mindId, turns, trails, waiting, at, ask?.questions]);
+  }, [conversationId, mindId, displayedTurns, trails, waiting, at, ask?.questions]);
 
   // With the newest in view, it stays in view in the same frame as anything above it grows or
   // shrinks (a turn above settling, say), not a moment later: a card's answers never move under a
@@ -395,10 +404,10 @@ export function NoteConversationBody({
 
   return (
     <div ref={body} data-testid="note-conversation-body" className={className}>
-      {turns?.length === 0 && (
+      {displayedTurns?.length === 0 && !going && (
         <p className="note-column-notice">{t("noteAsk.conversationEmpty")}</p>
       )}
-      {turns?.map((turn, index) => (
+      {displayedTurns?.map((turn, index) => (
         <Turn
           key={turn.id}
           mindId={mindId}
@@ -407,16 +416,17 @@ export function NoteConversationBody({
           editor={editor}
           inPanel={className === "note-ask-panel-body"}
           turn={turn}
-          showNoteLabel={index === 0 || turns[index - 1]?.mindId !== turn.mindId}
+          showNoteLabel={index === 0 || displayedTurns[index - 1]?.mindId !== turn.mindId}
           trail={trails[turn.id]}
-          agent={agent}
+          liveAsk={working && ask?.turnId === turn.id ? ask : null}
+          agent={turn.agent ?? agent}
           questions={working && ask?.turnId === turn.id ? ask.questions : turn.questions}
           first={turn.id === firstOwn}
           modeLine={turn.id === modeTurn}
           // Only the active turn claims the viewport's room; a message held or queued behind a
           // running request stays below it so the running request remains in view (#3919).
-          newest={index === turns.length - 1 && ask?.turnId === turn.id}
-          oldest={turn.outcome === "held" && turn.id === turns.find(isHeld)?.id}
+          newest={index === displayedTurns.length - 1 && ask?.turnId === turn.id}
+          oldest={turn.outcome === "held" && turn.id === displayedTurns.find(isHeld)?.id}
           // The reply's one action, Accept all or Undo, is under the last reply, as the line's is,
           // and appears only when the edited Note is the one in front (#3731).
           accept={
@@ -432,7 +442,23 @@ export function NoteConversationBody({
           pendingRequests={pendingRequests}
           frontHasDoc={frontHasDoc}
           acceptedByRequest={acceptedByRequest}
-          failed={index === ranAt && ask?.state === "failed" && ask.turnId === turn.id ? ask : null}
+          failed={
+            index === ranAt && turn.outcome === "failed"
+              ? (() => {
+                  const stored = askFromStoredTurn(turn, conversationId, agent, pairingId);
+                  if (ask?.state === "failed" && ask.turnId === turn.id) {
+                    return {
+                      ...stored,
+                      ...ask,
+                      limit: ask.limit ?? stored.limit,
+                      versions: ask.versions ?? stored.versions,
+                      client: ask.client ?? stored.client,
+                    };
+                  }
+                  return stored;
+                })()
+              : null
+          }
         />
       ))}
     </div>
@@ -448,6 +474,7 @@ function Turn({
   turn,
   showNoteLabel,
   trail,
+  liveAsk,
   agent,
   questions,
   first,
@@ -471,6 +498,7 @@ function Turn({
   /** First turn or switched Note since previous turn: show which Note it was asked from (#3731). */
   showNoteLabel: boolean;
   trail?: NoteTrail;
+  liveAsk: NoteAsk | null;
   agent: string;
   questions: readonly NoteQuestion[];
   first: boolean;
@@ -488,13 +516,24 @@ function Turn({
   failed: NoteAsk | null;
 }) {
   const t = useT();
+  const language = useLanguage();
   const minds = useAppStore((state) => state.minds);
   const [open, setOpen] = useState(false);
   const [putting, setPutting] = useState(false);
-  const state = trail?.state ?? (turn.outcome === "working" ? "working" : turn.outcome);
+  const state =
+    turn.outcome === "unsent"
+      ? "unsent"
+      : (trail?.state ?? (turn.outcome === "working" ? "working" : turn.outcome));
   const finished = state === "landed" || state === "stopped" || state === "failed";
   const kept = keptLine(t, turn.problem, agent);
-  const steps = trail?.steps ?? [];
+  const steps = trail && trail.steps.length > 0 ? trail.steps : (turn.steps ?? []);
+  const reading = trail?.reading !== undefined ? trail.reading : (turn.reading ?? null);
+  const workedSeconds = trail
+    ? workedOf(trail)
+    : turn.workedMs !== undefined && turn.workedMs !== null
+      ? Math.max(1, Math.floor(turn.workedMs / 1000))
+      : null;
+  const hasPersistedSteps = steps.length > 0;
   // In-between AI messages are not steps in the finished step list (#3918).
   const finishedSteps = steps.filter((step) => step.kind !== "said");
   const groupedFinished = groupNoteSteps(steps);
@@ -605,6 +644,11 @@ function Turn({
           <Waiting words={turn.request} />
         ) : state === "unsent" ? (
           <NotSent mindId={mindId} conversationId={conversationId} turn={turn} />
+        ) : state === "failed" &&
+          turn.problem === "plan-limit" &&
+          turn.reply === "" &&
+          changedInTurn === 0 ? (
+          <SentActions mindId={mindId} conversationId={conversationId} turn={turn} notSent />
         ) : (
           <SentActions mindId={mindId} conversationId={conversationId} turn={turn} />
         )}
@@ -614,6 +658,21 @@ function Turn({
           {t(`ownAsk.mode.${trail?.mode ?? turn.mode}` as MessageKey, { agent })}
         </p>
       )}
+      {state === "working" && !trail && (
+        <div
+          data-testid="note-column-working"
+          role="status"
+          aria-live="polite"
+          className="note-column-working"
+        >
+          <span aria-hidden="true" className="note-ask-dots">
+            <span />
+            <span />
+            <span />
+          </span>
+          <span>{liveAsk ? doingOf(liveAsk, t) : t("noteAsk.working", { agent })}</span>
+        </div>
+      )}
       {state === "working" && trail ? (
         <LiveSteps
           trail={trail}
@@ -622,7 +681,7 @@ function Turn({
           question={questions[0]}
           agent={agent}
         />
-      ) : state === "landed" && trail ? (
+      ) : state === "landed" && (workedSeconds !== null || groupedFinished.length > 0) ? (
         <div className="note-column-steps">
           {groupedFinished.length > 0 ? (
             <>
@@ -633,7 +692,7 @@ function Turn({
                 onClick={() => setOpen((was) => !was)}
                 className="answer-steps-line note-column-fold"
               >
-                <span className="answer-steps-text">{foldedOf(trail, t)}</span>
+                <span className="answer-steps-text">{foldedOf(workedSeconds ?? 1, t)}</span>
                 <ChevronRightLineIcon
                   className={`answer-steps-icon ${open ? "rotate-90" : ""}`}
                   aria-hidden="true"
@@ -647,13 +706,13 @@ function Turn({
             </>
           ) : (
             <span className="answer-steps-line note-column-fold">
-              <span className="answer-steps-text">{foldedOf(trail, t)}</span>
+              <span className="answer-steps-text">{foldedOf(workedSeconds ?? 1, t)}</span>
             </span>
           )}
         </div>
       ) : null}
       {(state === "stopped" || state === "failed") &&
-        trail &&
+        (trail || hasPersistedSteps) &&
         steps.some((step) => step.kind === "own") && (
           <ol data-testid="note-column-own-steps" className="note-column-list">
             {steps
@@ -666,9 +725,9 @@ function Turn({
               ))}
           </ol>
         )}
-      {(state === "stopped" || state === "failed") && trail && failedCallSteps.length > 0 && (
-        <FailedStepsList steps={failedCallSteps} />
-      )}
+      {(state === "stopped" || state === "failed") &&
+        (trail || hasPersistedSteps) &&
+        failedCallSteps.length > 0 && <FailedStepsList steps={failedCallSteps} />}
       {(state === "stopped" || state === "failed") && !showReply && cardsNode}
       {/* Single reply slot preserved across working -> landed so streamed text never remounts or jumps. */}
       {showReply && (
@@ -686,6 +745,7 @@ function Turn({
             streaming={isStreamingReply}
           />
           {finished && cardsNode}
+          {finished && <ReadingLine reading={reading} />}
           {state === "working" && (
             <div
               aria-hidden="true"
@@ -730,9 +790,9 @@ function Turn({
                   aria-label={t("noteColumn.copy")}
                   title={t("noteColumn.copy")}
                   onClick={() =>
-                    void navigator.clipboard
-                      .writeText(withoutCitations(finalReply))
-                      .catch(useAppStore.getState().reportError)
+                    void writeClipboardText(withoutCitations(finalReply)).catch(
+                      useAppStore.getState().reportError,
+                    )
                   }
                   className="note-column-icon"
                 >
@@ -761,7 +821,7 @@ function Turn({
       )}
       {state === "stopped" &&
         !stopSaid &&
-        (turn.closed.length > 0 && !trail ? (
+        (turn.closed.length > 0 && !trail && !hasPersistedSteps ? (
           <ol data-testid="note-column-interrupted" className="note-column-list own-closed">
             {turn.closed.map((action, index) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: what was asked never reorders
@@ -788,9 +848,10 @@ function Turn({
           </ol>
         ) : (
           <p data-testid="note-column-interrupted" className="note-column-interrupted">
-            {trail ? stoppedOf(steps, t) : t("noteAsk.stopped")}
+            {trail || hasPersistedSteps ? stoppedOf(steps, t) : t("noteAsk.stopped")}
           </p>
         ))}
+      {state === "stopped" && !showReply && <ReadingLine reading={reading} />}
       {state === "failed" &&
         turn.problem &&
         (failed ? (
@@ -802,11 +863,21 @@ function Turn({
           />
         ) : (
           <p className="note-column-interrupted">
-            {t(`noteAsk.problem.${turn.problem}`, { agent, found: "", lowest: "" })}
+            {failureProblemText(
+              t,
+              language,
+              askFromStoredTurn(turn, conversationId, agent, pairingId),
+            )}
           </p>
         ))}
+      {state === "failed" && !showReply && <ReadingLine reading={reading} />}
       {/* What it made or changed, under the reply's words, or under its steps when it wrote none. */}
-      {state === "landed" && !showReply && cardsNode}
+      {state === "landed" && !showReply && (
+        <>
+          {cardsNode}
+          <ReadingLine reading={reading} />
+        </>
+      )}
       {state === "landed" &&
         (turn.problem === "background-stopped" || turn.problem === "stalled") && (
           <p
@@ -843,17 +914,26 @@ function SentActions({
   mindId,
   conversationId,
   turn,
+  notSent = false,
 }: {
   mindId: string;
   conversationId: string | null;
   turn: NoteTurn;
+  notSent?: boolean;
 }) {
   const t = useT();
   const language = useLanguage();
   const report = useAppStore.getState().reportError;
   return (
-    <div data-testid="note-column-sent-actions" className="note-column-sent-actions">
-      <span className="note-column-sent-time">{formatDateTime(turn.at, language)}</span>
+    <div
+      data-testid="note-column-sent-actions"
+      className={notSent ? "note-column-sent-state" : "note-column-sent-actions"}
+    >
+      {notSent ? (
+        <span className="note-column-sent-word">{t("noteColumn.notSent")}</span>
+      ) : (
+        <span className="note-column-sent-time">{formatDateTime(turn.at, language)}</span>
+      )}
       {turn.quote === "" && (
         <button
           type="button"
