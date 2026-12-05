@@ -1399,6 +1399,26 @@ describe("Short Citation handles in a streamed Note draft (#4153)", () => {
     }
   });
 
+  // protects=a tag left unclosed on one line holds back nothing on the lines after it (#4153); fails_when=lines written after an unclosed [:3 or [cite: stay hidden while the list streams, or the cut-off tag differs from what lands
+  it("holds nothing back past a line break", () => {
+    const itemsOf = (written: string) => {
+      const dom = draftOf("c1:handle-lines");
+      dom.append(written);
+      return [...dom.root.querySelectorAll("li")].map((each) => each.textContent);
+    };
+    const later = "\n- South Pier followed\n- West Quay was last";
+    expect(itemsOf(`- Ratio [:3${later}`)).toEqual([
+      "Ratio [:3",
+      "South Pier followed",
+      "West Quay was last",
+    ]);
+    expect(itemsOf(`- Ratio [cite:abc${later}`)).toEqual([
+      "Ratio",
+      "South Pier followed",
+      "West Quay was last",
+    ]);
+  });
+
   // protects=inside code a complete handle stays literal and only a half-typed one is held back, as the write leaves code untouched (#4153); fails_when=code loses a handle or shows half of one
   it("keeps handles in code literal and holds back only a half-typed one", () => {
     const dom = draftOf("c1:handle-code");

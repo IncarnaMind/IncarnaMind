@@ -588,7 +588,7 @@ export function rewriteInlineQuoteTags(
   return texts.map((each) => scanOne(each, resolve, dummy));
 }
 
-const STREAMING_SHORT_PREFIX = /^\s*\d[\s\d.,，、;；:a-zA-Z_-]*$/;
+const STREAMING_SHORT_PREFIX = /^[ \t]*\d[ \t\d.,，、;；:a-zA-Z_-]*$/;
 
 /** Whether `tail`, from its `[`, may still become a tag; a closing `]` in it is not looked for. */
 export function isIncompleteCitationPrefix(tail: string): boolean {

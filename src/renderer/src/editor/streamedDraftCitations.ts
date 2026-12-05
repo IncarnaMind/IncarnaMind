@@ -8,11 +8,12 @@ import {
 const COMPLETE_CITE = /[ \t]*\[cite:[^\]]*\]/g;
 const MAX_PENDING_CITE = 300;
 
-// The write's own scanner, so the draft reads as the change will land.
-function stripShortHandles(text: string): string {
-  if (!text.includes("[:")) return text;
+// The write's own scanner, so the draft reads as the change will land: handles and unclosed
+// `[cite:` tags are dropped.
+function stripAsTheWriteWill(text: string): string {
+  if (!text.includes("[:") && !text.includes("[cite:")) return text;
   const stripped = rewriteInlineQuoteTags([text], (tag) =>
-    tag.raw.startsWith("[:") ? null : tag.raw,
+    tag.raw.startsWith("[:") || tag.kind === "malformed" ? null : tag.raw,
   );
   return stripped[0] ?? text;
 }
@@ -21,7 +22,8 @@ function halfTypedCitationAt(text: string): number {
   const at = text.lastIndexOf("[");
   if (at < 0 || text.length - at > MAX_PENDING_CITE) return -1;
   const tail = text.slice(at);
-  return !tail.includes("]") && isIncompleteCitationPrefix(tail) ? at : -1;
+  if (tail.includes("]") || tail.includes("\n")) return -1;
+  return isIncompleteCitationPrefix(tail) ? at : -1;
 }
 
 /**
@@ -29,7 +31,7 @@ function halfTypedCitationAt(text: string): number {
  * one still being typed at the end.
  */
 export function stripStreamedCitations(text: string, open: boolean): string {
-  const cleaned = stripShortHandles(text.replace(COMPLETE_CITE, ""));
+  const cleaned = stripAsTheWriteWill(text.replace(COMPLETE_CITE, ""));
   const at = open ? halfTypedCitationAt(cleaned) : -1;
   if (at < 0) return cleaned;
   let start = at;
