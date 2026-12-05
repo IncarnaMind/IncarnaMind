@@ -858,4 +858,188 @@ describe("tick to use, nothing installed, and optional external setup", () => {
       db.close();
     }
   });
+
+  // protects=a stopped start from Note A settling after Note B started a live turn in the same conversation never overwrites or deletes Note B's running entry so Stop on Note B still aborts its runner; fails_when=Note A's stopped turn deletes Note B's running entry and leaves B unabortable
+  it("never overwrites or deletes a live turn on the same conversation when an earlier stopped start settles", async () => {
+    const { createOwnAiConversations } = await import("../../src/core/agents/ownAiConversations");
+    const { migrate, migrations, openDatabase } = await import("../../src/core/storage");
+    const dataDir = await createTempDataFolder();
+    const db = openDatabase(join(dataDir, "incarnamind.sqlite"));
+    migrate(db, migrations);
+    const lifetime = new AbortController();
+    const run = fakeRunner();
+    const log = {
+      debug: () => undefined,
+      info: () => undefined,
+      warn: () => undefined,
+      error: () => undefined,
+    };
+    const pairing = {
+      id: "p-claude",
+      name: "Claude Code",
+      folderIds: [ALL_SHARED_ID],
+      client: "claude-code",
+      propose: true,
+      shareTagNames: true,
+      createdAt: "2026-12-05T00:00:00.000Z",
+      lastUsedAt: null,
+    };
+    let socketCalls = 0;
+    const enteredSocketA = Promise.withResolvers<void>();
+    const socketGateA = Promise.withResolvers<void>();
+    const enteredRunnerB = Promise.withResolvers<void>();
+    let runnerBSignal: AbortSignal | null = null;
+    const events: NoteTurnEvent[] = [];
+    let seq = 0;
+    const convs = createOwnAiConversations({
+      db,
+      log,
+      now: () => "2026-12-05T00:00:00.000Z",
+      newId: () => `id-${++seq}`,
+      lifetime: lifetime.signal,
+      runner: run.adapter,
+      askable: () => [pairing],
+      isHostedEnabled: () => true,
+      isTickedOnly: () => true,
+      titleOf: (id) => `Note ${id}`,
+      noteStatus: () => (_id, fallback) => ({ title: fallback, deleted: false }),
+      agentName: () => "Claude Code",
+      conversationGrant: () => ({
+        launch: { command: "node", args: [], env: {} },
+        end: async () => undefined,
+      }),
+      ensureReachable: async () => {
+        socketCalls += 1;
+        if (socketCalls === 2) {
+          enteredSocketA.resolve();
+          await socketGateA.promise;
+        }
+      },
+      consented: async () => true,
+      heldBack: () => null,
+      onReachChange: () => () => undefined,
+      turned: (event) => {
+        if (event.state !== "working") events.push(event);
+      },
+      moded: () => undefined,
+      citationsOf: () => [],
+      persistReplyCitations: (_pairingId, reply) => ({ reply, citations: [] }),
+    });
+    try {
+      const seed = await convs.ask({ mindId: "note-a", words: "Seed conversation" });
+      expect(seed.kind).toBe("started");
+      if (seed.kind !== "started") throw new Error("Expected started");
+      const convId = seed.conversationId;
+      await expect.poll(() => events.length).toBeGreaterThanOrEqual(1);
+
+      run.setOnRun(async (request) => {
+        runnerBSignal = request.signal;
+        enteredRunnerB.resolve();
+        await new Promise<void>((resolve) => {
+          if (request.signal.aborted) resolve();
+          else request.signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+        return { kind: "failed", reason: "other" };
+      });
+
+      const askA = convs.ask({ mindId: "note-a", conversationId: convId, words: "Ask A" });
+      await enteredSocketA.promise;
+      convs.stop(convId);
+
+      const askB = await convs.ask({ mindId: "note-b", conversationId: convId, words: "Ask B" });
+      expect(askB.kind).toBe("started");
+      await enteredRunnerB.promise;
+
+      socketGateA.reject(new Error("socket failed for A"));
+      const settledA = await askA;
+      expect(settledA.kind).toBe("started");
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      convs.stop(convId);
+      expect((runnerBSignal as AbortSignal | null)?.aborted).toBe(true);
+    } finally {
+      lifetime.abort();
+      db.close();
+    }
+  });
+
+  // protects=when Stop arrives during socket wait and consent is revoked before the wait rejects, Stop wins and the turn records stopped rather than failed/taken-back; fails_when=revoking consent after Stop overrides the stopped turn with failed/taken-back
+  it("records stopped rather than failed/taken-back when consent is revoked after Stop during socket wait", async () => {
+    const { createOwnAiConversations } = await import("../../src/core/agents/ownAiConversations");
+    const { migrate, migrations, openDatabase } = await import("../../src/core/storage");
+    const dataDir = await createTempDataFolder();
+    const db = openDatabase(join(dataDir, "incarnamind.sqlite"));
+    migrate(db, migrations);
+    const lifetime = new AbortController();
+    const run = fakeRunner();
+    const log = {
+      debug: () => undefined,
+      info: () => undefined,
+      warn: () => undefined,
+      error: () => undefined,
+    };
+    const pairing = {
+      id: "p-claude",
+      name: "Claude Code",
+      folderIds: [ALL_SHARED_ID],
+      client: "claude-code",
+      propose: true,
+      shareTagNames: true,
+      createdAt: "2026-12-05T00:00:00.000Z",
+      lastUsedAt: null,
+    };
+    let revoked = false;
+    const enteredSocket = Promise.withResolvers<void>();
+    const socketGate = Promise.withResolvers<void>();
+    const events: NoteTurnEvent[] = [];
+    let seq = 0;
+    const convs = createOwnAiConversations({
+      db,
+      log,
+      now: () => "2026-12-05T00:00:00.000Z",
+      newId: () => `id-${++seq}`,
+      lifetime: lifetime.signal,
+      runner: run.adapter,
+      askable: () => [pairing],
+      isHostedEnabled: () => true,
+      isTickedOnly: () => true,
+      titleOf: () => "Harbour note",
+      noteStatus: () => (_id, fallback) => ({ title: fallback, deleted: false }),
+      agentName: () => "Claude Code",
+      conversationGrant: () => ({
+        launch: { command: "node", args: [], env: {} },
+        end: async () => undefined,
+      }),
+      ensureReachable: async () => {
+        enteredSocket.resolve();
+        await socketGate.promise;
+      },
+      consented: async () => true,
+      heldBack: () => (revoked ? "taken-back" : null),
+      onReachChange: () => () => undefined,
+      turned: (event) => {
+        if (event.state !== "working") events.push(event);
+      },
+      moded: () => undefined,
+      citationsOf: () => [],
+      persistReplyCitations: (_pairingId, reply) => ({ reply, citations: [] }),
+    });
+    try {
+      const pendingAsk = convs.ask({ mindId: "mind-1", words: "Stop then revoke" });
+      await enteredSocket.promise;
+      convs.stop("mind-1");
+      revoked = true;
+      socketGate.reject(new Error("socket unavailable"));
+
+      const started = await pendingAsk;
+      expect(started.kind).toBe("started");
+      await expect.poll(() => events.length).toBeGreaterThanOrEqual(1);
+      expect(events.at(-1)?.state).toBe("stopped");
+      expect(events.at(-1)?.problem).toBeNull();
+      expect(run.runs).toHaveLength(0);
+    } finally {
+      lifetime.abort();
+      db.close();
+    }
+  });
 });

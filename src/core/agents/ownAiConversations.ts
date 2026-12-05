@@ -1212,7 +1212,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       };
       askers.delete(turn.turnId);
       windowless.delete(turn.turnId);
-      lastEnded.set(turn.conversationId, told);
+      if (!running.has(turn.conversationId)) lastEnded.set(turn.conversationId, told);
       options.turned(told);
       options.changed?.(turn.conversationId);
       if (usage) {
@@ -1592,20 +1592,20 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       });
       const asker = askedIn();
       if (asker !== null) askers.set(turnId, asker);
-      begin({
-        mindId,
-        pairing: targetPairing,
-        turnId,
-        conversation,
-        request,
-        quote,
-        caret,
-        selection,
-        model: undefined,
-        ...(fixAsk && { fixAsk: true as const }),
-        aborted: true,
-      });
-      options.changed?.(conversation.id);
+      endTurn(
+        { conversationId: conversation.id, mindId, pairingId: targetPairing.id, turnId },
+        { state: "stopped", problem: null },
+        {},
+        (options.usageEnabled?.() ?? true)
+          ? {
+              program: aiProgramOf(targetPairing.client),
+              startedAt: at,
+              wroteNote: false,
+              madeNote: false,
+              carriedCitations: false,
+            }
+          : undefined,
+      );
       return {
         kind: "started",
         pairing: targetPairing,
@@ -2847,7 +2847,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     if (lost || signal.aborted) {
       over = true;
       callStop.abort();
-      running.delete(conversation.id);
+      if (running.get(conversation.id)?.live === turn.live) running.delete(conversation.id);
       const next = carried(lost === null);
       unsent();
       endTurn(
