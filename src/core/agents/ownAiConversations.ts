@@ -31,6 +31,7 @@ import type {
   OwnAiRunner,
   OwnAiStatus,
 } from "../adapters";
+import type { AiOutputs } from "../aiOutputs";
 import {
   type CheckNumbering,
   type CheckShare,
@@ -318,6 +319,13 @@ export interface OwnAiConversationsOptions {
   onTurnEnded?(fields: UsageEventFields<"ai_request_ended">): void;
   /** Called when a check run inside a Note conversation finishes, for `check_run` usage data (#4048). */
   onCheckRun?(fields: UsageEventFields<"check_run">): void;
+  /** Local index of AI-made Notes, Canvases, Word files and handed files. */
+  outputs?: Pick<
+    AiOutputs,
+    "recordNoteOutput" | "recordTargetOutput" | "setTurnModel" | "deleteByConversation" | "notify"
+  >;
+  /** Captures a read-only Yjs snapshot of a Note at the end of a turn that changed it. */
+  noteSnapshot?(mindId: string): Uint8Array | null;
   lifetime: AbortSignal;
   log: Logger;
   /** How long a run may send nothing before the line says so; QUIET_MS by default. */
@@ -1245,6 +1253,29 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         resultMeta,
         autoSeen,
       );
+      if (options.outputs) {
+        const turnModel = rest.model ?? ranOn.get(turn.conversationId) ?? null;
+        options.outputs.setTurnModel(turn.turnId, turnModel);
+        const agent = options.agentName(turn.pairingId);
+        for (const entry of noteChanges) {
+          if (!entry.mindId) continue;
+          options.outputs.recordNoteOutput({
+            turnId: turn.turnId,
+            conversationId: turn.conversationId,
+            mindId: entry.mindId,
+            title: entry.title || options.titleOf(entry.mindId),
+            pairingId: turn.pairingId,
+            agent,
+            model: turnModel,
+            created: Boolean(entry.created),
+            changedCount: Math.max(0, entry.changed + entry.added),
+            waitingCount: Math.max(0, entry.waiting),
+            firstBlockId: entry.blockIds[0] ?? null,
+            requests: entry.requests,
+            snapshot: options.noteSnapshot?.(entry.mindId) ?? null,
+          });
+        }
+      }
       const told: NoteTurnEvent = {
         ...turn,
         doing: null,
@@ -1406,11 +1437,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
              WHERE conversation_id = ? AND deleted_at IS NULL`,
             [at, at, id],
           );
+          options.outputs?.deleteByConversation(id, at);
         }
         if (deletedTurnIds.length > 0) options.releaseReplyRetention?.(deletedTurnIds);
         return targetIds;
       });
       if (deletedTurnIds.length > 0) options.stopReplyChecks?.(deletedTurnIds);
+      if (deletedIds.length > 0) options.outputs?.notify();
       for (const id of deletedIds) {
         for (const kept of [
           chosenModes,
@@ -3016,6 +3049,41 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           }
         }
       }
+      if (
+        call.outcome === "done" &&
+        (call.tool === "publish_canvas" || call.tool === "update_canvas") &&
+        call.canvasId
+      ) {
+        options.outputs?.recordTargetOutput({
+          kind: "canvas",
+          targetId: call.canvasId,
+          versionNumber: call.canvasVersion ?? null,
+          title: call.summary,
+          pairingId: pairing.id,
+          agent: pairing.name,
+          model: answeredOn ?? turn.model ?? ranOn.get(conversation.id) ?? null,
+          conversationId: conversation.id,
+          turnId: of.turnId,
+        });
+      }
+      if (
+        call.outcome === "done" &&
+        (call.tool === "save_as_word" || call.tool === "hand_over_file") &&
+        call.fileId
+      ) {
+        options.outputs?.recordTargetOutput({
+          kind: call.tool === "save_as_word" ? "word" : "file",
+          targetId: call.fileId,
+          versionNumber: call.fileVersion ?? call.handed?.version ?? null,
+          title: call.handed?.title ?? call.summary,
+          pairingId: pairing.id,
+          agent: pairing.name,
+          model: answeredOn ?? turn.model ?? ranOn.get(conversation.id) ?? null,
+          conversationId: conversation.id,
+          turnId: of.turnId,
+          savedPath: call.saved?.path ?? null,
+        });
+      }
       if (call.outcome === "done" && call.tool === "propose_changes") {
         for (const { scope } of call.effects) {
           if (scope.kind !== "mind") continue;
@@ -3048,6 +3116,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               ...(call.blockIds && { blockIds: call.blockIds }),
             });
           } else if (call.changeCounts) {
+            if (scope.mindId !== mindId) {
+              touchNote(conversation.id, scope.mindId, call.summary, options.now());
+              options.changed?.(conversation.id);
+            }
             recordNoteChange(of, {
               mindId: scope.mindId,
               title: call.summary,
@@ -3114,6 +3186,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             call.blockIds.length > 0 && { blockIds: call.blockIds }),
           ...(call.saved && call.outcome === "done" && { file: call.saved }),
           ...(call.handed && call.outcome === "done" && { handed: call.handed }),
+          ...(call.canvasId && call.outcome === "done" && { canvasId: call.canvasId }),
+          ...(call.canvasVersion &&
+            call.outcome === "done" && { canvasVersion: call.canvasVersion }),
+          ...(call.fileId && call.outcome === "done" && { fileId: call.fileId }),
+          ...(call.fileVersion && call.outcome === "done" && { fileVersion: call.fileVersion }),
         });
       }
       let checkAdvanced = false;

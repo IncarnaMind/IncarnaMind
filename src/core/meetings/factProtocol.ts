@@ -1,5 +1,6 @@
 import { asGenerated } from "../../shared/aiText";
 import { citationNode, type NodeJSON, withCitations } from "../../shared/blockJson";
+import { placeCitationsInBlocks } from "../../shared/citationStop";
 import type { CellAnswer } from "../answers";
 import { fenceClosedBy, fenceOpened } from "../answers/jsonFences";
 import { markdownToBlocks } from "../answers/markdown";
@@ -372,16 +373,18 @@ function checkedBody(
   if (!body || !raw) return "frame";
   const markers = new Set<number>();
   let found = true;
-  const projected = withCitations([raw], (marker) => {
-    markers.add(marker);
-    const receipt = receipts.get(marker);
-    if (receipt?.check !== "found") {
-      found = false;
-      return null;
-    }
-    const { marker: _marker, ...citation } = receipt;
-    return citationNode(citation);
-  });
+  const projected = placeCitationsInBlocks(
+    withCitations([raw], (marker) => {
+      markers.add(marker);
+      const receipt = receipts.get(marker);
+      if (receipt?.check !== "found") {
+        found = false;
+        return null;
+      }
+      const { marker: _marker, ...citation } = receipt;
+      return citationNode(citation);
+    }),
+  ).blocks;
   if (!found) return "citationNotFound";
   if (markers.size !== required.length || required.some((marker) => !markers.has(marker)))
     return "markers";

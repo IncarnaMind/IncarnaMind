@@ -41,6 +41,7 @@ import {
 } from "../shared/meetingHelp";
 import { meetingSummaryModelRoute } from "../shared/meetingSummary";
 import { bibliographyShown } from "../shared/mindBibliography";
+import { mindCheckOf } from "../shared/mindCheck";
 import {
   chosenCitationStyle,
   citationStyleIn,
@@ -66,6 +67,7 @@ import { paperFor } from "../shared/printDocument";
 import {
   cleanStagedProposals,
   decisionsOn,
+  pendingProposals,
   proposalRequestOf,
   resolveProposals,
   restoreRevised,
@@ -116,6 +118,7 @@ import { createAgentSorting } from "./agents/sorting";
 import { withTabFences } from "./agents/tabs";
 import { textTitleOf, wordItemOf } from "./agents/wordFiles";
 import type { AgentReach } from "./agents/workings";
+import { createAiOutputs } from "./aiOutputs";
 import { createAiUse } from "./aiUse";
 import { createAiUseStatement } from "./aiUseStatement";
 import { createAnnotations } from "./annotations";
@@ -125,7 +128,7 @@ import { createChecks } from "./answers/checks";
 import { createDecisionChoice } from "./answers/checks/decisionChoice";
 import { createReplyContent } from "./answers/checks/replyContent";
 import { CLAIM_TIME_LIMIT_MS } from "./answers/checks/runCheck";
-import { checkedSentences, keepsAView } from "./answers/checks/sentences";
+import { checkedSentences, everySentence, keepsAView } from "./answers/checks/sentences";
 import { judgedNow, readingOf } from "./answers/checks/standing";
 import { AFTER_NEW_VERSION_MS } from "./answers/checks/watch";
 import {
@@ -939,6 +942,16 @@ export function createCore(adapters: CoreAdapters): Core {
       if (!result.ok) activity.testFailed(what, result.error.kind);
       return result;
     };
+  let fileHasUncheckedText: (mindId: string) => boolean = () => true;
+  const aiOutputs = createAiOutputs({
+    db,
+    now,
+    newId: () => crypto.randomUUID(),
+    changed: () => {
+      if (!lifetime.signal.aborted) events.emit("aiOutputs.changed", null);
+    },
+    hasUncheckedText: (mindId) => fileHasUncheckedText(mindId),
+  });
   const minds = createMinds(db, now);
   // Pages outside agents publish (#3406), kept with their versions; the host draws them.
   const canvases = createCanvases({
@@ -946,7 +959,10 @@ export function createCore(adapters: CoreAdapters): Core {
     ...(adapters.canvasFiles && { files: adapters.canvasFiles }),
     now,
     newId: () => crypto.randomUUID(),
-    changed: (list) => events.emit("canvases.changed", list),
+    changed: (list) => {
+      events.emit("canvases.changed", list);
+      aiOutputs.notify();
+    },
     markerWords: (cited) => {
       const t: Translate = (key, params) => translate(settings.get().language, key, params);
       const live = new Map(documents.names().map((document) => [document.id, document]));
@@ -1040,6 +1056,7 @@ export function createCore(adapters: CoreAdapters): Core {
   const mindsChanged = () => {
     agentsMindsChanged();
     events.emit("minds.changed", listedMinds());
+    aiOutputs.notify();
   };
   function renameJoinedTranscripts(mind: Mind): void {
     const transcripts = documents.rows().filter((each) => each.meetingMindId === mind.id);
@@ -6906,7 +6923,11 @@ export function createCore(adapters: CoreAdapters): Core {
     dataDir,
     now,
     newId: () => crypto.randomUUID(),
-    addHanded: (id, name, file, kind) => documents.addHanded(id, name, file, kind),
+    addHanded: (id, name, file, kind) => {
+      const added = documents.addHanded(id, name, file, kind);
+      aiOutputs.notify();
+      return added;
+    },
     readAgain: (path) => documents.checkNow(path),
     placeOf: (path) => documents.placeOf(path),
     filedIn: (documentId) => library.folderOfDocument(documentId),
@@ -7258,6 +7279,30 @@ export function createCore(adapters: CoreAdapters): Core {
             : "",
       )
       .join("");
+
+  fileHasUncheckedText = (mindId: string): boolean => {
+    if (lifetime.signal.aborted) return false;
+    try {
+      return content.peek(mindId, (fragment) => {
+        const sentences = everySentence(fragment);
+        if (sentences.length === 0) return false;
+        const run = fragment.doc ? mindCheckOf(fragment.doc) : null;
+        if (run && run.stop === null) {
+          return (
+            (run.unchecked?.length ?? 0) > 0 ||
+            (run.uncheckedBlocks?.length ?? 0) > 0 ||
+            run.unexamined.length > 0
+          );
+        }
+        const marked = checkedSentences(fragment);
+        if (marked.length === 0) return true;
+        const markedElements = new Set(marked.map((each) => each.element));
+        return sentences.some((sentence) => !markedElements.has(sentence.element));
+      });
+    } catch {
+      return false;
+    }
+  };
 
   /**
    * What a handed-over file's check Note shows whoever reaches `reach` (null: the User): its
@@ -8191,6 +8236,30 @@ export function createCore(adapters: CoreAdapters): Core {
     usageEnabled: () => usageData.isSending(),
     onTurnEnded: (fields) => usageData.record({ event: "ai_request_ended", fields }),
     onCheckRun: (fields) => usageData.record({ event: "check_run", fields }),
+    outputs: aiOutputs,
+    noteSnapshot: (mindId) => {
+      try {
+        const raw = content.storedState(mindId);
+        const copy = new Y.Doc();
+        try {
+          Y.applyUpdate(copy, raw);
+          const blocks = copy.getXmlFragment(MIND_CONTENT_FIELD);
+          const isStaged = (ref: { request: string }) => {
+            const made = proposalRequestOf(copy, ref.request);
+            return made?.source === "outside-agent" && made.staging === true;
+          };
+          if (pendingProposals(blocks).some(isStaged)) {
+            resolveProposals(blocks, isStaged, "accept");
+            return Y.encodeStateAsUpdate(copy);
+          }
+          return raw;
+        } finally {
+          copy.destroy();
+        }
+      } catch {
+        return null;
+      }
+    },
     lifetime: lifetime.signal,
     log: adapters.log ?? silentLogger,
     ...(adapters.ownAiQuietMs !== undefined && { quietMs: adapters.ownAiQuietMs }),
@@ -9452,8 +9521,19 @@ export function createCore(adapters: CoreAdapters): Core {
     holdMindCheck: async (input) => checks.holdMindCheck(input),
     waitForCheckDocuments: (input) => checks.waitForCheckDocuments(input),
     findMindClaims: (input) => inFlow("check-mind", () => checks.findMindClaims(input)),
-    checkMind: (input) =>
-      inFlow("check-mind", () => withWholeTableRelease(() => checks.checkMind(input))),
+    checkMind: async (input) => {
+      const result = await inFlow("check-mind", () =>
+        withWholeTableRelease(() => checks.checkMind(input)),
+      );
+      if (
+        !lifetime.signal.aborted &&
+        typeof input?.mindId === "string" &&
+        handedFiles.ofMind(input.mindId)
+      ) {
+        aiOutputs.notify();
+      }
+      return result;
+    },
     libraryListsVersion: async (mindId) => userLibraryVersion(mindId),
     getFigureSchedule: async (mindId) => readFigureSchedule(mindId),
     getFigureScheduleChange: async (mindId, since) => figureScheduleChangeFor(mindId, since),
@@ -11054,6 +11134,8 @@ export function createCore(adapters: CoreAdapters): Core {
     serveCanvas: (host, path) => canvases.served(host, path),
     listAgentRequests: async (mindId) =>
       typeof mindId === "string" ? agents.requestsFor(mindId) : [],
+    listAiOutputs: async () => aiOutputs.list(),
+    readAiOutputNoteSnapshot: async (versionId) => aiOutputs.readNoteSnapshot(versionId),
     getAgentLaunch: (pairingId) => agents.launch(pairingId),
     listAgentActivity: async (pairingId) => agents.activity(pairingId),
     reconcileDocuments: () => documents.linkedFolders.sync(),

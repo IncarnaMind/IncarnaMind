@@ -2162,13 +2162,21 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     await ended();
     expect(saved).toMatch(/Ferry figures\.docx$/);
     const steps = turns.flatMap((turn) => turn.steps ?? []);
-    expect(steps).toContainEqual({
-      kind: "call",
-      tool: "save_as_word",
-      summary: "Ferry figures",
-      done: true,
-      file: { path: saved, name: "Ferry figures.docx" },
-    });
+    expect(steps).toContainEqual(
+      expect.objectContaining({
+        kind: "call",
+        tool: "save_as_word",
+        summary: "Ferry figures",
+        done: true,
+        file: { path: saved, name: "Ferry figures.docx" },
+        fileVersion: 1,
+        handed: expect.objectContaining({
+          kind: "docx",
+          title: "Ferry figures",
+          version: 1,
+        }),
+      }),
+    );
   });
 
   // protects=in a Note's own conversation, with the User at its window, a Word file the default folder can't take asks them where new files go, as Export › Word does, and is saved where they answer (#3751); fails_when=the call gives up without asking, or the file isn't saved where they chose

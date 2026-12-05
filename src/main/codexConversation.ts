@@ -147,7 +147,6 @@ export interface CodexConversation {
   started?(): void;
   signal: AbortSignal;
   maxBytes: number;
-  maxReplyChars: number;
   stallMs: number;
   /** Where what it starts is noted while it runs, for the next start to end after a crash. */
   processes?: string;
@@ -536,7 +535,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       const said = text(item.text);
       if (said.trim() === "") return;
       reply = said;
-      progress?.({ kind: "said", text: said.slice(0, run.maxReplyChars) });
+      progress?.({ kind: "said", text: said });
       return;
     }
     if (item.type === "reasoning") {
@@ -607,11 +606,11 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       turn.status === "completed"
         ? {
             kind: "finished",
-            reply: reply.slice(0, run.maxReplyChars),
+            reply,
             ...(hadBackground && { backgroundStopped: true }),
           }
         : turn.status === "interrupted" && cancelled
-          ? { kind: "finished", reply: reply.slice(0, run.maxReplyChars), endedAtAsk: true }
+          ? { kind: "finished", reply, endedAtAsk: true }
           : {
               kind: "failed",
               reason: failedReason,
@@ -726,7 +725,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
         else if (method === "item/completed") itemCompleted(object(params.item));
         else if (method === "item/agentMessage/delta") {
           const id = text(params.itemId);
-          const said = `${written.get(id) ?? ""}${text(params.delta)}`.slice(0, run.maxReplyChars);
+          const said = `${written.get(id) ?? ""}${text(params.delta)}`;
           written.set(id, said);
           kept.hold(wordsOf(id), Buffer.byteLength(said));
           progress?.({ kind: "said", text: said });
