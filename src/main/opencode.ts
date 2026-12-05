@@ -4,7 +4,8 @@
  * and a live `initialize` handshake before any conversation runs (so older versions never contact
  * port 49374), and reading compiled permissions through `opencode debug agents --standalone`.
  */
-import { homedir } from "node:os";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { OwnAiStatus } from "../core/adapters";
 import { SERVER_KEY } from "../core/agents/clients";
@@ -107,15 +108,17 @@ const OPENCODE_SEALED_DENIED_ACTIONS = [
   "external_directory",
 ] as const;
 
+const OPENCODE_STANDALONE_CONFIG = JSON.stringify({
+  snapshots: false,
+  share: "disabled",
+  update: "disable",
+});
+
 /** Environment for non-conversation OpenCode ACP invocations (probe, session deletion). */
 export const OPENCODE_STANDALONE_ENV: Readonly<Record<string, string>> = {
   OPENCODE_DISABLE_PROJECT_CONFIG: "1",
   OPENCODE_DISABLE_AUTOUPDATE: "1",
-  OPENCODE_CONFIG_CONTENT: JSON.stringify({
-    snapshots: false,
-    share: "disabled",
-    update: "disable",
-  }),
+  OPENCODE_CONFIG_CONTENT: OPENCODE_STANDALONE_CONFIG,
 };
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
@@ -583,74 +586,125 @@ export type OpenCodeVersionResult =
   | { kind: "absent" }
   | { kind: "unsupported"; found?: string };
 
+export interface OpenCodeIsolatedHome {
+  work: string;
+  env: Record<string, string>;
+}
+
+async function withOpenCodeIsolatedHome<T>(
+  scratchRoot: string | undefined,
+  run: (isolated: OpenCodeIsolatedHome) => Promise<T>,
+): Promise<T> {
+  const parent = scratchRoot ?? tmpdir();
+  if (scratchRoot !== undefined) await mkdir(parent, { recursive: true, mode: 0o700 });
+  const root = await mkdtemp(join(parent, `incarnamind-opencode-probe-${process.pid}-`));
+  const work = join(root, "work");
+  const dirs: OpenCodeIsolatedDirs = {
+    home: join(root, "home"),
+    config: join(root, "config"),
+    data: join(root, "data"),
+    state: join(root, "state"),
+    cache: join(root, "cache"),
+  };
+  try {
+    for (const dir of [work, dirs.home, dirs.config, dirs.data, dirs.state, dirs.cache]) {
+      await mkdir(dir, { mode: 0o700 });
+    }
+    return await run({ work, env: openCodeIsolatedCheckEnv(dirs) });
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 3 }).catch(() => {
+      console.warn("Could not remove the temporary folder of an OpenCode status probe.");
+    });
+  }
+}
+
 /**
  * Checks `opencode --version` against `LOWEST_OPENCODE`. Must pass before `opencode acp` is ever
- * invoked so an older binary can never contact port 49374.
+ * invoked so an older binary can never contact port 49374. Runs inside an isolated temporary home
+ * so user config, plugins and MCP servers never load during probing.
  */
 export async function opencodeVersion(
   path: string,
   signal?: AbortSignal,
+  isolated?: OpenCodeIsolatedHome,
+  scratchRoot?: string,
 ): Promise<OpenCodeVersionResult> {
-  const result = await short(path, ["--version"], {
-    env: {
-      OPENCODE_DISABLE_PROJECT_CONFIG: "1",
-      OPENCODE_DISABLE_AUTOUPDATE: "1",
-    },
-    ...(signal && { signal }),
-  });
-  if (result.kind === "absent") return { kind: "absent" };
-  const found = result.kind === "exited" ? result.stdout.match(/\d+\.\d+\.\d+/)?.[0] : undefined;
-  if (result.kind !== "exited" || result.code !== 0 || !found || older(found, LOWEST_OPENCODE)) {
-    return { kind: "unsupported", ...(found !== undefined && { found }) };
-  }
-  return { kind: "ok", version: found };
+  const run = async (home: OpenCodeIsolatedHome): Promise<OpenCodeVersionResult> => {
+    const result = await short(path, ["--version"], {
+      cwd: home.work,
+      env: {
+        ...home.env,
+        OPENCODE_CONFIG_CONTENT: OPENCODE_STANDALONE_CONFIG,
+      },
+      ...(signal && { signal }),
+    });
+    if (result.kind === "absent") return { kind: "absent" };
+    const found = result.kind === "exited" ? result.stdout.match(/\d+\.\d+\.\d+/)?.[0] : undefined;
+    if (result.kind !== "exited" || result.code !== 0 || !found || older(found, LOWEST_OPENCODE)) {
+      return { kind: "unsupported", ...(found !== undefined && { found }) };
+    }
+    return { kind: "ok", version: found };
+  };
+  return isolated ? run(isolated) : withOpenCodeIsolatedHome(scratchRoot, run);
 }
 
 /**
  * Verifies that `opencode acp` is present and answers ACP v1 `initialize` with no model call and
- * no session created. Caller must verify `opencodeVersion(path)` is `>= 2.4.2` first.
+ * no session created, inside an isolated temporary home so user plugins, instructions and MCP
+ * servers cannot load. Caller must verify `opencodeVersion(path)` is `>= 2.4.2` first.
  */
 export function probeOpenCodeAcp(
   path: string,
   signal?: AbortSignal,
   notedProcesses?: string,
+  isolated?: OpenCodeIsolatedHome,
+  scratchRoot?: string,
 ): Promise<boolean> {
-  return probeAcp({
-    agent: "OpenCode",
-    path,
-    args: ["acp"],
-    env: { ...OPENCODE_STANDALONE_ENV },
-    ...(signal && { signal }),
-    ...(notedProcesses && { notedProcesses }),
-  });
+  const run = (home: OpenCodeIsolatedHome) =>
+    probeAcp({
+      agent: "OpenCode",
+      path,
+      args: ["acp"],
+      cwd: home.work,
+      env: {
+        ...home.env,
+        OPENCODE_CONFIG_CONTENT: OPENCODE_STANDALONE_CONFIG,
+      },
+      ...(signal && { signal }),
+      ...(notedProcesses && { notedProcesses }),
+    });
+  return isolated ? run(isolated) : withOpenCodeIsolatedHome(scratchRoot, run);
 }
 
 /**
- * Whether OpenCode can run a Note's conversation here: `--version >= 2.4.2` and `opencode acp`
- * completing the ACP v1 `initialize` handshake. Anything else returns `unsupported` so the request
- * falls back to IncarnaMind's Tools only (link/clipboard handoff).
+ * Whether OpenCode can run here: `--version >= 2.4.2` and `opencode acp` completing the ACP v1
+ * `initialize` handshake inside an isolated temporary home. Anything else returns `unsupported` so
+ * the request falls back to IncarnaMind's Tools only (link/clipboard handoff).
  */
 export async function opencodeStatus(
   path: string,
   signal?: AbortSignal,
   notedProcesses?: string,
+  scratchRoot?: string,
 ): Promise<{ status: OwnAiStatus; version?: string }> {
-  const version = await opencodeVersion(path, signal);
-  if (version.kind === "absent") return { status: { kind: "missing" } };
-  if (version.kind === "unsupported") {
-    console.info(
-      `OpenCode ${version.found ?? "(no version)"} runs no conversation here (needs ${LOWEST_OPENCODE} or later).`,
-    );
-    if (version.found !== undefined && older(version.found, LOWEST_OPENCODE)) {
-      return { status: { kind: "too-old", found: version.found, lowest: LOWEST_OPENCODE } };
+  return withOpenCodeIsolatedHome(scratchRoot, async (isolated) => {
+    const version = await opencodeVersion(path, signal, isolated);
+    if (version.kind === "absent") return { status: { kind: "missing" } };
+    if (version.kind === "unsupported") {
+      console.info(
+        `OpenCode ${version.found ?? "(no version)"} runs no conversation here (needs ${LOWEST_OPENCODE} or later).`,
+      );
+      if (version.found !== undefined && older(version.found, LOWEST_OPENCODE)) {
+        return { status: { kind: "too-old", found: version.found, lowest: LOWEST_OPENCODE } };
+      }
+      return { status: { kind: "unsupported" } };
     }
-    return { status: { kind: "unsupported" } };
-  }
-  if (!(await probeOpenCodeAcp(path, signal, notedProcesses))) {
-    console.info(`OpenCode ${version.version} has no working ACP server here.`);
-    return { status: { kind: "unsupported" } };
-  }
-  return { status: { kind: "ready" }, version: version.version };
+    if (!(await probeOpenCodeAcp(path, signal, notedProcesses, isolated))) {
+      console.info(`OpenCode ${version.version} has no working ACP server here.`);
+      return { status: { kind: "unsupported" } };
+    }
+    return { status: { kind: "ready" }, version: version.version };
+  });
 }
 
 const isEffect = (value: unknown): value is OpenCodePermissionEffect =>

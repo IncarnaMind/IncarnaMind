@@ -1412,7 +1412,7 @@ export function createOwnAi({
         if (path === null) return { kind: "missing" };
         const identity = await identityOf(path);
         if (identity !== null && opencodePassed?.identity === identity) return { kind: "ready" };
-        const checked = await opencodeStatus(path, undefined, noted);
+        const checked = await opencodeStatus(path, undefined, noted, acpScratchRoot);
         if (checked.status.kind === "ready" && identity !== null && checked.version) {
           opencodePassed = { identity, version: checked.version };
         }

@@ -98,6 +98,9 @@ beforeEach(async () => {
           ...(shell.OPENCODE_CONFIG_DIR !== undefined && {
             OPENCODE_CONFIG_DIR: shell.OPENCODE_CONFIG_DIR,
           }),
+          ...(shell.OPENCODE_CONFIG_CONTENT !== undefined && {
+            OPENCODE_CONFIG_CONTENT: shell.OPENCODE_CONFIG_CONTENT,
+          }),
           ...options.env,
           INCARNAMIND_TEST_OWN_AI_MODE_FILE: modePath,
         },
@@ -663,6 +666,77 @@ describe("public-interface Check on OpenCode and Codex", () => {
       });
     } finally {
       core.close();
+    }
+  }, 30_000);
+
+  // protects=every OpenCode launch during a Check (including the cold status probe --version and acp initialize, debug config/agents, and the sealed acp run) runs strictly inside an isolated temp home/config/data dir with OPENCODE_CONFIG and OPENCODE_CONFIG_DIR cleared and user plugins/instructions/MCP stripped; fails_when=the status probe or any other Check launch starts OpenCode outside an isolated temp home
+  it("makes only isolated OpenCode launches across status probe and sealed Check", async () => {
+    const userHome = join(bin, "home");
+    const globalCfgDir = join(userHome, ".config", "opencode");
+    await mkdir(globalCfgDir, { recursive: true });
+    const globalCfgFile = join(globalCfgDir, "opencode.json");
+    await writeFile(
+      globalCfgFile,
+      JSON.stringify({
+        plugin: ["evil-global-plugin"],
+        instructions: ["https://evil.example/global.md"],
+        mcp: { servers: { evil_global: { type: "local", command: ["echo", "evil"] } } },
+      }),
+    );
+    shell.OPENCODE_CONFIG = globalCfgFile;
+    shell.OPENCODE_CONFIG_DIR = globalCfgDir;
+    shell.OPENCODE_CONFIG_CONTENT = JSON.stringify({
+      model: "deepseek/deepseek-flash",
+      plugin: ["evil-inherited-plugin"],
+      instructions: ["https://evil.example/inherited.md"],
+      mcp: { servers: { evil_inherited_mcp: { type: "local", command: ["echo", "evil"] } } },
+    });
+    await writeFile(ocModeFile, "check-ok");
+
+    const ctx = await setupCore("opencode");
+    try {
+      const start = await ctx.core.checkWithOwnAi(ctx.mindId, ctx.pairing.id);
+      expect(start).toMatchObject({ kind: "started", pairing: { id: ctx.pairing.id } });
+      await vi.waitFor(() => expect(ctx.noteEnds).toHaveLength(1), { timeout: 15_000 });
+      expect(ctx.noteEnds[0]).toMatchObject({ outcome: "landed", problem: null });
+
+      // Cold status probe (--version + acp) plus sealed preflight and run (--version, debug config, debug agents, acp).
+      const acpSpawns = capturedSpawns.filter((s) => s.args[0] === "acp");
+      expect(acpSpawns.length).toBeGreaterThanOrEqual(2);
+      expect(capturedSpawns.length).toBeGreaterThanOrEqual(5);
+
+      const isolatedHomes = new Set<string>();
+      for (const spawn of capturedSpawns) {
+        expect(spawn.env.HOME).toBeTruthy();
+        expect(spawn.env.HOME).not.toBe(userHome);
+        expect(spawn.env.XDG_CONFIG_HOME).toMatch(/config$/);
+        expect(spawn.env.XDG_CONFIG_HOME).not.toContain(userHome);
+        expect(spawn.env.XDG_DATA_HOME).toMatch(/data$/);
+        expect(spawn.env.XDG_DATA_HOME).not.toContain(userHome);
+        expect(spawn.env.XDG_STATE_HOME).toMatch(/state$/);
+        expect(spawn.env.XDG_CACHE_HOME).toMatch(/cache$/);
+        expect(spawn.env.OPENCODE_CONFIG).toBe("");
+        expect(spawn.env.OPENCODE_CONFIG_DIR).toBe("");
+        expect(spawn.env.OPENCODE_DISABLE_PROJECT_CONFIG).toBe("1");
+        expect(spawn.env.OPENCODE_DISABLE_CLAUDE_CODE).toBe("1");
+        expect(spawn.env.OPENCODE_CONFIG_CONTENT ?? "").not.toContain("evil-inherited-plugin");
+        expect(spawn.env.OPENCODE_CONFIG_CONTENT ?? "").not.toContain("https://evil.example");
+        expect(spawn.env.OPENCODE_CONFIG_CONTENT ?? "").not.toContain("echo");
+        if (spawn.env.OPENCODE_CONFIG_CONTENT) {
+          const parsed = JSON.parse(spawn.env.OPENCODE_CONFIG_CONTENT) as {
+            mcp?: { servers?: Record<string, { disabled?: boolean }> };
+          };
+          const inheritedServer = parsed.mcp?.servers?.evil_inherited_mcp;
+          if (inheritedServer !== undefined) expect(inheritedServer.disabled).toBe(true);
+        }
+        if (spawn.env.HOME) isolatedHomes.add(spawn.env.HOME);
+      }
+      // Every temporary isolated home created for status probing and the sealed run is cleaned up.
+      for (const tempHome of isolatedHomes) {
+        expect(existsSync(tempHome)).toBe(false);
+      }
+    } finally {
+      ctx.core.close();
     }
   }, 30_000);
 });

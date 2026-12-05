@@ -338,11 +338,6 @@ async function prepareOpenCodeSealedCheck(
     return { kind: "failed", reason: "bad-config" };
   }
 
-  const version = await opencodeVersion(run.path, run.signal);
-  if (version.kind !== "ok") {
-    return { kind: "failed", reason: "check-unsupported" };
-  }
-
   const scratchParent = run.scratchRoot ?? tmpdir();
   if (run.scratchRoot !== undefined) await mkdir(scratchParent, { recursive: true, mode: 0o700 });
   const scratch = await mkdtemp(join(scratchParent, `${RUN_FOLDER_PREFIX}${process.pid}-`));
@@ -372,6 +367,11 @@ async function prepareOpenCodeSealedCheck(
       await mkdir(dir, { mode: 0o700 });
     }
     const isolatedEnv = openCodeIsolatedCheckEnv(isolatedDirs);
+    const version = await opencodeVersion(run.path, run.signal, { work, env: isolatedEnv });
+    if (version.kind !== "ok") {
+      await cleanup();
+      return { kind: "failed", reason: "check-unsupported" };
+    }
     const scratchReal = await realPathOf(scratch);
     const allowedRoots = scratchReal === scratch ? [scratch] : [scratch, scratchReal];
     const instructionsFile = join(scratch, "instructions.md");
@@ -486,7 +486,6 @@ export const OPENCODE_SEALED_CHECK_PROGRAM: AcpSealedCheckProgram = {
   classifyError: classifyOpenCodeError,
   isMissingSession: isMissingOpenCodeSession,
   prepareCheck: prepareOpenCodeSealedCheck,
-  deleteSessions: deleteOpenCodeSessions,
 };
 
 /** Runs a sealed background Check on the User's own OpenCode over ACP v1 (`>= 2.4.2`). */
