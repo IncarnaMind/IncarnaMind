@@ -154,6 +154,34 @@ describe("MeetingSummarySetting", () => {
     expect(byTestId("meeting-summary-consent")).toBeNull();
     expect((byTestId("meeting-summary-route") as HTMLSelectElement).value).toBe(codex.id);
   });
+
+  test("keeps pending summary disclosure open when AI for meeting notes changes while summary is Off", async () => {
+    const codex = pairing("codex-id", "Codex", "codex");
+    const claude = pairing("claude-id", "Claude Code", "claude-code");
+    mockState.agents = [codex, claude];
+    mockState.meetingSummaryRoute = null;
+    mockState.meetingNotesAgentId = null;
+
+    await act(async () => {
+      root?.render(createElement(MeetingSummarySetting));
+    });
+    const select = byTestId("meeting-summary-route") as HTMLSelectElement;
+    await act(async () => {
+      for (const option of select.querySelectorAll("option")) {
+        (option as HTMLOptionElement).selected = option.getAttribute("value") === claude.id;
+      }
+      select.dispatchEvent(new window.Event("change", { bubbles: true }));
+    });
+    expect(byTestId("meeting-summary-consent")).not.toBeNull();
+    expect(select.value).toBe(claude.id);
+
+    mockState.meetingNotesAgentId = codex.id;
+    await act(async () => {
+      root?.render(createElement(MeetingSummarySetting));
+    });
+    expect(byTestId("meeting-summary-consent")).not.toBeNull();
+    expect((byTestId("meeting-summary-route") as HTMLSelectElement).value).toBe(claude.id);
+  });
 });
 
 describe("MeetingNotesAgentSetting", () => {

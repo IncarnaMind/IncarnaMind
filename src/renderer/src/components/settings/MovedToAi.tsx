@@ -5,7 +5,6 @@ import { useAppStore } from "../../store";
 import { ChevronRightLineIcon } from "../icons";
 import { SettingsGroup, SettingsRowAction, SettingsSection } from "./SettingsGroup";
 
-/** Where a setting that moved to Settings › AI used to be: its name, optional current value, and a link to it there. */
 export function MovedToAi({
   testId,
   title,

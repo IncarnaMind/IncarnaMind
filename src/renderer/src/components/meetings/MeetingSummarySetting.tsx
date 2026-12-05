@@ -25,27 +25,17 @@ export function MeetingSummarySetting() {
   const openSettings = useAppStore((state) => state.openSettings);
   const readiness = useAppStore((state) => state.chatReadiness);
   const nameOf = useModelNames();
-  const savedNotesAgentId = notesAgentId ?? null;
+  const savedGrant = selected === "" ? "" : `${selected}:${notesAgentId ?? ""}`;
   const [pendingState, setPendingState] = useState<{
     route: string;
-    savedSelected: string;
-    savedNotesAgentId: string | null;
+    savedGrant: string;
   } | null>(null);
   const pendingRoute =
-    pendingState &&
-    pendingState.savedSelected === selected &&
-    pendingState.savedNotesAgentId === savedNotesAgentId
-      ? pendingState.route
-      : null;
+    pendingState && pendingState.savedGrant === savedGrant ? pendingState.route : null;
 
   useEffect(() => {
-    setPendingState((current) =>
-      current &&
-      (current.savedSelected !== selected || current.savedNotesAgentId !== savedNotesAgentId)
-        ? null
-        : current,
-    );
-  }, [selected, savedNotesAgentId]);
+    setPendingState((current) => (current && current.savedGrant !== savedGrant ? null : current));
+  }, [savedGrant]);
 
   const builtIn =
     readiness?.ready && readiness.consent !== "needed"
@@ -116,7 +106,7 @@ export function MeetingSummarySetting() {
       return;
     }
     if (options.some((opt) => opt.route === value)) {
-      setPendingState({ route: value, savedSelected: selected, savedNotesAgentId });
+      setPendingState({ route: value, savedGrant });
     }
   };
 
