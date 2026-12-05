@@ -47,6 +47,7 @@ import {
 import { CHANGE_CHARS, givenChange } from "../../shared/claimChange";
 import type { PartVerdictWord } from "../../shared/claimReason";
 import { formatFullDateTime } from "../../shared/dates";
+import { MAX_DOCUMENT_NAME_LENGTH } from "../../shared/documentNames";
 import { gap, unitsOf } from "../../shared/i18n/join";
 import type { MessageKey, MessageParams } from "../../shared/i18n/types";
 import {
@@ -1213,6 +1214,8 @@ export interface AgentAccess {
   readonly resultBound?: ResultBound;
   /** The bound of a part of many Documents' text for the connected AI program (#3970). */
   readonly partBound?: ResultBound;
+  /** Tools advertised on `tools/list` for this connection when narrower than all Tools (#4043). */
+  readonly allowedTools?: readonly AgentToolName[];
   /**
    * The Folder a Note is in as the request from its conversation names it, with the parts its
    * Documents' whole text is read in, counted now for `cited`; null for a Folder not reached.
@@ -1685,6 +1688,8 @@ export interface AgentAccessDeps {
   documentsNamed(
     documentIds: readonly string[],
   ): { id: string; name: string; kind: string; notRead?: string }[];
+  /** Exact stored filenames for unrenamed non-web Documents in `documentIds` (#4043). */
+  documentFileNames?(documentIds: readonly string[]): ReadonlyMap<string, string>;
   /** Live non-missing Documents among `documentIds` with unread visible parts, in one query (#3962). */
   unreadPartial?(documentIds?: readonly string[]): { id: string; name: string; notRead: string }[];
   /** The Documents among `documentIds` with no Passages to read, in that order (#3970). */
@@ -1819,7 +1824,7 @@ export interface AgentAccessDeps {
    * The connected AI program's bound of a part of many Documents (#3970), else `resultBound`'s;
    * `started`: IncarnaMind started the program for a Note's conversation.
    */
-  partBound?(pairingId: string, started: boolean): ResultBound;
+  partBound?(pairingId: string, started: boolean, startedVersion?: string | null): ResultBound;
   /**
    * By pairing and handle, the plans counted for the requests the app hands over from a Note, which
    * the run's own connection reads with (#3970).
@@ -2986,7 +2991,12 @@ export function createAgentAccess(
   );
   const deps: AgentAccessDeps = { ...reach, lent };
   const bound = deps.resultBound?.(pairingId) ?? DEFAULT_RESULT_BOUND;
-  const partBound = deps.partBound?.(pairingId, grant?.kind === "conversation") ?? bound;
+  const currentPartBound = () =>
+    deps.partBound?.(
+      pairingId,
+      grant?.kind === "conversation",
+      grant?.kind === "conversation" ? grant.programVersion?.() : undefined,
+    ) ?? bound;
   const resultFits = (value: object) => resultFitsBound(value, bound);
   const fitWhile = <R extends object>(total: number, build: (count: number) => R) =>
     fitWhileBound(total, build, bound);
@@ -3436,7 +3446,13 @@ export function createAgentAccess(
       if (grant && !grant.tools.includes(tool)) {
         throw new AgentRefusedError(
           "invalid",
-          t(grant.kind === "check" ? "agents.problem.checkRun" : "agents.problem.runNoPath"),
+          t(
+            grant.kind === "check"
+              ? "agents.problem.checkRun"
+              : tool === "read_request"
+                ? "agents.problem.conversationNoReadRequest"
+                : "agents.problem.runNoPath",
+          ),
         );
       }
       pairing = deps.admit(pairingId);
@@ -4186,6 +4202,82 @@ export function createAgentAccess(
     };
   };
 
+  const DOCUMENT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const MAX_NAME_CANDIDATES = 20;
+
+  type NamedReadable = { id: string; name: string; fileName?: string };
+
+  /** Validates a Document id or exact name without trimming surrounding spaces (#4043). */
+  const rawDocumentRef = (value: unknown, what: string): string => {
+    if (typeof value !== "string" || value.trim() === "") {
+      throw new AgentRefusedError("invalid", `${what} must be text.`);
+    }
+    if (value.length > MAX_DOCUMENT_NAME_LENGTH) {
+      throw new AgentRefusedError(
+        "invalid",
+        `${what} is longer than ${MAX_DOCUMENT_NAME_LENGTH} characters.`,
+      );
+    }
+    return value;
+  };
+
+  const formatNameCandidates = (docs: readonly NamedReadable[]): string => {
+    const shown = docs
+      .slice(0, MAX_NAME_CANDIDATES)
+      .map((doc) => `“${clipLabel(doc.name)}” (${doc.id})`);
+    const joined = shown.join(", ");
+    const extra = docs.length - shown.length;
+    if (extra <= 0) return joined;
+    return t(extra === 1 ? "agents.read.moreCandidates.one" : "agents.read.moreCandidates.other", {
+      candidates: joined,
+      count: extra,
+    });
+  };
+
+  /**
+   * Resolves a `read_passages` Document reference (#4043): UUIDs are strictly ids (never matched
+   * as names), existing non-UUID ids in `reach` keep working, and any other string is looked up by
+   * exact stored name (case and surrounding spaces preserved) among readable Documents in `reach`.
+   */
+  const resolveDocumentRef = (
+    raw: string,
+    reach: ReadonlySet<string>,
+    cache?: { docs?: NamedReadable[] },
+  ): string => {
+    if (DOCUMENT_UUID.test(raw)) {
+      if (reach.has(raw)) return raw;
+      throw new NotReachedError(t("agents.problem.not-found"));
+    }
+    if (reach.has(raw)) return raw;
+    let readable = cache?.docs;
+    if (!readable) {
+      const ids = [...reach];
+      const files = deps.documentFileNames?.(ids);
+      readable = deps
+        .documentsNamed(ids)
+        .map((doc) => ({ id: doc.id, name: doc.name, fileName: files?.get(doc.id) }))
+        .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+      if (cache) cache.docs = readable;
+    }
+    const matches = readable.filter((doc) => doc.name === raw || doc.fileName === raw);
+    if (matches.length === 1 && matches[0]) return matches[0].id;
+    if (matches.length > 1) {
+      throw new AgentRefusedError(
+        "invalid",
+        t("agents.read.ambiguousName", {
+          count: matches.length,
+          candidates: formatNameCandidates(matches),
+        }),
+        matches.slice(0, MAX_NAME_CANDIDATES).map((doc) => doc.id),
+      );
+    }
+    if (readable.length === 0) throw new NotReachedError(t("agents.problem.not-found"));
+    throw new NotReachedError(
+      t("agents.read.unknownName", { candidates: formatNameCandidates(readable) }),
+      readable.slice(0, MAX_NAME_CANDIDATES).map((doc) => doc.id),
+    );
+  };
+
   /** The first part of a Document the pairing reaches. */
   const readStart = async (
     pairing: AdmittedPairing,
@@ -4193,8 +4285,7 @@ export function createAgentAccess(
     given: unknown,
     cited: boolean,
   ): Promise<AgentReadResult> => {
-    const documentId = text(given, "passageId or documentId", 200);
-    if (!reach.has(documentId)) throw new NotReachedError(t("agents.problem.not-found"));
+    const documentId = resolveDocumentRef(rawDocumentRef(given, "passageId or documentId"), reach);
     const refresh = deps.refreshLiveTranscripts([documentId]);
     if (refresh) {
       await refresh;
@@ -4441,7 +4532,7 @@ export function createAgentAccess(
       ...(unread !== null && { unread }),
     });
     const framed = sizesAdded([frame, notReadRoom(partialFor(documentIds))]);
-    const plan = planParts(weighed, framed, partBound);
+    const plan = planParts(weighed, framed, currentPartBound());
     const spans = new Map<string, PartRange>();
     plan.forEach((inPart, at) => {
       for (const { documentId } of inPart) {
@@ -4557,7 +4648,8 @@ export function createAgentAccess(
     let shown = 0;
     let held = 0;
     let from = after + 1;
-    const room = () => shown <= partBound.bytes && held <= MAX_TAIL_PARTS * partBound.bytes;
+    const limit = currentPartBound();
+    const room = () => shown <= limit.bytes && held <= MAX_TAIL_PARTS * limit.bytes;
     while (room()) {
       const batch = deps.passagesBetween(documentId, from, from + TAIL_BATCH - 1);
       if (batch.length === 0) return { tail };
@@ -4696,14 +4788,29 @@ export function createAgentAccess(
     // another reader's count of the same Documents, would drop or repeat text unsaid (#3970).
     const named = input.plan === undefined ? undefined : text(input.plan, "plan", 40);
     let kept = named === undefined ? undefined : planNamed(named);
+    const nameCache: { docs?: NamedReadable[] } = {};
+    const resolveInPart = (raw: string): string =>
+      DOCUMENT_UUID.test(raw) || reach.has(raw) || kept?.names.has(raw)
+        ? raw
+        : resolveDocumentRef(raw, reach, nameCache);
     let given: PartsAsked | undefined =
       input.folderId !== undefined
         ? { folderId: text(input.folderId, "folderId", 200) }
         : input.documentIds !== undefined
-          ? { documentIds: idsAsked(input.documentIds) }
+          ? {
+              documentIds: [
+                ...new Set(
+                  idsAsked(input.documentIds).map((each) =>
+                    resolveInPart(rawDocumentRef(each, "documentIds")),
+                  ),
+                ),
+              ],
+            }
           : undefined;
     const explicitOne =
-      input.documentId === undefined ? undefined : text(input.documentId, "documentId", 200);
+      input.documentId === undefined
+        ? undefined
+        : resolveInPart(rawDocumentRef(input.documentId, "documentId"));
     if (explicitOne !== undefined) {
       if (given !== undefined) {
         if ("folderId" in given && !reachedFolders(deps, pairing).has(given.folderId)) {
@@ -5002,7 +5109,7 @@ export function createAgentAccess(
         ...unreadField,
       };
     };
-    const { count } = fitWhileBound(total, (taken) => build(taken, true), partBound);
+    const { count } = fitWhileBound(total, (taken) => build(taken, true), currentPartBound());
     const folder =
       "folderId" in asked
         ? {
@@ -9536,7 +9643,10 @@ export function createAgentAccess(
 
   return {
     resultBound: bound,
-    partBound,
+    get partBound() {
+      return currentPartBound();
+    },
+    ...(grant?.kind === "conversation" && { allowedTools: grant.tools }),
     searchPhrases(input, signal) {
       const given: unknown = input?.phrases;
       const summary = Array.isArray(given)
@@ -9562,7 +9672,7 @@ export function createAgentAccess(
         );
         return {
           result,
-          bound: partBound,
+          bound: currentPartBound(),
           count: passages,
           documentIds: [...named.documentIds],
           ...(disclosedDocumentIds.length > 0 && { disclosedDocumentIds }),

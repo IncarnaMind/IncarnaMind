@@ -990,6 +990,12 @@ export const en = {
   "editor.picture.pastedAsText": "Pasted the text; a picture with it wasn’t added.",
   "editor.picture.open": "Open picture",
   "editor.picture.openKeywords": "full size zoom enlarge lightbox 大图 放大 查看",
+  "editor.picture.resize": "Resize picture",
+  "editor.picture.larger": "Make picture larger",
+  "editor.picture.smaller": "Make picture smaller",
+  "editor.picture.fitWidth": "Fit picture to text",
+  "editor.picture.actualSize": "Reset picture size",
+  "editor.picture.resizeKeywords": "resize width height scale size 缩放 调整大小 宽度",
   "pictureViewer.count": "{at} of {total}",
   "pictureViewer.copy": "Copy",
   "pictureViewer.save": "Save picture…",
@@ -1020,6 +1026,13 @@ export const en = {
   "editor.block.delete": "Delete",
   "block.delete.command": "Delete the Block the cursor is in",
   "editor.table.menu": "Table options",
+  "editor.table.insert": "Insert table…",
+  "editor.table.insertKeywords": "grid columns rows 表格 行 列",
+  "editor.table.pickSize": "Choose table size",
+  "editor.table.sizeOneRowOneCol": "1 row × 1 column",
+  "editor.table.sizeOneRow": "1 row × {columns} columns",
+  "editor.table.sizeOneCol": "{rows} rows × 1 column",
+  "editor.table.size": "{rows} rows × {columns} columns",
   "editor.table.rowAbove": "Insert row above",
   "editor.table.rowBelow": "Insert row below",
   "editor.table.columnLeft": "Insert column left",
@@ -9060,6 +9073,12 @@ export const en = {
     "documentId names one Document, and folderId or documentIds names others with it: send read_passages with documentId and part to read that one, or with folderId or documentIds and part, and no documentId, to read them all.",
   "agents.read.partOfWhat":
     "part is a part of what folderId, documentIds or documentId names: send read_passages with one of them and part.",
+  "agents.read.ambiguousName":
+    "More than one readable Document has that exact name ({count}). Pass the id you want: {candidates}.",
+  "agents.read.unknownName":
+    "No readable Document matches that exact name. Readable Documents: {candidates}.",
+  "agents.read.moreCandidates.one": "{candidates}, and 1 more (call list_minds to browse)",
+  "agents.read.moreCandidates.other": "{candidates}, and {count} more (call list_minds to browse)",
   "agents.read.notInPart":
     "Part {part} of plan {plan} holds none of “{document}”: it is in {parts}.",
   "agents.read.alone.other":
@@ -9117,6 +9136,8 @@ export const en = {
     "This check cites only passages of the Folders shared with this agent, never a file by its path: give each quote the passageId that search or read_passages gave its passage.",
   "agents.problem.runNoPath":
     "In this run IncarnaMind opens a file by its path only for hand_over_file. Use the Documents and notes shared with this agent.",
+  "agents.problem.conversationNoReadRequest":
+    "This conversation already has the User’s request, so read_request isn’t available here.",
   "agents.problem.read-only":
     "This agent may only read. To let it write new notes and propose changes to your notes, allow it in Settings → AI.",
   "agents.problem.changed":
