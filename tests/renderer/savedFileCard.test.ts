@@ -1,7 +1,7 @@
 /**
- * The card of a Word file the User's AI saved (#3751): Open and Show in Finder, each press saying
- * why it didn't work under the card, as Export's saved line does. Only the newest press's problem
- * shows: an older one that fails late never puts its line under a newer one's.
+ * The card of a file the User's AI saved or handed over (#3751, #3653): unified action order
+ * across every file card (Open, then quiet outlined Check when unchecked text exists, then
+ * Show in Finder/folder inside its menu). Only the newest press's problem shows under the card.
  */
 import { DOMParser } from "linkedom";
 import { act, type ComponentType, createElement } from "react";
@@ -20,7 +20,11 @@ function held() {
 }
 
 /** The card in a DOM with no layout, the system's Open and Show answered as each test says. */
-async function mounted(open: () => Promise<void>, show: () => Promise<void>) {
+async function mounted(
+  open: () => Promise<void>,
+  show: () => Promise<void>,
+  showDocument: (documentId: string) => Promise<void> = () => Promise.resolve(),
+) {
   const document = new DOMParser().parseFromString(
     "<html><head></head><body></body></html>",
     "text/html",
@@ -31,11 +35,27 @@ async function mounted(open: () => Promise<void>, show: () => Promise<void>) {
   );
   const window = Object.assign(document.defaultView, {
     incarnamind: bridge,
-    incarnamindFiles: { openSavedFile: open, showSavedFile: show },
+    incarnamindFiles: {
+      openSavedFile: open,
+      showSavedFile: show,
+      showDocumentInFolder: showDocument,
+    },
+    reportError: () => undefined,
+    matchMedia: () => ({ matches: true }),
   });
   for (const [key, value] of Object.entries({
     document,
     window,
+    HTMLElement: window.HTMLElement,
+    Element: window.Element,
+    Event: window.Event,
+    Node: window.Node,
+    MutationObserver: window.MutationObserver,
+    requestAnimationFrame: (run: () => void) => {
+      run();
+      return 0;
+    },
+    cancelAnimationFrame: () => undefined,
     navigator: { platform: "MacIntel" },
     IS_REACT_ACT_ENVIRONMENT: true,
   })) {
@@ -79,6 +99,22 @@ async function mounted(open: () => Promise<void>, show: () => Promise<void>) {
     act(async () => {
       (container.querySelector(`[data-testid="${testId}"]`) as HTMLButtonElement | null)?.click();
     });
+  const openMenu = () =>
+    act(async () => {
+      const menu = container.querySelector('[data-testid="note-column-saved-menu"]');
+      if (!menu) return;
+      Object.assign(menu, {
+        hidePopover: () => undefined,
+        showPopover: () => undefined,
+        matches: () => false,
+      });
+      const ev = Object.assign(new window.Event("beforetoggle"), { newState: "open" });
+      menu.dispatchEvent(ev);
+    });
+  const showFromMenu = async () => {
+    await openMenu();
+    await press("note-column-saved-show");
+  };
   return {
     container,
     SavedFileCard,
@@ -88,7 +124,8 @@ async function mounted(open: () => Promise<void>, show: () => Promise<void>) {
     openDocument,
     openMind,
     open: () => press("note-column-saved-open"),
-    show: () => press("note-column-saved-show"),
+    openMenu,
+    show: showFromMenu,
     check: () => press("note-column-saved-check"),
     problem: () =>
       container.querySelector('[data-testid="note-column-saved-problem"]')?.textContent ?? null,
@@ -98,7 +135,7 @@ async function mounted(open: () => Promise<void>, show: () => Promise<void>) {
   };
 }
 
-describe("the card of a Word file the User's AI saved", () => {
+describe("the card of a file the User's AI saved or handed over", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.resetModules();
@@ -135,11 +172,13 @@ describe("the card of a Word file the User's AI saved", () => {
     await card.unmount();
   });
 
-  // protects=a handed-over file with a check Note renders its real kind icon and label, primary Check button with tick, outlined Open button, and accessible names carrying the file's title in EN and zh-CN (#3653); fails_when=kind is hardcoded to docx, Check lacks primary styling/tick, or buttons omit the file name from their accessible names
-  test("handed-over file with mindId renders real kind, primary Check and Open with accessible names, and shows User why when present", async () => {
+  // protects=a handed-over file with unchecked text renders real kind icon/label, Open then Check then menu (with Show in Finder) in order, accessible names in EN and zh-CN, and shows User why when present (#3653); fails_when=actions differ in order, Check lacks tick/class, or Show in Finder is missing from the menu
+  test("handed-over file with unchecked mindId renders real kind, Open -> Check -> More menu with Show in Finder, and User why", async () => {
+    const showDocument = vi.fn(async () => undefined);
     const card = await mounted(
       () => Promise.resolve(),
       () => Promise.resolve(),
+      showDocument,
     );
     card.useAppStore.setState({
       documents: [{ id: "doc-deck", name: "Board review" }] as never,
@@ -165,6 +204,16 @@ describe("the card of a Word file the User's AI saved", () => {
     expect(
       card.container.querySelector('[data-testid="note-column-saved-kind"]')?.textContent,
     ).toBe("PowerPoint");
+
+    const actionButtons = [
+      ...card.container.querySelectorAll(".note-column-saved-actions > button"),
+    ].map((el) => el.getAttribute("data-testid"));
+    expect(actionButtons).toEqual([
+      "note-column-saved-open",
+      "note-column-saved-check",
+      "note-column-saved-more",
+    ]);
+
     const openBtn = card.container.querySelector('[data-testid="note-column-saved-open"]');
     const checkBtn = card.container.querySelector('[data-testid="note-column-saved-check"]');
     expect(openBtn?.textContent).toBe("Open");
@@ -173,8 +222,11 @@ describe("the card of a Word file the User's AI saved", () => {
     expect(checkBtn?.getAttribute("aria-label")).toBe("Check “Board review”");
     expect(checkBtn?.className).toContain("note-column-saved-check");
     expect(checkBtn?.querySelector("svg")).not.toBeNull();
-    expect(card.container.querySelector('[data-testid="note-column-saved-show"]')).toBeNull();
     expect(card.why()).toBeNull();
+
+    // Show in Finder is inside the More menu and calls showDocumentInFolder for handed files.
+    await card.show();
+    expect(showDocument).toHaveBeenCalledWith("doc-deck");
 
     // User-facing why shows even when mindId is non-null (e.g. local-mode, no-documents, failed).
     const localWhy = "Not checked: “Keep everything on this computer” is on.";
@@ -221,31 +273,35 @@ describe("the card of a Word file the User's AI saved", () => {
     await card.unmount();
   });
 
-  // protects=a save_as_word card strips its .docx extension and renders Show in Finder as an icon button with tooltip and accessible name in EN and zh-CN (#3653); fails_when=.docx still shows on the card title or Show in Finder renders visible text or lacks tooltip/aria-label
-  test("strips .docx extension and renders Show in Finder as an icon button with tooltip and accessible name", async () => {
-    const card = await mounted(
-      () => Promise.resolve(),
-      () => Promise.resolve(),
-    );
+  // protects=a save_as_word card strips its .docx extension and puts Show in Finder inside its More menu in EN and zh-CN, matching every other file card (#3653); fails_when=.docx still shows on the card title or Show in Finder is missing from the menu
+  test("strips .docx extension and puts Show in Finder inside the card menu in EN and zh-CN", async () => {
+    const show = vi.fn(async () => undefined);
+    const card = await mounted(() => Promise.resolve(), show);
     expect(card.container.querySelector(".note-column-made-title")?.textContent).toBe(
       "Harbour brief",
     );
     const openBtn = card.container.querySelector('[data-testid="note-column-saved-open"]');
-    const showBtn = card.container.querySelector('[data-testid="note-column-saved-show"]');
+    const moreBtn = card.container.querySelector('[data-testid="note-column-saved-more"]');
     expect(openBtn?.getAttribute("aria-label")).toBe("Open “Harbour brief”");
-    expect(showBtn?.textContent).toBe("");
-    expect(showBtn?.querySelector("svg")).not.toBeNull();
-    expect(showBtn?.getAttribute("title")).toBe("Show in Finder");
-    expect(showBtn?.getAttribute("aria-label")).toBe("Show “Harbour brief” in Finder");
+    expect(moreBtn).not.toBeNull();
+
+    await card.openMenu();
+    const showItem = card.container.querySelector('[data-testid="note-column-saved-show"]');
+    expect(showItem?.textContent).toBe("Show in Finder");
+    expect(showItem?.getAttribute("aria-label")).toBe("Show “Harbour brief” in Finder");
 
     await act(async () => card.setLanguage("zh-CN"));
-    expect(showBtn?.getAttribute("title")).toBe("在访达中显示");
-    expect(showBtn?.getAttribute("aria-label")).toBe("在访达中显示“Harbour brief”");
+    const zhItem = card.container.querySelector('[data-testid="note-column-saved-show"]');
+    expect(zhItem?.textContent).toBe("在访达中显示");
+    expect(zhItem?.getAttribute("aria-label")).toBe("在访达中显示“Harbour brief”");
+
+    await card.show();
+    expect(show).toHaveBeenCalledTimes(1);
     await card.unmount();
   });
 
-  // protects=a handed-over file with mindId null (e.g. workbook over 1,000 typed numbers) offers only Open and shows plain-words why in one line (#3653, #3963); fails_when=Check button shows for null mindId or why line is missing
-  test("handed-over file without mindId renders Open only and shows why in plain words", async () => {
+  // protects=a handed-over file with mindId null (e.g. workbook over 1,000 typed numbers) offers Open and More menu (no Check) and shows plain-words why in one line (#3653, #3963); fails_when=Check button shows for null mindId or why line is missing
+  test("handed-over file without mindId renders Open and menu (no Check) and shows why in plain words", async () => {
     const card = await mounted(
       () => Promise.resolve(),
       () => Promise.resolve(),
@@ -276,14 +332,15 @@ describe("the card of a Word file the User's AI saved", () => {
     ).toBe("Excel");
     expect(card.container.querySelector('[data-testid="note-column-saved-open"]')).not.toBeNull();
     expect(card.container.querySelector('[data-testid="note-column-saved-check"]')).toBeNull();
+    expect(card.container.querySelector('[data-testid="note-column-saved-more"]')).not.toBeNull();
     expect(card.why()).toBe(why);
     await card.open();
     expect(card.openDocument).toHaveBeenCalledWith({ documentId: "doc-wb" });
     await card.unmount();
   });
 
-  // protects=a handed-over Document moved to Recently deleted or deleted permanently hides Open and shows one deleted line in EN and zh-CN (#3653); fails_when=Open stays active for a deleted Document or the deleted line is missing
-  test("hides Open and shows deleted line when a handed-over Document is removed from Library", async () => {
+  // protects=Check shows only when a file has text not yet checked (hidden when already checked or running, and hidden when its Check Note is deleted) and a deleted Library Document hides Open and menu (#3653); fails_when=Check renders on an already-checked file or Open stays active for a deleted Document
+  test("hides Check once checked and hides Open/menu when a handed-over Document is removed from Library", async () => {
     const card = await mounted(
       () => Promise.resolve(),
       () => Promise.resolve(),
@@ -292,6 +349,7 @@ describe("the card of a Word file the User's AI saved", () => {
       documents: [{ id: "doc-deck", name: "Board review" }] as never,
       minds: [{ id: "mind-check", title: "Board review" }] as never,
     });
+    // Already checked -> Check button does NOT render.
     await act(async () =>
       card.root.render(
         createElement(card.SavedFileCard, {
@@ -309,13 +367,35 @@ describe("the card of a Word file the User's AI saved", () => {
       ),
     );
     expect(card.container.querySelector('[data-testid="note-column-saved-open"]')).not.toBeNull();
+    expect(card.container.querySelector('[data-testid="note-column-saved-check"]')).toBeNull();
+    expect(card.container.querySelector('[data-testid="note-column-saved-more"]')).not.toBeNull();
     expect(card.why()).toBeNull();
 
-    // Document deleted (Recently deleted or permanent delete): Open disappears, deleted line shows.
+    // Not yet checked -> Check button renders until the check Note is deleted.
+    await act(async () =>
+      card.root.render(
+        createElement(card.SavedFileCard, {
+          handed: {
+            fileId: "file-deck",
+            documentId: "doc-deck",
+            mindId: "mind-check",
+            kind: "pptx",
+            title: "Board review",
+            version: 1,
+            status: "not-checked",
+            why: null,
+          },
+        }),
+      ),
+    );
+    expect(card.container.querySelector('[data-testid="note-column-saved-check"]')).not.toBeNull();
+
+    // Document deleted (Recently deleted or permanent delete): Open and menu disappear, deleted line shows.
     await act(async () => {
       card.useAppStore.setState({ documents: [] });
     });
     expect(card.container.querySelector('[data-testid="note-column-saved-open"]')).toBeNull();
+    expect(card.container.querySelector('[data-testid="note-column-saved-more"]')).toBeNull();
     expect(card.why()).toBe("Deleted from your Library.");
 
     // Check Note deleted too: Check button disappears as well.

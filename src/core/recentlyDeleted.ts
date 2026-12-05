@@ -150,6 +150,11 @@ function purge(
       [at, at, list],
     );
     db.run(`DELETE FROM mind_checkpoints WHERE mind_id ${IN}`, [list]);
+    db.run(
+      `UPDATE ai_outputs SET snapshot = NULL, updated_at = ?
+       WHERE kind = 'note' AND target_id ${IN} AND snapshot IS NOT NULL`,
+      [at, list],
+    );
     // The calendar event it was made for (#190): its title, times, people and call link.
     db.run(
       `UPDATE calendar_event_notes SET event = '{}', deleted_at = coalesce(deleted_at, ?),
