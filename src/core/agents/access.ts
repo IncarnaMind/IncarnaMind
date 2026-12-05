@@ -176,6 +176,7 @@ import {
   matchCitationParagraphs,
   type NearCitationCandidate,
 } from "./citationAdvice";
+import { citationOf } from "./citationAttributes";
 import {
   type AgentCitation,
   type AgentCitations,
@@ -1248,6 +1249,7 @@ export interface AgentReadNamed {
 
 /** Everything an outside agent can do: the methods of the core interface every transport uses. */
 export interface AgentAccess {
+  requestTrace?(): import("./requestTrace").RequestTrace | undefined;
   /** Result-size bound for the connected AI program (#3941). */
   readonly resultBound?: ResultBound;
   /** The bound of a part of many Documents' text for the connected AI program (#3970). */
@@ -10494,6 +10496,7 @@ export function createAgentAccess(
       return currentPartBound();
     },
     ...(grant?.kind === "conversation" && { allowedTools: grant.tools }),
+    ...(grant?.requestTrace && { requestTrace: grant.requestTrace }),
     searchPhrases(input, signal) {
       const given: unknown = input?.phrases;
       const summary = Array.isArray(given)
@@ -16792,38 +16795,3 @@ const comparableName = (name: string) =>
     .replace(/^["“”'‘’「」『』]+|["“”'‘’「」『』]+$/gu, "")
     .trim()
     .toLocaleLowerCase();
-
-/** A Citation node's Location: stored as an object, or as its JSON. */
-function locationOf(value: unknown): CitationLocation | null {
-  if (typeof value === "string") {
-    try {
-      return locationOf(JSON.parse(value));
-    } catch {
-      return null;
-    }
-  }
-  return typeof value === "object" && value !== null && "kind" in value
-    ? (value as CitationLocation)
-    : null;
-}
-
-/** A Mind's Citation, from its node's attributes, as minting reads one. */
-function citationOf(attributes: Record<string, unknown>): Citation {
-  const string = (value: unknown) => (typeof value === "string" ? value : "");
-  const unit = (value: unknown) =>
-    typeof value === "number" && Number.isInteger(value) && value >= 1 ? value : null;
-  const check = string(attributes.check);
-  return {
-    passageId: string(attributes.passageId),
-    documentId: string(attributes.documentId),
-    documentName: string(attributes.documentName),
-    contentHash: string(attributes.contentHash),
-    pageFrom: unit(attributes.pageFrom),
-    pageTo: unit(attributes.pageTo) ?? unit(attributes.pageFrom),
-    location: locationOf(attributes.location),
-    quote: string(attributes.quote),
-    check:
-      check === "found" || check === "not-found" || check === "cant-check" ? check : "not-found",
-    checkReason: null,
-  };
-}

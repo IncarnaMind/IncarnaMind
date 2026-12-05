@@ -26,6 +26,33 @@ const OPEN_QUOTE = /(?:["`“‘„「『《«]|(?<![\p{L}\p{N}])').*$/u;
 /** Keys, tokens and hashes: long runs of letters and digits with both in them. */
 const SECRET_LIKE =
   /(?<![\p{L}\p{N}_-])(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{24,}(?![\p{L}\p{N}_-])/gu;
+const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+const CREDENTIAL =
+  /(?<![\w-])(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{12,}|(?:im_|gh[pousr]_|github_pat_|xox[baprs]-|AIza)[A-Za-z0-9_-]{12,}|eyJ[\w-]+\.[\w-]+\.[\w-]+|(?:AKIA|ASIA)[A-Z\d]{16})(?![\w-])/g;
+const AUTH_VALUE = /(\b(?:bearer|authorization\s*[:=]\s*basic)\s+)[A-Za-z\d+/_=-]{4,}/gi;
+const URL_CREDENTIAL = /(\b[a-z][\w+.-]*:\/\/)[^\s/@]+:[^\s/@]+@/gi;
+const NAMED_SECRET =
+  /(\b(?:[\w-]*[_-])?(?:(?:api|access|private|secret)[_-]?key|(?:access[_-]?|auth[_-]?|refresh[_-]?|session[_-]?|id[_-]?)?token|password|passwd|jwt|client[_-]?secret|authorization|cookie)(?:\\?["'])?\s*[:=]\s*)(?:"(?:[^"\\\r\n]|\\.)*"|'[^'\r\n]*'|\x60[^\x60\r\n]*\x60|\\?"[^\r\n"]*\\?"|[^,;&\s}\]"']+)/gi;
+const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g;
+
+export function redactSecrets(value: string, secrets: readonly string[] = []): string {
+  let result = value;
+  const known = secrets.filter((secret) => secret.length >= MIN_SECRET_LENGTH);
+  for (const secret of known.toSorted((a, b) => b.length - a.length)) {
+    result = result.split(secret).join(REDACTED);
+  }
+  return result
+    .replace(PRIVATE_KEY, REDACTED)
+    .replace(URL_CREDENTIAL, "$1[redacted]@")
+    .replace(AUTH_VALUE, "$1[redacted]")
+    .replace(NAMED_SECRET, (match, label: string) => {
+      const secret = match.slice(label.length);
+      const quote = /^(?:\\?["'\x60])/.exec(secret)?.[0];
+      return label + (quote ? quote + REDACTED + quote : REDACTED);
+    })
+    .replace(CREDENTIAL, REDACTED)
+    .replace(SECRET_LIKE, (match) => (UUID.test(match) ? match : REDACTED));
+}
 
 /**
  * What a log or a crash report keeps of a message that can quote anything (a provider's, an
@@ -35,13 +62,10 @@ const SECRET_LIKE =
  * or plain, which the shape of a key can't promise.
  */
 export function redactMessage(message: string, secrets: readonly string[] = []): string {
-  let result = message.split(/\r?\n/, 1)[0] ?? "";
-  // Longest first, so a secret inside another doesn't leave the rest of the outer one behind.
-  const known = secrets.filter((secret) => secret.length >= MIN_SECRET_LENGTH);
-  for (const secret of known.toSorted((a, b) => b.length - a.length)) {
-    result = result.split(secret).join(REDACTED);
-  }
-  result = result.replace(SECRET_LIKE, REDACTED);
+  let result = redactSecrets(message.split(/\r?\n/, 1)[0] ?? "", secrets).replace(
+    SECRET_LIKE,
+    REDACTED,
+  );
   for (const quoted of QUOTED) result = result.replace(quoted, REDACTED);
   result = result.replace(OPEN_QUOTE, REDACTED);
   return result.length > MAX_MESSAGE_LENGTH

@@ -53,6 +53,7 @@ import type { WatchFolder } from "./documents/watcher";
 import type { FetchLimits, PageFetch } from "./documents/web/fetch";
 import type { PictureLimits } from "./documents/web/pictures";
 import type { ModelCopies } from "./embedding/modelSources";
+import type { Logger } from "./logger";
 import type { ModelFactsLayer } from "./providers/capabilities";
 import type { AnswerPathsOverride } from "./providers/catalog/answerPaths";
 import type { CheckPathsOverride } from "./providers/catalog/checkPaths";
@@ -72,6 +73,7 @@ import type { SourceProviderUrls } from "./sources/providers";
 import type { PublicFetchOptions } from "./tools/web/fetcher";
 import type { UsageEventName, UsageValue } from "./usageEvents";
 
+export type { LogFields, Logger, LogValue } from "./logger";
 export type { OpenNoteAcceptInput, OpenNoteAcceptResult, OpenNoteEditor, OpenNotePrepareResult };
 
 export interface Paths {
@@ -125,28 +127,6 @@ export interface Paths {
    * Defaults to the OS's temporary folder.
    */
   tempDir?: string;
-}
-
-/** A value in a log entry. */
-export type LogValue = string | number | boolean | null;
-
-/** What a log entry says about its event. Undefined fields are left out. */
-export type LogFields = Readonly<Record<string, LogValue | undefined>>;
-
-/**
- * IncarnaMind's log, for working out what went wrong on the User's computer.
- * The desktop app writes it to `logs/` in the data folder (src/main/log.ts).
- *
- * The core logs what happened, never what the User wrote or keeps secret:
- * ids, statuses, kinds and counts. Never Document text or names, Mind
- * content, Questions, Answers, API keys or tokens, nor providers' messages
- * but as `redactMessage` (./redact) leaves them.
- */
-export interface Logger {
-  /** `event` is a short dotted name, e.g. "document.status". */
-  info(event: string, fields?: LogFields): void;
-  warn(event: string, fields?: LogFields): void;
-  error(event: string, fields?: LogFields): void;
 }
 
 /**
@@ -1723,6 +1703,7 @@ export interface CoreAdapters {
    * Absent (a host that can't start programs, tests that aren't about it): a check asks by the link.
    */
   ownAi?: OwnAiRunner;
+  requestTraces?: import("./agents/requestTrace").RequestTraceStore;
   /**
    * Downloads and runs Anthropic's official Claude Code installer on explicit User press (#3638).
    * Absent on hosts that cannot install local programs; nothing is downloaded without a press.
@@ -2059,6 +2040,7 @@ export interface OwnAiRunner {
   run(request: {
     client: OwnAiClient;
     server: AgentLaunch;
+    trace?: import("./agents/requestTrace").RequestTraceChannel;
     /** Identifies a warm turn-gated MCP lease when reusing a warm conversation process or server pool. */
     leaseKey?: string;
     /**

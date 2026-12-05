@@ -36,6 +36,13 @@ import {
   standaloneNoteCheckShare,
 } from "./noteCheckShares";
 import { shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
+import { PROBLEM_OF } from "./ownCheckProblems";
+import {
+  type RequestTraceStore,
+  traceBackgroundCheck,
+  traceError,
+  traceForRun,
+} from "./requestTrace";
 
 /** IncarnaMind's instructions for the run; the Note's text reaches the agent only through the Tools. */
 const INSTRUCTIONS = [
@@ -64,37 +71,9 @@ const CHECK_MS = 15 * 60_000;
 /** Endings no further run gets past, and so the first the User is told of. */
 const HALTING: readonly OwnAiFailure[] = ["signed-out", "billing", "plan-limit"];
 
-const PROBLEM_OF: Record<OwnAiFailure, OwnAiCheckProblem> = {
-  "signed-out": "signed-out",
-  "plan-limit": "plan-limit",
-  billing: "billing",
-  timeout: "timeout",
-  isolation: "isolation",
-  "lost-conversation": "failed",
-  stalled: "stalled",
-  compaction: "compaction",
-  unsupported: "failed",
-  "check-unsupported": "check-unsupported",
-  "managed-settings": "managed-settings",
-  "unsafe-settings": "failed",
-  outside: "outside",
-  unreadable: "unreadable",
-  service: "service",
-  update: "failed",
-  "bad-config": "bad-config",
-  "tools-unavailable": "tools-unavailable",
-  "unusable-path": "failed",
-  // A check works in a folder of the run's own, never a conversation's.
-  folder: "failed",
-  unmoved: "failed",
-  missing: "failed",
-  other: "failed",
-  "too-much": "too-much",
-  "too-long": "failed",
-};
-
 export interface OwnAiChecksOptions {
   runner: OwnAiRunner | undefined;
+  requestTraces?: RequestTraceStore;
   /** The agents the User can ask about this Note now, the one connected or used last first. */
   askable(mindId: string): AgentPairing[];
   /** `called`: each call the run's own connections make, and no other connection's (#3955). */
@@ -108,6 +87,7 @@ export interface OwnAiChecksOptions {
     runPrefix?: string,
     stoppedFor?: CheckRun["stoppedFor"],
     onShareTask?: (task: string) => void,
+    requestTrace?: CheckRun["requestTrace"],
   ): {
     launch: AgentLaunch;
     waitForToolsListed?(signal: AbortSignal): Promise<void>;
@@ -124,6 +104,7 @@ export interface OwnAiChecksOptions {
     onRepeated?: CheckRun["onRepeated"],
     runPrefix?: string,
     stoppedFor?: CheckRun["stoppedFor"],
+    requestTrace?: CheckRun["requestTrace"],
   ): {
     launch: AgentLaunch;
     waitForToolsListed?(signal: AbortSignal): Promise<void>;
@@ -444,6 +425,12 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     const stop = new AbortController();
     const deadline = AbortSignal.timeout(options.checkMs ?? CHECK_MS);
     const signal = AbortSignal.any([options.lifetime, stop.signal, canceled, deadline]);
+    const trace = traceBackgroundCheck(
+      options,
+      target.kind === "reply" ? target.conversationId : target.scopeMindId,
+      client,
+      signal,
+    );
     const clock = options.clock ?? Date.now;
     const startedAtMs = clock();
     const verdicts = createCheckVerdictTracker();
@@ -651,6 +638,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
                       : anyRefused
                         ? { outcome: "failed", problem: refusedProblem ?? "failed" }
                         : { outcome: "failed", problem: "no-marks" };
+        trace?.close(outcome.outcome, outcome);
         if (!begun) {
           // Nothing reached the agent's model. One that can't be held to IncarnaMind's Tools as it
           // is leaves the check to the link with nothing said; any other says why in the press's line.
@@ -723,6 +711,11 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       live += 1;
       const first = runs === 1;
       const runStop = new AbortController();
+      const runSignal = AbortSignal.any([signal, runStop.signal]);
+      const recording = trace?.current();
+      const runTrace = trace && recording && traceForRun(trace, recording, runs);
+      const recorded = runTrace?.current();
+      recorded?.record("run.start");
       const runStopped = () => stopped() || runStop.signal.aborted;
       // Each run gets its own grant so a late repeated refusal aborts ONLY that run (#3961).
       const onRunRepeated: NonNullable<CheckRun["onRepeated"]> = (detail) => {
@@ -742,6 +735,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
               onRunRepeated,
               runPrefix,
               stoppedFor,
+              runTrace?.current,
             )
           : options.checkGrant(
               pairing.id,
@@ -753,19 +747,20 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
               runPrefix,
               stoppedFor,
               shareLease?.claim,
+              runTrace?.current,
             );
       runGrants.add(runGrant);
       const endRunGrant = async (): Promise<void> => {
         if (!runGrants.delete(runGrant)) return;
         await endGrant(runGrant);
       };
-      const runSignal = AbortSignal.any([signal, runStop.signal]);
       const waitForToolsListed = clientWaitsForToolsListed(client)
         ? runGrant.waitForToolsListed
         : undefined;
       void runner
         .run({
           client,
+          ...(runTrace && { trace: runTrace }),
           server: runGrant.launch,
           ...(waitForToolsListed && { waitForToolsListed }),
           tools: CHECK_RUN_TOOLS,
@@ -786,6 +781,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           },
         })
         .catch((error: unknown): OwnAiEnd => {
+          recorded?.record("error", traceError(error));
           if (!runSignal.aborted) {
             options.log.warn("agents.ownCheckFailed", {
               error: error instanceof Error ? error.name : "unknown",
@@ -796,6 +792,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         .then(async (end) => {
           // End this run's grant as soon as it settles so its token never outlives its run (#3961).
           await endRunGrant();
+          recorded?.record("run.end", { stopped: runSignal.aborted, result: end });
           if (!runSignal.aborted && shouldRecheckOwnAiPreflight(end)) {
             runner.invalidatePreflight?.(client);
             options.onPreflightInvalidated?.(client);
@@ -818,6 +815,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
             runOne();
           } else if (live === 0) {
             finish().catch((error: unknown) => {
+              trace?.close("failed", traceError(error));
               options.log.warn("agents.ownCheckFinishFailed", {
                 mindId: target.scopeMindId,
                 error: error instanceof Error ? error.name : "unknown",

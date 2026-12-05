@@ -29,6 +29,7 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 
+let traceServer;
 const modeFile = process.env.INCARNAMIND_TEST_OWN_AI_MODE_FILE ?? "";
 const beside = (name) => join(dirname(modeFile), name);
 const modeNow = () => {
@@ -218,6 +219,40 @@ async function act(mode, prompt) {
     }
     item(false, { ...change, status: allowed ? "completed" : "declined" });
     reply(allowed ? "Wrote the skill." : "Didn't write it.");
+  } else if (mode === "request-trace") {
+    const [{ Client }, { StdioClientTransport }] = await Promise.all([
+      import("@modelcontextprotocol/sdk/client/index.js"),
+      import("@modelcontextprotocol/sdk/client/stdio.js"),
+    ]);
+    process.stderr.write(`Scripted diagnostic ${process.env.INCARNAMIND_TEST_TRACE_VALUE}\n`);
+    const client = new Client({ name: "scripted-codex", version: "1" });
+    await client.connect(
+      new StdioClientTransport({
+        command: traceServer.command,
+        args: traceServer.args,
+        env: Object.fromEntries(traceServer.env_vars.map((key) => [key, process.env[key]])),
+      }),
+    );
+    try {
+      notify("item/reasoning/summaryTextDelta", {
+        threadId: thread,
+        turnId: turn,
+        delta: "Scripted reasoning",
+      });
+      notify("thread/tokenUsage/updated", {
+        threadId: thread,
+        turnId: turn,
+        tokenUsage: { total: { totalTokens: 10 }, last: { totalTokens: 10 } },
+      });
+      await client.callTool({
+        name: "read_passages",
+        arguments: { documentId: process.env.INCARNAMIND_TEST_TRACE_DOCUMENT },
+      });
+      await command("echo scripted", ["accept", "cancel"]);
+      reply("Scripted reply.");
+    } finally {
+      await client.close();
+    }
   } else if (mode === "conv-tool") {
     const ours = await ask("mcpServer/elicitation/request", {
       threadId: thread,
@@ -713,6 +748,7 @@ lines.on("line", async (line) => {
       fail(`no rollout found for thread id ${params.threadId}`);
       return;
     }
+    traceServer = params.config?.mcp_servers?.incarnamind_note;
     thread = params.threadId ?? randomUUID();
     cwd = params.cwd ?? cwd;
     if (modeFile !== "") appendFileSync(beside("cwds"), `${process.cwd()}\n${cwd}\n`);
