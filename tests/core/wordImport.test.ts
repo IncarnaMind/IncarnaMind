@@ -964,4 +964,22 @@ describe("the imported Mind lasts", () => {
     await core.deletePermanently([{ kind: "mind", id: two.mindId }]);
     expect(await readdir(folder)).toEqual([]);
   });
+
+  test("importing a file whose title matches an existing Note takes the next free number", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
+    await core.createMind({ title: "October ferry brief" });
+    const path = await saveFile(
+      dataDir,
+      "October ferry brief.docx",
+      wordFile({ body: paragraph("First crossing.") }),
+    );
+    const second = await core.importWordFile({ path, origin: "own" });
+    if (!second.ok) throw new Error(second.refusal);
+    expect(second.mind.title).toBe("October ferry brief 2");
+
+    const third = await core.importWordFile({ path, origin: "own" });
+    if (!third.ok) throw new Error(third.refusal);
+    expect(third.mind.title).toBe("October ferry brief 3");
+  });
 });

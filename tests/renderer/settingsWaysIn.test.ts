@@ -140,6 +140,8 @@ describe("every place that opens Settings › AI with no spot named", () => {
       "commands/settings.ts",
       // The example's line, with no AI app connected and no model: Connect (#3791).
       "components/ExampleLine.tsx",
+      // A meeting's Fill-in line with no AI connected: Connect your AI.
+      "components/MeetingFillLine.tsx",
       // A Note's foot or check card with no AI of theirs that reads it: Move to… / Settings › AI (#3536) or Connect your AI (#3764).
       "components/assistant/NoteCantReadLine.tsx",
       "components/assistant/NoteFootAsk.tsx",
@@ -147,10 +149,13 @@ describe("every place that opens Settings › AI with no spot named", () => {
       "components/home/HomeAsk.tsx",
       // Organize, a meeting's notes and its summary, when the agent can't read what they need.
       "components/library/OrganizeAsk.tsx",
+      "components/meetings/HelpSettings.tsx",
       "components/meetings/MeetingAgentNotes.tsx",
       // A meeting's brief with no model and no AI: Connect your AI (#3767).
       "components/meetings/MeetingBrief.tsx",
+      "components/meetings/MeetingNotesAgentSetting.tsx",
       "components/meetings/MeetingSummaryProblem.tsx",
+      "components/meetings/MeetingSummarySetting.tsx",
       // A reply's Check button with no connected AI reachable: Settings › AI (#3889).
       "components/noteAsk/ReplyCheckButton.tsx",
       // Empty-state "Connect your AI" beside Install Claude Code (#3638).

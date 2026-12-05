@@ -46,6 +46,7 @@ import {
   targetTextIn,
 } from "../../../shared/proposals";
 import { nameOlderCitations } from "../../../shared/signOffs";
+import { iconMarkup } from "../components/icons";
 
 /** A Proposal waiting in the Mind, as the editor shows it. */
 export interface PendingProposal {
@@ -115,11 +116,21 @@ export function relabelProposals(view: EditorView): void {
  */
 const HOVER_SWITCH_MS = 250;
 const hoverSwitches = new WeakMap<EditorView, ReturnType<typeof setTimeout>>();
+const lastPointers = new WeakMap<EditorView, { x: number; y: number; ignored: boolean }>();
 
 function clearHoverSwitch(view: EditorView): void {
   const timer = hoverSwitches.get(view);
   if (timer !== undefined) clearTimeout(timer);
   hoverSwitches.delete(view);
+}
+
+function ignoreStationaryHover(view: EditorView): void {
+  const prev = lastPointers.get(view);
+  lastPointers.set(view, {
+    x: prev?.x ?? Number.NaN,
+    y: prev?.y ?? Number.NaN,
+    ignored: true,
+  });
 }
 
 /** Keeps a card's change while the pointer travels from the change onto the card. */
@@ -684,32 +695,34 @@ function outOfDateLine(
     line.setAttribute("role", "group");
     line.setAttribute("aria-label", t("proposal.outOfDate.label", { index, count }));
     const label = document.createElement("span");
+    label.className = "change-bar-note";
     label.textContent = t("proposal.outOfDate");
     label.title = t(made ? "proposal.outOfDate.why" : "proposal.outOfDate.why.theirs");
-    const dot = () => {
-      const each = document.createElement("span");
-      each.className = "proposal-dot";
-      each.setAttribute("aria-hidden", "true");
-      each.textContent = "·";
-      return each;
+    const icon = (name: "x" | "refresh") => {
+      const holder = document.createElement("span");
+      holder.innerHTML = iconMarkup(name, "change-bar-icon");
+      return holder.firstElementChild ?? holder;
     };
-    const regenerate = document.createElement("button");
-    regenerate.type = "button";
-    regenerate.className = "proposal-action";
-    regenerate.dataset.testid = "change-regenerate";
-    regenerate.dataset.proposalRegenerate = proposal.id;
-    regenerate.textContent = t("proposal.regenerate");
-    regenerate.setAttribute("aria-label", t("proposal.regenerate.label", { index }));
+    const actions = document.createElement("span");
+    actions.className = "change-bar-actions";
     const reject = document.createElement("button");
     reject.type = "button";
-    reject.className = "proposal-action";
+    reject.className = "change-bar-btn change-bar-btn--quiet";
     reject.dataset.testid = "change-reject";
     reject.dataset.proposalReject = proposal.id;
-    reject.textContent = t("proposal.reject");
     reject.setAttribute("aria-label", t("proposal.reject.label", { index }));
+    reject.append(icon("x"), document.createTextNode(t("proposal.reject")));
+    const regenerate = document.createElement("button");
+    regenerate.type = "button";
+    regenerate.className = "change-bar-btn change-bar-btn--primary";
+    regenerate.dataset.testid = "change-regenerate";
+    regenerate.dataset.proposalRegenerate = proposal.id;
+    regenerate.setAttribute("aria-label", t("proposal.regenerate.label", { index }));
+    regenerate.append(icon("refresh"), document.createTextNode(t("proposal.regenerate")));
     // Someone's change, or an outside agent's, can't be made again: only rejected, or edited by hand.
-    if (!made) line.append(label, dot(), reject);
-    else line.append(label, dot(), regenerate, dot(), reject);
+    if (!made) actions.append(reject);
+    else actions.append(reject, regenerate);
+    line.append(label, actions);
     return line;
   };
 }
@@ -780,8 +793,8 @@ function decorationsFor(
           proposal.blockEnd,
           outOfDateLine(proposal, index + 1, proposals.length, t, made(proposal)),
           {
-            key: `stale-${proposal.id}-${index}-${proposals.length}`,
-            side: 1,
+            key: `stale-${proposal.id}-${index}-${proposals.length}-${t("proposal.outOfDate")}`,
+            side: -3,
             ignoreSelection: true,
             stopEvent: () => true,
           },
@@ -878,6 +891,7 @@ export const ProposalReview = Extension.create<{
               target = from < to ? { from, to } : null;
             }
             if (meta && "hovered" in meta) hovered = meta.hovered;
+            else if (tr.selectionSet) hovered = null;
             if (meta && "target" in meta) target = meta.target;
             if (hovered && !proposals.some((each) => each.id === hovered)) hovered = null;
             const current = proposalsAt(proposals, state.selection)[0]?.id ?? null;
@@ -956,7 +970,26 @@ export const ProposalReview = Extension.create<{
           },
 
           handleDOMEvents: {
+            mousemove(view, event) {
+              const prev = lastPointers.get(view);
+              if (!prev || prev.x !== event.clientX || prev.y !== event.clientY) {
+                lastPointers.set(view, {
+                  x: event.clientX,
+                  y: event.clientY,
+                  ignored: false,
+                });
+              }
+              return false;
+            },
             mouseover(view, event) {
+              const prev = lastPointers.get(view);
+              if (
+                prev?.ignored &&
+                (Number.isNaN(prev.x) || (prev.x === event.clientX && prev.y === event.clientY))
+              ) {
+                return false;
+              }
+              lastPointers.set(view, { x: event.clientX, y: event.clientY, ignored: false });
               const target = event.target instanceof Element ? event.target : null;
               const id =
                 target?.closest("[data-proposal-id]")?.getAttribute("data-proposal-id") || null;
@@ -992,6 +1025,7 @@ export const ProposalReview = Extension.create<{
 export function clearHovered(editor: Editor): void {
   if (editor.isDestroyed) return;
   clearHoverSwitch(editor.view);
+  ignoreStationaryHover(editor.view);
   if (!proposalReviewKey.getState(editor.state)?.hovered) return;
   editor.commands.command(({ tr }) => {
     tr.setMeta(proposalReviewKey, { hovered: null } satisfies Meta);

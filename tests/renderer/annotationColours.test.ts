@@ -19,7 +19,7 @@ const hex = (value: string): [number, number, number] => {
 
 const washes = new Map<string, string>();
 for (const match of viewerCss.matchAll(
-  /\.annotation-highlight--(\w+),[\s\S]{0,160}?--annotation-wash:\s*(#[0-9a-f]{6});/g,
+  /\.annotation-highlight--(\w+),[\s\S]{0,160}?--annotation-wash:\s*(?:light-dark\()?(#[0-9a-f]{6})[,;]/g,
 )) {
   const [, colour, value] = match;
   if (colour && value) washes.set(colour, value);

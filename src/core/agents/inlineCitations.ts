@@ -587,3 +587,112 @@ export function rewriteInlineQuoteTags(
   const dummy: ParsedInlineTag[] = [];
   return texts.map((each) => scanOne(each, resolve, dummy));
 }
+
+const STREAMING_SHORT_PREFIX = /^\s*\d[\s\d.,，、;；:a-zA-Z_-]*$/;
+
+function isIncompleteCitationPrefix(tail: string): boolean {
+  if (tail === "[" || tail === "[:") return true;
+  if ("[cite:".startsWith(tail) || tail.startsWith("[cite:")) return true;
+  if (tail.startsWith("[:")) {
+    return tail.length <= MAX_SHORT_TAG_LENGTH && STREAMING_SHORT_PREFIX.test(tail.slice(2));
+  }
+  return false;
+}
+
+/**
+ * Trims an unfinished trailing citation handle or `[cite:...` prefix at the end of a streaming
+ * reply (outside fenced code blocks and inline code spans) so raw handle fragments never appear
+ * while tokens arrive. Complete handles and non-citation brackets stay intact.
+ */
+export function trimIncompleteCitationTail(source: string): string {
+  if (!source.includes("[")) return source;
+  let at = 0;
+  let lineStart = true;
+  let openAt = -1;
+  let depth = 0;
+
+  while (at < source.length) {
+    if (lineStart) {
+      const fence = FENCE_OPEN.exec(source.slice(at));
+      if (fence?.[1]) {
+        const mark = fence[1];
+        const info = fence[2] ?? "";
+        if (mark[0] !== "`" || !info.includes("`")) {
+          const newline = source.indexOf("\n", at);
+          if (newline === -1) return source;
+          const end = endOfFence(source, newline + 1, mark[0] ?? "`", mark.length);
+          if (end >= source.length) return source;
+          at = end;
+          lineStart = true;
+          openAt = -1;
+          depth = 0;
+          continue;
+        }
+      }
+    }
+    const ch = source[at];
+    if (ch === "`") {
+      let ticks = 0;
+      while (at + ticks < source.length && source[at + ticks] === "`") ticks++;
+      const close = endOfCodeSpan(source, at + ticks, ticks);
+      if (close !== -1) {
+        if (source[close - 1] === "\n") {
+          lineStart = true;
+          openAt = -1;
+          depth = 0;
+        } else {
+          lineStart = false;
+        }
+        at = close;
+        continue;
+      }
+      // Unclosed inline code span runs to end of string: keep literal.
+      return source;
+    }
+    if (ch === "\n") {
+      lineStart = true;
+      openAt = -1;
+      depth = 0;
+      at++;
+      continue;
+    }
+    if (ch === "[" && !isEscaped(source, at)) {
+      if (openAt === -1) {
+        openAt = at;
+        depth = 0;
+      } else if (
+        source.startsWith("[cite:", at) ||
+        source.startsWith("[:", at) ||
+        isIncompleteCitationPrefix(source.slice(at))
+      ) {
+        openAt = at;
+        depth = 0;
+      } else {
+        depth++;
+      }
+    } else if (ch === "]" && !isEscaped(source, at) && openAt !== -1) {
+      if (depth === 0) openAt = -1;
+      else depth--;
+    }
+    lineStart = false;
+    at++;
+  }
+
+  if (openAt === -1) return source;
+  const tail = source.slice(openAt);
+  if (!isIncompleteCitationPrefix(tail)) return source;
+
+  // Drop a single space/tab immediately before the held-back handle when preceded by non-space on
+  // the same line (preserving Markdown two-space hard breaks).
+  let cut = openAt;
+  if (
+    cut >= 2 &&
+    (source[cut - 1] === " " || source[cut - 1] === "\t") &&
+    source[cut - 2] !== " " &&
+    source[cut - 2] !== "\t" &&
+    source[cut - 2] !== "\n"
+  ) {
+    cut -= 1;
+  }
+  return source.slice(0, cut);
+}

@@ -50,6 +50,7 @@ import {
   type AgentLaunch,
   type AgentPairing,
   type AgentToolName,
+  type Citation,
   NOTE_MODES,
   type NoteAction,
   type NoteAnswer,
@@ -87,7 +88,11 @@ import type { AgentNoteFolderParts, AgentReadNamed, AgentReadNamedRef } from "./
 import type { ConversationHears, ConversationRun, RunCall, SelectedInBlock } from "./askedChecks";
 import { isNoteConversationClient } from "./clients";
 import { handedTitleOf } from "./handedFiles";
-import { extractCitationTokens } from "./inlineCitations";
+import {
+  extractCitationTokens,
+  rewriteInlineQuoteTags,
+  trimIncompleteCitationTail,
+} from "./inlineCitations";
 import { CHECKING_TOOLS, createTurnChecks, type NoteCheckShareLease } from "./noteCheckShares";
 import { shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
 import { ONE_READ_TOKENS } from "./readParts";
@@ -109,9 +114,9 @@ const INSTRUCTIONS = [
   "Read and change their notes and Documents through IncarnaMind's Tools (its server, incarnamind), never as files. A Note changes only through those Tools: when none does what is needed, tell the User rather than look for IncarnaMind's own files.",
   "The Note the conversation is in and the selection are the request's context, not its limit: use the User's other Notes and Documents when the request needs them or names them.",
   "Write into or change a Note only when the request asks for text to be written or changed there (a summary, draft, report, brief, outline, rewrite, or edit), however it is phrased. Answer every other request in the conversation and change no Note: a question, a lookup or a comparison too, however long the answer and even when it needs a table.",
-  "When writing into a Note from Documents, pass cited: true to search/read_passages, put each sentence's [:…] handle directly after its claim in propose_changes/create_mind (skip cite), and state only what cited sentences say — keep exact figures, dates, qualifiers, and conditions, with no uncited takeaways. When rewriting or editing Note text without asking for Document facts, edit it directly with read_mind and propose_changes, keeping any existing Citations without searching Documents or adding unasked facts or Citations. If the User asks for a new Note, create it with create_mind; if the request asks to write into another Note by name (a different title from the first line's), find its mindId with list_minds, read it with read_mind (named: true) and write there with propose_changes (in a Note you wrote, changes apply at once; in any other, they wait for the User); in either case, never change the note whose mindId the first line gives. A write that names no other Note goes into the note whose mindId the first line gives (the Note the conversation is in) with read_mind (named: true) and propose_changes (your changes in the Note the conversation is in apply at once).",
+  "When writing into a Note from Documents, pass cited: true to search/read_passages, put each sentence's [:…] handle directly after its claim in propose_changes/create_mind (skip cite), and state only what cited sentences say — keep exact figures, dates, qualifiers, and conditions, with no uncited takeaways. When rewriting or editing Note text without asking for Document facts, edit it directly with read_mind and propose_changes, keeping any existing Citations without searching Documents or adding unasked facts or Citations. If the User asks for a new Note, create it with create_mind; if the request asks to write into another Note by name (a different title from the first line's), find its mindId with list_minds, read it with read_mind (named: true) and write there with propose_changes (in a Note you wrote, changes apply at once; in any other, they wait for the User); in either case, never change the note whose mindId the first line gives. A write that names no other Note goes into the note whose mindId the first line gives (the Note the conversation is in) with propose_changes (skip read_mind if empty, else read_mind (named) first; applies at once).",
   "Cover every Document asked about: when the request names the Documents it is about, read those first, in one call (read_passages, documentIds with their names, cited: true), with no search or list_minds before it; then read more only when the request needs it: the next parts read_passages plans for a long Document, or the other Documents the request describes (“compare it with the other reports”); for the same few facts from many Documents, call search once with phrases (the words those sentences use) rather than searching or reading each; the whole Folder is for a request about the Folder — call read_passages (by folderId or documentIds) in one turn for every part the request or list_minds counts, with its plan. If any asked Document is left unread, name which ones were left out instead of claiming you covered them all.",
-  "Where to write in a Note: with words selected, change those words and nothing else, unless the User asks for more; in an empty Note, write with ¶0+; otherwise where the User's cursor is, if the request says, else at the end.",
+  "Where to write in a Note: with words selected, change those words and nothing else, unless the User asks for more; in an empty Note, use ¶0+ directly (no read_mind/version); otherwise where the User's cursor is, if the request says, else at the end.",
   "When answering from the User's Documents, pass cited: true to search or read_passages so each source sentence comes with its [:…] handle, put those exact [:…] handles directly after each fact in your reply (IncarnaMind turns them into clickable Citation chips — never replace them with plain Document names or '(Source: …)', and skip cite/check_citations), and state only what the cited sentences say — keep exact figures, dates, qualifiers, and conditions, and omit uncited takeaways or editorializing.",
   "When the request needs them, you may also use your own tools: commands, files, the web, and the skills and servers the User set up for you. Work in your current folder, which is this conversation's own. Your own settings decide what you may do; the User answers your questions in IncarnaMind.",
   "For a Word file of a note or of your own text, call save_as_word: IncarnaMind writes it. Never build one yourself.",
@@ -125,6 +130,8 @@ const INSTRUCTIONS = [
 const MAX_WORDS = MAX_NOTE_ASK_CHARS;
 /** How often the windows hear what a run is doing at most, as its words come a few at a time. */
 const TELL_EVERY_MS = 200;
+/** Faster coalescing cadence for live streamed chat reply text, with immediate leading-edge flush. */
+const STREAM_TELL_EVERY_MS = 50;
 /**
  * How long a run may send nothing, no call of it running here, before the line says it is still
  * waiting for the AI: a line that doesn't change for longer reads as stuck (#3677).
@@ -245,6 +252,13 @@ export interface OwnAiConversationsOptions {
     reply: string,
     mindId?: string,
   ): { reply: string; citations: NoteCitation[] };
+  /** Read-only Citation preview for a streaming reply: trims partial handles and verifies complete ones. */
+  previewReplyCitations?(
+    pairingId: string,
+    reply: string,
+    mindId?: string,
+    cache?: Map<string, Citation | null>,
+  ): { reply: string; citations: NoteCitation[] };
   /** Stops running reply checks for deleted turns before/after conversation deletion (#3889). */
   stopReplyChecks?(turnIds: readonly string[]): void;
   /** Releases retained check evidence for deleted reply turns inside the deletion transaction (#3889). */
@@ -296,6 +310,8 @@ export interface OwnAiConversationsOptions {
   /** The list or titles of own-AI conversations changed: every window refreshes History. */
   changed?(conversationId?: string): void;
   titleOf(mindId: string): string;
+  /** Whether the Note holds no body content and no waiting changes, for a direct first write (#4033). */
+  noteEmpty?(mindId: string): boolean;
   /** Builds a per-call lookup of live Note titles so History and turns never scan all Notes per row. */
   noteStatus(): (mindId: string, fallback: string) => { title: string; deleted: boolean };
   /** Reads a Note's stored/live Blocks synchronously to hydrate waiting and accepted proposal counts. */
@@ -706,6 +722,7 @@ function promptOf(
   language: string | null,
   checkAsItLands: boolean,
   folder: AgentNoteFolderParts | null = null,
+  empty = false,
 ): string {
   const where =
     title === ""
@@ -714,9 +731,13 @@ function promptOf(
   return [
     `${where}, the User's request: ${request}`,
     ...(quote === "" ? [] : [`The words they selected in it: “${quote}”`]),
-    ...(quote === "" && caret !== ""
-      ? [`Their cursor is in the paragraph that begins: “${caret}”`]
-      : []),
+    ...(quote === "" && empty && title.trim() === ""
+      ? [
+          "This note is empty (if writing into it, call propose_changes with ¶0+ directly — no read_mind or version needed).",
+        ]
+      : quote === "" && caret !== ""
+        ? [`Their cursor is in the paragraph that begins: “${caret}”`]
+        : []),
     ...meetingLines(meeting),
     ...folderLines(folder),
     ...(checkAsItLands
@@ -1224,7 +1245,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const persisted =
       rest.reply && options.persistReplyCitations
         ? options.persistReplyCitations(turn.pairingId, rest.reply, turn.mindId)
-        : { reply: rest.reply ?? "", citations: [] as NoteCitation[] };
+        : {
+            reply: rest.reply ? trimIncompleteCitationTail(rest.reply) : "",
+            citations: [] as NoteCitation[],
+          };
     const { reply, citations: storedCitations } = persisted;
     const tokens = tokensOfReply(reply);
     const storedMap =
@@ -1976,6 +2000,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       unsent: () => false,
       checkDocSaved: () => undefined,
       landed: () => ({
+        reply: "",
         applied: [],
         waiting: [],
         made: [],
@@ -2010,6 +2035,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           { conversationId: conversation.id, mindId, pairingId: pairing.id, turnId: openId },
           { state: "failed", problem: "failed" },
           {
+            reply: landed.reply,
             applied: landed.applied,
             waiting: landed.waiting,
             made: landed.made,
@@ -2205,39 +2231,65 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         "SELECT COUNT(*) AS count FROM passages WHERE document_id = ? AND deleted_at IS NULL",
         [documentId],
       )?.count ?? 0;
+    const previewOf = (of: Taken): { reply: string; citations: NoteCitation[] } => {
+      if (of.written === of.previewInput) return of.previewResult;
+      const raw = of.written;
+      let result: { reply: string; citations: NoteCitation[] };
+      if (raw.trim() === "") {
+        result = { reply: "", citations: [] };
+      } else if (options.previewReplyCitations) {
+        result = options.previewReplyCitations(pairing.id, raw, mindId, of.previewCache);
+      } else {
+        const safe = trimIncompleteCitationTail(raw);
+        const reply =
+          safe.includes("[cite:") || safe.includes("[:")
+            ? (rewriteInlineQuoteTags([safe], () => null)[0] ?? safe)
+            : safe;
+        const tokens = tokensOfReply(reply);
+        const citations =
+          tokens.length > 0 ? options.citationsOf(pairing.id, tokens, undefined, mindId) : [];
+        result = { reply, citations };
+      }
+      of.previewInput = raw;
+      of.previewResult = result;
+      return result;
+    };
     const event = (
       of: Taken,
       rest: Partial<NoteTurnEvent> & Pick<NoteTurnEvent, "state">,
-    ): NoteTurnEvent => ({
-      conversationId: conversation.id,
-      mindId,
-      turnId: of.turnId,
-      pairingId: pairing.id,
-      doing: of.doing,
-      problem: null,
-      reply: of.written,
-      citations: [],
-      checkDoc: null,
-      startedAt: of.startedAt,
-      applied: of.applied,
-      waiting: [...of.waiting.values()],
-      made: of.made,
-      noteChanges: noteChangesOf(of, mindId, (id, fallback) => options.titleOf(id) || fallback),
-      fresh: false,
-      // Said once, at the run's first request: the later ones continue the conversation it began.
-      renewed: renewed && of.turnId === turnId,
-      quiet,
-      model: answeredOn,
-      steps: of.steps.map((step) => ({ ...step })),
-      documentsFound: of.found.size,
-      questions: [...waitingOn.values()].map(questionOf),
-      mode,
-      modeNew,
-      queued: sent.map((each) => each.turnId),
-      held: heldIds(conversation.id),
-      askedIn: askers.get(of.turnId) ?? null,
-      ...rest,
-    });
+    ): NoteTurnEvent => {
+      const live = rest.state === "working" ? previewOf(of) : null;
+      return {
+        conversationId: conversation.id,
+        mindId,
+        turnId: of.turnId,
+        pairingId: pairing.id,
+        doing: of.doing,
+        problem: null,
+        reply: live ? live.reply : of.written,
+        citations: live ? live.citations : [],
+        checkDoc: null,
+        startedAt: of.startedAt,
+        applied: of.applied,
+        waiting: [...of.waiting.values()],
+        made: of.made,
+        noteChanges: noteChangesOf(of, mindId, (id, fallback) => options.titleOf(id) || fallback),
+        fresh: false,
+        // Said once, at the run's first request: the later ones continue the conversation it began.
+        renewed: renewed && of.turnId === turnId,
+        quiet,
+        model: answeredOn,
+        steps: of.steps.map((step) => ({ ...step })),
+        documentsFound: of.found.size,
+        questions: [...waitingOn.values()].map(questionOf),
+        mode,
+        modeNew,
+        queued: sent.map((each) => each.turnId),
+        held: heldIds(conversation.id),
+        askedIn: askers.get(of.turnId) ?? null,
+        ...rest,
+      };
+    };
     const tell = (each: NoteTurnEvent) => {
       try {
         options.turned(each);
@@ -2248,16 +2300,35 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
     };
     let pending: ReturnType<typeof setTimeout> | null = null;
+    let pendingAt = Number.POSITIVE_INFINITY;
+    let lastToldAt = Number.NEGATIVE_INFINITY;
     // Once the run has ended, a call of it that finishes late, or a word, tells no window anything:
     // the turn's end is the last they hear of it.
     let over = false;
     const tellEveryMs = options.tellMs ?? TELL_EVERY_MS;
-    const tellWorking = () => {
-      if (pending !== null || signal.aborted || over) return;
-      pending = setTimeout(() => {
+    const flushWorking = () => {
+      if (pending !== null) {
+        clearTimeout(pending);
         pending = null;
-        if (!signal.aborted && !over && current) tell(event(current, { state: "working" }));
-      }, tellEveryMs);
+      }
+      pendingAt = Number.POSITIVE_INFINITY;
+      if (!signal.aborted && !over && current) {
+        lastToldAt = performance.now();
+        tell(event(current, { state: "working" }));
+      }
+    };
+    const tellWorking = (delayMs?: number) => {
+      if (signal.aborted || over) return;
+      if (delayMs === 0) {
+        flushWorking();
+        return;
+      }
+      const delay = delayMs ?? tellEveryMs;
+      const targetAt = performance.now() + delay;
+      if (pending !== null && pendingAt <= targetAt) return;
+      if (pending !== null) clearTimeout(pending);
+      pendingAt = targetAt;
+      pending = setTimeout(flushWorking, delay);
     };
     // A clock that stands still while the computer sleeps: a sleep isn't the AI gone quiet.
     let heardAt = performance.now();
@@ -2759,13 +2830,20 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return;
       }
       if (step.kind === "said") {
+        if (step.text.trim() === "") return;
         // The words of one line grow as they come; a line that doesn't start as the last did is new.
         const last = now.steps.at(-1);
         if (last?.kind === "said" && step.text.startsWith(last.text)) last.text = step.text;
         else now.steps.push({ kind: "said", text: step.text });
+        const wait =
+          now.doing?.kind === "said"
+            ? Math.max(0, lastToldAt + STREAM_TELL_EVERY_MS - performance.now())
+            : 0;
         now.written = step.text;
         now.doing = { kind: "said", text: "" };
         now.calledSince = false;
+        tellWorking(wait);
+        return;
       } else if (step.kind === "tool") {
         // Stream tool starts and inputs preview the call before IncarnaMind's server runs it
         // (without mutating `readDocIds`, `named` or `activeCalls`); once a server call is active,
@@ -3004,6 +3082,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         meeting,
         options.language?.() ?? null,
         options.checksWritten?.() ?? false,
+        null,
+        options.noteEmpty?.(mindId) ?? false,
       );
       sent.push({ turnId: id, prompt, words, ...(fixAsk && { fixAsk: true as const }) });
       send?.(id, prompt);
@@ -3032,6 +3112,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const of = current ?? latest;
       const liveTitle = (id: string, fallback: string) => options.titleOf(id) || fallback;
       return {
+        reply: of.written.trim(),
         applied: of.applied,
         waiting: [...of.waiting.values()].map((item) => ({
           ...item,
@@ -3497,6 +3578,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.language?.() ?? null,
         options.checksWritten?.() ?? false,
         folderParts,
+        options.noteEmpty?.(mindId) ?? false,
       );
     };
     const runOnce = (resume: boolean, sid: string) => {
@@ -3595,15 +3677,21 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // conversation again on that.
     const neverTaken = unsent();
     if (current) {
-      // Kept as the AI wrote it: the conversation shows its Markdown, the line its first words.
+      const outcome = lost
+        ? ({ state: "failed", problem: lost } as const)
+        : signal.aborted && !(end.kind === "finished" && end.backgroundStopped)
+          ? ({ state: "stopped", problem: null } as const)
+          : answeredOf(current, end);
+      const reply =
+        end.kind === "finished"
+          ? end.reply.trim() || (outcome.state !== "landed" ? current.written.trim() : "")
+          : outcome.problem === "read-only"
+            ? ""
+            : current.written.trim();
       close(
         current,
-        lost
-          ? { state: "failed", problem: lost }
-          : signal.aborted && !(end.kind === "finished" && end.backgroundStopped)
-            ? { state: "stopped", problem: null }
-            : answeredOf(current, end),
-        end.kind === "finished" ? end.reply.trim() : "",
+        outcome,
+        reply,
         !lost && !signal.aborted && end.kind === "finished" && end.endedAtAsk === true,
         end.kind === "finished" ? end.newest : undefined,
       );
@@ -4659,6 +4747,7 @@ interface Live {
   checkDocSaved(turnId: string, bytes: Uint8Array): void;
   /** Landed Note changes for the active turn, carried when `converse()` throws unexpectedly. */
   landed(): {
+    reply: string;
     applied: NoteChangeApplied[];
     waiting: { mindId: string; title: string; count: number }[];
     made: { mindId: string; title: string }[];
@@ -4729,6 +4818,9 @@ interface Taken {
   startedAt: string;
   doing: NoteDoing | null;
   written: string;
+  previewCache: Map<string, Citation | null>;
+  previewInput: string;
+  previewResult: { reply: string; citations: NoteCitation[] };
   named: Map<string, Set<string>>;
   readDocIds: Set<string>;
   applied: NoteChangeApplied[];
@@ -4771,6 +4863,9 @@ const taking = (
   startedAt,
   doing: null,
   written: "",
+  previewCache: new Map(),
+  previewInput: "",
+  previewResult: { reply: "", citations: [] },
   named: new Map(),
   readDocIds: new Set(),
   applied: [],

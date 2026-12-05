@@ -13375,6 +13375,8 @@ export interface AgentSettings {
    * file or Skill written yet.
    */
   tickedOnly?: string[];
+  /** Names of previously connected pairings that were disconnected, keyed by pairing id. */
+  disconnectedNames?: Record<string, string>;
 }
 
 /** What Disconnect left behind (#3430). */

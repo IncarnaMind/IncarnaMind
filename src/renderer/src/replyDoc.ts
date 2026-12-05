@@ -108,6 +108,7 @@ export function parseReplyContent(
   reply: string,
   citations: readonly NoteCitation[],
   checkDoc: Uint8Array | null,
+  options?: { streaming?: boolean },
 ): ParsedReply {
   const schema = replySchema();
   if (checkDoc && checkDoc.byteLength > 0) {
@@ -130,7 +131,7 @@ export function parseReplyContent(
       doc.destroy();
     }
   }
-  const blocks = replyBlocks(reply, citations);
+  const blocks = replyBlocks(reply, citations, options);
   const root = schema.nodeFromJSON({
     type: "doc",
     content: blocks.length > 0 ? blocks : [{ type: "paragraph" }],

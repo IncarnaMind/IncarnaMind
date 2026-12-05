@@ -148,7 +148,7 @@ import { registerMindEditor } from "../editor/openEditors";
 import { pageBreakView, relabelBreaks } from "../editor/PageBreakView";
 import { PageMenu } from "../editor/PageMenu";
 import { PictureView } from "../editor/PictureView";
-import { ProposalBars } from "../editor/ProposalBars";
+import { ProposalBars, ProposalControls } from "../editor/ProposalBars";
 import { PageCaret } from "../editor/pageCaret";
 import { EXPORT_PICTURE_MAX_WIDTH, exportPictureMaxWidth } from "../editor/pictureResize";
 import { Pictures } from "../editor/pictures";
@@ -848,7 +848,8 @@ function MindEditorView({
   const [editingMath, setEditingMath] = useState<number | null>(null);
   const [cite, setCite] = useState<CitePlace | null>(null);
   /** A Mind still filling in from a Word file can't be edited until it has (#104). */
-  const importing = useWordFile(doc).progress !== null;
+  const wordState = useWordFile(doc);
+  const importing = wordState.progress !== null;
   /** The Mind's citation style, followed as it changes (#289). */
   const styleChoice = useMindStyleChoice(doc);
   const formRef = useRef<CitationForm>(citationForm(styleChoice.chosen ?? "numbered", undefined));
@@ -1365,11 +1366,12 @@ function MindEditorView({
   }, [bodyHere, editor]);
 
   // A Mind just made: its text has the cursor, under its title when it starts with one (#908).
+  const importedFromWord = wordState.file !== null;
   useEffect(() => {
-    if (!bodyHere || editor.isDestroyed || tookTypedKeys.current) return;
-    editor.commands.focus("end");
+    if (!bodyHere || readOnly || editor.isDestroyed || tookTypedKeys.current) return;
+    editor.commands.focus(importedFromWord ? "start" : "end");
     useAppStore.getState().bodyFocused();
-  }, [bodyHere, editor]);
+  }, [bodyHere, readOnly, editor, importedFromWord]);
 
   // A Question asked for from outside the editor, e.g. "Ask your own Question" in Get
   // started, or "Ask about this Folder" in the Library, which gives its Search scope:
@@ -1566,6 +1568,7 @@ function MindEditorView({
               <EditorContent editor={editor} />
             </OpinionMenu>
           </BlockHandle>
+          {!readOnly && <ProposalControls editor={editor} mindId={mindId} />}
           {meeting?.kind === "meeting" && (
             <MeetingFillAt editor={editor} doc={doc} meeting={meeting} lineShown={!myNotes} />
           )}

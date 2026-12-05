@@ -2135,6 +2135,21 @@ function emptyLines(blocks: Y.XmlFragment): Y.XmlElement[] | null {
 }
 
 /**
+ * Whether a Note holds no title, no body content, and no waiting changes — only blank lines
+ * (empty paragraphs or an empty opening heading) — so a first add-only write needs no prior read
+ * (#4033).
+ */
+export function isEmptyNoteForFirstWrite(blocks: Y.XmlFragment, title = ""): boolean {
+  if (title.trim() !== "") return false;
+  if (pendingProposals(blocks).length > 0) return false;
+  for (const child of blocks.toArray()) {
+    if (!(child instanceof Y.XmlElement)) return false;
+    if (!isEmptyLine(child)) return false;
+  }
+  return true;
+}
+
+/**
  * What is added to a Note of empty lines takes their place, as text written into an empty document
  * does, so it starts at the Note's first line (#3759): each line is taken out with the first Block
  * added, one change for the User to decide, so Undo or Reject leaves the Note as it was.

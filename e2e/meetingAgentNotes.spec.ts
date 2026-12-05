@@ -256,6 +256,7 @@ for (const transcriptFails of [false, true]) {
         const settings = await openSettings(window, "meetings");
         await settings.getByLabel("AI for meeting notes").selectOption(agent);
         await settings.getByTestId("meeting-summary-route").selectOption(agent);
+        await settings.getByTestId("meeting-summary-allow").click();
         await closeSettings(window);
         await recordMeeting(window);
         if (transcriptFails)
@@ -288,6 +289,7 @@ for (const transcriptFails of [false, true]) {
         await problem.getByRole("button", { name: "Settings", exact: true }).click();
         await expect(settings).toHaveAttribute("data-page", "meetings");
         await settings.getByTestId("meeting-summary-route").selectOption(agent);
+        await settings.getByTestId("meeting-summary-allow").click();
         await closeSettings(window);
         await expect(problem.getByTestId("meeting-summary-retry")).toBeEnabled();
       } finally {

@@ -186,16 +186,19 @@ test("in a Mind written before the assistant, an Answer the User edited is writt
   await window.keyboard.type(" Mine.");
   await expect(answer).toContainText("That is all. Mine.");
 
-  // Written again, it comes back as changes over their version, which stays until accepted.
+  // Written again, it comes back as a waiting change over their version, which stays until accepted.
   await regenerate();
-  const changes = window.getByTestId("proposals-bar");
-  await expect(changes).toBeVisible({ timeout: 15_000 });
-  // The model wrote the same again: the change takes the User's words out.
-  await expect(answer.locator("del.proposal-delete")).toContainText("Mine.");
+  const removed = answer.locator("del.proposal-delete");
+  await expect(removed).toContainText("Mine.", { timeout: 15_000 });
+  await expect(window.getByTestId("proposals-bar")).toHaveCount(0);
+  await expect(window.getByTestId("changes-foot-bar")).toHaveCount(0);
   await expect(answer).toContainText("Mine.");
   await expect(answer).toHaveAttribute("data-status", "done");
-  await pointAndClick(window, changes.getByTestId("proposals-accept-all"));
-  await expect(changes).toHaveCount(0);
+  await pointAndClick(window, removed.first());
+  const bar = window.getByTestId("change-bar");
+  await expect(bar).toBeVisible();
+  await pointAndClick(window, bar.getByTestId("change-accept"));
+  await expect(bar).toHaveCount(0);
   await expect(answer).not.toContainText("Mine.");
   await app.close();
 });

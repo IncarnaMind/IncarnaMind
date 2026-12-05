@@ -481,7 +481,7 @@ async function mindWithTheirChanges(
   return { line };
 }
 
-test("A check reads the text as it stands and says which sentences with changes waiting it left out; Accept all and check checks them, and Undo takes the accept back, in English and Chinese", async () => {
+test("A check reads the text as it stands and guides the User to decide waiting changes first, with no Accept all and check, in English and Chinese", async () => {
   const { app, window } = await launchWithTides();
   await useLocalChatModel(window);
   const { line } = await mindWithTheirChanges(app, window, [SUPPORTED, UNSUPPORTED, CONTRADICTED]);
@@ -490,29 +490,22 @@ test("A check reads the text as it stands and says which sentences with changes 
   await checkAll(window, line, "Spring tides", "6 months.", "check-against-documents");
 
   const waiting = window.getByTestId("checks-waiting");
-  await expect(waiting).toContainText("2 sentences with changes waiting weren’t checked");
+  await expect(waiting).toContainText("Decide the waiting changes before checking.");
+  await expect(waiting.getByTestId("checks-accept-and-check")).toHaveCount(0);
+  const goTo = waiting.getByTestId("checks-go-to-waiting");
+  await expect(goTo).toHaveText("Go to first change");
   await expect(marks(window)).toHaveCount(1);
   await expect(marks(window)).toHaveAttribute("data-check", "supported");
   await screenshot(window, "check-waiting-en");
   await setLanguage(window, "zh-CN");
-  await expect(waiting).toContainText("有 2 句含待处理的修订，未核对");
-  const acceptAndCheck = waiting.getByTestId("checks-accept-and-check");
-  await expect(acceptAndCheck).toHaveText("全部接受并核对");
+  await expect(waiting).toContainText("请先处理待处理的修订，再进行核对。");
+  await expect(goTo).toHaveText("前往第一处修订");
   await screenshot(window, "check-waiting-zh");
 
   await motionSettled(window);
-  await pointAndClick(window, acceptAndCheck);
-  const bar = window.getByTestId("proposals-bar");
-  await expect(bar).toHaveCount(0);
-  await expect(line).toHaveText(`${SUPPORTED} ${PENGUINS_A} ${HARBOURS_A}`);
-  await expect(marks(window)).toHaveCount(3);
-  await expect(waiting).toHaveCount(0);
-  await expect(window.getByTestId("undo-message")).toHaveText("已接受 2 处修订");
-
-  await window.keyboard.press("ControlOrMeta+z");
-  await expect(line.locator("ins.proposal-insert")).toHaveText(["a", "a"]);
-  await expect(line.locator("del.proposal-delete")).toHaveText(["the", "the"]);
-  await expect(bar.getByTestId("their-changes-count")).toHaveText("来自 Dana Kim 的 2 处修订");
+  await pointAndClick(window, goTo);
+  await expect(window.getByTestId("check-card")).toHaveCount(0);
+  await expect(window.getByTestId("change-bar").getByTestId("change-accept")).toBeVisible();
 });
 
 /**
@@ -544,7 +537,7 @@ for (const [language, width] of [
   ["zh-CN", 1100],
   ["zh-CN", 1440],
 ] as const) {
-  test(`Accept all and check stays where it first showed while the counts fill in after the check (${language}, ${width}px)`, async () => {
+  test(`Go to first change stays where it first showed while the counts fill in after the check (${language}, ${width}px)`, async () => {
     const { app, window } = await launchWithTides();
     await useLocalChatModel(window);
     if (language === "zh-CN") await setLanguage(window, language);
@@ -555,10 +548,10 @@ for (const [language, width] of [
       LIGHTHOUSES,
     ]);
     await setWindowSize(app, window, width, 900);
-    const places = await notePlaces(window, "checks-accept-and-check");
+    const places = await notePlaces(window, "checks-go-to-waiting");
 
     await checkAll(window, line, "Spring tides", "at night.", "check-against-documents");
-    await expect(window.getByTestId("checks-accept-and-check")).toBeVisible();
+    await expect(window.getByTestId("checks-go-to-waiting")).toBeVisible();
     await expect(window.getByTestId("check-card").getByTestId("health-look")).toBeVisible();
     await motionSettled(window);
 
@@ -568,7 +561,7 @@ for (const [language, width] of [
   });
 }
 
-test("Check against Documents on sentences that all have changes waiting sends nothing and says so; Accept all and check checks them against the Documents", async () => {
+test("Check against Documents on sentences that all have changes waiting sends nothing and guides to the first change; deciding them in the Note lets the check run", async () => {
   const { app, window } = await launchWithTides();
   await useLocalChatModel(window);
   const { line } = await mindWithTheirChanges(app, window, [UNSUPPORTED, CONTRADICTED]);
@@ -577,26 +570,33 @@ test("Check against Documents on sentences that all have changes waiting sends n
   await checkAll(window, line, "Penguins", "6 months.", "check-against-documents");
 
   const waiting = window.getByTestId("checks-waiting");
-  await expect(waiting).toContainText("2 sentences with changes waiting weren’t checked");
+  await expect(waiting).toContainText("Decide the waiting changes before checking.");
+  await expect(waiting.getByTestId("checks-accept-and-check")).toHaveCount(0);
   await expect(marks(window)).toHaveCount(0);
   await expect(window.getByTestId("checks-problem")).toHaveCount(0);
 
   await motionSettled(window);
-  await pointAndClick(window, waiting.getByTestId("checks-accept-and-check"));
+  await pointAndClick(window, waiting.getByTestId("checks-go-to-waiting"));
+  await expect(window.getByTestId("check-card")).toHaveCount(0);
+  await pointAndClick(window, window.getByTestId("change-bar").getByTestId("change-accept"));
+  await pointAndClick(window, line.locator("del.proposal-delete").first());
+  await pointAndClick(window, window.getByTestId("change-bar").getByTestId("change-accept"));
   await expect(line).toHaveText(`${PENGUINS_A} ${HARBOURS_A}`);
+
+  await checkAll(window, line, "Penguins", "6 months.", "check-against-documents");
   await expect(marks(window)).toHaveCount(2);
   await expect(marks(window).and(window.locator('[data-check="contradicted"]'))).toBeVisible();
   await expect(marks(window).and(window.locator('[data-check="unsupported"]'))).toBeVisible();
 });
 
-test("After the User accepts one change by hand and goes to another tab and back, Accept all and check accepts the rest and checks every sentence the check left out", async () => {
+test("After the User accepts one change by hand and goes to another tab and back, Go to first change moves to the remaining waiting change", async () => {
   const { app, window } = await launchWithTides();
   await useLocalChatModel(window);
   const { line } = await mindWithTheirChanges(app, window, [SUPPORTED, UNSUPPORTED, CONTRADICTED]);
   await setWindowSize(app, window, 1440, 900);
   await checkAll(window, line, "Spring tides", "6 months.", "check-against-documents");
   const waiting = window.getByTestId("checks-waiting");
-  await expect(waiting).toContainText("2 sentences with changes waiting weren’t checked");
+  await expect(waiting).toContainText("Decide the waiting changes before checking.");
   // The check card opens down from the badge at the Note's top right, over the Note's first lines (#3677): it closes first.
   await window.keyboard.press("Escape");
   await expect(window.getByTestId("check-card")).toHaveCount(0);
@@ -613,12 +613,14 @@ test("After the User accepts one change by hand and goes to another tab and back
   await expect(waiting).toHaveCount(0);
   await pointAndClick(window, tabs.first());
   await expect(line).toContainText(PENGUINS_A);
-  await expect(waiting).toContainText("2 sentences with changes waiting weren’t checked");
+  await expect(waiting).toContainText("Decide the waiting changes before checking.");
 
   await motionSettled(window);
-  await pointAndClick(window, waiting.getByTestId("checks-accept-and-check"));
-  await expect(window.getByTestId("undo-message")).toHaveText("Accepted 1 change");
+  await pointAndClick(window, waiting.getByTestId("checks-go-to-waiting"));
+  await expect(window.getByTestId("check-card")).toHaveCount(0);
+  await pointAndClick(window, window.getByTestId("change-bar").getByTestId("change-accept"));
   await expect(line).toHaveText(`${SUPPORTED} ${PENGUINS_A} ${HARBOURS_A}`);
+  await checkAll(window, line, "Spring tides", "6 months.", "check-against-documents");
   await expect(marks(window)).toHaveCount(3);
   await expect(waiting).toHaveCount(0);
 });

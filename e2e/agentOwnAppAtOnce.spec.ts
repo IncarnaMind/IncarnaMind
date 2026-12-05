@@ -127,9 +127,9 @@ for (const language of ["en", "zh-CN"] as const) {
           closedLine: /^Changed the paragraph “Tides rise and fall along the/,
           openLabel: "Open",
           undoLabel: "Undo",
-          heldCount: "Waiting for you: this rewrites most of your text",
-          applyLabel: "Apply",
-          discardLabel: "Discard",
+          heldNote: "Rewrites most of your text",
+          acceptLabel: "Accept",
+          rejectLabel: "Reject",
         }
       : {
           folder: "海岸",
@@ -146,9 +146,9 @@ for (const language of ["en", "zh-CN"] as const) {
           closedLine: /^修改了“潮水沿海岸每日涨落两次。”一段$/,
           openLabel: "打开",
           undoLabel: "撤销",
-          heldCount: "等你确认：这会改写你自己写的大部分内容",
-          applyLabel: "应用",
-          discardLabel: "放弃",
+          heldNote: "会改写大部分内容",
+          acceptLabel: "接受",
+          rejectLabel: "拒绝",
         };
 
   // protects=outside-app AI edits to the User's own Note apply at once with Checkpoint, 1-step Undo (including keyboard Cmd+Z on hidden and closed Notes), inline line only in front tab, sidebar Open notice for hidden/closed Notes, and lossless typing guard including concurrent typing (#3839); fails_when=changes wait with Accept all, sidebar notice duplicates front inline line, hidden/closed open misses inline line or Cmd+Z Undo, or typing is lost
@@ -533,20 +533,34 @@ for (const language of ["en", "zh-CN"] as const) {
         );
         expect(checkpointsWhileHeld).toBe(checkpointsBefore);
 
-        // Reopen closed Note from sidebar -> MUST render held Apply · Discard, NEVER ProposalsBar!
+        // Reopen closed Note from sidebar -> held changes use ChangeBar + foot bar, no held line or top bar!
         await pointAndClick(
           window,
           window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
         );
         await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
-        const line = frontMind(window).getByTestId("applied-line");
-        await expect(line.getByTestId("applied-count")).toHaveText(copy.heldCount);
-        await expect(line.getByTestId("applied-apply")).toHaveText(copy.applyLabel);
-        await expect(line.getByTestId("applied-discard")).toHaveText(copy.discardLabel);
+        await expect(frontMind(window).getByTestId("applied-line")).toHaveCount(0);
         await expect(window.getByTestId("proposals-bar")).toHaveCount(0);
+        const footBar = window.getByTestId("changes-foot-bar");
+        await expect(footBar).toBeVisible();
+        await pointAndClick(window, frontMind(window).locator("ins.proposal-insert").first());
+        const changeBar = window.getByTestId("change-bar");
+        await expect(changeBar).toBeVisible();
+        await expect(changeBar).toHaveAttribute("data-place", /.+/);
+        if ((await changeBar.getAttribute("data-place")) === "beside") {
+          await expect(changeBar.getByTestId("change-bar-held")).toHaveText(copy.heldNote);
+        } else {
+          await expect(changeBar.getByTestId("change-bar-held")).toHaveCount(0);
+          await expect(changeBar.getByTestId("change-accept")).toHaveAttribute(
+            "title",
+            new RegExp(copy.heldNote),
+          );
+        }
+        await expect(changeBar.getByTestId("change-accept")).toContainText(copy.acceptLabel);
+        await expect(changeBar.getByTestId("change-reject")).toContainText(copy.rejectLabel);
 
-        // Clicking Apply saves a Checkpoint, lands the rewrite, and flips CheckBadge to unchecked!
-        await pointAndClick(window, line.getByTestId("applied-apply"));
+        // Clicking Accept all saves a Checkpoint, lands the rewrite, and flips CheckBadge to unchecked!
+        await pointAndClick(window, footBar.getByTestId("proposals-accept-all"));
         await expect(paragraphsOf(window)).toHaveText([
           "Coastal water rises sharply during lunar alignments.",
           "Vessels depart the pier at dawn each weekday.",
