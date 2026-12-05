@@ -28,6 +28,7 @@ test.skip(process.platform === "win32", "The stand-in for Claude Code starts fro
 /**
  * Real-window verification for streamed Note drafts (#4046 Part 2):
  * - Empty Note filling, citation stripping, ink-meta -> ink-answer, zero-jump landing
+ * - Short sentence handles never on screen while a Note with a list and a table is written (#4153)
  * - Table arriving row-by-row with incomplete row holdback + 200-row real-window <50 ms frame guard
  * - 100,000-character real-window <50 ms frame guard + responsive Stop with zero leak to Note/export
  * - Straight-in paragraph rewrite + User editing inside the rewritten paragraph mid-stream
@@ -115,12 +116,10 @@ async function shotAllVariants(
 
 async function setupFolderAndAgent(
   window: Page,
+  sentences = "North Harbor ferries carried 212,000 passengers across winter sailings.",
 ): Promise<{ folderId: string; documentId: string }> {
   const report = join(sources, "Harbour crossing log 2025.md");
-  await writeFile(
-    report,
-    "# Harbour crossing log 2025\n\nNorth Harbor ferries carried 212,000 passengers across winter sailings.\n",
-  );
+  await writeFile(report, `# Harbour crossing log 2025\n\n${sentences}\n`);
   const made = await window.evaluate(async (path) => {
     const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
     const folder = await bridge.createLibraryGroup({ name: "Harbour study", description: "" });
@@ -592,8 +591,8 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
       timeout: 20_000,
     });
     await expect(otherPane.getByTestId("streamed-draft")).toHaveCount(0);
-    await expect(otherPane).toContainText("1 change waiting");
-    await expect(otherPane).toContainText(
+    await expect(otherPane.locator("del.proposal-delete")).toContainText("$140,000 for 2025");
+    await expect(otherPane.locator("ins.proposal-insert")).toContainText(
       "$165,000 after adding weekend overtime for the winter berth inspection crew",
     );
 
@@ -653,6 +652,105 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
       timeout: 20_000,
     });
     await expect(leftMind).toContainText("Checked.");
+  } finally {
+    await app.close();
+  }
+});
+
+test("never shows a raw sentence handle while a Note with a list and a table is written", async () => {
+  test.setTimeout(120_000);
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    ownAi: join(bin, "claude"),
+    extraEnv: { INCARNAMIND_STREAM_SCENARIO_FILE: scenarioPath() },
+  });
+  await acceptPlainTextKeys(window);
+  try {
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1440, 900);
+    const { folderId, documentId } = await setupFolderAndAgent(
+      window,
+      "North Harbor ferries carried 212,000 passengers. South Pier ferries carried 148,500 passengers. West Quay ferries carried 93,200 passengers.",
+    );
+    const noteId = await window.evaluate(async (fid) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      return (await bridge.createMind({ title: "Crossings by terminal", folderId: fid })).id;
+    }, folderId);
+    await openNote(window, "Harbour study", noteId);
+
+    // The text as written, cut where the draft is looked at: inside a handle list, then a row.
+    const opening =
+      "## Winter crossings {{H1}}\n\nNorth Harbor ferries carried 212,000 passengers {{H1}}. The other terminals carried fewer {{LIST.start}}";
+    const middle =
+      "{{LIST.rest}}.\n\n- North Harbor led {{H1}}\n- {{H2}} South Pier followed\n\n| Terminal | Passengers {{H1}} |\n| --- | --- |\n| North Harbor | 212,000 {{H1}} |\n| South Pier | 148,500 {{H2}} |\n\nWest Quay was quietest {{H3.start}}";
+    const ending = "{{H3.rest}}.";
+    await setScenario({
+      handleDocId: documentId,
+      chunks: [
+        {
+          emit: '{"mindId":"{{MIND_ID}}","version":"{{VERSION}}","changes":[{"paragraph":"¶0+","text":"',
+        },
+        { emitJsonText: opening },
+        { gate: 1 },
+        { emitJsonText: middle },
+        { gate: 2 },
+        { emitJsonText: ending },
+        { emit: '"}]}' },
+        { gate: 3 },
+      ],
+      changes: [{ paragraph: "¶0+", text: opening + middle + ending }],
+      reply: "Added the crossings by terminal.",
+    });
+
+    // Every text the draft ever held, not only what is there when an assertion looks.
+    await window.evaluate(() => {
+      const shown: string[] = [];
+      (globalThis as unknown as { __draftHandles: string[] }).__draftHandles = shown;
+      new MutationObserver(() => {
+        for (const each of document.querySelectorAll('[data-testid="streamed-draft"]')) {
+          const text = each.textContent ?? "";
+          if (/\[:/.test(text)) shown.push(text);
+        }
+      }).observe(document.body, { subtree: true, childList: true, characterData: true });
+    });
+    const rawShown = () =>
+      window.evaluate(() => (globalThis as unknown as { __draftHandles: string[] }).__draftHandles);
+
+    await sendAsk(window, "Add the crossings by terminal");
+    const draft = frontMind(window).getByTestId("streamed-draft");
+    await expect(draft).toContainText("The other terminals carried fewer", { timeout: 20_000 });
+    await expect(draft.locator("p")).toHaveText(
+      "North Harbor ferries carried 212,000 passengers. The other terminals carried fewer",
+    );
+    await expect(draft.locator("h2")).toHaveText("Winter crossings");
+
+    await stepTo(1);
+    await expect(draft).toContainText("West Quay was quietest", { timeout: 20_000 });
+    await expect(draft.locator("li")).toHaveText(["North Harbor led", "South Pier followed"]);
+    await expect(draft.locator("th, td")).toHaveText([
+      "Terminal",
+      "Passengers",
+      "North Harbor",
+      "212,000",
+      "South Pier",
+      "148,500",
+    ]);
+    await expect(draft).not.toContainText("[:");
+    await shot(window, "07-handles-hidden");
+
+    await stepTo(2);
+    await expect(draft).toContainText("West Quay was quietest.", { timeout: 20_000 });
+    expect(await rawShown()).toEqual([]);
+
+    await stepTo(3);
+    await expect(frontMind(window).getByTestId("streamed-draft")).toHaveCount(0, {
+      timeout: 20_000,
+    });
+    const editor = frontMind(window).locator(".mind-editor");
+    await expect(editor.locator("td").getByTestId("citation")).toHaveCount(2);
+    await expect(editor).not.toContainText("[:");
+    await shot(window, "07-handles-landed");
+    expect(await rawShown()).toEqual([]);
   } finally {
     await app.close();
   }
