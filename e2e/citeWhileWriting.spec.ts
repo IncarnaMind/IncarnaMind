@@ -158,9 +158,12 @@ test('"/" offers Cite… first with the sentence being written in it, and a chos
     await expect(window.getByTestId("citation-badge")).toHaveText("Quote found on p. 2");
     const groups = window.getByTestId("tab-group");
     await expect(groups).toHaveCount(2);
-    await expect(groups.first().getByTestId("mind-tab")).toHaveAttribute("aria-selected", "true");
-    await expect(groups.first()).toHaveAttribute("data-focused", "true");
-    await expect(groups.nth(1).getByTestId("document-tab")).toHaveAttribute("data-preview", "true");
+    await expect(groups.first().getByTestId("document-tab")).toHaveAttribute(
+      "data-preview",
+      "true",
+    );
+    await expect(groups.nth(1).getByTestId("mind-tab")).toHaveAttribute("aria-selected", "true");
+    await expect(groups.nth(1)).toHaveAttribute("data-focused", "true");
     await expect(window.getByTestId("viewer-title")).toHaveText("Tides");
   } finally {
     await app.close();
@@ -260,10 +263,13 @@ test('Link a Document in the "/" menu, and "@", put in a chip that opens its Doc
     await expect(window.getByTestId("viewer-title")).toHaveText("Harbour times");
     const groups = window.getByTestId("tab-group");
     await expect(groups).toHaveCount(2);
-    await expect(groups.nth(1).getByTestId("document-tab")).toHaveAttribute("data-preview", "true");
+    await expect(groups.first().getByTestId("document-tab")).toHaveAttribute(
+      "data-preview",
+      "true",
+    );
 
     // "@" alone does the same.
-    await groups.first().getByTestId("mind-tab").click();
+    await groups.nth(1).getByTestId("mind-tab").click();
     await pointAndClick(window, editor.locator(":scope > p").first());
     await window.keyboard.press("End");
     await window.keyboard.type(" and @");

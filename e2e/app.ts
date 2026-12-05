@@ -3550,6 +3550,7 @@ export async function watchShifts(window: Page): Promise<() => Promise<ShiftedPa
  * grab), after sliding the mouse there.
  */
 export async function dragBy(window: Page, handle: Locator, dx: number): Promise<void> {
+  await motionSettled(window);
   const box = await handle.boundingBox();
   if (!box) throw new Error("The drag handle isn't visible.");
   const x = box.x + box.width / 2 - 3;

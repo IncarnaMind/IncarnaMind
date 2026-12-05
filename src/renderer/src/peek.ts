@@ -120,7 +120,10 @@ export function openPeeked(): void {
   const button = peekedRow(target)?.querySelector<HTMLElement>(ROW_BUTTON);
   close();
   if (button) button.click();
-  else useAppStore.getState().openDocument({ documentId: target.documentId });
+  else
+    useAppStore
+      .getState()
+      .openDocument({ documentId: target.documentId }, { as: "list", focus: true });
 }
 
 /** The focus back on the peeked Document's row. */

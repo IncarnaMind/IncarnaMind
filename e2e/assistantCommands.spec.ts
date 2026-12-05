@@ -546,9 +546,9 @@ test("open a Document beside this one splits to the right and says so in one lin
   );
   await expect(answer.getByTestId("command-changes-undo")).toHaveCount(0);
   await expect(window.getByTestId("tab-group")).toHaveCount(2);
-  await expect(window.getByTestId("tab-group").last()).toContainText("Lease Mill Lane");
-  // The Note the User asked from stays where it was.
-  await expect(window.getByTestId("tab-group").first()).toContainText("Deal notes");
+  await expect(window.getByTestId("tab-group").first()).toContainText("Lease Mill Lane");
+  // The Note the User asked from stays where it was, to the right of the Document viewer.
+  await expect(window.getByTestId("tab-group").last()).toContainText("Deal notes");
   await screenshot(window, "commands-open-beside-en");
   const checked = await askInAssistant(window, "Check this Note");
   // The one Check runs from its one press, and the reply says Done once it has (#2313).
