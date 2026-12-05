@@ -3,18 +3,18 @@ import { join } from "node:path";
 import type { Logger } from "../core/adapters";
 import type { RequestTraceEvent, RequestTraceStore } from "../core/agents/requestTrace";
 import { REDACTED, redactSecrets } from "../core/redact";
-import { logsFolder } from "./log";
 
 const ID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
+const MAX_DATA_BYTES = 1_000_000;
 const SECRET_FIELD =
   /(?:^|_)(?:access_key|api_key|authorization|cookie|credential|jwt|password|passwd|private_key|secret|secret_key|token)$/i;
 
 const secretField = (key: string) =>
   SECRET_FIELD.test(key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").replaceAll("-", "_"));
 
-export function requestTraceLine(event: RequestTraceEvent, secrets?: readonly string[]): string {
-  return `${JSON.stringify(event, function (this: { name?: unknown }, key, value: unknown) {
+function traceData(data: unknown, secrets?: readonly string[]) {
+  return JSON.stringify(data, function (this: { name?: unknown }, key, value: unknown) {
     if (
       secretField(key) ||
       (key === "value" && typeof this.name === "string" && secretField(this.name))
@@ -26,7 +26,30 @@ export function requestTraceLine(event: RequestTraceEvent, secrets?: readonly st
     return Object.fromEntries(
       Object.entries(value).map(([name, field]) => [redactSecrets(name, secrets), field]),
     );
-  })}\n`;
+  });
+}
+
+function clippedData(data: string): string {
+  let fittingLength = 0;
+  let maxLength = Math.min(data.length, MAX_DATA_BYTES - 2);
+  while (fittingLength < maxLength) {
+    const length = Math.ceil((fittingLength + maxLength) / 2);
+    if (Buffer.byteLength(JSON.stringify(data.slice(0, length))) <= MAX_DATA_BYTES) {
+      fittingLength = length;
+    } else {
+      maxLength = length - 1;
+    }
+  }
+  return JSON.stringify(data.slice(0, fittingLength).replace(/[\uD800-\uDBFF]$/u, ""));
+}
+
+export function requestTraceLine(event: RequestTraceEvent, secrets?: readonly string[]): string {
+  const { data, ...metadata } = event;
+  const serialized = traceData(data, secrets);
+  if (serialized === undefined) return `${JSON.stringify(metadata)}\n`;
+  const truncated = Buffer.byteLength(serialized) > MAX_DATA_BYTES;
+  const header = JSON.stringify(truncated ? { ...metadata, truncated } : metadata).slice(0, -1);
+  return `${header},"data":${truncated ? clippedData(serialized) : serialized}}\n`;
 }
 
 const codeOf = (error: unknown) =>
@@ -69,7 +92,7 @@ interface ConversationWrites {
 }
 
 export function createRequestTraceStore(dataDir: string, log: Logger): RequestTraceStore {
-  const directory = join(logsFolder(dataDir), "requests");
+  const directory = join(dataDir, "request-traces");
   let sweepFailed = false;
   const reportSweep = (error: unknown) => {
     if (sweepFailed) return;

@@ -46,18 +46,19 @@ beforeAll(async () => {
 
 async function files() {
   const dataDir = await createTempDataFolder();
+  const logDir = logsFolder(dataDir);
   const logger = createFileLogger({
-    file: createLogFile({ directory: logsFolder(dataDir) }),
+    file: createLogFile({ directory: logDir }),
     scrubber: createScrubber({ dataDir, homeDir: process.env.HOME ?? "" }),
   });
-  const summary = () => readFile(join(logsFolder(dataDir), LOG_FILE), "utf8").catch(() => "");
-  const traces = join(logsFolder(dataDir), "requests");
-  return { dataDir, logger, summary, traces };
+  const summary = () => readFile(join(logDir, LOG_FILE), "utf8").catch(() => "");
+  const traces = join(dataDir, "request-traces");
+  return { dataDir, logDir, logger, summary, traces };
 }
 
 async function setup(client: readonly [(typeof CLIENTS)[number][0], string, string], mode: string) {
   const [program, command, fixture] = client;
-  const { dataDir, logger, summary, traces } = await files();
+  const { dataDir, logDir, logger, summary, traces } = await files();
   const home = join(dataDir, "home");
   const bin = join(dataDir, "bin");
   const modeFile = join(dataDir, "mode");
@@ -143,7 +144,7 @@ async function setup(client: readonly [(typeof CLIENTS)[number][0], string, stri
   const editor = await connectToMind(core, mind.id);
   writeMind(editor, [note(CONTENT)]);
   await editor.settled();
-  return { core, mind, pairing, notes, path, documentId, summary, traces };
+  return { core, mind, pairing, notes, path, documentId, logDir, summary, traces };
 }
 
 const readTrace = async (path: string) =>
@@ -172,6 +173,7 @@ it.each(CLIENTS)(
     if (start.kind !== "started") throw new Error("Note request did not start.");
     const folder = join(ctx.traces, start.conversationId);
     const recorded = await readTrace(join(folder, `${start.turnId}.jsonl`));
+    expect(await readdir(ctx.logDir)).toEqual([LOG_FILE]);
     expect(
       recorded.events.some(({ event }) => event === "tool.start"),
       recorded.text,
@@ -288,6 +290,23 @@ it("preserves trace text and paths while removing standalone and labelled creden
   ]) {
     expect(line).not.toContain(value);
   }
+});
+
+it("marks oversized data and keeps its redacted, JSON-encoded preview within one megabyte", () => {
+  const base = { at: new Date().toISOString(), event: "program.event", elapsedMs: 2 };
+  const data = '🌊"\\'.repeat(170_000);
+  const text = requestTraceLine({ ...base, data: { text: `${SECRET} ${data}` } });
+  const event = JSON.parse(text) as { data: string; truncated: boolean };
+  expect(event).toMatchObject({ ...base, truncated: true });
+  expect(event.data).toContain("[redacted] 🌊");
+  expect(text).not.toContain(SECRET);
+  const bytes = Buffer.byteLength(JSON.stringify(event.data));
+  expect(bytes).toBeLessThanOrEqual(1_000_000);
+  expect(bytes).toBeGreaterThan(999_990);
+  expect(event.data).not.toMatch(/[\uD800-\uDBFF]$/u);
+
+  const exact = requestTraceLine({ ...base, data: "a ".repeat(499_999) });
+  expect(JSON.parse(exact)).toEqual({ ...base, data: "a ".repeat(499_999) });
 });
 
 it("sweeps expired traces at startup and waits for queued appends before removing a conversation", async () => {
