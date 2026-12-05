@@ -395,6 +395,12 @@ export interface AcpConversationRun {
   instructions: string;
   prompt: string;
   deliverPrompt?: () => string;
+  /** Optional deferred prompt builder invoked after `initialize` reports the program's version (#4043). */
+  buildPrompt?(): string;
+  /** Called once `initialize` reports the program's version when the run configured its output limit (#4043). */
+  onProgramVersion?(version: string | null): void;
+  /** Called if the program truncates one of IncarnaMind's own Tool results despite raised limits (#4043). */
+  onOutputTruncated?(): void;
   /** Existing ACP session id to resume, or null to start a new session. */
   session: string | null;
   /** Persists the session id once opened, before `session/prompt` is sent. */
@@ -435,6 +441,10 @@ export type AcpPreparedRun =
       /** How `run.instructions` reaches the program, required so no adapter silently drops it. */
       instructions: AcpInstructionsDelivery;
       clientCapabilities?: Record<string, unknown>;
+      /** Called once ACP `initialize` returns, with `agentInfo.version` (or `""` if omitted; #4043). */
+      onInitialized?(reportedVersion: string): void;
+      /** Called when a completed tool update belongs directly to IncarnaMind's per-run server (#4043). */
+      onOurToolCompleted?(toolCall: Record<string, unknown>, reportedVersion: string): void;
       /**
        * Optional permission-mode inspector called on open and on mode updates.
        * Returns an unasked mode name to warn, `null` when confirmed asking, or `undefined` when
@@ -922,7 +932,11 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         if (modelName !== "") progress?.({ kind: "model", model: modelName });
         let promptText: string;
         try {
-          const rawPrompt = run.deliverPrompt ? run.deliverPrompt() : run.prompt;
+          const rawPrompt = run.deliverPrompt
+            ? run.deliverPrompt()
+            : run.buildPrompt
+              ? run.buildPrompt()
+              : run.prompt;
           promptText =
             run.session === null && prepared.instructions.kind === "prompt"
               ? prepared.instructions.format(run.instructions, rawPrompt)
@@ -1169,6 +1183,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           // Its step is the one the server keeps once it hears it; one whose input wasn't told
           // counts here, as a told one did (#3955).
           if (!inputTold) kept.called(object(merged.rawInput));
+          if (status === "completed") prepared.onOurToolCompleted?.(merged, version);
         } else {
           const action = asks.actionOfTool(merged, places, steering, serverName);
           if (action) {
@@ -1398,6 +1413,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             }
             const reported = text(object(result.agentInfo).version);
             if (reported !== "") version = reported;
+            prepared.onInitialized?.(reported);
             if (run.session === null) {
               sessionNewRequestId = writer.request(
                 "session/new",
