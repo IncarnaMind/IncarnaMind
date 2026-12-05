@@ -57,16 +57,18 @@ export function SavedFileCard(props: SavedFileCardProps) {
   const liveDocument = useAppStore((state) =>
     documentId ? state.documents.find((each) => each.id === documentId) : undefined,
   );
-  const liveFileVersion = useAiOutputsStore((state) => {
-    if (!resolvedOutputId) return null;
-    const output = state.items.find((each) => each.id === resolvedOutputId);
-    if (!output) return null;
+  const liveOutput = useAiOutputsStore((state) =>
+    resolvedOutputId ? (state.items.find((each) => each.id === resolvedOutputId) ?? null) : null,
+  );
+  const liveFileVersion = (() => {
+    if (!liveOutput) return null;
     const matched =
       version != null
-        ? output.versions.find((each) => each.version === version)
-        : output.versions.at(-1);
-    return matched?.file ?? output.file ?? null;
-  });
+        ? liveOutput.versions.find((each) => each.version === version)
+        : liveOutput.versions.at(-1);
+    return matched?.file ?? liveOutput.file ?? null;
+  })();
+  const canPreview = Boolean(resolvedOutputId && (props.persisted || liveOutput));
   const checkMindId =
     props.handed?.mindId ?? persistedFile?.mindId ?? liveFileVersion?.mindId ?? null;
   const liveMind = useAppStore((state) =>
@@ -118,9 +120,9 @@ export function SavedFileCard(props: SavedFileCardProps) {
       subtitleTestId="note-column-saved-kind"
       outputId={resolvedOutputId}
       version={version}
-      disabled={deleted && !resolvedOutputId}
+      disabled={deleted && !canPreview}
       onPreview={
-        resolvedOutputId
+        canPreview && resolvedOutputId
           ? () => useAiOutputsStore.getState().openConversationPreview(resolvedOutputId, version)
           : undefined
       }

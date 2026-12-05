@@ -10343,6 +10343,7 @@ export const zhCN = {
   "artifacts.version.previous": "上一版",
   "artifacts.version.next": "下一版",
   "artifacts.preview.noteLabel": "“{title}”（只读预览）",
+  "artifacts.preview.noSnapshot": "这一版没有保存快照。打开笔记可查看当前内容。",
   "artifacts.preview.unavailable": "无法加载这篇笔记的预览。",
   "artifacts.deleted.badge": "已删除",
   "artifacts.deleted.note": "这篇笔记已删除。",

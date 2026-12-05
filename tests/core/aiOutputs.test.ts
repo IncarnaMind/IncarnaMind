@@ -124,7 +124,7 @@ async function setup(act: (agent: Agent, request: RunRequest, folder: string) =>
     });
     return turns.filter((event) => event.state !== "working")[count - 1];
   };
-  return { core, harbour, mind, claude, codex, ended };
+  return { core, dataFolder: started.dataDir, harbour, mind, claude, codex, ended };
 }
 
 beforeAll(async () => {
@@ -509,5 +509,155 @@ describe("AI outputs list through CoreApi", () => {
       afterConvDelete.find((item) => item.kind === "word" && item.file?.fileId === wordFileId)
         ?.conversation,
     ).toBeNull();
+  }, 60_000);
+
+  // protects=listAiOutputs indexes every Note recorded in own_ai_turns.note_changes (including a separate Note created by an older #4084 turn with changed_count = 0, another Note with waiting proposals, and a restored-draft zero-net entry), and new turns record every Note in noteChanges in ai_outputs; fails_when=older #4084 created/other Notes or restored-draft Note cards are missing from listAiOutputs so their Preview has nothing to open
+  it("indexes every Note recorded in saved own_ai_turns.note_changes including separate created Notes", async () => {
+    let actError: unknown = null;
+    const { core, dataFolder, harbour, mind, claude, ended } = await setup(async (agent) => {
+      try {
+        const read1 = structured<{ version: string }>(
+          await agent.callTool({ name: "read_mind", arguments: { mindId: mind.id, named: true } }),
+        );
+        structured(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: mind.id,
+              version: read1.version,
+              changes: [{ paragraph: "¶0+", text: "Temporary draft paragraph." }],
+            },
+          }),
+        );
+        const read2 = structured<{ version: string }>(
+          await agent.callTool({ name: "read_mind", arguments: { mindId: mind.id, named: true } }),
+        );
+        structured(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: mind.id,
+              version: read2.version,
+              changes: [{ paragraph: "¶1", remove: true }],
+            },
+          }),
+        );
+        return { kind: "finished", reply: "Restored the draft to empty." };
+      } catch (error) {
+        actError = error;
+        throw error;
+      }
+    });
+
+    const createdMind = await core.createMind({
+      title: "Ferry delays brief",
+      folderId: harbour.id,
+    });
+    const waitingMind = await core.createMind({
+      title: "Timetable draft",
+      folderId: harbour.id,
+    });
+
+    // Run a live turn that edits `mind` and removes what it added (0 net change) -> still indexed.
+    const started = await core.askInNote({
+      mindId: mind.id,
+      words: "Try a draft and restore it",
+      pairingId: claude.pairing.id,
+    });
+    const conversationId = convOf(started);
+    const landed = await ended(1);
+    if (actError) throw actError;
+    expect(landed?.state).toBe("landed");
+
+    const afterLive = await core.listAiOutputs();
+    const ownItem = afterLive.find((item) => item.id === `note:${mind.id}`);
+    expect(ownItem).toBeDefined();
+    expect(ownItem?.versions.some((v) => v.turnId === landed?.turnId && v.note?.hasSnapshot)).toBe(
+      true,
+    );
+
+    // Simulate an older #4084 turn saved in own_ai_turns.note_changes before ai_outputs existed:
+    // changed_count is 0, but note_changes records a separate created Note and another waiting Note.
+    const { DATABASE_FILE } = await import("../../src/core");
+    const { openDatabase } = await import("../../src/core/storage");
+    const db = openDatabase(join(dataFolder, DATABASE_FILE));
+    try {
+      const at = "2026-12-01T10:00:00.000Z";
+      db.run(
+        `INSERT INTO own_ai_turns
+          (id, conversation_id, mind_id, mind_title, request, selection, reply, outcome,
+           changed_count, note_changes, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, '', ?, 'landed', 0, ?, ?, ?)`,
+        [
+          "legacy-4084-turn",
+          conversationId,
+          mind.id,
+          "Harbour brief",
+          "Create a delays brief and propose a timetable update",
+          "Created Ferry delays brief and left two changes waiting in Timetable draft.",
+          JSON.stringify([
+            {
+              mindId: createdMind.id,
+              title: "Ferry delays brief",
+              created: true,
+              changed: 0,
+              added: 0,
+              removed: 0,
+              tablesAdded: 0,
+              tablesRemoved: 0,
+              waiting: 0,
+              requests: [],
+              blockIds: [],
+            },
+            {
+              mindId: waitingMind.id,
+              title: "Timetable draft",
+              changed: 0,
+              added: 0,
+              removed: 0,
+              tablesAdded: 0,
+              tablesRemoved: 0,
+              waiting: 2,
+              requests: ["req-legacy-wait"],
+              blockIds: ["blk-legacy-1"],
+            },
+          ]),
+          at,
+          at,
+        ],
+      );
+    } finally {
+      db.close();
+    }
+
+    const listed = await core.listAiOutputs();
+    const legacyCreated = listed.find((item) => item.id === `note:${createdMind.id}`);
+    const legacyWaiting = listed.find((item) => item.id === `note:${waitingMind.id}`);
+    expect(legacyCreated).toMatchObject({
+      id: `note:${createdMind.id}`,
+      kind: "note",
+      name: "Ferry delays brief",
+      deleted: false,
+      note: {
+        mindId: createdMind.id,
+        turnId: "legacy-4084-turn",
+        created: true,
+        hasSnapshot: false,
+      },
+    });
+    expect(legacyWaiting).toMatchObject({
+      id: `note:${waitingMind.id}`,
+      kind: "note",
+      name: "Timetable draft",
+      deleted: false,
+      note: {
+        mindId: waitingMind.id,
+        turnId: "legacy-4084-turn",
+        waitingCount: 2,
+        firstBlockId: "blk-legacy-1",
+        requests: ["req-legacy-wait"],
+        hasSnapshot: false,
+      },
+    });
   }, 60_000);
 });

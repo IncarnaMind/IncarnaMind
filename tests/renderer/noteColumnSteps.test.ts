@@ -1772,7 +1772,10 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
         '[data-testid="note-column-made-preview"]',
       ) as HTMLButtonElement | null;
       expect(card0).not.toBeNull();
-      expect(card0Preview?.disabled).toBe(false);
+      // Preview is NOT offered when aiOutputs has no entry for this turn, while Open stays enabled.
+      expect(card0Preview?.disabled).toBe(true);
+      expect(card0?.getAttribute("data-clickable")).toBeNull();
+      expect(card0Open?.disabled).toBe(false);
       expect(card0?.querySelector(".note-column-made-title")?.textContent).toBe("Harbour notes");
       expect(card0?.querySelector(".note-column-made-kind")?.textContent).toBe(
         "Changed 2 paragraphs",
@@ -1781,6 +1784,79 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       expect(
         turns[0]?.querySelector('[data-testid="note-column-reply"]')?.contains(card0 ?? null),
       ).toBe(true);
+
+      // Once aiOutputs holds the matching turn version, Preview becomes enabled and opens that version.
+      const { useAiOutputsStore } = await import("../../src/renderer/src/aiOutputsStore");
+      await act(async () => {
+        useAiOutputsStore.setState({
+          items: [
+            {
+              id: `note:${MIND_ID}`,
+              kind: "note",
+              name: "Harbour notes",
+              pairingId: "pairing-1",
+              client: "claude-code",
+              program: "Claude Code",
+              model: null,
+              createdAt: "2026-11-29T10:00:00.000Z",
+              conversation: null,
+              deleted: false,
+              versions: [
+                {
+                  id: "turn:turn-old",
+                  version: 1,
+                  name: "Harbour notes",
+                  createdAt: "2026-11-29T10:00:00.000Z",
+                  pairingId: "pairing-1",
+                  client: "claude-code",
+                  program: "Claude Code",
+                  model: null,
+                  conversation: null,
+                  turnId: "turn-old",
+                  note: {
+                    mindId: MIND_ID,
+                    turnId: "turn-old",
+                    created: false,
+                    changedCount: 2,
+                    waitingCount: 0,
+                    firstBlockId: "b-2",
+                    requests: ["req-old"],
+                    hasSnapshot: false,
+                  },
+                },
+              ],
+              note: {
+                mindId: MIND_ID,
+                turnId: "turn-old",
+                created: false,
+                changedCount: 2,
+                waitingCount: 0,
+                firstBlockId: "b-2",
+                requests: ["req-old"],
+                hasSnapshot: false,
+              },
+            },
+          ],
+          loaded: true,
+          conversationPreview: null,
+        });
+      });
+      const card0Indexed = container.querySelector('[data-testid="note-column-made"]');
+      const card0IndexedPreview = card0Indexed?.querySelector(
+        '[data-testid="note-column-made-preview"]',
+      ) as HTMLButtonElement | null;
+      expect(card0IndexedPreview?.disabled).toBe(false);
+      expect(card0Indexed?.getAttribute("data-clickable")).toBe("true");
+      await act(async () => {
+        card0IndexedPreview?.click();
+      });
+      expect(useAiOutputsStore.getState().conversationPreview).toEqual({
+        outputId: `note:${MIND_ID}`,
+        version: 1,
+      });
+      await act(async () => {
+        useAiOutputsStore.setState({ items: [], loaded: false, conversationPreview: null });
+      });
 
       // Clicking Open on older resolved turn jumps to b-2, NEVER selecting newer turn's proposal on b-3.
       await act(async () => setColumnOpen(true));

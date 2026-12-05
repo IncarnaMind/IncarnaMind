@@ -46,6 +46,7 @@ interface LegacyTurnRow {
   mind_id: string;
   mind_title_snapshot: string;
   changed_count: number;
+  note_changes: string;
   created_at: string;
   updated_at: string;
   pairing_id: string;
@@ -58,6 +59,16 @@ interface LegacyTurnRow {
   conv_title: string | null;
   conv_mind_id: string;
   conv_first_request: string | null;
+}
+
+interface ParsedLegacyNoteChange {
+  mindId: string;
+  title: string;
+  created: boolean;
+  changedCount: number;
+  waitingCount: number;
+  firstBlockId: string | null;
+  requests: string[];
 }
 
 interface CanvasRow {
@@ -134,6 +145,41 @@ function parseRequests(raw: string): string[] {
     return Array.isArray(parsed)
       ? parsed.filter((each): each is string => typeof each === "string" && each !== "")
       : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseLegacyNoteChanges(raw: string): ParsedLegacyNoteChange[] {
+  if (!raw || raw === "[]") return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const results: ParsedLegacyNoteChange[] = [];
+    for (const each of parsed) {
+      if (typeof each !== "object" || each === null) continue;
+      const record = each as Record<string, unknown>;
+      if (typeof record.mindId !== "string" || record.mindId === "") continue;
+      const changed = typeof record.changed === "number" && record.changed > 0 ? record.changed : 0;
+      const added = typeof record.added === "number" && record.added > 0 ? record.added : 0;
+      const waiting = typeof record.waiting === "number" && record.waiting > 0 ? record.waiting : 0;
+      const blockIds = Array.isArray(record.blockIds)
+        ? record.blockIds.filter((id): id is string => typeof id === "string" && id !== "")
+        : [];
+      const requests = Array.isArray(record.requests)
+        ? record.requests.filter((id): id is string => typeof id === "string" && id !== "")
+        : [];
+      results.push({
+        mindId: record.mindId,
+        title: typeof record.title === "string" ? record.title : "",
+        created: record.created === true,
+        changedCount: Math.max(0, changed + added),
+        waitingCount: Math.max(0, waiting),
+        firstBlockId: blockIds[0] ?? null,
+        requests,
+      });
+    }
+    return results;
   } catch {
     return [];
   }
@@ -495,10 +541,11 @@ export function createAiOutputs(options: AiOutputsOptions) {
         });
       }
 
-      // Include turns from before ai_outputs existed that recorded changed_count > 0.
+      // Include turns from before ai_outputs existed: every Note recorded in saved note_changes
+      // (including separate Notes created or edited in that turn) plus pre-178 changed_count > 0.
       const legacyTurns = db.all<LegacyTurnRow>(
         `SELECT t.id AS turn_id, t.mind_id, t.mind_title AS mind_title_snapshot,
-                t.changed_count, t.created_at, t.updated_at,
+                t.changed_count, t.note_changes, t.created_at, t.updated_at,
                 c.pairing_id, c.id AS conversation_id,
                 m.title AS mind_title, m.auto_title AS mind_auto_title,
                 m.deleted_at AS mind_deleted_at,
@@ -511,42 +558,107 @@ export function createAiOutputs(options: AiOutputsOptions) {
          JOIN own_ai_conversations c ON c.id = t.conversation_id AND c.deleted_at IS NULL
          LEFT JOIN minds m ON m.id = t.mind_id
          LEFT JOIN agent_pairings p ON p.id = c.pairing_id
-         WHERE t.deleted_at IS NULL AND t.mind_id != '' AND t.changed_count > 0
+         WHERE t.deleted_at IS NULL
+           AND ((t.mind_id != '' AND t.changed_count > 0)
+             OR (t.note_changes != '' AND t.note_changes != '[]'))
          ORDER BY t.created_at ASC, t.rowid ASC`,
       );
+      const mindStateCache = new Map<string, { liveMind: boolean; liveName: string }>();
+      const liveMindState = (targetMindId: string, row: LegacyTurnRow) => {
+        if (targetMindId === row.mind_id) {
+          const liveMind = row.mind_title !== null && row.mind_deleted_at === null;
+          return {
+            liveMind,
+            liveName: liveMind
+              ? mindName({ title: row.mind_title ?? "", autoTitle: row.mind_auto_title ?? "" })
+              : "",
+          };
+        }
+        const cached = mindStateCache.get(targetMindId);
+        if (cached) return cached;
+        const found = db.get<{
+          title: string | null;
+          auto_title: string | null;
+          deleted_at: string | null;
+        }>("SELECT title, auto_title, deleted_at FROM minds WHERE id = ? LIMIT 1", [targetMindId]);
+        const liveMind = found !== undefined && found.title !== null && found.deleted_at === null;
+        const state = {
+          liveMind,
+          liveName: liveMind
+            ? mindName({ title: found?.title ?? "", autoTitle: found?.auto_title ?? "" })
+            : "",
+        };
+        mindStateCache.set(targetMindId, state);
+        return state;
+      };
       for (const row of legacyTurns) {
-        if (seenTurnMind.has(`${row.turn_id}\n${row.mind_id}`)) continue;
-        const liveMind = row.mind_title !== null && row.mind_deleted_at === null;
-        const liveName = liveMind
-          ? mindName({ title: row.mind_title ?? "", autoTitle: row.mind_auto_title ?? "" })
-          : "";
-        addNoteEntry(row.mind_id, liveMind, liveName, row.created_at, {
-          id: `turn:${row.turn_id}`,
-          version: 1,
-          name: liveName || row.mind_title_snapshot,
-          createdAt: row.updated_at,
-          pairingId: row.pairing_id,
-          client: clientOf(row.pairing_client),
-          program: programName(row.pairing_name, row.pairing_client, ""),
-          model: null,
-          conversation: conversationOf(
-            row.conversation_id,
-            row.conv_title,
-            row.conv_first_request,
-            row.conv_mind_id,
-          ),
-          turnId: row.turn_id,
-          note: {
-            mindId: row.mind_id,
+        const conversation = conversationOf(
+          row.conversation_id,
+          row.conv_title,
+          row.conv_first_request,
+          row.conv_mind_id,
+        );
+        const program = programName(row.pairing_name, row.pairing_client, "");
+        const client = clientOf(row.pairing_client);
+        const savedChanges = parseLegacyNoteChanges(row.note_changes);
+        for (const change of savedChanges) {
+          const seenKey = `${row.turn_id}\n${change.mindId}`;
+          if (seenTurnMind.has(seenKey)) continue;
+          seenTurnMind.add(seenKey);
+          const { liveMind, liveName } = liveMindState(change.mindId, row);
+          addNoteEntry(change.mindId, liveMind, liveName, row.created_at, {
+            id: `turn:${row.turn_id}:${change.mindId}`,
+            version: 1,
+            name: liveName || change.title,
+            createdAt: row.updated_at,
+            pairingId: row.pairing_id,
+            client,
+            program,
+            model: null,
+            conversation,
             turnId: row.turn_id,
-            created: false,
-            changedCount: row.changed_count,
-            waitingCount: 0,
-            firstBlockId: null,
-            requests: [],
-            hasSnapshot: false,
-          },
-        });
+            note: {
+              mindId: change.mindId,
+              turnId: row.turn_id,
+              created: change.created,
+              changedCount: change.changedCount,
+              waitingCount: change.waitingCount,
+              firstBlockId: change.firstBlockId,
+              requests: change.requests,
+              hasSnapshot: false,
+            },
+          });
+        }
+        if (
+          row.mind_id !== "" &&
+          row.changed_count > 0 &&
+          !seenTurnMind.has(`${row.turn_id}\n${row.mind_id}`)
+        ) {
+          seenTurnMind.add(`${row.turn_id}\n${row.mind_id}`);
+          const { liveMind, liveName } = liveMindState(row.mind_id, row);
+          addNoteEntry(row.mind_id, liveMind, liveName, row.created_at, {
+            id: `turn:${row.turn_id}`,
+            version: 1,
+            name: liveName || row.mind_title_snapshot,
+            createdAt: row.updated_at,
+            pairingId: row.pairing_id,
+            client,
+            program,
+            model: null,
+            conversation,
+            turnId: row.turn_id,
+            note: {
+              mindId: row.mind_id,
+              turnId: row.turn_id,
+              created: false,
+              changedCount: row.changed_count,
+              waitingCount: 0,
+              firstBlockId: null,
+              requests: [],
+              hasSnapshot: false,
+            },
+          });
+        }
       }
 
       for (const group of noteGroups.values()) {

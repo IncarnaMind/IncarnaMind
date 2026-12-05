@@ -11093,6 +11093,8 @@ export const en = {
   "artifacts.version.previous": "Previous version",
   "artifacts.version.next": "Next version",
   "artifacts.preview.noteLabel": "{title} (read-only preview)",
+  "artifacts.preview.noSnapshot":
+    "No saved snapshot for this version. Open the note to read its current text.",
   "artifacts.preview.unavailable": "Couldn’t load this note’s preview.",
   "artifacts.deleted.badge": "Deleted",
   "artifacts.deleted.note": "This note was deleted.",

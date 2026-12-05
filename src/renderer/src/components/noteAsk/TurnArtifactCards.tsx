@@ -27,6 +27,7 @@ interface NoteCardEntry {
   outputId: string | null;
   version: number | null;
   outputDeleted: boolean;
+  canPreview: boolean;
 }
 
 interface CanvasCardModel {
@@ -35,6 +36,7 @@ interface CanvasCardModel {
   deleted: boolean;
   outputId: string;
   version: number;
+  canPreview: boolean;
 }
 
 interface PersistedFileCardModel {
@@ -233,15 +235,20 @@ export function useTurnArtifactCards({
       });
     }
 
+    const outputById = new Map<string, AiOutput>();
+    for (const item of aiOutputs) outputById.set(item.id, item);
+
     const shownNoteCards: NoteCardEntry[] = (
       finished ? allNoteCards : allNoteCards.filter((each) => each.mindId !== turn.mindId)
     ).map((card) => {
-      const persisted = card.mindId ? outputByTarget.get(`note:${card.mindId}`) : undefined;
+      const targetId = card.mindId ? `note:${card.mindId}` : null;
+      const persisted = targetId ? outputByTarget.get(targetId) : undefined;
       return {
         card,
-        outputId: persisted?.output.id ?? (card.mindId ? `note:${card.mindId}` : null),
+        outputId: persisted?.output.id ?? null,
         version: persisted?.version.version ?? null,
         outputDeleted: Boolean(persisted?.output.deleted),
+        canPreview: Boolean(persisted),
       };
     });
 
@@ -254,6 +261,7 @@ export function useTurnArtifactCards({
       seenCanvases.add(step.canvasId);
       const live = canvases.find((each) => each.id === step.canvasId);
       const persisted = outputByTarget.get(`canvas:${step.canvasId}`);
+      const indexed = persisted?.output ?? outputById.get(`canvas:${step.canvasId}`);
       const versionNumber = persisted?.version.version ?? step.canvasVersion ?? 1;
       canvasCards.push({
         canvasId: step.canvasId,
@@ -261,6 +269,7 @@ export function useTurnArtifactCards({
         deleted: canvases.length > 0 && !live,
         outputId: `canvas:${step.canvasId}`,
         version: versionNumber,
+        canPreview: Boolean(indexed),
       });
     }
     for (const { output, version } of turnOutputs) {
@@ -275,6 +284,7 @@ export function useTurnArtifactCards({
         deleted: output.deleted || (canvases.length > 0 && !live),
         outputId: output.id,
         version: version.version,
+        canPreview: true,
       });
     }
 
@@ -425,7 +435,7 @@ function TurnNoteCard({
       disabled={disabled}
       extraData={{ "data-mind-id": mindId }}
       onPreview={
-        !disabled && outputId
+        !disabled && entry.canPreview && outputId
           ? () => useAiOutputsStore.getState().openConversationPreview(outputId, version)
           : undefined
       }
@@ -527,7 +537,7 @@ export function TurnArtifactCards({
             disabled={card.deleted}
             extraData={{ "data-canvas-id": card.canvasId }}
             onPreview={
-              !card.deleted
+              !card.deleted && card.canPreview
                 ? () =>
                     useAiOutputsStore
                       .getState()

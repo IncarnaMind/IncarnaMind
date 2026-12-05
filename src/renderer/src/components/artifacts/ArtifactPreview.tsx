@@ -18,7 +18,6 @@ import { InReplyContext, MindIdContext } from "../../editor/mindContext";
 import { noteExtensions } from "../../editor/noteSchema";
 import { PictureView } from "../../editor/PictureView";
 import { useT } from "../../i18n";
-import { openMindCopy } from "../../mindCopies";
 import { useWritingProperties } from "../../mindStyles";
 import { useAppStore } from "../../store";
 import { CanvasSandbox } from "../canvases/CanvasSandbox";
@@ -77,66 +76,50 @@ function NotePreview({ item, version }: { item: AiOutput; version: AiOutputVersi
   const t = useT();
   const note = version?.note ?? item.note;
   const mindId = note?.mindId ?? "";
-  const latestVersion = item.versions.at(-1)?.version ?? 1;
-  const useSnapshot = Boolean(
-    version &&
-      version.version < latestVersion &&
-      version.note?.hasSnapshot &&
+  const versionId = version?.id ?? "";
+  const canReadSnapshot = Boolean(
+    version?.note?.hasSnapshot &&
+      versionId !== "" &&
       typeof core.readAiOutputNoteSnapshot === "function",
   );
-  const versionId = version?.id ?? "";
   const [loaded, setLoaded] = useState<{ key: string; doc: Y.Doc } | null>(null);
-  const [unavailable, setUnavailable] = useState(false);
+  const [status, setStatus] = useState<"loading" | "missing" | "unavailable">(
+    canReadSnapshot ? "loading" : "missing",
+  );
 
   useEffect(() => {
     setLoaded(null);
-    setUnavailable(false);
     if (item.deleted || mindId === "") return;
+    if (!canReadSnapshot) {
+      setStatus("missing");
+      return;
+    }
+    setStatus("loading");
     let active = true;
     let ownedDoc: Y.Doc | null = null;
-    let closeLive: (() => void) | null = null;
 
-    const loadLive = (key: string) => {
-      closeLive = openMindCopy(
-        mindId,
-        (opened) => {
-          if (!active) return;
-          if (!opened.doc) setUnavailable(true);
-          else setLoaded({ key, doc: opened.doc });
-        },
-        () => {
-          if (active) setUnavailable(true);
-        },
-      );
-    };
-
-    if (useSnapshot && versionId !== "") {
-      void core
-        .readAiOutputNoteSnapshot(versionId)
-        .then((bytes) => {
-          if (!active) return;
-          if (!bytes) {
-            loadLive(`live:${mindId}:${versionId}`);
-            return;
-          }
-          const snapshotDoc = new Y.Doc();
-          Y.applyUpdate(snapshotDoc, bytes);
-          ownedDoc = snapshotDoc;
-          setLoaded({ key: `snap:${versionId}`, doc: snapshotDoc });
-        })
-        .catch(() => {
-          if (active) loadLive(`live:${mindId}:${versionId}`);
-        });
-    } else {
-      loadLive(`live:${mindId}:${versionId}`);
-    }
+    void core
+      .readAiOutputNoteSnapshot(versionId)
+      .then((bytes) => {
+        if (!active) return;
+        if (!bytes) {
+          setStatus("missing");
+          return;
+        }
+        const snapshotDoc = new Y.Doc();
+        Y.applyUpdate(snapshotDoc, bytes);
+        ownedDoc = snapshotDoc;
+        setLoaded({ key: `snap:${versionId}`, doc: snapshotDoc });
+      })
+      .catch(() => {
+        if (active) setStatus("unavailable");
+      });
 
     return () => {
       active = false;
-      closeLive?.();
       ownedDoc?.destroy();
     };
-  }, [mindId, item.deleted, useSnapshot, versionId]);
+  }, [mindId, item.deleted, canReadSnapshot, versionId]);
 
   if (item.deleted || mindId === "") {
     return (
@@ -148,7 +131,17 @@ function NotePreview({ item, version }: { item: AiOutput; version: AiOutputVersi
       </div>
     );
   }
-  if (unavailable) {
+  if (!loaded && status === "missing") {
+    return (
+      <div
+        data-testid="artifact-preview-note-no-snapshot"
+        className="flex min-h-0 flex-1 flex-col items-center justify-center bg-sheet p-6 text-center"
+      >
+        <p className="max-w-sm text-ui text-ink-meta">{t("artifacts.preview.noSnapshot")}</p>
+      </div>
+    );
+  }
+  if (!loaded && status === "unavailable") {
     return (
       <div className="flex min-h-0 flex-1 flex-col bg-sheet p-6">
         <ProblemLine role="status" testId="artifact-preview-note-unavailable">

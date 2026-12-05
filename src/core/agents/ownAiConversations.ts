@@ -1071,15 +1071,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         const agent = options.agentName(turn.pairingId);
         for (const entry of noteChanges) {
           if (!entry.mindId) continue;
-          const touched =
-            Boolean(entry.created) ||
-            entry.changed > 0 ||
-            entry.added > 0 ||
-            entry.removed > 0 ||
-            entry.tablesAdded > 0 ||
-            entry.tablesRemoved > 0 ||
-            entry.waiting > 0;
-          if (!touched) continue;
           options.outputs.recordNoteOutput({
             turnId: turn.turnId,
             conversationId: turn.conversationId,
