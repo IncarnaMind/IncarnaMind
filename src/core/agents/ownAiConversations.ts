@@ -296,7 +296,10 @@ export interface OwnAiConversationsOptions {
    * between turns (`beginTurn` / `end`), closed on idle, disconnect, consent revocation, Local
    * mode, or shutdown.
    */
-  conversationLease?(pairingId: string): {
+  conversationLease?(
+    pairingId: string,
+    scope: { conversationId: string; mindId: string },
+  ): {
     id: string;
     launch: AgentLaunch;
     waitForToolsListed(signal: AbortSignal): Promise<void>;
@@ -920,16 +923,19 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     key: string;
     pairingId: string;
     client: OwnAiClient;
-    conversationId?: string;
+    conversationId: string;
+    mindId: string;
     lease: ConversationLease;
     inUse: boolean;
     idleTimer: ReturnType<typeof setTimeout> | null;
   }
   const warmLeases = new Map<string, WarmLeaseEntry>();
-  const warmLeaseKey = (pairingId: string, client: OwnAiClient, conversationId?: string) =>
-    client === "claude-code"
-      ? `claude:${pairingId}:${conversationId ?? ""}`
-      : `pool:${pairingId}:${client}`;
+  const warmLeaseKey = (
+    pairingId: string,
+    client: OwnAiClient,
+    conversationId: string,
+    mindId: string,
+  ) => `${client}:${pairingId}:${conversationId}:${mindId}`;
   const clearLeaseTimer = (entry: WarmLeaseEntry) => {
     if (entry.idleTimer !== null) {
       clearTimeout(entry.idleTimer);
@@ -1007,6 +1013,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   const getOrCreatePrewarmLease = (
     pairingId: string,
     client: OwnAiClient,
+    conversationId: string,
+    mindId: string,
   ): {
     entry: WarmLeaseEntry;
     warm: { server: AgentLaunch; leaseKey: string; instructions: string };
@@ -1019,7 +1027,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     ) {
       return null;
     }
-    const key = warmLeaseKey(pairingId, client);
+    const key = warmLeaseKey(pairingId, client, conversationId, mindId);
     const existing = warmLeases.get(key);
     if (existing) {
       if (existing.inUse) return null;
@@ -1033,11 +1041,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         },
       };
     }
-    const lease = options.conversationLease(pairingId);
+    const lease = options.conversationLease(pairingId, { conversationId, mindId });
     const entry: WarmLeaseEntry = {
       key,
       pairingId,
       client,
+      conversationId,
+      mindId,
       lease,
       inUse: false,
       idleTimer: null,
@@ -1053,25 +1063,40 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     pairingId: string,
     client: OwnAiClient,
     conversationId: string,
+    mindId: string,
   ): WarmLeaseEntry | null => {
     if (!options.conversationLease || !options.runner?.closeWarm || options.lifetime.aborted) {
       return null;
     }
-    const key = warmLeaseKey(pairingId, client, conversationId);
+    // Cross-Note continuation of the same conversation gets a distinct Note-scoped lease; close
+    // any idle lease left by an earlier Note on the same conversation so nothing lingers.
+    for (const each of [...warmLeases.values()]) {
+      if (
+        each.pairingId === pairingId &&
+        each.client === client &&
+        each.conversationId === conversationId &&
+        each.mindId !== mindId
+      ) {
+        if (each.inUse) return null;
+        void closeLeaseEntry(each);
+      }
+    }
+    const key = warmLeaseKey(pairingId, client, conversationId, mindId);
     const existing = warmLeases.get(key);
     if (existing) {
-      // Concurrent Notes on the same pairing never share an active lease.
+      // Never share an active lease across concurrent turns.
       if (existing.inUse) return null;
       clearLeaseTimer(existing);
       existing.inUse = true;
       return existing;
     }
-    const lease = options.conversationLease(pairingId);
+    const lease = options.conversationLease(pairingId, { conversationId, mindId });
     const entry: WarmLeaseEntry = {
       key,
       pairingId,
       client,
-      ...(client === "claude-code" && { conversationId }),
+      conversationId,
+      mindId,
       lease,
       inUse: true,
       idleTimer: null,
@@ -2408,15 +2433,60 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       resolvedClient: OwnAiClient,
     ): Promise<OwnAiStatus> => {
       let prewarm: ReturnType<typeof getOrCreatePrewarmLease> = null;
-      if (isAcpClient(resolvedClient) && options.conversationLease && (await ensureSocket())) {
-        if (stopped.signal.aborted) return { kind: "ready" };
-        prewarm = getOrCreatePrewarmLease(resolvedPairing.id, resolvedClient);
+      const prewarmAbort = new AbortController();
+      const abortPrewarm = () => prewarmAbort.abort();
+      stopped.signal.addEventListener("abort", abortPrewarm, { once: true });
+      options.lifetime.addEventListener("abort", abortPrewarm, { once: true });
+      const offReach = options.onReachChange(() => {
+        if (options.heldBack(resolvedPairing, mindId) !== null) prewarmAbort.abort();
+      });
+      try {
+        if (
+          stopped.signal.aborted ||
+          options.lifetime.aborted ||
+          options.heldBack(resolvedPairing, mindId) !== null
+        ) {
+          prewarmAbort.abort();
+        }
+        if (
+          !prewarmAbort.signal.aborted &&
+          isAcpClient(resolvedClient) &&
+          options.conversationLease &&
+          (await ensureSocket())
+        ) {
+          if (stopped.signal.aborted || prewarmAbort.signal.aborted) return { kind: "ready" };
+          prewarm = getOrCreatePrewarmLease(
+            resolvedPairing.id,
+            resolvedClient,
+            conversation.id,
+            mindId,
+          );
+        }
+        const warmArg =
+          prewarm !== null
+            ? {
+                ...prewarm.warm,
+                conversationKey: conversation.id,
+                signal: prewarmAbort.signal,
+              }
+            : undefined;
+        const checked = await activeRunner.status(resolvedClient, warmArg);
+        if (
+          (checked.kind !== "ready" ||
+            stopped.signal.aborted ||
+            prewarmAbort.signal.aborted ||
+            options.heldBack(resolvedPairing, mindId) !== null) &&
+          prewarm !== null
+        ) {
+          await closeLeaseEntry(prewarm.entry);
+          await activeRunner.closeWarm?.(resolvedClient, conversation.id)?.catch(() => undefined);
+        }
+        return checked;
+      } finally {
+        offReach();
+        stopped.signal.removeEventListener("abort", abortPrewarm);
+        options.lifetime.removeEventListener("abort", abortPrewarm);
       }
-      const checked = await activeRunner.status(resolvedClient, prewarm?.warm);
-      if ((checked.kind !== "ready" || stopped.signal.aborted) && prewarm !== null) {
-        await closeLeaseEntry(prewarm.entry);
-      }
-      return checked;
     };
     try {
       // Nothing of the User's agent is started, its `--version` included, before the consent.
@@ -4192,7 +4262,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       markReadsUnknown: () => sessions.markUnknown(conversation.id),
       sessionReads: () => sessions.reads(conversation.id),
     };
-    const warmEntry = acquireWarmLease(pairing.id, client, conversation.id);
+    const warmEntry = acquireWarmLease(pairing.id, client, conversation.id, mindId);
     const leaseKey = warmEntry?.lease.id;
     const grant = warmEntry
       ? {
@@ -4355,9 +4425,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           scheduleLeaseIdle(warmEntry);
         } else {
           await closeLeaseEntry(warmEntry);
-          await options.runner
-            ?.closeWarm?.(client, client === "claude-code" ? conversation.id : undefined)
-            ?.catch(() => undefined);
+          await options.runner?.closeWarm?.(client, conversation.id)?.catch(() => undefined);
         }
       }
       if (running.get(conversation.id)?.live === turn.live) running.delete(conversation.id);
@@ -5505,8 +5573,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         toldHeld(conversationId);
       }
       const active = [...running.values()].filter((each) => each.pairing.id === pairingId);
+      const pending = [...preflighting.values()].filter((each) => each.pairing.id === pairingId);
       for (const each of active) each.stop.abort();
-      await Promise.all(active.map((each) => each.ended));
+      for (const each of pending) each.stop.abort();
+      await closeWarmLeases({ pairingId });
+      await Promise.all([
+        ...active.map((each) => each.ended),
+        ...pending.map((each) => each.ended),
+      ]);
       await closeWarmLeases({ pairingId });
     },
 

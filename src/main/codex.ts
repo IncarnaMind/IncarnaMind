@@ -428,6 +428,27 @@ export async function findCodex(command: string): Promise<string | null> {
 }
 
 /**
+ * Whether Codex still has active sign-in or custom-provider credentials right now, without
+ * re-running `--version`. Used before reusing a warm `codex app-server`, which caches auth in memory.
+ */
+export async function codexStillSignedIn(
+  path: string,
+  onEnvKey?: (key: string) => void,
+): Promise<boolean> {
+  const login = await short(path, ["login", "status"]);
+  if (login.kind === "exited" && login.code === 0) return true;
+  const [userProvider, environment] = await Promise.all([
+    readCodexUserProvider(path),
+    processes.environment(),
+  ]);
+  if (isCustomProviderReady(userProvider, environment)) {
+    if (userProvider?.provider?.env_key) onEnvKey?.(userProvider.provider.env_key);
+    return true;
+  }
+  return false;
+}
+
+/**
  * Whether Codex can run a check here: `--version` at least LOWEST_CODEX and `codex login status`
  * exiting 0, nothing else of what they print read. Anything else is "unsupported", for the link.
  */
@@ -444,16 +465,7 @@ export async function codexStatus(
     );
     return { kind: "unsupported" };
   }
-  const login = await short(path, ["login", "status"]);
-  if (login.kind === "exited" && login.code === 0) return { kind: "ready" };
-  const [userProvider, environment] = await Promise.all([
-    readCodexUserProvider(path),
-    processes.environment(),
-  ]);
-  if (isCustomProviderReady(userProvider, environment)) {
-    if (userProvider?.provider?.env_key) onEnvKey?.(userProvider.provider.env_key);
-    return { kind: "ready" };
-  }
+  if (await codexStillSignedIn(path, onEnvKey)) return { kind: "ready" };
   console.info("Codex isn't signed in here, or didn't say; the check goes by its link.");
   return { kind: "unsupported" };
 }

@@ -52,9 +52,21 @@ interface PooledAcpServer {
   readonly handle: AcpWarmServerHandle;
   readonly cleanup?: () => Promise<void>;
   readonly conversations: Set<string>;
+  readonly conversationSessions: Map<string, Set<string>>;
+  activeConversation: string | null;
   busy: boolean;
   idleTimer: ReturnType<typeof setTimeout> | null;
   closing: Promise<void> | null;
+}
+
+interface PendingAcpStart {
+  readonly client: AcpPoolClient;
+  readonly key: string;
+  readonly conversationKey?: string;
+  readonly abort: AbortController;
+  cancelled: boolean;
+  readonly done: Promise<void>;
+  resolveDone: () => void;
 }
 
 export interface AcpPrewarmRequest {
@@ -63,6 +75,7 @@ export interface AcpPrewarmRequest {
   cwd: string;
   server: AgentLaunch;
   leaseKey: string;
+  conversationKey?: string;
   instructions: string;
   version?: string;
   scratchRoot?: string;
@@ -117,6 +130,7 @@ const staticSpawnSpec = (
 export function createAcpSharedServerPool(options: { idleMs?: number } = {}): AcpSharedServerPool {
   const idleMs = options.idleMs ?? WARM_ACP_IDLE_MS;
   const servers = new Map<string, PooledAcpServer>();
+  const pendingStarts = new Set<PendingAcpStart>();
 
   const clearIdle = (entry: PooledAcpServer) => {
     if (entry.idleTimer !== null) {
@@ -162,7 +176,13 @@ export function createAcpSharedServerPool(options: { idleMs?: number } = {}): Ac
     env: Record<string, string>;
     prepared?: Extract<AcpPreparedRun, { kind: "ready" }>;
     notedProcesses?: string;
-  }): Promise<PooledAcpServer> => {
+    conversationKey?: string;
+    shouldAbort?: () => boolean;
+  }): Promise<PooledAcpServer | null> => {
+    if (params.shouldAbort?.()) {
+      await params.prepared?.cleanup?.();
+      return null;
+    }
     const agent = agentNameOf(params.client);
     const child = await processes.spawn(params.path, [...params.args], {
       cwd: params.spawnCwd,
@@ -171,6 +191,14 @@ export function createAcpSharedServerPool(options: { idleMs?: number } = {}): Ac
     });
     const closed = new Promise((resolve) => child.once("close", resolve));
     const tree = wholeTree(child, closed, params.notedProcesses);
+    if (params.shouldAbort?.()) {
+      try {
+        await tree.end();
+      } finally {
+        await params.prepared?.cleanup?.();
+      }
+      return null;
+    }
 
     let entryRef: PooledAcpServer | null = null;
     let rpcRef: ReturnType<typeof acpWriter<OwnAiEnd>> | null = null;
@@ -205,12 +233,16 @@ export function createAcpSharedServerPool(options: { idleMs?: number } = {}): Ac
       loadedSessions: new Map<string, AcpLoadedSessionState>(),
       close: () => (entryRef ? closeEntry(entryRef) : proc.close()),
     };
+    const conversations = new Set<string>();
+    if (params.conversationKey !== undefined) conversations.add(params.conversationKey);
     const entry: PooledAcpServer = {
       key: params.key,
       client: params.client,
       handle,
       ...(params.prepared?.cleanup && { cleanup: params.prepared.cleanup }),
-      conversations: new Set<string>(),
+      conversations,
+      conversationSessions: new Map<string, Set<string>>(),
+      activeConversation: params.conversationKey ?? null,
       busy: true,
       idleTimer: null,
       closing: null,
@@ -254,6 +286,7 @@ export function createAcpSharedServerPool(options: { idleMs?: number } = {}): Ac
 
   return {
     async prewarm(request): Promise<AcpPrewarmResult> {
+      if (request.signal?.aborted) return { kind: "failed" };
       const key = keyOf(request.client, request.path, request.leaseKey);
       const existing = servers.get(key);
       if (existing?.handle.proc.alive() && existing.handle.initialized) {
@@ -264,117 +297,155 @@ export function createAcpSharedServerPool(options: { idleMs?: number } = {}): Ac
         await closeEntry(existing);
       }
 
-      let args: readonly string[];
-      let env: Record<string, string>;
-      let clientCapabilities: Record<string, unknown>;
-      let preparedOwned: Extract<AcpPreparedRun, { kind: "ready" }> | undefined;
-
-      if (request.client === "opencode") {
-        const prepared = await prepareOpenCodeForPool({
-          path: request.path,
-          cwd: request.cwd,
-          server: request.server,
-          instructions: request.instructions,
-          prompt: "",
-          session: null,
-          kept: async () => undefined,
-          own: { ask: async () => "deny" },
-          signal: request.signal ?? AbortSignal.timeout(PREWARM_TIMEOUT_MS),
-          maxBytes: MAX_LINE_BYTES,
-          stallMs: PREWARM_TIMEOUT_MS,
-          ...(request.version !== undefined && { version: request.version }),
-          ...(request.scratchRoot !== undefined && { scratchRoot: request.scratchRoot }),
-          ...(request.processes !== undefined && { processes: request.processes }),
-        });
-        if (prepared.kind === "failed") return { kind: "fallback" };
-        preparedOwned = prepared;
-        args = prepared.args;
-        env = prepared.env;
-        clientCapabilities = prepared.clientCapabilities ?? {};
-      } else {
-        const spec = staticSpawnSpec(request.client);
-        args = spec.args;
-        env = spec.env;
-        clientCapabilities = spec.clientCapabilities;
-      }
-
-      let entry: PooledAcpServer;
-      try {
-        entry = await spawnEntry({
-          key,
-          client: request.client,
-          path: request.path,
-          spawnCwd: request.cwd || tmpdir(),
-          args,
-          env,
-          ...(preparedOwned !== undefined && { prepared: preparedOwned }),
-          ...(request.processes !== undefined && { notedProcesses: request.processes }),
-        });
-      } catch {
-        await preparedOwned?.cleanup?.();
-        return { kind: "failed" };
-      }
-
+      const pendingDone = Promise.withResolvers<void>();
+      const pending: PendingAcpStart = {
+        client: request.client,
+        key,
+        ...(request.conversationKey !== undefined && { conversationKey: request.conversationKey }),
+        abort: new AbortController(),
+        cancelled: false,
+        done: pendingDone.promise,
+        resolveDone: pendingDone.resolve,
+      };
+      pendingStarts.add(pending);
       const timeout = AbortSignal.timeout(PREWARM_TIMEOUT_MS);
-      const signal = request.signal ? AbortSignal.any([request.signal, timeout]) : timeout;
-      let initInfo: { caps: Record<string, unknown>; version: string } | null = null;
+      const signal = request.signal
+        ? AbortSignal.any([request.signal, pending.abort.signal, timeout])
+        : AbortSignal.any([pending.abort.signal, timeout]);
+      const aborted = () => pending.cancelled || signal.aborted;
+
+      let entry: PooledAcpServer | null = null;
+      let preparedOwned: Extract<AcpPreparedRun, { kind: "ready" }> | undefined;
       try {
-        await entry.handle.proc.runTurn<OwnAiEnd>({
-          signal,
-          kept: keptBytes(MAX_LINE_BYTES),
-          lineMaxBytes: MAX_LINE_BYTES,
-          counted: () => false,
-          begin() {
-            entry.handle.rpc.request(
-              "initialize",
-              {
-                protocolVersion: 1,
-                clientCapabilities,
-                clientInfo: { name: "incarnamind", version: "1" },
-              },
-              (message) => {
-                if (message.error !== undefined || object(message.result).protocolVersion !== 1) {
-                  throw new Error(`${agentNameOf(request.client)} didn't take the ACP handshake.`);
-                }
-                const result = object(message.result);
-                initInfo = {
-                  caps: object(result.agentCapabilities),
-                  version: text(object(result.agentInfo).version),
-                };
-                return { kind: "finished", reply: "" };
-              },
-            );
-          },
-          onMessage(message) {
-            const method = text(message.method);
-            if (method !== "" && "id" in message) {
-              if (method === "session/request_permission") {
-                entry.handle.rpc.respond(message.id, { outcome: { outcome: "cancelled" } });
-              } else {
-                entry.handle.rpc.unsupported(message.id, method);
-              }
-              return undefined;
-            }
-            if (method === "") {
-              return entry.handle.rpc.answered(message)?.value;
-            }
-            return undefined;
-          },
-        });
-        if (initInfo === null) {
-          await closeEntry(entry);
+        let args: readonly string[];
+        let env: Record<string, string>;
+        let clientCapabilities: Record<string, unknown>;
+
+        if (request.client === "opencode") {
+          const prepared = await prepareOpenCodeForPool({
+            path: request.path,
+            cwd: request.cwd,
+            server: request.server,
+            instructions: request.instructions,
+            prompt: "",
+            session: null,
+            kept: async () => undefined,
+            own: { ask: async () => "deny" },
+            signal,
+            maxBytes: MAX_LINE_BYTES,
+            stallMs: PREWARM_TIMEOUT_MS,
+            ...(request.version !== undefined && { version: request.version }),
+            ...(request.scratchRoot !== undefined && { scratchRoot: request.scratchRoot }),
+            ...(request.processes !== undefined && { processes: request.processes }),
+          });
+          if (aborted()) {
+            if (prepared.kind === "ready") await prepared.cleanup?.();
+            return { kind: "failed" };
+          }
+          if (prepared.kind === "failed") return { kind: "fallback" };
+          preparedOwned = prepared;
+          args = prepared.args;
+          env = prepared.env;
+          clientCapabilities = prepared.clientCapabilities ?? {};
+        } else {
+          const spec = staticSpawnSpec(request.client);
+          args = spec.args;
+          env = spec.env;
+          clientCapabilities = spec.clientCapabilities;
+        }
+
+        if (aborted()) {
+          await preparedOwned?.cleanup?.();
           return { kind: "failed" };
         }
-        const resolvedInit: { caps: Record<string, unknown>; version: string } = initInfo;
-        entry.handle.initialized = true;
-        entry.handle.agentCapabilities = resolvedInit.caps;
-        entry.handle.agentVersion = resolvedInit.version || (request.version ?? "");
-        entry.busy = false;
-        scheduleIdle(entry);
-        return { kind: "ready", version: entry.handle.agentVersion };
-      } catch {
-        await closeEntry(entry);
-        return { kind: "failed" };
+
+        try {
+          entry = await spawnEntry({
+            key,
+            client: request.client,
+            path: request.path,
+            spawnCwd: request.cwd || tmpdir(),
+            args,
+            env,
+            ...(preparedOwned !== undefined && { prepared: preparedOwned }),
+            ...(request.processes !== undefined && { notedProcesses: request.processes }),
+            ...(request.conversationKey !== undefined && {
+              conversationKey: request.conversationKey,
+            }),
+            shouldAbort: aborted,
+          });
+        } catch {
+          await preparedOwned?.cleanup?.();
+          return { kind: "failed" };
+        }
+        if (entry === null) return { kind: "failed" };
+
+        const activeEntry = entry;
+        let initInfo: { caps: Record<string, unknown>; version: string } | null = null;
+        try {
+          await activeEntry.handle.proc.runTurn<OwnAiEnd>({
+            signal,
+            kept: keptBytes(MAX_LINE_BYTES),
+            lineMaxBytes: MAX_LINE_BYTES,
+            counted: () => false,
+            begin() {
+              activeEntry.handle.rpc.request(
+                "initialize",
+                {
+                  protocolVersion: 1,
+                  clientCapabilities,
+                  clientInfo: { name: "incarnamind", version: "1" },
+                },
+                (message) => {
+                  if (message.error !== undefined || object(message.result).protocolVersion !== 1) {
+                    throw new Error(
+                      `${agentNameOf(request.client)} didn't take the ACP handshake.`,
+                    );
+                  }
+                  const result = object(message.result);
+                  initInfo = {
+                    caps: object(result.agentCapabilities),
+                    version: text(object(result.agentInfo).version),
+                  };
+                  return { kind: "finished", reply: "" };
+                },
+              );
+            },
+            onMessage(message) {
+              const method = text(message.method);
+              if (method !== "" && "id" in message) {
+                if (method === "session/request_permission") {
+                  activeEntry.handle.rpc.respond(message.id, { outcome: { outcome: "cancelled" } });
+                } else {
+                  activeEntry.handle.rpc.unsupported(message.id, method);
+                }
+                return undefined;
+              }
+              if (method === "") {
+                return activeEntry.handle.rpc.answered(message)?.value;
+              }
+              return undefined;
+            },
+          });
+          if (initInfo === null || aborted() || servers.get(key) !== activeEntry) {
+            await closeEntry(activeEntry);
+            return { kind: "failed" };
+          }
+          const resolvedInit: { caps: Record<string, unknown>; version: string } = initInfo;
+          activeEntry.handle.initialized = true;
+          activeEntry.handle.agentCapabilities = resolvedInit.caps;
+          activeEntry.handle.agentVersion = resolvedInit.version || (request.version ?? "");
+          activeEntry.busy = false;
+          activeEntry.activeConversation = null;
+          scheduleIdle(activeEntry);
+          return { kind: "ready", version: activeEntry.handle.agentVersion };
+        } catch {
+          await closeEntry(activeEntry);
+          return { kind: "failed" };
+        }
+      } finally {
+        pendingStarts.delete(pending);
+        pending.resolveDone();
       }
     },
 
@@ -395,39 +466,69 @@ export function createAcpSharedServerPool(options: { idleMs?: number } = {}): Ac
         } else {
           clearIdle(entry);
           entry.busy = true;
+          entry.activeConversation = request.conversationKey;
         }
       }
 
       if (!entry) {
-        let preparedOwned: Extract<AcpPreparedRun, { kind: "ready" }> | undefined;
-        let args: readonly string[];
-        let env: Record<string, string>;
-        if (client === "opencode") {
-          const environment = await processes.environment();
-          const prepared = await program.prepareRun(request, environment);
-          if (prepared.kind === "failed") return prepared;
-          preparedOwned = prepared;
-          args = prepared.args;
-          env = prepared.env;
-        } else {
-          const spec = staticSpawnSpec(client);
-          args = spec.args;
-          env = spec.env;
-        }
+        const pendingDone = Promise.withResolvers<void>();
+        const pending: PendingAcpStart = {
+          client,
+          key,
+          conversationKey: request.conversationKey,
+          abort: new AbortController(),
+          cancelled: false,
+          done: pendingDone.promise,
+          resolveDone: pendingDone.resolve,
+        };
+        pendingStarts.add(pending);
+        const aborted = () => pending.cancelled || request.signal.aborted;
         try {
-          entry = await spawnEntry({
-            key,
-            client,
-            path: request.path,
-            spawnCwd: dirname(request.cwd),
-            args,
-            env,
-            ...(preparedOwned !== undefined && { prepared: preparedOwned }),
-            ...(request.processes !== undefined && { notedProcesses: request.processes }),
-          });
-        } catch (error) {
-          await preparedOwned?.cleanup?.();
-          throw error;
+          let preparedOwned: Extract<AcpPreparedRun, { kind: "ready" }> | undefined;
+          let args: readonly string[];
+          let env: Record<string, string>;
+          if (client === "opencode") {
+            const environment = await processes.environment();
+            const prepared = await program.prepareRun(request, environment);
+            if (aborted()) {
+              if (prepared.kind === "ready") await prepared.cleanup?.();
+              if (request.signal.aborted) throw request.signal.reason;
+              return { kind: "failed", reason: "other" };
+            }
+            if (prepared.kind === "failed") return prepared;
+            preparedOwned = prepared;
+            args = prepared.args;
+            env = prepared.env;
+          } else {
+            const spec = staticSpawnSpec(client);
+            args = spec.args;
+            env = spec.env;
+          }
+          try {
+            const spawned = await spawnEntry({
+              key,
+              client,
+              path: request.path,
+              spawnCwd: dirname(request.cwd),
+              args,
+              env,
+              ...(preparedOwned !== undefined && { prepared: preparedOwned }),
+              ...(request.processes !== undefined && { notedProcesses: request.processes }),
+              conversationKey: request.conversationKey,
+              shouldAbort: aborted,
+            });
+            if (spawned === null) {
+              if (request.signal.aborted) throw request.signal.reason;
+              return { kind: "failed", reason: "other" };
+            }
+            entry = spawned;
+          } catch (error) {
+            await preparedOwned?.cleanup?.();
+            throw error;
+          }
+        } finally {
+          pendingStarts.delete(pending);
+          pending.resolveDone();
         }
       }
 
@@ -440,8 +541,20 @@ export function createAcpSharedServerPool(options: { idleMs?: number } = {}): Ac
       }
 
       entry.conversations.add(request.conversationKey);
+      const sessionsBefore = new Set(entry.handle.loadedSessions.keys());
       try {
         const end = await runAcpConversation(program, request, entry.handle);
+        const convSessions =
+          entry.conversationSessions.get(request.conversationKey) ?? new Set<string>();
+        if (request.session !== null && entry.handle.loadedSessions.has(request.session)) {
+          convSessions.add(request.session);
+        }
+        for (const id of entry.handle.loadedSessions.keys()) {
+          if (!sessionsBefore.has(id)) convSessions.add(id);
+        }
+        if (convSessions.size > 0) {
+          entry.conversationSessions.set(request.conversationKey, convSessions);
+        }
         const keepWarm =
           end.kind === "finished" &&
           !end.backgroundStopped &&
@@ -452,7 +565,12 @@ export function createAcpSharedServerPool(options: { idleMs?: number } = {}): Ac
           servers.get(key) === entry;
         if (keepWarm) {
           entry.busy = false;
-          scheduleIdle(entry);
+          entry.activeConversation = null;
+          if (entry.conversations.size === 0) {
+            await closeEntry(entry);
+          } else {
+            scheduleIdle(entry);
+          }
         } else {
           await closeEntry(entry);
         }
@@ -460,17 +578,52 @@ export function createAcpSharedServerPool(options: { idleMs?: number } = {}): Ac
       } catch (error) {
         await closeEntry(entry);
         throw error;
+      } finally {
+        if (entry.activeConversation === request.conversationKey) {
+          entry.activeConversation = null;
+        }
       }
     },
 
     async close(client?: AcpPoolClient, conversationKey?: string) {
-      const matching = [...servers.values()].filter((entry) => {
-        if (client !== undefined && entry.client !== client) return false;
-        if (conversationKey !== undefined && !entry.conversations.has(conversationKey))
-          return false;
+      const matchingPending = [...pendingStarts].filter((each) => {
+        if (client !== undefined && each.client !== client) return false;
+        if (conversationKey !== undefined && each.conversationKey !== conversationKey) return false;
         return true;
       });
-      await Promise.all(matching.map((entry) => closeEntry(entry)));
+      for (const each of matchingPending) {
+        each.cancelled = true;
+        each.abort.abort();
+      }
+      const toClose: PooledAcpServer[] = [];
+      for (const entry of [...servers.values()]) {
+        if (client !== undefined && entry.client !== client) continue;
+        if (conversationKey !== undefined) {
+          if (!entry.conversations.has(conversationKey)) continue;
+          entry.conversations.delete(conversationKey);
+          const sessions = entry.conversationSessions.get(conversationKey);
+          if (sessions) {
+            for (const sessionId of sessions) entry.handle.loadedSessions.delete(sessionId);
+            entry.conversationSessions.delete(conversationKey);
+          }
+          if (entry.busy && entry.activeConversation !== conversationKey) continue;
+          if (entry.activeConversation === conversationKey || entry.conversations.size === 0) {
+            toClose.push(entry);
+          }
+        } else {
+          toClose.push(entry);
+        }
+      }
+      await Promise.all([
+        ...toClose.map((entry) => closeEntry(entry)),
+        ...matchingPending.map((each) => each.done),
+      ]);
+      if (conversationKey === undefined) {
+        const residual = [...servers.values()].filter(
+          (entry) => client === undefined || entry.client === client,
+        );
+        await Promise.all(residual.map((entry) => closeEntry(entry)));
+      }
     },
 
     size(client?: AcpPoolClient) {

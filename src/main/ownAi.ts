@@ -65,7 +65,7 @@ import {
   questionOf,
   REFUSED,
 } from "./claudeCodeAsks";
-import { codexStatus, findCodex, runCodex, sweepCodexRuns } from "./codex";
+import { codexStatus, codexStillSignedIn, findCodex, runCodex, sweepCodexRuns } from "./codex";
 import { deleteCodexThreads, runCodexConversation } from "./codexConversation";
 import { createCodexSharedServerPool } from "./codexSharedServerPool";
 import {
@@ -802,6 +802,22 @@ export function createOwnAi({
         stallMs,
         ...(noted && { processes: noted }),
       };
+      if (request.leaseKey !== undefined && codexPool.hasWarm(path, request.leaseKey)) {
+        const alreadyChecked = codexAuthVerifiedForNextRun;
+        codexAuthVerifiedForNextRun = false;
+        if (
+          !alreadyChecked &&
+          !(await codexStillSignedIn(path, (key) => {
+            codexWatchedEnvKeys.add(key);
+          }))
+        ) {
+          await closeWarmPools("codex");
+          invalidateClient("codex");
+          return { kind: "failed", reason: "signed-out" };
+        }
+      } else {
+        codexAuthVerifiedForNextRun = false;
+      }
       return request.leaseKey !== undefined
         ? await codexPool.run({
             ...codexArgs,
@@ -1379,6 +1395,7 @@ export function createOwnAi({
   };
   /** Custom-provider env key names Codex readiness depended on; tracked by presence only (never values). */
   const codexWatchedEnvKeys = new Set<string>();
+  let codexAuthVerifiedForNextRun = false;
   const launchEnvKey = async (client: OwnAiClient): Promise<string> => {
     const env = await processes.environment();
     const extra = extraSearchFolders ? await extraSearchFolders() : [];
@@ -1507,6 +1524,7 @@ export function createOwnAi({
     preflight.invalidate(client);
     if (client === undefined || client === "codex") {
       codexWatchedEnvKeys.clear();
+      codexAuthVerifiedForNextRun = false;
     }
     if (client === undefined || client === "opencode") {
       opencodeModeCache.clear();
@@ -1563,7 +1581,19 @@ export function createOwnAi({
 
     async preflightFresh(client) {
       const snap = await syncClientSnapshot(client);
-      return snap.kind === "found" && snap.fresh;
+      if (snap.kind !== "found" || !snap.fresh) return false;
+      if (client === "codex" && codexPool.size() > 0) {
+        const signedIn = await codexStillSignedIn(snap.path, (key) => {
+          codexWatchedEnvKeys.add(key);
+        });
+        if (!signedIn) {
+          await closeWarmPools("codex");
+          invalidateClient("codex");
+          return false;
+        }
+        codexAuthVerifiedForNextRun = true;
+      }
+      return true;
     },
 
     async installed(client) {
@@ -1709,21 +1739,34 @@ export function createOwnAi({
           const path = resolvedPath ?? (await opencode());
           if (path === null) return { status: { kind: "missing" } };
           if (warm !== undefined) {
+            if (warm.signal?.aborted) return { status: { kind: "unsupported" } };
             const ver = await opencodeVersion(path);
+            if (warm.signal?.aborted) return { status: { kind: "unsupported" } };
             if (ver.kind === "absent") return { status: { kind: "missing" } };
             if (ver.kind === "unsupported") return { status: { kind: "unsupported" } };
             const prewarmCwd = await ensurePrewarmCwd();
+            if (warm.signal?.aborted) return { status: { kind: "unsupported" } };
             const prewarmed = await acpPool.prewarm({
               client: "opencode",
               path,
               cwd: prewarmCwd,
               server: warm.server,
               leaseKey: warm.leaseKey,
+              ...(warm.conversationKey !== undefined && {
+                conversationKey: warm.conversationKey,
+              }),
+              ...(warm.signal !== undefined && { signal: warm.signal }),
               instructions: warm.instructions,
               version: ver.version,
               ...(acpScratchRoot !== undefined && { scratchRoot: acpScratchRoot }),
               ...(noted !== undefined && { processes: noted }),
             });
+            if (warm.signal?.aborted) {
+              if (prewarmed.kind === "ready") {
+                await acpPool.close("opencode", warm.conversationKey);
+              }
+              return { status: { kind: "unsupported" } };
+            }
             if (prewarmed.kind === "ready") {
               opencodeVersionId = await binaryStatId(path);
               startPrewarmOpenCodePermissions(path, prewarmCwd, prewarmed.version || ver.version);
@@ -1740,23 +1783,36 @@ export function createOwnAi({
           const path = resolvedPath ?? (await qwen());
           if (path === null) return { status: { kind: "missing" } };
           if (warm !== undefined) {
+            if (warm.signal?.aborted) return { status: { kind: "unsupported" } };
             const ver = await qwenVersion(path);
+            if (warm.signal?.aborted) return { status: { kind: "unsupported" } };
             if (ver.kind === "absent") return { status: { kind: "missing" } };
             if (ver.kind === "too-old") {
               return { status: { kind: "too-old", found: ver.found, lowest: ver.lowest } };
             }
             if (ver.kind === "unsupported") return { status: { kind: "unsupported" } };
             const prewarmCwd = await ensurePrewarmCwd();
+            if (warm.signal?.aborted) return { status: { kind: "unsupported" } };
             const prewarmed = await acpPool.prewarm({
               client: "qwen-code",
               path,
               cwd: prewarmCwd,
               server: warm.server,
               leaseKey: warm.leaseKey,
+              ...(warm.conversationKey !== undefined && {
+                conversationKey: warm.conversationKey,
+              }),
+              ...(warm.signal !== undefined && { signal: warm.signal }),
               instructions: warm.instructions,
               version: ver.version,
               ...(noted !== undefined && { processes: noted }),
             });
+            if (warm.signal?.aborted) {
+              if (prewarmed.kind === "ready") {
+                await acpPool.close("qwen-code", warm.conversationKey);
+              }
+              return { status: { kind: "unsupported" } };
+            }
             if (prewarmed.kind === "ready") {
               return { status: { kind: "ready" }, version: prewarmed.version || ver.version };
             }
@@ -1768,23 +1824,36 @@ export function createOwnAi({
           const path = resolvedPath ?? (await kimi());
           if (path === null) return { status: { kind: "missing" } };
           if (warm !== undefined) {
+            if (warm.signal?.aborted) return { status: { kind: "unsupported" } };
             const ver = await kimiVersion(path);
+            if (warm.signal?.aborted) return { status: { kind: "unsupported" } };
             if (ver.kind === "absent") return { status: { kind: "missing" } };
             if (ver.kind === "too-old") {
               return { status: { kind: "too-old", found: ver.found, lowest: ver.lowest } };
             }
             if (ver.kind === "unsupported") return { status: { kind: "unsupported" } };
             const prewarmCwd = await ensurePrewarmCwd();
+            if (warm.signal?.aborted) return { status: { kind: "unsupported" } };
             const prewarmed = await acpPool.prewarm({
               client: "kimi-code",
               path,
               cwd: prewarmCwd,
               server: warm.server,
               leaseKey: warm.leaseKey,
+              ...(warm.conversationKey !== undefined && {
+                conversationKey: warm.conversationKey,
+              }),
+              ...(warm.signal !== undefined && { signal: warm.signal }),
               instructions: warm.instructions,
               version: ver.version,
               ...(noted !== undefined && { processes: noted }),
             });
+            if (warm.signal?.aborted) {
+              if (prewarmed.kind === "ready") {
+                await acpPool.close("kimi-code", warm.conversationKey);
+              }
+              return { status: { kind: "unsupported" } };
+            }
             if (prewarmed.kind === "ready") {
               return { status: { kind: "ready" }, version: prewarmed.version || ver.version };
             }

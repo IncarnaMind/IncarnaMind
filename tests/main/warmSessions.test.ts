@@ -15,9 +15,10 @@
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentLaunch } from "../../src/core/api";
-import { resetProcesses } from "../../src/main/agentCommand";
+import { createAcpSharedServerPool } from "../../src/main/acpSharedServerPool";
+import { processes, resetProcesses } from "../../src/main/agentCommand";
 import { createOwnAi } from "../../src/main/ownAi";
 
 interface LogEvent {
@@ -703,6 +704,246 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
       await waitUntilDead(abortedPid);
     } finally {
       await runner.closeWarm?.();
+    }
+  });
+
+  // protects=closing a deleted conversation in Codex or ACP shared pools never kills a shared server running another conversation's active turn; fails_when=close(convA) terminates the server running convB
+  it("keeps an active Note B turn alive when closing deleted Note A on shared Codex and ACP pools", async () => {
+    const convs = join(root, "conversations-del");
+    const delScratchRoot = join(root, "acp-scratch-del");
+    await mkdir(delScratchRoot, { recursive: true });
+    const holdFile = join(root, "hold-pool-b");
+    await writeFile(holdFile, "hold");
+
+    const fakeCodex = await writeFakeCli(
+      "codex-shared-delete",
+      `import { appendFileSync, existsSync } from "node:fs";
+import { createInterface } from "node:readline";
+const args = process.argv.slice(2);
+const log = (o) => appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ program: "codex", pid: process.pid, ...o }) + "\\n");
+if (args.includes("--version")) { console.log("codex-cli 0.170.0"); process.exit(0); }
+if (args[0] === "login" && args[1] === "status") { console.log("Logged in"); process.exit(0); }
+if (!args.includes("app-server")) process.exit(0);
+log({ event: "spawn" });
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+let t = 0;
+let turn = 0;
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (!msg.method) return;
+  log({ event: "rpc", method: msg.method });
+  if (msg.method === "initialize") send({ id: msg.id, result: { userAgent: "codex-cli/0.170.0" } });
+  else if (msg.method === "model/list") send({ id: msg.id, result: { data: [{ id: "m1", displayName: "M1", description: "", isDefault: true }] } });
+  else if (msg.method === "thread/start") {
+    const id = "thr-" + (++t);
+    send({ id: msg.id, result: { thread: { id, cwd: msg.params?.cwd ?? "" }, model: "m1" } });
+  } else if (msg.method === "turn/start") {
+    const tid = msg.params?.threadId ?? "";
+    const turnId = "turn-" + (++turn);
+    const text = (msg.params?.input ?? []).map((x) => x.text ?? "").join("");
+    send({ id: msg.id, result: { turn: { id: turnId } } });
+    send({ method: "turn/started", params: { threadId: tid, turn: { id: turnId } } });
+    const done = () => {
+      send({ method: "item/completed", params: { threadId: tid, item: { id: "m-" + turn, type: "agentMessage", text: "Shared ok." } } });
+      send({ method: "turn/completed", params: { threadId: tid, turn: { id: turnId, status: "completed" } } });
+    };
+    if (text.includes("HOLD_B")) {
+      const iv = setInterval(() => {
+        if (!existsSync(${JSON.stringify(holdFile)})) { clearInterval(iv); done(); }
+      }, 20);
+    } else done();
+  } else if (msg.id !== undefined) {
+    send({ id: msg.id, result: {} });
+  }
+});
+`,
+    );
+
+    const fakeOpenCode = await writeFakeCli(
+      "opencode-shared-delete",
+      `import { appendFileSync, existsSync } from "node:fs";
+import { createInterface } from "node:readline";
+const args = process.argv.slice(2);
+const log = (o) => appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ program: "opencode", pid: process.pid, ...o }) + "\\n");
+if (args.includes("--version")) { console.log("2.4.2"); process.exit(0); }
+if (args[0] === "debug" && args[1] === "agents") { console.log("[]"); process.exit(0); }
+if (args[0] !== "acp") process.exit(0);
+log({ event: "spawn" });
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+let s = 0;
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  log({ event: "rpc", method: msg.method });
+  if (msg.method === "initialize") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentInfo: { name: "opencode", version: "2.4.2" }, agentCapabilities: { loadSession: true } } });
+  } else if (msg.method === "session/new") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "ses-" + (++s), modes: { currentModeId: "build", availableModes: [{ id: "build", name: "Build" }] } } });
+  } else if (msg.method === "session/prompt") {
+    const sid = msg.params?.sessionId ?? "";
+    const text = (msg.params?.prompt ?? []).map((p) => p.text ?? "").join("");
+    const done = () => {
+      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Shared ACP ok." } } } });
+      send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+    };
+    if (text.includes("HOLD_B")) {
+      const iv = setInterval(() => {
+        if (!existsSync(${JSON.stringify(holdFile)})) { clearInterval(iv); done(); }
+      }, 20);
+    } else done();
+  } else if (msg.id !== undefined) {
+    send({ id: msg.id, result: {} });
+  }
+});
+`,
+    );
+
+    const runner = createOwnAi({
+      codexCommand: fakeCodex,
+      opencodeCommand: fakeOpenCode,
+      conversations: convs,
+      acpScratchRoot: delScratchRoot,
+      warmIdleMs: 10_000,
+    });
+    try {
+      // Codex: conv-a finishes, conv-b runs on the same shared server, closeWarm("codex", "conv-a") runs mid-turn.
+      const cxA = await runner.run({
+        client: "codex",
+        server: DUMMY_SERVER,
+        tools: "all",
+        own: DUMMY_OWN,
+        instructions: "Be brief.",
+        prompt: "Turn A",
+        conversation: { key: "conv-a", sessionId: "cx-a", resume: false },
+        leaseKey: "shared-cx",
+        signal: new AbortController().signal,
+      });
+      expect(cxA).toMatchObject({ kind: "finished" });
+      const cxB = runner.run({
+        client: "codex",
+        server: DUMMY_SERVER,
+        tools: "all",
+        own: DUMMY_OWN,
+        instructions: "Be brief.",
+        prompt: "HOLD_B",
+        conversation: { key: "conv-b", sessionId: "cx-b", resume: false },
+        leaseKey: "shared-cx",
+        signal: new AbortController().signal,
+      });
+      await expect
+        .poll(
+          async () =>
+            (await readEvents()).filter((e) => e.program === "codex" && e.method === "turn/start")
+              .length,
+        )
+        .toBe(2);
+      await runner.closeWarm?.("codex", "conv-a");
+      await rm(holdFile, { force: true });
+      await expect(cxB).resolves.toMatchObject({ kind: "finished", reply: "Shared ok." });
+
+      // OpenCode: same test on shared ACP server.
+      await writeFile(holdFile, "hold");
+      const ocA = await runner.run({
+        client: "opencode",
+        server: DUMMY_SERVER,
+        tools: "all",
+        own: DUMMY_OWN,
+        instructions: "Be brief.",
+        prompt: "Turn A",
+        conversation: { key: "oc-a", sessionId: "oc-a", resume: false },
+        leaseKey: "shared-oc",
+        signal: new AbortController().signal,
+      });
+      expect(ocA).toMatchObject({ kind: "finished" });
+      const ocB = runner.run({
+        client: "opencode",
+        server: DUMMY_SERVER,
+        tools: "all",
+        own: DUMMY_OWN,
+        instructions: "Be brief.",
+        prompt: "HOLD_B",
+        conversation: { key: "oc-b", sessionId: "oc-b", resume: false },
+        leaseKey: "shared-oc",
+        signal: new AbortController().signal,
+      });
+      await expect
+        .poll(
+          async () =>
+            (await readEvents()).filter(
+              (e) => e.program === "opencode" && e.method === "session/prompt",
+            ).length,
+        )
+        .toBe(2);
+      await runner.closeWarm?.("opencode", "oc-a");
+      await rm(holdFile, { force: true });
+      await expect(ocB).resolves.toMatchObject({ kind: "finished", reply: "Shared ACP ok." });
+    } finally {
+      await runner.closeWarm?.();
+    }
+  });
+
+  // protects=pool.close() cancels and drains a pending ACP prewarm whose processes.spawn has not yet resolved so the spawned child is immediately killed and never registered; fails_when=pool.close() returns early and the server registers after spawn resolves
+  it("cancels and kills a pending ACP prewarm when pool.close runs while spawn is in flight", async () => {
+    const raceScratchRoot = join(root, "acp-scratch-race");
+    await mkdir(raceScratchRoot, { recursive: true });
+    const fakeOpenCode = await writeFakeCli(
+      "opencode-spawn-race",
+      `import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ program: "opencode", event: "spawn", pid: process.pid }) + "\\n");
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentInfo: { name: "opencode", version: "2.4.2" }, agentCapabilities: {} } });
+  }
+});
+`,
+    );
+
+    const pool = createAcpSharedServerPool({ idleMs: 30_000 });
+    const realSpawn = processes.spawn.bind(processes);
+    const enteredSpawn = Promise.withResolvers<void>();
+    const releaseSpawn = Promise.withResolvers<void>();
+    const spawnSpy = vi.spyOn(processes, "spawn").mockImplementation(async (...args) => {
+      enteredSpawn.resolve();
+      await releaseSpawn.promise;
+      return realSpawn(...args);
+    });
+
+    try {
+      const prewarmPromise = pool.prewarm({
+        client: "opencode",
+        path: fakeOpenCode,
+        cwd: root,
+        server: DUMMY_SERVER,
+        leaseKey: "lease-race",
+        conversationKey: "conv-race",
+        instructions: "Be brief.",
+        version: "2.4.2",
+        scratchRoot: raceScratchRoot,
+      });
+
+      await enteredSpawn.promise;
+      const closePromise = pool.close("opencode");
+      releaseSpawn.resolve();
+
+      const [result] = await Promise.all([prewarmPromise, closePromise]);
+      expect(result).toEqual({ kind: "failed" });
+      expect(pool.size("opencode")).toBe(0);
+      const spawnedPid = (await readEvents()).find((e) => e.event === "spawn")?.pid ?? 0;
+      if (spawnedPid > 0) await waitUntilDead(spawnedPid);
+      await expect
+        .poll(async () => (await readdir(raceScratchRoot).catch(() => [])).length)
+        .toBe(0);
+    } finally {
+      spawnSpy.mockRestore();
+      await pool.close();
     }
   });
 });

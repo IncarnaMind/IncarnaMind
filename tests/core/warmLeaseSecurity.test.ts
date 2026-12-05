@@ -8,10 +8,12 @@
  *   close warm leases and call runner.closeWarm;
  * - sealed background Checks (checkWithOwnAi) never use warm leases or warm pools.
  */
+import { chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
 import { type AgentLaunch, ALL_SHARED_ID, type NoteTurnEvent } from "../../src/core/api";
+import { createOwnAi } from "../../src/main/ownAi";
 import { agentsAdapter, buildAgentShim, connectLegacyAgent } from "../helpers/agents";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
@@ -224,7 +226,8 @@ describe("warm Note session turn-gated MCP lease security", () => {
 
       expect(run.runs).toHaveLength(2);
       expect(run.runs[0]?.leaseKey).toBeTruthy();
-      expect(run.runs[1]?.leaseKey).toBeUndefined();
+      expect(run.runs[1]?.leaseKey).toBeTruthy();
+      expect(run.runs[1]?.leaseKey).not.toBe(run.runs[0]?.leaseKey);
       expect(run.runs[1]?.token).not.toBe(run.runs[0]?.token);
     } finally {
       core.close();
@@ -345,6 +348,469 @@ describe("warm Note session turn-gated MCP lease security", () => {
       expect(checkRun?.token).not.toBe(run.runs[0]?.token);
     } finally {
       core.close();
+    }
+  });
+
+  // protects=a retained MCP connection from Note A never receives the turn authority of a later turn in Note B (including cross-Note continuation of the same conversation) on Codex or OpenCode; fails_when=Note A's retained connection can call tools while Note B's turn is active
+  it.each(["codex", "opencode"] as const)(
+    "never grants a retained %s connection from Note A the authority of a later turn in Note B",
+    async (client) => {
+      const { core, noteA, noteB, run, waitForTurns } = await setupEnv();
+      const openClients: Awaited<ReturnType<typeof connectLegacyAgent>>[] = [];
+      let connA: Awaited<ReturnType<typeof connectLegacyAgent>> | null = null;
+      let connB: Awaited<ReturnType<typeof connectLegacyAgent>> | null = null;
+      try {
+        await core.setOwnAiProgram(client, true);
+        let turnNum = 0;
+        const noteBActive = Promise.withResolvers<void>();
+        const releaseNoteB = Promise.withResolvers<void>();
+        const crossNoteActive = Promise.withResolvers<void>();
+        const releaseCrossNote = Promise.withResolvers<void>();
+        run.setOnRun(async (request) => {
+          turnNum += 1;
+          request.started?.();
+          if (turnNum === 1) {
+            connA = await connectLegacyAgent(request.server);
+            openClients.push(connA);
+            const ok = await connA.callTool({
+              name: "search",
+              arguments: { query: "212,000 riders" },
+            });
+            expect(ok.isError).not.toBe(true);
+            return { kind: "finished", reply: "Note A done." };
+          }
+          if (turnNum === 2) {
+            connB = await connectLegacyAgent(request.server);
+            openClients.push(connB);
+            noteBActive.resolve();
+            await releaseNoteB.promise;
+            return { kind: "finished", reply: "Note B done." };
+          }
+          crossNoteActive.resolve();
+          await releaseCrossNote.promise;
+          return { kind: "finished", reply: "Cross-Note done." };
+        });
+
+        const askA = await core.askInNote({
+          mindId: noteA.id,
+          conversationId: null,
+          words: "Turn 1 in Note A",
+        });
+        expect(askA.kind).toBe("started");
+        if (askA.kind !== "started") throw new Error("Expected started");
+        await waitForTurns(1);
+
+        const askB = await core.askInNote({
+          mindId: noteB.id,
+          conversationId: null,
+          words: "Turn 1 in Note B",
+        });
+        expect(askB.kind).toBe("started");
+        await noteBActive.promise;
+
+        // While Note B's turn is active, Note A's retained connection MUST be refused while Note B's succeeds.
+        const getConnA = () => connA;
+        const getConnB = () => connB;
+        const retainedA = getConnA();
+        const activeB = getConnB();
+        if (!retainedA || !activeB) throw new Error("Expected both MCP clients connected.");
+        const rogueOnA = await retainedA.callTool({
+          name: "search",
+          arguments: { query: "212,000 riders" },
+        });
+        expect(rogueOnA.isError).toBe(true);
+        const validOnB = await activeB.callTool({
+          name: "search",
+          arguments: { query: "212,000 riders" },
+        });
+        expect(validOnB.isError).not.toBe(true);
+
+        releaseNoteB.resolve();
+        await waitForTurns(2);
+
+        // Cross-Note continuation of Note A's conversation from Note B also refuses Note A's retained connection.
+        const crossAsk = await core.askInNote({
+          mindId: noteB.id,
+          conversationId: askA.conversationId,
+          words: "Continue conv A from Note B",
+        });
+        expect(crossAsk.kind).toBe("started");
+        await crossNoteActive.promise;
+        const rogueCross = await retainedA
+          .callTool({ name: "search", arguments: { query: "212,000 riders" } })
+          .catch(() => ({ isError: true }));
+        expect(rogueCross.isError).toBe(true);
+        releaseCrossNote.resolve();
+        await waitForTurns(3);
+
+        expect(run.runs[1]?.leaseKey).not.toBe(run.runs[0]?.leaseKey);
+        expect(run.runs[2]?.leaseKey).not.toBe(run.runs[0]?.leaseKey);
+      } finally {
+        for (const each of openClients) await each.close().catch(() => undefined);
+        core.close();
+      }
+    },
+  );
+
+  // protects=deleting Note A's conversation never kills or fails an active Codex turn in Note B; fails_when=purging Note A terminates Note B's running server
+  it("deleting Note A's conversation never fails an active turn in Note B on Codex", async () => {
+    const dataDir = await createTempDataFolder();
+    const home = await createTempDataFolder();
+    const applications = await createTempDataFolder();
+    const commands = await createTempDataFolder();
+    const tempDir = await createTempDataFolder();
+    const shim = await buildAgentShim();
+
+    const holdFile = join(tempDir, "hold-note-b");
+    const activeFile = join(tempDir, "note-b-active");
+    await writeFile(holdFile, "hold");
+
+    const fakeCodex = join(commands, "fake-codex.mjs");
+    await writeFile(
+      fakeCodex,
+      `#!${process.execPath}
+import { existsSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const args = process.argv.slice(2);
+if (args.includes("--version")) { console.log("codex-cli 0.170.0"); process.exit(0); }
+if (args[0] === "login" && args[1] === "status") { console.log("Logged in"); process.exit(0); }
+if (!args.includes("app-server")) process.exit(0);
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+let threadCounter = 0;
+let turnCounter = 0;
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (!msg.method) return;
+  if (msg.method === "initialize") {
+    send({ id: msg.id, result: { userAgent: "codex-cli/0.170.0" } });
+  } else if (msg.method === "model/list") {
+    send({ id: msg.id, result: { data: [{ id: "m1", displayName: "M1", description: "", isDefault: true }] } });
+  } else if (msg.method === "thread/start") {
+    const id = "thr-" + (++threadCounter);
+    send({ id: msg.id, result: { thread: { id, cwd: msg.params?.cwd ?? "" }, model: "m1" } });
+  } else if (msg.method === "turn/start") {
+    const tid = msg.params?.threadId ?? "";
+    const turnId = "turn-" + (++turnCounter);
+    const text = (msg.params?.input ?? []).map((x) => x.text ?? "").join("");
+    send({ id: msg.id, result: { turn: { id: turnId } } });
+    send({ method: "turn/started", params: { threadId: tid, turn: { id: turnId } } });
+    const finish = () => {
+      send({ method: "item/completed", params: { threadId: tid, item: { id: "msg-" + turnCounter, type: "agentMessage", text: "Done: " + text.slice(-12) } } });
+      send({ method: "turn/completed", params: { threadId: tid, turn: { id: turnId, status: "completed" } } });
+    };
+    if (text.includes("HOLD_NOTE_B")) {
+      writeFileSync(${JSON.stringify(activeFile)}, String(process.pid));
+      const iv = setInterval(() => {
+        if (!existsSync(${JSON.stringify(holdFile)})) { clearInterval(iv); finish(); }
+      }, 20);
+    } else {
+      finish();
+    }
+  } else if (msg.id !== undefined) {
+    send({ id: msg.id, result: {} });
+  }
+});
+`,
+    );
+    await chmod(fakeCodex, 0o755);
+
+    const ownAi = createOwnAi({
+      codexCommand: fakeCodex,
+      conversations: join(dataDir, "conversations"),
+      warmIdleMs: 10_000,
+    });
+    const core = startCore(dataDir, {
+      paths: { dataDir, home, documents: join(dataDir, "Documents"), tempDir },
+      ownAi,
+      agents: {
+        ...(await agentsAdapter(dataDir)),
+        shimScript: shim,
+        applications: [applications],
+        commandFolders: async () => [commands],
+        openLink: async () => undefined,
+      },
+    });
+    try {
+      const harbour = await core.createLibraryGroup({ name: "Harbour", description: "" });
+      const noteA = await core.createMind({ title: "Note A", folderId: harbour.id });
+      const noteB = await core.createMind({ title: "Note B", folderId: harbour.id });
+      await core.setOwnAiProgram("codex", true);
+      const events: NoteTurnEvent[] = [];
+      core.on("agents.noteTurn", (event) => {
+        if (event.state !== "working") events.push(event);
+      });
+
+      const a = await core.askInNote({
+        mindId: noteA.id,
+        conversationId: null,
+        words: "Note A turn",
+      });
+      expect(a.kind).toBe("started");
+      if (a.kind !== "started") throw new Error("Expected started");
+      await expect
+        .poll(() =>
+          events.some((e) => e.conversationId === a.conversationId && e.state === "landed"),
+        )
+        .toBe(true);
+
+      const b = await core.askInNote({
+        mindId: noteB.id,
+        conversationId: null,
+        words: "HOLD_NOTE_B",
+      });
+      expect(b.kind).toBe("started");
+      if (b.kind !== "started") throw new Error("Expected started");
+      await expect
+        .poll(async () => (await readFile(activeFile, "utf8").catch(() => "")) !== "")
+        .toBe(true);
+
+      // Delete Note A's conversation while Note B is actively running.
+      await core.deleteNoteConversation(a.conversationId);
+      await rm(holdFile, { force: true });
+
+      await expect
+        .poll(() => events.find((e) => e.conversationId === b.conversationId)?.state)
+        .toBe("landed");
+    } finally {
+      core.close();
+      await ownAi.closeWarm?.();
+    }
+  });
+
+  // protects=external Codex sign-out invalidates and kills a warm codex app-server and its lease rather than reusing cached auth; fails_when=Turn 2 succeeds on the warm server after codex login status turns non-zero
+  it("ends Codex's warm server and refuses reuse after external sign-out", async () => {
+    const dataDir = await createTempDataFolder();
+    const home = await createTempDataFolder();
+    const applications = await createTempDataFolder();
+    const commands = await createTempDataFolder();
+    const tempDir = await createTempDataFolder();
+    const shim = await buildAgentShim();
+
+    const signedInFile = join(tempDir, "codex-signed-in");
+    const logFile = join(tempDir, "codex-events.ndjson");
+    await writeFile(signedInFile, "1");
+
+    const fakeCodex = join(commands, "fake-codex-auth.mjs");
+    await writeFile(
+      fakeCodex,
+      `#!${process.execPath}
+import { appendFileSync, existsSync } from "node:fs";
+import { createInterface } from "node:readline";
+const args = process.argv.slice(2);
+if (args.includes("--version")) { console.log("codex-cli 0.170.0"); process.exit(0); }
+if (args[0] === "login" && args[1] === "status") {
+  process.exit(existsSync(${JSON.stringify(signedInFile)}) ? 0 : 1);
+}
+if (!args.includes("app-server")) process.exit(0);
+const log = (o) => appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ pid: process.pid, ...o }) + "\\n");
+log({ event: "spawn" });
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+let turnCounter = 0;
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (!msg.method) return;
+  log({ method: msg.method });
+  if (msg.method === "initialize") {
+    send({ id: msg.id, result: { userAgent: "codex-cli/0.170.0" } });
+  } else if (msg.method === "model/list") {
+    send({ id: msg.id, result: { data: [{ id: "m1", displayName: "M1", description: "", isDefault: true }] } });
+  } else if (msg.method === "thread/start") {
+    send({ id: msg.id, result: { thread: { id: "thr-auth-1", cwd: msg.params?.cwd ?? "" }, model: "m1" } });
+  } else if (msg.method === "turn/start") {
+    const turnId = "turn-" + (++turnCounter);
+    send({ id: msg.id, result: { turn: { id: turnId } } });
+    send({ method: "turn/started", params: { threadId: "thr-auth-1", turn: { id: turnId } } });
+    send({ method: "item/completed", params: { threadId: "thr-auth-1", item: { id: "m-" + turnCounter, type: "agentMessage", text: "Warm reply." } } });
+    send({ method: "turn/completed", params: { threadId: "thr-auth-1", turn: { id: turnId, status: "completed" } } });
+  } else if (msg.id !== undefined) {
+    send({ id: msg.id, result: {} });
+  }
+});
+`,
+    );
+    await chmod(fakeCodex, 0o755);
+
+    const ownAi = createOwnAi({
+      codexCommand: fakeCodex,
+      conversations: join(dataDir, "conversations"),
+      warmIdleMs: 10_000,
+    });
+    const core = startCore(dataDir, {
+      paths: { dataDir, home, documents: join(dataDir, "Documents"), tempDir },
+      ownAi,
+      agents: {
+        ...(await agentsAdapter(dataDir)),
+        shimScript: shim,
+        applications: [applications],
+        commandFolders: async () => [commands],
+        openLink: async () => undefined,
+      },
+    });
+    try {
+      const harbour = await core.createLibraryGroup({ name: "Harbour", description: "" });
+      const noteA = await core.createMind({ title: "Note A", folderId: harbour.id });
+      await core.setOwnAiProgram("codex", true);
+      const events: NoteTurnEvent[] = [];
+      core.on("agents.noteTurn", (event) => {
+        if (event.state !== "working") events.push(event);
+      });
+
+      const first = await core.askInNote({ mindId: noteA.id, words: "Turn 1 signed in" });
+      expect(first.kind).toBe("started");
+      if (first.kind !== "started") throw new Error("Expected started");
+      await expect.poll(() => events.length).toBe(1);
+      expect(events[0]?.state).toBe("landed");
+
+      const readEvents = async () =>
+        (await readFile(logFile, "utf8").catch(() => ""))
+          .split("\n")
+          .filter(Boolean)
+          .map((l) => JSON.parse(l) as { pid: number; event?: string; method?: string });
+      const warmPid = (await readEvents()).find((e) => e.event === "spawn")?.pid ?? 0;
+      expect(warmPid).toBeGreaterThan(0);
+
+      // External sign-out: env and binary stat are untouched; only `codex login status` flips to 1.
+      await rm(signedInFile, { force: true });
+
+      const second = await core.askInNote({
+        mindId: noteA.id,
+        conversationId: first.conversationId,
+        words: "Turn 2 after sign-out",
+      });
+      expect(second.kind).toBe("link");
+
+      // Warm codex app-server must be dead and must never have received a second turn/start.
+      await expect
+        .poll(() => {
+          try {
+            process.kill(warmPid, 0);
+            return true;
+          } catch {
+            return false;
+          }
+        })
+        .toBe(false);
+      expect((await readEvents()).filter((e) => e.method === "turn/start")).toHaveLength(1);
+    } finally {
+      core.close();
+      await ownAi.closeWarm?.();
+    }
+  });
+
+  // protects=withdrawing hosted consent while an ACP prewarm is pending cancels the prewarm, kills any spawned server, and never falls back to another probe; fails_when=the prewarmed ACP process survives revocation until idle expiry
+  it("cancels and kills a pending ACP prewarm when consent is withdrawn before it finishes", async () => {
+    const dataDir = await createTempDataFolder();
+    const home = await createTempDataFolder();
+    const applications = await createTempDataFolder();
+    const commands = await createTempDataFolder();
+    const tempDir = await createTempDataFolder();
+    const acpScratchRoot = join(tempDir, "acp-scratch");
+    await mkdir(acpScratchRoot, { recursive: true });
+    const shim = await buildAgentShim();
+
+    const gateFile = join(tempDir, "prewarm-gate");
+    const logFile = join(tempDir, "opencode-prewarm.ndjson");
+    await writeFile(gateFile, "hold");
+
+    const fakeOpenCode = join(commands, "fake-opencode-prewarm.mjs");
+    await writeFile(
+      fakeOpenCode,
+      `#!${process.execPath}
+import { appendFileSync, existsSync } from "node:fs";
+import { createInterface } from "node:readline";
+const args = process.argv.slice(2);
+const log = (o) => appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ pid: process.pid, args, ...o }) + "\\n");
+if (args.includes("--version")) { console.log("2.4.2"); process.exit(0); }
+if (args[0] === "acp") {
+  log({ event: "acp-spawn" });
+  const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+  const rl = createInterface({ input: process.stdin });
+  rl.on("line", (line) => {
+    if (!line.trim()) return;
+    const msg = JSON.parse(line);
+    if (msg.method === "initialize") {
+      log({ event: "acp-init-received" });
+      const iv = setInterval(() => {
+        if (!existsSync(${JSON.stringify(gateFile)})) {
+          clearInterval(iv);
+          send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentInfo: { name: "opencode", version: "2.4.2" }, agentCapabilities: { loadSession: true } } });
+        }
+      }, 20);
+    }
+  });
+}
+`,
+    );
+    await chmod(fakeOpenCode, 0o755);
+
+    const ownAi = createOwnAi({
+      opencodeCommand: fakeOpenCode,
+      conversations: join(dataDir, "conversations"),
+      acpScratchRoot,
+      warmIdleMs: 30_000,
+    });
+    const core = startCore(dataDir, {
+      paths: { dataDir, home, documents: join(dataDir, "Documents"), tempDir },
+      ownAi,
+      agents: {
+        ...(await agentsAdapter(dataDir)),
+        shimScript: shim,
+        applications: [applications],
+        commandFolders: async () => [commands],
+        openLink: async () => undefined,
+      },
+    });
+    try {
+      const harbour = await core.createLibraryGroup({ name: "Harbour", description: "" });
+      const noteA = await core.createMind({ title: "Note A", folderId: harbour.id });
+      await core.setOwnAiProgram("opencode", true);
+      const opencodePairing = (await core.getAgents()).pairings.find(
+        (p) => p.client === "opencode",
+      );
+      if (!opencodePairing) throw new Error("Expected opencode pairing.");
+
+      const pendingAsk = core.askInNote({
+        mindId: noteA.id,
+        pairingId: opencodePairing.id,
+        words: "Start while prewarm is held",
+      });
+
+      const readEvents = async () =>
+        (await readFile(logFile, "utf8").catch(() => ""))
+          .split("\n")
+          .filter(Boolean)
+          .map((l) => JSON.parse(l) as { pid: number; event?: string });
+      await expect
+        .poll(async () => (await readEvents()).some((e) => e.event === "acp-init-received"))
+        .toBe(true);
+      const spawnedPid = (await readEvents()).find((e) => e.event === "acp-spawn")?.pid ?? 0;
+      expect(spawnedPid).toBeGreaterThan(0);
+
+      // Withdraw consent while prewarm is still pending.
+      await core.revokeConsent("hosted-agents", `agent:${opencodePairing.id}`);
+      await rm(gateFile, { force: true });
+      await pendingAsk;
+
+      // The prewarmed process must be dead immediately, no fallback acp spawned, and scratch cleaned up.
+      await expect
+        .poll(() => {
+          try {
+            process.kill(spawnedPid, 0);
+            return true;
+          } catch {
+            return false;
+          }
+        })
+        .toBe(false);
+      expect((await readEvents()).filter((e) => e.event === "acp-spawn")).toHaveLength(1);
+      await expect.poll(async () => (await readdir(acpScratchRoot).catch(() => [])).length).toBe(0);
+    } finally {
+      core.close();
+      await ownAi.closeWarm?.();
     }
   });
 });

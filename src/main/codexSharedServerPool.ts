@@ -27,15 +27,26 @@ interface PooledCodexServer {
   readonly key: string;
   readonly handle: CodexWarmServerHandle;
   readonly conversations: Set<string>;
+  readonly conversationThreads: Map<string, Set<string>>;
+  activeConversation: string | null;
   busy: boolean;
   idleTimer: ReturnType<typeof setTimeout> | null;
   closing: Promise<void> | null;
+}
+
+interface PendingCodexStart {
+  readonly key: string;
+  readonly conversationKey: string;
+  cancelled: boolean;
+  readonly done: Promise<void>;
+  resolveDone: () => void;
 }
 
 export interface CodexSharedServerPool {
   run(
     request: CodexConversation & { leaseKey: string; conversationKey: string },
   ): Promise<OwnAiEnd>;
+  hasWarm(path: string, leaseKey: string): boolean;
   close(conversationKey?: string): Promise<void>;
   size(): number;
 }
@@ -45,6 +56,7 @@ export function createCodexSharedServerPool(
 ): CodexSharedServerPool {
   const idleMs = options.idleMs ?? WARM_CODEX_IDLE_MS;
   const servers = new Map<string, PooledCodexServer>();
+  const pendingStarts = new Set<PendingCodexStart>();
 
   const clearIdle = (entry: PooledCodexServer) => {
     if (entry.idleTimer !== null) {
@@ -74,54 +86,75 @@ export function createCodexSharedServerPool(
 
   const spawnServer = async (
     key: string,
+    conversationKey: string,
     request: CodexConversation,
-  ): Promise<PooledCodexServer> => {
-    // Spawn in the parent conversations folder so deleting one conversation never orphans cwd;
-    // every `thread/start` and `thread/resume` explicitly sets `cwd: run.cwd`.
-    const child = await processes.spawn(
-      request.path,
-      [...APP_SERVER_ARGS, "-c", "check_for_update_on_startup=false"],
-      { cwd: dirname(request.cwd), env: { ...request.server.env }, processGroup: true },
-    );
-    const closed = new Promise((resolve) => child.once("close", resolve));
-    const tree = wholeTree(child, closed, request.processes);
-
-    let entryRef: PooledCodexServer | null = null;
-    let rpcRef: ReturnType<typeof appServerWriter<OwnAiEnd>> | null = null;
-    const proc = openPersistentJsonProcess(child, {
-      agent: "Codex",
-      end: tree.end,
-      onIdleMessage(msg) {
-        if (typeof msg.method === "string" && msg.method !== "" && "id" in msg) {
-          rpcRef?.unsupported(msg.id, msg.method);
-        }
-      },
-      onDead() {
-        if (entryRef) void closeEntry(entryRef);
-      },
-    });
-    const rpc = appServerWriter<OwnAiEnd>(proc.stdin);
-    rpcRef = rpc;
-
-    const handle: CodexWarmServerHandle = {
-      proc,
-      rpc,
-      initialized: false,
-      cachedModels: null as readonly OwnAiModel[] | null,
-      openThreads: new Map<string, CodexOpenThreadState>(),
-      close: () => (entryRef ? closeEntry(entryRef) : proc.close()),
-    };
-    const entry: PooledCodexServer = {
+  ): Promise<PooledCodexServer | null> => {
+    const done = Promise.withResolvers<void>();
+    const pending: PendingCodexStart = {
       key,
-      handle,
-      conversations: new Set<string>(),
-      busy: true,
-      idleTimer: null,
-      closing: null,
+      conversationKey,
+      cancelled: false,
+      done: done.promise,
+      resolveDone: done.resolve,
     };
-    entryRef = entry;
-    servers.set(key, entry);
-    return entry;
+    pendingStarts.add(pending);
+    try {
+      // Spawn in the parent conversations folder so deleting one conversation never orphans cwd;
+      // every `thread/start` and `thread/resume` explicitly sets `cwd: run.cwd`.
+      const child = await processes.spawn(
+        request.path,
+        [...APP_SERVER_ARGS, "-c", "check_for_update_on_startup=false"],
+        { cwd: dirname(request.cwd), env: { ...request.server.env }, processGroup: true },
+      );
+      const closed = new Promise((resolve) => child.once("close", resolve));
+      const tree = wholeTree(child, closed, request.processes);
+      if (pending.cancelled || request.signal.aborted) {
+        await tree.end();
+        return null;
+      }
+
+      let entryRef: PooledCodexServer | null = null;
+      let rpcRef: ReturnType<typeof appServerWriter<OwnAiEnd>> | null = null;
+      const proc = openPersistentJsonProcess(child, {
+        agent: "Codex",
+        end: tree.end,
+        onIdleMessage(msg) {
+          if (typeof msg.method === "string" && msg.method !== "" && "id" in msg) {
+            rpcRef?.unsupported(msg.id, msg.method);
+          }
+        },
+        onDead() {
+          if (entryRef) void closeEntry(entryRef);
+        },
+      });
+      const rpc = appServerWriter<OwnAiEnd>(proc.stdin);
+      rpcRef = rpc;
+
+      const handle: CodexWarmServerHandle = {
+        proc,
+        rpc,
+        initialized: false,
+        cachedModels: null as readonly OwnAiModel[] | null,
+        openThreads: new Map<string, CodexOpenThreadState>(),
+        close: () => (entryRef ? closeEntry(entryRef) : proc.close()),
+      };
+      const entry: PooledCodexServer = {
+        key,
+        handle,
+        conversations: new Set<string>(),
+        conversationThreads: new Map<string, Set<string>>(),
+        activeConversation: conversationKey,
+        busy: true,
+        idleTimer: null,
+        closing: null,
+      };
+      entryRef = entry;
+      servers.set(key, entry);
+      return entry;
+    } finally {
+      pendingStarts.delete(pending);
+      pending.resolveDone();
+    }
   };
 
   return {
@@ -139,14 +172,32 @@ export function createCodexSharedServerPool(
         } else {
           clearIdle(entry);
           entry.busy = true;
+          entry.activeConversation = request.conversationKey;
         }
       }
       if (!entry) {
-        entry = await spawnServer(key, request);
+        const spawned = await spawnServer(key, request.conversationKey, request);
+        if (spawned === null) {
+          if (request.signal.aborted) throw request.signal.reason;
+          return { kind: "failed", reason: "other" };
+        }
+        entry = spawned;
       }
       entry.conversations.add(request.conversationKey);
+      const threadsBefore = new Set(entry.handle.openThreads.keys());
       try {
         const end = await runCodexConversation(request, entry.handle);
+        const convThreads =
+          entry.conversationThreads.get(request.conversationKey) ?? new Set<string>();
+        if (request.thread !== null && entry.handle.openThreads.has(request.thread)) {
+          convThreads.add(request.thread);
+        }
+        for (const id of entry.handle.openThreads.keys()) {
+          if (!threadsBefore.has(id)) convThreads.add(id);
+        }
+        if (convThreads.size > 0) {
+          entry.conversationThreads.set(request.conversationKey, convThreads);
+        }
         const keepWarm =
           end.kind === "finished" &&
           !end.backgroundStopped &&
@@ -156,7 +207,12 @@ export function createCodexSharedServerPool(
           servers.get(key) === entry;
         if (keepWarm) {
           entry.busy = false;
-          scheduleIdle(entry);
+          entry.activeConversation = null;
+          if (entry.conversations.size === 0) {
+            await closeEntry(entry);
+          } else {
+            scheduleIdle(entry);
+          }
         } else {
           await closeEntry(entry);
         }
@@ -164,17 +220,49 @@ export function createCodexSharedServerPool(
       } catch (error) {
         await closeEntry(entry);
         throw error;
+      } finally {
+        if (entry.activeConversation === request.conversationKey) {
+          entry.activeConversation = null;
+        }
       }
     },
 
+    hasWarm(path: string, leaseKey: string) {
+      const entry = servers.get(`${path}\u0000${leaseKey}`);
+      return entry?.handle.proc.alive() ?? false;
+    },
+
     async close(conversationKey?: string) {
+      const matchingPending = [...pendingStarts].filter(
+        (each) => conversationKey === undefined || each.conversationKey === conversationKey,
+      );
+      for (const each of matchingPending) each.cancelled = true;
       if (conversationKey !== undefined) {
-        const matching = [...servers.values()].filter((entry) =>
-          entry.conversations.has(conversationKey),
-        );
-        await Promise.all(matching.map((entry) => closeEntry(entry)));
+        const toClose: PooledCodexServer[] = [];
+        for (const entry of [...servers.values()]) {
+          if (!entry.conversations.has(conversationKey)) continue;
+          entry.conversations.delete(conversationKey);
+          const threads = entry.conversationThreads.get(conversationKey);
+          if (threads) {
+            for (const threadId of threads) entry.handle.openThreads.delete(threadId);
+            entry.conversationThreads.delete(conversationKey);
+          }
+          if (entry.busy && entry.activeConversation !== conversationKey) continue;
+          if (entry.activeConversation === conversationKey || entry.conversations.size === 0) {
+            toClose.push(entry);
+          }
+        }
+        await Promise.all([
+          ...toClose.map((entry) => closeEntry(entry)),
+          ...matchingPending.map((each) => each.done),
+        ]);
         return;
       }
+      await Promise.all([
+        ...[...servers.values()].map((entry) => closeEntry(entry)),
+        ...matchingPending.map((each) => each.done),
+      ]);
+      // Close any server that raced into the map before cancellation settled.
       await Promise.all([...servers.values()].map((entry) => closeEntry(entry)));
     },
 

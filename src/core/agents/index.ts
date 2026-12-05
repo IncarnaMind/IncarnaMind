@@ -961,7 +961,7 @@ export function createAgents(options: AgentsOptions) {
    * stays authenticated and `tools/list` is latched once, while every tool call is refused whenever
    * no turn is bound via `beginTurn`. Never used for sealed background Checks.
    */
-  const leaseFor = (pairingId: string) => {
+  const leaseFor = (pairingId: string, scope: { conversationId: string; mindId: string }) => {
     const id = randomUUID();
     const token = `im_${randomBytes(32).toString("base64url")}`;
     const key = digest(token).toString("hex");
@@ -1019,6 +1019,9 @@ export function createAgents(options: AgentsOptions) {
       beginTurn(front: ConversationRun["front"], hears: ConversationHears = {}) {
         if (closedLease) {
           throw new AgentRefusedError("off", "This session has already closed.");
+        }
+        if (front.mindId !== scope.mindId) {
+          throw new AgentRefusedError("off", "This session belongs to another Note.");
         }
         if (activeAccess !== null) {
           throw new AgentRefusedError("off", "This session already has an active request.");
@@ -1846,8 +1849,8 @@ export function createAgents(options: AgentsOptions) {
      * access between turns (`beginTurn` / `end`), closed on idle, disconnect, consent revocation,
      * Local mode, or shutdown.
      */
-    conversationLease(pairingId: string) {
-      return leaseFor(pairingId);
+    conversationLease(pairingId: string, scope: { conversationId: string; mindId: string }) {
+      return leaseFor(pairingId, scope);
     },
 
     /**

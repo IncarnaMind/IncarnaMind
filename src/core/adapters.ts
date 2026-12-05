@@ -2011,7 +2011,13 @@ export interface OwnAiRunner {
   choosesModes(client: OwnAiClient): boolean;
   status(
     client: OwnAiClient,
-    warm?: { server: AgentLaunch; leaseKey: string; instructions: string },
+    warm?: {
+      server: AgentLaunch;
+      leaseKey: string;
+      instructions: string;
+      conversationKey?: string;
+      signal?: AbortSignal;
+    },
   ): Promise<OwnAiStatus>;
   /**
    * Whether the remembered preflight for `client` still matches the current launch environment
