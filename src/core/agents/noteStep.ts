@@ -38,7 +38,6 @@ export type NoteStep =
       id?: string;
       going?: true;
       stopped?: true;
-      inputLength?: number;
       summary: string;
       /** Bounded names and total count for multi-Document or Folder reads (#3977). */
       readBatch?: NoteReadBatch;

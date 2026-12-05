@@ -2,8 +2,8 @@
 import { useState } from "react";
 import type { NoteStep } from "../../../../core/api";
 import { useT } from "../../i18n";
-import { SparkLineIcon } from "../icons";
 import { NativeChatToolLine, NativeChatToolOutput } from "./NativeChatToolRun";
+import { StepIcon } from "./StepIcon";
 
 export function NativeChatReasoningRow({
   step,
@@ -25,11 +25,7 @@ export function NativeChatReasoningRow({
       kind="reasoning"
       state={step.going ? "running" : "done"}
       label={label}
-      icon={
-        <span className="note-column-step-icon">
-          <SparkLineIcon aria-hidden="true" />
-        </span>
-      }
+      icon={<StepIcon kind={step.going ? "running" : "thought"} />}
       preview={peek}
       open={open}
       onOpenChange={setOpen}

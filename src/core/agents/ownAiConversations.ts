@@ -4033,10 +4033,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           step.input && now.activeCalls.length === 0 ? namedIn(step.name, step.input) : null;
         if (step.id) {
           const call = runSteps.streamedCall(now.steps, step.id, step.name);
-          if (call.going) {
-            if (step.inputLength !== undefined) call.inputLength = step.inputLength;
-            if (named) Object.assign(call, named);
-          }
+          if (call.going && named) Object.assign(call, named);
           tellWorking();
         }
         if (now.activeCalls.length > 0) {

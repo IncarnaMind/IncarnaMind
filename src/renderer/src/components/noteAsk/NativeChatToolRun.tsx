@@ -2,7 +2,7 @@
 import { type ReactNode, useState } from "react";
 import { useT } from "../../i18n";
 import { visible } from "../../visibleText";
-import { CheckLineIcon, ChevronRightLineIcon, StopLineIcon } from "../icons";
+import { ChevronRightLineIcon } from "../icons";
 
 type State = "running" | "done" | "failed" | "stopped";
 
@@ -41,8 +41,6 @@ export function NativeChatToolLine({
   open: boolean;
   onOpenChange(open: boolean): void;
 }) {
-  const t = useT();
-  const status = kind === "reasoning" || state === "failed" ? null : t(`noteColumn.step.${state}`);
   const inner = (
     <>
       {icon}
@@ -52,25 +50,10 @@ export function NativeChatToolLine({
           {visible(preview)}
         </span>
       )}
-      {status && (
-        <span className="note-column-step-state" role="img" aria-label={status} title={status}>
-          {state === "running" ? (
-            <span aria-hidden="true" className="note-ask-dots">
-              <span />
-              <span />
-              <span />
-            </span>
-          ) : state === "stopped" ? (
-            <StopLineIcon aria-hidden="true" />
-          ) : (
-            <CheckLineIcon aria-hidden="true" />
-          )}
-        </span>
-      )}
     </>
   );
   const title = typeof label === "string" ? visible(label) : undefined;
-  const className = `note-column-step-row note-column-activity-row${state === "failed" ? " note-column-step-row--failed" : ""}`;
+  const className = `note-column-step-row${state === "failed" ? " note-column-step-row--failed" : ""}`;
   return (
     <>
       {detail ? (

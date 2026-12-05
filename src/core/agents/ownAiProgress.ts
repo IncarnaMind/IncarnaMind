@@ -18,7 +18,6 @@ export type OwnAiProgress =
       name: string;
       id?: string;
       input?: Record<string, unknown>;
-      inputLength?: number;
       done?: true;
       failed?: true;
     }

@@ -4,14 +4,7 @@ import type { MessageKey } from "../../../../shared/i18n";
 import { countUniqueReads, noteReadText } from "../../../../shared/noteRead";
 import { useT } from "../../i18n";
 import { visible } from "../../visibleText";
-import {
-  BookLineIcon,
-  ChevronRightLineIcon,
-  DocumentLineIcon,
-  PencilLineIcon,
-  ScriptIcon,
-} from "../icons";
-import { ProblemMark } from "../ProblemLine";
+import { ChevronRightLineIcon } from "../icons";
 import { type GroupedDocumentRead, type GroupedStepRow, isFailedStep } from "./groupNoteSteps";
 import { NativeChatReasoningRow } from "./NativeChatReasoningRow";
 import { NativeChatToolOutput, NativeChatToolRun } from "./NativeChatToolRun";
@@ -24,10 +17,9 @@ import {
   failedCallText,
   ownToolText,
 } from "./ownAskWords";
+import { StepIcon, type StepIconKind, type StepStatus } from "./StepIcon";
 
 type Translate = ReturnType<typeof useT>;
-
-export type StepIconKind = "read" | "changed" | "command" | "file" | "failed";
 
 const CHANGED_TOOLS: ReadonlySet<AgentToolName> = new Set([
   "propose_changes",
@@ -47,9 +39,16 @@ const FILE_OR_PAGE_TOOLS: ReadonlySet<AgentToolName> = new Set([
 
 const COMMAND_TOOLS: ReadonlySet<AgentToolName> = new Set(["run_analysis", "calculate"]);
 
-/** Which fixed-column icon a step carries: read, changed, command, file or page, or could not. */
-export function stepIconKind(step: NoteStep, going: boolean): StepIconKind {
+/** What a row's mark says instead of the step's kind. A step not run says so in its words. */
+function stepStatus(step: NoteStep, going: boolean): StepStatus | undefined {
+  if (step.kind !== "call" && step.kind !== "own") return undefined;
+  if (step.going) return "running";
   if (!going && isFailedStep(step)) return "failed";
+  if (step.stopped || (step.kind === "own" && step.by === "stopped")) return "stopped";
+  return undefined;
+}
+
+function stepIconKind(step: NoteStep): StepIconKind {
   if (step.kind === "own") {
     if (step.action.kind === "change" || step.action.kind === "write") return "changed";
     if (step.action.kind === "read" || step.action.kind === "search") return "read";
@@ -64,23 +63,10 @@ export function stepIconKind(step: NoteStep, going: boolean): StepIconKind {
   return "read";
 }
 
-/** One small icon in a fixed column so every step row's words start at the same left edge. */
-export function StepIcon({ kind }: { kind: StepIconKind }) {
-  return (
-    <span aria-hidden="true" data-step-icon={kind} className="note-column-step-icon">
-      {kind === "failed" ? (
-        <ProblemMark className="" />
-      ) : kind === "changed" ? (
-        <PencilLineIcon />
-      ) : kind === "command" ? (
-        <ScriptIcon />
-      ) : kind === "file" ? (
-        <DocumentLineIcon kind="text" />
-      ) : (
-        <BookLineIcon />
-      )}
-    </span>
-  );
+/** A step's output, when it says more than its row already does. */
+function moreThanRow(step: Extract<NoteStep, { kind: "own" }>): string | undefined {
+  const output = step.output?.trim();
+  return output && output !== step.action.value.trim() ? step.output : undefined;
 }
 
 /**
@@ -109,7 +95,8 @@ export function commandStepParts(
   going: boolean,
   t: Translate,
 ): CommandStepParts {
-  if (going || step.going) return { label: t("noteAsk.doing.own.command") };
+  // One cut off while it ran keeps the words it ran under: nothing says it did or didn't finish.
+  if (going || step.going || step.stopped) return { label: t("noteAsk.doing.own.command") };
   const purpose = commandPurpose(step.action.description);
   if (step.by === "deny") {
     return {
@@ -118,7 +105,7 @@ export function commandStepParts(
         : t("noteColumn.command.denied"),
     };
   }
-  if (step.by === "stopped" || step.stopped) {
+  if (step.by === "stopped") {
     return {
       label: purpose
         ? t("noteColumn.command.stoppedWith", { purpose })
@@ -202,14 +189,13 @@ function CommandStepRow({
 }) {
   const t = useT();
   const [expanded, setExpanded] = useState(false);
-  const failed = !going && isFailedStep(step);
+  const status = stepStatus(step, going);
+  const failed = status === "failed";
   const parts = commandStepParts(step, going, t);
   const fullLabel = parts.suffix ? `${parts.label}${parts.suffix}` : parts.label;
   const command = visible(step.action.value);
-  const preview = step.going
-    ? commandPurpose(step.action.description) || command.replace(/\s+/g, " ").slice(0, 160)
-    : "";
-  const iconKind: StepIconKind = failed ? "failed" : "command";
+  const preview = step.going || step.stopped ? commandPurpose(step.action.description) : "";
+  const iconKind: StepIconKind = status ?? "command";
   if (command === "") {
     return (
       <div
@@ -280,35 +266,24 @@ export function StepLine({
   if (step.kind === "own" && step.action.kind === "command") {
     return <CommandStepRow step={step} going={going} ownNotice={ownNotice} />;
   }
-  const failed = !going && isFailedStep(step);
-  const iconKind = stepIconKind(step, going);
-  const state =
-    (step.kind === "own" || step.kind === "call") && step.going
-      ? "running"
-      : failed
-        ? "failed"
-        : ((step.kind === "call" || step.kind === "own") && step.stopped) ||
-            (step.kind === "own" &&
-              (step.by === "stopped" ||
-                step.by === "closed" ||
-                step.by === "deny" ||
-                step.by === "refused"))
-          ? "stopped"
-          : "done";
+  const status = stepStatus(step, going);
+  const failed = status === "failed";
+  const state = status ?? "done";
+  const icon = <StepIcon kind={status ?? stepIconKind(step)} />;
   if (step.kind === "own" && (step.action.kind !== "other" || step.by !== undefined)) {
     return (
       <NativeChatToolRun
-        icon={<StepIcon kind={iconKind} />}
+        icon={icon}
         label={
           <OwnStepText
             action={step.action}
             by={step.by}
-            going={going || step.going}
+            going={going || step.going || step.stopped}
             className="note-column-step-label"
           />
         }
         state={state}
-        output={step.output}
+        output={moreThanRow(step)}
       />
     );
   }
@@ -316,16 +291,9 @@ export function StepLine({
   const writeProblem = failed && step.kind === "call" && step.writeProblem;
   const readBatch =
     step.kind === "call" && !failed && step.tool === "read_passages" ? step.readBatch : undefined;
-  const inputLength = step.kind === "call" ? step.inputLength : undefined;
-  const preview =
-    state === "running" && inputLength
-      ? t("noteColumn.step.input", { count: inputLength })
-      : step.kind === "own" && step.action.kind === "other"
-        ? step.action.value
-        : undefined;
   return (
     <NativeChatToolRun
-      icon={<StepIcon kind={iconKind} />}
+      icon={icon}
       label={
         readBatch ? (
           <ReadLabel batch={readBatch} kind={state === "done" ? "did" : "doing"} />
@@ -335,9 +303,9 @@ export function StepLine({
           text
         )
       }
-      preview={preview}
+      preview={step.kind === "own" && step.action.kind === "other" ? step.action.value : undefined}
       state={state}
-      output={step.kind === "own" ? step.output : undefined}
+      output={step.kind === "own" ? moreThanRow(step) : undefined}
     />
   );
 }

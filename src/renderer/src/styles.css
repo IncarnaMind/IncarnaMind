@@ -4021,20 +4021,6 @@
     line-height: var(--text-small--line-height);
     color: var(--color-ink-meta);
   }
-  .note-column-activity-row {
-    width: 100%;
-  }
-  .note-column-step-state {
-    display: inline-flex;
-    margin-left: auto;
-    flex: none;
-    align-items: center;
-    color: var(--color-ink-meta);
-    & > svg {
-      width: 13px;
-      height: 13px;
-    }
-  }
   .note-column-step-preview {
     flex: 1;
     min-width: 0;
@@ -4078,6 +4064,18 @@
     &[data-step-icon="failed"] > svg {
       width: auto;
       height: 12px;
+    }
+    &[data-step-icon="stopped"] > svg {
+      width: 11px;
+      height: 11px;
+    }
+    /* Three dots in the icon's width. */
+    > .note-ask-dots {
+      gap: 2px;
+      > span {
+        width: 3px;
+        height: 3px;
+      }
     }
   }
   .note-column-step-label {

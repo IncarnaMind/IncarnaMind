@@ -83,7 +83,6 @@ export function createNoteRunSteps() {
         delete step.readBatch;
         Object.assign(step, result);
         delete step.going;
-        delete step.inputLength;
         recorded.add(step);
       } else {
         recorded.add(result);
@@ -103,7 +102,6 @@ export function createNoteRunSteps() {
       }
       if (failed && step.done === undefined) step.done = false;
       delete step.going;
-      delete step.inputLength;
       return steps;
     },
     hasRecordedCall(steps: readonly NoteStep[], tool: AgentToolName) {

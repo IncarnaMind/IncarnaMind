@@ -2130,7 +2130,7 @@ export function createOwnAi({
                 }
               : {}),
           });
-          progress?.({ kind: "tool", name, ...(id !== "" && { id, inputLength: 0 }) });
+          progress?.({ kind: "tool", name, ...(id !== "" && { id }) });
         } else if (event.type === "content_block_start" && block.type === "text") {
           written = "";
         } else if (event.type === "content_block_stop") {
@@ -2156,15 +2156,6 @@ export function createOwnAi({
         } else if (delta.type === "input_json_delta" && typeof delta.partial_json === "string") {
           const call = writing.get(index);
           if (!call) return;
-          call.bytes += Buffer.byteLength(delta.partial_json);
-          if (call.id !== "") {
-            request.progress?.({
-              kind: "tool",
-              name: call.name,
-              id: call.id,
-              inputLength: call.bytes,
-            });
-          }
           if (call.parser && call.draftPending) {
             const parsed = call.parser.feed(delta.partial_json);
             if (parsed) {
@@ -2200,6 +2191,7 @@ export function createOwnAi({
             return;
           }
           call.json += delta.partial_json;
+          call.bytes += Buffer.byteLength(delta.partial_json);
           kept.hold(inputOf(index), call.bytes);
           if (performance.now() - call.at < SAY_EVERY_MS) return;
           const text = writingNow(call.name, call.json);

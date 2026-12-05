@@ -631,6 +631,83 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     expect(container.querySelector('[data-testid="own-ask-card"]')).not.toBeNull();
   });
 
+  // protects=each row carries one mark that also says running, stopped or failed; a row opens only for more than it already says; a step cut off while running is never said to have finished or not run; fails_when=a second status mark returns, a path opens to itself, or a cut-off step reads "Read" or "Didn't run"
+  test("marks each step once, opens only for more, and keeps cut-off steps honest", async () => {
+    const path = "~/Documents/harbour.txt";
+    const steps: NoteStep[] = [
+      { kind: "own", action: { kind: "read", value: path }, output: `${path}\n` },
+      { kind: "own", action: { kind: "read", value: "~/tides.txt" }, output: "High water 06:12" },
+      { kind: "own", action: { kind: "read", value: "~/ferry.txt" }, stopped: true },
+      {
+        kind: "own",
+        action: { kind: "command", value: "sleep 60 && ./count.sh", description: "Count them" },
+        stopped: true,
+      },
+      { kind: "own", action: { kind: "command", value: "rm late.md" }, by: "stopped" },
+      { kind: "own", action: { kind: "command", value: "cat ferry.log" }, going: true },
+      { kind: "call", tool: "propose_changes", summary: "Harbour notes", going: true },
+    ];
+    useNoteTrails.setState({
+      byTurn: {
+        "turn-marks": {
+          conversationId: CONV_ID,
+          mindId: MIND_ID,
+          state: "working",
+          doing: null,
+          steps,
+          model: null,
+          startedAt: "2026-11-29T10:00:00.000Z",
+          endedAt: null,
+          fresh: false,
+          renewed: false,
+          documentsFound: 0,
+          mode: null,
+          askingSince: null,
+          waitedMs: 0,
+          changed: 0,
+        },
+      },
+    });
+    await renderTurns([makeTurn("turn-marks")]);
+
+    const rows = [
+      ...(container.querySelectorAll(
+        '[data-testid="note-column-steps-list"] .note-column-step-row',
+      ) as unknown as Iterable<HTMLElement>),
+    ];
+    const seen = rows.map((row) => {
+      const marks = [...row.querySelectorAll("[data-step-icon]")];
+      expect(marks).toHaveLength(1);
+      return {
+        mark: marks[0]?.getAttribute("data-step-icon"),
+        said: marks[0]?.getAttribute("aria-label") ?? null,
+        words: row.textContent,
+        opens: row.getAttribute("aria-expanded") !== null,
+      };
+    });
+    expect(seen).toEqual([
+      { mark: "read", said: null, words: `Read ${path}`, opens: false },
+      { mark: "read", said: null, words: "Read ~/tides.txt", opens: true },
+      { mark: "stopped", said: "Stopped", words: "Reading ~/ferry.txt", opens: false },
+      { mark: "stopped", said: "Stopped", words: "Running a commandCount them", opens: true },
+      {
+        mark: "stopped",
+        said: "Stopped",
+        words: "Didn’t run a command: stopped before you answered",
+        opens: true,
+      },
+      { mark: "running", said: "Running", words: "Running a command", opens: true },
+      { mark: "running", said: "Running", words: "Changing “Harbour notes”", opens: false },
+    ]);
+
+    await act(async () => {
+      setLanguage("zh-CN");
+    });
+    expect(rows.at(-1)?.querySelector("[data-step-icon]")?.getAttribute("aria-label")).toBe(
+      "运行中",
+    );
+  });
+
   // protects=command rows display AI-supplied purposes (plain text via visible(), collapsing line breaks, showing direction-changing marks, never rendering markdown/links), put state first when denied or failed, fall back to "Ran a command" when purpose is empty, and keep the "· by" suffix in a non-shrinking span; fails_when=a purpose renders raw markdown, hides control characters, loses its state prefix, or merges the by suffix into the truncating label
   test("formats command rows with AI purposes, state-first errors, sanitization, and non-shrinking by suffix", async () => {
     const longPurpose =

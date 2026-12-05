@@ -2153,7 +2153,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
           text: "Reading the report.",
           completedAt: 3000,
         });
-        progress?.({ kind: "tool", name: "propose_changes", id: "write", inputLength: 1 });
+        progress?.({ kind: "tool", name: "propose_changes", id: "write" });
         await continueRun.promise;
         await agent.callTool({
           name: "propose_changes",
@@ -2204,7 +2204,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
         .poll(() => turns.at(-1)?.steps)
         .toMatchObject([
           { kind: "reasoning", id: "first", text: "Reading the report.", completedAt: 3000 },
-          { kind: "call", tool: "propose_changes", id: "write", going: true, inputLength: 1 },
+          { kind: "call", tool: "propose_changes", id: "write", going: true },
         ]);
       continueRun.resolve();
       const landed = await ended();
@@ -2234,9 +2234,9 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
         state: "done",
         output,
       });
-      request.progress?.({ kind: "tool", id: "read", name: "read_mind", inputLength: 12 });
+      request.progress?.({ kind: "tool", id: "read", name: "read_mind" });
       await agent.callTool({ name: "read_mind", arguments: { mindId: mindIdOf(request) } });
-      request.progress?.({ kind: "tool", id: "pending", name: "list_minds", inputLength: 7 });
+      request.progress?.({ kind: "tool", id: "pending", name: "list_minds" });
       return { kind: "finished", reply: "Here is the report." };
     });
     const { core, dataDir, mindId, ended } = await written(run.adapter);
@@ -2247,7 +2247,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       expect.arrayContaining([
         expect.objectContaining({ kind: "reasoning", text: reasoning }),
         expect.objectContaining({ kind: "own", output }),
-        expect.objectContaining({ kind: "call", id: "pending", inputLength: 7, stopped: true }),
+        expect.objectContaining({ kind: "call", id: "pending", stopped: true }),
       ]),
     );
     const [saved] = await core.noteConversation(convOf(started));
@@ -2263,7 +2263,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       [saved?.id ?? ""],
     );
     expect(record?.steps).toBeDefined();
-    expect(record?.steps).not.toMatch(/"(?:output|inputLength|id|going|stopped|reasoning)"/);
+    expect(record?.steps).not.toMatch(/"(?:output|id|going|stopped|reasoning)"/);
     expect(record?.steps).not.toContain(reasoning);
     expect(record?.steps).not.toContain(output);
   });

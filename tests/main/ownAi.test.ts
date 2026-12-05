@@ -5138,7 +5138,7 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
     });
     expect(end).toEqual({ kind: "finished", reply: "Done." });
     expect(steps.filter((step) => step.kind === "tool")).toEqual([
-      { kind: "tool", name: "read_passages", id: "toolu_rej", inputLength: 0 },
+      { kind: "tool", name: "read_passages", id: "toolu_rej" },
       { kind: "tool", name: "read_passages", id: "toolu_rej", input: {} },
       { kind: "tool", name: "read_passages", id: "toolu_rej", done: true, failed: true },
     ]);

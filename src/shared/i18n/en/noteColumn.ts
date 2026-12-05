@@ -136,9 +136,7 @@ export const messages = {
   // A request sent: send the same words again, or put them back in the input to change them.
   "noteColumn.sendAgain": "Send again",
   "noteColumn.sendNow": "Send now",
-  "noteColumn.step.done": "Finished",
-  "noteColumn.step.failed": "couldn’t finish",
-  "noteColumn.step.input": "Input · {count} bytes",
+  "noteColumn.step.failed": "Couldn’t finish",
   "noteColumn.step.output": "Output",
   "noteColumn.step.running": "Running",
   "noteColumn.step.stopped": "Stopped",
