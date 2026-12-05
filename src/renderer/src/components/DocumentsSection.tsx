@@ -20,6 +20,7 @@ import {
   useLibraryDocuments,
   useLibraryShown,
   useOnlyExamples,
+  useOwnDocuments,
 } from "../ownDocuments";
 import { usePeekKey } from "../peek";
 import { scanningStatus } from "../scanStatus";
@@ -96,6 +97,7 @@ export function DocumentsSection() {
   const t = useT();
   const language = useLanguage();
   const libraryDocuments = useLibraryDocuments();
+  const ownDocuments = useOwnDocuments();
   const heldDocuments = useAppStore((state) => state.heldDocuments);
   // The count above follows every Document; the tree holds its rows until a batch lands (#1329).
   const treeDocuments = useMemo(
@@ -238,7 +240,7 @@ export function DocumentsSection() {
                 data-testid="library-row-count"
                 className="min-w-[6ch] text-right text-small tabular-nums text-ink-meta"
               >
-                {formatCount(libraryDocuments.length, language)}
+                {formatCount(ownDocuments.length, language)}
               </span>
             )}
           </button>

@@ -19,6 +19,7 @@ const looseDocuments = { ids: null };
  */
 export function LibraryHeader({
   count,
+  shownCount,
   sorted,
   organizeCount,
   sortIntoFolders = false,
@@ -31,6 +32,8 @@ export function LibraryHeader({
   field,
 }: {
   count: number;
+  /** Matches currently shown while a search or filter narrows the Library. */
+  shownCount?: number | undefined;
   /** Every Document is through Organize and nothing waits: nothing is left to look at. */
   sorted: boolean;
   /** How many Documents the primary Organize would sort. */
@@ -80,7 +83,12 @@ export function LibraryHeader({
             data-testid="library-count"
             className="shrink-0 font-sans text-ui font-normal tabular-nums text-ink-meta"
           >
-            {formatCount(count, language)}
+            {shownCount !== undefined
+              ? t("library.count.of", {
+                  shown: formatCount(shownCount, language),
+                  total: formatCount(count, language),
+                })
+              : formatCount(count, language)}
           </span>
         </h1>
         {sorted && (

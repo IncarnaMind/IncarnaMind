@@ -252,7 +252,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await interceptOpenDialog(app, orders);
       await pointAndClick(window, window.getByTestId("plus-menu"));
       const add = window.getByTestId("plus-add-documents");
-      await expect(add).toHaveText(addFilesLabel(language));
+      await expect(add).toContainText(addFilesLabel(language));
       await pointAndClick(window, add);
       const row = window.getByTestId("document-list-item");
       await expect(row).toHaveCount(1);

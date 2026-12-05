@@ -160,6 +160,8 @@ export interface NoteSchemaOptions {
   tableOfContentsView?: NodeViewRenderer;
   /** Draws a picture pasted into the Note, with the alt text the User writes (#1937). */
   pictureView?: NodeViewRenderer;
+  /** Draws an inline picture imported from Word, with corner resize handles when selected. */
+  inlineImageView?: NodeViewRenderer;
 }
 
 /**
@@ -206,6 +208,7 @@ export function noteExtensions({
   pageBreakView,
   tableOfContentsView,
   pictureView,
+  inlineImageView,
 }: NoteSchemaOptions = {}): Extensions {
   const onClick = onEditMath && ((_node: unknown, pos: number) => onEditMath(pos));
   const CodeBlock = CodeBlockLowlight.extend({
@@ -267,7 +270,7 @@ export function noteExtensions({
     ComparisonCell.configure({ view: comparisonViews?.cell ?? null }),
     WordAtom.configure({ view: wordAtomView ?? null }),
     WordBlock.configure({ view: wordBlockView ?? null }),
-    InlineImage,
+    InlineImage.configure({ view: inlineImageView ?? null }),
     PageBreak.configure({ view: pageBreakView ?? null }),
     WordLookAttribute,
     WordRun,

@@ -261,8 +261,9 @@ test("Undo takes the add on day one back", async () => {
 
   await window.keyboard.press("ControlOrMeta+z");
   await expect.poll(() => countPdfs(window)).toBe(0);
-  // With nothing of the User's left, the Library waits again with the rest of the shell.
-  await expect(window.getByTestId("open-library")).toHaveCount(0);
+  // With nothing of the User's left, the Library stays in the sidebar at 0.
+  await expect(window.getByTestId("open-library")).toBeVisible();
+  await expect(window.getByTestId("library-row-count")).toHaveText("0");
 
   // Added again, it counts once each time: the list stays one flat list, and the Library returns.
   await addFiles(window, paths);
