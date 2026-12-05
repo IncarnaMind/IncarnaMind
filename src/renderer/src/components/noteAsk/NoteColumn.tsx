@@ -6,17 +6,16 @@ import {
   type NoteQuestion,
   type NoteStep,
   type NoteTurn,
-  type NoteTurnChange,
 } from "../../../../core/api";
 import { formatDateTime } from "../../../../shared/dates";
 import type { MessageKey } from "../../../../shared/i18n";
+import { shortModel } from "../../../../shared/modelName";
 import { mindName } from "../../../../shared/naming";
 import { countUniqueReads } from "../../../../shared/noteRead";
 import { decisionsOn } from "../../../../shared/proposals";
+import { useAiOutputsSubscription } from "../../aiOutputsStore";
 import { pendingIn } from "../../editor/proposalReview";
 import { useLanguage, useT } from "../../i18n";
-import { showNoteChange, useWaitingChanges } from "../../mindChanges";
-import { turnBlocksKey, useNamedChanges } from "../../namedChanges";
 import {
   askAgainInNote,
   discardUnsentInNote,
@@ -47,24 +46,19 @@ import { ConversationMenu } from "./ConversationMenu";
 import { CopyRequest } from "./CopyRequest";
 import { failedStepsOf, groupNoteSteps, liveReadRun } from "./groupNoteSteps";
 import { HeldMessage } from "./HeldMessage";
-import { madeKind, madeStepsOf } from "./madeSteps";
+import { madeStepsOf } from "./madeSteps";
 import { EndAction, FailureLine, keptLine } from "./NoteAskPill";
 import { ASKS_NOTHING, OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
 import { AGENT_DOING, AGENT_STARTED, backgroundWords } from "./ownAskWords";
 import { Reply } from "./Reply";
 import { ReplyCheckButton } from "./ReplyCheckButton";
-import { SavedFileCard } from "./SavedFileCard";
 import { FailedStepsList, GroupedStepsList, ReadLabel, StepLine } from "./StepRows";
+import { TurnArtifactCards, useTurnArtifactCards } from "./TurnArtifactCards";
 
 type Translate = ReturnType<typeof useT>;
 
 /** "claude-sonnet-5-5" as people say it: "Sonnet 5.5". */
-export const shortModel = (id: string): string => {
-  const found = id.match(/^claude-([a-z]+)-(\d+)(?:-(\d+))?/);
-  if (!found) return id;
-  const [, family = "", major = "", minor] = found;
-  return `${family.charAt(0).toUpperCase()}${family.slice(1)} ${major}${minor ? `.${minor}` : ""}`;
-};
+export { shortModel };
 
 /** Seconds since the request, less `waitedMs`. */
 const secondsOf = (trail: NoteTrail, waitedMs = 0) =>
@@ -251,6 +245,7 @@ export function NoteConversationBody({
   className: string;
 }) {
   const t = useT();
+  useAiOutputsSubscription();
   const frontProposalKey = useEditorState({
     editor,
     selector: ({ editor: current }) => {
@@ -497,7 +492,6 @@ function Turn({
   const [open, setOpen] = useState(false);
   const [putting, setPutting] = useState(false);
   const state = trail?.state ?? (turn.outcome === "working" ? "working" : turn.outcome);
-  const finished = state === "landed" || state === "stopped" || state === "failed";
   const kept = keptLine(t, turn.problem, agent);
   // Words it answered with while work it put in the background goes on, shown as they come (#3903).
   const answered = state === "working" && trail?.doing?.kind === "background" ? trail.doing : null;
@@ -508,69 +502,17 @@ function Turn({
   const failedSteps = failedStepsOf(finishedSteps);
   const failedCallSteps = failedSteps.filter((step) => step.kind === "call");
   const made = madeStepsOf(finishedSteps);
+  const artifactCards = useTurnArtifactCards({
+    turn,
+    trail,
+    state,
+    madeSteps: made,
+    changedInTurn,
+  });
   const liveTurnMind = minds.find((each) => each.id === turn.mindId);
   const replyMindId = liveTurnMind ? liveTurnMind.id : mindId;
   const turnNoteTitle =
     (liveTurnMind && mindName(liveTurnMind)) || turn.mindTitle || t("mind.untitled");
-  const allNoteCards: NoteTurnChange[] = [
-    ...(trail?.noteChanges && trail.noteChanges.length > 0
-      ? trail.noteChanges
-      : (turn.noteChanges ?? [])),
-  ];
-  const seenNoteKeys = new Set(
-    allNoteCards.map((each) => (each.mindId ? `id:${each.mindId}` : `title:${each.title}`)),
-  );
-  if (
-    finished &&
-    allNoteCards.length === 0 &&
-    trail?.noteChanges === undefined &&
-    changedInTurn > 0 &&
-    turn.mindId !== ""
-  ) {
-    seenNoteKeys.add(`id:${turn.mindId}`);
-    allNoteCards.push({
-      mindId: turn.mindId,
-      title: turnNoteTitle,
-      changed: changedInTurn,
-      added: 0,
-      removed: 0,
-      tablesAdded: 0,
-      tablesRemoved: 0,
-      waiting: 0,
-      requests: [],
-      blockIds: [],
-    });
-  }
-  for (const step of made) {
-    if (step.kind !== "call") continue;
-    const kind = madeKind(step);
-    if (kind !== "note" && kind !== "changed") continue;
-    const stepMindId =
-      step.mindId ?? minds.find((each) => kind === "note" && each.title === step.summary)?.id ?? "";
-    const key = stepMindId ? `id:${stepMindId}` : `title:${step.summary}`;
-    if (seenNoteKeys.has(key)) continue;
-    seenNoteKeys.add(key);
-    allNoteCards.push({
-      mindId: stepMindId,
-      title: step.summary,
-      ...(kind === "note" && { created: true as const }),
-      changed: 0,
-      added: 0,
-      removed: 0,
-      tablesAdded: 0,
-      tablesRemoved: 0,
-      waiting: step.waiting ?? 0,
-      requests: step.requests ?? [],
-      blockIds: step.blockIds ?? [],
-    });
-  }
-  const shownNoteCards = finished
-    ? allNoteCards
-    : allNoteCards.filter((each) => each.mindId !== turn.mindId);
-  const fileCards = made.filter((step) => {
-    const kind = madeKind(step);
-    return kind === "file" || kind === "handed";
-  });
   // A step that didn't run for the stop already says it stopped: the line goes, unless it says
   // what the run had read.
   const stopSaid =
@@ -587,29 +529,22 @@ function Turn({
       </div>
     );
   }
-  const cardsNode =
-    shownNoteCards.length > 0 || fileCards.length > 0 ? (
-      <div className="note-column-made">
-        {shownNoteCards.map((card, index) => (
-          <NoteCard
-            key={card.mindId || `note-${index}`}
-            turnId={turn.id}
-            turnMindId={turn.mindId}
-            turnMindDeleted={turn.mindDeleted}
-            activeMindId={mindId}
-            card={card}
-            pendingRequests={pendingRequests}
-            frontHasDoc={frontHasDoc}
-            acceptedByRequest={acceptedByRequest}
-            inPanel={inPanel}
-          />
-        ))}
-        {fileCards.map((step, index) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: steps never reorder
-          <FileCard key={index} step={step} />
-        ))}
-      </div>
-    ) : null;
+  const cardsNode = (
+    <TurnArtifactCards
+      turnId={turn.id}
+      turnMindId={turn.mindId}
+      turnMindDeleted={turn.mindDeleted}
+      activeMindId={mindId}
+      pendingRequests={pendingRequests}
+      frontHasDoc={frontHasDoc}
+      acceptedByRequest={acceptedByRequest}
+      noteCards={artifactCards.noteCards}
+      canvasCards={artifactCards.canvasCards}
+      liveFileSteps={artifactCards.liveFileSteps}
+      persistedFiles={artifactCards.persistedFiles}
+      inPanel={inPanel}
+    />
+  );
   const failedWithReply = state === "failed" && turn.reply !== "" && turn.problem !== "read-only";
   const replyNode = (
     <Reply
@@ -620,19 +555,8 @@ function Turn({
       checkDoc={turn.checkDoc}
     />
   );
-  const cardChangedNote = (card: NoteTurnChange) =>
-    Boolean(card.created) ||
-    card.changed > 0 ||
-    card.added > 0 ||
-    card.removed > 0 ||
-    card.tablesAdded > 0 ||
-    card.tablesRemoved > 0 ||
-    card.waiting > 0;
   const canCheckReply =
-    turn.citations.length > 0 &&
-    changedInTurn === 0 &&
-    !shownNoteCards.some(cardChangedNote) &&
-    fileCards.length === 0;
+    turn.citations.length > 0 && changedInTurn === 0 && !artifactCards.hasSubstantiveArtifact;
   const replyCheckButton = canCheckReply ? (
     <ReplyCheckButton
       turnId={turn.id}
@@ -903,189 +827,6 @@ function Turn({
   );
 }
 
-const EMPTY_BLOCK_IDS: readonly string[] = [];
-
-/** One line on a Note card saying what happened, or null when a waiting-only proposal has settled. */
-function changedNoteLabel(t: Translate, card: NoteTurnChange, liveWaiting: number): string | null {
-  if (liveWaiting > 0) {
-    return t(liveWaiting === 1 ? "noteColumn.made.waiting.one" : "noteColumn.made.waiting.other", {
-      count: liveWaiting,
-    });
-  }
-  if (card.created) return t("noteColumn.made.note");
-  const paragraphs = card.changed + card.added;
-  const tables = card.tablesAdded + card.tablesRemoved;
-  const removedOnly =
-    (card.removed > 0 || card.tablesRemoved > 0) &&
-    card.added === 0 &&
-    card.tablesAdded === 0 &&
-    card.removed === card.changed;
-  if (removedOnly) {
-    const pText =
-      card.removed > 0
-        ? card.removed === 1
-          ? t("mindChanges.count.paragraphs.one")
-          : t("mindChanges.count.paragraphs", { count: card.removed })
-        : null;
-    const tText =
-      card.tablesRemoved > 0
-        ? card.tablesRemoved === 1
-          ? t("edit.count.tables.one")
-          : t("edit.count.tables", { count: card.tablesRemoved })
-        : null;
-    const changes =
-      pText && tText
-        ? t("edit.changes", { paragraphs: pText, tables: tText })
-        : (pText ?? tText ?? "");
-    return t("noteColumn.removed", { changes });
-  }
-  if (tables > 0) {
-    if (card.tablesRemoved > 0) {
-      const tText =
-        tables === 1 ? t("edit.count.tables.one") : t("edit.count.tables", { count: tables });
-      if (paragraphs === 0) return t("edit.applied.changes", { changes: tText });
-      const pText =
-        paragraphs === 1
-          ? t("mindChanges.count.paragraphs.one")
-          : t("mindChanges.count.paragraphs", { count: paragraphs });
-      return t("edit.applied.changes", {
-        changes: t("edit.changes", { paragraphs: pText, tables: tText }),
-      });
-    }
-    const tText =
-      tables === 1
-        ? t("mindChanges.count.tables.one")
-        : t("mindChanges.count.tables", { count: tables });
-    if (paragraphs === 0) return t("edit.tables", { tables: tText });
-    const pText =
-      paragraphs === 1
-        ? t("mindChanges.count.paragraphs.one")
-        : t("mindChanges.count.paragraphs", { count: paragraphs });
-    if (card.filled && card.changed === 0) {
-      return t("edit.wrote.tables", { paragraphs: pText, tables: tText });
-    }
-    return t("edit.applied.tables", { paragraphs: pText, tables: tText });
-  }
-  if (paragraphs > 0) {
-    if (card.filled && card.changed === 0) {
-      return paragraphs === 1 ? t("edit.wrote.one") : t("edit.wrote", { count: paragraphs });
-    }
-    return t(paragraphs === 1 ? "noteColumn.changed.one" : "noteColumn.changed.other", {
-      count: paragraphs,
-    });
-  }
-  return null;
-}
-
-/** Shared card for a Note a reply made or changed: live waiting count for its turn, Open scrolls to its change. */
-function NoteCard({
-  turnId,
-  turnMindId,
-  turnMindDeleted,
-  activeMindId,
-  card,
-  pendingRequests,
-  frontHasDoc,
-  acceptedByRequest,
-  inPanel,
-}: {
-  turnId: string;
-  turnMindId: string;
-  turnMindDeleted: boolean;
-  activeMindId: string;
-  card: NoteTurnChange;
-  pendingRequests: readonly string[];
-  frontHasDoc: boolean;
-  acceptedByRequest: ReadonlyMap<string, number>;
-  inPanel: boolean;
-}) {
-  const t = useT();
-  const minds = useAppStore((state) => state.minds);
-  const mindId = card.mindId || undefined;
-  const live = mindId ? minds.find((each) => each.id === mindId) : undefined;
-  const deleted = Boolean(
-    mindId && !live && ((mindId === turnMindId && turnMindDeleted) || minds.length > 0),
-  );
-  const title = (live && mindName(live)) || card.title || t("mind.untitled");
-  const isFront = Boolean(mindId && mindId === activeMindId);
-  const baseChanged = Math.max(0, card.changed - (card.accepted ?? 0));
-  const hasBaseLanded =
-    baseChanged > 0 ||
-    card.added > 0 ||
-    card.removed > 0 ||
-    card.tablesAdded > 0 ||
-    card.tablesRemoved > 0;
-  const waitingReqs = card.waitingRequests ?? (hasBaseLanded ? EMPTY_BLOCK_IDS : card.requests);
-  const watchRequests = waitingReqs.length > 0 ? waitingReqs : card.requests;
-  const watchOther =
-    !deleted && !isFront && Boolean(mindId) && (card.waiting > 0 || waitingReqs.length > 0);
-  const watchRows = useMemo(
-    () => (watchOther && mindId ? [{ mindId, requests: watchRequests }] : []),
-    [watchOther, mindId, watchRequests],
-  );
-  const otherWaiting = useWaitingChanges(watchRows)[0];
-  const liveWaiting = deleted
-    ? 0
-    : card.requests.length === 0
-      ? card.waiting
-      : isFront
-        ? pendingRequests.filter((request) => card.requests.includes(request)).length
-        : watchOther
-          ? otherWaiting?.count === "gone"
-            ? 0
-            : typeof otherWaiting?.count === "number"
-              ? otherWaiting.count
-              : card.waiting
-          : 0;
-  const liveAccepted = deleted
-    ? (card.accepted ?? 0)
-    : isFront
-      ? frontHasDoc
-        ? waitingReqs.reduce((sum, req) => sum + (acceptedByRequest.get(req) ?? 0), 0)
-        : (card.accepted ?? 0)
-      : watchOther && typeof otherWaiting?.count === "number"
-        ? otherWaiting.accepted
-        : (card.accepted ?? 0);
-  const remembered = useNamedChanges((state) =>
-    mindId
-      ? (state.blocksByTurn[turnBlocksKey(turnId, mindId)] ?? EMPTY_BLOCK_IDS)
-      : EMPTY_BLOCK_IDS,
-  );
-  const blockIds = useMemo(
-    () => [...new Set([...remembered, ...card.blockIds])],
-    [remembered, card.blockIds],
-  );
-  const effectiveCard =
-    liveAccepted !== (card.accepted ?? 0)
-      ? { ...card, changed: baseChanged + liveAccepted, accepted: liveAccepted }
-      : card;
-  const what = changedNoteLabel(t, effectiveCard, liveWaiting);
-  const disabled = deleted || !mindId;
-  return (
-    <button
-      type="button"
-      data-testid="note-column-made"
-      data-mind-id={mindId}
-      disabled={disabled}
-      onClick={() => {
-        if (disabled) return;
-        if (inPanel) setColumnOpen(false);
-        showNoteChange(mindId, { requests: card.requests, blockIds, defer: inPanel });
-      }}
-      className="note-column-made-card"
-    >
-      <span className="note-column-made-icon" aria-hidden="true">
-        <MindLineIcon />
-      </span>
-      <span className="note-column-made-text">
-        <span className="note-column-made-title">{title}</span>
-        {what && <span className="note-column-made-kind">{what}</span>}
-      </span>
-      {!disabled && <span className="note-column-made-open">{t("noteColumn.made.open")}</span>}
-    </button>
-  );
-}
-
 /**
  * Under a sent request, shown while it is pointed at or holds the focus (#3765): when it was sent,
  * then Send again, Edit and Copy. Send again is there for a request on the whole Note: the words
@@ -1211,14 +952,6 @@ function NotSent({
       </button>
     </div>
   );
-}
-
-function FileCard({ step }: { step: NoteStep }) {
-  const kind = madeKind(step);
-  if (step.kind !== "call" || !kind) return null;
-  if (kind === "file") return step.file ? <SavedFileCard file={step.file} /> : null;
-  if (kind === "handed") return step.handed ? <SavedFileCard handed={step.handed} /> : null;
-  return null;
 }
 
 /**

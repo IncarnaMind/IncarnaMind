@@ -29,8 +29,7 @@ import { asGenerated, INLINE_CODE_MARK } from "../../shared/aiText";
 import { type NodeJSON, replaceMarkers } from "../../shared/blockJson";
 import { REFUSAL_WORDS } from "../../shared/changeRefusals";
 import { gridOfTable, readChart, redrawnData } from "../../shared/charts";
-import { type CitedPlace, overlapsCitation } from "../../shared/citationOverlap";
-import { citationsBeforeTheStop } from "../../shared/citationStop";
+import { placeCitationsInBlocks } from "../../shared/citationStop";
 import { citationAttributesOf } from "../../shared/citations";
 import { INERT_BRACKET, inertBrackets } from "../../shared/inertBrackets";
 import { hasTablePipe, type TableAlign } from "../../shared/markdownTables";
@@ -1630,68 +1629,6 @@ const sameCitation = (had: Attributes, minted: CitedToken["minted"]) =>
   had.quote === minted.quote &&
   (had.pageFrom ?? null) === minted.pageFrom;
 
-/** Where a Citation's attributes put it: its Document, version, pages and words. */
-const placeOfAttributes = (attributes: Attributes | undefined): CitedPlace => {
-  const { documentId, contentHash, pageFrom, pageTo, quote } = citationAttributesOf(
-    attributes ?? {},
-  );
-  return {
-    documentId: documentId ?? null,
-    contentHash: contentHash ?? null,
-    pageFrom: pageFrom ?? null,
-    pageTo: pageTo ?? null,
-    quote: quote ?? null,
-  };
-};
-
-/** A marker of a rewrite's words: "[2]" a Citation, "[^1]" a footnote, "[=1]" a figure. */
-const REWRITE_MARKER = /(\[\^\d+\]|\[\d+\]|\[=\d+\])/;
-const COUNTED_CITATION = /^\[(\d+)\]$/;
-
-/**
- * A rewrite's words with each Citation the agent's tokens made new that it wrote after a
- * sentence's stop put before it, and taken out where it repeats one its sentence holds (and out of
- * `fresh`, which says what the rewrite adds): a Citation the paragraph already has stays where it
- * is. Lines that hold code, a formula or a table cell are left as they are: a "[2]" there may be words.
- */
-function freshBeforeTheStop(
-  text: string,
-  fresh: Map<number, Attributes>,
-  had: readonly Attributes[],
-): string {
-  const attributesOf = (node: NodeJSON): Attributes | undefined => {
-    const n = Number(COUNTED_CITATION.exec(String(node.attrs?.raw))?.[1]);
-    return fresh.get(n) ?? had[n - 1];
-  };
-  return text
-    .split("\n")
-    .map((line) => {
-      if (/[$`|]/.test(line) || !REWRITE_MARKER.test(line)) return line;
-      const content = line.split(REWRITE_MARKER).flatMap((part): NodeJSON[] => {
-        if (part === "") return [];
-        return REWRITE_MARKER.test(part)
-          ? [{ type: COUNTED_CITATION.test(part) ? CITATION_NODE : "marker", attrs: { raw: part } }]
-          : [{ type: "text", text: part }];
-      });
-      const placed = citationsBeforeTheStop(content, {
-        moves: (node) => fresh.has(Number(COUNTED_CITATION.exec(String(node.attrs?.raw))?.[1])),
-        repeats: (moved, held) =>
-          held.type === CITATION_NODE &&
-          overlapsCitation(
-            placeOfAttributes(attributesOf(held)),
-            placeOfAttributes(attributesOf(moved)),
-          ),
-      });
-      for (const node of placed.dropped) {
-        fresh.delete(Number(COUNTED_CITATION.exec(String(node.attrs?.raw))?.[1]));
-      }
-      return placed.content
-        .map((node) => (node.type === "text" ? node.text : node.attrs?.raw))
-        .join("");
-    })
-    .join("\n");
-}
-
 /**
  * The agent's new text for one paragraph, for Edit with AI's reading of a reply: a Citation or
  * footnote the paragraph has is its own marker again, once, so it stays as it is; a token it may
@@ -1779,7 +1716,7 @@ function rewriteText(
     throw new ChangeRefused("agents.propose.formula", name);
   }
   return {
-    text: freshBeforeTheStop(rewrite.text, rewrite.fresh, selection.citations),
+    text: rewrite.text,
     fresh: rewrite.fresh,
     kept: rewrite.kept,
   };
@@ -1926,26 +1863,12 @@ export function newBlocks(
       node.content ? { ...node, content: node.content.flatMap((each) => own(each, inCode)) } : node,
     ];
   };
-  // Every Citation here is new: one the agent put after a stop goes before it, and a repeat goes.
-  const beforeTheStop = (node: NodeJSON): NodeJSON => {
-    if (!node.content || node.type === "codeBlock") return node;
-    const placed = citationsBeforeTheStop(node.content, {
-      repeats: (moved, held) =>
-        held.type === CITATION_NODE &&
-        overlapsCitation(placeOfAttributes(held.attrs), placeOfAttributes(moved.attrs)),
-    });
-    for (const each of placed.dropped) {
-      const attributes = madeFrom.get(each);
-      const at = attributes ? cited.indexOf(attributes) : -1;
-      if (at >= 0) cited.splice(at, 1);
-    }
-    return { ...node, content: placed.content.map(beforeTheStop) };
-  };
-  const writtenNodes = asGenerated(parsed.flatMap((each) => own(each)))
-    .filter((block) => !(block.type === "paragraph" && (block.content?.length ?? 0) === 0))
-    .map(beforeTheStop);
+  const writtenNodes = asGenerated(parsed.flatMap((each) => own(each))).filter(
+    (block) => !(block.type === "paragraph" && (block.content?.length ?? 0) === 0),
+  );
   // What the paragraph keeps by handle goes back as it was, after the new words are marked AI's.
-  const parsedNodes = replaceMarkers(writtenNodes, HELD_KEPT, (match, before) => {
+  const keptCitations = new WeakSet<NodeJSON>();
+  const restoredNodes = replaceMarkers(writtenNodes, HELD_KEPT, (match, before) => {
     const each = handles[Number(match[1])];
     if (!each) return { before, put: null };
     each.back = true;
@@ -1955,8 +1878,21 @@ export function newBlocks(
     const put: NodeJSON = node
       ? withoutProposal(nodeOf(node))
       : { type: CITATION_NODE, attrs: withoutNulls(each.citation ?? {}) };
-    return { before, put: keeps?.copies ? withIdsOf(put, keeps.copies) : put };
+    const restored = keeps?.copies ? withIdsOf(put, keeps.copies) : put;
+    if (restored.type === CITATION_NODE) keptCitations.add(restored);
+    return { before, put: restored };
   });
+  // Place all Citations (fresh and kept) before sentence stops after restoring kept handles,
+  // preferring kept Citations when a fresh Citation strictly covers or repeats one.
+  const placed = placeCitationsInBlocks(restoredNodes, {
+    own: (node) => keptCitations.has(node),
+  });
+  for (const each of placed.dropped) {
+    const attributes = madeFrom.get(each);
+    const at = attributes ? cited.indexOf(attributes) : -1;
+    if (at >= 0) cited.splice(at, 1);
+  }
+  const parsedNodes = placed.blocks;
   const { nodes, refused } = options.visuals
     ? placeVisuals(parsedNodes, pictures, options.visuals, before)
     : { nodes: parsedNodes, refused: [] };
@@ -2731,6 +2667,9 @@ function writeChanges(
       oneForOne: true,
     });
     if (refusalOf(written)) return refused({ ...written, at: name });
+    for (const attributes of written.droppedRepeats ?? []) {
+      tally(placed, citationKey(attributes), -1);
+    }
   }
 
   // Drawn once the rewrites are written: a chart is drawn from its table as these changes leave it.

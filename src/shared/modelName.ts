@@ -82,3 +82,11 @@ export function modelName(modelId: string, source: ModelSource = {}): string {
 export function shortModelName(name: string): string {
   return name.replace(/^Claude (?=\S)/, "").replace(/^(\S+) V\d+(?:\.\d+)* (?=\S)/, "$1 ");
 }
+
+/** Short label for a model id from an AI run (e.g. "claude-sonnet-5-5" -> "Sonnet 5.5"). */
+export const shortModel = (id: string): string => {
+  const found = id.match(/^claude-([a-z]+)-(\d+)(?:-(\d+))?/);
+  if (!found) return id;
+  const [, family = "", major = "", minor] = found;
+  return `${family.charAt(0).toUpperCase()}${family.slice(1)} ${major}${minor ? `.${minor}` : ""}`;
+};

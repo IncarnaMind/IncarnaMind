@@ -4942,6 +4942,176 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
     ).toEqual({ kind: "failed", reason: "too-much" });
   }, 30_000);
 
+  // protects=starting a non-IncarnaMind tool_use (such as Bash) cancels any pending throttled thinking timer so Thinking never overwrites the running command (#4046); fails_when=a throttled thought fires after Bash starts
+  it("cancels pending throttled thought when a non-IncarnaMind tool_use starts (#4046)", async () => {
+    const steps: OwnAiProgress[] = [];
+    useClaude({
+      run: `
+        const lines = require("node:readline").createInterface({ input: process.stdin });
+        const say = (value) => console.log(JSON.stringify(value));
+        const part = (event) => say({ type: "stream_event", event });
+        const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        let first = true;
+        lines.on("line", async (line) => {
+          const v = JSON.parse(line);
+          if (v.type === "control_request") {
+            say({ type: "control_response", response: { subtype: "success", request_id: v.request_id,
+              response: { models: [], ...${HOOKS_TAKEN} } } });
+            return;
+          }
+          if (v.type !== "user" || !first) return;
+          first = false;
+          say({ ...v, isReplay: true });
+          say(${JSON.stringify(init(["Bash", "mcp__incarnamind__read_mind"]))});
+          part({ type: "message_start", message: {} });
+          part({ type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } });
+          part({ type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "First sentence." } });
+          await wait(30);
+          part({ type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: " Stale before Bash." } });
+          // Non-IncarnaMind tool_use starts without a prior thinking content_block_stop
+          part({ type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "toolu_bash", name: "Bash", input: {} } });
+          say({ type: "assistant", message: { content: [{ type: "tool_use", id: "toolu_bash", name: "Bash", input: { command: "ls" } }] } });
+          await wait(1150);
+          say({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_bash", content: "ok" }] } });
+          say({ type: "result", subtype: "success", is_error: false, result: "Done." });
+        });`,
+    });
+    const conversations = await mkdtemp(join(tmpdir(), "own-ai-bash-"));
+    onTestFinished(() => rm(conversations, { recursive: true, force: true }));
+    const ownAi = createOwnAi({ conversations });
+    const end = await ownAi.run({
+      client: "claude-code",
+      server: SERVER,
+      tools: "all",
+      instructions: INSTRUCTIONS,
+      prompt: "In their note “Tides” (mindId: m1), the User's request: run ls",
+      conversation: {
+        key: "5e1a7c3b-9d2f-4b8e-a6c0-1f3e5d7b9a2c",
+        sessionId: "7c3e5a1b-2d4f-4e6a-8b0c-9d1f3a5c7e2b",
+        resume: false,
+      },
+      own: { ask: async () => "once" },
+      progress: (step) => steps.push(step),
+      signal: new AbortController().signal,
+    });
+    expect(end).toEqual({ kind: "finished", reply: "Done." });
+    const ownIdx = steps.findIndex((step) => step.kind === "own" && step.state === "going");
+    const doneIdx = steps.findIndex((step) => step.kind === "own" && step.state === "done");
+    expect(ownIdx).toBeGreaterThan(-1);
+    expect(doneIdx).toBeGreaterThan(ownIdx);
+    expect(steps.slice(ownIdx + 1, doneIdx).filter((step) => step.kind === "thinking")).toEqual([]);
+  });
+
+  // protects=a streamed IncarnaMind Tool call whose tool_result arrives after client-side rejection emits done:true so the live line returns to Thinking (#4046); fails_when=tool_result ignores IncarnaMind Tools and leaves the line stuck on Reading
+  it("reports an IncarnaMind Tool done when its tool_result arrives after rejection (#4046)", async () => {
+    const steps: OwnAiProgress[] = [];
+    useClaude({
+      run: `
+        const lines = require("node:readline").createInterface({ input: process.stdin });
+        const say = (value) => console.log(JSON.stringify(value));
+        const part = (event) => say({ type: "stream_event", event });
+        let first = true;
+        lines.on("line", (line) => {
+          const v = JSON.parse(line);
+          if (v.type === "control_request") {
+            say({ type: "control_response", response: { subtype: "success", request_id: v.request_id,
+              response: { models: [], ...${HOOKS_TAKEN} } } });
+            return;
+          }
+          if (v.type !== "user" || !first) return;
+          first = false;
+          say({ ...v, isReplay: true });
+          say(${JSON.stringify(init(["mcp__incarnamind__read_passages"]))});
+          part({ type: "message_start", message: {} });
+          part({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_rej", name: "mcp__incarnamind__read_passages", input: {} } });
+          part({ type: "content_block_stop", index: 0 });
+          say({ type: "assistant", message: { content: [{ type: "tool_use", id: "toolu_rej", name: "mcp__incarnamind__read_passages", input: {} }] } });
+          say({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_rej", is_error: true, content: "Invalid input" }] } });
+          say({ type: "result", subtype: "success", is_error: false, result: "Done." });
+        });`,
+    });
+    const conversations = await mkdtemp(join(tmpdir(), "own-ai-rej-"));
+    onTestFinished(() => rm(conversations, { recursive: true, force: true }));
+    const ownAi = createOwnAi({ conversations });
+    const end = await ownAi.run({
+      client: "claude-code",
+      server: SERVER,
+      tools: "all",
+      instructions: INSTRUCTIONS,
+      prompt: "In their note “Tides” (mindId: m1), the User's request: read",
+      conversation: {
+        key: "5e1a7c3b-9d2f-4b8e-a6c0-1f3e5d7b9a2d",
+        sessionId: "7c3e5a1b-2d4f-4e6a-8b0c-9d1f3a5c7e2c",
+        resume: false,
+      },
+      own: { ask: async () => "once" },
+      progress: (step) => steps.push(step),
+      signal: new AbortController().signal,
+    });
+    expect(end).toEqual({ kind: "finished", reply: "Done." });
+    expect(steps.filter((step) => step.kind === "tool")).toEqual([
+      { kind: "tool", name: "read_passages" },
+      { kind: "tool", name: "read_passages", input: {} },
+      { kind: "tool", name: "read_passages", done: true },
+    ]);
+  });
+
+  // protects=whitespace-only text_delta chunks never emit said (Writing reply), while leading whitespace is preserved once non-whitespace text arrives (#4046); fails_when=a newline or space delta flips the live line to Writing reply
+  it("withholds said progress for whitespace-only text deltas while keeping reply whitespace (#4046)", async () => {
+    const steps: OwnAiProgress[] = [];
+    const part = (event: unknown) => ({ type: "stream_event", event });
+    useClaude({
+      run: session([
+        init(),
+        part({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }),
+        part({
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: "\n\n" },
+        }),
+        part({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "   " } }),
+        part({
+          type: "content_block_start",
+          index: 1,
+          content_block: {
+            type: "tool_use",
+            id: "toolu_s",
+            name: "mcp__incarnamind__search",
+            input: {},
+          },
+        }),
+        part({ type: "content_block_start", index: 2, content_block: { type: "text", text: "" } }),
+        part({
+          type: "content_block_delta",
+          index: 2,
+          delta: { type: "text_delta", text: "\n\n" },
+        }),
+        part({
+          type: "content_block_delta",
+          index: 2,
+          delta: { type: "text_delta", text: "Done." },
+        }),
+        done,
+      ]),
+    });
+    const end = await createOwnAi().run({
+      client: "claude-code",
+      server: SERVER,
+      tools: ["search"],
+      instructions: INSTRUCTIONS,
+      prompt: "Check.",
+      progress: (step) => steps.push(step),
+      signal: new AbortController().signal,
+    });
+    expect(end).toEqual({
+      kind: "finished",
+      reply: "Checked.",
+    });
+    expect(steps.filter((step) => step.kind === "said")).toEqual([
+      { kind: "said", text: "\n\nDone." },
+    ]);
+  });
+
   // protects=ownAi.ts emits outside when a Claude Code tool_use returns null from actionOf and marks only exact CLAUDE_CODE_CONVERSATION_ONLY_TOOLS (ToolSearch) conversationOnly while TodoWrite, one-letter-off names, and Task/Agent stay non-exempt (#4050); fails_when=the outside emission line is removed, ToolSearch loses conversationOnly, or TodoWrite/near-miss/subagent is exempted
   it("emits outside on unmapped Claude Code tool_use and exempts only exact ToolSearch (#4050)", async () => {
     useClaude({
