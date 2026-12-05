@@ -211,6 +211,8 @@ export type RunCall = Pick<
   nothingLeft?: true;
   /** Proposal request id, counts, and touched Block ids of a `propose_changes` call, for Note cards and Open. */
   changeRequest?: string;
+  /** Earlier owned requests whose Proposals are still pending and now wait with this call. */
+  heldRequests?: string[];
   changeCounts?: {
     changed: number;
     added: number;

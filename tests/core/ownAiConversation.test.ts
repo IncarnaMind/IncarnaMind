@@ -9059,6 +9059,76 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
     });
   });
 
+  // protects=when a later call in a turn triggers a hold on the front Note, an earlier call in that turn whose Proposal the window already applied keeps its landed count while an earlier call still pending in the Note is held back with the later one; fails_when=a later held call marks every request in of.own as waiting and drops already-applied changes from changedCount and noteChanges
+  it("preserves already-applied window requests when a later call in the same turn is held", async () => {
+    let targetMindId = "";
+    let acceptBeforeSecond: (() => Promise<void>) | null = null;
+    const run = runner(async (agent, request) => {
+      await rewrite(agent, targetMindId, [[FARES, "Fares rose by twelve percent."]]);
+      if (request.prompt.includes("apply first")) {
+        await acceptBeforeSecond?.();
+      }
+      await rewrite(agent, targetMindId, [[FERRY, "Completely replaced ferry paragraph."]]);
+      return { kind: "finished", reply: "Updated fares and proposed ferry rewrite." };
+    });
+    const { core, mindId, harbourId, client, claude, ended } = await written(run.adapter);
+    const secondNote = await core.createMind({ title: "Second pier note", folderId: harbourId });
+    const secondClient = await connectToMind(core, secondNote.id);
+    writeMind(secondClient, [note(FERRY), note(FARES)]);
+    await secondClient.settled();
+    const { decideProposals } = await import("../../src/shared/proposals");
+    acceptBeforeSecond = async () => {
+      client.doc.transact(() => {
+        decideProposals(client.blocks, () => true, "accept");
+      });
+      await client.settled();
+    };
+
+    // 1. First call applied in the window before the second call triggers a >50% hold:
+    //    the applied paragraph stays counted in changedCount and noteChanges.
+    targetMindId = mindId;
+    const convApplied = convOf(
+      await core.askInNote({
+        mindId,
+        words: "apply first then rewrite ferry",
+        pairingId: claude.pairing.id,
+        conversationId: null,
+      }),
+    );
+    await ended(1);
+    const appliedTurn = (await core.noteConversation(convApplied))[0];
+    expect(appliedTurn?.changedCount).toBe(1);
+    expect(appliedTurn?.noteChanges).toHaveLength(1);
+    expect(appliedTurn?.noteChanges?.[0]).toMatchObject({
+      mindId,
+      changed: 1,
+      waiting: 1,
+    });
+    expect(appliedTurn?.noteChanges?.[0]?.requests).toHaveLength(2);
+
+    // 2. First call still pending in the Note when the second call triggers a >50% hold:
+    //    both requests now wait, so neither counts as landed.
+    targetMindId = secondNote.id;
+    const convPending = convOf(
+      await core.askInNote({
+        mindId: secondNote.id,
+        words: "leave first pending then rewrite ferry",
+        pairingId: claude.pairing.id,
+        conversationId: null,
+      }),
+    );
+    await ended(2);
+    const pendingTurn = (await core.noteConversation(convPending))[0];
+    expect(pendingTurn?.changedCount).toBe(0);
+    expect(pendingTurn?.noteChanges).toHaveLength(1);
+    expect(pendingTurn?.noteChanges?.[0]).toMatchObject({
+      mindId: secondNote.id,
+      changed: 0,
+      waiting: 1,
+    });
+    expect(pendingTurn?.noteChanges?.[0]?.requests).toHaveLength(2);
+  });
+
   // protects=a database written by main's pre-#3731 schema (migration 167, one conversation per Note) upgrades cleanly with zero data loss: deleted turns stay scrubbed, untitled Notes use auto_title, #3765 new_after/anew boundaries split into separate conversations, every pre-upgrade conversation appears in History with its Note, latestNoteConversation finds it, and continuing across another Note resumes the session (#3731); fails_when=deleted turns regain Note titles, new_after turns stay merged, untitled Notes get empty titles, or continuing across another Note fails
   it("upgrades a pre-#3731 per-Note database with zero data loss and splits new_after conversations", async () => {
     const { migrations, migrate } = await import("../../src/core/storage/migrations");

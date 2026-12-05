@@ -2664,11 +2664,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         for (const { scope } of call.effects) {
           if (scope.kind !== "mind") continue;
           if (call.count) {
-            if (call.changeRequest) {
-              of.waitingRequests.add(call.changeRequest);
-              if (scope.mindId === mindId && of.own.has(call.changeRequest)) {
-                for (const owned of of.own) of.waitingRequests.add(owned);
-              }
+            if (call.changeRequest) of.waitingRequests.add(call.changeRequest);
+            if (call.heldRequests) {
+              for (const held of call.heldRequests) of.waitingRequests.add(held);
             }
             const was = of.waiting.get(scope.mindId);
             of.waiting.set(scope.mindId, {

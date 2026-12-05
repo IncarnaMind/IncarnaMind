@@ -2673,6 +2673,7 @@ interface Done<T> {
   nothingLeft?: true;
   /** Proposal request id, counts, and touched Block ids of a `propose_changes` call, for Note cards and Open. */
   changeRequest?: string;
+  heldRequests?: string[];
   changeCounts?: ChangeCounts;
   changeFilled?: true;
   blockIds?: string[];
@@ -3403,6 +3404,7 @@ export function createAgentAccess(
       readBatch?: NoteReadBatch,
       nothingLeft?: true,
       changeRequest?: string,
+      heldRequests?: string[],
       changeCounts?: ChangeCounts,
       changeFilled?: true,
       blockIds?: string[],
@@ -3432,6 +3434,7 @@ export function createAgentAccess(
         ...(readBatch && { readBatch }),
         ...(nothingLeft && { nothingLeft }),
         ...(changeRequest && { changeRequest }),
+        ...(heldRequests && heldRequests.length > 0 && { heldRequests }),
         ...(changeCounts && { changeCounts }),
         ...(changeFilled && { changeFilled }),
         ...(blockIds && blockIds.length > 0 && { blockIds }),
@@ -3522,6 +3525,7 @@ export function createAgentAccess(
         done.readBatch,
         done.nothingLeft,
         done.changeRequest,
+        done.heldRequests,
         done.changeCounts,
         done.changeFilled,
         done.blockIds,
@@ -12855,13 +12859,14 @@ export function createAgentAccess(
                   : null
               : null;
           // The request's earlier changes here, told they applied, now wait with this one.
-          const earlier =
+          const earlierPending =
             holds === null
-              ? 0
-              : waitingChanges(
-                  blocks,
+              ? []
+              : pendingProposals(blocks).filter(
                   (each) => each.request !== request && requestOwn.has(each.request),
                 );
+          const earlier = earlierPending.length;
+          const heldRequests = [...new Set(earlierPending.map((each) => each.request))];
           const left = leftAs(blocks);
           const emptyNote = note.paragraphs.every((paragraph) => paragraph.name === "¶0");
           const firstRemovedAt = placed.reduce(
@@ -12910,6 +12915,7 @@ export function createAgentAccess(
             moved,
             holds,
             earlier,
+            heldRequests,
             adds: changeEndOf(placed, note),
             ...left,
             takenOut: takenOutBeyond(
@@ -13273,6 +13279,7 @@ export function createAgentAccess(
           count: applied ? null : written.waiting,
           ...(written.kinds.length > 0 && {
             changeRequest: request,
+            ...(written.heldRequests.length > 0 && { heldRequests: written.heldRequests }),
             ...(applied && {
               changeCounts: callCounts,
               ...(written.emptyNote && { changeFilled: true as const }),
