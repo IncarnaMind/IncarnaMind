@@ -8,6 +8,7 @@
 import { markdownToBlocks } from "../core/answers/markdown";
 import type { NoteCitation } from "../core/api";
 import { citationNode, type NodeJSON, withCitations } from "./blockJson";
+import { placeCitationsInBlocks } from "./citationStop";
 
 const TOKEN = /\s?\[cite:([a-z0-9]{1,32})\]/g;
 
@@ -20,8 +21,10 @@ export function replyBlocks(text: string, citations: readonly NoteCitation[]): N
     if (!tokens.includes(token)) tokens.push(token);
     return `[^${tokens.indexOf(token) + 1}]`;
   });
-  return withCitations(markdownToBlocks(marked), (marker) => {
-    const cited = citations.find((each) => each.token === tokens[marker - 1]);
-    return cited ? citationNode(cited.citation) : null;
-  });
+  return placeCitationsInBlocks(
+    withCitations(markdownToBlocks(marked), (marker) => {
+      const cited = citations.find((each) => each.token === tokens[marker - 1]);
+      return cited ? citationNode(cited.citation) : null;
+    }),
+  ).blocks;
 }

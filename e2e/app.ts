@@ -4969,17 +4969,10 @@ export async function decisionServer(
  * one sheet; Windows and Linux offer files, so the words say files (#1942).
  */
 export const addFilesLabel = (language: "en" | "zh-CN") =>
-  process.platform === "darwin"
-    ? language === "en"
-      ? "Add files or a folder…"
-      : "添加文件或文件夹…"
-    : language === "en"
-      ? "Add files…"
-      : "添加文件…";
+  language === "en" ? "Add Documents…" : "添加文档…";
 
 /** Its label's message key, for the menus and ⌘K that show it. */
-export const addFilesLabelKey =
-  process.platform === "darwin" ? "documents.add.filesOrFolder" : "startGuide.documents.addFiles";
+export const addFilesLabelKey = "sidebar.plus.addDocuments" as const;
 
 /** Records keydown → next paint for each key typed, and Event Timing entries. */
 export async function installKeyLatency(window: Page): Promise<void> {

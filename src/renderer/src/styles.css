@@ -791,8 +791,7 @@
   }
   /*
    * The Note's conversation as the window's one column, the tab area's full height left of every
-   * tab group (#3759), as the sidebar is the window's: its own top row at the strips' height, its
-   * rule level with their foot.
+   * tab group (#3759).
    */
   .note-column-place {
     display: flex;
@@ -802,10 +801,11 @@
     &:empty {
       display: none;
     }
-    .note-column-head {
-      height: 36px;
-      border-bottom: 1px solid var(--color-rule);
-    }
+  }
+  .tab-strip,
+  .note-column-head {
+    height: 36px;
+    background: var(--color-tab-strip);
   }
 
   /*
@@ -820,10 +820,8 @@
     display: flex;
     flex-shrink: 0;
     align-items: flex-end;
-    height: 36px;
     /* At the card's right end: clear of Windows' window buttons (see "The title bar"). */
     padding-right: max(4px, var(--window-buttons-right));
-    background: var(--color-tab-strip);
   }
   /* Only the last group reaches the window's buttons. */
   .tab-group:not(:last-of-type) {
@@ -3626,8 +3624,7 @@
     flex: none;
     align-items: center;
     gap: 2px;
-    height: 44px;
-    padding: 0 8px 0 16px;
+    padding: 0 16px;
   }
   /* The conversation's name, which opens its menu: its words in line with the turns' start. */
   .note-conversation-name {
@@ -7527,14 +7524,24 @@
   .citation-lead-space {
     white-space: nowrap;
   }
+  /* Spaces between side-by-side markers (including across hidden joined ones) take no room. */
+  .citation-gap-space {
+    font-size: 0;
+    line-height: 0;
+    white-space: nowrap;
+  }
   /* ProseMirror puts a separator image between two markers side by side. */
-  :is(.node-citation, .node-citation + .ProseMirror-separator) + .node-citation .citation-marker {
+  :is(.node-citation, .node-citation + .ProseMirror-separator, .citation-gap-space)
+    + .node-citation
+    .citation-marker,
+  .node-citation--side-by-side .citation-marker {
     margin-left: 2px;
   }
   /* A Citation another's chip draws takes no room, so nothing stands between that chip and the next. */
-  :is(.node-citation, .node-citation + .ProseMirror-separator)
+  :is(.node-citation, .node-citation + .ProseMirror-separator, .citation-gap-space)
     + .node-citation
-    .citation-marker--joined {
+    .citation-marker--joined,
+  .node-citation--side-by-side .citation-marker--joined {
     margin-left: 0;
   }
   /*
@@ -7549,8 +7556,9 @@
     line-height: 0;
   }
   .mind-editor
-    :is(.node-citation, .node-citation + .ProseMirror-separator)
-    + .node-citation::before {
+    :is(.node-citation, .node-citation + .ProseMirror-separator, .citation-gap-space)
+    + .node-citation::before,
+  .mind-editor .node-citation--side-by-side::before {
     content: none;
   }
   /* The Citation's ⋯, out of sight: its menu opens from the marker (see `ObjectMenu`). */
@@ -7665,6 +7673,7 @@
     vertical-align: baseline;
     margin: 0;
     padding: 0;
+    border: 0;
     overflow: hidden;
     opacity: 0;
   }
@@ -8219,7 +8228,7 @@
       display: block;
     }
   }
-  .citation-marker[data-judging] {
+  .citation-marker[data-judging]:not(.citation-marker--joined) {
     padding: 0 4px;
   }
   /* A Citation whose Document changed where it quotes carries ↻, needs re-check (#99). */
@@ -8478,7 +8487,7 @@
     border: 1.5px solid var(--color-accent);
     border-radius: 2px;
     background: var(--color-sheet);
-    box-shadow: 0 1px 2px rgba(23, 25, 28, 0.16);
+    box-shadow: 0 1px 2px var(--color-shadow);
     outline: none;
 
     &::after {
@@ -12264,14 +12273,18 @@
         box-shadow: inset 0 0 0 1.5px var(--color-danger);
       }
     }
-    :is(.node-citation, .node-citation + .ProseMirror-separator) + .node-citation .citation-marker {
+    :is(.node-citation, .node-citation + .ProseMirror-separator, .citation-gap-space)
+      + .node-citation
+      .citation-marker,
+    .node-citation--side-by-side .citation-marker {
       margin-left: 2px;
     }
     /* A Citation another's chip draws takes no room here either (#3654). */
     .citation-marker.citation-marker--joined,
-    :is(.node-citation, .node-citation + .ProseMirror-separator)
+    :is(.node-citation, .node-citation + .ProseMirror-separator, .citation-gap-space)
       + .node-citation
-      .citation-marker.citation-marker--joined {
+      .citation-marker.citation-marker--joined,
+    .node-citation--side-by-side .citation-marker.citation-marker--joined {
       height: 1px;
       margin: 0;
       padding: 0;

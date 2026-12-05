@@ -19,8 +19,8 @@ const LIST_ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])(?:([ \t]+)(.*))?$/;
 const MATH_BLOCK = /^ {0,3}(\$\$|\\\[)/;
 const PIPE_ROW = /^ {0,3}\|/;
 
-const COMPLETE_CITE = / ?\[cite:[^\]]*\]/g;
-const TRAILING_PARTIAL_CITE = / ?\[(?:c(?:i(?:t(?:e(?::[^\]]*)?)?)?)?)?$/;
+const COMPLETE_CITE = /[ \t]*\[cite:[^\]]*\]/g;
+const TRAILING_PARTIAL_CITE = /[ \t]*\[(?:c(?:i(?:t(?:e(?::[^\]]*)?)?)?)?)?$/;
 const TRAILING_CODE_PARTIAL_CITE = /\[(?:c(?:i(?:t(?:e(?::[^\]]*)?)?)?)?)?$/;
 const MAX_PENDING_CITE = 300;
 const PLAIN_TAIL_TRIGGER = /[\n*_~`[\]\\$<#>|-]/;
@@ -57,9 +57,10 @@ export function stripStreamedCitations(text: string, open: boolean): string {
   if (open) {
     const lastOpen = cleaned.lastIndexOf("[");
     if (lastOpen >= 0 && cleaned.length - lastOpen <= MAX_PENDING_CITE) {
-      const tail = cleaned.slice(
-        lastOpen > 0 && cleaned[lastOpen - 1] === " " ? lastOpen - 1 : lastOpen,
-      );
+      let start = lastOpen;
+      while (start > 0 && (cleaned[start - 1] === " " || cleaned[start - 1] === "\t")) start--;
+      if (start === 0 || cleaned[start - 1] === "\n") start = lastOpen;
+      const tail = cleaned.slice(start);
       if (TRAILING_PARTIAL_CITE.test(tail)) {
         cleaned = cleaned.slice(0, cleaned.length - tail.length);
       }

@@ -565,7 +565,7 @@ test("Empty states: nothing to check against, then no claims found", async () =>
   await expect(card.getByTestId("verify-empty")).toHaveText(
     "Nothing to check against: add Documents first",
   );
-  await expect(card.getByTestId("verify-add-files")).toHaveText("Add files…");
+  await expect(card.getByTestId("verify-add-files")).toHaveText("Add Documents…");
 
   const thanks = buildPdf([{ lines: ["Thank you all for coming.", "Thanks again for the help."] }]);
   await writeFile(join(sources, "Thanks.pdf"), thanks);

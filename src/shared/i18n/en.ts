@@ -317,6 +317,7 @@ export const en = {
   "library.waiting.one": "1 Document can’t be organized yet. Show why",
   "library.count": "{count} Documents",
   "library.count.one": "1 Document",
+  "library.count.of": "{shown} of {total}",
   "library.manual": "Your choice",
   "library.saved": "Organized",
   "library.working": "Organizing…",
@@ -562,6 +563,8 @@ export const en = {
   "palette.ask.in": "in {conversation}",
   "palette.hint.move": "to move",
   "palette.hint.open": "to open",
+  "palette.hint.preview": "preview (replaced by next)",
+  "palette.hint.keepTab": "keep open in a tab",
   "palette.hint.openTab": "in a new tab",
   "palette.hint.actionsOnly": "Type > for actions only",
   "sidebar.resize": "Resize the sidebar",
@@ -1884,7 +1887,7 @@ export const en = {
   "checks.added.command": "Check again with the Documents added since",
   "checks.problem.no-documents.folder":
     "Nothing to check against: “{folder}” has no Documents yet.",
-  "checks.addFiles": "Add files…",
+  "checks.addFiles": "Add Documents…",
   "checks.checkAll": "Check against all Documents",
   "checks.uncovered": "Your Documents don’t cover most of this",
   "editor.ai.addDocumentsToCheck": "Add Documents to check",
@@ -2713,10 +2716,10 @@ export const en = {
 
   "location.screen": "Shared screen {time}",
   "documents.add": "Add Documents",
-  "documents.add.files": "Files…",
-  "documents.add.filesOrFolder": "Add files or a folder…",
+  "documents.add.files": "Add Documents…",
+  "documents.add.filesOrFolder": "Add Documents…",
   "documents.add.findSources": "Find sources…",
-  "documents.add.linkFolder": "A folder on this computer…",
+  "documents.add.linkFolder": "Link a folder…",
   "documents.add.webPage": "A web page…",
   "documents.add.connect": "Connect an app…",
   "command.rename.keywords": "name title change",
@@ -2778,9 +2781,9 @@ export const en = {
   "documents.more": "More actions for {name}",
   "documents.renameAction": "Rename",
   "documents.pick.title": "Add Documents",
-  "documents.pick.titleOrFolder": "Add files or a folder",
+  "documents.pick.titleOrFolder": "Add Documents",
   "documents.pick.filter": "Documents",
-  "documents.pick.titleFiles": "Add files",
+  "documents.pick.titleFiles": "Add Documents",
   "documents.retryAction": "Retry",
   "documents.readHiddenSheets": "Read hidden sheets too",
   "documents.printToPdfAction": "Open to print to PDF…",
@@ -3569,7 +3572,7 @@ export const en = {
     "Paste in a terminal to use IncarnaMind from {agent}’s own window.",
   "setupPage.ai.row.settingsOptional": "Paste the settings to use IncarnaMind from {agent}.",
   "setupPage.meetings.title": "Meeting transcription",
-  "setupPage.meetings.lead": "Turns what is said into text.",
+  "setupPage.meetings.lead": "Choose where meetings are turned into text.",
   "setupPage.meetings.cloud": "A cloud service",
   "setupPage.meetings.cloud.line": "Soniox, Deepgram and others",
   "setupPage.meetings.cloud.ownKey": "Uses the key you already added",
@@ -7362,7 +7365,7 @@ export const en = {
   "startGuide.documents.body":
     "PDF, Word, PowerPoint, Excel, Markdown or text. Unchanged unless you edit or confirm a deck change.",
   "startGuide.documents.linkFolder": "Link a folder…",
-  "startGuide.documents.addFiles": "Add files…",
+  "startGuide.documents.addFiles": "Add Documents…",
   "startGuide.documents.connectApp": "Connect an app…",
   "startGuide.documents.apps":
     "Answers can also search Notion, Google Drive and more, without checked Citations.",
@@ -9218,6 +9221,10 @@ export const en = {
     "Context above sentences {sentences} changed before this report, so those results weren’t kept; draw them again.",
   "agents.check.framingChanged.shared.one":
     "Context above sentence {sentences} changed before this report, so that result wasn’t kept; draw it again.",
+  "agents.check.editedInConversation":
+    "Sentences {sentences} or their context changed before this report. Their results weren’t kept.",
+  "agents.check.editedInConversation.one":
+    "Sentence {sentences} or its context changed before this report. Its result wasn’t kept.",
   "agents.check.evidenceCite.unit": "the citation on “{document}” (unit {from})",
   "agents.check.evidenceCite.units": "the citation on “{document}” (units {from}–{to})",
   "agents.check.evidenceCite.incomplete": "the citation on “{document}” (incomplete unit range)",
@@ -10094,6 +10101,8 @@ export const en = {
     "This version of {agent} can’t run background checks. Ask for a check in this note’s conversation.",
   "agents.ownCheck.problem.managed-settings":
     "Settings here limit {agent} to note conversations. Ask for a check in this note’s conversation.",
+  "agents.ownCheck.problem.bad-config":
+    "{agent} couldn’t start because OPENCODE_CONFIG_CONTENT isn’t valid JSON. Fix it, then try again.",
   "agents.ownCheck.marksStay": "{why} The sentences it checked keep their marks.",
   "agents.ownCheck.problem.unavailable":
     "Couldn’t reach your AI to run this check. Connect it in Settings and try again.",
@@ -10327,6 +10336,7 @@ export const en = {
     "Removes IncarnaMind’s copy; {agent} keeps its own conversation record. This can’t be undone.",
   "noteColumn.changed.one": "Changed 1 paragraph",
   "noteColumn.changed.other": "Changed {count} paragraphs",
+  "noteColumn.removed": "Removed {changes}",
   "noteColumn.historyCommand": "Conversation history",
   "noteColumn.newCommand": "New conversation",
   "noteColumn.deleteCommand": "Delete conversation",
