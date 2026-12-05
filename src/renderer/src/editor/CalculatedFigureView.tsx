@@ -11,9 +11,9 @@ import { calculatedCitations } from "../../../shared/figureRuns";
 import { checkedByMe } from "../../../shared/signOffs";
 import { useMindFormatting } from "../citationFormatting";
 import { useStyleCatalogue } from "../citationStylePicker";
+import { copyCalculatedFormula } from "../clipboard";
 import type { CommandContext } from "../commands/registry";
 import { ObjectMenu, useObjectMenu } from "../components/ObjectMenu";
-import { copyText } from "../copied";
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
 import { CalculatedFigureCard } from "./CalculatedFigureCard";
@@ -88,11 +88,7 @@ export function CalculatedFigureView({
   };
   const copyFormula = () => {
     if (attributes)
-      void copyText(
-        attributes.figure.workbook
-          ? `=${attributes.figure.workbook.cell.formula}`
-          : attributes.figure.formula,
-      ).catch(useAppStore.getState().reportError);
+      void copyCalculatedFormula(attributes, doc, mindId).catch(useAppStore.getState().reportError);
   };
   const actions: FigureHandle = {
     id: attributes?.id ?? "",

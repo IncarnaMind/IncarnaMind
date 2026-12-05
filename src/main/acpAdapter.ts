@@ -9,7 +9,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
-import type { OwnAiAsk, OwnAiEnd, OwnAiFailure, OwnAiModel, OwnAiProgress } from "../core/adapters";
+import {
+  type OwnAiAsk,
+  type OwnAiEnd,
+  type OwnAiFailure,
+  type OwnAiModel,
+  type OwnAiProgress,
+  type OwnAiPrompt,
+  resolveOwnAiPrompt,
+} from "../core/adapters";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
 import {
   MAX_LINE_BYTES,
@@ -388,6 +396,7 @@ export interface AcpConversationRun {
   scratchRoot?: string;
   instructions: string;
   prompt: string;
+  deliverPrompt?: () => string;
   /** Optional deferred prompt builder invoked after `initialize` reports the program's version (#4043). */
   buildPrompt?(): string;
   /** Called once `initialize` reports the program's version when the run configured its output limit (#4043). */
@@ -400,7 +409,7 @@ export interface AcpConversationRun {
   kept(sessionId: string): Promise<void>;
   own: {
     ask(asked: OwnAiAsk, signal: AbortSignal): Promise<NoteAnswer>;
-    meanwhile?(send: (id: string, prompt: string) => void): void;
+    meanwhile?(send: (id: string, prompt: OwnAiPrompt) => void): void;
   };
   model?: string;
   listModels?: boolean;
@@ -729,7 +738,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     let reply = "";
     let partText = "";
     let resetPart = false;
-    const queued: { id: string; prompt: string }[] = [];
+    const queued: { id: string; prompt: OwnAiPrompt }[] = [];
     // Each call of the request as its updates merge it, until it ends: counted as it is kept (#3955),
     // for an update brings its input again, its output so far, and keys of the program's own.
     const toolCalls = new Map<string, Record<string, unknown>>();
@@ -826,8 +835,9 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       else tree?.end();
     };
 
-    const sendPrompt = (prompt: string, takenId: string | null) => {
+    const sendPrompt = (prompt: OwnAiPrompt, takenId: string | null) => {
       if (!rpc || sessionId === null || run.signal.aborted) return;
+      const promptText = resolveOwnAiPrompt(prompt);
       for (const [qId, waiting] of questions) {
         waiting.abort();
         asking(qId);
@@ -864,7 +874,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         "session/prompt",
         {
           sessionId,
-          prompt: [{ type: "text", text: prompt }],
+          prompt: [{ type: "text", text: promptText }],
         },
         (message) => {
           turning = false;
@@ -923,7 +933,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       );
     };
 
-    const send = (id: string, prompt: string) => {
+    const send = (id: string, prompt: OwnAiPrompt) => {
       if (!turning && helpers.isLive() && rpc && sessionId !== null && !run.signal.aborted) {
         const parts = joinedParts();
         progress?.({
@@ -1021,11 +1031,22 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       const finishPrompt = (modelName: string) => {
         if (setupSignal.aborted) return;
         if (modelName !== "") progress?.({ kind: "model", model: modelName });
-        const rawPrompt = run.buildPrompt ? run.buildPrompt() : run.prompt;
-        const promptText =
-          run.session === null && prepared.instructions.kind === "prompt"
-            ? prepared.instructions.format(run.instructions, rawPrompt)
-            : rawPrompt;
+        let promptText: string;
+        try {
+          const rawPrompt = run.deliverPrompt
+            ? run.deliverPrompt()
+            : run.buildPrompt
+              ? run.buildPrompt()
+              : run.prompt;
+          promptText =
+            run.session === null && prepared.instructions.kind === "prompt"
+              ? prepared.instructions.format(run.instructions, rawPrompt)
+              : rawPrompt;
+        } catch (error) {
+          console.warn(`Could not build ${agent}'s prompt:`, error);
+          failAsync({ kind: "failed", reason: "other" });
+          return;
+        }
         sendPrompt(promptText, null);
       };
 
@@ -1566,7 +1587,14 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             if (alreadyLoaded.currentModel !== "") {
               progress?.({ kind: "model", model: alreadyLoaded.currentModel });
             }
-            sendPrompt(run.buildPrompt ? run.buildPrompt() : run.prompt, null);
+            sendPrompt(
+              run.deliverPrompt
+                ? run.deliverPrompt()
+                : run.buildPrompt
+                  ? run.buildPrompt()
+                  : run.prompt,
+              null,
+            );
           })();
           return;
         }
@@ -1602,7 +1630,14 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             await waitPendingModeChecks(setupSignal);
             if (setupSignal.aborted) return;
             if (nextModel !== "") progress?.({ kind: "model", model: nextModel });
-            sendPrompt(run.buildPrompt ? run.buildPrompt() : run.prompt, null);
+            sendPrompt(
+              run.deliverPrompt
+                ? run.deliverPrompt()
+                : run.buildPrompt
+                  ? run.buildPrompt()
+                  : run.prompt,
+              null,
+            );
           })();
           return undefined;
         });

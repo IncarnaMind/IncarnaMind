@@ -15,6 +15,7 @@ import type {
   NoteAnswer,
   NoteChangeApplied,
   NoteCitation,
+  NoteFixRequest,
   NoteHeldEdit,
   NoteMode,
   NoteQuestion,
@@ -97,6 +98,8 @@ export interface NoteAsked {
   caret?: string;
   /** True when the request came from "Ask your AI to fix" on a check result (#4048). */
   fixAsk?: true;
+  /** Structured fix request gated in the core against the actual pairing's reach and walls (#4059). */
+  fix?: NoteFixRequest;
 }
 
 /** A conversation's latest request, as the input line and conversation body show it. */
@@ -984,6 +987,7 @@ export async function askInNote(
       ...(asked.selection && { selection: asked.selection }),
       ...(asked.caret && !asked.selection && { caret: asked.caret }),
       ...(asked.fixAsk === true && { fixAsk: true }),
+      ...(asked.fix !== undefined && { fix: asked.fix }),
     });
   } catch (error) {
     unsent();

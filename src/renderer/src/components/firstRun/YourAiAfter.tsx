@@ -13,6 +13,7 @@ import {
   useClaudeCodeInstallStarting,
   useClaudeCodeInstallState,
 } from "../../claudeCodeInstall";
+import { writeClipboardText } from "../../clipboard";
 import { core } from "../../core";
 import { useT } from "../../i18n";
 import { useAppStore } from "../../store";
@@ -334,9 +335,7 @@ function DoneRow({
       <button
         type="button"
         data-testid="setup-done-copy"
-        onClick={() =>
-          void navigator.clipboard.writeText(text).then(() => setCopied(true), reportError)
-        }
+        onClick={() => void writeClipboardText(text).then(() => setCopied(true), reportError)}
         className={buttonStyle("secondary", "sm")}
       >
         {t(copied ? "agents.pairing.copied" : "agents.pairing.copy")}
@@ -376,9 +375,7 @@ function DoneRow({
       <button
         type="button"
         data-testid="setup-done-copy"
-        onClick={() =>
-          void navigator.clipboard.writeText(text).then(() => setCopied(true), reportError)
-        }
+        onClick={() => void writeClipboardText(text).then(() => setCopied(true), reportError)}
         className={buttonStyle("secondary", "sm")}
       >
         {t(copied ? "agents.pairing.copied" : "agents.pairing.copy")}

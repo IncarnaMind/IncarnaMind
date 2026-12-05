@@ -14,6 +14,7 @@ import { mindName } from "../../../../shared/naming";
 import { countUniqueReads } from "../../../../shared/noteRead";
 import { decisionsOn } from "../../../../shared/proposals";
 import { useAiOutputsSubscription } from "../../aiOutputsStore";
+import { writeClipboardText } from "../../clipboard";
 import { pendingIn } from "../../editor/proposalReview";
 import { useLanguage, useT } from "../../i18n";
 import {
@@ -789,9 +790,9 @@ function Turn({
                   aria-label={t("noteColumn.copy")}
                   title={t("noteColumn.copy")}
                   onClick={() =>
-                    void navigator.clipboard
-                      .writeText(withoutCitations(finalReply))
-                      .catch(useAppStore.getState().reportError)
+                    void writeClipboardText(withoutCitations(finalReply)).catch(
+                      useAppStore.getState().reportError,
+                    )
                   }
                   className="note-column-icon"
                 >

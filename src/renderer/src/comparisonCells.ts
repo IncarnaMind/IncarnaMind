@@ -8,6 +8,11 @@ import type {
   ComparisonFillMode,
   SignOffNow,
 } from "../../core/api";
+import {
+  gateCitation,
+  isWallBlocked,
+  withheldDocumentLabel,
+} from "../../core/checkRecord/wallGate";
 import { citationNode, type NodeJSON, withCitations } from "../../shared/blockJson";
 import {
   comparisonCellOf,
@@ -25,6 +30,7 @@ import {
   signOffsOf,
 } from "../../shared/signOffs";
 import { sourceText } from "../../shared/sources";
+import { writeClipboardHtml } from "./clipboard";
 import type { ComparisonCellHandle, ComparisonCellTarget } from "./comparisonCellHandle";
 import { comparisonCellKey, comparisonCellRef } from "./comparisonCellHandle";
 import { useComparisonCells } from "./comparisonCellState";
@@ -48,6 +54,7 @@ import {
 import { translateNow } from "./i18n";
 import { useNotices } from "./notices";
 import { useAppStore } from "./store";
+import { rendererWallGate } from "./walls";
 
 export interface ComparisonCellLocation {
   pos: number;
@@ -360,6 +367,9 @@ function copyTable(
   const textBlock = (text: string) =>
     paragraph.create(null, text ? handle.editor.state.schema.text(text) : null);
   const context = sourceContext();
+  const store = useAppStore.getState();
+  const folderId = store.minds?.find((each) => each.id === handle.mindId)?.folderId ?? null;
+  const gate = rendererWallGate(store.library ?? null, store.documents, folderId);
   const header = tableRow.create(null, [
     tableHeader.create(null, textBlock(translateNow("comparison.document"))),
     ...questions.map((question) =>
@@ -371,9 +381,12 @@ function copyTable(
   found.table.forEach((row) => {
     const documentId = String(row.attrs.documentId ?? "");
     if (!targets.some((target) => target.documentId === documentId)) return;
-    const cells: ProseMirrorNode[] = [
-      tableCell.create(null, textBlock(String(row.attrs.documentName ?? ""))),
-    ];
+    const rowOutcome = documentId !== "" ? gate.checkId(documentId) : null;
+    const rowLabel =
+      rowOutcome && isWallBlocked(rowOutcome)
+        ? withheldDocumentLabel(rowOutcome.walledFolder ?? "", translateNow)
+        : String(row.attrs.documentName ?? "");
+    const cells: ProseMirrorNode[] = [tableCell.create(null, textBlock(rowLabel))];
     const cited: string[] = [];
     for (const question of questions) {
       const at = comparisonCellInRow(row, question.id);
@@ -381,6 +394,12 @@ function copyTable(
       cells.push(tableCell.create(null, source?.content ?? textBlock("")));
       if (!source) continue;
       for (const citation of citationsIn(source.content)) {
+        const gated = gateCitation(citation, gate);
+        if (gated.ownBlocked) {
+          const withheld = withheldDocumentLabel(gated.own.walledFolder ?? "", translateNow);
+          cited.push(`${comparisonLabelOf(question)}: ${withheld}`);
+          continue;
+        }
         const sourceName = sourceText(citation, context).text;
         cited.push(
           `${comparisonLabelOf(question)}: ${sourceName}${citation.quote ? ` · “${citation.quote}”` : ""}`,
@@ -413,27 +432,12 @@ export async function copyComparisonCells(
   const plain = text.trim();
   const noticed = takeCopyNotice(dom);
   try {
-    if (typeof ClipboardItem !== "undefined" && navigator.clipboard.write) {
-      await navigator.clipboard.write([
-        new ClipboardItem({
-          "text/html": new Blob([wordFootnoteHtml(dom.innerHTML)], { type: "text/html" }),
-          "text/plain": new Blob([plain], { type: "text/plain" }),
-        }),
-      ]);
-      if (noticed) reportCopyNotice();
-    } else {
-      await navigator.clipboard.writeText(plain);
-      if (noticed) reportCopyNotice();
-    }
+    await writeClipboardHtml(wordFootnoteHtml(dom.innerHTML), plain, { fallbackToText: true });
+    if (noticed) reportCopyNotice();
   } catch (error) {
-    try {
-      await navigator.clipboard.writeText(plain);
-      if (noticed) reportCopyNotice();
-    } catch (fallback) {
-      console.warn("Comparison cell copy failed.", error, fallback);
-      useAppStore.getState().reportError(fallback);
-      return false;
-    }
+    console.warn("Comparison cell copy failed.", error);
+    useAppStore.getState().reportError(error);
+    return false;
   }
   useNotices
     .getState()

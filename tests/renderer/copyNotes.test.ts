@@ -3,10 +3,12 @@ import { CellSelection } from "@tiptap/pm/tables";
 import { parseHTML } from "linkedom";
 import { describe, expect, test } from "vitest";
 import { CHART_NODE, CITATION_NODE, FOOTNOTE_NODE, PROPOSAL_ATTRIBUTE } from "../../src/core/api";
+import { createWallGate } from "../../src/core/checkRecord/wallGate";
 import {
   addFootnotes,
   citationsIn,
   copiedText,
+  gateCopiedCitations,
   noteNumbers,
   wordFootnoteHtml,
 } from "../../src/renderer/src/editor/copyNotes";
@@ -447,5 +449,155 @@ describe("Citations side by side with one note (#3654)", () => {
     expect(html.match(/mso-element:footnote"/g)).toHaveLength(1);
     expect(html.match(/<sup class="MsoFootnoteReference">/g)).toHaveLength(1);
     expect(html.match(/data-type="citation"/g)).toHaveLength(3);
+  });
+
+  // protects=clipboard HTML withholds walled Citation verdict words and walled quotes via the shared wall gate while leaving unwalled verdicts untouched (#4059); fails_when=clipboard HTML retains a walled data-verdict or data-quote attribute.
+  test("strips walled verdict words and walled quotes from copied Citation HTML, keeping unwalled verdicts", () => {
+    const docs = [
+      { id: "open", contentHash: "h-open" },
+      { id: "secret", contentHash: "h-secret" },
+    ];
+    const secretFigure = "$914,200";
+    const walledVerdictCite: JSONContent = {
+      type: CITATION_NODE,
+      attrs: {
+        documentId: "open",
+        documentName: "Open Report",
+        contentHash: "h-open",
+        pageFrom: 1,
+        pageTo: 1,
+        quote: "Open quote",
+        check: "contradicted",
+        verdict: `Secret Ledger says ${secretFigure}`,
+        verdictDocuments: ["open", "secret"],
+      },
+    };
+    const openVerdictCite: JSONContent = {
+      type: CITATION_NODE,
+      attrs: {
+        documentId: "open",
+        documentName: "Open Report",
+        contentHash: "h-open",
+        pageFrom: 1,
+        pageTo: 1,
+        quote: "Open quote",
+        check: "contradicted",
+        verdict: "Open Report says 18%",
+        verdictDocuments: ["open"],
+      },
+    };
+    const directWalledCite: JSONContent = {
+      type: CITATION_NODE,
+      attrs: {
+        documentId: "secret",
+        documentName: "Secret Ledger",
+        contentHash: "h-secret",
+        pageFrom: 1,
+        pageTo: 1,
+        quote: `Net debt was ${secretFigure}`,
+        check: "contradicted",
+        verdict: `Secret Ledger says ${secretFigure}`,
+        verdictDocuments: ["secret"],
+      },
+    };
+    const fragment = fragmentOf(
+      paragraph(text("Line"), walledVerdictCite, openVerdictCite, directWalledCite),
+    );
+    const { document } = parseHTML("<!doctype html><html><body></body></html>");
+    const root = document.createElement("div");
+    root.innerHTML =
+      `<p>Line` +
+      `<span data-type="citation" data-quote="Open quote" data-verdict="Secret Ledger says ${secretFigure}"></span>` +
+      `<span data-type="citation" data-quote="Open quote" data-verdict="Open Report says 18%"></span>` +
+      `<span data-type="citation" data-quote="Net debt was ${secretFigure}" data-verdict="Secret Ledger says ${secretFigure}"></span>` +
+      `</p>`;
+    const gate = createWallGate({
+      documents: docs,
+      keptInside: (id) => (id === "secret" ? "Private Folder" : null),
+      hasWall: true,
+    });
+    gateCopiedCitations(root, fragment, gate);
+    const spans = [...root.querySelectorAll('span[data-type="citation"]')];
+    expect(spans[0]?.getAttribute("data-verdict")).toBeNull();
+    expect(spans[0]?.getAttribute("data-quote")).toBe("Open quote");
+    expect(spans[1]?.getAttribute("data-verdict")).toBe("Open Report says 18%");
+    expect(spans[1]?.getAttribute("data-quote")).toBe("Open quote");
+    expect(spans[2]?.getAttribute("data-verdict")).toBeNull();
+    expect(spans[2]?.getAttribute("data-quote")).toBeNull();
+    expect(root.innerHTML).not.toContain(secretFigure);
+    expect(copiedText(fragment, schema, { language: "en", documents: docs })).not.toContain(
+      secretFigure,
+    );
+  });
+
+  // protects=clipboard HTML withholds walled stored Document ids resolving by contentHash to an open live Document, strips legacy verdicts under a wall while keeping open quotes, and keeps legacy verdicts and quotes when no Folder is kept inside (#4053, #4059); fails_when=hash resolution bypasses the stored id wall check, a legacy verdict leaks under a wall, or an unwalled copy loses its verdict or quote.
+  test("withholds walled stored id resolving by contentHash to an open Document, and keeps verdicts with no wall", () => {
+    const docs = [{ id: "open", contentHash: "h-shared" }];
+    const secretFigure = "$914,200";
+    const storedWalledCite: JSONContent = {
+      type: CITATION_NODE,
+      attrs: {
+        documentId: "secret-stored",
+        documentName: "Private Copy",
+        contentHash: "h-shared",
+        pageFrom: 1,
+        pageTo: 1,
+        quote: `Stored debt ${secretFigure}`,
+        check: "contradicted",
+        verdict: `Private Copy says ${secretFigure}`,
+        verdictDocuments: ["secret-stored"],
+      },
+    };
+    const openLegacyCite: JSONContent = {
+      type: CITATION_NODE,
+      attrs: {
+        documentId: "open",
+        documentName: "Open Report",
+        contentHash: "h-shared",
+        pageFrom: 1,
+        pageTo: 1,
+        quote: "Open quote 18%",
+        check: "contradicted",
+        verdict: "Open Report says 18%",
+      },
+    };
+    const fragment = fragmentOf(paragraph(text("Line"), storedWalledCite, openLegacyCite));
+    const buildRoot = () => {
+      const { document } = parseHTML("<!doctype html><html><body></body></html>");
+      const root = document.createElement("div");
+      root.innerHTML =
+        `<p>Line` +
+        `<span data-type="citation" data-quote="Stored debt ${secretFigure}" data-verdict="Private Copy says ${secretFigure}"></span>` +
+        `<span data-type="citation" data-quote="Open quote 18%" data-verdict="Open Report says 18%"></span>` +
+        `</p>`;
+      return root;
+    };
+
+    const walledRoot = buildRoot();
+    gateCopiedCitations(
+      walledRoot,
+      fragment,
+      createWallGate({
+        documents: docs,
+        keptInside: (id) => (id === "secret-stored" ? "Private Folder" : null),
+        hasWall: true,
+      }),
+    );
+    const walledSpans = [...walledRoot.querySelectorAll('span[data-type="citation"]')];
+    expect(walledSpans[0]?.getAttribute("data-verdict")).toBeNull();
+    expect(walledSpans[0]?.getAttribute("data-quote")).toBeNull();
+    expect(walledSpans[1]?.getAttribute("data-verdict")).toBeNull();
+    expect(walledSpans[1]?.getAttribute("data-quote")).toBe("Open quote 18%");
+    expect(walledRoot.innerHTML).not.toContain(secretFigure);
+
+    const openRoot = buildRoot();
+    gateCopiedCitations(
+      openRoot,
+      fragment,
+      createWallGate({ documents: docs, keptInside: () => null, hasWall: false }),
+    );
+    const openSpans = [...openRoot.querySelectorAll('span[data-type="citation"]')];
+    expect(openSpans[1]?.getAttribute("data-verdict")).toBe("Open Report says 18%");
+    expect(openSpans[1]?.getAttribute("data-quote")).toBe("Open quote 18%");
   });
 });

@@ -58,9 +58,26 @@ const rl = createInterface({ input: process.stdin });
 const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n");
 const seenMethods = [];
 let setConfigSeen = null;
+let heldPromptId = null;
 rl.on("line", (line) => {
   const msg = JSON.parse(line);
   if (msg.method) seenMethods.push(msg.method);
+  if (msg.id === "perm-hold" && heldPromptId !== null) {
+    const promptId = heldPromptId;
+    heldPromptId = null;
+    send({
+      method: "session/update",
+      params: {
+        sessionId: "gen-sess-1",
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "held-done" },
+        },
+      },
+    });
+    send({ id: promptId, result: { stopReason: "end_turn" } });
+    return;
+  }
   if (msg.method === "initialize") {
     const agentCapabilities =
       mode === "resume-and-load"
@@ -190,6 +207,27 @@ rl.on("line", (line) => {
     const text = msg.params?.prompt?.[0]?.text ?? "";
     if (text === "rate-limit") {
       send({ id: msg.id, error: { code: -32000, message: "429 Too Many Requests" } });
+      return;
+    }
+    if (text === "hold-until-permission") {
+      heldPromptId = msg.id;
+      send({
+        id: "perm-hold",
+        method: "session/request_permission",
+        params: {
+          sessionId: msg.params.sessionId,
+          toolCall: {
+            toolCallId: "tc-hold-1",
+            kind: "execute",
+            title: "Run check",
+            rawInput: { command: "echo hold" },
+          },
+          options: [
+            { optionId: "allow", kind: "allow_once", name: "Allow once" },
+            { optionId: "deny", kind: "reject_once", name: "Deny" },
+          ],
+        },
+      });
       return;
     }
     if (text.startsWith("updates:")) {
@@ -1016,5 +1054,60 @@ describe("general ACP adapter (#4049)", () => {
     });
     expect(childSteps.length).toBeGreaterThan(0);
     expect(childSteps.some((s) => s.conversationOnly === true)).toBe(false);
+  });
+
+  // protects=acpAdapter stores queued prompts lazily and evaluates them strictly at sendPrompt delivery (not when queued), so a Document moved behind a wall while a fix request waits in acpAdapter's queue never leaks the old quote (#4059, D1); fails_when=acpAdapter eagerly evaluates a queued prompt before turn 1 finishes.
+  it("evaluates queued and initial prompts lazily at delivery in acpAdapter (D1)", async () => {
+    let walled = false;
+    let initialEvaluated = 0;
+    let queuedEvaluated = 0;
+    let sendMeanwhile: ((id: string, prompt: string | (() => string)) => void) | null = null;
+    const steps: OwnAiProgress[] = [];
+
+    const end = await runAcpConversation(GENERIC_PROGRAM, {
+      path: "generic-acp",
+      cwd: dir,
+      server: { command: "node", args: ["server.js"], env: {} },
+      instructions: "Use tools.",
+      prompt: "stale-initial-prompt",
+      deliverPrompt: () => {
+        initialEvaluated += 1;
+        return "hold-until-permission";
+      },
+      session: null,
+      kept: async () => {},
+      own: {
+        meanwhile: (send) => {
+          sendMeanwhile = send;
+        },
+        ask: async () => {
+          expect(sendMeanwhile).not.toBeNull();
+          // Queue a follow-up while turn 1 is still in flight; it must NOT evaluate yet.
+          sendMeanwhile?.("queued-fix-2", () => {
+            queuedEvaluated += 1;
+            return walled
+              ? "gated-at-delivery: quote withheld"
+              : "LEAKED-OLD-QUOTE: Secret revenue was $914,200";
+          });
+          expect(queuedEvaluated).toBe(0);
+          // Move the Document behind a wall before turn 1 completes and turn 2 is sent.
+          walled = true;
+          return "once";
+        },
+      },
+      progress: (step) => steps.push(step),
+      signal: new AbortController().signal,
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+
+    expect(initialEvaluated).toBe(1);
+    expect(queuedEvaluated).toBe(1);
+    expect(end).toEqual({
+      kind: "finished",
+      reply: "via=new server=incarnamind_note reply=gated-at-delivery: quote withheld",
+    });
+    expect(JSON.stringify(end)).not.toContain("LEAKED-OLD-QUOTE");
+    expect(JSON.stringify(steps)).not.toContain("LEAKED-OLD-QUOTE");
   });
 });

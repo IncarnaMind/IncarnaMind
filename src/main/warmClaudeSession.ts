@@ -13,6 +13,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
+import { type OwnAiPrompt, resolveOwnAiPrompt } from "../core/adapters";
 import type { AgentLaunch } from "../core/api";
 import {
   MAX_LINE_BYTES,
@@ -265,15 +266,15 @@ export function createWarmClaudePool(options: { idleMs?: number } = {}): WarmCla
     let settingsDone = isWarmReuse;
     let showThinkingSummaries = true;
     let input: Writable | null = null;
-    const held: { id: string; prompt: string }[] = [];
+    const held: { id: string; prompt: OwnAiPrompt }[] = [];
     const untaken: string[] = [];
     let promptTaken = false;
-    const send = (id: string, prompt: string) => {
+    const send = (id: string, prompt: OwnAiPrompt) => {
       if (!prompted || !input) {
         held.push({ id, prompt });
         return;
       }
-      writeLine(input, claudeUserMessage(prompt));
+      writeLine(input, claudeUserMessage(resolveOwnAiPrompt(prompt)));
       untaken.push(id);
     };
 
@@ -337,7 +338,10 @@ export function createWarmClaudePool(options: { idleMs?: number } = {}): WarmCla
       }
       prompted = true;
       attachModeListener(stdin);
-      writeLine(stdin, claudeUserMessage(request.prompt));
+      writeLine(
+        stdin,
+        claudeUserMessage(request.deliverPrompt ? request.deliverPrompt() : request.prompt),
+      );
       for (const each of held.splice(0)) send(each.id, each.prompt);
     };
 
@@ -354,7 +358,10 @@ export function createWarmClaudePool(options: { idleMs?: number } = {}): WarmCla
       }
       prompted = true;
       attachModeListener(stdin);
-      writeLine(stdin, claudeUserMessage(request.prompt));
+      writeLine(
+        stdin,
+        claudeUserMessage(request.deliverPrompt ? request.deliverPrompt() : request.prompt),
+      );
       for (const each of held.splice(0)) send(each.id, each.prompt);
     };
 

@@ -1,6 +1,11 @@
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Citation, FigureSchedule, FigureScheduleRow } from "../../../../core/api";
+import {
+  gateFigureScheduleRow,
+  isWallBlocked,
+  withheldDocumentLabel,
+} from "../../../../core/checkRecord/wallGate";
 import { formatDateTime } from "../../../../shared/dates";
 import {
   checkedByText,
@@ -16,11 +21,13 @@ import {
   sourceOf,
 } from "../../../../shared/figureSchedule";
 import { sourceText } from "../../../../shared/sources";
+import { writeClipboardHtml } from "../../clipboard";
 import { useLanguage, useT } from "../../i18n";
 import { useNotices } from "../../notices";
 import { extendThroughRows, useSelectedOn, useSelection, useSelectionOrder } from "../../selection";
 import { useAppStore } from "../../store";
 import { moveThroughRows } from "../../treeKeys";
+import { rendererWallGate } from "../../walls";
 import { SortLineIcon } from "../icons";
 import { buttonStyle } from "../ui";
 import { FigureScheduleRowView } from "./FigureScheduleRowView";
@@ -127,21 +134,75 @@ export function FigureScheduleView(props: FigureScheduleViewProps) {
       t("figures.status"),
       t("figures.checkedBy"),
     ];
+    const store = useAppStore.getState();
+    const folderId = store.minds?.find((each) => each.id === mindId)?.folderId ?? null;
+    const gate = rendererWallGate(store.library ?? null, store.documents, folderId);
     const body = copied.map((line) => {
+      const parent = gateFigureScheduleRow(line.parent, gate, null, t);
+      const isParent = line.id === line.parent.id;
+      if (isParent) {
+        const withheld = "withheldDocument" in parent;
+        const shows = lineShows({ ...line, parent }, language);
+        const status = shows.status;
+        return [
+          String(parent.number),
+          shows.name,
+          withheld ? "" : (shows.value ?? ""),
+          withheld
+            ? (parent.withheldDocument ?? "")
+            : shows.formula !== null
+              ? `${t("figures.calculated")} · ${shows.formula}`
+              : shows.citation
+                ? sourceText(shows.citation, { language, documents }).text
+                : "",
+          withheld ? "" : (shows.difference ?? ""),
+          status
+            ? !withheld && status.why
+              ? `${t(status.word)}: ${t(status.why)}`
+              : t(status.word)
+            : "",
+          checkedByText(parent, language),
+        ];
+      }
       const shows = lineShows(line, language);
       const status = shows.status;
+      const childOutcomes = [
+        shows.citation !== null ? gate.checkCitation(shows.citation) : null,
+        line.input?.unitStatement?.citation !== undefined
+          ? gate.checkCitation(line.input.unitStatement.citation)
+          : null,
+        line.range !== undefined ? gate.checkCitation(line.range.citation) : null,
+      ].filter((outcome) => outcome !== null);
+      const blockedOutcome = childOutcomes.find(isWallBlocked) ?? null;
+      const lineWalled = "withheldDocument" in parent || (gate.hasWall && blockedOutcome !== null);
+      const nameCell =
+        lineWalled && line.omitted
+          ? ""
+          : lineWalled && line.cell
+            ? line.cell.label
+              ? `${line.cell.label}: ${line.cell.note}`
+              : line.cell.note
+            : shows.name;
       return [
-        line.id === line.parent.id ? String(line.parent.number) : "",
-        shows.name,
-        shows.value ?? "",
-        shows.formula !== null
-          ? `${t("figures.calculated")} · ${shows.formula}`
-          : shows.citation
-            ? sourceText(shows.citation, { language, documents }).text
-            : "",
-        shows.difference ?? "",
-        status ? (status.why ? `${t(status.word)}: ${t(status.why)}` : t(status.word)) : "",
-        line.id === line.parent.id ? checkedByText(line.parent, language) : "",
+        "",
+        nameCell,
+        lineWalled ? "" : (shows.value ?? ""),
+        lineWalled
+          ? "withheldDocument" in parent && parent.withheldDocument
+            ? parent.withheldDocument
+            : withheldDocumentLabel(blockedOutcome?.walledFolder ?? "", t)
+          : shows.formula !== null
+            ? `${t("figures.calculated")} · ${shows.formula}`
+            : shows.citation
+              ? sourceText(shows.citation, { language, documents }).text
+              : "",
+        lineWalled ? "" : (shows.difference ?? ""),
+        status
+          ? !lineWalled && status.why
+            ? `${t(status.word)}: ${t(status.why)}`
+            : t(status.word)
+          : "",
+        "",
       ];
     });
     const escaped = (text: string) =>
@@ -153,13 +214,7 @@ export function FigureScheduleView(props: FigureScheduleViewProps) {
     const html = `<table><tr>${head.map((cell) => `<th>${escaped(cell)}</th>`).join("")}</tr>${body
       .map((cells) => `<tr>${cells.map((cell) => `<td>${escaped(cell)}</td>`).join("")}</tr>`)
       .join("")}</table>`;
-    navigator.clipboard
-      .write([
-        new ClipboardItem({
-          "text/plain": new Blob([text], { type: "text/plain" }),
-          "text/html": new Blob([html], { type: "text/html" }),
-        }),
-      ])
+    writeClipboardHtml(html, text)
       .then(() => useNotices.getState().confirm("info.copied"))
       .catch(useAppStore.getState().reportError);
   };
