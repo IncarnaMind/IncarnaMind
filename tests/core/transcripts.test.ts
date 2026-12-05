@@ -17,6 +17,7 @@ import { connectToMind } from "../helpers/mindClient";
 import {
   NO_TRANSCRIPTION_FILES,
   transcribingCore,
+  transcriptFileLines,
   transcriptOf,
   until,
 } from "../helpers/transcription";
@@ -138,6 +139,80 @@ describe("A Meeting's live Transcript", { timeout: 60_000 }, () => {
     expect(
       final.cues.some((cue) => cue.startMs >= (gap?.fromMs ?? 0) && cue.startMs < (gap?.toMs ?? 0)),
     ).toBe(true);
+  });
+
+  test("speech model progress and retry are available without making a Meeting", async () => {
+    const server = await startModelServer({ "first.onnx": 400, "second.onnx": 600 });
+    server.behave("second.onnx", { held: true, corrupt: true });
+    const { core } = await transcribingCore(await createTempDataFolder(), {
+      transcriptionModelSource: { ...NO_TRANSCRIPTION_FILES, model: server.source },
+    });
+    const progress: number[] = [];
+    core.on("transcriptionModel.status", (status) => progress.push(status.downloadedBytes));
+    expect(await core.getTranscriptionModel()).toMatchObject({
+      state: "not-downloaded",
+      downloadedBytes: 0,
+      totalBytes: 1000,
+    });
+    await Promise.all([core.downloadTranscriptionModel(), core.downloadTranscriptionModel()]);
+    await vi.waitFor(() => expect(progress).toContain(400));
+    expect(await core.getTranscriptionModel()).toMatchObject({
+      state: "downloading",
+      downloadedBytes: 400,
+      totalBytes: 1000,
+    });
+    expect(server.requests.filter((request) => request.path === "first.onnx")).toHaveLength(1);
+    server.release();
+    await vi.waitFor(async () =>
+      expect(await core.getTranscriptionModel()).toMatchObject({ state: "failed" }),
+    );
+
+    server.behave("second.onnx", {});
+    await core.downloadTranscriptionModel();
+    await vi.waitFor(async () =>
+      expect(await core.getTranscriptionModel()).toMatchObject({
+        state: "ready",
+        downloadedBytes: 1000,
+        error: null,
+      }),
+    );
+    expect(await core.listMeetings()).toEqual([]);
+    expect(server.requests.filter((request) => request.path === "first.onnx")).toHaveLength(1);
+  });
+
+  test("a long first download gives way to live lines and earlier speech is transcribed after Stop", async () => {
+    const server = await startModelServer({ "model.onnx": 1000 });
+    server.behave("model.onnx", { held: true });
+    const dataDir = await createTempDataFolder();
+    const { core, record } = await transcribingCore(dataDir, {
+      transcriptionModelSource: { ...NO_TRANSCRIPTION_FILES, model: server.source },
+    });
+    await core.downloadTranscriptionModel();
+    const meeting = await core.createMeeting();
+    await core.startMeeting({ meetingId: meeting.id });
+    record(44 * SECOND);
+    expect(await transcriptOf(core, meeting.id)).toMatchObject({
+      state: "preparing",
+      lines: 0,
+      model: { state: "downloading" },
+    });
+
+    server.release();
+    await until(core, meeting.id, (transcript) => transcript.state === "live");
+    record(6 * SECOND);
+    const live = await until(core, meeting.id, (transcript) => transcript.lines > 0);
+    expect(live).toMatchObject({ state: "live", problem: null });
+    const during = transcriptFileLines(dataDir, meeting.id);
+    expect(during[0]?.startMs).toBeGreaterThanOrEqual(41 * SECOND);
+    expect(await core.listMeetings()).toContainEqual(
+      expect.objectContaining({ status: "recording" }),
+    );
+
+    await core.stopMeeting(meeting.id);
+    await until(core, meeting.id, (transcript) => transcript.state === "saved");
+    const final = transcriptFileLines(dataDir, meeting.id);
+    expect(final[0]?.startMs).toBe(0);
+    expect(final.at(-1)?.endMs).toBeGreaterThanOrEqual(48 * SECOND);
   });
 
   test.each([

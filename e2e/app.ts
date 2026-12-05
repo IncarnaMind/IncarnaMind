@@ -1727,17 +1727,24 @@ export async function closeSettings(window: Page): Promise<void> {
 }
 
 /**
- * The + menu's "Record a meeting": a new Note recording at once, the first time too (#3762). The
- * meeting's control at the Note's foot.
+ * The + menu's "Record a meeting", with Start recording on the first device sheet.
  */
 export async function recordMeeting(window: Page): Promise<Locator> {
   const plus = window.getByTestId("plus-menu");
   await plus.hover();
   await plus.click();
   await window.getByTestId("plus-record-meeting").click();
+  await confirmFirstRecording(window);
   const control = window.getByTestId("meeting-foot");
   await expect(control).toHaveAttribute("data-status", "recording");
   return control;
+}
+
+export async function confirmFirstRecording(window: Page): Promise<void> {
+  const start = window.getByTestId("first-recording-start");
+  const recording = window.locator('[data-testid="meeting-foot"][data-status="recording"]');
+  await expect(start.or(recording).first()).toBeVisible();
+  if (await start.isVisible()) await pointAndClick(window, start);
 }
 
 /** The meeting's Transcript sheet, raised from its control's chevron (#3762). */

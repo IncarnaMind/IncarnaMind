@@ -24,8 +24,6 @@ import {
 import { isGoing, setColumnOpen, useActiveConversation } from "../../ownAiInNote";
 import { useRequests } from "../../requests";
 import { useAppStore, type ViewerTarget } from "../../store";
-import { closeTip, useFeatureTip } from "../../tips";
-import { ROUTE_LABELS } from "../../transcriptionServices";
 import { openTranscriptBeside } from "../../transcripts";
 import { TranscriptHeadLine } from "../../viewer/TranscriptHeadLine";
 import { MeetingTranscriptView, type SpeakerReviewOpener } from "../../viewer/TranscriptView";
@@ -36,7 +34,6 @@ import { CaptureDetails, CaptureDetailsToggle, CaptureProblem } from "../Capture
 import {
   BookmarkLineIcon,
   ChevronDownLineIcon,
-  CloseLineIcon,
   MoreLineIcon,
   OpenBesideLineIcon,
   PauseLineIcon,
@@ -56,6 +53,7 @@ import { useTabPlace } from "../tabs/tabItems";
 import { buttonStyle, menuFrameClass, menuItemClass, menuRuleClass, menuTitleClass } from "../ui";
 import { usePopoverMenu } from "../usePopoverMenu";
 import { useTip } from "../useTip";
+import { CaptureLine } from "./CaptureLine";
 import { LevelBars, levelName } from "./LevelBars";
 import { MeetingAgentUnavailable } from "./MeetingAgentNotes";
 import {
@@ -151,15 +149,6 @@ export function MeetingFoot({ mindId }: { mindId: string }) {
   return meeting ? <Foot mindId={mindId} meeting={meeting} /> : null;
 }
 
-/** The service transcribing the call now, named, or null on this computer. */
-function useTranscribingService(meeting: Meeting): string | null {
-  const t = useT();
-  const chosen = useAppStore((state) => state.settings?.device.transcriptionRoute ?? null);
-  // Before its Transcript starts the call goes the chosen way; after, the way it really goes.
-  const route = meeting.transcript ? meeting.transcript.cloud : chosen;
-  return route && route !== "local" ? t(ROUTE_LABELS[route]) : null;
-}
-
 /**
  * ⌘K's Delete audio asks where the audio's line is: the sheet rises in the tab in front with its
  * recording details open at the question. Folded with the question still open, the audio is kept,
@@ -198,12 +187,6 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
   const { stop, resume, openSettings } = useMeetings.getState();
   const keys = shortcutLabel("meeting.nextView");
   const micProblem = live ? MICROPHONE_PROBLEMS[meeting.sources.microphone] : undefined;
-  const service = useTranscribingService(meeting);
-  // Interaction rule 14: one line where the feature is, gone with its ✕ or once the sheet is used.
-  const tipShown = useFeatureTip("meeting-transcript", meeting.id, live && !micProblem && !open);
-  useEffect(() => {
-    if (open) closeTip("meeting-transcript");
-  }, [open]);
   useAudioQuestionInSheet(meeting, tabId, open);
   const writable = !live && meeting.fill?.state === "own-ai";
   const notesAsked = useNotesAsked(meeting, writable);
@@ -223,17 +206,6 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
   return (
     <div data-beside-conversation="" className="meeting-foot-stack">
       <div className="meeting-foot-over">
-        {/*
-         * The cards stack up from the control, so a card that goes moves only the cards farther
-         * out: the Transcript's lines, which come and go with its engine, stand farthest, and the
-         * lines a person presses nearer. After Stop the page says the Transcript's and the
-         * recording's lines itself (MeetingInMind); with the sheet up, the sheet.
-         */}
-        {live && !open && (
-          <div className="meeting-foot-card">
-            <TranscriptLines meeting={meeting} over />
-          </div>
-        )}
         {/* With the sheet up, its own line says it. */}
         {micProblem && !open && (
           <div data-testid="meeting-foot-problem" className="meeting-foot-tip meeting-foot-problem">
@@ -252,25 +224,23 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
             </ProblemLine>
           </div>
         )}
-        {live && !open && <MeetingLines meeting={meeting} cards />}
-        {tipShown && (
-          <div role="status" data-testid="meeting-foot-tip" className="meeting-foot-tip">
-            <span>
-              {service
-                ? t("meetings.foot.tipCloud", { provider: service })
-                : t("meetings.foot.tip")}
-            </span>
-            <button
-              type="button"
-              data-testid="meeting-foot-tip-close"
-              aria-label={t("meetings.foot.tipClose")}
-              title={t("meetings.foot.tipClose")}
-              onClick={() => closeTip("meeting-transcript")}
-              className="meeting-foot-tip-close"
-            >
-              <CloseLineIcon />
-            </button>
-          </div>
+        {/*
+         * One line over the control: a problem first, else the Transcript's status, else what the
+         * call captures. After Stop the page says the Transcript's and the recording's lines itself
+         * (MeetingInMind); with the sheet up, the sheet.
+         */}
+        {live && !open && !micProblem && (
+          <MeetingLines
+            meeting={meeting}
+            cards
+            fallback={
+              <TranscriptLines
+                meeting={meeting}
+                over
+                fallback={<CaptureLine meeting={meeting} />}
+              />
+            }
+          />
         )}
         {!open && (
           <>

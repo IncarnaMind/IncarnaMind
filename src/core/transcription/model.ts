@@ -169,9 +169,6 @@ export const SILERO_VAD = {
   },
 } as const;
 
-/** The device value holding the speed probe: decoding time over audio time, by model id. */
-export const TRANSCRIPTION_SPEED = "transcriptionSpeed";
-
 /** Decoding took longer than the audio it decoded, by this much at most, and still kept up. */
 export const KEEPS_UP = 0.8;
 

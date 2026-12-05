@@ -14,6 +14,7 @@ import { type ElectronApplication, expect, type Page, test } from "@playwright/t
 import type { CoreBridge, Meeting } from "../../src/core/api";
 import {
   acceptPlainTextKeys,
+  confirmFirstRecording,
   createDataFolder,
   dismissChatSetup,
   fromConversationMenu,
@@ -309,7 +310,7 @@ async function askIntoColumn(window: Page, bin: string) {
 
 const REGIONS = [
   "meeting-foot",
-  "meeting-foot-tip",
+  "meeting-capture-line",
   "meeting-sheet",
   "note-ask-box",
   "note-ask-panel",
@@ -409,6 +410,7 @@ test(`meeting stills, ${LANG}`, async () => {
     });
     await plus.click();
     await window.getByTestId("plus-record-meeting").click();
+    await confirmFirstRecording(window);
     await expect(window.getByTestId("meeting-foot")).toHaveAttribute("data-status", "recording", {
       timeout: 10_000,
     });
@@ -446,10 +448,6 @@ test(`meeting stills, ${LANG}`, async () => {
         .catch(() => "")
     ).trim();
     await step("type", async () => {
-      await window
-        .getByTestId("meeting-foot-tip-close")
-        .click({ timeout: 2000 })
-        .catch(() => undefined);
       await editor.locator("p").first().click();
       await window.keyboard.type(WORDS.typed[0] ?? "");
       await window.keyboard.press("Enter");
@@ -668,11 +666,8 @@ test(`meeting control's cards, the computer's sound and saving, ${LANG}`, async 
     await setWindowSize(app, window, 1440, HEIGHT);
     await window.getByTestId("plus-menu").click();
     await window.getByTestId("plus-record-meeting").click();
+    await confirmFirstRecording(window);
     await expect(window.getByTestId("meeting-foot")).toHaveAttribute("data-status", "recording");
-    await window
-      .getByTestId("meeting-foot-tip-close")
-      .click({ timeout: 5000 })
-      .catch(() => undefined);
     const editor = window.getByTestId("mind-editor");
     await editor.locator("p").first().click();
     await window.keyboard.type(WORDS.typed[0] ?? "");
@@ -774,6 +769,7 @@ for (const microphone of ["allowed", "denied"] as const)
       }
       await window.getByTestId("plus-menu").click();
       await window.getByTestId("plus-record-meeting").click();
+      await confirmFirstRecording(window);
       await expect
         .poll(async () => (await meetings(window)).some((each) => each.status === "recording"), {
           timeout: 30_000,
@@ -786,10 +782,6 @@ for (const microphone of ["allowed", "denied"] as const)
         );
         if (recording) await core.moveToFolder({ mindIds: [recording.mindId], folderId });
       }, folderId);
-      await window
-        .getByTestId("meeting-foot-tip-close")
-        .click({ timeout: 5000 })
-        .catch(() => undefined);
       const editor = window.getByTestId("mind-editor");
       await editor.locator("p").first().click();
       await window.keyboard.type(WORDS.typed[0] ?? "");
@@ -921,6 +913,7 @@ test(`meeting with the conversation at the left, ${LANG}`, async () => {
     });
     await window.getByTestId("plus-menu").click();
     await window.getByTestId("plus-record-meeting").click();
+    await confirmFirstRecording(window);
     await expect
       .poll(async () => (await meetings(window)).some((each) => each.status === "recording"), {
         timeout: 30_000,
@@ -933,10 +926,6 @@ test(`meeting with the conversation at the left, ${LANG}`, async () => {
         (globalThis as unknown as Core).incarnamind.moveToFolder({ mindIds: [mindId], folderId }),
       { mindId: meeting.mindId, folderId },
     );
-    await window
-      .getByTestId("meeting-foot-tip-close")
-      .click({ timeout: 5000 })
-      .catch(() => undefined);
     const editor = window.getByTestId("mind-editor");
     await editor.locator("p").first().click();
     await window.keyboard.type(WORDS.typed[0] ?? "");

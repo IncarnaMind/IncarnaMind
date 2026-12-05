@@ -156,7 +156,15 @@ export function CallHelpToggle() {
  * the sheet: what failed, audio not saved, the cut, the computer's sound, and the steps its
  * settings asked for. The control's own card says the microphone's.
  */
-export function MeetingLines({ meeting, cards = false }: { meeting: Meeting; cards?: boolean }) {
+export function MeetingLines({
+  meeting,
+  cards = false,
+  fallback,
+}: {
+  meeting: Meeting;
+  cards?: boolean;
+  fallback?: ReactNode;
+}) {
   const t = useT();
   const problem = useMeetings((state) => state.problems[meeting.id]);
   const gapsSeen = useMeetings((state) => state.gapsSeen[meeting.id] ?? 0);
@@ -297,14 +305,16 @@ export function MeetingLines({ meeting, cards = false }: { meeting: Meeting; car
     );
   }
   if (!cards) return shown;
-  return shown.map((line) => (
-    <div key={line.key} className="meeting-foot-card">
-      {line}
-    </div>
-  ));
+  return <div className="meeting-foot-card">{shown[0] ?? fallback}</div>;
 }
 
-const FOLDED_LINES: ReadonlySet<string> = new Set(["problem", "save", "interrupted", "system"]);
+const FOLDED_LINES: ReadonlySet<string> = new Set([
+  "problem",
+  "save",
+  "interrupted",
+  "system",
+  "microphone-paused",
+]);
 
 const SAVE_FAILED: Record<MeetingSaveProblem, MessageKey> = {
   full: "meetings.line.saveFailed.full",

@@ -1126,34 +1126,43 @@ describe("the meeting's control and sheet after #3762's review", () => {
   });
 
   test.each([
-    [
-      "en",
-      "soniox",
-      "Transcribing with Soniox. The Transcript opens here. Tell everyone you’re recording.",
-    ],
-    ["zh-CN", "soniox", "正在用 Soniox 转写。转写稿在这里打开。告诉所有人你正在录音。"],
-    ["zh-CN", "qwen", "正在用通义千问转写。转写稿在这里打开。告诉所有人你正在录音。"],
-    [
-      "en",
-      null,
-      "Transcribing on this computer. The Transcript opens here. Tell everyone you’re recording.",
-    ],
+    ["en", 2_000, "recording", "Tell everyone you’re recording."],
+    ["en", 60_000, "recording", "Microphone and computer sound"],
+    ["en", 60_000, "denied", null],
+    ["en", 60_000, "off", "Microphone only"],
+    ["zh-CN", 2_000, "recording", "告诉所有人你正在录音。"],
+    ["zh-CN", 60_000, "recording", "麦克风和电脑声音"],
+    ["zh-CN", 60_000, "off", "仅麦克风"],
   ] as const)(
-    "the first tip names the way it transcribes and says to tell everyone (%s, %s)",
-    async (language, cloud, said) => {
+    "while it records, one quiet line says to tell everyone, then what it captures (%s, %d ms, computer sound %s)",
+    async (language, recordedMs, system, said) => {
       actions.language = language;
       useMeetings.setState({
         meetings: [
           meetingOf({
-            id: `tip-${language}-${cloud}`,
+            id: `capture-${language}-${recordedMs}-${system}`,
             status: "recording",
-            transcript: { documentId: "transcript", lines: 1, state: "live", partials: [], cloud },
+            recordedMs,
+            recordingSince: null,
+            sources: { microphone: "recording", system },
+            transcript: { documentId: "transcript", lines: 1, state: "live", partials: [] },
           } as unknown as Partial<Meeting>),
         ],
       });
       await show();
-      expect(find("meeting-foot-tip").textContent).toBe(said);
-      await click("meeting-foot-tip-close");
+      const over = document.querySelector(".meeting-foot-over");
+      const lines = over?.querySelectorAll('[role="status"], [role="alert"]') ?? [];
+      if (said === null) {
+        // The computer's sound denied: its own line stands over the control, and no other.
+        expect(document.querySelector('[data-testid="meeting-capture-line"]')).toBeNull();
+        expect(find("meeting-line-system").textContent).toContain(
+          translate(language, "meetings.line.systemDenied"),
+        );
+      } else {
+        expect(find("meeting-capture-line").textContent).toBe(said);
+      }
+      expect(lines).toHaveLength(1);
+      expect(document.querySelector('[data-testid="meeting-foot-tip"]')).toBeNull();
     },
   );
 
