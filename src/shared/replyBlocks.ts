@@ -11,7 +11,11 @@ import { citationNode, type NodeJSON, withCitations } from "./blockJson";
 
 const TOKEN = /\s?\[cite:([a-z0-9]{1,32})\]/g;
 
-export function replyBlocks(text: string, citations: readonly NoteCitation[]): NodeJSON[] {
+export function replyBlocks(
+  text: string,
+  citations: readonly NoteCitation[],
+  options?: { streaming?: boolean },
+): NodeJSON[] {
   const tokens: string[] = [];
   // A footnote mark the AI wrote stays its words: a joiner keeps it from reading as a Citation's.
   const own = text.replace(/\[\^/g, "[⁠^");
@@ -20,8 +24,11 @@ export function replyBlocks(text: string, citations: readonly NoteCitation[]): N
     if (!tokens.includes(token)) tokens.push(token);
     return `[^${tokens.indexOf(token) + 1}]`;
   });
-  return withCitations(markdownToBlocks(marked), (marker) => {
-    const cited = citations.find((each) => each.token === tokens[marker - 1]);
-    return cited ? citationNode(cited.citation) : null;
-  });
+  return withCitations(
+    markdownToBlocks(marked, options?.streaming ? { streaming: true } : undefined),
+    (marker) => {
+      const cited = citations.find((each) => each.token === tokens[marker - 1]);
+      return cited ? citationNode(cited.citation) : null;
+    },
+  );
 }

@@ -47,6 +47,7 @@ import {
   type AgentLaunch,
   type AgentPairing,
   type AgentToolName,
+  type Citation,
   NOTE_MODES,
   type NoteAction,
   type NoteAnswer,
@@ -83,7 +84,11 @@ import type { AgentNoteFolderParts, AgentReadNamed, AgentReadNamedRef } from "./
 import type { ConversationHears, ConversationRun, RunCall, SelectedInBlock } from "./askedChecks";
 import { isNoteConversationClient } from "./clients";
 import { handedTitleOf } from "./handedFiles";
-import { extractCitationTokens } from "./inlineCitations";
+import {
+  extractCitationTokens,
+  rewriteInlineQuoteTags,
+  trimIncompleteCitationTail,
+} from "./inlineCitations";
 import { CHECKING_TOOLS, createTurnChecks, type NoteCheckShareLease } from "./noteCheckShares";
 import { ONE_READ_TOKENS } from "./readParts";
 import { createConversationSessions } from "./sessionState";
@@ -119,6 +124,8 @@ const INSTRUCTIONS = [
 const MAX_WORDS = MAX_NOTE_ASK_CHARS;
 /** How often the windows hear what a run is doing at most, as its words come a few at a time. */
 const TELL_EVERY_MS = 200;
+/** Faster coalescing cadence for live streamed chat reply text, with immediate leading-edge flush. */
+const STREAM_TELL_EVERY_MS = 50;
 /**
  * How long a run may send nothing, no call of it running here, before the line says it is still
  * waiting for the AI: a line that doesn't change for longer reads as stuck (#3677).
@@ -231,6 +238,13 @@ export interface OwnAiConversationsOptions {
     pairingId: string,
     reply: string,
     mindId?: string,
+  ): { reply: string; citations: NoteCitation[] };
+  /** Read-only Citation preview for a streaming reply: trims partial handles and verifies complete ones. */
+  previewReplyCitations?(
+    pairingId: string,
+    reply: string,
+    mindId?: string,
+    cache?: Map<string, Citation | null>,
   ): { reply: string; citations: NoteCitation[] };
   /** Stops running reply checks for deleted turns before/after conversation deletion (#3889). */
   stopReplyChecks?(turnIds: readonly string[]): void;
@@ -1715,38 +1729,68 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         "SELECT COUNT(*) AS count FROM passages WHERE document_id = ? AND deleted_at IS NULL",
         [documentId],
       )?.count ?? 0;
+    const previewOf = (of: Taken): { reply: string; citations: NoteCitation[] } => {
+      if (of.written === of.previewInput) return of.previewResult;
+      const raw = of.written;
+      let result: { reply: string; citations: NoteCitation[] };
+      if (raw.trim() === "") {
+        result = { reply: "", citations: [] };
+      } else if (options.previewReplyCitations) {
+        result = options.previewReplyCitations(pairing.id, raw, mindId, of.previewCache);
+      } else {
+        const safe = trimIncompleteCitationTail(raw);
+        const reply =
+          safe.includes("[cite:") || safe.includes("[:")
+            ? (rewriteInlineQuoteTags([safe], () => null)[0] ?? safe)
+            : safe;
+        const tokens = tokensOfReply(reply);
+        const citations =
+          tokens.length > 0
+            ? options
+                .citationsOf(pairing.id, tokens, undefined, mindId)
+                .filter((each) => each.citation.check === "found")
+            : [];
+        result = { reply, citations };
+      }
+      of.previewInput = raw;
+      of.previewResult = result;
+      return result;
+    };
     const event = (
       of: Taken,
       rest: Partial<NoteTurnEvent> & Pick<NoteTurnEvent, "state">,
-    ): NoteTurnEvent => ({
-      conversationId: conversation.id,
-      mindId,
-      turnId: of.turnId,
-      pairingId: pairing.id,
-      doing: of.doing,
-      problem: null,
-      reply: of.written,
-      citations: [],
-      checkDoc: null,
-      startedAt: of.startedAt,
-      applied: of.applied,
-      waiting: [...of.waiting.values()],
-      made: of.made,
-      fresh: false,
-      // Said once, at the run's first request: the later ones continue the conversation it began.
-      renewed: renewed && of.turnId === turnId,
-      quiet,
-      model: answeredOn,
-      steps: of.steps.map((step) => ({ ...step })),
-      documentsFound: of.found.size,
-      questions: [...waitingOn.values()].map(questionOf),
-      mode,
-      modeNew,
-      queued: sent.map((each) => each.turnId),
-      held: heldIds(conversation.id),
-      askedIn: askers.get(of.turnId) ?? null,
-      ...rest,
-    });
+    ): NoteTurnEvent => {
+      const live = rest.state === "working" ? previewOf(of) : null;
+      return {
+        conversationId: conversation.id,
+        mindId,
+        turnId: of.turnId,
+        pairingId: pairing.id,
+        doing: of.doing,
+        problem: null,
+        reply: live ? live.reply : of.written,
+        citations: live ? live.citations : [],
+        checkDoc: null,
+        startedAt: of.startedAt,
+        applied: of.applied,
+        waiting: [...of.waiting.values()],
+        made: of.made,
+        fresh: false,
+        // Said once, at the run's first request: the later ones continue the conversation it began.
+        renewed: renewed && of.turnId === turnId,
+        quiet,
+        model: answeredOn,
+        steps: of.steps.map((step) => ({ ...step })),
+        documentsFound: of.found.size,
+        questions: [...waitingOn.values()].map(questionOf),
+        mode,
+        modeNew,
+        queued: sent.map((each) => each.turnId),
+        held: heldIds(conversation.id),
+        askedIn: askers.get(of.turnId) ?? null,
+        ...rest,
+      };
+    };
     const tell = (each: NoteTurnEvent) => {
       try {
         options.turned(each);
@@ -1757,15 +1801,33 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
     };
     let pending: ReturnType<typeof setTimeout> | null = null;
+    let pendingAt = Number.POSITIVE_INFINITY;
+    let lastToldAt = Number.NEGATIVE_INFINITY;
     // Once the run has ended, a call of it that finishes late, or a word, tells no window anything:
     // the turn's end is the last they hear of it.
     let over = false;
-    const tellWorking = () => {
-      if (pending !== null || signal.aborted || over) return;
-      pending = setTimeout(() => {
+    const flushWorking = () => {
+      if (pending !== null) {
+        clearTimeout(pending);
         pending = null;
-        if (!signal.aborted && !over && current) tell(event(current, { state: "working" }));
-      }, TELL_EVERY_MS);
+      }
+      pendingAt = Number.POSITIVE_INFINITY;
+      if (!signal.aborted && !over && current) {
+        lastToldAt = performance.now();
+        tell(event(current, { state: "working" }));
+      }
+    };
+    const tellWorking = (delayMs = TELL_EVERY_MS) => {
+      if (signal.aborted || over) return;
+      if (delayMs <= 0) {
+        flushWorking();
+        return;
+      }
+      const targetAt = performance.now() + delayMs;
+      if (pending !== null && pendingAt <= targetAt) return;
+      if (pending !== null) clearTimeout(pending);
+      pendingAt = targetAt;
+      pending = setTimeout(flushWorking, delayMs);
     };
     // A clock that stands still while the computer sleeps: a sleep isn't the AI gone quiet.
     let heardAt = performance.now();
@@ -2225,6 +2287,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return;
       }
       if (step.kind === "said") {
+        if (step.text.trim() === "") return;
         // The words of one line grow as they come; a line that doesn't start as the last did is new.
         const last = now.steps.at(-1);
         if (last?.kind === "said" && step.text.startsWith(last.text)) last.text = step.text;
@@ -2232,6 +2295,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         now.written = step.text;
         now.doing = { kind: "said", text: "" };
         now.calledSince = false;
+        const wait = Math.max(0, lastToldAt + STREAM_TELL_EVERY_MS - performance.now());
+        tellWorking(wait);
+        return;
       } else if (step.kind === "tool") {
         // A Tool's name the stream gives as the call starts, and what it reads once its input is
         // written whole; what else it names comes as IncarnaMind runs it.
@@ -3660,6 +3726,9 @@ interface Taken {
   startedAt: string;
   doing: NoteDoing | null;
   written: string;
+  previewCache: Map<string, Citation | null>;
+  previewInput: string;
+  previewResult: { reply: string; citations: NoteCitation[] };
   named: Map<string, Set<string>>;
   readDocIds: Set<string>;
   applied: NoteChangeApplied[];
@@ -3699,6 +3768,9 @@ const taking = (
   startedAt,
   doing: null,
   written: "",
+  previewCache: new Map(),
+  previewInput: "",
+  previewResult: { reply: "", citations: [] },
   named: new Map(),
   readDocIds: new Set(),
   applied: [],

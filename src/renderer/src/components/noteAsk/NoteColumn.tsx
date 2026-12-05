@@ -446,8 +446,6 @@ function Turn({
   const [putting, setPutting] = useState(false);
   const state = trail?.state ?? (turn.outcome === "working" ? "working" : turn.outcome);
   const kept = keptLine(t, turn.problem, agent);
-  // Words it answered with while work it put in the background goes on, shown as they come (#3903).
-  const answered = state === "working" && trail?.doing?.kind === "background" ? trail.doing : null;
   const steps = trail?.steps ?? [];
   // In-between AI messages are not steps in the finished step list (#3918).
   const finishedSteps = steps.filter((step) => step.kind !== "said");
@@ -484,23 +482,30 @@ function Turn({
       count={changedInTurn}
     />
   ) : null;
-  const replyNode = (
-    <Reply
-      text={turn.reply}
-      citations={turn.citations}
-      mindId={replyMindId}
-      turnId={turn.id}
-      checkDoc={turn.checkDoc}
-    />
-  );
-  const canCheckReply = turn.citations.length > 0 && changedInTurn === 0 && made.length === 0;
+  const liveReply =
+    state === "working"
+      ? (trail?.reply ??
+        (trail?.doing?.kind === "background" ? withoutCitations(trail.doing.reply) : ""))
+      : "";
+  const liveCitations = state === "working" ? (trail?.citations ?? []) : [];
+  const finalReply = turn.reply !== "" ? turn.reply : (trail?.reply ?? "");
+  const finalCitations = turn.reply !== "" ? turn.citations : (trail?.citations ?? []);
+  const displayReply = state === "working" ? liveReply : finalReply;
+  const displayCitations = state === "working" ? liveCitations : finalCitations;
+  const isStreamingReply = state === "working" && liveReply.trim() !== "";
+  const showReply =
+    isStreamingReply ||
+    (state === "landed" && displayReply !== "") ||
+    (state === "failed" && displayReply !== "" && turn.problem !== "read-only");
+  const canCheckReply =
+    state !== "working" && finalCitations.length > 0 && changedInTurn === 0 && made.length === 0;
   const replyCheckButton = canCheckReply ? (
     <ReplyCheckButton
       turnId={turn.id}
       mindId={replyMindId}
       pairingId={pairingId || undefined}
-      reply={turn.reply}
-      citations={turn.citations}
+      reply={finalReply}
+      citations={finalCitations}
       checkDoc={turn.checkDoc}
       place="reply"
     />
@@ -546,38 +551,44 @@ function Turn({
           {t(`ownAsk.mode.${trail?.mode ?? turn.mode}` as MessageKey, { agent })}
         </p>
       )}
-      {state === "working" && trail && (
+      {state === "working" && trail ? (
         <LiveSteps
           trail={trail}
           steps={steps}
           first={first}
           question={questions[0]}
           agent={agent}
-          words={
-            answered && answered.reply.trim() !== "" ? (
-              <div data-testid="note-column-reply" className="note-column-reply">
-                <Reply
-                  text={withoutCitations(answered.reply)}
-                  citations={[]}
-                  mindId={replyMindId}
-                  turnId={turn.id}
-                  checkDoc={null}
+        />
+      ) : state === "landed" && trail ? (
+        <div className="note-column-steps">
+          {groupedFinished.length > 0 ? (
+            <>
+              <button
+                type="button"
+                data-testid="note-column-steps-toggle"
+                aria-expanded={open}
+                onClick={() => setOpen((was) => !was)}
+                className="answer-steps-line note-column-fold"
+              >
+                <span className="answer-steps-text">{foldedOf(trail, t)}</span>
+                <ChevronRightLineIcon
+                  className={`answer-steps-icon ${open ? "rotate-90" : ""}`}
+                  aria-hidden="true"
                 />
-              </div>
-            ) : null
-          }
-        />
-      )}
-      {state === "working" && <MadeCards steps={made} />}
-      {state === "working" && questions[0] && (
-        <QuestionCard
-          key={questions[0].id}
-          question={questions[0]}
-          agent={agent}
-          mindId={mindId}
-          conversationId={conversationId}
-        />
-      )}
+              </button>
+              {open ? (
+                <GroupedStepsList rows={groupedFinished} showOwnNotice={first} agent={agent} />
+              ) : (
+                <FailedStepsList steps={failedSteps} />
+              )}
+            </>
+          ) : (
+            <span className="answer-steps-line note-column-fold">
+              <span className="answer-steps-text">{foldedOf(trail, t)}</span>
+            </span>
+          )}
+        </div>
+      ) : null}
       {(state === "stopped" || state === "failed") &&
         trail &&
         steps.some((step) => step.kind === "own") && (
@@ -628,15 +639,99 @@ function Turn({
             {trail ? stoppedOf(steps, t) : t("noteAsk.stopped")}
           </p>
         ))}
-      {state === "failed" && turn.reply !== "" && turn.problem !== "read-only" && (
-        <div data-testid="note-column-reply" className="note-column-reply">
-          {replyNode}
-          {replyCheckButton && (
+      {/* Single reply slot preserved across working -> landed so streamed text never remounts or jumps. */}
+      {showReply && (
+        <div
+          data-testid="note-column-reply"
+          data-streaming={isStreamingReply ? "" : undefined}
+          className="note-column-reply"
+        >
+          <Reply
+            text={displayReply}
+            citations={displayCitations}
+            mindId={replyMindId}
+            turnId={turn.id}
+            checkDoc={state === "working" ? null : turn.checkDoc}
+            streaming={isStreamingReply}
+          />
+          {state === "landed" && elsewhereCard}
+          {state === "landed" && <MadeCards steps={made} />}
+          {state === "working" && (
+            <div
+              aria-hidden="true"
+              data-has-actions={
+                displayCitations.length > 0 && changedInTurn === 0 && made.length === 0
+                  ? ""
+                  : undefined
+              }
+              className="note-column-reply-foot"
+            />
+          )}
+          {state === "landed" && (
+            <div className="note-column-reply-foot">
+              {replyCheckButton && (
+                <div className="note-column-reply-actions">
+                  {replyCheckButton}
+                  <button
+                    type="button"
+                    data-testid="note-column-put-in-note"
+                    disabled={putting}
+                    onClick={() => {
+                      if (putting) return;
+                      setPutting(true);
+                      void putReplyInNote(editor, mindId, {
+                        text: finalReply,
+                        citations: finalCitations,
+                        checkDoc: turn.checkDoc,
+                        modelId: trail?.model ?? null,
+                      })
+                        .then((placed) => {
+                          if (placed && inPanel) setColumnOpen(false);
+                        })
+                        .catch(useAppStore.getState().reportError)
+                        .finally(() => setPutting(false));
+                    }}
+                    className="note-ask-pill-action note-column-put-in-note"
+                  >
+                    {t("noteColumn.putInNote")}
+                  </button>
+                </div>
+              )}
+              <span className="note-column-reply-meta">
+                <button
+                  type="button"
+                  data-testid="note-column-copy"
+                  aria-label={t("noteColumn.copy")}
+                  title={t("noteColumn.copy")}
+                  onClick={() =>
+                    void navigator.clipboard
+                      .writeText(withoutCitations(finalReply))
+                      .catch(useAppStore.getState().reportError)
+                  }
+                  className="note-column-icon"
+                >
+                  <CopyLineIcon />
+                </button>
+                {trail?.model && <span>{shortModel(trail.model)}</span>}
+              </span>
+            </div>
+          )}
+          {state === "failed" && replyCheckButton && (
             <div className="note-column-reply-foot">
               <div className="note-column-reply-actions">{replyCheckButton}</div>
             </div>
           )}
         </div>
+      )}
+      {state === "working" && <MadeCards steps={made} />}
+      {state === "working" && questions[0] && (
+        <QuestionCard
+          key={questions[0].id}
+          question={questions[0]}
+          agent={agent}
+          mindId={mindId}
+          conversationId={conversationId}
+        />
       )}
       {state === "failed" &&
         turn.problem &&
@@ -652,96 +747,12 @@ function Turn({
             {t(`noteAsk.problem.${turn.problem}`, { agent, found: "", lowest: "" })}
           </p>
         ))}
-      {state === "landed" && trail && (
-        <div className="note-column-steps">
-          {groupedFinished.length > 0 ? (
-            <>
-              <button
-                type="button"
-                data-testid="note-column-steps-toggle"
-                aria-expanded={open}
-                onClick={() => setOpen((was) => !was)}
-                className="answer-steps-line note-column-fold"
-              >
-                <span className="answer-steps-text">{foldedOf(trail, t)}</span>
-                <ChevronRightLineIcon
-                  className={`answer-steps-icon ${open ? "rotate-90" : ""}`}
-                  aria-hidden="true"
-                />
-              </button>
-              {open ? (
-                <GroupedStepsList rows={groupedFinished} showOwnNotice={first} agent={agent} />
-              ) : (
-                <FailedStepsList steps={failedSteps} />
-              )}
-            </>
-          ) : (
-            <span className="answer-steps-line note-column-fold">
-              <span className="answer-steps-text">{foldedOf(trail, t)}</span>
-            </span>
-          )}
-        </div>
-      )}
       {/* What it made or changed, under the reply's words, or under its steps when it wrote none. */}
-      {state === "landed" && turn.reply === "" && (
+      {state === "landed" && displayReply === "" && (
         <>
           {elsewhereCard}
           <MadeCards steps={made} />
         </>
-      )}
-      {state === "landed" && turn.reply !== "" && (
-        <div data-testid="note-column-reply" className="note-column-reply">
-          {replyNode}
-          {elsewhereCard}
-          <MadeCards steps={made} />
-          <div className="note-column-reply-foot">
-            {replyCheckButton && (
-              <div className="note-column-reply-actions">
-                {replyCheckButton}
-                <button
-                  type="button"
-                  data-testid="note-column-put-in-note"
-                  disabled={putting}
-                  onClick={() => {
-                    if (putting) return;
-                    setPutting(true);
-                    void putReplyInNote(editor, mindId, {
-                      text: turn.reply,
-                      citations: turn.citations,
-                      checkDoc: turn.checkDoc,
-                      modelId: trail?.model ?? null,
-                    })
-                      .then((placed) => {
-                        if (placed && inPanel) setColumnOpen(false);
-                      })
-                      .catch(useAppStore.getState().reportError)
-                      .finally(() => setPutting(false));
-                  }}
-                  className="note-ask-pill-action note-column-put-in-note"
-                >
-                  {t("noteColumn.putInNote")}
-                </button>
-              </div>
-            )}
-            <span className="note-column-reply-meta">
-              <button
-                type="button"
-                data-testid="note-column-copy"
-                aria-label={t("noteColumn.copy")}
-                title={t("noteColumn.copy")}
-                onClick={() =>
-                  void navigator.clipboard
-                    .writeText(withoutCitations(turn.reply))
-                    .catch(useAppStore.getState().reportError)
-                }
-                className="note-column-icon"
-              >
-                <CopyLineIcon />
-              </button>
-              {trail?.model && <span>{shortModel(trail.model)}</span>}
-            </span>
-          </div>
-        </div>
       )}
       {state === "landed" &&
         (turn.problem === "background-stopped" || turn.problem === "stalled") && (
@@ -1000,15 +1011,12 @@ function LiveSteps({
   first,
   question,
   agent,
-  words,
 }: {
   trail: NoteTrail;
   steps: readonly NoteStep[];
   first: boolean;
   question: NoteQuestion | undefined;
   agent: string;
-  /** What it answered with, above the line of what it waits on. */
-  words: ReactNode;
 }) {
   const t = useT();
   const announce = useAnnounce(question, agent);
@@ -1120,7 +1128,6 @@ function LiveSteps({
 
   return (
     <div data-testid="note-column-live" className="note-column-steps">
-      {words}
       {canOpen ? (
         <button
           type="button"

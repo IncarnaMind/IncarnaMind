@@ -715,7 +715,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
           const said = `${written.get(id) ?? ""}${text(params.delta)}`.slice(0, run.maxReplyChars);
           written.set(id, said);
           kept.hold(wordsOf(id), Buffer.byteLength(said));
-          progress?.({ kind: "said", text: said });
+          if (said.trim() !== "") progress?.({ kind: "said", text: said });
         } else if (method === "item/reasoning/summaryTextDelta") {
           const delta = text(params.delta);
           if (delta === "") return undefined;

@@ -1826,7 +1826,7 @@ export function createOwnAi({
           );
         } else if (delta.type === "text_delta" && typeof delta.text === "string") {
           written = `${written}${delta.text}`.slice(0, MAX_REPLY_CHARS);
-          progress?.({ kind: "said", text: written });
+          if (written.trim() !== "") progress?.({ kind: "said", text: written });
         }
       };
       try {

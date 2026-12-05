@@ -177,6 +177,10 @@ export interface NoteTrail {
   state: NoteTurnEvent["state"];
   doing: NoteTurnEvent["doing"];
   steps: NoteStep[];
+  /** Live streamed reply text (while working) or final reply text (once settled). */
+  reply?: string;
+  /** Verified Citations accompanying `reply`. */
+  citations?: NoteCitation[];
   model: string | null;
   startedAt: string;
   endedAt: string | null;
@@ -210,6 +214,7 @@ function keepTrail(event: NoteTurnEvent): void {
   const changed = changedInNote(event);
   useNoteTrails.setState((state) => {
     const was = state.byTurn[event.turnId];
+    if (was && was.state !== "working" && event.state === "working") return state;
     const ended = event.state !== "working";
     const now = Date.now();
     const asking = !ended && event.questions.length > 0;
@@ -223,6 +228,8 @@ function keepTrail(event: NoteTurnEvent): void {
           state: event.state,
           doing: ended ? (was?.doing ?? null) : event.doing,
           steps: event.steps.length > 0 || !was ? event.steps : was.steps,
+          reply: event.state === "stopped" ? "" : event.reply,
+          citations: event.state === "stopped" ? [] : event.citations,
           model: event.model ?? was?.model ?? null,
           startedAt: was?.startedAt ?? event.startedAt,
           // An end told again, as a request sent meanwhile waits, ended when it was first told.
