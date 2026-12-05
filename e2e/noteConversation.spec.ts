@@ -3394,7 +3394,7 @@ test("a finished reply that changes the conversation's own Note or other Notes s
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       await bridge.deleteMind(id);
     }, pier);
-    await expect(pierCardAfterReload.getByTestId("note-column-made-preview")).toBeDisabled();
+    await expect(pierCardAfterReload.getByTestId("note-column-made-main")).toBeDisabled();
     await expect(pierCardAfterReload).toHaveAttribute("data-disabled", "true");
     await expect(pierCardAfterReload.locator(".note-column-made-open")).toHaveCount(0);
   } finally {

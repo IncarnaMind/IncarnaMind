@@ -4384,7 +4384,7 @@
     gap: 6px;
     width: 100%;
   }
-  /* What the AI made or changed: one card per thing; clicking previews beside the conversation, Open goes to the real thing. */
+  /* What the AI made or changed: one card per thing. */
   .note-column-made-card {
     display: flex;
     flex-direction: column;
@@ -4401,10 +4401,6 @@
       border-color 120ms ease;
     &[data-clickable="true"]:hover {
       background: var(--color-hover);
-    }
-    &[data-current="true"] {
-      background: var(--color-press);
-      border-color: var(--color-rule-strong);
     }
     &[data-disabled="true"] {
       opacity: 0.6;

@@ -1,13 +1,10 @@
 import type { ReactNode } from "react";
 import type { AiOutputKind, HandedFile } from "../../../../core/api";
-import { useAiOutputsStore } from "../../aiOutputsStore";
-import { useT } from "../../i18n";
 import { ArtifactKindIcon } from "../icons";
 
 /**
  * Shared reply card for everything an AI reply made or changed (Note, Canvas, Word file, handed
- * file): clicking the card opens the preview beside the conversation at that version; Open goes
- * to the real thing.
+ * file): pressing it goes to the thing itself in its tab.
  */
 export function ArtifactReplyCard({
   testId = "note-column-made",
@@ -19,7 +16,7 @@ export function ArtifactReplyCard({
   outputId,
   version,
   disabled = false,
-  onPreview,
+  onPress,
   actions,
   footer,
   extraData,
@@ -33,17 +30,12 @@ export function ArtifactReplyCard({
   outputId?: string | null;
   version?: number | null;
   disabled?: boolean;
-  onPreview?: () => void;
+  onPress?: () => void;
   actions?: ReactNode;
   footer?: ReactNode;
   extraData?: Record<string, string | undefined>;
 }) {
-  const t = useT();
-  const current = useAiOutputsStore((state) => {
-    if (!outputId || state.conversationPreview?.outputId !== outputId) return false;
-    return version == null || state.conversationPreview.version === version;
-  });
-  const canPreview = !disabled && Boolean(onPreview);
+  const canPress = !disabled && Boolean(onPress);
 
   return (
     <div
@@ -51,8 +43,7 @@ export function ArtifactReplyCard({
       data-artifact-kind={kind}
       data-artifact-id={outputId || undefined}
       data-artifact-version={version ?? undefined}
-      data-current={current ? "true" : undefined}
-      data-clickable={canPreview ? "true" : undefined}
+      data-clickable={canPress ? "true" : undefined}
       data-disabled={disabled ? "true" : undefined}
       className="note-column-made-card"
       {...extraData}
@@ -60,12 +51,9 @@ export function ArtifactReplyCard({
       <div className="note-column-made-row">
         <button
           type="button"
-          data-testid={`${testId}-preview`}
-          disabled={!canPreview}
-          aria-label={t("noteColumn.made.previewLabel", { title })}
-          onClick={() => {
-            if (canPreview) onPreview?.();
-          }}
+          data-testid={`${testId}-main`}
+          disabled={!canPress}
+          onClick={onPress}
           className="note-column-made-main"
         >
           <span className="note-column-made-icon" aria-hidden="true">

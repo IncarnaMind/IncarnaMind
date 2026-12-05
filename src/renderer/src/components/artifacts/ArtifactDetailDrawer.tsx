@@ -7,30 +7,17 @@ import { ArtifactDetailHeader } from "./ArtifactDetailHeader";
 import { ArtifactPreview } from "./ArtifactPreview";
 import { artifactVersionName } from "./artifact-display-labels";
 
-export type ArtifactDrawerVariant = "page" | "beside-column" | "beside-groups";
-
-const VARIANT_CLASSES: Record<ArtifactDrawerVariant, string> = {
-  page: "flex h-full w-[min(640px,54%)] min-w-[340px] max-w-full shrink-0 flex-col border-l border-rule bg-sheet @max-[48rem]/artifacts-page:absolute @max-[48rem]/artifacts-page:inset-0 @max-[48rem]/artifacts-page:z-30 @max-[48rem]/artifacts-page:w-full @max-[48rem]/artifacts-page:min-w-0 @max-[48rem]/artifacts-page:border-l-0",
-  "beside-column": "absolute inset-0 z-20 flex h-full w-full flex-col bg-sheet",
-  "beside-groups":
-    "flex h-full w-[min(560px,46%)] min-w-[340px] max-w-full shrink-0 flex-col border-l border-rule bg-sheet",
-};
-
 /**
- * Side-by-side preview drawer with no backdrop over its list or conversation. Avoids CSS
- * transforms on itself and its ancestors because Electron `<webview>` (Canvas preview) cannot
- * paint reliably under transformed ancestors.
+ * Side-by-side preview drawer with no backdrop over its list. Avoids CSS transforms on itself
+ * and its ancestors because Electron `<webview>` (Canvas preview) cannot paint reliably under
+ * transformed ancestors.
  */
 export function ArtifactDetailDrawer({
   item,
-  initialVersion = null,
-  variant = "page",
   onClose,
   onClosed,
 }: {
   item: AiOutput | null;
-  initialVersion?: number | null;
-  variant?: ArtifactDrawerVariant;
   onClose: () => void;
   onClosed?: () => void;
 }) {
@@ -38,14 +25,12 @@ export function ArtifactDetailDrawer({
   const closeRef = useRef<HTMLButtonElement>(null);
   const wasOpen = useRef(false);
   const [selectedVersion, setSelectedVersion] = useState<{
-    key: string;
-    version: number | null;
+    itemId: string;
+    version: number;
   } | null>(null);
 
-  const selectionKey = item ? `${item.id}:${initialVersion ?? "latest"}` : "";
-  const effectiveRequested =
-    selectedVersion?.key === selectionKey ? selectedVersion.version : initialVersion;
-  const activeVersion = item ? resolveOutputVersion(item, effectiveRequested) : null;
+  const requested = selectedVersion?.itemId === item?.id ? selectedVersion?.version : null;
+  const activeVersion = item ? resolveOutputVersion(item, requested) : null;
 
   useEffect(() => {
     const isOpen = item !== null;
@@ -69,8 +54,7 @@ export function ArtifactDetailDrawer({
       data-testid="artifact-drawer"
       data-artifact-id={item.id}
       data-artifact-version={activeVersion?.version}
-      data-drawer-variant={variant}
-      className={VARIANT_CLASSES[variant]}
+      className="flex h-full w-[min(640px,54%)] min-w-[340px] max-w-full shrink-0 flex-col border-l border-rule bg-sheet @max-[48rem]/artifacts-page:absolute @max-[48rem]/artifacts-page:inset-0 @max-[48rem]/artifacts-page:z-30 @max-[48rem]/artifacts-page:w-full @max-[48rem]/artifacts-page:min-w-0 @max-[48rem]/artifacts-page:border-l-0"
     >
       <ArtifactDetailHeader
         item={item}
@@ -78,7 +62,7 @@ export function ArtifactDetailDrawer({
         totalVersions={totalVersions}
         onSelectVersion={(next) => {
           const clamped = Math.min(Math.max(1, next), totalVersions);
-          setSelectedVersion({ key: selectionKey, version: clamped });
+          setSelectedVersion({ itemId: item.id, version: clamped });
         }}
         closeRef={closeRef}
         onClose={onClose}
