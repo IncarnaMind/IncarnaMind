@@ -791,8 +791,7 @@
   }
   /*
    * The Note's conversation as the window's one column, the tab area's full height left of every
-   * tab group (#3759), as the sidebar is the window's: its own top row at the strips' height, its
-   * rule level with their foot.
+   * tab group (#3759).
    */
   .note-column-place {
     display: flex;
@@ -802,10 +801,11 @@
     &:empty {
       display: none;
     }
-    .note-column-head {
-      height: 36px;
-      border-bottom: 1px solid var(--color-rule);
-    }
+  }
+  .tab-strip,
+  .note-column-head {
+    height: 36px;
+    background: var(--color-tab-strip);
   }
 
   /*
@@ -820,10 +820,8 @@
     display: flex;
     flex-shrink: 0;
     align-items: flex-end;
-    height: 36px;
     /* At the card's right end: clear of Windows' window buttons (see "The title bar"). */
     padding-right: max(4px, var(--window-buttons-right));
-    background: var(--color-tab-strip);
   }
   /* Only the last group reaches the window's buttons. */
   .tab-group:not(:last-of-type) {
@@ -3626,8 +3624,7 @@
     flex: none;
     align-items: center;
     gap: 2px;
-    height: 44px;
-    padding: 0 8px 0 16px;
+    padding: 0 16px;
   }
   /* The conversation's name, which opens its menu: its words in line with the turns' start. */
   .note-conversation-name {
@@ -4132,19 +4129,58 @@
     gap: 6px;
     width: 100%;
   }
-  /* What the AI made or changed, beside the Note in front: a card that opens it. */
+  /* What the AI made or changed: one card per thing; clicking previews beside the conversation, Open goes to the real thing. */
   .note-column-made-card {
     display: flex;
-    align-items: center;
-    gap: 10px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
     width: 100%;
     padding: 8px 10px;
     border: 1px solid var(--color-rule);
     border-radius: 8px;
     background: var(--color-sheet);
     text-align: left;
-    &:hover {
+    transition:
+      background-color 120ms ease,
+      border-color 120ms ease;
+    &[data-clickable="true"]:hover {
       background: var(--color-hover);
+    }
+    &[data-current="true"] {
+      background: var(--color-press);
+      border-color: var(--color-rule-strong);
+    }
+    &[data-disabled="true"] {
+      opacity: 0.6;
+    }
+  }
+  .note-column-made-row {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+  }
+  .note-column-made-main {
+    display: flex;
+    flex: 1 1 0;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+    &:disabled {
+      cursor: default;
+    }
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 2px;
+      border-radius: 6px;
     }
   }
   .note-column-made-icon {
@@ -4166,9 +4202,22 @@
   }
   .note-column-made-open {
     flex: none;
+    padding: 4px 6px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
     font-size: var(--text-ui);
     line-height: var(--text-ui--line-height);
     color: var(--color-accent);
+    white-space: nowrap;
+    cursor: pointer;
+    &:hover {
+      background: var(--color-hover);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 1px;
+    }
   }
   .note-column-made-title {
     max-width: 100%;
@@ -4180,32 +4229,12 @@
     color: var(--color-ink);
   }
   .note-column-made-kind {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
     font-size: var(--text-small);
     line-height: 16px;
     color: var(--color-ink-meta);
-  }
-  /* A file the AI saved or handed over: actions stay on the title's row at every conversation width (#3653). */
-  .note-column-saved {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 4px;
-    &:hover {
-      background: var(--color-sheet);
-    }
-  }
-  .note-column-saved-row {
-    display: flex;
-    flex-wrap: nowrap;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    min-width: 0;
-  }
-  .note-column-saved-what {
-    display: flex;
-    flex: 1 1 0;
-    flex-direction: column;
-    min-width: 0;
   }
   .note-column-saved-actions {
     display: flex;
@@ -4218,37 +4247,36 @@
     display: inline-flex;
     flex: none;
     align-items: center;
-    gap: 5px;
-    height: 28px;
-    padding: 0 10px;
+    gap: 4px;
+    height: 26px;
+    padding: 0 7px;
     border-radius: 6px;
-    background: var(--color-ink);
+    background: var(--color-sheet);
+    box-shadow: inset 0 0 0 1px var(--color-rule-strong);
     font-size: var(--text-ui);
     line-height: 20px;
     white-space: nowrap;
-    color: var(--color-on-primary);
+    color: var(--color-ink);
+    cursor: pointer;
 
     &:hover {
-      background: var(--color-ink-strong);
-      color: var(--color-on-primary);
-    }
-    &:active {
-      transform: scale(0.98);
+      background: var(--color-hover);
     }
     &:focus-visible {
       outline: 2px solid var(--color-accent);
       outline-offset: 1px;
     }
   }
-  .note-column-saved-show {
+  .note-column-saved-more {
     display: inline-flex;
     flex: none;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
+    width: 24px;
+    height: 24px;
     border-radius: 6px;
     color: var(--color-ink-secondary);
+    cursor: pointer;
 
     &:hover {
       background: var(--color-hover);
@@ -7527,14 +7555,24 @@
   .citation-lead-space {
     white-space: nowrap;
   }
+  /* Spaces between side-by-side markers (including across hidden joined ones) take no room. */
+  .citation-gap-space {
+    font-size: 0;
+    line-height: 0;
+    white-space: nowrap;
+  }
   /* ProseMirror puts a separator image between two markers side by side. */
-  :is(.node-citation, .node-citation + .ProseMirror-separator) + .node-citation .citation-marker {
+  :is(.node-citation, .node-citation + .ProseMirror-separator, .citation-gap-space)
+    + .node-citation
+    .citation-marker,
+  .node-citation--side-by-side .citation-marker {
     margin-left: 2px;
   }
   /* A Citation another's chip draws takes no room, so nothing stands between that chip and the next. */
-  :is(.node-citation, .node-citation + .ProseMirror-separator)
+  :is(.node-citation, .node-citation + .ProseMirror-separator, .citation-gap-space)
     + .node-citation
-    .citation-marker--joined {
+    .citation-marker--joined,
+  .node-citation--side-by-side .citation-marker--joined {
     margin-left: 0;
   }
   /*
@@ -7549,8 +7587,9 @@
     line-height: 0;
   }
   .mind-editor
-    :is(.node-citation, .node-citation + .ProseMirror-separator)
-    + .node-citation::before {
+    :is(.node-citation, .node-citation + .ProseMirror-separator, .citation-gap-space)
+    + .node-citation::before,
+  .mind-editor .node-citation--side-by-side::before {
     content: none;
   }
   /* The Citation's ⋯, out of sight: its menu opens from the marker (see `ObjectMenu`). */
@@ -7665,6 +7704,7 @@
     vertical-align: baseline;
     margin: 0;
     padding: 0;
+    border: 0;
     overflow: hidden;
     opacity: 0;
   }
@@ -8219,7 +8259,7 @@
       display: block;
     }
   }
-  .citation-marker[data-judging] {
+  .citation-marker[data-judging]:not(.citation-marker--joined) {
     padding: 0 4px;
   }
   /* A Citation whose Document changed where it quotes carries ↻, needs re-check (#99). */
@@ -8478,7 +8518,7 @@
     border: 1.5px solid var(--color-accent);
     border-radius: 2px;
     background: var(--color-sheet);
-    box-shadow: 0 1px 2px rgba(23, 25, 28, 0.16);
+    box-shadow: 0 1px 2px var(--color-shadow);
     outline: none;
 
     &::after {
@@ -12264,14 +12304,18 @@
         box-shadow: inset 0 0 0 1.5px var(--color-danger);
       }
     }
-    :is(.node-citation, .node-citation + .ProseMirror-separator) + .node-citation .citation-marker {
+    :is(.node-citation, .node-citation + .ProseMirror-separator, .citation-gap-space)
+      + .node-citation
+      .citation-marker,
+    .node-citation--side-by-side .citation-marker {
       margin-left: 2px;
     }
     /* A Citation another's chip draws takes no room here either (#3654). */
     .citation-marker.citation-marker--joined,
-    :is(.node-citation, .node-citation + .ProseMirror-separator)
+    :is(.node-citation, .node-citation + .ProseMirror-separator, .citation-gap-space)
       + .node-citation
-      .citation-marker.citation-marker--joined {
+      .citation-marker.citation-marker--joined,
+    .node-citation--side-by-side .citation-marker.citation-marker--joined {
       height: 1px;
       margin: 0;
       padding: 0;

@@ -28,7 +28,7 @@ import {
   type RunCall,
   replyTargetId,
 } from "./askedChecks";
-import { clientWaitsForToolsListed, isSealedCheckClient } from "./clients";
+import { clientDefinition, clientWaitsForToolsListed, isSealedCheckClient } from "./clients";
 import {
   monotonicProgress,
   type NoteCheckShareLease,
@@ -80,9 +80,8 @@ const PROBLEM_OF: Record<OwnAiFailure, OwnAiCheckProblem> = {
   outside: "outside",
   unreadable: "unreadable",
   service: "service",
-  // A check's sealed run registers no hook and excludes OpenCode.
   update: "failed",
-  "bad-config": "failed",
+  "bad-config": "bad-config",
   "tools-unavailable": "tools-unavailable",
   "unusable-path": "failed",
   // A check works in a folder of the run's own, never a conversation's.
@@ -223,13 +222,16 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
    * its consent given, and ready. One that isn't goes on to the next, except a Claude Code that
    * can't run now, which says why.
    */
+  const hasLink = (target: CheckTarget, client: OwnAiClient): boolean =>
+    target.kind === "note" && clientDefinition(client)?.prompt !== undefined;
+
   async function pick(
     runner: OwnAiRunner,
-    mindId: string,
+    target: CheckTarget,
     pairingId: string | undefined,
     tried: ReadonlySet<string>,
   ): Promise<{ pairing: AgentPairing; client: OwnAiClient } | OwnAiCheckStart> {
-    for (const pairing of options.askable(mindId)) {
+    for (const pairing of options.askable(target.scopeMindId)) {
       if (pairingId !== undefined && pairing.id !== pairingId) continue;
       if (tried.has(pairing.id)) continue;
       const client = ownAiClientOf(pairing);
@@ -240,7 +242,11 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       if (!(await options.consented(pairing))) continue;
       const status = await runner.status(client);
       if (status.kind === "ready") return { pairing, client };
-      if (status.kind === "missing" || status.kind === "unsupported") continue;
+      if (status.kind === "missing") continue;
+      if (status.kind === "unsupported") {
+        if (hasLink(target, client)) continue;
+        return { kind: "problem", pairing, problem: "check-unsupported" };
+      }
       if (status.kind === "signed-out") return { kind: "problem", pairing, problem: "signed-out" };
       if (status.kind === "unknown") return { kind: "problem", pairing, problem: "no-answer" };
       return {
@@ -287,10 +293,23 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     let checkUnsupported: OwnAiCheckStart | null = null;
     for (;;) {
       if (canceled.aborted) return { kind: "stopped" };
-      const picked = await pick(runner, target.scopeMindId, pairingId, tried);
+      const picked = await pick(runner, target, pairingId, tried);
       if (canceled.aborted) return { kind: "stopped" };
-      if ("kind" in picked)
+      if ("kind" in picked) {
+        if (
+          picked.kind === "problem" &&
+          (picked.problem === "check-unsupported" || picked.problem === "too-old") &&
+          pairingId === undefined
+        ) {
+          checkUnsupported ??=
+            picked.problem === "too-old" && picked.pairing.client === "opencode"
+              ? { kind: "problem", pairing: picked.pairing, problem: "check-unsupported" }
+              : picked;
+          tried.add(picked.pairing.id);
+          continue;
+        }
         return picked.kind === "link" && checkUnsupported ? checkUnsupported : picked;
+      }
       const { pairing, client } = picked;
       // A reply's Check doesn't wait for its Note's Documents as the Note's Check does (#3906):
       // it says they are being read, and starts nothing.
@@ -569,8 +588,13 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           if (outcome.outcome === "stopped") {
             told({ kind: "stopped" });
           } else if (firstEnd?.kind === "failed" && firstEnd.reason === "unsupported" && !lost) {
-            options.log.info("agents.ownCheckByLink", { client });
-            told({ kind: "link" });
+            if (hasLink(target, client)) {
+              options.log.info("agents.ownCheckByLink", { client });
+              told({ kind: "link" });
+            } else {
+              options.log.warn("agents.ownCheckEnded", { problem: "check-unsupported" });
+              told({ kind: "problem", pairing, problem: "check-unsupported" });
+            }
           } else {
             options.log.warn("agents.ownCheckEnded", { problem: outcome.problem ?? "failed" });
             if (trackUsage && !options.lifetime.aborted && (options.usageEnabled?.() ?? true)) {

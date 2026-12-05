@@ -731,8 +731,14 @@ describe("short Citation handles (#4065)", () => {
       const goodCheck = good[4] ?? "";
       expect(goodTag).toMatch(/^\[:\d+\.\d+[a-z]{2}\]$/);
 
-      // Pick a definitely-wrong check bigram from the valid 422 set.
-      const badCheck = SHORT_CITE_BIGRAMS.find((bg) => bg !== goodCheck) ?? "zz";
+      // Two letters off and not a swap: one letter off gets "Did you mean" advice instead.
+      const badCheck =
+        SHORT_CITE_BIGRAMS.find(
+          (bg) =>
+            bg[0] !== goodCheck[0] &&
+            bg[1] !== goodCheck[1] &&
+            !(bg[0] === goodCheck[1] && bg[1] === goodCheck[0]),
+        ) ?? "zz";
       const wrongCheckTag = shortSentenceTag(pNum, sNum, badCheck);
       const truncatedTag = `[:${pNum}.${sNum}]`;
 
