@@ -9806,7 +9806,7 @@ export const zhCN = {
   "ownAsk.by.closed": "回答前 IncarnaMind 已关闭",
   "ownAsk.by.refused": "IncarnaMind 无法显示这个请求，已拒绝",
   "ownAsk.askAgain": "再问一次",
-  "ownAsk.first": "你可以查看 {agent} 自行调用了哪些工具，IncarnaMind 无法限制或撤销这些操作。",
+  "ownAsk.first": "你可以查看 {agent} 自行调用工具的步骤，IncarnaMind 无法限制或撤销这些操作。",
   "ownAsk.mode.auto": "{agent} 设为自行判断，所以在这里它不问你就会操作。",
   "ownAsk.mode.autoEdit": "{agent} 设为自动编辑文件，所以在这里它不问你就会操作。",
   "ownAsk.mode.auto_edit": "{agent} 设为自动编辑文件，所以在这里它不问你就会操作。",

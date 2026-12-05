@@ -10502,7 +10502,7 @@ export const en = {
   "ownAsk.by.refused": "IncarnaMind can’t show this question, so it said no",
   "ownAsk.askAgain": "Ask again",
   "ownAsk.first":
-    "See which tools {agent} used on its own. IncarnaMind can’t limit or undo their actions.",
+    "You can see {agent}’s own tool activity here. IncarnaMind can’t limit or undo it.",
   "ownAsk.mode.auto": "{agent} is set to decide for itself, so here it acts without asking you.",
   "ownAsk.mode.autoEdit":
     "{agent} is set to edit files automatically, so here it acts without asking you.",

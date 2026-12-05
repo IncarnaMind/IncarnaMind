@@ -860,7 +860,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     expect(notices).toHaveLength(2);
     for (const notice of notices) {
       expect(notice.textContent).toBe(
-        "See which tools Claude Code used on its own. IncarnaMind can’t limit or undo their actions.",
+        "You can see Claude Code’s own tool activity here. IncarnaMind can’t limit or undo it.",
       );
       expect(notice.previousElementSibling?.getAttribute("data-testid")).toBe(
         "note-column-command-code",
@@ -872,7 +872,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       setLanguage("zh-CN");
     });
     expect(container.querySelector('[data-testid="own-first"]')?.textContent).toBe(
-      "你可以查看 Claude Code 自行调用了哪些工具，IncarnaMind 无法限制或撤销这些操作。",
+      "你可以查看 Claude Code 自行调用工具的步骤，IncarnaMind 无法限制或撤销这些操作。",
     );
   });
 
@@ -920,7 +920,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     const notices = [...(list?.querySelectorAll('[data-testid="own-first"]') ?? [])];
     expect(notices).toHaveLength(1);
     expect(notices[0]?.textContent).toBe(
-      "See which tools Claude Code used on its own. IncarnaMind can’t limit or undo their actions.",
+      "You can see Claude Code’s own tool activity here. IncarnaMind can’t limit or undo it.",
     );
     // Must be the VERY LAST item in the list (never between rows).
     expect(list?.lastElementChild?.querySelector('[data-testid="own-first"]')).toBe(notices[0]);
