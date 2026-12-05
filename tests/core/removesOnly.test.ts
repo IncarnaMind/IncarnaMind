@@ -214,7 +214,7 @@ describe("What an edit did to the User's sentences is said from the change, not 
       counted:
         "What it does to the User's sentences there: none taken out whole; 3 joined and rewritten as 1. None of them went.",
       unsent: "停车位：承租方可使用地下停车位 6 个。",
-      card: "已修改“租赁条款”中的 1 段",
+      card: "已修改“租赁条款”中的 1 个段落",
       line: "修改了 1 个段落",
     },
   ] as const)("$case", async (each) => {

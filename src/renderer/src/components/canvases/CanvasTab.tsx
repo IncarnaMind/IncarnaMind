@@ -170,9 +170,10 @@ function pressHere(element: HTMLElement | null, key: CanvasKey): void {
 }
 
 /**
- * The `<webview>` itself, made by hand: its attributes are all in place before it is attached, and
- * `allowpopups` is one React would leave out. It lets a page's new window reach the main process,
- * which refuses it and offers its address to the User.
+ * The `<webview>` itself, made by hand: its initial attributes are all in place before it is
+ * attached (`title` updates in place on language changes without remounting), and `allowpopups`
+ * is one React would leave out. It lets a page's new window reach the main process, which refuses
+ * it and offers its address to the User.
  */
 function CanvasFrameView({
   url,
@@ -184,20 +185,28 @@ function CanvasFrameView({
   view: { current: HTMLElement | null };
 }) {
   const holder = useRef<HTMLDivElement>(null);
+  const frameElement = useRef<HTMLElement | null>(null);
+  const titleRef = useRef(title);
+  titleRef.current = title;
   useLayoutEffect(() => {
     const element = document.createElement("webview");
     element.setAttribute("partition", CANVAS_PARTITION);
     element.setAttribute("allowpopups", "");
-    element.setAttribute("title", title);
+    element.setAttribute("title", titleRef.current);
     element.dataset.testid = "canvas-frame";
     element.className = "flex h-full w-full";
     element.setAttribute("src", url);
     holder.current?.append(element);
+    frameElement.current = element;
     view.current = element;
     return () => {
       element.remove();
+      frameElement.current = null;
       if (view.current === element) view.current = null;
     };
-  }, [url, title, view]);
+  }, [url, view]);
+  useLayoutEffect(() => {
+    frameElement.current?.setAttribute("title", title);
+  }, [title]);
   return <div ref={holder} className="flex min-h-0 min-w-0 flex-1" />;
 }

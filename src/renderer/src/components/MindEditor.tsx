@@ -1171,6 +1171,7 @@ function MindEditorView({
         editor.view.focus();
         editor.view.dispatch(editor.state.tr.scrollIntoView());
       },
+      revealEditor,
     };
     readMindHandle.current = handle;
     return () => {
