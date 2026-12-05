@@ -16,7 +16,7 @@ import { SettingsHelp } from "../settings/SettingsGroup";
  * the audio and not them; none in Local mode, which sends nothing.
  */
 export function useWordsWaiting(read: ServicesView): TranscriptionServiceStatus | null {
-  const route = useAppStore((state) => state.settings?.device.transcriptionRoute);
+  const route = useAppStore((state) => state.settings?.device?.transcriptionRoute);
   const localMode = useAppStore((state) => state.embedding?.localOnly === true);
   if (read.state !== "ready" || localMode) return null;
   return read.data.find((each) => each.route === route && each.wordsWaiting) ?? null;

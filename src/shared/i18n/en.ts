@@ -4129,7 +4129,7 @@ export const en = {
   "privacy.intro": "IncarnaMind collects no usage data.",
   "privacy.flows.intro":
     "Your files are read on this computer. Only these services receive anything.",
-  "privacy.flows.none": "None. Everything stays on this computer.",
+  "privacy.flows.none": "No services allowed yet",
   "privacy.flows.intro.details":
     "Nothing goes to a service you haven’t allowed, or at all while “Keep everything on this computer” is on. Where a provider offers it, IncarnaMind asks it not to store your requests.",
   "privacy.flows.sends": "Sends:",
@@ -4199,6 +4199,10 @@ export const en = {
   "privacy.skills.title": "Skill scripts",
   "privacy.skills.body":
     "Skill scripts run here and can send what they read. Each asks before it runs, unless you set it to Always allow.",
+  "privacy.meetings.words":
+    "Each meeting’s transcriber is told your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents. A cloud service you transcribe with gets them with the audio.",
+  "privacy.meetings.wordsHere":
+    "Each meeting’s transcriber is told your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
   "privacy.screen.title": "Shared screen",
   "privacy.screen.sendsText": "Questions can send screen text to your selected model.",
   "privacy.screen.sendsPicture": "A visual question can also send one picture.",
@@ -7323,6 +7327,7 @@ export const en = {
   "approvals.tools.always": "Always allow",
   "approvals.tools.off": "Off",
   "approvals.settings.title": "Approvals",
+  "approvals.settings.none": "None changed",
   "approvals.settings.body": "Tools and Skills you changed from the default.",
   "approvals.settings.revoke": "Reset",
   "approvals.settings.revokeLabel": "Reset {name} to its default",
@@ -7761,9 +7766,10 @@ export const en = {
   "meetings.duration.minutes": "{count} min",
   "meetings.duration.hours": "{hours} h {minutes} min",
   "meetings.audio.recorded": "Recorded {time}",
-  "meetings.audio.kept": "Audio stays on this computer; deleted within a day.",
-  "meetings.audio.keptCloud": "The recording stays on this computer; deleted within a day.",
-  "meetings.audio.keptToDelete": "Audio stays on this computer until you delete it.",
+  "meetings.audio.kept": "Stays on this computer; deleted a day after the meeting ends.",
+  "meetings.audio.keptCloud":
+    "The recording stays on this computer; deleted a day after the meeting ends.",
+  "meetings.audio.keptToDelete": "Stays on this computer until you delete it.",
   "meetings.audio.keptToDeleteCloud": "The recording stays on this computer until you delete it.",
   "meetings.audio.keptUntil": "Audio stays on this computer until {time}",
   "meetings.audio.keptWhile": "Audio stays on this computer until a day after the meeting.",
@@ -7836,13 +7842,8 @@ export const en = {
   "meetings.settings.screen": "Ask to read the shared screen when a meeting starts",
   "meetings.settings.screenBody": "Choose a window to read during each meeting.",
   "meetings.settings.keepAudio": "Keep a meeting’s audio",
-  "meetings.settings.keepAudioOff": "A meeting’s audio is deleted a day after it ends.",
-  "meetings.settings.keepAudioOn": "A meeting’s audio stays until you delete it.",
   "meetings.words.title": "Words to know",
-  "meetings.words.body":
-    "Names and terms that transcription writes as you do: people, companies, products. Each meeting’s transcriber is told your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents. A cloud service you transcribe with gets them with the audio.",
-  "meetings.words.bodyHere":
-    "Names and terms that transcription writes as you do: people, companies, products. Each meeting’s transcriber is told your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
+  "meetings.words.body": "Names and terms your transcripts should spell your way.",
   "meetings.words.waiting":
     "{provider} gets the audio but not these words: you chose it before they were sent. Send them, and with each meeting it also gets your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
   "meetings.words.send": "Send to {provider}",
@@ -10619,6 +10620,7 @@ export const en = {
     "With your own AI, you open the request after the meeting and send it there.",
   "meetings.notesAgent.default": "IncarnaMind model when available",
   "meetings.notesAgent.disconnected": "Disconnected AI",
+  "meetings.notesAgent.disconnectedNamed": "{ai} (not connected)",
   "meetings.notesAgent.open": "Prepare notes with {agent}",
   "meetings.notesAgent.ready": "Your meeting transcript is ready.",
   "meetings.notesAgent.needsAccess":
@@ -10632,6 +10634,8 @@ export const en = {
   "meetings.help.agent.disclosure":
     "Choosing Claude Code or Codex lets it receive your question, relevant confirmed speech from the last ten minutes of this transcript and the words still being transcribed when you ask. Share the meeting folder with it first.",
   "meetings.help.agent.builtin": "Use the app’s answer model",
+  "meetings.help.agent.none": "None",
+  "meetings.help.agent.noAi": "No AI set up yet.",
   "meetings.help.agent.missing": "Selected AI unavailable",
   "error.meeting.callHelpAgentDenied":
     "Share the meeting folder with your selected AI or choose another in Meetings settings.",
@@ -10646,12 +10650,17 @@ export const en = {
   "meetings.help.agent.openTranscript": "Open in transcript",
   "meetings.help.agent.original": "Source {number} · {location}",
   "meetings.summary.setting": "Automatic meeting summary",
+  "meetings.summary.body": "A summary of the meeting that updates as it goes, written by your AI.",
+  "meetings.summary.confirm":
+    "{ai} receives newly confirmed transcript lines, the previous overview, and its decisions and action items about once a minute and after the meeting stops. Cloud requests count toward your AI’s usage.",
+  "meetings.summary.allow": "Allow",
+  "meetings.summary.cancel": "Cancel",
   "meetings.summary.disclosure":
     "The selected AI receives newly confirmed transcript lines, the previous overview, and its decisions and action items about once a minute and after you stop. Cloud requests count toward your AI’s usage.",
   "meetings.summary.off": "Off",
   "meetings.summary.builtin": "{model} via {provider}",
-  "meetings.summary.setup": "Choose Claude Code or Codex for meeting notes.",
   "meetings.summary.agentUnavailable": "Selected AI unavailable",
+  "meetings.summary.agentDisconnected": "{ai} isn’t connected.",
   "meetings.summary.title": "Quick AI summary",
   "error.meeting.summaryContentChanged": "The summary changed elsewhere. Your draft is still here.",
   "error.meeting.summaryContentUnavailable": "This summary is no longer available to edit.",

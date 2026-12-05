@@ -447,6 +447,13 @@ export function createAgents(options: AgentsOptions) {
   const settings = (): AgentSettings => {
     const pairings = livePairings();
     const skills = pairings.map((each) => ({ id: each.id, ...options.skillState(each.client) }));
+    const disconnectedRows = db.all<{ id: string; name: string }>(
+      "SELECT id, name FROM agent_pairings WHERE deleted_at IS NOT NULL",
+    );
+    const disconnectedNames =
+      disconnectedRows.length > 0
+        ? Object.fromEntries(disconnectedRows.map((row) => [row.id, row.name]))
+        : undefined;
     return {
       enabled: enabled(),
       paused: options.localOnly() ? "local-mode" : null,
@@ -455,6 +462,7 @@ export function createAgents(options: AgentsOptions) {
       skillsOutOfDate: skills.filter((each) => each.outOfDate).map((each) => each.id),
       awaitingInstall: awaitingInstall(pairings),
       shimsOutOfDate: pairings.filter((each) => legacyShims.has(each.id)).map((each) => each.id),
+      ...(disconnectedNames && { disconnectedNames }),
     };
   };
 
