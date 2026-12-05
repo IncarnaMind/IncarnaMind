@@ -2689,4 +2689,18 @@ describe("Library field in check prompts and replies (#2525)", () => {
       expect(how).toContain("when a numeric cell carries `grouped`");
     }
   });
+
+  test("asks the own-AI check what the writer asserts once, before the verdicts (#3506)", () => {
+    for (const how of [
+      howToJudge(null, false, false),
+      howToJudge("folder-1", true, true, { sheets: true, rows: true }),
+    ]) {
+      expect(how.match(/^- own view:/gm)).toHaveLength(1);
+      expect(how.match(/^- nothing to check:/gm)).toHaveLength(1);
+      expect(how).not.toContain("- What is the writer's own");
+      expect(how.indexOf("- own view:")).toBeLessThan(how.indexOf("Decide one verdict:"));
+    }
+    expect(judgingRules()).toContain("- What is the writer's own");
+    expect(judgingRules().match(/^- own view:/gm)).toHaveLength(1);
+  });
 });
