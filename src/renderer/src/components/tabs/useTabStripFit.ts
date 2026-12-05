@@ -158,7 +158,7 @@ export function useTabStripFit(
         const fits = () => fitFrom(0, -1, roomNow() - taken).run === null;
         const cramped = () => shown >= 0 && roomNow() - taken < least;
         // The shown tab shrinks into a list narrower than its least width, so tabs that "fit" can
-        // still be short of it: without the second test the Check lost its word before Export did.
+        // still be short of it, and `fits` alone would let the Check's word go before Export's.
         const enough = () => fits() && !cramped();
         const short = () => {
           holdRunningRoom();
