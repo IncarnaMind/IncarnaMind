@@ -851,7 +851,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     ]);
     const [line] = lines;
     expect(line).toBe(
-      `Its Folder “Harbour” (folderId: ${folderId}) holds 1 Document; its whole text is about ${tokensSaid(line).toLocaleString("en-US")} tokens in one part. When the request needs the whole text: read_passages with folderId, part 1 and cited: true, no list_minds first.`,
+      `Its Folder “Harbour” (folderId: ${folderId}) holds 1 Document; its whole text is about ${tokensSaid(line).toLocaleString("en-US")} tokens in one part, small enough to read whole for any request: read_passages with folderId, part 1 and cited: true, no list_minds first.`,
     );
     expect(tokensSaid(line)).toBeLessThan(20_000);
   });
@@ -923,7 +923,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
         const said = tokensSaid(line);
         expect(Math.abs(said - served)).toBeLessThanOrEqual(served * 0.1);
         expect(served).toBeLessThan(20_000);
-        expect(line).toContain("When the request needs the whole text");
+        expect(line).toContain("small enough to read whole for any request");
       } else {
         expect(served).toBeGreaterThanOrEqual(20_000);
         expect(line).toContain("When the request needs their whole text, it comes");
@@ -979,7 +979,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const [line] = lines;
     expect(line).toMatch(
       new RegExp(
-        `^Its Folder “Harbour” \\(folderId: ${folderId}\\) holds 2 Documents; their whole text is about [0-9,]+ tokens in ([2-9]) parts\\. When the request needs the whole text: ask read_passages with folderId and plan P for parts 1 to \\1 at once, no list_minds first\\.$`,
+        `^Its Folder “Harbour” \\(folderId: ${folderId}\\) holds 2 Documents; their whole text is about [0-9,]+ tokens in ([2-9]) parts, small enough to read whole for any request: ask read_passages with folderId and plan P for parts 1 to \\1 at once, no list_minds first\\.$`,
       ),
     );
     expect(tokensSaid(line)).toBeLessThan(20_000);
@@ -9487,17 +9487,23 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     },
   );
 
-  it("gives a Simplified Chinese Note conversation localized editing and calculation guidance", async () => {
+  it("keeps the existing instructions and Tools in a Simplified Chinese Note conversation", async () => {
     const run = runner(async (agent, request) => {
-      expect(request.prompt).toContain("两端都用 ¶ 段落名称");
-      expect(request.prompt).toContain("并引用每个计算输入的出处");
-      expect(request.prompt).toContain("只在用户的要求提到光标位置时才参考它");
+      expect(request.instructions).toContain(
+        "skip read_mind if empty, else read_mind (named) first",
+      );
+      expect(request.prompt).toContain(`Their cursor is in the paragraph that begins: “${FARES}”`);
+      expect(request.prompt).not.toContain("For a local Note edit");
+      expect(request.prompt).not.toContain("write the total, rate or other calculation");
       const { tools } = await agent.listTools();
       expect(tools.find(({ name }) => name === "read_mind")?.description).toContain(
-        "from/to 指定所读范围的两端",
+        "Pass `from`/`to` (¶ names)",
       );
       expect(tools.find(({ name }) => name === "propose_changes")?.description).toContain(
-        "用大纲找到位置，需要时只读该范围",
+        "Change Note with version from read_mind (named) or last propose_changes",
+      );
+      expect(tools.find(({ name }) => name === "create_mind")?.description).toContain(
+        "keep claims faithful to each cited sentence's exact figures, dates and conditions",
       );
       const mindId = mindIdOf(request);
       const { version } = structured<{ version: string }>(
@@ -9578,13 +9584,21 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(request?.instructions).toContain("asks to write into another Note by name");
     expect(request?.instructions).not.toContain("if the request names a different existing Note");
     expect(request?.instructions).toMatch(/summary[\s\S]*propose_changes/i);
-    expect(request?.instructions).toContain("the Note whose mindId the first line gives");
+    expect(request?.instructions).toContain("in any other, they wait for the User");
+    expect(request?.instructions).toContain(
+      "in either case, never change the note whose mindId the first line gives",
+    );
     expect(request?.instructions).toContain("the Note the conversation is in");
     expect(request?.instructions).not.toContain("the note this message names");
     expect(request?.instructions).toContain("¶0+");
     expect(request?.instructions).toMatch(
       /Write into or change a Note only[\s\S]*however it is phrased\. Answer every other request in the conversation and change no Note/i,
     );
+    expect(request?.instructions).toContain(
+      "never replace them with plain Document names or '(Source: …)'",
+    );
+    expect(request?.instructions).toContain("state only what the cited sentences say");
+    expect(request?.instructions).toContain("omit uncited takeaways");
     expect(request?.prompt).toContain(`(mindId: ${empty.id}), the User's request: Summarise`);
     expect(request?.prompt).toContain("bound both ends of the affected range with ¶ names");
     expect(request?.prompt).toContain("write the total, rate or other calculation");

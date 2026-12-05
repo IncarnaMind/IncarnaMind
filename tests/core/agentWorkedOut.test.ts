@@ -285,7 +285,6 @@ describe("an outside agent has a figure worked out by IncarnaMind (#3363)", () =
     expect(proposed).toMatchObject({ status: "applied", found: 2, citations: [] });
 
     const given = await task(agent, mindId);
-    expect(given.how).toContain("use those inputs in working");
     const results = [
       faresWorking(spring, autumn),
       {
