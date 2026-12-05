@@ -140,6 +140,9 @@ export const useAgentsToAsk = (
 ): readonly AgentPairing[] =>
   useAskable((state) => state.byMind[keyOf(mindId, documentId)] ?? NONE);
 
+export const useAgentsByMind = (): Readonly<Record<string, readonly AgentPairing[]>> =>
+  useAskable((state) => state.byMind);
+
 /** As `useAgentsToAsk`, and null until they are first read, so nothing shows that would change. */
 export const useAgentsToAskRead = (
   mindId: string | null,

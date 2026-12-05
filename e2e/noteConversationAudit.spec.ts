@@ -252,6 +252,13 @@ test("plan or key limit keeps draft and offers Settings > AI next to Try again, 
       timeout: 20_000,
     });
     await openNote(window, meetingId);
+    const writtenId = await window.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const minds = await bridge.listMinds();
+      return minds.find((each) => (each.title || each.autoTitle) === "Ferry summary")?.id ?? "";
+    });
+    expect(writtenId).not.toBe("");
+    await expect(window.getByTestId(`agent-note-${writtenId}`)).toHaveCount(0);
     await shot(window, "conv-other-note-en-light-1300");
 
     const otherLineCount = await box.getByTestId("note-ask-other-note").count();
@@ -264,18 +271,24 @@ test("plan or key limit keeps draft and offers Settings > AI next to Try again, 
     await setWindowSize(app, window, 900, 720);
     await setLanguage(window, "zh-CN");
     await runCommand(window, "appearance.switch", "切换到深色");
+    await expect(window.getByTestId(`agent-note-${writtenId}`)).toHaveCount(0);
     await shot(window, "conv-other-note-zh-dark-900");
     const otherLineZh =
       otherLineCount > 0
         ? ((await box.getByTestId("note-ask-other-note").textContent()) ?? "")
         : "";
 
+    await pointAndClick(window, window.getByTestId("sidebar-home"));
+    await expect(window.getByTestId(`agent-note-${writtenId}`)).toBeVisible();
+
     expect(draftAfterLimit, "draft must be kept in the composer after plan limit").toBe(prompt);
-    expect(problemEn).toContain("Claude Code");
-    expect(problemEn.toLowerCase()).toContain("plan");
-    expect(problemEn).toContain("Resets");
-    expect(problemZh).toContain("Claude Code");
-    expect(problemZh).toContain("重置");
+    expect(problemEn).toContain("Your Claude Code plan has reached its limit.");
+    expect(problemEn.match(/Claude Code/g)?.length).toBe(1);
+    expect(problemEn).toMatch(/Resets (at )?/);
+    expect(problemZh).toContain("Claude Code 订阅已达用量上限。");
+    expect(problemZh.match(/Claude Code/g)?.length).toBe(1);
+    expect(problemZh).toContain("将于 ");
+    expect(problemZh).toContain("重置。");
     expect(hasSwitchAiEn, "must offer Settings > AI action next to Try again").toBe(true);
     expect(hasTryAgainEn, "must still offer Try again").toBe(true);
 

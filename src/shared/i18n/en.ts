@@ -10530,11 +10530,11 @@ export const en = {
     "{agent} can’t run here: a path on this computer has characters it can’t use.",
   "noteAsk.problem.no-answer":
     "{agent} didn’t answer on this computer, so nothing was sent. Try again.",
-  "noteAsk.problem.plan-limit":
-    "{agent} stopped: your {agent} plan or API key has reached its limit.",
-  "noteAsk.problem.planLimit.plan": "{agent} stopped: your {agent} plan has reached its limit.",
-  "noteAsk.problem.planLimit.key": "{agent} stopped: your {agent} API key has reached its limit.",
-  "noteAsk.problem.planLimit.resets": "Resets {time}.",
+  "noteAsk.problem.plan-limit": "Your {agent} plan or API key has reached its limit.",
+  "noteAsk.problem.planLimit.plan": "Your {agent} plan has reached its limit.",
+  "noteAsk.problem.planLimit.key": "Your {agent} API key has reached its limit.",
+  "noteAsk.problem.planLimit.resetsAt": "Resets at {time}.",
+  "noteAsk.problem.planLimit.resetsOn": "Resets {time}.",
   "noteAsk.problem.billing":
     "{agent} stopped: the account it signs in with can’t be billed. Check its billing, then try again.",
   "noteAsk.problem.timeout": "{agent} took longer than 15 minutes, so it stopped.",

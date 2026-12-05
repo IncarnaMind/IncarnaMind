@@ -5,7 +5,9 @@ import type { NoteTurnProblem } from "../../../../core/api";
 
 type Translate = ReturnType<typeof useT>;
 
+import { daysAfter } from "../../../../shared/dates";
 import { mindName } from "../../../../shared/naming";
+import { dismissAgentNote } from "../../agentNotes";
 import { undoAsked, useAskedState } from "../../askedChanges";
 import { useAgentsToAsk } from "../../askYourAi";
 import { openClaudeCodeSignIn } from "../../claudeCodeInstall";
@@ -53,7 +55,10 @@ const elsewhereOf = (ask: NoteAsk, mindId: string) => ({
   waiting: ask.waiting.filter((each) => each.mindId !== mindId),
 });
 
-const openNote = (mindId: string) => useAppStore.getState().openMind(mindId);
+const openNote = (mindId: string) => {
+  dismissAgentNote(mindId);
+  useAppStore.getState().openMind(mindId);
+};
 
 /** A sentence of the line, with the Note it names as a button that opens it. */
 function Naming({
@@ -413,9 +418,14 @@ export function FailureLine({
         : t("noteAsk.problem.plan-limit", { agent: ask.agent });
   const resetSuffix =
     planLimit && ask.limit?.resetsAt && !Number.isNaN(Date.parse(ask.limit.resetsAt))
-      ? `${language === "zh-CN" ? "" : " "}${t("noteAsk.problem.planLimit.resets", {
-          time: formatResetTime(ask.limit.resetsAt, language),
-        })}`
+      ? `${language === "zh-CN" ? "" : " "}${t(
+          daysAfter(ask.limit.resetsAt) === 0
+            ? "noteAsk.problem.planLimit.resetsAt"
+            : "noteAsk.problem.planLimit.resetsOn",
+          {
+            time: formatResetTime(ask.limit.resetsAt, language),
+          },
+        )}`
       : "";
   return (
     <ProblemLine

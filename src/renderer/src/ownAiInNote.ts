@@ -31,6 +31,7 @@ import {
   agentsToAsk,
   askFirstAgent,
   ownAiRunsHereNow,
+  useAgentsByMind,
   useAgentsToAsk,
   useOwnAiRunsHere,
 } from "./askYourAi";
@@ -421,6 +422,40 @@ export function useActiveConversation(mindId: string): {
         state.pendingByPairing[mindId]),
   );
   return { pairing, conversationId, seeded, ask };
+}
+
+const EMPTY_NOTE_IDS: ReadonlySet<string> = new Set();
+
+/**
+ * Note ids whose latest write or edit is currently shown by an open Note's composer line, so the
+ * sidebar status does not repeat the same event while that Note is open.
+ */
+export function useComposerShownNoteIds(): ReadonlySet<string> {
+  const layout = useAppStore((state) => state.layout);
+  const hidden = useHiddenForOwnAi();
+  const runsHere = useOwnAiRunsHere();
+  const byMind = useAgentsByMind();
+  const activeByPairing = useNoteColumns((state) => state.activeByPairing);
+  const byConversation = useNoteAsks((state) => state.byConversation);
+  if (!hidden || !layout) return EMPTY_NOTE_IDS;
+  let shown: Set<string> | null = null;
+  for (const group of layout.groups) {
+    const active = group.tabs.find((tab) => tab.id === group.activeTabId);
+    if (active?.item.kind !== "mind") continue;
+    const agent = (byMind[active.item.mindId] ?? []).find((each) =>
+      runsInBackground(each, runsHere),
+    );
+    if (!agent) continue;
+    const conversationId = activeByPairing[agent.id];
+    if (!conversationId) continue;
+    const ask = byConversation[conversationId];
+    if (!ask || (ask.state !== "landed" && ask.state !== "stopped")) continue;
+    shown ??= new Set();
+    for (const made of ask.made) shown.add(made.mindId);
+    for (const wait of ask.waiting) shown.add(wait.mindId);
+    if (ask.changed > 0 && ask.mindId) shown.add(ask.mindId);
+  }
+  return shown ?? EMPTY_NOTE_IDS;
 }
 
 const putConversation = (conversationId: string, ask: NoteAsk | null) =>
