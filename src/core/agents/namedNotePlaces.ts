@@ -511,20 +511,31 @@ export function namedUnitsOf(
   return units;
 }
 
-export function parseParagraphName(raw: unknown, field: "from" | "to", t: Say): number {
+export function resolveReadBoundary(
+  note: NamedNote,
+  raw: unknown,
+  field: "from" | "to",
+  t: Say,
+): number | undefined {
+  if (raw === undefined) return undefined;
   if (typeof raw !== "string") {
     throw new AgentRefusedError("invalid", t("agents.mind.paragraphName", { field }));
   }
   const trimmed = raw.trim();
-  const match = /^¶?(\d+)[✓✗]?$/.exec(trimmed);
-  if (!match?.[1] || trimmed.length > 24) {
-    throw new AgentRefusedError("invalid", t("agents.mind.paragraphName", { field }));
+  const match = trimmed.length <= 24 ? /^¶?(\d+)[✓✗]?$/.exec(trimmed) : null;
+  if (match?.[1] !== undefined) {
+    const value = Number(match[1]);
+    if (Number.isSafeInteger(value)) return value;
   }
-  const value = Number(match[1]);
-  if (!Number.isSafeInteger(value)) {
-    throw new AgentRefusedError("invalid", t("agents.mind.paragraphName", { field }));
-  }
-  return value;
+  const [heading, duplicate] = note.paragraphs.filter(
+    (paragraph) =>
+      paragraph.heading &&
+      !paragraph.gone &&
+      paragraph.yours !== "removed" &&
+      paragraph.text.trim() === trimmed,
+  );
+  if (heading && !duplicate) return Number(heading.name.slice(1));
+  throw new AgentRefusedError("invalid", t("agents.mind.paragraphName", { field }));
 }
 
 export interface NamedPageResult {

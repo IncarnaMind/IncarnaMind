@@ -13873,6 +13873,12 @@ export interface NoteSelectionBlock {
   after: string;
 }
 
+/** Structured fix request from "Ask your AI to fix", gated in the core against the pairing (#4059). */
+export interface NoteFixRequest {
+  sentences: AskedSentence[];
+  language: Language;
+}
+
 /** A request the User typed at the foot of a Note, for their own command-line AI (ADR-0034). */
 export interface NoteRequestInput {
   mindId: string;
@@ -13896,6 +13902,8 @@ export interface NoteRequestInput {
   intoRunning?: boolean;
   /** Permission mode chosen on a blank conversation before its first turn (#3731). */
   mode?: NoteMode;
+  /** Optional explicit Document/Folder selection asked about in this request (#3977). */
+  scope?: SearchScope;
   /**
    * The asking window's own id: that window applies the request's changes in the Note asked from
    * once it ends, and every other window draws them as written meanwhile (#3901).
@@ -13903,6 +13911,8 @@ export interface NoteRequestInput {
   clientId?: string;
   /** True when the request came from "Ask your AI to fix" on a check result (#4048). */
   fixAsk?: boolean;
+  /** Structured fix sentences gated against the resolved pairing's reach and Folder walls (#4059). */
+  fix?: NoteFixRequest;
 }
 
 /**
@@ -14114,12 +14124,65 @@ export interface NoteTurn {
   noteChanges?: NoteTurnChange[];
   /** Its AI ended it at a question it was told no to: what it asked didn't run (#3653). */
   endedAtAsk?: true;
+  /** Persisted steps of the run, in order, so closing or restarting keeps them (#3977). */
+  steps?: NoteStep[];
+  /** Active working time in milliseconds (excluding time waiting on User questions), or null before #3977. */
+  workedMs?: number | null;
+  /** True Document reading count and per-Document breakdown for this turn (#3977). */
+  reading?: NoteTurnReading | null;
   pairingId?: string;
   client?: AgentClientId;
   agent?: string;
   limit?: NoteTurnLimit;
   versions?: { found: string; lowest: string };
   seenAt?: string | null;
+}
+
+/** How one Document in a turn's reading summary was handled (#3977). */
+export interface NoteReadDocument {
+  documentId: string;
+  name: string;
+  state: "read" | "earlier" | "partial" | "searched" | "untouched";
+  /** Present when the Document was read (whole or in part) through `run_analysis` code rather than Passages. */
+  via?: "code";
+}
+
+/** One unreadable Document in an asked-about set, excluded from `total` and named on press (#3977). */
+export interface NoteUnreadableDocument {
+  documentId: string;
+  name: string;
+  reason: "processing" | "failed" | "no-text";
+}
+
+/** True count of Documents read in full vs searched or untouched during one Note-conversation turn (#3977). */
+export interface NoteTurnReading {
+  /** "scope": app-known Note/Folder/selection set; "declared": Tool-declared set; "open": no bounded set. */
+  kind: "scope" | "declared" | "open";
+  /** Live readable Documents in the asked-about set at run end; null when `kind === "open"`. */
+  total: number | null;
+  /**
+   * Single conversation-session count (`readThisTurn + readEarlier`): Documents of the set read in
+   * full in this conversation's current uncompacted session at their current content hash.
+   */
+  read: number;
+  /** Documents of the set read in full during this turn. */
+  readThisTurn: number;
+  /** Documents of the set read in full in an earlier uncompacted turn (same contentHash). */
+  readEarlier: number;
+  /** Documents of the set read only in part (neither read in full this turn nor earlier). */
+  partial: number;
+  /** Documents of the set matched by search only (neither read in full nor read in part). */
+  searched: number;
+  /** Documents in the asked-about set never opened or searched (`0` when `kind === "open"`). */
+  untouched: number;
+  /** True when `search` ran during this turn. */
+  searchedSet: boolean;
+  /** Per-Document breakdown so a press names unread ones even after a restart. */
+  documents: NoteReadDocument[];
+  /** Live Documents outside a bounded set read during this turn (never counted in `read` or `total`). */
+  alsoRead?: NoteReadDocument[];
+  /** Unreadable Documents in a bounded set (excluded from `total`, named on press). */
+  unreadable?: NoteUnreadableDocument[];
 }
 
 export interface NoteUnseenTurn {
@@ -14345,6 +14408,10 @@ export interface NoteTurnEvent {
   citations: NoteCitation[];
   /** Persisted check document for this reply once checked; null until checked (#3889). */
   checkDoc: Uint8Array | null;
+  /** Active working time in milliseconds once the turn ends (#3977). */
+  workedMs?: number;
+  /** True Document reading count and breakdown once the turn ends (#3977). */
+  reading?: NoteTurnReading | null;
 }
 
 /**

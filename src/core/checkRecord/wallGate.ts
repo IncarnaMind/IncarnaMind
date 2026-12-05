@@ -1,5 +1,6 @@
 /**
- * Shared wall-gating primitives for check records, `check_mind`, and handed-file checks (#4050).
+ * Shared wall-gating primitives for check records, Word exports, shared pages, `check_mind`,
+ * clipboard copies and handed-file checks (#4050, #4059).
  * Memoizes `keptInside` per call and skips scanning live Documents when `hasWall` already settles
  * whether any kept-inside Folder exists outside the Note.
  */
@@ -7,6 +8,8 @@
 import type * as Y from "yjs";
 import { checkReadOf } from "../../shared/checkRead";
 import { liveDocumentOf } from "../../shared/citations";
+import { partCitations, restsOnPassage } from "../../shared/claimParts";
+import { partQuotes } from "../../shared/claimReason";
 import { isLibraryDocumentId } from "../../shared/libraryFacts";
 import type { Translate } from "../../shared/locations";
 import type { SourceDocument } from "../../shared/sources";
@@ -17,6 +20,7 @@ import type {
   ClaimCheckFailure,
   ClaimCheckPart,
   FigureScheduleRow,
+  RecordCiteResult,
 } from "../api";
 
 /**
@@ -50,6 +54,38 @@ export interface WallCheckOutcome {
   walledFolder: string | null;
   outsideReach: boolean;
   goneUnderWall: boolean;
+}
+
+export const isWallBlocked = (outcome: WallCheckOutcome): boolean =>
+  outcome.walledFolder !== null || outcome.outsideReach || outcome.goneUnderWall;
+
+export interface PassageCandidate {
+  citation: Partial<CitationAttributes>;
+  wholePassage: boolean;
+}
+
+export interface GatedCitation {
+  own: WallCheckOutcome & { hasIdentity: boolean };
+  ownBlocked: boolean;
+  verdict: string | null;
+}
+
+export interface SentenceMarkWall {
+  solePart: ClaimCheckPart | null;
+  unproven: boolean;
+  checkLevelExtraRefs: ExtraReadRef[];
+  markExtraRefs: ExtraReadRef[];
+  walledFolders: Set<string>;
+  candidatesBlocked: boolean;
+  hasOutsideReach: boolean;
+  hasGoneUnderWall: boolean;
+  withholdReason: boolean;
+}
+
+export interface GatedRecordCite {
+  walledFolder: string | null;
+  withheld: boolean;
+  candidates: { id: string; name: string }[];
 }
 
 export interface WallGate {
@@ -264,6 +300,140 @@ export function evaluateWall(
   return { walledFolders, candidatesBlocked, hasOutsideReach, hasGoneUnderWall };
 }
 
+export function canShowPassage(
+  citation: Partial<CitationAttributes>,
+  gate: WallGate,
+  staleForReach = false,
+): boolean {
+  if (staleForReach) return false;
+  const checked = gate.checkCitation(citation);
+  if (isWallBlocked(checked)) return false;
+  return checked.hasIdentity;
+}
+
+export function gateCitation(citation: Partial<CitationAttributes>, gate: WallGate): GatedCitation {
+  const own = gate.checkCitation(citation);
+  const ownBlocked = isWallBlocked(own);
+  if (ownBlocked) return { own, ownBlocked: true, verdict: null };
+  const verdict = citation.verdict ?? null;
+  if (verdict === null) return { own, ownBlocked: false, verdict: null };
+  const batchDocs = citation.verdictDocuments;
+  if (batchDocs && batchDocs.length > 0) {
+    const blocked = batchDocs.some((id) => isWallBlocked(gate.checkId(id)));
+    return { own, ownBlocked: false, verdict: blocked ? null : verdict };
+  }
+  return { own, ownBlocked: false, verdict: gate.seesAllDocuments ? verdict : null };
+}
+
+export function candidatesOfPart(part: ClaimCheckPart): PassageCandidate[] {
+  const wholePassage = part.restsOnPassage === true;
+  const candidates: PassageCandidate[] = [];
+  for (const citation of partQuotes(part)) candidates.push({ citation, wholePassage });
+  if (part.unsupported?.quoted) {
+    candidates.push({ citation: part.unsupported.quoted, wholePassage });
+  }
+  for (const citation of partCitations(part)) {
+    candidates.push({ citation, wholePassage: false });
+  }
+  for (const choice of part.correction?.choices ?? []) {
+    candidates.push({ citation: choice.evidence, wholePassage: false });
+  }
+  return candidates;
+}
+
+export function soleCandidates(
+  check: ClaimCheckAttributes,
+  solePart: ClaimCheckPart | null,
+): PassageCandidate[] {
+  const wholePassage = restsOnPassage(check) || solePart?.restsOnPassage === true;
+  const candidates: PassageCandidate[] = [];
+  if (check.evidence) candidates.push({ citation: check.evidence, wholePassage });
+  if (check.unsupported?.quoted) {
+    candidates.push({ citation: check.unsupported.quoted, wholePassage });
+  }
+  if (solePart) candidates.push(...candidatesOfPart(solePart));
+  for (const choice of check.correction?.choices ?? []) {
+    candidates.push({ citation: choice.evidence, wholePassage: false });
+  }
+  for (const input of check.calculation?.figure.inputs ?? []) {
+    candidates.push({ citation: input.citation, wholePassage: false });
+    if (input.unitStatement) {
+      candidates.push({ citation: input.unitStatement.citation, wholePassage: false });
+    }
+  }
+  return candidates;
+}
+
+export function evaluateSentenceMarkWall(
+  doc: Y.Doc | null | undefined,
+  check: ClaimCheckAttributes,
+  gate: WallGate,
+  fixedNoReading = false,
+): SentenceMarkWall {
+  const solePart = check.parts?.length === 1 ? (check.parts[0] ?? null) : null;
+  const reportedOutside = isReportedOutside(check);
+  const reportedReadIds =
+    reportedOutside && !fixedNoReading ? checkReadOf(doc, check.request) : null;
+  const outsideReadRefs: ExtraReadRef[] =
+    reportedReadIds !== null ? reportedReadIds.map((id) => ({ id })) : [];
+  const outsideUnproven =
+    reportedOutside && !fixedNoReading && reportedReadIds === null && !gate.seesAllDocuments;
+  const fromAnswerUnproven =
+    check.fromAnswer !== undefined &&
+    check.readBeyondEvidence === undefined &&
+    !gate.seesAllDocuments;
+  const unproven = outsideUnproven || fromAnswerUnproven;
+  const checkLevelExtraRefs: ExtraReadRef[] = [...checkLevelReadRefs(check), ...outsideReadRefs];
+  const markExtraRefs: ExtraReadRef[] = [
+    ...(check.parts ?? []).flatMap((part) => extraReadRefs(part)),
+    ...checkLevelExtraRefs,
+  ];
+  const allMarkCandidates = [
+    ...soleCandidates(check, solePart),
+    ...(check.parts ?? []).flatMap(candidatesOfPart),
+  ];
+  const markWall = evaluateWall(allMarkCandidates, gate, markExtraRefs);
+  const withholdReason =
+    markWall.walledFolders.size > 0 ||
+    markWall.hasOutsideReach ||
+    markWall.hasGoneUnderWall ||
+    unproven;
+  return {
+    solePart,
+    unproven,
+    checkLevelExtraRefs,
+    markExtraRefs,
+    ...markWall,
+    withholdReason,
+  };
+}
+
+export function gateRecordCite(
+  cite: RecordCiteResult,
+  gate: WallGate,
+  documents: readonly SourceDocument[],
+): GatedRecordCite {
+  const citeId =
+    typeof cite.documentId === "string" &&
+    cite.documentId !== "" &&
+    !isLibraryDocumentId(cite.documentId)
+      ? cite.documentId
+      : null;
+  const citeOutcome = citeId !== null ? gate.checkId(citeId) : null;
+  const walledFolder = citeOutcome?.walledFolder ?? null;
+  const withheld = citeOutcome !== null && isWallBlocked(citeOutcome);
+  const candidates = (cite.candidates ?? [])
+    .filter((candidate) => {
+      if (isLibraryDocumentId(candidate.id)) return true;
+      return !isWallBlocked(gate.checkId(candidate.id));
+    })
+    .map((candidate) => ({
+      id: candidate.id,
+      name: documents.find((each) => each.id === candidate.id)?.name ?? candidate.name,
+    }));
+  return { walledFolder, withheld, candidates };
+}
+
 /**
  * Under a wall, a Contradicted mark whose shown evidence is visible says only what that visible
  * Passage says (its verbatim quote), with no judge free text and no correction wording (#4050).
@@ -373,6 +543,12 @@ export function gateFigureScheduleRow(
     push(input.citation);
     push(input.unitStatement?.citation);
   }
+  const workbook = row.calculated?.figure.workbook;
+  if (workbook) {
+    push(workbook.cell.input?.citation);
+    push(workbook.cell.input?.unitStatement?.citation);
+    push(workbook.text?.citation);
+  }
   for (const proof of row.sourceFooting ?? []) {
     for (const input of proof.inputs) {
       push(input.citation);
@@ -409,7 +585,10 @@ export function gateFigureScheduleRow(
     reason: null,
     analysisRecord: undefined,
     calculated: row.calculated
-      ? { ...row.calculated, figure: { ...row.calculated.figure, inputs: [] } }
+      ? {
+          ...row.calculated,
+          figure: { ...row.calculated.figure, inputs: [], workbook: undefined },
+        }
       : null,
     withheldDocument,
   };

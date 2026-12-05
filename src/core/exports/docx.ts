@@ -1176,6 +1176,7 @@ export class DocxWriter {
     // others refer to, nor one that refers to another.
     const subject = {
       documentId: work.documentId,
+      documentName: work.documentName ?? null,
       contentHash: work.contentHash ?? null,
       location: work.location,
       unverified: citation.unverified,

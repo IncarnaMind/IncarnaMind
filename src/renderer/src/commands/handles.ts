@@ -28,8 +28,50 @@ export const citationHandle: Handle<{
   here(): CommandContext["here"];
 }> = { current: null };
 
-/** The open Mind's find bar: what "Find next" and "Find previous" do. */
-export const findHandle: Handle<{ next(): void; previous(): void }> = { current: null };
+/** An open Find bar (in a Note or a Document viewer): what "Find next" and "Find previous" do. */
+export interface FindActions {
+  next(): void;
+  previous(): void;
+  /** Whether `element` is inside this Find bar (needed for portaled Note Find bars). */
+  contains?(element: Element | null): boolean;
+}
+
+const findHandles = new Map<string, FindActions>();
+
+/** Registers an open Find bar under its tab id so side-by-side Find bars never overwrite each other. */
+export function useFindHandle(tabId: string | null | undefined, value: FindActions): void {
+  useEffect(() => {
+    const key = tabId ?? "__default__";
+    findHandles.set(key, value);
+    return () => {
+      if (findHandles.get(key) === value) findHandles.delete(key);
+    };
+  }, [tabId, value]);
+}
+
+/**
+ * The Find bar that ⌘G / ⇧⌘G acts on: whichever Find bar currently holds focus, else the focused
+ * tab's own Find bar (never a neighbour pane's). With `any` (e.g. from ⌘K), falls back to any open bar.
+ */
+export function findHandleInUse(
+  layout: Pick<WindowLayout, "groups" | "focusedGroupId"> | null,
+  { any = false }: { any?: boolean } = {},
+): FindActions | null {
+  const activeElement = typeof document !== "undefined" ? document.activeElement : null;
+  if (activeElement) {
+    for (const actions of findHandles.values()) {
+      if (actions.contains?.(activeElement)) return actions;
+    }
+  }
+  if (layout) {
+    const focused = layout.groups.find((group) => group.id === layout.focusedGroupId);
+    const active = focused?.activeTabId ? (findHandles.get(focused.activeTabId) ?? null) : null;
+    if (active) return active;
+    if (!any) return null;
+    return handleInUse(findHandles, layout);
+  }
+  return findHandles.get("__default__") ?? [...findHandles.values()].at(-1) ?? null;
+}
 
 /**
  * The command palette is open, or opening: its dialog takes the page's selection a frame after
@@ -140,6 +182,8 @@ interface ViewerActions {
   deckAsk: { focus(): void };
   /** Waiting AI deck proposals in an open deck (#149 part 2). */
   deckProposal: { confirm?: () => void; reject(): void };
+  /** Find in Document inside a PDF viewer. */
+  find: { open(): void };
 }
 
 const viewerActions: { [K in keyof ViewerActions]: Map<string, ViewerActions[K]> } = {
@@ -151,6 +195,7 @@ const viewerActions: { [K in keyof ViewerActions]: Map<string, ViewerActions[K]>
   quoteSteps: new Map(),
   deckAsk: new Map(),
   deckProposal: new Map(),
+  find: new Map(),
 };
 
 /** The tab a viewer is drawn in: what the handle it lends the commands is filed under. */
@@ -200,6 +245,18 @@ export function viewerHandleInUse<K extends keyof ViewerActions>(
   layout: Pick<WindowLayout, "groups" | "focusedGroupId"> | null,
 ): ViewerActions[K] | null {
   return handleInUse(viewerActions[kind] as Map<string, ViewerActions[K]>, layout);
+}
+
+/** The focused group's active viewer handle, or null if the focused tab is not that viewer. */
+export function activeViewerHandle<K extends keyof ViewerActions>(
+  kind: K,
+  layout: Pick<WindowLayout, "groups" | "focusedGroupId"> | null,
+): ViewerActions[K] | null {
+  if (!layout) return null;
+  const focused = layout.groups.find((group) => group.id === layout.focusedGroupId);
+  if (!focused?.activeTabId) return null;
+  const actions = viewerActions[kind] as Map<string, ViewerActions[K]>;
+  return actions.get(focused.activeTabId) ?? null;
 }
 
 /**

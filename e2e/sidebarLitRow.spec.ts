@@ -9,6 +9,7 @@ import {
   createDataFolder,
   dismissChatSetup,
   launchApp,
+  motionSettled,
   nameMind,
   newMind,
   pointAndClick,
@@ -91,6 +92,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await litAre(window, ["Alpha"]);
     await pointAndClick(window, documentRow(window, "Currents"));
     await litAre(window, ["Currents"]);
+    await window.getByTestId("sidebar-toggle").click();
     await pointAndClick(window, mindRow(window, "Alpha"));
     await litAre(window, ["Alpha"]);
     await pointAndClick(window, window.getByTestId("document-tab").filter({ hasText: "Currents" }));
@@ -176,6 +178,10 @@ for (const language of ["en", "zh-CN"] as const) {
     await litAre(window, ["Alpha"]);
     await pointAndClick(window, mindRow(window, "Alpha"));
     await litAre(window, ["Alpha"]);
+    if (await window.getByTestId("sidebar-panel").getAttribute("data-hidden")) {
+      await window.getByTestId("sidebar-toggle").click();
+      await motionSettled(window);
+    }
     await pointAndClick(
       window,
       window.getByRole("button", { name: language === "en" ? "Settings" : "设置", exact: true }),
@@ -216,6 +222,10 @@ for (const language of ["en", "zh-CN"] as const) {
     await pointAndClick(window, mindRow(window, "Alpha"));
 
     // Two groups, the Document's beside the Mind: the lit row is the focused group's shown one.
+    if (await window.getByTestId("sidebar-panel").getAttribute("data-hidden")) {
+      await window.getByTestId("sidebar-toggle").click();
+      await motionSettled(window);
+    }
     const groups = window.getByTestId("tab-group");
     await pointAndClick(window, mindRow(window, "Gamma"));
     await expect(groups).toHaveCount(2);

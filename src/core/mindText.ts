@@ -444,6 +444,14 @@ export interface ReadOptions {
   leavesApp?: boolean;
   /** The footnote for a Citation, from its node's attributes. */
   footnote(attributes: Record<string, unknown>): Footnote;
+  /** Optional wall-gated replacement for a Citation's `CitedWork` metadata (#4059). */
+  citedWork?(attributes: Record<string, unknown>): CitedWork;
+  /**
+   * Optional wall-gated replacement for a footnote tied to a walled Citation or walled workbook
+   * text figure: non-null replaces the entire footnote body with that label while preserving
+   * sequential footnote numbering (#4059).
+   */
+  withheldFootnote?(element: Y.XmlElement): string | null;
   /**
    * Drop the space the editor keeps before a Citation, or the User left before
    * a footnote, so that a footnote's number goes right after the word it
@@ -465,6 +473,8 @@ export interface ReadOptions {
   comparisonText?(key: MessageKey, params?: MessageParams): string;
   /** Whether a Document was deleted: its comparison table row says its source was removed. */
   documentRemoved?(documentId: string): boolean;
+  /** Optional wall-gated replacement for a comparison row's Document column name (#4059); undefined keeps the row's normal name. */
+  comparisonRowName?(documentId: string): string | undefined;
   /**
    * Whether a comparison table's hidden columns are read. An export leaves
    * them out, as the file is for someone who shouldn't see them; every other
@@ -626,6 +636,11 @@ export function readBlock(element: Y.XmlElement, options: ReadOptions): Block[] 
   return change ? withChange(readBlockElement(element, options), change) : [];
 }
 
+export interface PlainTextOptions {
+  /** Optional wall-gated text for a `CALCULATED_FIGURE_NODE` (#4059). */
+  figureText?(element: Y.XmlElement): string;
+}
+
 const hasTextChild = (children: readonly unknown[]): boolean =>
   children.some(
     (child) =>
@@ -634,12 +649,12 @@ const hasTextChild = (children: readonly unknown[]): boolean =>
   );
 
 /** The first stretch of text in an element: a list's first item, not all its items run together. */
-function firstText(element: Y.XmlElement): string {
+function firstText(element: Y.XmlElement, options?: PlainTextOptions): string {
   const children = element.toArray();
-  if (hasTextChild(children)) return plainText(element);
+  if (hasTextChild(children)) return plainText(element, false, options);
   for (const child of children) {
     if (!(child instanceof Y.XmlElement)) continue;
-    const text = firstText(child);
+    const text = firstText(child, options);
     if (text.trim() !== "") return text;
   }
   return "";
@@ -651,7 +666,7 @@ function firstText(element: Y.XmlElement): string {
  * which the Blocks it wrote remember as their origin (#1174).
  * An Answer's text, or a comparison table's, is not the User's, so it isn't read.
  */
-export function firstLineOf(blocks: Y.XmlFragment): string {
+export function firstLineOf(blocks: Y.XmlFragment, options?: PlainTextOptions): string {
   for (const block of blocks.toArray()) {
     if (
       !(block instanceof Y.XmlElement) ||
@@ -660,7 +675,7 @@ export function firstLineOf(blocks: Y.XmlFragment): string {
     ) {
       continue;
     }
-    const written = cutTitle(firstText(block));
+    const written = cutTitle(firstText(block, options));
     if (written !== "") return written;
   }
   return "";
@@ -1053,14 +1068,18 @@ export function readComparisonTable(table: Y.XmlElement, options: ReadOptions): 
     if (!(row instanceof Y.XmlElement) || row.nodeName !== COMPARISON_ROW_NODE) continue;
     const name = stringAttribute(row, "documentName");
     const documentId = stringAttribute(row, "documentId");
-    const removed = options.documentRemoved?.(documentId) ?? false;
+    const gatedName = options.comparisonRowName?.(documentId);
+    const removed =
+      documentId !== "" &&
+      gatedName === undefined &&
+      (options.documentRemoved?.(documentId) ?? false);
     const cells = new Map<string, Y.XmlElement>();
     for (const each of row.toArray()) {
       if (each instanceof Y.XmlElement) cells.set(stringAttribute(each, "questionId"), each);
     }
     rows.push({
       documentId,
-      name: removed ? say("comparison.row.removed", { name }) : name,
+      name: gatedName ?? (removed ? say("comparison.row.removed", { name }) : name),
       cells: questions.map((question): ComparisonCellReading => {
         const element = cells.get(question.id);
         if (!element) return { kind: "empty" };
@@ -1226,7 +1245,7 @@ function readChartBlock(element: Y.XmlElement, options: ReadOptions): Block {
     return {
       kind: "citation",
       footnote: options.footnote(attributes),
-      work: citedWork(attributes),
+      work: options.citedWork ? options.citedWork(attributes) : citedWork(attributes),
     };
   });
   const read = { kind: "chart", chart, table, sources, uncited, calculated } as const;
@@ -1388,7 +1407,7 @@ function readInlineElement(
   switch (child.nodeName) {
     case CALCULATED_FIGURE_NODE: {
       const attributes = readCalculatedFigureAttributes(child.getAttributes());
-      if (attributes) add(readFigure(attributes, child.doc));
+      if (attributes) add(readFigure(attributes, child.doc, options));
       break;
     }
     case ANALYSIS_TABLE_NODE: {
@@ -1451,14 +1470,15 @@ function readInlineElement(
       add({
         kind: "citation",
         footnote: options.footnote(attributes),
-        work: citedWork(attributes),
+        work: options.citedWork ? options.citedWork(attributes) : citedWork(attributes),
       });
       break;
     }
     case FOOTNOTE_NODE: {
+      const withheld = options.withheldFootnote?.(child) ?? null;
       // A footnote in a footnote, which the editor never makes, is read as its text.
       if (inFootnote) {
-        const text = plainText(child, true);
+        const text = withheld ?? plainText(child, true);
         if (text) add({ kind: "text", text, marks: NO_MARKS });
         break;
       }
@@ -1466,7 +1486,10 @@ function readInlineElement(
       const endnote = (child.getAttributes() as Record<string, unknown>).endnote === true;
       add({
         kind: "footnote",
-        content: readInline(child.toArray(), options, true),
+        content:
+          withheld !== null
+            ? [{ kind: "text", text: withheld, marks: NO_MARKS }]
+            : readInline(child.toArray(), options, true),
         ...(endnote && { endnote: endnoteNumbering(child) }),
       });
       break;
@@ -1485,7 +1508,11 @@ function readInlineElement(
   }
 }
 
-function readFigure(attributes: CalculatedFigureAttributes, doc: Y.Doc | null): Inline {
+function readFigure(
+  attributes: CalculatedFigureAttributes,
+  doc: Y.Doc | null,
+  options: ReadOptions,
+): Inline {
   const { figure } = attributes;
   const sources = calculatedSources(attributes, doc);
   // A figure that names an Analysis whose record the Note no longer keeps reads as its value, and
@@ -1495,17 +1522,20 @@ function readFigure(attributes: CalculatedFigureAttributes, doc: Y.Doc | null): 
   return {
     kind: "figure",
     figure,
-    sources: labelledCitations(sources).map(({ label, citation }) => ({
-      label,
-      citation,
-      work: citedWork({ ...citation }),
-    })),
+    sources: labelledCitations(sources).map(({ label, citation }) => {
+      const raw = { ...citation } as Record<string, unknown>;
+      return {
+        label,
+        citation,
+        work: options.citedWork ? options.citedWork(raw) : citedWork(raw),
+      };
+    }),
     analysis: sources.analysis?.title ?? null,
   };
 }
 
 /** What a citation style needs of a Citation: its Document, its Location and the version quoted. */
-function citedWork(attributes: Record<string, unknown>): CitedWork {
+export function citedWork(attributes: Record<string, unknown>): CitedWork {
   const text = (value: unknown) => (typeof value === "string" && value !== "" ? value : null);
   return {
     documentId: text(attributes.documentId),
@@ -1624,7 +1654,11 @@ export const mindTextLanguage = (blocks: Y.XmlFragment): TextLanguage | null =>
  * All the text in an element, without marks or structure. A footnote's text
  * isn't part of the line its marker is in, so it is left out, unless `footnotes`.
  */
-export function plainText(element: Y.XmlElement | Y.XmlText, footnotes = false): string {
+export function plainText(
+  element: Y.XmlElement | Y.XmlText,
+  footnotes = false,
+  options?: PlainTextOptions,
+): string {
   if (element instanceof Y.XmlText) {
     return (element.toDelta() as Run[])
       .map((run) =>
@@ -1635,7 +1669,11 @@ export function plainText(element: Y.XmlElement | Y.XmlText, footnotes = false):
       .join("");
   }
   if (!footnotes && element.nodeName === FOOTNOTE_NODE) return "";
-  if (element.nodeName === CALCULATED_FIGURE_NODE) return figureShownText(element.getAttributes());
+  if (element.nodeName === CALCULATED_FIGURE_NODE) {
+    return options?.figureText
+      ? options.figureText(element)
+      : figureShownText(element.getAttributes());
+  }
   if (element.nodeName === WORD_ATOM_NODE || element.nodeName === WORD_BLOCK_NODE) {
     return wordAtomText(readWordAtom(element.getAttributes() as Record<string, unknown>));
   }
@@ -1645,7 +1683,7 @@ export function plainText(element: Y.XmlElement | Y.XmlText, footnotes = false):
     .toArray()
     .map((child) =>
       child instanceof Y.XmlText || (child instanceof Y.XmlElement && !proposedOnly(child))
-        ? plainText(child, footnotes)
+        ? plainText(child, footnotes, options)
         : "",
     )
     .join("");

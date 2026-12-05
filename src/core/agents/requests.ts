@@ -6,7 +6,7 @@
  * requests made before either is sent each reach the agent once; read, it stays in that agent's
  * activity list. On this device only, as the pairings are.
  */
-import type { AgentRequest } from "../api";
+import { type AgentRequest, ASK_VERDICTS, type AskedSentence } from "../api";
 import { isRecord } from "../errors";
 import type { Database } from "../storage";
 
@@ -40,6 +40,13 @@ export interface RequestPaged {
   sel?: [number, number];
 }
 
+/** A fix quote embedded in `agent_requests.text` so `read_request` can re-gate it at delivery (#4059). */
+export interface RequestFixQuote {
+  start: number;
+  end: number;
+  sentence: AskedSentence;
+}
+
 export interface RequestNamed {
   organize?: "loose" | "selected" | "folder";
   open: string[];
@@ -51,6 +58,8 @@ export interface RequestNamed {
   selectionStart?: number;
   /** Present once page 1 overflowed so continuation pages derive from SQLite with no memory map (#3941). */
   paged?: RequestPaged;
+  /** Embedded fix-quote spans re-evaluated against live walls and reach on `read_request` (#4059). */
+  fixQuotes?: RequestFixQuote[];
 }
 
 /** A request as IncarnaMind keeps it, with the name its line gave (a Note's, else a Document's) and the text the agent reads. */
@@ -124,11 +133,55 @@ function pagedOf(value: unknown): RequestPaged | undefined {
   };
 }
 
+function fixQuotesOf(value: unknown): RequestFixQuote[] | undefined {
+  if (!Array.isArray(value) || value.length === 0) return undefined;
+  const out: RequestFixQuote[] = [];
+  for (const item of value) {
+    if (!isRecord(item) || !isRecord(item.sentence)) continue;
+    const rawSentence = item.sentence;
+    const start = item.start;
+    const end = item.end;
+    if (
+      typeof start !== "number" ||
+      typeof end !== "number" ||
+      !Number.isInteger(start) ||
+      !Number.isInteger(end) ||
+      start < 0 ||
+      end <= start
+    ) {
+      continue;
+    }
+    const verdict = ASK_VERDICTS.find((candidate) => candidate === rawSentence.verdict);
+    const sentence = typeof rawSentence.sentence === "string" ? rawSentence.sentence.trim() : "";
+    if (!verdict || sentence === "") continue;
+    const checkId =
+      typeof rawSentence.checkId === "string" && rawSentence.checkId !== ""
+        ? rawSentence.checkId
+        : undefined;
+    const quote =
+      typeof rawSentence.quote === "string" && rawSentence.quote.trim() !== ""
+        ? rawSentence.quote
+        : undefined;
+    out.push({
+      start,
+      end,
+      sentence: {
+        sentence,
+        verdict,
+        ...(checkId !== undefined && { checkId }),
+        ...(quote !== undefined && { quote }),
+      },
+    });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 function namedOf(json: string | null): RequestNamed | null {
   if (json === null) return null;
   try {
     const value: unknown = JSON.parse(json);
     const paged = isRecord(value) ? pagedOf(value.paged) : undefined;
+    const fixQuotes = isRecord(value) ? fixQuotesOf(value.fixQuotes) : undefined;
     return isRecord(value)
       ? {
           ...((value.organize === "loose" ||
@@ -144,6 +197,7 @@ function namedOf(json: string | null): RequestNamed | null {
             Number.isInteger(value.selectionStart) &&
             value.selectionStart >= 0 && { selectionStart: value.selectionStart }),
           ...(paged && { paged }),
+          ...(fixQuotes && { fixQuotes }),
         }
       : null;
   } catch {

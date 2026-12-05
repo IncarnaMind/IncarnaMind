@@ -26,9 +26,11 @@ import type {
 } from "../api";
 import { describeModel } from "../chatModelNames";
 import { TranslatableError } from "../errors";
+import { gatedFigureText } from "../exports/figures";
 import { printedPdf } from "../exports/printedPdf";
 import { safeFileName } from "../fileNames";
 import type { Language } from "../language";
+import { firstLineOf } from "../mindText";
 import { renderCsv } from "./csv";
 import { renderRecordHtml } from "./html";
 import { modelLabel, translatorFor } from "./labels";
@@ -132,16 +134,30 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
     });
     const resolvedLibraryVersion =
       reach === null ? (libraryVersion ?? deps.libraryVersion?.(mind.id) ?? null) : libraryVersion;
+    const figureWriting = {
+      gate,
+      withheldLabel: (folder: string) => withheldDocumentLabel(folder, t),
+      partsSeparator: t("export.parts.separator"),
+    };
+    let resolvedTitle = mindName(mind);
     const { sentences, citations, recordCites, unread, unreadUnnamed, notChecked } = deps.read(
       mind.id,
       (fragment) => {
+        if (!gate.seesAllDocuments && mind.title === "") {
+          resolvedTitle =
+            mind.autoTitle !== ""
+              ? firstLineOf(fragment, {
+                  figureText: (element) => gatedFigureText(element, figureWriting),
+                })
+              : "";
+        }
         const record = readRecord({
           fragment,
           language,
           documents,
           kept: deps.keptCitationTexts(),
           folderId: mind.folderId,
-          title: mindName(mind),
+          title: resolvedTitle,
           t,
           model: (providerId, modelId) => describeModel(providers, providerId, modelId),
           readQuote: (attributes) =>
@@ -211,7 +227,7 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
     const figures = deps.figures(mind.id).map((row) => gateFigureScheduleRow(row, gate, reach, t));
 
     return {
-      mind: mindName(mind) || t("mind.untitled"),
+      mind: resolvedTitle || t("mind.untitled"),
       exportedAt: deps.now(),
       searched: [...searched],
       localMode: deps.localMode(),
