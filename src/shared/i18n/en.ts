@@ -9443,6 +9443,8 @@ export const en = {
   "agents.mind.usersChanged": "(the User changed this)",
   "agents.note.editContext":
     "For a local Note edit, reuse the latest version and the outline and paragraph names you already have. If you need the text, use read_mind with named: true and bound both ends of the affected range with ¶ names or exact, unique Markdown headings. Send only the requested changes with their Citations. Append directly with ¶end+ and the latest version.",
+  "agents.note.emptyContext":
+    "This note is empty (if writing into it, call propose_changes with ¶0+ directly — no read_mind or version needed).",
   "agents.note.caretContext":
     "Use the cursor position only if the User's request refers to it. It is in the paragraph beginning “{caret}”.",
   "agents.note.calculate":
@@ -9450,7 +9452,7 @@ export const en = {
   "agents.note.readTool":
     "Read a Note as Markdown without picture data. With named: true, from/to bound an inclusive range by ¶ names or exact unique Markdown headings. Returns version and names paragraphs, tables and cells. Keeps [cite:…]/[kept:n]/[note:n]/[figure:n …]. (…) shows status, ✓ yours, ✗ removed (editable). A leading ( is escaped. Continue at nextFrom (named) or nextOffset.",
   "agents.note.changeTool":
-    "Edit a Note with the latest version and names from propose_changes or a named read. Use its outline to find the range and read just that range if needed. Send only changes: ¶3 replaces/removes one paragraph, ¶3+ inserts after it, ¶+ continues after the last applied change (end after a read), ¶0+ top/empty, ¶end+ end. Keep existing Citations. Cite new facts with [:…] from cited search/read_passages, [cite:…], or [cite:passageId: exact quote]. For totals and rates, give the result and cite all inputs. Send a whole table to its name; rows after a cell join it. Markdown as create_mind, up to {max} chars. Returns version, wrote, outline and lastParagraph. Applies unless waiting.",
+    "Use the latest version and names from propose_changes or a named read. For a first ¶0+ write into an empty Note, omit version. Use the outline and read just the range if needed. Send only changes: ¶3 replaces/removes, ¶3+ inserts after, ¶+ continues after the last applied change (end after a read), ¶0+ top/empty, ¶end+ end. Keep existing Citations. Cite new facts with [:…] from cited search/read_passages, [cite:…], or [cite:passageId: exact quote]. For totals and rates, give the result and cite all inputs. Send a whole table to its name; rows after a cell join it. Markdown as create_mind, up to {max} chars. Returns version, wrote, outline and lastParagraph. Applies unless waiting.",
   // Why an outside agent's proposed changes couldn't be read (#352), for it to put right.
   "agents.propose.list":
     "List 1 to {max} changes. Send the rest in another propose_changes call, on the version this one returns.",
@@ -9463,7 +9465,10 @@ export const en = {
   "agents.propose.text": "Give the text for {name}.",
   "agents.propose.textTooLong":
     "The text in this call is longer than {max} characters. Send at most {max} characters a call, and the rest in another propose_changes call on the version this one returns.",
-  "agents.propose.version": "Give the latest version from propose_changes or a named read_mind.",
+  "agents.propose.version":
+    "Give the version read_mind (named: true) or your last propose_changes returned. You can omit version only for a first add (¶0+) into an empty note.",
+  "agents.propose.versionNotEmpty":
+    "This note is not empty, so a version is required. Read it with read_mind (named: true) and pass its version.",
   "agents.propose.citationNotFound":
     "Not attached: this quote wasn’t found word for word in that passage. Copy the exact words from the passage below and update the note:",
   "agents.propose.citationNotFoundShort":
