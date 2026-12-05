@@ -3820,6 +3820,14 @@ export const migrations: readonly Migration[] = [
     `,
   },
   {
+    version: 178,
+    description:
+      "Persist per-Note changes (own Note and others, request ids, and touched Block ids) on own-AI turns",
+    sql: `
+      ALTER TABLE own_ai_turns ADD COLUMN note_changes TEXT NOT NULL DEFAULT '[]';
+    `,
+  },
+  {
     version: 179,
     description:
       "Persist failed/unsent turn problem details, result metadata, and seen timestamps on own_ai_turns",

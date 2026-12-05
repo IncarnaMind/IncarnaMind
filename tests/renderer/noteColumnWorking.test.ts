@@ -46,11 +46,15 @@ vi.mock("../../src/renderer/src/store", () => {
   };
 });
 
+vi.mock("@tiptap/react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tiptap/react")>()),
+  useEditorState: () => "0\u0001\u0001",
+}));
 vi.mock("../../src/renderer/src/components/noteAsk/NoteAskPill", () => ({
   EndAction: () => null,
   FailureLine: () => null,
+  failureProblemText: () => "",
   keptLine: () => null,
-  useWaitingInNote: () => 0,
 }));
 
 let root: Root | null = null;

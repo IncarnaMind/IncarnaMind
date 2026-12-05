@@ -21,6 +21,7 @@ import type {
   NoteSelectionBlock,
   NoteStep,
   NoteTurn,
+  NoteTurnChange,
   NoteTurnEvent,
   NoteTurnLimit,
   NoteTurnProblem,
@@ -206,19 +207,50 @@ export interface NoteTrail {
   waitedMs: number;
   /** Paragraphs changed at once in `mindId`. */
   changed: number;
+  /** Every Note created or changed by this turn so far, deduplicated one per Note. */
+  noteChanges?: NoteTurnChange[];
 }
 
 export const useNoteTrails = create<{ byTurn: Readonly<Record<string, NoteTrail>> }>(() => ({
   byTurn: {},
 }));
 
-const sum = (applied: readonly NoteChangeApplied[], field: "changed" | "added" | "tables") =>
-  applied.reduce((total, each) => total + each[field], 0);
+const sum = (
+  applied: readonly NoteChangeApplied[],
+  field: "changed" | "added" | "tables" | "tablesRemoved",
+) => applied.reduce((total, each) => total + (each[field] ?? 0), 0);
 
 const changedInNote = (event: Pick<NoteTurnEvent, "mindId" | "applied">) => {
   const here = event.applied.filter((each) => each.mindId === event.mindId);
-  return sum(here, "changed") + sum(here, "added");
+  return Math.max(0, sum(here, "changed") + sum(here, "added"));
 };
+
+function endedNoteChanges(
+  finalCards: readonly NoteTurnChange[],
+  priorCards: readonly NoteTurnChange[] | undefined,
+): NoteTurnChange[] {
+  if (!priorCards || priorCards.length === 0) return [...finalCards];
+  const seen = new Set(finalCards.map((each) => each.mindId));
+  const preserved: NoteTurnChange[] = [];
+  for (const prior of priorCards) {
+    if (prior.mindId === "" || seen.has(prior.mindId)) continue;
+    seen.add(prior.mindId);
+    preserved.push({
+      mindId: prior.mindId,
+      title: prior.title,
+      changed: 0,
+      added: 0,
+      removed: 0,
+      tablesAdded: 0,
+      tablesRemoved: 0,
+      waiting: 0,
+      requests: prior.requests,
+      waitingRequests: [],
+      blockIds: prior.blockIds,
+    });
+  }
+  return [...finalCards, ...preserved];
+}
 
 function keepTrail(event: NoteTurnEvent): void {
   const changed = changedInNote(event);
@@ -228,6 +260,11 @@ function keepTrail(event: NoteTurnEvent): void {
     const now = Date.now();
     const asking = !ended && event.questions.length > 0;
     const since = was?.askingSince ?? null;
+    const noteChanges = ended
+      ? endedNoteChanges(event.noteChanges ?? [], was?.noteChanges)
+      : event.noteChanges && event.noteChanges.length > 0
+        ? event.noteChanges
+        : was?.noteChanges;
     return {
       byTurn: {
         ...state.byTurn,
@@ -247,7 +284,8 @@ function keepTrail(event: NoteTurnEvent): void {
           mode: event.mode ?? was?.mode ?? null,
           askingSince: asking ? (since ?? now) : null,
           waitedMs: (was?.waitedMs ?? 0) + (since !== null && !asking ? now - since : 0),
-          changed: Math.max(changed, was?.changed ?? 0),
+          changed: ended ? changed : Math.max(changed, was?.changed ?? 0),
+          ...(noteChanges !== undefined && { noteChanges }),
         },
       },
     };
@@ -615,6 +653,7 @@ const rowOf = (mindId: string, applied: readonly NoteChangeApplied[]): ChangedMi
   wrote: sum(applied, "added"),
   changed: sum(applied, "changed"),
   tables: sum(applied, "tables"),
+  ...(sum(applied, "tablesRemoved") > 0 && { tablesRemoved: true as const }),
   charts: 0,
   chartNotDrawn: null,
   unlinkedSources: 0,
@@ -655,7 +694,19 @@ function heard(event: NoteTurnEvent): void {
   if (was?.turnId === event.turnId && was.state !== "working" && event.state === "working") return;
   // Stopped, the request leaves no reply (#3677); what it wrote here before Stop stays, with its
   // line and Undo, as at an end (ADR-0034).
-  if (event.state === "stopped" && changedHere === 0) {
+  const changedOwn = (event.noteChanges ?? []).some((each) => each.mindId === event.mindId);
+  const tablesHere = sum(
+    event.applied.filter((each) => each.mindId === event.mindId),
+    "tables",
+  );
+  const waitingHere = event.waiting.find((each) => each.mindId === event.mindId)?.count ?? 0;
+  if (
+    event.state === "stopped" &&
+    changedHere === 0 &&
+    !changedOwn &&
+    tablesHere === 0 &&
+    waitingHere === 0
+  ) {
     putConversation(event.conversationId, null);
     applyEnded(event);
     return;
