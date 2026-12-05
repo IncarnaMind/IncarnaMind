@@ -94,7 +94,7 @@ const TIMETABLE = "On Tuesday the ferry runs at 07:10 and 18:40.";
 /** What the tests call of the command line's connection, on either protocol. */
 interface Agent {
   callTool(params: { name: string; arguments: Record<string, unknown> }): Promise<unknown>;
-  listTools(): Promise<{ tools: { name: string; outputSchema?: unknown }[] }>;
+  listTools(): Promise<{ tools: { name: string; description?: string; outputSchema?: unknown }[] }>;
 }
 type RunRequest = Parameters<OwnAiRunner["run"]>[0];
 type RunEnd = Awaited<ReturnType<OwnAiRunner["run"]>>;
@@ -817,7 +817,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     ]);
     const [line] = lines;
     expect(line).toBe(
-      `Its Folder “Harbour” (folderId: ${folderId}) holds 1 Document; its whole text is about ${tokensSaid(line).toLocaleString("en-US")} tokens in one part, small enough to read whole for any request: read_passages with folderId, part 1 and cited: true, no list_minds first.`,
+      `Its Folder “Harbour” (folderId: ${folderId}) holds 1 Document; its whole text is about ${tokensSaid(line).toLocaleString("en-US")} tokens in one part. When the request needs the whole text: read_passages with folderId, part 1 and cited: true, no list_minds first.`,
     );
     expect(tokensSaid(line)).toBeLessThan(20_000);
   });
@@ -889,7 +889,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
         const said = tokensSaid(line);
         expect(Math.abs(said - served)).toBeLessThanOrEqual(served * 0.1);
         expect(served).toBeLessThan(20_000);
-        expect(line).toContain("small enough to read whole for any request");
+        expect(line).toContain("When the request needs the whole text");
       } else {
         expect(served).toBeGreaterThanOrEqual(20_000);
         expect(line).toContain("When the request needs their whole text, it comes");
@@ -945,7 +945,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const [line] = lines;
     expect(line).toMatch(
       new RegExp(
-        `^Its Folder “Harbour” \\(folderId: ${folderId}\\) holds 2 Documents; their whole text is about [0-9,]+ tokens in ([2-9]) parts, small enough to read whole for any request: ask read_passages with folderId and plan P for parts 1 to \\1 at once, no list_minds first\\.$`,
+        `^Its Folder “Harbour” \\(folderId: ${folderId}\\) holds 2 Documents; their whole text is about [0-9,]+ tokens in ([2-9]) parts\\. When the request needs the whole text: ask read_passages with folderId and plan P for parts 1 to \\1 at once, no list_minds first\\.$`,
       ),
     );
     expect(tokensSaid(line)).toBeLessThan(20_000);
@@ -8458,6 +8458,44 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     },
   );
 
+  it("gives a Simplified Chinese Note conversation localized editing and calculation guidance", async () => {
+    const run = runner(async (agent, request) => {
+      expect(request.prompt).toContain("from 和 to 都用 ¶ 段落名称");
+      expect(request.prompt).toContain("并引用每个计算输入的出处");
+      expect(request.prompt).toContain("只在用户的要求提到光标位置时才参考它");
+      const { tools } = await agent.listTools();
+      expect(tools.find(({ name }) => name === "read_mind")?.description).toContain("只读所需范围");
+      expect(tools.find(({ name }) => name === "propose_changes")?.description).toContain(
+        "用大纲找到位置，需要时只读该范围",
+      );
+      const mindId = mindIdOf(request);
+      const { version } = structured<{ version: string }>(
+        await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId, named: true, from: "¶1", to: "¶1" },
+        }),
+      );
+      const edited = structured<{ status: string }>(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId,
+            version,
+            changes: [{ paragraph: "¶1", text: "2025 年渡轮运送了 212,000 名乘客。" }],
+          },
+        }),
+      );
+      expect(edited.status).toBe("applied");
+      return { kind: "finished", reply: "已精简第一段。" };
+    });
+    const { core, mindId, client, ended } = await written(run.adapter);
+    await core.updateSettings({ user: { language: "zh-CN" } });
+    await core.askInNote({ mindId, words: "把第一段改得更简洁。", caret: FARES });
+    expect(await ended()).toMatchObject({ state: "landed" });
+    await client.settled();
+    expect(readMind(client).textContent).toContain("2025 年渡轮运送了 212,000 名乘客。");
+  });
+
   // protects=a Note conversation's instructions tell the AI to write summaries and drafts into that Note with read_mind, cite and propose_changes (¶0+ when empty), never read_request, while answering plain questions in the conversation, and the prompt frames the message as a request rather than a question (#3847); fails_when=the instructions contradict create_mind/read_request or promptOf labels writing requests as questions
   it("instructs writing requests into the Note without read_request, and keeps plain questions in the conversation (#3847)", async () => {
     const run = runner(async (agent, request) => {
@@ -8509,7 +8547,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(request?.instructions).toContain("asks to write into another Note by name");
     expect(request?.instructions).not.toContain("if the request names a different existing Note");
     expect(request?.instructions).toMatch(/summary[\s\S]*propose_changes/i);
-    expect(request?.instructions).toContain("the note whose mindId the first line gives");
+    expect(request?.instructions).toContain("the Note whose mindId the first line gives");
     expect(request?.instructions).toContain("the Note the conversation is in");
     expect(request?.instructions).not.toContain("the note this message names");
     expect(request?.instructions).toContain("¶0+");
@@ -8517,6 +8555,8 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       /Write into or change a Note only[\s\S]*however it is phrased\. Answer every other request in the conversation and change no Note/i,
     );
     expect(request?.prompt).toContain(`(mindId: ${empty.id}), the User's request: Summarise`);
+    expect(request?.prompt).toContain("Give from and to as ¶ names");
+    expect(request?.prompt).toContain("write the total, rate or other calculation");
     expect(request?.prompt).not.toContain("the User asks:");
 
     // An untitled Note (empty title & autoTitle) never passes a synthetic "Untitled" name to the AI,

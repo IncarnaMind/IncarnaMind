@@ -9441,6 +9441,16 @@ export const en = {
   // Before a paragraph of a note the agent wrote that holds the User's own words (#3371).
   "agents.mind.usersWrote": "(the User wrote this)",
   "agents.mind.usersChanged": "(the User changed this)",
+  "agents.note.editContext":
+    "For a local Note edit, reuse the latest version and the outline and paragraph names you already have. If you need the text, use read_mind with named: true and only the affected range. Give from and to as ¶ names. For a section, start at its heading’s ¶ name and end at the paragraph before the next heading. Send only the requested changes with their Citations. Append directly with ¶end+ and the latest version.",
+  "agents.note.caretContext":
+    "Use the cursor position only if the User's request refers to it. It is in the paragraph beginning “{caret}”.",
+  "agents.note.calculate":
+    "Keep directly stated figures and their units, periods and qualifiers. For a requested figure given as parts or counts, write the total, rate or other calculation the User asked for and cite every input. If inputs are missing or incompatible, say the figure cannot be determined.",
+  "agents.note.readTool":
+    "Read a Note as Markdown (pictures omit data). Use named: true with from/to (inclusive ¶ names) for just the range you need. A named read returns version and names paragraphs, tables and cells, keeping [cite:…]/[kept:n]/[note:n]/[figure:n …]. (…) shows status, ✓ yours, ✗ removed (editable); a leading ( is escaped. Continue at nextFrom (named) or nextOffset.",
+  "agents.note.changeTool":
+    "Edit a Note with the latest version and names from propose_changes or a named read. Use its outline to find the range and read just that range if needed. Send only changes: ¶3 replaces/removes one paragraph, ¶3+ inserts after it, ¶+ continues after the last applied change (end after a read), ¶0+ top/empty, ¶end+ end. Keep existing Citations. Cite new facts with [:…] from cited search/read_passages, [cite:…], or [cite:passageId: exact quote]. For totals and rates, give the result and cite all inputs. Send a whole table to its name; rows after a cell join it. Markdown as create_mind, up to {max} chars. Returns version, wrote, outline and lastParagraph. Applies unless waiting.",
   // Why an outside agent's proposed changes couldn't be read (#352), for it to put right.
   "agents.propose.list":
     "List 1 to {max} changes. Send the rest in another propose_changes call, on the version this one returns.",
@@ -9453,7 +9463,7 @@ export const en = {
   "agents.propose.text": "Give the text for {name}.",
   "agents.propose.textTooLong":
     "The text in this call is longer than {max} characters. Send at most {max} characters a call, and the rest in another propose_changes call on the version this one returns.",
-  "agents.propose.version": "Give the version read_mind returned with named.",
+  "agents.propose.version": "Give the latest version from propose_changes or a named read_mind.",
   "agents.propose.citationNotFound":
     "Not attached: this quote wasn’t found word for word in that passage. Copy the exact words from the passage below and update the note:",
   "agents.propose.citationNotFoundShort":

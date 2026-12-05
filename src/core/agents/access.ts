@@ -1210,6 +1210,8 @@ export interface AgentReadNamed {
 
 /** Everything an outside agent can do: the methods of the core interface every transport uses. */
 export interface AgentAccess {
+  /** Language of the Tool instructions. */
+  readonly language?: () => Language;
   /** Result-size bound for the connected AI program (#3941). */
   readonly resultBound?: ResultBound;
   /** The bound of a part of many Documents' text for the connected AI program (#3970). */
@@ -9689,6 +9691,7 @@ export function createAgentAccess(
     }).result;
 
   return {
+    language: () => deps.language(),
     resultBound: bound,
     get partBound() {
       return currentPartBound();
