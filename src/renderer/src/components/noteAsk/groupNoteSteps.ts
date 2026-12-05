@@ -7,6 +7,7 @@ export interface GroupedDocumentRead {
   readonly documentIds?: readonly string[];
   readonly summary: string;
   readonly readBatch?: NoteReadBatch;
+  readonly output?: string;
 }
 
 export type GroupedStepRow =
@@ -23,7 +24,11 @@ export const isFailedStep = (step: NoteStep): boolean =>
   (step.kind === "own" && step.failed === true && !(step.by && NOT_RUN.has(step.by)));
 
 const isSuccessfulRead = (step: NoteStep): step is CallStep =>
-  step.kind === "call" && step.tool === "read_passages" && step.done !== false;
+  step.kind === "call" &&
+  step.tool === "read_passages" &&
+  !step.going &&
+  !step.stopped &&
+  step.done !== false;
 
 const idsOfStep = (step: {
   documentId?: string;
@@ -78,6 +83,7 @@ function addUniqueRead(
     documentId?: string;
     documentIds?: readonly string[];
     summary: string;
+    output?: string;
     readBatch?: NoteReadBatch;
   },
   fallbackIndex: number,
@@ -90,6 +96,7 @@ function addUniqueRead(
       ...(step.documentId !== undefined && { documentId: step.documentId }),
       ...(step.documentIds !== undefined && { documentIds: [...new Set(step.documentIds)] }),
       summary: step.summary,
+      ...(step.output !== undefined && { output: step.output }),
       ...(step.readBatch && { readBatch: step.readBatch }),
     });
     return;
@@ -106,6 +113,7 @@ function addUniqueRead(
     ...current,
     ...(hasAnyIds && { documentIds: mergedIds }),
     summary,
+    ...(step.output !== undefined && { output: step.output }),
     ...(readBatch && { readBatch }),
   };
 }
@@ -119,7 +127,11 @@ export function groupNoteSteps(steps: readonly NoteStep[]): GroupedStepRow[] {
   const rows: GroupedStepRow[] = [];
   let activeReads: GroupedDocumentRead[] | null = null;
   for (const [index, step] of steps.entries()) {
-    if (step.kind === "said") continue;
+    if (
+      step.kind === "said" ||
+      (step.kind === "reasoning" && !step.going && step.text.trim() === "")
+    )
+      continue;
     if (isSuccessfulRead(step)) {
       if (activeReads === null) {
         activeReads = [];
@@ -177,8 +189,7 @@ export function trailingReadRun(steps: readonly NoteStep[]): GroupedDocumentRead
 
 /**
  * What the single live working line should show while a run of Document reads is under way
- * (#3940): keeps consecutive reads as one count without flickering to "Thinking" between calls,
- * and counts parallel in-flight reads while isolating earlier read runs separated by other steps.
+ * (#3940): counts the active reads together and keeps earlier read runs separate.
  */
 export function liveReadRun(
   steps: readonly NoteStep[],
@@ -281,17 +292,6 @@ export function liveReadRun(
     const summary = doing.summary || lastTrailing?.summary || "";
     return { count, summary };
   }
-  if (doing === null || doing.kind === "thinking") {
-    const trailing = trailingReadRun(steps);
-    if (trailing.length === 0) return null;
-    const count = countUniqueReads(trailing);
-    const only = trailing.length === 1 ? trailing[0] : undefined;
-    const lastTrailing = trailing.at(-1);
-    return {
-      count,
-      summary: (only ?? lastTrailing)?.summary ?? "",
-      ...(only?.readBatch && { readBatch: only.readBatch }),
-    };
-  }
+
   return null;
 }

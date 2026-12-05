@@ -14293,14 +14293,35 @@ export type { NoteReadBatch };
 /** One step of a request at a Note's foot, kept in order for its conversation (#3677). */
 export type NoteStep =
   | { kind: "said"; text: string }
+  | {
+      kind: "reasoning";
+      id: string;
+      text: string;
+      startedAt?: number;
+      completedAt?: number;
+      going?: true;
+    }
   /**
    * A step the AI took with a tool of its own (#3653): `by`, how its question was answered, absent
    * when it asked none; `going` while it runs.
    */
-  | { kind: "own"; action: NoteAction; by?: NoteAnswered; going?: boolean; failed?: true }
+  | {
+      kind: "own";
+      action: NoteAction;
+      by?: NoteAnswered;
+      going?: boolean;
+      stopped?: true;
+      failed?: true;
+      output?: string;
+    }
   | {
       kind: "call";
       tool: AgentToolName;
+      id?: string;
+      going?: true;
+      stopped?: true;
+      inputLength?: number;
+      output?: string;
       summary: string;
       /** Bounded names and total count for multi-Document or Folder reads (#3977). */
       readBatch?: NoteReadBatch;
@@ -14379,8 +14400,7 @@ export interface NoteModels {
 /**
  * What a request at a Note's foot is doing, as its line says it (#3677): a Tool call, with what it
  * names (a Note's or Document's title) and how many of that Tool's calls it has made so far; the
- * AI's own words to the User, as it writes them; thinking, whose words the run doesn't carry; or
- * condensing its conversation so far, which it does without a word.
+ * AI's own words to the User, as it writes them; thinking; or condensing its conversation so far.
  */
 export type NoteDoing =
   | {

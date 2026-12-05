@@ -6,8 +6,15 @@ const MAKES = new Set(["create_mind", "propose_changes", "save_as_word", "hand_o
 export type MadeKind = "note" | "changed" | "file" | "handed";
 
 export function madeKind(step: NoteStep): MadeKind | null {
-  if (step.kind !== "call" || !MAKES.has(step.tool) || step.done === false) return null;
-  if (step.tool === "create_mind") return "note";
+  if (
+    step.kind !== "call" ||
+    !MAKES.has(step.tool) ||
+    step.going ||
+    step.stopped ||
+    step.done === false
+  )
+    return null;
+  if (step.tool === "create_mind" && step.done === true) return "note";
   if (step.tool === "propose_changes" && step.mindId && step.waiting) return "changed";
   if (step.tool === "save_as_word" && step.file) return "file";
   if (step.tool === "hand_over_file" && step.handed) return "handed";

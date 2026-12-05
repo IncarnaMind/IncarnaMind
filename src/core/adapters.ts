@@ -1858,8 +1858,8 @@ export type OwnAiFailure =
 
 /**
  * What a run is doing, as its stream says while it goes: the words it writes to the User (between
- * its Tool calls, or its reply as it comes), a Tool call it starts, or a moment of thinking, whose
- * words the stream doesn't carry; and, at most about once a second, that something came at all.
+ * its Tool calls, or its reply as it comes), Tool call updates and reasoning as it arrives; and,
+ * at most about once a second, that something came at all.
  * Between "compacting" and "compacted", Claude Code condenses its conversation, saying nothing.
  */
 export type OwnAiProgress =
@@ -1868,12 +1868,19 @@ export type OwnAiProgress =
   | { kind: "compacted" }
   | { kind: "said"; text: string }
   /** A call of IncarnaMind's server as it starts, and its input once it is written whole. */
-  | { kind: "tool"; name: string; input?: Record<string, unknown> }
+  | {
+      kind: "tool";
+      name: string;
+      id?: string;
+      input?: Record<string, unknown>;
+      inputLength?: number;
+      result?: { output?: string; failed?: true };
+    }
   /**
    * The AI thinks. `text`: the summary of its thinking so far, in its own words, where the agent
    * gives one (#3677); "" as a new stretch of thinking begins.
    */
-  | { kind: "thinking"; text?: string }
+  | { kind: "thinking"; text?: string; id?: string; startedAt?: number; completedAt?: number }
   /** The paragraph a call of IncarnaMind's server writing into a Note is at, as it streams (#3677). */
   | { kind: "writing"; tool: string; text: string }
   /** Incremental `propose_changes` text streamed directly into the Note render layer (#4046). */
@@ -1901,6 +1908,7 @@ export type OwnAiProgress =
       id: string;
       action: NoteAction;
       state: "going" | "done" | "failed" | "refused";
+      output?: string;
       /** True when IncarnaMind's per-program exempt list treats this tool as reading nothing outside the conversation (#4050). */
       conversationOnly?: true;
     }

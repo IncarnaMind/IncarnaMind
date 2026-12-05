@@ -729,6 +729,15 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(await thought.ended).toEqual({ kind: "finished", reply: "Checked the folder." });
     expect(thought.steps).toContainEqual({
       kind: "thinking",
+      id: "thought-1",
+      startedAt: expect.any(Number),
+      text: "Checking the ferry schedule first.",
+    });
+    expect(thought.steps).toContainEqual({
+      kind: "thinking",
+      id: "thought-1",
+      startedAt: expect.any(Number),
+      completedAt: expect.any(Number),
       text: "Checking the ferry schedule first.",
     });
     expect(thought.steps).toContainEqual({ kind: "said", text: "Let me inspect the folder." });
@@ -1449,9 +1458,16 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     const run = converse();
     expect(await run.ended).toEqual({ kind: "finished", reply: "Read doc-1 directly." });
     expect(run.steps.filter((step) => step.kind === "tool")).toEqual([
-      { kind: "tool", name: "read_passages" },
-      { kind: "tool", name: "read_passages", input: { documentId: "doc-1", cited: true } },
-      { kind: "tool", name: "list_minds" },
+      { kind: "tool", id: "call-direct-1", name: "read_passages" },
+      {
+        kind: "tool",
+        id: "call-direct-1",
+        name: "read_passages",
+        input: { documentId: "doc-1", cited: true },
+      },
+      { kind: "tool", id: "call-direct-1", name: "read_passages", result: {} },
+      { kind: "tool", id: "call-direct-zero-arg", name: "list_minds" },
+      { kind: "tool", id: "call-direct-zero-arg", name: "list_minds", result: {} },
     ]);
     expect(run.steps.filter((step) => step.kind === "own")).toEqual([]);
   });
@@ -1495,16 +1511,20 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       kind: "background",
       reply: "Reading through the documents now.",
     });
-    expect(run.steps).toContainEqual({
-      kind: "tool",
-      name: "read_passages",
-      input: { documentId: "doc-1" },
-    });
-    expect(run.steps).toContainEqual({
-      kind: "tool",
-      name: "propose_changes",
-      input: { mindId: "m1", changes: [{ paragraph: "¶+", text: "Final summary." }] },
-    });
+    expect(run.steps).toContainEqual(
+      expect.objectContaining({
+        kind: "tool",
+        name: "read_passages",
+        input: { documentId: "doc-1" },
+      }),
+    );
+    expect(run.steps).toContainEqual(
+      expect.objectContaining({
+        kind: "tool",
+        name: "propose_changes",
+        input: { mindId: "m1", changes: [{ paragraph: "¶+", text: "Final summary." }] },
+      }),
+    );
   });
 
   // protects=cap-off degraded mode still tracks subagent rawOutput.metadata.status==="running" and settles after parent wake (#3976); fails_when=a server without child-session-updates ends at the first end_turn
@@ -1527,11 +1547,13 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       reply: "Started two helpers.\n\nWAITING: 1 of 2\n\nFINAL: Both helpers done.",
       newest: "FINAL: Both helpers done.",
     });
-    expect(run.steps).toContainEqual({
-      kind: "tool",
-      name: "propose_changes",
-      input: { mindId: "m1", changes: [{ paragraph: "¶+", text: "Combined summary." }] },
-    });
+    expect(run.steps).toContainEqual(
+      expect.objectContaining({
+        kind: "tool",
+        name: "propose_changes",
+        input: { mindId: "m1", changes: [{ paragraph: "¶+", text: "Combined summary." }] },
+      }),
+    );
   });
 
   // protects=helper child_update tool steps surface like parent steps, helper message/thought chunks are dropped, and helper update payloads are excluded from counted bytes (#3976); fails_when=helper private words leak into reply/thought or large helper updates trip maxRunBytes
@@ -1714,11 +1736,13 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       reply: "Reading docs.\n\nFinished after slow gaps.",
       newest: "Finished after slow gaps.",
     });
-    expect(run.steps).toContainEqual({
-      kind: "tool",
-      name: "propose_changes",
-      input: { mindId: "m1", changes: [{ paragraph: "¶+", text: "Slow write." }] },
-    });
+    expect(run.steps).toContainEqual(
+      expect.objectContaining({
+        kind: "tool",
+        name: "propose_changes",
+        input: { mindId: "m1", changes: [{ paragraph: "¶+", text: "Slow write." }] },
+      }),
+    );
   });
 
   // protects=hitting the run time limit while waiting on a subagent helper ends as timeout (not finished with backgroundStopped) (#3976); fails_when=timeout during helper wait is masked as finished

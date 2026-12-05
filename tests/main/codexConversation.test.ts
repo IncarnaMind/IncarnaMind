@@ -370,7 +370,18 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     const run = converse({ answer: async () => "suggested" });
     expect(await run.ended).toEqual({ kind: "finished", reply: "Used it." });
     expect(run.asked).toHaveLength(1);
-    expect(run.steps).toContainEqual({ kind: "tool", name: "read_mind" });
+    expect(run.steps).toContainEqual({
+      kind: "tool",
+      name: "read_mind",
+      id: "call-ours",
+      input: {},
+    });
+    expect(run.steps).toContainEqual({
+      kind: "tool",
+      name: "read_mind",
+      id: "call-ours",
+      result: {},
+    });
     expect(ownSteps(run.steps)).toEqual([]);
     expect(run.asked[0]).toMatchObject({
       action: {

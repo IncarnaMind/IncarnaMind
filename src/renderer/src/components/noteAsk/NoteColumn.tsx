@@ -54,7 +54,7 @@ import { AGENT_DOING, AGENT_STARTED, backgroundWords } from "./ownAskWords";
 import { Reply } from "./Reply";
 import { ReplyCheckButton } from "./ReplyCheckButton";
 import { SavedFileCard } from "./SavedFileCard";
-import { FailedStepsList, GroupedStepsList, ReadLabel, StepLine } from "./StepRows";
+import { FailedStepsList, GroupedStepsList, ReadLabel } from "./StepRows";
 
 type Translate = ReturnType<typeof useT>;
 
@@ -97,11 +97,20 @@ function stoppedOf(steps: readonly NoteStep[], t: Translate): string {
 /** What a run read, in words: the Note and the Documents; null when it read none. */
 function readOf(steps: readonly NoteStep[], t: Translate): string | null {
   const mind = steps.find(
-    (step) => step.kind === "call" && step.tool === "read_mind" && step.done !== false,
+    (step) =>
+      step.kind === "call" &&
+      step.tool === "read_mind" &&
+      !step.going &&
+      !step.stopped &&
+      step.done !== false,
   );
   const reads = steps.filter(
     (step): step is Extract<NoteStep, { kind: "call" }> =>
-      step.kind === "call" && step.tool === "read_passages" && step.done !== false,
+      step.kind === "call" &&
+      step.tool === "read_passages" &&
+      !step.going &&
+      !step.stopped &&
+      step.done !== false,
   );
   const count = countUniqueReads(reads);
   const only =
@@ -494,7 +503,7 @@ function Turn({
 }) {
   const t = useT();
   const minds = useAppStore((state) => state.minds);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   const [putting, setPutting] = useState(false);
   const state = trail?.state ?? (turn.outcome === "working" ? "working" : turn.outcome);
   const finished = state === "landed" || state === "stopped" || state === "failed";
@@ -504,9 +513,13 @@ function Turn({
   const steps = trail?.steps ?? [];
   // In-between AI messages are not steps in the finished step list (#3918).
   const finishedSteps = steps.filter((step) => step.kind !== "said");
-  const groupedFinished = groupNoteSteps(steps);
+  const lastStep = steps.at(-1);
+  const shownSteps =
+    state === "working" && questions[0] && lastStep?.kind === "own" && lastStep.by === undefined
+      ? steps.slice(0, -1)
+      : steps;
+  const groupedFinished = groupNoteSteps(shownSteps);
   const failedSteps = failedStepsOf(finishedSteps);
-  const failedCallSteps = failedSteps.filter((step) => step.kind === "call");
   const made = madeStepsOf(finishedSteps);
   const liveTurnMind = minds.find((each) => each.id === turn.mindId);
   const replyMindId = liveTurnMind ? liveTurnMind.id : mindId;
@@ -689,7 +702,8 @@ function Turn({
         <LiveSteps
           trail={trail}
           steps={steps}
-          first={first}
+          open={open}
+          setOpen={setOpen}
           question={questions[0]}
           agent={agent}
           words={
@@ -707,6 +721,33 @@ function Turn({
           }
         />
       )}
+      {trail && finished && (state === "landed" || groupedFinished.length > 0) && (
+        <div className="note-column-steps">
+          {groupedFinished.length > 0 ? (
+            <button
+              type="button"
+              data-testid="note-column-steps-toggle"
+              aria-expanded={open}
+              onClick={() => setOpen((was) => !was)}
+              className="answer-steps-line note-column-fold"
+            >
+              <span className="answer-steps-text">{foldedOf(trail, t)}</span>
+              <ChevronRightLineIcon
+                className={`answer-steps-icon ${open ? "rotate-90" : ""}`}
+                aria-hidden="true"
+              />
+            </button>
+          ) : (
+            <span className="answer-steps-line note-column-fold">
+              <span className="answer-steps-text">{foldedOf(trail, t)}</span>
+            </span>
+          )}
+        </div>
+      )}
+      {trail && open && groupedFinished.length > 0 && (
+        <GroupedStepsList rows={groupedFinished} showOwnNotice={first} agent={agent} />
+      )}
+      {trail && !open && state !== "working" && <FailedStepsList steps={failedSteps} />}
       {state === "working" && cardsNode}
       {state === "working" && questions[0] && (
         <QuestionCard
@@ -716,23 +757,6 @@ function Turn({
           mindId={mindId}
           conversationId={conversationId}
         />
-      )}
-      {(state === "stopped" || state === "failed") &&
-        trail &&
-        steps.some((step) => step.kind === "own") && (
-          <ol data-testid="note-column-own-steps" className="note-column-list">
-            {steps
-              .filter((step) => step.kind === "own")
-              .map((step, index) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: steps never reorder
-                <li key={index} className="note-column-step-item">
-                  <StepLine step={step} going={false} />
-                </li>
-              ))}
-          </ol>
-        )}
-      {(state === "stopped" || state === "failed") && trail && failedCallSteps.length > 0 && (
-        <FailedStepsList steps={failedCallSteps} />
       )}
       {(state === "stopped" || (state === "failed" && !failedWithReply)) && cardsNode}
       {state === "stopped" &&
@@ -792,36 +816,6 @@ function Turn({
             {t(`noteAsk.problem.${turn.problem}`, { agent, found: "", lowest: "" })}
           </p>
         ))}
-      {state === "landed" && trail && (
-        <div className="note-column-steps">
-          {groupedFinished.length > 0 ? (
-            <>
-              <button
-                type="button"
-                data-testid="note-column-steps-toggle"
-                aria-expanded={open}
-                onClick={() => setOpen((was) => !was)}
-                className="answer-steps-line note-column-fold"
-              >
-                <span className="answer-steps-text">{foldedOf(trail, t)}</span>
-                <ChevronRightLineIcon
-                  className={`answer-steps-icon ${open ? "rotate-90" : ""}`}
-                  aria-hidden="true"
-                />
-              </button>
-              {open ? (
-                <GroupedStepsList rows={groupedFinished} showOwnNotice={first} agent={agent} />
-              ) : (
-                <FailedStepsList steps={failedSteps} />
-              )}
-            </>
-          ) : (
-            <span className="answer-steps-line note-column-fold">
-              <span className="answer-steps-text">{foldedOf(trail, t)}</span>
-            </span>
-          )}
-        </div>
-      )}
       {/* What it made or changed, under the reply's words, or under its steps when it wrote none. */}
       {state === "landed" && turn.reply === "" && cardsNode}
       {state === "landed" && turn.reply !== "" && (
@@ -1229,22 +1223,23 @@ function FileCard({ step }: { step: NoteStep }) {
 function LiveSteps({
   trail,
   steps,
-  first,
   question,
   agent,
   words,
+  open,
+  setOpen,
 }: {
   trail: NoteTrail;
   steps: readonly NoteStep[];
-  first: boolean;
   question: NoteQuestion | undefined;
   agent: string;
   /** What it answered with, above the line of what it waits on. */
   words: ReactNode;
+  open: boolean;
+  setOpen(open: boolean): void;
 }) {
   const t = useT();
   const announce = useAnnounce(question, agent);
-  const [open, setOpen] = useState(false);
   const [, tick] = useState(0);
   useEffect(() => {
     const timer = setInterval(() => tick((n) => n + 1), 1000);
@@ -1254,11 +1249,13 @@ function LiveSteps({
   // A step of its own that waits on the question is listed only once it is answered.
   const shown =
     question && last?.kind === "own" && last.by === undefined ? steps.slice(0, -1) : steps;
-  const grouped = groupNoteSteps(shown);
-  const canOpen = grouped.length > 0;
+  const canOpen = groupNoteSteps(shown).length > 0;
   const seconds = secondsOf(trail);
   const timeText = seconds >= 3 ? t("noteAsk.seconds", { count: seconds }) : null;
-  const liveRead = liveReadRun(shown, trail.doing);
+  const liveRead = liveReadRun(
+    shown.filter((step) => step.kind !== "call" || !step.going),
+    trail.doing,
+  );
   const { doing } = trail;
 
   const liveStepLabel = (): ReactNode => {
@@ -1358,7 +1355,7 @@ function LiveSteps({
           type="button"
           data-testid={question ? "own-waiting" : "note-column-live-toggle"}
           aria-expanded={open}
-          onClick={() => setOpen((was) => !was)}
+          onClick={() => setOpen(!open)}
           className={`answer-steps-line note-column-fold note-column-live-line${
             question ? " own-waiting" : ""
           }`}
@@ -1379,7 +1376,6 @@ function LiveSteps({
           {lineInner}
         </div>
       )}
-      {open && canOpen && <GroupedStepsList rows={grouped} showOwnNotice={first} agent={agent} />}
     </div>
   );
 }

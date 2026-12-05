@@ -219,9 +219,11 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
     await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
     await expect(panel).toBeVisible();
 
-    // Long Document read in 3 parts: shows one line with its name, no percentages, steps closed.
+    // Steps start open. Close them to inspect the compact working line.
     const liveToggle = panel.getByTestId("note-column-live-toggle");
     await expect(liveToggle).toContainText(`Reading “${LONG_DOC_NAME}”`, { timeout: 20_000 });
+    await expect(liveToggle).toHaveAttribute("aria-expanded", "true");
+    await pointAndClick(window, liveToggle);
     await expect(liveToggle).toHaveAttribute("aria-expanded", "false");
     await expect(panel.getByTestId("note-column-steps-list")).toHaveCount(0);
     await expect(panel).not.toContainText("%");
@@ -245,7 +247,9 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
     expect(Math.abs(boxHeightAfter - boxHeightBefore)).toBeLessThanOrEqual(4);
     await capture(window, "working-one-line-upward-en");
 
-    // Press opens steps so far: one "Read 10 Documents" row; press it to see 10 distinct names.
+    await stepTo(4);
+    await expect(liveToggle).toContainText("Thinking");
+    // Open the completed reads to see the ten distinct Documents.
     await pointAndClick(window, liveToggle);
     await expect(liveToggle).toHaveAttribute("aria-expanded", "true");
     const readsToggle = panel.getByTestId("note-column-reads-toggle");
@@ -266,18 +270,20 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
     await expect(liveToggle).toHaveAttribute("aria-expanded", "false");
     await expect(panel.getByTestId("note-column-steps-list")).toHaveCount(0);
 
-    // Move to the left column while working: same one-line behavior in EN and Chinese.
+    // Moving to the left column keeps the completed reads available.
     await fromConversationMenu(window, panel, "conversation-move-left");
     await expect(column).toBeVisible();
     const colToggle = column.getByTestId("note-column-live-toggle");
-    await expect(colToggle).toContainText("Reading 10 Documents");
+    await expect(colToggle).toContainText("Thinking");
     await assertSingleNonWrappingLine(colToggle);
     await capture(window, "working-one-line-column-en");
 
     await setLanguage(window, "zh-CN");
-    await expect(colToggle).toContainText("正在读 10 个文档");
+    await expect(colToggle).toContainText("思考中");
     await capture(window, "working-one-line-column-zh");
-    await pointAndClick(window, colToggle);
+    if ((await colToggle.getAttribute("aria-expanded")) === "false") {
+      await pointAndClick(window, colToggle);
+    }
     await expect(column.getByTestId("note-column-reads-toggle")).toContainText("读了 10 个文档");
     await pointAndClick(window, column.getByTestId("note-column-reads-toggle"));
     await expect(column.getByTestId("note-column-read-doc")).toHaveCount(10);
@@ -382,7 +388,7 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
     await pointAndClick(window, cmdRows.nth(1));
     await expect(stepsList.getByTestId("note-column-command-code")).toHaveCount(0);
 
-    // Starting a second request ALWAYS begins with its live steps closed.
+    // Each request starts with its timeline open.
     await stepTo(0);
     await nextRun("long");
     const beforeSecond = (await outcomesOf(window, mindId)).length;
@@ -391,10 +397,8 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
     await window.keyboard.press("Enter");
     await stepTo(3);
     const secondLive = column.getByTestId("note-column-live-toggle");
-    await expect(secondLive).toHaveAttribute("aria-expanded", "false", { timeout: 20_000 });
-    await expect(
-      column.getByTestId("note-column-live").getByTestId("note-column-steps-list"),
-    ).toHaveCount(0);
+    await expect(secondLive).toHaveAttribute("aria-expanded", "true", { timeout: 20_000 });
+    await expect(column.getByTestId("note-column-steps-list").last()).toBeVisible();
     await stepTo(99);
     await ended(window, mindId, beforeSecond);
   } finally {
@@ -425,7 +429,7 @@ test("own-tools notice shows as a quiet foot line when an unasked turn has no co
 
     await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
     await expect(panel).toBeVisible();
-    // Never shown while steps are closed.
+    await pointAndClick(window, panel.getByTestId("note-column-steps-toggle").last());
     await expect(panel.getByTestId("own-first")).toHaveCount(0);
 
     // Opening steps shows the notice as the quiet last item at the foot of the list.

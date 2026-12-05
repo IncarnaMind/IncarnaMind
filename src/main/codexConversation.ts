@@ -32,7 +32,8 @@ import {
   opencodeDbOf,
   type Places,
 } from "./ownPlaces";
-import { sayingNow } from "./streamedInput";
+import { createStreamedThinking } from "./streamedThinking";
+import { toolOutput } from "./toolOutput";
 
 /**
  * IncarnaMind's server for the run, by a name no connection writes: Codex merges what the run
@@ -55,8 +56,6 @@ const SCRIPT_OUTPUT = `Codex gives you at most 10,000 tokens of what one \`exec\
  */
 const STEP_MS = 10 * 60_000;
 const HEARD_EVERY_MS = 1_000;
-const SAY_EVERY_MS = 1_000;
-const MAX_THOUGHT_CHARS = 4000;
 /** Items whose start IncarnaMind keeps nothing of: a request's echo, its thinking, a compaction. */
 const STARTS_KEPT_NOT = new Set(["userMessage", "reasoning", "contextCompaction"]);
 
@@ -219,18 +218,10 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
   const written = new Map<string, string>();
   const wordsOf = (id: string) => `words ${id}`;
   let toldHeard = Number.NEGATIVE_INFINITY;
-  let thought = "";
-  let thoughtTold = "";
-  let thoughtAt = Number.NEGATIVE_INFINITY;
-  let thoughtLater: ReturnType<typeof setTimeout> | null = null;
-  const tellThought = (saying: string | null) => {
-    if (thoughtLater !== null) clearTimeout(thoughtLater);
-    thoughtLater = null;
-    if (saying === null || saying === "" || saying === thoughtTold) return;
-    thoughtAt = performance.now();
-    thoughtTold = saying;
-    progress?.({ kind: "thinking", text: saying });
-  };
+  const thinking = createStreamedThinking(progress);
+  const rawThought = createStreamedThinking(progress);
+  const rawReasoning = new Set<string>();
+  const commandOutputs = new Map<string, string>();
 
   const config = {
     mcp_servers: {
@@ -467,11 +458,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       return;
     }
     if (item.type === "reasoning") {
-      tellThought(null);
-      thought = "";
-      thoughtTold = "";
-      thoughtAt = Number.NEGATIVE_INFINITY;
-      progress?.({ kind: "thinking", text: "" });
+      if (id !== "") thinking.start(id);
       return;
     }
     if (item.type === "contextCompaction") {
@@ -483,8 +470,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       if (key !== "") startedItems.add(key);
       going.set(id, performance.now());
       const name = text(item.tool);
-      progress?.({ kind: "tool", name });
-      progress?.({ kind: "tool", name, input: object(item.arguments) });
+      progress?.({ kind: "tool", name, id, input: object(item.arguments) });
       return;
     }
     if (item.type === "subAgentActivity") {
@@ -531,7 +517,9 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     }
     if (item.type === "reasoning") {
       const summary = Array.isArray(item.summary) ? item.summary.map(text).join("\n") : "";
-      tellThought(summary.trim() || null);
+      const content = Array.isArray(item.content) ? item.content.map(text).join("\n") : "";
+      if (rawReasoning.delete(id)) rawThought.finish(id, content || summary);
+      else thinking.finish(id, content || summary);
       return;
     }
     if (item.type === "contextCompaction") {
@@ -541,6 +529,14 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     }
     if (item.type === "mcpToolCall" && item.server === SERVER) {
       going.delete(id);
+      const result = object(item.result);
+      const output = toolOutput(object(item.error).message ?? result.content ?? result.output);
+      progress?.({
+        kind: "tool",
+        name: text(item.tool),
+        id,
+        result: { ...(output && { output }), ...(item.status === "failed" && { failed: true }) },
+      });
       return;
     }
     if (item.type === "subAgentActivity") {
@@ -565,16 +561,39 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       (item.type === "commandExecution" &&
         typeof item.exitCode === "number" &&
         item.exitCode !== 0);
+    const output = toolOutput(
+      item.aggregatedOutput ??
+        object(item.error).message ??
+        object(item.result).content ??
+        item.contentItems ??
+        commandOutputs.get(id) ??
+        (Array.isArray(item.changes)
+          ? item.changes.map((change) => ({ text: object(change).diff }))
+          : undefined),
+    );
+    commandOutputs.delete(id);
     const existing = ownSteps.get(id);
     if (existing) {
       ownSteps.delete(id);
-      progress?.({ kind: "own", id, action: existing, state: failed ? "failed" : "done" });
+      progress?.({
+        kind: "own",
+        id,
+        action: existing,
+        state: failed ? "failed" : "done",
+        ...(output && { output }),
+      });
       return;
     }
     if (wasStarted) return;
     const action = itemActionOf(item, places, asking.steering, SERVER);
     if (action && id !== "") {
-      progress?.({ kind: "own", id, action, state: failed ? "failed" : "done" });
+      progress?.({
+        kind: "own",
+        id,
+        action,
+        state: failed ? "failed" : "done",
+        ...(output && { output }),
+      });
     } else if (!CODEX_CONVERSATION_ONLY_ITEM_TYPES.has(text(item.type))) {
       progress?.({ kind: "outside" });
     }
@@ -582,6 +601,10 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
 
   const turnEnded = (turn: Record<string, unknown>): OwnAiEnd | undefined => {
     if (turnId !== null && turn.id !== turnId) return undefined;
+    for (const id of rawReasoning) rawThought.finish(id);
+    rawReasoning.clear();
+    thinking.finishOpen();
+    commandOutputs.clear();
     turning = false;
     turnId = null;
     const hadBackground = openSubagents.size > 0 || openCommands.size > 0;
@@ -715,13 +738,27 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
           written.set(id, said);
           kept.hold(wordsOf(id), Buffer.byteLength(said));
           progress?.({ kind: "said", text: said });
-        } else if (method === "item/reasoning/summaryTextDelta") {
-          const delta = text(params.delta);
-          if (delta === "") return undefined;
-          thought = `${thought}${delta}`.slice(-MAX_THOUGHT_CHARS);
-          const wait = thoughtAt + SAY_EVERY_MS - performance.now();
-          if (wait <= 0) tellThought(sayingNow(thought));
-          else thoughtLater ??= setTimeout(() => tellThought(sayingNow(thought)), wait);
+        } else if (
+          method === "item/reasoning/textDelta" ||
+          method === "item/reasoning/summaryTextDelta"
+        ) {
+          const id = text(params.itemId);
+          if (id === "") return undefined;
+          if (method === "item/reasoning/textDelta") {
+            if (!rawReasoning.has(id)) {
+              rawReasoning.add(id);
+              thinking.forget(id);
+            }
+            rawThought.append(id, text(params.delta));
+          } else if (!rawReasoning.has(id)) {
+            thinking.append(id, text(params.delta));
+          }
+        } else if (
+          method === "item/commandExecution/outputDelta" ||
+          method === "item/fileChange/outputDelta"
+        ) {
+          const id = text(params.itemId);
+          commandOutputs.set(id, toolOutput((commandOutputs.get(id) ?? "") + text(params.delta)));
         } else if (method === "serverRequest/resolved") {
           // Withdrawn: the turn it belonged to ended, as a Stop of Codex's own does.
           const id = params.requestId;
@@ -736,7 +773,8 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
   } finally {
     for (const waiting of questions.values()) waiting.abort();
     questions.clear();
-    if (thoughtLater !== null) clearTimeout(thoughtLater);
+    thinking.finishOpen();
+    rawThought.finishOpen();
   }
 }
 

@@ -3911,6 +3911,44 @@
     line-height: var(--text-small--line-height);
     color: var(--color-ink-meta);
   }
+  .note-column-activity-row {
+    width: 100%;
+  }
+  .note-column-step-state {
+    display: inline-flex;
+    margin-left: auto;
+    flex: none;
+    align-items: center;
+    color: var(--color-ink-meta);
+    & > svg {
+      width: 13px;
+      height: 13px;
+    }
+  }
+  .note-column-step-preview {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .note-column-step-detail {
+    width: 100%;
+    min-width: 0;
+    padding: 2px 0 4px 20px;
+    color: var(--color-ink-secondary);
+  }
+  .note-column-step-output {
+    max-height: 12rem;
+    margin: 2px 0;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+  .note-column-thought-body {
+    font: inherit;
+  }
   .note-column-step-row--failed {
     color: var(--color-ink-secondary);
   }

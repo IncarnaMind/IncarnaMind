@@ -394,14 +394,31 @@ async function run(message) {
   const mindId = prompt.match(/mindId: ([^)]+)\)/)?.[1];
   // As the instructions ask, it answers in the language the User wrote in.
   chinese = /[㐀-鿿]/.test(askedIn(prompt));
-  const use = async (name, input) => {
+  let toolNumber = 0;
+  const use = async (name, input, beforeCall) => {
+    const id = `tool-${turns}-${++toolNumber}`;
     say({
       type: "assistant",
       message: {
-        content: [{ type: "tool_use", id: name, name: `mcp__incarnamind__${name}`, input }],
+        content: [{ type: "tool_use", id, name: `mcp__incarnamind__${name}`, input }],
       },
     });
-    return (await agent.callTool({ name, arguments: input })).structuredContent;
+    if (beforeCall !== undefined) await gate(beforeCall);
+    const result = await agent.callTool({ name, arguments: input });
+    say({
+      type: "user",
+      message: {
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: id,
+            is_error: result.isError === true,
+            content: result.content,
+          },
+        ],
+      },
+    });
+    return result.structuredContent;
   };
   const sayText = (text) =>
     say({ type: "assistant", message: { content: [{ type: "text", text }] } });
@@ -562,12 +579,13 @@ async function run(message) {
     await gate(2);
     let pageRead = await use("read_passages", { documentId: plan.longDocId });
     if (pageRead?.next) pageRead = await use("read_passages", { from: pageRead.next });
-    if (pageRead?.next) await use("read_passages", { from: pageRead.next });
-    await gate(3);
-    for (const documentId of plan.docIds) {
+    const lastPart = pageRead?.next ? { from: pageRead.next } : { documentId: plan.longDocId };
+    await use("read_passages", lastPart, 3);
+    for (const documentId of plan.docIds.slice(0, -1)) {
       await use("read_passages", { documentId });
     }
-    await gate(4);
+    await use("read_passages", { documentId: plan.docIds.at(-1) }, 4);
+    await gate(5);
     await use("read_passages", { documentId: plan.badDocId });
     const names = [...(readNote?.markdown ?? "").matchAll(/^¶(\d+)/gm)].map((each) =>
       Number(each[1]),
@@ -585,7 +603,6 @@ async function run(message) {
         },
       ],
     });
-    await gate(5);
     await ownCall(
       {
         tool_name: "Bash",

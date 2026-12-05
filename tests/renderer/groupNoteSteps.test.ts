@@ -234,19 +234,13 @@ describe("groupNoteSteps (#3940)", () => {
 });
 
 describe("trailingReadRun and liveReadRun (#3940)", () => {
-  // protects=the live working line keeps showing the active read run between consecutive calls instead of flickering to Thinking, and switches immediately when the AI speaks or runs another tool; fails_when=the line flickers between reads or stays stuck on reading after moving on
-  test("holds the trailing read count across thinking gaps and clears on other steps", () => {
+  // protects=completed reads stay in the timeline while the working line reflects what is active; fails_when=the line still says Reading after the Tool returns
+  test("shows Thinking after reads finish while keeping the completed read rows", () => {
     const oneRead = [readDoc("d1", "Ferry interview 1")];
     const twoReads = [readDoc("d1", "Ferry interview 1"), readDoc("d2", "Ferry interview 2")];
     expect(trailingReadRun(oneRead)).toHaveLength(1);
-    expect(liveReadRun(oneRead, { kind: "thinking" })).toEqual({
-      count: 1,
-      summary: "Ferry interview 1",
-    });
-    expect(liveReadRun(twoReads, { kind: "thinking" })).toEqual({
-      count: 2,
-      summary: "Ferry interview 2",
-    });
+    expect(liveReadRun(oneRead, { kind: "thinking" })).toBeNull();
+    expect(liveReadRun(twoReads, { kind: "thinking" })).toBeNull();
     expect(
       liveReadRun([...twoReads, { kind: "said", text: "Here is the summary." }], {
         kind: "thinking",

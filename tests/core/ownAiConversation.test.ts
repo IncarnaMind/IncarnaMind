@@ -1270,6 +1270,99 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(last?.documentsFound).toBe(1);
   });
 
+  // protects=live steps remain on the same rows through completion and Stop; fails_when=partial reasoning or input appears only after the call ends, output creates a second row, or Stop leaves Thinking running
+  it.each(["finish", "stop"] as const)(
+    "streams and settles the Note's steps on %s",
+    async (ending) => {
+      const continueRun = Promise.withResolvers<void>();
+      const continueThinking = Promise.withResolvers<void>();
+      const run = runner(async (agent, request) => {
+        const progress = request.progress;
+        progress?.({ kind: "thinking", id: "first", startedAt: 1000, text: "Reading the" });
+        await continueThinking.promise;
+        if (ending === "stop") {
+          if (!request.signal.aborted) {
+            await new Promise<void>((resolve) => {
+              request.signal.addEventListener("abort", () => resolve(), { once: true });
+            });
+          }
+          progress?.({ kind: "thinking", id: "first", text: "Late text" });
+          return { kind: "failed", reason: "other" };
+        }
+        progress?.({
+          kind: "thinking",
+          id: "first",
+          startedAt: 1000,
+          text: "Reading the report.",
+          completedAt: 3000,
+        });
+        progress?.({ kind: "tool", name: "propose_changes", id: "write", inputLength: 1 });
+        await continueRun.promise;
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: mindIdOf(request),
+            version: "invalid",
+            changes: [{ paragraph: "end", text: "A long summary" }],
+          },
+        });
+        progress?.({
+          kind: "tool",
+          name: "propose_changes",
+          id: "write",
+          result: { output: "The Note changed while writing.", failed: true },
+        });
+        return { kind: "finished", reply: "I could not write the summary." };
+      });
+      const { core, mindId, turns, ended } = await written(run.adapter);
+      await core.askInNote({ mindId, words: "Summarise this folder" });
+      await expect
+        .poll(() => turns.at(-1)?.steps.at(-1))
+        .toMatchObject({
+          kind: "reasoning",
+          id: "first",
+          text: "Reading the",
+          going: true,
+        });
+      const conversationId = turns.at(-1)?.conversationId;
+      if (!conversationId) throw new Error("The Note's conversation did not begin.");
+      continueThinking.resolve();
+      if (ending === "stop") {
+        await core.stopInNote(conversationId);
+        const stopped = await ended();
+        expect(stopped?.state).toBe("stopped");
+        expect(stopped?.steps).toEqual([
+          {
+            kind: "reasoning",
+            id: "first",
+            text: "Reading the",
+            startedAt: 1000,
+            completedAt: expect.any(Number),
+          },
+        ]);
+        return;
+      }
+      await expect
+        .poll(() => turns.at(-1)?.steps)
+        .toMatchObject([
+          { kind: "reasoning", id: "first", text: "Reading the report.", completedAt: 3000 },
+          { kind: "call", tool: "propose_changes", id: "write", going: true, inputLength: 1 },
+        ]);
+      continueRun.resolve();
+      const landed = await ended();
+      expect(landed?.steps.filter((step) => step.kind === "call")).toEqual([
+        {
+          kind: "call",
+          tool: "propose_changes",
+          id: "write",
+          summary: expect.any(String),
+          done: false,
+          output: "The Note changed while writing.",
+        },
+      ]);
+    },
+  );
+
   // protects=multi-Document read_passages calls name the Folder or Documents in live doing (never leaking unshared Folders or Documents), count every read Document in documentsFound, and never attach a single documentId/part to a multi-Document step (#3977); fails_when=doing is blank for folderId/documentIds, only the first Document is counted, or multi-Document steps claim one documentId
   it("names folderId and documentIds reads live and counts every read Document", async () => {
     const pause = () => new Promise((resolve) => setTimeout(resolve, 250));
