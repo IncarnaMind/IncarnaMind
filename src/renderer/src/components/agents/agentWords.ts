@@ -235,6 +235,7 @@ export function ownCheckProblemKey(
 ) {
   const { background = true, count } = options;
   const sealedApiKeyClient = client === "qwen-code";
+  const sealedAcpClient = client === "qwen-code" || client === "opencode";
   if (problem === "signed-out") {
     if (sealedApiKeyClient) {
       return background
@@ -243,12 +244,12 @@ export function ownCheckProblemKey(
     }
     if (client !== "claude-code") return "agents.ownCheck.problem.signed-out.other" as const;
   }
-  if (problem === "service" && sealedApiKeyClient) {
+  if (problem === "service" && sealedAcpClient) {
     return background
       ? ("agents.ownCheck.problem.service.apiKey" as const)
       : ("agents.ownCheck.problem.failed" as const);
   }
-  if (problem === "isolation" && sealedApiKeyClient) {
+  if (problem === "isolation" && sealedAcpClient) {
     return background
       ? ("agents.ownCheck.problem.isolation.sealed" as const)
       : ("agents.asked.problem.isolation.apiKey" as const);

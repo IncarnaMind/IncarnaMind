@@ -430,7 +430,7 @@ export interface LandedCheck {
   /** Supported or contradicted on no Citation IncarnaMind could confirm: marked Not checked. */
   unconfirmed: number[];
   unreported: number[];
-  /** Sentences whose enclosing framing changed before this report, left unmarked to draw again (#3973). */
+  /** Sentences whose text or framing changed before this report, left unmarked. */
   changed: number[];
   /** Sentences left unmarked because every cite given was unknown (#4040). */
   unknownCites?: number[];
@@ -791,6 +791,7 @@ interface GivenTask {
   numbers: readonly number[];
   /** True when the task was created with `again: true` to re-judge already-checked sentences (#3941). */
   every: boolean;
+  conversation: boolean;
   /** Numbers of sentences in this task that have already landed in this pass (#3941). */
   landedNs: Set<number>;
   /** The sentences whose explanation this check asked for again in the Note's language (#3886). */
@@ -1204,7 +1205,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     sentences: readonly Line[],
     numbers: readonly number[],
     contextKeys: readonly string[],
-    every = false,
+    every: boolean,
+    conversation: boolean,
     rawWorkbook?: {
       tables: readonly WorkbookTableInput[];
       activeSkippedItems: ReadonlySet<string>;
@@ -1230,6 +1232,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       }),
       numbers,
       every,
+      conversation,
       landedNs: new Set(),
       explainAsked: new Set(),
       ...(workbook && { workbook }),
@@ -1252,8 +1255,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
   };
 
   /**
-   * The task's sentences as the Note holds them now; "changed" when any sentence's words or framing
-   * changed, and "unknown-task" for a task not held that names no sentences open now.
+   * Match a task's original numbers to the sentences as the Note holds them now.
+   * Conversation reports can leave edited or removed sentences out and keep the rest.
    */
   const sentencesOf = (
     task: string,
@@ -1262,25 +1265,45 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     openNow: () => readonly Line[],
     resolvedBasis?: ResolvedWorkbookBasis,
     contextKeyOfLine?: (sentence: Line) => string,
-  ): readonly Line[] | "changed" | "unknown-task" => {
+    keepUnchanged = false,
+  ):
+    | {
+        matches: { sentence: Line; n: number; contextKey: string }[];
+        missing: { id: string; n: number }[];
+      }
+    | "changed"
+    | "unknown-task" => {
     const kept = given.get(task);
     // A task from before the app last started: its sentences are those still without a result.
     if (kept?.mindId !== mindId) {
       const open = openNow();
-      return nameOf(open, resolvedBasis, contextKeyOfLine) === task ? open : "unknown-task";
+      return nameOf(open, resolvedBasis, contextKeyOfLine) === task
+        ? {
+            matches: open.map((sentence, index) => ({
+              sentence,
+              n: index + 1,
+              contextKey: contextKeyOfLine?.(sentence) ?? "",
+            })),
+            missing: [],
+          }
+        : "unknown-task";
     }
     const byId = new Map<string, Line>();
     for (const candidate of lines) {
       const id = lineId(candidate);
       if (!byId.has(id)) byId.set(id, candidate);
     }
-    const found: Line[] = [];
-    for (const each of kept.sentences) {
-      const sentence = byId.get(lineId(each));
-      if (!sentence) return "changed";
-      found.push(sentence);
+    const matches = [];
+    const missing = [];
+    for (const [index, each] of kept.sentences.entries()) {
+      const id = lineId(each);
+      const n = kept.numbers[index] ?? index + 1;
+      const sentence = byId.get(id);
+      if (sentence) matches.push({ sentence, n, contextKey: each.contextKey ?? "" });
+      else if (keepUnchanged) missing.push({ id, n });
+      else return "changed";
     }
-    return found;
+    return { matches, missing };
   };
 
   /** The Documents the Note's Check searches, when all of them are in `reach`. */
@@ -1429,6 +1452,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             numbers,
             contextKeys,
             allAgain,
+            draw?.numbering !== undefined,
             handoutTables && resolvedBasis
               ? { tables: handoutTables, activeSkippedItems: resolvedBasis.activeSkippedItems }
               : undefined,
@@ -1652,7 +1676,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const resolvedBasis = resolvedIn(note, skipped);
         if (share) unlandMoved(share, blocks, lines, skipped, scope.reader, resolvedBasis);
         const contextOf = contextReader(verification, tableCache, options.titleOf?.(mindId) ?? "");
-        const sentences = sentencesOf(
+        const taskLines = sentencesOf(
           task,
           mindId,
           lines,
@@ -1660,13 +1684,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           resolvedBasis,
           (sentence) => contextKeyOf(contextOf(sentence.element)),
         );
-        if (typeof sentences === "string") return { ok: false, reason: sentences };
+        if (typeof taskLines === "string") return { ok: false, reason: taskLines };
         const kept = given.get(task);
-        const numbers =
-          kept?.mindId === mindId ? kept.numbers : sentences.map((_, index) => index + 1);
         let count = 0;
-        for (const [index, sentence] of sentences.entries()) {
-          const n = numbers[index] ?? index + 1;
+        for (const { sentence, n } of taskLines.matches) {
           if (!targetSet.has(n)) continue;
           if (share && share.held.get(lineId(sentence)) !== task) continue;
           const mark: ClaimCheckAttributes = {
@@ -1816,15 +1837,27 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const title = options.titleOf?.(mindId) ?? "";
         const contextOf = contextReader(verification, tableCache, title);
         const framing = framingReader(title);
-        const sentences = sentencesOf(
+        const kept = given.get(task);
+        const taskLines = sentencesOf(
           task,
           mindId,
           lines,
           () => lines.filter(isOpen),
           liveResolved,
           (sentence) => contextKeyOf(contextOf(sentence.element)),
+          share !== undefined && kept?.conversation === true && verification === null,
         );
-        if (typeof sentences === "string") return { ok: false, reason: sentences };
+        if (typeof taskLines === "string") return { ok: false, reason: taskLines };
+        const { matches, missing } = taskLines;
+        const sentences = matches.map(({ sentence }) => sentence);
+        const numbers = matches.map(({ n }) => n);
+        const numberOf = (index: number) => numbers[index] ?? index + 1;
+        const missingNumbers = new Set(missing.map(({ n }) => n));
+        if (share) {
+          for (const { id } of missing) {
+            if (share.held.get(id) === task) share.held.delete(id);
+          }
+        }
         drawn = sentences;
         // Before any mark is written: a sentence left out of the report is told back as unreported
         // only when it was open before this report.
@@ -1835,17 +1868,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             return taskIds.has(id) && isOpen(each) ? [id] : [];
           }),
         );
-        const kept = given.get(task);
-        const numbers =
-          kept?.mindId === mindId ? kept.numbers : sentences.map((_, index) => index + 1);
-        const numberOf = (index: number) => numbers[index] ?? index + 1;
         // Framing edits refuse only the sentences whose own framing changed, never the whole task (#3973).
         const framingChanged = new Set<number>();
         if (kept?.mindId === mindId) {
-          for (const [index, sentence] of sentences.entries()) {
-            const expected = kept.sentences[index]?.contextKey ?? "";
-            if (expected !== contextKeyOf(contextOf(sentence.element))) {
-              framingChanged.add(numberOf(index));
+          for (const { sentence, n, contextKey } of matches) {
+            if (contextKey !== contextKeyOf(contextOf(sentence.element))) {
+              framingChanged.add(n);
             }
           }
         }
@@ -1942,7 +1970,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         // its mark; an explanation in another language is asked for again once in a check (#3886).
         const explainAsked = kept?.mindId === mindId ? kept.explainAsked : null;
         const unconfirmed: number[] = [];
-        const changed: number[] = [];
+        const changed: number[] = [...missingNumbers];
         const unknownCitesSet = new Set<number>();
         const changedCitesSet = new Set<number>();
         const unknownSet = new Set<number>();
@@ -2100,7 +2128,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           const index = numbers.indexOf(each.n);
           const sentence = index >= 0 ? sentences[index] : undefined;
           if (!sentence) {
-            unknownSet.add(each.n);
+            if (!missingNumbers.has(each.n)) unknownSet.add(each.n);
             continue;
           }
           if (reported.has(each.n)) continue;

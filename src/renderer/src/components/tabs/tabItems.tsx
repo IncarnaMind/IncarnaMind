@@ -7,7 +7,13 @@ import { clockTime } from "../../meetingTime";
 import { useMindStatus } from "../../mindStatus";
 import { useAppStore } from "../../store";
 import { tabTitle } from "../../tabs";
-import { DocumentLineIcon, HomeLineIcon, LibraryLineIcon, MindLineIcon } from "../icons";
+import {
+  ArtifactsLineIcon,
+  DocumentLineIcon,
+  HomeLineIcon,
+  LibraryLineIcon,
+  MindLineIcon,
+} from "../icons";
 
 /** The tab a piece of UI is in, and its group: a Citation in a Mind opens beside that group. */
 export interface TabPlace {
@@ -41,6 +47,7 @@ export function TabIcon({ item }: { item: TabItem }) {
   if (item.kind === "figures") return <DocumentLineIcon kind="csv" />;
   if (item.kind === "library") return <LibraryLineIcon />;
   if (item.kind === "home") return <HomeLineIcon />;
+  if (item.kind === "artifacts") return <ArtifactsLineIcon />;
   if (item.kind === "canvas") return <DocumentLineIcon kind="html" />;
   return <DocumentLineIcon kind={kind ?? "pdf"} />;
 }

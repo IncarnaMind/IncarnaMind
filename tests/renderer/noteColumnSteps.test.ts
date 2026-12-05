@@ -990,7 +990,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
                 kind: "pptx",
                 title: "Board review",
                 version: 2,
-                status: "checked",
+                status: "not-checked",
                 why: null,
               },
             },
@@ -1036,13 +1036,14 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     await renderTurns([turn]);
     const cards = [...container.querySelectorAll('[data-testid="note-column-saved"]')];
     expect(cards).toHaveLength(3);
-    // Card 0: save_as_word (.docx extension stripped to match handed-over cards)
+    // Card 0: save_as_word (.docx extension stripped, Show in Finder inside More menu)
     expect(cards[0]?.querySelector(".note-column-made-title")?.textContent).toBe("Harbour brief");
-    expect(cards[0]?.querySelector('[data-testid="note-column-saved-show"]')).not.toBeNull();
-    // Card 1: deduplicated Board review (v2, Check opens m-v2)
+    expect(cards[0]?.querySelector('[data-testid="note-column-saved-more"]')).not.toBeNull();
+    // Card 1: deduplicated Board review (v2, Check opens m-v2, More menu present)
     expect(cards[1]?.getAttribute("data-handed-file")).toBe("f-deck");
     expect(cards[1]?.textContent).toContain("Board review");
     expect(cards[1]?.querySelector('[data-testid="note-column-saved-check"]')).not.toBeNull();
+    expect(cards[1]?.querySelector('[data-testid="note-column-saved-more"]')).not.toBeNull();
     const openMind = vi.fn();
     useAppStore.setState({ openMind });
     await act(async () => {
@@ -1776,24 +1777,104 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       const turns = [...container.querySelectorAll('[data-testid="note-column-turn"]')];
       expect(turns).toHaveLength(3);
 
-      const card0 = turns[0]?.querySelector(
-        '[data-testid="note-column-made"]',
+      const card0 = turns[0]?.querySelector('[data-testid="note-column-made"]');
+      const card0Open = card0?.querySelector(
+        '[data-testid="note-column-made-open"]',
+      ) as HTMLButtonElement | null;
+      const card0Preview = card0?.querySelector(
+        '[data-testid="note-column-made-preview"]',
       ) as HTMLButtonElement | null;
       expect(card0).not.toBeNull();
-      expect(card0?.disabled).toBe(false);
+      // Preview is NOT offered when aiOutputs has no entry for this turn, while Open stays enabled.
+      expect(card0Preview?.disabled).toBe(true);
+      expect(card0?.getAttribute("data-clickable")).toBeNull();
+      expect(card0Open?.disabled).toBe(false);
       expect(card0?.querySelector(".note-column-made-title")?.textContent).toBe("Harbour notes");
       expect(card0?.querySelector(".note-column-made-kind")?.textContent).toBe(
         "Changed 2 paragraphs",
       );
-      expect(card0?.querySelector(".note-column-made-open")?.textContent).toBe("Open");
-      expect(turns[0]?.querySelector('[data-testid="note-column-reply"]')?.contains(card0)).toBe(
-        true,
-      );
+      expect(card0Open?.textContent).toBe("Open");
+      expect(
+        turns[0]?.querySelector('[data-testid="note-column-reply"]')?.contains(card0 ?? null),
+      ).toBe(true);
+
+      // Once aiOutputs holds the matching turn version, Preview becomes enabled and opens that version.
+      const { useAiOutputsStore } = await import("../../src/renderer/src/aiOutputsStore");
+      await act(async () => {
+        useAiOutputsStore.setState({
+          items: [
+            {
+              id: `note:${MIND_ID}`,
+              kind: "note",
+              name: "Harbour notes",
+              pairingId: "pairing-1",
+              client: "claude-code",
+              program: "Claude Code",
+              model: null,
+              createdAt: "2026-11-29T10:00:00.000Z",
+              conversation: null,
+              deleted: false,
+              versions: [
+                {
+                  id: "turn:turn-old",
+                  version: 1,
+                  name: "Harbour notes",
+                  createdAt: "2026-11-29T10:00:00.000Z",
+                  pairingId: "pairing-1",
+                  client: "claude-code",
+                  program: "Claude Code",
+                  model: null,
+                  conversation: null,
+                  turnId: "turn-old",
+                  note: {
+                    mindId: MIND_ID,
+                    turnId: "turn-old",
+                    created: false,
+                    changedCount: 2,
+                    waitingCount: 0,
+                    firstBlockId: "b-2",
+                    requests: ["req-old"],
+                    hasSnapshot: false,
+                  },
+                },
+              ],
+              note: {
+                mindId: MIND_ID,
+                turnId: "turn-old",
+                created: false,
+                changedCount: 2,
+                waitingCount: 0,
+                firstBlockId: "b-2",
+                requests: ["req-old"],
+                hasSnapshot: false,
+              },
+            },
+          ],
+          loaded: true,
+          conversationPreview: null,
+        });
+      });
+      const card0Indexed = container.querySelector('[data-testid="note-column-made"]');
+      const card0IndexedPreview = card0Indexed?.querySelector(
+        '[data-testid="note-column-made-preview"]',
+      ) as HTMLButtonElement | null;
+      expect(card0IndexedPreview?.disabled).toBe(false);
+      expect(card0Indexed?.getAttribute("data-clickable")).toBe("true");
+      await act(async () => {
+        card0IndexedPreview?.click();
+      });
+      expect(useAiOutputsStore.getState().conversationPreview).toEqual({
+        outputId: `note:${MIND_ID}`,
+        version: 1,
+      });
+      await act(async () => {
+        useAiOutputsStore.setState({ items: [], loaded: false, conversationPreview: null });
+      });
 
       // Clicking Open on older resolved turn jumps to b-2, NEVER selecting newer turn's proposal on b-3.
       await act(async () => setColumnOpen(true));
       await act(async () => {
-        card0?.click();
+        card0Open?.click();
         flushFrames();
       });
       expect(useNoteColumns.getState().open).toBe(false);
@@ -1801,12 +1882,13 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       expect(editor.state.selection.$from.parent.attrs.id).toBe("b-2");
 
       // Newer waiting turn shows its own 2 live waiting proposals and Open jumps to b-3.
-      const card2 = turns[2]?.querySelector(
-        '[data-testid="note-column-made"]',
+      const card2 = turns[2]?.querySelector('[data-testid="note-column-made"]');
+      const card2Open = card2?.querySelector(
+        '[data-testid="note-column-made-open"]',
       ) as HTMLButtonElement | null;
       expect(card2?.querySelector(".note-column-made-kind")?.textContent).toBe("2 changes wait");
       await act(async () => {
-        card2?.click();
+        card2Open?.click();
         flushFrames();
       });
       expect(editor.state.selection.$from.parent.attrs.id).toBe("b-3");
@@ -2048,19 +2130,19 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
         ],
       });
       await renderTurns([firstWinsTurn, survivingFallbackTurn, allGoneTurn]);
-      const navCards = [
-        ...container.querySelectorAll<HTMLButtonElement>('[data-testid="note-column-made"]'),
+      const navOpens = [
+        ...container.querySelectorAll<HTMLButtonElement>('[data-testid="note-column-made-open"]'),
       ];
       editor.commands.setTextSelection(editor.state.doc.content.size - 1);
       await act(async () => {
-        navCards[0]?.click();
+        navOpens[0]?.click();
         flushFrames();
       });
       expect(editor.state.selection.$from.parent.attrs.id).toBe("b-2");
 
       editor.commands.setTextSelection(1);
       await act(async () => {
-        navCards[1]?.click();
+        navOpens[1]?.click();
         flushFrames();
       });
       expect(editor.state.selection.$from.parent.attrs.id).toBe("b-3");
@@ -2068,7 +2150,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       // All changed Blocks gone: jumps to Note's top (b-1), NEVER leaving cursor at b-3.
       expect(editor.state.selection.$from.parent.attrs.id).toBe("b-3");
       await act(async () => {
-        navCards[2]?.click();
+        navOpens[2]?.click();
         flushFrames();
       });
       expect(editor.state.selection.$from.parent.attrs.id).toBe("b-1");
@@ -2157,11 +2239,13 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
         noteChanges: [makeCard("mind-gone", "Old brief", { changed: 1 })],
       });
       await renderTurns([deletedTurn]);
-      const deletedCard = container.querySelector(
-        '[data-testid="note-column-made"]',
+      const deletedCard = container.querySelector('[data-testid="note-column-made"]');
+      const deletedPreview = deletedCard?.querySelector(
+        '[data-testid="note-column-made-preview"]',
       ) as HTMLButtonElement | null;
       expect(deletedCard).not.toBeNull();
-      expect(deletedCard?.disabled).toBe(true);
+      expect(deletedCard?.getAttribute("data-disabled")).toBe("true");
+      expect(deletedPreview?.disabled).toBe(true);
       expect(deletedCard?.querySelector(".note-column-made-open")).toBeNull();
     } finally {
       otherDoc.off("update", otherUpdateListener);

@@ -2687,6 +2687,12 @@ interface Done<T> {
   changeCounts?: ChangeCounts;
   changeFilled?: true;
   blockIds?: string[];
+  /** Published or updated Canvas id and version (`publish_canvas`, `update_canvas`). */
+  canvasId?: string;
+  canvasVersion?: number;
+  /** Saved or handed agent file id and version (`save_as_word`, `hand_over_file`). */
+  fileId?: string;
+  fileVersion?: number;
   /** The bound its result is fitted to, when not the connection's own: a part's (#3970). */
   bound?: ResultBound;
   checkReport?: CheckReportUsage;
@@ -3423,6 +3429,10 @@ export function createAgentAccess(
       changeCounts?: ChangeCounts,
       changeFilled?: true,
       blockIds?: string[],
+      canvasId?: string,
+      canvasVersion?: number,
+      fileId?: string,
+      fileVersion?: number,
     ) => {
       const activity = {
         pairingId,
@@ -3453,6 +3463,10 @@ export function createAgentAccess(
         ...(changeCounts && { changeCounts }),
         ...(changeFilled && { changeFilled }),
         ...(blockIds && blockIds.length > 0 && { blockIds }),
+        ...(canvasId && { canvasId }),
+        ...(canvasVersion && { canvasVersion }),
+        ...(fileId && { fileId }),
+        ...(fileVersion && { fileVersion }),
       };
       if (hears) hears.called(heard);
       else if (grant?.kind === "conversation" || grant?.kind === "check") grant.called?.(heard);
@@ -3553,6 +3567,10 @@ export function createAgentAccess(
         done.changeCounts,
         done.changeFilled,
         done.blockIds,
+        done.canvasId,
+        done.canvasVersion,
+        done.fileId,
+        done.fileVersion,
       );
       return bounded;
     } catch (error) {
@@ -8200,7 +8218,7 @@ export function createAgentAccess(
             minted.push(token);
           }
         }
-        byKey.set(key, minted.length > 0 ? minted.join(" ") : null);
+        byKey.set(key, minted.length > 0 ? minted.join("") : null);
         continue;
       }
       if (tag.ref === "" || tag.quote === "" || tag.quote.length > MAX_QUOTE_CHARS) {
@@ -14580,6 +14598,7 @@ export function createAgentAccess(
             return leftNow.ok && leftNow.value.sentences.length > 0;
           };
           const morePending = !share && (moreAgainPending || pendingNow());
+          const isConversation = grant?.kind === "conversation";
           const quotedHeld = (items: readonly { n: number; text?: string }[]): string[] =>
             items.flatMap(({ n, text }) =>
               text !== undefined && text !== ""
@@ -14638,13 +14657,17 @@ export function createAgentAccess(
             ...(changed.length > 0
               ? [
                   t(
-                    share && grant?.kind !== "conversation"
+                    isConversation
                       ? changed.length === 1
-                        ? "agents.check.framingChanged.shared.one"
-                        : "agents.check.framingChanged.shared"
-                      : changed.length === 1
-                        ? "agents.check.framingChanged.one"
-                        : "agents.check.framingChanged",
+                        ? "agents.check.editedInConversation.one"
+                        : "agents.check.editedInConversation"
+                      : share
+                        ? changed.length === 1
+                          ? "agents.check.framingChanged.shared.one"
+                          : "agents.check.framingChanged.shared"
+                        : changed.length === 1
+                          ? "agents.check.framingChanged.one"
+                          : "agents.check.framingChanged",
                     { sentences: unitsOf(changed.map(String), deps.language()) },
                   ),
                 ]
@@ -14806,13 +14829,14 @@ export function createAgentAccess(
             return fitWhile(nextMax, (n) => buildReported(uKept, rKept, n, cKept)).result;
           };
           const baseReport = reportOf(lines);
-          const isConversation = grant?.kind === "conversation";
           const { text: checkNotRead, ids: checkNotReadIds } = notReadOfCheck(pairing, mind);
           // A check asked for in chat hands its next page on here too, unless the report asks for
           // something else first. Sentences given no result, or one IncarnaMind couldn't confirm,
           // come first on it, named, so a model that left them out once doesn't again (#3948).
           const asksFirst =
-            explainIn !== null || changed.length > 0 || evidenceUnkept.some((each) => !each.ended);
+            explainIn !== null ||
+            (!isConversation && changed.length > 0) ||
+            evidenceUnkept.some((each) => !each.ended);
           let shareRedo: Redo | undefined;
           let shareReportBase = baseReport;
           const withDraw = (part: DrawnPart): AgentReported => ({
