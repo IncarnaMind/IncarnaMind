@@ -35,7 +35,9 @@ describe("a reply's Citations, as a Note holds them (#3765)", () => {
     const parts = inline(blocks);
     const citations = parts.filter((part) => part.type === CITATION_NODE);
     expect(citations.map((part) => part.attrs?.quote)).toEqual(["runs late", "waits"]);
-    expect(parts.find((part) => part.type === "text")?.text).toBe("The ferry runs late.");
+    expect(
+      parts.map((part) => (part.type === CITATION_NODE ? "[c]" : (part.text ?? ""))).join(""),
+    ).toBe("The ferry runs late[c]. It waits[c].");
   });
 
   test("a token it didn't give, and a footnote the AI wrote, are no Citation", () => {

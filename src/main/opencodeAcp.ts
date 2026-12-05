@@ -6,7 +6,7 @@
  * `codemode: false` (its token in a `0o600` file via `{file:...}`), empty ACP `mcpServers`,
  * OpenCode's error classification, compiled permission inspection, and child-session updates.
  */
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OwnAiEnd, OwnAiFailure } from "../core/adapters";
@@ -15,22 +15,31 @@ import { AGENT_TOKEN_ENV } from "../shared/agentSocket";
 import {
   type AcpConversationRun,
   type AcpPreparedRun,
+  type AcpPreparedSealedCheck,
   type AcpProgram,
+  type AcpSealedCheckProgram,
+  type AcpSealedCheckRun,
   defaultAcpFailure,
   deleteAcpSessions,
   missingAcpSession,
   runAcpConversation,
+  runAcpSealedCheck,
   sweepAcpRuns,
 } from "./acpAdapter";
-import { object } from "./agentCommand";
+import { object, realPathOf } from "./agentCommand";
 import {
   hasOpenCodeSubstitution,
   mergeOpenCodeConfig,
+  mergeOpenCodeSealedCheckConfig,
+  OPENCODE_CHECK_AGENT,
   OPENCODE_STANDALONE_ENV,
   type OPENCODE_UNASKED_MODE,
+  openCodeIsolatedCheckEnv,
   openCodeMcpServerFor,
   opencodeVersion,
   readOpenCodePermissions,
+  verifyOpenCodeConfigIsolation,
+  verifyOpenCodeSealedPermissions,
 } from "./opencode";
 import {
   actionOfOpenCodeTool,
@@ -315,4 +324,173 @@ export const OPENCODE_ACP_PROGRAM: AcpProgram<OpenCodeConversation> = {
  */
 export function runOpenCodeConversation(run: OpenCodeConversation): Promise<OwnAiEnd> {
   return runAcpConversation(OPENCODE_ACP_PROGRAM, run);
+}
+
+async function prepareOpenCodeSealedCheck(
+  run: AcpSealedCheckRun,
+  environment: Readonly<Record<string, string | undefined>>,
+): Promise<AcpPreparedSealedCheck> {
+  const precheck = mergeOpenCodeSealedCheckConfig(
+    environment.OPENCODE_CONFIG_CONTENT,
+    SERVER,
+    run.tools,
+  );
+  if (precheck.kind === "invalid") {
+    console.warn("OpenCode check couldn't start because OPENCODE_CONFIG_CONTENT isn't valid JSON.");
+    return { kind: "failed", reason: "bad-config" };
+  }
+
+  const scratchParent = run.scratchRoot ?? tmpdir();
+  if (run.scratchRoot !== undefined) await mkdir(scratchParent, { recursive: true, mode: 0o700 });
+  const scratch = await mkdtemp(join(scratchParent, `${RUN_FOLDER_PREFIX}${process.pid}-`));
+  const work = join(scratch, "work");
+  const isolatedDirs = {
+    home: join(scratch, "home"),
+    config: join(scratch, "config"),
+    data: join(scratch, "data"),
+    state: join(scratch, "state"),
+    cache: join(scratch, "cache"),
+  };
+  const cleanup = () =>
+    rm(scratch, { recursive: true, force: true, maxRetries: 3 }).catch(() => {
+      console.warn("Could not remove the temporary folder of an OpenCode check run.");
+    });
+
+  try {
+    await writeFile(join(scratch, RUN_MARK), "", { mode: 0o600 });
+    for (const dir of [
+      work,
+      isolatedDirs.home,
+      isolatedDirs.config,
+      isolatedDirs.data,
+      isolatedDirs.state,
+      isolatedDirs.cache,
+    ]) {
+      await mkdir(dir, { mode: 0o700 });
+    }
+    const isolatedEnv = openCodeIsolatedCheckEnv(isolatedDirs);
+    const version = await opencodeVersion(run.path, run.signal, { work, env: isolatedEnv });
+    if (version.kind !== "ok") {
+      await cleanup();
+      return { kind: "failed", reason: "check-unsupported" };
+    }
+    const scratchReal = await realPathOf(scratch);
+    const allowedRoots = scratchReal === scratch ? [scratch] : [scratch, scratchReal];
+    const instructionsFile = join(scratch, "instructions.md");
+    await writeFile(instructionsFile, run.instructions, { mode: 0o600 });
+    if (hasOpenCodeSubstitution(instructionsFile)) {
+      console.warn(
+        "OpenCode check stopped: its instructions' path holds an OpenCode substitution.",
+      );
+      await cleanup();
+      return { kind: "failed", reason: "unusable-path" };
+    }
+    const token = run.server.env[AGENT_TOKEN_ENV];
+    const tokenFile = join(scratch, "token");
+    if (token !== undefined) {
+      await writeFile(tokenFile, token, { mode: 0o600 });
+    }
+    const mcpServer = openCodeMcpServerFor(run.server, tokenFile);
+    if (mcpServer === null) {
+      console.warn(
+        "OpenCode check stopped: a path of IncarnaMind's tool server can't be passed to it.",
+      );
+      await cleanup();
+      return { kind: "failed", reason: "unusable-path" };
+    }
+
+    const inspectConfig = mergeOpenCodeSealedCheckConfig(
+      environment.OPENCODE_CONFIG_CONTENT,
+      SERVER,
+      run.tools,
+      instructionsFile,
+      undefined,
+    );
+    const runConfig = mergeOpenCodeSealedCheckConfig(
+      environment.OPENCODE_CONFIG_CONTENT,
+      SERVER,
+      run.tools,
+      instructionsFile,
+      mcpServer,
+    );
+    if (inspectConfig.kind === "invalid" || runConfig.kind === "invalid") {
+      await cleanup();
+      return { kind: "failed", reason: "bad-config" };
+    }
+    if (token !== undefined && token.length >= 8 && runConfig.content.includes(token)) {
+      console.warn("OpenCode check stopped: grant token appeared in OPENCODE_CONFIG_CONTENT.");
+      await cleanup();
+      return { kind: "failed", reason: "tools-unavailable" };
+    }
+
+    const isolated = await verifyOpenCodeConfigIsolation(
+      run.path,
+      work,
+      allowedRoots,
+      instructionsFile,
+      inspectConfig.content,
+      isolatedEnv,
+      run.signal,
+    );
+    run.signal.throwIfAborted();
+    if (isolated !== "ok") {
+      console.warn(
+        "OpenCode check stopped: installed OpenCode could not be isolated to a temporary config home.",
+      );
+      await cleanup();
+      return { kind: "failed", reason: "check-unsupported" };
+    }
+
+    const verified = await verifyOpenCodeSealedPermissions(
+      run.path,
+      work,
+      SERVER,
+      run.tools,
+      inspectConfig.content,
+      run.signal,
+      isolatedEnv,
+    );
+    run.signal.throwIfAborted();
+    if (verified !== "ok") {
+      console.warn(`OpenCode check stopped: sealed permission verification returned ${verified}.`);
+      await cleanup();
+      return {
+        kind: "failed",
+        reason: verified === "isolation" ? "isolation" : "check-unsupported",
+      };
+    }
+
+    return {
+      kind: "ready",
+      args: ["acp"],
+      env: {
+        ...isolatedEnv,
+        OPENCODE_CONFIG_CONTENT: runConfig.content,
+      },
+      cwd: work,
+      mcpServers: [],
+      replaceEnv: false,
+      expectedMode: OPENCODE_CHECK_AGENT,
+      deleteSessionAfterPrompt: true,
+      cleanup,
+    };
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
+}
+
+/** OpenCode program settings for sealed background Checks over the general ACP adapter. */
+export const OPENCODE_SEALED_CHECK_PROGRAM: AcpSealedCheckProgram = {
+  agent: "OpenCode",
+  serverName: SERVER,
+  asks: OPENCODE_ACP_PROGRAM.asks,
+  classifyError: classifyOpenCodeError,
+  isMissingSession: isMissingOpenCodeSession,
+  prepareCheck: prepareOpenCodeSealedCheck,
+};
+
+/** Runs a sealed background Check on the User's own OpenCode over ACP v1 (`>= 2.4.2`). */
+export function runOpenCodeSealedCheck(run: AcpSealedCheckRun): Promise<OwnAiEnd> {
+  return runAcpSealedCheck(OPENCODE_SEALED_CHECK_PROGRAM, run);
 }

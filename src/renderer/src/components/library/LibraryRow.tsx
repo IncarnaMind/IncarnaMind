@@ -4,6 +4,7 @@ import { displayName, sourceOf } from "../../../../shared/documentNames";
 import { missingDetails, needsCheck } from "../../../../shared/references";
 import { useAnnotationCount } from "../../annotations";
 import { commands } from "../../commands/registry";
+import { documentFix } from "../../documentFix";
 import { nameWithPlace, useDocumentPlace } from "../../documentPlaces";
 import { useDraggedRef, useDragSource } from "../../dragDrop";
 import { useLanguage, useT } from "../../i18n";
@@ -28,6 +29,7 @@ import {
   NotCitedLabel,
   YourNoteLabel,
 } from "../DocumentsSection";
+import { ExampleChip } from "../GettingStarted";
 import { InlineName } from "../InlineName";
 import { ChevronDownLineIcon, FolderLineIcon, NoteLineIcon } from "../icons";
 import { LibrarySelectBox } from "../LibrarySelection";
@@ -170,6 +172,7 @@ function RetryOrganize({
  */
 export const LibraryRow = memo(function LibraryRow({
   doc,
+  example = false,
   depth = 0,
   notSorted,
   sortFailed,
@@ -177,6 +180,8 @@ export const LibraryRow = memo(function LibraryRow({
   path,
 }: {
   doc: Document;
+  /** Whether this Document belongs to the bundled examples rather than the User's Library. */
+  example?: boolean;
   /** How deep in a Folder's sub-Folders it is: each level indents it 16px, up to 3. */
   depth?: number;
   /** Why Organize couldn't place it, if it couldn't. */
@@ -204,6 +209,8 @@ export const LibraryRow = memo(function LibraryRow({
   const inside = match?.text ?? null;
   const foundAt = inside ? passagePlace(doc.kind, inside, t) : "";
   const line = inside ? foundLine(inside) : null;
+  const hasFailureFix =
+    doc.fileStatus === "available" && doc.status === "failed" && documentFix(doc) !== null;
   const select = useSelectable({ kind: "document", id: doc.id }, "library", () =>
     useAppStore
       .getState()
@@ -346,10 +353,11 @@ export const LibraryRow = memo(function LibraryRow({
                 </span>
               )}
               <span className="contents">
+                {example && <ExampleChip />}
                 <YourNoteLabel item={doc} />
                 <NotCitedLabel item={doc} />
                 <CitedByLabel item={doc} />
-                <DocumentStatusLabel item={doc} />
+                {!hasFailureFix && <DocumentStatusLabel item={doc} />}
                 <SuggestionMark documentId={doc.id} />
                 {notSorted !== null && (
                   <span

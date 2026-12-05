@@ -13740,6 +13740,7 @@ export type OwnAiCheckProblem =
   | "check-unsupported"
   /** Managed system settings on this computer limit this program to Note conversations only (#4049). */
   | "managed-settings"
+  | "bad-config"
   | "failed";
 
 /**

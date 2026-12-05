@@ -227,17 +227,16 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 }
 
-test("with no Documents of one's own the Library counts the examples' Documents in both places", async () => {
+test("with no Documents of one's own the Library shows the examples labelled Example without counting them as the User's", async () => {
   const { app, window } = await launchApp(dataDir, { examples: true, fakeChat: true });
   try {
     await openExample(window);
     await setWindowSize(app, window, 1200, 900);
     await dismissChatSetup(window);
     await setLanguage(window, "en");
-    // Nothing added: the Library lists the examples' Documents, so its count says 2 in both places.
     await leaveFirstOpen(window);
     const sidebar = window.getByTestId("sidebar");
-    await expect(sidebar.getByTestId("library-row-count")).toHaveText("2");
+    await expect(sidebar.getByTestId("library-row-count")).toHaveText("0");
     await expect(sidebar.getByTestId("document-list-item")).toHaveCount(2);
     // The example's Note is listed under Examples, not counted as a Document of the Library.
     await expect(sidebar.getByTestId("examples-section").getByTestId("mind-row")).toHaveCount(1);
@@ -246,8 +245,14 @@ test("with no Documents of one's own the Library counts the examples' Documents 
       sidebar.getByTestId("not-in-a-folder-section").getByTestId("mind-row"),
     ).toHaveCount(0);
 
-    const names = await coreDocumentNames(window);
-    await expectDocumentsListedInBoth(window, WORDS.en, names);
+    await sidebar.getByTestId("open-library").click();
+    const library = window.getByTestId("library");
+    await expect(library.getByTestId("library-count")).toHaveText("0");
+    const rows = library.getByTestId("library-document");
+    await expect(rows).toHaveCount(2);
+    for (let i = 0; i < 2; i++) {
+      await expect(rows.nth(i).getByTestId("example-chip")).toHaveText("Example");
+    }
   } finally {
     await app.close();
   }
