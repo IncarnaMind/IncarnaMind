@@ -211,14 +211,17 @@ beforeEach(() => {
 });
 
 describe("the input at a Note's foot (#3627)", () => {
-  test("retains live steps without sending completed reasoning again", () => {
+  test("retains live steps without sending completed reasoning again", async () => {
+    const conversationId = "streamed-conversation";
     const turnId = "streamed-steps";
     const earlier = { kind: "reasoning", id: "first", text: "Read the report." } as const;
     const preview = { kind: "call", tool: "hand_over_file", summary: "", going: true } as const;
-    const initial = event({ turnId, steps: [earlier, preview] });
+    await seedRunning(conversationId);
+    const initial = event({ conversationId, turnId, steps: [earlier, preview] });
     tell(initial);
+    expect(useNoteTrails.getState().byTurn[turnId]?.steps).toEqual([earlier, preview]);
 
-    const finished = event({ turnId, state: "stopped", steps: [earlier] });
+    const finished = event({ conversationId, turnId, state: "stopped", steps: [earlier] });
     const packet = noteTurnPacket(finished, initial.steps, isDeepStrictEqual);
     expect(packet.steps).toEqual([]);
     tell(packet);
