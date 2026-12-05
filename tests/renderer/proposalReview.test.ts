@@ -16,6 +16,7 @@ import {
   positionOf,
   proposalReviewKey,
   proposalsAt,
+  shownProposal,
   sourcesRemoved,
 } from "../../src/renderer/src/editor/proposalReview";
 import { outOfDateProposals, targetHash } from "../../src/shared/proposals";
@@ -172,6 +173,27 @@ describe("Proposals in the editor", () => {
     // The change the cursor is in is washed.
     const washed = proposalReviewKey.getState(note.state)?.decorations.find();
     expect(washed?.map((each) => note.state.doc.textBetween(each.from, each.to))).toEqual(["four"]);
+  });
+
+  test("moving selection to another change wins over an earlier hovered change", () => {
+    const note = noteWith([
+      {
+        type: "paragraph",
+        attrs: { id: "p1" },
+        content: [
+          text("one "),
+          text("two ", [removed("a")]),
+          text("three "),
+          text("four", [inserted("b")]),
+          text(" five"),
+        ],
+      },
+    ]);
+    note.apply((tr) => tr.setMeta(proposalReviewKey, { hovered: "a" }));
+    expect(shownProposal(note.state)?.id).toBe("a");
+
+    note.apply((tr) => tr.setSelection(TextSelection.create(tr.doc, note.after("fo"))));
+    expect(shownProposal(note.state)?.id).toBe("b");
   });
 
   test("what the User types into a change is their own", () => {

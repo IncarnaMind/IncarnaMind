@@ -23,13 +23,7 @@ import {
 } from "../../core/api";
 import { aiUseOfAccepted, proposalRequestOf } from "../../shared/proposals";
 import { useAnswers } from "./answers";
-import {
-  type Applying,
-  appliedMessage,
-  finishApplying,
-  heldProposalRequests,
-  startApplying,
-} from "./appliedEdits";
+import { type Applying, appliedMessage, finishApplying, startApplying } from "./appliedEdits";
 import { core } from "./core";
 
 import { offerEditorUndo } from "./editor/editorUndo";
@@ -621,10 +615,7 @@ export function resolveProposalsIn(
   outcome: "accept" | "reject",
 ): void {
   if (editor.isDestroyed || ids.length === 0) return;
-  // An edit held back waits for its own Apply or Discard.
-  const held = heldProposalRequests(editor);
-  const targeted = (proposal: PendingProposal) =>
-    ids === "all" ? !held.has(proposal.request) : ids.includes(proposal.id);
+  const targeted = (proposal: PendingProposal) => ids === "all" || ids.includes(proposal.id);
   // A Checkpoint of the Mind before an AI change goes in (#113). Not awaited: the core takes it
   // before the change this sends next.
   const accepting =
@@ -640,7 +631,7 @@ export function resolveProposalsIn(
     editor,
     ids === "all" ? ids : new Set(ids),
     outcome,
-    held,
+    undefined,
     (doc, done) => keepDecisions(doc, before, done, outcome),
   );
   if (resolved.length === 0) {

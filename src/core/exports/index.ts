@@ -833,6 +833,7 @@ export function createExports(deps: ExportsDependencies) {
       let commented: readonly FailedSentence[] = [];
       let checkComments = 0;
       let footnotes = 0;
+      let aiTextMarked = false;
       /** Comments a new .docx has no words for, told before saving like a Word file's losses (#328). */
       let lostComments: MindComment[] = [];
       if (format === "markdown") {
@@ -844,18 +845,21 @@ export function createExports(deps: ExportsDependencies) {
           import("./docx"),
           withPictures(blocks, language, deps),
         ]);
-        ({ data, commented, checkComments, footnotes, lostComments } = renderDocx(drawn, {
-          title,
-          labels,
-          language: language === "zh-CN" ? "zh-CN" : "en-US",
-          paper: deps.paper(),
-          created: deps.now(),
-          review: reviewChoices(prepared, false),
-          comments: prepared.comments,
-          font: prepared.font,
-          lineSpacing: prepared.lineSpacing,
-          marks: prepared.marks ?? DEFAULT_PRINTED_MARKS,
-        }));
+        ({ data, commented, checkComments, footnotes, aiTextMarked, lostComments } = renderDocx(
+          drawn,
+          {
+            title,
+            labels,
+            language: language === "zh-CN" ? "zh-CN" : "en-US",
+            paper: deps.paper(),
+            created: deps.now(),
+            review: reviewChoices(prepared, false),
+            comments: prepared.comments,
+            font: prepared.font,
+            lineSpacing: prepared.lineSpacing,
+            marks: prepared.marks ?? DEFAULT_PRINTED_MARKS,
+          },
+        ));
       } else if (format === "html" || format === "share-page") {
         const [{ renderHtml }, drawn] = await Promise.all([
           import("./html"),
@@ -890,8 +894,17 @@ export function createExports(deps: ExportsDependencies) {
         });
         footnotes = printedFootnotes;
       }
+      const markAiText =
+        format === "docx"
+          ? prepared.options.markAiText
+            ? aiTextMarked
+              ? true
+              : null
+            : false
+          : null;
       return {
         ...preview,
+        markAiText,
         // A comment whose words the text lost isn't in the file, so the Saved line doesn't count it.
         myComments: preview.myCommentsShown
           ? preview.myComments - lostMine(lostComments)
@@ -949,22 +962,23 @@ export function createExports(deps: ExportsDependencies) {
     try {
       if (state) Y.applyUpdate(doc, state);
       const { exportWordPatch } = await import("./wordPatch");
-      const { data, report, commented, checkComments, footnotes } = await exportWordPatch({
-        bytes: await deps.wordPackage(prepared.mindId),
-        blocks: doc.getXmlFragment(MIND_CONTENT_FIELD),
-        readOptions: prepared.readOptions,
-        labels: exportLabels(language),
-        style,
-        bibliography: prepared.bibliography,
-        listed: prepared.listed,
-        bibliographyHeading: translate(language, "bibliography.title"),
-        sources: { language, documents },
-        formatCitations: thin.format,
-        withPictures: (blocks) => withPictures(blocks, language, deps),
-        review: reviewChoices(prepared, true),
-        comments: prepared.comments,
-        marks: prepared.marks ?? DEFAULT_PRINTED_MARKS,
-      });
+      const { data, report, commented, checkComments, footnotes, aiTextMarked } =
+        await exportWordPatch({
+          bytes: await deps.wordPackage(prepared.mindId),
+          blocks: doc.getXmlFragment(MIND_CONTENT_FIELD),
+          readOptions: prepared.readOptions,
+          labels: exportLabels(language),
+          style,
+          bibliography: prepared.bibliography,
+          listed: prepared.listed,
+          bibliographyHeading: translate(language, "bibliography.title"),
+          sources: { language, documents },
+          formatCitations: thin.format,
+          withPictures: (blocks) => withPictures(blocks, language, deps),
+          review: reviewChoices(prepared, true),
+          comments: prepared.comments,
+          marks: prepared.marks ?? DEFAULT_PRINTED_MARKS,
+        });
       deps.log.info("export.word", {
         notKept: report.notKept.length,
         unknownParts: report.unknownParts.length,
@@ -974,6 +988,7 @@ export function createExports(deps: ExportsDependencies) {
       );
       return {
         ...prepared.preview,
+        markAiText: prepared.options.markAiText ? (aiTextMarked ? true : null) : false,
         myComments: prepared.preview.myCommentsShown
           ? prepared.preview.myComments - lostMine(lost)
           : prepared.preview.myComments,

@@ -289,10 +289,11 @@ test("a request at a Note's foot changes the selected words at once, says what i
     await selectIn(window, "strike");
     await nextRun("outside");
     await send("Put these in capitals");
-    // The pill has Accept all, in place of the line across the top of the Note.
+    // One waiting change decides on the change itself: no pill Accept all, no top line, no foot bar.
     await expect(pill).toContainText("Put the selected words in capitals.");
-    await expect(box.getByTestId("note-ask-accept-all")).toHaveText("Accept all");
-    await expect(window.getByTestId("proposals-line")).toHaveCount(0);
+    await expect(box.getByTestId("note-ask-accept-all")).toHaveCount(0);
+    await expect(window.getByTestId("proposals-bar")).toHaveCount(0);
+    await expect(window.getByTestId("changes-foot-bar")).toHaveCount(0);
     await pointAndClick(window, frontMind(window).locator("ins[data-proposal-id]").first());
     const bar = window.getByTestId("change-bar");
     const clearOfInput = async () => {
@@ -302,13 +303,14 @@ test("a request at a Note's foot changes the selected words at once, says what i
     };
     await clearOfInput();
     await both(app, window, "note-ask-waiting", async () => {
-      await expect(box.getByTestId("note-ask-accept-all")).toHaveText("全部接受");
+      await expect(bar.getByTestId("change-accept")).toHaveText("接受");
+      await expect(bar.getByTestId("change-reject")).toHaveText("拒绝");
       await clearOfInput();
     });
-    await pointAndClick(window, box.getByTestId("note-ask-accept-all"));
+    await pointAndClick(window, bar.getByTestId("change-accept"));
     await expect(frontMind(window).locator("ins[data-proposal-id]")).toHaveCount(0);
     await expect(frontMind(window)).toContainText("HARBOUR PILOTS WENT ON STRIKE IN JULY.");
-    await expect(box.getByTestId("note-ask-accept-all")).toHaveCount(0);
+    await expect(bar).toHaveCount(0);
 
     // A Note it wrote opens from the line's end, in one press.
     await nextRun("write");

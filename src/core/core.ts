@@ -2464,7 +2464,11 @@ export function createCore(adapters: CoreAdapters): Core {
         await outputs.remove(file.path, fingerprintOf(exported.data)).catch(() => undefined);
         throw error;
       }
-      await rememberExportChoices(exported, oneOff);
+      await rememberExportChoices(
+        exported,
+        oneOff,
+        format === "docx" ? written.markAiText === true : null,
+      );
       recordExport(written);
       return { file, marking: settled };
     },
@@ -3976,13 +3980,14 @@ export function createCore(adapters: CoreAdapters): Core {
    * it was.
    */
   async function rememberExportChoices(
-    exported: Pick<MindExportPreview, "markAiText" | "citationPlace">,
+    exported: Pick<MindExportPreview, "citationPlace">,
     named: MarkAiTextChoice | null,
+    chosenMarkAiText: boolean | null,
   ): Promise<void> {
     const preferences = settings.get().user.exportOptions;
     const markAiText =
-      named === null && exported.markAiText !== null && preferences.docx.markAiText === null
-        ? exported.markAiText
+      named === null && chosenMarkAiText !== null && preferences.docx.markAiText === null
+        ? chosenMarkAiText
           ? "mark"
           : "leave"
         : null;
@@ -10333,7 +10338,11 @@ export function createCore(adapters: CoreAdapters): Core {
       }
       exportLedger.saved({ mindId, path: saved.file.path, format: options.format }, data);
       const sentKept = read === null || keepSent(mindId, options, saved.file.name, read);
-      await rememberExportChoices(counts, null);
+      await rememberExportChoices(
+        counts,
+        null,
+        options.format === "docx" ? options.markAiText === true : null,
+      );
       return { ...saved, ...counts, word, sentKept };
     },
     saveCheckRecord: async (mindId) => {

@@ -152,10 +152,19 @@ export function ReplyCheckButton({
           data-testid="reply-check-card"
           className="check-card"
         >
-          {head && (
-            <div className="check-card-head">
-              <p className="check-card-stage">{head.words}</p>
-              {head.aside && <span className="check-card-aside">{head.aside}</span>}
+          {head && stage && (
+            <div className="check-card-head" data-testid="check-card-head" data-stage={stage.kind}>
+              <span className="check-card-head-mark" aria-hidden="true">
+                {stage.kind === "not-checked" && <ClaimMarkIcon state="not-checked" />}
+                {stage.kind === "checking" && <span className="check-card-head-dot" />}
+                {stage.kind === "clean" && <ClaimMarkIcon state="supported" />}
+              </span>
+              <span className="check-card-head-words">{head.words}</span>
+              {head.aside && (
+                <span className="check-card-head-aside" data-testid="check-card-head-aside">
+                  {head.aside}
+                </span>
+              )}
             </div>
           )}
           {problemText && (

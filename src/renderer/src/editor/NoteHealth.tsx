@@ -10,7 +10,6 @@ import { citationState } from "../../../shared/citations";
 import { keptBinding } from "../../../shared/figureRuns";
 import { verificationOf } from "../../../shared/verification";
 import {
-  acceptAndCheck,
   type CheckProblem,
   checkSentences,
   dismissCheckProblem,
@@ -50,6 +49,8 @@ import { NotYetCitedRow } from "./NotYetCitedRow";
 import { OpinionsLine } from "./OpinionsLine";
 import { useOpinionChecks } from "./opinionChecks";
 import { opinionSentenceRanges } from "./opinionLocations";
+import { focusProposal } from "./ProposalBars";
+import { pendingIn } from "./proposalReview";
 import { useSignOffCounts } from "./signOffActions";
 import { UncoveredLine } from "./UncoveredLine";
 import { COUNT_IDLE_MS } from "./WordCount";
@@ -404,9 +405,39 @@ export function HealthCard({
     );
   };
 
+  const waitingChanges = useEditorState({
+    editor,
+    selector: ({ editor: current }) => pendingIn(current.state).length,
+  });
+  const onlyWaiting =
+    !running &&
+    waitingChanges > 0 &&
+    problem?.kind !== "waiting" &&
+    (state === null || problem?.kind === "no-claims");
+
   return (
     <>
       <CheckCardHead stage={stage} doc={doc} mindId={mindId} onNext={goToNext} />
+      {onlyWaiting && (
+        <ProblemLine
+          testId="checks-decide-waiting"
+          className="mind-health-line"
+          action={{
+            label: t(
+              waitingChanges === 1 ? "checks.decideWaiting.go.one" : "checks.decideWaiting.go",
+            ),
+            testId: "checks-go-to-waiting",
+            onClick: () => {
+              dismissCheckProblem(mindId);
+              setCheckCardOpen(place, false);
+              const first = pendingIn(editor.state)[0];
+              if (first) focusProposal(editor, first);
+            },
+          }}
+        >
+          {t(waitingChanges === 1 ? "checks.decideWaiting.one" : "checks.decideWaiting")}
+        </ProblemLine>
+      )}
       <AddedDocumentsLine doc={doc} mindId={mindId} />
       <div ref={rowsRef} className="check-rows" data-testid="mind-health">
         {rows.filter(({ row: part }) => rowShownAt(stage, part)).map(({ row: part }) => row(part))}
@@ -554,18 +585,24 @@ export function HealthCard({
           testId="checks-waiting"
           className="mind-health-line"
           action={{
-            label: t("checks.acceptAndCheck"),
-            testId: "checks-accept-and-check",
+            label: t(
+              problem.changeIds.length === 1
+                ? "checks.decideWaiting.go.one"
+                : "checks.decideWaiting.go",
+            ),
+            testId: "checks-go-to-waiting",
             onClick: () => {
               dismissCheckProblem(mindId);
-              void acceptAndCheck(editor, mindId, doc, problem);
+              setCheckCardOpen(place, false);
+              const target =
+                pendingIn(editor.state).find((each) => problem.changeIds.includes(each.id)) ??
+                pendingIn(editor.state)[0];
+              if (target) focusProposal(editor, target);
             },
           }}
           also={close}
         >
-          {problem.count === 1
-            ? t("checks.waiting.one")
-            : t("checks.waiting", { count: format(problem.count) })}
+          {t(problem.changeIds.length === 1 ? "checks.decideWaiting.one" : "checks.decideWaiting")}
         </ProblemLine>
       )}
       {!running && problem?.kind === "find-failed" && (
@@ -585,6 +622,7 @@ export function HealthCard({
       )}
       {!running &&
         problem &&
+        !(problem.kind === "no-claims" && onlyWaiting) &&
         problem.kind !== "not-ready" &&
         problem.kind !== "local-mode" &&
         problem.kind !== "no-documents" &&

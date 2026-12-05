@@ -12,9 +12,7 @@ import { undoAsked, useAskedState } from "../../askedChanges";
 import { useAgentsToAsk } from "../../askYourAi";
 import { openClaudeCodeSignIn } from "../../claudeCodeInstall";
 import { formatResetTime } from "../../cost";
-import { CheckOnLine } from "../../editor/CheckButton";
 import { pendingIn } from "../../editor/proposalReview";
-import { resolveProposalsIn } from "../../editWithAi";
 import { useLanguage, useT } from "../../i18n";
 import { showMeetingNoteView, useMeetingNoteView } from "../../meetingViews";
 import { showWaitingChanges } from "../../mindChanges";
@@ -36,7 +34,6 @@ import { type ProblemAction, ProblemLine } from "../ProblemLine";
 import { useTabPlace } from "../tabs/tabItems";
 import { useAnnounce, WaitingLine } from "./OwnAsk";
 import { doingOf } from "./ownAskWords";
-import { ReplyCheckButton } from "./ReplyCheckButton";
 import { ReadLabel } from "./StepRows";
 import { sendsAgain } from "./sendsAgain";
 
@@ -269,7 +266,7 @@ export function NoteAskPill({
           {words}
         </button>
       )}
-      <EndAction ask={ask} mindId={mindId} editor={editor} named={words === ""} onOpen={onOpen} />
+      <EndAction ask={ask} mindId={mindId} editor={editor} named={words === ""} />
     </div>
   );
 }
@@ -342,7 +339,6 @@ export function OtherNoteActivityLine({
             mindId={mindId}
             editor={editor}
             named={words === ""}
-            onOpen={openTarget}
             onActed={() => dismissOtherNoteNotice(notice)}
           />
         </>
@@ -480,14 +476,12 @@ export function EndAction({
   mindId,
   editor,
   named,
-  onOpen,
   onActed,
 }: {
   ask: NoteAsk;
   mindId: string;
   editor: Editor;
   named: boolean;
-  onOpen?: () => void;
   onActed?: () => void;
 }) {
   const t = useT();
@@ -543,18 +537,7 @@ export function EndAction({
       </button>
     );
   }
-  if (waiting > 0) {
-    return (
-      <button
-        type="button"
-        data-testid="note-ask-accept-all"
-        onClick={() => resolveProposalsIn(editor, mindId, "all", "accept")}
-        className="note-ask-pill-action"
-      >
-        {t("proposal.acceptAll")}
-      </button>
-    );
-  }
+  if (waiting > 0) return null;
   const { made, waiting: elsewhere } = elsewhereOf(ask, mindId);
   const [wrote] = made;
   const [left] = elsewhere;
@@ -575,31 +558,7 @@ export function EndAction({
       </button>
     );
   }
-  if (!undoable || ask.turnId === null) {
-    // Only on the folded foot line (`onOpen` present): the opened reply already places Check beside
-    // "Put it in the Note" in its own footer (`NoteColumn.tsx`).
-    if (
-      onOpen &&
-      ask.turnId !== null &&
-      ask.changed === 0 &&
-      ask.citations.length > 0 &&
-      ask.reply.trim() !== ""
-    ) {
-      return (
-        <ReplyCheckButton
-          turnId={ask.turnId}
-          mindId={mindId}
-          pairingId={ask.pairingId}
-          reply={ask.reply}
-          citations={ask.citations}
-          checkDoc={ask.checkDoc}
-          place="line"
-          onOpenReply={onOpen}
-        />
-      );
-    }
-    return null;
-  }
+  if (!undoable || ask.turnId === null) return null;
   const { turnId } = ask;
   if (inMyNotes && tabId) {
     return (
@@ -613,20 +572,14 @@ export function EndAction({
       </button>
     );
   }
-  // The finished change is said once, here: the page draws no line of its own (#3762). The Check
-  // comes before Undo: it shows once the Note's sentences are counted, a moment after the line, and
-  // there it takes the room of the words before it, never moving Undo from under the pointer.
   return (
-    <>
-      <CheckOnLine mindId={mindId} />
-      <button
-        type="button"
-        data-testid="note-ask-undo"
-        onClick={() => undoAsked(turnId, mindId)}
-        className="note-ask-pill-action"
-      >
-        {t("edit.applied.undo")}
-      </button>
-    </>
+    <button
+      type="button"
+      data-testid="note-ask-undo"
+      onClick={() => undoAsked(turnId, mindId)}
+      className="note-ask-pill-action"
+    >
+      {t("edit.applied.undo")}
+    </button>
   );
 }
