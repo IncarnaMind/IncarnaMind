@@ -401,6 +401,47 @@ rl.on("line", (line) => {
         const said = steps.filter((s) => s.kind === "said").map((s) => s.text);
         expect(said.at(-1)).toBe(table);
       }
+
+      // A long whitespace-only stream is charged to maxBytes immediately as it is buffered.
+      const wsScript = join(dir, "acp-whitespace-overflow.mjs");
+      await writeFile(
+        wsScript,
+        `
+import { createInterface } from "node:readline";
+const send = (o) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...o }) + "\\n");
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
+  } else if (msg.method === "session/new") {
+    send({ id: msg.id, result: { sessionId: "s-1" } });
+  } else if (msg.method === "session/prompt") {
+    const chunk = " ".repeat(2048);
+    for (let i = 0; i < 10; i++) {
+      send({ method: "session/update", params: { sessionId: "s-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: chunk } } } });
+    }
+    send({ id: msg.id, result: { stopReason: "end_turn" } });
+  }
+});
+`,
+      );
+      launch.mockImplementation(spawnScript(wsScript));
+      await expect(
+        runAcpConversation(program, {
+          path: "generic-acp",
+          cwd: dir,
+          server: { command: "node", args: ["server.js"], env: {} },
+          instructions: "Answer.",
+          prompt: "Compare.",
+          session: null,
+          kept: async () => {},
+          own: { ask: async () => "deny" },
+          signal: new AbortController().signal,
+          maxBytes: 8_000,
+          stallMs: 10_000,
+        }),
+      ).rejects.toBeInstanceOf(OutputTooLargeError);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

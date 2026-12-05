@@ -755,6 +755,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       reply = "";
       partText = "";
       kept.hold("reply", 0);
+      kept.hold("partText", 0);
       kept.hold("replies", 0);
       resetPart = false;
       for (const callId of [...toolCalls.keys()]) dropCall(callId);
@@ -814,6 +815,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           reply = "";
           partText = "";
           kept.hold("reply", 0);
+          kept.hold("partText", 0);
           resetPart = false;
           if (after === "background") {
             progress?.({ kind: "background", reply: joinReply(replies) });
@@ -1249,6 +1251,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           reply = "";
           partText = "";
           kept.hold("reply", 0);
+          kept.hold("partText", 0);
           resetPart = false;
         }
       };
@@ -1260,14 +1263,18 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         if (substantive) noteParentWake();
         if (resetPart) {
           partText = "";
+          kept.hold("partText", 0);
           resetPart = false;
         }
         partText = `${partText}${content.text}`;
         if (partText.trim() !== "") {
           reply = partText;
-          kept.hold("reply", Buffer.byteLength(partText));
+          kept.hold("reply", Buffer.byteLength(reply));
+          kept.hold("partText", 0);
           if (substantive) helpers.onParentReply();
           progress?.({ kind: "said", text: partText });
+        } else {
+          kept.hold("partText", Buffer.byteLength(partText));
         }
         return;
       }
@@ -1704,13 +1711,17 @@ export async function runAcpSealedCheck(
         if (content.type !== "text" || typeof content.text !== "string") return undefined;
         if (resetPart) {
           partText = "";
+          kept.hold("partText", 0);
           resetPart = false;
         }
         partText = `${partText}${content.text}`;
         if (partText.trim() !== "") {
           reply = partText;
-          kept.hold("reply", Buffer.byteLength(partText));
+          kept.hold("reply", Buffer.byteLength(reply));
+          kept.hold("partText", 0);
           progress?.({ kind: "said", text: partText });
+        } else {
+          kept.hold("partText", Buffer.byteLength(partText));
         }
         return undefined;
       }
