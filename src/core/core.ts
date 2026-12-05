@@ -8336,6 +8336,8 @@ export function createCore(adapters: CoreAdapters): Core {
       agents.citationsOf(pairingId, tokens, stored, mindId),
     persistReplyCitations: (pairingId, reply, mindId) =>
       agents.persistReplyCitations(pairingId, reply, mindId),
+    previewReplyCitations: (pairingId, reply, mindId, cache) =>
+      agents.previewReplyCitations(pairingId, reply, mindId, cache),
     stopReplyChecks: (turnIds) => {
       for (const turnId of turnIds) ownAiChecks.stopReply(turnId);
     },

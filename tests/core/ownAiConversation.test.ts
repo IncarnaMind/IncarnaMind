@@ -10431,7 +10431,10 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
       ...base.adapter,
       run(request) {
         runCalls += 1;
-        if (runCalls === 3) throw new Error("runner crashed synchronously");
+        if (runCalls === 3) {
+          request.progress?.({ kind: "said", text: "The fares have been updated." });
+          throw new Error("runner crashed synchronously");
+        }
         return base.adapter.run(request);
       },
     };
@@ -10459,6 +10462,7 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
     const failedTurn = turns[1];
     expect(failedTurn?.outcome).toBe("failed");
     expect(failedTurn?.problem).toBe("failed");
+    expect(failedTurn?.reply).toBe("The fares have been updated.");
     expect(failedTurn?.changedCount).toBe(1);
     expect(failedTurn?.noteChanges).toHaveLength(2);
     expect(failedTurn?.noteChanges?.find((each) => each.mindId === mindId)).toMatchObject({
