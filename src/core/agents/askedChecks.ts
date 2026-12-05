@@ -21,6 +21,7 @@ import {
   type NoteSelectionBlock,
 } from "../api";
 import type { CheckReportUsage } from "../ownAiUsage";
+import type { OwnAiNoteCheck } from "./ownRun";
 
 export { ASKED_CHECK_MS };
 
@@ -186,6 +187,8 @@ export interface CallHears {
   signal?: AbortSignal;
   /** Whether it stopped because its Note is no longer shared with this AI, not by the User's Stop. */
   unshared?(): boolean;
+  /** Starts or joins the Check for the Note this request came from. */
+  checkThisNote?(): OwnAiNoteCheck;
   /** The call ended, however it ended. */
   ended(): void;
   /**
