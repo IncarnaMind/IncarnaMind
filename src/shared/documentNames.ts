@@ -6,6 +6,9 @@
  */
 import { webHostOf } from "./webAddresses";
 
+/** The longest Document name IncarnaMind accepts, in characters. */
+export const MAX_DOCUMENT_NAME_LENGTH = 500;
+
 /** A UUID, with or without its dashes, as exported files carry it. */
 const UUID = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
 
