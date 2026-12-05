@@ -210,7 +210,7 @@ test("one Mind changed: its line counts the paragraphs, and ⌘Z in the Mind tak
 
   const answer = await askInAssistant(window, "能把这段缩短吗？");
   const title = answer.getByTestId("mind-changes-title");
-  await expect(title).toHaveText("已修改“第三季度”中的 1 段");
+  await expect(title).toHaveText("已修改“第三季度”中的 1 个段落");
   await expect(answer.getByTestId("mind-changes-left")).toHaveCount(0);
   const editor = window.getByTestId("mind-editor");
   await expect(editor.locator("p")).toHaveText(["销售好，利润很高。"]);

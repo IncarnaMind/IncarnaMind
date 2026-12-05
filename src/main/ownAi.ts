@@ -109,26 +109,18 @@ const RUN_MS = 15 * 60_000;
  * the run's time bounds those.
  */
 const MAX_RUN_BYTES = 8 * 1024 * 1024;
-/** As much of the agent's last reply as the Note's label and its conversation show. */
-const MAX_REPLY_CHARS = 4000;
 
-/**
- * A result's words, no more than the reply may hold: of the words of several results joined, the
- * last is kept whole and the earlier give way (#3897).
- */
+/** A result's words, joining multiple results when background work produced more than one (#3897). */
 const replyOf = (result: Record<string, unknown>) => {
   const replies = Array.isArray(result.replies)
     ? result.replies.map(String)
     : [String(result.result ?? "")];
-  let from = 0;
-  while (from < replies.length - 1 && replies.slice(from).join("\n\n").length > MAX_REPLY_CHARS)
-    from += 1;
-  return replies.slice(from).join("\n\n").slice(0, MAX_REPLY_CHARS);
+  return replies.join("\n\n");
 };
 /** Of a reply that joins the words of several results, the last's, which the line shows (#3947). */
 const newestOf = (result: Record<string, unknown>) =>
   Array.isArray(result.replies) && result.replies.length > 1
-    ? { newest: String(result.replies.at(-1)).slice(0, MAX_REPLY_CHARS) }
+    ? { newest: String(result.replies.at(-1)) }
     : {};
 /**
  * How long a run may send nothing that shows it getting anywhere before it is stopped as stalled
@@ -749,7 +741,6 @@ export function createOwnAi({
         ...(request.started && { started: request.started }),
         signal,
         maxBytes: maxRunBytes,
-        maxReplyChars: MAX_REPLY_CHARS,
         stallMs,
         ...(noted && { processes: noted }),
       });
@@ -795,7 +786,7 @@ export function createOwnAi({
         ...(request.started && { started: request.started }),
       });
       if (end.kind === "finished") {
-        return { kind: "finished", reply: end.reply.slice(0, MAX_REPLY_CHARS) };
+        return { kind: "finished", reply: end.reply };
       }
       if (end.cause) console.warn("A check run on Codex ended with:", end.cause);
       return { kind: "failed", reason: end.reason };
@@ -1006,7 +997,6 @@ export function createOwnAi({
         signal,
         stopSignal: request.signal,
         maxBytes: maxRunBytes,
-        maxReplyChars: MAX_REPLY_CHARS,
         stallMs,
         ...(acpStepMs !== undefined && { stepMs: acpStepMs }),
         settleMs,
@@ -1114,7 +1104,6 @@ export function createOwnAi({
         signal,
         stopSignal: request.signal,
         maxBytes: maxRunBytes,
-        maxReplyChars: MAX_REPLY_CHARS,
         stallMs,
         ...(acpStepMs !== undefined && { stepMs: acpStepMs }),
         settleMs,
@@ -1158,7 +1147,6 @@ export function createOwnAi({
         ...(request.started && { started: request.started }),
         signal,
         maxBytes: maxRunBytes,
-        maxReplyChars: MAX_REPLY_CHARS,
         stallMs,
         ...(acpStepMs !== undefined && { stepMs: acpStepMs }),
         ...(noted && { processes: noted }),
@@ -1839,8 +1827,10 @@ export function createOwnAi({
               : { kind: "quoting", passageId: told },
           );
         } else if (delta.type === "text_delta" && typeof delta.text === "string") {
-          written = `${written}${delta.text}`.slice(0, MAX_REPLY_CHARS);
-          progress?.({ kind: "said", text: written });
+          if (progress) {
+            written = `${written}${delta.text}`;
+            progress({ kind: "said", text: written });
+          }
         }
       };
       try {
@@ -2057,7 +2047,7 @@ export function createOwnAi({
                 typeof part.text === "string" &&
                 part.text.trim() !== ""
               ) {
-                progress?.({ kind: "said", text: part.text.slice(0, MAX_REPLY_CHARS) });
+                progress?.({ kind: "said", text: part.text });
               }
               if (stray(part)) throw new StrayRunError("a call to a tool of its own");
               const isToolUse = typeof part.type === "string" && part.type.endsWith("tool_use");

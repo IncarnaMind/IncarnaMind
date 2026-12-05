@@ -377,6 +377,9 @@ export function allowCanvases(
       disableDialogs: true,
       navigateOnDragDrop: false,
       spellcheck: false,
+      // Opaque white base for the guest WebContents so unstyled Canvases render on white paper in
+      // both themes while Chromium still paints its dark canvas for dark color-scheme documents.
+      transparent: false,
       devTools: !app.isPackaged,
       autoplayPolicy: "document-user-activation-required",
       // A DNS prefetch hint would look a name up through the User's resolver, past every proxy.
