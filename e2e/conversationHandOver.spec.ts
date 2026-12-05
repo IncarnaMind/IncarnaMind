@@ -82,6 +82,7 @@ const WORDS = {
     ask: "Save the Word brief and hand over the deck and workbook",
     reply: "I saved your note as a Word file and added the deck and workbook to your Library.",
     deckTitle: "Board review",
+    deckKind: "PowerPoint · Version 2",
     wbTitle: "Large model",
     open: "Open",
     check: "Check",
@@ -94,6 +95,7 @@ const WORDS = {
     ask: "保存 Word 简报，并把演示文稿和工作簿加入资料库",
     reply: "已把这篇笔记保存为 Word 文件，并将演示文稿和工作簿加入了资料库。",
     deckTitle: "董事会汇报",
+    deckKind: "PowerPoint · 第 2 版",
     wbTitle: "财务模型",
     open: "打开",
     check: "核对",
@@ -218,7 +220,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
       const deckCard = cards.nth(1);
       await expect(deckCard).toContainText(words.deckTitle);
-      await expect(deckCard.getByTestId("note-column-saved-kind")).toHaveText("PowerPoint");
+      await expect(deckCard.getByTestId("note-column-saved-kind")).toHaveText(words.deckKind);
       await expect(deckCard.getByTestId("note-column-saved-open")).toHaveText(words.open);
       await expect(deckCard.getByTestId("note-column-saved-check")).toHaveText(words.check);
       await expect(deckCard.getByTestId("note-column-saved-more")).toBeVisible();
