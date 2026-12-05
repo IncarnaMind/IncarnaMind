@@ -1,6 +1,6 @@
 import type { Editor, Range } from "@tiptap/core";
 import { Extension } from "@tiptap/core";
-import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { Plugin, PluginKey, Selection } from "@tiptap/pm/state";
 import { Mapping } from "@tiptap/pm/transform";
 import { PICTURE_NODE } from "../../../core/api";
 import type { MessageKey } from "../../../shared/i18n";
@@ -134,6 +134,9 @@ export async function insertPictures(
         state.schema.nodeFromJSON(each),
       );
       tr.insert(insertAt, nodes);
+      const insertedSize = nodes.reduce((sum, node) => sum + node.nodeSize, 0);
+      const caretAt = atEnd ? insertAt + insertedSize - 1 : insertAt + insertedSize;
+      tr.setSelection(Selection.near(tr.doc.resolve(Math.min(caretAt, tr.doc.content.size)), 1));
       markUndoBoundary(tr);
       return true;
     }),

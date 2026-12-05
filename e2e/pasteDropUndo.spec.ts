@@ -366,6 +366,11 @@ test("cancelled pinyin, pinyin after typing, /picture, and non-moving arrows kee
     await window.getByTestId("picture-picker-input").setInputFiles(pngPath);
     await expect(editor.getByTestId("mind-picture")).toHaveCount(1);
     await expect(secondLine).toHaveText("Tide ");
+    await window.keyboard.type("Caption");
+    await expect(secondLine).toHaveText("Tide ");
+    await expect(editor.locator("p").last()).toHaveText("Caption");
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect(editor.locator("p").last()).toHaveText("");
     await window.keyboard.press("ControlOrMeta+z");
     await expect(editor.getByTestId("mind-picture")).toHaveCount(0);
     await expect(secondLine).toHaveText("Tide /picture");

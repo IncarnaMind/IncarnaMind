@@ -1111,4 +1111,31 @@ describe("paste, drop and image paste stand as their own Undo steps", () => {
     expect(editor.commands.undo()).toBe(true);
     expect(editor.getText()).toBe("Tail");
   });
+
+  test("/picture places the caret in the paragraph below the picture at the end of the Note", async () => {
+    const { editor } = createNoteEditor();
+    editor.commands.setTextSelection(1);
+
+    typeText(editor, "Tide ");
+    const slashStart = editor.state.selection.from;
+    typeText(editor, "/picture");
+    const slashEnd = editor.state.selection.to;
+
+    const pictureItem = noteSlashItems.find((item) => item.id === "picture");
+    if (!pictureItem) throw new Error("Missing /picture slash item.");
+    pictureItem.run(editor, { from: slashStart, to: slashEnd });
+
+    const input = document.body.querySelector('input[type="file"]') as HTMLInputElement | null;
+    if (!input) throw new Error("File picker input was not opened.");
+    const png = new File([new Uint8Array([137, 80, 78, 71])], "tide.png", { type: "image/png" });
+    Object.defineProperty(input, "files", { configurable: true, value: [png] });
+    input.dispatchEvent(new window.Event("change", { bubbles: true }));
+
+    await vi.waitFor(() => expect(pictureCount(editor)).toBe(1));
+
+    typeText(editor, "Caption");
+    expect(editor.state.doc.child(0).textContent).toBe("Tide ");
+    expect(editor.state.doc.child(1).type.name).toBe(PICTURE_NODE);
+    expect(editor.state.doc.child(2).textContent).toBe("Caption");
+  });
 });
