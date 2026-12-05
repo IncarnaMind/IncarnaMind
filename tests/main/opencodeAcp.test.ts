@@ -1549,7 +1549,9 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(run.steps.filter((step) => step.kind === "tool")).toEqual([
       { kind: "tool", name: "read_passages" },
       { kind: "tool", name: "read_passages", input: { documentId: "doc-1", cited: true } },
+      { kind: "tool", name: "read_passages", done: true },
       { kind: "tool", name: "list_minds" },
+      { kind: "tool", name: "list_minds", done: true },
     ]);
     expect(run.steps.filter((step) => step.kind === "own")).toEqual([]);
   });
@@ -1948,6 +1950,66 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     await mode("conv-helper-open-tool-stall");
     const openTool = converse({ settleMs: 60, acpStepMs: 80, stallMs: 220 });
     expect(await openTool.ended).toEqual({ kind: "failed", reason: "stalled" });
+  });
+
+  // protects=starting a Tool cancels any pending throttled thinking timer so a stale thinking event never overwrites Writing the change, and completing a direct IncarnaMind Tool emits done:true (#4046); fails_when=a throttled thought fires after tool_call starts or completed omits done:true
+  it("cancels pending thought timer on tool_call and emits done:true when direct IncarnaMind tool completes (#4046)", async () => {
+    await mode("conv-thought-before-tool");
+    const run = converse();
+    expect(await run.ended).toEqual({ kind: "finished", reply: "Done." });
+    const toolStartIdx = run.steps.findIndex(
+      (step) => step.kind === "tool" && step.name === "propose_changes" && !step.done,
+    );
+    expect(toolStartIdx).toBeGreaterThan(-1);
+    const thinkingAfterTool = run.steps
+      .slice(toolStartIdx + 1)
+      .filter((step) => step.kind === "thinking");
+    expect(thinkingAfterTool).toEqual([]);
+    expect(run.steps).toContainEqual({
+      kind: "tool",
+      name: "propose_changes",
+      done: true,
+    });
+  });
+
+  // protects=duplicate/empty tool updates and whitespace/non-text message chunks never flush a stale thinking event onto a running tool (#4046); fails_when=spurious thinking fires on ignored tool updates or whitespace/non-text chunks
+  it("never flushes buffered thinking on ignored tool updates or whitespace/non-text message chunks (#4046)", async () => {
+    await mode("conv-thought-no-spurious-flush");
+    const flushRun = converse();
+    expect(await flushRun.ended).toEqual({ kind: "finished", reply: "Done." });
+    const thinkingTexts = flushRun.steps
+      .filter(
+        (step): step is Extract<OwnAiProgress, { kind: "thinking" }> => step.kind === "thinking",
+      )
+      .map((step) => step.text ?? "");
+    expect(thinkingTexts.some((text) => text.includes("Buffered second thought"))).toBe(false);
+  });
+
+  // protects=a permission ask cancels any pending throttled thought timer so Thinking never fires during the ask (#4046); fails_when=a throttled thought fires after handlePermission starts an own step
+  it("cancels pending thought timer when a permission ask arrives (#4046)", async () => {
+    await mode("conv-thought-before-permission");
+    const permRun = converse({
+      answer: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 1150));
+        return "once";
+      },
+    });
+    expect(await permRun.ended).toEqual({ kind: "finished", reply: "Done." });
+    const ownIdx = permRun.steps.findIndex((step) => step.kind === "own" && step.state === "going");
+    expect(ownIdx).toBeGreaterThan(-1);
+    expect(permRun.steps.slice(ownIdx + 1).filter((step) => step.kind === "thinking")).toEqual([]);
+  });
+
+  // protects=an ACP tool_call_update with status:"cancelled" terminates the tool and emits done:true for direct IncarnaMind calls (#4046); fails_when=cancelled leaves the tool open with no done:true
+  it("treats ACP tool status cancelled as terminal and emits done:true for direct calls (#4046)", async () => {
+    await mode("conv-tool-cancelled");
+    const cancelRun = converse();
+    expect(await cancelRun.ended).toEqual({ kind: "finished", reply: "Cancelled." });
+    expect(cancelRun.steps).toContainEqual({
+      kind: "tool",
+      name: "read_passages",
+      done: true,
+    });
   });
 
   // protects=OpenCode runs send OPENCODE_TOOL_OUTPUT in OPENCODE_CONFIG_CONTENT, report initialize's agentInfo.version before buildPrompt runs, keep 48,000 on older or missing initialize versions, and keep 48,000 when tool_output is absent (#4043); fails_when=tool_output is omitted from config, buildPrompt runs before initialize, or unverified/unset runs get 288,000

@@ -281,17 +281,5 @@ export function liveReadRun(
     const summary = doing.summary || lastTrailing?.summary || "";
     return { count, summary };
   }
-  if (doing === null || doing.kind === "thinking") {
-    const trailing = trailingReadRun(steps);
-    if (trailing.length === 0) return null;
-    const count = countUniqueReads(trailing);
-    const only = trailing.length === 1 ? trailing[0] : undefined;
-    const lastTrailing = trailing.at(-1);
-    return {
-      count,
-      summary: (only ?? lastTrailing)?.summary ?? "",
-      ...(only?.readBatch && { readBatch: only.readBatch }),
-    };
-  }
   return null;
 }
