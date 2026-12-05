@@ -13,9 +13,9 @@ export const messages = {
   "meetings.foot.screen": "共享屏幕…",
   "meetings.foot.show": "显示转写稿（{keys}）",
   "meetings.foot.tell": "告诉所有人你正在录音。",
-  "meetings.foot.tip": "正在这台电脑上转写。转写稿在这里打开。告诉所有人你正在录音。",
+  "meetings.foot.captureBoth": "麦克风和电脑声音",
+  "meetings.foot.captureMic": "仅麦克风",
   "meetings.foot.tipClose": "关闭",
-  "meetings.foot.tipCloud": "正在用{provider}转写。转写稿在这里打开。告诉所有人你正在录音。",
   "meetings.foot.writeNotes": "整理笔记",
   "meetings.foot.writeNotesRequest": "根据通话整理笔记",
 } satisfies Record<keyof typeof english, string>;

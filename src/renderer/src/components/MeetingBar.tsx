@@ -154,9 +154,18 @@ export function CallHelpToggle() {
  * transcription back on this computer after the cloud service stopped (#141). `cards`: over a
  * call's control with its sheet folded, each a card of its own, only the lines that can't wait for
  * the sheet: what failed, audio not saved, the cut, the computer's sound, and the steps its
- * settings asked for. The control's own card says the microphone's.
+ * settings asked for. The control's own card says the microphone's. `fallback`, the quiet line,
+ * stands in their place while none shows.
  */
-export function MeetingLines({ meeting, cards = false }: { meeting: Meeting; cards?: boolean }) {
+export function MeetingLines({
+  meeting,
+  cards = false,
+  fallback,
+}: {
+  meeting: Meeting;
+  cards?: boolean;
+  fallback?: ReactNode;
+}) {
   const t = useT();
   const problem = useMeetings((state) => state.problems[meeting.id]);
   const gapsSeen = useMeetings((state) => state.gapsSeen[meeting.id] ?? 0);
@@ -297,6 +306,8 @@ export function MeetingLines({ meeting, cards = false }: { meeting: Meeting; car
     );
   }
   if (!cards) return shown;
+  if (shown.length === 0)
+    return fallback ? <div className="meeting-foot-card">{fallback}</div> : null;
   return shown.map((line) => (
     <div key={line.key} className="meeting-foot-card">
       {line}
@@ -304,7 +315,13 @@ export function MeetingLines({ meeting, cards = false }: { meeting: Meeting; car
   ));
 }
 
-const FOLDED_LINES: ReadonlySet<string> = new Set(["problem", "save", "interrupted", "system"]);
+const FOLDED_LINES: ReadonlySet<string> = new Set([
+  "problem",
+  "save",
+  "interrupted",
+  "system",
+  "microphone-paused",
+]);
 
 const SAVE_FAILED: Record<MeetingSaveProblem, MessageKey> = {
   full: "meetings.line.saveFailed.full",

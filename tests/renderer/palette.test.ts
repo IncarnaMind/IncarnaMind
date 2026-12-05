@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import type { ConversationMatch, Mind } from "../../src/core/api";
+import type { ConversationMatch, Mind, Settings } from "../../src/core/api";
 import type { FindableKind, FoundObject } from "../../src/renderer/src/finding";
 import type { ObjectKind, ObjectRef } from "../../src/renderer/src/objects";
 import type * as Palette from "../../src/renderer/src/palette";
@@ -436,6 +436,23 @@ describe("⌘K's actions", () => {
       ["actions", ["界面语言：English", "录一段语音备忘"]],
     ]);
     expect(actions("language")).toEqual([["actions", ["Interface language: 中文"]]]);
+  });
+
+  test("where this copy transcribes Meetings itself, Speech model is found by its words, and after the exact match for yuyan", async () => {
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    useAppStore.setState({
+      settings: { localTranscription: true, user: {}, device: {} } as Settings,
+    });
+    try {
+      expect(actions("speech model")).toEqual([["actions", ["Speech model"]]]);
+      expect(actions("yuyin moxing", "zh-CN")).toEqual([["actions", ["语音模型"]]]);
+      // 语音 (yuyin) is one letter from 语言 (yuyan): its commands follow the exact match.
+      expect(actions("yuyan", "zh-CN")).toEqual([
+        ["actions", ["界面语言：English", "语音模型", "录一段语音备忘"]],
+      ]);
+    } finally {
+      useAppStore.setState({ settings: null });
+    }
   });
 
   test("Add Documents… and Link a folder… are found by name", () => {

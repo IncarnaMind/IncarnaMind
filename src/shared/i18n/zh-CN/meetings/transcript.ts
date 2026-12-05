@@ -1,11 +1,11 @@
 import type { messages as english } from "../../en/meetings/transcript";
 
 export const messages = {
-  "meetings.transcript.behind": "录制中… 实时转写跟不上，停止录制后会补全转写稿。",
+  "meetings.transcript.behind": "实时转写跟不上，停止录制后会补全。",
   "meetings.transcript.behindPaused": "尚未全部转写，停止录制后会补全。",
   "meetings.transcript.downloadFailed": "无法下载语音模型：{message}",
   "meetings.transcript.downloadFailed.everySource": "未能从任何来源下载语音模型",
-  "meetings.transcript.downloading": "正在下载语音模型：{percent}%，共 {size}。录制照常进行。",
+  "meetings.transcript.downloading": "录制中，语音模型已下载 {percent}%，共 {size}",
   "meetings.transcript.empty": "没有可转写的内容，未保存转写稿。",
   "meetings.transcript.engineStopped": "转写已停止。",
   "meetings.transcript.finishing": "正在完成转写稿…",
