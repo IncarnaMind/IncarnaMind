@@ -1237,7 +1237,7 @@ describe("persistent sentence Citation handles (#4040)", () => {
       expect(springHandle).toMatch(/^\[:\d+\.1[a-z]{2}\]$/);
       // Sentences of about 380 characters, so the Note takes several pages.
       const note = Array.from(
-        { length: 170 },
+        { length: 200 },
         (_, at) =>
           `Station ${at + 1} logged ${at * 7 + 3} high tides in March while the keeper noted ${"the gauge, the wind and the swell on the outer bar ".repeat(5)}on day ${at + 1}.`,
       );
