@@ -9282,6 +9282,8 @@ export const en = {
     "Workbook sheets continue in more parts: call check_mind_yourself with mindId and sheetsFrom: {from} (and follow each sheetsNext) to read every remaining part before judging.",
   "agents.check.sheetsDone":
     "All workbook sheet parts have been given; judge the sentences and call report_check.",
+  "agents.check.sheetsHeld":
+    "Use the workbook sheet parts already given in this check. If a row appears again below, use the newer version.",
   "agents.check.counted":
     "This check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own.",
   "agents.check.countedStands":
