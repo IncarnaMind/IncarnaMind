@@ -22,7 +22,13 @@ import {
 } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import type { OwnAiEnd, OwnAiFailure, OwnAiRunner, OwnAiStatus } from "../core/adapters";
+import type {
+  OwnAiEnd,
+  OwnAiFailure,
+  OwnAiLimit,
+  OwnAiRunner,
+  OwnAiStatus,
+} from "../core/adapters";
 import type { OwnAiDraftChangeDelta } from "../core/api";
 import {
   endLeftRuns,
@@ -81,6 +87,7 @@ import {
   runOpenCodeSealedCheck,
   sweepOpenCodeRuns,
 } from "./opencodeAcp";
+import { extractOwnAiLimit, mergeOwnAiLimit } from "./ownAiLimit";
 import { modelsIn } from "./ownAiModels";
 import {
   codexHomeOf,
@@ -1489,6 +1496,7 @@ export function createOwnAi({
       // A run with its own abilities (#3653): its own calls as they go, by their ids, and until when
       // each command of them may run silently, as Claude Code's own time for it.
       const ownCalls = new Map<string, NonNullable<ReturnType<typeof actionOf>>>();
+      const ourTools = new Map<string, string>();
       const conversationOnlyCalls = new Set<string>();
       const commands = new Map<string, { wait: number; until: number }>();
       let places: Places = { folders: [cwd], home: process.env.HOME || homedir() };
@@ -1553,8 +1561,16 @@ export function createOwnAi({
       };
       // The category of the request that failed last, if Claude Code named one IncarnaMind words.
       let failure: OwnAiFailure | null = null;
+      let limitInfo: OwnAiLimit | undefined;
       let begun = false;
       let written = "";
+      const failedEnd = (reason: OwnAiFailure, extra?: unknown): OwnAiEnd => {
+        const limit =
+          reason === "plan-limit"
+            ? mergeOwnAiLimit(limitInfo, extractOwnAiLimit([extra]))
+            : undefined;
+        return { kind: "failed", reason, ...(limit && { limit }) };
+      };
       /** The limit that ended the run with `error`, or null for an error that is no limit. */
       const limitOf = (error: unknown): OwnAiFailure | null =>
         // Stuck retrying a limit Claude Code named, the User reads that limit.
@@ -1575,11 +1591,15 @@ export function createOwnAi({
               ...newestOf(result),
               ...(result.backgroundNoReply === true && { backgroundNoReply: true }),
             }
-          : { kind: "failed", reason: endedOf(result) ?? failure ?? "other" };
+          : failedEnd(endedOf(result) ?? failure ?? "other", result);
       // Ended early after its words (#3955): no reply came after them, and they aren't its answer.
       const early = (end: Extract<OwnAiEnd, { kind: "finished" }>, endedBy: OwnAiFailure) => {
         const { backgroundNoReply: _, ...rest } = end;
-        return { ...rest, endedBy };
+        return {
+          ...rest,
+          endedBy,
+          ...(endedBy === "plan-limit" && limitInfo && { endedLimit: limitInfo }),
+        };
       };
       let toldHeard = 0;
       // The calls of IncarnaMind's Tools sent and not yet answered: the run waits on them silently.
@@ -1715,31 +1735,36 @@ export function createOwnAi({
             if (call.input) kept.called(call.input);
           }
         }
-        if (event.type === "content_block_start" && block.type === "tool_use" && ours(block.name)) {
-          const existing = writing.get(index);
-          if (existing) letGo(index, !existing.input);
-          const name = String(block.name).slice(`mcp__${SERVER}__`.length);
-          const id = typeof block.id === "string" ? block.id.trim() : "";
-          writing.set(index, {
-            id,
-            name,
-            json: "",
-            bytes: 0,
-            told: "",
-            at: Number.NEGATIVE_INFINITY,
-            ...(name === "propose_changes"
-              ? {
-                  parser: new StreamedWriteParser(),
-                  draftCallId: id || `call-${++nextDraftSeq}-${index}`,
-                  draftPending: new Map(),
-                  draftAt: Number.NEGATIVE_INFINITY,
-                  draftTimer: null,
-                  draftEmitted: false,
-                }
-              : {}),
-          });
-          progress?.({ kind: "tool", name });
+        if (event.type === "content_block_start" && block.type === "tool_use") {
+          tellThought(null);
+          if (ours(block.name)) {
+            const existing = writing.get(index);
+            if (existing) letGo(index, !existing.input);
+            const name = String(block.name).slice(`mcp__${SERVER}__`.length);
+            const id = typeof block.id === "string" ? block.id.trim() : "";
+            writing.set(index, {
+              id,
+              name,
+              json: "",
+              bytes: 0,
+              told: "",
+              at: Number.NEGATIVE_INFINITY,
+              ...(name === "propose_changes"
+                ? {
+                    parser: new StreamedWriteParser(),
+                    draftCallId: id || `call-${++nextDraftSeq}-${index}`,
+                    draftPending: new Map(),
+                    draftAt: Number.NEGATIVE_INFINITY,
+                    draftTimer: null,
+                    draftEmitted: false,
+                  }
+                : {}),
+            });
+            if (id !== "") ourTools.set(id, name);
+            progress?.({ kind: "tool", name });
+          }
         } else if (event.type === "content_block_start" && block.type === "text") {
+          tellThought(null);
           written = "";
         } else if (event.type === "content_block_start" && block.type === "thinking") {
           tellThought(null);
@@ -1829,7 +1854,7 @@ export function createOwnAi({
         } else if (delta.type === "text_delta" && typeof delta.text === "string") {
           if (progress) {
             written = `${written}${delta.text}`;
-            progress({ kind: "said", text: written });
+            if (written.trim() !== "") progress({ kind: "said", text: written });
           }
         }
       };
@@ -1915,7 +1940,9 @@ export function createOwnAi({
                 resetTimeFor(nextId);
                 const end = endOf(result);
                 failure = null;
+                limitInfo = undefined;
                 written = "";
+                ourTools.clear();
                 progress?.({ kind: "answered", end });
               },
               readOn: (result: Record<string, unknown>) =>
@@ -1956,6 +1983,11 @@ export function createOwnAi({
                 commands.delete(id);
                 if (emittedDraftCalls.delete(id)) {
                   progress?.({ kind: "draftEnd", callId: id });
+                }
+                const ourTool = ourTools.get(id);
+                if (ourTool !== undefined) {
+                  ourTools.delete(id);
+                  progress?.({ kind: "tool", name: ourTool, done: true });
                 }
                 const action = ownCalls.get(id);
                 if (action) {
@@ -2030,8 +2062,15 @@ export function createOwnAi({
                 progress?.({ kind: "model", model: message.model });
               return;
             }
+            if (message.type === "rate_limit_event") {
+              limitInfo = mergeOwnAiLimit(limitInfo, extractOwnAiLimit([message]));
+              return;
+            }
             if (message.type === "system" && message.subtype === "api_retry") {
               failure = failureOf(message.error);
+              if (failure === "plan-limit") {
+                limitInfo = mergeOwnAiLimit(limitInfo, extractOwnAiLimit([message]));
+              }
               return;
             }
             if (message.type !== "assistant") return;
@@ -2039,6 +2078,10 @@ export function createOwnAi({
             compactionEnds();
             // A reply that came back ends whatever an earlier retry was about.
             failure = failureOf(message.error);
+            limitInfo =
+              failure === "plan-limit"
+                ? mergeOwnAiLimit(limitInfo, extractOwnAiLimit([message]))
+                : undefined;
             written = "";
             const content = object(message.message).content;
             for (const part of Array.isArray(content) ? content.map(object) : []) {
@@ -2055,6 +2098,9 @@ export function createOwnAi({
               if (part.type === "tool_use") whole(part);
               if (part.type === "tool_use" && (ours(part.name) || !own)) {
                 running.add(String(part.id));
+                if (ours(part.name) && typeof part.id === "string" && part.id !== "") {
+                  ourTools.set(part.id, String(part.name).slice(`mcp__${SERVER}__`.length));
+                }
                 continue;
               }
               if (!own) continue;
@@ -2064,6 +2110,7 @@ export function createOwnAi({
                 commands.set(String(part.id), { wait, until: performance.now() + wait });
               const action = actionOf(toolName, part.input, places);
               if (action) {
+                tellThought(null);
                 const callId = String(part.id);
                 const conversationOnly = CLAUDE_CODE_CONVERSATION_ONLY_TOOLS.has(toolName);
                 ownCalls.set(callId, action);
@@ -2099,7 +2146,7 @@ export function createOwnAi({
         // past ends the request early. Those words aren't its answer (#3955).
         if (error instanceof ClaudeCodeReadOnError && !request.signal.aborted) {
           const limited = limitOf(error.cause);
-          if (limited !== null && !error.running) return { kind: "failed", reason: limited };
+          if (limited !== null && !error.running) return failedEnd(limited);
           const end = endOf(error.result);
           if (end.kind === "finished" && !error.running) return early(end, failure ?? "other");
           if (end.kind === "finished" && limited !== null && limited !== "timeout")
@@ -2120,12 +2167,12 @@ export function createOwnAi({
           return { kind: "failed", reason: "isolation" };
         if (error instanceof ClaudeCodeHookError) return { kind: "failed", reason: "update" };
         const limited = limitOf(error);
-        if (limited !== null) return { kind: "failed", reason: limited };
+        if (limited !== null) return failedEnd(limited);
         console.warn(
           "A run of the User's own AI failed:",
           error instanceof Error ? error.message : "unknown",
         );
-        return { kind: "failed", reason: failure ?? "other" };
+        return failedEnd(failure ?? "other");
       } finally {
         worked.end();
         for (const waiting of asking.values()) waiting.abort();

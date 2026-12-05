@@ -152,6 +152,7 @@ import { type Looking, lookingParts } from "./ask";
 import {
   type AskedChecks,
   type CallHears,
+  type CallStarting,
   type CheckRefusalCause,
   type ConversationRun,
   type RunGrant,
@@ -190,6 +191,7 @@ import {
 } from "./deckEdits";
 import { type AgentHandedFile, createHandedFileTool, type HandedFileToolDeps } from "./handedFiles";
 import {
+  extractCitationTokens,
   findInlineQuoteTags,
   type ParsedInlineTag,
   parseSentenceHandle,
@@ -197,6 +199,7 @@ import {
   type SentenceRef,
   sentenceRefKey,
   sentenceRefTag,
+  trimIncompleteCitationTail,
 } from "./inlineCitations";
 import {
   type ChangeEnd,
@@ -263,6 +266,7 @@ import {
   type CitedToken,
   HANDLE,
   HeldParagraph,
+  isEmptyNoteForFirstWrite,
   type NamedChange,
   type NamedNote,
   type NamedOptions,
@@ -745,8 +749,8 @@ export interface AgentChange {
 
 export interface AgentProposeInput {
   mindId: string;
-  /** `version` from `read_mind` with `named`. */
-  version: string;
+  /** `version` from `read_mind` with `named` or the last `propose_changes`; omit only for a first add into an empty Note. */
+  version?: string;
   changes: AgentChange[];
 }
 
@@ -1307,6 +1311,15 @@ export interface AgentAccess {
   proposeDeckChanges(input: ProposeDeckChangesInput): Promise<object>;
   /** Resolves sentence handles and inline quotes in a completed Note reply into durable tokens (#3753, #3889). */
   persistReplyCitations(reply: string): PersistedReplyCitations;
+  /**
+   * Read-only Citation preview for a streaming Note reply: holds back unfinished trailing handles,
+   * turns complete verified handles into transient Citation tokens without writing to SQLite, and
+   * strips unverified handles so raw handles never appear on screen.
+   */
+  previewReplyCitations(
+    reply: string,
+    cache?: Map<string, Citation | null>,
+  ): PersistedReplyCitations;
 }
 
 export { AgentRefusedError } from "./refusals";
@@ -1723,6 +1736,8 @@ export interface AgentAccessDeps {
   noteChanged(change: AgentNoteChange): void;
   /** Reaches a mounted editable Note editor in the host window for lossless immediate writes (#3839). */
   openNoteEditor?: OpenNoteEditor;
+  /** Awaited once an admitted Tool call starts, before it runs; tests hold a call open here. */
+  beforeCall?(tool: AgentToolName, summary: string): Promise<void> | void;
   /** A Mind as Markdown, each Citation's footnote as `footnote` words it (see ../exports). */
   mindMarkdown(mindId: string, footnote: (attributes: Record<string, unknown>) => Footnote): string;
   /** A new, empty Mind in a Folder, or in none; with no `title`, its text names it. */
@@ -2454,6 +2469,13 @@ function countedBy(blocks: Y.XmlFragment, requests: Iterable<string>): ChangeCou
   }
   return total;
 }
+
+/** Whether every change is an add that can land in an empty Note without a prior read (#4033). */
+const isFirstWriteAddOnly = (changes: readonly AskedChange[]): boolean =>
+  changes.every(
+    (change) =>
+      change.kind === "add" && (change.end === true || change.n === null || change.n === 0),
+  );
 
 /** The changes, each for the named paragraph it is for, by its place in `note`. */
 function placeChanges(asked: readonly AskedChange[], note: NamedNote, t: Say): NamedChange[] {
@@ -3478,6 +3500,7 @@ export function createAgentAccess(
     effects: Effect[],
     run: (pairing: AdmittedPairing, hears: CallHears | null) => Promise<Done<T>> | Done<T>,
     failureSummary?: () => string,
+    starting?: (pairing: AdmittedPairing) => CallStarting,
   ): Promise<T> {
     const started = deps.clock();
     // A conversation's run hears the rest of a call it started through what it gave as it started.
@@ -3598,8 +3621,19 @@ export function createAgentAccess(
       }
       throw error;
     }
-    hears = (grant?.kind === "conversation" && grant.calling?.(tool)) || null;
+    const initial =
+      grant?.kind === "conversation" && grant.calling ? starting?.(pairing) : undefined;
+    const startSummary = initial?.summary ?? summary;
+    hears =
+      (grant?.kind === "conversation" &&
+        grant.calling?.(tool, {
+          summary: startSummary,
+          ...(initial?.readBatch && { readBatch: initial.readBatch }),
+          ...(initial?.documentIds && { documentIds: initial.documentIds }),
+        })) ||
+      null;
     try {
+      if (deps.beforeCall) await deps.beforeCall(tool, startSummary);
       const done = await run(pairing, hears);
       const bounded = RAW_BEFORE_TELL.has(tool)
         ? done.result
@@ -9878,6 +9912,291 @@ export function createAgentAccess(
       });
     }).result;
 
+  const resolveReplyCitations = (
+    reply: string,
+    persist: boolean,
+    cache?: Map<string, Citation | null>,
+    resolveMinted?: (tokens: readonly string[]) => Array<{ citation: Citation | null }>,
+  ): PersistedReplyCitations => {
+    const safe = trimIncompleteCitationTail(reply);
+    if (!safe.includes("[cite:") && !safe.includes("[:")) {
+      return { reply: safe, citations: [] };
+    }
+    const pairing = deps.reachOf(pairingId);
+    const inScope = new Set(scopeOf(pairing, undefined));
+    const citations: NoteCitation[] = [];
+    const usedTokens = new Set<string>();
+    const previewTokens = new Map<string, string>();
+    let seq = 0;
+
+    const syntheticToken = () => {
+      for (;;) {
+        const token = `r${randomCiteCode(9)}`;
+        if (!usedTokens.has(token)) {
+          usedTokens.add(token);
+          return token;
+        }
+      }
+    };
+
+    const emitCitation = (cacheKey: string, citation: Citation, confirmed: boolean): string => {
+      if (persist) {
+        if (confirmed) return citeTag(mint(pairing, citation).token);
+        const token = syntheticToken();
+        citations.push({
+          token,
+          documentName: citation.documentName,
+          quote: citation.quote,
+          citation,
+        });
+        return citeTag(token);
+      }
+      const existing = previewTokens.get(cacheKey);
+      if (existing) return citeTag(existing);
+      const token = `s${++seq}`;
+      previewTokens.set(cacheKey, token);
+      citations.push({
+        token,
+        documentName: citation.documentName,
+        quote: citation.quote,
+        citation,
+      });
+      return citeTag(token);
+    };
+
+    const unverifiedCitation = (
+      check: "not-found" | "cant-check",
+      quote: string,
+      documentId = "",
+      documentName = "",
+    ): Citation => ({
+      passageId: "",
+      documentId,
+      documentName,
+      contentHash: "",
+      pageFrom: null,
+      pageTo: null,
+      location: null,
+      quote,
+      check,
+      checkReason: null,
+    });
+
+    const resolveSentence = (ref: SentenceRef): string | null => {
+      const key = `sent:${sentenceRefKey(ref)}`;
+      let citation: Citation | null;
+      if (!persist && cache?.has(key)) {
+        citation = cache.get(key) ?? null;
+      } else {
+        const resolved = resolveLiveSentenceHandle(pairing, inScope, ref, persist);
+        if (resolved.status === "found" && resolved.citation) {
+          citation = resolved.citation;
+        } else if (
+          (resolved.status === "cant-check" || resolved.status === "not-found") &&
+          resolved.citation
+        ) {
+          citation = resolved.citation;
+        } else if (resolved.status === "changed") {
+          citation = unverifiedCitation(
+            "not-found",
+            "",
+            resolved.documentId ?? "",
+            resolved.document ?? "",
+          );
+        } else {
+          // Short handles carry a check bigram; a wrong-check or unresolved short handle is stripped
+          // with nothing stored rather than keeping a synthetic empty not-found Citation (#4065).
+          citation = ref.passageNumber !== undefined ? null : unverifiedCitation("not-found", "");
+        }
+        if (!persist) cache?.set(key, citation);
+      }
+      return citation ? emitCitation(key, citation, citation.check === "found") : null;
+    };
+
+    const resolvePassage = (ref: string, quote: string): string => {
+      const key = `passage:${ref}\u0000${quote}`;
+      let citation: Citation;
+      if (!persist && cache?.has(key)) {
+        citation = cache.get(key) ?? unverifiedCitation("not-found", quote);
+      } else if (ref === "" || quote === "" || quote.length > MAX_QUOTE_CHARS) {
+        citation = unverifiedCitation("not-found", quote);
+        if (!persist) cache?.set(key, citation);
+      } else {
+        const passage = findPassageInScope(pairing, inScope, ref);
+        const cited =
+          passage && !deps.notCited(passage.passageId)
+            ? deps.citing.citeQuote(passage.passageId, quote)
+            : null;
+        citation = cited ?? unverifiedCitation("not-found", quote);
+        if (!persist) cache?.set(key, citation);
+      }
+      return emitCitation(key, citation, citation.check === "found");
+    };
+
+    const rewritten =
+      rewriteInlineQuoteTags([safe], (tag) => {
+        if (tag.kind === "malformed") return null;
+        if (tag.kind === "sentence") return resolveSentence(tag);
+        if (tag.kind === "sentence-list") {
+          const out: string[] = [];
+          const seen = new Set<string>();
+          for (const ref of tag.refs) {
+            const tok = resolveSentence(ref);
+            if (tok !== null && !seen.has(tok)) {
+              seen.add(tok);
+              out.push(tok);
+            }
+          }
+          return out.length > 0 ? out.join(" ") : null;
+        }
+        if (tag.kind === "passage") return resolvePassage(tag.ref, tag.quote);
+        // File-path tags cannot be read synchronously during reply persistence; mark them
+        // cannot-check rather than falsely claiming "Quote not found" (#3889).
+        const fileKey = `file:${tag.raw}`;
+        return emitCitation(fileKey, unverifiedCitation("cant-check", tag.quote), false);
+      })[0] ?? safe;
+
+    if (!persist && resolveMinted) {
+      const seenMinted = new Set<string>();
+      const mintedTokens = extractCitationTokens(rewritten).filter((tok) =>
+        /^[a-z0-9]{8}$/.test(tok),
+      );
+      if (mintedTokens.length > 0) {
+        const uncached = mintedTokens.filter((tok) => !cache?.has(`minted:${tok}`));
+        if (uncached.length > 0) {
+          const checked = resolveMinted(uncached);
+          uncached.forEach((tok, idx) => {
+            cache?.set(`minted:${tok}`, checked[idx]?.citation ?? null);
+          });
+        }
+        for (const tok of mintedTokens) {
+          if (seenMinted.has(tok)) continue;
+          seenMinted.add(tok);
+          const cached = cache
+            ? (cache.get(`minted:${tok}`) ?? null)
+            : (resolveMinted([tok])[0]?.citation ?? null);
+          if (cached !== null) {
+            citations.push({
+              token: tok,
+              documentName: cached.documentName,
+              quote: cached.quote,
+              citation: cached,
+            });
+          }
+        }
+      }
+    }
+
+    return { reply: rewritten, citations };
+  };
+
+  const resolveReadNamed = (
+    pairing: AdmittedPairing,
+    { documentId, documentIds, passageId, folderId }: AgentReadNamedRef,
+    readPassageFallback = true,
+  ): AgentReadNamed | null => {
+    const reach = new Set(scopeOf(pairing, undefined));
+    if (passageId !== undefined) {
+      const found = findPassageInScope(pairing, reach, passageId);
+      return found ? { items: [{ id: found.documentId, name: found.documentName }] } : null;
+    }
+    if (documentId !== undefined) {
+      if (!reach.has(documentId)) return null;
+      const name =
+        deps.documentsNamed([documentId])[0]?.name ??
+        (readPassageFallback
+          ? deps.passagesBetween(documentId, 0, 0)[0]?.documentName
+          : undefined) ??
+        "";
+      return { items: [{ id: documentId, name }] };
+    }
+    if (documentIds !== undefined) {
+      const seen = new Set<string>();
+      const reached: string[] = [];
+      for (const id of documentIds) {
+        if (seen.has(id) || !reach.has(id)) continue;
+        seen.add(id);
+        reached.push(id);
+      }
+      if (reached.length === 0) return null;
+      const firstTwo = reached.slice(0, 2);
+      const byId = new Map(deps.documentsNamed(firstTwo).map((each) => [each.id, each.name]));
+      const items = reached.map((id, at) => ({
+        id,
+        name:
+          at < 2
+            ? (byId.get(id) ??
+              (readPassageFallback ? deps.passagesBetween(id, 0, 0)[0]?.documentName : undefined) ??
+              "")
+            : "",
+      }));
+      return { items };
+    }
+    if (folderId !== undefined) {
+      if (!reachedFolders(deps, pairing).has(folderId)) return null;
+      const folderName = (
+        deps.folders().find((folder) => folder.id === folderId)?.name ?? ""
+      ).trim();
+      const held = new Set(deps.noteTranscripts().map((each) => each.documentId));
+      const inFolder = deps.documentsIn([folderId]).filter((id) => reach.has(id) && !held.has(id));
+      const unreadIds = new Set(unreadOf(inFolder).map((each) => each.id));
+      const readable = inFolder.filter((id) => !unreadIds.has(id));
+      if (readable.length === 0 && folderName === "") return null;
+      if (folderName !== "" && readable.length > 2) {
+        const firstTwo = readable.slice(0, 2);
+        const byId = new Map(deps.documentsNamed(firstTwo).map((each) => [each.id, each.name]));
+        return {
+          items: readable.map((id, at) => ({ id, name: at < 2 ? (byId.get(id) ?? "") : "" })),
+          folder: { id: folderId, name: folderName },
+        };
+      }
+      const ordered = deps
+        .documentsNamed(readable)
+        .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+      return {
+        items: ordered.map((each) => ({ id: each.id, name: each.name })),
+        folder: { id: folderId, name: folderName },
+      };
+    }
+    return null;
+  };
+
+  const readStarting = (
+    pairing: AdmittedPairing,
+    input: AgentReadInput | undefined,
+  ): CallStarting => {
+    if (!input) return {};
+    const passageId = [input.passageId, input.from].find((each) => typeof each === "string");
+    let ref: AgentReadNamedRef | null = null;
+    if (typeof passageId === "string") ref = { passageId };
+    else if (typeof input.documentId === "string") ref = { documentId: input.documentId };
+    else if (Array.isArray(input.documentIds)) {
+      const ids = input.documentIds.filter(
+        (id): id is string => typeof id === "string" && id !== "",
+      );
+      if (ids.length > 0) ref = { documentIds: ids };
+    } else if (typeof input.folderId === "string") {
+      ref = { folderId: input.folderId };
+    } else if (typeof input.plan === "string") {
+      const kept = planNamed(input.plan.trim());
+      if (kept) {
+        ref =
+          "folderId" in kept.asked
+            ? { folderId: kept.asked.folderId }
+            : { documentIds: kept.asked.documentIds };
+      }
+    }
+    if (!ref) return {};
+    const found = resolveReadNamed(pairing, ref, false);
+    if (!found) return {};
+    const named = summarizeNoteRead(found.items, found.folder, t);
+    return {
+      summary: named.summary,
+      ...(named.readBatch && { readBatch: named.readBatch }),
+      ...(named.documentIds.length > 0 && { documentIds: named.documentIds }),
+    };
+  };
+
   return {
     resultBound: bound,
     get partBound() {
@@ -9895,30 +10214,34 @@ export function createAgentAccess(
     },
 
     readParts(input) {
-      return call("read_passages", "", [READ_DOCUMENTS], async (pairing) => {
-        const reach = new Set(scopeOf(pairing, undefined));
-        const { result, passages, folder, disclosedDocumentIds, reads, declared } = await readPart(
-          pairing,
-          reach,
-          input,
-        );
-        const named = summarizeNoteRead(
-          result.documents.map((each) => ({ id: each.documentId, name: each.document })),
-          folder,
-          t,
-        );
-        return {
-          result,
-          bound: currentPartBound(),
-          count: passages,
-          documentIds: [...named.documentIds],
-          ...(disclosedDocumentIds.length > 0 && { disclosedDocumentIds }),
-          summary: named.summary,
-          ...(named.readBatch && { readBatch: named.readBatch }),
-          ...(reads.length > 0 && { reads }),
-          ...(declared && { declared }),
-        };
-      });
+      return call(
+        "read_passages",
+        "",
+        [READ_DOCUMENTS],
+        async (pairing) => {
+          const reach = new Set(scopeOf(pairing, undefined));
+          const { result, passages, folder, disclosedDocumentIds, reads, declared } =
+            await readPart(pairing, reach, input);
+          const named = summarizeNoteRead(
+            result.documents.map((each) => ({ id: each.documentId, name: each.document })),
+            folder,
+            t,
+          );
+          return {
+            result,
+            bound: currentPartBound(),
+            count: passages,
+            documentIds: [...named.documentIds],
+            ...(disclosedDocumentIds.length > 0 && { disclosedDocumentIds }),
+            summary: named.summary,
+            ...(named.readBatch && { readBatch: named.readBatch }),
+            ...(reads.length > 0 && { reads }),
+            ...(declared && { declared }),
+          };
+        },
+        undefined,
+        (pairing) => readStarting(pairing, input),
+      );
     },
 
     search(input) {
@@ -10249,6 +10572,7 @@ export function createAgentAccess(
           };
         },
         () => failedSummary,
+        (pairing) => readStarting(pairing, input),
       );
     },
 
@@ -10755,114 +11079,14 @@ export function createAgentAccess(
      * render as not-found / cant-check chips instead of being silently dropped.
      */
     persistReplyCitations(reply: string): PersistedReplyCitations {
-      if (!reply.includes("[cite:") && !reply.includes("[:")) return { reply, citations: [] };
-      const pairing = deps.reachOf(pairingId);
-      const inScope = new Set(scopeOf(pairing, undefined));
-      const citations: NoteCitation[] = [];
-      const usedTokens = new Set<string>();
-      const syntheticToken = () => {
-        for (;;) {
-          const token = `r${randomCiteCode(9)}`;
-          if (!usedTokens.has(token)) {
-            usedTokens.add(token);
-            return token;
-          }
-        }
-      };
-      const keepUnconfirmed = (citation: Citation, documentName: string, quote: string): string => {
-        const token = syntheticToken();
-        citations.push({ token, documentName, quote, citation });
-        return citeTag(token);
-      };
-      const unverifiedTag = (check: "not-found" | "cant-check", quote: string): string =>
-        keepUnconfirmed(
-          {
-            passageId: "",
-            documentId: "",
-            documentName: "",
-            contentHash: "",
-            pageFrom: null,
-            pageTo: null,
-            location: null,
-            quote,
-            check,
-            checkReason: null,
-          },
-          "",
-          quote,
-        );
-      const notFoundTag = (quote: string): string => unverifiedTag("not-found", quote);
-      const cantCheckTag = (quote: string): string => unverifiedTag("cant-check", quote);
-      const resolveSentence = (ref: SentenceRef): string | null => {
-        const resolved = resolveLiveSentenceHandle(pairing, inScope, ref);
-        if (resolved.status === "found" && resolved.citation) {
-          return citeTag(mint(pairing, resolved.citation).token);
-        }
-        if (
-          (resolved.status === "cant-check" || resolved.status === "not-found") &&
-          resolved.citation
-        ) {
-          return keepUnconfirmed(
-            resolved.citation,
-            resolved.citation.documentName,
-            resolved.citation.quote,
-          );
-        }
-        if (resolved.status === "changed") {
-          const docName = resolved.document ?? "";
-          return keepUnconfirmed(
-            {
-              passageId: "",
-              documentId: resolved.documentId ?? "",
-              documentName: docName,
-              contentHash: "",
-              pageFrom: null,
-              pageTo: null,
-              location: null,
-              quote: "",
-              check: "not-found",
-              checkReason: null,
-            },
-            docName,
-            "",
-          );
-        }
-        // Short handles carry a check bigram; a wrong-check or unresolved short handle is stripped
-        // with nothing stored rather than keeping a synthetic empty not-found Citation (#4065).
-        return ref.passageNumber !== undefined ? null : notFoundTag("");
-      };
-      const rewritten =
-        rewriteInlineQuoteTags([reply], (tag) => {
-          if (tag.kind === "malformed") return null;
-          if (tag.kind === "sentence") return resolveSentence(tag);
-          if (tag.kind === "sentence-list") {
-            const minted: string[] = [];
-            const seenTokens = new Set<string>();
-            for (const ref of tag.refs) {
-              const tok = resolveSentence(ref);
-              if (tok !== null && !seenTokens.has(tok)) {
-                seenTokens.add(tok);
-                minted.push(tok);
-              }
-            }
-            return minted.length > 0 ? minted.join(" ") : null;
-          }
-          if (tag.kind === "passage") {
-            if (tag.ref === "" || tag.quote === "" || tag.quote.length > MAX_QUOTE_CHARS) {
-              return notFoundTag(tag.quote);
-            }
-            const passage = findPassageInScope(pairing, inScope, tag.ref);
-            if (!passage || deps.notCited(passage.passageId)) return notFoundTag(tag.quote);
-            const citation = deps.citing.citeQuote(passage.passageId, tag.quote);
-            if (!citation) return notFoundTag(tag.quote);
-            if (citation.check === "found") return citeTag(mint(pairing, citation).token);
-            return keepUnconfirmed(citation, citation.documentName, citation.quote);
-          }
-          // File-path tags cannot be read synchronously during reply persistence; mark them
-          // cannot-check rather than falsely claiming "Quote not found" (#3889).
-          return cantCheckTag(tag.quote);
-        })[0] ?? reply;
-      return { reply: rewritten, citations };
+      return resolveReplyCitations(reply, true);
+    },
+
+    previewReplyCitations(
+      reply: string,
+      cache?: Map<string, Citation | null>,
+    ): PersistedReplyCitations {
+      return resolveReplyCitations(reply, false, cache, (tokens) => this.citationsNow(tokens));
     },
 
     noteFolderParts(mindId) {
@@ -10918,10 +11142,10 @@ export function createAgentAccess(
       const own = wrote(pairing, mind.id);
       const frontForNote = !own && front.mindId === mind.id ? front : null;
       const inScope = new Set(scopeOf(pairing, undefined));
-      const note = deps.mindBlocks(mind.id, (blocks) =>
-        namedNote(blocks, namedWords(pairing, inScope, []), namingOf(own)),
-      );
-      const emptyNote = note.paragraphs.every((p) => p.name === "¶0");
+      const { note, emptyNote } = deps.mindBlocks(mind.id, (blocks) => ({
+        note: namedNote(blocks, namedWords(pairing, inScope, []), namingOf(own)),
+        emptyNote: isEmptyNoteForFirstWrite(blocks, mindName(mind)),
+      }));
       const indexByBlockId = new Map<string, number>();
       const currentBlockIds = new Set<string>();
       const currentByNumber = new Map<number, string>();
@@ -11006,68 +11230,8 @@ export function createAgentAccess(
       };
     },
 
-    readNamed({ documentId, documentIds, passageId, folderId }) {
-      const pairing = deps.reachOf(pairingId);
-      const reach = new Set(scopeOf(pairing, undefined));
-      if (passageId !== undefined) {
-        const found = findPassageInScope(pairing, reach, passageId);
-        return found ? { items: [{ id: found.documentId, name: found.documentName }] } : null;
-      }
-      if (documentId !== undefined) {
-        if (!reach.has(documentId)) return null;
-        const name =
-          deps.documentsNamed([documentId])[0]?.name ??
-          deps.passagesBetween(documentId, 0, 0)[0]?.documentName ??
-          "";
-        return { items: [{ id: documentId, name }] };
-      }
-      if (documentIds !== undefined) {
-        const seen = new Set<string>();
-        const reached: string[] = [];
-        for (const id of documentIds) {
-          if (seen.has(id) || !reach.has(id)) continue;
-          seen.add(id);
-          reached.push(id);
-        }
-        if (reached.length === 0) return null;
-        const firstTwo = reached.slice(0, 2);
-        const byId = new Map(deps.documentsNamed(firstTwo).map((each) => [each.id, each.name]));
-        const items = reached.map((id, at) => ({
-          id,
-          name:
-            at < 2 ? (byId.get(id) ?? deps.passagesBetween(id, 0, 0)[0]?.documentName ?? "") : "",
-        }));
-        return { items };
-      }
-      if (folderId !== undefined) {
-        if (!reachedFolders(deps, pairing).has(folderId)) return null;
-        const folderName = (
-          deps.folders().find((folder) => folder.id === folderId)?.name ?? ""
-        ).trim();
-        const held = new Set(deps.noteTranscripts().map((each) => each.documentId));
-        const inFolder = deps
-          .documentsIn([folderId])
-          .filter((id) => reach.has(id) && !held.has(id));
-        const unreadIds = new Set(unreadOf(inFolder).map((each) => each.id));
-        const readable = inFolder.filter((id) => !unreadIds.has(id));
-        if (readable.length === 0 && folderName === "") return null;
-        if (folderName !== "" && readable.length > 2) {
-          const firstTwo = readable.slice(0, 2);
-          const byId = new Map(deps.documentsNamed(firstTwo).map((each) => [each.id, each.name]));
-          return {
-            items: readable.map((id, at) => ({ id, name: at < 2 ? (byId.get(id) ?? "") : "" })),
-            folder: { id: folderId, name: folderName },
-          };
-        }
-        const ordered = deps
-          .documentsNamed(readable)
-          .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-        return {
-          items: ordered.map((each) => ({ id: each.id, name: each.name })),
-          folder: { id: folderId, name: folderName },
-        };
-      }
-      return null;
+    readNamed(ref) {
+      return resolveReadNamed(deps.reachOf(pairingId), ref);
     },
 
     checkCitations(input) {
@@ -12669,8 +12833,12 @@ export function createAgentAccess(
           throw new AgentRefusedError("read-only", t("agents.problem.read-only"));
         }
         const mind = mindInScope(admitted, text(input?.mindId, "mindId", 200));
-        const version = typeof input?.version === "string" ? input.version.trim() : "";
-        if (version === "" || version.length > 100) {
+        const rawVersion = input?.version;
+        if (rawVersion !== undefined && typeof rawVersion !== "string") {
+          throw new AgentRefusedError("invalid", t("agents.propose.version"));
+        }
+        const version = typeof rawVersion === "string" ? rawVersion.trim() : "";
+        if (version.length > 100) {
           throw new AgentRefusedError("invalid", t("agents.propose.version"));
         }
         const asked = parseChanges(input?.changes, t, () =>
@@ -12684,6 +12852,9 @@ export function createAgentAccess(
               ).paragraphs.at(-1)?.name ?? null,
           ),
         );
+        if (version === "" && !isFirstWriteAddOnly(asked)) {
+          throw new AgentRefusedError("invalid", t("agents.propose.version"));
+        }
         // The request this call was made for, as it is now: the AI may take one sent meanwhile
         // while the pictures are read, which moves the run on to that request's words (#3765).
         const madeFor =
@@ -12815,6 +12986,24 @@ export function createAgentAccess(
           placedAtEndFromRead: boolean;
           placedAfterAccepted: string | null;
         } => {
+          if (version === "") {
+            if (!isFirstWriteAddOnly(resolvedAsked)) {
+              throw new AgentRefusedError("invalid", t("agents.propose.version"));
+            }
+            const current = deps.minds().find((each) => each.id === mind.id);
+            const currentTitle = current ? mindName(current) : "";
+            if (!isEmptyNoteForFirstWrite(blocks, currentTitle)) {
+              throw new AgentRefusedError("changed", t("agents.propose.versionNotEmpty"));
+            }
+            return {
+              changes: resolvedAsked,
+              read: note.paragraphs.map(({ name, blockId }) => ({ name, blockId })),
+              prevKnown: new Set<number>(),
+              prevMovedFrom: null,
+              placedAtEndFromRead: false,
+              placedAfterAccepted: null,
+            };
+          }
           const kept = deps.versions.get(key);
           const then = kept?.told.find((each) => each.version === version);
           const firstAsked = resolvedAsked[0];

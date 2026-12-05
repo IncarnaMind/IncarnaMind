@@ -20,6 +20,7 @@ import {
   wholeTree,
 } from "./agentCommand";
 import { keptBytes, told } from "./keptBytes";
+import { extractOwnAiLimit } from "./ownAiLimit";
 import {
   agentSteering,
   codexHomeOf,
@@ -693,6 +694,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     const childCalls = new Map<string, Set<string>>();
     const toldDirectStart = new Set<string>();
     const toldDirectInput = new Set<string>();
+    const announcedDirect = new Map<string, string>();
     const helpers = program.background
       ? program.background.create({
           ...(run.settleMs !== undefined && { settleMs: run.settleMs }),
@@ -723,13 +725,21 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       cancelAndEnd();
     };
 
-    const tellThought = (saying: string | null) => {
+    const clearThoughtTimer = () => {
       if (thoughtLater !== null) clearTimeout(thoughtLater);
       thoughtLater = null;
+    };
+    const tellThought = (saying: string | null) => {
+      clearThoughtTimer();
       if (saying === null || saying === "" || saying === thoughtTold) return;
       thoughtAt = performance.now();
       thoughtTold = saying;
       progress?.({ kind: "thinking", text: saying });
+    };
+    const clearThought = () => {
+      tellThought(null);
+      thought = "";
+      thoughtTold = "";
     };
 
     // A question kept while it waits on the User: it counts until it is let go (#3955).
@@ -783,6 +793,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       childCalls.clear();
       toldDirectStart.clear();
       toldDirectInput.clear();
+      announcedDirect.clear();
       tellThought(null);
       thought = "";
       thoughtTold = "";
@@ -799,9 +810,18 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           const stopReason = text(object(message.result).stopReason);
           const next = queued.shift();
           if (message.error !== undefined || stopReason === "cancelled") {
+            const failedReason = message.error !== undefined ? failureOf(message.error) : "other";
+            const failedLimit =
+              message.error !== undefined && failedReason === "plan-limit"
+                ? extractOwnAiLimit([message.error])
+                : undefined;
             const end: OwnAiEnd =
               message.error !== undefined
-                ? { kind: "failed", reason: failureOf(message.error) }
+                ? {
+                    kind: "failed",
+                    reason: failedReason,
+                    ...(failedLimit && { limit: failedLimit }),
+                  }
                 : denied
                   ? { kind: "finished", reply, endedAtAsk: true }
                   : { kind: "failed", reason: "other" };
@@ -1068,6 +1088,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         writer.respond(id, asks.refusal(params));
         return;
       }
+      clearThought();
       const rawTool = object(params.toolCall);
       const callId = text(rawTool.toolCallId);
       const merged = callId !== "" ? asks.mergeToolCall(toolCalls.get(callId), rawTool) : rawTool;
@@ -1082,21 +1103,33 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         }
       }
 
+      const finishRefusedDirect = (): boolean => {
+        if (callId === "") return false;
+        const directTool = announcedDirect.get(callId);
+        if (directTool === undefined) return false;
+        announcedDirect.delete(callId);
+        progress?.({ kind: "tool", name: directTool, done: true });
+        return true;
+      };
+
       const question = asks.question(params, merged, places, steering, serverName);
       if (!question) {
         denied = true;
         if (callId !== "") going.delete(callId);
         writer.respond(id, asks.refusal(params));
+        const closedDirect = finishRefusedDirect();
         const step = callId || String(id);
-        progress?.({
-          kind: "own",
-          id: step,
-          action: ownSteps.get(step) ?? {
-            kind: "other",
-            value: text(merged.name) || text(merged.title) || "tool",
-          },
-          state: "refused",
-        });
+        if (!closedDirect || ownSteps.has(step)) {
+          progress?.({
+            kind: "own",
+            id: step,
+            action: ownSteps.get(step) ?? {
+              kind: "other",
+              value: text(merged.name) || text(merged.title) || "tool",
+            },
+            state: "refused",
+          });
+        }
         if (helpers.isLive()) helpers.onAskDenied();
         return;
       }
@@ -1119,6 +1152,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             if (given === "deny") {
               denied = true;
               if (callId !== "") going.delete(callId);
+              finishRefusedDirect();
               if (helpers.isLive()) helpers.onAskDenied();
             } else if (given === "once" && callId !== "") {
               going.set(callId, performance.now());
@@ -1134,6 +1168,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             );
             denied = true;
             if (callId !== "") going.delete(callId);
+            finishRefusedDirect();
             if (helpers.isLive()) helpers.onAskDenied();
             writer.respond(id, answer("deny"));
           },
@@ -1155,18 +1190,22 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       keepCall(callId, merged);
       const status = text(merged.status);
 
-      if (status === "completed" || status === "failed") {
+      if (status === "completed" || status === "failed" || status === "cancelled") {
+        if (!isChild) clearThought();
         dropCall(callId);
         finished.add(callId);
         kept.add(callId);
         going.delete(callId);
         const inputTold = toldDirectInput.has(callId);
+        const startedDirect = announcedDirect.get(callId) ?? null;
         toldDirectStart.delete(callId);
         toldDirectInput.delete(callId);
+        announcedDirect.delete(callId);
         const bg = !isChild && status === "completed" ? helpers.onToolCompleted(merged) : null;
         const withBg = (action: NoteAction): NoteAction =>
           bg === "shell" && action.kind === "command" ? { ...action, background: true } : action;
         const existing = ownSteps.get(callId);
+        const directTool = asks.directOurTool(merged, serverName) ?? startedDirect;
         if (existing) {
           ownSteps.delete(callId);
           const conversationOnly = conversationOnlySteps.delete(callId);
@@ -1174,13 +1213,19 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             kind: "own",
             id: callId,
             action: withBg(existing),
-            state: status === "failed" ? "failed" : "done",
+            state: status === "completed" ? "done" : "failed",
             ...(conversationOnly && { conversationOnly: true as const }),
           });
-        } else if (asks.isOnlyOurServer(merged, serverName)) {
+          if (!isChild && startedDirect !== null) {
+            progress?.({ kind: "tool", name: startedDirect, done: true });
+          }
+        } else if (directTool !== null || asks.isOnlyOurServer(merged, serverName)) {
           // Its step is the one the server keeps once it hears it; one whose input wasn't told
           // counts here, as a told one did (#3955).
           if (!inputTold) kept.called(object(merged.rawInput));
+          if (!isChild && directTool !== null) {
+            progress?.({ kind: "tool", name: directTool, done: true });
+          }
           if (status === "completed") prepared.onOurToolCompleted?.(merged, version);
         } else {
           const action = asks.actionOfTool(merged, places, steering, serverName);
@@ -1190,7 +1235,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
               kind: "own",
               id: callId,
               action: withBg(action),
-              state: status === "failed" ? "failed" : "done",
+              state: status === "completed" ? "done" : "failed",
               ...(conversationOnly && { conversationOnly: true as const }),
             });
           } else {
@@ -1210,6 +1255,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       helpers.cancelSettle();
       const directTool = asks.directOurTool(merged, serverName);
       if (directTool !== null) {
+        if (!isChild) clearThought();
         const rawInput = object(merged.rawInput);
         const hasInput = Object.keys(rawInput).length > 0;
         if (
@@ -1217,10 +1263,12 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           !toldDirectStart.has(callId)
         ) {
           toldDirectStart.add(callId);
+          announcedDirect.set(callId, directTool);
           progress?.({ kind: "tool", name: directTool });
         }
         if (status === "in_progress" && hasInput && !toldDirectInput.has(callId)) {
           toldDirectInput.add(callId);
+          announcedDirect.set(callId, directTool);
           progress?.({ kind: "tool", name: directTool, input: rawInput });
         }
         return;
@@ -1237,6 +1285,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         progress?.({ kind: "outside" });
         return;
       }
+      if (!isChild) clearThought();
       const conversationOnly = isConversationOnly(merged, isChild);
       ownSteps.set(callId, action);
       if (conversationOnly) conversationOnlySteps.add(callId);
@@ -1288,6 +1337,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           kept.hold("reply", Buffer.byteLength(reply));
           kept.hold("partText", 0);
           if (substantive) helpers.onParentReply();
+          clearThought();
           progress?.({ kind: "said", text: partText });
         } else {
           kept.hold("partText", Buffer.byteLength(partText));

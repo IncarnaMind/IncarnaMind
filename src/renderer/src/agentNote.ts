@@ -11,6 +11,7 @@ import { type Read, useRead } from "./useRead";
 // The last read of each, so a step that shows them has them as it opens and its focus lands on
 // its first choice, not on whatever was there before they came.
 let pairingsRead: AgentPairing[] | null = null;
+let disconnectedNamesRead: Readonly<Record<string, string>> = {};
 let clientsRead: AgentClient[] | null = null;
 
 /** The pairings there are, as Settings › AI lists them, kept as they change. */
@@ -18,14 +19,33 @@ export function useAgentPairings(): AgentPairing[] | null {
   const reportError = useAppStore((state) => state.reportError);
   const [pairings, setPairings] = useState<AgentPairing[] | null>(pairingsRead);
   useEffect(() => {
-    const keep = (list: AgentPairing[]) => {
+    const keep = (list: AgentPairing[], disconnected?: Record<string, string>) => {
       pairingsRead = list;
+      disconnectedNamesRead = disconnected ?? {};
       setPairings(list);
     };
-    core.getAgents().then((settings) => keep(settings.pairings), reportError);
-    return core.on("agents.changed", (settings) => keep(settings.pairings));
+    core
+      .getAgents()
+      .then((settings) => keep(settings.pairings, settings.disconnectedNames), reportError);
+    return core.on("agents.changed", (settings) =>
+      keep(settings.pairings, settings.disconnectedNames),
+    );
   }, [reportError]);
   return pairings;
+}
+
+export function useDisconnectedAgentNames(): Readonly<Record<string, string>> {
+  const reportError = useAppStore((state) => state.reportError);
+  const [names, setNames] = useState<Readonly<Record<string, string>>>(disconnectedNamesRead);
+  useEffect(() => {
+    const keep = (disconnected?: Record<string, string>) => {
+      disconnectedNamesRead = disconnected ?? {};
+      setNames(disconnectedNamesRead);
+    };
+    core.getAgents().then((settings) => keep(settings.disconnectedNames), reportError);
+    return core.on("agents.changed", (settings) => keep(settings.disconnectedNames));
+  }, [reportError]);
+  return names;
 }
 
 /**

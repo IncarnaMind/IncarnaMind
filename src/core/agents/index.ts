@@ -40,6 +40,7 @@ import {
   type AgentToolName,
   ALL_SHARED_ID,
   type AskedCheckEnd,
+  type Citation,
   type ConnectedAgent,
   type DataKind,
   type Effect,
@@ -447,6 +448,13 @@ export function createAgents(options: AgentsOptions) {
   const settings = (): AgentSettings => {
     const pairings = livePairings();
     const skills = pairings.map((each) => ({ id: each.id, ...options.skillState(each.client) }));
+    const disconnectedRows = db.all<{ id: string; name: string }>(
+      "SELECT id, name FROM agent_pairings WHERE deleted_at IS NOT NULL",
+    );
+    const disconnectedNames =
+      disconnectedRows.length > 0
+        ? Object.fromEntries(disconnectedRows.map((row) => [row.id, row.name]))
+        : undefined;
     return {
       enabled: enabled(),
       paused: options.localOnly() ? "local-mode" : null,
@@ -455,6 +463,7 @@ export function createAgents(options: AgentsOptions) {
       skillsOutOfDate: skills.filter((each) => each.outOfDate).map((each) => each.id),
       awaitingInstall: awaitingInstall(pairings),
       shimsOutOfDate: pairings.filter((each) => legacyShims.has(each.id)).map((each) => each.id),
+      ...(disconnectedNames && { disconnectedNames }),
     };
   };
 
@@ -1588,6 +1597,33 @@ export function createAgents(options: AgentsOptions) {
         if (!(error instanceof AgentRefusedError)) throw error;
         if (!scoped) replyCitations.delete(pairingId);
         return { reply, citations: [] };
+      }
+    },
+
+    /**
+     * Read-only Citation preview for a streaming Note conversation reply: resolves complete
+     * verified handles without writing to SQLite and trims unfinished trailing handles.
+     */
+    previewReplyCitations(
+      pairingId: string,
+      reply: string,
+      mindId?: string,
+      cache?: Map<string, Citation | null>,
+    ): PersistedReplyCitations {
+      const scoped = mindId !== undefined && accessDeps.exampleNotes().includes(mindId);
+      let access = scoped
+        ? createAgentAccess(accessDeps, pairingId, undefined, mindId)
+        : replyCitations.get(pairingId);
+      if (!access) {
+        access = createAgentAccess(accessDeps, pairingId);
+        replyCitations.set(pairingId, access);
+      }
+      try {
+        return access.previewReplyCitations(reply, cache);
+      } catch (error) {
+        if (!(error instanceof AgentRefusedError)) throw error;
+        if (!scoped) replyCitations.delete(pairingId);
+        return { reply: "", citations: [] };
       }
     },
 

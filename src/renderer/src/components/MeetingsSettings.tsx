@@ -57,11 +57,7 @@ export function MeetingsSettings() {
   return (
     <>
       <CalendarSettings />
-      <SettingsSection
-        title={t("meetings.settings.title")}
-        testId="meetings-settings"
-        help={t(keptKey)}
-      >
+      <SettingsSection title={t("meetings.settings.title")} testId="meetings-settings">
         <SettingsGroup>
           <SettingsRow
             label={t("meetings.settings.what")}
@@ -125,11 +121,7 @@ export function MeetingsSettings() {
           />
           <SettingsSwitchRow
             label={t("meetings.settings.keepAudio")}
-            detail={t(
-              device.keepMeetingAudio
-                ? "meetings.settings.keepAudioOn"
-                : "meetings.settings.keepAudioOff",
-            )}
+            detail={t(keptKey)}
             checked={device.keepMeetingAudio}
             onChange={(keepMeetingAudio) => void updateSettings({ device: { keepMeetingAudio } })}
             switchTestId="meetings-keep-audio"

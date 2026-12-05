@@ -1912,9 +1912,10 @@ export const en = {
     "Nothing to check against: the Document this note’s Search scope names was deleted.",
   "checks.changeScope": "Change the Search scope…",
   "checks.problem.nothing": "There’s no sentence to check in what you selected.",
-  "checks.waiting.one": "1 sentence with changes waiting wasn’t checked",
-  "checks.waiting": "{count} sentences with changes waiting weren’t checked",
-  "checks.acceptAndCheck": "Accept all and check",
+  "checks.decideWaiting.one": "Decide the waiting change before checking.",
+  "checks.decideWaiting": "Decide the waiting changes before checking.",
+  "checks.decideWaiting.go.one": "Go to change",
+  "checks.decideWaiting.go": "Go to first change",
   "checks.problem.local-mode": "Not checked: “Keep everything on this computer” is on.",
   "checks.problem.no-provider": "Checking needs your AI",
   "checks.tryAgain": "Try again",
@@ -2175,10 +2176,12 @@ export const en = {
   "assistant.quote.leftOut":
     "The selection from “{document}” wasn’t sent: those words aren’t there now.",
   "composer.edit.translateInto": "Translate into ",
-  "proposal.region": "Changes waiting",
-  "proposal.count": "{count} changes waiting",
-  "proposal.count.one": "1 change waiting",
   "proposal.position": "Change {index} of {count}",
+  "proposal.foot.position": "{index} of {count}",
+  "proposal.foot.from": "from {names}",
+  "proposal.foot.previous": "Previous change",
+  "proposal.foot.next": "Next change",
+  "proposal.foot.label": "Waiting changes",
   "proposal.accept": "Accept",
   "proposal.reject": "Reject",
   "proposal.acceptAll": "Accept all",
@@ -2247,9 +2250,11 @@ export const en = {
   // An outside agent's change waiting in a Note (#352), named after its pairing.
   "proposal.proposedBy": "Proposed by {agent}",
   "proposal.removedBlock": "Removed",
-  "proposal.uncited.one": "1 sentence with no Citation",
-  "proposal.uncited": "{count} sentences with no Citation",
+  "proposal.uncited.one": "1 with no Citation",
+  "proposal.uncited": "{count} with no Citation",
   "proposal.uncited.next": "Select the next sentence with no Citation",
+  "proposal.held.mostText": "Rewrites most of your text",
+  "proposal.held.selection": "Takes text out of your selection",
   "proposal.why": "Why: {reason}",
   "edit.applied": "Changed {count} paragraphs",
   "edit.applied.one": "Changed 1 paragraph",
@@ -2273,7 +2278,6 @@ export const en = {
   "edit.changes": "{paragraphs} and {tables}",
   "edit.count.tables": "{count} tables",
   "edit.count.tables.one": "1 table",
-  "edit.held.own": "Waiting for you: this rewrites most of your text",
   "edit.applied.parts": "{count} parts",
   "edit.applied.undo": "Undo",
   "edit.undo.changedSince": "You changed this since",
@@ -2281,9 +2285,6 @@ export const en = {
   "change.rewrote": "Rewrote “{heading}”",
   "change.showOriginal": "Show original",
   "change.hideOriginal": "Hide original",
-  "edit.held": "Waiting for you: this edit takes text out of your selection",
-  "edit.held.apply": "Apply",
-  "edit.held.discard": "Discard",
   "edit.kept.paragraphs": "Kept {count} paragraphs the edit left out",
   "edit.kept.paragraphs.one": "Kept 1 paragraph the edit left out",
   "edit.kept.blocks": "Kept {count} Blocks the edit left out",
@@ -4129,7 +4130,7 @@ export const en = {
   "privacy.intro": "IncarnaMind collects no usage data.",
   "privacy.flows.intro":
     "Your files are read on this computer. Only these services receive anything.",
-  "privacy.flows.none": "None. Everything stays on this computer.",
+  "privacy.flows.none": "No services allowed yet",
   "privacy.flows.intro.details":
     "Nothing goes to a service you haven’t allowed, or at all while “Keep everything on this computer” is on. Where a provider offers it, IncarnaMind asks it not to store your requests.",
   "privacy.flows.sends": "Sends:",
@@ -4199,6 +4200,10 @@ export const en = {
   "privacy.skills.title": "Skill scripts",
   "privacy.skills.body":
     "Skill scripts run here and can send what they read. Each asks before it runs, unless you set it to Always allow.",
+  "privacy.meetings.words":
+    "Each meeting’s transcriber is told your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents. A cloud service you transcribe with gets them with the audio.",
+  "privacy.meetings.wordsHere":
+    "Each meeting’s transcriber is told your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
   "privacy.screen.title": "Shared screen",
   "privacy.screen.sendsText": "Questions can send screen text to your selected model.",
   "privacy.screen.sendsPicture": "A visual question can also send one picture.",
@@ -7022,8 +7027,6 @@ export const en = {
   "command.proposal.accept": "Accept change",
   "command.edit.undoApplied": "Undo the AI edit",
   "command.edit.removeKept": "Remove what the edit left out",
-  "command.edit.applyHeld": "Apply the waiting edit",
-  "command.edit.discardHeld": "Discard the waiting edit",
   "command.proposal.reject": "Reject change",
   "command.proposal.acceptAll": "Accept all changes",
   "command.proposal.rejectAll": "Reject all changes",
@@ -7323,6 +7326,7 @@ export const en = {
   "approvals.tools.always": "Always allow",
   "approvals.tools.off": "Off",
   "approvals.settings.title": "Approvals",
+  "approvals.settings.none": "None changed",
   "approvals.settings.body": "Tools and Skills you changed from the default.",
   "approvals.settings.revoke": "Reset",
   "approvals.settings.revokeLabel": "Reset {name} to its default",
@@ -7761,9 +7765,10 @@ export const en = {
   "meetings.duration.minutes": "{count} min",
   "meetings.duration.hours": "{hours} h {minutes} min",
   "meetings.audio.recorded": "Recorded {time}",
-  "meetings.audio.kept": "Audio stays on this computer; deleted within a day.",
-  "meetings.audio.keptCloud": "The recording stays on this computer; deleted within a day.",
-  "meetings.audio.keptToDelete": "Audio stays on this computer until you delete it.",
+  "meetings.audio.kept": "Stays on this computer; deleted a day after the meeting ends.",
+  "meetings.audio.keptCloud":
+    "The recording stays on this computer; deleted a day after the meeting ends.",
+  "meetings.audio.keptToDelete": "Stays on this computer until you delete it.",
   "meetings.audio.keptToDeleteCloud": "The recording stays on this computer until you delete it.",
   "meetings.audio.keptUntil": "Audio stays on this computer until {time}",
   "meetings.audio.keptWhile": "Audio stays on this computer until a day after the meeting.",
@@ -7836,13 +7841,8 @@ export const en = {
   "meetings.settings.screen": "Ask to read the shared screen when a meeting starts",
   "meetings.settings.screenBody": "Choose a window to read during each meeting.",
   "meetings.settings.keepAudio": "Keep a meeting’s audio",
-  "meetings.settings.keepAudioOff": "A meeting’s audio is deleted a day after it ends.",
-  "meetings.settings.keepAudioOn": "A meeting’s audio stays until you delete it.",
   "meetings.words.title": "Words to know",
-  "meetings.words.body":
-    "Names and terms that transcription writes as you do: people, companies, products. Each meeting’s transcriber is told your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents. A cloud service you transcribe with gets them with the audio.",
-  "meetings.words.bodyHere":
-    "Names and terms that transcription writes as you do: people, companies, products. Each meeting’s transcriber is told your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
+  "meetings.words.body": "Names and terms your transcripts should spell your way.",
   "meetings.words.waiting":
     "{provider} gets the audio but not these words: you chose it before they were sent. Send them, and with each meeting it also gets your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
   "meetings.words.send": "Send to {provider}",
@@ -9453,7 +9453,10 @@ export const en = {
   "agents.propose.text": "Give the text for {name}.",
   "agents.propose.textTooLong":
     "The text in this call is longer than {max} characters. Send at most {max} characters a call, and the rest in another propose_changes call on the version this one returns.",
-  "agents.propose.version": "Give the version read_mind returned with named.",
+  "agents.propose.version":
+    "Give the version read_mind (named: true) or your last propose_changes returned. You can omit version only for a first add (¶0+) into an empty note.",
+  "agents.propose.versionNotEmpty":
+    "This note is not empty, so a version is required. Read it with read_mind (named: true) and pass its version.",
   "agents.propose.citationNotFound":
     "Not attached: this quote wasn’t found word for word in that passage. Copy the exact words from the passage below and update the note:",
   "agents.propose.citationNotFoundShort":
@@ -10326,6 +10329,8 @@ export const en = {
   // Conversation follows the User across Notes (#3731): target chip, History list, delete dialog.
   "noteAsk.workingIn": "Working in “{title}”",
   "noteAsk.workingIn.open": "Open “{title}”",
+  "noteAsk.queuedStub": "{count} queued",
+  "noteAsk.switchAi": "Change in Settings › AI",
   "noteColumn.history": "History",
   "noteColumn.historyClose": "Close history",
   "noteColumn.historyEmpty": "No conversations yet.",
@@ -10559,7 +10564,7 @@ export const en = {
   "noteAsk.wholeNote": "Ask about the whole note",
   "noteAsk.command": "Ask, or describe a change to this note…",
   "noteAsk.noAi": "Asking needs your AI",
-  "noteAsk.askElsewhere": "{agent} doesn’t run in a note — ask it in its own window.",
+  "noteAsk.askElsewhere": "Ask in {agent}’s window.",
   "noteAsk.connectToAsk": "Connect your AI to ask",
   "noteAsk.connect": "Connect",
   "noteAsk.cantRead.one": "{agent} can’t read this note",
@@ -10590,8 +10595,11 @@ export const en = {
     "{agent} can’t run here: a path on this computer has characters it can’t use.",
   "noteAsk.problem.no-answer":
     "{agent} didn’t answer on this computer, so nothing was sent. Try again.",
-  "noteAsk.problem.plan-limit":
-    "{agent} stopped: your Claude plan or API key has reached its limit.",
+  "noteAsk.problem.plan-limit": "Your {agent} plan or API key has reached its limit.",
+  "noteAsk.problem.planLimit.plan": "Your {agent} plan has reached its limit.",
+  "noteAsk.problem.planLimit.key": "Your {agent} API key has reached its limit.",
+  "noteAsk.problem.planLimit.resetsAt": "Resets at {time}.",
+  "noteAsk.problem.planLimit.resetsOn": "Resets {time}.",
   "noteAsk.problem.billing":
     "{agent} stopped: the account it signs in with can’t be billed. Check its billing, then try again.",
   "noteAsk.problem.timeout": "{agent} took longer than 15 minutes, so it stopped.",
@@ -10639,6 +10647,7 @@ export const en = {
     "With your own AI, you open the request after the meeting and send it there.",
   "meetings.notesAgent.default": "IncarnaMind model when available",
   "meetings.notesAgent.disconnected": "Disconnected AI",
+  "meetings.notesAgent.disconnectedNamed": "{ai} (not connected)",
   "meetings.notesAgent.open": "Prepare notes with {agent}",
   "meetings.notesAgent.ready": "Your meeting transcript is ready.",
   "meetings.notesAgent.needsAccess":
@@ -10652,6 +10661,8 @@ export const en = {
   "meetings.help.agent.disclosure":
     "Choosing Claude Code or Codex lets it receive your question, relevant confirmed speech from the last ten minutes of this transcript and the words still being transcribed when you ask. Share the meeting folder with it first.",
   "meetings.help.agent.builtin": "Use the app’s answer model",
+  "meetings.help.agent.none": "None",
+  "meetings.help.agent.noAi": "No AI set up yet.",
   "meetings.help.agent.missing": "Selected AI unavailable",
   "error.meeting.callHelpAgentDenied":
     "Share the meeting folder with your selected AI or choose another in Meetings settings.",
@@ -10666,12 +10677,17 @@ export const en = {
   "meetings.help.agent.openTranscript": "Open in transcript",
   "meetings.help.agent.original": "Source {number} · {location}",
   "meetings.summary.setting": "Automatic meeting summary",
+  "meetings.summary.body": "A summary of the meeting that updates as it goes, written by your AI.",
+  "meetings.summary.confirm":
+    "{ai} receives newly confirmed transcript lines, the previous overview, and its decisions and action items about once a minute and after the meeting stops. Cloud requests count toward your AI’s usage.",
+  "meetings.summary.allow": "Allow",
+  "meetings.summary.cancel": "Cancel",
   "meetings.summary.disclosure":
     "The selected AI receives newly confirmed transcript lines, the previous overview, and its decisions and action items about once a minute and after you stop. Cloud requests count toward your AI’s usage.",
   "meetings.summary.off": "Off",
   "meetings.summary.builtin": "{model} via {provider}",
-  "meetings.summary.setup": "Choose Claude Code or Codex for meeting notes.",
   "meetings.summary.agentUnavailable": "Selected AI unavailable",
+  "meetings.summary.agentDisconnected": "{ai} isn’t connected.",
   "meetings.summary.title": "Quick AI summary",
   "error.meeting.summaryContentChanged": "The summary changed elsewhere. Your draft is still here.",
   "error.meeting.summaryContentUnavailable": "This summary is no longer available to edit.",

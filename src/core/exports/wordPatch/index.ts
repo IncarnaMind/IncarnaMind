@@ -140,6 +140,7 @@ export interface WordPatchResult {
   checkComments: number;
   /** The footnotes the finished document refers to, the ones the file already had included (#2193). */
   footnotes: number;
+  aiTextMarked: boolean;
 }
 
 /** The text width a section leaves, in twips, for new tables and pictures: US Letter's with 1 inch margins if it doesn't say. */
@@ -570,6 +571,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     commented: review.commentedSentences(),
     checkComments: review.checkComments(),
     footnotes: docxWriter.footnoteCount,
+    aiTextMarked: review.hasAiTextMarks(),
   };
 }
 
