@@ -758,7 +758,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
           return undefined;
         }
         if (method === "turn/completed") return turnEnded(object(params.turn));
-        if (method === "thread/compacted" && from === threadId) {
+        if ((method === "thread/compacted" || method === "model/rerouted") && from === threadId) {
           run.onCheckContextLost?.();
         }
         if (method === "item/started") itemStarted(object(params.item));

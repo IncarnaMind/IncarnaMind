@@ -328,7 +328,7 @@ describe("workbook parts in a Codex Note check", () => {
     await buildAgentShim();
   }, 60_000);
 
-  it.each([false, true])(
+  it.each(["none", "some", "all"])(
     "reuses only the parts confirmed in this session (%s)",
     async (confirmed) => {
       type Draw = {
@@ -357,26 +357,43 @@ describe("workbook parts in a Codex Note check", () => {
               },
             }),
           );
-        const readParts = async (page: Draw) => {
+        const readParts = async (page: Draw, missingPart?: number) => {
           let cursor = page.sheetsNext;
-          let parts = 1;
-          if (confirmed) request.onToolOutput?.(JSON.stringify(page));
+          const parts = [page.sheets ?? []];
+          if (confirmed !== "none") request.onToolOutput?.(JSON.stringify(page));
           while (cursor !== undefined) {
             const part = await draw(cursor, page.task);
-            if (confirmed) request.onToolOutput?.(JSON.stringify(part));
+            if (confirmed !== "none" && parts.length !== missingPart) {
+              request.onToolOutput?.(JSON.stringify(part));
+            }
             cursor = part.sheetsNext;
-            parts += 1;
+            parts.push(part.sheets ?? []);
           }
           return parts;
         };
 
         const first = await draw();
         expect(first.sentences.length).toBeGreaterThan(0);
-        expect(await readParts(first)).toBeGreaterThanOrEqual(3);
+        const read = await readParts(first, confirmed === "some" ? 1 : undefined);
+        expect(read.length).toBeGreaterThanOrEqual(3);
         const next = await report(first);
         expect(next.marked).toBe(first.sentences.length);
         expect(next.sentences.length).toBeGreaterThan(0);
-        if (confirmed) {
+        if (confirmed === "some") {
+          const rows = (sheets: string[][]) =>
+            sheets
+              .flat(2)
+              .join("\n")
+              .match(/Sales guidance \d+/g)
+              ?.sort();
+          const unread = read[1];
+          expect(unread?.length).toBeGreaterThan(0);
+          if (!unread) throw new Error("The middle sheet part was missing.");
+          expect(rows(await readParts(next))).toEqual(rows([unread]));
+          expect((await report(next)).marked).toBe(next.sentences.length);
+          return { kind: "finished", reply: "Checked." };
+        }
+        if (confirmed === "all") {
           expect(next.sheets).toBeUndefined();
           expect(next.sheetsNext).toBeUndefined();
           request.progress?.({ kind: "compacting" });
@@ -386,9 +403,9 @@ describe("workbook parts in a Codex Note check", () => {
         }
         const blocked = await report(next);
         expect(blocked.marked).toBe(0);
-        const resumeFrom = confirmed ? 0 : next.sheetsNext;
+        const resumeFrom = confirmed === "all" ? 0 : next.sheetsNext;
         expect(blocked.next).toContain(`sheetsFrom: ${resumeFrom}`);
-        if (confirmed) {
+        if (confirmed === "all") {
           const replay = await draw(0, next.task);
           expect(replay.sheets?.length).toBeGreaterThan(0);
           await readParts({ ...replay, task: next.task });
@@ -423,6 +440,12 @@ describe("workbook parts in a Codex Note check", () => {
         "started",
       );
       expect((await ended())?.state).toBe("landed");
+      if (confirmed === "all") {
+        expect((await core.askInNote({ mindId, words: "Continue the check." })).kind).toBe(
+          "started",
+        );
+        expect((await ended(2))?.state).toBe("landed");
+      }
     },
     60_000,
   );

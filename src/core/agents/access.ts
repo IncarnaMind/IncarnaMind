@@ -13755,7 +13755,8 @@ export function createAgentAccess(
               framingSheets: [...activeDelivery.framingSheets],
               plan: deliveryPlan,
               from: sheetsFrom,
-              ...(sheetContext && sheetsFrom === firstUnread && { covered: activeDelivery.covered }),
+              ...(sheetContext &&
+                sheetsFrom === firstUnread && { covered: activeDelivery.covered }),
               buildResult: buildPart,
               maxTokens: bound.tokens,
               maxBytes: bound.bytes,
