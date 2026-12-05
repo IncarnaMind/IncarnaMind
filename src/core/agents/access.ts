@@ -208,8 +208,8 @@ import {
   namedNumbersIn,
   nextKnownNames,
   nextWriteSeq,
-  parseParagraphName,
   resolveChangeEnd,
+  resolveReadBoundary,
   safeInlineBreak,
   TOP_ENDED_AT,
   type ToldVersionsState,
@@ -12323,9 +12323,6 @@ export function createAgentAccess(
         if (input?.from !== undefined && input?.offset !== undefined && offset > 0) {
           throw new AgentRefusedError("invalid", t("agents.mind.fromOrOffset"));
         }
-        const from =
-          input?.from !== undefined ? parseParagraphName(input.from, "from", t) : undefined;
-        const to = input?.to !== undefined ? parseParagraphName(input.to, "to", t) : undefined;
         const mind = mindInScope(pairing, id);
         const inScope = new Set(scopeOf(pairing, undefined));
         const live = deps.liveDocuments();
@@ -12333,7 +12330,7 @@ export function createAgentAccess(
         const own = wrote(pairing, mind.id);
         // Read in a later chat, its words alone don't say that none of them is checked (#3432).
         const left =
-          offset === 0 && from === undefined && own && isKnownKind(mind.kind)
+          offset === 0 && input?.from === undefined && own && isKnownKind(mind.kind)
             ? deps.checkTask(mind.id, inScope, false, libraryVersionOf(pairing, mind.id))
             : null;
         const unchecked = left?.ok ? left.value.sentences.length : 0;
@@ -12349,6 +12346,8 @@ export function createAgentAccess(
             note: namedNote(blocks, namedWords(pairing, inScope, cited, live), naming),
             settled: settledOf(blocks, pairing.id, reachesIn(inScope, live)),
           }));
+          const from = resolveReadBoundary(note, input.from, "from", t);
+          const to = resolveReadBoundary(note, input.to, "to", t);
           const folder = deps.folders().find((each) => each.id === mind.folderId);
           const result = fittedNamedPage(
             namedPagingHost,

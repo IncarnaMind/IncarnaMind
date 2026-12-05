@@ -9584,7 +9584,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       /Write into or change a Note only[\s\S]*however it is phrased\. Answer every other request in the conversation and change no Note/i,
     );
     expect(request?.prompt).toContain(`(mindId: ${empty.id}), the User's request: Summarise`);
-    expect(request?.prompt).toContain("Give from and to as ¶ names");
+    expect(request?.prompt).toContain("bound both ends of the affected range with ¶ names");
     expect(request?.prompt).toContain("write the total, rate or other calculation");
     expect(request?.prompt).not.toContain("the User asks:");
 

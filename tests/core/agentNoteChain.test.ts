@@ -552,6 +552,39 @@ describe("long Note chains and read_mind/propose_changes bounds (#4033)", () => 
     expect(check.markdown).toContain("North");
   }, 120_000);
 
+  it("reads a local range between exact unique Markdown headings", async () => {
+    const { agent, mind } = await setup([
+      heading(1, "Weekly report"),
+      heading(2, "Earlier work"),
+      note("Repaired the pump."),
+      heading(2, "Incidents"),
+      note("No injuries were reported."),
+      heading(2, "Staffing"),
+      note("Hired two operators."),
+      heading(2, "Other"),
+      heading(2, "Other"),
+    ]);
+    const range = await readNamed(agent, mind.id, { from: "## Incidents", to: "## Staffing" });
+    const byNumber = await readNamed(agent, mind.id, { from: "¶3", to: "¶5" });
+    expect(range.markdown).toBe(byNumber.markdown);
+    expect(range.markdown).toContain("No injuries were reported.");
+    expect(range.markdown).toContain("## Staffing");
+    expect(range.markdown).not.toContain("Repaired the pump.");
+    expect(range.markdown).not.toContain("Hired two operators.");
+    expect(range.version).toBe(byNumber.version);
+
+    for (const from of ["## Other", "## Incident", "No injuries were reported."]) {
+      expect(
+        refusal(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId: mind.id, named: true, from },
+          }),
+        ),
+      ).toMatch(/unique Markdown heading/);
+    }
+  });
+
   // protects=read_mind (named) supports from/to ranges, nextFrom paging with safe breaks, graceful offset notice, and rejects unknown arguments; fails_when=parts cut inside words/Citations, offset fails or loops, or limit is silently ignored
   it("pages named read_mind by from/to and nextFrom, answers offset gracefully, and rejects unknown args", async () => {
     const { core, agent, mind, documents } = await setup(

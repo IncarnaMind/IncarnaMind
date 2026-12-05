@@ -8825,12 +8825,12 @@ export const zhCN = {
   "agents.mind.usersWrote": "(用户写的)",
   "agents.mind.usersChanged": "(用户改过)",
   "agents.note.editContext":
-    "局部修改笔记时，沿用最新版本和已有的大纲、段落名称。需要查看文字时，用 read_mind 的 named: true 只读要改的范围。from 和 to 都用 ¶ 段落名称。读取一节时，从标题的 ¶ 名称开始，到下一标题前一段结束。只提交所需改动，保留原有引用。用 ¶end+ 和最新版本直接在末尾添加。",
+    "局部修改笔记时，沿用最新版本和已有的大纲、段落名称。需要查看文字时，用 read_mind 的 named: true 只读要改的范围。两端都用 ¶ 段落名称或一字不差且在笔记中唯一的 Markdown 标题指定。只提交所需改动，保留原有引用。用 ¶end+ 和最新版本直接在末尾添加。",
   "agents.note.caretContext": "只在用户的要求提到光标位置时才参考它。光标所在段落以“{caret}”开头。",
   "agents.note.calculate":
     "原文直接给出的数字要保留原值、单位、时间范围和限定条件。如果用户要的数字需从文档中的分项或计数算出，请给出所求的总数、比率或其他结果，并引用每个计算输入的出处。缺少输入或输入口径不一致时，说明无法确定。",
   "agents.note.readTool":
-    "以 Markdown 读取笔记，不包含图片数据。用 named: true 和 from/to（含起止段落，名称如 ¶3）只读所需范围。按名称读取时返回 version，并标出段落、表格和单元格的名称，保留 [cite:…]、[kept:n]、[note:n]、[figure:n …]。括号内为状态：✓ 是你写的，✗ 已删除（可编辑）。行首的左括号会转义。从 nextFrom（按名称读取）或 nextOffset 继续。",
+    "以 Markdown 读取笔记，不包含图片数据。用 named: true 时，from/to 指定所读范围的两端（含起止段落），可用 ¶ 段落名称或一字不差且在笔记中唯一的 Markdown 标题。返回 version，标出段落、表格和单元格的名称。保留 [cite:…]、[kept:n]、[note:n]、[figure:n …]。括号内为状态：✓ 是你写的，✗ 已删除（可编辑）。行首的左括号会转义。从 nextFrom（按名称读取）或 nextOffset 继续。",
   "agents.note.changeTool":
     "用 propose_changes 或按名称读取时返回的最新 version 和段落名称修改笔记。用大纲找到位置，需要时只读该范围。只提交改动：¶3 替换或删除一段，¶3+ 在其后插入，¶+ 接在上次已应用的改动之后（读取后接在末尾），¶0+ 加在开头或空笔记中，¶end+ 加在末尾。保留原有引用。新增事实用 cited 搜索或 read_passages 返回的 [:…]、[cite:…] 或 [cite:passageId: 原文引文] 引用。总数和比率给出计算结果并引用所有输入。替换表格时把整张表发到表格名称，在单元格后加行会扩展该表。Markdown 同 create_mind，最多 {max} 个字符。返回 version、wrote、outline 和 lastParagraph。除非在等待确认，否则立即应用。",
   "agents.propose.list":
@@ -9020,7 +9020,8 @@ export const zhCN = {
   "agents.mind.namedChoice": "named 必须是 true 或 false。",
   "agents.mind.rangeNeedsNamed": "from 和 to 用来指定段落名称，请与 named: true 一起使用。",
   "agents.mind.fromOrOffset": "from 和 offset 不能同时传入，请只用其中一个。",
-  "agents.mind.paragraphName": "{field} 必须是段落名称，例如 ¶12。",
+  "agents.mind.paragraphName":
+    "{field} 必须是段落名称（如 ¶12）或一字不差且在笔记中唯一的 Markdown 标题。",
   "agents.mind.emptyRange": "这篇笔记是空的，没有可供从 {from} 开始读取的段落。",
   "agents.mind.fromOutOfRange": "{from} 不在这篇笔记中：段落范围为 {first} 至 {last}。",
   "agents.mind.rangeOrder":
