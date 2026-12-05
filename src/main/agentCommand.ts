@@ -709,10 +709,10 @@ export function openPersistentJsonProcess(
     closing = (async () => {
       const current = detachActive();
       stdout.removeListener("data", onData);
-      child.removeListener("error", onChildError);
-      stdin.removeListener("error", onStdinError);
       kill();
       await drained(child, closed, agent);
+      child.removeListener("error", onChildError);
+      stdin.removeListener("error", onStdinError);
       notifyDead();
       if (current) {
         current.reject(

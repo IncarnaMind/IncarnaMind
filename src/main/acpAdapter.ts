@@ -433,6 +433,8 @@ export type AcpPreparedRun =
       /** How `run.instructions` reaches the program, required so no adapter silently drops it. */
       instructions: AcpInstructionsDelivery;
       clientCapabilities?: Record<string, unknown>;
+      /** True when the prepared process config raised output limits (#4043). */
+      raisedToolOutput?: boolean;
       /** Called once ACP `initialize` returns, with `agentInfo.version` (or `""` if omitted; #4043). */
       onInitialized?(reportedVersion: string): void;
       /** Called when a completed tool update belongs directly to IncarnaMind's per-run server (#4043). */
@@ -557,6 +559,7 @@ export interface AcpLoadedSessionState {
   currentModel: string;
   modelConfigId: string | null;
   models: readonly OwnAiModel[];
+  toolsReady: boolean;
 }
 
 export interface AcpWarmServerHandle {
@@ -564,12 +567,14 @@ export interface AcpWarmServerHandle {
   readonly rpc: ReturnType<typeof acpWriter<OwnAiEnd>>;
   /** When set, the warm pool owns the prepared environment/scratch and skips per-turn prepareRun. */
   readonly prepared?: Extract<AcpPreparedRun, { kind: "ready" }>;
-  /** Override inspectMode when `prepared` came from prewarm (uses the live turn's inspector). */
-  inspectMode?: Extract<AcpPreparedRun, { kind: "ready" }>["inspectMode"];
+  /** Per-turn callbacks rebound to the live request when reusing `prepared`. */
+  turnCallbacks?: Pick<
+    Extract<AcpPreparedRun, { kind: "ready" }>,
+    "onInitialized" | "onOurToolCompleted" | "inspectMode"
+  >;
   initialized: boolean;
   agentCapabilities: Record<string, unknown>;
   agentVersion: string;
-  toolsReadyLatched: boolean;
   readonly loadedSessions: Map<string, AcpLoadedSessionState>;
   close(): Promise<void>;
 }
@@ -596,7 +601,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     warm?.prepared !== undefined
       ? {
           ...warm.prepared,
-          ...(warm.inspectMode !== undefined && { inspectMode: warm.inspectMode }),
+          ...(warm.turnCallbacks ?? {}),
         }
       : await program.prepareRun(run, environment);
   if (prepared.kind === "failed") return prepared;
@@ -628,30 +633,73 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     };
     const steering = agentSteering(places);
 
+    let sessionId: string | null = null;
     let toolsListedAt: number | null = null;
-    const toolsReady =
-      warm?.toolsReadyLatched === true
-        ? null
-        : run.waitForToolsListed
-          ? run.waitForToolsListed(lifecycle.signal).then(
-              () => {
-                toolsListedAt = performance.now();
-                if (warm) warm.toolsReadyLatched = true;
-                return true;
-              },
-              (error: unknown) => {
-                if (!lifecycle.signal.aborted) {
-                  console.warn(`IncarnaMind's tools didn't report ready to ${agent}:`, error);
-                }
-                return false;
-              },
-            )
-          : null;
+    const reusingReadySession =
+      run.session !== null &&
+      warm?.loadedSessions.get(run.session)?.cwd === run.cwd &&
+      warm?.loadedSessions.get(run.session)?.toolsReady === true;
+    const toolsReady = reusingReadySession
+      ? null
+      : run.waitForToolsListed
+        ? run.waitForToolsListed(lifecycle.signal).then(
+            () => {
+              toolsListedAt = performance.now();
+              if (sessionId !== null) {
+                const loaded = warm?.loadedSessions.get(sessionId);
+                if (loaded) loaded.toolsReady = true;
+              }
+              return true;
+            },
+            (error: unknown) => {
+              if (!lifecycle.signal.aborted) {
+                console.warn(`IncarnaMind's tools didn't report ready to ${agent}:`, error);
+              }
+              return false;
+            },
+          )
+        : null;
 
     let child: Awaited<ReturnType<typeof processes.spawn>> | null = null;
     let tree: ReturnType<typeof wholeTree> | null = null;
+    const attachNewSessionObserver = (
+      stdout: NonNullable<Awaited<ReturnType<typeof processes.spawn>>["stdout"]>,
+    ) => {
+      let leftover = "";
+      const decoder = new StringDecoder("utf8");
+      const onData = (chunk: Buffer | string) => {
+        if (pendingNewSession !== null || sessionNewRequestId === null) return;
+        leftover += typeof chunk === "string" ? chunk : decoder.write(chunk);
+        const lines = leftover.split("\n");
+        leftover = lines.pop() ?? "";
+        for (const line of lines) {
+          if (line.trim() === "") continue;
+          try {
+            const parsed = object(JSON.parse(line));
+            if (parsed.id === sessionNewRequestId && parsed.error === undefined) {
+              const id = text(object(parsed.result).sessionId);
+              if (id !== "") {
+                pendingNewSession = id;
+                stopListeningNewSession?.();
+              }
+            }
+          } catch {
+            // Ignore partial or non-JSON lines; `readJsonLines` handles framing errors.
+          }
+        }
+      };
+      stdout.on("data", onData);
+      const stop = () => {
+        stdout.off("data", onData);
+        if (stopListeningNewSession === stop) stopListeningNewSession = null;
+      };
+      return stop;
+    };
     if (warm) {
       void warm.proc.closed.then(() => childGone.abort());
+      if (run.session === null && warm.proc.child.stdout) {
+        stopListeningNewSession = attachNewSessionObserver(warm.proc.child.stdout);
+      }
     } else {
       child = await processes.spawn(run.path, [...prepared.args], {
         cwd: run.cwd,
@@ -665,40 +713,12 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         }),
       );
       if (run.session === null && child.stdout) {
-        let leftover = "";
-        const decoder = new StringDecoder("utf8");
-        const onData = (chunk: Buffer | string) => {
-          if (pendingNewSession !== null || sessionNewRequestId === null) return;
-          leftover += typeof chunk === "string" ? chunk : decoder.write(chunk);
-          const lines = leftover.split("\n");
-          leftover = lines.pop() ?? "";
-          for (const line of lines) {
-            if (line.trim() === "") continue;
-            try {
-              const parsed = object(JSON.parse(line));
-              if (parsed.id === sessionNewRequestId && parsed.error === undefined) {
-                const id = text(object(parsed.result).sessionId);
-                if (id !== "") {
-                  pendingNewSession = id;
-                  stopListeningNewSession?.();
-                }
-              }
-            } catch {
-              // Ignore partial or non-JSON lines; `readJsonLines` handles framing errors.
-            }
-          }
-        };
-        child.stdout.on("data", onData);
-        stopListeningNewSession = () => {
-          child?.stdout?.off("data", onData);
-          stopListeningNewSession = null;
-        };
+        stopListeningNewSession = attachNewSessionObserver(child.stdout);
       }
       tree = wholeTree(child, closed, run.processes);
     }
 
     let rpc: ReturnType<typeof acpWriter<OwnAiEnd>> | null = warm?.rpc ?? null;
-    let sessionId: string | null = null;
     let loadingSession = false;
     let version = warm?.agentVersion || run.version || "";
     let turning = false;
@@ -1117,6 +1137,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         currentModel: parsed.currentModel,
         modelConfigId: parsed.modelConfigId,
         models: parsed.models,
+        toolsReady: toolsListedAt !== null,
       });
       if (run.listModels && parsed.models.length > 0) {
         progress?.({ kind: "models", models: parsed.models });
@@ -1416,6 +1437,8 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         if (childSession) return;
         const nextMode = explicitModeOf(update);
         if (nextMode !== "") {
+          const cached = warm?.loadedSessions.get(sessionId);
+          if (cached) cached.activeMode = nextMode;
           void queueModeCheck(
             nextMode,
             AbortSignal.any([run.signal, lifecycle.signal, childGone.signal]),
@@ -1518,7 +1541,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             if (alreadyLoaded.currentModel !== "") {
               progress?.({ kind: "model", model: alreadyLoaded.currentModel });
             }
-            sendPrompt(run.prompt, null);
+            sendPrompt(run.buildPrompt ? run.buildPrompt() : run.prompt, null);
           });
           return;
         }
@@ -1545,11 +1568,14 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           alreadyLoaded.currentModel = nextModel;
           if (updated.models.length > 0) alreadyLoaded.models = updated.models;
           const switchedMode = explicitModeOf(changedResult);
-          if (switchedMode !== "") void queueModeCheck(switchedMode, setupSignal);
+          if (switchedMode !== "") {
+            alreadyLoaded.activeMode = switchedMode;
+            void queueModeCheck(switchedMode, setupSignal);
+          }
           void waitPendingModeChecks(setupSignal).then(() => {
             if (setupSignal.aborted) return;
             if (nextModel !== "") progress?.({ kind: "model", model: nextModel });
-            sendPrompt(run.prompt, null);
+            sendPrompt(run.buildPrompt ? run.buildPrompt() : run.prompt, null);
           });
           return undefined;
         });

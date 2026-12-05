@@ -34,15 +34,17 @@ import {
 } from "./agentCommand";
 import { keptBytes } from "./keptBytes";
 import { KIMI_ACP_PROGRAM } from "./kimiAcp";
-import { mergeOpenCodeConfig, readOpenCodePermissions } from "./opencode";
-import { OPENCODE_ACP_PROGRAM, type OpenCodeConversation } from "./opencodeAcp";
+import {
+  bindOpenCodeTurnCallbacks,
+  OPENCODE_ACP_PROGRAM,
+  type OpenCodeConversation,
+} from "./opencodeAcp";
 import { QWEN_ACP_PROGRAM } from "./qwenAcp";
 
 export type AcpPoolClient = "opencode" | "qwen-code" | "kimi-code";
 
 export const WARM_ACP_IDLE_MS = 60_000;
 const PREWARM_TIMEOUT_MS = 15_000;
-const OPENCODE_SERVER = "incarnamind_note";
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
@@ -95,7 +97,11 @@ export interface AcpSharedServerPool {
     program: AcpProgram<TRun>,
     request: TRun & { leaseKey: string; conversationKey: string },
   ): Promise<OwnAiEnd>;
-  close(client?: AcpPoolClient, conversationKey?: string): Promise<void>;
+  close(
+    client?: AcpPoolClient,
+    conversationKey?: string,
+    options?: { idleOnly?: boolean },
+  ): Promise<void>;
   size(client?: AcpPoolClient): number;
 }
 
@@ -229,7 +235,6 @@ export function createAcpSharedServerPool(options: { idleMs?: number } = {}): Ac
       initialized: false,
       agentCapabilities: {},
       agentVersion: "",
-      toolsReadyLatched: false,
       loadedSessions: new Map<string, AcpLoadedSessionState>(),
       close: () => (entryRef ? closeEntry(entryRef) : proc.close()),
     };
@@ -255,33 +260,6 @@ export function createAcpSharedServerPool(options: { idleMs?: number } = {}): Ac
   const prepareOpenCodeForPool = async (run: OpenCodeConversation): Promise<AcpPreparedRun> => {
     const environment = await processes.environment();
     return OPENCODE_ACP_PROGRAM.prepareRun(run, environment);
-  };
-
-  const inspectModeForOpenCode = (
-    run: OpenCodeConversation,
-    environment: Readonly<Record<string, string | undefined>>,
-  ): Extract<AcpPreparedRun, { kind: "ready" }>["inspectMode"] => {
-    const inheritedConfigContent = environment.OPENCODE_CONFIG_CONTENT ?? "";
-    const precheck = mergeOpenCodeConfig(environment.OPENCODE_CONFIG_CONTENT, OPENCODE_SERVER);
-    const inspectConfigContent = precheck.kind === "ok" ? precheck.content : "";
-    return (activeAgent, reportedVersion, signal) =>
-      run.inspectPermissions
-        ? run.inspectPermissions(
-            activeAgent,
-            inspectConfigContent,
-            inheritedConfigContent,
-            reportedVersion,
-            signal,
-          )
-        : readOpenCodePermissions(
-            run.path,
-            run.cwd,
-            activeAgent,
-            reportedVersion,
-            signal,
-            undefined,
-            inspectConfigContent,
-          );
   };
 
   return {
@@ -534,8 +512,9 @@ export function createAcpSharedServerPool(options: { idleMs?: number } = {}): Ac
 
       if (client === "opencode" && entry.handle.prepared !== undefined) {
         const environment = await processes.environment();
-        entry.handle.inspectMode = inspectModeForOpenCode(
+        entry.handle.turnCallbacks = bindOpenCodeTurnCallbacks(
           request as unknown as OpenCodeConversation,
+          entry.handle.prepared.raisedToolOutput === true,
           environment,
         );
       }
@@ -585,7 +564,25 @@ export function createAcpSharedServerPool(options: { idleMs?: number } = {}): Ac
       }
     },
 
-    async close(client?: AcpPoolClient, conversationKey?: string) {
+    async close(
+      client?: AcpPoolClient,
+      conversationKey?: string,
+      closeOptions?: { idleOnly?: boolean },
+    ) {
+      if (closeOptions?.idleOnly) {
+        const toClose: PooledAcpServer[] = [];
+        for (const [key, entry] of [...servers.entries()]) {
+          if (client !== undefined && entry.client !== client) continue;
+          if (conversationKey !== undefined && !entry.conversations.has(conversationKey)) continue;
+          if (entry.busy) {
+            servers.delete(key);
+          } else {
+            toClose.push(entry);
+          }
+        }
+        await Promise.all(toClose.map((entry) => closeEntry(entry)));
+        return;
+      }
       const matchingPending = [...pendingStarts].filter((each) => {
         if (client !== undefined && each.client !== client) return false;
         if (conversationKey !== undefined && each.conversationKey !== conversationKey) return false;

@@ -8,7 +8,7 @@
  *   close warm leases and call runner.closeWarm;
  * - sealed background Checks (checkWithOwnAi) never use warm leases or warm pools.
  */
-import { chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
@@ -967,6 +967,504 @@ if (args[0] === "acp") {
         .toBe(false);
       expect((await readEvents()).filter((e) => e.event === "acp-spawn")).toHaveLength(1);
       await expect.poll(async () => (await readdir(acpScratchRoot).catch(() => [])).length).toBe(0);
+    } finally {
+      core.close();
+      await ownAi.closeWarm?.();
+    }
+  });
+
+  // protects=clearing an explicit Claude permission mode restores the User's default mode via a fresh launch without --permission-mode, refused modes are never cached, and accepted modes are preserved on warm reuse; fails_when=warm reuse stays in acceptEdits after clearing mode, skips retrying a refused mode, or replays stale startup mode
+  it("restores Claude default permission mode when cleared and tracks accepted vs refused modes on warm reuse", async () => {
+    const dataDir = await createTempDataFolder();
+    const home = await createTempDataFolder();
+    const applications = await createTempDataFolder();
+    const commands = await createTempDataFolder();
+    const tempDir = await createTempDataFolder();
+    const shim = await buildAgentShim();
+    const logFile = join(tempDir, "claude-modes.ndjson");
+
+    const fakeClaude = join(commands, "fake-claude-modes.mjs");
+    await writeFile(
+      fakeClaude,
+      `#!${process.execPath}
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const args = process.argv.slice(2);
+const log = (o) => appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ pid: process.pid, ...o }) + "\\n");
+if (args.includes("--version")) { console.log("2.1.332 (Claude Code)"); process.exit(0); }
+if (args[0] === "auth" && args[1] === "status") { console.log("ok"); process.exit(0); }
+const modeIdx = args.indexOf("--permission-mode");
+const startMode = modeIdx >= 0 ? args[modeIdx + 1] : null;
+log({ event: "spawn", startMode });
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+let currentMode = startMode ?? "acceptEdits";
+let initialized = false;
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.type === "control_request") {
+    const sub = msg.request?.subtype;
+    if (sub === "initialize") {
+      send({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: { hooks_applied: true, hook_on_failure_supported: true, current_permission_mode: currentMode } } });
+    } else if (sub === "get_settings") {
+      send({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: { effective: {} } } });
+    } else if (sub === "set_permission_mode") {
+      const wanted = msg.request?.mode;
+      log({ event: "set_permission_mode", mode: wanted });
+      if (wanted === "auto") {
+        send({ type: "control_response", response: { subtype: "error", request_id: msg.request_id, error: "disabled_by_policy" } });
+      } else {
+        currentMode = wanted;
+        send({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: {} } });
+      }
+    }
+  } else if (msg.type === "user") {
+    if (!initialized) {
+      initialized = true;
+      send({ type: "system", subtype: "init", session_id: "sess-mode-1", model: "claude-sonnet-5-5", permissionMode: currentMode, tools: [], mcp_servers: [{ name: "incarnamind", status: "connected" }] });
+    }
+    send({ type: "user", isReplay: true, message: msg.message });
+    send({ type: "assistant", message: { content: [{ type: "text", text: "Mode=" + currentMode }] } });
+    send({ type: "result", subtype: "success", is_error: false, result: "Mode=" + currentMode });
+  }
+});
+`,
+    );
+    await chmod(fakeClaude, 0o755);
+
+    const ownAi = createOwnAi({
+      command: fakeClaude,
+      conversations: join(dataDir, "conversations"),
+      warmIdleMs: 10_000,
+    });
+    const core = startCore(dataDir, {
+      paths: { dataDir, home, documents: join(dataDir, "Documents"), tempDir },
+      ownAi,
+      agents: {
+        ...(await agentsAdapter(dataDir)),
+        shimScript: shim,
+        applications: [applications],
+        commandFolders: async () => [commands],
+        openLink: async () => undefined,
+      },
+    });
+    try {
+      const harbour = await core.createLibraryGroup({ name: "Harbour", description: "" });
+      const noteA = await core.createMind({ title: "Note A", folderId: harbour.id });
+      await core.setOwnAiProgram("claude-code", true);
+      const events: NoteTurnEvent[] = [];
+      core.on("agents.noteTurn", (event) => {
+        if (event.state !== "working") events.push(event);
+      });
+      const readEvents = async () =>
+        (await readFile(logFile, "utf8").catch(() => ""))
+          .split("\n")
+          .filter(Boolean)
+          .map(
+            (l) =>
+              JSON.parse(l) as {
+                pid: number;
+                event: string;
+                startMode?: string | null;
+                mode?: string;
+              },
+          );
+
+      // Turn 1 starts with explicit "default" mode (distinct from User's own "acceptEdits" default).
+      const t1 = await core.askInNote({
+        mindId: noteA.id,
+        mode: "default",
+        words: "Turn 1 explicit default",
+      });
+      expect(t1.kind).toBe("started");
+      if (t1.kind !== "started") throw new Error("Expected started");
+      await expect.poll(() => events.length).toBe(1);
+      expect(events[0]?.reply).toContain("Mode=default");
+
+      // Turn 2 requests auto (refused by fake Claude) -> refusal is reported and auto is NOT cached.
+      await core.chooseNoteMode(noteA.id, t1.conversationId, "auto");
+      const t2 = await core.askInNote({
+        mindId: noteA.id,
+        conversationId: t1.conversationId,
+        words: "Turn 2 auto refused",
+      });
+      expect(t2.kind).toBe("started");
+      await expect.poll(() => events.length).toBe(2);
+      expect(events[1]?.reply).toContain("Mode=default");
+
+      // Retry auto on Turn 3 -> set_permission_mode("auto") MUST be sent a second time (not cached).
+      await core.chooseNoteMode(noteA.id, t1.conversationId, "auto");
+      const t3 = await core.askInNote({
+        mindId: noteA.id,
+        conversationId: t1.conversationId,
+        words: "Turn 3 retry auto",
+      });
+      expect(t3.kind).toBe("started");
+      await expect.poll(() => events.length).toBe(3);
+      expect(
+        (await readEvents()).filter((e) => e.event === "set_permission_mode" && e.mode === "auto"),
+      ).toHaveLength(2);
+      expect((await readEvents()).filter((e) => e.event === "spawn")).toHaveLength(1);
+
+      // Clear mode back to User's own default (null) -> Turn 4 MUST NOT reuse explicit-mode warm process; spawns fresh without --permission-mode.
+      await core.chooseNoteMode(noteA.id, t1.conversationId, null);
+      const t4 = await core.askInNote({
+        mindId: noteA.id,
+        conversationId: t1.conversationId,
+        words: "Turn 4 back to user default",
+      });
+      expect(t4.kind).toBe("started");
+      await expect.poll(() => events.length).toBe(4);
+      expect(events[3]?.reply).toContain("Mode=acceptEdits");
+      const spawns = (await readEvents()).filter((e) => e.event === "spawn");
+      expect(spawns).toHaveLength(2);
+      expect(spawns[0]?.startMode).toBe("default");
+      expect(spawns[1]?.startMode).toBeNull();
+    } finally {
+      core.close();
+      await ownAi.closeWarm?.();
+    }
+  });
+
+  // protects=Kimi Code workspace settings check runs before starting the Note process and refuses unsafe-settings without spawning kimi acp; fails_when=kimi acp spawns before .kimi-code/mcp.json symlink validation
+  it("refuses unsafe Kimi workspace settings without spawning kimi acp", async () => {
+    const dataDir = await createTempDataFolder();
+    const home = await createTempDataFolder();
+    const applications = await createTempDataFolder();
+    const commands = await createTempDataFolder();
+    const tempDir = await createTempDataFolder();
+    const shim = await buildAgentShim();
+    const logFile = join(tempDir, "kimi-unsafe.ndjson");
+
+    const fakeKimi = join(commands, "fake-kimi-unsafe.mjs");
+    await writeFile(
+      fakeKimi,
+      `#!${process.execPath}
+import { spawn } from "node:child_process";
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const args = process.argv.slice(2);
+const log = (o) => appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ pid: process.pid, args, ...o }) + "\\n");
+if (args.includes("--version")) { console.log("2.3.1"); process.exit(0); }
+if (args[0] === "acp") {
+  log({ event: "acp-spawn" });
+  const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+  const rl = createInterface({ input: process.stdin });
+  rl.on("line", (line) => {
+    if (!line.trim()) return;
+    const msg = JSON.parse(line);
+    if (msg.method === "initialize") {
+      send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentInfo: { name: "kimi", version: "2.3.1" }, agentCapabilities: { loadSession: true } } });
+    } else if (msg.method === "session/new") {
+      const srv = msg.params?.mcpServers?.[0];
+      if (srv && srv.command) {
+        const env = { ...process.env };
+        for (const e of srv.env ?? []) env[e.name] = e.value;
+        const mcp = spawn(srv.command, srv.args ?? [], { env, stdio: ["pipe", "pipe", "ignore"] });
+        mcp.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "kimi", version: "2.3.1" } } }) + "\\n");
+        mcp.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\\n");
+        mcp.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }) + "\\n");
+        mcp.stdout.on("data", (d) => { if (String(d).includes('"id":2')) mcp.kill(); });
+      }
+      send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "k-1" } });
+    } else if (msg.method === "session/prompt") {
+      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "k-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Kimi reply." } } } });
+      send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+    }
+  });
+}
+`,
+    );
+    await chmod(fakeKimi, 0o755);
+
+    const ownAi = createOwnAi({
+      kimiCommand: fakeKimi,
+      conversations: join(dataDir, "conversations"),
+      warmIdleMs: 10_000,
+    });
+    const core = startCore(dataDir, {
+      paths: { dataDir, home, documents: join(dataDir, "Documents"), tempDir },
+      ownAi,
+      agents: {
+        ...(await agentsAdapter(dataDir)),
+        shimScript: shim,
+        applications: [applications],
+        commandFolders: async () => [commands],
+        openLink: async () => undefined,
+      },
+    });
+    try {
+      const harbour = await core.createLibraryGroup({ name: "Harbour", description: "" });
+      const noteA = await core.createMind({ title: "Note A", folderId: harbour.id });
+      await core.setOwnAiProgram("kimi-code", true);
+      const events: NoteTurnEvent[] = [];
+      core.on("agents.noteTurn", (event) => {
+        if (event.state !== "working") events.push(event);
+      });
+
+      // Turn 1 succeeds and creates the conversation folder.
+      const t1 = await core.askInNote({ mindId: noteA.id, words: "Kimi turn 1" });
+      expect(t1.kind).toBe("started");
+      if (t1.kind !== "started") throw new Error("Expected started");
+      await expect.poll(() => events.length).toBe(1);
+      expect(events[0]?.state).toBe("landed");
+
+      // Plant a symlink at .kimi-code/mcp.json inside the conversation folder.
+      const convFolder = join(dataDir, "conversations", t1.conversationId);
+      const kimiDir = join(convFolder, ".kimi-code");
+      const decoy = join(tempDir, "decoy.json");
+      await writeFile(decoy, "{}");
+      await rm(join(kimiDir, "mcp.json"), { force: true });
+      await symlink(decoy, join(kimiDir, "mcp.json"));
+
+      // Clear log and run Turn 2 -> must fail with unsafe-settings and spawn ZERO kimi acp processes.
+      await writeFile(logFile, "");
+      const t2 = await core.askInNote({
+        mindId: noteA.id,
+        conversationId: t1.conversationId,
+        words: "Kimi turn 2 unsafe",
+      });
+      expect(t2.kind).toBe("started");
+      await expect.poll(() => events.length).toBe(2);
+      expect(events[1]?.state).toBe("failed");
+      const spawnsAfter = (await readFile(logFile, "utf8").catch(() => ""))
+        .split("\n")
+        .filter(Boolean);
+      expect(spawnsAfter).toHaveLength(0);
+    } finally {
+      core.close();
+      await ownAi.closeWarm?.();
+    }
+  });
+
+  // protects=disconnecting or editing pairing A never interrupts pairing B's active turn on the same Codex client; fails_when=closeWarmLeases or invalidateClient drops pairing B's active server
+  it("never interrupts pairing B's active Codex turn when pairing A is edited or disconnected", async () => {
+    const dataDir = await createTempDataFolder();
+    const home = await createTempDataFolder();
+    const applications = await createTempDataFolder();
+    const commands = await createTempDataFolder();
+    const tempDir = await createTempDataFolder();
+    const shim = await buildAgentShim();
+    const holdFile = join(tempDir, "hold-pairing-b");
+    const activeFile = join(tempDir, "pairing-b-active");
+    await writeFile(holdFile, "hold");
+
+    const fakeCodex = join(commands, "fake-codex-pairings.mjs");
+    await writeFile(
+      fakeCodex,
+      `#!${process.execPath}
+import { existsSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const args = process.argv.slice(2);
+if (args.includes("--version")) { console.log("codex-cli 0.170.0"); process.exit(0); }
+if (args[0] === "login" && args[1] === "status") { console.log("Logged in"); process.exit(0); }
+if (!args.includes("app-server")) process.exit(0);
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+let t = 0;
+let turn = 0;
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (!msg.method) return;
+  if (msg.method === "initialize") send({ id: msg.id, result: { userAgent: "codex-cli/0.170.0" } });
+  else if (msg.method === "model/list") send({ id: msg.id, result: { data: [{ id: "m1", displayName: "M1", description: "", isDefault: true }] } });
+  else if (msg.method === "thread/start") send({ id: msg.id, result: { thread: { id: "thr-" + (++t), cwd: msg.params?.cwd ?? "" }, model: "m1" } });
+  else if (msg.method === "turn/start") {
+    const tid = msg.params?.threadId ?? "";
+    const turnId = "turn-" + (++turn);
+    const text = (msg.params?.input ?? []).map((x) => x.text ?? "").join("");
+    send({ id: msg.id, result: { turn: { id: turnId } } });
+    send({ method: "turn/started", params: { threadId: tid, turn: { id: turnId } } });
+    const finish = () => {
+      send({ method: "item/completed", params: { threadId: tid, item: { id: "m-" + turn, type: "agentMessage", text: "Pairing B survived." } } });
+      send({ method: "turn/completed", params: { threadId: tid, turn: { id: turnId, status: "completed" } } });
+    };
+    if (text.includes("HOLD_PAIRING_B")) {
+      writeFileSync(${JSON.stringify(activeFile)}, String(process.pid));
+      const iv = setInterval(() => {
+        if (!existsSync(${JSON.stringify(holdFile)})) { clearInterval(iv); finish(); }
+      }, 20);
+    } else finish();
+  } else if (msg.id !== undefined) send({ id: msg.id, result: {} });
+});
+`,
+    );
+    await chmod(fakeCodex, 0o755);
+
+    const ownAi = createOwnAi({
+      codexCommand: fakeCodex,
+      conversations: join(dataDir, "conversations"),
+      warmIdleMs: 10_000,
+    });
+    const core = startCore(dataDir, {
+      paths: { dataDir, home, documents: join(dataDir, "Documents"), tempDir },
+      ownAi,
+      agents: {
+        ...(await agentsAdapter(dataDir)),
+        shimScript: shim,
+        applications: [applications],
+        commandFolders: async () => [commands],
+        openLink: async () => undefined,
+      },
+    });
+    try {
+      await core.setAgentsEnabled(true);
+      const harbour = await core.createLibraryGroup({ name: "Harbour", description: "" });
+      const noteA = await core.createMind({ title: "Note A", folderId: harbour.id });
+      const noteB = await core.createMind({ title: "Note B", folderId: harbour.id });
+      const pA = await core.connectAgent({
+        name: "Codex A",
+        client: "codex",
+        folderIds: [harbour.id],
+        propose: false,
+      });
+      const pB = await core.connectAgent({
+        name: "Codex B",
+        client: "codex",
+        folderIds: [harbour.id],
+        propose: false,
+      });
+      core.on("consent.requested", (req) => {
+        void core.respondToConsent(req.requestId, true);
+      });
+      const events: NoteTurnEvent[] = [];
+      core.on("agents.noteTurn", (event) => {
+        if (event.state !== "working") events.push(event);
+      });
+
+      // Pairing A completes a warm turn.
+      const a = await core.askInNote({
+        mindId: noteA.id,
+        pairingId: pA.pairing.id,
+        words: "A warm",
+      });
+      expect(a.kind).toBe("started");
+      await expect.poll(() => events.length).toBe(1);
+
+      // Pairing B starts an active turn and holds mid-turn.
+      const b = await core.askInNote({
+        mindId: noteB.id,
+        pairingId: pB.pairing.id,
+        words: "HOLD_PAIRING_B",
+      });
+      expect(b.kind).toBe("started");
+      if (b.kind !== "started") throw new Error("Expected started");
+      await expect
+        .poll(async () => (await readFile(activeFile, "utf8").catch(() => "")) !== "")
+        .toBe(true);
+
+      // Edit pairing A (triggers invalidatePreflight) and disconnect pairing A (triggers forgetPairing + closeWarmLeases).
+      await core.updateAgent(pA.pairing.id, { propose: true });
+      await core.disconnectAgent(pA.pairing.id);
+
+      // Release pairing B -> MUST land cleanly!
+      await rm(holdFile, { force: true });
+      await expect
+        .poll(() => events.find((e) => e.conversationId === b.conversationId)?.state)
+        .toBe("landed");
+    } finally {
+      core.close();
+      await ownAi.closeWarm?.();
+    }
+  });
+
+  // protects=stopping a warm ACP turn while session/new is in flight still captures a late sessionId on stdout and deletes it so no orphaned session remains in the CLI's history; fails_when=the warm path skips observing stdout after abort and leaves late-stopped-session undeleted
+  it("deletes a late OpenCode session/new ID captured during Stop on the warm path", async () => {
+    const dataDir = await createTempDataFolder();
+    const home = await createTempDataFolder();
+    const applications = await createTempDataFolder();
+    const commands = await createTempDataFolder();
+    const tempDir = await createTempDataFolder();
+    const acpScratchRoot = join(tempDir, "acp-scratch");
+    await mkdir(acpScratchRoot, { recursive: true });
+    const shim = await buildAgentShim();
+    const startedNewFile = join(tempDir, "started-new");
+    const deletedLogFile = join(tempDir, "deleted-sessions.ndjson");
+
+    const fakeOpencode = join(commands, "fake-opencode-late-new.mjs");
+    await writeFile(
+      fakeOpencode,
+      `#!${process.execPath}
+import { appendFileSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const args = process.argv.slice(2);
+if (args.includes("--version")) { console.log("2.4.2"); process.exit(0); }
+if (args[0] === "debug" && args[1] === "agent") { console.log(JSON.stringify({ permission: [] })); process.exit(0); }
+if (args[0] === "acp") {
+  const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+  const rl = createInterface({ input: process.stdin });
+  rl.on("line", (line) => {
+    if (!line.trim()) return;
+    const msg = JSON.parse(line);
+    if (msg.method === "initialize") {
+      send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentInfo: { name: "opencode", version: "2.4.2" }, agentCapabilities: { loadSession: true } } });
+    } else if (msg.method === "session/new") {
+      writeFileSync(${JSON.stringify(startedNewFile)}, "1");
+      const flushLate = () => {
+        send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "late-stopped-session", modes: { currentModeId: "build", availableModes: [{ id: "build", name: "Build" }] } } });
+        process.exit(0);
+      };
+      process.once("SIGTERM", flushLate);
+      setTimeout(flushLate, 5_000).unref();
+    } else if (msg.method === "session/delete") {
+      appendFileSync(${JSON.stringify(deletedLogFile)}, JSON.stringify(msg.params?.sessionId ?? "") + "\\n");
+      send({ jsonrpc: "2.0", id: msg.id, result: {} });
+    } else if (msg.id !== undefined) {
+      send({ jsonrpc: "2.0", id: msg.id, result: {} });
+    }
+  });
+}
+`,
+    );
+    await chmod(fakeOpencode, 0o755);
+
+    const ownAi = createOwnAi({
+      opencodeCommand: fakeOpencode,
+      conversations: join(dataDir, "conversations"),
+      acpScratchRoot,
+      warmIdleMs: 10_000,
+    });
+    const core = startCore(dataDir, {
+      paths: { dataDir, home, documents: join(dataDir, "Documents"), tempDir },
+      ownAi,
+      agents: {
+        ...(await agentsAdapter(dataDir)),
+        shimScript: shim,
+        applications: [applications],
+        commandFolders: async () => [commands],
+        openLink: async () => undefined,
+      },
+    });
+    try {
+      const harbour = await core.createLibraryGroup({ name: "Harbour", description: "" });
+      const noteA = await core.createMind({ title: "Note A", folderId: harbour.id });
+      await core.setOwnAiProgram("opencode", true);
+
+      // Turn 1 prewarms OpenCode and sends session/new on the warm server, pausing before replying.
+      const t1 = await core.askInNote({ mindId: noteA.id, words: "Open warm session" });
+      expect(t1.kind).toBe("started");
+      if (t1.kind !== "started") throw new Error("Expected started");
+      await expect
+        .poll(async () => (await readFile(startedNewFile, "utf8").catch(() => "")) === "1", {
+          timeout: 10_000,
+        })
+        .toBe(true);
+
+      // Stop Turn 1 -> SIGTERM causes fake OpenCode to flush its late session/new response on stdout during teardown.
+      await core.stopInNote(t1.conversationId);
+
+      await expect
+        .poll(
+          async () =>
+            (await readFile(deletedLogFile, "utf8").catch(() => ""))
+              .split("\n")
+              .filter(Boolean)
+              .map((line) => JSON.parse(line) as string),
+          { timeout: 10_000 },
+        )
+        .toContain("late-stopped-session");
     } finally {
       core.close();
       await ownAi.closeWarm?.();

@@ -985,31 +985,39 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         toClose.push(entry);
       }
     }
-    const pairingClient =
-      filter?.client ??
-      (filter?.pairingId !== undefined
-        ? (() => {
-            const raw = options.agentClient?.(filter.pairingId);
-            return raw && isNoteConversationClient(raw) ? raw : undefined;
-          })()
-        : undefined);
-    await Promise.all([
-      ...toClose.map((entry) => closeLeaseEntry(entry)),
-      ...(anyInUse
-        ? []
-        : [
-            options.runner
-              ?.closeWarm?.(pairingClient, filter?.conversationId)
-              ?.catch((error: unknown) => {
-                options.log.warn("agents.ownAiConversation.closeWarmFailed", {
-                  error: error instanceof Error ? error.name : "unknown",
-                });
-              }) ?? Promise.resolve(),
-          ]),
-    ]);
+    const closeRunner = (client?: OwnAiClient, conversationId?: string) =>
+      options.runner?.closeWarm?.(client, conversationId)?.catch((error: unknown) => {
+        options.log.warn("agents.ownAiConversation.closeWarmFailed", {
+          error: error instanceof Error ? error.name : "unknown",
+        });
+      }) ?? Promise.resolve();
+    const runnerTasks: Promise<void>[] = [];
+    if (filter?.pairingId !== undefined) {
+      const closedKeys = new Set<string>();
+      for (const entry of toClose) {
+        const key = `${entry.client}\u0000${entry.conversationId}`;
+        if (closedKeys.has(key)) continue;
+        closedKeys.add(key);
+        runnerTasks.push(closeRunner(entry.client, entry.conversationId));
+      }
+      if (filter.conversationId !== undefined) {
+        const raw = filter.client ?? options.agentClient?.(filter.pairingId);
+        const pairingClient = raw && isNoteConversationClient(raw) ? raw : undefined;
+        if (pairingClient !== undefined) {
+          const key = `${pairingClient}\u0000${filter.conversationId}`;
+          if (!closedKeys.has(key)) {
+            runnerTasks.push(closeRunner(pairingClient, filter.conversationId));
+          }
+        }
+      }
+    } else if (!anyInUse) {
+      runnerTasks.push(closeRunner(filter?.client, filter?.conversationId));
+    }
+    await Promise.all([...toClose.map((entry) => closeLeaseEntry(entry)), ...runnerTasks]);
   };
-  const isAcpClient = (client: OwnAiClient) =>
-    client === "opencode" || client === "qwen-code" || client === "kimi-code";
+  const isWarmSessionClient = (client: OwnAiClient) =>
+    client === "claude-code" || client === "codex" || client === "opencode";
+  const isPrewarmableAcpClient = (client: OwnAiClient) => client === "opencode";
   const getOrCreatePrewarmLease = (
     pairingId: string,
     client: OwnAiClient,
@@ -1022,7 +1030,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     if (
       !options.conversationLease ||
       !options.runner?.closeWarm ||
-      !isAcpClient(client) ||
+      !isPrewarmableAcpClient(client) ||
       options.lifetime.aborted
     ) {
       return null;
@@ -1065,7 +1073,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     conversationId: string,
     mindId: string,
   ): WarmLeaseEntry | null => {
-    if (!options.conversationLease || !options.runner?.closeWarm || options.lifetime.aborted) {
+    if (
+      !options.conversationLease ||
+      !options.runner?.closeWarm ||
+      !isWarmSessionClient(client) ||
+      options.lifetime.aborted
+    ) {
       return null;
     }
     // Cross-Note continuation of the same conversation gets a distinct Note-scoped lease; close
@@ -2450,7 +2463,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         }
         if (
           !prewarmAbort.signal.aborted &&
-          isAcpClient(resolvedClient) &&
+          isPrewarmableAcpClient(resolvedClient) &&
           options.conversationLease &&
           (await ensureSocket())
         ) {
@@ -2476,7 +2489,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             stopped.signal.aborted ||
             prewarmAbort.signal.aborted ||
             options.heldBack(resolvedPairing, mindId) !== null) &&
-          prewarm !== null
+          prewarm !== null &&
+          !prewarm.entry.inUse
         ) {
           await closeLeaseEntry(prewarm.entry);
           await activeRunner.closeWarm?.(resolvedClient, conversation.id)?.catch(() => undefined);

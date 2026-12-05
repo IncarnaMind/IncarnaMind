@@ -47,7 +47,7 @@ export interface CodexSharedServerPool {
     request: CodexConversation & { leaseKey: string; conversationKey: string },
   ): Promise<OwnAiEnd>;
   hasWarm(path: string, leaseKey: string): boolean;
-  close(conversationKey?: string): Promise<void>;
+  close(conversationKey?: string, options?: { idleOnly?: boolean }): Promise<void>;
   size(): number;
 }
 
@@ -232,7 +232,20 @@ export function createCodexSharedServerPool(
       return entry?.handle.proc.alive() ?? false;
     },
 
-    async close(conversationKey?: string) {
+    async close(conversationKey?: string, closeOptions?: { idleOnly?: boolean }) {
+      if (closeOptions?.idleOnly) {
+        const toClose: PooledCodexServer[] = [];
+        for (const [key, entry] of [...servers.entries()]) {
+          if (conversationKey !== undefined && !entry.conversations.has(conversationKey)) continue;
+          if (entry.busy) {
+            servers.delete(key);
+          } else {
+            toClose.push(entry);
+          }
+        }
+        await Promise.all(toClose.map((entry) => closeEntry(entry)));
+        return;
+      }
       const matchingPending = [...pendingStarts].filter(
         (each) => conversationKey === undefined || each.conversationKey === conversationKey,
       );

@@ -35,11 +35,7 @@ import {
   shouldRecheckOwnAiPreflight,
 } from "../core/agents/ownAiPreflight";
 import type { OwnAiDraftChangeDelta } from "../core/api";
-import {
-  ACP_POOL_PROGRAMS,
-  type AcpPoolClient,
-  createAcpSharedServerPool,
-} from "./acpSharedServerPool";
+import { createAcpSharedServerPool } from "./acpSharedServerPool";
 import {
   endLeftRuns,
   OutputTooLargeError,
@@ -471,18 +467,22 @@ export function createOwnAi({
     warmIdleMs !== undefined ? { idleMs: warmIdleMs } : {},
   );
   const acpPool = createAcpSharedServerPool(warmIdleMs !== undefined ? { idleMs: warmIdleMs } : {});
-  const closeWarmPools = async (client?: OwnAiClient, conversationKey?: string): Promise<void> => {
+  const closeWarmPools = async (
+    client?: OwnAiClient,
+    conversationKey?: string,
+    closeOptions?: { idleOnly?: boolean },
+  ): Promise<void> => {
     const tasks: Promise<void>[] = [];
     if (client === undefined || client === "claude-code") {
-      tasks.push(warmClaude.close(conversationKey));
+      tasks.push(warmClaude.close(conversationKey, closeOptions));
     }
     if (client === undefined || client === "codex") {
-      tasks.push(codexPool.close(conversationKey));
+      tasks.push(codexPool.close(conversationKey, closeOptions));
     }
     if (client === undefined) {
-      tasks.push(acpPool.close(undefined, conversationKey));
-    } else if (client === "opencode" || client === "qwen-code" || client === "kimi-code") {
-      tasks.push(acpPool.close(client, conversationKey));
+      tasks.push(acpPool.close(undefined, conversationKey, closeOptions));
+    } else if (client === "opencode") {
+      tasks.push(acpPool.close("opencode", conversationKey, closeOptions));
     }
     await Promise.all(tasks);
   };
@@ -1221,14 +1221,7 @@ export function createOwnAi({
         settleMs,
         ...(noted && { processes: noted }),
       };
-      const poolClient: AcpPoolClient = agent === "Qwen Code" ? "qwen-code" : "kimi-code";
-      return request.leaseKey !== undefined
-        ? await acpPool.run(poolClient, ACP_POOL_PROGRAMS[poolClient], {
-            ...acpArgs,
-            leaseKey: request.leaseKey,
-            conversationKey: conversation.key,
-          })
-        : await runnerFn(acpArgs);
+      return await runnerFn(acpArgs);
     } catch (error) {
       if (request.signal.aborted) throw error;
       if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
@@ -1524,7 +1517,7 @@ export function createOwnAi({
       opencodePermissionsInFlight.clear();
       opencodeVersionId = null;
     }
-    void closeWarmPools(client);
+    void closeWarmPools(client, undefined, { idleOnly: true });
   };
   type ClientSnapshot =
     | { kind: "found"; path: string; fingerprint: string; fresh: boolean }
@@ -1774,83 +1767,11 @@ export function createOwnAi({
         if (client === "qwen-code") {
           const path = resolvedPath ?? (await qwen());
           if (path === null) return { status: { kind: "missing" } };
-          if (warm !== undefined) {
-            if (warm.signal?.aborted) return { status: { kind: "unsupported" } };
-            const ver = await qwenVersion(path);
-            if (warm.signal?.aborted) return { status: { kind: "unsupported" } };
-            if (ver.kind === "absent") return { status: { kind: "missing" } };
-            if (ver.kind === "too-old") {
-              return { status: { kind: "too-old", found: ver.found, lowest: ver.lowest } };
-            }
-            if (ver.kind === "unsupported") return { status: { kind: "unsupported" } };
-            const prewarmCwd = await ensurePrewarmCwd();
-            if (warm.signal?.aborted) return { status: { kind: "unsupported" } };
-            const prewarmed = await acpPool.prewarm({
-              client: "qwen-code",
-              path,
-              cwd: prewarmCwd,
-              server: warm.server,
-              leaseKey: warm.leaseKey,
-              ...(warm.conversationKey !== undefined && {
-                conversationKey: warm.conversationKey,
-              }),
-              ...(warm.signal !== undefined && { signal: warm.signal }),
-              instructions: warm.instructions,
-              version: ver.version,
-              ...(noted !== undefined && { processes: noted }),
-            });
-            if (warm.signal?.aborted) {
-              if (prewarmed.kind === "ready") {
-                await acpPool.close("qwen-code", warm.conversationKey);
-              }
-              return { status: { kind: "unsupported" } };
-            }
-            if (prewarmed.kind === "ready") {
-              return { status: { kind: "ready" }, version: prewarmed.version || ver.version };
-            }
-            return { status: { kind: "unsupported" } };
-          }
           return qwenStatus(path, undefined, noted, acpScratchRoot);
         }
         if (client === "kimi-code") {
           const path = resolvedPath ?? (await kimi());
           if (path === null) return { status: { kind: "missing" } };
-          if (warm !== undefined) {
-            if (warm.signal?.aborted) return { status: { kind: "unsupported" } };
-            const ver = await kimiVersion(path);
-            if (warm.signal?.aborted) return { status: { kind: "unsupported" } };
-            if (ver.kind === "absent") return { status: { kind: "missing" } };
-            if (ver.kind === "too-old") {
-              return { status: { kind: "too-old", found: ver.found, lowest: ver.lowest } };
-            }
-            if (ver.kind === "unsupported") return { status: { kind: "unsupported" } };
-            const prewarmCwd = await ensurePrewarmCwd();
-            if (warm.signal?.aborted) return { status: { kind: "unsupported" } };
-            const prewarmed = await acpPool.prewarm({
-              client: "kimi-code",
-              path,
-              cwd: prewarmCwd,
-              server: warm.server,
-              leaseKey: warm.leaseKey,
-              ...(warm.conversationKey !== undefined && {
-                conversationKey: warm.conversationKey,
-              }),
-              ...(warm.signal !== undefined && { signal: warm.signal }),
-              instructions: warm.instructions,
-              version: ver.version,
-              ...(noted !== undefined && { processes: noted }),
-            });
-            if (warm.signal?.aborted) {
-              if (prewarmed.kind === "ready") {
-                await acpPool.close("kimi-code", warm.conversationKey);
-              }
-              return { status: { kind: "unsupported" } };
-            }
-            if (prewarmed.kind === "ready") {
-              return { status: { kind: "ready" }, version: prewarmed.version || ver.version };
-            }
-            return { status: { kind: "unsupported" } };
-          }
           return kimiStatus(path, undefined, noted, acpScratchRoot);
         }
         if (client !== "claude-code") {

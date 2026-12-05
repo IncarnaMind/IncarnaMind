@@ -629,7 +629,7 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
       expect(ocEvents.filter((e) => e.method === "session/prompt")).toHaveLength(3);
       const ocPid = ocEvents.find((e) => e.event === "spawn")?.pid ?? 0;
 
-      // Qwen Code & Kimi Code: Turn 1 -> Turn 2 -> Note 2 share 1 server each.
+      // Qwen Code & Kimi Code stay on the one-shot path so workspace checks run before spawn.
       for (const client of ["qwen-code", "kimi-code"] as const) {
         const t1 = await runner.run({
           client,
@@ -644,37 +644,6 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
           signal: new AbortController().signal,
         });
         expect(t1).toMatchObject({ kind: "finished", reply: "ACP warm reply." });
-
-        const t2 = await runner.run({
-          client,
-          server: DUMMY_SERVER,
-          tools: "all",
-          own: DUMMY_OWN,
-          instructions: "Be brief.",
-          prompt: `${client} Turn 2`,
-          conversation: { key: `${client}-conv-1`, sessionId: `${client}-1`, resume: true },
-          leaseKey: `lease-${client}`,
-          signal: new AbortController().signal,
-        });
-        expect(t2).toMatchObject({ kind: "finished", reply: "ACP warm reply." });
-
-        const n2 = await runner.run({
-          client,
-          server: DUMMY_SERVER,
-          tools: "all",
-          own: DUMMY_OWN,
-          instructions: "Be brief.",
-          prompt: `${client} Note 2`,
-          conversation: { key: `${client}-conv-2`, sessionId: `${client}-2`, resume: false },
-          leaseKey: `lease-${client}`,
-          signal: new AbortController().signal,
-        });
-        expect(n2).toMatchObject({ kind: "finished", reply: "ACP warm reply." });
-
-        const ev = (await readEvents()).filter((e) => e.program === client);
-        expect(ev.filter((e) => e.event === "spawn")).toHaveLength(1);
-        expect(ev.filter((e) => e.method === "session/load")).toHaveLength(0);
-        expect(ev.filter((e) => e.method === "session/new")).toHaveLength(2);
       }
 
       // Idle timeout reaps OpenCode (and Qwen/Kimi) and cleans up ACP scratch token dirs.
