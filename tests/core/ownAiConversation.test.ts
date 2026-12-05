@@ -5124,13 +5124,22 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     core.windowCalled(1, "askInNote", fromA);
     const starting = core.askInNote(fromA);
     await checking.at;
+    const afterGone = turns.length;
     core.windowGone(1);
     checking.open();
     const start = await starting;
     const turnId = idOf(start);
     await step.at;
-    expect(turns.filter((each) => each.turnId === turnId).map((each) => each.askedIn)).toEqual(
-      turns.filter((each) => each.turnId === turnId).map(() => null),
+    expect(
+      turns
+        .slice(afterGone)
+        .filter((each) => each.turnId === turnId)
+        .map((each) => each.askedIn),
+    ).toEqual(
+      turns
+        .slice(afterGone)
+        .filter((each) => each.turnId === turnId)
+        .map(() => null),
     );
 
     const fromB = { mindId, words: "and the ferry", clientId: "window-b" };
@@ -7026,24 +7035,21 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     },
   );
 
-  // protects=a request that can't start leaves no turn, though one sent after it waited for its checks: the later one then starts alone (#3875); fails_when=the first leaves a turn, or the later one is held behind a request that never ran
+  // protects=a request and a follow-up queued while sign-in is checked are saved on the conversation before preflight and both end Not sent with the first turn's problem when sign-in fails; fails_when=either request is lost or the follow-up runs behind a failed sign-in
   it.each([
     { first: "what does the plan add", later: "and when" },
     { first: "港口计划增加了什么？", later: "什么时候建？" },
   ])(
-    "starts a request sent while the one before is checked, when that one can't start: $first",
+    "marks both the request and a follow-up queued during preflight Not sent when sign-in fails: $first",
     async ({ first, later }) => {
       const checks = gate();
-      let checked = 0;
       const run = runner(async (_agent, request) => ({
         kind: "finished",
         reply: `Answered: ${askedIn(request)}`,
       }));
-      const { core, mindId, ended } = await written({
+      const { core, mindId } = await written({
         ...run.adapter,
         async status() {
-          checked += 1;
-          if (checked > 1) return { kind: "ready" };
           checks.reached();
           await checks.shut;
           return { kind: "signed-out" };
@@ -7051,17 +7057,22 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       });
       const asked = core.askInNote({ mindId, words: first });
       await checks.at;
-      const askedLater = core.askInNote({ mindId, words: later });
-      await pause(50);
+      const askedLater = await core.askInNote({ mindId, words: later });
+      expect(askedLater).toMatchObject({ kind: "sent" });
+      const convId = convOf(askedLater);
       checks.open();
-      await expect(asked).resolves.toMatchObject({ kind: "problem", problem: "signed-out" });
-      const startedLater = await askedLater;
-      expect(startedLater).toMatchObject({ kind: "started" });
-      const convId = convOf(startedLater);
-      await ended();
-      expect((await core.noteConversation(convId)).map(recordOf)).toEqual([
-        [later, "", "landed", `Answered: ${later}`],
+      await expect(asked).resolves.toMatchObject({
+        kind: "problem",
+        problem: "signed-out",
+        conversationId: convId,
+      });
+      expect(run.runs).toEqual([]);
+      const stored = await core.noteConversation(convId);
+      expect(stored.map(recordOf)).toEqual([
+        [first, "", "unsent", ""],
+        [later, "", "unsent", ""],
       ]);
+      expect(stored[0]?.problem).toBe("signed-out");
     },
   );
 

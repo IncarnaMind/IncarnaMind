@@ -13972,6 +13972,9 @@ export type NoteRequestStart =
       kind: "problem";
       pairing: AgentPairing;
       problem: NoteTurnProblem;
+      conversationId?: string;
+      turnId?: string;
+      hadQueued?: boolean;
       versions?: { found: string; lowest: string };
     };
 
@@ -14110,6 +14113,35 @@ export interface NoteTurn {
   noteChanges?: NoteTurnChange[];
   /** Its AI ended it at a question it was told no to: what it asked didn't run (#3653). */
   endedAtAsk?: true;
+  pairingId?: string;
+  client?: AgentClientId;
+  agent?: string;
+  limit?: NoteTurnLimit;
+  versions?: { found: string; lowest: string };
+  seenAt?: string | null;
+}
+
+export interface NoteUnseenTurn {
+  conversationId: string;
+  turnId: string;
+  mindId: string;
+  mindTitle: string;
+  pairingId: string;
+  agent: string;
+  client?: AgentClientId;
+  state: "landed" | "stopped" | "failed";
+  request: string;
+  quote: string;
+  reply: string;
+  newest?: string;
+  problem: NoteTurnProblem | null;
+  limit?: NoteTurnLimit;
+  versions?: { found: string; lowest: string };
+  changed: number;
+  waiting: { mindId: string; title: string; count: number }[];
+  made: { mindId: string; title: string }[];
+  endedAtAsk?: true;
+  at: string;
 }
 
 /** Outcome of bringing back a discarded "Not sent" message for Undo (#3815). */
@@ -14237,6 +14269,11 @@ export interface NoteCitation {
   citation: Citation;
 }
 
+export interface NoteTurnLimit {
+  kind?: "plan" | "key";
+  resetsAt?: string;
+}
+
 /**
  * A request at a Note's foot, as it goes: what the agent is doing (`doing`, from IncarnaMind's
  * record of its Tool calls), then how it ended. `applied`: the changes in the Note asked from that
@@ -14252,6 +14289,8 @@ export interface NoteTurnEvent {
   /** What it is doing now, as the line above the input says it; null before its first step. */
   doing: NoteDoing | null;
   problem: NoteTurnProblem | null;
+  limit?: NoteTurnLimit;
+  versions?: { found: string; lowest: string };
   /** The AI's reply, as Markdown: whole at the end, and as it is written while it writes. */
   reply: string;
   /**
@@ -17354,6 +17393,10 @@ export interface CoreApi {
   noteTurnNow(conversationId: string): Promise<NoteTurnEvent | null>;
   /** Every request running in any own-AI conversation now, for a window opening mid-run (#3731). */
   noteRunningTurns(): Promise<NoteTurnEvent[]>;
+  /** Finished own-AI turns the User has not yet seen, newest per Note. */
+  noteUnseenTurns(): Promise<NoteUnseenTurn[]>;
+  /** Marks finished own-AI turns seen by Note id or turn id. */
+  markNoteTurnsSeen(target: { mindId?: string; turnId?: string }): Promise<void>;
   /** Every live streamed Note draft active right now, for a window or Note opened mid-write (#4046). */
   noteDrafts(): Promise<NoteDraftSnapshot[]>;
   /** The conversation's turns with the User's own AI, as IncarnaMind keeps them, oldest first. */
@@ -18342,6 +18385,8 @@ const methods: Record<CoreApiMethod, true> = {
   answerInNote: true,
   noteTurnNow: true,
   noteRunningTurns: true,
+  noteUnseenTurns: true,
+  markNoteTurnsSeen: true,
   noteDrafts: true,
   noteConversation: true,
   noteTurnsForMind: true,

@@ -52,7 +52,9 @@ export function NoteAskInput({
   onStop,
   onKeyDown,
   carry,
+  otherNote = null,
   line = null,
+  queued = null,
   panel = null,
 }: {
   mindId: string;
@@ -70,8 +72,10 @@ export function NoteAskInput({
   onStop(): void;
   onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): void;
   carry: RefObject<InputCarry | null>;
+  otherNote?: ReactNode;
   /** The top row's left part: the AI's line, or the handle that opens the conversation. */
   line?: ReactNode;
+  queued?: ReactNode;
   /** The conversation, opened upward inside the box. */
   panel?: ReactNode;
 }) {
@@ -127,11 +131,13 @@ export function NoteAskInput({
       className="note-ask-box"
     >
       {panel}
+      {otherNote}
       {line && (
         <div data-testid="note-ask-top" className="note-ask-top">
           {line}
         </div>
       )}
+      {queued}
       <div data-testid="note-ask-row" className="note-ask-row">
         <TypingTextarea
           ref={input}

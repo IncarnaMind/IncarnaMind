@@ -156,6 +156,8 @@ describe("every place that opens Settings › AI with no spot named", () => {
       "components/meetings/MeetingNotesAgentSetting.tsx",
       "components/meetings/MeetingSummaryProblem.tsx",
       "components/meetings/MeetingSummarySetting.tsx",
+      // A Note conversation hit its AI plan or API key limit: Change in Settings › AI.
+      "components/noteAsk/NoteAskPill.tsx",
       // A reply's Check button with no connected AI reachable: Settings › AI (#3889).
       "components/noteAsk/ReplyCheckButton.tsx",
       // Empty-state "Connect your AI" beside Install Claude Code (#3638).
