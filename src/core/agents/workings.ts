@@ -254,7 +254,12 @@ export function createWorkOut(deps: WorkOutDeps) {
     const report = await tool.call({ ...given, inputs }, { toolCallId: deps.newId(), signal });
     const { run, lists: read, listed, codeReads: rawCodeReads } = got;
     if (!run) {
-      return { result: { id: null, report }, documentIds: [], codeReads: [], touchedDocuments: false };
+      return {
+        result: { id: null, report },
+        documentIds: [],
+        codeReads: [],
+        touchedDocuments: false,
+      };
     }
     const rows = rowsOf(run);
     const documentIds = [

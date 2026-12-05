@@ -40,6 +40,7 @@ import { madeKind, madeStepsOf } from "./madeSteps";
 import { EndAction, FailureLine, keptLine, useWaitingInNote } from "./NoteAskPill";
 import { ASKS_NOTHING, OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
 import { AGENT_DOING, AGENT_STARTED, backgroundWords } from "./ownAskWords";
+import { ReadingLine } from "./ReadingLine";
 import { Reply } from "./Reply";
 import { ReplyCheckButton } from "./ReplyCheckButton";
 import { SavedFileCard } from "./SavedFileCard";
@@ -68,11 +69,13 @@ const secondsOf = (trail: NoteTrail, waitedMs = 0) =>
   );
 
 /** How long it worked, the time its questions waited on the User left out. */
-const workedOf = (trail: NoteTrail) => secondsOf(trail, trail.waitedMs);
+const workedOf = (trail: NoteTrail) =>
+  trail.workedMs !== undefined
+    ? Math.max(1, Math.floor(trail.workedMs / 1000))
+    : secondsOf(trail, trail.waitedMs);
 
 /** The steps folded to one line after the reply (#3940): how long the request worked. */
-const foldedOf = (trail: NoteTrail, t: Translate): string =>
-  t("noteColumn.worked", { seconds: workedOf(trail) });
+const foldedOf = (seconds: number, t: Translate): string => t("noteColumn.worked", { seconds });
 
 /** Whether a step is one the AI took with a tool of its own and didn't ask about. */
 export const unasked = (step: NoteStep) => step.kind === "own" && step.by === undefined;
@@ -448,7 +451,14 @@ function Turn({
   const kept = keptLine(t, turn.problem, agent);
   // Words it answered with while work it put in the background goes on, shown as they come (#3903).
   const answered = state === "working" && trail?.doing?.kind === "background" ? trail.doing : null;
-  const steps = trail?.steps ?? [];
+  const steps = trail && trail.steps.length > 0 ? trail.steps : (turn.steps ?? []);
+  const reading = trail?.reading !== undefined ? trail.reading : (turn.reading ?? null);
+  const workedSeconds = trail
+    ? workedOf(trail)
+    : turn.workedMs !== undefined && turn.workedMs !== null
+      ? Math.max(1, Math.floor(turn.workedMs / 1000))
+      : null;
+  const hasPersistedSteps = steps.length > 0;
   // In-between AI messages are not steps in the finished step list (#3918).
   const finishedSteps = steps.filter((step) => step.kind !== "said");
   const groupedFinished = groupNoteSteps(steps);
@@ -579,7 +589,7 @@ function Turn({
         />
       )}
       {(state === "stopped" || state === "failed") &&
-        trail &&
+        (trail || hasPersistedSteps) &&
         steps.some((step) => step.kind === "own") && (
           <ol data-testid="note-column-own-steps" className="note-column-list">
             {steps
@@ -592,13 +602,13 @@ function Turn({
               ))}
           </ol>
         )}
-      {(state === "stopped" || state === "failed") && trail && failedCallSteps.length > 0 && (
-        <FailedStepsList steps={failedCallSteps} />
-      )}
+      {(state === "stopped" || state === "failed") &&
+        (trail || hasPersistedSteps) &&
+        failedCallSteps.length > 0 && <FailedStepsList steps={failedCallSteps} />}
       {(state === "stopped" || state === "failed") && <MadeCards steps={made} />}
       {state === "stopped" &&
         !stopSaid &&
-        (turn.closed.length > 0 && !trail ? (
+        (turn.closed.length > 0 && !trail && !hasPersistedSteps ? (
           <ol data-testid="note-column-interrupted" className="note-column-list own-closed">
             {turn.closed.map((action, index) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: what was asked never reorders
@@ -625,12 +635,14 @@ function Turn({
           </ol>
         ) : (
           <p data-testid="note-column-interrupted" className="note-column-interrupted">
-            {trail ? stoppedOf(steps, t) : t("noteAsk.stopped")}
+            {trail || hasPersistedSteps ? stoppedOf(steps, t) : t("noteAsk.stopped")}
           </p>
         ))}
+      {state === "stopped" && <ReadingLine reading={reading} />}
       {state === "failed" && turn.reply !== "" && turn.problem !== "read-only" && (
         <div data-testid="note-column-reply" className="note-column-reply">
           {replyNode}
+          <ReadingLine reading={reading} />
           {replyCheckButton && (
             <div className="note-column-reply-foot">
               <div className="note-column-reply-actions">{replyCheckButton}</div>
@@ -652,7 +664,10 @@ function Turn({
             {t(`noteAsk.problem.${turn.problem}`, { agent, found: "", lowest: "" })}
           </p>
         ))}
-      {state === "landed" && trail && (
+      {state === "failed" && (turn.reply === "" || turn.problem === "read-only") && (
+        <ReadingLine reading={reading} />
+      )}
+      {state === "landed" && (workedSeconds !== null || groupedFinished.length > 0) && (
         <div className="note-column-steps">
           {groupedFinished.length > 0 ? (
             <>
@@ -663,7 +678,7 @@ function Turn({
                 onClick={() => setOpen((was) => !was)}
                 className="answer-steps-line note-column-fold"
               >
-                <span className="answer-steps-text">{foldedOf(trail, t)}</span>
+                <span className="answer-steps-text">{foldedOf(workedSeconds ?? 1, t)}</span>
                 <ChevronRightLineIcon
                   className={`answer-steps-icon ${open ? "rotate-90" : ""}`}
                   aria-hidden="true"
@@ -677,7 +692,7 @@ function Turn({
             </>
           ) : (
             <span className="answer-steps-line note-column-fold">
-              <span className="answer-steps-text">{foldedOf(trail, t)}</span>
+              <span className="answer-steps-text">{foldedOf(workedSeconds ?? 1, t)}</span>
             </span>
           )}
         </div>
@@ -687,6 +702,7 @@ function Turn({
         <>
           {elsewhereCard}
           <MadeCards steps={made} />
+          <ReadingLine reading={reading} />
         </>
       )}
       {state === "landed" && turn.reply !== "" && (
@@ -694,6 +710,7 @@ function Turn({
           {replyNode}
           {elsewhereCard}
           <MadeCards steps={made} />
+          <ReadingLine reading={reading} />
           <div className="note-column-reply-foot">
             {replyCheckButton && (
               <div className="note-column-reply-actions">

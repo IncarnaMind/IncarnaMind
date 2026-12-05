@@ -99,23 +99,7 @@ export interface EarlierReadingState {
   >;
 }
 
-/** Whether a turn's reading summary should render a reading count line under the reply. */
-export function shouldShowReadingLine(reading: NoteTurnReading | null | undefined): boolean {
-  if (!reading) return false;
-  if (reading.kind !== "open") {
-    const total = reading.total ?? 0;
-    if (total === 1 && reading.read === 1) return false;
-    if (total === 0) return (reading.unreadable?.length ?? 0) > 0;
-    return true;
-  }
-  return reading.read > 0 || reading.partial > 0 || reading.searched > 0;
-}
-
-/** True when a bounded set still has Documents not read in full. */
-export function hasUnreadDocuments(reading: NoteTurnReading | null | undefined): boolean {
-  if (!reading || reading.kind === "open" || reading.total === null) return false;
-  return reading.total > 0 && reading.read < reading.total;
-}
+export { hasUnreadDocuments, shouldShowReadingLine } from "../../shared/readingCoverage";
 
 interface Span {
   start: number;
@@ -231,7 +215,9 @@ const EMPTY_EARLIER: EarlierReadingState = {
 };
 
 /** Builds an `EarlierReadingState` from prior uncompacted turns' persisted `read_versions`. */
-export function earlierReadingFrom(versionsByTurn: readonly (readonly ReadVersion[])[]): EarlierReadingState {
+export function earlierReadingFrom(
+  versionsByTurn: readonly (readonly ReadVersion[])[],
+): EarlierReadingState {
   const full = new Map<string, { contentHash: string; via?: "code" }>();
   const codeSheets = new Map<
     string,

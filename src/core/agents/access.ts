@@ -275,6 +275,7 @@ import {
   takenOutBeyond,
   writtenByChange,
 } from "./proposals";
+import type { RunCallDeclaredScope, RunCallRead, RunCallReadPart } from "./readCoverage";
 import {
   MAX_PARTED_CHARS,
   MAX_PARTED_PASSAGES,
@@ -283,7 +284,6 @@ import {
   type PartSegment,
   planParts,
 } from "./readParts";
-import type { RunCallDeclaredScope, RunCallRead, RunCallReadPart } from "./readCoverage";
 import {
   AgentRefusedError,
   MAX_PATH_CHARS,
@@ -4235,8 +4235,7 @@ export function createAgentAccess(
         : position === 0 && from === 0
           ? { kind: "whole" }
           : { kind: "end" };
-      totalParts =
-        !later && lastPosition >= 0 ? lastPosition + 1 : passagesFrom(documentId, 0);
+      totalParts = !later && lastPosition >= 0 ? lastPosition + 1 : passagesFrom(documentId, 0);
     } else if (until !== undefined && later) {
       state = { kind: "nextLater", count: until - nextAt + 1, parts: later };
       totalParts = passagesFrom(documentId, 0);
@@ -15183,7 +15182,7 @@ export function createAgentAccess(
         // Worked out from what it read: none of it is given once the agent no longer reaches that.
         stillReaching(done.documentIds);
         const analysisReadMeta = {
-          ...(done.codeReads.length > 0 && { reads: done.codeReads }),
+          ...(done.codeReads && done.codeReads.length > 0 && { reads: done.codeReads }),
           ...(done.touchedDocuments && { touchedDocuments: true }),
         };
         if (resultFits(done.result)) {

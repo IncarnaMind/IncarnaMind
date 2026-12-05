@@ -64,6 +64,7 @@ import {
   createAgentAccess,
   createCheckRuns,
   deckReachedByPairing,
+  documentsForPairing,
   documentsReadBy,
   forgetTold,
   type Lent,
@@ -1171,6 +1172,38 @@ export function createAgents(options: AgentsOptions) {
         };
       } catch (error) {
         if (error instanceof AgentRefusedError) return { folderIds: [], documentIds: [] };
+        throw error;
+      }
+    },
+
+    /**
+     * Live Documents filed in `folderIds` (and reachable sub-Folders) within the pairing's reach,
+     * honoring work walls and Transcript isolation (#3977).
+     */
+    folderDocuments(
+      pairingId: string,
+      folderIds: readonly string[],
+      mindId: string | null = null,
+    ): string[] {
+      if (folderIds.length === 0) return [];
+      try {
+        const admitted = admissible(pairingId);
+        const deps = lendingIn(admitted, mindId);
+        const reached = reachedFolders(deps, admitted);
+        const expanded = new Set<string>();
+        for (const id of folderIds) {
+          if (!reached.has(id)) continue;
+          if (id === NOT_IN_A_FOLDER_ID) expanded.add(id);
+          else {
+            for (const sub of deps.foldersInside(id)) {
+              if (reached.has(sub)) expanded.add(sub);
+            }
+          }
+        }
+        if (expanded.size === 0) return [];
+        return documentsForPairing(deps, admitted, [...expanded], reached);
+      } catch (error) {
+        if (error instanceof AgentRefusedError) return [];
         throw error;
       }
     },

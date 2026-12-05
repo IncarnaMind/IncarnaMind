@@ -22,6 +22,7 @@ import type {
   NoteStep,
   NoteTurnEvent,
   NoteTurnProblem,
+  NoteTurnReading,
 } from "../../core/api";
 import { NODE_CHARACTER, proposalRequestOf } from "../../shared/proposals";
 import { runnerName } from "./askedAgent";
@@ -131,6 +132,8 @@ export interface NoteAsk {
   endedAtAsk?: true;
   /** The messages sent meanwhile that IncarnaMind holds until the reply ends, oldest first (#3765). */
   held: string[];
+  /** True Document reading coverage of this turn once settled (#3977). */
+  reading?: NoteTurnReading | null;
   /** Sent again once the User lets the agent propose changes. */
   asked: NoteAsked;
 }
@@ -192,6 +195,10 @@ export interface NoteTrail {
   waitedMs: number;
   /** Paragraphs changed at once in `mindId`. */
   changed: number;
+  /** Active duration in ms reported by core when the turn settled (#3977). */
+  workedMs?: number;
+  /** True Document reading coverage of this turn once settled (#3977). */
+  reading?: NoteTurnReading | null;
 }
 
 export const useNoteTrails = create<{ byTurn: Readonly<Record<string, NoteTrail>> }>(() => ({
@@ -234,6 +241,16 @@ function keepTrail(event: NoteTurnEvent): void {
           askingSince: asking ? (since ?? now) : null,
           waitedMs: (was?.waitedMs ?? 0) + (since !== null && !asking ? now - since : 0),
           changed: Math.max(changed, was?.changed ?? 0),
+          ...(event.workedMs !== undefined
+            ? { workedMs: event.workedMs }
+            : was?.workedMs !== undefined
+              ? { workedMs: was.workedMs }
+              : {}),
+          ...(event.reading !== undefined
+            ? { reading: event.reading }
+            : was?.reading !== undefined
+              ? { reading: was.reading }
+              : {}),
         },
       },
     };
@@ -497,6 +514,7 @@ function heard(event: NoteTurnEvent): void {
     queued: event.queued,
     ...(event.endedAtAsk && { endedAtAsk: true }),
     held: event.held,
+    ...(event.reading !== undefined && { reading: event.reading }),
     // Another turn's words are never this one's: a request another window sent has none here, and
     // its record gives it again.
     asked:
