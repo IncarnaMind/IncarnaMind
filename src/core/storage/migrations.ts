@@ -3830,6 +3830,7 @@ export const migrations: readonly Migration[] = [
       ALTER TABLE own_ai_turns ADD COLUMN worked_ms INTEGER;
       ALTER TABLE own_ai_turns ADD COLUMN reading TEXT;
       ALTER TABLE own_ai_turns ADD COLUMN read_versions TEXT NOT NULL DEFAULT '[]';
+      ALTER TABLE own_ai_turns ADD COLUMN compacted INTEGER NOT NULL DEFAULT 0;
     `,
   },
 ];

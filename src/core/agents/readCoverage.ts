@@ -639,6 +639,15 @@ function parseHandedFile(raw: unknown): AgentHandedFileInfo | undefined {
   };
 }
 
+/** Strips transient `going` flags from own steps before persisting `own_ai_turns.steps`. */
+export function persistedStepsOf(steps: readonly NoteStep[]): NoteStep[] {
+  return steps.map((step) => {
+    if (step.kind !== "own" || !step.going) return step;
+    const { going: _going, ...rest } = step;
+    return rest;
+  });
+}
+
 /** Parses a persisted `own_ai_turns.steps` JSON array back into `NoteStep[]`. */
 export function parseTurnSteps(raw: string | null | undefined): NoteStep[] {
   if (!raw || raw === "[]") return [];

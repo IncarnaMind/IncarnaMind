@@ -20,6 +20,7 @@ import type { ShapeBox } from "../exports/pptxPatch/shapeEdit";
 import type { AdmittedPairing } from "./access";
 import type { AgentCitation } from "./citations";
 import { extractCitationToken, rewriteInlineQuoteTags, sentenceRefTag } from "./inlineCitations";
+import type { RunCallRead } from "./readCoverage";
 import { AgentRefusedError } from "./refusals";
 import {
   DEFAULT_RESULT_BOUND,
@@ -56,6 +57,7 @@ export interface DeckDocumentInfo {
   id: string;
   name: string;
   kind: string;
+  contentHash?: string;
 }
 
 export interface DeckEditToolContext {
@@ -71,6 +73,7 @@ export interface DeckEditToolContext {
       count: number;
       documentIds: string[];
       disclosedDocumentIds?: string[];
+      reads?: readonly RunCallRead[];
       summary?: string;
     }>,
   ): Promise<T>;
@@ -544,7 +547,31 @@ export function createDeckEditTools(context: DeckEditToolContext) {
           context.t,
           context.bound ?? DEFAULT_RESULT_BOUND,
         );
-        const keptSlides = Array.isArray(result.slides) ? result.slides.length : 0;
+        const resultSlides = Array.isArray(result.slides)
+          ? (result.slides as DeckSlideSummary[])
+          : [];
+        const keptSlides = resultSlides.length;
+        const shapeTruncated =
+          fromShape > 0 || result.nextShape !== undefined || result.shapeClipped === true;
+        const deliveredSlides = shapeTruncated
+          ? []
+          : resultSlides.map((slide) => ({
+              position: slide.slide - 1,
+              start: 0,
+              end: 1,
+              requiredStart: 0,
+              requiredEnd: 1,
+            }));
+        const read: RunCallRead | undefined =
+          doc.contentHash && structure.slideCount > 0
+            ? {
+                documentId: doc.id,
+                contentHash: doc.contentHash,
+                totalParts: structure.slideCount,
+                ...(deliveredSlides.length === structure.slideCount && { whole: true }),
+                parts: deliveredSlides,
+              }
+            : undefined;
         const hydratedDocIds = new Set<string>();
         for (const slide of masked) {
           for (const shape of slide.shapes) {
@@ -557,6 +584,7 @@ export function createDeckEditTools(context: DeckEditToolContext) {
           summary: doc.name,
           count: keptSlides,
           documentIds: [doc.id],
+          ...(read && { reads: [read] }),
           ...(hydratedDocIds.size > 0 && { disclosedDocumentIds: [...hydratedDocIds] }),
           result,
         };

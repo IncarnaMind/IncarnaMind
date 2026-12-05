@@ -67,7 +67,9 @@ import {
   type NoteTurn,
   type NoteTurnEvent,
   type NoteTurnProblem,
+  type NoteTurnReading,
   type RestoreDiscardedResult,
+  type SearchScope,
 } from "../api";
 import { errorCodeOf, InvalidInputError, isRecord, TranslatableError } from "../errors";
 import { LANGUAGE_NAMES } from "../language";
@@ -77,6 +79,7 @@ import {
   conversationRequestOutcome,
   createCheckVerdictTracker,
 } from "../ownAiUsage";
+import { parseSearchScope } from "../scope";
 import type { Database } from "../storage";
 import { type AiProgram, aiProgramOf, durationBand, type UsageEventFields } from "../usageEvents";
 import type { AgentNoteFolderParts, AgentReadNamed, AgentReadNamedRef } from "./access";
@@ -85,6 +88,18 @@ import { isNoteConversationClient } from "./clients";
 import { handedTitleOf } from "./handedFiles";
 import { extractCitationTokens } from "./inlineCitations";
 import { CHECKING_TOOLS, createTurnChecks, type NoteCheckShareLease } from "./noteCheckShares";
+import {
+  createRunReadTracker,
+  type EarlierReadingState,
+  earlierReadingFrom,
+  type LiveDocumentLookup,
+  parseReadVersions,
+  parseTurnReading,
+  parseTurnSteps,
+  persistedStepsOf,
+  type ReadVersion,
+  type RunReadTracker,
+} from "./readCoverage";
 import { ONE_READ_TOKENS } from "./readParts";
 import { createConversationSessions } from "./sessionState";
 import { createStreamedDrafts, type DraftTargetResolver } from "./streamedDrafts";
@@ -238,6 +253,24 @@ export interface OwnAiConversationsOptions {
   /** Releases retained check evidence for deleted reply turns inside the deletion transaction (#3889). */
   releaseReplyRetention?(turnIds: readonly string[]): void;
   readNamed?(pairingId: string, ref: AgentReadNamedRef): AgentReadNamed | null;
+  /** App-known Document set asked about for `(pairingId, mindId, explicitScope)`, or null when unscoped (#3977). */
+  askScope?(
+    pairingId: string,
+    mindId: string,
+    explicitScope?: SearchScope,
+  ): readonly string[] | null;
+  /** Live readable and unreadable Document ids in Tool-declared Folders within `pairingId`'s reach (#3977). */
+  folderDocumentIds?(
+    pairingId: string,
+    mindId: string,
+    folderIds: readonly string[],
+  ): readonly string[];
+  /** Splits currently live, reachable Documents for `documentIds` into readable and unreadable (#3977). */
+  liveDocuments?(
+    pairingId: string,
+    mindId: string,
+    documentIds: readonly string[],
+  ): LiveDocumentLookup;
   /** The Folder a Note is in and the parts its Documents' whole text is read in; else null. */
   noteFolderParts?(
     pairingId: string,
@@ -343,6 +376,9 @@ interface TurnRow {
   mode: string | null;
   changed_count: number;
   ended_at_ask: number;
+  steps: string;
+  worked_ms: number | null;
+  reading: string | null;
   created_at: string;
 }
 
@@ -913,6 +949,41 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     return row;
   };
 
+  const earlierReadingOf = (
+    conversationId: string,
+    beforeTurnId: string,
+    fromTurnId: string | null,
+  ): EarlierReadingState => {
+    const rows = db.all<{ id: string; read_versions: string; compacted: number }>(
+      `SELECT id, read_versions, compacted
+       FROM own_ai_turns
+       WHERE conversation_id = ? AND deleted_at IS NULL
+       ORDER BY created_at, rowid`,
+      [conversationId],
+    );
+    let active = fromTurnId === null;
+    const versionsByTurn: ReadVersion[][] = [];
+    for (const row of rows) {
+      if (row.id === beforeTurnId) break;
+      if (!active) {
+        if (row.id === fromTurnId) active = true;
+        else continue;
+      }
+      if (row.compacted === 1) versionsByTurn.length = 0;
+      const versions = parseReadVersions(row.read_versions);
+      if (versions.length > 0) versionsByTurn.push(versions);
+    }
+    return earlierReadingFrom(versionsByTurn);
+  };
+
+  interface TurnRunRecord {
+    steps: readonly NoteStep[];
+    workedMs: number;
+    reading: NoteTurnReading | null;
+    readVersions: readonly ReadVersion[];
+    compacted: boolean;
+  }
+
   const finishTurn = (
     turnId: string,
     outcome: NoteTurn["outcome"],
@@ -922,11 +993,19 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     mode: string | null,
     changedCount: number,
     endedAtAsk = false,
+    runRecord?: TurnRunRecord,
   ) => {
+    const stepsJson = runRecord ? JSON.stringify(persistedStepsOf(runRecord.steps)) : "[]";
+    const workedMs = runRecord ? Math.max(0, Math.round(runRecord.workedMs)) : null;
+    const readingJson =
+      runRecord && runRecord.reading !== null ? JSON.stringify(runRecord.reading) : null;
+    const versionsJson = runRecord ? JSON.stringify(runRecord.readVersions) : "[]";
+    const compacted = runRecord?.compacted ? 1 : 0;
     db.run(
       `UPDATE own_ai_turns
        SET outcome = ?, problem = ?, reply = ?, reply_citations = ?, mode = ?, changed_count = ?,
-           ended_at_ask = ?, updated_at = ?
+           ended_at_ask = ?, steps = ?, worked_ms = ?, reading = ?, read_versions = ?,
+           compacted = ?, updated_at = ?
        WHERE id = ?`,
       [
         outcome,
@@ -936,6 +1015,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         mode,
         changedCount,
         endedAtAsk ? 1 : 0,
+        stepsJson,
+        workedMs,
+        readingJson,
+        versionsJson,
+        compacted,
         options.now(),
         turnId,
       ],
@@ -957,6 +1041,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       madeNote: boolean;
       carriedCitations: boolean;
     },
+    runRecord?: TurnRunRecord,
   ): NoteTurnEvent | null => {
     if (options.lifetime.aborted) return null;
     const persisted =
@@ -992,6 +1077,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         rest.mode ?? null,
         changedCount,
         rest.endedAtAsk === true,
+        runRecord,
       );
       const told: NoteTurnEvent = {
         ...turn,
@@ -1012,6 +1098,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         queued: [],
         held: heldIds(turn.conversationId),
         askedIn: askers.get(turn.turnId) ?? null,
+        ...(runRecord && {
+          workedMs: Math.max(0, Math.round(runRecord.workedMs)),
+          reading: runRecord.reading,
+        }),
         ...rest,
         ...outcome,
         reply,
@@ -1143,7 +1233,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           db.run(
             `UPDATE own_ai_turns
              SET request = '', selection = '', reply = '', reply_citations = '[]',
-                 check_doc = NULL, mind_title = '', deleted_at = ?, updated_at = ?
+                 check_doc = NULL, mind_title = '', steps = '[]', worked_ms = NULL,
+                 reading = NULL, read_versions = '[]', compacted = 0,
+                 deleted_at = ?, updated_at = ?
              WHERE conversation_id = ? AND deleted_at IS NULL`,
             [at, at, id],
           );
@@ -1218,6 +1310,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const quote = input.quote === undefined ? "" : words(input.quote, MAX_QUOTE);
     const caret = input.caret === undefined ? "" : words(input.caret, MAX_CARET);
     const selection = selectionOf(input.selection);
+    const scope = input.scope === undefined ? undefined : (parseSearchScope(input.scope) ?? undefined);
     const pairingId = input.pairingId === undefined ? undefined : words(input.pairingId, 200);
     const model = input.model === undefined ? undefined : words(input.model, 100);
     const requestedConversation =
@@ -1280,6 +1373,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           words: request,
           pairing,
           model,
+          ...(scope && { scope }),
           ...(fixAsk && { fixAsk: true as const }),
           editors: new Set(),
         },
@@ -1477,6 +1571,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       caret,
       selection,
       model,
+      ...(scope && { scope }),
       ...(fixAsk && { fixAsk: true as const }),
     });
     if (stopped.signal.aborted) run.stop.abort();
@@ -1495,6 +1590,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     caret: string;
     selection: SelectedInBlock[] | null;
     model: string | undefined;
+    scope?: SearchScope;
     fixAsk?: true;
   }): Running {
     const { mindId, pairing, conversation } = first;
@@ -1510,6 +1606,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       told: () => undefined,
       unsent: () => false,
       checkDocSaved: () => undefined,
+      runRecord: () => undefined,
       usage: () => ({
         startedAt,
         wroteNote: false,
@@ -1533,10 +1630,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const openId = live.turnId();
       if (openId !== null) {
         const snapshot = live.usage();
+        const record = live.runRecord();
         endTurn(
           { conversationId: conversation.id, mindId, pairingId: pairing.id, turnId: openId },
           { state: "failed", problem: "failed" },
-          {},
+          record
+            ? {
+                steps: record.steps.map((step) => ({ ...step })),
+                workedMs: Math.max(0, Math.round(record.workedMs)),
+                reading: record.reading,
+              }
+            : {},
           snapshot.tracked && (options.usageEnabled?.() ?? true)
             ? {
                 program: aiProgramOf(pairing.client),
@@ -1546,6 +1650,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
                 carriedCitations: snapshot.carriedCitations,
               }
             : undefined,
+          record,
         );
       } else if (dropped || heldDropped) {
         toldHeld(conversation.id);
@@ -1597,6 +1702,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       caret: "",
       selection: null,
       model: message.model,
+      ...(message.scope && { scope: message.scope }),
       ...(message.fixAsk && { fixAsk: true as const }),
     });
     return true;
@@ -1624,6 +1730,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     caret: string;
     selection: SelectedInBlock[] | null;
     model: string | undefined;
+    scope?: SearchScope;
     fixAsk?: true;
     stop: AbortController;
     live: Live;
@@ -1647,11 +1754,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // between a request's end and the taking of the next (#3765). Widened with `as`, as this and
     // `lastEnd` change in the callbacks below, which the compiler's narrowing doesn't follow.
     const initial = turn.live.usage();
-    let latest = taking(turnId, initial.startedAt, initial.tracked, newTurnChecks());
+    let latest = taking(turnId, initial.startedAt, initial.tracked, newTurnChecks(), turn.scope);
     let current = latest as Taken | null;
     // Sent meanwhile and not yet taken, oldest first, and how the run sends one to its AI; the end
     // of the last request ended, told again while those wait for the next to be taken.
-    const sent: { turnId: string; prompt: string; words: string; fixAsk?: true }[] = [];
+    const sent: {
+      turnId: string;
+      prompt: string;
+      words: string;
+      scope?: SearchScope;
+      fixAsk?: true;
+    }[] = [];
     let send: ((id: string, prompt: string) => void) | null = null;
     // What a change in the Note is held to and named by, as the grant reads it at each call: the
     // request its AI works on, which `take` moves on to one sent meanwhile, about the whole Note.
@@ -1721,6 +1834,48 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
     };
     let fresh = false;
+    let sessionStartTurnId: string | null = unbegun ? turnId : null;
+    const finalizeReading = (of: Taken): { reading: NoteTurnReading | null; readVersions: ReadVersion[] } => {
+      if (!options.liveDocuments) return { reading: null, readVersions: [] };
+      const appScope = options.askScope ? options.askScope(pairing.id, mindId, of.scope) : null;
+      const earlier = of.compacted
+        ? undefined
+        : earlierReadingOf(conversation.id, of.turnId, sessionStartTurnId);
+      return of.tracker.finalize({
+        appScope,
+        resolveFolderDocuments: (folderIds) =>
+          options.folderDocumentIds?.(pairing.id, mindId, folderIds) ?? [],
+        liveDocuments: (documentIds) =>
+          options.liveDocuments?.(pairing.id, mindId, documentIds) ?? {
+            readable: new Map(),
+            unreadable: new Map(),
+          },
+        earlier,
+      });
+    };
+    const workedMsOf = (of: Taken): number => {
+      const nowMs = Date.parse(options.now());
+      const openWait = of.askingSince !== null ? Math.max(0, nowMs - of.askingSince) : 0;
+      const elapsed = Math.max(0, nowMs - Date.parse(of.startedAt));
+      return Math.max(0, elapsed - of.waitedMs - openWait);
+    };
+    const runRecordOf = (of: Taken): TurnRunRecord => {
+      const { reading, readVersions } = finalizeReading(of);
+      return {
+        steps: of.steps,
+        workedMs: workedMsOf(of),
+        reading,
+        readVersions,
+        compacted: of.compacted || (renewed && of.turnId === turnId),
+      };
+    };
+    const coverageStatusOf = (of: Taken): { read: number; total: number } | null => {
+      const { reading } = finalizeReading(of);
+      if (!reading || reading.kind === "open" || reading.total === null || reading.total <= 0) {
+        return null;
+      }
+      return { read: reading.read, total: reading.total };
+    };
     const passagesIn = (documentId: string) =>
       db.get<{ count: number }>(
         "SELECT COUNT(*) AS count FROM passages WHERE document_id = ? AND deleted_at IS NULL",
@@ -1957,6 +2112,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       for (const [id, item] of of.waiting) {
         of.waiting.set(id, { ...item, title: liveTitle(id, item.title) });
       }
+      const runRecord = runRecordOf(of);
       const told = event(of, {
         ...outcome,
         reply,
@@ -1964,6 +2120,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         fresh: fresh && of.turnId === turnId,
         quiet: false,
         questions: [],
+        workedMs: Math.max(0, Math.round(runRecord.workedMs)),
+        reading: runRecord.reading,
         ...(endedAtAsk && outcome.state === "landed" && { endedAtAsk: true }),
         ...(newest !== undefined && reply !== "" && { newest: newest.trim() }),
       });
@@ -1981,6 +2139,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               carriedCitations: of.wroteCitations,
             }
           : undefined,
+        runRecord,
       );
       if (of.checks.size > 0 && sendUsage && !options.lifetime.aborted) {
         const endedAt = Date.parse(options.now());
@@ -2039,7 +2198,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (taken.fixAsk) front.fixAsk = true;
         else delete front.fixAsk;
       }
-      latest = taking(id, options.now(), options.usageEnabled?.() ?? true, newTurnChecks());
+      latest = taking(
+        id,
+        options.now(),
+        options.usageEnabled?.() ?? true,
+        newTurnChecks(),
+        taken?.scope,
+      );
       current = latest;
       try {
         db.run(
@@ -2108,11 +2273,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             caret: "",
             selection: null,
             model: turn.model,
+            ...(first.scope && { scope: first.scope }),
             ...(first.fixAsk && { fixAsk: true as const }),
           });
         })();
       for (const each of going ? next : rest)
-        carrying.live.send(each.turnId, each.words, each.fixAsk);
+        carrying.live.send(each.turnId, each.words, each.fixAsk, each.scope);
     };
     const progress = (step: OwnAiProgress) => {
       if (!isAllowedProgressStep(step)) sessions.markUnknown(conversation.id);
@@ -2138,6 +2304,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (step.kind === "compacting" || step.kind === "compacted") {
         compacting = step.kind === "compacting";
         if (current) {
+          if (step.kind === "compacted") {
+            current.compacted = true;
+            current.tracker.resetOnCompaction();
+          }
           current.doing = compacting
             ? { kind: "compacting" }
             : (checkingDoing(current) ?? { kind: "thinking" });
