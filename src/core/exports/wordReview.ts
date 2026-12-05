@@ -381,6 +381,7 @@ export class Review {
   readonly comments: string[] = [];
   private passages: Passages = { starts: new Set(), ends: new Set() };
   private open: number | null = null;
+  private aiTextMarks = 0;
   private sentences: SentencePassages = { starts: new Map(), ends: new Map() };
   private readonly openSentences = new Map<string, number>();
   private readonly commented = new Map<string, FailedSentence>();
@@ -601,6 +602,11 @@ export class Review {
     return this.commented.size + this.failedCitations;
   }
 
+  /** Whether the written file actually holds at least one AI-text passage comment. */
+  hasAiTextMarks(): boolean {
+    return this.aiTextMarks > 0;
+  }
+
   private add(text: string): number {
     const id = this.ids.take("annotation");
     this.comments.push(comment(id, INCARNAMIND, this.choices.now, text, this.styles()));
@@ -642,6 +648,7 @@ export class Review {
     if (this.passages.ends.has(key) && this.open !== null) {
       xml += commentEnd(this.open, this.styles().reference);
       this.open = null;
+      this.aiTextMarks++;
     }
     const sentence = this.sentences.ends.get(key);
     const id = sentence && this.openSentences.get(sentence.id);

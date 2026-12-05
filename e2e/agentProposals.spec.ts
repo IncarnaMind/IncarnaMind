@@ -2,7 +2,7 @@ import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import {
@@ -237,21 +237,20 @@ test("an agent's small change lands at once with Undo, and a rewrite of most of 
       await agent.close();
     }
 
-    // Rewriting most of the User's text holds with Apply · Discard (no Accept all bar), while each
-    // waiting change's own bar names the agent and counts uncited sentences.
-    const heldLine = editor.getByTestId("applied-line");
-    await expect(heldLine.getByTestId("applied-count")).toHaveText(
-      "Waiting for you: this rewrites most of your text",
-    );
-    await expect(heldLine.getByTestId("applied-apply")).toBeVisible();
-    await expect(heldLine.getByTestId("applied-discard")).toBeVisible();
+    // Rewriting most of the User's text waits as changes with no separate held line; the foot bar
+    // names the agent, and each change's control carries the held reason and uncited count.
+    await expect(editor.getByTestId("applied-line")).toHaveCount(0);
     await expect(window.getByTestId("proposals-bar")).toHaveCount(0);
+    const footBar = window.getByTestId("changes-foot-bar");
+    await expect(footBar).toBeVisible();
+    await expect(footBar.getByTestId("changes-foot-from")).toHaveText(
+      "from Research assistant agent",
+    );
     await pointAndClick(window, editor.locator("ins.proposal-insert").first());
     const bar = window.getByTestId("change-bar");
-    await expect(bar.getByTestId("change-bar-author")).toHaveText(
-      "Proposed by Research assistant agent",
-    );
-    await expect(bar.getByTestId("change-bar-uncited")).toHaveText("1 sentence with no Citation");
+    await expect(bar.getByTestId("change-bar-author")).toHaveCount(0);
+    await expect(bar.getByTestId("change-bar-held")).toHaveText("Rewrites most of your text");
+    await expect(bar.getByTestId("change-bar-uncited")).toHaveText("1 with no Citation");
     await shot(window, "agent-proposals-waiting-en");
 
     await pointAndClick(window, bar.getByTestId("change-accept"));
@@ -275,15 +274,16 @@ test("an agent's small change lands at once with Undo, and a rewrite of most of 
         await expect.poll(selected).toBe(sentence);
       }
     };
-    await cycles("2 sentences with no Citation");
+    await cycles("2 with no Citation");
     await shot(window, "agent-proposals-uncited-en");
 
     await setLanguage(window, "zh-CN");
-    await expect(heldLine.getByTestId("applied-count")).toHaveText(
-      "等你确认：这会改写你自己写的大部分内容",
+    await cycles("2 句无引用");
+    await expect(bar.getByTestId("change-bar-held")).toHaveCount(0);
+    await expect(bar.getByTestId("change-accept")).toHaveAttribute("title", /会改写大部分内容/);
+    await expect(footBar.getByTestId("changes-foot-from")).toHaveText(
+      "来自 Research assistant agent",
     );
-    await cycles("2 句没有引用");
-    await expect(bar.getByTestId("change-bar-author")).toHaveText("Research assistant agent 建议");
     await shot(window, "agent-proposals-uncited-zh");
 
     // The User edits the word the rewrite replaces: out of date, it can only be rejected, since
@@ -303,9 +303,9 @@ test("an agent's small change lands at once with Undo, and a rewrite of most of 
     await expect(bar).toHaveAccessibleName("第 2 处修订，共 2 处");
     await pointAndClick(window, bar.getByTestId("change-reject"));
 
-    // A bar never cuts its place or its author short (#2409): a name of 24 characters shows whole
-    // beside a count of the uncited sentences and Accept · Reject, and the bar takes a second
-    // line, clear of its change and the line after it, at a narrow and a wide window.
+    // With one waiting change left, the foot bar hides and the control stays compact on one line
+    // beside the change in a wide window or directly under it in a narrow one, clear of its text.
+    await expect(footBar).toHaveCount(0);
     for (const width of [1440, 900]) {
       for (const language of ["en", "zh-CN"] as const) {
         await setWindowSize(app, window, width, 900);
@@ -314,36 +314,34 @@ test("an agent's small change lands at once with Undo, and a rewrite of most of 
         await expect(bar).toHaveAccessibleName(
           language === "en" ? "Change 1 of 1" : "第 1 处修订，共 1 处",
         );
-        const author = bar.getByTestId("change-bar-author");
-        await expect(author).toHaveText(
-          language === "en"
-            ? "Proposed by Research assistant agent"
-            : "Research assistant agent 建议",
-        );
         await expect(bar.getByTestId("change-bar-uncited")).toHaveText(
-          language === "en" ? "2 sentences with no Citation" : "2 句没有引用",
+          language === "en" ? "2 with no Citation" : "2 句无引用",
         );
         await expect(bar.getByTestId("change-accept")).toBeVisible();
         await expect(bar.getByTestId("change-reject")).toBeVisible();
 
-        const fits = (part: Locator) =>
-          part.evaluate((element) => element.scrollWidth <= element.clientWidth + 1);
         const where = `${width} ${language}`;
-        expect
-          .soft(await fits(bar.locator(".change-bar-position")), `${where}: the place`)
-          .toBe(true);
-        expect.soft(await fits(author), `${where}: the author`).toBe(true);
         const row = await boxOf(bar.locator(".change-bar-row"));
-        const line = await boxOf(bar.locator(".change-bar-position"));
-        expect
-          .soft(row.height, `${where}: the bar's second line`)
-          .toBeGreaterThanOrEqual(line.height * 2);
+        expect.soft(row.height, `${where}: single compact row`).toBeLessThanOrEqual(34);
 
-        const { change, next } = await changeOnScreen(editor, added);
+        const { change } = await changeOnScreen(editor, added);
         const card = await boxOf(bar);
-        expect.soft(next, `${where}: a line after the change`).not.toBeNull();
         expect.soft(boxesOverlap(card, change), `${where}: over its change`).toBe(false);
-        if (next) expect.soft(boxesOverlap(card, next), `${where}: over the next line`).toBe(false);
+        const askBox = window
+          .locator('[data-testid="tab-group"][data-focused]')
+          .getByTestId("note-ask-box");
+        if ((await askBox.count()) > 0 && (await askBox.isVisible())) {
+          const input = await boxOf(askBox);
+          expect
+            .soft(boxBottom(card), `${where}: clear of Note input box`)
+            .toBeLessThanOrEqual(input.y + 1);
+        }
+        const column = await boxOf(
+          window.locator('[data-testid="tab-group"][data-focused] .mind-measure').first(),
+        );
+        expect
+          .soft(card.width, `${where}: never wider than text column`)
+          .toBeLessThanOrEqual(column.width + 1);
         const page = await boxOf(window.locator(".mind-tab-page:visible"));
         expect.soft(card.x, `${where}: inside the page`).toBeGreaterThanOrEqual(page.x);
         expect

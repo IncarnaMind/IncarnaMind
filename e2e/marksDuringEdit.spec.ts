@@ -256,12 +256,13 @@ for (const language of ["en", "zh-CN"] as const) {
       words: "harbour wall.",
     });
     await askToChange(window, language === "en" ? "rewrite it to be clearer" : "写清楚");
-    const line = editor.getByTestId("applied-line");
+    const footBar = window.getByTestId("changes-foot-bar");
     await expect(
       editor.getByTestId("change-was-line"),
       "one Was line per rewritten paragraph",
     ).toHaveCount(4, { timeout: 60_000 });
-    await expect(line.getByTestId("applied-apply")).toBeVisible();
+    await expect(editor.getByTestId("applied-line")).toHaveCount(0);
+    await expect(footBar.getByTestId("proposals-accept-all")).toBeVisible();
     await expect(paragraphs.nth(0).locator("ins.proposal-insert")).toHaveText(REWRITTEN[0] ?? "");
     await settle(window);
 
@@ -280,8 +281,8 @@ for (const language of ["en", "zh-CN"] as const) {
     await expectMarksBesideLines(window, editor);
     await expectControlMark(window, editor);
 
-    // Discard takes the waiting change away: the old sentences return with their five checks.
-    await pointAndClick(window, line.getByTestId("applied-discard"));
+    // Reject all takes the waiting change away: the old sentences return with their five checks.
+    await pointAndClick(window, footBar.getByTestId("proposals-reject-all"));
     await expect(editor.getByTestId("change-was-line")).toHaveCount(0, { timeout: 60_000 });
     await settle(window);
     await expect(marks).toHaveCount(5);
@@ -289,7 +290,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await expectMarksBesideLines(window, editor);
     await expectControlMark(window, editor);
 
-    // Asked again and applied: each new line carries its replaced sentence's check, four needing a
+    // Asked again and accepted: each new line carries its replaced sentence's check, four needing a
     // re-check, beside the new words.
     await slideSelect(window, paragraphs.first(), "Spring tides", {
       line: paragraphs.nth(3),
@@ -297,9 +298,9 @@ for (const language of ["en", "zh-CN"] as const) {
     });
     await askToChange(window, language === "en" ? "rewrite it to be clearer" : "写清楚");
     await expect(editor.getByTestId("change-was-line")).toHaveCount(4, { timeout: 60_000 });
-    await expect(line.getByTestId("applied-apply")).toBeVisible();
+    await expect(footBar.getByTestId("proposals-accept-all")).toBeVisible();
     await settle(window);
-    await pointAndClick(window, line.getByTestId("applied-apply"));
+    await pointAndClick(window, footBar.getByTestId("proposals-accept-all"));
     await expect(paragraphs.nth(0)).toHaveText(REWRITTEN[0] ?? "", { timeout: 60_000 });
     await expect(paragraphs.nth(4)).toContainText(SENTENCES[4] ?? "");
     await expect(editor.getByTestId("change-was-line")).toHaveCount(0);
@@ -318,9 +319,11 @@ for (const language of ["en", "zh-CN"] as const) {
     await expectMarksBesideLines(window, editor);
     await expectControlMark(window, editor);
 
-    // Undo takes the applied change away too: the old sentences return with their five checks.
+    // Undo takes the acceptance back (restoring waiting changes), and Reject all restores the old sentences with their five checks.
     await leaveText(window);
     await window.keyboard.press("ControlOrMeta+z");
+    await expect(footBar).toBeVisible();
+    await pointAndClick(window, footBar.getByTestId("proposals-reject-all"));
     await expect(paragraphs.nth(0)).toContainText(
       "Spring tides happen at new moon and at full moon",
       { timeout: 60_000 },
