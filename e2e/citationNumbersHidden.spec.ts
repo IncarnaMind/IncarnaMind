@@ -49,7 +49,7 @@ const WORDS = {
     checked: "The agreement says the tables end in 2027.",
     says: "The tables are printed every year.",
     problem: "The office closes at noon.",
-    pair: "Tables come in two parts.",
+    pair: "Two parts make each table.",
     after: " Ships sail at dawn.",
     typed: "daily",
   },
@@ -57,7 +57,7 @@ const WORDS = {
     plain: "港务办公室的笔记。",
     cited: "港口公布高潮时间。",
     listed: "船员阅读潮汐表。",
-    heading: "潮汐表",
+    heading: "涨落时刻",
     cell: "每年印刷一次。",
     checked: "协议规定潮汐表在 2027 年停止。",
     says: "潮汐表每年都会印刷。",
@@ -82,22 +82,41 @@ test.afterEach(async () => {
 const text = (value: string) => ({ type: "text", text: value });
 const paragraph = (...content: object[]) => ({ type: "paragraph", content });
 
-/** Where `phrase` is drawn: the middle of its first line box. */
+/** Where `phrase`, written once in the Note's text, is drawn: the middle of its first line box. */
 const pointOn = (editor: Locator, phrase: string) =>
   editor.evaluate((dom, wanted) => {
+    const found: Range[] = [];
     const walker = dom.ownerDocument.createTreeWalker(dom, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      // A card or a chip drawn in the Note isn't its text.
+      if (node.parentElement?.closest('[contenteditable="false"]')) continue;
       const at = node.textContent?.indexOf(wanted) ?? -1;
       if (at < 0) continue;
       const range = dom.ownerDocument.createRange();
       range.setStart(node, at);
       range.setEnd(node, at + wanted.length);
-      const box = range.getClientRects()[0];
-      if (!box) break;
-      return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      found.push(range);
     }
-    throw new Error(`“${wanted}” isn't drawn.`);
+    if (found.length !== 1) throw new Error(`“${wanted}” is in the Note ${found.length} times.`);
+    const box = found[0]?.getClientRects()[0];
+    if (!box) throw new Error(`“${wanted}” isn't drawn.`);
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
   }, phrase);
+
+/** The words underlined as `name`: under the pointer, or a hidden Citation's with the focus. */
+const underlined = (window: Page, name: "cited-words" | "cited-words-focus") =>
+  window.evaluate((which) => {
+    const drawn = CSS.highlights.get(which);
+    return drawn
+      ? [...drawn].map((range) => (range instanceof Range ? `${range}` : "")).join("")
+      : "";
+  }, name);
+
+/** Two frames: what the pointer last did has been drawn. */
+const drawn = (window: Page) =>
+  window.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
 
 const pressOn = async (window: Page, editor: Locator, phrase: string) => {
   const { x, y } = await pointOn(editor, phrase);
@@ -221,9 +240,10 @@ for (const language of ["en", "zh-CN"] as const) {
     // The pointer over cited words underlines them, and nothing else.
     const { x, y } = await pointOn(editor, words.cited.slice(2, 8));
     await window.mouse.move(x, y);
-    await expect(editor.locator(".cited-words")).toHaveText(words.cited);
+    await expect.poll(() => underlined(window, "cited-words")).toBe(words.cited);
+    await screenshot(window, `citation-numbers-pointed-${language}-wide`);
     await window.mouse.move(0, 0);
-    await expect(editor.locator(".cited-words")).toHaveCount(0);
+    await expect.poll(() => underlined(window, "cited-words")).toBe("");
 
     // A press opens its card and leaves the caret in the words; Esc closes it.
     await pressOn(window, editor, words.cited.slice(2, 8));
@@ -253,6 +273,11 @@ for (const language of ["en", "zh-CN"] as const) {
         { from: caret, length: words.typed.length },
       ),
     ).toBe(words.typed);
+    expect(
+      await editor.evaluate(
+        (dom) => (dom as unknown as { editor: Editor }).editor.state.doc.child(1).textContent,
+      ),
+    ).toContain(words.typed);
     await expect(card).toHaveCount(1);
     await pressOn(window, editor, words.heading.slice(1, 4));
     await expect(card).toHaveCount(1);
@@ -350,7 +375,7 @@ for (const language of ["en", "zh-CN"] as const) {
     const named = t("citation.unnumbered.label", { document: "@", badge: "" }).split("@")[0] ?? "";
     expect((await chip.getAttribute("aria-label"))?.startsWith(named)).toBe(true);
     await expect(card).toBeVisible();
-    await expect(editor.locator(".cited-words--focus")).toHaveText(words.cited);
+    await expect.poll(() => underlined(window, "cited-words-focus")).toBe(words.cited);
     await window.keyboard.press(" ");
     await expect(chip).not.toBeFocused();
     await window.keyboard.press("Escape");
@@ -375,7 +400,8 @@ for (const language of ["en", "zh-CN"] as const) {
 
     // With numbers shown the chips open the cards, as before; a press in the words only places the caret.
     await pressOn(window, editor, words.cited.slice(2, 8));
-    await expect(editor.locator(".cited-words")).toHaveCount(0);
+    await drawn(window);
+    expect(await underlined(window, "cited-words")).toBe("");
     await expect(card).toBeHidden();
 
     // Narrow: the same text, hidden and shown.

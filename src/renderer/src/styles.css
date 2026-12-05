@@ -7992,12 +7992,10 @@
     font-size: 0;
   }
   /* The words a press opens a card for, under the pointer; a hidden Citation's, with its focus. */
-  .mind-editor .cited-words {
+  ::highlight(cited-words) {
     text-decoration: underline 1px var(--color-rule-strong);
-    text-decoration-skip-ink: none;
-    text-underline-offset: 3px;
   }
-  .mind-editor .cited-words--focus {
+  ::highlight(cited-words-focus) {
     text-decoration: underline 2px var(--color-accent);
   }
   /*

@@ -1,7 +1,7 @@
 import { Extension } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { type EditorState, Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
-import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
+import type { EditorView } from "@tiptap/pm/view";
 import { CITATION_NODE } from "../../../core/api";
 import { type NumberedCitation, numberedCitations, sideBySide } from "./citationNumbers";
 import { claimPlaces, markKeyOf, shownClaims } from "./claimChecks";
@@ -143,14 +143,18 @@ function pressedWords(view: EditorView, event: MouseEvent): CitedWords | null {
   return null;
 }
 
-/** Whether the point is on the words as drawn: beside a line's end is not on them. */
-function under(view: EditorView, { from, to }: Range, x: number, y: number): boolean {
+function drawnRange(view: EditorView, { from, to }: Range): globalThis.Range {
   const start = view.domAtPos(from);
   const end = view.domAtPos(to);
-  const range = document.createRange();
+  const range = view.dom.ownerDocument.createRange();
   range.setStart(start.node, start.offset);
   range.setEnd(end.node, end.offset);
-  for (const rect of range.getClientRects()) {
+  return range;
+}
+
+/** Whether the point is on the words as drawn: beside a line's end is not on them. */
+function under(view: EditorView, words: Range, x: number, y: number): boolean {
+  for (const rect of drawnRange(view, words).getClientRects()) {
     if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) return true;
   }
   return false;
@@ -187,35 +191,39 @@ function openRun(chips: readonly HTMLElement[], at: number, came?: -1 | 1) {
   pressCitation(chip, { run });
 }
 
-interface Underlined {
-  pointed: Range | null;
-  focused: Range | null;
-  decorations: DecorationSet;
-}
-
-const citedWordsKey = new PluginKey<Underlined>("citedWords");
+const citedWordsKey = new PluginKey<{ focused: number | null }>("citedWords");
 
 /** Whether the editor opens a card from pressed words, which lets a Citation's number hide. */
 export const pressesWords = (state: EditorState): boolean =>
   citedWordsKey.getState(state) !== undefined;
 
-const sameRange = (a: Range | null, b: Range | null) =>
-  a === b || (a !== null && b !== null && a.from === b.from && a.to === b.to);
+const POINTED = "cited-words";
+const FOCUSED = "cited-words-focus";
+const drawnBy = new Map<string, EditorView>();
 
-function underline(view: EditorView, which: "pointed" | "focused", range: Range | null) {
-  const now = citedWordsKey.getState(view.state);
-  if (!now || view.isDestroyed || sameRange(now[which], range)) return;
-  view.dispatch(view.state.tr.setMeta(citedWordsKey, { [which]: range }));
+// The underlines are drawn over the page, not into the Note: an edit to the Note arriving between a
+// press and the browser's report of the caret it placed would put the old caret back.
+function underline(view: EditorView, name: string, words: Range | null) {
+  const highlights = globalThis.CSS?.highlights;
+  if (!highlights) return;
+  if (words && !view.isDestroyed) {
+    highlights.set(name, new Highlight(drawnRange(view, words)));
+    drawnBy.set(name, view);
+  } else if (drawnBy.get(name) === view) {
+    highlights.delete(name);
+    drawnBy.delete(name);
+  }
 }
 
 /** Underlines, in accent, the words of the hidden Citation at `citationPos` while it has the focus. */
 export function showWordsOf(view: EditorView, citationPos: number | null) {
-  underline(view, "focused", citationPos === null ? null : citedWordsOf(view.state, citationPos));
+  if (view.isDestroyed || citedWordsKey.getState(view.state)?.focused === citationPos) return;
+  view.dispatch(view.state.tr.setMeta(citedWordsKey, citationPos));
 }
 
 /**
- * Hides the zero-width chips a key would otherwise step onto one at a time or remove unseen: the
- * caret goes past them, and the key acts on what is beyond. Null where no hidden chip is next.
+ * Moves the caret past the zero-width chips a key would otherwise step onto one at a time or remove
+ * unseen, so the key acts on what is beyond. Null where no hidden chip is next.
  */
 function pastHiddenChips(view: EditorView, step: -1 | 1, widen: boolean) {
   const { selection, doc } = view.state;
@@ -269,36 +277,19 @@ export const CitedWords = Extension.create<{ numbersShown: () => boolean }>({
     // With numbers shown, the chips open the cards and a press in the words only places the caret.
     const { numbersShown } = this.options;
     return [
-      new Plugin<Underlined>({
+      new Plugin<{ focused: number | null }>({
         key: citedWordsKey,
         state: {
-          init: () => ({ pointed: null, focused: null, decorations: DecorationSet.empty }),
+          init: () => ({ focused: null }),
           apply(tr, value) {
-            const asked = tr.getMeta(citedWordsKey) as Partial<Underlined> | undefined;
-            if (!asked && !tr.docChanged) return value;
-            const mapped = (range: Range | null) =>
-              range && { from: tr.mapping.map(range.from), to: tr.mapping.map(range.to) };
-            // Typing takes the pointer's underline away until the pointer moves again.
-            const pointed =
-              asked && "pointed" in asked
-                ? (asked.pointed ?? null)
-                : tr.docChanged
-                  ? null
-                  : value.pointed;
-            const focused =
-              asked && "focused" in asked ? (asked.focused ?? null) : mapped(value.focused);
-            const shown = [
-              pointed && Decoration.inline(pointed.from, pointed.to, { class: "cited-words" }),
-              focused &&
-                Decoration.inline(focused.from, focused.to, {
-                  class: "cited-words cited-words--focus",
-                }),
-            ].filter((each) => each !== null);
-            return { pointed, focused, decorations: DecorationSet.create(tr.doc, shown) };
+            const asked = tr.getMeta(citedWordsKey) as number | null | undefined;
+            if (asked !== undefined) return { focused: asked };
+            return tr.docChanged && value.focused !== null
+              ? { focused: tr.mapping.map(value.focused) }
+              : value;
           },
         },
         props: {
-          decorations: (state) => citedWordsKey.getState(state)?.decorations,
           // The caret goes where the press was, as in any text; the card opens beside it.
           handleClick(view, _pos, event) {
             if (
@@ -323,7 +314,7 @@ export const CitedWords = Extension.create<{ numbersShown: () => boolean }>({
             // A held button is selecting, not pointing.
             const words =
               last && last.buttons === 0 && !numbersShown() ? pressedWords(view, last) : null;
-            underline(view, "pointed", words && { from: words.from, to: words.to });
+            underline(view, POINTED, words);
           };
           const move = (event: MouseEvent) => {
             last = event;
@@ -333,15 +324,23 @@ export const CitedWords = Extension.create<{ numbersShown: () => boolean }>({
             last = null;
             cancelAnimationFrame(frame);
             frame = 0;
-            underline(view, "pointed", null);
+            underline(view, POINTED, null);
           };
           view.dom.addEventListener("mousemove", move);
           view.dom.addEventListener("mouseleave", leave);
           return {
+            update(view, before) {
+              // Typing takes the pointer's underline away until the pointer moves again.
+              if (view.state.doc !== before.doc) underline(view, POINTED, null);
+              const focused = citedWordsKey.getState(view.state)?.focused ?? null;
+              underline(view, FOCUSED, focused === null ? null : citedWordsOf(view.state, focused));
+            },
             destroy() {
               cancelAnimationFrame(frame);
               view.dom.removeEventListener("mousemove", move);
               view.dom.removeEventListener("mouseleave", leave);
+              underline(view, POINTED, null);
+              underline(view, FOCUSED, null);
             },
           };
         },
