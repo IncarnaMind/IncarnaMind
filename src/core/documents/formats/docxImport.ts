@@ -65,6 +65,7 @@ import {
   type WordRunLook,
   type WordSource,
 } from "../../api";
+import { emuToPixels } from "../../pageDefaults";
 import { headingLevelOf, paragraphHeadingLevel, textIn } from "./docx";
 import { LookReader, type ParagraphLookContext, type TableLookContext } from "./docxLook";
 import {
@@ -656,9 +657,6 @@ const DATE_PARTS = new Set([
   "w:yearShort",
   "w:yearLong",
 ]);
-
-/** EMUs (DrawingML's unit) in a CSS pixel. */
-const EMU_PER_PIXEL = 9525;
 
 interface OpenField {
   start: XmlElement;
@@ -2228,8 +2226,8 @@ class Reader {
       const src = embed && !blip?.attrs["r:link"] ? this.images.get(embed) : undefined;
       if (inline && src) {
         const extent = child(frame, "wp:extent");
-        const width = Math.round(Number(extent?.attrs.cx) / EMU_PER_PIXEL);
-        const height = Math.round(Number(extent?.attrs.cy) / EMU_PER_PIXEL);
+        const width = emuToPixels(Number(extent?.attrs.cx));
+        const height = emuToPixels(Number(extent?.attrs.cy));
         this.report.images++;
         return {
           type: IMAGE_NODE,
