@@ -2673,7 +2673,7 @@ interface Done<T> {
   nothingLeft?: true;
   /** Proposal request id, counts, and touched Block ids of a `propose_changes` call, for Note cards and Open. */
   changeRequest?: string;
-  heldRequests?: string[];
+  heldRequests?: { request: string; count: number }[];
   changeCounts?: ChangeCounts;
   changeFilled?: true;
   blockIds?: string[];
@@ -3404,7 +3404,7 @@ export function createAgentAccess(
       readBatch?: NoteReadBatch,
       nothingLeft?: true,
       changeRequest?: string,
-      heldRequests?: string[],
+      heldRequests?: { request: string; count: number }[],
       changeCounts?: ChangeCounts,
       changeFilled?: true,
       blockIds?: string[],
@@ -12866,7 +12866,14 @@ export function createAgentAccess(
                   (each) => each.request !== request && requestOwn.has(each.request),
                 );
           const earlier = earlierPending.length;
-          const heldRequests = [...new Set(earlierPending.map((each) => each.request))];
+          const heldCounts = new Map<string, number>();
+          for (const each of earlierPending) {
+            heldCounts.set(each.request, (heldCounts.get(each.request) ?? 0) + 1);
+          }
+          const heldRequests = [...heldCounts.entries()].map(([heldRequest, count]) => ({
+            request: heldRequest,
+            count,
+          }));
           const left = leftAs(blocks);
           const emptyNote = note.paragraphs.every((paragraph) => paragraph.name === "¶0");
           const firstRemovedAt = placed.reduce(

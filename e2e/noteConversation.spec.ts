@@ -3306,13 +3306,13 @@ test("a finished reply that changes the conversation's own Note or other Notes s
     await capture(window, "own-note-card-zh");
 
     await setLanguage(window, "en");
-    // Rejecting one held waiting change drops the card live 2 -> 1; applying the second drops to 0
-    // and shows only the Note's name (never "Changed 2 paragraphs").
+    // Rejecting one held waiting change drops the card live 2 -> 1; applying the second accepts it
+    // and shows "Changed 1 paragraph" (never "Changed 2 paragraphs").
     await pointAndClick(window, window.getByTestId("change-reject"));
     await expect(waitingCard.locator(".note-column-made-kind")).toHaveText("1 change waits");
     await pointAndClick(window, window.getByTestId("applied-apply"));
     await expect(waitingCard.locator(".note-column-made-title")).toHaveText("Pier inspection");
-    await expect(waitingCard.locator(".note-column-made-kind")).toHaveCount(0);
+    await expect(waitingCard.locator(".note-column-made-kind")).toHaveText("Changed 1 paragraph");
     await expect(waitingCard.locator(".note-column-made-open")).toHaveText("Open");
 
     // Paragraph-only removal gets a card with removal wording in EN and zh-CN.
@@ -3344,11 +3344,13 @@ test("a finished reply that changes the conversation's own Note or other Notes s
     await expect(window.getByTestId("note-column")).toBeVisible();
     const reloadedColumn = window.getByTestId("note-column");
     const reloadedTurns = reloadedColumn.getByTestId("note-column-turn");
-    // Earlier resolved waiting turn on Pier keeps only the Note's name after reload (never claims
+    // Earlier resolved waiting turn on Pier keeps its 1 accepted change after reload (never claims
     // "Changed 2 paragraphs" and never inherits another turn's waiting proposals).
     const reloadedPierCard = reloadedTurns.nth(1).getByTestId("note-column-made");
     await expect(reloadedPierCard.locator(".note-column-made-title")).toHaveText("Pier inspection");
-    await expect(reloadedPierCard.locator(".note-column-made-kind")).toHaveCount(0);
+    await expect(reloadedPierCard.locator(".note-column-made-kind")).toHaveText(
+      "Changed 1 paragraph",
+    );
     await expect(
       reloadedTurns.nth(2).getByTestId("note-column-made").locator(".note-column-made-kind"),
     ).toHaveText("Removed 1 paragraph");

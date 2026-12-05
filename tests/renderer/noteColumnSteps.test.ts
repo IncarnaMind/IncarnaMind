@@ -1581,7 +1581,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     const { setColumnOpen } = await import("../../src/renderer/src/ownAiInNote");
     const { MIND_CONTENT_FIELD, PROPOSAL_INSERT_MARK } = await import("../../src/core/api");
     const { translate } = await import("../../src/shared/i18n");
-    const { decideProposals } = await import("../../src/shared/proposals");
+    const { decideProposals, recordProposalRequest } = await import("../../src/shared/proposals");
 
     const openMind = vi.fn();
     useAppStore.setState({
@@ -1595,10 +1595,23 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     useNamedChanges.setState({ byTurn: {}, blocksByTurn: {} });
     mockMindDocs.clear();
 
-    // Real Yjs doc for another Note (`mind-other`) with 2 waiting proposals for `req-other`.
+    // Real Yjs doc for another Note (`mind-other`) with 2 waiting proposals for `req-other`
+    // and 2 waiting proposals for `req-other-reject`.
     const otherDoc = new Y.Doc();
     const otherBlocks = otherDoc.getXmlFragment(MIND_CONTENT_FIELD);
     otherDoc.transact(() => {
+      recordProposalRequest(otherDoc, "req-other", {
+        source: "outside-agent",
+        agent: "Claude Code",
+        pairingId: "pairing-1",
+        createdAt: "2026-11-29T10:00:00.000Z",
+      });
+      recordProposalRequest(otherDoc, "req-other-reject", {
+        source: "outside-agent",
+        agent: "Claude Code",
+        pairingId: "pairing-1",
+        createdAt: "2026-11-29T10:01:00.000Z",
+      });
       const p1 = new Y.XmlElement("paragraph");
       p1.setAttribute("id", "other-1");
       const t1 = new Y.XmlText();
@@ -1613,7 +1626,14 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
         [PROPOSAL_INSERT_MARK]: { id: "po-2", request: "req-other" },
       });
       p2.insert(0, [t2]);
-      otherBlocks.insert(0, [p1, p2]);
+      const p3 = new Y.XmlElement("paragraph");
+      p3.setAttribute("id", "other-3");
+      const t3 = new Y.XmlText();
+      t3.insert(0, "Rejected edit", {
+        [PROPOSAL_INSERT_MARK]: { id: "po-3", request: "req-other-reject" },
+      });
+      p3.insert(0, [t3]);
+      otherBlocks.insert(0, [p1, p2, p3]);
     });
     mockMindDocs.set("mind-other", otherDoc);
     const otherUpdateListener = (update: Uint8Array) => {
@@ -1860,8 +1880,8 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
         "1 change waits",
       );
 
-      // Reject second proposal in Timetable -> count hits 0; nothing auto-applied, so the card
-      // shows only the Note's name (never "Changed 2 paragraphs" or "Note") while keeping Open.
+      // Reject second proposal in Timetable -> count hits 0; 1 accepted + 1 rejected shows
+      // "Changed 1 paragraph" / "修改了 1 个段落" (never dropping the accepted change or claiming 2).
       await act(async () => {
         otherDoc.transact(() => {
           decideProposals(otherBlocks, (ref) => ref.id === "po-2", "reject");
@@ -1870,8 +1890,82 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       expect(otherCards[1]?.querySelector(".note-column-made-title")?.textContent).toBe(
         "Timetable",
       );
-      expect(otherCards[1]?.querySelector(".note-column-made-kind")).toBeNull();
+      expect(otherCards[1]?.querySelector(".note-column-made-kind")?.textContent).toBe(
+        "Changed 1 paragraph",
+      );
       expect(otherCards[1]?.querySelector(".note-column-made-open")?.textContent).toBe("Open");
+      await act(async () => {
+        useAppStore.setState(
+          (state) => ({ settings: { ...state.settings, language: "zh-CN" } }) as never,
+        );
+      });
+      expect(
+        [...container.querySelectorAll('[data-testid="note-column-made"]')][1]?.querySelector(
+          ".note-column-made-kind",
+        )?.textContent,
+      ).toBe("修改了 1 个段落");
+      await act(async () => {
+        useAppStore.setState(
+          (state) => ({ settings: { ...state.settings, language: "en" } }) as never,
+        );
+      });
+
+      // Reject-only proposal in Timetable -> count hits 0 with 0 accepted; shows only the Note's name and Open.
+      const rejectOnlyTurn = makeTurn("turn-other-reject-only", {
+        outcome: "landed",
+        reply: "Proposed one change in Timetable.",
+        noteChanges: [
+          makeCard("mind-other", "Timetable", {
+            waiting: 1,
+            requests: ["req-other-reject"],
+            waitingRequests: ["req-other-reject"],
+            blockIds: ["other-3"],
+          }),
+        ],
+      });
+      await renderTurns([rejectOnlyTurn]);
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(
+        container.querySelector('[data-testid="note-column-made"] .note-column-made-kind')
+          ?.textContent,
+      ).toBe("1 change waits");
+      await act(async () => {
+        otherDoc.transact(() => {
+          decideProposals(otherBlocks, (ref) => ref.id === "po-3", "reject");
+        });
+      });
+      const rejectCard = container.querySelector('[data-testid="note-column-made"]');
+      expect(rejectCard?.querySelector(".note-column-made-title")?.textContent).toBe("Timetable");
+      expect(rejectCard?.querySelector(".note-column-made-kind")).toBeNull();
+      expect(rejectCard?.querySelector(".note-column-made-open")?.textContent).toBe("Open");
+
+      // Reloaded card already hydrated with accepted: 1 does not double-count live decisions.
+      const reloadedAcceptedTurn = makeTurn("turn-other-accepted-reload", {
+        outcome: "landed",
+        reply: "Updated Timetable.",
+        noteChanges: [
+          makeCard("mind-other", "Timetable", {
+            changed: 1,
+            accepted: 1,
+            waiting: 0,
+            requests: ["req-other"],
+            waitingRequests: ["req-other"],
+            blockIds: ["other-1"],
+          }),
+        ],
+      });
+      await renderTurns([reloadedAcceptedTurn]);
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(
+        container.querySelector('[data-testid="note-column-made"] .note-column-made-kind')
+          ?.textContent,
+      ).toBe("Changed 1 paragraph");
 
       // A turn with 1 landed change + 2 waiting proposals on the same Note: once the waiting ones are
       // rejected, the card drops from "2 changes wait" to what actually landed ("Changed 1 paragraph").
@@ -1884,6 +1978,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
             changed: 1,
             waiting: 2,
             requests: ["req-landed", "req-new"],
+            waitingRequests: ["req-new"],
             blockIds: ["b-2"],
           }),
         ],
@@ -1902,6 +1997,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
             changed: 1,
             waiting: 2,
             requests: ["req-landed", "req-rejected"],
+            waitingRequests: ["req-rejected"],
             blockIds: ["b-2"],
           }),
         ],
@@ -2113,5 +2209,163 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     ) as HTMLButtonElement | null;
     expect(legacyCard?.querySelector(".note-column-made-title")?.textContent).toBe("Timetable");
     expect(legacyCard?.querySelector(".note-column-made-kind")?.textContent).toBe("2 changes wait");
+    await act(async () => {
+      useAppStore.setState(
+        (state) => ({ settings: { ...state.settings, language: "zh-CN" } }) as never,
+      );
+    });
+    expect(
+      container.querySelector('[data-testid="note-column-made"] .note-column-made-kind')
+        ?.textContent,
+    ).toBe("2 处修改等你确认");
+    await act(async () => {
+      useAppStore.setState(
+        (state) => ({ settings: { ...state.settings, language: "en" } }) as never,
+      );
+    });
+  });
+
+  // protects=when a turn edits a draft while working and restores it to zero net change before finishing, the finished event replaces the working counts instead of keeping "Changed 1 paragraph" live; fails_when=keepTrail retains stale working noteChanges or changed counts or NoteColumn synthesizes a fallback card
+  test("replaces working counts with the finished net result when a draft is restored before finishing", async () => {
+    const { listen } = await import("../../src/renderer/src/ownAiInNote");
+    listen();
+    await act(async () => {
+      useAppStore.setState({
+        minds: [
+          { id: MIND_ID, title: "Harbour notes", autoTitle: "", folderId: "folder-1" },
+        ] as never,
+      });
+    });
+    const baseEvent = {
+      conversationId: "conv-1",
+      mindId: MIND_ID,
+      turnId: "turn-restored",
+      pairingId: "pairing-1",
+      doing: null,
+      problem: null,
+      reply: "",
+      startedAt: "2026-11-29T10:00:00.000Z",
+      waiting: [],
+      made: [],
+      fresh: false,
+      renewed: false,
+      quiet: false,
+      model: null,
+      steps: [],
+      documentsFound: 0,
+      questions: [],
+      mode: null,
+      modeNew: false,
+      queued: [],
+      held: [],
+      askedIn: null,
+      citations: [],
+      checkDoc: null,
+    };
+    // While working, the draft reports 1 changed paragraph.
+    await act(async () => {
+      emitCoreEvent("agents.noteTurn", {
+        ...baseEvent,
+        state: "working" as const,
+        applied: [{ mindId: MIND_ID, request: "req-1", changed: 1, added: 0, tables: 0 }],
+        noteChanges: [
+          {
+            mindId: MIND_ID,
+            title: "Harbour notes",
+            changed: 1,
+            added: 0,
+            removed: 0,
+            tablesAdded: 0,
+            tablesRemoved: 0,
+            waiting: 0,
+            requests: ["req-1"],
+            blockIds: ["b-1"],
+          },
+        ],
+      });
+    });
+    expect(useNoteTrails.getState().byTurn["turn-restored"]?.changed).toBe(1);
+
+    // Before finishing, the AI restores the draft so net change is 0 and noteChanges is empty.
+    await act(async () => {
+      emitCoreEvent("agents.noteTurn", {
+        ...baseEvent,
+        state: "landed" as const,
+        reply: "Left the note as it was.",
+        applied: [
+          { mindId: MIND_ID, request: "req-1", changed: 1, added: 0, tables: 0 },
+          { mindId: MIND_ID, request: "req-2", changed: -1, added: 0, tables: 0 },
+        ],
+        noteChanges: [],
+      });
+    });
+    expect(useNoteTrails.getState().byTurn["turn-restored"]?.changed).toBe(0);
+    expect(useNoteTrails.getState().byTurn["turn-restored"]?.noteChanges).toEqual([]);
+
+    const restoredTurn = makeTurn("turn-restored", {
+      outcome: "landed",
+      reply: "Left the note as it was.",
+      changedCount: 0,
+    });
+    await renderTurns([restoredTurn]);
+    expect(container.querySelector('[data-testid="note-column-made"]')).toBeNull();
+
+    // When a finished event carries a zero-net card with nothing waiting, only the Note's name and Open render.
+    await act(async () => {
+      emitCoreEvent("agents.noteTurn", {
+        ...baseEvent,
+        turnId: "turn-restored-card",
+        state: "working" as const,
+        applied: [{ mindId: MIND_ID, request: "req-3", changed: 1, added: 0, tables: 0 }],
+        noteChanges: [
+          {
+            mindId: MIND_ID,
+            title: "Harbour notes",
+            changed: 1,
+            added: 0,
+            removed: 0,
+            tablesAdded: 0,
+            tablesRemoved: 0,
+            waiting: 0,
+            requests: ["req-3"],
+            blockIds: ["b-1"],
+          },
+        ],
+      });
+      emitCoreEvent("agents.noteTurn", {
+        ...baseEvent,
+        turnId: "turn-restored-card",
+        state: "landed" as const,
+        reply: "Restored the paragraph.",
+        applied: [
+          { mindId: MIND_ID, request: "req-3", changed: 1, added: 0, tables: 0 },
+          { mindId: MIND_ID, request: "req-4", changed: -1, added: 0, tables: 0 },
+        ],
+        noteChanges: [
+          {
+            mindId: MIND_ID,
+            title: "Harbour notes",
+            changed: 0,
+            added: 0,
+            removed: 0,
+            tablesAdded: 0,
+            tablesRemoved: 0,
+            waiting: 0,
+            requests: ["req-3", "req-4"],
+            blockIds: ["b-1"],
+          },
+        ],
+      });
+    });
+    const restoredCardTurn = makeTurn("turn-restored-card", {
+      outcome: "landed",
+      reply: "Restored the paragraph.",
+      changedCount: 0,
+    });
+    await renderTurns([restoredCardTurn]);
+    const card = container.querySelector('[data-testid="note-column-made"]');
+    expect(card?.querySelector(".note-column-made-title")?.textContent).toBe("Harbour notes");
+    expect(card?.querySelector(".note-column-made-kind")).toBeNull();
+    expect(card?.querySelector(".note-column-made-open")?.textContent).toBe("Open");
   });
 });

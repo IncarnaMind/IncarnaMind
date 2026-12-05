@@ -1,10 +1,18 @@
 import { type Editor, useEditorState } from "@tiptap/react";
+import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { NoteQuestion, NoteStep, NoteTurn, NoteTurnChange } from "../../../../core/api";
+import {
+  MIND_PROPOSAL_REQUESTS_FIELD,
+  type NoteQuestion,
+  type NoteStep,
+  type NoteTurn,
+  type NoteTurnChange,
+} from "../../../../core/api";
 import { formatDateTime } from "../../../../shared/dates";
 import type { MessageKey } from "../../../../shared/i18n";
 import { mindName } from "../../../../shared/naming";
 import { countUniqueReads } from "../../../../shared/noteRead";
+import { decisionsOn } from "../../../../shared/proposals";
 import { pendingIn } from "../../editor/proposalReview";
 import { useLanguage, useT } from "../../i18n";
 import { showNoteChange, useWaitingChanges } from "../../mindChanges";
@@ -243,15 +251,38 @@ export function NoteConversationBody({
   className: string;
 }) {
   const t = useT();
-  const pendingKey = useEditorState({
+  const frontProposalKey = useEditorState({
     editor,
-    selector: ({ editor: current }) =>
-      pendingIn(current.state)
+    selector: ({ editor: current }) => {
+      const pending = pendingIn(current.state)
         .filter((each) => !each.theirs)
-        .map((each) => each.request)
-        .join("\0"),
+        .map((each) => each.request);
+      const doc = ySyncPluginKey.getState(current.state)?.doc;
+      if (!doc) return `0\u0001${pending.join("\0")}\u0001`;
+      const accepted: [string, number][] = [];
+      const map = doc.getMap(MIND_PROPOSAL_REQUESTS_FIELD);
+      for (const request of map.keys()) {
+        const count = decisionsOn(doc, request).accepted;
+        if (count > 0) accepted.push([request, count]);
+      }
+      accepted.sort(([a], [b]) => a.localeCompare(b));
+      return `1\u0001${pending.join("\0")}\u0001${accepted.map(([r, c]) => `${r}:${c}`).join("\0")}`;
+    },
   });
+  const [frontDocFlag = "0", pendingKey = "", acceptedKey = ""] = frontProposalKey.split("\u0001");
+  const frontHasDoc = frontDocFlag === "1";
   const pendingRequests = pendingKey === "" ? [] : pendingKey.split("\0");
+  const acceptedByRequest = useMemo(() => {
+    const map = new Map<string, number>();
+    if (acceptedKey === "") return map;
+    for (const pair of acceptedKey.split("\0")) {
+      const sep = pair.lastIndexOf(":");
+      if (sep <= 0) continue;
+      const count = Number(pair.slice(sep + 1));
+      if (count > 0) map.set(pair.slice(0, sep), count);
+    }
+    return map;
+  }, [acceptedKey]);
   const waiting = pendingRequests.length;
   const ask = useNoteAsks((state) =>
     conversationId !== null
@@ -404,6 +435,8 @@ export function NoteConversationBody({
             ask?.turnId === turn.id ? ask.changed : 0,
           )}
           pendingRequests={pendingRequests}
+          frontHasDoc={frontHasDoc}
+          acceptedByRequest={acceptedByRequest}
           failed={index === ranAt && ask?.state === "failed" && ask.turnId === turn.id ? ask : null}
         />
       ))}
@@ -429,6 +462,8 @@ function Turn({
   accept,
   changedInTurn,
   pendingRequests,
+  frontHasDoc,
+  acceptedByRequest,
   failed,
 }: {
   mindId: string;
@@ -452,6 +487,8 @@ function Turn({
   accept: ReactNode;
   changedInTurn: number;
   pendingRequests: readonly string[];
+  frontHasDoc: boolean;
+  acceptedByRequest: ReadonlyMap<string, number>;
   /** The request, while this turn is its newest and failed: its line has the one thing to do. */
   failed: NoteAsk | null;
 }) {
@@ -479,7 +516,13 @@ function Turn({
   const seenNoteKeys = new Set(
     allNoteCards.map((each) => (each.mindId ? `id:${each.mindId}` : `title:${each.title}`)),
   );
-  if (finished && allNoteCards.length === 0 && changedInTurn > 0 && turn.mindId !== "") {
+  if (
+    finished &&
+    allNoteCards.length === 0 &&
+    trail?.noteChanges === undefined &&
+    changedInTurn > 0 &&
+    turn.mindId !== ""
+  ) {
     seenNoteKeys.add(`id:${turn.mindId}`);
     allNoteCards.push({
       mindId: turn.mindId,
@@ -552,6 +595,8 @@ function Turn({
             activeMindId={mindId}
             card={card}
             pendingRequests={pendingRequests}
+            frontHasDoc={frontHasDoc}
+            acceptedByRequest={acceptedByRequest}
             inPanel={inPanel}
           />
         ))}
@@ -928,6 +973,8 @@ function NoteCard({
   activeMindId,
   card,
   pendingRequests,
+  frontHasDoc,
+  acceptedByRequest,
   inPanel,
 }: {
   turnId: string;
@@ -936,6 +983,8 @@ function NoteCard({
   activeMindId: string;
   card: NoteTurnChange;
   pendingRequests: readonly string[];
+  frontHasDoc: boolean;
+  acceptedByRequest: ReadonlyMap<string, number>;
   inPanel: boolean;
 }) {
   const t = useT();
@@ -947,11 +996,20 @@ function NoteCard({
   );
   const title = (live && mindName(live)) || card.title || t("mind.untitled");
   const isFront = Boolean(mindId && mindId === activeMindId);
+  const baseChanged = Math.max(0, card.changed - (card.accepted ?? 0));
+  const hasBaseLanded =
+    baseChanged > 0 ||
+    card.added > 0 ||
+    card.removed > 0 ||
+    card.tablesAdded > 0 ||
+    card.tablesRemoved > 0;
+  const waitingReqs = card.waitingRequests ?? (hasBaseLanded ? EMPTY_BLOCK_IDS : card.requests);
+  const watchRequests = waitingReqs.length > 0 ? waitingReqs : card.requests;
   const watchOther =
-    !deleted && !isFront && card.waiting > 0 && card.requests.length > 0 && Boolean(mindId);
+    !deleted && !isFront && Boolean(mindId) && (card.waiting > 0 || waitingReqs.length > 0);
   const watchRows = useMemo(
-    () => (watchOther && mindId ? [{ mindId, requests: card.requests }] : []),
-    [watchOther, mindId, card.requests],
+    () => (watchOther && mindId ? [{ mindId, requests: watchRequests }] : []),
+    [watchOther, mindId, watchRequests],
   );
   const otherWaiting = useWaitingChanges(watchRows)[0];
   const liveWaiting = deleted
@@ -967,6 +1025,15 @@ function NoteCard({
               ? otherWaiting.count
               : card.waiting
           : 0;
+  const liveAccepted = deleted
+    ? (card.accepted ?? 0)
+    : isFront
+      ? frontHasDoc
+        ? waitingReqs.reduce((sum, req) => sum + (acceptedByRequest.get(req) ?? 0), 0)
+        : (card.accepted ?? 0)
+      : watchOther && typeof otherWaiting?.count === "number"
+        ? otherWaiting.accepted
+        : (card.accepted ?? 0);
   const remembered = useNamedChanges((state) =>
     mindId
       ? (state.blocksByTurn[turnBlocksKey(turnId, mindId)] ?? EMPTY_BLOCK_IDS)
@@ -976,7 +1043,11 @@ function NoteCard({
     () => [...new Set([...remembered, ...card.blockIds])],
     [remembered, card.blockIds],
   );
-  const what = changedNoteLabel(t, card, liveWaiting);
+  const effectiveCard =
+    liveAccepted !== (card.accepted ?? 0)
+      ? { ...card, changed: baseChanged + liveAccepted, accepted: liveAccepted }
+      : card;
+  const what = changedNoteLabel(t, effectiveCard, liveWaiting);
   const disabled = deleted || !mindId;
   return (
     <button
@@ -1130,7 +1201,6 @@ function NotSent({
   );
 }
 
-/** A card for a file the AI saved or handed over. */
 function FileCard({ step }: { step: NoteStep }) {
   const kind = madeKind(step);
   if (step.kind !== "call" || !kind) return null;

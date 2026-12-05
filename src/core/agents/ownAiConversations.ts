@@ -13,11 +13,13 @@
  * own once the agent takes it (#3765).
  */
 
+import * as Y from "yjs";
 import { clockTime } from "../../shared/clock";
 import { translate } from "../../shared/i18n";
 import { isLibraryDocumentId } from "../../shared/libraryFacts";
 import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
 import { summarizeNoteRead } from "../../shared/noteRead";
+import { decisionsOn, pendingProposals, proposalRequestOf } from "../../shared/proposals";
 import type {
   Logger,
   OwnAiAsk,
@@ -47,6 +49,7 @@ import {
   type AgentLaunch,
   type AgentPairing,
   type AgentToolName,
+  BLOCK_ID_ATTRIBUTE,
   NOTE_MODES,
   type NoteAction,
   type NoteAnswer,
@@ -278,6 +281,8 @@ export interface OwnAiConversationsOptions {
   titleOf(mindId: string): string;
   /** Builds a per-call lookup of live Note titles so History and turns never scan all Notes per row. */
   noteStatus(): (mindId: string, fallback: string) => { title: string; deleted: boolean };
+  /** Reads a Note's stored/live Blocks synchronously to hydrate waiting and accepted proposal counts. */
+  mindBlocks?<T>(mindId: string, look: (blocks: Y.XmlFragment) => T): T;
   /** Display name of a connection, for History rows and permanent-delete prompts. */
   agentName(pairingId: string): string;
   /** Client program of a connection, for program-specific delete confirmation wording (#4049). */
@@ -339,6 +344,7 @@ interface TurnRow {
   note_changes: string;
   ended_at_ask: number;
   created_at: string;
+  updated_at: string;
 }
 
 function parseNoteChanges(raw: string, log?: Logger): NoteTurnChange[] {
@@ -351,6 +357,11 @@ function parseNoteChanges(raw: string, log?: Logger): NoteTurnChange[] {
       const requests = Array.isArray(each.requests)
         ? each.requests.filter((id): id is string => typeof id === "string" && id !== "")
         : [];
+      const waitingRequests = Array.isArray(each.waitingRequests)
+        ? each.waitingRequests.filter((id): id is string => typeof id === "string" && id !== "")
+        : undefined;
+      const accepted =
+        typeof each.accepted === "number" && each.accepted > 0 ? each.accepted : undefined;
       const blockIds = Array.isArray(each.blockIds)
         ? each.blockIds.filter((id): id is string => typeof id === "string" && id !== "")
         : [];
@@ -371,6 +382,8 @@ function parseNoteChanges(raw: string, log?: Logger): NoteTurnChange[] {
               : 0,
           waiting: typeof each.waiting === "number" && each.waiting > 0 ? each.waiting : 0,
           requests,
+          ...(waitingRequests && waitingRequests.length > 0 && { waitingRequests }),
+          ...(accepted !== undefined && { accepted }),
           blockIds,
         },
       ];
@@ -2664,15 +2677,21 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         for (const { scope } of call.effects) {
           if (scope.kind !== "mind") continue;
           if (call.count) {
+            let addedWaiting = call.count;
             if (call.changeRequest) of.waitingRequests.add(call.changeRequest);
             if (call.heldRequests) {
-              for (const held of call.heldRequests) of.waitingRequests.add(held);
+              for (const held of call.heldRequests) {
+                if (!of.waitingRequests.has(held.request)) {
+                  of.waitingRequests.add(held.request);
+                  addedWaiting += held.count;
+                }
+              }
             }
             const was = of.waiting.get(scope.mindId);
             of.waiting.set(scope.mindId, {
               mindId: scope.mindId,
               title: call.summary,
-              count: (was?.count ?? 0) + call.count,
+              count: (was?.count ?? 0) + addedWaiting,
             });
             if (scope.mindId !== mindId) {
               touchNote(conversation.id, scope.mindId, call.summary, options.now());
@@ -2682,7 +2701,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               mindId: scope.mindId,
               title: call.summary,
               ...(call.changeRequest && { request: call.changeRequest }),
-              waiting: call.count,
+              waiting: addedWaiting,
               ...(call.blockIds && { blockIds: call.blockIds }),
             });
           } else if (call.changeCounts) {
@@ -3066,6 +3085,189 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (row.outcome !== "waiting") continue;
       for (const each of held.get(row.conversation_id) ?? []) holding.add(each.turnId);
     }
+    const parsedByTurn = new Map<string, NoteTurnChange[]>();
+    const claimedRequests = new Set<string>();
+    const legacyRowsByConv = new Map<string, TurnRow[]>();
+    const isFinished = (outcome: NoteTurn["outcome"]) =>
+      outcome === "landed" || outcome === "stopped" || outcome === "failed";
+    for (const row of rows) {
+      const parsed = parseNoteChanges(row.note_changes, options.log);
+      parsedByTurn.set(row.id, parsed);
+      for (const card of parsed) {
+        for (const req of card.requests) claimedRequests.add(req);
+      }
+      if (parsed.length === 0 && isFinished(row.outcome)) {
+        const list = legacyRowsByConv.get(row.conversation_id) ?? [];
+        list.push(row);
+        legacyRowsByConv.set(row.conversation_id, list);
+      }
+    }
+    // Derive cards for turns saved before migration 178 from waiting Proposals stored in each Note.
+    const derivedByTurn = new Map<string, NoteTurnChange[]>();
+    if (options.mindBlocks && legacyRowsByConv.size > 0) {
+      const legacyConvIds = [...legacyRowsByConv.keys()];
+      const touchedByConv = new Map<string, { mindId: string; title: string }[]>();
+      for (const each of db.all<{ conversation_id: string; mind_id: string; mind_title: string }>(
+        `SELECT conversation_id, mind_id, mind_title
+         FROM own_ai_conversation_notes
+         WHERE conversation_id IN (${legacyConvIds.map(() => "?").join(", ")})
+           AND deleted_at IS NULL
+         ORDER BY touched_at, rowid`,
+        legacyConvIds,
+      )) {
+        const list = touchedByConv.get(each.conversation_id) ?? [];
+        list.push({ mindId: each.mind_id, title: each.mind_title });
+        touchedByConv.set(each.conversation_id, list);
+      }
+      const blocksForRequests = (
+        blocks: Y.XmlFragment,
+        requests: ReadonlySet<string>,
+      ): string[] => {
+        const ids: string[] = [];
+        const seen = new Set<string>();
+        for (const child of blocks.toArray()) {
+          if (!(child instanceof Y.XmlElement)) continue;
+          const blockId = child.getAttribute(BLOCK_ID_ATTRIBUTE);
+          if (typeof blockId !== "string" || blockId === "" || seen.has(blockId)) continue;
+          if (pendingProposals(child).some((ref) => requests.has(ref.request))) {
+            seen.add(blockId);
+            ids.push(blockId);
+          }
+        }
+        return ids;
+      };
+      for (const [convId, legacyTurns] of legacyRowsByConv) {
+        const pairingId = pairingIdByConversation.get(convId) ?? "";
+        if (pairingId === "") continue;
+        const candidates = new Map<string, string>();
+        for (const each of touchedByConv.get(convId) ?? []) {
+          if (each.mindId !== "") candidates.set(each.mindId, each.title);
+        }
+        for (const turn of legacyTurns) {
+          if (turn.mind_id !== "" && !candidates.has(turn.mind_id)) {
+            candidates.set(turn.mind_id, turn.mind_title);
+          }
+        }
+        const assignTurn = (createdAt: string): TurnRow | undefined => {
+          for (let i = legacyTurns.length - 1; i >= 0; i -= 1) {
+            const candidate = legacyTurns[i];
+            if (
+              candidate &&
+              candidate.created_at <= createdAt &&
+              createdAt <= candidate.updated_at
+            ) {
+              return candidate;
+            }
+          }
+          for (let i = legacyTurns.length - 1; i >= 0; i -= 1) {
+            const candidate = legacyTurns[i];
+            if (candidate && candidate.created_at <= createdAt) return candidate;
+          }
+          return legacyTurns.length === 1 ? legacyTurns[0] : undefined;
+        };
+        for (const [candidateMindId, fallbackTitle] of candidates) {
+          const noteInfo = statusOf(candidateMindId, fallbackTitle);
+          if (noteInfo.deleted) continue;
+          let grouped: Map<string, { createdAt: string; count: number; blockIds: string[] }>;
+          try {
+            grouped = options.mindBlocks(candidateMindId, (blocks) => {
+              const doc = blocks.doc;
+              const byReq = new Map<
+                string,
+                { createdAt: string; count: number; blockIds: string[] }
+              >();
+              if (!doc) return byReq;
+              for (const ref of pendingProposals(blocks)) {
+                if (claimedRequests.has(ref.request)) continue;
+                const made = proposalRequestOf(doc, ref.request);
+                if (made?.source !== "outside-agent" || made.pairingId !== pairingId) continue;
+                const existing = byReq.get(ref.request);
+                if (existing) existing.count += 1;
+                else byReq.set(ref.request, { createdAt: made.createdAt, count: 1, blockIds: [] });
+              }
+              if (byReq.size > 0) {
+                for (const [req, info] of byReq) {
+                  info.blockIds = blocksForRequests(blocks, new Set([req]));
+                }
+              }
+              return byReq;
+            });
+          } catch {
+            continue;
+          }
+          for (const [req, info] of grouped) {
+            const target = assignTurn(info.createdAt);
+            if (!target) continue;
+            const list = derivedByTurn.get(target.id) ?? [];
+            const existing = list.find((each) => each.mindId === candidateMindId);
+            if (existing) {
+              existing.waiting += info.count;
+              if (!existing.requests.includes(req)) existing.requests.push(req);
+              const wReqs = existing.waitingRequests ?? [];
+              if (!wReqs.includes(req)) wReqs.push(req);
+              existing.waitingRequests = wReqs;
+              for (const bid of info.blockIds) {
+                if (!existing.blockIds.includes(bid)) existing.blockIds.push(bid);
+              }
+            } else {
+              list.push({
+                mindId: candidateMindId,
+                title: noteInfo.title,
+                changed: 0,
+                added: 0,
+                removed: 0,
+                tablesAdded: 0,
+                tablesRemoved: 0,
+                waiting: info.count,
+                requests: [req],
+                waitingRequests: [req],
+                blockIds: [...info.blockIds],
+              });
+            }
+            derivedByTurn.set(target.id, list);
+          }
+        }
+      }
+    }
+    const hydrateCard = (card: NoteTurnChange): NoteTurnChange => {
+      const noteInfo = statusOf(card.mindId, card.title);
+      if (noteInfo.deleted || !options.mindBlocks) {
+        return { ...card, title: noteInfo.title };
+      }
+      const hasLanded =
+        card.changed > 0 ||
+        card.added > 0 ||
+        card.removed > 0 ||
+        card.tablesAdded > 0 ||
+        card.tablesRemoved > 0;
+      const wReqs = card.waitingRequests ?? (hasLanded ? [] : card.requests);
+      if (wReqs.length === 0) {
+        return { ...card, title: noteInfo.title };
+      }
+      try {
+        const reqSet = new Set(wReqs);
+        const live = options.mindBlocks(card.mindId, (blocks) => {
+          const liveWaiting = pendingProposals(blocks).filter((ref) =>
+            reqSet.has(ref.request),
+          ).length;
+          const doc = blocks.doc;
+          const accepted = doc
+            ? wReqs.reduce((sum, req) => sum + decisionsOn(doc, req).accepted, 0)
+            : 0;
+          return { liveWaiting, accepted };
+        });
+        return {
+          ...card,
+          title: noteInfo.title,
+          changed: card.changed + live.accepted,
+          waiting: live.liveWaiting,
+          ...(live.accepted > 0 && { accepted: live.accepted }),
+          ...(card.waitingRequests && { waitingRequests: card.waitingRequests }),
+        };
+      } catch {
+        return { ...card, title: noteInfo.title };
+      }
+    };
     return rows.map((row) => {
       const pairingId = pairingIdByConversation.get(row.conversation_id) ?? "";
       const found = foundByScope.get(scopeKey(pairingId, row.mind_id));
@@ -3093,14 +3295,33 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         mode: row.mode,
         changedCount: row.changed_count,
         ...(() => {
-          const parsed = parseNoteChanges(row.note_changes, options.log);
-          if (parsed.length === 0) return {};
-          return {
-            noteChanges: parsed.map((each) => ({
-              ...each,
-              title: statusOf(each.mindId, each.title).title,
-            })),
-          };
+          const parsed = parsedByTurn.get(row.id) ?? [];
+          if (parsed.length > 0) {
+            return { noteChanges: parsed.map(hydrateCard) };
+          }
+          const derived = derivedByTurn.get(row.id);
+          if (!derived || derived.length === 0) return {};
+          const cards =
+            row.changed_count > 0 &&
+            row.mind_id !== "" &&
+            !derived.some((each) => each.mindId === row.mind_id)
+              ? [
+                  {
+                    mindId: row.mind_id,
+                    title: note.title,
+                    changed: row.changed_count,
+                    added: 0,
+                    removed: 0,
+                    tablesAdded: 0,
+                    tablesRemoved: 0,
+                    waiting: 0,
+                    requests: [],
+                    blockIds: [],
+                  },
+                  ...derived,
+                ]
+              : derived;
+          return { noteChanges: cards };
         })(),
         ...(row.ended_at_ask === 1 && { endedAtAsk: true }),
       };
@@ -3324,7 +3545,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const rows = db.all<TurnRow>(
         `SELECT id, conversation_id, mind_id, mind_title, request, selection, reply,
                 reply_citations, check_doc, outcome, problem, mode, changed_count,
-                note_changes, ended_at_ask, created_at
+                note_changes, ended_at_ask, created_at, updated_at
          FROM own_ai_turns WHERE conversation_id = ? AND deleted_at IS NULL
          ORDER BY created_at, rowid`,
         [conversation.id],
@@ -3337,7 +3558,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const rows = db.all<TurnRow & { pairing_id: string }>(
         `SELECT t.id, t.conversation_id, t.mind_id, t.mind_title, t.request, t.selection, t.reply,
                 t.reply_citations, t.check_doc, t.outcome, t.problem, t.mode, t.changed_count,
-                t.note_changes, t.ended_at_ask, t.created_at, c.pairing_id
+                t.note_changes, t.ended_at_ask, t.created_at, t.updated_at, c.pairing_id
          FROM own_ai_turns t
          JOIN own_ai_conversations c ON c.id = t.conversation_id AND c.deleted_at IS NULL
          WHERE t.mind_id = ? AND t.deleted_at IS NULL
@@ -3997,6 +4218,7 @@ function noteChangesOf(
     ) {
       continue;
     }
+    const waitingRequests = entry.requests.filter((req) => of.waitingRequests.has(req));
     result.push({
       mindId: entry.mindId,
       title: liveTitle(entry.mindId, entry.title),
@@ -4009,6 +4231,7 @@ function noteChangesOf(
       tablesRemoved,
       waiting,
       requests: [...entry.requests],
+      ...(waitingRequests.length > 0 && { waitingRequests }),
       blockIds: [...entry.blockIds],
     });
   }

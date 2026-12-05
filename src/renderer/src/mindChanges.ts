@@ -24,7 +24,12 @@ import {
 } from "../../core/api";
 import { originMaps } from "../../shared/blockOrigins";
 import { holdsOnlyItsTitle } from "../../shared/madeMind";
-import { aiUseOfAccepted, decideProposals, pendingProposals } from "../../shared/proposals";
+import {
+  aiUseOfAccepted,
+  decideProposals,
+  decisionsOn,
+  pendingProposals,
+} from "../../shared/proposals";
 import { nameOlderCitations } from "../../shared/signOffs";
 import { type ArrivingInMind, arrivingNow } from "./arrivingChanges";
 import type { ChangedMind } from "./changedMinds";
@@ -114,7 +119,7 @@ interface WaitingIn {
  */
 function waiting(
   row: WaitingIn,
-): { count: number; ids: readonly string[]; applying: number } | null {
+): { count: number; ids: readonly string[]; applying: number; accepted: number } | null {
   const doc = held.get(row.mindId)?.doc;
   if (!doc) return null;
   const belongs = row.requests ? belongsTo(row.requests) : () => true;
@@ -123,7 +128,16 @@ function waiting(
     own.filter((each) => arrivingNow(doc, each.request, row.arriving)).map((each) => each.id),
   );
   const pending = row.besidesApplied ? own.filter((each) => !applying.has(each.id)) : own;
-  return { count: pending.length, ids: pending.map((each) => each.id), applying: applying.size };
+  const accepted =
+    row.requests && row.requests.length > 0
+      ? row.requests.reduce((sum, req) => sum + decisionsOn(doc, req).accepted, 0)
+      : 0;
+  return {
+    count: pending.length,
+    ids: pending.map((each) => each.id),
+    applying: applying.size,
+    accepted,
+  };
 }
 
 /** How many of a row's changes wait in its Mind, and which: a count, "gone" for a Mind deleted, null until its copy arrives. */
@@ -133,6 +147,8 @@ export interface WaitingRow {
   count: Waiting;
   /** How many of the row's changes this window is applying at once, which its copy holds only while they come in. */
   applying: number;
+  /** How many of the row's proposals the User accepted in that Mind. */
+  accepted: number;
   /** The changes still waiting there, so a card can tell its copy has taken the ones an apply took. */
   pending: readonly string[];
 }
@@ -169,17 +185,20 @@ export function useWaitingChanges(rows: readonly WaitingIn[]): WaitingRow[] {
   const snapshot = useSyncExternalStore(subscribe, () =>
     rows
       .map((row) => {
-        if (!live.includes(row)) return "gone||";
+        if (!live.includes(row)) return "gone|||";
         const counted = waiting(row);
-        return counted ? `${counted.count}|${counted.applying}|${counted.ids.join(" ")}` : "||";
+        return counted
+          ? `${counted.count}|${counted.applying}|${counted.accepted}|${counted.ids.join(" ")}`
+          : "|||";
       })
       .join(";"),
   );
   return snapshot.split(";").map((each) => {
-    const [count = "", applying = "", ids = ""] = each.split("|");
+    const [count = "", applying = "", accepted = "", ids = ""] = each.split("|");
     return {
       count: count === "gone" ? "gone" : count === "" ? null : Number(count),
       applying: Number(applying) || 0,
+      accepted: Number(accepted) || 0,
       pending: ids === "" ? [] : ids.split(" "),
     };
   });

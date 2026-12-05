@@ -9124,9 +9124,118 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
     expect(pendingTurn?.noteChanges?.[0]).toMatchObject({
       mindId: secondNote.id,
       changed: 0,
-      waiting: 1,
+      waiting: 2,
     });
     expect(pendingTurn?.noteChanges?.[0]?.requests).toHaveLength(2);
+  });
+
+  // protects=accepting waiting proposals in another Note feeds into the card's landed count on reload while rejecting leaves 0, and a migration-177 turn (note_changes '[]') with proposals still waiting in another Note derives its card on reopen without in-memory steps; fails_when=accepted waiting proposals vanish on reload or pre-migration-178 waiting turns lose their card on reopen
+  it("hydrates accepted waiting proposals and derives pre-migration-178 waiting cards on reload", async () => {
+    let otherMindId = "";
+    const run = runner(async (agent, request) => {
+      if (request.prompt.includes("two changes")) {
+        await rewrite(agent, otherMindId, [
+          [FERRY, "The ferry carried 215,000 passengers in 2025."],
+          [FARES, "Fares rose by twelve percent."],
+        ]);
+        return { kind: "finished", reply: "Proposed two changes in Fares." };
+      }
+      await rewrite(agent, otherMindId, [[FARES, "Fares rose by fifteen percent."]]);
+      return { kind: "finished", reply: "Proposed one change in Fares." };
+    });
+    const { core, otherId, otherClient, claude, mindId, ended, dataDir } = await written(
+      run.adapter,
+    );
+    otherMindId = otherId;
+    writeMind(otherClient, [note(FERRY), note(FARES)]);
+    await otherClient.settled();
+    const { decideProposals } = await import("../../src/shared/proposals");
+
+    // 1. Propose 2 waiting changes in another Note, accept 1 and reject 1 -> reload reports changed: 1, waiting: 0.
+    const convMixed = convOf(
+      await core.askInNote({
+        mindId,
+        words: "propose two changes in Fares",
+        pairingId: claude.pairing.id,
+        conversationId: null,
+      }),
+    );
+    await ended(1);
+    const beforeDecision = (await core.noteConversation(convMixed))[0];
+    expect(beforeDecision?.noteChanges?.[0]).toMatchObject({
+      mindId: otherId,
+      changed: 0,
+      waiting: 2,
+    });
+    await otherClient.settled();
+    const pendingTwo = (await import("../../src/shared/proposals")).pendingProposals(
+      otherClient.blocks,
+    );
+    expect(pendingTwo).toHaveLength(2);
+    otherClient.doc.transact(() => {
+      decideProposals(otherClient.blocks, (ref) => ref.id === pendingTwo[0]?.id, "accept");
+      decideProposals(otherClient.blocks, (ref) => ref.id === pendingTwo[1]?.id, "reject");
+    });
+    await otherClient.settled();
+    const afterMixed = (await core.noteConversation(convMixed))[0];
+    expect(afterMixed?.noteChanges?.[0]).toMatchObject({
+      mindId: otherId,
+      changed: 1,
+      accepted: 1,
+      waiting: 0,
+    });
+
+    // 2. Propose 1 waiting change in another Note and reject it -> reload reports changed: 0, waiting: 0.
+    const convReject = convOf(
+      await core.askInNote({
+        mindId,
+        words: "propose one change to reject",
+        pairingId: claude.pairing.id,
+        conversationId: null,
+      }),
+    );
+    await ended(2);
+    await otherClient.settled();
+    otherClient.doc.transact(() => {
+      decideProposals(otherClient.blocks, () => true, "reject");
+    });
+    await otherClient.settled();
+    const afterReject = (await core.noteConversation(convReject))[0];
+    expect(afterReject?.noteChanges?.[0]).toMatchObject({
+      mindId: otherId,
+      changed: 0,
+      waiting: 0,
+    });
+    expect(afterReject?.noteChanges?.[0]?.accepted).toBeUndefined();
+
+    // 3. Pre-migration-178 conversation (note_changes '[]') with 2 waiting proposals in another Note
+    //    derives its card directly from stored proposals on reopen, with zero in-memory steps.
+    writeMind(otherClient, [note(FERRY), note(FARES)]);
+    await otherClient.settled();
+    const convLegacy = convOf(
+      await core.askInNote({
+        mindId,
+        words: "propose two changes for legacy reopen",
+        pairingId: claude.pairing.id,
+        conversationId: null,
+      }),
+    );
+    await ended(3);
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      db.run("UPDATE own_ai_turns SET note_changes = '[]' WHERE conversation_id = ?", [convLegacy]);
+    } finally {
+      db.close();
+    }
+    const reopenedLegacy = (await core.noteConversation(convLegacy))[0];
+    expect(reopenedLegacy?.noteChanges).toHaveLength(1);
+    expect(reopenedLegacy?.noteChanges?.[0]).toMatchObject({
+      mindId: otherId,
+      title: "Fares",
+      changed: 0,
+      waiting: 2,
+    });
+    expect(reopenedLegacy?.noteChanges?.[0]?.requests).toHaveLength(1);
   });
 
   // protects=a database written by main's pre-#3731 schema (migration 167, one conversation per Note) upgrades cleanly with zero data loss: deleted turns stay scrubbed, untitled Notes use auto_title, #3765 new_after/anew boundaries split into separate conversations, every pre-upgrade conversation appears in History with its Note, latestNoteConversation finds it, and continuing across another Note resumes the session (#3731); fails_when=deleted turns regain Note titles, new_after turns stay merged, untitled Notes get empty titles, or continuing across another Note fails

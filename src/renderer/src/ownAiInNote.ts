@@ -208,7 +208,7 @@ const sum = (
 
 const changedInNote = (event: Pick<NoteTurnEvent, "mindId" | "applied">) => {
   const here = event.applied.filter((each) => each.mindId === event.mindId);
-  return sum(here, "changed") + sum(here, "added");
+  return Math.max(0, sum(here, "changed") + sum(here, "added"));
 };
 
 function keepTrail(event: NoteTurnEvent): void {
@@ -219,8 +219,11 @@ function keepTrail(event: NoteTurnEvent): void {
     const now = Date.now();
     const asking = !ended && event.questions.length > 0;
     const since = was?.askingSince ?? null;
-    const noteChanges =
-      event.noteChanges && event.noteChanges.length > 0 ? event.noteChanges : was?.noteChanges;
+    const noteChanges = ended
+      ? (event.noteChanges ?? [])
+      : event.noteChanges && event.noteChanges.length > 0
+        ? event.noteChanges
+        : was?.noteChanges;
     return {
       byTurn: {
         ...state.byTurn,
@@ -240,8 +243,8 @@ function keepTrail(event: NoteTurnEvent): void {
           mode: event.mode ?? was?.mode ?? null,
           askingSince: asking ? (since ?? now) : null,
           waitedMs: (was?.waitedMs ?? 0) + (since !== null && !asking ? now - since : 0),
-          changed: Math.max(changed, was?.changed ?? 0),
-          ...(noteChanges && { noteChanges }),
+          changed: ended ? changed : Math.max(changed, was?.changed ?? 0),
+          ...(noteChanges !== undefined && { noteChanges }),
         },
       },
     };

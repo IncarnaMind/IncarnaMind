@@ -14018,6 +14018,10 @@ export interface NoteTurnChange {
   waiting: number;
   /** Proposal request ids written to this Note by this turn, tying waiting proposals to this turn. */
   requests: string[];
+  /** Subset of `requests` that waited for the User at turn end, so Accept decisions count without double-counting auto-applied edits. */
+  waitingRequests?: string[];
+  /** Accepted waiting proposals already reflected in `changed` when hydrated from the Note's stored state. */
+  accepted?: number;
   /** Surviving Block ids touched by this turn in this Note, first change first. */
   blockIds: string[];
 }
