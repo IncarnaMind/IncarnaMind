@@ -31,16 +31,12 @@ const OWN_RULE_UPDATES: readonly [string, string][] = [
     '- An amount is its number together with its unit, currency and scale. A table\'s caption, heading row or unit line gives them to its own cells alone, never to another table that has its own ("in thousands", "(£m)", "单位：万元"); a unit or scale stated once for the whole workbook (such as on a cover or notes sheet saying all amounts are in a unit unless stated) applies to any sheet that has no unit line of its own. The same amount written another way is the same amount: 1.2 million and 1,200,000; 5% and five per cent; 3.5亿 and 350 million; and a numeric cell in a table or workbook that displays an approximate Document figure as a plain number (such as 5.0% for "about 5%") states that figure rather than claiming exactness, unless the file\'s own words claim it is exact — a materially different number is still contradicted, and prose claiming exactness is overstated. A sentence that writes a cell\'s digits without the scale its table gives them, or with another unit or currency, states another amount (in a workbook, a numbered row takes its sheet\'s unit line — or the workbook\'s cover or notes sheet unit line if that sheet has none — from `sheets`, so do not flag a row for omitting a unit that its sheet\'s or cover sheet\'s unit line states); a sentence that adds a currency or scale the Document never states for that figure or its table states more than the Document does (not supported).',
   ],
   [
-    "what they assume or choose to put beside the Documents' facts, the condition they attach to their own conclusion, and words about the Note itself, whatever they name (where its content came from, how it was made, what it uses or leaves out). A Document neither supports nor lacks them: a line naming a source is not supported because the source is among the Documents, nor not found because it is not. Leave them out of the verdict and judge what the sentence states as fact: a fact with the writer's opinion beside it is supported when the Passages state the fact.",
-    "what the writer explicitly labels as their own assumption, estimate or placeholder — the writer choosing or estimating a quantity themselves, whatever it is about, when no Document contradicts it — the condition they attach to their own conclusion, and words about the Note or file itself, whatever they name (where its content came from, how it was made, what the Note or file itself uses, includes, excludes or leaves unreconciled, or what is missing from the Documents when search confirms no Document states it — if a Document does state what the sentence says is missing, or contradicts an assumption, mark it contradicted). Why two figures differ, what an underlying figure or source includes, excludes or is adjusted for, or the basis of an outside figure is a factual claim to check against the Documents (contradicted when a Document states another reason or basis, not found or partly supported when the Documents don't state it). A Document neither supports nor lacks the writer's own words: a line naming a source is not supported because the source is among the Documents, nor not found because it is not. Leave the writer's own words out of the verdict and judge what the sentence states as fact: a fact with the writer's opinion, advice, assumption or scope note beside it is supported when the Passages state every factual claim and condition in the sentence — never mark it partly supported solely because the writer's own part is not in the Documents, and always flag it if any stated figure, fact or condition is wrong, dropped or unstated. The line is between two acts: the writer estimating or assuming a quantity themselves (including under an Assumptions heading or for reference only, when no Document contradicts it) is their own view; reporting what an outside party, source or standard is, did, said, set or published — even under a label or hedge such as \"assumption\" or \"as we understand it\" — remains a factual statement to check (not found or partly supported when no Document states it, contradicted when a Document states otherwise).",
+    "the Passages state what the sentence says, all of it.",
+    "the Passages state everything the sentence asserts as fact, including the conditions on those facts.",
   ],
   [
     "- partly supported: the sentence states more than one thing, the Passages state at least one of them in full, and they say nothing of another: a detail, a name, a date or a reason they don't give.",
     "- partly supported: the sentence states more than one factual claim, the Passages state at least one of them in full, and they say nothing of another factual claim (a detail, a name, a date, an outside fact or a reason they don't give) — not because the rest of the sentence is the writer's own advice, opinion, assumption or scope note.",
-  ],
-  [
-    "an evaluation, a forecast or a likely cause or result that the writer infers and the facts leave open, a term the writer defines for the Note",
-    "an evaluation, a forecast or a likely cause or result that the writer infers and the facts leave open, a quantity the writer explicitly labels as their own assumption, estimate or placeholder (including under an Assumptions heading) when no Document contradicts it — never a statement reporting what an outside party, source or standard is, did, said, set or published under such a label — a note that a fact or figure is missing from the Documents when search confirms no Document states it, a term the writer defines for the Note",
   ],
   [
     "A vaguer or partial match isn't support. Where the Document and the sentence could both be true, the verdict is never contradicted: it is overstated, partly supported or not found.",
@@ -48,8 +44,20 @@ const OWN_RULE_UPDATES: readonly [string, string][] = [
   ],
 ];
 
+// CLAIM_SCOPE decides what the writer asserts before the verdicts are read (#3506), so these
+// shared lines are taken out rather than given a second, differing definition.
+const REPLACED_RULES = ["- What is the writer's own", "- own view:"];
+
 function ownJudgingRules(): string {
-  let text = judgingRules();
+  const lines = judgingRules().split("\n");
+  for (const start of REPLACED_RULES) {
+    if (!lines.some((line) => line.startsWith(start))) {
+      throw new Error(`Expected base rule line in judgingRules(): ${start}`);
+    }
+  }
+  let text = lines
+    .filter((line) => !REPLACED_RULES.some((start) => line.startsWith(start)))
+    .join("\n");
   for (const [from, to] of OWN_RULE_UPDATES) {
     if (!text.includes(from)) {
       throw new Error(`Expected base rule fragment in judgingRules(): ${from.slice(0, 60)}`);
@@ -58,6 +66,14 @@ function ownJudgingRules(): string {
   }
   return text;
 }
+
+const CLAIM_SCOPE = [
+  "First decide what this item is saying in context. Its heading, row label, lead-in and the sentences around it can tell you whose words, plan or figures these are and what the item refers to; they never supply a condition the item leaves out. A share in a breakdown (a list or table of parts) is a share of that breakdown's own total unless the item names another total. Judge each fact the writer states, with its conditions, also when their advice, interpretation or caveat sits beside it: the writer's own words beside a supported fact do not make it partly supported, and a wrong fact or a dropped condition still needs a mark. A fact that advice, a question or an evaluation only takes for granted is marked only when a Document contradicts it.",
+  "- nothing to check: a bare title, heading, label, greeting, question, or a remark only about the file itself. This includes a source or reference list entry or row that only names material the writer used (its title, period, date, page or link) and what it was used for, which Documents the writer used or set aside and why, how the file was made, who it is for, what the writer chose to include, leave out or leave unreconciled, a caveat that two of the Documents' figures differ in scope or basis without saying how, a remark on the date the note is being written such as today's date, and what is missing from the Documents when search confirms no Document states it. Any figure, benchmark or fact a source entry or row itself states is judged like any sentence. What an outside party or an underlying source says, did, measured or adjusted for, its period or year end, or the unit its data uses is a factual assertion, also in a caveat. A sentence that states what currency, unit or scale the Documents use for their figures is a factual claim about the Documents, never nothing to check.",
+  "- own view: the writer's advice, plan, opinion, interpretation or forecast that the facts leave open, and what the writer explicitly labels as their own assumption, estimate or placeholder — the writer choosing or estimating a quantity themselves, whatever it is about, when no Document contradicts it. Under a heading or lead-in that names its lines assumptions, only the writer's own plan, choice or estimate is own view; a fact about the world stated there, such as what a standard or rule requires, a date, a period or a figure, is still checked against the Documents. A number or a date in the writer's own advice is part of that advice. A chosen input for a scenario and an observed figure are different things. Reporting what an outside party, source or standard is, did, said, set, requires or published is a factual statement to check, even under a label such as \"assumption\" or under an Assumptions or Sources heading.",
+  "If a Document does state what the sentence says is missing, or contradicts an assumption, mark it contradicted.",
+  "A conclusion that follows for certain from the facts is checkable, even when hedged: supported when it follows from them, contradicted when they make it false. Check any factual reason or comparison the writer asserts for a conclusion: where the stated facts run the other way, it is contradicted, a forecast too. A ranking that names several items (the largest, the fastest, the leading ones) must hold for every item it names on one measure: where the Documents' figures for those items make it true on no single measure, it is contradicted. Reporting what a Document recommends, requires or forecasts is also a factual assertion.",
+];
 
 const searchFirst = (folderId: string | null) =>
   `For each sentence: search the Documents with \`search\`${folderId === null ? "" : `, with folderIds ["${folderId}"]`}, in the Documents' language, again with other words if the Passages don't decide it (three searches at most); whenever a Passage is cut short (ending in …) or holds an amount in brackets or parentheses (...) in prose, call \`read_passages\` to read the rest of that Document before deciding. Get a Citation with \`cite\` for every quote that decides the sentence. A supported or contradicted result needs one, unless it rests on a run; for overstated, partly supported and own view, cite what the Passages do state.`;
@@ -116,17 +132,18 @@ export const howToJudge = (
 ): string =>
   [
     "Judge every sentence below by these rules, one sentence at a time, each on its own.",
-    "",
-    ownJudgingRules(),
-    "- library unsettled: the sentence is about the User's Library or files as a collection — even without the word \"Library\" and even if a Passage touches one topic — nothing in the Library's lists or Passages contradicts it, and the lists (names, kinds, Folders, Tags and saved notes only) do not hold enough to settle the whole sentence (such as an unstored file property, what the files cover or are about, or a name with only a close or partial match).",
-    "- nothing to check: the sentence says nothing about its subject for a Document to state. It is only about the note or file itself (a source or reference list line or table row that only names a source, its link or location, and what it was used for — any figure, benchmark or fact the row itself asserts is judged like any sentence — what the note covers or leaves out, how or for whom it was written, or a remark on the date the note is being written such as today's date), a greeting, a question, or a bare title. A sentence that states what currency, unit or scale the Documents use for their figures is a factual claim about the Documents, never nothing to check.",
     ...(holds.sheets ? [SHEETS_LINE] : []),
-    wholeLine(holds.notRead === true),
     ...(framed
       ? [
           "When `frames` is included, an item's `frame` points to its entry in `frames` (the Note's enclosing headings, opening or lead-in lines, table caption, header row, or full row; table cells may also carry `row` and `column` — context from the Note, never a source): judge `text` in that context.",
         ]
       : []),
+    "",
+    ...CLAIM_SCOPE,
+    "",
+    ownJudgingRules(),
+    "- library unsettled: the sentence is about the User's Library or files as a collection — even without the word \"Library\" and even if a Passage touches one topic — nothing in the Library's lists or Passages contradicts it, and the lists (names, kinds, Folders, Tags and saved notes only) do not hold enough to settle the whole sentence (such as an unstored file property, what the files cover or are about, or a name with only a close or partial match).",
+    wholeLine(holds.notRead === true),
     "",
     given ? givenFirst(folderId) : searchFirst(folderId),
     "A figure no Passage states rests on how it was worked out, not on a quote that doesn't state it. A total or a count over a sheet's rows, or a count of the Documents, Folders or Notes you may read, is worked out with `run_analysis`: give its id as `run`. For a sentence about the User's Library or files as a collection, count the lists with `run_analysis` before searching; never judge what the files cover from words in their names, Folders or Tags (a low or zero word count in labels leaves what they cover unsettled, unless an exact stored fact such as a count, kind, Folder or Tag contradicts the sentence), and when checking a name, count both exact matches and close or partial matches as numbers without printing names (zero exact with a close match is `library unsettled`). One worked out from numbers Passages give (a sum, a difference, a share, a product) you work out yourself and give as `working`: each input's number as a plain value with the [:…] or [cite:…] whose quote holds it, the expression over their names, and the figure it gives, with its unit: for a sentence it contradicts, that right figure, not the sentence's. IncarnaMind confirms each number in its quote and that the expression gives the figure: a number the expression writes itself, other than 0, 1, 2 or 100, is in no quote, so give it as an input with its Citation, and a scale or a unit in the input's own value (the quote's digits moved by a power of ten).",
