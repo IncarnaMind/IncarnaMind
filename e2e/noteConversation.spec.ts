@@ -1786,7 +1786,7 @@ async function arrange(window: Page, items: TabItem[]) {
     layout = await bridge.getLayout("main");
     const shown = layout.groups[0]?.activeTabId;
     if (shown) await bridge.changeLayout("main", { type: "closeOthers", tabId: shown });
-    // Opened at the side, a Document goes left (71a2bc166f): each opens in the last group and is
+    // Opened at the side, a Document goes left (#4097): each opens in the last group and is
     // split to its right instead, so the groups stand in the order wanted.
     for (const item of rest) {
       const last = (await bridge.getLayout("main")).groups.at(-1);
@@ -2158,7 +2158,7 @@ test("where the column doesn't fit beside the groups, measured on the tab area, 
     await fromConversationMenu(window, window.locator("body"), "conversation-move-left");
     await expectColumnBeside(window, HARBOUR_ASKED);
 
-    // At 1440 a Document beside the Note folds the sidebar away (71a2bc166f), and the two keep
+    // At 1440 a Document beside the Note folds the sidebar away (#4097), and the two keep
     // their room beside the column. With the sidebar shown again they can't: upward; hidden, they
     // can. A press outside folds it, as it folds one opened upward.
     await arrange(window, [note(harbour), document]);
@@ -2255,7 +2255,7 @@ test("scrolled to its end, a Note's last line stands above its conversation open
     ] as const) {
       await setWindowSize(app, window, width, height);
       const note = window.getByTestId("tab-group").first();
-      // Beside a Document the sidebar folds away (71a2bc166f); shown, it leaves the column no room.
+      // Beside a Document the sidebar folds away (#4097); shown, it leaves the column no room.
       if (width === 1440) await setSidebarShown(window, true);
       await showConversation(window, 0, true);
       await expectUpward(window, 0, HARBOUR_ASKED);
