@@ -2280,10 +2280,14 @@ export function createOwnAi({
       try {
         end = await runner.run(request);
       } catch (error) {
-        if (!request.signal.aborted) invalidateClient(request.client);
+        if (!request.signal.aborted) {
+          processes.invalidateEnvironment?.();
+          invalidateClient(request.client);
+        }
         throw error;
       }
       if (!request.signal.aborted && shouldRecheckOwnAiPreflight(end)) {
+        processes.invalidateEnvironment?.();
         invalidateClient(request.client);
       }
       return end;

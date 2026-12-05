@@ -12,10 +12,18 @@ Object.defineProperty(page, "styleSheets", { value: [] });
 const view = page.defaultView;
 
 const setOwnAiProgram = vi.fn();
+const listAgentsToAsk = vi.fn(
+  async (_mindId: string | null, _docId?: string) => [] as AgentPairing[],
+);
+const listNoteAgents = vi.fn(async (_mindId: string | null) => [] as AgentPairing[]);
+const ownAiRunsHere = vi.fn(async () => ["claude-code", "codex", "kimi-code"] as string[]);
 const bridge = {
   on: () => () => undefined,
   getAgents: async () => ({ pairings: [] as AgentPairing[] }),
   setOwnAiProgram,
+  listAgentsToAsk,
+  listNoteAgents,
+  ownAiRunsHere,
   listApprovalRequests: async () => [],
   listUserQuestions: async () => [],
   agentNeedsRepair: async () => false,
@@ -49,6 +57,8 @@ Object.assign(view.HTMLElement.prototype, { scrollIntoView: () => undefined });
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { useAppStore } = await import("../../src/renderer/src/store");
+const { agentsToAsk, preloadAgentsToAsk } = await import("../../src/renderer/src/askYourAi");
+const { backgroundAgentNow } = await import("../../src/renderer/src/ownAiInNote");
 const yourAiPath = "../../src/renderer/src/components/agents/YourAiSection.tsx";
 const {
   YourAiSection,
@@ -290,5 +300,55 @@ describe("OwnAiProgramsSection in Settings › AI", () => {
     const codexRowZh = zhDom.querySelector('[data-testid="agent-program"][data-client="codex"]');
     expect(codexRowZh?.getAttribute("data-ticked")).toBe("false");
     expect(codexRowZh?.textContent).toContain("仅用于核对");
+  });
+
+  // protects=the Note composer picks its background agent from listNoteAgents (switched-on hosted selection) rather than passing an unticked external Codex from the outside list, and hosted-only Kimi stays out of Document Ask; fails_when=composer selects unticked Codex or Document Ask offers hosted-only Kimi
+  test("Note composer uses hosted Note candidates instead of unticked external Codex and keeps hosted-only Kimi out of Document Ask (#4088 re-review #3/#4)", async () => {
+    useAppStore.setState({
+      chatReadiness: { ready: false, reason: "no-provider" },
+      connectorsOn: false,
+      settings: { language: "en", user: {}, device: {} },
+    } as never);
+    const claudePairing: AgentPairing = {
+      id: "p-claude",
+      name: "Claude Code",
+      folderIds: ["all"],
+      client: "claude-code",
+      propose: true,
+      createdAt: "2026-12-01T00:00:00.000Z",
+      lastUsedAt: null,
+    };
+    const untickedCodex: AgentPairing = {
+      id: "p-codex",
+      name: "Codex",
+      folderIds: ["all"],
+      client: "codex",
+      propose: true,
+      createdAt: "2026-12-02T00:00:00.000Z",
+      lastUsedAt: null,
+    };
+    const kimiPairing: AgentPairing = {
+      id: "p-kimi",
+      name: "Kimi Code",
+      folderIds: ["all"],
+      client: "kimi-code",
+      propose: true,
+      createdAt: "2026-12-03T00:00:00.000Z",
+      lastUsedAt: null,
+    };
+
+    // Case 1: Mixed outside list has newer unticked Codex first, hosted Note list has Claude Code.
+    listAgentsToAsk.mockResolvedValue([untickedCodex, claudePairing]);
+    listNoteAgents.mockResolvedValue([claudePairing]);
+    await preloadAgentsToAsk("mind-mixed");
+    expect(backgroundAgentNow("mind-mixed")?.id).toBe("p-claude");
+
+    // Case 2: Hosted-only Kimi ticked -> Note composer gets Kimi, Document Ask gets empty list.
+    listAgentsToAsk.mockResolvedValue([]);
+    listNoteAgents.mockResolvedValue([kimiPairing]);
+    await preloadAgentsToAsk("mind-kimi");
+    await preloadAgentsToAsk(null, "doc-1");
+    expect(backgroundAgentNow("mind-kimi")?.id).toBe("p-kimi");
+    expect(agentsToAsk(null, "doc-1")).toEqual([]);
   });
 });

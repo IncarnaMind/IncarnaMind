@@ -1,44 +1,23 @@
 /**
  * Per-program preflight caching across all five OwnAiClient programs (Claude Code, Codex,
  * OpenCode, Qwen Code, Kimi Code): installed/status/version/sign-in checks run once per program
- * and are remembered until invalidated by a sign-in/binary failure, program change, or restart.
+ * and are remembered until invalidated by a sign-in/binary failure, executable/PATH change, or
+ * restart — tested through the real login-shell process launcher with a temporary login profile.
  */
-import { spawn as spawnNode } from "node:child_process";
+import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { dirname, join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { OwnAiClient, OwnAiEnd, OwnAiFailure } from "../../src/core/adapters";
 import {
   createOwnAiPreflightCache,
   shouldRecheckOwnAiPreflight,
 } from "../../src/core/agents/ownAiPreflight";
 import type { AgentLaunch } from "../../src/core/api";
+import { resetProcesses } from "../../src/main/agentCommand";
 import { createOwnAi } from "../../src/main/ownAi";
-
-const launch = vi.hoisted(() => vi.fn());
-const shell = vi.hoisted(() => ({
-  PATH: "",
-  HOME: "",
-  XDG_CONFIG_HOME: "",
-  XDG_DATA_HOME: "",
-}));
-
-vi.mock("../../src/main/processes", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../src/main/processes")>();
-  return {
-    ...actual,
-    createLoginShellProcesses: () => ({
-      spawn: launch,
-      environment: async () => ({
-        PATH: shell.PATH,
-        HOME: shell.HOME,
-        XDG_CONFIG_HOME: shell.XDG_CONFIG_HOME,
-        XDG_DATA_HOME: shell.XDG_DATA_HOME,
-      }),
-    }),
-  };
-});
+import type { LoginShellProcesses } from "../../src/main/processes";
 
 const FAKE_OPENCODE = join(__dirname, "../../e2e/fixtures/fakeOpenCode.mjs");
 const DUMMY_SERVER: AgentLaunch = {
@@ -49,6 +28,17 @@ const DUMMY_SERVER: AgentLaunch = {
     INCARNAMIND_AGENT_TOKEN: "preflight-test-token",
   },
 };
+
+function loginShellPath(): string | undefined {
+  if (process.platform === "win32") return undefined;
+  if (existsSync("/bin/bash")) return "/bin/bash";
+  if (existsSync("/bin/zsh")) return "/bin/zsh";
+  return "/bin/sh";
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
 
 describe("ownAiPreflight cache and invalidation classifier", () => {
   // protects=concurrent preflight probes for one program deduplicate, only ready status and non-null paths are remembered, and invalidation during an in-flight probe prevents stale repopulation; fails_when=duplicate probes run, non-ready status sticks, or a stale probe repopulates after invalidate
@@ -145,6 +135,7 @@ describe("ownAiPreflight cache and invalidation classifier", () => {
       "check-unsupported",
       "bad-config",
       "unreadable",
+      "missing",
       "other",
     ];
     for (const reason of recheckReasons) {
@@ -183,41 +174,123 @@ describe("ownAiPreflight cache and invalidation classifier", () => {
   });
 });
 
-describe("createOwnAi preflight once across all five programs", () => {
+interface LoggedSpawn {
+  program: string;
+  executable: string;
+  args: string[];
+}
+
+describe("createOwnAi preflight once across all five programs (real login-shell launcher)", () => {
   let root: string;
+  let home: string;
   let bin: string;
   let conversations: string;
+  let logFile: string;
+  let profileReadsFile: string;
+  let failFile: string;
+  let nowMs: number;
+  let baseEnv: NodeJS.ProcessEnv;
+  let launcher: LoginShellProcesses;
+
+  const readSpawns = async (): Promise<LoggedSpawn[]> => {
+    const raw = await readFile(logFile, "utf8").catch(() => "");
+    return raw
+      .split("\n")
+      .filter((line) => line.trim() !== "")
+      .map((line) => JSON.parse(line) as LoggedSpawn);
+  };
+
+  const clearSpawns = async (): Promise<void> => {
+    await writeFile(logFile, "");
+  };
+
+  const profileReadCount = async (): Promise<number> => {
+    const raw = await readFile(profileReadsFile, "utf8").catch(() => "");
+    return raw.split("\n").filter((line) => line.trim() !== "").length;
+  };
+
+  const writeLoginProfile = async (pathDirs: readonly string[]): Promise<void> => {
+    const sep = process.platform === "win32" ? ";" : ":";
+    const fullPath = [
+      ...pathDirs,
+      dirname(process.execPath),
+      ...(process.platform === "win32" ? [process.env.PATH ?? ""] : ["/usr/bin", "/bin"]),
+    ]
+      .filter(Boolean)
+      .join(sep);
+    baseEnv.PATH = fullPath;
+    if (process.platform === "win32") return;
+    const profileBody = [
+      `export PATH=${shellQuote(fullPath)}`,
+      `export HOME=${shellQuote(home)}`,
+      `export XDG_CONFIG_HOME=${shellQuote(join(home, ".config"))}`,
+      `export XDG_DATA_HOME=${shellQuote(join(home, ".local", "share"))}`,
+      `export INCARNAMIND_TEST_OWN_AI_MODE_FILE=${shellQuote(join(root, "mode"))}`,
+      `printf '1\\n' >> ${shellQuote(profileReadsFile)}`,
+      "",
+    ].join("\n");
+    for (const file of [".bash_profile", ".bashrc", ".profile", ".zprofile", ".zshrc"]) {
+      await writeFile(join(home, file), profileBody);
+    }
+  };
+
+  const writeExecutableStub = async (
+    dir: string,
+    name: string,
+    scriptPath: string,
+    programLabel: string,
+    extraEnv: Record<string, string> = {},
+  ): Promise<string> => {
+    const ext = process.platform === "win32" ? ".cmd" : "";
+    const target = join(dir, `${name}${ext}`);
+    const wrapperScript = join(
+      root,
+      `wrap-${programLabel}-${Math.random().toString(36).slice(2, 8)}.mjs`,
+    );
+    await writeFile(
+      wrapperScript,
+      `
+import { appendFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+appendFileSync(
+  ${JSON.stringify(logFile)},
+  JSON.stringify({ program: ${JSON.stringify(programLabel)}, executable: ${JSON.stringify(target)}, args: process.argv.slice(2) }) + "\\n",
+);
+const res = spawnSync(${JSON.stringify(process.execPath)}, [${JSON.stringify(scriptPath)}, ...process.argv.slice(2)], {
+  stdio: "inherit",
+  env: { ...process.env, ...${JSON.stringify(extraEnv)} },
+});
+process.exit(res.status ?? 1);
+`,
+    );
+    if (process.platform === "win32") {
+      await writeFile(target, `@echo off\r\n"${process.execPath}" "${wrapperScript}" %*\r\n`);
+    } else {
+      await writeFile(
+        target,
+        `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(wrapperScript)} "$@"\n`,
+      );
+      await chmod(target, 0o755);
+    }
+    return target;
+  };
+
   let scripts: Record<"claude" | "codex" | "opencode" | "qwen" | "kimi", string>;
-  let spawns: { program: string; args: string[] }[];
 
   beforeEach(async () => {
-    launch.mockReset();
-    spawns = [];
     root = await mkdtemp(join(tmpdir(), "own-ai-preflight-"));
+    home = join(root, "home");
     bin = join(root, "bin");
     conversations = join(root, "conversations");
-    const home = join(root, "home");
+    logFile = join(root, "spawns.jsonl");
+    profileReadsFile = join(root, "profile-reads.log");
+    failFile = join(root, "claude-fail.txt");
+    nowMs = 1_000_000;
     await mkdir(bin, { recursive: true });
     await mkdir(conversations, { recursive: true });
     await mkdir(join(root, "acp-scratch"), { recursive: true });
-    await mkdir(home, { recursive: true });
-    shell.PATH = bin;
-    shell.HOME = home;
-    shell.XDG_CONFIG_HOME = join(home, ".config");
-    shell.XDG_DATA_HOME = join(home, ".local", "share");
-
-    const ext = process.platform === "win32" ? ".cmd" : "";
-    const stubs: Record<OwnAiClient, string> = {
-      "claude-code": join(bin, `claude${ext}`),
-      codex: join(bin, `codex${ext}`),
-      opencode: join(bin, `opencode${ext}`),
-      "qwen-code": join(bin, `qwen${ext}`),
-      "kimi-code": join(bin, `kimi${ext}`),
-    };
-    for (const file of Object.values(stubs)) {
-      await writeFile(file, "#!/bin/sh\n");
-      await chmod(file, 0o755);
-    }
+    await mkdir(join(home, ".config"), { recursive: true });
+    await mkdir(join(home, ".local", "share"), { recursive: true });
 
     const writeScript = async (name: string, body: string) => {
       const file = join(root, `${name}.mjs`);
@@ -244,9 +317,11 @@ describe("createOwnAi preflight once across all five programs", () => {
       claude: await writeScript(
         "claude",
         `
+        import { readFileSync } from "node:fs";
         if (process.argv.includes("--version")) { console.log("2.1.332 (Claude Code)"); process.exit(0); }
         if (process.argv[2] === "auth" && process.argv[3] === "status") { process.exit(0); }
-        const fail = process.env.FAKE_CLAUDE_FAIL || "";
+        let fail = "";
+        try { fail = readFileSync(${JSON.stringify(failFile)}, "utf8").trim(); } catch {}
         const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
         send({ type: "system", subtype: "init", session_id: "s-1", tools: [], mcp_servers: [{ name: "incarnamind", status: "connected" }] });
         if (fail) {
@@ -271,45 +346,38 @@ describe("createOwnAi preflight once across all five programs", () => {
       kimi: await writeScript("kimi", acpStub("2.3.1")),
     };
 
-    launch.mockImplementation(
-      async (
-        command: string,
-        args: string[],
-        options: { cwd?: string; env?: NodeJS.ProcessEnv },
-      ) => {
-        const lower = command.toLowerCase();
-        const key = lower.includes("codex")
-          ? "codex"
-          : lower.includes("opencode")
-            ? "opencode"
-            : lower.includes("qwen")
-              ? "qwen"
-              : lower.includes("kimi")
-                ? "kimi"
-                : "claude";
-        spawns.push({ program: key, args: [...args] });
-        return spawnNode(process.execPath, [scripts[key], ...args], {
-          cwd: options.cwd,
-          env: {
-            ...process.env,
-            HOME: shell.HOME,
-            XDG_CONFIG_HOME: shell.XDG_CONFIG_HOME,
-            XDG_DATA_HOME: shell.XDG_DATA_HOME,
-            ...options.env,
-            INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(root, "mode"),
-          },
-          detached: process.platform !== "win32",
-          stdio: ["pipe", "pipe", "pipe"],
-        });
-      },
-    );
+    await writeExecutableStub(bin, "claude", scripts.claude, "claude");
+    await writeExecutableStub(bin, "codex", scripts.codex, "codex");
+    await writeExecutableStub(bin, "opencode", scripts.opencode, "opencode");
+    await writeExecutableStub(bin, "qwen", scripts.qwen, "qwen");
+    await writeExecutableStub(bin, "kimi", scripts.kimi, "kimi");
+
+    const shell = loginShellPath();
+    baseEnv = {
+      ...(process.platform === "win32" ? process.env : {}),
+      HOME: home,
+      USERPROFILE: home,
+      ZDOTDIR: home,
+      XDG_CONFIG_HOME: join(home, ".config"),
+      XDG_DATA_HOME: join(home, ".local", "share"),
+      INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(root, "mode"),
+      ...(shell ? { SHELL: shell } : {}),
+    };
+    await writeLoginProfile([bin]);
+    launcher = resetProcesses({
+      env: baseEnv,
+      ...(shell ? { shell } : {}),
+      refreshIntervalMs: 60_000,
+      clock: () => nowMs,
+    });
   });
 
   afterEach(async () => {
+    resetProcesses();
     await rm(root, { recursive: true, force: true });
   });
 
-  // protects=installed and status preflight run once per program across Claude Code, Codex, OpenCode, Qwen Code, and Kimi Code, and invalidating one program rechecks only that program; fails_when=repeated status calls spawn subprocesses or invalidation leaks across programs
+  // protects=installed and status preflight run once per program across Claude Code, Codex, OpenCode, Qwen Code, and Kimi Code using the real login-shell launcher, and invalidating one program rechecks only that program; fails_when=repeated status calls spawn subprocesses or invalidation leaks across programs
   it("runs preflight once for each of the five programs and rechecks only the invalidated one", async () => {
     const own = createOwnAi({
       conversations,
@@ -321,191 +389,195 @@ describe("createOwnAi preflight once across all five programs", () => {
       await expect(own.installed(client)).resolves.toBe(true);
       await expect(own.status(client)).resolves.toEqual({ kind: "ready" });
     }
-    expect(spawns.map((s) => `${s.program}:${s.args.join(" ")}`)).toEqual([
-      "claude:--version",
-      "claude:auth status",
-      "codex:--version",
-      "codex:login status",
-      "opencode:--version",
-      "opencode:acp",
-      "qwen:--version",
-      "qwen:--acp",
-      "kimi:--version",
-      "kimi:acp",
+    const firstPass = await readSpawns();
+    expect(firstPass.filter((s) => s.program === "claude").map((s) => s.args.join(" "))).toEqual([
+      "--version",
+      "auth status",
+    ]);
+    expect(firstPass.filter((s) => s.program === "codex").map((s) => s.args.join(" "))).toEqual([
+      "--version",
+      "login status",
+    ]);
+    expect(firstPass.filter((s) => s.program === "opencode").map((s) => s.args.join(" "))).toEqual([
+      "--version",
+      "acp",
+    ]);
+    expect(firstPass.filter((s) => s.program === "qwen").map((s) => s.args.join(" "))).toEqual([
+      "--version",
+      "--acp",
+    ]);
+    expect(firstPass.filter((s) => s.program === "kimi").map((s) => s.args.join(" "))).toEqual([
+      "--version",
+      "acp",
     ]);
 
-    spawns.length = 0;
+    // Repeat checks across all five programs: ZERO subprocess spawns and ZERO extra login shell reads!
+    await clearSpawns();
+    const readsBeforeRepeat = await profileReadCount();
     for (const client of clients) {
       await expect(own.installed(client)).resolves.toBe(true);
       await expect(own.status(client)).resolves.toEqual({ kind: "ready" });
     }
-    expect(spawns).toEqual([]);
+    expect(await readSpawns()).toEqual([]);
+    expect(await profileReadCount()).toBe(readsBeforeRepeat);
 
+    // Invalidating one program rechecks ONLY that program.
     own.invalidatePreflight?.("codex");
     for (const client of clients) {
       await expect(own.status(client)).resolves.toEqual({ kind: "ready" });
     }
-    expect(spawns.map((s) => `${s.program}:${s.args.join(" ")}`)).toEqual([
+    expect((await readSpawns()).map((s) => `${s.program}:${s.args.join(" ")}`)).toEqual([
       "codex:--version",
       "codex:login status",
     ]);
   });
 
-  // protects=a run failing with a sign-in failure invalidates preflight so the next status rechecks, while a plan-limit failure keeps preflight cached; fails_when=signed-out stays cached or plan-limit triggers extra preflight subprocesses
+  // protects=a signed-out run invalidates preflight while a plan-limit failure keeps cached preflight intact; fails_when=signed-out does not trigger recheck or plan-limit wipes preflight cache
   it("invalidates preflight after a signed-out run failure but keeps it after plan-limit", async () => {
     const own = createOwnAi({ conversations });
     await expect(own.status("claude-code")).resolves.toEqual({ kind: "ready" });
-    spawns.length = 0;
+    await clearSpawns();
 
-    process.env.FAKE_CLAUDE_FAIL = "rate_limit";
-    try {
-      const limited = await own.run({
+    const runCheck = () =>
+      own.run({
         client: "claude-code",
         server: DUMMY_SERVER,
-        tools: ["read_mind"],
-        instructions: "Check.",
-        prompt: "Check.",
-        signal: AbortSignal.timeout(10_000),
+        tools: ["search"],
+        instructions: "Test",
+        prompt: "Hi",
+        signal: new AbortController().signal,
       });
-      expect(limited).toEqual({ kind: "failed", reason: "plan-limit" });
-      spawns.length = 0;
-      await expect(own.status("claude-code")).resolves.toEqual({ kind: "ready" });
-      expect(spawns).toEqual([]);
 
-      process.env.FAKE_CLAUDE_FAIL = "authentication_failed";
-      const signedOut = await own.run({
-        client: "claude-code",
-        server: DUMMY_SERVER,
-        tools: ["read_mind"],
-        instructions: "Check.",
-        prompt: "Check.",
-        signal: AbortSignal.timeout(10_000),
-      });
-      expect(signedOut).toEqual({ kind: "failed", reason: "signed-out" });
-      spawns.length = 0;
-      await expect(own.status("claude-code")).resolves.toEqual({ kind: "ready" });
-      expect(spawns.map((s) => `${s.program}:${s.args.join(" ")}`)).toEqual([
-        "claude:--version",
-        "claude:auth status",
-      ]);
-    } finally {
-      delete process.env.FAKE_CLAUDE_FAIL;
-    }
+    // Rate limit (plan-limit) does NOT wipe preflight cache.
+    await writeFile(failFile, "rate_limit");
+    await expect(runCheck()).resolves.toEqual({ kind: "failed", reason: "plan-limit" });
+    await clearSpawns();
+    await expect(own.status("claude-code")).resolves.toEqual({ kind: "ready" });
+    expect(await readSpawns()).toEqual([]);
+
+    // Signed-out DOES invalidate preflight cache so the next status rechecks.
+    await writeFile(failFile, "authentication_failed");
+    await expect(runCheck()).resolves.toEqual({ kind: "failed", reason: "signed-out" });
+    await writeFile(failFile, "");
+    await clearSpawns();
+    await expect(own.status("claude-code")).resolves.toEqual({ kind: "ready" });
+    expect((await readSpawns()).map((s) => s.args.join(" "))).toEqual(["--version", "auth status"]);
   });
 
-  // protects=OpenCode permission inspection (`debug agents --standalone`) and version verification are cached across different Notes so opening a second Note spawns zero preflight subprocesses; fails_when=a second Note re-runs `opencode --version` or `opencode debug agents --standalone`
+  // protects=OpenCode skips redundant --version and reuses its compiled permission inspection across Notes until invalidated; fails_when=a second Note re-runs --version or debug agents --standalone
   it("reuses OpenCode version and permission inspection across different Notes until invalidated", async () => {
+    await writeFile(join(root, "mode"), "conv-read-only");
     const own = createOwnAi({
+      command: null,
+      codexCommand: null,
+      opencodeCommand: "opencode",
+      qwenCommand: null,
+      kimiCommand: null,
       conversations,
       acpScratchRoot: join(root, "acp-scratch"),
       acpToolsReadyMs: 50,
       acpToolsSettleMs: 10,
     });
+
     await expect(own.status("opencode")).resolves.toEqual({ kind: "ready" });
-    spawns.length = 0;
+    await clearSpawns();
 
     const runNote = (key: string) =>
       own.run({
         client: "opencode",
         server: DUMMY_SERVER,
         tools: "all",
-        instructions: "Reply briefly.",
-        prompt: "Hello",
-        conversation: { key, sessionId: `sid-${key}`, resume: false },
+        instructions: "Test",
+        prompt: "Hi",
+        conversation: { key, sessionId: `sess-${key}`, resume: false },
         own: { ask: async () => "deny" },
-        signal: AbortSignal.timeout(15_000),
+        signal: new AbortController().signal,
       });
 
     const first = await runNote("note-one");
     expect(first.kind).toBe("finished");
-    const firstArgs = spawns.map((s) => s.args.join(" "));
+    const firstArgs = (await readSpawns()).map((s) => s.args.join(" "));
     expect(firstArgs).not.toContain("--version");
     expect(firstArgs.filter((a) => a === "debug agents --standalone")).toHaveLength(1);
 
-    spawns.length = 0;
+    await clearSpawns();
     const second = await runNote("note-two");
     expect(second.kind).toBe("finished");
-    expect(spawns.map((s) => s.args.join(" "))).toEqual(["acp"]);
+    expect((await readSpawns()).map((s) => s.args.join(" "))).toEqual(["acp"]);
 
     own.invalidatePreflight?.("opencode");
-    spawns.length = 0;
+    await clearSpawns();
     await expect(own.status("opencode")).resolves.toEqual({ kind: "ready" });
-    expect(spawns.map((s) => s.args.join(" "))).toEqual(["--version", "acp"]);
+    expect((await readSpawns()).map((s) => s.args.join(" "))).toEqual(["--version", "acp"]);
   });
 
-  // protects=cached preflight keys to the launch environment and resolved executable stat identity so PATH precedence changes, in-place upgrades/downgrades, and removed binaries re-check immediately without spawning on unchanged calls; fails_when=stale cache hides a new PATH binary, an in-place replacement, or a removed binary
-  it("rechecks automatically on PATH change, in-place replacement, or binary removal (#4088 #3)", async () => {
+  // protects=the real login-shell launcher re-reads the login profile on app focus, after a launch failure, and at most once a minute otherwise, while in-place binary replacement and removal re-check immediately without spawning on unchanged calls; fails_when=a new binary placed first on login PATH is missed until restart, every ask spawns a login shell, or a replaced/removed binary stays cached
+  it("rechecks on login-profile PATH refresh (focus, 60s interval, failure), in-place replacement, and removal (#4088 #2/#3)", async () => {
     const ext = process.platform === "win32" ? ".cmd" : "";
     const origClaude = join(bin, `claude${ext}`);
     const earlierBin = join(root, "earlier-bin");
     await mkdir(earlierBin, { recursive: true });
-    const earlierClaude = join(earlierBin, `claude${ext}`);
-    const versionByCommand = new Map<string, string>([
-      [origClaude, "2.1.332 (Claude Code)"],
-      [earlierClaude, "2.0.1 (Claude Code)"],
-    ]);
-    const launchedCommands: { command: string; args: string[] }[] = [];
-    launch.mockImplementation(
-      async (
-        command: string,
-        args: string[],
-        options: { cwd?: string; env?: NodeJS.ProcessEnv },
-      ) => {
-        launchedCommands.push({ command, args: [...args] });
-        const version = versionByCommand.get(command) ?? "2.1.332 (Claude Code)";
-        const code = `
-          if (process.argv.includes("--version")) { console.log(${JSON.stringify(version)}); process.exit(0); }
-          if (process.argv[2] === "auth" && process.argv[3] === "status") { process.exit(0); }
-          process.exit(0);
-        `;
-        return spawnNode(process.execPath, ["-e", code, "--", ...args], {
-          cwd: options.cwd,
-          env: { ...process.env, HOME: shell.HOME, ...options.env },
-          detached: process.platform !== "win32",
-          stdio: ["pipe", "pipe", "pipe"],
-        });
-      },
+    const oldVersionScript = join(root, "claude-old.mjs");
+    await writeFile(
+      oldVersionScript,
+      `
+      if (process.argv.includes("--version")) { console.log("2.0.1 (Claude Code)"); process.exit(0); }
+      if (process.argv[2] === "auth" && process.argv[3] === "status") { process.exit(0); }
+      process.exit(0);
+    `,
+    );
+    const earlierClaude = await writeExecutableStub(
+      earlierBin,
+      "claude",
+      oldVersionScript,
+      "claude-earlier",
     );
 
     const own = createOwnAi({ conversations });
     await expect(own.status("claude-code")).resolves.toEqual({ kind: "ready" });
     expect(await own.preflightFresh?.("claude-code")).toBe(true);
-    launchedCommands.length = 0;
+    await clearSpawns();
+    const readsAfterWarm = await profileReadCount();
 
-    // 1. Unchanged env + unchanged binary: zero subprocesses!
+    // 1. Unchanged profile + unchanged binary within 60 s: zero subprocesses AND zero login-shell re-reads!
+    nowMs += 10_000;
     await expect(own.status("claude-code")).resolves.toEqual({ kind: "ready" });
     expect(await own.preflightFresh?.("claude-code")).toBe(true);
-    expect(launchedCommands).toEqual([]);
+    expect(await readSpawns()).toEqual([]);
+    expect(await profileReadCount()).toBe(readsAfterWarm);
 
-    // 2. Place a different executable earlier on PATH while leaving original present.
-    await writeFile(earlierClaude, "#!/bin/sh\n# earlier\n");
-    await chmod(earlierClaude, 0o755);
-    const savedPath = shell.PATH;
-    shell.PATH = `${earlierBin}${process.platform === "win32" ? ";" : ":"}${savedPath}`;
-    try {
-      expect(await own.preflightFresh?.("claude-code")).toBe(false);
-      await expect(own.status("claude-code")).resolves.toEqual({
-        kind: "too-old",
-        found: "2.0.1",
-        lowest: expect.any(String),
-      });
-      expect(
-        launchedCommands.some((s) => s.command === earlierClaude && s.args[0] === "--version"),
-      ).toBe(true);
-    } finally {
-      shell.PATH = savedPath;
-    }
+    // 2. Put a different executable FIRST on the login profile's PATH while leaving original present.
+    await writeLoginProfile([earlierBin, bin]);
+    // App comes to the front -> refreshEnvironment() re-reads the login profile!
+    await launcher.refreshEnvironment();
+    expect(await own.preflightFresh?.("claude-code")).toBe(false);
+    await expect(own.status("claude-code")).resolves.toEqual({
+      kind: "too-old",
+      found: "2.0.1",
+      lowest: expect.any(String),
+    });
+    expect(
+      (await readSpawns()).some((s) => s.executable === earlierClaude && s.args[0] === "--version"),
+    ).toBe(true);
 
-    // Re-warm on original PATH.
+    // 3. Revert login profile to original PATH and advance clock >= 60 s (periodic refresh without focus).
+    await writeLoginProfile([bin]);
+    nowMs += 61_000;
     await expect(own.status("claude-code")).resolves.toEqual({ kind: "ready" });
     expect(await own.preflightFresh?.("claude-code")).toBe(true);
-    launchedCommands.length = 0;
+    await clearSpawns();
 
-    // 3. Replace the cached binary in place with an older version (different size/mtime).
+    // 4. Replace the cached binary in place with an older version (different size/mtime): re-checks immediately!
     const origBody = await readFile(origClaude, "utf8");
-    versionByCommand.set(origClaude, "2.0.0 (Claude Code)");
-    await writeFile(origClaude, `${origBody}# replaced in place with a different byte size\n`);
-    await chmod(origClaude, 0o755);
+    const replacedScript = join(root, "claude-replaced.mjs");
+    await writeFile(
+      replacedScript,
+      `
+      if (process.argv.includes("--version")) { console.log("2.0.0 (Claude Code)"); process.exit(0); }
+      process.exit(0);
+    `,
+    );
+    await writeExecutableStub(bin, "claude", replacedScript, "claude-replaced");
     expect(await own.preflightFresh?.("claude-code")).toBe(false);
     await expect(own.status("claude-code")).resolves.toEqual({
       kind: "too-old",
@@ -513,16 +585,15 @@ describe("createOwnAi preflight once across all five programs", () => {
       lowest: expect.any(String),
     });
 
-    // 4. Restore original binary, re-warm, then remove it: preflightFresh/installed/status/run report missing immediately!
-    versionByCommand.set(origClaude, "2.1.332 (Claude Code)");
+    // 5. Restore original binary, re-warm, then remove it: reports missing immediately with ZERO spawns!
     await writeFile(origClaude, origBody);
-    await chmod(origClaude, 0o755);
+    if (process.platform !== "win32") await chmod(origClaude, 0o755);
     await expect(own.status("claude-code")).resolves.toEqual({ kind: "ready" });
-    launchedCommands.length = 0;
+    await clearSpawns();
     await rm(origClaude, { force: true });
     expect(await own.preflightFresh?.("claude-code")).toBe(false);
     await expect(own.installed("claude-code")).resolves.toBe(false);
     await expect(own.status("claude-code")).resolves.toEqual({ kind: "missing" });
-    expect(launchedCommands).toEqual([]);
+    expect(await readSpawns()).toEqual([]);
   });
 });

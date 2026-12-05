@@ -54,6 +54,7 @@ import type { FakeTranscriberOptions } from "../core/transcription/fake";
 import { SHOW_AGENT_CONNECTION } from "../shared/agentConnection";
 import type { AnalysisJob } from "../shared/analysis";
 import { PLOT_FONT } from "../shared/analysisWindow";
+import { processes as agentProcesses } from "./agentCommand";
 import { agentLauncher } from "./agentLauncher";
 import { appFolders } from "./agentPlaces";
 import { createAgentSkillFiles } from "./agentSkillFiles";
@@ -244,6 +245,12 @@ const loginShellProcesses = createLoginShellProcesses({
   reportError: (error) =>
     console.warn("Couldn't read the login shell's environment; using the app's own.", error),
 });
+
+/** Re-reads the login-shell PATH when the app returns to the front so newly installed CLIs are picked up. */
+export function refreshLoginShellEnvironments(): void {
+  void loginShellProcesses.refreshEnvironment();
+  void agentProcesses.refreshEnvironment();
+}
 
 /**
  * In a packaged Linux app, sandbox-runtime's seccomp helper outside app.asar

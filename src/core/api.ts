@@ -17101,6 +17101,12 @@ export interface CoreApi {
   openAgentInstallAgain(pairingId: string): Promise<void>;
   /** The agents the User can ask about this Note now, or about none (null): the one connected or used last first (#3373). */
   listAgentsToAsk(mindId: string | null, documentId?: string): Promise<AgentPairing[]>;
+  /**
+   * The command-line AIs that can run in this Note's conversation inside IncarnaMind (or in any
+   * Note when `mindId` is null), ordered the same way as `askInNote` (switched-on programs first,
+   * unticked programs excluded).
+   */
+  listNoteAgents(mindId: string | null): Promise<AgentPairing[]>;
   /** With no Organize model, the connected agents that can read the whole target the User chose. */
   agentsForOrganize(target: OrganizeTarget): Promise<OrganizeAgents>;
   /**
@@ -18139,6 +18145,7 @@ const methods: Record<CoreApiMethod, true> = {
   openAgentInstallAgain: true,
   agentsForOrganize: true,
   listAgentsToAsk: true,
+  listNoteAgents: true,
   askAgent: true,
   frontAgent: true,
   checkWithOwnAi: true,

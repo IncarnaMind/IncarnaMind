@@ -10751,6 +10751,10 @@ export function createCore(adapters: CoreAdapters): Core {
       invalidateClientPreflight(client);
       if (newlyConnected) recordAiConnected(client);
       await dataFlowsChanged();
+      if (!enabled) {
+        const clientPairings = next.pairings.filter((each) => each.client === client);
+        await Promise.all(clientPairings.map((each) => ownAiConversations.stopPairing(each.id)));
+      }
       return next;
     },
     connectAgent: async (input) => {
@@ -10821,9 +10825,11 @@ export function createCore(adapters: CoreAdapters): Core {
         : available;
     },
     listAgentsToAsk: async (mindId, documentId) =>
-      agents.askable(typeof mindId === "string" && mindId !== "" ? mindId : null, documentId, {
-        includeTickedOnly: true,
-      }),
+      agents.askable(typeof mindId === "string" && mindId !== "" ? mindId : null, documentId),
+    listNoteAgents: async (mindId) =>
+      ownAiConversations.hostedCandidates(
+        typeof mindId === "string" && mindId !== "" ? mindId : null,
+      ),
     askAgent: (input) => agentAsk.ask(input),
     checkWithOwnAi(mindId, pairingId) {
       if (
@@ -10953,7 +10959,7 @@ export function createCore(adapters: CoreAdapters): Core {
       ) {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       }
-      const { models, ...rest } = ownAiConversations.models(mindId, conversationId);
+      const { models, ...rest } = await ownAiConversations.models(mindId, conversationId);
       return { models: [...models], ...rest };
     },
     chooseNoteMode: async (mindId, conversationId, mode) => {

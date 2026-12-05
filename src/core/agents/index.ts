@@ -690,7 +690,7 @@ export function createAgents(options: AgentsOptions) {
     const allowed = hosted
       ? options.consent.allows("hosted-agents", service) ||
         (enabled() && options.consent.status("agents", service) === "accepted")
-      : options.consent.status("agents", service) === "accepted";
+      : !tickedOnly.has(pairing.id) && options.consent.status("agents", service) === "accepted";
     if (!allowed) {
       throw refusal("consent");
     }
@@ -1284,7 +1284,7 @@ export function createAgents(options: AgentsOptions) {
     askable(
       mindId: string | null,
       documentId?: string,
-      askableOptions?: { hosted?: boolean; includeTickedOnly?: boolean },
+      askableOptions?: { hosted?: boolean },
     ): AgentPairing[] {
       if (listenProblem !== null) return [];
       const mind =
@@ -1295,13 +1295,11 @@ export function createAgents(options: AgentsOptions) {
           ? pairing.lastUsedAt
           : pairing.createdAt;
       const hosted = askableOptions?.hosted === true;
-      const includeTickedOnly = askableOptions?.includeTickedOnly === true;
       return livePairings()
         .reverse()
         .filter((pairing) => {
           try {
-            const forHosted = hosted || (includeTickedOnly && tickedOnly.has(pairing.id));
-            const admitted = admissible(pairing.id, undefined, forHosted);
+            const admitted = admissible(pairing.id, undefined, hosted);
             const deps = lendingIn(admitted, mindId);
             const reached = reachedFolders(deps, admitted);
             if (mind && !pairingReaches(deps, admitted, mind, reached)) return false;
@@ -1502,11 +1500,6 @@ export function createAgents(options: AgentsOptions) {
           }
           for (const pairing of existing) {
             options.consent.revoke("hosted-agents", serviceOf(pairing).id);
-          }
-          for (const pairing of existing) {
-            if (tickedOnly.has(pairing.id)) {
-              await disconnectPairing(pairing.id, { keepConversations: true });
-            }
           }
           await syncListening();
           changed();

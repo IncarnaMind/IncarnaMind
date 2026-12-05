@@ -29,7 +29,12 @@ async function exists(path: string): Promise<boolean> {
 }
 
 function fakeRunner() {
-  const runs: { client: OwnAiClient; prompt: string; serverEnv: Record<string, string> }[] = [];
+  const runs: {
+    client: OwnAiClient;
+    prompt: string;
+    listModels?: boolean;
+    serverEnv: Record<string, string>;
+  }[] = [];
   const purges: string[] = [];
   const installedByClient = new Map<OwnAiClient, boolean>();
   const freshByClient = new Map<OwnAiClient, boolean>();
@@ -48,6 +53,7 @@ function fakeRunner() {
       runs.push({
         client: request.client,
         prompt: request.prompt,
+        ...(request.listModels !== undefined && { listModels: request.listModels }),
         serverEnv: { ...request.server.env },
       });
       if (onRun) return onRun(request);
@@ -65,6 +71,9 @@ function fakeRunner() {
     setInstalled: (client: OwnAiClient, installed: boolean) => {
       installedByClient.set(client, installed);
       freshByClient.set(client, installed);
+    },
+    setFresh: (client: OwnAiClient, fresh: boolean) => {
+      freshByClient.set(client, fresh);
     },
     setOnRun: (fn: typeof onRun) => {
       onRun = fn;
@@ -123,7 +132,7 @@ async function setupEnv() {
       .toBeGreaterThanOrEqual(count);
   };
 
-  return { core, home, commands, folder, note, run, turns, consentAsked, waitForTurns };
+  return { core, home, commands, doc, folder, note, run, turns, consentAsked, waitForTurns };
 }
 
 describe("PATH + login-shell PATH presence discovery (Orca model)", () => {
@@ -193,10 +202,11 @@ describe("tick to use, nothing installed, and optional external setup", () => {
     expect(await readFile(claudeSettings, "utf8")).toBe(CLAUDE_SETTINGS_BEFORE);
     expect(await exists(skillFile)).toBe(false);
 
-    // 3. Untick Claude Code: revokes consent and removes internal-only pairing; next ask does not run.
+    // 3. Untick Claude Code: revokes hosted consent while keeping its pairing id intact; next ask does not run.
+    const claudePairingId = ticked.pairings[0]?.id ?? "";
     const unticked = await core.setOwnAiProgram("claude-code", false);
     expect(unticked.hostedEnabled).toEqual([]);
-    expect(unticked.pairings).toEqual([]);
+    expect(unticked.pairings.map((p) => p.id)).toEqual([claudePairingId]);
     expect(await core.askInNote({ mindId: note.id, words: "After untick" })).toEqual({
       kind: "link",
     });
@@ -207,8 +217,9 @@ describe("tick to use, nothing installed, and optional external setup", () => {
     // 4. Tick Codex: zero files written, runs Note conversation with zero extra consent dialog.
     const codexTicked = await core.setOwnAiProgram("codex", true);
     expect(codexTicked.hostedEnabled).toEqual(["codex"]);
-    const codexPairingId = codexTicked.pairings[0]?.id ?? "";
-    expect(codexTicked.tickedOnly).toEqual([codexPairingId]);
+    const codexPairingId = codexTicked.pairings.find((p) => p.client === "codex")?.id ?? "";
+    expect(codexPairingId).not.toBe("");
+    expect(codexTicked.tickedOnly).toContain(codexPairingId);
     expect(await readFile(codexSettings, "utf8")).toBe(CODEX_SETTINGS_BEFORE);
     expect(await exists(skillFile)).toBe(false);
 
@@ -230,14 +241,14 @@ describe("tick to use, nothing installed, and optional external setup", () => {
     expect(await readFile(codexSettings, "utf8")).toContain("[mcp_servers.incarnamind]");
     expect(await exists(skillFile)).toBe(true);
     const afterSetUp = await core.getAgents();
-    expect(afterSetUp.tickedOnly).toEqual([]);
+    expect(afterSetUp.tickedOnly).not.toContain(codexPairingId);
     expect(afterSetUp.hostedEnabled).toEqual(["codex"]);
 
     await core.undoAgentSetup(codexPairingId);
     expect(await readFile(codexSettings, "utf8")).toBe(CODEX_SETTINGS_BEFORE);
     expect(await exists(skillFile)).toBe(false);
     const afterUndo = await core.getAgents();
-    expect(afterUndo.tickedOnly).toEqual([codexPairingId]);
+    expect(afterUndo.tickedOnly).toContain(codexPairingId);
     expect(afterUndo.hostedEnabled).toEqual(["codex"]);
 
     // 6. Set up externally again, then untick: untick revokes hosted consent ONLY, leaving external files intact.
@@ -247,18 +258,18 @@ describe("tick to use, nothing installed, and optional external setup", () => {
 
     const afterExternalUntick = await core.setOwnAiProgram("codex", false);
     expect(afterExternalUntick.hostedEnabled).toEqual([]);
-    expect(afterExternalUntick.pairings.map((p) => p.id)).toEqual([codexPairingId]);
+    expect(afterExternalUntick.pairings.map((p) => p.id)).toContain(codexPairingId);
     expect(await readFile(codexSettings, "utf8")).toContain("[mcp_servers.incarnamind]");
     expect(await exists(skillFile)).toBe(true);
     expect(await core.askInNote({ mindId: note.id, words: "Blocked after untick" })).toEqual({
       kind: "link",
     });
 
-    // 7. Optional step's own Disconnect removes config entry, Skill, and pairing as before.
+    // 7. Optional step's own Disconnect removes config entry, Skill, and Codex pairing as before.
     await core.disconnectAgent(codexPairingId);
     expect(await readFile(codexSettings, "utf8")).toBe(CODEX_SETTINGS_BEFORE);
     expect(await exists(skillFile)).toBe(false);
-    expect((await core.getAgents()).pairings).toEqual([]);
+    expect((await core.getAgents()).pairings.find((p) => p.id === codexPairingId)).toBeUndefined();
   });
 
   // protects=ticking a program grants hosted Note use only and never reauthorizes a revoked external agents consent; external tokens remain refused while Note asks succeed; fails_when=setOwnAiProgram flips revoked agents consent back to accepted, admits a revoked external token, or fails to run Notes
@@ -495,5 +506,131 @@ describe("tick to use, nothing installed, and optional external setup", () => {
     expect(controls.models.map((each) => each.value)).toEqual(["sonnet"]);
     expect(controls.mode).toBe("auto");
     expect(controls.chosen).toBe(true);
+    // Hosted Note list puts Claude Code first and excludes unticked Codex.
+    const noteCandidates = await core.listNoteAgents(note.id);
+    expect(noteCandidates.map((each) => each.client)).toEqual(["claude-code"]);
+  });
+
+  // protects=unticking a tick-only Codex preserves its pairing id, keeps saved conversations attributed to Codex and readable while unticked, and re-ticking reuses the same id so follow-ups resume cleanly; fails_when=untick deletes the pairing, conversations fall back to Claude Code, or follow-up returns link after re-tick
+  it("keeps tick-only Codex pairing identity, history attribution, and follow-up continuity across untick and re-tick (#4088 re-review #1)", async () => {
+    const { core, note, run, waitForTurns } = await setupEnv();
+    const ticked = await core.setOwnAiProgram("codex", true);
+    const codexId = ticked.pairings.find((p) => p.client === "codex")?.id ?? "";
+    expect(codexId).not.toBe("");
+
+    const first = await core.askInNote({ mindId: note.id, words: "First Codex turn" });
+    expect(first.kind).toBe("started");
+    if (first.kind !== "started") throw new Error("Expected started");
+    await waitForTurns(1);
+
+    // Untick Codex: pairing stays with the same id; history stays visible, readable, and attributed to Codex!
+    const unticked = await core.setOwnAiProgram("codex", false);
+    expect(unticked.hostedEnabled).toEqual([]);
+    expect(unticked.pairings.find((p) => p.id === codexId)?.client).toBe("codex");
+    const historyWhileUnticked = await core.noteConversations();
+    expect(historyWhileUnticked).toHaveLength(1);
+    expect(historyWhileUnticked[0]).toMatchObject({
+      id: first.conversationId,
+      pairingId: codexId,
+      client: "codex",
+    });
+    expect(historyWhileUnticked[0]?.agent).not.toBe("Claude Code");
+    const turnsWhileUnticked = await core.noteConversation(first.conversationId);
+    expect(turnsWhileUnticked).toHaveLength(1);
+    expect(turnsWhileUnticked[0]?.request).toBe("First Codex turn");
+
+    // Re-tick Codex: reuses the EXACT same pairing id and follow-up in that conversation resumes!
+    const reticked = await core.setOwnAiProgram("codex", true);
+    expect(reticked.pairings.filter((p) => p.client === "codex").map((p) => p.id)).toEqual([
+      codexId,
+    ]);
+    const followUp = await core.askInNote({
+      mindId: note.id,
+      conversationId: first.conversationId,
+      words: "Follow-up after re-tick",
+    });
+    expect(followUp.kind).toBe("started");
+    await waitForTurns(2);
+    expect(run.runs[1]?.client).toBe("codex");
+  });
+
+  // protects=replacing a warm program drops both its cached preflight check and cached model list so old models are never offered or sent to the new binary; fails_when=replaced binary keeps stale cached models or skips listModels
+  it("drops cached model choices together with cached preflight when a program binary changes (#4088 re-review #2)", async () => {
+    const { core, note, run, waitForTurns } = await setupEnv();
+    let binaryVersion: "old" | "new" = "old";
+    run.setOnRun(async (request) => {
+      if (request.listModels) {
+        request.progress?.({
+          kind: "models",
+          models:
+            binaryVersion === "old"
+              ? [
+                  {
+                    value: "old-model",
+                    resolvedModel: "old-model",
+                    displayName: "Old",
+                    description: "",
+                  },
+                ]
+              : [
+                  {
+                    value: "new-model",
+                    resolvedModel: "new-model",
+                    displayName: "New",
+                    description: "",
+                  },
+                ],
+        });
+      }
+      return { kind: "finished", reply: `Answered by ${binaryVersion}.` };
+    });
+    await core.setOwnAiProgram("claude-code", true);
+
+    const first = await core.askInNote({ mindId: note.id, words: "Warm models" });
+    expect(first.kind).toBe("started");
+    await waitForTurns(1);
+    expect((await core.noteModels(note.id)).models.map((m) => m.value)).toEqual(["old-model"]);
+
+    // Binary is replaced on disk: preflightFresh returns false -> cached models MUST drop at once!
+    binaryVersion = "new";
+    run.setFresh("claude-code", false);
+    expect((await core.noteModels(note.id)).models).toEqual([]);
+    await expect(
+      core.askInNote({ mindId: note.id, words: "Stale model ask", model: "old-model" }),
+    ).rejects.toThrow();
+
+    // Next normal ask re-lists models from the new binary!
+    run.setFresh("claude-code", true);
+    const second = await core.askInNote({ mindId: note.id, words: "Ask new binary" });
+    expect(second.kind).toBe("started");
+    await waitForTurns(2);
+    expect(run.runs[1]?.listModels).toBe(true);
+    expect((await core.noteModels(note.id)).models.map((m) => m.value)).toEqual(["new-model"]);
+  });
+
+  // protects=hosted-only (ticked-only) pairings appear in the Note candidate list (listNoteAgents) and NEVER in the outside handoff list (listAgentsToAsk) or Document Ask, matching askAgent's refusal; fails_when=Document Ask offers a ticked-only Kimi pairing or listNoteAgents omits it
+  it("keeps hosted-only pairings out of outside-agent and Document Ask lists while offering them for Notes (#4088 re-review #4)", async () => {
+    const { core, doc, note, run, waitForTurns } = await setupEnv();
+    const ticked = await core.setOwnAiProgram("kimi-code", true);
+    const kimiId = ticked.pairings.find((p) => p.client === "kimi-code")?.id ?? "";
+    expect(kimiId).not.toBe("");
+
+    // Outside handoff lists (Note outside Ask and Document Ask) must NOT offer hosted-only Kimi.
+    expect(await core.listAgentsToAsk(note.id)).toEqual([]);
+    expect(await core.listAgentsToAsk(null, doc.id)).toEqual([]);
+    await expect(
+      core.askAgent({
+        pairingId: kimiId,
+        mindId: note.id,
+        ask: { kind: "question", text: "Outside handoff" },
+      }),
+    ).rejects.toThrow();
+
+    // Hosted Note list offers Kimi and Note asks run Kimi.
+    expect((await core.listNoteAgents(note.id)).map((p) => p.id)).toEqual([kimiId]);
+    const asked = await core.askInNote({ mindId: note.id, words: "Ask Kimi in Note" });
+    expect(asked.kind).toBe("started");
+    await waitForTurns(1);
+    expect(run.runs[0]?.client).toBe("kimi-code");
   });
 });

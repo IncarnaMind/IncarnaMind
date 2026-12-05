@@ -26,10 +26,10 @@ import type {
 import { NODE_CHARACTER, proposalRequestOf } from "../../shared/proposals";
 import { runnerName } from "./askedAgent";
 import {
-  agentsToAsk,
   askFirstAgent,
+  noteAgentsNow,
   ownAiRunsHereNow,
-  useAgentsToAsk,
+  useNoteAgents,
   useOwnAiRunsHere,
 } from "./askYourAi";
 import type { ChangedMind } from "./changedMinds";
@@ -344,7 +344,7 @@ export const turnApplied = (turnId: string): Promise<void> =>
 /** The background-runnable connected AI that can read `mindId`, or null. */
 export function useBackgroundAgent(mindId: string): AgentPairing | null {
   const hidden = useHiddenForOwnAi();
-  const agents = useAgentsToAsk(mindId);
+  const agents = useNoteAgents(mindId);
   const runsHere = useOwnAiRunsHere();
   if (!hidden) return null;
   return agents.find((each) => runsInBackground(each, runsHere)) ?? null;
@@ -353,7 +353,7 @@ export function useBackgroundAgent(mindId: string): AgentPairing | null {
 export function backgroundAgentNow(mindId: string): AgentPairing | null {
   if (!hiddenForOwnAiNow()) return null;
   const runsHere = ownAiRunsHereNow();
-  return agentsToAsk(mindId).find((each) => runsInBackground(each, runsHere)) ?? null;
+  return noteAgentsNow(mindId).find((each) => runsInBackground(each, runsHere)) ?? null;
 }
 
 /** What a Note's conversation calls the agent that runs it: Codex on a connection still named as listed. */
@@ -361,7 +361,7 @@ const nameIn = (pairing: AgentPairing) => runnerName({ agent: pairing, backgroun
 
 /** The name of the agent the Note's input runs on, or "" when none can run here. */
 export function useNoteAgentName(mindId: string): string {
-  const agents = useAgentsToAsk(mindId);
+  const agents = useNoteAgents(mindId);
   const runsHere = useOwnAiRunsHere();
   const agent = agents.find((each) => runsInBackground(each, runsHere));
   return agent ? nameIn(agent) : "";
@@ -409,7 +409,7 @@ const putPending = (key: string, ask: NoteAsk | null) =>
   });
 
 const nameOf = (mindId: string, pairingId: string) => {
-  const pairing = agentsToAsk(mindId).find((each) => each.id === pairingId);
+  const pairing = noteAgentsNow(mindId).find((each) => each.id === pairingId);
   if (pairing) return nameIn(pairing);
   return (
     useNoteConversations.getState().list.find((each) => each.pairingId === pairingId)?.agent ??

@@ -33,12 +33,18 @@ const sameAsHeld = <T>(held: T, read: T): T =>
 
 const useAskable = create<{
   byMind: Readonly<Record<string, readonly AgentPairing[]>>;
+  /** Hosted Note candidates by mindId ("" for any Note), ordered like `askInNote`. */
+  noteByMind: Readonly<Record<string, readonly AgentPairing[]>>;
+  /** True once `core.listNoteAgents` has answered with an array (false on partial test proxies). */
+  noteAgentsKnown: boolean;
   /** The User's own command-line AIs that can run here in the background, as last read. */
   runsHere: readonly string[];
   /** True once `ownAiRunsHere()` has resolved at least once in this window. */
   runsHereRead: boolean;
 }>()(() => ({
   byMind: {},
+  noteByMind: {},
+  noteAgentsKnown: false,
   runsHere: NO_CLIENTS,
   runsHereRead: false,
 }));
@@ -47,6 +53,14 @@ const putAgents = (key: string, agents: readonly AgentPairing[]) =>
   useAskable.setState((held) => {
     const kept = sameAsHeld(held.byMind[key] ?? NONE, agents);
     return kept === held.byMind[key] ? held : { byMind: { ...held.byMind, [key]: kept } };
+  });
+
+const putNoteAgents = (key: string, agents: readonly AgentPairing[]) =>
+  useAskable.setState((held) => {
+    const kept = sameAsHeld(held.noteByMind[key] ?? NONE, agents);
+    return kept === held.noteByMind[key] && held.noteAgentsKnown
+      ? held
+      : { noteByMind: { ...held.noteByMind, [key]: kept }, noteAgentsKnown: true };
   });
 
 const putRunsHere = (runsHere: readonly string[]) =>
@@ -61,16 +75,28 @@ const putAgentsAndRunsHere = (
   key: string,
   agents: readonly AgentPairing[],
   runsHere: readonly string[],
+  noteAgents?: readonly AgentPairing[],
 ) =>
   useAskable.setState((held) => {
     const kept = sameAsHeld(held.byMind[key] ?? NONE, agents);
     const keptRuns = sameAsHeld(held.runsHere, runsHere);
+    const hasNote = Array.isArray(noteAgents);
+    const keptNote = hasNote ? sameAsHeld(held.noteByMind[key] ?? NONE, noteAgents) : undefined;
     return {
       byMind: kept === held.byMind[key] ? held.byMind : { ...held.byMind, [key]: kept },
+      ...(keptNote !== undefined && {
+        noteByMind:
+          keptNote === held.noteByMind[key]
+            ? held.noteByMind
+            : { ...held.noteByMind, [key]: keptNote },
+        noteAgentsKnown: true,
+      }),
       runsHere: keptRuns,
       runsHereRead: true,
     };
   });
+
+const hasNoteAgentsApi = () => typeof core.listNoteAgents === "function";
 
 let pendingRunsHere: Promise<readonly string[]> | null = null;
 const readRunsHere = (): Promise<readonly string[]> => {
@@ -88,8 +114,12 @@ const readRunsHere = (): Promise<readonly string[]> => {
 /** Seeds all connected agents at window startup without waiting on `ownAiRunsHere` (#1741). */
 export async function loadConnectedAgents(): Promise<void> {
   try {
-    const agents = await core.listAgentsToAsk(null);
+    const [agents, noteAgents] = await Promise.all([
+      core.listAgentsToAsk(null),
+      hasNoteAgentsApi() ? core.listNoteAgents(null) : Promise.resolve(undefined),
+    ]);
     if (Array.isArray(agents)) putAgents("", agents);
+    if (Array.isArray(noteAgents)) putNoteAgents("", noteAgents);
   } catch (error) {
     useAppStore.getState().reportError(error);
   }
@@ -112,15 +142,21 @@ export async function preloadAgentsToAsk(
   documentId?: string,
 ): Promise<void> {
   try {
-    const agents = await core.listAgentsToAsk(mindId, documentId);
+    const readHosted = documentId === undefined && hasNoteAgentsApi();
+    const [agents, noteAgents] = await Promise.all([
+      core.listAgentsToAsk(mindId, documentId),
+      readHosted ? core.listNoteAgents(mindId) : Promise.resolve(undefined),
+    ]);
     if (!Array.isArray(agents)) return;
     const key = keyOf(mindId, documentId);
-    if (agents.length === 0 || useAskable.getState().runsHereRead) {
+    const anyFound = agents.length > 0 || (noteAgents?.length ?? 0) > 0;
+    if (!anyFound || useAskable.getState().runsHereRead) {
       putAgents(key, agents);
+      if (Array.isArray(noteAgents)) putNoteAgents(key, noteAgents);
       return;
     }
     const runsHere = await readRunsHere();
-    if (Array.isArray(runsHere)) putAgentsAndRunsHere(key, agents, runsHere);
+    if (Array.isArray(runsHere)) putAgentsAndRunsHere(key, agents, runsHere, noteAgents);
   } catch (error) {
     useAppStore.getState().reportError(error);
   }
@@ -130,7 +166,7 @@ export async function preloadAgentsToAsk(
 export const ownAiRunsHereNow = (): readonly string[] => useAskable.getState().runsHere;
 export const useOwnAiRunsHere = (): readonly string[] => useAskable((state) => state.runsHere);
 
-/** The agents the User can ask about `mindId` now, as last read, the one connected or used last first. */
+/** The outside agents the User can hand a request about `mindId` or `documentId` to, newest first. */
 export const agentsToAsk = (mindId: string | null, documentId?: string): readonly AgentPairing[] =>
   useAskable.getState().byMind[keyOf(mindId, documentId)] ?? NONE;
 
@@ -153,6 +189,33 @@ export const useAgentsToAskRead = (
     return state.byMind[""]?.length === 0 ? NONE : null;
   });
 
+/** The hosted Note candidates for `mindId`, ordered identically to `askInNote` (switched-on first). */
+export const noteAgentsNow = (mindId: string | null): readonly AgentPairing[] => {
+  const state = useAskable.getState();
+  const key = keyOf(mindId);
+  return state.noteByMind[key] ?? (state.noteAgentsKnown ? NONE : (state.byMind[key] ?? NONE));
+};
+
+export const useNoteAgents = (mindId: string | null): readonly AgentPairing[] =>
+  useAskable((state) => {
+    const key = keyOf(mindId);
+    return state.noteByMind[key] ?? (state.noteAgentsKnown ? NONE : (state.byMind[key] ?? NONE));
+  });
+
+/** As `useNoteAgents`, and null until first read. */
+export const useNoteAgentsRead = (mindId: string | null): readonly AgentPairing[] | null =>
+  useAskable((state) => {
+    const key = keyOf(mindId);
+    const known = state.noteByMind[key];
+    if (known !== undefined) return known;
+    if (!state.noteAgentsKnown) {
+      const fallback = state.byMind[key];
+      if (fallback !== undefined) return fallback;
+      return state.byMind[""]?.length === 0 ? NONE : null;
+    }
+    return state.noteByMind[""]?.length === 0 ? NONE : null;
+  });
+
 /**
  * Reads the agents for `mindId` while it is shown, and again as agents change and as the Note
  * or the Folders around it move or gain a wall, which change what an agent reads (#3394), so a
@@ -168,6 +231,7 @@ export function useReadAgentsToAsk(mindId: string | null, documentId?: string): 
     const read = () => {
       const reportError = useAppStore.getState().reportError;
       const key = keyOf(mindId, documentId);
+      const readHosted = documentId === undefined && hasNoteAgentsApi();
       // Read with the agents, as a Note opens: their command line may have been installed since.
       // Only hold `byMind` behind `ownAiRunsHere` on the first unread check when an agent can read
       // this Note (so the Ask pill never flashes before the Note's own input); once `runsHere` is
@@ -178,6 +242,11 @@ export function useReadAgentsToAsk(mindId: string | null, documentId?: string): 
         core.listAgentsToAsk(mindId, documentId).then((agents) => {
           if (current) putAgents(key, agents);
         }, reportError);
+        if (readHosted) {
+          core.listNoteAgents(mindId).then((noteAgents) => {
+            if (current && Array.isArray(noteAgents)) putNoteAgents(key, noteAgents);
+          }, reportError);
+        }
         runs.then((runsHere) => {
           if (current) putRunsHere(runsHere);
         }, reportError);
@@ -186,7 +255,7 @@ export function useReadAgentsToAsk(mindId: string | null, documentId?: string): 
       let listFailed = false;
       const list = core.listAgentsToAsk(mindId, documentId).then(
         (agents) => {
-          if (current && agents.length === 0) putAgents(key, agents);
+          if (current && agents.length === 0 && !readHosted) putAgents(key, agents);
           return agents;
         },
         (error: unknown) => {
@@ -195,9 +264,15 @@ export function useReadAgentsToAsk(mindId: string | null, documentId?: string): 
           throw error;
         },
       );
-      Promise.all([list, runs]).then(
-        ([agents, runsHere]) => {
-          if (current) putAgentsAndRunsHere(key, agents, runsHere);
+      const noteList = readHosted
+        ? core.listNoteAgents(mindId).catch((error: unknown) => {
+            if (current) reportError(error);
+            return NONE;
+          })
+        : Promise.resolve(undefined);
+      Promise.all([list, noteList, runs]).then(
+        ([agents, noteAgents, runsHere]) => {
+          if (current) putAgentsAndRunsHere(key, agents, runsHere, noteAgents);
         },
         (error: unknown) => {
           if (current && !listFailed) reportError(error);

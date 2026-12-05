@@ -219,8 +219,8 @@ const isAllowedProgressStep = (step: OwnAiProgress): boolean => {
 export interface OwnAiConversationsOptions {
   runner: OwnAiRunner | undefined;
   db: Database;
-  /** The agents the User can ask about this Note now, the one connected or used last first. */
-  askable(mindId: string): AgentPairing[];
+  /** The agents the User can ask about this Note now (or about any Note when null), newest first. */
+  askable(mindId: string | null): AgentPairing[];
   /** Whether a pairing's hosted Note switch is currently on (full hosted-agents consent accepted). */
   isHostedEnabled?(pairing: AgentPairing): boolean;
   /** Whether a pairing's hosted-agents consent was explicitly revoked/declined. */
@@ -667,9 +667,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     if (client !== undefined) {
       preflightReady.delete(client);
       modelsChecked.delete(client);
+      listed.delete(client);
     } else {
       preflightReady.clear();
       modelsChecked.clear();
+      listed.clear();
     }
     options.runner?.invalidatePreflight?.(client);
   };
@@ -749,17 +751,22 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     return numbering;
   };
   let checkRunSeq = 0;
-  const defaultPairing = (askable: readonly AgentPairing[]): AgentPairing | undefined => {
+  const hostedCandidates = (askable: readonly AgentPairing[]): AgentPairing[] => {
     const eligible = askable.filter((each) => canRun(each));
-    if (options.isHostedEnabled) {
-      const enabledMatch = eligible.find((each) => options.isHostedEnabled?.(each) === true);
-      if (enabledMatch) return enabledMatch;
-    }
-    if (options.isHostedTakenBack) {
-      return eligible.find((each) => options.isHostedTakenBack?.(each) !== true);
-    }
-    return eligible[0];
+    const enabledList = options.isHostedEnabled
+      ? eligible.filter((each) => options.isHostedEnabled?.(each) === true)
+      : [];
+    const enabledIds = new Set(enabledList.map((each) => each.id));
+    const rest = eligible.filter(
+      (each) =>
+        !enabledIds.has(each.id) &&
+        options.isHostedTakenBack?.(each) !== true &&
+        options.isTickedOnly?.(each) !== true,
+    );
+    return [...enabledList, ...rest];
   };
+  const defaultPairing = (askable: readonly AgentPairing[]): AgentPairing | undefined =>
+    hostedCandidates(askable)[0];
   /** By conversation, oldest first: the messages sent while one of its requests ran (#3765). */
   const held = new Map<string, Held[]>();
   /** By turn, until it ends: the window that asked, while it is open (#3901). */
@@ -1392,7 +1399,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         : defaultPairing(askable);
     const client = pairing && clientOf(pairing);
     if (!runner || !pairing || !client) return { kind: "link" };
-    if (model !== undefined && !offers(client, model)) {
+    if (model !== undefined && !preflightReady.has(client) && !offers(client, model)) {
       throw new InvalidInputError({ key: "error.agent.askRequest" });
     }
 
@@ -1425,6 +1432,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           if (!fresh) {
             preflightReady.delete(client);
             modelsChecked.delete(client);
+            listed.delete(client);
             if (!(await runner.installed(client))) {
               return { kind: "problem", pairing, problem: "missing" };
             }
@@ -1436,6 +1444,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         } else {
           status = { kind: "ready" };
         }
+      }
+      if (model !== undefined && !offers(client, model)) {
+        throw new InvalidInputError({ key: "error.agent.askRequest" });
       }
       if (status.kind === "ready" && options.ensureReachable) {
         try {
@@ -3060,6 +3071,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
      * command on this computer. Null for none. The consent is asked, where it must be, by the
      * request itself.
      */
+    /**
+     * The runnable hosted Note candidates for `mindId` (or any Note when null), ordered identically
+     * to `askInNote` so the Note composer and its controls match the core's hosted selection.
+     */
+    hostedCandidates(mindId: string | null): AgentPairing[] {
+      return hostedCandidates(options.askable(mindId));
+    },
+
     async runsOn(mindId: string): Promise<AgentPairing | null> {
       const pairing = defaultPairing(options.askable(mindId));
       const client = pairing && clientOf(pairing);
@@ -3474,16 +3493,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
      * The models the agent offers for a request from this Note, and the model and mode of
      * `conversationId` (or the agent's default for a blank new conversation): asking starts nothing.
      */
-    models(
+    async models(
       mindId: string,
       conversationId?: string | null,
-    ): {
+    ): Promise<{
       models: readonly OwnAiModel[];
       ran: string | null;
       mode: string | null;
       chosen: boolean;
       refused: string | null;
-    } {
+    }> {
       const existing = typeof conversationId === "string" ? conversationById(conversationId) : null;
       const run = typeof conversationId === "string" ? running.get(conversationId) : undefined;
       const askable = options.askable(mindId);
@@ -3494,6 +3513,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           : undefined) ??
         defaultPairing(askable);
       const client = pairing && clientOf(pairing);
+      if (client && preflightReady.has(client) && options.runner?.preflightFresh) {
+        const fresh = await options.runner.preflightFresh(client);
+        if (!fresh) {
+          preflightReady.delete(client);
+          modelsChecked.delete(client);
+          listed.delete(client);
+        }
+      }
       const models = client ? listed.get(client) : undefined;
       if (!models || !pairing || !client || options.heldBack(pairing, mindId))
         return { models: [], ran: null, mode: null, chosen: false, refused: null };
