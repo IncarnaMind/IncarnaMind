@@ -363,6 +363,13 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
             { kind: "call", tool: "read_passages", summary: "Corrupt scan.pdf", done: false },
             readStep("doc-2", "Report 2"),
             {
+              kind: "call",
+              tool: "propose_changes",
+              summary: "",
+              done: false,
+              writeProblem: "too-long",
+            },
+            {
               kind: "own",
               action: { kind: "command", value: "python3 totals.py" },
               failed: true,
@@ -388,6 +395,9 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     expect(toggle?.getAttribute("aria-expanded")).toBe("false");
     const visibleFailures = container.querySelector('[data-testid="note-column-failed-steps"]');
     expect(visibleFailures?.textContent).toContain("Couldn’t read “Corrupt scan.pdf”");
+    expect(visibleFailures?.textContent).toContain(
+      "Couldn’t change the note. The AI sent too much text at once. Ask it to write one section at a time.",
+    );
     expect(visibleFailures?.textContent).toContain("Couldn’t finish a command");
     expect(visibleFailures?.textContent).not.toContain("python3 totals.py");
     expect(
@@ -417,6 +427,9 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     });
     const zhFailures = container.querySelector('[data-testid="note-column-failed-steps"]');
     expect(zhFailures?.textContent).toContain("无法读取“Corrupt scan.pdf”");
+    expect(zhFailures?.textContent).toContain(
+      "未能修改笔记。AI 一次发来的文字太多。可以让 AI 分章节写入。",
+    );
     expect(zhFailures?.textContent).toContain("命令未能完成");
     expect(zhFailures?.textContent).not.toContain("失败");
     expect(zhFailures?.textContent).not.toContain("python3 totals.py");
@@ -828,7 +841,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     expect(notices).toHaveLength(2);
     for (const notice of notices) {
       expect(notice.textContent).toBe(
-        "Claude Code also uses its own tools here, on its own settings. IncarnaMind can’t see or undo them.",
+        "See which tools Claude Code used on its own. IncarnaMind can’t limit or undo their actions.",
       );
       expect(notice.previousElementSibling?.getAttribute("data-testid")).toBe(
         "note-column-command-code",
@@ -840,7 +853,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       setLanguage("zh-CN");
     });
     expect(container.querySelector('[data-testid="own-first"]')?.textContent).toBe(
-      "Claude Code 在这里也会按自己的设置使用自己的工具，IncarnaMind 看不到，也无法撤销。",
+      "你可以查看 Claude Code 自行调用了哪些工具，IncarnaMind 无法限制或撤销这些操作。",
     );
   });
 
@@ -888,7 +901,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     const notices = [...(list?.querySelectorAll('[data-testid="own-first"]') ?? [])];
     expect(notices).toHaveLength(1);
     expect(notices[0]?.textContent).toBe(
-      "Claude Code also uses its own tools here, on its own settings. IncarnaMind can’t see or undo them.",
+      "See which tools Claude Code used on its own. IncarnaMind can’t limit or undo their actions.",
     );
     // Must be the VERY LAST item in the list (never between rows).
     expect(list?.lastElementChild?.querySelector('[data-testid="own-first"]')).toBe(notices[0]);

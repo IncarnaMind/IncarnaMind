@@ -9530,6 +9530,35 @@ export const zhCN = {
   "noteColumn.failed.search.any": "无法搜索文档",
   "noteColumn.failed.propose_changes": "未能修改“{summary}”",
   "noteColumn.failed.propose_changes.any": "未能修改笔记",
+  "noteColumn.writeProblem": "{label}。{reason}",
+  "noteColumn.writeProblem.too-long": "AI 一次发来的文字太多。可以让 AI 分章节写入。",
+  "noteColumn.writeProblem.change-count":
+    "AI 没有发来任何修改，或一次发来的修改太多。可以让 AI 每次改一处。",
+  "noteColumn.writeProblem.paragraph":
+    "AI 没能确定要修改的段落。选中文字，或告诉 AI 把新内容加在哪里。",
+  "noteColumn.writeProblem.empty-text":
+    "AI 没有发来可用的文字。可以让 AI 写出替换内容，或删除该段落。",
+  "noteColumn.writeProblem.markup": "AI 把工具指令写进了草稿。可以让 AI 只发送要写进笔记的内容。",
+  "noteColumn.writeProblem.formula": "AI 把引用放进了公式。可以让 AI 把引用移到公式旁边。",
+  "noteColumn.writeProblem.citation":
+    "AI 发来的引用或参考内容无法放入笔记。可以让 AI 把引用放到对应文字后面。",
+  "noteColumn.writeProblem.preserve-text":
+    "这项修改会删掉你写的文字。可以让 AI 修改段落时保留这些文字。",
+  "noteColumn.writeProblem.table":
+    "AI 发来的修改无法用在这个表格里。可以让 AI 指定要修改的行或列。",
+  "noteColumn.writeProblem.visual": "AI 未能添加或替换图片或图表。可以让 AI 单独重试这项修改。",
+  "noteColumn.writeProblem.figure":
+    "AI 没有保留计算结果。可以让 AI 重新读取相关文字，并保留这个数字。",
+  "noteColumn.writeProblem.reread":
+    "AI 没有拿到相关段落的最新内容。可以让 AI 重新读取这些段落后再试。",
+  "noteColumn.writeProblem.waiting": "还有修改正在写入或等待确认。等写入完成或处理完修订后再试。",
+  "noteColumn.writeProblem.read-only": "这个 AI 只能读取笔记。在连接设置中允许修改笔记后再试。",
+  "noteColumn.writeProblem.unavailable":
+    "AI 无法打开要修改的笔记。打开笔记，确认它已共享给这个 AI。",
+  "noteColumn.writeProblem.connection": "当前连接不允许这个 AI 修改笔记。在设置中检查权限后再试。",
+  "noteColumn.writeProblem.invalid":
+    "AI 发来的修改无法写入笔记。可以告诉 AI 具体要改哪段文字、怎么改。",
+  "noteColumn.writeProblem.failed": "保存时出了问题。查看笔记，再让 AI 重试未写入的修改。",
   "noteColumn.failed.create_mind": "未能新建“{summary}”",
   "noteColumn.failed.create_mind.any": "未能新建笔记",
   "noteColumn.failed.save_as_word": "未能保存“{summary}”",
@@ -9777,7 +9806,7 @@ export const zhCN = {
   "ownAsk.by.closed": "回答前 IncarnaMind 已关闭",
   "ownAsk.by.refused": "IncarnaMind 无法显示这个请求，已拒绝",
   "ownAsk.askAgain": "再问一次",
-  "ownAsk.first": "{agent} 在这里也会按自己的设置使用自己的工具，IncarnaMind 看不到，也无法撤销。",
+  "ownAsk.first": "你可以查看 {agent} 自行调用了哪些工具，IncarnaMind 无法限制或撤销这些操作。",
   "ownAsk.mode.auto": "{agent} 设为自行判断，所以在这里它不问你就会操作。",
   "ownAsk.mode.autoEdit": "{agent} 设为自动编辑文件，所以在这里它不问你就会操作。",
   "ownAsk.mode.auto_edit": "{agent} 设为自动编辑文件，所以在这里它不问你就会操作。",

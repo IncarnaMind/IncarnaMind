@@ -206,7 +206,13 @@ export function stepText(step: NoteStep, t: Translate, going: boolean): string {
     return ownToolText(step.action.value, going, step.failed === true, t);
   }
   if (!going && step.done === false) {
-    return failedCallText(step.tool, step.summary, t);
+    const label = failedCallText(step.tool, step.summary, t);
+    return step.writeProblem
+      ? t("noteColumn.writeProblem", {
+          label,
+          reason: t(`noteColumn.writeProblem.${step.writeProblem}`),
+        })
+      : label;
   }
   if (step.tool === "read_passages" && step.readBatch) {
     return noteReadText(step.readBatch, going ? "doing" : "did", t);
@@ -287,7 +293,7 @@ function CommandStepRow({
   );
 }
 
-/** One step row inside a step list: fixed icon column, one non-wrapping line, tooltip on full text. */
+/** One step row inside a step list, with a fixed icon column and the full label on hover. */
 export function StepLine({
   step,
   going,
@@ -320,6 +326,7 @@ export function StepLine({
     );
   }
   const text = stepText(step, t, going);
+  const writeProblem = failed && step.kind === "call" && step.writeProblem;
   const readBatch =
     step.kind === "call" && !failed && step.tool === "read_passages" ? step.readBatch : undefined;
   return (
@@ -335,7 +342,11 @@ export function StepLine({
           className="note-column-step-label"
         />
       ) : (
-        <span className="note-column-step-label">{text}</span>
+        <span
+          className={`note-column-step-label${writeProblem ? " note-column-step-label--problem" : ""}`}
+        >
+          {text}
+        </span>
       )}
     </div>
   );

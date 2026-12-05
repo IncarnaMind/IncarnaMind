@@ -14246,6 +14246,26 @@ export interface NoteHeldEditInput {
 
 export type { NoteReadBatch };
 
+export type NoteWriteProblem =
+  | "too-long"
+  | "change-count"
+  | "paragraph"
+  | "empty-text"
+  | "markup"
+  | "formula"
+  | "citation"
+  | "preserve-text"
+  | "table"
+  | "visual"
+  | "figure"
+  | "reread"
+  | "waiting"
+  | "read-only"
+  | "unavailable"
+  | "connection"
+  | "invalid"
+  | "failed";
+
 /** One step of a request at a Note's foot, kept in order for its conversation (#3677). */
 export type NoteStep =
   | { kind: "said"; text: string }
@@ -14272,6 +14292,7 @@ export type NoteStep =
       waiting?: number;
       /** False when the call was refused or failed. */
       done?: boolean;
+      writeProblem?: NoteWriteProblem;
       /** The file it saved in the Output location, which the User can open or show (#3751). */
       file?: AgentSavedFile;
       /** The file it handed over to the Library, which the User can open (#3653). */
@@ -14498,6 +14519,8 @@ export interface AgentActivity {
   outcome: "done" | "refused" | "failed";
   /** Why it was refused or failed; null when it was done. */
   problem: AgentProblem | null;
+  /** A Note write's recovery message, identified without recording the draft or file paths. */
+  writeProblem?: NoteWriteProblem;
   /** How many Passages, Citations or Minds it got; null when it got none. */
   count: number | null;
   /** The request a `read_request` call read, as the agent got it (#3419); null for any other call. */

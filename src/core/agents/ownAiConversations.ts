@@ -2643,6 +2643,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           tool: call.tool,
           summary: call.summary,
           done: call.outcome === "done",
+          ...(call.writeProblem && { writeProblem: call.writeProblem }),
           ...(call.tool === "read_passages" &&
             call.outcome === "done" && { documentIds: uniqueIds }),
           ...(call.readBatch && { readBatch: call.readBatch }),

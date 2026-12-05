@@ -3939,6 +3939,10 @@
     white-space: nowrap;
     text-overflow: ellipsis;
   }
+  .note-column-step-label--problem {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   .note-read-parts {
     display: flex;
     align-items: baseline;

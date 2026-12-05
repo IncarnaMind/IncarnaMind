@@ -10200,6 +10200,43 @@ export const en = {
   "noteColumn.failed.search.any": "Couldn’t search your Documents",
   "noteColumn.failed.propose_changes": "Couldn’t change “{summary}”",
   "noteColumn.failed.propose_changes.any": "Couldn’t change the note",
+  "noteColumn.writeProblem": "{label}. {reason}",
+  "noteColumn.writeProblem.too-long":
+    "The AI sent too much text at once. Ask it to write one section at a time.",
+  "noteColumn.writeProblem.change-count":
+    "The AI sent an empty list or too many changes. Ask for one change at a time.",
+  "noteColumn.writeProblem.paragraph":
+    "The AI didn’t identify a paragraph it could change. Select the text or tell it where to add the new text.",
+  "noteColumn.writeProblem.empty-text":
+    "The AI sent no usable text. Ask it to write the replacement text or remove the paragraph.",
+  "noteColumn.writeProblem.markup":
+    "The AI included tool instructions in the draft. Ask it to send just the text for the note.",
+  "noteColumn.writeProblem.formula":
+    "The AI put a Citation inside a formula. Ask it to move the Citation next to the formula.",
+  "noteColumn.writeProblem.citation":
+    "The AI sent a Citation or reference the note couldn’t place. Ask it to put the reference after the words it supports.",
+  "noteColumn.writeProblem.preserve-text":
+    "The change would remove text you wrote. Ask the AI to keep that text in the revised paragraph.",
+  "noteColumn.writeProblem.table":
+    "The AI sent a table change the note couldn’t use. Ask it to edit a specific row or column.",
+  "noteColumn.writeProblem.visual":
+    "The AI couldn’t add or replace an image or chart. Ask it to try that change on its own.",
+  "noteColumn.writeProblem.figure":
+    "The AI didn’t preserve a calculated figure. Ask it to reread the affected text and keep the figure.",
+  "noteColumn.writeProblem.reread":
+    "The AI didn’t have the current text for this change. Ask it to reread the affected paragraphs and try again.",
+  "noteColumn.writeProblem.waiting":
+    "Another change is still being written or waiting for review. Let it finish or review it, then try again.",
+  "noteColumn.writeProblem.read-only":
+    "This AI can only read your notes. Allow changes in its connection settings, then try again.",
+  "noteColumn.writeProblem.unavailable":
+    "The AI couldn’t open the note it tried to change. Open the note and make sure it’s shared with this AI.",
+  "noteColumn.writeProblem.connection":
+    "This AI’s connection doesn’t allow the change right now. Check its access in Settings and try again.",
+  "noteColumn.writeProblem.invalid":
+    "The AI sent a change the note couldn’t use. Ask for a specific edit to the affected text.",
+  "noteColumn.writeProblem.failed":
+    "Something went wrong while saving. Check the note, then ask the AI to retry the missing change.",
   "noteColumn.failed.create_mind": "Couldn’t write “{summary}”",
   "noteColumn.failed.create_mind.any": "Couldn’t create the note",
   "noteColumn.failed.save_as_word": "Couldn’t save “{summary}”",
@@ -10464,7 +10501,7 @@ export const en = {
   "ownAsk.by.refused": "IncarnaMind can’t show this question, so it said no",
   "ownAsk.askAgain": "Ask again",
   "ownAsk.first":
-    "{agent} also uses its own tools here, on its own settings. IncarnaMind can’t see or undo them.",
+    "See which tools {agent} used on its own. IncarnaMind can’t limit or undo their actions.",
   "ownAsk.mode.auto": "{agent} is set to decide for itself, so here it acts without asking you.",
   "ownAsk.mode.autoEdit":
     "{agent} is set to edit files automatically, so here it acts without asking you.",

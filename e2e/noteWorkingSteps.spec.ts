@@ -365,7 +365,7 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
       "harbour_summary.py",
     );
     await expect(stepsList.getByTestId("own-first")).toHaveText(
-      "Claude Code also uses its own tools here, on its own settings. IncarnaMind can’t see or undo them.",
+      "See which tools Claude Code used on its own. IncarnaMind can’t limit or undo their actions.",
     );
     await pointAndClick(window, cmdRows.nth(0));
     await expect(stepsList.getByTestId("note-column-command-code")).toHaveCount(0);
@@ -432,7 +432,7 @@ test("own-tools notice shows as a quiet foot line when an unasked turn has no co
     await pointAndClick(window, panel.getByTestId("note-column-steps-toggle").last());
     const list = panel.getByTestId("note-column-steps-list");
     await expect(list.getByTestId("own-first")).toHaveText(
-      "Claude Code also uses its own tools here, on its own settings. IncarnaMind can’t see or undo them.",
+      "See which tools Claude Code used on its own. IncarnaMind can’t limit or undo their actions.",
     );
     const lastIsNotice = await list.evaluate((ol) =>
       Boolean(ol.lastElementChild?.querySelector('[data-testid="own-first"]')),
@@ -442,7 +442,7 @@ test("own-tools notice shows as a quiet foot line when an unasked turn has no co
     // Same in Simplified Chinese.
     await setLanguage(window, "zh-CN");
     await expect(list.getByTestId("own-first")).toHaveText(
-      "Claude Code 在这里也会按自己的设置使用自己的工具，IncarnaMind 看不到，也无法撤销。",
+      "你可以查看 Claude Code 自行调用了哪些工具，IncarnaMind 无法限制或撤销这些操作。",
     );
   } finally {
     await app.close();

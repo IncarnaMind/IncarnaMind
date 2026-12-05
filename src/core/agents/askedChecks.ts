@@ -206,7 +206,7 @@ export interface CallHears {
 /** A call of a run, as its activity row records it, and any file it saved or handed over. */
 export type RunCall = Pick<
   AgentActivity,
-  "tool" | "summary" | "outcome" | "problem" | "count" | "effects" | "documentIds"
+  "tool" | "summary" | "outcome" | "problem" | "writeProblem" | "count" | "effects" | "documentIds"
 > & {
   saved?: AgentSavedFile;
   checkReport?: CheckReportUsage;

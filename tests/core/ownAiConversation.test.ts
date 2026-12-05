@@ -19,6 +19,7 @@ import * as Y from "yjs";
 import { type Core, DATABASE_FILE } from "../../src/core";
 import type { OwnAiAsk, OwnAiRunner, OwnAiStatus, Pictures } from "../../src/core/adapters";
 import { agentSocketPath } from "../../src/core/agents";
+import { MAX_CHANGE_CHARS } from "../../src/core/agents/access";
 import { countLines, OPENCODE_TOOL_OUTPUT } from "../../src/core/agents/resultBound";
 import { estimateTokens } from "../../src/core/answers/context";
 import {
@@ -536,6 +537,47 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
   beforeAll(async () => {
     await buildAgentShim();
   }, 60_000);
+
+  // protects=failed Note writes keep their recovery reason in the conversation and its activity record without copying the supplied paragraph name; fails_when=only invalid is kept or untrusted input is copied into the reason
+  it("keeps safe recovery reasons when a Note write is refused", async () => {
+    const suppliedName = "draft words supplied by AI";
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      const { version } = structured<{ version: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+      );
+      const propose = (paragraph: string, text: string) =>
+        agent.callTool({
+          name: "propose_changes",
+          arguments: { mindId, version, changes: [{ paragraph, text }] },
+        });
+      expect(refusal(await propose("¶end+", "a".repeat(MAX_CHANGE_CHARS + 1)))).toContain(
+        String(MAX_CHANGE_CHARS),
+      );
+      expect(refusal(await propose(suppliedName, "Try this."))).toContain("draft words");
+      return { kind: "finished", reply: "The changes didn’t go through." };
+    });
+    const { core, mindId, client, ended, claude } = await written(run.adapter);
+    const before = readMind(client).toJSON();
+    await core.askInNote({ mindId, words: "Add the draft." });
+    const event = await ended();
+    const steps = event?.steps.filter(
+      (step) => step.kind === "call" && step.tool === "propose_changes",
+    );
+    expect(steps).toMatchObject([
+      { done: false, writeProblem: "too-long" },
+      { done: false, writeProblem: "paragraph" },
+    ]);
+    const writes = (await core.listAgentActivity(claude.pairing.id))
+      .filter((call) => call.tool === "propose_changes")
+      .reverse();
+    expect(writes).toMatchObject([
+      { outcome: "refused", problem: "invalid", writeProblem: "too-long" },
+      { outcome: "refused", problem: "invalid", writeProblem: "paragraph" },
+    ]);
+    expect(JSON.stringify({ steps, writes })).not.toContain("draft words");
+    expect(readMind(client).toJSON()).toEqual(before);
+  });
 
   // protects=the request handed to the run says in one line how large the Note's Folder's whole text is, by the estimate of what its parts hold, how many parts it comes in and their plan, never its Documents' names, counted at the size the Claude Code IncarnaMind starts takes: ten long reports in 2 parts where the User's own terminal reads them in 11; the run's own connection reads every part at once with that plan, no list_minds first, each part served from it within the characters read_passages declares, and every Document given (#3970); fails_when=the line is missing, lists the Documents, says the ceiling the parts are planned on as their size, counts parts at the terminal's size, or names a plan the run's connection doesn't know, so the AI lists the Folder first, reads it again from part 1 or asks eleven times
   it("hands the run its Folder's ten long reports in two parts and their plan, read in one round with no listing", async () => {

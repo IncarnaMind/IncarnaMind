@@ -3819,6 +3819,13 @@ export const migrations: readonly Migration[] = [
         WHERE number IS NOT NULL;
     `,
   },
+  {
+    version: 179,
+    description: "Keep the recoverable cause of a refused Note write (#3970)",
+    sql: `
+      ALTER TABLE agent_activity ADD COLUMN write_problem TEXT;
+    `,
+  },
 ];
 
 /**

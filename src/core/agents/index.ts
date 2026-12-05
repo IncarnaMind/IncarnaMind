@@ -269,6 +269,7 @@ interface ActivityRow {
   summary: string;
   outcome: string;
   problem: string | null;
+  write_problem: AgentActivity["writeProblem"] | null;
   result_count: number | null;
   document_ids: string;
   effects: string;
@@ -307,6 +308,7 @@ const toActivity = (row: ActivityRow, request: string | null): AgentActivity => 
   summary: row.summary,
   outcome: row.outcome === "refused" || row.outcome === "failed" ? row.outcome : "done",
   problem: (row.problem as AgentProblem | null) ?? null,
+  ...(row.write_problem && { writeProblem: row.write_problem }),
   count: row.result_count,
   request,
   documentIds: parseList<string>(row.document_ids),
@@ -662,8 +664,8 @@ export function createAgents(options: AgentsOptions) {
     db.transaction(() => {
       db.run(
         `INSERT INTO agent_activity (id, pairing_id, tool, summary, outcome, problem, result_count,
-           document_ids, effects, duration_ms, request_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           document_ids, effects, duration_ms, request_id, created_at, updated_at, write_problem)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           activity.pairingId,
@@ -678,6 +680,7 @@ export function createAgents(options: AgentsOptions) {
           requestId ?? null,
           at,
           at,
+          activity.writeProblem ?? null,
         ],
       );
       db.run(
@@ -1358,7 +1361,7 @@ export function createAgents(options: AgentsOptions) {
       const pairing = requirePairing(pairingIdInput);
       const rows = db.all<ActivityRow>(
         `SELECT id, pairing_id, tool, summary, outcome, problem, result_count, document_ids,
-           effects, duration_ms, request_id, created_at
+           effects, duration_ms, request_id, created_at, write_problem
          FROM agent_activity WHERE pairing_id = ? AND deleted_at IS NULL
          ORDER BY created_at DESC, rowid DESC LIMIT ?`,
         [pairing.id, BigInt(ACTIVITY_KEPT)],
