@@ -8835,7 +8835,10 @@ export const zhCN = {
   "agents.propose.text": "给出 {name} 的文字。",
   "agents.propose.textTooLong":
     "本次调用的文字超过 {max} 个字符。单次最多发送 {max} 个字符，其余内容请带上返回的 version，再调用一次 propose_changes。",
-  "agents.propose.version": "给出 read_mind 加 named 时返回的 version。",
+  "agents.propose.version":
+    "给出带 named: true 的 read_mind 或上一次 propose_changes 返回的 version。只有首次向空笔记添加内容（¶0+）时可以省略 version。",
+  "agents.propose.versionNotEmpty":
+    "这篇笔记不是空的，必须给出 version。请先带 named: true 调用 read_mind，再传入返回的 version。",
   "agents.propose.outsideSelection":
     "它在笔记里等用户确认：改动超出了用户选中的文字。只改这些文字的修改单独调用一次，就会直接生效。",
   "agents.propose.heldMostText":

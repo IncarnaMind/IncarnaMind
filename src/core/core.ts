@@ -112,6 +112,7 @@ import {
 } from "./agents/ownAiConversations";
 import { createOwnChanges } from "./agents/ownChanges";
 import { createOwnAiChecks } from "./agents/ownRun";
+import { isEmptyNoteForFirstWrite } from "./agents/proposals";
 import { createAgentSetup } from "./agents/setup";
 import { createSkillFiles, NO_SKILL_FILES } from "./agents/skillFiles";
 import { createAgentSorting } from "./agents/sorting";
@@ -8358,6 +8359,11 @@ export function createCore(adapters: CoreAdapters): Core {
         conversationId === undefined ? {} : { conversationId },
       ),
     titleOf: hostedOwnTitleOf,
+    noteEmpty: (mindId) => {
+      const mind = minds.list().find((each) => each.id === mindId);
+      if (!mind) return false;
+      return content.peek(mindId, (blocks) => isEmptyNoteForFirstWrite(blocks, mindName(mind)));
+    },
     noteStatus: hostedNoteStatus,
     mindBlocks: (mindId, look) => content.peek(mindId, look),
     agentName: (pairingId) =>
