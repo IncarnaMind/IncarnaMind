@@ -1875,12 +1875,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ...(readBatch && { readBatch }),
       };
     };
-    const outcomeOf = (of: Taken, end: OwnAiEnd): Pick<NoteTurnEvent, "state" | "problem"> =>
+    const outcomeOf = (
+      of: Taken,
+      end: OwnAiEnd,
+    ): Pick<NoteTurnEvent, "state" | "problem" | "limit"> =>
       end.kind === "failed"
         ? {
             // What it made or changed stays: the request is told as landed, with why it stopped (#3955).
             state: landedIn(of) ? "landed" : "failed",
             problem: end.reason === "lost-conversation" ? "failed" : PROBLEM_OF[end.reason],
+            ...(end.reason === "plan-limit" && end.limit && { limit: end.limit }),
           }
         : of.readOnly && of.applied.length === 0 && of.waiting.size === 0 && of.made.length === 0
           ? { state: "failed", problem: "read-only" }
@@ -1889,14 +1893,18 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
      * How a request its AI answered itself ended: as `outcomeOf` has it, unless the AI wrote no
      * words and changed nothing, which the User is told rather than shown an empty reply (#3897).
      */
-    const answeredOf = (of: Taken, end: OwnAiEnd): Pick<NoteTurnEvent, "state" | "problem"> => {
+    const answeredOf = (
+      of: Taken,
+      end: OwnAiEnd,
+    ): Pick<NoteTurnEvent, "state" | "problem" | "limit"> => {
       // Ended early after its words (#3955): what it changed lands with why, and with nothing
       // changed it failed, its words kept, so that sending it again never writes twice.
       if (end.kind === "finished" && end.endedBy !== undefined) {
         const problem = end.endedBy === "lost-conversation" ? "failed" : PROBLEM_OF[end.endedBy];
+        const limit = end.endedBy === "plan-limit" ? end.endedLimit : undefined;
         return changedNothing(of) && end.endedAtAsk !== true
-          ? { state: "failed", problem }
-          : { state: "landed", problem };
+          ? { state: "failed", problem, ...(limit && { limit }) }
+          : { state: "landed", problem, ...(limit && { limit }) };
       }
       const outcome = outcomeOf(of, end);
       if (outcome.state === "landed" && end.kind === "finished" && end.stoppedAnswering) {
@@ -1929,7 +1937,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     /** Ends a request of the run: its record, and every window told. */
     const close = (
       of: Taken,
-      outcome: Pick<NoteTurnEvent, "state" | "problem">,
+      outcome: Pick<NoteTurnEvent, "state" | "problem" | "limit">,
       reply: string,
       endedAtAsk = false,
       newest?: string,

@@ -13,6 +13,7 @@ import {
   isGoing,
   type NoteAsk,
   type NoteTrail,
+  queuedPreviewOf,
   sendUnsent,
   setColumnOpen,
   useNoteAsks,
@@ -39,7 +40,7 @@ import { HeldMessage } from "./HeldMessage";
 import { madeKind, madeStepsOf } from "./madeSteps";
 import { EndAction, FailureLine, keptLine, useWaitingInNote } from "./NoteAskPill";
 import { ASKS_NOTHING, OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
-import { AGENT_DOING, AGENT_STARTED, backgroundWords } from "./ownAskWords";
+import { AGENT_DOING, AGENT_STARTED, backgroundWords, doingOf } from "./ownAskWords";
 import { Reply } from "./Reply";
 import { ReplyCheckButton } from "./ReplyCheckButton";
 import { SavedFileCard } from "./SavedFileCard";
@@ -240,6 +241,7 @@ export function NoteConversationBody({
   className: string;
 }) {
   const t = useT();
+  const minds = useAppStore((state) => state.minds);
   const waiting = useWaitingInNote(editor);
   const ask = useNoteAsks((state) =>
     conversationId !== null
@@ -250,9 +252,64 @@ export function NoteConversationBody({
   const working = ask?.state === "working";
   const going = isGoing(ask);
   const trails = useNoteTrails((state) => state.byTurn);
+  const displayedTurns: readonly NoteTurn[] | null = (() => {
+    if (turns === null) return null;
+    if (!ask || !going) return turns;
+    const merged: NoteTurn[] = [...turns];
+    const askMindId = ask.mindId || mindId;
+    const askMind = minds.find((each) => each.id === askMindId);
+    const askMindTitle = (askMind && mindName(askMind)) || t("mind.untitled");
+    const hasActive =
+      ask.turnId !== null
+        ? merged.some((each) => each.id === ask.turnId)
+        : merged.some((each) => each.outcome === "working");
+    if (!hasActive && ask.asked.words.trim() !== "") {
+      merged.push({
+        id: ask.turnId ?? "pending-turn",
+        mindId: askMindId,
+        mindTitle: askMindTitle,
+        mindDeleted: false,
+        request: ask.asked.words,
+        quote: ask.asked.quote,
+        reply: ask.reply,
+        outcome: "working",
+        problem: null,
+        at: ask.startedAt ?? new Date().toISOString(),
+        citations: ask.citations,
+        checkDoc: ask.checkDoc,
+        questions: ask.questions,
+        closed: [],
+        mode: ask.mode,
+        changedCount: ask.changed,
+      });
+    }
+    for (const queued of queuedPreviewOf(ask, merged)) {
+      if (queued.words.trim() === "" || merged.some((each) => each.id === queued.id)) continue;
+      const isPendingPreflight = queued.id.startsWith("pending-held-");
+      merged.push({
+        id: queued.id,
+        mindId: askMindId,
+        mindTitle: askMindTitle,
+        mindDeleted: false,
+        request: queued.words,
+        quote: "",
+        reply: "",
+        outcome: isPendingPreflight ? "waiting" : ask.held.includes(queued.id) ? "held" : "waiting",
+        problem: null,
+        at: ask.startedAt ?? new Date().toISOString(),
+        citations: [],
+        checkDoc: null,
+        questions: [],
+        closed: [],
+        mode: null,
+        changedCount: 0,
+      });
+    }
+    return merged;
+  })();
   // The last request that ran: a request sent meanwhile may stand after it, waiting or never sent.
   const ranAt =
-    turns
+    displayedTurns
       ?.map((turn) => !isHeld(turn) && turn.outcome !== "waiting" && turn.outcome !== "unsent")
       .lastIndexOf(true) ?? -1;
   const at = useNoteColumns((state) => state.at);
@@ -260,7 +317,7 @@ export function NoteConversationBody({
   // Once in the conversation, above the first step the AI took with a tool of its own, a line says
   // it does so (#3653), unless that step asked, whose card said it already; and once, at the first
   // request its own mode asks nothing in.
-  const firstStep = turns
+  const firstStep = displayedTurns
     ?.flatMap((turn) =>
       (trails[turn.id]?.steps ?? []).flatMap((step) =>
         step.kind === "own" ? [{ turn: turn.id, step }] : [],
@@ -269,12 +326,15 @@ export function NoteConversationBody({
     .at(0);
   const firstOwn = firstStep && unasked(firstStep.step) ? firstStep.turn : null;
   const modeTurn =
-    turns?.find((turn) => ASKS_NOTHING.has(trails[turn.id]?.mode ?? turn.mode ?? ""))?.id ?? null;
+    displayedTurns?.find((turn) => ASKS_NOTHING.has(trails[turn.id]?.mode ?? turn.mode ?? ""))
+      ?.id ?? null;
 
   const atEnd = useRef(true);
   const pinnedRunningTurn = useRef<string | null>(null);
   pinnedRunningTurn.current =
-    going && ask?.turnId && turns?.some((each, i) => i > ranAt && isHeld(each)) ? ask.turnId : null;
+    going && ask?.turnId && displayedTurns?.some((each, i) => i > ranAt && isHeld(each))
+      ? ask.turnId
+      : null;
   const shown = useRef({
     conversationId: null as string | null,
     mindId: "",
@@ -295,7 +355,7 @@ export function NoteConversationBody({
     const now = {
       conversationId,
       mindId,
-      turns: turns?.length ?? 0,
+      turns: displayedTurns?.length ?? 0,
       questions: ask?.questions.length ?? 0,
       at,
     };
@@ -316,7 +376,7 @@ export function NoteConversationBody({
       if (Math.abs(element.scrollTop - target) > 1) element.scrollTop = target;
     }
     markScrolled(element);
-  }, [conversationId, mindId, turns, trails, waiting, at, ask?.questions]);
+  }, [conversationId, mindId, displayedTurns, trails, waiting, at, ask?.questions]);
 
   // With the newest in view, it stays in view in the same frame as anything above it grows or
   // shrinks (a turn above settling, say), not a moment later: a card's answers never move under a
@@ -357,10 +417,10 @@ export function NoteConversationBody({
 
   return (
     <div ref={body} data-testid="note-conversation-body" className={className}>
-      {turns?.length === 0 && (
+      {displayedTurns?.length === 0 && !going && (
         <p className="note-column-notice">{t("noteAsk.conversationEmpty")}</p>
       )}
-      {turns?.map((turn, index) => (
+      {displayedTurns?.map((turn, index) => (
         <Turn
           key={turn.id}
           mindId={mindId}
@@ -369,16 +429,20 @@ export function NoteConversationBody({
           editor={editor}
           inPanel={className === "note-ask-panel-body"}
           turn={turn}
-          showNoteLabel={index === 0 || turns[index - 1]?.mindId !== turn.mindId}
+          showNoteLabel={index === 0 || displayedTurns[index - 1]?.mindId !== turn.mindId}
           trail={trails[turn.id]}
+          liveAsk={working && (ask?.turnId === turn.id || turn.id === "pending-turn") ? ask : null}
           agent={agent}
           questions={working && ask?.turnId === turn.id ? ask.questions : turn.questions}
           first={turn.id === firstOwn}
           modeLine={turn.id === modeTurn}
           // Only the active turn claims the viewport's room; a message held or queued behind a
           // running request stays below it so the running request remains in view (#3919).
-          newest={index === turns.length - 1 && ask?.turnId === turn.id}
-          oldest={turn.outcome === "held" && turn.id === turns.find(isHeld)?.id}
+          newest={
+            index === displayedTurns.length - 1 &&
+            (ask?.turnId === turn.id || turn.id === "pending-turn")
+          }
+          oldest={turn.outcome === "held" && turn.id === displayedTurns.find(isHeld)?.id}
           // The reply's one action, Accept all or Undo, is under the last reply, as the line's is,
           // and appears only when the edited Note is the one in front (#3731).
           accept={
@@ -407,6 +471,7 @@ function Turn({
   turn,
   showNoteLabel,
   trail,
+  liveAsk,
   agent,
   questions,
   first,
@@ -427,6 +492,7 @@ function Turn({
   /** First turn or switched Note since previous turn: show which Note it was asked from (#3731). */
   showNoteLabel: boolean;
   trail?: NoteTrail;
+  liveAsk: NoteAsk | null;
   agent: string;
   questions: readonly NoteQuestion[];
   first: boolean;
@@ -545,6 +611,21 @@ function Turn({
         <p data-testid="own-mode" className="note-column-notice">
           {t(`ownAsk.mode.${trail?.mode ?? turn.mode}` as MessageKey, { agent })}
         </p>
+      )}
+      {state === "working" && !trail && (
+        <div
+          data-testid="note-column-working"
+          role="status"
+          aria-live="polite"
+          className="note-column-working"
+        >
+          <span aria-hidden="true" className="note-ask-dots">
+            <span />
+            <span />
+            <span />
+          </span>
+          <span>{liveAsk ? doingOf(liveAsk, t) : t("noteAsk.working")}</span>
+        </div>
       )}
       {state === "working" && trail && (
         <LiveSteps

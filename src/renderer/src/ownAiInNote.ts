@@ -20,7 +20,9 @@ import type {
   NoteQuestion,
   NoteSelectionBlock,
   NoteStep,
+  NoteTurn,
   NoteTurnEvent,
+  NoteTurnLimit,
   NoteTurnProblem,
 } from "../../core/api";
 import { NODE_CHARACTER, proposalRequestOf } from "../../shared/proposals";
@@ -105,6 +107,7 @@ export interface NoteAsk {
   /** When it was sent, ISO 8601 UTC: the line counts the seconds from it while it runs. */
   startedAt: string | null;
   problem: NoteTurnProblem | null;
+  limit?: NoteTurnLimit;
   versions: { found: string; lowest: string } | null;
   reply: string;
   /** Of a reply that joins the words of several results, the last's, which the line shows (#3947). */
@@ -131,6 +134,8 @@ export interface NoteAsk {
   endedAtAsk?: true;
   /** The messages sent meanwhile that IncarnaMind holds until the reply ends, oldest first (#3765). */
   held: string[];
+  /** Follow-ups typed while a brand-new run is still in preflight, cleared once the core holds them. */
+  pendingHeld?: readonly { id: string; words: string }[];
   /** Sent again once the User lets the agent propose changes. */
   asked: NoteAsked;
 }
@@ -264,6 +269,28 @@ const sentHere = new Map<string, NoteAsked>();
 /** What this window asked of each request `ask` holds until its reply ends. */
 export const heldAsked = (ask: NoteAsk): NoteAsked[] =>
   ask.held.flatMap((turnId) => sentHere.get(turnId) ?? []);
+
+/** Ordered queued and held follow-up previews for a running conversation. */
+export function queuedPreviewOf(
+  ask: NoteAsk | undefined,
+  turns: readonly NoteTurn[] | null,
+): { id: string; words: string }[] {
+  if (!ask) return [];
+  const seen = new Set<string>();
+  const items: { id: string; words: string }[] = [];
+  for (const id of [...ask.queued, ...ask.held]) {
+    if (id === ask.turnId || seen.has(id)) continue;
+    seen.add(id);
+    const words = turns?.find((each) => each.id === id)?.request ?? sentHere.get(id)?.words ?? "";
+    items.push({ id, words });
+  }
+  for (const pending of ask.pendingHeld ?? []) {
+    if (seen.has(pending.id)) continue;
+    seen.add(pending.id);
+    items.push(pending);
+  }
+  return items;
+}
 
 /** By turn: the changes of a turn asked here that ended, being applied in this window. */
 const applying = new Map<string, Promise<void>>();
@@ -471,6 +498,10 @@ function heard(event: NoteTurnEvent): void {
     applyEnded(event);
     return;
   }
+  const keptAsked =
+    was?.turnId === event.turnId
+      ? was.asked
+      : (sentHere.get(event.turnId) ?? { words: "", quote: "", selection: null });
   putConversation(event.conversationId, {
     conversationId: event.conversationId,
     mindId: event.mindId,
@@ -481,6 +512,7 @@ function heard(event: NoteTurnEvent): void {
     doing: event.state === "working" ? event.doing : null,
     startedAt: event.startedAt,
     problem: event.problem,
+    ...(event.limit && { limit: event.limit }),
     versions: null,
     reply: event.state === "stopped" ? "" : event.reply,
     ...(event.state !== "stopped" && event.newest !== undefined && { newest: event.newest }),
@@ -497,13 +529,18 @@ function heard(event: NoteTurnEvent): void {
     queued: event.queued,
     ...(event.endedAtAsk && { endedAtAsk: true }),
     held: event.held,
-    // Another turn's words are never this one's: a request another window sent has none here, and
-    // its record gives it again.
-    asked:
-      was?.turnId === event.turnId
-        ? was.asked
-        : (sentHere.get(event.turnId) ?? { words: "", quote: "", selection: null }),
+    ...(was?.pendingHeld && was.pendingHeld.length > 0 && { pendingHeld: was.pendingHeld }),
+    asked: keptAsked,
   });
+  if (
+    event.state === "failed" &&
+    event.problem === "plan-limit" &&
+    askedHere.has(event.turnId) &&
+    keptAsked.words.trim() !== "" &&
+    (useNoteColumns.getState().draftByMind[event.mindId] ?? "").trim() === ""
+  ) {
+    setNoteDraft(event.mindId, keptAsked.words);
+  }
   // A second window that opened with zero conversations adopts the first one started elsewhere (#3937).
   const cols = useNoteColumns.getState();
   if (
@@ -602,6 +639,30 @@ export interface AskInNoteOptions {
  * so switching Notes mid-preflight sees the pending start and waits for its conversation id.
  */
 const startingByPairing = new Map<string, Promise<void>>();
+let pendingHeldSeq = 0;
+
+function dropPendingHeld(pendingId: string): void {
+  useNoteAsks.setState((state) => {
+    let changed = false;
+    const nextByConversation = { ...state.byConversation };
+    for (const [id, ask] of Object.entries(state.byConversation)) {
+      if (!ask.pendingHeld?.some((each) => each.id === pendingId)) continue;
+      const filtered = ask.pendingHeld.filter((each) => each.id !== pendingId);
+      const { pendingHeld: _old, ...rest } = ask;
+      nextByConversation[id] = filtered.length > 0 ? { ...rest, pendingHeld: filtered } : rest;
+      changed = true;
+    }
+    const nextPending = { ...state.pendingByPairing };
+    for (const [id, ask] of Object.entries(state.pendingByPairing)) {
+      if (!ask.pendingHeld?.some((each) => each.id === pendingId)) continue;
+      const filtered = ask.pendingHeld.filter((each) => each.id !== pendingId);
+      const { pendingHeld: _old, ...rest } = ask;
+      nextPending[id] = filtered.length > 0 ? { ...rest, pendingHeld: filtered } : rest;
+      changed = true;
+    }
+    return changed ? { byConversation: nextByConversation, pendingByPairing: nextPending } : state;
+  });
+}
 
 /**
  * Sends a request typed at the Note's foot. "sent": a request of the conversation runs, and this
@@ -622,7 +683,18 @@ export async function askInNote(
   const agent = backgroundAgentNow(mindId);
   const pendingKey = opts.pairingId ?? agent?.id ?? mindId;
   const inflight = startingByPairing.get(pendingKey);
-  if (inflight) await inflight;
+  let pendingHeldId: string | null = null;
+  if (inflight) {
+    const waitingAsk = useNoteAsks.getState().pendingByPairing[pendingKey];
+    if (waitingAsk) {
+      pendingHeldId = `pending-held-${++pendingHeldSeq}`;
+      putPending(pendingKey, {
+        ...waitingAsk,
+        pendingHeld: [...(waitingAsk.pendingHeld ?? []), { id: pendingHeldId, words: asked.words }],
+      });
+    }
+    await inflight;
+  }
   const cols = useNoteColumns.getState();
   const pairingId = opts.pairingId ?? agent?.id;
   const liveActive =
@@ -660,8 +732,14 @@ export async function askInNote(
       if (useNoteAsks.getState().byConversation[targetConversationId] === sending) {
         putConversation(targetConversationId, before ?? null);
       }
-    } else if (useNoteAsks.getState().pendingByPairing[pendingKey] === sending) {
-      putPending(pendingKey, before ?? null);
+    } else {
+      const curPending = useNoteAsks.getState().pendingByPairing[pendingKey];
+      if (
+        curPending === sending ||
+        (curPending?.turnId === null && curPending.startedAt === sending.startedAt)
+      ) {
+        putPending(pendingKey, before ?? null);
+      }
     }
   };
   let start: Awaited<ReturnType<typeof core.askInNote>>;
@@ -685,6 +763,7 @@ export async function askInNote(
     });
   } catch (error) {
     unsent();
+    if (pendingHeldId) dropPendingHeld(pendingHeldId);
     if (pendingStart) {
       startingByPairing.delete(pendingKey);
       pendingStart.resolve();
@@ -693,6 +772,7 @@ export async function askInNote(
   }
   if (start.kind === "link" || start.kind === "busy" || start.kind === "sent") unsent();
   if (start.kind === "link" || start.kind === "busy") {
+    if (pendingHeldId) dropPendingHeld(pendingHeldId);
     if (pendingStart) {
       startingByPairing.delete(pendingKey);
       pendingStart.resolve();
@@ -723,47 +803,15 @@ export async function askInNote(
         held: [...running.held, start.turnId],
       });
     }
+    if (pendingHeldId) dropPendingHeld(pendingHeldId);
     if (opts.now) await sendNowInNote(start.conversationId, start.turnId);
     return "sent";
   }
-  if (start.kind === "started") {
-    // Carry any model picked on a blank conversation onto the newly created conversation id.
-    if (targetConversationId === null && model) {
-      useNoteColumns.setState((state) => {
-        const { "": _blank, ...rest } = state.model;
-        return { model: { ...rest, [start.conversationId]: model } };
-      });
-    }
-    if (sending) {
-      if (typeof targetConversationId === "string") {
-        if (
-          targetConversationId !== start.conversationId &&
-          useNoteAsks.getState().byConversation[targetConversationId] === sending
-        ) {
-          putConversation(targetConversationId, null);
-        }
-      } else if (useNoteAsks.getState().pendingByPairing[pendingKey] === sending) {
-        putPending(pendingKey, null);
-      }
-    }
-    selectConversation(start.pairing.id, start.conversationId);
-    askedHere.add(start.turnId);
-    // Its first change may come before the core's first word of it: drawn as written all the same.
-    if (!writingNow.has(start.turnId) && !useNoteAsks.getState().endedByTurn[start.turnId]) {
-      writingNow.set(start.turnId, {
-        mindId,
-        pairingId: start.pairing.id,
-        writing: [],
-      });
-    }
-    if (tabId) askedTab.set(start.turnId, tabId);
-    useNoteAsks.setState((state) => ({
-      lastByMind: {
-        ...state.lastByMind,
-        [mindId]: { conversationId: start.conversationId, turnId: start.turnId },
-      },
-    }));
-  }
+  if (pendingHeldId) dropPendingHeld(pendingHeldId);
+  const carriedPendingHeld =
+    typeof targetConversationId === "string"
+      ? useNoteAsks.getState().byConversation[targetConversationId]?.pendingHeld
+      : useNoteAsks.getState().pendingByPairing[pendingKey]?.pendingHeld;
   const conversationId =
     start.kind === "started"
       ? start.conversationId
@@ -794,6 +842,7 @@ export async function askInNote(
     mode: null,
     queued: [],
     held: [],
+    ...(carriedPendingHeld && carriedPendingHeld.length > 0 && { pendingHeld: carriedPendingHeld }),
     asked,
   };
   // An event can arrive before the reply to the request: it wins.
@@ -802,10 +851,54 @@ export async function askInNote(
     if (current?.turnId !== base.turnId || base.turnId === null) {
       putConversation(conversationId, base);
     } else {
-      putConversation(conversationId, { ...current, asked });
+      putConversation(conversationId, {
+        ...current,
+        ...(carriedPendingHeld &&
+          carriedPendingHeld.length > 0 && { pendingHeld: carriedPendingHeld }),
+        asked,
+      });
     }
   } else {
     putPending(pendingKey, base);
+  }
+  if (start.kind === "started") {
+    // Carry any model picked on a blank conversation onto the newly created conversation id.
+    if (targetConversationId === null && model) {
+      useNoteColumns.setState((state) => {
+        const { "": _blank, ...rest } = state.model;
+        return { model: { ...rest, [start.conversationId]: model } };
+      });
+    }
+    if (sending) {
+      if (typeof targetConversationId === "string") {
+        if (
+          targetConversationId !== start.conversationId &&
+          useNoteAsks.getState().byConversation[targetConversationId] === sending
+        ) {
+          putConversation(targetConversationId, null);
+        }
+      } else if (useNoteAsks.getState().pendingByPairing[pendingKey]?.turnId === null) {
+        putPending(pendingKey, null);
+      }
+    }
+    selectConversation(start.pairing.id, start.conversationId);
+    askedHere.add(start.turnId);
+    sentHere.set(start.turnId, asked);
+    // Its first change may come before the core's first word of it: drawn as written all the same.
+    if (!writingNow.has(start.turnId) && !useNoteAsks.getState().endedByTurn[start.turnId]) {
+      writingNow.set(start.turnId, {
+        mindId,
+        pairingId: start.pairing.id,
+        writing: [],
+      });
+    }
+    if (tabId) askedTab.set(start.turnId, tabId);
+    useNoteAsks.setState((state) => ({
+      lastByMind: {
+        ...state.lastByMind,
+        [mindId]: { conversationId: start.conversationId, turnId: start.turnId },
+      },
+    }));
   }
   if (pendingStart) {
     startingByPairing.delete(pendingKey);
@@ -942,6 +1035,9 @@ export async function editHeldInNote(
   if (edit.kind === "open" && held) editingHere.add(turnId);
   else {
     editingHere.delete(turnId);
+    if (edit.kind === "save" && held) {
+      sentHere.set(turnId, { words: edit.words, quote: "", selection: null });
+    }
     readAgain();
   }
   return held;
@@ -956,15 +1052,32 @@ export async function askAgainInNote(
   asked: NoteAsked,
   conversationId?: string | null,
 ): Promise<boolean> {
-  const went = await askInNote(mindId, asked, {
-    ...(conversationId !== undefined && { conversationId }),
-  });
-  return (
-    went === "started" ||
-    went === "sent" ||
-    (went === "link" &&
-      (await askFirstAgent(mindId, { kind: "question", text: asked.words })) === "asked")
-  );
+  const currentDraft = useNoteColumns.getState().draftByMind[mindId] ?? "";
+  const clearedKeptDraft = currentDraft.trim() !== "" && currentDraft.trim() === asked.words.trim();
+  if (clearedKeptDraft) setNoteDraft(mindId, "");
+  try {
+    const went = await askInNote(mindId, asked, {
+      ...(conversationId !== undefined && { conversationId }),
+    });
+    const ok =
+      went === "started" ||
+      went === "sent" ||
+      (went === "link" &&
+        (await askFirstAgent(mindId, { kind: "question", text: asked.words })) === "asked");
+    if (
+      !ok &&
+      clearedKeptDraft &&
+      (useNoteColumns.getState().draftByMind[mindId] ?? "").trim() === ""
+    ) {
+      setNoteDraft(mindId, currentDraft);
+    }
+    return ok;
+  } catch (error) {
+    if (clearedKeptDraft && (useNoteColumns.getState().draftByMind[mindId] ?? "").trim() === "") {
+      setNoteDraft(mindId, currentDraft);
+    }
+    throw error;
+  }
 }
 
 /** The requests never sent that are being sent again: a second press sends nothing more. */

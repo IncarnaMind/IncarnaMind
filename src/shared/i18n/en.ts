@@ -10291,6 +10291,8 @@ export const en = {
   // Conversation follows the User across Notes (#3731): target chip, History list, delete dialog.
   "noteAsk.workingIn": "Working in “{title}”",
   "noteAsk.workingIn.open": "Open “{title}”",
+  "noteAsk.queuedStub": "{count} queued",
+  "noteAsk.switchAi": "Change in Settings › AI",
   "noteColumn.history": "History",
   "noteColumn.historyClose": "Close history",
   "noteColumn.historyEmpty": "No conversations yet.",
@@ -10529,7 +10531,10 @@ export const en = {
   "noteAsk.problem.no-answer":
     "{agent} didn’t answer on this computer, so nothing was sent. Try again.",
   "noteAsk.problem.plan-limit":
-    "{agent} stopped: your Claude plan or API key has reached its limit.",
+    "{agent} stopped: your {agent} plan or API key has reached its limit.",
+  "noteAsk.problem.planLimit.plan": "{agent} stopped: your {agent} plan has reached its limit.",
+  "noteAsk.problem.planLimit.key": "{agent} stopped: your {agent} API key has reached its limit.",
+  "noteAsk.problem.planLimit.resets": "Resets {time}.",
   "noteAsk.problem.billing":
     "{agent} stopped: the account it signs in with can’t be billed. Check its billing, then try again.",
   "noteAsk.problem.timeout": "{agent} took longer than 15 minutes, so it stopped.",

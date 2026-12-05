@@ -9,10 +9,11 @@ import { mindName } from "../../../../shared/naming";
 import { undoAsked, useAskedState } from "../../askedChanges";
 import { useAgentsToAsk } from "../../askYourAi";
 import { openClaudeCodeSignIn } from "../../claudeCodeInstall";
+import { formatResetTime } from "../../cost";
 import { CheckOnLine } from "../../editor/CheckButton";
 import { pendingIn } from "../../editor/proposalReview";
 import { resolveProposalsIn } from "../../editWithAi";
-import { useT } from "../../i18n";
+import { useLanguage, useT } from "../../i18n";
 import { showMeetingNoteView, useMeetingNoteView } from "../../meetingViews";
 import { showWaitingChanges } from "../../mindChanges";
 import { useNamedChanges } from "../../namedChanges";
@@ -25,6 +26,7 @@ import {
   type NoteAsk,
 } from "../../ownAiInNote";
 import { useAppStore } from "../../store";
+import { MindLineIcon } from "../icons";
 import { type ProblemAction, ProblemLine } from "../ProblemLine";
 import { useTabPlace } from "../tabs/tabItems";
 import { useAnnounce, WaitingLine } from "./OwnAsk";
@@ -277,6 +279,69 @@ export const keptLine = (
     ? null
     : t("noteAsk.kept", { why: t(`noteAsk.problem.${problem}`, { agent, found: "", lowest: "" }) });
 
+export function OtherNoteActivityLine({
+  ask,
+  mindId,
+  editor,
+  onOpen,
+}: {
+  ask: NoteAsk;
+  mindId: string;
+  editor: Editor;
+  onOpen(): void;
+}) {
+  const t = useT();
+  const minds = useAppStore((state) => state.minds);
+  const noteTitle = liveMindTitle(minds, ask.mindId, "", t);
+  const words = ask.endedAtAsk
+    ? t("ownAsk.endedAtAsk", { agent: ask.agent })
+    : (keptLine(t, ask.problem, ask.agent) ?? firstWordsOf(ask.newest ?? ask.reply));
+  return (
+    <div data-testid="note-ask-other-note" data-state={ask.state} className="note-ask-other-note">
+      <button
+        type="button"
+        data-testid="note-ask-other-note-name"
+        title={t("noteAsk.open", { title: noteTitle })}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => openNote(ask.mindId)}
+        className="note-ask-other-note-name"
+      >
+        <MindLineIcon className="note-ask-chip-icon" aria-hidden="true" />
+        <span className="truncate">{noteTitle}</span>
+      </button>
+      <span aria-hidden="true" className="note-ask-other-note-sep">
+        ·
+      </span>
+      {ask.state === "failed" ? (
+        <FailureLine ask={ask} mindId={ask.mindId} className="note-ask-other-note-detail" />
+      ) : (
+        <>
+          {words === "" ? (
+            <Facts ask={ask} mindId={mindId} />
+          ) : (
+            <button
+              type="button"
+              data-testid="note-ask-other-note-reply"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={onOpen}
+              className="note-ask-pill-text note-ask-pill-reply"
+            >
+              {words}
+            </button>
+          )}
+          <EndAction
+            ask={ask}
+            mindId={mindId}
+            editor={editor}
+            named={words === ""}
+            onOpen={onOpen}
+          />
+        </>
+      )}
+    </div>
+  );
+}
+
 /**
  * Why a request failed, in one line that wraps, with the one thing to do when there is one. In a
  * turn of the conversation, `turn` is that turn's record: the line is part of it, read out only as
@@ -294,7 +359,9 @@ export function FailureLine({
   turn?: { request: string; quote: string };
 }) {
   const t = useT();
+  const language = useLanguage();
   const readOnly = ask.problem === "read-only";
+  const planLimit = ask.problem === "plan-limit";
   // A request that never started keeps its words in the input, where Send is: only a run that
   // stopped part way is sent again from its line.
   const again = ask.turnId !== null && sendsAgain(ask.problem) ? askedAgain(ask, turn) : null;
@@ -304,6 +371,21 @@ export function FailureLine({
   const pairing =
     noteAgents.find((each) => each.id === ask.pairingId) ??
     allAgents.find((each) => each.id === ask.pairingId);
+  const tryAgainAction: ProblemAction | undefined = again
+    ? {
+        label: t("noteAsk.tryAgain"),
+        testId: "note-ask-try-again",
+        onClick: () =>
+          void askAgainInNote(retryMindId, again, ask.conversationId).catch(
+            useAppStore.getState().reportError,
+          ),
+      }
+    : undefined;
+  const switchAiAction: ProblemAction = {
+    label: t("noteAsk.switchAi"),
+    testId: "note-ask-settings-ai",
+    onClick: () => useAppStore.getState().openSettings("ai"),
+  };
   const action: ProblemAction | undefined = readOnly
     ? {
         label: t("noteAsk.allow"),
@@ -319,30 +401,39 @@ export function FailureLine({
           testId: "note-ask-sign-in",
           onClick: () => void openClaudeCodeSignIn(),
         }
-      : again
-        ? {
-            label: t("noteAsk.tryAgain"),
-            testId: "note-ask-try-again",
-            onClick: () =>
-              void askAgainInNote(retryMindId, again, ask.conversationId).catch(
-                useAppStore.getState().reportError,
-              ),
-          }
-        : undefined;
+      : planLimit
+        ? switchAiAction
+        : tryAgainAction;
+  const also: ProblemAction | undefined = planLimit ? tryAgainAction : undefined;
+  const limitBase =
+    ask.limit?.kind === "plan"
+      ? t("noteAsk.problem.planLimit.plan", { agent: ask.agent })
+      : ask.limit?.kind === "key"
+        ? t("noteAsk.problem.planLimit.key", { agent: ask.agent })
+        : t("noteAsk.problem.plan-limit", { agent: ask.agent });
+  const resetSuffix =
+    planLimit && ask.limit?.resetsAt && !Number.isNaN(Date.parse(ask.limit.resetsAt))
+      ? `${language === "zh-CN" ? "" : " "}${t("noteAsk.problem.planLimit.resets", {
+          time: formatResetTime(ask.limit.resetsAt, language),
+        })}`
+      : "";
   return (
     <ProblemLine
       testId="note-ask-problem"
       role={readOnly || turn ? "status" : "alert"}
       className={className}
       action={action}
+      also={also}
     >
       {readOnly
         ? t("noteAsk.readOnly", { agent: ask.agent })
-        : t(`noteAsk.problem.${ask.problem ?? "failed"}`, {
-            agent: ask.agent,
-            found: ask.versions?.found ?? "",
-            lowest: ask.versions?.lowest ?? "",
-          })}
+        : planLimit
+          ? `${limitBase}${resetSuffix}`
+          : t(`noteAsk.problem.${ask.problem ?? "failed"}`, {
+              agent: ask.agent,
+              found: ask.versions?.found ?? "",
+              lowest: ask.versions?.lowest ?? "",
+            })}
     </ProblemLine>
   );
 }

@@ -14166,6 +14166,11 @@ export interface NoteCitation {
  * apply at once, for the window that asked to apply with Undo; `waiting`: changes elsewhere that
  * wait; `made`: Notes it wrote; `fresh`: the Note's earlier conversation was gone and this one is new.
  */
+export interface NoteTurnLimit {
+  kind?: "plan" | "key";
+  resetsAt?: string;
+}
+
 export interface NoteTurnEvent {
   conversationId: string;
   mindId: string;
@@ -14175,6 +14180,7 @@ export interface NoteTurnEvent {
   /** What it is doing now, as the line above the input says it; null before its first step. */
   doing: NoteDoing | null;
   problem: NoteTurnProblem | null;
+  limit?: NoteTurnLimit;
   /** The AI's reply, as Markdown: whole at the end, and as it is written while it writes. */
   reply: string;
   /**

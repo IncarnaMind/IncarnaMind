@@ -3281,6 +3281,39 @@
     box-shadow: var(--shadow-popover);
   }
   /* The top row: the AI's line, shrinking first, and the check badge at its right end. */
+  .note-ask-other-note {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    padding: 9px var(--note-ask-end) 8px var(--note-ask-start);
+    border-bottom: 1px solid var(--color-rule);
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+    color: var(--color-ink-secondary);
+  }
+  .note-ask-other-note-name {
+    display: inline-flex;
+    flex: 0 1 auto;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    max-width: 40%;
+    font-weight: 500;
+    color: var(--color-ink);
+    &:hover {
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+  }
+  .note-ask-other-note-sep {
+    flex: none;
+    color: var(--color-ink-meta);
+  }
+  .note-ask-other-note-detail {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
   .note-ask-top {
     display: flex;
     align-items: center;
@@ -3292,6 +3325,54 @@
       flex: 1 1 auto;
       min-width: 0;
     }
+  }
+  .note-ask-queued-stub {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: calc(100% - var(--note-ask-start) - var(--note-ask-end));
+    margin: 6px var(--note-ask-end) 0 var(--note-ask-start);
+    padding: 5px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--color-rule);
+    background: var(--color-sidebar);
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+    color: var(--color-ink-secondary);
+    text-align: left;
+    min-width: 0;
+    &:hover {
+      background: var(--color-hover);
+      color: var(--color-ink);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 1px;
+    }
+  }
+  .note-ask-queued-count {
+    flex: none;
+    font-weight: 500;
+    color: var(--color-ink);
+  }
+  .note-ask-queued-sep {
+    flex: none;
+    color: var(--color-ink-meta);
+  }
+  .note-ask-queued-preview {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .note-column-working {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--text-ui);
+    line-height: var(--text-ui--line-height);
+    color: var(--color-ink-meta);
   }
   /* The typing row: the words, and Send or Stop at their last line's end (#3900). */
   .note-ask-row {

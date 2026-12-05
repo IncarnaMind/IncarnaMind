@@ -386,7 +386,19 @@ async function run(message) {
   }
   if (mode === "limit" || mode === "limit-gated") {
     if (mode === "limit-gated") await gate(1);
-    say({ type: "system", subtype: "api_retry", error: "rate_limit", attempt: 1 });
+    let extra = {};
+    if (modeFile !== "" && existsSync(`${modeFile}.limit`)) {
+      try {
+        const parsed = JSON.parse(readFileSync(`${modeFile}.limit`, "utf8"));
+        extra = {
+          ...(parsed.kind ? { limit_kind: parsed.kind } : {}),
+          ...(parsed.resetsAt ? { resets_at: parsed.resetsAt } : {}),
+        };
+      } catch {
+        extra = {};
+      }
+    }
+    say({ type: "system", subtype: "api_retry", error: "rate_limit", attempt: 1, ...extra });
     say({ type: "result", subtype: "success", is_error: true, result: "Limit reached." });
     return;
   }

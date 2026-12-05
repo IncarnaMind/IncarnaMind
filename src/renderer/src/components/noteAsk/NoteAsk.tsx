@@ -25,11 +25,13 @@ import {
   askInNote,
   caretOf,
   clearNoteAsk,
+  firstWordsOf,
   focusNoteAsk,
   isGoing,
   listen,
   nearestTo,
   openColumnAt,
+  queuedPreviewOf,
   refreshNoteConversations,
   seedConversationFor,
   seedRunning,
@@ -53,7 +55,7 @@ import { useTabPlace } from "../tabs/tabItems";
 import { WindowColumnContext } from "../tabs/windowColumn";
 import { ConversationMenu } from "./ConversationMenu";
 import { type InputCarry, NoteAskInput } from "./NoteAskInput";
-import { NoteAskPill } from "./NoteAskPill";
+import { NoteAskPill, OtherNoteActivityLine } from "./NoteAskPill";
 import { NoteColumn, NoteConversationBody } from "./NoteColumn";
 import { drawnNoteAskBox, noteScrollerOf } from "./noteAskBox";
 import { ASKS_NOTHING, focusInPlace, QuestionCard } from "./OwnAsk";
@@ -139,14 +141,26 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
   const going = isGoing(ask);
   // Read again as a conversation changes in ways no request's state shows.
   const changed = useNoteColumns((state) => state.changed);
+  const turnsCache = useNoteColumns((state) => state.turnsCache);
   const turns = useOpenConversation(
     conversationId,
     open,
-    `${ask?.turnId ?? ""}:${ask?.state ?? ""}:${ask?.checkDoc?.byteLength ?? 0}:${ask?.queued.join(",") ?? ""}:${ask?.held.join(",") ?? ""}:${changed}`,
+    `${ask?.turnId ?? ""}:${ask?.state ?? ""}:${ask?.checkDoc?.byteLength ?? 0}:${ask?.queued.join(",") ?? ""}:${ask?.held.join(",") ?? ""}:${ask?.pendingHeld?.length ?? 0}:${changed}`,
   );
   // Upward, it opens once its turns are read, whole in one step: an empty box growing a moment
   // later would cover what the User had scrolled into view, and a change's bar docked above it.
   const shownOpen = open && (!upward || turns !== null);
+  const cachedTurns =
+    turns ??
+    (conversationId && turnsCache?.conversationId === conversationId ? turnsCache.turns : null);
+  const queuedItems = !shownOpen && going ? queuedPreviewOf(ask, cachedTurns) : [];
+  const firstQueuedWords = firstWordsOf(queuedItems[0]?.words ?? "");
+  const otherNoteNews =
+    !shownOpen &&
+    ask !== undefined &&
+    ask.mindId !== "" &&
+    ask.mindId !== mindId &&
+    ask.state !== "working";
   const panelRef = useRef<HTMLDivElement>(null);
   const { heldHeight, setMenuOpen } = useHeldUpwardHeight(
     upward && shownOpen && turns !== null,
@@ -212,6 +226,7 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
   const send = async (now = false) => {
     const typed = words.trim();
     if (typed === "" || typed.length > MAX_NOTE_ASK_CHARS) return;
+    const wasOpen = useNoteColumns.getState().open;
     // Sent into a run going, it is about the whole Note: its AI takes no new selection mid-run, so
     // the input shows no quote meanwhile (#3765). While the working chip names another Note, keep
     // sending to that originating Note even if the run finishes moments before the core hears this.
@@ -250,8 +265,9 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
         (await askFirstAgent(targetMindId, { kind: "question", text: typed })) !== "asked"
       )
         giveBack();
-      // It shows in the conversation as sent, waiting for the AI to take it.
-      if (went === "sent") setColumnOpen(true);
+      // It shows in the conversation as sent, waiting for the AI to take it; if the User
+      // sent from an open conversation and folded it before the core answered, keep it folded.
+      if (went === "sent" && !wasOpen) setColumnOpen(true);
     } catch (error) {
       giveBack();
       useAppStore.getState().reportError(error);
@@ -318,6 +334,10 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
       if (conversationId) {
         void sendOldestNow(conversationId).catch(useAppStore.getState().reportError);
       }
+      return;
+    }
+    if (!now && !open && words.trim() === "" && queuedItems.length > 0) {
+      setColumnOpen(true);
       return;
     }
     void send(now);
@@ -415,13 +435,54 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
       onStop={() => void stopInNote(stopKey)}
       onKeyDown={onKeyDown}
       carry={carry}
+      otherNote={
+        otherNoteNews && ask ? (
+          <OtherNoteActivityLine
+            ask={ask}
+            mindId={mindId}
+            editor={editor}
+            onOpen={() => {
+              focusNoteAsk(mindId);
+              if (upward) toggle();
+              else openColumnAt(ask.turnId);
+            }}
+          />
+        ) : null
+      }
       // Folded, the box says how to see the conversation again in words, wherever it opens; open,
       // only a line the conversation can't show stays above the input.
       line={
         shownOpen ? (
           shownLine
         ) : kept || ask ? (
-          <ConversationHandle line={line} onOpen={toggle} />
+          <ConversationHandle line={otherNoteNews ? null : line} onOpen={toggle} />
+        ) : null
+      }
+      queued={
+        queuedItems.length > 0 ? (
+          <button
+            type="button"
+            data-testid="note-ask-queued-stub"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              focusNoteAsk(mindId);
+              if (upward) toggle();
+              else setColumnOpen(true);
+            }}
+            className="note-ask-queued-stub"
+          >
+            <span className="note-ask-queued-count">
+              {t("noteAsk.queuedStub", { count: queuedItems.length })}
+            </span>
+            {firstQueuedWords !== "" && (
+              <>
+                <span aria-hidden="true" className="note-ask-queued-sep">
+                  ·
+                </span>
+                <span className="note-ask-queued-preview">{firstQueuedWords}</span>
+              </>
+            )}
+          </button>
         ) : null
       }
       panel={
