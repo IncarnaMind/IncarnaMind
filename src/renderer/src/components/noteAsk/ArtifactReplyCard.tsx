@@ -28,7 +28,7 @@ export function ArtifactReplyCard({
   kind: AiOutputKind;
   fileKind?: HandedFile["kind"];
   title: string;
-  subtitle: string;
+  subtitle?: string | null;
   subtitleTestId?: string;
   outputId?: string | null;
   version?: number | null;
@@ -53,6 +53,7 @@ export function ArtifactReplyCard({
       data-artifact-version={version ?? undefined}
       data-current={current ? "true" : undefined}
       data-clickable={canPreview ? "true" : undefined}
+      data-disabled={disabled ? "true" : undefined}
       className="note-column-made-card"
       {...extraData}
     >
@@ -74,9 +75,11 @@ export function ArtifactReplyCard({
             <span className="note-column-made-title" title={title}>
               {title}
             </span>
-            <span data-testid={subtitleTestId} className="note-column-made-kind">
-              {subtitle}
-            </span>
+            {subtitle && (
+              <span data-testid={subtitleTestId} className="note-column-made-kind">
+                {subtitle}
+              </span>
+            )}
           </span>
         </button>
         {actions && <span className="note-column-saved-actions">{actions}</span>}

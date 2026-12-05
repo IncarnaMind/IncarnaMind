@@ -97,11 +97,13 @@ export interface CheckRun {
 }
 
 /**
- * Every Tool of the connection: a Note's conversation runs the command line with its own tools, so
- * a file it made reaches the Library by its path, as from the agent the User runs themselves
- * (#3653).
+ * Every Tool a Note's conversation needs (#3653, #4043): includes `hand_over_file` so a file the
+ * run made reaches the Library by its path, and omits `read_request` because each turn already
+ * carries the User's request and the Note's `mindId` (never a queued external handoff).
  */
-export const CONVERSATION_TOOLS = AGENT_TOOLS;
+export const CONVERSATION_TOOLS: readonly AgentToolName[] = AGENT_TOOLS.filter(
+  (tool) => tool !== "read_request",
+);
 
 /** The words selected in one top-level Block of the Note, by the plain text kept around them. */
 export type SelectedInBlock = NoteSelectionBlock;
@@ -114,6 +116,8 @@ export type SelectedInBlock = NoteSelectionBlock;
 export interface ConversationRun extends ConversationHears {
   kind: "conversation";
   tools: readonly AgentToolName[];
+  /** Version reported at `initialize` when the run also set the program's output limit (#4043). */
+  programVersion?(): string | null;
   /**
    * The Note asked from, the words selected in it, and what the User typed; and the real path of
    * the conversation's own folder, the only place a file by its path is taken from (null: none is).
@@ -209,16 +213,19 @@ export type RunCall = Pick<
   handed?: AgentHandedFileInfo;
   readBatch?: NoteReadBatch;
   nothingLeft?: true;
-  /** Proposal request id and first changed Block id of a `propose_changes` call, for Open. */
+  /** Proposal request id, counts, and touched Block ids of a `propose_changes` call, for Note cards and Open. */
   changeRequest?: string;
-  firstBlockId?: string | null;
-  /** Counts when `propose_changes` applied immediately to another Note (e.g. an AI-created Note). */
-  appliedNote?: {
-    mindId: string;
+  /** Earlier owned requests whose Proposals are still pending and now wait with this call. */
+  heldRequests?: { request: string; count: number }[];
+  changeCounts?: {
     changed: number;
     added: number;
+    removed: number;
     tables: number;
+    tablesRemoved: number;
   };
+  changeFilled?: true;
+  blockIds?: string[];
   /** Published or updated Canvas id and version (`publish_canvas`, `update_canvas`). */
   canvasId?: string;
   canvasVersion?: number;

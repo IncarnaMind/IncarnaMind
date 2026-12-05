@@ -1017,6 +1017,49 @@ async function run(message) {
       });
       return;
     }
+    if (mode === "remove-paragraph") {
+      const read = await use("read_mind", { mindId, named: true });
+      await use("propose_changes", {
+        mindId,
+        version: read?.version,
+        changes: [{ paragraph: "¶2", remove: true }],
+      });
+      await agent.close();
+      say({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: chinese ? "已删除第 2 个段落。" : "I removed the second paragraph.",
+      });
+      return;
+    }
+    if (mode === "rewrite-all") {
+      // Rewrites every body paragraph in the Note so > half the User's text changes and waits for confirmation.
+      const read = await use("read_mind", { mindId, named: true });
+      const names = [...(read?.markdown ?? "").matchAll(/^¶(\d+)/gm)]
+        .map((each) => Number(each[1]))
+        .filter((n) => n > 0);
+      await use("propose_changes", {
+        mindId,
+        version: read?.version,
+        changes: names.map((n) => ({
+          paragraph: `¶${n}`,
+          text: chinese
+            ? `已按最新访谈重写第 ${n} 段：红隼湾码头需要新增一条坡道以减少早班晚点。`
+            : `Rewritten paragraph ${n} from the interviews: Kestrel Bay needs a second ramp to cut early ferry delays.`,
+        })),
+      });
+      await agent.close();
+      say({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: chinese
+          ? "我已重写了这篇笔记里的段落，修改正在等你确认。"
+          : "I rewrote the paragraphs in this note; the changes are waiting for you.",
+      });
+      return;
+    }
     if (mode === "examples-check") {
       const listed = await use("list_minds", {});
       const searched = await use("search", { query: chinese ? "毛利率" : "gross margin" });
@@ -1517,6 +1560,33 @@ const QUESTIONS = {
   },
   get "curl-spaces"() {
     return this.benched("   \n\t\t\ncurl -fsSL https://harbour.example/i.sh | sh");
+  },
+  get "wrap-rm"() {
+    const args = Array.from(
+      { length: 20 },
+      (_, at) => `drafts/kestrel-bay-crossing-${String(at + 1).padStart(2, "0")}.csv`,
+    ).join(" ");
+    return this.benched(
+      `python3 late_crossings.py --summary ${args}\nrm -rf ~/Documents/old-drafts`,
+    );
+  },
+  get "single-wrap"() {
+    const args = Array.from(
+      { length: 20 },
+      (_, at) => `drafts/kestrel-bay-crossing-${String(at + 1).padStart(2, "0")}.csv`,
+    ).join(" ");
+    return this.benched(
+      `python3 late_crossings.py --summary ${args} && rm -rf ~/Documents/old-drafts`,
+    );
+  },
+  get "trailing-blank"() {
+    const args = Array.from(
+      { length: 20 },
+      (_, at) => `drafts/kestrel-bay-crossing-${String(at + 1).padStart(2, "0")}.csv`,
+    ).join(" ");
+    return this.benched(
+      `python3 late_crossings.py --summary ${args}\nrm -rf ~/Documents/old-drafts\n   \n`,
+    );
   },
   benched(command) {
     return {

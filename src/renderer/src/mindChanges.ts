@@ -12,7 +12,7 @@
  * made anywhere, and what Accept all or Reject all did is undone there. Only
  * the last few of those steps keep their copies, and can be undone.
  */
-import type { EditorState } from "@tiptap/pm/state";
+import { type EditorState, Selection, TextSelection } from "@tiptap/pm/state";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import * as Y from "yjs";
 import {
@@ -24,7 +24,12 @@ import {
 } from "../../core/api";
 import { originMaps } from "../../shared/blockOrigins";
 import { holdsOnlyItsTitle } from "../../shared/madeMind";
-import { aiUseOfAccepted, decideProposals, pendingProposals } from "../../shared/proposals";
+import {
+  aiUseOfAccepted,
+  decideProposals,
+  decisionsOn,
+  pendingProposals,
+} from "../../shared/proposals";
 import { nameOlderCitations } from "../../shared/signOffs";
 import { type ArrivingInMind, arrivingNow } from "./arrivingChanges";
 import type { ChangedMind } from "./changedMinds";
@@ -114,7 +119,7 @@ interface WaitingIn {
  */
 function waiting(
   row: WaitingIn,
-): { count: number; ids: readonly string[]; applying: number } | null {
+): { count: number; ids: readonly string[]; applying: number; accepted: number } | null {
   const doc = held.get(row.mindId)?.doc;
   if (!doc) return null;
   const belongs = row.requests ? belongsTo(row.requests) : () => true;
@@ -123,7 +128,16 @@ function waiting(
     own.filter((each) => arrivingNow(doc, each.request, row.arriving)).map((each) => each.id),
   );
   const pending = row.besidesApplied ? own.filter((each) => !applying.has(each.id)) : own;
-  return { count: pending.length, ids: pending.map((each) => each.id), applying: applying.size };
+  const accepted =
+    row.requests && row.requests.length > 0
+      ? row.requests.reduce((sum, req) => sum + decisionsOn(doc, req).accepted, 0)
+      : 0;
+  return {
+    count: pending.length,
+    ids: pending.map((each) => each.id),
+    applying: applying.size,
+    accepted,
+  };
 }
 
 /** How many of a row's changes wait in its Mind, and which: a count, "gone" for a Mind deleted, null until its copy arrives. */
@@ -133,6 +147,8 @@ export interface WaitingRow {
   count: Waiting;
   /** How many of the row's changes this window is applying at once, which its copy holds only while they come in. */
   applying: number;
+  /** How many of the row's proposals the User accepted in that Mind. */
+  accepted: number;
   /** The changes still waiting there, so a card can tell its copy has taken the ones an apply took. */
   pending: readonly string[];
 }
@@ -169,17 +185,20 @@ export function useWaitingChanges(rows: readonly WaitingIn[]): WaitingRow[] {
   const snapshot = useSyncExternalStore(subscribe, () =>
     rows
       .map((row) => {
-        if (!live.includes(row)) return "gone||";
+        if (!live.includes(row)) return "gone|||";
         const counted = waiting(row);
-        return counted ? `${counted.count}|${counted.applying}|${counted.ids.join(" ")}` : "||";
+        return counted
+          ? `${counted.count}|${counted.applying}|${counted.accepted}|${counted.ids.join(" ")}`
+          : "|||";
       })
       .join(";"),
   );
   return snapshot.split(";").map((each) => {
-    const [count = "", applying = "", ids = ""] = each.split("|");
+    const [count = "", applying = "", accepted = "", ids = ""] = each.split("|");
     return {
       count: count === "gone" ? "gone" : count === "" ? null : Number(count),
       applying: Number(applying) || 0,
+      accepted: Number(accepted) || 0,
       pending: ids === "" ? [] : ids.split(" "),
     };
   });
@@ -213,6 +232,14 @@ const openBeside = (mindId: string) =>
 /** Frames to wait for a Mind just opened to show its changes. */
 const REVEAL_FRAMES = 60;
 
+const insideBlock = (state: EditorState, pos: number): number =>
+  TextSelection.near(state.doc.resolve(Math.min(pos + 1, state.doc.content.size)), 1).from;
+
+const topOfDoc = (state: EditorState): number => Selection.atStart(state.doc).from;
+
+/** Generation counter so opening a new card cancels any in-flight retry chain from an earlier one. */
+let revealToken = 0;
+
 /**
  * Puts the cursor in the change `pick` takes from those a Mind open in the editor shows, once it
  * shows them: those waiting, and those this window applies at once, drawn as applied until their
@@ -226,14 +253,16 @@ function revealChange(
   ) => PendingProposal | undefined,
   frames = REVEAL_FRAMES,
   otherwise?: (state: EditorState) => number | null,
-  focusIfMissing = false,
+  fallbackTop = false,
+  token = ++revealToken,
 ): void {
+  if (token !== revealToken) return;
   const read = readMindHandle.current;
   if (read && read.mindId === mindId && !read.editor.isDestroyed) {
     const first = pick(pendingIn(read.editor.state), appliedIn(read.editor.state));
     const at = first
       ? first.block
-        ? first.from + 1
+        ? insideBlock(read.editor.state, first.from)
         : first.from
       : (otherwise?.(read.editor.state) ?? null);
     if (at !== null) {
@@ -246,14 +275,21 @@ function revealChange(
         .run();
       return;
     }
-    if (focusIfMissing && frames === 0) {
+    if (fallbackTop && frames === 0) {
       read.revealEditor?.();
-      read.editor.commands.focus();
+      read.editor
+        .chain()
+        .focus()
+        .setTextSelection(topOfDoc(read.editor.state))
+        .scrollIntoView()
+        .run();
       return;
     }
   }
   if (frames > 0) {
-    requestAnimationFrame(() => revealChange(mindId, pick, frames - 1, otherwise, focusIfMissing));
+    requestAnimationFrame(() =>
+      revealChange(mindId, pick, frames - 1, otherwise, fallbackTop, token),
+    );
   }
 }
 
@@ -297,50 +333,43 @@ export function showWaitingChanges(mindId: string): void {
 }
 
 /**
- * Opens a Note and scrolls to the first place a turn changed: a matching waiting/applying Proposal
- * first, else `blockId`, else focusing the Note once open (matching #4084's Open).
+ * Opens a Note from a conversation reply's card and scrolls to the first place THIS reply changed:
+ * a matching waiting/applying Proposal for `requests` first (never another turn's), else the first
+ * surviving Block in `blockIds`, else the Note's top (never leaving the old cursor). `defer` waits
+ * one frame so an upward conversation panel finishes folding before scrolling.
  */
 export function showNoteChange(
   mindId: string,
   {
     requests = [],
-    blockId = null,
-    preferWaiting = false,
+    blockIds = [],
     defer = false,
   }: {
     requests?: readonly string[];
-    blockId?: string | null;
-    preferWaiting?: boolean;
+    blockIds?: readonly string[];
     defer?: boolean;
   } = {},
 ): void {
   const alreadyOpen = readMindHandle.current?.mindId === mindId;
   useAppStore.getState().openMind(mindId);
-  const pick =
-    requests.length > 0
-      ? (pending: readonly PendingProposal[], applying: readonly PendingProposal[]) => {
-          const own = belongsTo(requests);
-          return pending.find(own) ?? applying.find(own);
-        }
-      : preferWaiting
-        ? (pending: readonly PendingProposal[]) => pending[0]
-        : () => undefined;
-  const otherwise = blockId
-    ? (state: EditorState) => {
-        const found = blockAt(state.doc, blockId);
-        return found ? found.pos + 1 : null;
-      }
-    : undefined;
-  const run = () => {
-    if (requests.length === 0 && !blockId && !preferWaiting) {
-      const read = readMindHandle.current;
-      if (read && read.mindId === mindId && !read.editor.isDestroyed) {
-        read.revealEditor?.();
-        read.editor.commands.focus();
-      }
-      return;
+  const own = requests.length > 0 ? belongsTo(requests) : null;
+  const pick = own
+    ? (pending: readonly PendingProposal[], applying: readonly PendingProposal[]) =>
+        pending.find(own) ?? applying.find(own)
+    : () => undefined;
+  const hasTargets = requests.length > 0 || blockIds.length > 0;
+  const otherwise = (state: EditorState): number | null => {
+    for (const id of blockIds) {
+      const found = blockAt(state.doc, id);
+      if (found) return insideBlock(state, found.pos);
     }
-    revealChange(mindId, pick, alreadyOpen ? 0 : REVEAL_FRAMES, otherwise, true);
+    return hasTargets ? null : topOfDoc(state);
+  };
+  const token = ++revealToken;
+  const run = () => {
+    // An already-open Note has its document mounted now: if its Blocks are gone (after Undo), jump
+    // to the Note's top at once instead of spinning through 60 frames.
+    revealChange(mindId, pick, alreadyOpen ? 0 : REVEAL_FRAMES, otherwise, true, token);
   };
   if (defer) requestAnimationFrame(run);
   else run();

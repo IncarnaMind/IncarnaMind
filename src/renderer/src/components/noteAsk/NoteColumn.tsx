@@ -1,12 +1,20 @@
-import type { Editor } from "@tiptap/react";
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { NoteQuestion, NoteStep, NoteTurn } from "../../../../core/api";
+import { type Editor, useEditorState } from "@tiptap/react";
+import { ySyncPluginKey } from "@tiptap/y-tiptap";
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  MIND_PROPOSAL_REQUESTS_FIELD,
+  type NoteQuestion,
+  type NoteStep,
+  type NoteTurn,
+} from "../../../../core/api";
 import { formatDateTime } from "../../../../shared/dates";
 import type { MessageKey } from "../../../../shared/i18n";
 import { shortModel } from "../../../../shared/modelName";
 import { mindName } from "../../../../shared/naming";
 import { countUniqueReads } from "../../../../shared/noteRead";
+import { decisionsOn } from "../../../../shared/proposals";
 import { useAiOutputsSubscription } from "../../aiOutputsStore";
+import { pendingIn } from "../../editor/proposalReview";
 import { useLanguage, useT } from "../../i18n";
 import {
   askAgainInNote,
@@ -39,7 +47,7 @@ import { CopyRequest } from "./CopyRequest";
 import { failedStepsOf, groupNoteSteps, liveReadRun } from "./groupNoteSteps";
 import { HeldMessage } from "./HeldMessage";
 import { madeStepsOf } from "./madeSteps";
-import { EndAction, FailureLine, keptLine, useWaitingInNote } from "./NoteAskPill";
+import { EndAction, FailureLine, keptLine } from "./NoteAskPill";
 import { ASKS_NOTHING, OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
 import { AGENT_DOING, AGENT_STARTED, backgroundWords } from "./ownAskWords";
 import { Reply } from "./Reply";
@@ -238,7 +246,39 @@ export function NoteConversationBody({
 }) {
   const t = useT();
   useAiOutputsSubscription();
-  const waiting = useWaitingInNote(editor);
+  const frontProposalKey = useEditorState({
+    editor,
+    selector: ({ editor: current }) => {
+      const pending = pendingIn(current.state)
+        .filter((each) => !each.theirs)
+        .map((each) => each.request);
+      const doc = ySyncPluginKey.getState(current.state)?.doc;
+      if (!doc) return `0\u0001${pending.join("\0")}\u0001`;
+      const accepted: [string, number][] = [];
+      const map = doc.getMap(MIND_PROPOSAL_REQUESTS_FIELD);
+      for (const request of map.keys()) {
+        const count = decisionsOn(doc, request).accepted;
+        if (count > 0) accepted.push([request, count]);
+      }
+      accepted.sort(([a], [b]) => a.localeCompare(b));
+      return `1\u0001${pending.join("\0")}\u0001${accepted.map(([r, c]) => `${r}:${c}`).join("\0")}`;
+    },
+  });
+  const [frontDocFlag = "0", pendingKey = "", acceptedKey = ""] = frontProposalKey.split("\u0001");
+  const frontHasDoc = frontDocFlag === "1";
+  const pendingRequests = pendingKey === "" ? [] : pendingKey.split("\0");
+  const acceptedByRequest = useMemo(() => {
+    const map = new Map<string, number>();
+    if (acceptedKey === "") return map;
+    for (const pair of acceptedKey.split("\0")) {
+      const sep = pair.lastIndexOf(":");
+      if (sep <= 0) continue;
+      const count = Number(pair.slice(sep + 1));
+      if (count > 0) map.set(pair.slice(0, sep), count);
+    }
+    return map;
+  }, [acceptedKey]);
+  const waiting = pendingRequests.length;
   const ask = useNoteAsks((state) =>
     conversationId !== null
       ? state.byConversation[conversationId]
@@ -389,6 +429,9 @@ export function NoteConversationBody({
             trails[turn.id]?.changed ?? 0,
             ask?.turnId === turn.id ? ask.changed : 0,
           )}
+          pendingRequests={pendingRequests}
+          frontHasDoc={frontHasDoc}
+          acceptedByRequest={acceptedByRequest}
           failed={index === ranAt && ask?.state === "failed" && ask.turnId === turn.id ? ask : null}
         />
       ))}
@@ -413,13 +456,16 @@ function Turn({
   oldest,
   accept,
   changedInTurn,
+  pendingRequests,
+  frontHasDoc,
+  acceptedByRequest,
   failed,
 }: {
   mindId: string;
   pairingId: string;
   conversationId: string | null;
   editor: Editor;
-  /** Upward floating panel folds after "Put it in the Note" so the Note and applied line show. */
+  /** Upward floating panel folds after "Put it in the Note" or opening a Note card. */
   inPanel: boolean;
   turn: NoteTurn;
   /** First turn or switched Note since previous turn: show which Note it was asked from (#3731). */
@@ -435,6 +481,9 @@ function Turn({
   oldest: boolean;
   accept: ReactNode;
   changedInTurn: number;
+  pendingRequests: readonly string[];
+  frontHasDoc: boolean;
+  acceptedByRequest: ReadonlyMap<string, number>;
   /** The request, while this turn is its newest and failed: its line has the one thing to do. */
   failed: NoteAsk | null;
 }) {
@@ -455,13 +504,15 @@ function Turn({
   const made = madeStepsOf(finishedSteps);
   const artifactCards = useTurnArtifactCards({
     turn,
+    trail,
     state,
     madeSteps: made,
     changedInTurn,
   });
   const liveTurnMind = minds.find((each) => each.id === turn.mindId);
   const replyMindId = liveTurnMind ? liveTurnMind.id : mindId;
-  const turnNoteTitle = (liveTurnMind && mindName(liveTurnMind)) || turn.mindTitle;
+  const turnNoteTitle =
+    (liveTurnMind && mindName(liveTurnMind)) || turn.mindTitle || t("mind.untitled");
   // A step that didn't run for the stop already says it stopped: the line goes, unless it says
   // what the run had read.
   const stopSaid =
@@ -480,6 +531,13 @@ function Turn({
   }
   const cardsNode = (
     <TurnArtifactCards
+      turnId={turn.id}
+      turnMindId={turn.mindId}
+      turnMindDeleted={turn.mindDeleted}
+      activeMindId={mindId}
+      pendingRequests={pendingRequests}
+      frontHasDoc={frontHasDoc}
+      acceptedByRequest={acceptedByRequest}
       noteCards={artifactCards.noteCards}
       canvasCards={artifactCards.canvasCards}
       liveFileSteps={artifactCards.liveFileSteps}
@@ -498,7 +556,7 @@ function Turn({
     />
   );
   const canCheckReply =
-    turn.citations.length > 0 && changedInTurn === 0 && artifactCards.totalCount === 0;
+    turn.citations.length > 0 && changedInTurn === 0 && !artifactCards.hasSubstantiveArtifact;
   const replyCheckButton = canCheckReply ? (
     <ReplyCheckButton
       turnId={turn.id}

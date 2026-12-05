@@ -95,7 +95,7 @@ export const readMindHandle: Handle<{
   cursorPlaced(): boolean;
   /** Puts the focus back in the note, where its cursor was, or at its end. */
   returnToNote(): void;
-  /** Switches a meeting Note from its Transcript to its Notes editor when needed. */
+  /** Shows the Notes editor when a meeting Note is showing My notes or Transcript. */
   revealEditor?(): void;
 }> = { current: null };
 

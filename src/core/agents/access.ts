@@ -47,6 +47,7 @@ import {
 import { CHANGE_CHARS, givenChange } from "../../shared/claimChange";
 import type { PartVerdictWord } from "../../shared/claimReason";
 import { formatFullDateTime } from "../../shared/dates";
+import { MAX_DOCUMENT_NAME_LENGTH } from "../../shared/documentNames";
 import { gap, unitsOf } from "../../shared/i18n/join";
 import type { MessageKey, MessageParams } from "../../shared/i18n/types";
 import {
@@ -1213,6 +1214,8 @@ export interface AgentAccess {
   readonly resultBound?: ResultBound;
   /** The bound of a part of many Documents' text for the connected AI program (#3970). */
   readonly partBound?: ResultBound;
+  /** Tools advertised on `tools/list` for this connection when narrower than all Tools (#4043). */
+  readonly allowedTools?: readonly AgentToolName[];
   /**
    * The Folder a Note is in as the request from its conversation names it, with the parts its
    * Documents' whole text is read in, counted now for `cited`; null for a Folder not reached.
@@ -1685,6 +1688,8 @@ export interface AgentAccessDeps {
   documentsNamed(
     documentIds: readonly string[],
   ): { id: string; name: string; kind: string; notRead?: string }[];
+  /** Exact stored filenames for unrenamed non-web Documents in `documentIds` (#4043). */
+  documentFileNames?(documentIds: readonly string[]): ReadonlyMap<string, string>;
   /** Live non-missing Documents among `documentIds` with unread visible parts, in one query (#3962). */
   unreadPartial?(documentIds?: readonly string[]): { id: string; name: string; notRead: string }[];
   /** The Documents among `documentIds` with no Passages to read, in that order (#3970). */
@@ -1819,7 +1824,7 @@ export interface AgentAccessDeps {
    * The connected AI program's bound of a part of many Documents (#3970), else `resultBound`'s;
    * `started`: IncarnaMind started the program for a Note's conversation.
    */
-  partBound?(pairingId: string, started: boolean): ResultBound;
+  partBound?(pairingId: string, started: boolean, startedVersion?: string | null): ResultBound;
   /**
    * By pairing and handle, the plans counted for the requests the app hands over from a Note, which
    * the run's own connection reads with (#3970).
@@ -2391,18 +2396,42 @@ function askedChangeApplies(
 interface ChangeCounts {
   changed: number;
   added: number;
+  removed: number;
   tables: number;
+  tablesRemoved: number;
 }
 
-const NONE_COUNTED: ChangeCounts = { changed: 0, added: 0, tables: 0 };
+const NONE_COUNTED: ChangeCounts = {
+  changed: 0,
+  added: 0,
+  removed: 0,
+  tables: 0,
+  tablesRemoved: 0,
+};
 
-/** A change's paragraphs as the line that says what it did counts them: added whole, or changed. */
+/** Every non-table paragraph/heading change removes whole Blocks and adds or edits none. */
+function removesOnlyParagraphs(kinds: readonly ChangeKind[]): boolean {
+  let removed = false;
+  for (const kind of kinds) {
+    if (kind === "table-added" || kind === "table-removed" || kind === "kept") continue;
+    if (kind === "removed" || kind === "title-removed") removed = true;
+    else return false;
+  }
+  return removed;
+}
+
+/** A change's paragraphs and tables as the line and Note card count them. */
 function countsOf(kinds: readonly ChangeKind[]): ChangeCounts {
-  const added = addsOnly(kinds) ? countChanged(kinds) : 0;
+  const total = countChanged(kinds);
+  const added = addsOnly(kinds) ? total : 0;
+  const tablesAdded = kinds.filter((kind) => kind === "table-added").length;
+  const tablesRemoved = kinds.filter((kind) => kind === "table-removed").length;
   return {
-    changed: added > 0 ? 0 : countChanged(kinds),
+    changed: added > 0 ? 0 : total,
     added,
-    tables: kinds.filter((kind) => kind === "table-added").length,
+    removed: removesOnlyParagraphs(kinds) ? total : 0,
+    tables: tablesAdded + tablesRemoved,
+    tablesRemoved,
   };
 }
 
@@ -2413,7 +2442,9 @@ function countedBy(blocks: Y.XmlFragment, requests: Iterable<string>): ChangeCou
     const each = countsOf(changeKinds(blocks, (ref) => ref.request === request));
     total.changed += each.changed;
     total.added += each.added;
+    total.removed += each.removed;
     total.tables += each.tables;
+    total.tablesRemoved += each.tablesRemoved;
   }
   return total;
 }
@@ -2645,15 +2676,12 @@ interface Done<T> {
   readBatch?: NoteReadBatch;
   /** `check_mind_yourself` found no unchecked sentences left to judge. */
   nothingLeft?: true;
-  /** Proposal request id and first changed Block id of a `propose_changes` call, for Open. */
+  /** Proposal request id, counts, and touched Block ids of a `propose_changes` call, for Note cards and Open. */
   changeRequest?: string;
-  firstBlockId?: string | null;
-  appliedNote?: {
-    mindId: string;
-    changed: number;
-    added: number;
-    tables: number;
-  };
+  heldRequests?: { request: string; count: number }[];
+  changeCounts?: ChangeCounts;
+  changeFilled?: true;
+  blockIds?: string[];
   /** Published or updated Canvas id and version (`publish_canvas`, `update_canvas`). */
   canvasId?: string;
   canvasVersion?: number;
@@ -3001,7 +3029,12 @@ export function createAgentAccess(
   );
   const deps: AgentAccessDeps = { ...reach, lent };
   const bound = deps.resultBound?.(pairingId) ?? DEFAULT_RESULT_BOUND;
-  const partBound = deps.partBound?.(pairingId, grant?.kind === "conversation") ?? bound;
+  const currentPartBound = () =>
+    deps.partBound?.(
+      pairingId,
+      grant?.kind === "conversation",
+      grant?.kind === "conversation" ? grant.programVersion?.() : undefined,
+    ) ?? bound;
   const resultFits = (value: object) => resultFitsBound(value, bound);
   const fitWhile = <R extends object>(total: number, build: (count: number) => R) =>
     fitWhileBound(total, build, bound);
@@ -3387,8 +3420,10 @@ export function createAgentAccess(
       readBatch?: NoteReadBatch,
       nothingLeft?: true,
       changeRequest?: string,
-      firstBlockId?: string | null,
-      appliedNote?: { mindId: string; changed: number; added: number; tables: number },
+      heldRequests?: { request: string; count: number }[],
+      changeCounts?: ChangeCounts,
+      changeFilled?: true,
+      blockIds?: string[],
       canvasId?: string,
       canvasVersion?: number,
       fileId?: string,
@@ -3419,8 +3454,10 @@ export function createAgentAccess(
         ...(readBatch && { readBatch }),
         ...(nothingLeft && { nothingLeft }),
         ...(changeRequest && { changeRequest }),
-        ...(firstBlockId && { firstBlockId }),
-        ...(appliedNote && { appliedNote }),
+        ...(heldRequests && heldRequests.length > 0 && { heldRequests }),
+        ...(changeCounts && { changeCounts }),
+        ...(changeFilled && { changeFilled }),
+        ...(blockIds && blockIds.length > 0 && { blockIds }),
         ...(canvasId && { canvasId }),
         ...(canvasVersion && { canvasVersion }),
         ...(fileId && { fileId }),
@@ -3465,7 +3502,13 @@ export function createAgentAccess(
       if (grant && !grant.tools.includes(tool)) {
         throw new AgentRefusedError(
           "invalid",
-          t(grant.kind === "check" ? "agents.problem.checkRun" : "agents.problem.runNoPath"),
+          t(
+            grant.kind === "check"
+              ? "agents.problem.checkRun"
+              : tool === "read_request"
+                ? "agents.problem.conversationNoReadRequest"
+                : "agents.problem.runNoPath",
+          ),
         );
       }
       pairing = deps.admit(pairingId);
@@ -3512,8 +3555,10 @@ export function createAgentAccess(
         done.readBatch,
         done.nothingLeft,
         done.changeRequest,
-        done.firstBlockId,
-        done.appliedNote,
+        done.heldRequests,
+        done.changeCounts,
+        done.changeFilled,
+        done.blockIds,
         done.canvasId,
         done.canvasVersion,
         done.fileId,
@@ -4222,6 +4267,82 @@ export function createAgentAccess(
     };
   };
 
+  const DOCUMENT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const MAX_NAME_CANDIDATES = 20;
+
+  type NamedReadable = { id: string; name: string; fileName?: string };
+
+  /** Validates a Document id or exact name without trimming surrounding spaces (#4043). */
+  const rawDocumentRef = (value: unknown, what: string): string => {
+    if (typeof value !== "string" || value.trim() === "") {
+      throw new AgentRefusedError("invalid", `${what} must be text.`);
+    }
+    if (value.length > MAX_DOCUMENT_NAME_LENGTH) {
+      throw new AgentRefusedError(
+        "invalid",
+        `${what} is longer than ${MAX_DOCUMENT_NAME_LENGTH} characters.`,
+      );
+    }
+    return value;
+  };
+
+  const formatNameCandidates = (docs: readonly NamedReadable[]): string => {
+    const shown = docs
+      .slice(0, MAX_NAME_CANDIDATES)
+      .map((doc) => `“${clipLabel(doc.name)}” (${doc.id})`);
+    const joined = shown.join(", ");
+    const extra = docs.length - shown.length;
+    if (extra <= 0) return joined;
+    return t(extra === 1 ? "agents.read.moreCandidates.one" : "agents.read.moreCandidates.other", {
+      candidates: joined,
+      count: extra,
+    });
+  };
+
+  /**
+   * Resolves a `read_passages` Document reference (#4043): UUIDs are strictly ids (never matched
+   * as names), existing non-UUID ids in `reach` keep working, and any other string is looked up by
+   * exact stored name (case and surrounding spaces preserved) among readable Documents in `reach`.
+   */
+  const resolveDocumentRef = (
+    raw: string,
+    reach: ReadonlySet<string>,
+    cache?: { docs?: NamedReadable[] },
+  ): string => {
+    if (DOCUMENT_UUID.test(raw)) {
+      if (reach.has(raw)) return raw;
+      throw new NotReachedError(t("agents.problem.not-found"));
+    }
+    if (reach.has(raw)) return raw;
+    let readable = cache?.docs;
+    if (!readable) {
+      const ids = [...reach];
+      const files = deps.documentFileNames?.(ids);
+      readable = deps
+        .documentsNamed(ids)
+        .map((doc) => ({ id: doc.id, name: doc.name, fileName: files?.get(doc.id) }))
+        .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+      if (cache) cache.docs = readable;
+    }
+    const matches = readable.filter((doc) => doc.name === raw || doc.fileName === raw);
+    if (matches.length === 1 && matches[0]) return matches[0].id;
+    if (matches.length > 1) {
+      throw new AgentRefusedError(
+        "invalid",
+        t("agents.read.ambiguousName", {
+          count: matches.length,
+          candidates: formatNameCandidates(matches),
+        }),
+        matches.slice(0, MAX_NAME_CANDIDATES).map((doc) => doc.id),
+      );
+    }
+    if (readable.length === 0) throw new NotReachedError(t("agents.problem.not-found"));
+    throw new NotReachedError(
+      t("agents.read.unknownName", { candidates: formatNameCandidates(readable) }),
+      readable.slice(0, MAX_NAME_CANDIDATES).map((doc) => doc.id),
+    );
+  };
+
   /** The first part of a Document the pairing reaches. */
   const readStart = async (
     pairing: AdmittedPairing,
@@ -4229,8 +4350,7 @@ export function createAgentAccess(
     given: unknown,
     cited: boolean,
   ): Promise<AgentReadResult> => {
-    const documentId = text(given, "passageId or documentId", 200);
-    if (!reach.has(documentId)) throw new NotReachedError(t("agents.problem.not-found"));
+    const documentId = resolveDocumentRef(rawDocumentRef(given, "passageId or documentId"), reach);
     const refresh = deps.refreshLiveTranscripts([documentId]);
     if (refresh) {
       await refresh;
@@ -4477,7 +4597,7 @@ export function createAgentAccess(
       ...(unread !== null && { unread }),
     });
     const framed = sizesAdded([frame, notReadRoom(partialFor(documentIds))]);
-    const plan = planParts(weighed, framed, partBound);
+    const plan = planParts(weighed, framed, currentPartBound());
     const spans = new Map<string, PartRange>();
     plan.forEach((inPart, at) => {
       for (const { documentId } of inPart) {
@@ -4593,7 +4713,8 @@ export function createAgentAccess(
     let shown = 0;
     let held = 0;
     let from = after + 1;
-    const room = () => shown <= partBound.bytes && held <= MAX_TAIL_PARTS * partBound.bytes;
+    const limit = currentPartBound();
+    const room = () => shown <= limit.bytes && held <= MAX_TAIL_PARTS * limit.bytes;
     while (room()) {
       const batch = deps.passagesBetween(documentId, from, from + TAIL_BATCH - 1);
       if (batch.length === 0) return { tail };
@@ -4732,14 +4853,29 @@ export function createAgentAccess(
     // another reader's count of the same Documents, would drop or repeat text unsaid (#3970).
     const named = input.plan === undefined ? undefined : text(input.plan, "plan", 40);
     let kept = named === undefined ? undefined : planNamed(named);
+    const nameCache: { docs?: NamedReadable[] } = {};
+    const resolveInPart = (raw: string): string =>
+      DOCUMENT_UUID.test(raw) || reach.has(raw) || kept?.names.has(raw)
+        ? raw
+        : resolveDocumentRef(raw, reach, nameCache);
     let given: PartsAsked | undefined =
       input.folderId !== undefined
         ? { folderId: text(input.folderId, "folderId", 200) }
         : input.documentIds !== undefined
-          ? { documentIds: idsAsked(input.documentIds) }
+          ? {
+              documentIds: [
+                ...new Set(
+                  idsAsked(input.documentIds).map((each) =>
+                    resolveInPart(rawDocumentRef(each, "documentIds")),
+                  ),
+                ),
+              ],
+            }
           : undefined;
     const explicitOne =
-      input.documentId === undefined ? undefined : text(input.documentId, "documentId", 200);
+      input.documentId === undefined
+        ? undefined
+        : resolveInPart(rawDocumentRef(input.documentId, "documentId"));
     if (explicitOne !== undefined) {
       if (given !== undefined) {
         if ("folderId" in given && !reachedFolders(deps, pairing).has(given.folderId)) {
@@ -5038,7 +5174,7 @@ export function createAgentAccess(
         ...unreadField,
       };
     };
-    const { count } = fitWhileBound(total, (taken) => build(taken, true), partBound);
+    const { count } = fitWhileBound(total, (taken) => build(taken, true), currentPartBound());
     const folder =
       "folderId" in asked
         ? {
@@ -9572,7 +9708,10 @@ export function createAgentAccess(
 
   return {
     resultBound: bound,
-    partBound,
+    get partBound() {
+      return currentPartBound();
+    },
+    ...(grant?.kind === "conversation" && { allowedTools: grant.tools }),
     searchPhrases(input, signal) {
       const given: unknown = input?.phrases;
       const summary = Array.isArray(given)
@@ -9598,7 +9737,7 @@ export function createAgentAccess(
         );
         return {
           result,
-          bound: partBound,
+          bound: currentPartBound(),
           count: passages,
           documentIds: [...named.documentIds],
           ...(disclosedDocumentIds.length > 0 && { disclosedDocumentIds }),
@@ -12832,7 +12971,9 @@ export function createAgentAccess(
             ? {
                 changed: after.changed - before.changed,
                 added: after.added - before.added,
+                removed: after.removed - before.removed,
                 tables: after.tables - before.tables,
+                tablesRemoved: after.tablesRemoved - before.tablesRemoved,
               }
             : null;
           // Applied in the Note once the request ends, as the window that asked decides it then:
@@ -12846,34 +12987,46 @@ export function createAgentAccess(
                   : null
               : null;
           // The request's earlier changes here, told they applied, now wait with this one.
-          const earlier =
+          const earlierPending =
             holds === null
-              ? 0
-              : waitingChanges(
-                  blocks,
+              ? []
+              : pendingProposals(blocks).filter(
                   (each) => each.request !== request && requestOwn.has(each.request),
                 );
+          const earlier = earlierPending.length;
+          const heldCounts = new Map<string, number>();
+          for (const each of earlierPending) {
+            heldCounts.set(each.request, (heldCounts.get(each.request) ?? 0) + 1);
+          }
+          const heldRequests = [...heldCounts.entries()].map(([heldRequest, count]) => ({
+            request: heldRequest,
+            count,
+          }));
           const left = leftAs(blocks);
+          const emptyNote = note.paragraphs.every((paragraph) => paragraph.name === "¶0");
           const firstRemovedAt = placed.reduce(
             (earliest, change) =>
               change.kind === "remove" ? Math.min(earliest, change.at) : earliest,
             Number.POSITIVE_INFINITY,
           );
-          const removedIds = new Set(
-            placed.flatMap((change) =>
-              change.kind === "remove" ? (note.paragraphs[change.at]?.blockId ?? []) : [],
-            ),
+          const survivingIds = new Set(
+            left.now.paragraphs
+              .filter((paragraph) => paragraph.yours !== "removed" && !paragraph.gone)
+              .map((paragraph) => paragraph.blockId),
           );
-          const firstAfterRemoval = Number.isFinite(firstRemovedAt)
-            ? (note.paragraphs
-                .slice(firstRemovedAt + 1)
-                .find((paragraph) => !removedIds.has(paragraph.blockId))?.blockId ??
-              note.paragraphs
-                .slice(0, firstRemovedAt)
-                .reverse()
-                .find((paragraph) => !removedIds.has(paragraph.blockId))?.blockId ??
-              null)
-            : null;
+          const removalNeighbors: string[] = [];
+          if (Number.isFinite(firstRemovedAt)) {
+            const afterRemoval = note.paragraphs
+              .slice(firstRemovedAt + 1)
+              .find((paragraph) => survivingIds.has(paragraph.blockId))?.blockId;
+            const beforeRemoval = note.paragraphs
+              .slice(0, firstRemovedAt)
+              .reverse()
+              .find((paragraph) => survivingIds.has(paragraph.blockId))?.blockId;
+            if (afterRemoval) removalNeighbors.push(afterRemoval);
+            if (beforeRemoval && beforeRemoval !== afterRemoval)
+              removalNeighbors.push(beforeRemoval);
+          }
           return {
             ...proposed,
             kinds,
@@ -12885,7 +13038,8 @@ export function createAgentAccess(
             prevMovedFrom,
             placedAtEndFromRead,
             placedAfterAccepted,
-            firstAfterRemoval,
+            emptyNote,
+            removalNeighbors,
             beforeLastParagraph: note.paragraphs.at(-1)?.name ?? null,
             beforeIds: new Set(note.paragraphs.map((paragraph) => paragraph.blockId)),
             rewrittenIds: new Set(
@@ -12896,6 +13050,7 @@ export function createAgentAccess(
             moved,
             holds,
             earlier,
+            heldRequests,
             adds: changeEndOf(placed, note),
             ...left,
             takenOut: takenOutBeyond(
@@ -12923,8 +13078,12 @@ export function createAgentAccess(
               written = staged;
               appliedNow = true;
             } else {
-              const summary = staged.summary ?? {
-                ...countsOf(staged.kinds),
+              const fallback = countsOf(staged.kinds);
+              const summary: ProposalSummary = staged.summary ?? {
+                changed: fallback.changed,
+                added: fallback.added,
+                tables: fallback.tables,
+                ...(fallback.tablesRemoved > 0 && { tablesRemoved: true as const }),
                 firstBlockId: null,
               };
               let editorOutcome: Awaited<ReturnType<OpenNoteEditor["acceptInEditor"]>>;
@@ -13027,11 +13186,14 @@ export function createAgentAccess(
         // What the agent is told applied: at once, or this run's own at the foot it was asked from.
         const applied = appliedNow || (askedHere && written.holds === null);
         const writtenInfo = writtenByChange(written.beforeIds, written.rewrittenIds, written.now);
-        const firstBlockId =
-          written.summary?.firstBlockId ??
-          writtenInfo.blockIds.values().next().value ??
-          written.firstAfterRemoval ??
-          null;
+        const blockIds = [
+          ...new Set([
+            ...(written.summary?.firstBlockId ? [written.summary.firstBlockId] : []),
+            ...writtenInfo.blockIds,
+            ...written.removalNeighbors,
+          ]),
+        ];
+        const callCounts = written.moved ?? countsOf(written.kinds);
         const wroteStretch =
           writtenInfo.names.length > 0 ? paragraphStretches(writtenInfo.names, t) : null;
         const outline =
@@ -13091,9 +13253,10 @@ export function createAgentAccess(
             hears.asked({
               mindId: mind.id,
               request,
-              ...(written.moved ?? countsOf(written.kinds)),
+              ...callCounts,
               ...(ownFront && { own: true as const }),
-              ...(firstBlockId && { firstBlockId }),
+              ...(written.emptyNote && { filled: true as const }),
+              ...(blockIds.length > 0 && { blockIds }),
             });
           } catch (error) {
             reportHookError("hears.asked", mind.id, pairing, error);
@@ -13101,8 +13264,12 @@ export function createAgentAccess(
         }
         if (appliedNow && (step !== null || appliedInEditor)) {
           if (fromFixAsk) deps.onFixAskLanded?.(request);
-          const summary = written.summary ?? {
-            ...countsOf(written.kinds),
+          const fallback = countsOf(written.kinds);
+          const summary: ProposalSummary = written.summary ?? {
+            changed: fallback.changed,
+            added: fallback.added,
+            tables: fallback.tables,
+            ...(fallback.tablesRemoved > 0 && { tablesRemoved: true as const }),
             firstBlockId: null,
           };
           try {
@@ -13245,17 +13412,15 @@ export function createAgentAccess(
           ),
           // An activity row of changes that applied at once counts none waiting: null says so.
           count: applied ? null : written.waiting,
-          ...(!applied && { changeRequest: request }),
-          ...(firstBlockId && { firstBlockId }),
-          ...(appliedNow &&
-            !askedHere &&
-            !ownFront &&
-            written.kinds.length > 0 && {
-              appliedNote: {
-                mindId: mind.id,
-                ...(written.moved ?? countsOf(written.kinds)),
-              },
+          ...(written.kinds.length > 0 && {
+            changeRequest: request,
+            ...(written.heldRequests.length > 0 && { heldRequests: written.heldRequests }),
+            ...(applied && {
+              changeCounts: callCounts,
+              ...(written.emptyNote && { changeFilled: true as const }),
             }),
+            ...(blockIds.length > 0 && { blockIds }),
+          }),
           documentIds: [
             ...[...tokens.values()].flatMap((each) =>
               each.cited ? [each.cited.minted.documentId] : [],

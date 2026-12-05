@@ -3822,6 +3822,14 @@ export const migrations: readonly Migration[] = [
   {
     version: 178,
     description:
+      "Persist per-Note changes (own Note and others, request ids, and touched Block ids) on own-AI turns",
+    sql: `
+      ALTER TABLE own_ai_turns ADD COLUMN note_changes TEXT NOT NULL DEFAULT '[]';
+    `,
+  },
+  {
+    version: 179,
+    description:
       "Record AI-made Notes, Canvases, Word files and handed files with per-version provenance",
     sql: `
       -- Local per-version provenance for what the User's AI made or changed: Notes written/changed

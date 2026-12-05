@@ -2,6 +2,8 @@ import type { Editor } from "@tiptap/core";
 import { isInTable } from "@tiptap/pm/tables";
 import type { CommandId } from "../../../shared/commands";
 import { inAnalysisTable } from "../editor/analysisTableCommands";
+import { inNoteText } from "../editor/documentPicker";
+import { mindEditor } from "../editor/openEditors";
 import {
   menuKeyApplies,
   runTableAction,
@@ -17,6 +19,13 @@ import type { Translate } from "../objects";
 import { cursorInFocus, noteOfBlock } from "./blocks";
 import { readMindHandle } from "./handles";
 import type { Command, CommandContext } from "./registry";
+import { mindShown, onlyOne } from "./targets";
+
+function editableNote(ctx: CommandContext): Editor | null {
+  const mindId = mindShown(ctx);
+  const editor = mindId === null ? null : mindEditor(mindId);
+  return editor && !editor.isDestroyed && editor.isEditable ? editor : null;
+}
 
 /**
  * The note's keymap gives a command the Block at the cursor as its focus; ⌘K, with nothing chosen,
@@ -140,5 +149,26 @@ export const tableCommands: readonly Command[] = [
       return editor !== null && menuKeyApplies(editor.state) && !!editor.storage.tableKeys.openMenu;
     },
     run: (ctx) => tableNote(ctx)?.storage.tableKeys.openMenu?.(),
+  },
+  {
+    id: "table.insert",
+    label: "editor.table.insert",
+    keywords: ["editor.table.insertKeywords"],
+    group: "main",
+    appliesTo: ["mind", "tab", "block"],
+    assistant: false,
+    reversible: true,
+    when(ctx) {
+      if (!onlyOne(ctx)) return false;
+      const editor = editableNote(ctx);
+      return editor !== null && !!editor.storage.tableKeys.openGridPicker;
+    },
+    enabled(ctx) {
+      const editor = editableNote(ctx);
+      return editor !== null && inNoteText(editor) ? true : { reason: "editor.noteTextOnly" };
+    },
+    run(ctx) {
+      editableNote(ctx)?.storage.tableKeys.openGridPicker?.();
+    },
   },
 ];

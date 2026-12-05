@@ -2,7 +2,7 @@
 import type { AiOutput, AiOutputVersion } from "../../../../core/api";
 import { useAiOutputsStore } from "../../aiOutputsStore";
 import { showNoteChange } from "../../mindChanges";
-import { useNamedChanges } from "../../namedChanges";
+import { turnBlocksKey, useNamedChanges } from "../../namedChanges";
 import { useAppStore } from "../../store";
 import { canOpenArtifact } from "./artifact-list-view";
 
@@ -21,12 +21,14 @@ export function openArtifact(item: AiOutput, version?: AiOutputVersion | null): 
   if (item.kind === "note" && note) {
     const remembered =
       note.turnId !== ""
-        ? (useNamedChanges.getState().firstBlockByTurn[note.turnId] ?? null)
-        : null;
+        ? (useNamedChanges.getState().blocksByTurn[turnBlocksKey(note.turnId, note.mindId)] ?? [])
+        : [];
+    const blockIds = [
+      ...new Set([...remembered, ...(note.firstBlockId ? [note.firstBlockId] : [])]),
+    ];
     showNoteChange(note.mindId, {
       requests: note.requests,
-      blockId: remembered ?? note.firstBlockId,
-      preferWaiting: note.waitingCount > 0,
+      blockIds,
     });
     return;
   }
