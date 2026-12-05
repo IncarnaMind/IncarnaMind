@@ -95,7 +95,7 @@ function useOneTabStop(tree: RefObject<HTMLElement | null>): void {
       (lastThing && rows.find((row) => thingOf(row) === lastThing)) ||
       rows[Math.min(lastAt, rows.length - 1)] ||
       null;
-    // With no row left in the tree, the focus goes to the one above it, such as the Library's.
+    // With no row left in the tree, the focus goes to the sidebar row above it.
     const rowAbove = () =>
       Array.from(root.parentElement?.querySelectorAll<HTMLElement>("[data-tree-row]") ?? [])
         .filter((row) => root.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_PRECEDING)
