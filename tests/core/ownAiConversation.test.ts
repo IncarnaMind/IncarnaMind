@@ -2162,13 +2162,21 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     await ended();
     expect(saved).toMatch(/Ferry figures\.docx$/);
     const steps = turns.flatMap((turn) => turn.steps ?? []);
-    expect(steps).toContainEqual({
-      kind: "call",
-      tool: "save_as_word",
-      summary: "Ferry figures",
-      done: true,
-      file: { path: saved, name: "Ferry figures.docx" },
-    });
+    expect(steps).toContainEqual(
+      expect.objectContaining({
+        kind: "call",
+        tool: "save_as_word",
+        summary: "Ferry figures",
+        done: true,
+        file: { path: saved, name: "Ferry figures.docx" },
+        fileVersion: 1,
+        handed: expect.objectContaining({
+          kind: "docx",
+          title: "Ferry figures",
+          version: 1,
+        }),
+      }),
+    );
   });
 
   // protects=in a Note's own conversation, with the User at its window, a Word file the default folder can't take asks them where new files go, as Export › Word does, and is saved where they answer (#3751); fails_when=the call gives up without asking, or the file isn't saved where they chose
@@ -9223,7 +9231,10 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
       ...base.adapter,
       run(request) {
         runCalls += 1;
-        if (runCalls === 3) throw new Error("runner crashed synchronously");
+        if (runCalls === 3) {
+          request.progress?.({ kind: "said", text: "The fares have been updated." });
+          throw new Error("runner crashed synchronously");
+        }
         return base.adapter.run(request);
       },
     };
@@ -9251,6 +9262,7 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
     const failedTurn = turns[1];
     expect(failedTurn?.outcome).toBe("failed");
     expect(failedTurn?.problem).toBe("failed");
+    expect(failedTurn?.reply).toBe("The fares have been updated.");
     expect(failedTurn?.changedCount).toBe(1);
     expect(failedTurn?.noteChanges).toHaveLength(2);
     expect(failedTurn?.noteChanges?.find((each) => each.mindId === mindId)).toMatchObject({

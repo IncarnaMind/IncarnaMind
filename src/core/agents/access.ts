@@ -2693,6 +2693,12 @@ interface Done<T> {
   changeCounts?: ChangeCounts;
   changeFilled?: true;
   blockIds?: string[];
+  /** Published or updated Canvas id and version (`publish_canvas`, `update_canvas`). */
+  canvasId?: string;
+  canvasVersion?: number;
+  /** Saved or handed agent file id and version (`save_as_word`, `hand_over_file`). */
+  fileId?: string;
+  fileVersion?: number;
   /** The bound its result is fitted to, when not the connection's own: a part's (#3970). */
   bound?: ResultBound;
   checkReport?: CheckReportUsage;
@@ -3429,6 +3435,10 @@ export function createAgentAccess(
       changeCounts?: ChangeCounts,
       changeFilled?: true,
       blockIds?: string[],
+      canvasId?: string,
+      canvasVersion?: number,
+      fileId?: string,
+      fileVersion?: number,
     ) => {
       const activity = {
         pairingId,
@@ -3459,6 +3469,10 @@ export function createAgentAccess(
         ...(changeCounts && { changeCounts }),
         ...(changeFilled && { changeFilled }),
         ...(blockIds && blockIds.length > 0 && { blockIds }),
+        ...(canvasId && { canvasId }),
+        ...(canvasVersion && { canvasVersion }),
+        ...(fileId && { fileId }),
+        ...(fileVersion && { fileVersion }),
       };
       if (hears) hears.called(heard);
       else if (grant?.kind === "conversation" || grant?.kind === "check") grant.called?.(heard);
@@ -3556,6 +3570,10 @@ export function createAgentAccess(
         done.changeCounts,
         done.changeFilled,
         done.blockIds,
+        done.canvasId,
+        done.canvasVersion,
+        done.fileId,
+        done.fileVersion,
       );
       return bounded;
     } catch (error) {

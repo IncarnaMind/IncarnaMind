@@ -4132,19 +4132,58 @@
     gap: 6px;
     width: 100%;
   }
-  /* What the AI made or changed, beside the Note in front: a card that opens it. */
+  /* What the AI made or changed: one card per thing; clicking previews beside the conversation, Open goes to the real thing. */
   .note-column-made-card {
     display: flex;
-    align-items: center;
-    gap: 10px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
     width: 100%;
     padding: 8px 10px;
     border: 1px solid var(--color-rule);
     border-radius: 8px;
     background: var(--color-sheet);
     text-align: left;
-    &:hover {
+    transition:
+      background-color 120ms ease,
+      border-color 120ms ease;
+    &[data-clickable="true"]:hover {
       background: var(--color-hover);
+    }
+    &[data-current="true"] {
+      background: var(--color-press);
+      border-color: var(--color-rule-strong);
+    }
+    &[data-disabled="true"] {
+      opacity: 0.6;
+    }
+  }
+  .note-column-made-row {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+  }
+  .note-column-made-main {
+    display: flex;
+    flex: 1 1 0;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+    &:disabled {
+      cursor: default;
+    }
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 2px;
+      border-radius: 6px;
     }
   }
   .note-column-made-icon {
@@ -4166,9 +4205,22 @@
   }
   .note-column-made-open {
     flex: none;
+    padding: 4px 6px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
     font-size: var(--text-ui);
     line-height: var(--text-ui--line-height);
     color: var(--color-accent);
+    white-space: nowrap;
+    cursor: pointer;
+    &:hover {
+      background: var(--color-hover);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 1px;
+    }
   }
   .note-column-made-title {
     max-width: 100%;
@@ -4180,32 +4232,12 @@
     color: var(--color-ink);
   }
   .note-column-made-kind {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
     font-size: var(--text-small);
     line-height: 16px;
     color: var(--color-ink-meta);
-  }
-  /* A file the AI saved or handed over: actions stay on the title's row at every conversation width (#3653). */
-  .note-column-saved {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 4px;
-    &:hover {
-      background: var(--color-sheet);
-    }
-  }
-  .note-column-saved-row {
-    display: flex;
-    flex-wrap: nowrap;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    min-width: 0;
-  }
-  .note-column-saved-what {
-    display: flex;
-    flex: 1 1 0;
-    flex-direction: column;
-    min-width: 0;
   }
   .note-column-saved-actions {
     display: flex;
@@ -4218,37 +4250,36 @@
     display: inline-flex;
     flex: none;
     align-items: center;
-    gap: 5px;
-    height: 28px;
-    padding: 0 10px;
+    gap: 4px;
+    height: 26px;
+    padding: 0 7px;
     border-radius: 6px;
-    background: var(--color-ink);
+    background: var(--color-sheet);
+    box-shadow: inset 0 0 0 1px var(--color-rule-strong);
     font-size: var(--text-ui);
     line-height: 20px;
     white-space: nowrap;
-    color: var(--color-on-primary);
+    color: var(--color-ink);
+    cursor: pointer;
 
     &:hover {
-      background: var(--color-ink-strong);
-      color: var(--color-on-primary);
-    }
-    &:active {
-      transform: scale(0.98);
+      background: var(--color-hover);
     }
     &:focus-visible {
       outline: 2px solid var(--color-accent);
       outline-offset: 1px;
     }
   }
-  .note-column-saved-show {
+  .note-column-saved-more {
     display: inline-flex;
     flex: none;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
+    width: 24px;
+    height: 24px;
     border-radius: 6px;
     color: var(--color-ink-secondary);
+    cursor: pointer;
 
     &:hover {
       background: var(--color-hover);
