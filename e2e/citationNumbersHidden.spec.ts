@@ -109,10 +109,13 @@ const hiddenChips = (editor: Locator) =>
 const widths = (chips: Locator) =>
   chips.evaluateAll((all) => all.map((each) => each.getBoundingClientRect().width));
 
+/** The pictures the pull request shows, kept with the run's results when no folder is named. */
 async function screenshot(window: Page, name: string) {
-  if (!SCREENSHOTS) return;
   await motionSettled(window);
-  await window.screenshot({ path: join(SCREENSHOTS, `${name}.png`) });
+  const file = `${name}.png`;
+  await window.screenshot({
+    path: SCREENSHOTS ? join(SCREENSHOTS, file) : test.info().outputPath(file),
+  });
 }
 
 async function openNote(language: "en" | "zh-CN") {
