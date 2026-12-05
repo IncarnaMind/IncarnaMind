@@ -1586,14 +1586,14 @@
    * as the outline opens under it, on the outline's frame then, else on the sheet, and above the
    * handle (z-index 10) of a Block scrolled under it.
    */
-  /* Keep the left gutter wide enough for the closed outline button (16px inset + 28px button + 8px gap). */
   .mind-tab-row:has(> .note-outline-button-slot > .note-outline-button:not([data-open])) {
-    --mind-left-min: 52px;
+    --mind-left-min: 40px;
   }
   .note-outline-button-slot {
     position: absolute;
     top: 16px;
-    left: 16px;
+    /* Fit the button and its gap to the text inside the folded 40px gutter. */
+    left: 4px;
     z-index: 11;
   }
   .note-outline-button {
@@ -11366,10 +11366,10 @@
   @container mind (width < 760px) {
     .mind-measure {
       width: auto;
-      margin-inline: max(var(--mind-left-min, 40px), 40px) 40px;
+      margin-inline: 40px;
     }
     .mind-editor {
-      --editor-gutter: max(var(--mind-left-min, 40px), 40px);
+      --editor-gutter: 40px;
     }
     /* The layer covers the text column, so a mark can stand at its sentence's end in the text. */
     .margin-checks {

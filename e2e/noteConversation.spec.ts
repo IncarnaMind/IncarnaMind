@@ -3315,7 +3315,9 @@ test("a finished reply that changes the conversation's own Note or other Notes s
     // and shows "Changed 1 paragraph" (never "Changed 2 paragraphs").
     await pointAndClick(window, window.getByTestId("change-reject"));
     await expect(waitingCard.locator(".note-column-made-kind")).toHaveText("1 change waits");
-    await pointAndClick(window, window.getByTestId("applied-apply"));
+    const firstWaitingInsertion = frontMind(window).locator("ins.proposal-insert").first();
+    await pointAndClick(window, firstWaitingInsertion);
+    await pointAndClick(window, group.getByTestId("change-accept"));
     await expect(waitingCard.locator(".note-column-made-title")).toHaveText("Pier inspection");
     await expect(waitingCard.locator(".note-column-made-kind")).toHaveText("Changed 1 paragraph");
     await expect(waitingCard.locator(".note-column-made-open")).toHaveText("Open");
@@ -3382,7 +3384,8 @@ test("a finished reply that changes the conversation's own Note or other Notes s
     await capture(window, "own-note-card-reloaded-en");
     await pointAndClick(window, timetableCard.getByTestId("note-column-made-open"));
     await expect(frontMind(window)).toHaveAttribute("data-mind-id", timetable);
-    await pointAndClick(window, window.getByTestId("proposals-reject-all"));
+    await pointAndClick(window, firstWaitingInsertion);
+    await pointAndClick(window, reloadedGroup.getByTestId("change-reject"));
     await expect(timetableCard.locator(".note-column-made-title")).toHaveText("Ferry timetable");
     await expect(timetableCard.locator(".note-column-made-kind")).toHaveCount(0);
 
