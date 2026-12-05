@@ -8170,9 +8170,11 @@ export function createCore(adapters: CoreAdapters): Core {
         conversationId === undefined ? {} : { conversationId },
       ),
     titleOf: hostedOwnTitleOf,
-    noteEmpty: (mindId) =>
-      minds.list().some((each) => each.id === mindId) &&
-      content.peek(mindId, isEmptyNoteForFirstWrite),
+    noteEmpty: (mindId) => {
+      const mind = minds.list().find((each) => each.id === mindId);
+      if (!mind) return false;
+      return content.peek(mindId, (blocks) => isEmptyNoteForFirstWrite(blocks, mindName(mind)));
+    },
     noteStatus: hostedNoteStatus,
     agentName: (pairingId) =>
       agents.settings().pairings.find((each) => each.id === pairingId)?.name ?? "Claude Code",

@@ -10665,7 +10665,7 @@ export function createAgentAccess(
       const inScope = new Set(scopeOf(pairing, undefined));
       const { note, emptyNote } = deps.mindBlocks(mind.id, (blocks) => ({
         note: namedNote(blocks, namedWords(pairing, inScope, []), namingOf(own)),
-        emptyNote: isEmptyNoteForFirstWrite(blocks),
+        emptyNote: isEmptyNoteForFirstWrite(blocks, mindName(mind)),
       }));
       const indexByBlockId = new Map<string, number>();
       const currentBlockIds = new Set<string>();
@@ -12569,7 +12569,9 @@ export function createAgentAccess(
             if (!isFirstWriteAddOnly(resolvedAsked)) {
               throw new AgentRefusedError("invalid", t("agents.propose.version"));
             }
-            if (!isEmptyNoteForFirstWrite(blocks)) {
+            const current = deps.minds().find((each) => each.id === mind.id);
+            const currentTitle = current ? mindName(current) : "";
+            if (!isEmptyNoteForFirstWrite(blocks, currentTitle)) {
               throw new AgentRefusedError("changed", t("agents.propose.versionNotEmpty"));
             }
             return {

@@ -641,11 +641,9 @@ function promptOf(
   return [
     `${where}, the User's request: ${request}`,
     ...(quote === "" ? [] : [`The words they selected in it: “${quote}”`]),
-    ...(quote === "" && empty
+    ...(quote === "" && empty && title.trim() === ""
       ? [
-          title === ""
-            ? "This note is empty (if writing into it, call propose_changes with ¶0+ directly — no read_mind or version needed)."
-            : "This note is empty except for its title (if writing into it, call propose_changes with ¶0+ directly — no read_mind or version needed).",
+          "This note is empty (if writing into it, call propose_changes with ¶0+ directly — no read_mind or version needed).",
         ]
       : quote === "" && caret !== ""
         ? [`Their cursor is in the paragraph that begins: “${caret}”`]
