@@ -3280,7 +3280,6 @@
   .note-ask > .note-ask-box {
     box-shadow: var(--shadow-popover);
   }
-  /* The top row: the AI's line, shrinking first, and the check badge at its right end. */
   .note-ask-other-note {
     display: flex;
     align-items: center;
@@ -3314,6 +3313,25 @@
     flex: 1 1 auto;
     min-width: 0;
   }
+  .note-ask-other-note-dismiss {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 4px;
+    color: var(--color-ink-meta);
+    &:hover {
+      background: var(--color-hover);
+      color: var(--color-ink);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 1px;
+    }
+  }
+  /* The top row: the AI's line, shrinking first, and the check badge at its right end. */
   .note-ask-top {
     display: flex;
     align-items: center;

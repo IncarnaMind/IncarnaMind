@@ -713,9 +713,7 @@ test("a sent quote leaves the input, a request that can't start keeps the words 
     before = (await outcomesOf(window, mindId)).length;
     await send("Summarise the note");
     await ended(window, mindId, before);
-    await expect(problem).toContainText(
-      "Claude Code stopped: your Claude plan or API key has reached its limit.",
-    );
+    await expect(problem).toContainText("Your Claude Code plan or API key has reached its limit.");
     await expect(group.getByTestId("note-ask-try-again")).toHaveText("Try again");
     expect(await cutIn(problem)).toEqual([]);
     await nextRun("plan");

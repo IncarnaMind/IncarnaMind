@@ -14160,17 +14160,17 @@ export interface NoteCitation {
   citation: Citation;
 }
 
+export interface NoteTurnLimit {
+  kind?: "plan" | "key";
+  resetsAt?: string;
+}
+
 /**
  * A request at a Note's foot, as it goes: what the agent is doing (`doing`, from IncarnaMind's
  * record of its Tool calls), then how it ended. `applied`: the changes in the Note asked from that
  * apply at once, for the window that asked to apply with Undo; `waiting`: changes elsewhere that
  * wait; `made`: Notes it wrote; `fresh`: the Note's earlier conversation was gone and this one is new.
  */
-export interface NoteTurnLimit {
-  kind?: "plan" | "key";
-  resetsAt?: string;
-}
-
 export interface NoteTurnEvent {
   conversationId: string;
   mindId: string;

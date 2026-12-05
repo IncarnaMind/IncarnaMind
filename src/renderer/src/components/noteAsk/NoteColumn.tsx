@@ -8,14 +8,17 @@ import { countUniqueReads } from "../../../../shared/noteRead";
 import { useLanguage, useT } from "../../i18n";
 import {
   askAgainInNote,
+  discardLocalUnsent,
   discardUnsentInNote,
   editRequest,
   isGoing,
   type NoteAsk,
   type NoteTrail,
   queuedPreviewOf,
+  sendLocalUnsent,
   sendUnsent,
   setColumnOpen,
+  useLocalUnsent,
   useNoteAsks,
   useNoteColumns,
   useNoteTrails,
@@ -249,54 +252,83 @@ export function NoteConversationBody({
       : ((pairingId ? state.pendingByPairing[pairingId] : undefined) ??
         state.pendingByPairing[mindId]),
   );
+  const failedByTurn = useNoteAsks((state) => state.failedByTurn);
+  const localUnsent = useLocalUnsent(conversationId, pairingId, mindId);
   const working = ask?.state === "working";
   const going = isGoing(ask);
   const trails = useNoteTrails((state) => state.byTurn);
   const displayedTurns: readonly NoteTurn[] | null = (() => {
     if (turns === null) return null;
-    if (!ask || !going) return turns;
     const merged: NoteTurn[] = [...turns];
-    const askMindId = ask.mindId || mindId;
-    const askMind = minds.find((each) => each.id === askMindId);
-    const askMindTitle = (askMind && mindName(askMind)) || t("mind.untitled");
-    const hasActive =
-      ask.turnId !== null
-        ? merged.some((each) => each.id === ask.turnId)
-        : merged.some((each) => each.outcome === "working");
-    if (!hasActive && ask.asked.words.trim() !== "") {
-      merged.push({
-        id: ask.turnId ?? "pending-turn",
-        mindId: askMindId,
-        mindTitle: askMindTitle,
-        mindDeleted: false,
-        request: ask.asked.words,
-        quote: ask.asked.quote,
-        reply: ask.reply,
-        outcome: "working",
-        problem: null,
-        at: ask.startedAt ?? new Date().toISOString(),
-        citations: ask.citations,
-        checkDoc: ask.checkDoc,
-        questions: ask.questions,
-        closed: [],
-        mode: ask.mode,
-        changedCount: ask.changed,
-      });
+    if (ask && going) {
+      const askMindId = ask.mindId || mindId;
+      const askMind = minds.find((each) => each.id === askMindId);
+      const askMindTitle = (askMind && mindName(askMind)) || t("mind.untitled");
+      const hasActive =
+        ask.turnId !== null
+          ? merged.some((each) => each.id === ask.turnId)
+          : merged.some((each) => each.outcome === "working");
+      if (!hasActive && ask.asked.words.trim() !== "") {
+        merged.push({
+          id: ask.turnId ?? "pending-turn",
+          mindId: askMindId,
+          mindTitle: askMindTitle,
+          mindDeleted: false,
+          request: ask.asked.words,
+          quote: ask.asked.quote,
+          reply: ask.reply,
+          outcome: "working",
+          problem: null,
+          at: ask.startedAt ?? new Date().toISOString(),
+          citations: ask.citations,
+          checkDoc: ask.checkDoc,
+          questions: ask.questions,
+          closed: [],
+          mode: ask.mode,
+          changedCount: ask.changed,
+        });
+      }
+      for (const queued of queuedPreviewOf(ask, merged)) {
+        if (queued.words.trim() === "" || merged.some((each) => each.id === queued.id)) continue;
+        const isPendingPreflight = queued.id.startsWith("pending-held-");
+        merged.push({
+          id: queued.id,
+          mindId: askMindId,
+          mindTitle: askMindTitle,
+          mindDeleted: false,
+          request: queued.words,
+          quote: "",
+          reply: "",
+          outcome: isPendingPreflight
+            ? "waiting"
+            : ask.held.includes(queued.id)
+              ? "held"
+              : "waiting",
+          problem: null,
+          at: ask.startedAt ?? new Date().toISOString(),
+          citations: [],
+          checkDoc: null,
+          questions: [],
+          closed: [],
+          mode: null,
+          changedCount: 0,
+        });
+      }
     }
-    for (const queued of queuedPreviewOf(ask, merged)) {
-      if (queued.words.trim() === "" || merged.some((each) => each.id === queued.id)) continue;
-      const isPendingPreflight = queued.id.startsWith("pending-held-");
+    for (const item of localUnsent) {
+      if (merged.some((each) => each.id === item.id)) continue;
+      const liveMind = minds.find((each) => each.id === item.mindId);
       merged.push({
-        id: queued.id,
-        mindId: askMindId,
-        mindTitle: askMindTitle,
+        id: item.id,
+        mindId: item.mindId,
+        mindTitle: (liveMind && mindName(liveMind)) || item.mindTitle || t("mind.untitled"),
         mindDeleted: false,
-        request: queued.words,
-        quote: "",
+        request: item.request,
+        quote: item.quote,
         reply: "",
-        outcome: isPendingPreflight ? "waiting" : ask.held.includes(queued.id) ? "held" : "waiting",
+        outcome: "unsent",
         problem: null,
-        at: ask.startedAt ?? new Date().toISOString(),
+        at: item.at,
         citations: [],
         checkDoc: null,
         questions: [],
@@ -455,7 +487,13 @@ export function NoteConversationBody({
             trails[turn.id]?.changed ?? 0,
             ask?.turnId === turn.id ? ask.changed : 0,
           )}
-          failed={index === ranAt && ask?.state === "failed" && ask.turnId === turn.id ? ask : null}
+          failed={
+            index === ranAt && turn.outcome === "failed"
+              ? ((ask?.state === "failed" && ask.turnId === turn.id ? ask : null) ??
+                failedByTurn[turn.id] ??
+                null)
+              : null
+          }
         />
       ))}
     </div>
@@ -624,7 +662,7 @@ function Turn({
             <span />
             <span />
           </span>
-          <span>{liveAsk ? doingOf(liveAsk, t) : t("noteAsk.working")}</span>
+          <span>{liveAsk ? doingOf(liveAsk, t) : t("noteAsk.working", { agent })}</span>
         </div>
       )}
       {state === "working" && trail && (
@@ -985,6 +1023,7 @@ function NotSent({
 }) {
   const t = useT();
   const report = useAppStore.getState().reportError;
+  const isLocal = turn.id.startsWith("local-unsent-");
   return (
     <div data-testid="note-column-not-sent" className="note-column-sent-state">
       <span className="note-column-sent-word">{t("noteColumn.notSent")}</span>
@@ -994,7 +1033,8 @@ function NotSent({
         aria-label={t("noteAsk.send")}
         title={t("noteAsk.send")}
         onClick={() => {
-          if (conversationId) void sendUnsent(conversationId, mindId, turn).catch(report);
+          if (isLocal) void sendLocalUnsent(turn.id, conversationId).catch(report);
+          else if (conversationId) void sendUnsent(conversationId, mindId, turn).catch(report);
         }}
         className="note-column-icon"
       >
@@ -1008,7 +1048,8 @@ function NotSent({
         aria-label={t("noteColumn.discard")}
         title={t("noteColumn.discard")}
         onClick={() => {
-          if (conversationId) void discardUnsentInNote(conversationId, turn).catch(report);
+          if (isLocal) discardLocalUnsent(turn.id);
+          else if (conversationId) void discardUnsentInNote(conversationId, turn).catch(report);
         }}
         className="note-column-icon"
       >

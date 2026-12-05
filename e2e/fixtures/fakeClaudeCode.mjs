@@ -154,7 +154,15 @@ if (args[0] === "--version") {
   console.log(mode === "too-old" ? "2.0.1 (Claude Code)" : "2.1.330 (Claude Code)");
   process.exit(0);
 }
-if (args[0] === "auth") process.exit(mode === "signed-out" ? 1 : 0);
+if (args[0] === "auth") {
+  if (mode === "signed-out-gated") {
+    while (Number(readOr(`${modeFile}.step`, "0")) < 1) {
+      Atomics.wait(atomicPause, 0, 0, 25);
+    }
+    process.exit(1);
+  }
+  process.exit(mode === "signed-out" ? 1 : 0);
+}
 // `claude purge <folder> --yes` deletes a project's transcripts; the stand-in keeps none.
 if (args[0] === "purge") process.exit(0);
 

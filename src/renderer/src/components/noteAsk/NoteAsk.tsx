@@ -25,6 +25,8 @@ import {
   askInNote,
   caretOf,
   clearNoteAsk,
+  clearRestoredDraft,
+  consumeRestoredDraft,
   firstWordsOf,
   focusNoteAsk,
   isGoing,
@@ -43,10 +45,12 @@ import {
   useActiveConversation,
   useColumnOpen,
   useEditedRequests,
+  useLocalUnsent,
   useNoteAgentName,
   useNoteAskShown,
   useNoteColumns,
   useNoteConversations,
+  useOtherNoteNotices,
   withGivenBack,
 } from "../../ownAiInNote";
 import { useAppStore } from "../../store";
@@ -155,6 +159,8 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
     (conversationId && turnsCache?.conversationId === conversationId ? turnsCache.turns : null);
   const queuedItems = !shownOpen && going ? queuedPreviewOf(ask, cachedTurns) : [];
   const firstQueuedWords = firstWordsOf(queuedItems[0]?.words ?? "");
+  const otherNotices = useOtherNoteNotices(mindId);
+  const localUnsent = useLocalUnsent(conversationId, pairingId, mindId);
   const otherNoteNews =
     !shownOpen &&
     ask !== undefined &&
@@ -179,7 +185,7 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
       : state.list.length,
   );
   // With no conversation yet there is nothing to open: no handle, and the box is its input row.
-  const kept = historyCount > 0 || conversationId !== null;
+  const kept = historyCount > 0 || conversationId !== null || localUnsent.length > 0;
 
   const workingMind = ask?.mindId ? minds.find((each) => each.id === ask.mindId) : undefined;
   const workingNoteTitle =
@@ -211,7 +217,8 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
       return { byMind: rest };
     });
     const current = useNoteColumns.getState().draftByMind[mindId] ?? "";
-    const next = withGivenBack(current, edited);
+    const effectiveCurrent = consumeRestoredDraft(mindId, current) ? "" : current;
+    const next = withGivenBack(effectiveCurrent, edited);
     if (next === current) return;
     setNoteDraft(mindId, next);
     setWhole(true);
@@ -425,6 +432,7 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
       }}
       words={words}
       onWords={(typed) => {
+        clearRestoredDraft(mindId);
         setNoteDraft(mindId, typed);
         clearNoteAsk(conversationId, mindId, pairingId);
       }}
@@ -436,18 +444,21 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
       onKeyDown={onKeyDown}
       carry={carry}
       otherNote={
-        otherNoteNews && ask ? (
-          <OtherNoteActivityLine
-            ask={ask}
-            mindId={mindId}
-            editor={editor}
-            onOpen={() => {
-              focusNoteAsk(mindId);
-              if (upward) toggle();
-              else openColumnAt(ask.turnId);
-            }}
-          />
-        ) : null
+        !shownOpen && otherNotices.length > 0
+          ? otherNotices.map((notice) => (
+              <OtherNoteActivityLine
+                key={notice.mindId}
+                ask={notice}
+                mindId={mindId}
+                editor={editor}
+                onOpen={() => {
+                  focusNoteAsk(mindId);
+                  if (upward) toggle();
+                  else openColumnAt(notice.turnId);
+                }}
+              />
+            ))
+          : null
       }
       // Folded, the box says how to see the conversation again in words, wherever it opens; open,
       // only a line the conversation can't show stays above the input.

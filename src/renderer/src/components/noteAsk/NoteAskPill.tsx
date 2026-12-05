@@ -24,11 +24,12 @@ import {
   askAgainInNote,
   askedAgain,
   clearNoteAsk,
+  dismissOtherNoteNotice,
   firstWordsOf,
   type NoteAsk,
 } from "../../ownAiInNote";
 import { useAppStore } from "../../store";
-import { MindLineIcon } from "../icons";
+import { CloseLineIcon, MindLineIcon } from "../icons";
 import { type ProblemAction, ProblemLine } from "../ProblemLine";
 import { useTabPlace } from "../tabs/tabItems";
 import { useAnnounce, WaitingLine } from "./OwnAsk";
@@ -182,9 +183,9 @@ export function NoteAskPill({
   const undone = useAskedState(ask.turnId ?? "", ask.mindId) === "undone";
   useEffect(() => {
     if (undone && (ask.state === "landed" || ask.state === "stopped")) {
-      clearNoteAsk(ask.conversationId, ask.mindId);
+      clearNoteAsk(ask.conversationId, ask.mindId, ask.pairingId, { force: true });
     }
-  }, [undone, ask.state, ask.conversationId, ask.mindId]);
+  }, [undone, ask.state, ask.conversationId, ask.mindId, ask.pairingId]);
   if (working && question) {
     return (
       <div
@@ -308,7 +309,10 @@ export function OtherNoteActivityLine({
         data-testid="note-ask-other-note-name"
         title={t("noteAsk.open", { title: noteTitle })}
         onMouseDown={(event) => event.preventDefault()}
-        onClick={() => openNote(ask.mindId)}
+        onClick={() => {
+          dismissOtherNoteNotice(ask.mindId);
+          openNote(ask.mindId);
+        }}
         className="note-ask-other-note-name"
       >
         <MindLineIcon className="note-ask-chip-icon" aria-hidden="true" />
@@ -340,9 +344,21 @@ export function OtherNoteActivityLine({
             editor={editor}
             named={words === ""}
             onOpen={onOpen}
+            onActed={() => dismissOtherNoteNotice(ask.mindId)}
           />
         </>
       )}
+      <button
+        type="button"
+        data-testid="note-ask-other-note-dismiss"
+        aria-label={t("error.dismiss")}
+        title={t("error.dismiss")}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => dismissOtherNoteNotice(ask.mindId)}
+        className="note-ask-other-note-dismiss"
+      >
+        <CloseLineIcon />
+      </button>
     </div>
   );
 }
@@ -461,12 +477,14 @@ export function EndAction({
   editor,
   named,
   onOpen,
+  onActed,
 }: {
   ask: NoteAsk;
   mindId: string;
   editor: Editor;
   named: boolean;
   onOpen?: () => void;
+  onActed?: () => void;
 }) {
   const t = useT();
   const minds = useAppStore((state) => state.minds);
@@ -486,7 +504,11 @@ export function EndAction({
         <button
           type="button"
           data-testid="note-ask-open"
-          onClick={() => (waitingTarget ? showWaitingChanges(ask.mindId) : openNote(ask.mindId))}
+          onClick={() => {
+            onActed?.();
+            if (waitingTarget) showWaitingChanges(ask.mindId);
+            else openNote(ask.mindId);
+          }}
           className="note-ask-pill-action note-ask-pill-open-note"
         >
           {t("noteAsk.open", { title: targetTitle })}
@@ -506,7 +528,11 @@ export function EndAction({
       <button
         type="button"
         data-testid="note-ask-open"
-        onClick={() => (other.waits ? showWaitingChanges(other.mindId) : openNote(other.mindId))}
+        onClick={() => {
+          onActed?.();
+          if (other.waits) showWaitingChanges(other.mindId);
+          else openNote(other.mindId);
+        }}
         className="note-ask-pill-action note-ask-pill-open-note"
       >
         {t("noteAsk.open", { title: liveMindTitle(minds, other.mindId, other.title, t) })}

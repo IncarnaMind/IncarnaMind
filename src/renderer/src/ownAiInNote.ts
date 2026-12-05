@@ -25,7 +25,9 @@ import type {
   NoteTurnLimit,
   NoteTurnProblem,
 } from "../../core/api";
+import { mindName } from "../../shared/naming";
 import { NODE_CHARACTER, proposalRequestOf } from "../../shared/proposals";
+import { dismissAgentNote } from "./agentNotes";
 import { runnerName } from "./askedAgent";
 import {
   agentsToAsk,
@@ -147,6 +149,17 @@ export interface EndedNoteTurn {
   changed: number;
 }
 
+/** A submitted request that failed before the core recorded a turn, kept recoverable per conversation. */
+export interface LocalUnsentTurn {
+  id: string;
+  mindId: string;
+  mindTitle: string;
+  pairingId: string;
+  request: string;
+  quote: string;
+  at: string;
+}
+
 export const useNoteAsks = create<{
   byConversation: Readonly<Record<string, NoteAsk>>;
   /**
@@ -159,11 +172,23 @@ export const useNoteAsks = create<{
   lastByMind: Readonly<Record<string, { conversationId: string; turnId: string }>>;
   /** Terminal results keyed by turnId so callers waiting on a turn still settle after follow-ups. */
   endedByTurn: Readonly<Record<string, EndedNoteTurn>>;
+  /** Failed turn details (limit kind, reset time, actions) kept by turnId independently of the draft. */
+  failedByTurn: Readonly<Record<string, NoteAsk>>;
+  /** Settled notices per originating Note across pairings, kept until opened or dismissed. */
+  otherNoteNotices: Readonly<Record<string, NoteAsk>>;
+  /** Submitted requests that failed before reaching the core, keyed by conversationId or pairingId. */
+  localUnsentByKey: Readonly<Record<string, readonly LocalUnsentTurn[]>>;
+  /** Unmodified draft auto-restored from a failed limit turn, replaceable by explicit Edit actions. */
+  restoredDraftByMind: Readonly<Record<string, { turnId: string; words: string }>>;
 }>(() => ({
   byConversation: {},
   pendingByPairing: {},
   lastByMind: {},
   endedByTurn: {},
+  failedByTurn: {},
+  otherNoteNotices: {},
+  localUnsentByKey: {},
+  restoredDraftByMind: {},
 }));
 
 /**
@@ -426,6 +451,108 @@ export function useActiveConversation(mindId: string): {
 
 const EMPTY_NOTE_IDS: ReadonlySet<string> = new Set();
 
+export function useOtherNoteNotices(currentMindId: string): NoteAsk[] {
+  const notices = useNoteAsks((state) => state.otherNoteNotices);
+  return Object.values(notices).filter(
+    (each) => each.mindId !== "" && each.mindId !== currentMindId,
+  );
+}
+
+export function dismissOtherNoteNotice(mindId: string, clearSidebar = true): void {
+  const notice = useNoteAsks.getState().otherNoteNotices[mindId];
+  if (!notice) return;
+  useNoteAsks.setState((state) => {
+    const { [mindId]: _gone, ...rest } = state.otherNoteNotices;
+    return { otherNoteNotices: rest };
+  });
+  if (clearSidebar) {
+    for (const made of notice.made) dismissAgentNote(made.mindId);
+    for (const wait of notice.waiting) dismissAgentNote(wait.mindId);
+    if (notice.changed > 0) dismissAgentNote(notice.mindId);
+  }
+}
+
+export function clearRestoredDraft(mindId: string): void {
+  if (!(mindId in useNoteAsks.getState().restoredDraftByMind)) return;
+  useNoteAsks.setState((state) => {
+    const { [mindId]: _gone, ...rest } = state.restoredDraftByMind;
+    return { restoredDraftByMind: rest };
+  });
+}
+
+export function consumeRestoredDraft(mindId: string, currentDraft: string): boolean {
+  const restored = useNoteAsks.getState().restoredDraftByMind[mindId];
+  if (!restored || restored.words !== currentDraft) return false;
+  clearRestoredDraft(mindId);
+  return true;
+}
+
+let localUnsentSeq = 0;
+
+function titleForMind(mindId: string): string {
+  const live = useAppStore.getState().minds.find((each) => each.id === mindId);
+  return (live && mindName(live)) || "";
+}
+
+export function recordLocalUnsent(
+  key: string,
+  item: { mindId: string; pairingId: string; request: string; quote: string },
+): string {
+  const id = `local-unsent-${++localUnsentSeq}`;
+  const entry: LocalUnsentTurn = {
+    id,
+    mindId: item.mindId,
+    mindTitle: titleForMind(item.mindId),
+    pairingId: item.pairingId,
+    request: item.request,
+    quote: item.quote,
+    at: new Date().toISOString(),
+  };
+  useNoteAsks.setState((state) => ({
+    localUnsentByKey: {
+      ...state.localUnsentByKey,
+      [key]: [...(state.localUnsentByKey[key] ?? []), entry],
+    },
+  }));
+  return id;
+}
+
+export function discardLocalUnsent(id: string): void {
+  useNoteAsks.setState((state) => {
+    let changed = false;
+    const next: Record<string, readonly LocalUnsentTurn[]> = {};
+    for (const [key, list] of Object.entries(state.localUnsentByKey)) {
+      const filtered = list.filter((each) => each.id !== id);
+      if (filtered.length !== list.length) changed = true;
+      if (filtered.length > 0) next[key] = filtered;
+    }
+    return changed ? { localUnsentByKey: next } : state;
+  });
+}
+
+export function useLocalUnsent(
+  conversationId: string | null,
+  pairingId: string,
+  mindId: string,
+): LocalUnsentTurn[] {
+  const byKey = useNoteAsks((state) => state.localUnsentByKey);
+  const keys = [
+    ...(conversationId ? [conversationId] : []),
+    ...(pairingId ? [pairingId] : []),
+    ...(mindId ? [mindId] : []),
+  ];
+  const seen = new Set<string>();
+  const result: LocalUnsentTurn[] = [];
+  for (const key of keys) {
+    for (const item of byKey[key] ?? []) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      result.push(item);
+    }
+  }
+  return result;
+}
+
 /**
  * Note ids whose latest write or edit is currently shown by an open Note's composer line, so the
  * sidebar status does not repeat the same event while that Note is open.
@@ -437,8 +564,17 @@ export function useComposerShownNoteIds(): ReadonlySet<string> {
   const byMind = useAgentsByMind();
   const activeByPairing = useNoteColumns((state) => state.activeByPairing);
   const byConversation = useNoteAsks((state) => state.byConversation);
+  const otherNotices = useNoteAsks((state) => state.otherNoteNotices);
   if (!hidden || !layout) return EMPTY_NOTE_IDS;
   let shown: Set<string> | null = null;
+  let hasOpenComposer = false;
+  const collectAsk = (ask: NoteAsk | undefined) => {
+    if (!ask || (ask.state !== "landed" && ask.state !== "stopped")) return;
+    shown ??= new Set();
+    for (const made of ask.made) shown.add(made.mindId);
+    for (const wait of ask.waiting) shown.add(wait.mindId);
+    if (ask.changed > 0 && ask.mindId) shown.add(ask.mindId);
+  };
   for (const group of layout.groups) {
     const active = group.tabs.find((tab) => tab.id === group.activeTabId);
     if (active?.item.kind !== "mind") continue;
@@ -446,14 +582,12 @@ export function useComposerShownNoteIds(): ReadonlySet<string> {
       runsInBackground(each, runsHere),
     );
     if (!agent) continue;
+    hasOpenComposer = true;
     const conversationId = activeByPairing[agent.id];
-    if (!conversationId) continue;
-    const ask = byConversation[conversationId];
-    if (!ask || (ask.state !== "landed" && ask.state !== "stopped")) continue;
-    shown ??= new Set();
-    for (const made of ask.made) shown.add(made.mindId);
-    for (const wait of ask.waiting) shown.add(wait.mindId);
-    if (ask.changed > 0 && ask.mindId) shown.add(ask.mindId);
+    if (conversationId) collectAsk(byConversation[conversationId]);
+  }
+  if (hasOpenComposer) {
+    for (const notice of Object.values(otherNotices)) collectAsk(notice);
   }
   return shown ?? EMPTY_NOTE_IDS;
 }
@@ -537,7 +671,7 @@ function heard(event: NoteTurnEvent): void {
     was?.turnId === event.turnId
       ? was.asked
       : (sentHere.get(event.turnId) ?? { words: "", quote: "", selection: null });
-  putConversation(event.conversationId, {
+  const nextAsk: NoteAsk = {
     conversationId: event.conversationId,
     mindId: event.mindId,
     turnId: event.turnId,
@@ -566,7 +700,24 @@ function heard(event: NoteTurnEvent): void {
     held: event.held,
     ...(was?.pendingHeld && was.pendingHeld.length > 0 && { pendingHeld: was.pendingHeld }),
     asked: keptAsked,
-  });
+  };
+  putConversation(event.conversationId, nextAsk);
+  if (event.state === "working") {
+    useNoteAsks.setState((state) => {
+      if (!(event.mindId in state.otherNoteNotices)) return state;
+      const { [event.mindId]: _gone, ...rest } = state.otherNoteNotices;
+      return { otherNoteNotices: rest };
+    });
+  } else {
+    useNoteAsks.setState((state) => ({
+      ...(event.state === "failed"
+        ? { failedByTurn: { ...state.failedByTurn, [event.turnId]: nextAsk } }
+        : {}),
+      ...(event.mindId
+        ? { otherNoteNotices: { ...state.otherNoteNotices, [event.mindId]: nextAsk } }
+        : {}),
+    }));
+  }
   if (
     event.state === "failed" &&
     event.problem === "plan-limit" &&
@@ -575,6 +726,12 @@ function heard(event: NoteTurnEvent): void {
     (useNoteColumns.getState().draftByMind[event.mindId] ?? "").trim() === ""
   ) {
     setNoteDraft(event.mindId, keptAsked.words);
+    useNoteAsks.setState((state) => ({
+      restoredDraftByMind: {
+        ...state.restoredDraftByMind,
+        [event.mindId]: { turnId: event.turnId, words: keptAsked.words },
+      },
+    }));
   }
   // A second window that opened with zero conversations adopts the first one started elsewhere (#3937).
   const cols = useNoteColumns.getState();
@@ -673,7 +830,7 @@ export interface AskInNoteOptions {
  * In-flight first request on a blank conversation, keyed by pairingId (or mindId when uncached),
  * so switching Notes mid-preflight sees the pending start and waits for its conversation id.
  */
-const startingByPairing = new Map<string, Promise<void>>();
+const startingByPairing = new Map<string, Promise<"started" | "failed">>();
 let pendingHeldSeq = 0;
 
 function dropPendingHeld(pendingId: string): void {
@@ -710,7 +867,7 @@ export async function askInNote(
   mindId: string,
   asked: NoteAsked,
   optionsOrTab?: string | AskInNoteOptions,
-): Promise<"started" | "sent" | "busy" | "problem" | "link"> {
+): Promise<"started" | "sent" | "busy" | "problem" | "link" | "kept-unsent"> {
   listen();
   const opts: AskInNoteOptions =
     typeof optionsOrTab === "string" ? { tabId: optionsOrTab } : (optionsOrTab ?? {});
@@ -728,7 +885,17 @@ export async function askInNote(
         pendingHeld: [...(waitingAsk.pendingHeld ?? []), { id: pendingHeldId, words: asked.words }],
       });
     }
-    await inflight;
+    const firstOutcome = await inflight;
+    if (firstOutcome === "failed") {
+      if (pendingHeldId) dropPendingHeld(pendingHeldId);
+      recordLocalUnsent(pendingKey, {
+        mindId,
+        pairingId: opts.pairingId ?? agent?.id ?? "",
+        request: asked.words,
+        quote: asked.quote,
+      });
+      return "kept-unsent";
+    }
   }
   const cols = useNoteColumns.getState();
   const pairingId = opts.pairingId ?? agent?.id;
@@ -779,7 +946,7 @@ export async function askInNote(
   };
   let start: Awaited<ReturnType<typeof core.askInNote>>;
   const startingFirst = sending !== null && typeof targetConversationId !== "string";
-  const pendingStart = startingFirst ? Promise.withResolvers<void>() : null;
+  const pendingStart = startingFirst ? Promise.withResolvers<"started" | "failed">() : null;
   if (pendingStart) startingByPairing.set(pendingKey, pendingStart.promise);
   try {
     start = await core.askInNote({
@@ -801,7 +968,7 @@ export async function askInNote(
     if (pendingHeldId) dropPendingHeld(pendingHeldId);
     if (pendingStart) {
       startingByPairing.delete(pendingKey);
-      pendingStart.resolve();
+      pendingStart.resolve("failed");
     }
     throw error;
   }
@@ -810,7 +977,7 @@ export async function askInNote(
     if (pendingHeldId) dropPendingHeld(pendingHeldId);
     if (pendingStart) {
       startingByPairing.delete(pendingKey);
-      pendingStart.resolve();
+      pendingStart.resolve("failed");
     }
     if (start.kind === "busy") {
       useNotices
@@ -822,7 +989,7 @@ export async function askInNote(
   if (start.kind === "sent") {
     if (pendingStart) {
       startingByPairing.delete(pendingKey);
-      pendingStart.resolve();
+      pendingStart.resolve("started");
     }
     if (useNoteColumns.getState().activeByPairing[start.pairing.id] !== start.conversationId) {
       selectConversation(start.pairing.id, start.conversationId);
@@ -877,7 +1044,9 @@ export async function askInNote(
     mode: null,
     queued: [],
     held: [],
-    ...(carriedPendingHeld && carriedPendingHeld.length > 0 && { pendingHeld: carriedPendingHeld }),
+    ...(start.kind === "started" &&
+      carriedPendingHeld &&
+      carriedPendingHeld.length > 0 && { pendingHeld: carriedPendingHeld }),
     asked,
   };
   // An event can arrive before the reply to the request: it wins.
@@ -888,7 +1057,8 @@ export async function askInNote(
     } else {
       putConversation(conversationId, {
         ...current,
-        ...(carriedPendingHeld &&
+        ...(start.kind === "started" &&
+          carriedPendingHeld &&
           carriedPendingHeld.length > 0 && { pendingHeld: carriedPendingHeld }),
         asked,
       });
@@ -896,7 +1066,27 @@ export async function askInNote(
   } else {
     putPending(pendingKey, base);
   }
+  if (start.kind === "problem") {
+    const hasQueuedOrTyped =
+      (carriedPendingHeld && carriedPendingHeld.length > 0) ||
+      (useNoteColumns.getState().draftByMind[mindId] ?? "").trim() !== "";
+    if (hasQueuedOrTyped) {
+      recordLocalUnsent(conversationId ?? pendingKey, {
+        mindId,
+        pairingId: start.pairing.id,
+        request: asked.words,
+        quote: asked.quote,
+      });
+    }
+    if (pendingStart) {
+      startingByPairing.delete(pendingKey);
+      pendingStart.resolve("failed");
+    }
+    return hasQueuedOrTyped ? "kept-unsent" : "problem";
+  }
   if (start.kind === "started") {
+    clearRestoredDraft(mindId);
+    dismissOtherNoteNotice(mindId, false);
     // Carry any model picked on a blank conversation onto the newly created conversation id.
     if (targetConversationId === null && model) {
       useNoteColumns.setState((state) => {
@@ -937,7 +1127,7 @@ export async function askInNote(
   }
   if (pendingStart) {
     startingByPairing.delete(pendingKey);
-    pendingStart.resolve();
+    pendingStart.resolve("started");
   }
   return start.kind;
 }
@@ -1139,6 +1329,23 @@ export async function sendUnsent(
   }
 }
 
+export async function sendLocalUnsent(id: string, conversationId: string | null): Promise<void> {
+  if (resending.has(id)) return;
+  const item = Object.values(useNoteAsks.getState().localUnsentByKey)
+    .flat()
+    .find((each) => each.id === id);
+  if (!item) return;
+  resending.add(id);
+  try {
+    const asked = { words: item.request, quote: item.quote, selection: null };
+    if (await askAgainInNote(item.mindId, asked, conversationId)) {
+      discardLocalUnsent(id);
+    }
+  } finally {
+    resending.delete(id);
+  }
+}
+
 /** Answers what the User's own AI asks in the conversation (#3653). */
 export const answerInNote = (conversationId: string, questionId: string, answer: NoteAnswer) =>
   core.answerInNote(conversationId, questionId, answer).catch(useAppStore.getState().reportError);
@@ -1235,7 +1442,7 @@ export async function askFromSelection(
       ...(agent && { pairingId: agent.id }),
     },
   );
-  return went === "sent" ? "busy" : went;
+  return went === "sent" ? "busy" : went === "kept-unsent" ? "problem" : went;
 }
 
 /**
@@ -1301,16 +1508,23 @@ export const clearNoteAsk = (
   conversationId: string | null,
   mindId: string,
   pairingId?: string,
+  options?: { force?: boolean },
 ): void => {
+  const force = options?.force === true;
+  const clearable = (ask: NoteAsk | undefined): boolean =>
+    ask !== undefined &&
+    !isGoing(ask) &&
+    (force || (ask.state !== "failed" && (ask.mindId === "" || ask.mindId === mindId)));
+  if (force) dismissOtherNoteNotice(mindId, false);
   if (conversationId !== null) {
     const ask = useNoteAsks.getState().byConversation[conversationId];
-    if (ask && !isGoing(ask)) putConversation(conversationId, null);
+    if (clearable(ask)) putConversation(conversationId, null);
     return;
   }
   const keys = pairingId && pairingId !== mindId ? [pairingId, mindId] : [mindId];
   for (const key of keys) {
     const pending = useNoteAsks.getState().pendingByPairing[key];
-    if (pending && !isGoing(pending)) putPending(key, null);
+    if (clearable(pending)) putPending(key, null);
   }
 };
 
