@@ -3828,7 +3828,7 @@ export const migrations: readonly Migration[] = [
     `,
   },
   {
-    version: 179,
+    version: 181,
     description: "Keep the recoverable cause of a refused Note write (#3970)",
     sql: `
       ALTER TABLE agent_activity ADD COLUMN write_problem TEXT;
