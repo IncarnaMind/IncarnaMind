@@ -1,5 +1,5 @@
 ---
-status: proposed (2026-11-22)
+status: accepted (2026-12-05); proposed 2026-11-22
 ---
 
 # A check runs on the User's own command-line AI, in the background
