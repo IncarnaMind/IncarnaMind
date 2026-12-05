@@ -9645,6 +9645,8 @@ export const zhCN = {
   // 对话跟着你走（#3731）：笔记标签、历史对话、彻底删除。
   "noteAsk.workingIn": "正在处理“{title}”",
   "noteAsk.workingIn.open": "打开“{title}”",
+  "noteAsk.queuedStub": "{count} 条排队中",
+  "noteAsk.switchAi": "在“设置 › AI”中更改",
   "noteColumn.history": "历史对话",
   "noteColumn.historyClose": "关闭历史对话",
   "noteColumn.historyEmpty": "还没有对话。",
@@ -9864,7 +9866,11 @@ export const zhCN = {
   "noteAsk.problem.unusable-path":
     "{agent} 无法在这里运行：这台电脑上的某个路径含有它无法使用的字符。",
   "noteAsk.problem.no-answer": "{agent} 在这台电脑上没有响应，没有发送任何内容。再试一次。",
-  "noteAsk.problem.plan-limit": "{agent} 已停止：你的订阅或 API 密钥已达用量上限。",
+  "noteAsk.problem.plan-limit": "{agent} 订阅或 API 密钥已达用量上限。",
+  "noteAsk.problem.planLimit.plan": "{agent} 订阅已达用量上限。",
+  "noteAsk.problem.planLimit.key": "{agent} API 密钥已达用量上限。",
+  "noteAsk.problem.planLimit.resetsAt": "将于 {time} 重置。",
+  "noteAsk.problem.planLimit.resetsOn": "将于 {time} 重置。",
   "noteAsk.problem.billing": "{agent} 已停止：它登录的账号无法计费。检查账单后再试。",
   "noteAsk.problem.timeout": "{agent} 超过 15 分钟仍未完成，已停止。",
   "noteAsk.problem.stalled": "{agent} 三分钟没有回应，已停止。",

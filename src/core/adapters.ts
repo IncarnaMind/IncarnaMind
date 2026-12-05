@@ -1937,6 +1937,13 @@ export type OwnAiProgress =
    */
   | { kind: "outside" };
 
+/** Details reported by the User's own AI when a plan or API key hits its usage limit. */
+export interface OwnAiLimit {
+  kind?: "plan" | "key";
+  /** ISO 8601 UTC timestamp when the limit resets, if the program gave one. */
+  resetsAt?: string;
+}
+
 /** How a run of the User's own AI ended, or one of its requests before the last (#3765). */
 export type OwnAiEnd =
   | {
@@ -1960,8 +1967,9 @@ export type OwnAiEnd =
        * them, or a limit while work in the background still ran. The words aren't its answer.
        */
       endedBy?: OwnAiFailure;
+      endedLimit?: OwnAiLimit;
     }
-  | { kind: "failed"; reason: OwnAiFailure };
+  | { kind: "failed"; reason: OwnAiFailure; limit?: OwnAiLimit };
 
 /**
  * What a run with its own abilities asks before it does something with a tool of its own (#3653):

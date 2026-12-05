@@ -20,6 +20,7 @@ import {
   wholeTree,
 } from "./agentCommand";
 import { keptBytes, told } from "./keptBytes";
+import { extractOwnAiLimit } from "./ownAiLimit";
 import {
   agentSteering,
   codexHomeOf,
@@ -809,9 +810,18 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           const stopReason = text(object(message.result).stopReason);
           const next = queued.shift();
           if (message.error !== undefined || stopReason === "cancelled") {
+            const failedReason = message.error !== undefined ? failureOf(message.error) : "other";
+            const failedLimit =
+              message.error !== undefined && failedReason === "plan-limit"
+                ? extractOwnAiLimit([message.error])
+                : undefined;
             const end: OwnAiEnd =
               message.error !== undefined
-                ? { kind: "failed", reason: failureOf(message.error) }
+                ? {
+                    kind: "failed",
+                    reason: failedReason,
+                    ...(failedLimit && { limit: failedLimit }),
+                  }
                 : denied
                   ? { kind: "finished", reply, endedAtAsk: true }
                   : { kind: "failed", reason: "other" };

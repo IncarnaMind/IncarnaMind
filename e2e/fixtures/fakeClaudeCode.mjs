@@ -151,10 +151,19 @@ if (modeFile !== "") {
   }
 }
 if (args[0] === "--version") {
+  if (mode === "missing") process.exit(1);
   console.log(mode === "too-old" ? "2.0.1 (Claude Code)" : "2.1.330 (Claude Code)");
   process.exit(0);
 }
-if (args[0] === "auth") process.exit(mode === "signed-out" ? 1 : 0);
+if (args[0] === "auth") {
+  if (mode === "signed-out-gated") {
+    while (Number(readOr(`${modeFile}.step`, "0")) < 1) {
+      Atomics.wait(atomicPause, 0, 0, 25);
+    }
+    process.exit(1);
+  }
+  process.exit(mode === "signed-out" ? 1 : 0);
+}
 // `claude purge <folder> --yes` deletes a project's transcripts; the stand-in keeps none.
 if (args[0] === "purge") process.exit(0);
 
@@ -386,7 +395,19 @@ async function run(message) {
   }
   if (mode === "limit" || mode === "limit-gated") {
     if (mode === "limit-gated") await gate(1);
-    say({ type: "system", subtype: "api_retry", error: "rate_limit", attempt: 1 });
+    let extra = {};
+    if (modeFile !== "" && existsSync(`${modeFile}.limit`)) {
+      try {
+        const parsed = JSON.parse(readFileSync(`${modeFile}.limit`, "utf8"));
+        extra = {
+          ...(parsed.kind ? { limit_kind: parsed.kind } : {}),
+          ...(parsed.resetsAt ? { resets_at: parsed.resetsAt } : {}),
+        };
+      } catch {
+        extra = {};
+      }
+    }
+    say({ type: "system", subtype: "api_retry", error: "rate_limit", attempt: 1, ...extra });
     say({ type: "result", subtype: "success", is_error: true, result: "Limit reached." });
     return;
   }
@@ -1036,7 +1057,8 @@ async function run(message) {
       });
       return;
     }
-    if (mode === "explain") {
+    if (mode === "explain" || mode === "explain-gated") {
+      if (mode === "explain-gated") await gate(1);
       await agent.close();
       say({
         type: "result",
@@ -1267,7 +1289,8 @@ async function run(message) {
       });
       return;
     }
-    if (mode === "write") {
+    if (mode === "write" || mode === "write-gated") {
+      if (mode === "write-gated") await gate(1);
       await use("create_mind", {
         title: "Ferry summary",
         markdown: "The harbour handled 1,240 ship calls in 2025.",

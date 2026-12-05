@@ -32,6 +32,7 @@ import { isListedDocument } from "../meetingTranscript";
 import { downloadProgress } from "../modelDownload";
 import { enterFrom, exitToward } from "../motion";
 import { organizeStateOf } from "../organizeOutcome";
+import { useComposerShownNoteIds } from "../ownAiInNote";
 import { useOwnAiOnly } from "../ownAiPanel";
 import { ownsATag, useOwnDocuments } from "../ownDocuments";
 import { rerankingModelStatus } from "../rerankStatus";
@@ -445,6 +446,7 @@ function useStatuses(): Status[] {
   const dismissSavedOutside = useAppStore((state) => state.dismissSavedOutside);
   const joined = useJoinedMeetings((state) => state.joined);
   const agentNotes = useAgentNotes((state) => state.lines);
+  const composerShownNotes = useComposerShownNoteIds();
   const minds = useAppStore((state) => state.minds);
   const leftApart = useMeetingsLeftApart((state) => state.left);
   const leftApartDetails = useMeetingsLeftApartDetails(leftApart);
@@ -861,6 +863,7 @@ function useStatuses(): Status[] {
 
   // What the User's own AI did to a Note while IncarnaMind was open (#3371), the newest first.
   for (const change of [...agentNotes].reverse()) {
+    if (composerShownNotes.has(change.mindId)) continue;
     const mind = minds.find((each) => each.id === change.mindId);
     if (!mind) continue;
     const said = saidInLine(t, agentNoteWords(change, mindName(mind) || t("mind.untitled")));

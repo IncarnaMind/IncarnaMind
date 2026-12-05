@@ -385,6 +385,46 @@ describe("the input at a Note's foot (#3627)", () => {
     expect(ask()).toBeUndefined();
   });
 
+  // protects=when preflight emits working and then falls back to link, the conversation does not stay stuck working; fails_when=Working remains in useNoteAsks after askInNote returns link
+  test("clears working state when preflight falls back to link after emitting working", async () => {
+    const originalAsk = bridge.askInNote;
+    bridge.askInNote = async (input: NoteRequestInput) => {
+      bridge.asked.push(input);
+      tell(
+        event({
+          conversationId: "c-missing",
+          mindId: "m1",
+          turnId: "t-missing",
+          pairingId: "p1",
+          state: "working",
+        }),
+      );
+      tell(
+        event({
+          conversationId: "c-missing",
+          mindId: "m1",
+          turnId: "t-missing",
+          pairingId: "p1",
+          state: "stopped",
+        }),
+      );
+      return { kind: "link" };
+    };
+    try {
+      expect(
+        await askInNote(
+          "m1",
+          { words: "shorter", quote: "", selection: null },
+          { conversationId: null, pairingId: "p1" },
+        ),
+      ).toBe("link");
+      expect(useNoteAsks.getState().byConversation["c-missing"]).toBeUndefined();
+      expect(useNoteAsks.getState().pendingByPairing.p1).toBeUndefined();
+    } finally {
+      bridge.askInNote = originalAsk;
+    }
+  });
+
   // protects=Send again, Try again and Ask again on a request of the conversation, with no agent to run it in the background now, hand its words to the User's AI by the link, as Send at the input does; fails_when=the press does nothing at all
   test("sends a request again by the link when no agent runs it here", async () => {
     bridge.start = { kind: "link" };
