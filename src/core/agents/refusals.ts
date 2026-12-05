@@ -29,8 +29,8 @@ export class StoppedCall extends AgentRefusedError {
  * than the pairing reaches, where they have (#3544).
  */
 export class NotReachedError extends AgentRefusedError {
-  constructor(message: string) {
-    super("not-found", message);
+  constructor(message: string, disclosedDocumentIds?: readonly string[]) {
+    super("not-found", message, disclosedDocumentIds);
   }
 }
 

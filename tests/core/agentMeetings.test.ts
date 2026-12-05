@@ -388,9 +388,15 @@ describe("an outside agent and the User's meetings", { timeout: 120_000 }, () =>
         .join("|"),
     );
     const nowhere = resultText(
-      await agent.callTool({ name: "read_passages", arguments: { documentId: "no-such-id" } }),
+      await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: "00000000-0000-4000-8000-000000000000" },
+      }),
     );
-    const said: string[] = [JSON.stringify(await listMinds(agent))];
+    const unknownName = resultText(
+      await agent.callTool({ name: "read_passages", arguments: { documentId: "no-such-name" } }),
+    );
+    const said: string[] = [JSON.stringify(await listMinds(agent)), unknownName];
     for (const key of outOfReach) {
       const words = MEETINGS[key].join(" ");
       const found = await search(agent, words);
@@ -407,6 +413,12 @@ describe("an outside agent and the User's meetings", { timeout: 120_000 }, () =>
         expect(refusal.isError).toBe(true);
         expect(resultText(refusal)).toBe(nowhere);
       }
+      const byName = await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: `Transcript · Meeting about the ${key}` },
+      });
+      expect(byName.isError).toBe(true);
+      expect(resultText(byName)).toBe(unknownName);
       // A cite names the Passage it was given, as it names one that never was.
       const cite = (passageId: string) =>
         agent.callTool({
