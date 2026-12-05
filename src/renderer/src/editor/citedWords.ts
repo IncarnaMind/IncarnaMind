@@ -129,7 +129,9 @@ function pressedWords(view: EditorView, event: MouseEvent): CitedWords | null {
   const { target } = event;
   if (!(target instanceof Element) || !view.dom.contains(target) || target.closest(OWN_PRESS))
     return null;
-  if (target.closest("[contenteditable]")?.getAttribute("contenteditable") === "false") return null;
+  // A read-only Note's root is not editable either; only what is set apart inside it opens nothing.
+  const editing = target.closest("[contenteditable]");
+  if (editing !== view.dom && editing?.getAttribute("contenteditable") === "false") return null;
   const at = view.posAtCoords({ left: event.clientX, top: event.clientY });
   if (!at) return null;
   const drawn = (key: string) => drawnMark(view, key) !== null;
@@ -258,7 +260,7 @@ export function underlineFocused(view: EditorView) {
   if (view.isDestroyed) return;
   const { doc } = view.state;
   // A deleted Citation's chip can be redrawn as its neighbour's, keeping the focus: it goes to the Note.
-  if (focusLost.has(doc) && focusedHiddenCitation(view) !== null) view.focus();
+  if (focusLost.delete(doc) && focusedHiddenCitation(view) !== null) view.focus();
   const at = focusedHiddenCitation(view);
   if (at === null) focusedIn.delete(doc);
   else focusedIn.set(doc, at);

@@ -10,6 +10,11 @@ export function chipAt(view: EditorView, pos: number): HTMLElement | null {
     : null;
 }
 
+/** Whether the Citation at `pos` has a chip its node view hides (#4155): its number takes no room. */
+export function hiddenChip(view: EditorView, pos: number): boolean {
+  return chipAt(view, pos)?.classList.contains("citation-marker--hidden") ?? false;
+}
+
 /**
  * Moves the caret past what a key would otherwise step onto unseen, one press at a time, or remove
  * unseen: zero-width chips, and the spaces before them that take no room. The key then acts on
@@ -20,9 +25,8 @@ export function pastHiddenChips(view: EditorView, step: -1 | 1, widen: boolean) 
   if (!selection.empty && !widen) return null;
   const chipLook = (pos: number) => {
     if (doc.nodeAt(pos)?.type.name !== CITATION_NODE) return null;
-    const classes = chipAt(view, pos)?.classList;
-    if (classes?.contains("citation-marker--hidden")) return "hidden";
-    return classes?.contains("citation-marker--joined") ? "joined" : null;
+    if (hiddenChip(view, pos)) return "hidden";
+    return chipAt(view, pos)?.classList.contains("citation-marker--joined") ? "joined" : null;
   };
   // A space takes no room when the spaces it is among run up to a hidden or joined chip.
   const unseen = (pos: number) => {
