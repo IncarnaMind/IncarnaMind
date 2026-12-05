@@ -388,7 +388,9 @@ for (const language of ["en", "zh-CN"] as const) {
         );
         if (recording) await bridge.moveToFolder({ mindIds: [recording.mindId], folderId: folder });
       }, folderId);
-      const tip = window.getByTestId("meeting-foot-tip");
+      const tip = window.locator(".meeting-foot-card", {
+        has: window.getByTestId("meeting-capture-line"),
+      });
       await expect(tip).toBeVisible();
       await pointAndClick(window, window.getByTestId("note-ask-input"));
       await window.keyboard.insertText(
@@ -421,15 +423,14 @@ for (const language of ["en", "zh-CN"] as const) {
         ).toBe(true);
       }
       // A press on a card keeps the conversation open, so the card stays under the pointer.
-      const standing = await boxOf(tip);
-      await pointAndClick(window, tip.locator("span").first());
+      const bottomOf = async () => {
+        const at = await boxOf(tip);
+        return at.y + at.height;
+      };
+      const standing = await bottomOf();
+      await pointAndClick(window, tip.getByTestId("meeting-capture-line"));
       await expect(window.getByTestId("note-ask-panel")).toBeVisible();
-      expect(await boxOf(tip)).toEqual(standing);
-      // Its ✕ is reached and works from the keyboard while the conversation stays open.
-      await tip.getByTestId("meeting-foot-tip-close").focus();
-      await window.keyboard.press("Enter");
-      await expect(tip).toHaveCount(0);
-      await expect(window.getByTestId("note-ask-panel")).toBeVisible();
+      expect(await bottomOf()).toBe(standing);
       await shot(window, `meeting-cards-over-conversation-${language}-900`);
     } finally {
       await app.close();

@@ -134,8 +134,9 @@ describe("Settings", () => {
       language: "en",
       scriptSandbox: "none",
       sandboxProblem: null,
-      // No capture in these tests: Meetings can't record.
+      // No capture or transcriber in these tests: Meetings can't record or be transcribed here.
       meetingAudio: "none",
+      localTranscription: false,
       author: "Priya Raman",
       chineseScript: "simplified",
     });
@@ -637,6 +638,7 @@ describe("Settings", () => {
       scriptSandbox: "none",
       sandboxProblem: null,
       meetingAudio: "none",
+      localTranscription: false,
       author: "P. Raman",
       chineseScript: "traditional",
     });

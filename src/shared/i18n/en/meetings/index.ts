@@ -22,6 +22,7 @@ import { messages as memoMessages } from "./memo";
 import { messages as micMessages } from "./mic";
 import { messages as mindTitleMessages } from "./mindTitle";
 import { messages as mineMessages } from "./mine";
+import { messages as modelMessages } from "./model";
 import { messages as notesAgentMessages } from "./notesAgent";
 import { messages as noticeMessages } from "./notice";
 import { messages as panelMessages } from "./panel";
@@ -67,6 +68,7 @@ export const messages = {
   ...micMessages,
   ...mindTitleMessages,
   ...mineMessages,
+  ...modelMessages,
   ...notesAgentMessages,
   ...noticeMessages,
   ...panelMessages,

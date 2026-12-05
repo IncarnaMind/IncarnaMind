@@ -11,11 +11,9 @@ export const messages = {
   "meetings.foot.screen": "Shared screen…",
   "meetings.foot.show": "Show the Transcript ({keys})",
   "meetings.foot.tell": "Tell everyone you’re recording.",
-  "meetings.foot.tip":
-    "Transcribing on this computer. The Transcript opens here. Tell everyone you’re recording.",
+  "meetings.foot.captureBoth": "Microphone and computer sound",
+  "meetings.foot.captureMic": "Microphone only",
   "meetings.foot.tipClose": "Close",
-  "meetings.foot.tipCloud":
-    "Transcribing with {provider}. The Transcript opens here. Tell everyone you’re recording.",
   "meetings.foot.writeNotes": "Write notes",
   "meetings.foot.writeNotesRequest": "Write the notes from the call",
 } as const satisfies Record<string, string>;

@@ -95,7 +95,7 @@ const fakeAudio = (app: ElectronApplication) =>
     return { settingsOpened: [...fake.settingsOpened], running: fake.running };
   });
 
-test("a meeting records at once from the + menu, the first time too, turning nothing else on: the control, the sheet's line, ⌘⇧P, Stop and Delete audio, from the line and from ⌘K", async () => {
+test("a meeting records from the + menu, after one sheet the first time, turning nothing else on: the control, the sheet's line, ⌘⇧P, Stop and Delete audio, from the line and from ⌘K", async () => {
   const { window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await useOutputLocation(window, sources);
@@ -118,8 +118,8 @@ test("a meeting records at once from the + menu, the first time too, turning not
     );
   const before = await device();
 
-  // The first recording on this device starts at once, recording both sides, with no card to
-  // read and no start block (#3762).
+  // The first recording on this device starts from its one sheet, recording both sides, with no
+  // start block (#3762, #1252).
   const control = await recordMeeting(window);
   await expect(frontMindName(window)).toHaveText(/^Meeting, \d{1,2} [A-Z][a-z]+$/);
   await expect(window.getByTestId("end-hint")).toHaveText(

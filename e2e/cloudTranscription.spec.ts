@@ -11,6 +11,7 @@ import {
   launchApp,
   openMeetingSheet,
   openSettings,
+  pointAndClick,
   recordMeeting,
   removeDataFolder,
   setLanguage,
@@ -57,7 +58,7 @@ test.afterEach(async () => {
   await removeDataFolder(sources);
 });
 
-test("with a Soniox key and nothing chosen, the first recording starts at once on this computer and sends Soniox nothing; chosen in Settings › AI, Soniox records the next, and the sheet says when it dropped", async () => {
+test("with a Soniox key and nothing chosen, the first recording says it transcribes on this computer and sends Soniox nothing; chosen in Settings › AI, Soniox records the next, and the sheet says when it dropped", async () => {
   const { app, window } = await launchApp(dataDir, {
     transcriber: { cloud: { dropAfterMs: 4000 } },
   });
@@ -82,8 +83,8 @@ test("with a Soniox key and nothing chosen, the first recording starts at once o
   await shot(window, "settings-meetings-key-en");
   await closeSettings(window);
 
-  // The first recording of a User who never chose starts at once (#3762), on this computer, and
-  // says so over its control: no service is picked and no consent given by recording.
+  // The first recording of a User who never chose says it transcribes on this computer in its
+  // one sheet (#1252), then records there: no service is picked and no consent given by recording.
   const accepted = expect.objectContaining({
     flow: expect.objectContaining({
       id: "transcription",
@@ -91,14 +92,16 @@ test("with a Soniox key and nothing chosen, the first recording starts at once o
     }),
     consent: "accepted",
   });
-  await recordMeeting(window);
-  const tip = window.getByTestId("meeting-foot-tip");
-  await expect(tip).toHaveText(
-    "Transcribing on this computer. The Transcript opens here. Tell everyone you’re recording.",
-  );
+  await pointAndClick(window, window.getByTestId("plus-menu"));
+  await pointAndClick(window, window.getByTestId("plus-record-meeting"));
+  const ask = window.getByTestId("first-recording");
+  await expect(ask).toContainText("Transcribe on this computer");
+  await expect(ask).toContainText("Tell everyone you’re recording.");
   await setLanguage(window, "zh-CN");
-  await expect(tip).toHaveText("正在这台电脑上转写。转写稿在这里打开。告诉所有人你正在录音。");
+  await expect(ask).toContainText("在这台电脑上转写");
   await setLanguage(window, "en");
+  await pointAndClick(window, ask.getByTestId("first-recording-start"));
+  await expect(window.getByTestId("meeting-foot")).toHaveAttribute("data-status", "recording");
   await firstTranscriptLine(window);
   const first = await core(window);
   expect(first.settings.device.transcriptionRoute).toBeNull();
@@ -145,7 +148,9 @@ test("with a Soniox key and nothing chosen, the first recording starts at once o
         (await core(window)).meetings.find((each) => each.status !== "stopped")?.transcript?.cloud,
     )
     .toBe("soniox");
-  await expect(tip.filter({ hasText: "on this computer" })).toHaveCount(0);
+  await expect(
+    window.locator(".meeting-foot-over").filter({ hasText: "on this computer" }),
+  ).toHaveCount(0);
   const sheet = await openMeetingSheet(window);
   const dropped = sheet.getByTestId("meeting-line-cloud");
   await expect(dropped).toContainText(
