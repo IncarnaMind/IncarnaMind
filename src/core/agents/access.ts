@@ -14459,6 +14459,7 @@ export function createAgentAccess(
             return leftNow.ok && leftNow.value.sentences.length > 0;
           };
           const morePending = !share && (moreAgainPending || pendingNow());
+          const isConversation = grant?.kind === "conversation";
           const quotedHeld = (items: readonly { n: number; text?: string }[]): string[] =>
             items.flatMap(({ n, text }) =>
               text !== undefined && text !== ""
@@ -14517,13 +14518,17 @@ export function createAgentAccess(
             ...(changed.length > 0
               ? [
                   t(
-                    share && grant?.kind !== "conversation"
+                    isConversation
                       ? changed.length === 1
-                        ? "agents.check.framingChanged.shared.one"
-                        : "agents.check.framingChanged.shared"
-                      : changed.length === 1
-                        ? "agents.check.framingChanged.one"
-                        : "agents.check.framingChanged",
+                        ? "agents.check.editedInConversation.one"
+                        : "agents.check.editedInConversation"
+                      : share
+                        ? changed.length === 1
+                          ? "agents.check.framingChanged.shared.one"
+                          : "agents.check.framingChanged.shared"
+                        : changed.length === 1
+                          ? "agents.check.framingChanged.one"
+                          : "agents.check.framingChanged",
                     { sentences: unitsOf(changed.map(String), deps.language()) },
                   ),
                 ]
@@ -14685,13 +14690,14 @@ export function createAgentAccess(
             return fitWhile(nextMax, (n) => buildReported(uKept, rKept, n, cKept)).result;
           };
           const baseReport = reportOf(lines);
-          const isConversation = grant?.kind === "conversation";
           const { text: checkNotRead, ids: checkNotReadIds } = notReadOfCheck(pairing, mind);
           // A check asked for in chat hands its next page on here too, unless the report asks for
           // something else first. Sentences given no result, or one IncarnaMind couldn't confirm,
           // come first on it, named, so a model that left them out once doesn't again (#3948).
           const asksFirst =
-            explainIn !== null || changed.length > 0 || evidenceUnkept.some((each) => !each.ended);
+            explainIn !== null ||
+            (!isConversation && changed.length > 0) ||
+            evidenceUnkept.some((each) => !each.ended);
           let shareRedo: Redo | undefined;
           let shareReportBase = baseReport;
           const withDraw = (part: DrawnPart): AgentReported => ({
