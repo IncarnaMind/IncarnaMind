@@ -409,7 +409,8 @@ export function createWarmClaudePool(
         !prompted ||
         !promptTaken ||
         !input ||
-        background.running() ||
+        background.goesOn() ||
+        kept !== null ||
         !entry.proc.alive() ||
         gracefullyStopping ||
         (untakenCountOnStop > 0 && !entry.supportsCancelQueued)
@@ -762,7 +763,8 @@ export function createWarmClaudePool(
       if (gracefullyStopped) {
         if (
           reusable &&
-          !background.running() &&
+          !background.goesOn() &&
+          kept === null &&
           entry.initMessage !== null &&
           entry.proc.alive() &&
           sessions.get(entry.conversationKey) === entry

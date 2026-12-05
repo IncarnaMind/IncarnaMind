@@ -2363,4 +2363,100 @@ rl.on("line", (line) => {
       await ownAi.closeWarm?.();
     }
   });
+
+  // protects=when Claude finishes a background task (background.running() false) while still owing the follow-up background result (background.goesOn() true, saved answer in kept), Stop takes the hard-stop path and preserves the saved answer instead of dropping it; fails_when=graceful Stop runs while background.goesOn() is true and drops the saved answer
+  it("preserves Claude's saved answer when Stop arrives while a completed background task's result is still owed", async () => {
+    const dataDir = await createTempDataFolder();
+    const home = await createTempDataFolder();
+    const applications = await createTempDataFolder();
+    const commands = await createTempDataFolder();
+    const tempDir = await createTempDataFolder();
+    const shim = await buildAgentShim();
+    const readyToStopFile = join(tempDir, "claude-bg-owed-ready");
+
+    const fakeClaude = join(commands, "fake-claude-bg-owed.mjs");
+    await writeFile(
+      fakeClaude,
+      `#!${process.execPath}
+import { writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const args = process.argv.slice(2);
+if (args.includes("--version")) { console.log("2.1.332 (Claude Code)"); process.exit(0); }
+if (args[0] === "auth" && args[1] === "status") { console.log("ok"); process.exit(0); }
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.type === "control_request") {
+    const sub = msg.request?.subtype;
+    if (sub === "initialize") {
+      send({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: { hooks_applied: true, hook_on_failure_supported: true, current_permission_mode: "default", capabilities: ["interrupt_cancel_queued_v1"] } } });
+    } else if (sub === "get_settings") {
+      send({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: { effective: {} } } });
+    } else if (sub === "interrupt") {
+      send({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: { still_queued: [], cancelled: [] } } });
+    }
+  } else if (msg.type === "user") {
+    send({ type: "system", subtype: "init", session_id: "sess-bg-owed-1", model: "claude-sonnet-5-5", permissionMode: "default", tools: [], mcp_servers: [{ name: "incarnamind", status: "connected" }] });
+    send({ type: "user", isReplay: true, message: msg.message });
+    send({ type: "system", subtype: "task_started", task_id: "bg-1", is_backgrounded: true });
+    send({ type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "bg-1" }] });
+    send({ type: "assistant", message: { content: [{ type: "text", text: "Saved initial answer." }] } });
+    send({ type: "result", subtype: "success", is_error: false, result: "Saved initial answer." });
+    // Task ends (background.running() becomes false), but run-1 is unanswered so background.goesOn() stays true.
+    send({ type: "system", subtype: "task_notification", task_id: "bg-1", run_id: "run-1", status: "completed" });
+    send({ type: "system", subtype: "background_tasks_changed", tasks: [] });
+    setTimeout(() => writeFileSync(${JSON.stringify(readyToStopFile)}, "1"), 30);
+  }
+});
+`,
+    );
+    await chmod(fakeClaude, 0o755);
+
+    const ownAi = createOwnAi({
+      command: fakeClaude,
+      conversations: join(dataDir, "conversations"),
+      warmIdleMs: 10_000,
+      settleMs: 5_000,
+      stopGraceMs: 500,
+    });
+    const core = startCore(dataDir, {
+      paths: { dataDir, home, documents: join(dataDir, "Documents"), tempDir },
+      ownAi,
+      agents: {
+        ...(await agentsAdapter(dataDir)),
+        shimScript: shim,
+        applications: [applications],
+        commandFolders: async () => [commands],
+        openLink: async () => undefined,
+      },
+    });
+    try {
+      const harbour = await core.createLibraryGroup({ name: "Harbour", description: "" });
+      const noteA = await core.createMind({ title: "Note A", folderId: harbour.id });
+      await core.setOwnAiProgram("claude-code", true);
+      const events: NoteTurnEvent[] = [];
+      core.on("agents.noteTurn", (event) => {
+        if (event.state !== "working") events.push(event);
+      });
+
+      const t1 = await core.askInNote({ mindId: noteA.id, words: "Run background task" });
+      expect(t1.kind).toBe("started");
+      if (t1.kind !== "started") throw new Error("Expected started");
+      await expect
+        .poll(async () => (await readFile(readyToStopFile, "utf8").catch(() => "")) === "1", {
+          timeout: 10_000,
+        })
+        .toBe(true);
+
+      await core.stopInNote(t1.conversationId);
+      await expect.poll(() => events.length, { timeout: 10_000 }).toBe(1);
+      expect(events[0]?.problem).toBe("background-stopped");
+      expect(events[0]?.reply).toContain("Saved initial answer.");
+    } finally {
+      core.close();
+      await ownAi.closeWarm?.();
+    }
+  });
 });
