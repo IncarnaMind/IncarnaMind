@@ -1,12 +1,11 @@
 export const messages = {
-  "meetings.transcript.behind":
-    "Recording… Live text fell behind; the transcript catches up when you stop.",
+  "meetings.transcript.behind": "Live text fell behind and will catch up when you stop.",
   "meetings.transcript.behindPaused": "Not all transcribed yet; it catches up when you stop.",
   "meetings.transcript.downloadFailed": "The speech model couldn’t be downloaded: {message}",
   "meetings.transcript.downloadFailed.everySource":
     "Couldn’t download the speech model from any source",
   "meetings.transcript.downloading":
-    "Downloading the speech model: {percent}% of {size}. Still recording.",
+    "Recording while the speech model downloads · {percent}% of {size}",
   "meetings.transcript.empty": "Nothing to transcribe, so no transcript was saved.",
   "meetings.transcript.engineStopped": "Transcription stopped.",
   "meetings.transcript.finishing": "Finishing the transcript…",

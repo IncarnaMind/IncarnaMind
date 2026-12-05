@@ -552,13 +552,9 @@ import { createCommandSteps } from "./tools/commands/steps";
 import { createWebSearch, WEB_SEARCH_SENDS } from "./tools/web";
 import { createPublicFetch } from "./tools/web/fetcher";
 import { createCloudTranscription } from "./transcription/cloud/routes";
-import {
-  createTranscriptionModel,
-  KEEPS_UP,
-  QWEN3_ASR_0_6B,
-  TRANSCRIPTION_SPEED,
-} from "./transcription/model";
+import { createTranscriptionModel, KEEPS_UP, QWEN3_ASR_0_6B } from "./transcription/model";
 import { createSpeakerModel } from "./transcription/speakerModel";
+import { transcriptionSpeeds } from "./transcription/speeds";
 import { inToldSpelling, wordsInToldSpelling } from "./transcription/spelling";
 import { createUnsavedChanges, unsavedReason } from "./unsavedChanges";
 import { createUsageData } from "./usageData";
@@ -1229,6 +1225,7 @@ export function createCore(adapters: CoreAdapters): Core {
     !capture ? "none" : capture.systemAudio ? "both" : "microphone",
     () => adapters.systemUserName?.() || accountName(),
     adapters.sandboxProblem ?? null,
+    adapters.transcriber !== undefined,
   );
   try {
     if (ensureWorkspace(db, now).made) {
@@ -5881,6 +5878,7 @@ export function createCore(adapters: CoreAdapters): Core {
     changed: meetingsChanged,
   });
   const transcriber = adapters.transcriber;
+  const speeds = transcriptionSpeeds(settings);
   const transcriptionModel =
     transcriber &&
     createTranscriptionModel({
@@ -5888,11 +5886,11 @@ export function createCore(adapters: CoreAdapters): Core {
       transcriber,
       sources: modelSources,
       ...(adapters.transcriptionModelSource && { source: adapters.transcriptionModelSource }),
-      speed: () => {
-        const value = settings.readDeviceValue(TRANSCRIPTION_SPEED);
-        return isRecord(value) ? (value as Record<string, number>) : {};
+      speed: speeds.read,
+      emitStatus: (status) => {
+        events.emit("transcriptionModel.status", status);
+        meetingsChanged();
       },
-      emitStatus: () => meetingsChanged(),
       log: adapters.log ?? silentLogger,
     });
   // Where meeting audio is transcribed (#141): this computer, or the cloud service the User chose.
@@ -5973,13 +5971,7 @@ export function createCore(adapters: CoreAdapters): Core {
         listMeetings?.().find((each) => each.id === meetingId)?.audio.deletedAt != null,
       decoded: (modelId, decodeMs, audioSeconds) =>
         timings.step("transcribe", modelId, decodeMs, audioSeconds),
-      recordSpeed: (modelId, ratio) => {
-        const value = settings.readDeviceValue(TRANSCRIPTION_SPEED);
-        settings.writeDeviceValue(TRANSCRIPTION_SPEED, {
-          ...(isRecord(value) ? value : {}),
-          [modelId]: ratio,
-        });
-      },
+      recordSpeed: speeds.record,
       health: captureHealth,
       memo: (meetingId) => isMemo(db, meetingId),
       wordsOf: (meetingId, first) =>
@@ -10903,10 +10895,9 @@ export function createCore(adapters: CoreAdapters): Core {
       return listed;
     },
     getTranscriptionModel: async () => transcriptionModel?.status() ?? null,
+    downloadTranscriptionModel: async () => transcriptionModel?.retry(),
     getTranscriptionSpeed: async () => {
-      const speed = settings.readDeviceValue(TRANSCRIPTION_SPEED);
-      const ratio =
-        transcriptionModel && isRecord(speed) ? speed[transcriptionModel.definition.id] : undefined;
+      const ratio = transcriptionModel && speeds.read()[transcriptionModel.definition.id];
       return { keepsUp: typeof ratio === "number" ? ratio <= KEEPS_UP : null };
     },
     removeTranscriptionKey: async (route) => {

@@ -42,7 +42,7 @@ const mindsNamed = (window: Page, ...titles: string[]) =>
   }, titles);
 
 for (const language of LANGUAGES) {
-  test(`after Record a meeting, the first time too, it records at once and the notes have the focus, with no start block or card (${language})`, async () => {
+  test(`after Record a meeting and the first time's Start, it records and the notes have the focus, with no start block or card (${language})`, async () => {
     const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1100, 720);
@@ -50,6 +50,7 @@ for (const language of LANGUAGES) {
 
     await pointAndClick(window, window.getByTestId("plus-menu"));
     await pointAndClick(window, window.getByTestId("plus-record-meeting"));
+    await pointAndClick(window, window.getByTestId("first-recording-start"));
     await expect(window.getByTestId("meeting-foot")).toHaveAttribute("data-status", "recording");
     await expect(window.locator('[data-testid="mind-editor"]:visible')).toBeFocused();
     await expect(window.getByTestId("meeting-start")).toHaveCount(0);
@@ -63,7 +64,7 @@ for (const language of LANGUAGES) {
   });
 }
 
-test("after Record a meeting by keyboard, it records at once and what is typed next goes into the notes", async () => {
+test("after Record a meeting by keyboard, Enter on the first time's Start records and what is typed next goes into the notes", async () => {
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1100, 720);
@@ -71,6 +72,9 @@ test("after Record a meeting by keyboard, it records at once and what is typed n
   await window.getByTestId("plus-menu").focus();
   await window.keyboard.press("Enter");
   await window.getByTestId("plus-record-meeting").focus();
+  await window.keyboard.press("Enter");
+  // The first time on a device, the sheet's Start has the focus: Enter records.
+  await expect(window.getByTestId("first-recording-start")).toBeFocused();
   await window.keyboard.press("Enter");
   await expect(window.getByTestId("meeting-foot")).toHaveAttribute("data-status", "recording");
   const notes = window.locator('[data-testid="mind-editor"]:visible');

@@ -14,6 +14,7 @@ import { CalendarSettings } from "./meetings/CalendarSettings";
 import { HelpSettings } from "./meetings/HelpSettings";
 import { MeetingNotesAgentSetting } from "./meetings/MeetingNotesAgentSetting";
 import { MeetingSummarySetting } from "./meetings/MeetingSummarySetting";
+import { SpeechModelSetting } from "./meetings/SpeechModel";
 import { TranscriptionRouteLine } from "./meetings/TranscriptionSettings";
 import { WordsToKnow } from "./meetings/WordsToKnow";
 import { SkillsSettings } from "./SkillsSettings";
@@ -147,6 +148,7 @@ export function MeetingsSettings() {
               </button>
             }
           />
+          <SpeechModelSetting />
           <SettingsRow
             label={t("meetings.script.title")}
             htmlFor={scriptId}
