@@ -150,6 +150,7 @@ import { PageMenu } from "../editor/PageMenu";
 import { PictureView } from "../editor/PictureView";
 import { ProposalBars } from "../editor/ProposalBars";
 import { PageCaret } from "../editor/pageCaret";
+import { EXPORT_PICTURE_MAX_WIDTH, exportPictureMaxWidth } from "../editor/pictureResize";
 import { Pictures } from "../editor/pictures";
 import { editorDoc, ProposalReview, relabelProposals } from "../editor/proposalReview";
 import { ProposalRewrites } from "../editor/proposalRewrites";
@@ -830,6 +831,20 @@ function MindEditorView({
         ? t("editor.footnote.labelWithText", { number, text })
         : t("editor.footnote.label", { number });
   /** The position of the formula whose LaTeX is being edited. */
+  const [exportWidth, setExportWidth] = useState(EXPORT_PICTURE_MAX_WIDTH);
+  useEffect(() => {
+    let active = true;
+    void core
+      .getPageSetup(mindId)
+      .then((setup) => {
+        if (active) setExportWidth(exportPictureMaxWidth(setup));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [mindId]);
+
   const [editingMath, setEditingMath] = useState<number | null>(null);
   const [cite, setCite] = useState<CitePlace | null>(null);
   /** A Mind still filling in from a Word file can't be edited until it has (#104). */
@@ -1534,6 +1549,7 @@ function MindEditorView({
         {readOnly && <MindNotice kind="read-only" />}
         <div
           ref={frame}
+          data-export-width={exportWidth}
           className={`mind-editor-frame ${guide ? "mind-editor-frame--guide" : ""} ${wordLook ? `mind-editor-frame--word ${wordLook.className}` : ""}`}
         >
           {wordLook && <style>{wordLook.css}</style>}

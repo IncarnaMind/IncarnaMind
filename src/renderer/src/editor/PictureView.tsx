@@ -80,6 +80,7 @@ export function PictureView({
       <PictureResizeFrame
         editor={editor}
         node={node}
+        getPos={() => (typeof getPos === "function" ? getPos() : undefined)}
         imageRef={image}
         selected={selected}
         editable={editable}

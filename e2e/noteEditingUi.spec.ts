@@ -176,7 +176,39 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(editor).toBeFocused();
       await expect(editor.locator("table")).toHaveCount(1);
 
+      // Opening the grid picker from ⌘K while Search is focused returns focus to Search on Esc and Shift+Tab.
+      const searchButton = window.getByTestId("sidebar-search");
+      await searchButton.focus();
+      await window.keyboard.press("Enter");
+      await expect(window.getByTestId("palette")).toBeVisible();
+      await window.getByTestId("palette-search").fill(words.insertTable);
+      await window
+        .getByTestId("palette-item")
+        .filter({ hasText: words.insertTable })
+        .first()
+        .click();
+      await expect(picker).toBeVisible();
+      await window.keyboard.press("Escape");
+      await expect(picker).toBeHidden();
+      await expect(searchButton).toBeFocused();
+
+      await searchButton.focus();
+      await window.keyboard.press("Enter");
+      await expect(window.getByTestId("palette")).toBeVisible();
+      await window.getByTestId("palette-search").fill(words.insertTable);
+      await window
+        .getByTestId("palette-item")
+        .filter({ hasText: words.insertTable })
+        .first()
+        .click();
+      await expect(picker).toBeVisible();
+      await window.keyboard.press("Shift+Tab");
+      await expect(picker).toBeHidden();
+      await expect(searchButton).toBeFocused();
+
       // ⌘K Insert table… opens the same grid picker; hovering and clicking inserts 4 × 2.
+      await pointAndClick(window, editor.locator("p").last());
+      await afterEditorFocus(window);
       await runCommand(window, "table.insert", words.insertTable);
       await expect(picker).toBeVisible();
       const cell42 = window.getByTestId("table-grid-cell-4-2");
@@ -247,12 +279,19 @@ for (const language of ["en", "zh-CN"] as const) {
       await pointAndClick(window, firstTable.locator("th").first());
       expect((await pictureAttrs(image)).alt).toBe("Saved on blur");
 
-      // Drag bottom-right corner handle to shrink while keeping aspect ratio, and Undo restores it.
+      // Pressing and releasing a resize handle without moving writes no size and adds no Undo step.
       await pointAndClick(window, image);
       const beforeDrag = await pictureAttrs(image);
       const seHandle = picture.getByTestId("picture-resize-se");
       const seBox = await seHandle.boundingBox();
       if (!seBox) throw new Error("Missing SE resize handle");
+      await window.mouse.move(seBox.x + seBox.width / 2, seBox.y + seBox.height / 2);
+      await window.mouse.down();
+      await window.mouse.up();
+      await expect(picture.getByTestId("picture-size-badge")).toHaveCount(0);
+      expect(await pictureAttrs(image)).toEqual(beforeDrag);
+
+      // Drag bottom-right corner handle to shrink while keeping aspect ratio, and Undo restores it.
       await window.mouse.move(seBox.x + seBox.width / 2, seBox.y + seBox.height / 2);
       await window.mouse.down();
       await window.mouse.move(seBox.x + seBox.width / 2 - 120, seBox.y + seBox.height / 2, {
@@ -306,11 +345,23 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(roundTripped.width).toBe(afterKeys.width);
       expect(roundTripped.height).toBe(afterKeys.height);
 
-      // Selecting the re-imported Word picture also exposes corner handles.
+      // Selecting the re-imported Word picture exposes corner handles; resizing twice from the
+      // keyboard keeps the handle focused and ⌘Z undoes both steps.
       await pointAndClick(window, importedImg);
-      await expect(
-        window.getByTestId("mind-editor").getByTestId("picture-resize-se"),
-      ).toBeVisible();
+      const importedHandle = window.getByTestId("mind-editor").getByTestId("picture-resize-se");
+      await expect(importedHandle).toBeVisible();
+      await importedHandle.focus();
+      await window.keyboard.press("ArrowLeft");
+      await expect(importedHandle).toBeFocused();
+      await window.keyboard.press("ArrowLeft");
+      await expect(importedHandle).toBeFocused();
+      const afterImportedKeys = await pictureAttrs(importedImg);
+      expect(afterImportedKeys.width).toBe(roundTripped.width - 48);
+      await window.keyboard.press("ControlOrMeta+z");
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect
+        .poll(async () => (await pictureAttrs(importedImg)).width)
+        .toBe(roundTripped.width);
 
       // Reopen the existing Note in a fresh app launch: picture and table keep their saved sizes.
       await app.close();

@@ -1,7 +1,8 @@
 import { autoUpdate, computePosition, flip, offset, shift } from "@floating-ui/dom";
 import type { Editor } from "@tiptap/core";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useFocusReturn } from "../components/useFocusReturn";
 import { useT } from "../i18n";
 import { insertEmptyTable } from "./tableCommands";
 
@@ -16,20 +17,24 @@ interface PickerState {
   columns: number;
 }
 
-/**
- * Word-style Insert Table grid picker: hover cells or use Arrow keys to pick
- * rows and columns, click or press Enter to insert, Esc to cancel. Opened from
- * `/table` and `⌘K` ("Insert table…").
- */
 export function TableGridPicker({ editor }: { editor: Editor }) {
   const t = useT();
   const [picker, setPicker] = useState<PickerState | null>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const movedRef = useRef(false);
+  const focusReturn = useFocusReturn();
+
+  const cancel = useCallback(() => {
+    const overlay = popoverRef.current;
+    setPicker(null);
+    const fallback = editor.isDestroyed ? null : editor.view.dom;
+    if (!focusReturn.giveBack(overlay, fallback) && !editor.isDestroyed) editor.view.focus();
+  }, [editor, focusReturn]);
 
   useEffect(() => {
     editor.storage.tableKeys.openGridPicker = () => {
       if (editor.isDestroyed || !editor.isEditable) return;
+      focusReturn.remember();
       movedRef.current = false;
       setPicker({
         anchorPos: editor.state.selection.from,
@@ -40,7 +45,7 @@ export function TableGridPicker({ editor }: { editor: Editor }) {
     return () => {
       editor.storage.tableKeys.openGridPicker = null;
     };
-  }, [editor]);
+  }, [editor, focusReturn]);
 
   const isOpen = picker !== null;
 
@@ -57,14 +62,22 @@ export function TableGridPicker({ editor }: { editor: Editor }) {
       if (event.target instanceof Node && popoverRef.current?.contains(event.target)) return;
       setPicker(null);
     };
+    const onWindowKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      cancel();
+    };
     window.addEventListener("pointermove", onMove, { capture: true, once: true });
     window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onWindowKeyDown, true);
     return () => {
       cancelAnimationFrame(frame);
       window.removeEventListener("pointermove", onMove, { capture: true });
       window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onWindowKeyDown, true);
     };
-  }, [isOpen]);
+  }, [isOpen, cancel]);
 
   const activeRows = picker?.rows ?? 0;
   const activeCols = picker?.columns ?? 0;
@@ -125,11 +138,6 @@ export function TableGridPicker({ editor }: { editor: Editor }) {
     const pos = Math.min(Math.max(picker.anchorPos, 0), editor.state.doc.content.size);
     setPicker(null);
     insertEmptyTable(editor, rows, columns, { from: pos, to: pos });
-  };
-
-  const cancel = () => {
-    setPicker(null);
-    if (!editor.isDestroyed) editor.view.focus();
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {

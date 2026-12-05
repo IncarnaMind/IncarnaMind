@@ -1,7 +1,8 @@
 import type { Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { NodeSelection } from "@tiptap/pm/state";
-import { IMAGE_NODE, PICTURE_NODE } from "../../../core/api";
+import { IMAGE_NODE, type PageSetup, PICTURE_NODE } from "../../../core/api";
+import { MARGIN, PAPER } from "../../../core/pageDefaults";
 import { asOneStep } from "./editorUndo";
 
 export type PictureCorner = "nw" | "ne" | "sw" | "se";
@@ -11,9 +12,18 @@ export interface PictureSize {
   height: number;
 }
 
+const TWIPS_PER_PIXEL = 15;
+export const EXPORT_PICTURE_MAX_WIDTH = Math.floor((PAPER.a4.width - 2 * MARGIN) / TWIPS_PER_PIXEL);
 export const MIN_PICTURE_WIDTH = 48;
 export const PICTURE_RESIZE_STEP = 24;
 export const PICTURE_RESIZE_LARGE_STEP = 64;
+
+export function exportPictureMaxWidth(setup: PageSetup): number {
+  const section = setup.sections[0];
+  if (!section) return EXPORT_PICTURE_MAX_WIDTH;
+  const textTwips = section.width - section.margins.left - section.margins.right;
+  return textTwips > 0 ? Math.floor(textTwips / TWIPS_PER_PIXEL) : EXPORT_PICTURE_MAX_WIDTH;
+}
 
 const CORNER_SIGNS: Readonly<Record<PictureCorner, { sx: 1 | -1; sy: 1 | -1 }>> = {
   nw: { sx: -1, sy: -1 },
@@ -92,10 +102,17 @@ export type PictureResizeAction =
   | { kind: "fit" }
   | { kind: "actual" };
 
-export function pictureMaxWidth(image: HTMLImageElement | null, fallback = 680): number {
+export function pictureMaxWidth(
+  image: HTMLImageElement | null,
+  fallback = EXPORT_PICTURE_MAX_WIDTH,
+): number {
+  const frame = image?.closest<HTMLElement>("[data-export-width]");
+  const attrExport = frame ? Number(frame.dataset.exportWidth) : Number.NaN;
+  const exportMax =
+    Number.isFinite(attrExport) && attrExport > 0 ? attrExport : EXPORT_PICTURE_MAX_WIDTH;
   const block = image?.closest(".mind-picture-block, p, .ProseMirror");
   const measured = block?.clientWidth ?? 0;
-  return measured > 0 ? measured : fallback;
+  return measured > 0 ? Math.min(measured, exportMax) : Math.min(fallback, exportMax);
 }
 
 export function pictureMetrics(
@@ -157,13 +174,13 @@ export function resizeSelectedPicture(editor: Editor, action: PictureResizeActio
     return true;
   }
   asOneStep(editor, () => {
-    editor.view.dispatch(
-      editor.state.tr.setNodeMarkup(picked.pos, undefined, {
-        ...picked.node.attrs,
-        width: next.width,
-        height: next.height,
-      }),
-    );
+    const tr = editor.state.tr.setNodeMarkup(picked.pos, undefined, {
+      ...picked.node.attrs,
+      width: next.width,
+      height: next.height,
+    });
+    if (tr.doc.nodeAt(picked.pos)) tr.setSelection(NodeSelection.create(tr.doc, picked.pos));
+    editor.view.dispatch(tr);
   });
   return true;
 }

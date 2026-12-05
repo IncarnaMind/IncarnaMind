@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { type Core, IMAGE_NODE, PICTURE_NODE } from "../../src/core";
+import { exportPictureMaxWidth } from "../../src/renderer/src/editor/pictureResize";
 import { wordFileOf, wordImportProgressOf } from "../../src/shared/wordFiles";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { connectToMind } from "../helpers/mindClient";
@@ -102,6 +103,42 @@ describe("resized picture size survives Word export and import", () => {
         alt: "Sensor reading",
         width: 160,
         height: 100,
+      });
+    } finally {
+      await core.close();
+    }
+  });
+
+  test("a picture resized to the maximum export width survives Word export and import unchanged", async () => {
+    const core = startCore(await createTempDataFolder());
+    try {
+      const mind = await core.createMind({ title: "Maximum width check" });
+      const maxWidth = exportPictureMaxWidth(await core.getPageSetup(mind.id));
+      const maxHeight = Math.round(maxWidth / 2);
+      const src = `data:image/png;base64,${gradientPng().toString("base64")}`;
+      const client = await connectToMind(core, mind.id);
+      writeMind(client, [
+        {
+          type: "heading",
+          attrs: { level: 1 },
+          content: [{ type: "text", text: "Maximum width check" }],
+        },
+        {
+          type: PICTURE_NODE,
+          attrs: { src, alt: "Full-width chart", width: maxWidth, height: maxHeight },
+        },
+      ]);
+      await client.settled();
+
+      const exported = await core.exportMind(mind.id, { format: "docx" });
+      const imported = await importWord(core, Buffer.from(exported.data), "Maximum width.docx");
+      const importedJson = readMind(imported.client).toJSON() as {
+        content?: Record<string, unknown>[];
+      };
+      const importedImage = findImage(importedJson.content ?? []);
+      expect(importedImage?.attrs).toMatchObject({
+        width: maxWidth,
+        height: maxHeight,
       });
     } finally {
       await core.close();

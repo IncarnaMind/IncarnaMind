@@ -1,10 +1,19 @@
 import type { Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { NodeSelection } from "@tiptap/pm/state";
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useT } from "../i18n";
 import { asOneStep } from "./editorUndo";
 import {
   actualPictureSize,
+  EXPORT_PICTURE_MAX_WIDTH,
   fitPictureSize,
   PICTURE_RESIZE_LARGE_STEP,
   PICTURE_RESIZE_STEP,
@@ -20,6 +29,7 @@ const CORNERS: readonly PictureCorner[] = ["nw", "ne", "sw", "se"];
 export interface PictureResizeFrameProps {
   editor: Editor;
   node: ProseMirrorNode;
+  getPos: () => number | undefined;
   imageRef: RefObject<HTMLImageElement | null>;
   selected: boolean;
   editable: boolean;
@@ -30,15 +40,10 @@ export interface PictureResizeFrameProps {
   overlay?: ReactNode;
 }
 
-/**
- * Draws a picture inside a tight frame with Word-style corner resize handles
- * when selected. Dragging any corner keeps the picture's proportions and
- * commits in one Undo step; the bottom-right handle also resizes with arrow
- * keys, +, -, 0 and End from the keyboard.
- */
 export function PictureResizeFrame({
   editor,
   node,
+  getPos,
   imageRef,
   selected,
   editable,
@@ -52,6 +57,8 @@ export function PictureResizeFrame({
   const [draftSize, setDraftSize] = useState<PictureSize | null>(null);
   const draftRef = useRef<PictureSize | null>(null);
   const cleanupDrag = useRef<(() => void) | null>(null);
+  const seHandleRef = useRef<HTMLSpanElement>(null);
+  const keepHandleFocusRef = useRef(false);
 
   useEffect(() => () => cleanupDrag.current?.(), []);
 
@@ -61,9 +68,39 @@ export function PictureResizeFrame({
     typeof node.attrs.height === "number" && node.attrs.height > 0 ? node.attrs.height : undefined;
   const displayWidth = draftSize?.width ?? savedWidth;
 
+  useLayoutEffect(() => {
+    if (!keepHandleFocusRef.current || !selected) return;
+    keepHandleFocusRef.current = false;
+    const handle = seHandleRef.current;
+    if (handle && document.activeElement !== handle) handle.focus();
+  });
+
   const commitSize = (size: PictureSize) => {
     if (size.width === savedWidth && size.height === savedHeight) return;
-    asOneStep(editor, () => updateAttributes({ width: size.width, height: size.height }));
+    const handleWasFocused =
+      seHandleRef.current !== null && document.activeElement === seHandleRef.current;
+    if (handleWasFocused) keepHandleFocusRef.current = true;
+    const at = getPos();
+    asOneStep(editor, () => {
+      if (at !== undefined && !editor.isDestroyed && editor.state.doc.nodeAt(at)) {
+        const tr = editor.state.tr.setNodeMarkup(at, undefined, {
+          ...node.attrs,
+          width: size.width,
+          height: size.height,
+        });
+        if (tr.doc.nodeAt(at)) tr.setSelection(NodeSelection.create(tr.doc, at));
+        editor.view.dispatch(tr);
+      } else {
+        updateAttributes({ width: size.width, height: size.height });
+      }
+    });
+    if (handleWasFocused) {
+      requestAnimationFrame(() => {
+        if (seHandleRef.current && document.activeElement !== seHandleRef.current) {
+          seHandleRef.current.focus();
+        }
+      });
+    }
   };
 
   const startDrag = (corner: PictureCorner, event: React.PointerEvent<HTMLElement>) => {
@@ -73,8 +110,7 @@ export function PictureResizeFrame({
     const { current, minWidth, maxWidth } = pictureMetrics(node, imageRef.current);
     const startX = event.clientX;
     const startY = event.clientY;
-    draftRef.current = current;
-    setDraftSize(current);
+    draftRef.current = null;
 
     const stop = (commit: boolean) => {
       window.removeEventListener("pointermove", onMove);
@@ -85,7 +121,13 @@ export function PictureResizeFrame({
       const finalSize = draftRef.current;
       draftRef.current = null;
       setDraftSize(null);
-      if (commit && finalSize) commitSize(finalSize);
+      if (
+        commit &&
+        finalSize &&
+        (finalSize.width !== current.width || finalSize.height !== current.height)
+      ) {
+        commitSize(finalSize);
+      }
     };
     const onMove = (move: PointerEvent) => {
       const next = sizeFromCornerDrag(
@@ -95,6 +137,13 @@ export function PictureResizeFrame({
         maxWidth,
         minWidth,
       );
+      if (
+        draftRef.current === null &&
+        next.width === current.width &&
+        next.height === current.height
+      ) {
+        return;
+      }
       draftRef.current = next;
       setDraftSize(next);
     };
@@ -174,6 +223,7 @@ export function PictureResizeFrame({
             return (
               <span
                 key={corner}
+                ref={seHandleRef}
                 role="slider"
                 tabIndex={0}
                 data-picture-resize={corner}
@@ -181,7 +231,7 @@ export function PictureResizeFrame({
                 className={`mind-picture-handle mind-picture-handle--${corner}`}
                 aria-label={t("editor.picture.resize")}
                 aria-valuemin={metrics?.minWidth ?? 1}
-                aria-valuemax={metrics?.maxWidth ?? 680}
+                aria-valuemax={metrics?.maxWidth ?? EXPORT_PICTURE_MAX_WIDTH}
                 aria-valuenow={currentWidth}
                 aria-valuetext={`${currentWidth} × ${currentHeight}`}
                 title={t("editor.picture.resize")}

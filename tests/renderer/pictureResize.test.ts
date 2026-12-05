@@ -62,9 +62,13 @@ describe("picture resize calculations", () => {
       clientWidth: 300,
       clientHeight: 200,
       getBoundingClientRect: () => ({ width: 300, height: 200 }),
-      closest: () => ({ clientWidth: 680 }),
+      closest: (selector: string) =>
+        selector === "[data-export-width]"
+          ? { dataset: { exportWidth: "601" } }
+          : { clientWidth: 680 },
     } as unknown as HTMLImageElement;
     const metrics = pictureMetrics(node, image);
+    expect(metrics.maxWidth).toBe(601);
     expect(metrics.aspect).toBeCloseTo(1.5, 5);
     expect(sizeFromStep(metrics.current, metrics.aspect, 60, metrics.maxWidth)).toEqual({
       width: 360,

@@ -3,11 +3,6 @@ import { useRef } from "react";
 import { PictureResizeFrame } from "./PictureResizeFrame";
 import { handlePictureResizeKey } from "./pictureResize";
 
-/**
- * An inline picture imported from a Word file (`IMAGE_NODE`): drawn inline at
- * its saved size with the same Word-style corner handles and keyboard resize
- * when selected.
- */
 export function InlineImageView({
   node,
   selected,
@@ -35,6 +30,7 @@ export function InlineImageView({
       <PictureResizeFrame
         editor={editor}
         node={node}
+        getPos={() => (typeof getPos === "function" ? getPos() : undefined)}
         imageRef={image}
         selected={selected}
         editable={editor.isEditable}
