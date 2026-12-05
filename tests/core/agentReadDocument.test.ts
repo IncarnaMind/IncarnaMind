@@ -8,9 +8,11 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { READ_PART_TOKENS } from "../../src/core/agents/access";
 import { estimateTokens } from "../../src/core/answers/context";
 import { NOT_IN_A_FOLDER_ID } from "../../src/core/api";
+import { MAX_NAME_LENGTH } from "../../src/core/documents";
 import { translate } from "../../src/shared/i18n";
 import { buildAgentShim, connectLegacyAgent, resultText, startAgentsCore } from "../helpers/agents";
 import {
+  addAndProcess,
   createSourceFolder,
   linkWithoutFolderAndProcess,
   waitForDocuments,
@@ -406,6 +408,262 @@ describe("an agent reading a Document", () => {
     for (const [at, turn] of turns.entries()) {
       const time = `${Math.floor((at * 5) / 60)}:${String((at * 5) % 60).padStart(2, "0")}`;
       expect(said).toContain(`[${time} ${shown[turn.speaker] ?? turn.speaker}] ${turn.text}`);
+    }
+  });
+
+  // protects=read_passages resolves exact Document names (display name or unrenamed filename) on documentId and documentIds without list_minds on both claude-code and opencode clients, treats UUID-shaped strings strictly as ids even if a Document is named like a UUID, refuses ambiguous names with readable candidates only, refuses unknown and walled names with byte-identical messages leaking nothing about walled Documents, and preserves case and surrounding spaces (#4043); fails_when=a named read needs list_minds, guesses a closest match, leaks a walled Document, or resolves a UUID string as a name
+  it("resolves exact Document names in read_passages without leaking walled Documents or guessing (#4043)", async () => {
+    const { core } = await startAgentsCore(replyingModel());
+    const folderA = await core.createLibraryGroup({ name: "Operations", description: "" });
+    const folderB = await core.createLibraryGroup({ name: "Archive", description: "" });
+    const walled = await core.createLibraryGroup({ name: "Board Wall", description: "" });
+    await core.updateLibraryGroup(walled.id, {
+      name: walled.name,
+      description: walled.description,
+      keepInside: true,
+    });
+
+    const srcA = await createSourceFolder();
+    const srcB = await createSourceFolder();
+    const srcWalled = await createSourceFolder();
+
+    const [harbour, auditTwo, dupA, uuidNamed, renamedDoc, longNamedDoc] = await addAndProcess(
+      core,
+      [
+        await writeSourceFile(
+          srcA,
+          "Harbour report.md",
+          "# Harbour report\n\nBudget is 5,840,200.\n",
+        ),
+        await writeSourceFile(
+          srcA,
+          "Second audit.md",
+          "# Second audit\n\nCrane uptime is 89.2%.\n",
+        ),
+        await writeSourceFile(srcA, "Shared brief.md", "# Shared brief A\n\nFrom operations.\n"),
+        await writeSourceFile(srcA, "Uuid host.md", "# UUID host\n\nNamed like a UUID.\n"),
+        await writeSourceFile(srcA, "old-draft.md", "# Board Pack\n\nRenamed document text.\n"),
+        await writeSourceFile(
+          srcA,
+          "long-title.md",
+          "# Long Title\n\nExact 500-char Document name.\n",
+        ),
+      ],
+    );
+    const [dupB] = await addAndProcess(core, [
+      await writeSourceFile(srcB, "Shared brief.md", "# Shared brief B\n\nFrom archive.\n"),
+    ]);
+    const [walledSecret, walledDup] = await addAndProcess(core, [
+      await writeSourceFile(srcWalled, "Secret Budget.md", "# Secret Budget\n\nPrivate figures.\n"),
+      await writeSourceFile(srcWalled, "Shared brief.md", "# Walled brief\n\nMust never leak.\n"),
+    ]);
+    if (
+      !harbour ||
+      !auditTwo ||
+      !dupA ||
+      !dupB ||
+      !uuidNamed ||
+      !renamedDoc ||
+      !longNamedDoc ||
+      !walledSecret ||
+      !walledDup
+    ) {
+      throw new Error("Expected all fixture Documents to be processed.");
+    }
+
+    const fakeUuidName = "22222222-2222-4222-8222-222222222222";
+    const maxLengthName = `Harbour ${"x".repeat(MAX_NAME_LENGTH - "Harbour ".length)}`;
+    expect(maxLengthName).toHaveLength(MAX_NAME_LENGTH);
+    await core.renameDocument(uuidNamed.id, fakeUuidName);
+    await core.renameDocument(renamedDoc.id, "Board Pack");
+    await core.renameDocument(longNamedDoc.id, maxLengthName);
+
+    for (const doc of [harbour, auditTwo, dupA, uuidNamed, renamedDoc, longNamedDoc]) {
+      await core.assignDocumentGroup(doc.id, folderA.id);
+    }
+    await core.assignDocumentGroup(dupB.id, folderB.id);
+    await core.assignDocumentGroup(walledSecret.id, walled.id);
+    await core.assignDocumentGroup(walledDup.id, walled.id);
+
+    await core.setAgentsEnabled(true);
+
+    for (const client of ["claude-code", "opencode"] as const) {
+      const conn = await core.connectAgent({
+        name: client === "claude-code" ? "Claude Code" : "OpenCode",
+        client,
+        folderIds: [folderA.id, folderB.id],
+      });
+      const agent = await connectLegacyAgent(conn.launch);
+      try {
+        // 1. Single Document by exact display name and by exact unrenamed filename, no list_minds.
+        const byDisplay = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: "Harbour report", cited: true },
+        });
+        expect(byDisplay.isError).toBeFalsy();
+        expect((byDisplay.structuredContent as Read).documentId).toBe(harbour.id);
+        expect(resultText(byDisplay)).toContain("5,840,200");
+
+        const byFile = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: "Harbour report.md", cited: true },
+        });
+        expect(byFile.isError).toBeFalsy();
+        expect((byFile.structuredContent as Read).documentId).toBe(harbour.id);
+
+        // 2. Two named Documents in one call via documentIds (display name + unrenamed filename).
+        const pair = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentIds: ["Harbour report", "Second audit.md"], cited: true },
+        });
+        expect(pair.isError).toBeFalsy();
+        const pairBody = pair.structuredContent as { documents: { documentId: string }[] };
+        expect(pairBody.documents.map((d) => d.documentId)).toEqual([harbour.id, auditTwo.id]);
+        expect(resultText(pair)).toContain("5,840,200");
+        expect(resultText(pair)).toContain("89.2%");
+
+        // 3. Real UUID ids keep working as today.
+        const byId = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: auditTwo.id },
+        });
+        expect(byId.isError).toBeFalsy();
+        expect((byId.structuredContent as Read).documentId).toBe(auditTwo.id);
+
+        // 4. UUID-shaped name is strictly treated as an id, never resolved by name.
+        const uuidAsName = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: fakeUuidName },
+        });
+        expect(uuidAsName.isError).toBe(true);
+        expect(resultText(uuidAsName)).toMatch(/No such passage, Document, note or Citation/);
+        expect(resultText(uuidAsName)).not.toContain(uuidNamed.id);
+
+        // 5. Ambiguous exact name refuses and lists ONLY the 2 readable candidates (never the 3rd walled one).
+        const ambiguous = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: "Shared brief" },
+        });
+        expect(ambiguous.isError).toBe(true);
+        const ambText = resultText(ambiguous);
+        expect(ambText).toContain(dupA.id);
+        expect(ambText).toContain(dupB.id);
+        expect(ambText).not.toContain(walledDup.id);
+        expect(ambText).not.toContain("Walled brief");
+
+        // 6. Unknown name and walled Document name return BYTE-FOR-BYTE identical refusals (zero leak).
+        const walledSingle = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: "Secret Budget" },
+        });
+        const unknownSingle = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: "Does Not Exist" },
+        });
+        expect(walledSingle.isError).toBe(true);
+        expect(unknownSingle.isError).toBe(true);
+        expect(resultText(walledSingle)).toBe(resultText(unknownSingle));
+        expect(resultText(walledSingle)).not.toContain("Secret Budget");
+        expect(resultText(walledSingle)).not.toContain(walledSecret.id);
+        expect(resultText(walledSingle)).toContain(harbour.id);
+
+        const walledMany = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentIds: ["Harbour report", "Secret Budget.md"] },
+        });
+        const unknownMany = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentIds: ["Harbour report", "No Such File.md"] },
+        });
+        expect(walledMany.isError).toBe(true);
+        expect(unknownMany.isError).toBe(true);
+        expect(resultText(walledMany)).toBe(resultText(unknownMany));
+        expect(resultText(walledMany)).not.toContain(walledSecret.id);
+
+        // 7. Exact case and surrounding spaces required (no closest guess).
+        for (const wrong of ["harbour report", " Harbour report ", "Harbour report ", "Harbour"]) {
+          const miss = await agent.callTool({
+            name: "read_passages",
+            arguments: { documentId: wrong },
+          });
+          expect(miss.isError).toBe(true);
+          expect(resultText(miss)).toBe(resultText(unknownSingle));
+        }
+
+        // 7b. Two everyday non-matching names in documentIds return one refusal listing every
+        // readable candidate with its id, so the immediate next read_passages call succeeds.
+        const everydayMiss = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentIds: ["the harbour report", "the second audit"], cited: true },
+        });
+        expect(everydayMiss.isError).toBe(true);
+        const everydayText = resultText(everydayMiss);
+        expect(everydayText).toContain(`“Harbour report” (${harbour.id})`);
+        expect(everydayText).toContain(`“Second audit” (${auditTwo.id})`);
+        expect(everydayText).not.toContain(walledSecret.id);
+        const retryPair = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentIds: [harbour.id, auditTwo.id], cited: true },
+        });
+        expect(retryPair.isError).toBeFalsy();
+        expect(resultText(retryPair)).toContain("5,840,200");
+        expect(resultText(retryPair)).toContain("89.2%");
+
+        // 8. Renamed Document matches its new display name and never its old disk filename.
+        const byNewName = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: "Board Pack" },
+        });
+        expect(byNewName.isError).toBeFalsy();
+        expect((byNewName.structuredContent as Read).documentId).toBe(renamedDoc.id);
+
+        const byOldFile = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: "old-draft.md" },
+        });
+        expect(byOldFile.isError).toBe(true);
+        expect(resultText(byOldFile)).toBe(resultText(unknownSingle));
+
+        // 9. Exact name at MAX_NAME_LENGTH (500 chars) succeeds; MAX_NAME_LENGTH + 1 is refused.
+        const atMaxSingle = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: maxLengthName },
+        });
+        expect(atMaxSingle.isError).toBeFalsy();
+        expect((atMaxSingle.structuredContent as Read).documentId).toBe(longNamedDoc.id);
+        expect(resultText(atMaxSingle)).toContain("Exact 500-char Document name.");
+
+        const atMaxMany = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentIds: [maxLengthName, "Harbour report"] },
+        });
+        expect(atMaxMany.isError).toBeFalsy();
+        const atMaxManyBody = atMaxMany.structuredContent as {
+          documents: { documentId: string }[];
+        };
+        expect(atMaxManyBody.documents.map((d) => d.documentId)).toEqual([
+          longNamedDoc.id,
+          harbour.id,
+        ]);
+
+        const overMax = `${maxLengthName}x`;
+        expect(overMax).toHaveLength(MAX_NAME_LENGTH + 1);
+        const overMaxSingle = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: overMax },
+        });
+        expect(overMaxSingle.isError).toBe(true);
+        expect(resultText(overMaxSingle)).toContain(`longer than ${MAX_NAME_LENGTH} characters`);
+
+        const overMaxMany = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentIds: [overMax] },
+        });
+        expect(overMaxMany.isError).toBe(true);
+        expect(resultText(overMaxMany)).toContain(`longer than ${MAX_NAME_LENGTH} characters`);
+      } finally {
+        await agent.close();
+      }
     }
   });
 });
