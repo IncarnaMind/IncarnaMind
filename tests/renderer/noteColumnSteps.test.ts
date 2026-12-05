@@ -2286,7 +2286,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     });
     expect(useNoteTrails.getState().byTurn["turn-restored"]?.changed).toBe(1);
 
-    // Before finishing, the AI restores the draft so net change is 0 and noteChanges is empty.
+    // Before finishing, the AI restores the draft so net change is 0 and nothing waits.
     await act(async () => {
       emitCoreEvent("agents.noteTurn", {
         ...baseEvent,
@@ -2300,15 +2300,66 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       });
     });
     expect(useNoteTrails.getState().byTurn["turn-restored"]?.changed).toBe(0);
-    expect(useNoteTrails.getState().byTurn["turn-restored"]?.noteChanges).toEqual([]);
+    expect(useNoteTrails.getState().byTurn["turn-restored"]?.noteChanges).toEqual([
+      expect.objectContaining({
+        mindId: MIND_ID,
+        title: "Harbour notes",
+        changed: 0,
+        added: 0,
+        removed: 0,
+        tablesAdded: 0,
+        tablesRemoved: 0,
+        waiting: 0,
+      }),
+    ]);
 
     const restoredTurn = makeTurn("turn-restored", {
       outcome: "landed",
       reply: "Left the note as it was.",
       changedCount: 0,
+      noteChanges: [
+        {
+          mindId: MIND_ID,
+          title: "Harbour notes",
+          changed: 0,
+          added: 0,
+          removed: 0,
+          tablesAdded: 0,
+          tablesRemoved: 0,
+          waiting: 0,
+          requests: ["req-1", "req-2"],
+          waitingRequests: [],
+          blockIds: ["b-1"],
+        },
+      ],
     });
     await renderTurns([restoredTurn]);
-    expect(container.querySelector('[data-testid="note-column-made"]')).toBeNull();
+    const liveCard = container.querySelector('[data-testid="note-column-made"]');
+    expect(liveCard?.querySelector(".note-column-made-title")?.textContent).toBe("Harbour notes");
+    expect(liveCard?.querySelector(".note-column-made-kind")).toBeNull();
+    expect(liveCard?.querySelector(".note-column-made-open")?.textContent).toBe("Open");
+
+    // In Chinese: shows the Note's name and 打开 with no count label.
+    await act(async () => {
+      setLanguage("zh-CN");
+    });
+    expect(liveCard?.querySelector(".note-column-made-title")?.textContent).toBe("Harbour notes");
+    expect(liveCard?.querySelector(".note-column-made-kind")).toBeNull();
+    expect(liveCard?.querySelector(".note-column-made-open")?.textContent).toBe("打开");
+
+    // After reload (no in-memory trail): the persisted zero-net card still shows name and 打开 / Open.
+    useNoteTrails.setState({ byTurn: {} });
+    await renderTurns([restoredTurn]);
+    const reloadedCard = container.querySelector('[data-testid="note-column-made"]');
+    expect(reloadedCard?.querySelector(".note-column-made-title")?.textContent).toBe(
+      "Harbour notes",
+    );
+    expect(reloadedCard?.querySelector(".note-column-made-kind")).toBeNull();
+    expect(reloadedCard?.querySelector(".note-column-made-open")?.textContent).toBe("打开");
+    await act(async () => {
+      setLanguage("en");
+    });
+    expect(reloadedCard?.querySelector(".note-column-made-open")?.textContent).toBe("Open");
 
     // When a finished event carries a zero-net card with nothing waiting, only the Note's name and Open render.
     await act(async () => {

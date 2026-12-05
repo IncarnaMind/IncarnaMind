@@ -211,6 +211,33 @@ const changedInNote = (event: Pick<NoteTurnEvent, "mindId" | "applied">) => {
   return Math.max(0, sum(here, "changed") + sum(here, "added"));
 };
 
+function endedNoteChanges(
+  finalCards: readonly NoteTurnChange[],
+  priorCards: readonly NoteTurnChange[] | undefined,
+): NoteTurnChange[] {
+  if (!priorCards || priorCards.length === 0) return [...finalCards];
+  const seen = new Set(finalCards.map((each) => each.mindId));
+  const preserved: NoteTurnChange[] = [];
+  for (const prior of priorCards) {
+    if (prior.mindId === "" || seen.has(prior.mindId)) continue;
+    seen.add(prior.mindId);
+    preserved.push({
+      mindId: prior.mindId,
+      title: prior.title,
+      changed: 0,
+      added: 0,
+      removed: 0,
+      tablesAdded: 0,
+      tablesRemoved: 0,
+      waiting: 0,
+      requests: prior.requests,
+      waitingRequests: [],
+      blockIds: prior.blockIds,
+    });
+  }
+  return [...finalCards, ...preserved];
+}
+
 function keepTrail(event: NoteTurnEvent): void {
   const changed = changedInNote(event);
   useNoteTrails.setState((state) => {
@@ -220,7 +247,7 @@ function keepTrail(event: NoteTurnEvent): void {
     const asking = !ended && event.questions.length > 0;
     const since = was?.askingSince ?? null;
     const noteChanges = ended
-      ? (event.noteChanges ?? [])
+      ? endedNoteChanges(event.noteChanges ?? [], was?.noteChanges)
       : event.noteChanges && event.noteChanges.length > 0
         ? event.noteChanges
         : was?.noteChanges;

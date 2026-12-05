@@ -512,7 +512,11 @@ function Turn({
   const replyMindId = liveTurnMind ? liveTurnMind.id : mindId;
   const turnNoteTitle =
     (liveTurnMind && mindName(liveTurnMind)) || turn.mindTitle || t("mind.untitled");
-  const allNoteCards: NoteTurnChange[] = [...(trail?.noteChanges ?? turn.noteChanges ?? [])];
+  const allNoteCards: NoteTurnChange[] = [
+    ...(trail?.noteChanges && trail.noteChanges.length > 0
+      ? trail.noteChanges
+      : (turn.noteChanges ?? [])),
+  ];
   const seenNoteKeys = new Set(
     allNoteCards.map((each) => (each.mindId ? `id:${each.mindId}` : `title:${each.title}`)),
   );

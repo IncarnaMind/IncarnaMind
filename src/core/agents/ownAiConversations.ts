@@ -13,13 +13,13 @@
  * own once the agent takes it (#3765).
  */
 
-import * as Y from "yjs";
+import type * as Y from "yjs";
 import { clockTime } from "../../shared/clock";
 import { translate } from "../../shared/i18n";
 import { isLibraryDocumentId } from "../../shared/libraryFacts";
 import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
 import { summarizeNoteRead } from "../../shared/noteRead";
-import { decisionsOn, pendingProposals, proposalRequestOf } from "../../shared/proposals";
+import { decisionsOn, pendingProposals } from "../../shared/proposals";
 import type {
   Logger,
   OwnAiAsk,
@@ -49,7 +49,6 @@ import {
   type AgentLaunch,
   type AgentPairing,
   type AgentToolName,
-  BLOCK_ID_ATTRIBUTE,
   NOTE_MODES,
   type NoteAction,
   type NoteAnswer,
@@ -389,7 +388,7 @@ function parseNoteChanges(raw: string, log?: Logger): NoteTurnChange[] {
               : 0,
           waiting: typeof each.waiting === "number" && each.waiting > 0 ? each.waiting : 0,
           requests,
-          ...(waitingRequests && waitingRequests.length > 0 && { waitingRequests }),
+          ...(waitingRequests !== undefined && { waitingRequests }),
           ...(accepted !== undefined && { accepted }),
           blockIds,
         },
@@ -3108,145 +3107,69 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       for (const each of held.get(row.conversation_id) ?? []) holding.add(each.turnId);
     }
     const parsedByTurn = new Map<string, NoteTurnChange[]>();
-    const claimedRequests = new Set<string>();
     const legacyRowsByConv = new Map<string, TurnRow[]>();
     const isFinished = (outcome: NoteTurn["outcome"]) =>
       outcome === "landed" || outcome === "stopped" || outcome === "failed";
     for (const row of rows) {
       const parsed = parseNoteChanges(row.note_changes, options.log);
       parsedByTurn.set(row.id, parsed);
-      for (const card of parsed) {
-        for (const req of card.requests) claimedRequests.add(req);
-      }
       if (parsed.length === 0 && isFinished(row.outcome)) {
         const list = legacyRowsByConv.get(row.conversation_id) ?? [];
         list.push(row);
         legacyRowsByConv.set(row.conversation_id, list);
       }
     }
-    // Derive cards for turns saved before migration 178 from waiting Proposals stored in each Note.
+    // Pre-migration-178 turns recorded no proposal request ids: only a single-turn conversation can
+    // tie other Notes in own_ai_conversation_notes to that turn, with name and Open and no count.
     const derivedByTurn = new Map<string, NoteTurnChange[]>();
-    if (options.mindBlocks && legacyRowsByConv.size > 0) {
-      const legacyConvIds = [...legacyRowsByConv.keys()];
-      const touchedByConv = new Map<string, { mindId: string; title: string }[]>();
-      for (const each of db.all<{ conversation_id: string; mind_id: string; mind_title: string }>(
-        `SELECT conversation_id, mind_id, mind_title
-         FROM own_ai_conversation_notes
-         WHERE conversation_id IN (${legacyConvIds.map(() => "?").join(", ")})
-           AND deleted_at IS NULL
-         ORDER BY touched_at, rowid`,
-        legacyConvIds,
-      )) {
-        const list = touchedByConv.get(each.conversation_id) ?? [];
-        list.push({ mindId: each.mind_id, title: each.mind_title });
-        touchedByConv.set(each.conversation_id, list);
-      }
-      const blocksForRequests = (
-        blocks: Y.XmlFragment,
-        requests: ReadonlySet<string>,
-      ): string[] => {
-        const ids: string[] = [];
-        const seen = new Set<string>();
-        for (const child of blocks.toArray()) {
-          if (!(child instanceof Y.XmlElement)) continue;
-          const blockId = child.getAttribute(BLOCK_ID_ATTRIBUTE);
-          if (typeof blockId !== "string" || blockId === "" || seen.has(blockId)) continue;
-          if (pendingProposals(child).some((ref) => requests.has(ref.request))) {
-            seen.add(blockId);
-            ids.push(blockId);
-          }
+    if (legacyRowsByConv.size > 0) {
+      const candidateConvIds = [...legacyRowsByConv.entries()]
+        .filter(([, turns]) => turns.length === 1)
+        .map(([convId]) => convId);
+      if (candidateConvIds.length > 0) {
+        const singleTurnConvs = new Set<string>();
+        for (const row of db.all<{ conversation_id: string; count: number }>(
+          `SELECT conversation_id, COUNT(*) AS count
+           FROM own_ai_turns
+           WHERE conversation_id IN (${candidateConvIds.map(() => "?").join(", ")})
+             AND deleted_at IS NULL
+           GROUP BY conversation_id`,
+          candidateConvIds,
+        )) {
+          if (row.count === 1) singleTurnConvs.add(row.conversation_id);
         }
-        return ids;
-      };
-      for (const [convId, legacyTurns] of legacyRowsByConv) {
-        const pairingId = pairingIdByConversation.get(convId) ?? "";
-        if (pairingId === "") continue;
-        const candidates = new Map<string, string>();
-        for (const each of touchedByConv.get(convId) ?? []) {
-          if (each.mindId !== "") candidates.set(each.mindId, each.title);
-        }
-        for (const turn of legacyTurns) {
-          if (turn.mind_id !== "" && !candidates.has(turn.mind_id)) {
-            candidates.set(turn.mind_id, turn.mind_title);
-          }
-        }
-        const assignTurn = (createdAt: string): TurnRow | undefined => {
-          for (let i = legacyTurns.length - 1; i >= 0; i -= 1) {
-            const candidate = legacyTurns[i];
-            if (
-              candidate &&
-              candidate.created_at <= createdAt &&
-              createdAt <= candidate.updated_at
-            ) {
-              return candidate;
-            }
-          }
-          for (let i = legacyTurns.length - 1; i >= 0; i -= 1) {
-            const candidate = legacyTurns[i];
-            if (candidate && candidate.created_at <= createdAt) return candidate;
-          }
-          return legacyTurns.length === 1 ? legacyTurns[0] : undefined;
-        };
-        for (const [candidateMindId, fallbackTitle] of candidates) {
-          const noteInfo = statusOf(candidateMindId, fallbackTitle);
-          if (noteInfo.deleted) continue;
-          let grouped: Map<string, { createdAt: string; count: number; blockIds: string[] }>;
-          try {
-            grouped = options.mindBlocks(candidateMindId, (blocks) => {
-              const doc = blocks.doc;
-              const byReq = new Map<
-                string,
-                { createdAt: string; count: number; blockIds: string[] }
-              >();
-              if (!doc) return byReq;
-              for (const ref of pendingProposals(blocks)) {
-                if (claimedRequests.has(ref.request)) continue;
-                const made = proposalRequestOf(doc, ref.request);
-                if (made?.source !== "outside-agent" || made.pairingId !== pairingId) continue;
-                const existing = byReq.get(ref.request);
-                if (existing) existing.count += 1;
-                else byReq.set(ref.request, { createdAt: made.createdAt, count: 1, blockIds: [] });
-              }
-              if (byReq.size > 0) {
-                for (const [req, info] of byReq) {
-                  info.blockIds = blocksForRequests(blocks, new Set([req]));
-                }
-              }
-              return byReq;
+        if (singleTurnConvs.size > 0) {
+          const singleIds = [...singleTurnConvs];
+          for (const each of db.all<{
+            conversation_id: string;
+            mind_id: string;
+            mind_title: string;
+          }>(
+            `SELECT conversation_id, mind_id, mind_title
+             FROM own_ai_conversation_notes
+             WHERE conversation_id IN (${singleIds.map(() => "?").join(", ")})
+               AND deleted_at IS NULL
+             ORDER BY touched_at, rowid`,
+            singleIds,
+          )) {
+            const singleTurn = legacyRowsByConv.get(each.conversation_id)?.[0];
+            if (!singleTurn || each.mind_id === "" || each.mind_id === singleTurn.mind_id) continue;
+            const noteInfo = statusOf(each.mind_id, each.mind_title);
+            const list = derivedByTurn.get(singleTurn.id) ?? [];
+            if (list.some((card) => card.mindId === each.mind_id)) continue;
+            list.push({
+              mindId: each.mind_id,
+              title: noteInfo.title,
+              changed: 0,
+              added: 0,
+              removed: 0,
+              tablesAdded: 0,
+              tablesRemoved: 0,
+              waiting: 0,
+              requests: [],
+              blockIds: [],
             });
-          } catch {
-            continue;
-          }
-          for (const [req, info] of grouped) {
-            const target = assignTurn(info.createdAt);
-            if (!target) continue;
-            const list = derivedByTurn.get(target.id) ?? [];
-            const existing = list.find((each) => each.mindId === candidateMindId);
-            if (existing) {
-              existing.waiting += info.count;
-              if (!existing.requests.includes(req)) existing.requests.push(req);
-              const wReqs = existing.waitingRequests ?? [];
-              if (!wReqs.includes(req)) wReqs.push(req);
-              existing.waitingRequests = wReqs;
-              for (const bid of info.blockIds) {
-                if (!existing.blockIds.includes(bid)) existing.blockIds.push(bid);
-              }
-            } else {
-              list.push({
-                mindId: candidateMindId,
-                title: noteInfo.title,
-                changed: 0,
-                added: 0,
-                removed: 0,
-                tablesAdded: 0,
-                tablesRemoved: 0,
-                waiting: info.count,
-                requests: [req],
-                waitingRequests: [req],
-                blockIds: [...info.blockIds],
-              });
-            }
-            derivedByTurn.set(target.id, list);
+            derivedByTurn.set(singleTurn.id, list);
           }
         }
       }
@@ -4232,10 +4155,8 @@ function noteChangesOf(
     const waiting = Math.max(0, entry.waiting);
     if (
       !entry.created &&
-      changed === 0 &&
-      added === 0 &&
-      tablesAdded === 0 &&
-      tablesRemoved === 0 &&
+      entry.applied.length === 0 &&
+      entry.requests.length === 0 &&
       waiting === 0
     ) {
       continue;
@@ -4253,7 +4174,7 @@ function noteChangesOf(
       tablesRemoved,
       waiting,
       requests: [...entry.requests],
-      ...(waitingRequests.length > 0 && { waitingRequests }),
+      ...(entry.requests.length > 0 && { waitingRequests }),
       blockIds: [...entry.blockIds],
     });
   }
