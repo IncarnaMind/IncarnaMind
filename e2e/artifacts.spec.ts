@@ -1,4 +1,4 @@
-import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -12,6 +12,7 @@ import {
   createDataFolder,
   dismissChatSetup,
   expectReadyDocuments,
+  fromConversationMenu,
   frontMind,
   launchApp,
   motionSettled,
@@ -64,7 +65,12 @@ async function captureStill(window: Page, stillsDir: string | null, name: string
   await window.screenshot({ path: join(stillsDir, `${name}.png`), animations: "disabled" });
 }
 
-test("Made by AI auto-updates live and supports search, filters, side-by-side preview drawer, Open, and deleted Note handling", async () => {
+const canvasHtml = (heading: string, subtitle: string, rows: readonly [string, string, string][]) =>
+  `<!doctype html><html><head><meta charset='utf-8'><style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;margin:0;padding:28px 32px;background:#fff;color:#1c1c1e}h1{font-size:20px;margin:0 0 8px}p{font-size:14px;color:#52525b;margin:0 0 20px}table{width:100%;max-width:580px;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:8px 10px;border-bottom:1px solid #e4e4e7}th{color:#71717a;font-weight:500}</style></head><body><h1>${heading}</h1><p>${subtitle}</p><table><thead><tr><th>Crossing</th><th>Delay</th><th>Note</th></tr></thead><tbody>${rows
+    .map(([a, b, c]) => `<tr><td>${a}</td><td>${b}</td><td>${c}</td></tr>`)
+    .join("")}</tbody></table></body></html>`;
+
+test("Made by AI groups versions into one row per item, supports version switching, live updates, conversation cards + beside preview, search, filters, Open, and deleted Note handling", async () => {
   test.setTimeout(180_000);
   const stillsDir =
     STILLS_DIR ||
@@ -159,68 +165,210 @@ test("Made by AI auto-updates live and supports search, filters, side-by-side pr
     );
     await expect(frontMind(window)).toHaveAttribute("data-mind-id", briefMindId);
 
-    // 3. Turn 1 ("make"): creates Note, proposes change to "Ferry timetable", publishes Canvas.
-    await writeFile(join(bin, "mode"), "make");
-    await writeFile(join(bin, "mode.other"), timetableMindId);
-    const group = window.locator('[data-testid="tab-group"][data-focused]');
-    await pointAndClick(window, group.getByTestId("note-ask-input"));
-    await window.keyboard.type("Write up the delays, fix the timetable, and make a board page");
-    await window.keyboard.press("Enter");
-    await expect
-      .poll(
-        () =>
-          window.evaluate(async (id) => {
-            const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-            return (await bridge.noteTurnsForMind(id)).at(-1)?.outcome ?? null;
-          }, briefMindId),
-        { timeout: 45_000 },
-      )
-      .toBe("landed");
+    const waitTurns = async (count: number) => {
+      await expect
+        .poll(
+          () =>
+            window.evaluate(async (id) => {
+              const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+              const list = await bridge.noteTurnsForMind(id);
+              return list.filter((turn) => turn.outcome === "landed").length;
+            }, briefMindId),
+          { timeout: 45_000 },
+        )
+        .toBe(count);
+    };
 
-    // 4. Open Made by AI now (3 rows) and verify live auto-updates while the page stays open.
-    await pointAndClick(window, window.getByTestId("sidebar-artifacts"));
-    await expect(window.getByTestId("artifacts-page")).toBeVisible();
-    const rows = window.getByTestId("artifact-row");
-    await expect(rows).toHaveCount(3);
-    await expect(window.getByTestId("artifacts-count")).toHaveText("3");
-
-    // 5. While Made by AI stays open, Turn 2 saves a Word file and hands over a .pptx deck -> updates live to 5.
-    const deckSrc = join(sources, "Board deck.pptx");
+    const deckV1 = join(sources, "Board deck v1.pptx");
     await writeFile(
-      deckSrc,
+      deckV1,
       plainDeck([
         { title: "Board deck" },
         { lines: ["The 07:40 crossing leaves at 07:55 on weekdays."] },
       ]),
     );
-    await writeFile(join(bin, "mode"), "hand-over-cards");
-    await writeFile(join(bin, "mode.reply"), "Saved the Word brief and handed over the deck.");
+    const deckV2 = join(sources, "Board deck v2.pptx");
     await writeFile(
-      join(bin, "mode.handover.json"),
+      deckV2,
+      plainDeck([
+        { title: "Board deck — updated" },
+        {
+          lines: [
+            "The 07:40 crossing leaves at 07:55 on weekdays.",
+            "Freight vans load at pier one.",
+          ],
+        },
+        { lines: ["Evening sailings now run every 30 minutes until 21:00."] },
+        { lines: ["Harbour board summary with full weekly berth figures and passenger counts."] },
+      ]),
+    );
+
+    // 3. Turn 1: creates Note, edits Ferry timetable (v1), publishes Canvas (v1), saves Word (v1), hands over deck (v1).
+    await writeFile(join(bin, "mode"), "artifact-turn");
+    await writeFile(
+      join(bin, "mode.plan.json"),
       JSON.stringify({
+        createNotes: [
+          {
+            title: "Ferry delays: what the interviews say",
+            markdown:
+              "# Ferry delays: what the interviews say\n\nThe 07:40 crossing from Kestrel Bay leaves late most weekdays because freight vans load first.\n",
+          },
+        ],
+        editNotes: [
+          {
+            mindId: timetableMindId,
+            changes: [
+              { paragraph: "¶1", text: "The 07:40 crossing leaves at about 07:55 on weekdays." },
+            ],
+          },
+        ],
+        publishCanvases: [
+          {
+            title: "Kestrel Bay ferry delays",
+            html: canvasHtml("Kestrel Bay ferry delays", "Version 1 — initial survey findings", [
+              ["07:40", "+15 min", "Freight vans load first"],
+              ["08:40", "+4 min", "Normal boarding"],
+            ]),
+          },
+        ],
         word: true,
-        files: [{ name: "Board deck.pptx", source: deckSrc }],
+        files: [{ name: "Board deck.pptx", source: deckV1 }],
+        reply:
+          "Created the delays note, updated the timetable, published the board page, and saved the Word brief and deck.",
+      }),
+    );
+
+    const group = window.locator('[data-testid="tab-group"][data-focused]');
+    await pointAndClick(window, group.getByTestId("note-ask-input"));
+    await window.keyboard.type("Write up the delays, fix the timetable, and make a board page");
+    await window.keyboard.press("Enter");
+    await waitTurns(1);
+
+    const turn1Out = JSON.parse(await readFile(join(bin, "mode.plan.out.json"), "utf8")) as {
+      createdMindId: string;
+      canvasId: string;
+    };
+    expect(turn1Out.canvasId).toBeTruthy();
+
+    // 4. Open Made by AI now (5 rows) and keep it open while Turn 2, Turn 3 and Codex update live.
+    await pointAndClick(window, window.getByTestId("sidebar-artifacts"));
+    await expect(window.getByTestId("artifacts-page")).toBeVisible();
+    const rows = window.getByTestId("artifact-row");
+    await expect(rows).toHaveCount(5);
+    await expect(window.getByTestId("artifacts-count")).toHaveText("5");
+
+    // 5. Turn 2 while Made by AI stays open: edits Ferry timetable (v2), updates Canvas (v2), updates deck (v2).
+    //    Still 5 rows (one row per thing, NOT duplicate rows!).
+    await writeFile(
+      join(bin, "mode.plan.json"),
+      JSON.stringify({
+        editNotes: [
+          {
+            mindId: timetableMindId,
+            changes: [
+              {
+                paragraph: "¶2+",
+                text: "Morning freight vans board first at pier one before foot passengers.",
+              },
+            ],
+          },
+        ],
+        updateCanvases: [
+          {
+            canvasId: turn1Out.canvasId,
+            version: 1,
+            title: "Kestrel Bay ferry delays",
+            html: canvasHtml("Kestrel Bay ferry delays", "Version 2 — pier one freight breakdown", [
+              ["07:40", "+15 min", "Freight vans load at pier one"],
+              ["08:40", "+4 min", "Normal boarding"],
+              ["17:10", "+9 min", "Peak commuter turnaround"],
+            ]),
+          },
+        ],
+        files: [{ name: "Board deck.pptx", source: deckV2 }],
+        reply:
+          "Added pier one freight details to the timetable, updated the board page, and refreshed the deck.",
       }),
     );
     await window.evaluate(async (id) => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      await bridge.askInNote({ mindId: id, words: "Save as Word and hand over the deck" });
+      await bridge.askInNote({
+        mindId: id,
+        words: "Add pier one freight details and refresh the board page and deck",
+      });
     }, briefMindId);
-    await expect(rows).toHaveCount(5, { timeout: 45_000 });
-    await expect(window.getByTestId("artifacts-count")).toHaveText("5");
+    await waitTurns(2);
+    await expect(rows).toHaveCount(5);
 
-    // 6. While Made by AI stays open, Codex publishes a Canvas -> updates live to 6.
+    // 6. Turn 3 while Made by AI stays open: edits Ferry timetable (v3) and updates Canvas (v3).
+    //    Still 5 rows!
+    await writeFile(
+      join(bin, "mode.plan.json"),
+      JSON.stringify({
+        editNotes: [
+          {
+            mindId: timetableMindId,
+            changes: [
+              {
+                paragraph: "¶2",
+                text: "Afternoon and evening crossings run every 30 minutes until 21:00.",
+              },
+            ],
+          },
+        ],
+        updateCanvases: [
+          {
+            canvasId: turn1Out.canvasId,
+            version: 2,
+            title: "Kestrel Bay ferry delays",
+            html: canvasHtml("Kestrel Bay ferry delays", "Version 3 — final board summary", [
+              ["07:40", "+15 min", "Freight vans load at pier one"],
+              ["08:40", "+4 min", "Normal boarding"],
+              ["17:10", "+9 min", "Peak commuter turnaround"],
+              ["20:30", "On time", "New evening 30-min sailing"],
+            ]),
+          },
+        ],
+        reply: "Added the evening sailings to the timetable and finalized the board page.",
+      }),
+    );
+    await window.evaluate(async (id) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      await bridge.askInNote({
+        mindId: id,
+        words: "Add evening sailings and finalize the board page",
+      });
+    }, briefMindId);
+    await waitTurns(3);
+    await expect(rows).toHaveCount(5);
+
+    // 7. Codex publishes a Canvas (v1) and updates it (v2) while Made by AI stays open -> live update to 6 rows (1 row for Codex Canvas!).
     codexClient = new Client({ name: "codex-test", version: "1.0.0" });
     await codexClient.connect(new StdioClientTransport({ ...codexLaunch, stderr: "pipe" }));
-    await callTool<{ canvasId: string }>(codexClient, "publish_canvas", {
+    const codexPublished = await callTool<{ canvasId: string }>(codexClient, "publish_canvas", {
       title: "Harbour tide chart",
-      html: "<!doctype html><html><head><meta charset='utf-8'><style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;margin:0;padding:28px 32px;background:#fff;color:#1c1c1e}h1{font-size:20px;margin:0 0 8px}p{font-size:14px;color:#52525b;margin:0 0 20px}table{width:100%;max-width:580px;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:8px 10px;border-bottom:1px solid #e4e4e7}th{color:#71717a;font-weight:500}</style></head><body><h1>Harbour tide chart</h1><p>High tide at 08:15 (4.2 m)</p><table><thead><tr><th>Time</th><th>State</th><th>Height</th></tr></thead><tbody><tr><td>02:05</td><td>Low</td><td>0.9 m</td></tr><tr><td>08:15</td><td>High</td><td>4.2 m</td></tr><tr><td>14:30</td><td>Low</td><td>1.1 m</td></tr><tr><td>20:40</td><td>High</td><td>4.0 m</td></tr></tbody></table></body></html>",
+      html: canvasHtml("Harbour tide chart", "Morning tides (v1)", [
+        ["02:05", "Low", "0.9 m"],
+        ["08:15", "High", "4.2 m"],
+      ]),
       folderId,
+    });
+    await callTool<{ canvasId: string }>(codexClient, "update_canvas", {
+      canvasId: codexPublished.canvasId,
+      version: 1,
+      title: "Harbour tide chart",
+      html: canvasHtml("Harbour tide chart", "Full-day tides (v2)", [
+        ["02:05", "Low", "0.9 m"],
+        ["08:15", "High", "4.2 m"],
+        ["14:30", "Low", "1.1 m"],
+        ["20:40", "High", "4.0 m"],
+      ]),
     });
     await expect(rows).toHaveCount(6);
     await expect(window.getByTestId("artifacts-count")).toHaveText("6");
 
-    // 7. Verify rows' metadata and distinct per-kind icons.
+    // 8. Verify row metadata and distinct per-kind icons.
     const timetableRow = rows.filter({ hasText: "Ferry timetable" }).first();
     const delaysNoteRow = rows.filter({ hasText: "Ferry delays: what the interviews say" }).first();
     const claudeCanvasRow = rows.filter({ hasText: "Kestrel Bay ferry delays" }).first();
@@ -251,7 +399,7 @@ test("Made by AI auto-updates live and supports search, filters, side-by-side pr
     await expect(deckRow.locator('[data-artifact-icon="pptx"]')).toBeVisible();
     await expect(deckRow.getByTestId("artifact-row-kind")).toHaveText("PowerPoint file");
 
-    // 8. Search by name (matching Library's placeholder style).
+    // 9. Search by name (placeholder matches Library).
     const searchInput = window.getByTestId("artifacts-search");
     await expect(searchInput).toHaveAttribute("placeholder", "Search names");
     await searchInput.fill("tide chart");
@@ -262,7 +410,7 @@ test("Made by AI auto-updates live and supports search, filters, side-by-side pr
     await pointAndClick(window, window.getByTestId("artifacts-search-clear"));
     await expect(rows).toHaveCount(6);
 
-    // 9. Filter by kind and program.
+    // 10. Filter by kind and program.
     await pointAndClick(window, window.getByTestId("artifacts-filter-button"));
     await expect(window.getByTestId("artifacts-filter-menu")).toBeVisible();
     await pointAndClick(
@@ -279,19 +427,9 @@ test("Made by AI auto-updates live and supports search, filters, side-by-side pr
     await pointAndClick(window, window.getByTestId("artifacts-filter-clear"));
     await expect(rows).toHaveCount(6);
 
-    // 10. Delete the AI-created Note -> updates live with Deleted badge + disabled Open.
-    const delaysMindId = await window.evaluate(async () => {
-      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      const minds = await bridge.listMinds();
-      return (
-        minds.find(
-          (each) =>
-            each.title === "Ferry delays: what the interviews say" ||
-            each.autoTitle === "Ferry delays: what the interviews say",
-        )?.id ?? ""
-      );
-    });
-    expect(delaysMindId).not.toBe("");
+    // 11. Delete the AI-created Note -> updates live with Deleted badge + disabled Open.
+    const delaysMindId = turn1Out.createdMindId;
+    expect(delaysMindId).toBeTruthy();
     await window.evaluate(async (id) => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       await bridge.deleteMind(id);
@@ -309,7 +447,7 @@ test("Made by AI auto-updates live and supports search, filters, side-by-side pr
     await pointAndClick(window, window.getByTestId("artifact-drawer-close"));
     await expect(window.getByTestId("artifact-drawer")).toHaveCount(0);
 
-    // Capture full-list stills (all 4 kinds + deleted Note row, EN & ZH, light & dark).
+    // Capture full-list stills (EN & ZH, light & dark).
     if (stillsDir) {
       await setTheme(window, "light");
       await captureStill(window, stillsDir, "list-light-en");
@@ -323,74 +461,107 @@ test("Made by AI auto-updates live and supports search, filters, side-by-side pr
       await setLanguage(window, "en");
     }
 
-    // 11. Side-by-side preview drawer: open Note (highlighted row, no grey cover).
+    // 12. Side-by-side Note drawer with version switcher (3 of 3 -> 2 of 3 -> 1 of 3), no restore button.
     await pointAndClick(window, timetableRow);
-    await expect(window.getByTestId("artifact-drawer")).toBeVisible();
+    const drawer = window.getByTestId("artifact-drawer");
+    await expect(drawer).toBeVisible();
     await expect(window.getByTestId("artifact-drawer-backdrop")).toHaveCount(0);
     await expect(timetableRow).toHaveAttribute("data-current", "true");
+    await expect(drawer.getByTestId("artifact-version-label")).toHaveText("3 of 3");
+    await expect(drawer.getByTestId("artifact-version-next")).toBeDisabled();
     const noteEditor = window.getByTestId("artifact-note-editor");
-    await expect(noteEditor).toBeVisible();
     await expect(noteEditor).toHaveAttribute("contenteditable", "false");
-    await expect(noteEditor).toContainText("07:40");
+    await expect(noteEditor).toContainText("30 minutes");
+    await expect(noteEditor).toContainText("21:00");
+
+    // Step back to version 2 of 3: shows Turn 2 snapshot without Turn 3's change!
+    await pointAndClick(window, drawer.getByTestId("artifact-version-prev"));
+    await expect(drawer.getByTestId("artifact-version-label")).toHaveText("2 of 3");
+    await expect(noteEditor).toContainText("pier one");
+    await expect(noteEditor).not.toContainText("21:00");
     if (stillsDir) {
       await setTheme(window, "light");
       await captureStill(window, stillsDir, "drawer-note-light-en");
       await setTheme(window, "dark");
       await captureStill(window, stillsDir, "drawer-note-dark-en");
       await setLanguage(window, "zh-CN");
+      await expect(drawer.getByTestId("artifact-version-label")).toHaveText("第 2 版，共 3 版");
       await captureStill(window, stillsDir, "drawer-note-dark-zh");
       await setTheme(window, "light");
       await captureStill(window, stillsDir, "drawer-note-light-zh");
       await setLanguage(window, "en");
     }
 
-    // 12. Click another row directly (no close needed) to switch preview to Canvas (same sandbox).
-    await pointAndClick(window, codexCanvasRow);
-    await expect(codexCanvasRow).toHaveAttribute("data-current", "true");
+    // Step back to version 1 of 3: shows Turn 1 snapshot without Turn 2's line.
+    await pointAndClick(window, drawer.getByTestId("artifact-version-prev"));
+    await expect(drawer.getByTestId("artifact-version-label")).toHaveText("1 of 3");
+    await expect(drawer.getByTestId("artifact-version-prev")).toBeDisabled();
+    await expect(noteEditor).toContainText("07:55");
+    await expect(noteEditor).not.toContainText("pier one");
+
+    // 13. Click Canvas row directly (no close needed) -> switches to Canvas 3 of 3 -> step back to 2 of 3.
+    await pointAndClick(window, claudeCanvasRow);
+    await expect(claudeCanvasRow).toHaveAttribute("data-current", "true");
     await expect(timetableRow).not.toHaveAttribute("data-current", "true");
-    await expect(window.getByTestId("artifact-preview-canvas")).toBeVisible();
+    await expect(drawer.getByTestId("artifact-version-label")).toHaveText("3 of 3");
     const previewWebview = window.locator(
       '[data-testid="artifact-canvas-sandbox"] [data-testid="canvas-frame"]',
     );
     await expect(previewWebview).toBeAttached();
     await expect(previewWebview).toHaveAttribute("partition", CANVAS_PARTITION);
-    const canvasUrl = (await previewWebview.getAttribute("src")) ?? "";
-    expect(canvasUrl).not.toBe("");
+    const v3Url = (await previewWebview.getAttribute("src")) ?? "";
     await expect
-      .poll(() => inCanvas(app, canvasUrl, "document.querySelector('h1')?.textContent ?? ''"))
-      .toBe("Harbour tide chart");
+      .poll(() => inCanvas(app, v3Url, "document.querySelector('p')?.textContent ?? ''"))
+      .toContain("Version 3");
+
+    await pointAndClick(window, drawer.getByTestId("artifact-version-prev"));
+    await expect(drawer.getByTestId("artifact-version-label")).toHaveText("2 of 3");
+    await expect
+      .poll(async () => {
+        const nextUrl = (await previewWebview.getAttribute("src")) ?? "";
+        return nextUrl !== "" && nextUrl !== v3Url ? nextUrl : "";
+      })
+      .not.toBe("");
+    const v2Url = (await previewWebview.getAttribute("src")) ?? "";
+    await expect
+      .poll(() => inCanvas(app, v2Url, "document.querySelector('p')?.textContent ?? ''"))
+      .toContain("Version 2");
     if (stillsDir) {
       await setTheme(window, "light");
       await captureStill(window, stillsDir, "drawer-canvas-light-en");
       await setTheme(window, "dark");
       await captureStill(window, stillsDir, "drawer-canvas-dark-en");
       await setLanguage(window, "zh-CN");
+      await expect(drawer.getByTestId("artifact-version-label")).toHaveText("第 2 版，共 3 版");
       await captureStill(window, stillsDir, "drawer-canvas-dark-zh");
       await setTheme(window, "light");
       await captureStill(window, stillsDir, "drawer-canvas-light-zh");
       await setLanguage(window, "en");
     }
 
-    // 13. Click another row directly to switch preview to File (name, kind, size + Open in Library).
+    // 14. Click File row directly -> 2 of 2 shows v2 size, 1 of 2 shows v1 size.
     await pointAndClick(window, deckRow);
     await expect(deckRow).toHaveAttribute("data-current", "true");
-    await expect(window.getByTestId("artifact-preview-file")).toBeVisible();
-    await expect(window.getByTestId("artifact-file-name")).toContainText("Board deck");
-    await expect(window.getByTestId("artifact-file-meta")).toContainText("PowerPoint");
-    await expect(window.getByTestId("artifact-file-open")).toBeEnabled();
+    await expect(drawer.getByTestId("artifact-version-label")).toHaveText("2 of 2");
+    const v2Meta = (await window.getByTestId("artifact-file-meta").textContent()) ?? "";
+    expect(v2Meta).toContain("PowerPoint");
     if (stillsDir) {
       await setTheme(window, "light");
       await captureStill(window, stillsDir, "drawer-file-light-en");
       await setLanguage(window, "zh-CN");
+      await expect(drawer.getByTestId("artifact-version-label")).toHaveText("第 2 版，共 2 版");
       await captureStill(window, stillsDir, "drawer-file-light-zh");
       await setLanguage(window, "en");
     }
+    await pointAndClick(window, drawer.getByTestId("artifact-version-prev"));
+    await expect(drawer.getByTestId("artifact-version-label")).toHaveText("1 of 2");
+    await expect(window.getByTestId("artifact-file-meta")).toContainText("PowerPoint");
 
-    // 14. Escape closes the drawer cleanly.
+    // 15. Escape closes the drawer cleanly.
     await window.keyboard.press("Escape");
     await expect(window.getByTestId("artifact-drawer")).toHaveCount(0);
 
-    // Narrow window stills (list + drawer at minimum window width 900x720).
+    // Narrow window stills (900x720).
     if (stillsDir) {
       await setWindowSize(app, window, 900, 720);
       await captureStill(window, stillsDir, "narrow-list-light-en");
@@ -398,6 +569,8 @@ test("Made by AI auto-updates live and supports search, filters, side-by-side pr
       await captureStill(window, stillsDir, "narrow-list-light-zh");
       await setLanguage(window, "en");
       await pointAndClick(window, timetableRow);
+      await pointAndClick(window, drawer.getByTestId("artifact-version-prev"));
+      await expect(drawer.getByTestId("artifact-version-label")).toHaveText("2 of 3");
       await expect(window.getByTestId("artifact-note-editor")).toBeVisible();
       await captureStill(window, stillsDir, "narrow-drawer-note-light-en");
       await pointAndClick(window, window.getByTestId("artifact-drawer-close"));
@@ -405,21 +578,143 @@ test("Made by AI auto-updates live and supports search, filters, side-by-side pr
       await setWindowSize(app, window, 1440, 900);
     }
 
-    // 15. Open handed file -> opens Document in viewer.
-    await pointAndClick(window, deckRow);
-    await pointAndClick(window, window.getByTestId("artifact-file-open"));
-    await expect(window.getByTestId("document-tab")).toBeVisible();
+    // 16. Open conversation on Harbour brief in left column: verify reply cards & beside preview!
+    await pointAndClick(
+      window,
+      window.locator(`[data-testid="mind-row"][data-mind-id="${briefMindId}"]`).first(),
+    );
+    await expect(frontMind(window)).toHaveAttribute("data-mind-id", briefMindId);
+    // Open conversation panel and move to left column so cards + beside preview sit side by side.
+    if ((await window.getByTestId("note-column").count()) === 0) {
+      await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
+      const panel = group.getByTestId("note-ask-panel");
+      await expect(panel).toBeVisible();
+      await fromConversationMenu(window, panel, "conversation-move-left");
+    }
+    const column = window.getByTestId("note-column");
+    await expect(column).toBeVisible();
 
-    // 16. Open Canvas -> opens Canvas in its own tab.
-    await pointAndClick(window, window.getByTestId("sidebar-artifacts"));
-    await pointAndClick(window, codexCanvasRow);
-    await pointAndClick(window, window.getByTestId("artifact-drawer-open"));
+    const turns = column.getByTestId("note-column-turn");
+    await expect(turns).toHaveCount(3);
+    const turn2 = turns.nth(1);
+    const turn2NoteCard = turn2
+      .locator('[data-testid="note-column-made"][data-artifact-kind="note"]')
+      .first();
+    const turn2CanvasCard = turn2
+      .locator('[data-testid="note-column-made"][data-artifact-kind="canvas"]')
+      .first();
+    const turn2DeckCard = turn2
+      .locator('[data-testid="note-column-saved"][data-artifact-kind="file"]')
+      .first();
+
+    await expect(turn2NoteCard.locator(".note-column-made-title")).toHaveText("Ferry timetable");
+    await expect(turn2NoteCard.locator(".note-column-made-kind")).toContainText("Version 2");
+    await expect(turn2CanvasCard.locator(".note-column-made-title")).toHaveText(
+      "Kestrel Bay ferry delays",
+    );
+    await expect(turn2CanvasCard.locator(".note-column-made-kind")).toHaveText(
+      "Canvas · Version 2",
+    );
+    await expect(turn2DeckCard.locator(".note-column-made-title")).toHaveText("Board deck");
+    await expect(turn2DeckCard.getByTestId("note-column-saved-kind")).toHaveText(
+      "PowerPoint · Version 2",
+    );
+    await expect(turn2DeckCard.getByTestId("note-column-saved-open")).toHaveText("Open");
+    await expect(turn2DeckCard.getByTestId("note-column-saved-check")).toHaveText("Check");
+    await expect(turn2DeckCard.getByTestId("note-column-saved-more")).toBeVisible();
+    // Turn 1's Word file card has the same actions in the same order: Open, quiet Check, More menu.
+    const turn1WordCard = turns
+      .nth(0)
+      .locator('[data-testid="note-column-saved"][data-artifact-kind="word"]')
+      .first();
+    await expect(turn1WordCard.getByTestId("note-column-saved-open")).toHaveText("Open");
+    await expect(turn1WordCard.getByTestId("note-column-saved-check")).toHaveText("Check");
+    await expect(turn1WordCard.getByTestId("note-column-saved-more")).toBeVisible();
+
+    // Click Turn 2's Note card -> opens the same preview beside the conversation at version 2 of 3!
+    await pointAndClick(window, turn2NoteCard.getByTestId("note-column-made-preview"));
+    await expect(drawer).toBeVisible();
+    await expect(drawer).toHaveAttribute("data-drawer-variant", "beside-column");
+    await expect(drawer.getByTestId("artifact-version-label")).toHaveText("2 of 3");
+    await expect(turn2NoteCard).toHaveAttribute("data-current", "true");
+    await expect(window.getByTestId("artifact-note-editor")).toContainText("pier one");
+    await expect(window.getByTestId("artifact-note-editor")).not.toContainText("21:00");
+    if (stillsDir) {
+      await setTheme(window, "light");
+      await captureStill(window, stillsDir, "conv-note-light-en");
+      await setTheme(window, "dark");
+      await captureStill(window, stillsDir, "conv-note-dark-en");
+      await setLanguage(window, "zh-CN");
+      await expect(turn2CanvasCard.locator(".note-column-made-kind")).toHaveText("页面 · 第 2 版");
+      await expect(drawer.getByTestId("artifact-version-label")).toHaveText("第 2 版，共 3 版");
+      await captureStill(window, stillsDir, "conv-note-dark-zh");
+      await setTheme(window, "light");
+      await captureStill(window, stillsDir, "conv-note-light-zh");
+      await setLanguage(window, "en");
+    }
+
+    // Click Turn 2's Canvas card -> switches preview beside conversation to Canvas version 2 of 3!
+    await pointAndClick(window, turn2CanvasCard.getByTestId("note-column-made-preview"));
+    await expect(drawer.getByTestId("artifact-version-label")).toHaveText("2 of 3");
+    await expect(turn2CanvasCard).toHaveAttribute("data-current", "true");
+    const convCanvasFrame = window.locator(
+      '[data-testid="artifact-canvas-sandbox"] [data-testid="canvas-frame"]',
+    );
+    await expect(convCanvasFrame).toBeAttached();
+    const convCanvasUrl = (await convCanvasFrame.getAttribute("src")) ?? "";
+    await expect
+      .poll(() => inCanvas(app, convCanvasUrl, "document.querySelector('p')?.textContent ?? ''"))
+      .toContain("Version 2");
+    if (stillsDir) {
+      await setTheme(window, "light");
+      await captureStill(window, stillsDir, "conv-canvas-light-en");
+      await setTheme(window, "dark");
+      await setLanguage(window, "zh-CN");
+      await expect(drawer.getByTestId("artifact-version-label")).toHaveText("第 2 版，共 3 版");
+      await captureStill(window, stillsDir, "conv-canvas-dark-zh");
+      await setLanguage(window, "en");
+      await setTheme(window, "light");
+    }
+
+    // Escape closes conversation preview without closing NoteColumn.
+    await window.keyboard.press("Escape");
+    await expect(window.getByTestId("artifact-drawer")).toHaveCount(0);
+    await expect(column).toBeVisible();
+
+    // 17. Open on conversation Canvas card -> opens real Canvas tab.
+    await pointAndClick(window, turn2CanvasCard.getByTestId("note-column-made-open"));
     await expect(window.getByTestId("canvas-view")).toBeVisible();
 
-    // 17. Open changed Note -> opens Note and goes straight to the change (#4084's Open).
-    await pointAndClick(window, window.getByTestId("sidebar-artifacts"));
-    await pointAndClick(window, timetableRow);
-    await pointAndClick(window, window.getByTestId("artifact-drawer-open"));
+    // 18. Return to Harbour brief conversation and click Open on File card -> opens Document viewer.
+    await pointAndClick(
+      window,
+      window.locator(`[data-testid="mind-row"][data-mind-id="${briefMindId}"]`).first(),
+    );
+    await expect(column).toBeVisible();
+    await pointAndClick(window, turn2DeckCard.getByTestId("note-column-saved-open"));
+    await expect(window.getByTestId("viewer")).toBeVisible();
+
+    // 19. Return to Harbour brief conversation and click Open on Note card -> reveals Ferry timetable change.
+    await pointAndClick(
+      window,
+      window.locator(`[data-testid="mind-row"][data-mind-id="${briefMindId}"]`).first(),
+    );
+    await expect(frontMind(window)).toHaveAttribute("data-mind-id", briefMindId);
+    let noteCardScope = column;
+    if ((await column.count()) === 0) {
+      await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
+      noteCardScope = group.getByTestId("note-ask-panel");
+    }
+    await expect(noteCardScope).toBeVisible();
+    await pointAndClick(
+      window,
+      noteCardScope
+        .getByTestId("note-column-turn")
+        .nth(1)
+        .locator('[data-testid="note-column-made"][data-artifact-kind="note"]')
+        .first()
+        .getByTestId("note-column-made-open"),
+    );
     await expect(frontMind(window)).toHaveAttribute("data-mind-id", timetableMindId);
     await expect(frontMind(window).locator("ins.proposal-insert").first()).toBeVisible();
   } finally {

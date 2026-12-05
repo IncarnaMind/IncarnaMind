@@ -403,18 +403,18 @@ export function ArtifactKindIcon({
   if (kind === "note") return <MindLineIcon data-artifact-icon="note" {...props} />;
   if (kind === "canvas") return <CanvasKindGlyph data-artifact-icon="canvas" {...props} />;
   if (kind === "word" || fileKind === "docx") {
-    return <WordFileGlyph data-artifact-icon="word" {...props} />;
+    return <WordFileGlyph data-artifact-icon="word" data-kind={fileKind ?? "docx"} {...props} />;
   }
   if (fileKind === "pptx") {
-    return <PresentationGlyph data-artifact-icon="pptx" {...props} />;
+    return <PresentationGlyph data-artifact-icon="pptx" data-kind="pptx" {...props} />;
   }
   if (fileKind === "xlsx") {
-    return <SpreadsheetGlyph data-artifact-icon="xlsx" {...props} />;
+    return <SpreadsheetGlyph data-artifact-icon="xlsx" data-kind="xlsx" {...props} />;
   }
   if (fileKind === "pdf") {
-    return <PdfFileGlyph data-artifact-icon="pdf" {...props} />;
+    return <PdfFileGlyph data-artifact-icon="pdf" data-kind="pdf" {...props} />;
   }
-  return <PlainDocumentIcon data-artifact-icon="file" {...props} />;
+  return <PlainDocumentIcon data-artifact-icon="file" data-kind={fileKind} {...props} />;
 }
 
 /** The app's mark in the sidebar header: a serif "I" on a 16px ink square. */

@@ -310,6 +310,8 @@ export interface OwnAiConversationsOptions {
     AiOutputs,
     "recordNoteOutput" | "recordTargetOutput" | "setTurnModel" | "deleteByConversation" | "notify"
   >;
+  /** Captures a read-only Yjs snapshot of a Note at the end of a turn that changed it. */
+  noteSnapshot?(mindId: string): Uint8Array | null;
   lifetime: AbortSignal;
   log: Logger;
   /** How long a run may send nothing before the line says so; QUIET_MS by default. */
@@ -955,6 +957,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       carriedCitations: boolean;
     },
     waitingMeta?: ReadonlyMap<string, { requests: string[]; firstBlockId: string | null }>,
+    otherApplied?: readonly NoteChangeApplied[],
   ): NoteTurnEvent | null => {
     if (options.lifetime.aborted) return null;
     const persisted =
@@ -1031,7 +1034,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           const entry = entryOf(made.mindId, made.title);
           entry.created = true;
         }
-        for (const applied of rest.applied ?? []) {
+        for (const applied of [...(rest.applied ?? []), ...(otherApplied ?? [])]) {
           if (!applied.mindId) continue;
           const entry = entryOf(applied.mindId);
           entry.appliedAny = true;
@@ -1082,6 +1085,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             waitingCount: Math.max(0, entry.waitingCount),
             firstBlockId: entry.firstBlockId,
             requests: entry.requests,
+            snapshot: options.noteSnapshot?.(targetMindId) ?? null,
           });
         }
       }
@@ -2074,6 +2078,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             }
           : undefined,
         of.waitingMeta,
+        of.otherApplied,
       );
       if (of.checks.size > 0 && sendUsage && !options.lifetime.aborted) {
         const endedAt = Date.parse(options.now());
@@ -2688,6 +2693,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.outputs?.recordTargetOutput({
           kind: "canvas",
           targetId: call.canvasId,
+          versionNumber: call.canvasVersion ?? null,
           title: call.summary,
           pairingId: pairing.id,
           agent: pairing.name,
@@ -2704,6 +2710,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.outputs?.recordTargetOutput({
           kind: call.tool === "save_as_word" ? "word" : "file",
           targetId: call.fileId,
+          versionNumber: call.fileVersion ?? call.handed?.version ?? null,
           title: call.handed?.title ?? call.summary,
           pairingId: pairing.id,
           agent: pairing.name,
@@ -2712,6 +2719,20 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           turnId: of.turnId,
           savedPath: call.saved?.path ?? null,
         });
+      }
+      if (call.outcome === "done" && call.tool === "propose_changes" && call.appliedNote) {
+        of.otherApplied.push({
+          mindId: call.appliedNote.mindId,
+          request: call.changeRequest ?? "",
+          changed: call.appliedNote.changed,
+          added: call.appliedNote.added,
+          tables: call.appliedNote.tables,
+          ...(call.firstBlockId && { firstBlockId: call.firstBlockId }),
+        });
+        if (call.appliedNote.mindId !== mindId) {
+          touchNote(conversation.id, call.appliedNote.mindId, call.summary, options.now());
+          options.changed?.(conversation.id);
+        }
       }
       if (call.outcome === "done" && call.tool === "propose_changes" && call.count) {
         for (const { scope } of call.effects) {
@@ -2787,6 +2808,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ...(other && call.tool === "propose_changes" && call.count && { waiting: call.count }),
           ...(call.saved && call.outcome === "done" && { file: call.saved }),
           ...(call.handed && call.outcome === "done" && { handed: call.handed }),
+          ...(call.canvasId && call.outcome === "done" && { canvasId: call.canvasId }),
+          ...(call.canvasVersion &&
+            call.outcome === "done" && { canvasVersion: call.canvasVersion }),
+          ...(call.fileId && call.outcome === "done" && { fileId: call.fileId }),
+          ...(call.fileVersion && call.outcome === "done" && { fileVersion: call.fileVersion }),
         });
       }
       let checkAdvanced = false;
@@ -3811,6 +3837,7 @@ interface Taken {
   named: Map<string, Set<string>>;
   readDocIds: Set<string>;
   applied: NoteChangeApplied[];
+  otherApplied: NoteChangeApplied[];
   waiting: Map<string, { mindId: string; title: string; count: number }>;
   waitingMeta: Map<string, { requests: string[]; firstBlockId: string | null }>;
   made: { mindId: string; title: string }[];
@@ -3851,6 +3878,7 @@ const taking = (
   named: new Map(),
   readDocIds: new Set(),
   applied: [],
+  otherApplied: [],
   waiting: new Map(),
   waitingMeta: new Map(),
   made: [],

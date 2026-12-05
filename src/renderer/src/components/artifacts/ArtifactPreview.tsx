@@ -2,10 +2,11 @@
 import "katex/dist/katex.min.css";
 import Collaboration from "@tiptap/extension-collaboration";
 import { EditorContent, ReactNodeViewRenderer, useEditor } from "@tiptap/react";
-import { useEffect, useState } from "react";
-import type * as Y from "yjs";
-import { type AiOutput, MIND_CONTENT_FIELD } from "../../../../core/api";
+import { useEffect, useRef, useState } from "react";
+import * as Y from "yjs";
+import { type AiOutput, type AiOutputVersion, MIND_CONTENT_FIELD } from "../../../../core/api";
 import { formatBytes } from "../../../../shared/bytes";
+import { core } from "../../core";
 import { AnalysisTableView } from "../../editor/AnalysisTableView";
 import { CalculatedFigureView } from "../../editor/CalculatedFigureView";
 import { CitationView } from "../../editor/CitationView";
@@ -25,7 +26,7 @@ import { ArtifactKindIcon, OpenLineIcon } from "../icons";
 import { ProblemLine } from "../ProblemLine";
 import { useTabPlace } from "../tabs/tabItems";
 import { buttonStyle } from "../ui";
-import { artifactFileFormatLabel, artifactName } from "./artifact-display-labels";
+import { artifactFileFormatLabel, artifactVersionName } from "./artifact-display-labels";
 import { canOpenArtifact, openArtifact } from "./artifact-open";
 
 const citationView = ReactNodeViewRenderer(CitationView, {
@@ -37,56 +38,105 @@ const citationView = ReactNodeViewRenderer(CitationView, {
   },
 });
 
-export function ArtifactPreview({ item, onOpened }: { item: AiOutput; onOpened?: () => void }) {
+export function ArtifactPreview({
+  item,
+  version,
+  onOpened,
+}: {
+  item: AiOutput;
+  version: AiOutputVersion | null;
+  onOpened?: () => void;
+}) {
   const place = useTabPlace();
   if (item.kind === "note") {
-    return <NotePreview item={item} />;
+    return <NotePreview item={item} version={version} />;
   }
-  if (item.kind === "canvas" && item.canvas) {
+  const canvasId = version?.canvas?.canvasId ?? item.canvas?.canvasId;
+  if (item.kind === "canvas" && canvasId) {
+    const versionNumber = version?.canvas?.versionNumber ?? item.canvas?.version;
     return (
       <div
         data-testid="artifact-preview-canvas"
         className="flex min-h-0 min-w-0 flex-1 flex-col bg-sheet"
       >
         <CanvasSandbox
-          key={item.canvas.canvasId}
-          canvasId={item.canvas.canvasId}
+          key={`${canvasId}:${versionNumber ?? "latest"}`}
+          canvasId={canvasId}
+          version={versionNumber}
+          titleOverride={version?.name}
           groupId={place?.groupId}
           testId="artifact-canvas-sandbox"
         />
       </div>
     );
   }
-  return <FilePreview item={item} onOpened={onOpened} />;
+  return <FilePreview item={item} version={version} onOpened={onOpened} />;
 }
 
-function NotePreview({ item }: { item: AiOutput }) {
+function NotePreview({ item, version }: { item: AiOutput; version: AiOutputVersion | null }) {
   const t = useT();
-  const mindId = item.note?.mindId ?? "";
-  const [doc, setDoc] = useState<Y.Doc | null>(null);
+  const note = version?.note ?? item.note;
+  const mindId = note?.mindId ?? "";
+  const latestVersion = item.versions.at(-1)?.version ?? 1;
+  const useSnapshot = Boolean(
+    version &&
+      version.version < latestVersion &&
+      version.note?.hasSnapshot &&
+      typeof core.readAiOutputNoteSnapshot === "function",
+  );
+  const versionId = version?.id ?? "";
+  const [loaded, setLoaded] = useState<{ key: string; doc: Y.Doc } | null>(null);
   const [unavailable, setUnavailable] = useState(false);
 
   useEffect(() => {
-    setDoc(null);
+    setLoaded(null);
     setUnavailable(false);
     if (item.deleted || mindId === "") return;
     let active = true;
-    const close = openMindCopy(
-      mindId,
-      (opened) => {
-        if (!active) return;
-        if (!opened.doc) setUnavailable(true);
-        else setDoc(opened.doc);
-      },
-      () => {
-        if (active) setUnavailable(true);
-      },
-    );
+    let ownedDoc: Y.Doc | null = null;
+    let closeLive: (() => void) | null = null;
+
+    const loadLive = (key: string) => {
+      closeLive = openMindCopy(
+        mindId,
+        (opened) => {
+          if (!active) return;
+          if (!opened.doc) setUnavailable(true);
+          else setLoaded({ key, doc: opened.doc });
+        },
+        () => {
+          if (active) setUnavailable(true);
+        },
+      );
+    };
+
+    if (useSnapshot && versionId !== "") {
+      void core
+        .readAiOutputNoteSnapshot(versionId)
+        .then((bytes) => {
+          if (!active) return;
+          if (!bytes) {
+            loadLive(`live:${mindId}:${versionId}`);
+            return;
+          }
+          const snapshotDoc = new Y.Doc();
+          Y.applyUpdate(snapshotDoc, bytes);
+          ownedDoc = snapshotDoc;
+          setLoaded({ key: `snap:${versionId}`, doc: snapshotDoc });
+        })
+        .catch(() => {
+          if (active) loadLive(`live:${mindId}:${versionId}`);
+        });
+    } else {
+      loadLive(`live:${mindId}:${versionId}`);
+    }
+
     return () => {
       active = false;
-      close();
+      closeLive?.();
+      ownedDoc?.destroy();
     };
-  }, [mindId, item.deleted]);
+  }, [mindId, item.deleted, useSnapshot, versionId]);
 
   if (item.deleted || mindId === "") {
     return (
@@ -107,7 +157,7 @@ function NotePreview({ item }: { item: AiOutput }) {
       </div>
     );
   }
-  if (!doc) {
+  if (!loaded) {
     return (
       <div
         data-testid="artifact-preview-note-loading"
@@ -116,13 +166,30 @@ function NotePreview({ item }: { item: AiOutput }) {
     );
   }
   return (
-    <NoteReadOnlyEditor key={mindId} mindId={mindId} doc={doc} title={artifactName(item, t)} />
+    <NoteReadOnlyEditor
+      key={loaded.key}
+      mindId={mindId}
+      doc={loaded.doc}
+      title={artifactVersionName(item, version, t)}
+      focusBlockId={note?.firstBlockId ?? null}
+    />
   );
 }
 
-function NoteReadOnlyEditor({ mindId, doc, title }: { mindId: string; doc: Y.Doc; title: string }) {
+function NoteReadOnlyEditor({
+  mindId,
+  doc,
+  title,
+  focusBlockId,
+}: {
+  mindId: string;
+  doc: Y.Doc;
+  title: string;
+  focusBlockId: string | null;
+}) {
   const t = useT();
   const writing = useWritingProperties(mindId);
+  const scrollerRef = useRef<HTMLDivElement>(null);
   const editor = useEditor(
     {
       editable: false,
@@ -161,10 +228,25 @@ function NoteReadOnlyEditor({ mindId, doc, title }: { mindId: string; doc: Y.Doc
     [doc, mindId],
   );
 
+  useEffect(() => {
+    const container = scrollerRef.current;
+    if (!container || !editor) return;
+    const frame = requestAnimationFrame(() => {
+      const target =
+        (focusBlockId
+          ? container.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(focusBlockId)}"]`)
+          : null) ??
+        container.querySelector<HTMLElement>("ins.proposal-insert, del.proposal-delete");
+      target?.scrollIntoView({ block: "nearest" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [editor, focusBlockId]);
+
   return (
     <MindIdContext.Provider value={mindId}>
       <InReplyContext.Provider value={true}>
         <div
+          ref={scrollerRef}
           data-testid="artifact-preview-note"
           className="thin-scrollbar min-h-0 flex-1 overflow-y-auto bg-sheet px-8 py-6"
           style={writing}
@@ -179,16 +261,28 @@ function NoteReadOnlyEditor({ mindId, doc, title }: { mindId: string; doc: Y.Doc
   );
 }
 
-function FilePreview({ item, onOpened }: { item: AiOutput; onOpened?: () => void }) {
+function FilePreview({
+  item,
+  version,
+  onOpened,
+}: {
+  item: AiOutput;
+  version: AiOutputVersion | null;
+  onOpened?: () => void;
+}) {
   const t = useT();
+  const file = version?.file ?? item.file;
+  const documentId = file?.documentId ?? item.file?.documentId ?? null;
   const liveDocument = useAppStore((state) =>
-    item.file?.documentId
-      ? state.documents.find((each) => each.id === item.file?.documentId)
-      : undefined,
+    documentId ? state.documents.find((each) => each.id === documentId) : undefined,
   );
-  const name = liveDocument?.name || artifactName(item, t);
+  const name = liveDocument?.name || artifactVersionName(item, version, t);
   const kindLabel = artifactFileFormatLabel(item, t);
-  const sizeBytes = liveDocument?.size ?? item.file?.size ?? 0;
+  const versionSize = version?.file?.size;
+  const sizeBytes =
+    typeof versionSize === "number" && versionSize > 0
+      ? versionSize
+      : (liveDocument?.size ?? item.file?.size ?? 0);
   const sizeLabel = sizeBytes > 0 ? formatBytes(sizeBytes, t) : null;
   const openable = canOpenArtifact(item);
 
@@ -202,7 +296,7 @@ function FilePreview({ item, onOpened }: { item: AiOutput; onOpened?: () => void
           aria-hidden="true"
           className="inline-flex size-10 items-center justify-center rounded-md border border-rule bg-sheet text-ink-secondary"
         >
-          <ArtifactKindIcon kind={item.kind} fileKind={item.file?.fileKind} data-size="18" />
+          <ArtifactKindIcon kind={item.kind} fileKind={file?.fileKind} data-size="18" />
         </span>
         <div className="min-w-0 max-w-full space-y-1">
           <p data-testid="artifact-file-name" title={name} className="truncate text-ui text-ink">
@@ -223,7 +317,7 @@ function FilePreview({ item, onOpened }: { item: AiOutput; onOpened?: () => void
             disabled={!openable}
             onClick={() => {
               if (!openable) return;
-              openArtifact(item);
+              openArtifact(item, version);
               onOpened?.();
             }}
             className={buttonStyle("primary", "md")}

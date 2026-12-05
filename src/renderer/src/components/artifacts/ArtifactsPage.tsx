@@ -1,10 +1,8 @@
 // Adapted from Orca (https://github.com/stablyai/orca, commit 4ecbd2556f), Copyright (c) 2026 Lovecast Inc., MIT License.
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import type { AiOutput } from "../../../../core/api";
-import { core } from "../../core";
+import { useAiOutputsStore, useAiOutputsSubscription } from "../../aiOutputsStore";
 import { useLanguage, useT } from "../../i18n";
 import { formatCount } from "../../linkedFolders";
-import { useAppStore } from "../../store";
 import { ProblemLine } from "../ProblemLine";
 import { ArtifactCollection } from "./ArtifactCollection";
 import { ArtifactDetailDrawer } from "./ArtifactDetailDrawer";
@@ -25,49 +23,15 @@ function focusIfDropped(
 export function ArtifactsPage() {
   const t = useT();
   const language = useLanguage();
-  const report = useAppStore((state) => state.reportError);
-  const [items, setItems] = useState<readonly AiOutput[]>([]);
-  const [loaded, setLoaded] = useState(false);
-  const [failed, setFailed] = useState(false);
+  useAiOutputsSubscription({ report: true });
+  const items = useAiOutputsStore((state) => state.items);
+  const loaded = useAiOutputsStore((state) => state.loaded);
+  const failed = useAiOutputsStore((state) => state.failed);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const filterButtonRef = useRef<HTMLButtonElement>(null);
   const pageId = useId();
 
   const restoreFocus = useCallback(() => focusIfDropped(filterButtonRef, pageId), [pageId]);
-
-  const load = useCallback(async () => {
-    try {
-      const next = await core.listAiOutputs();
-      setItems(next);
-      setFailed(false);
-      setLoaded(true);
-    } catch (error) {
-      setFailed(true);
-      report(error);
-    }
-  }, [report]);
-
-  useEffect(() => {
-    void load();
-    const refresh = () => {
-      void load();
-    };
-    const unsub = [
-      core.on("aiOutputs.changed", refresh),
-      core.on("canvases.changed", refresh),
-      core.on("minds.changed", refresh),
-      core.on("agents.noteConversationsChanged", refresh),
-      core.on("agents.noteTurn", (event) => {
-        if (event.state !== "working") refresh();
-      }),
-      core.on("document.status", refresh),
-      core.on("documents.renamed", refresh),
-      core.on("documents.removed", refresh),
-    ];
-    return () => {
-      for (const stop of unsub) stop();
-    };
-  }, [load]);
 
   const selectedItem =
     selectedId === null ? null : (items.find((each) => each.id === selectedId) ?? null);
@@ -131,7 +95,10 @@ export function ArtifactsPage() {
         <div className="shrink-0 border-b border-rule px-6 py-2 @max-[48rem]/artifacts-page:px-4">
           <ProblemLine
             testId="artifacts-load-error"
-            action={{ label: t("artifacts.retry"), onClick: () => void load() }}
+            action={{
+              label: t("artifacts.retry"),
+              onClick: () => void useAiOutputsStore.getState().load({ report: true }),
+            }}
           >
             {t("artifacts.loadFailed")}
           </ProblemLine>
@@ -162,6 +129,7 @@ export function ArtifactsPage() {
 
         <ArtifactDetailDrawer
           item={selectedItem}
+          variant="page"
           onClose={() => setSelectedId(null)}
           onClosed={restoreFocus}
         />

@@ -2648,10 +2648,18 @@ interface Done<T> {
   /** Proposal request id and first changed Block id of a `propose_changes` call, for Open. */
   changeRequest?: string;
   firstBlockId?: string | null;
-  /** Published or updated Canvas id (`publish_canvas`, `update_canvas`). */
+  appliedNote?: {
+    mindId: string;
+    changed: number;
+    added: number;
+    tables: number;
+  };
+  /** Published or updated Canvas id and version (`publish_canvas`, `update_canvas`). */
   canvasId?: string;
-  /** Saved or handed agent file id (`save_as_word`, `hand_over_file`). */
+  canvasVersion?: number;
+  /** Saved or handed agent file id and version (`save_as_word`, `hand_over_file`). */
   fileId?: string;
+  fileVersion?: number;
   /** The bound its result is fitted to, when not the connection's own: a part's (#3970). */
   bound?: ResultBound;
   checkReport?: CheckReportUsage;
@@ -3380,8 +3388,11 @@ export function createAgentAccess(
       nothingLeft?: true,
       changeRequest?: string,
       firstBlockId?: string | null,
+      appliedNote?: { mindId: string; changed: number; added: number; tables: number },
       canvasId?: string,
+      canvasVersion?: number,
       fileId?: string,
+      fileVersion?: number,
     ) => {
       const activity = {
         pairingId,
@@ -3409,8 +3420,11 @@ export function createAgentAccess(
         ...(nothingLeft && { nothingLeft }),
         ...(changeRequest && { changeRequest }),
         ...(firstBlockId && { firstBlockId }),
+        ...(appliedNote && { appliedNote }),
         ...(canvasId && { canvasId }),
+        ...(canvasVersion && { canvasVersion }),
         ...(fileId && { fileId }),
+        ...(fileVersion && { fileVersion }),
       };
       if (hears) hears.called(heard);
       else if (grant?.kind === "conversation" || grant?.kind === "check") grant.called?.(heard);
@@ -3499,8 +3513,11 @@ export function createAgentAccess(
         done.nothingLeft,
         done.changeRequest,
         done.firstBlockId,
+        done.appliedNote,
         done.canvasId,
+        done.canvasVersion,
         done.fileId,
+        done.fileVersion,
       );
       return bounded;
     } catch (error) {
@@ -13230,6 +13247,15 @@ export function createAgentAccess(
           count: applied ? null : written.waiting,
           ...(!applied && { changeRequest: request }),
           ...(firstBlockId && { firstBlockId }),
+          ...(appliedNow &&
+            !askedHere &&
+            !ownFront &&
+            written.kinds.length > 0 && {
+              appliedNote: {
+                mindId: mind.id,
+                ...(written.moved ?? countsOf(written.kinds)),
+              },
+            }),
           documentIds: [
             ...[...tokens.values()].flatMap((each) =>
               each.cited ? [each.cited.minted.documentId] : [],

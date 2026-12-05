@@ -16,12 +16,17 @@ import { ProblemLine } from "../ProblemLine";
  */
 export function CanvasSandbox({
   canvasId,
+  version,
+  titleOverride,
   groupId,
   bottomPaddingClass = "",
   trackDrawn = false,
   testId = "canvas-view",
 }: {
   canvasId: string;
+  /** Specific version to render (read-only); omitted renders the Canvas's newest version. */
+  version?: number;
+  titleOverride?: string;
   groupId?: string;
   bottomPaddingClass?: string;
   trackDrawn?: boolean;
@@ -33,15 +38,16 @@ export function CanvasSandbox({
     (state) => state.canvases.find((each) => each.id === canvasId) ?? null,
   );
   const newest = canvas?.version ?? null;
+  const shownVersion = version ?? newest;
   const [frame, setFrame] = useState<CanvasFrame | null>(null);
   const [link, setLink] = useState<string | null>(null);
   const [stopped, setStopped] = useState<"memory" | "crashed" | null>(null);
   const view = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
-    if (newest === null) return;
+    if (shownVersion === null) return;
     let current = true;
-    core.showCanvas(canvasId).then((shown) => {
+    core.showCanvas(canvasId, version).then((shown) => {
       if (!current) return;
       setFrame(shown);
       setStopped(null);
@@ -49,7 +55,7 @@ export function CanvasSandbox({
     return () => {
       current = false;
     };
-  }, [canvasId, newest, report]);
+  }, [canvasId, version, shownVersion, report]);
 
   const frameUrl = frame?.url ?? null;
   useEffect(
@@ -132,7 +138,7 @@ export function CanvasSandbox({
               label: t("canvas.stopped.again"),
               testId: "canvas-show-again",
               onClick: () => {
-                core.showCanvas(canvasId).then((shown) => {
+                core.showCanvas(canvasId, version).then((shown) => {
                   setFrame(shown);
                   setStopped(null);
                 }, report);
@@ -146,7 +152,10 @@ export function CanvasSandbox({
             <CanvasFrameView
               key={frame.url}
               url={frame.url}
-              title={t("canvas.frame", { title: canvas.title, agent: canvas.agent })}
+              title={t("canvas.frame", {
+                title: titleOverride || canvas.title,
+                agent: canvas.agent,
+              })}
               view={view}
             />
           )

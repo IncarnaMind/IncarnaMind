@@ -6,6 +6,7 @@ import type { MessageKey } from "../../../../shared/i18n";
 import { shortModel } from "../../../../shared/modelName";
 import { mindName } from "../../../../shared/naming";
 import { countUniqueReads } from "../../../../shared/noteRead";
+import { useAiOutputsSubscription } from "../../aiOutputsStore";
 import { useLanguage, useT } from "../../i18n";
 import {
   askAgainInNote,
@@ -37,14 +38,14 @@ import { ConversationMenu } from "./ConversationMenu";
 import { CopyRequest } from "./CopyRequest";
 import { failedStepsOf, groupNoteSteps, liveReadRun } from "./groupNoteSteps";
 import { HeldMessage } from "./HeldMessage";
-import { madeKind, madeStepsOf } from "./madeSteps";
+import { madeStepsOf } from "./madeSteps";
 import { EndAction, FailureLine, keptLine, useWaitingInNote } from "./NoteAskPill";
 import { ASKS_NOTHING, OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
 import { AGENT_DOING, AGENT_STARTED, backgroundWords } from "./ownAskWords";
 import { Reply } from "./Reply";
 import { ReplyCheckButton } from "./ReplyCheckButton";
-import { SavedFileCard } from "./SavedFileCard";
 import { FailedStepsList, GroupedStepsList, ReadLabel, StepLine } from "./StepRows";
+import { TurnArtifactCards, useTurnArtifactCards } from "./TurnArtifactCards";
 
 type Translate = ReturnType<typeof useT>;
 
@@ -236,6 +237,7 @@ export function NoteConversationBody({
   className: string;
 }) {
   const t = useT();
+  useAiOutputsSubscription();
   const waiting = useWaitingInNote(editor);
   const ask = useNoteAsks((state) =>
     conversationId !== null
@@ -451,11 +453,15 @@ function Turn({
   const failedSteps = failedStepsOf(finishedSteps);
   const failedCallSteps = failedSteps.filter((step) => step.kind === "call");
   const made = madeStepsOf(finishedSteps);
+  const artifactCards = useTurnArtifactCards({
+    turn,
+    state,
+    madeSteps: made,
+    changedInTurn,
+  });
   const liveTurnMind = minds.find((each) => each.id === turn.mindId);
   const replyMindId = liveTurnMind ? liveTurnMind.id : mindId;
   const turnNoteTitle = (liveTurnMind && mindName(liveTurnMind)) || turn.mindTitle;
-  const editedElsewhere =
-    state === "landed" && turn.mindId !== "" && turn.mindId !== mindId && changedInTurn > 0;
   // A step that didn't run for the stop already says it stopped: the line goes, unless it says
   // what the run had read.
   const stopSaid =
@@ -472,14 +478,16 @@ function Turn({
       </div>
     );
   }
-  const elsewhereCard = editedElsewhere ? (
-    <ChangedElsewhereCard
-      mindId={turn.mindId}
-      title={turnNoteTitle}
-      deleted={turn.mindDeleted && !liveTurnMind}
-      count={changedInTurn}
+  const cardsNode = (
+    <TurnArtifactCards
+      noteCards={artifactCards.noteCards}
+      canvasCards={artifactCards.canvasCards}
+      liveFileSteps={artifactCards.liveFileSteps}
+      persistedFiles={artifactCards.persistedFiles}
+      inPanel={inPanel}
     />
-  ) : null;
+  );
+  const failedWithReply = state === "failed" && turn.reply !== "" && turn.problem !== "read-only";
   const replyNode = (
     <Reply
       text={turn.reply}
@@ -489,7 +497,8 @@ function Turn({
       checkDoc={turn.checkDoc}
     />
   );
-  const canCheckReply = turn.citations.length > 0 && changedInTurn === 0 && made.length === 0;
+  const canCheckReply =
+    turn.citations.length > 0 && changedInTurn === 0 && artifactCards.totalCount === 0;
   const replyCheckButton = canCheckReply ? (
     <ReplyCheckButton
       turnId={turn.id}
@@ -564,7 +573,7 @@ function Turn({
           }
         />
       )}
-      {state === "working" && <MadeCards steps={made} />}
+      {state === "working" && cardsNode}
       {state === "working" && questions[0] && (
         <QuestionCard
           key={questions[0].id}
@@ -591,7 +600,7 @@ function Turn({
       {(state === "stopped" || state === "failed") && trail && failedCallSteps.length > 0 && (
         <FailedStepsList steps={failedCallSteps} />
       )}
-      {(state === "stopped" || state === "failed") && <MadeCards steps={made} />}
+      {(state === "stopped" || (state === "failed" && !failedWithReply)) && cardsNode}
       {state === "stopped" &&
         !stopSaid &&
         (turn.closed.length > 0 && !trail ? (
@@ -624,9 +633,10 @@ function Turn({
             {trail ? stoppedOf(steps, t) : t("noteAsk.stopped")}
           </p>
         ))}
-      {state === "failed" && turn.reply !== "" && turn.problem !== "read-only" && (
+      {failedWithReply && (
         <div data-testid="note-column-reply" className="note-column-reply">
           {replyNode}
+          {cardsNode}
           {replyCheckButton && (
             <div className="note-column-reply-foot">
               <div className="note-column-reply-actions">{replyCheckButton}</div>
@@ -679,17 +689,11 @@ function Turn({
         </div>
       )}
       {/* What it made or changed, under the reply's words, or under its steps when it wrote none. */}
-      {state === "landed" && turn.reply === "" && (
-        <>
-          {elsewhereCard}
-          <MadeCards steps={made} />
-        </>
-      )}
+      {state === "landed" && turn.reply === "" && cardsNode}
       {state === "landed" && turn.reply !== "" && (
         <div data-testid="note-column-reply" className="note-column-reply">
           {replyNode}
-          {elsewhereCard}
-          <MadeCards steps={made} />
+          {cardsNode}
           <div className="note-column-reply-foot">
             {replyCheckButton && (
               <div className="note-column-reply-actions">
@@ -761,47 +765,6 @@ function Turn({
         </p>
       )}
       {accept && <div className="note-column-accept">{accept}</div>}
-    </div>
-  );
-}
-
-/**
- * Change card for a turn that edited a Note not currently in front (#3731): names the Note and
- * offers Open, never Undo or Accept all.
- */
-function ChangedElsewhereCard({
-  mindId,
-  title,
-  deleted,
-  count,
-}: {
-  mindId: string;
-  title: string;
-  deleted: boolean;
-  count: number;
-}) {
-  const t = useT();
-  const what = t(count === 1 ? "noteColumn.changed.one" : "noteColumn.changed.other", { count });
-  return (
-    <div className="note-column-made">
-      <button
-        type="button"
-        data-testid="note-column-changed-elsewhere"
-        disabled={deleted}
-        onClick={() => {
-          if (!deleted) useAppStore.getState().openMind(mindId);
-        }}
-        className="note-column-made-card"
-      >
-        <span className="note-column-made-icon" aria-hidden="true">
-          <MindLineIcon />
-        </span>
-        <span className="note-column-made-text">
-          <span className="note-column-made-title">{title}</span>
-          <span className="note-column-made-kind">{what}</span>
-        </span>
-        {!deleted && <span className="note-column-made-open">{t("noteColumn.made.open")}</span>}
-      </button>
     </div>
   );
 }
@@ -930,58 +893,6 @@ function NotSent({
         <TrashLineIcon />
       </button>
     </div>
-  );
-}
-
-/** What a reply made or changed, other than the Note in front, a card each. */
-function MadeCards({ steps }: { steps: readonly NoteStep[] }) {
-  if (steps.length === 0) return null;
-  return (
-    <div className="note-column-made">
-      {steps.map((step, index) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: steps never reorder
-        <MadeCard key={index} step={step} />
-      ))}
-    </div>
-  );
-}
-
-/** A card for what the AI made or changed: its kind's icon, its name and kind; a press opens it. */
-function MadeCard({ step }: { step: NoteStep }) {
-  const t = useT();
-  const kind = madeKind(step);
-  const minds = useAppStore((state) => state.minds);
-  if (step.kind !== "call" || !kind) return null;
-  if (kind === "file") return step.file ? <SavedFileCard file={step.file} /> : null;
-  if (kind === "handed") return step.handed ? <SavedFileCard handed={step.handed} /> : null;
-  const mindId =
-    step.mindId ?? minds.find((each) => kind === "note" && each.title === step.summary)?.id;
-  const live = mindId ? minds.find((each) => each.id === mindId) : undefined;
-  const title = (live && mindName(live)) || step.summary || t("mind.untitled");
-  const what =
-    kind === "note"
-      ? t("noteColumn.made.note")
-      : t(step.waiting === 1 ? "noteColumn.made.waiting.one" : "noteColumn.made.waiting.other", {
-          count: step.waiting ?? 0,
-        });
-  return (
-    <button
-      type="button"
-      data-testid="note-column-made"
-      onClick={() => {
-        if (mindId) useAppStore.getState().openMind(mindId);
-      }}
-      className="note-column-made-card"
-    >
-      <span className="note-column-made-icon" aria-hidden="true">
-        <MindLineIcon />
-      </span>
-      <span className="note-column-made-text">
-        <span className="note-column-made-title">{title}</span>
-        <span className="note-column-made-kind">{what}</span>
-      </span>
-      <span className="note-column-made-open">{t("noteColumn.made.open")}</span>
-    </button>
   );
 }
 

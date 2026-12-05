@@ -1529,7 +1529,7 @@ test("what a reply made shows under its words, a card each with its kind's icon 
     await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
     const reply = panel.getByTestId("note-column-reply").last();
     const cards = reply.getByTestId("note-column-made");
-    await expect(cards).toHaveCount(2);
+    await expect(cards).toHaveCount(3);
 
     // Under the reply's words, each card its kind's icon in a soft tile at its left, then its name
     // with its kind under it, and Open.
@@ -1546,6 +1546,10 @@ test("what a reply made shows under its words, a card each with its kind's icon 
     await expect(made.locator(".note-column-made-open")).toHaveText("Open");
     await expect(cards.nth(1).locator(".note-column-made-title")).toHaveText("Ferry timetable");
     await expect(cards.nth(1).locator(".note-column-made-kind")).toHaveText("1 change waits");
+    await expect(cards.nth(2).locator(".note-column-made-title")).toHaveText(
+      "Kestrel Bay ferry delays",
+    );
+    await expect(cards.nth(2).locator(".note-column-made-kind")).toHaveText("Canvas");
     const tile = made.locator(".note-column-made-icon");
     expect(await tile.evaluate((element) => getComputedStyle(element).backgroundColor)).not.toBe(
       "rgba(0, 0, 0, 0)",
@@ -1560,9 +1564,10 @@ test("what a reply made shows under its words, a card each with its kind's icon 
     await expect(made.locator(".note-column-made-kind")).toHaveText("笔记");
     await expect(made.locator(".note-column-made-open")).toHaveText("打开");
     await expect(cards.nth(1).locator(".note-column-made-kind")).toHaveText("1 处修改等你确认");
+    await expect(cards.nth(2).locator(".note-column-made-kind")).toHaveText("页面");
 
-    // A press opens what it made.
-    await pointAndClick(window, made);
+    // Open on the card goes to what it made.
+    await pointAndClick(window, made.getByTestId("note-column-made-open"));
     await expect(
       window
         .locator('[data-testid="tab-group"][data-focused] [role="tab"][aria-selected="true"]')
@@ -2829,7 +2834,7 @@ test("the conversation follows across Notes at rest and during a run, marks Note
     await stepTo(99);
     await ended(window, harbour, beforeEdit);
 
-    const changedCard = column.getByTestId("note-column-changed-elsewhere").last();
+    const changedCard = column.getByTestId("note-column-made").last();
     await expect(changedCard).toBeVisible();
     await expect(changedCard).toContainText("Harbour notes");
     await expect(changedCard).toContainText("Changed 1 paragraph");
@@ -2851,7 +2856,7 @@ test("the conversation follows across Notes at rest and during a run, marks Note
     await expect(changedCard).toContainText("打开");
 
     // Clicking Open switches back to Harbour notes, where the added paragraph and Undo are shown.
-    await pointAndClick(window, changedCard);
+    await pointAndClick(window, changedCard.getByTestId("note-column-made-open"));
     await expect(frontMind(window)).toHaveAttribute("data-mind-id", harbour);
     await expect(frontMind(window)).toContainText("07:40 crossing leaves late most weeks");
     await expect(column.getByTestId("note-ask-undo")).toBeVisible();

@@ -958,7 +958,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
                 kind: "pptx",
                 title: "Board review",
                 version: 2,
-                status: "checked",
+                status: "not-checked",
                 why: null,
               },
             },
@@ -1004,13 +1004,14 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     await renderTurns([turn]);
     const cards = [...container.querySelectorAll('[data-testid="note-column-saved"]')];
     expect(cards).toHaveLength(3);
-    // Card 0: save_as_word (.docx extension stripped to match handed-over cards)
+    // Card 0: save_as_word (.docx extension stripped, Show in Finder inside More menu)
     expect(cards[0]?.querySelector(".note-column-made-title")?.textContent).toBe("Harbour brief");
-    expect(cards[0]?.querySelector('[data-testid="note-column-saved-show"]')).not.toBeNull();
-    // Card 1: deduplicated Board review (v2, Check opens m-v2)
+    expect(cards[0]?.querySelector('[data-testid="note-column-saved-more"]')).not.toBeNull();
+    // Card 1: deduplicated Board review (v2, Check opens m-v2, More menu present)
     expect(cards[1]?.getAttribute("data-handed-file")).toBe("f-deck");
     expect(cards[1]?.textContent).toContain("Board review");
     expect(cards[1]?.querySelector('[data-testid="note-column-saved-check"]')).not.toBeNull();
+    expect(cards[1]?.querySelector('[data-testid="note-column-saved-more"]')).not.toBeNull();
     const openMind = vi.fn();
     useAppStore.setState({ openMind });
     await act(async () => {

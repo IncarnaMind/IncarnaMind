@@ -2,8 +2,9 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import * as Y from "yjs";
 import type { OwnAiRunner } from "../../src/core/adapters";
-import type { NoteRequestStart, NoteTurnEvent } from "../../src/core/api";
+import { MIND_CONTENT_FIELD, type NoteRequestStart, type NoteTurnEvent } from "../../src/core/api";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
@@ -12,8 +13,10 @@ import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/d
 import { plainDeck } from "../helpers/pptx";
 
 const FERRY = "The ferry carried 212,000 passengers in 2025.";
-const CANVAS_HTML =
-  "<!doctype html><html><body><h1>Harbour dashboard</h1><p>212,000</p></body></html>";
+const CANVAS_HTML_V1 =
+  "<!doctype html><html><body><h1>Harbour dashboard</h1><p>Version one: 212,000</p></body></html>";
+const CANVAS_HTML_V2 =
+  "<!doctype html><html><body><h1>Harbour dashboard (updated)</h1><p>Version two: 218,500</p></body></html>";
 
 interface Agent {
   callTool(params: { name: string; arguments: Record<string, unknown> }): Promise<unknown>;
@@ -35,6 +38,16 @@ const structured = <T>(result: unknown): T => {
 
 const convOf = (start: NoteRequestStart) =>
   start.kind === "started" || start.kind === "sent" ? start.conversationId : "";
+
+const snapshotText = (bytes: Uint8Array): string => {
+  const doc = new Y.Doc();
+  try {
+    Y.applyUpdate(doc, bytes);
+    return doc.getXmlFragment(MIND_CONTENT_FIELD).toString();
+  } finally {
+    doc.destroy();
+  }
+};
 
 const tempFolders: string[] = [];
 
@@ -126,82 +139,153 @@ afterEach(async () => {
 });
 
 describe("AI outputs list through CoreApi", () => {
-  it("starts empty and lists Note edits, created Notes, Canvases, Word files, handed files, and deleted Notes", async () => {
+  it("groups multiple turns/versions into one row per Note, Canvas, Word file and handed file, sorted newest first, with per-version snapshots", async () => {
     let createdMindId = "";
     let canvasId = "";
     let wordFileId = "";
     let handedFileId = "";
     let changedEvents = 0;
     let actError: unknown = null;
+    let turnNumber = 0;
 
     const { core, harbour, mind, claude, codex, ended } = await setup(
       async (agent, req, folder) => {
         try {
+          turnNumber += 1;
           req.progress?.({ kind: "model", model: "claude-sonnet-5-5" });
-          const read = structured<{ version: string }>(
+          if (turnNumber === 1) {
+            const read = structured<{ version: string }>(
+              await agent.callTool({
+                name: "read_mind",
+                arguments: { mindId: mind.id, named: true },
+              }),
+            );
+            structured(
+              await agent.callTool({
+                name: "propose_changes",
+                arguments: {
+                  mindId: mind.id,
+                  version: read.version,
+                  changes: [{ paragraph: "¶0+", text: "Brief opening line." }],
+                },
+              }),
+            );
+            const created = structured<{ mindId: string }>(
+              await agent.callTool({
+                name: "create_mind",
+                arguments: {
+                  title: "Ferry summary",
+                  markdown: `# Ferry summary\n\nFirst turn draft: ${FERRY}`,
+                  folderId: harbour.id,
+                },
+              }),
+            );
+            createdMindId = created.mindId;
+
+            const published = structured<{ canvasId: string }>(
+              await agent.callTool({
+                name: "publish_canvas",
+                arguments: {
+                  title: "Harbour dashboard",
+                  html: CANVAS_HTML_V1,
+                  folderId: harbour.id,
+                },
+              }),
+            );
+            canvasId = published.canvasId;
+
+            const saved = structured<{ fileId: string }>(
+              await agent.callTool({
+                name: "save_as_word",
+                arguments: { mindId: createdMindId },
+              }),
+            );
+            wordFileId = saved.fileId;
+
+            const deckPath = join(folder, "Board deck.pptx");
+            await writeFile(deckPath, plainDeck([{ title: "Board deck v1" }, { lines: [FERRY] }]));
+            const handed = structured<{ fileId: string }>(
+              await agent.callTool({
+                name: "hand_over_file",
+                arguments: { path: deckPath },
+              }),
+            );
+            handedFileId = handed.fileId;
+            return {
+              kind: "finished",
+              reply: "Updated your brief and made the summary, page, Word file and deck.",
+            };
+          }
+
+          if (turnNumber === 2) {
+            const readCreated = structured<{ version: string }>(
+              await agent.callTool({
+                name: "read_mind",
+                arguments: { mindId: createdMindId, named: true },
+              }),
+            );
+            structured(
+              await agent.callTool({
+                name: "propose_changes",
+                arguments: {
+                  mindId: createdMindId,
+                  version: readCreated.version,
+                  changes: [
+                    { paragraph: "¶1+", text: "Second turn note: morning freight delays." },
+                  ],
+                },
+              }),
+            );
+            structured(
+              await agent.callTool({
+                name: "update_canvas",
+                arguments: {
+                  canvasId,
+                  version: 1,
+                  title: "Harbour dashboard v2",
+                  html: CANVAS_HTML_V2,
+                },
+              }),
+            );
+            const deckPath = join(folder, "Board deck.pptx");
+            await writeFile(
+              deckPath,
+              plainDeck([
+                { title: "Board deck v2" },
+                { lines: [FERRY, "Morning freight vans add 15 minutes on weekdays."] },
+                { lines: ["Third slide with extra detail for a larger version 2 file size."] },
+              ]),
+            );
+            structured(
+              await agent.callTool({
+                name: "hand_over_file",
+                arguments: { path: deckPath },
+              }),
+            );
+            return {
+              kind: "finished",
+              reply: "Added the morning delay note and updated the page and deck to version 2.",
+            };
+          }
+
+          // Turn 3 edits Ferry summary a third time.
+          const readCreated = structured<{ version: string }>(
             await agent.callTool({
               name: "read_mind",
-              arguments: { mindId: mind.id, named: true },
+              arguments: { mindId: createdMindId, named: true },
             }),
           );
           structured(
             await agent.callTool({
               name: "propose_changes",
               arguments: {
-                mindId: mind.id,
-                version: read.version,
-                changes: [{ paragraph: "¶0+", text: FERRY }],
-              },
-            }),
-          );
-          const created = structured<{ mindId: string }>(
-            await agent.callTool({
-              name: "create_mind",
-              arguments: {
-                title: "Ferry summary",
-                markdown: `# Ferry summary\n\n${FERRY}`,
-                folderId: harbour.id,
-              },
-            }),
-          );
-          createdMindId = created.mindId;
-
-          const published = structured<{ canvasId: string }>(
-            await agent.callTool({
-              name: "publish_canvas",
-              arguments: {
-                title: "Harbour dashboard",
-                html: CANVAS_HTML,
-                folderId: harbour.id,
-              },
-            }),
-          );
-          canvasId = published.canvasId;
-
-          const saved = structured<{ fileId: string }>(
-            await agent.callTool({
-              name: "save_as_word",
-              arguments: {
                 mindId: createdMindId,
+                version: readCreated.version,
+                changes: [{ paragraph: "¶2+", text: "Third turn note: pier two opens in May." }],
               },
             }),
           );
-          wordFileId = saved.fileId;
-
-          const deckPath = join(folder, "Board deck.pptx");
-          await writeFile(deckPath, plainDeck([{ title: "Board deck" }, { lines: [FERRY] }]));
-          const handed = structured<{ fileId: string }>(
-            await agent.callTool({
-              name: "hand_over_file",
-              arguments: { path: deckPath },
-            }),
-          );
-          handedFileId = handed.fileId;
-
-          return {
-            kind: "finished",
-            reply: "Updated your brief and made the summary, page, Word file and deck.",
-          };
+          return { kind: "finished", reply: "Added the pier two opening date." };
         } catch (error) {
           actError = error;
           throw error;
@@ -215,32 +299,83 @@ describe("AI outputs list through CoreApi", () => {
 
     expect(await core.listAiOutputs()).toEqual([]);
 
-    const start = await core.askInNote({
+    // Turn 1
+    const start1 = await core.askInNote({
       mindId: mind.id,
       words: "Prepare the harbour package",
       pairingId: claude.pairing.id,
     });
-    const conversationId = convOf(start);
+    const conversationId = convOf(start1);
     expect(conversationId).not.toBe("");
-    const turn = await ended(1);
+    const turn1 = await ended(1);
     if (actError) throw actError;
-    expect(turn?.state).toBe("landed");
+    expect(turn1?.state).toBe("landed");
+
+    // Turn 2 (edits Note again, updates Canvas to v2, updates handed deck to v2)
+    await core.askInNote({
+      mindId: mind.id,
+      words: "Add morning freight delays and refresh the page and deck",
+      conversationId,
+      pairingId: claude.pairing.id,
+    });
+    const turn2 = await ended(2);
+    if (actError) throw actError;
+    expect(turn2?.state).toBe("landed");
+
+    // Turn 3 (edits the same Note a third time)
+    await core.askInNote({
+      mindId: mind.id,
+      words: "Add the pier two opening date",
+      conversationId,
+      pairingId: claude.pairing.id,
+    });
+    const turn3 = await ended(3);
+    if (actError) throw actError;
+    expect(turn3?.state).toBe("landed");
     expect(changedEvents).toBeGreaterThan(0);
 
-    // A second program (Codex) publishes a Canvas outside a Note conversation.
+    // Codex publishes a Canvas outside a Note conversation, then publishes version 2 of it.
     const codexAgent = await connectLegacyAgent(codex.launch);
     const codexCanvas = structured<{ canvasId: string }>(
       await codexAgent.callTool({
         name: "publish_canvas",
         arguments: {
           title: "Codex chart",
-          html: "<!doctype html><html><body><p>Codex</p></body></html>",
+          html: "<!doctype html><html><body><p>Codex v1</p></body></html>",
           folderId: harbour.id,
+        },
+      }),
+    );
+    structured(
+      await codexAgent.callTool({
+        name: "update_canvas",
+        arguments: {
+          canvasId: codexCanvas.canvasId,
+          version: 1,
+          title: "Codex chart v2",
+          html: "<!doctype html><html><body><p>Codex v2</p></body></html>",
         },
       }),
     );
 
     const listed = await core.listAiOutputs();
+
+    // One row per thing (NOT 3 rows for Ferry summary, NOT 2 rows per Canvas or deck!).
+    expect(
+      listed.filter((item) => item.kind === "note" && item.note?.mindId === createdMindId),
+    ).toHaveLength(1);
+    expect(
+      listed.filter((item) => item.kind === "canvas" && item.canvas?.canvasId === canvasId),
+    ).toHaveLength(1);
+    expect(
+      listed.filter(
+        (item) => item.kind === "canvas" && item.canvas?.canvasId === codexCanvas.canvasId,
+      ),
+    ).toHaveLength(1);
+    expect(
+      listed.filter((item) => item.kind === "file" && item.file?.fileId === handedFileId),
+    ).toHaveLength(1);
+
     const editedNote = listed.find((item) => item.kind === "note" && item.note?.mindId === mind.id);
     const madeNote = listed.find(
       (item) => item.kind === "note" && item.note?.mindId === createdMindId,
@@ -256,74 +391,70 @@ describe("AI outputs list through CoreApi", () => {
       (item) => item.kind === "file" && item.file?.fileId === handedFileId,
     );
 
-    expect(editedNote).toMatchObject({
-      kind: "note",
-      name: "Harbour brief",
-      program: "Claude Code",
-      client: "claude-code",
-      model: "claude-sonnet-5-5",
-      deleted: false,
-      conversation: {
-        id: conversationId,
-        mindId: mind.id,
-      },
-      note: {
-        mindId: mind.id,
-        created: false,
-      },
-    });
-    expect(editedNote?.note?.firstBlockId).toBeTruthy();
+    // Note changed by 3 turns -> 1 row with 3 versions, each with its own read-only snapshot.
+    expect(madeNote?.versions).toHaveLength(3);
+    expect(madeNote?.versions.map((v) => v.version)).toEqual([1, 2, 3]);
+    expect(madeNote?.versions.map((v) => v.turnId)).toEqual([
+      turn1?.turnId,
+      turn2?.turnId,
+      turn3?.turnId,
+    ]);
+    expect(madeNote?.createdAt).toBe(madeNote?.versions[2]?.createdAt);
+    expect(madeNote?.note?.firstBlockId).toBeTruthy();
+    expect(editedNote?.versions).toHaveLength(1);
 
-    expect(madeNote).toMatchObject({
-      kind: "note",
-      name: "Ferry summary",
-      program: "Claude Code",
-      model: "claude-sonnet-5-5",
-      deleted: false,
-      conversation: { id: conversationId },
-      note: { mindId: createdMindId, created: true },
-    });
+    const snap1 = await core.readAiOutputNoteSnapshot(madeNote?.versions[0]?.id ?? "");
+    const snap2 = await core.readAiOutputNoteSnapshot(madeNote?.versions[1]?.id ?? "");
+    const snap3 = await core.readAiOutputNoteSnapshot(madeNote?.versions[2]?.id ?? "");
+    expect(snap1).not.toBeNull();
+    expect(snap2).not.toBeNull();
+    expect(snap3).not.toBeNull();
+    const text1 = snap1 ? snapshotText(snap1) : "";
+    const text2 = snap2 ? snapshotText(snap2) : "";
+    const text3 = snap3 ? snapshotText(snap3) : "";
+    expect(text1).toContain("First turn draft");
+    expect(text1).not.toContain("Second turn note");
+    expect(text2).toContain("Second turn note");
+    expect(text2).not.toContain("Third turn note");
+    expect(text3).toContain("Third turn note");
 
-    expect(claudeCanvasRow).toMatchObject({
-      kind: "canvas",
+    // Canvas published + updated -> 1 row with 2 versions from canvas_versions.
+    expect(claudeCanvasRow?.versions).toHaveLength(2);
+    expect(claudeCanvasRow?.versions.map((v) => v.version)).toEqual([1, 2]);
+    expect(claudeCanvasRow?.versions[0]).toMatchObject({
       name: "Harbour dashboard",
-      program: "Claude Code",
-      model: "claude-sonnet-5-5",
-      deleted: false,
-      conversation: { id: conversationId },
-      canvas: { canvasId, version: 1 },
+      turnId: turn1?.turnId,
+      canvas: { canvasId, versionNumber: 1 },
+    });
+    expect(claudeCanvasRow?.versions[1]).toMatchObject({
+      name: "Harbour dashboard v2",
+      turnId: turn2?.turnId,
+      canvas: { canvasId, versionNumber: 2 },
     });
 
-    expect(codexCanvasRow).toMatchObject({
-      kind: "canvas",
-      name: "Codex chart",
-      program: "Codex",
-      client: "codex",
-      conversation: null,
-      deleted: false,
-    });
+    expect(codexCanvasRow?.versions).toHaveLength(2);
+    expect(codexCanvasRow?.program).toBe("Codex");
+    expect(codexCanvasRow?.conversation).toBeNull();
 
-    expect(wordRow).toMatchObject({
-      kind: "word",
-      program: "Claude Code",
-      model: "claude-sonnet-5-5",
-      deleted: false,
-      conversation: { id: conversationId },
-      file: { fileId: wordFileId, fileKind: "docx" },
-    });
-    expect(wordRow?.file?.documentId).toBeTruthy();
-    expect(wordRow?.file?.size).toBeGreaterThan(0);
+    // Handed deck updated -> 1 row with 2 versions from agent_file_versions with distinct sizes.
+    expect(handedRow?.versions).toHaveLength(2);
+    expect(handedRow?.versions.map((v) => v.version)).toEqual([1, 2]);
+    expect(handedRow?.versions[0]?.file?.size).toBeGreaterThan(0);
+    expect(handedRow?.versions[1]?.file?.size).toBeGreaterThan(0);
+    expect(handedRow?.versions[1]?.file?.size).not.toBe(handedRow?.versions[0]?.file?.size);
+    expect(handedRow?.file?.mindId).toBeTruthy();
+    expect(handedRow?.file?.needsCheck).toBe(true);
 
-    expect(handedRow).toMatchObject({
-      kind: "file",
-      program: "Claude Code",
-      model: "claude-sonnet-5-5",
-      deleted: false,
-      conversation: { id: conversationId },
-      file: { fileId: handedFileId, fileKind: "pptx" },
-    });
-    expect(handedRow?.file?.documentId).toBeTruthy();
-    expect(handedRow?.file?.size).toBeGreaterThan(0);
+    // List sorts newest last change first.
+    for (let i = 1; i < listed.length; i += 1) {
+      const prev = listed[i - 1];
+      const curr = listed[i];
+      if (prev && curr) expect(prev.createdAt >= curr.createdAt).toBe(true);
+    }
+
+    expect(wordRow?.versions).toHaveLength(1);
+    expect(wordRow?.file?.mindId).toBeTruthy();
+    expect(wordRow?.file?.needsCheck).toBe(true);
 
     // Renaming a Note updates its live row name.
     await core.renameMind(createdMindId, "Ferry executive summary");
@@ -335,10 +466,9 @@ describe("AI outputs list through CoreApi", () => {
     // Deleting a Note keeps its row with deleted: true and its title snapshot; restoring clears deleted.
     await core.deleteMind(createdMindId);
     const afterDelete = await core.listAiOutputs();
-    const deletedRow = afterDelete.find(
-      (item) => item.kind === "note" && item.note?.mindId === createdMindId,
-    );
-    expect(deletedRow).toMatchObject({
+    expect(
+      afterDelete.find((item) => item.kind === "note" && item.note?.mindId === createdMindId),
+    ).toMatchObject({
       kind: "note",
       name: "Ferry summary",
       deleted: true,

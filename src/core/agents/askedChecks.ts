@@ -212,10 +212,19 @@ export type RunCall = Pick<
   /** Proposal request id and first changed Block id of a `propose_changes` call, for Open. */
   changeRequest?: string;
   firstBlockId?: string | null;
-  /** Published or updated Canvas id (`publish_canvas`, `update_canvas`). */
+  /** Counts when `propose_changes` applied immediately to another Note (e.g. an AI-created Note). */
+  appliedNote?: {
+    mindId: string;
+    changed: number;
+    added: number;
+    tables: number;
+  };
+  /** Published or updated Canvas id and version (`publish_canvas`, `update_canvas`). */
   canvasId?: string;
-  /** Saved or handed agent file id (`save_as_word`, `hand_over_file`). */
+  canvasVersion?: number;
+  /** Saved or handed agent file id and version (`save_as_word`, `hand_over_file`). */
   fileId?: string;
+  fileVersion?: number;
 };
 
 /** A request of changes in the front Note that applies at once, and what it changed, as its line counts. */

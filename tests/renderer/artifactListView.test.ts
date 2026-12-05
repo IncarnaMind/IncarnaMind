@@ -4,6 +4,7 @@ import {
   artifactKindLabel,
   artifactMadeByLabel,
   artifactName,
+  artifactVersionName,
   formatArtifactWhen,
 } from "../../src/renderer/src/components/artifacts/artifact-display-labels";
 import {
@@ -32,7 +33,7 @@ const zhT = (key: Parameters<typeof translate>[1], params?: Parameters<typeof tr
 
 const SAMPLE: readonly AiOutput[] = [
   {
-    id: "note:1",
+    id: "note:m-1",
     kind: "note",
     name: "Harbour brief",
     pairingId: "p-claude",
@@ -42,6 +43,52 @@ const SAMPLE: readonly AiOutput[] = [
     createdAt: "2026-12-04T10:00:00.000Z",
     conversation: { id: "c-1", title: "Harbour Q&A", mindId: "m-1" },
     deleted: false,
+    versions: [
+      {
+        id: "v-note-1",
+        version: 1,
+        name: "Harbour brief",
+        createdAt: "2026-12-04T09:00:00.000Z",
+        pairingId: "p-claude",
+        client: "claude-code",
+        program: "Claude Code",
+        model: "claude-sonnet-5-5",
+        conversation: { id: "c-1", title: "Harbour Q&A", mindId: "m-1" },
+        turnId: "t-0",
+        note: {
+          mindId: "m-1",
+          turnId: "t-0",
+          created: false,
+          changedCount: 1,
+          waitingCount: 0,
+          firstBlockId: "b-0",
+          requests: [],
+          hasSnapshot: true,
+        },
+      },
+      {
+        id: "v-note-2",
+        version: 2,
+        name: "Harbour brief",
+        createdAt: "2026-12-04T10:00:00.000Z",
+        pairingId: "p-claude",
+        client: "claude-code",
+        program: "Claude Code",
+        model: "claude-sonnet-5-5",
+        conversation: { id: "c-1", title: "Harbour Q&A", mindId: "m-1" },
+        turnId: "t-1",
+        note: {
+          mindId: "m-1",
+          turnId: "t-1",
+          created: false,
+          changedCount: 2,
+          waitingCount: 0,
+          firstBlockId: "b-1",
+          requests: ["req-1"],
+          hasSnapshot: true,
+        },
+      },
+    ],
     note: {
       mindId: "m-1",
       turnId: "t-1",
@@ -50,10 +97,11 @@ const SAMPLE: readonly AiOutput[] = [
       waitingCount: 0,
       firstBlockId: "b-1",
       requests: ["req-1"],
+      hasSnapshot: true,
     },
   },
   {
-    id: "canvas:1",
+    id: "canvas:cv-1",
     kind: "canvas",
     name: "季度图表",
     pairingId: "p-codex",
@@ -63,10 +111,38 @@ const SAMPLE: readonly AiOutput[] = [
     createdAt: "2026-12-04T12:00:00.000Z",
     conversation: null,
     deleted: false,
-    canvas: { canvasId: "cv-1", version: 1 },
+    versions: [
+      {
+        id: "canvas:cv-1:v1",
+        version: 1,
+        name: "季度草图",
+        createdAt: "2026-12-04T11:30:00.000Z",
+        pairingId: "p-codex",
+        client: "codex",
+        program: "Codex",
+        model: "gpt-5.4",
+        conversation: null,
+        turnId: null,
+        canvas: { canvasId: "cv-1", versionNumber: 1 },
+      },
+      {
+        id: "canvas:cv-1:v2",
+        version: 2,
+        name: "季度图表",
+        createdAt: "2026-12-04T12:00:00.000Z",
+        pairingId: "p-codex",
+        client: "codex",
+        program: "Codex",
+        model: "gpt-5.4",
+        conversation: null,
+        turnId: null,
+        canvas: { canvasId: "cv-1", versionNumber: 2 },
+      },
+    ],
+    canvas: { canvasId: "cv-1", version: 2 },
   },
   {
-    id: "word:1",
+    id: "word:f-1",
     kind: "word",
     name: "Board report.docx",
     pairingId: "p-claude",
@@ -76,6 +152,30 @@ const SAMPLE: readonly AiOutput[] = [
     createdAt: "2026-12-04T11:00:00.000Z",
     conversation: { id: "c-1", title: "Harbour Q&A", mindId: "m-1" },
     deleted: false,
+    versions: [
+      {
+        id: "word:f-1:v1",
+        version: 1,
+        name: "Board report.docx",
+        createdAt: "2026-12-04T11:00:00.000Z",
+        pairingId: "p-claude",
+        client: "claude-code",
+        program: "Claude Code",
+        model: "claude-opus-5-5",
+        conversation: { id: "c-1", title: "Harbour Q&A", mindId: "m-1" },
+        turnId: "t-1",
+        file: {
+          fileId: "f-1",
+          documentId: "d-1",
+          fileKind: "docx",
+          versionNumber: 1,
+          size: 24_576,
+          savedPath: "/tmp/Board report.docx",
+          mindId: null,
+          needsCheck: false,
+        },
+      },
+    ],
     file: {
       fileId: "f-1",
       documentId: "d-1",
@@ -83,10 +183,12 @@ const SAMPLE: readonly AiOutput[] = [
       size: 24_576,
       version: 1,
       savedPath: "/tmp/Board report.docx",
+      mindId: null,
+      needsCheck: false,
     },
   },
   {
-    id: "file:1",
+    id: "file:f-2",
     kind: "file",
     name: "Deck slides.pptx",
     pairingId: "p-opencode",
@@ -96,6 +198,30 @@ const SAMPLE: readonly AiOutput[] = [
     createdAt: "2026-12-03T09:00:00.000Z",
     conversation: null,
     deleted: false,
+    versions: [
+      {
+        id: "file:f-2:v1",
+        version: 1,
+        name: "Deck slides.pptx",
+        createdAt: "2026-12-03T09:00:00.000Z",
+        pairingId: "p-opencode",
+        client: "opencode",
+        program: "OpenCode",
+        model: null,
+        conversation: null,
+        turnId: null,
+        file: {
+          fileId: "f-2",
+          documentId: "d-2",
+          fileKind: "pptx",
+          versionNumber: 1,
+          size: 102_400,
+          savedPath: null,
+          mindId: null,
+          needsCheck: false,
+        },
+      },
+    ],
     file: {
       fileId: "f-2",
       documentId: "d-2",
@@ -103,10 +229,12 @@ const SAMPLE: readonly AiOutput[] = [
       size: 102_400,
       version: 1,
       savedPath: null,
+      mindId: null,
+      needsCheck: false,
     },
   },
   {
-    id: "note:deleted",
+    id: "note:m-gone",
     kind: "note",
     name: "Removed draft",
     pairingId: "p-claude",
@@ -116,6 +244,30 @@ const SAMPLE: readonly AiOutput[] = [
     createdAt: "2026-12-02T08:00:00.000Z",
     conversation: { id: "c-1", title: "Harbour Q&A", mindId: "m-1" },
     deleted: true,
+    versions: [
+      {
+        id: "v-gone-1",
+        version: 1,
+        name: "Removed draft",
+        createdAt: "2026-12-02T08:00:00.000Z",
+        pairingId: "p-claude",
+        client: "claude-code",
+        program: "Claude Code",
+        model: "claude-sonnet-5-5",
+        conversation: { id: "c-1", title: "Harbour Q&A", mindId: "m-1" },
+        turnId: "t-2",
+        note: {
+          mindId: "m-gone",
+          turnId: "t-2",
+          created: true,
+          changedCount: 0,
+          waitingCount: 0,
+          firstBlockId: null,
+          requests: [],
+          hasSnapshot: false,
+        },
+      },
+    ],
     note: {
       mindId: "m-gone",
       turnId: "t-2",
@@ -124,6 +276,7 @@ const SAMPLE: readonly AiOutput[] = [
       waitingCount: 0,
       firstBlockId: null,
       requests: [],
+      hasSnapshot: false,
     },
   },
 ];
@@ -131,13 +284,13 @@ const SAMPLE: readonly AiOutput[] = [
 describe("artifact list search, filter, sort, and labels", () => {
   it("matches names case-insensitively and across Chinese / pinyin, clamping oversized queries", () => {
     expect(filterArtifactsBySearchQuery(SAMPLE, "harbour", enT).map((item) => item.id)).toEqual([
-      "note:1",
+      "note:m-1",
     ]);
     expect(filterArtifactsBySearchQuery(SAMPLE, "季度", zhT).map((item) => item.id)).toEqual([
-      "canvas:1",
+      "canvas:cv-1",
     ]);
     expect(filterArtifactsBySearchQuery(SAMPLE, "jidu", zhT).map((item) => item.id)).toEqual([
-      "canvas:1",
+      "canvas:cv-1",
     ]);
     expect(filterArtifactsBySearchQuery(SAMPLE, "missing", enT)).toEqual([]);
 
@@ -150,11 +303,11 @@ describe("artifact list search, filter, sort, and labels", () => {
   it("filters by kind, program, and search query, and sorts cleanly", () => {
     const defaultSorted = sortArtifactList(SAMPLE, DEFAULT_ARTIFACT_LIST_SORT, "en", enT);
     expect(defaultSorted.map((item) => item.id)).toEqual([
-      "canvas:1",
-      "word:1",
-      "note:1",
-      "file:1",
-      "note:deleted",
+      "canvas:cv-1",
+      "word:f-1",
+      "note:m-1",
+      "file:f-2",
+      "note:m-gone",
     ]);
 
     const onlyNotesAndCanvas = {
@@ -169,7 +322,7 @@ describe("artifact list search, filter, sort, and labels", () => {
         "en",
         enT,
       ).map((item) => item.id),
-    ).toEqual(["canvas:1", "note:1", "note:deleted"]);
+    ).toEqual(["canvas:cv-1", "note:m-1", "note:m-gone"]);
 
     const claudeNotes = {
       kinds: ["note", "canvas"] as const,
@@ -177,10 +330,10 @@ describe("artifact list search, filter, sort, and labels", () => {
     };
     expect(countArtifactListFilters(claudeNotes)).toBe(2);
     const claudeOnly = filterArtifactList(SAMPLE, claudeNotes, enT);
-    expect(claudeOnly.map((item) => item.id)).toEqual(["note:1", "note:deleted"]);
+    expect(claudeOnly.map((item) => item.id)).toEqual(["note:m-1", "note:m-gone"]);
 
     const searched = filterArtifactsBySearchQuery(claudeOnly, "brief", enT);
-    expect(searched.map((item) => item.id)).toEqual(["note:1"]);
+    expect(searched.map((item) => item.id)).toEqual(["note:m-1"]);
 
     const nameAsc = nextArtifactListSort(DEFAULT_ARTIFACT_LIST_SORT, "name");
     expect(nameAsc).toEqual({ field: "name", direction: "asc" });
@@ -189,11 +342,11 @@ describe("artifact list search, filter, sort, and labels", () => {
     const backToDefault = nextArtifactListSort(nameDesc, "name");
     expect(backToDefault).toEqual(DEFAULT_ARTIFACT_LIST_SORT);
     expect(sortArtifactList(SAMPLE, nameAsc, "en", enT).map((item) => item.id)).toEqual([
-      "word:1",
-      "file:1",
-      "note:1",
-      "note:deleted",
-      "canvas:1",
+      "word:f-1",
+      "file:f-2",
+      "note:m-1",
+      "note:m-gone",
+      "canvas:cv-1",
     ]);
   });
 
@@ -223,6 +376,9 @@ describe("artifact list search, filter, sort, and labels", () => {
     expect(artifactMadeByLabel(SAMPLE[0] as AiOutput, enT)).toBe("Claude Code · Sonnet 5.5");
     expect(artifactMadeByLabel(SAMPLE[3] as AiOutput, enT)).toBe("OpenCode");
     expect(artifactName({ ...(SAMPLE[0] as AiOutput), name: "   " }, enT)).toBe("Untitled");
+    expect(artifactVersionName(SAMPLE[1] as AiOutput, SAMPLE[1]?.versions[0] ?? null, zhT)).toBe(
+      "季度草图",
+    );
 
     const now = new Date("2026-12-04T15:00:00.000Z");
     expect(formatArtifactWhen("2026-12-04T10:00:00.000Z", "en", now)).not.toBe("");

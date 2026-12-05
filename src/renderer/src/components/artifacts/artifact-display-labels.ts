@@ -1,5 +1,5 @@
 // Adapted from Orca (https://github.com/stablyai/orca, commit 4ecbd2556f), Copyright (c) 2026 Lovecast Inc., MIT License.
-import type { AiOutput, AiOutputKind } from "../../../../core/api";
+import type { AiOutput, AiOutputKind, AiOutputVersion } from "../../../../core/api";
 import type { Language } from "../../../../core/language";
 import { formatDateTime, formatFullDateTime } from "../../../../shared/dates";
 import type { MessageKey, MessageParams } from "../../../../shared/i18n";
@@ -15,12 +15,21 @@ export const ARTIFACT_KIND_KEYS: Record<AiOutputKind, MessageKey> = {
   file: "artifacts.kind.file",
 };
 
-export function artifactName(item: AiOutput, t: TranslateFn): string {
+export function artifactName(item: Pick<AiOutput, "kind" | "name">, t: TranslateFn): string {
   const trimmed = item.name.trim();
   if (trimmed !== "") return trimmed;
   if (item.kind === "note") return t("mind.untitled");
   if (item.kind === "canvas") return t("canvas.untitled");
   return t("artifacts.untitled");
+}
+
+export function artifactVersionName(
+  item: AiOutput,
+  version: AiOutputVersion | null,
+  t: TranslateFn,
+): string {
+  const name = version?.name.trim() ? version.name : item.name;
+  return artifactName({ kind: item.kind, name }, t);
 }
 
 export function artifactFilterKindLabel(kind: AiOutputKind, t: TranslateFn): string {
@@ -40,17 +49,20 @@ export function artifactFileFormatLabel(item: AiOutput, t: TranslateFn): string 
   return t("artifacts.kind.file");
 }
 
-export function artifactProgramLabel(item: AiOutput, t: TranslateFn): string {
+export function artifactProgramLabel(item: Pick<AiOutput, "program">, t: TranslateFn): string {
   const trimmed = item.program.trim();
   return trimmed !== "" ? trimmed : t("artifacts.program.unknown");
 }
 
-export function artifactModelLabel(item: AiOutput): string | null {
+export function artifactModelLabel(item: Pick<AiOutput, "model">): string | null {
   const raw = item.model?.trim();
   return raw ? shortModel(raw) : null;
 }
 
-export function artifactMadeByLabel(item: AiOutput, t: TranslateFn): string {
+export function artifactMadeByLabel(
+  item: Pick<AiOutput, "program" | "model">,
+  t: TranslateFn,
+): string {
   const program = artifactProgramLabel(item, t);
   const model = artifactModelLabel(item);
   return model ? `${program} · ${model}` : program;
