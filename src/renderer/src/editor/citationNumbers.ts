@@ -399,6 +399,8 @@ function numbersOf(
     ...citations.map(({ pos, number, key, shownBy }, place) => {
       const shows = shownBy === place;
       const members = shows ? (keysByLead.get(place) ?? [key]) : [];
+      const previous = place > 0 ? citations[place - 1] : undefined;
+      const followsCitation = previous !== undefined && sideBySide(doc, previous.pos, pos);
       const was = before?.groups.get(key);
       const citationGroup: CitationGroup =
         was?.shows === shows &&
@@ -414,6 +416,7 @@ function numbersOf(
           [NUMBER_ATTRIBUTE]: String(number),
           // In the attributes, so a Citation that joins or leaves a group is drawn again.
           [GROUP_ATTRIBUTE]: shows ? members.join(" ") : "",
+          ...(followsCitation && { class: "node-citation--side-by-side" }),
         },
         { citationNumber: number, citationGroup },
       );
@@ -619,7 +622,22 @@ const leadSpacesKey = new PluginKey<{ numbers: Numbers | undefined; set: Decorat
 function leadSpacesPlugin(): Plugin {
   const of = (state: EditorState) => {
     const numbers = numbersKey.getState(state);
-    const spaces = (numbers?.citations ?? []).flatMap(({ pos }) => leadSpace(state.doc, pos));
+    const citations = numbers?.citations ?? [];
+    const spaces: Decoration[] = [];
+    for (let place = 0; place < citations.length; place++) {
+      const each = citations[place];
+      if (!each) continue;
+      const previous = place > 0 ? citations[place - 1] : undefined;
+      if (previous !== undefined && sideBySide(state.doc, previous.pos, each.pos)) {
+        if (each.pos > previous.pos + 1) {
+          spaces.push(
+            Decoration.inline(previous.pos + 1, each.pos, { class: "citation-gap-space" }),
+          );
+        }
+        continue;
+      }
+      spaces.push(...leadSpace(state.doc, each.pos));
+    }
     return { numbers, set: DecorationSet.create(state.doc, spaces) };
   };
   return new Plugin({

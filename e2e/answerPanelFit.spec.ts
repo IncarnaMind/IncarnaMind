@@ -307,10 +307,10 @@ for (const { width, height } of SIZES) {
         await deleteShownMind(window, tabs);
       });
 
-      await test.step("twelve Citations in a row wrap and stay in the Answer", async () => {
+      await test.step("twelve identical Citations of one source in a row collapse to one and stay in the Answer", async () => {
         const answer = await askInAssistant(window, asked.row);
         const chips = answer.getByTestId("citation-chip");
-        await expect(chips).toHaveCount(12);
+        await expect(chips).toHaveCount(1);
         expect(await reachesPast(answer)).toEqual({ past: [], threadScrollsSideways: false });
         for (const chip of await chips.all())
           await expect(chip.locator(".citation-marker-icon")).toBeVisible();

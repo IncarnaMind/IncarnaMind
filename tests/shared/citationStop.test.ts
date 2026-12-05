@@ -1,8 +1,13 @@
 import { describe, expect, test } from "vitest";
-import { CITATION_NODE } from "../../src/core/api";
+import { CITATION_NODE, type CitationCheck, type CitationLocation } from "../../src/core/api";
 import type { NodeJSON } from "../../src/shared/blockJson";
-import { citationBackstep, citationsBeforeTheStop } from "../../src/shared/citationStop";
-import { INLINE_NODE } from "../../src/shared/sentences";
+import {
+  citationBackstep,
+  citationsBeforeTheStop,
+  citedAttributesCover,
+  placeCitationsInBlocks,
+} from "../../src/shared/citationStop";
+import { comparableSentence, INLINE_NODE, sentenceSpans } from "../../src/shared/sentences";
 
 const cite = (id: string): NodeJSON => ({ type: CITATION_NODE, attrs: { id } });
 const text = (words: string, marks?: NodeJSON["marks"]): NodeJSON => ({
@@ -159,14 +164,16 @@ describe("Citations after a sentence's stop", () => {
       ),
     ).toBe("Revenue rose [a] and costs fell.");
 
-    // Past the stop, a repeat of any Citation of the sentence goes, a new one too; before it, two new ones stay.
+    // Past or before the stop, a repeat among new Citations goes (keeping the earlier one).
     const afterStop = citationsBeforeTheStop(
       [text("Revenue rose "), added("a"), text(". "), added("a")],
       { repeats, moves },
     );
     expect(read(afterStop.content)).toBe("Revenue rose [a].");
     const twice = [text("Revenue rose "), added("a"), added("a"), text(".")];
-    expect(citationsBeforeTheStop(twice, { repeats, moves }).content).toEqual(twice);
+    const placedTwice = citationsBeforeTheStop(twice, { repeats, moves });
+    expect(read(placedTwice.content)).toBe("Revenue rose [a].");
+    expect(placedTwice.dropped).toHaveLength(1);
 
     // The Note's own Citations stand where they are, repeats or not.
     const own = [text("Revenue rose "), cite("a"), text(" and costs fell "), cite("a"), text(".")];
@@ -185,5 +192,790 @@ describe("Citations after a sentence's stop", () => {
 
     const code = [text("x = 1.", [{ type: "code" }]), text(" "), cite("a")];
     expect(citationsBeforeTheStop(code).content).toEqual(code);
+  });
+
+  // protects=closing quotes and brackets after chips after a stop still let the chips move before the stop while keeping the closing marks in place; fails_when=a closing parenthesis or quotation mark after a Citation prevents moving it before the stop or leaves stray spaces.
+  test("closing quotes and brackets after chips after the stop", () => {
+    expect(place(text("(Revenue rose. "), cite("a"), text(")"))).toBe("(Revenue rose[a].)");
+    expect(place(text("(Revenue rose. "), cite("a"), text(" "), cite("b"), text(" )"))).toBe(
+      "(Revenue rose[a][b].)",
+    );
+    expect(place(text("He said “Revenue rose. "), cite("a"), text("”"))).toBe(
+      "He said “Revenue rose[a].”",
+    );
+    expect(place(text("「收入增长了。"), cite("a"), text("」"))).toBe("「收入增长了[a]。」");
+    expect(place(text("（收入增长了。"), cite("a"), text(" "), cite("b"), text("）"))).toBe(
+      "（收入增长了[a][b]。）",
+    );
+    expect(place(text("(Revenue rose "), cite("a"), text(".)"))).toBe("(Revenue rose [a].)");
+    expect(place(text("Revenue rose (see Note "), cite("a"), text(")."))).toBe(
+      "Revenue rose (see Note [a]).",
+    );
+    expect(citationBackstep(`(Revenue rose. ${INLINE_NODE})`)).toBe(4);
+    expect(citationBackstep(`He said “Revenue rose. ${INLINE_NODE}”`)).toBe(4);
+  });
+
+  // protects=two distinct quotes from the same Document and page are never merged/dropped, while a Citation strictly covered by another in the sentence (same Document, same/wider place, same/wider quote, matching check state or pending covered by settled, never dropping warning states or extra unsure/verdict/verdictDocuments) drops before or after the stop; fails_when=same-page distinct quotes are deleted, partial overlap drops a quote, a warning-state or unsure/verdict-carrying Citation is dropped, or a narrower quote drops a wider one.
+  test("strict coverage deduplication respects distinct quotes, wider quotes, and check state", () => {
+    const attr = (
+      overrides: Partial<{
+        documentId: string;
+        contentHash: string | null;
+        pageFrom: number | null;
+        pageTo: number | null;
+        location: CitationLocation | null;
+        quote: string;
+        check: CitationCheck;
+        unsure: string[];
+        verdict: string | null;
+        verdictDocuments: string[];
+      }> = {},
+    ): NodeJSON => ({
+      type: CITATION_NODE,
+      attrs: {
+        documentId: "doc-1",
+        contentHash: "hash-1",
+        pageFrom: 3,
+        pageTo: 3,
+        quote: "Revenue rose in May",
+        check: "found",
+        ...overrides,
+      },
+    });
+
+    // Two distinct quotes from the same Document and page: both kept (same footnote number).
+    const q1 = attr({ quote: "Revenue rose 12% in Q1" });
+    const q2 = attr({ quote: "Costs fell 5% in Q2" });
+    expect(citedAttributesCover(q1.attrs, q2.attrs)).toBe(false);
+    expect(citedAttributesCover(q2.attrs, q1.attrs)).toBe(false);
+    const samePage = placeCitationsInBlocks([
+      { type: "paragraph", content: [text("Results improved "), q1, text(". "), q2] },
+    ]);
+    expect(samePage.dropped).toHaveLength(0);
+    expect(
+      samePage.blocks[0]?.content
+        ?.filter((n) => n.type === CITATION_NODE)
+        .map((n) => n.attrs?.quote),
+    ).toEqual(["Revenue rose 12% in Q1", "Costs fell 5% in Q2"]);
+
+    // Partially overlapping quotes where neither strictly contains the other: both kept.
+    const left = attr({ quote: "Revenue rose in Q1 due to ferries" });
+    const right = attr({ quote: "in Q1 due to ferries and freight vans" });
+    expect(citedAttributesCover(left.attrs, right.attrs)).toBe(false);
+    expect(citedAttributesCover(right.attrs, left.attrs)).toBe(false);
+    const partial = placeCitationsInBlocks([
+      { type: "paragraph", content: [text("Volume grew "), left, text(" "), right, text(".")] },
+    ]);
+    expect(partial.dropped).toHaveLength(0);
+
+    // Narrower quote before wider quote (even when wider starts after the stop): keep wider!
+    const narrow = attr({ quote: "Revenue rose" });
+    const wide = attr({ quote: "Revenue rose in May after the new ramp opened" });
+    expect(citedAttributesCover(wide.attrs, narrow.attrs)).toBe(true);
+    expect(citedAttributesCover(narrow.attrs, wide.attrs)).toBe(false);
+    const keepWider = placeCitationsInBlocks([
+      { type: "paragraph", content: [text("Growth accelerated "), narrow, text(". "), wide] },
+    ]);
+    expect(keepWider.dropped).toHaveLength(1);
+    expect(
+      keepWider.blocks[0]?.content
+        ?.filter((n) => n.type === CITATION_NODE)
+        .map((n) => n.attrs?.quote),
+    ).toEqual(["Revenue rose in May after the new ramp opened"]);
+
+    // Identical quotes before the stop: keep earlier, drop later.
+    const dup1 = attr({ quote: "Revenue rose in May." });
+    const dup2 = attr({ quote: "Revenue rose in May" });
+    const beforeStopDup = placeCitationsInBlocks([
+      { type: "paragraph", content: [text("Growth "), dup1, text(" "), dup2, text(".")] },
+    ]);
+    expect(beforeStopDup.dropped).toHaveLength(1);
+    expect(
+      beforeStopDup.blocks[0]?.content
+        ?.filter((n) => n.type === CITATION_NODE)
+        .map((n) => n.attrs?.quote),
+    ).toEqual(["Revenue rose in May."]);
+
+    // Check state: pending (checking / not-checked) never drops settled (found); warning states
+    // (not-found, unsupported, contradicted, cant-check) are NEVER dropped by any cover.
+    const foundNarrow = attr({ quote: "Revenue rose", check: "found" });
+    const notFoundWide = attr({ quote: "Revenue rose in May", check: "not-found" });
+    const checkingWide = attr({ quote: "Revenue rose in May", check: "checking" });
+    expect(citedAttributesCover(notFoundWide.attrs, foundNarrow.attrs)).toBe(false);
+    expect(citedAttributesCover(checkingWide.attrs, foundNarrow.attrs)).toBe(false);
+    const keepBoth = placeCitationsInBlocks([
+      {
+        type: "paragraph",
+        content: [text("Growth "), foundNarrow, text(". "), notFoundWide],
+      },
+    ]);
+    expect(keepBoth.dropped).toHaveLength(0);
+
+    // [a found "x"][b contradicted "x"] keeps b (and a), in both orders.
+    const foundX = attr({ quote: "x", check: "found" });
+    const contradictedX = attr({ quote: "x", check: "contradicted" });
+    expect(citedAttributesCover(foundX.attrs, contradictedX.attrs)).toBe(false);
+    expect(citedAttributesCover(contradictedX.attrs, foundX.attrs)).toBe(false);
+    for (const pair of [
+      [foundX, contradictedX],
+      [contradictedX, foundX],
+    ] as const) {
+      const placed = placeCitationsInBlocks([
+        { type: "paragraph", content: [text("Claim "), pair[0], text(" "), pair[1], text(".")] },
+      ]);
+      expect(placed.dropped).toHaveLength(0);
+      expect(
+        placed.blocks[0]?.content
+          ?.filter((n) => n.type === CITATION_NODE)
+          .map((n) => n.attrs?.check),
+      ).toEqual(pair.map((n) => n.attrs?.check));
+    }
+
+    // [a found "x y z"][b not-found "y"] keeps b (and a), in both orders, and same for
+    // unsupported and cant-check.
+    const foundWide = attr({ quote: "x y z", check: "found" });
+    for (const warningState of [
+      "not-found",
+      "unsupported",
+      "contradicted",
+      "cant-check",
+    ] as const) {
+      const warnNarrow = attr({ quote: "y", check: warningState });
+      expect(citedAttributesCover(foundWide.attrs, warnNarrow.attrs)).toBe(false);
+      const placed = placeCitationsInBlocks([
+        {
+          type: "paragraph",
+          content: [text("Claim "), foundWide, text(". "), warnNarrow],
+        },
+      ]);
+      expect(placed.dropped).toHaveLength(0);
+      expect(
+        placed.blocks[0]?.content
+          ?.filter((n) => n.type === CITATION_NODE)
+          .map((n) => n.attrs?.check),
+      ).toEqual(["found", warningState]);
+    }
+
+    // Both found, but b carries unsure words, verdict, or verdictDocuments the cover does not:
+    // b is never dropped.
+    const foundPlain = attr({ quote: "x", check: "found" });
+    const foundUnsure = attr({ quote: "x", check: "found", unsure: ["ten"] });
+    expect(citedAttributesCover(foundPlain.attrs, foundUnsure.attrs)).toBe(false);
+    const keepUnsure = placeCitationsInBlocks([
+      {
+        type: "paragraph",
+        content: [text("Claim "), foundPlain, text(" "), foundUnsure, text(".")],
+      },
+    ]);
+    expect(
+      keepUnsure.blocks[0]?.content
+        ?.filter((n) => n.type === CITATION_NODE)
+        .map((n) => n.attrs?.unsure),
+    ).toEqual([["ten"]]);
+
+    const foundVerdict = attr({ quote: "x", check: "found", verdict: "The plan says 8%." });
+    expect(citedAttributesCover(foundPlain.attrs, foundVerdict.attrs)).toBe(false);
+    const foundVerdictDocs1 = attr({
+      quote: "x",
+      check: "found",
+      verdict: "Supported.",
+      verdictDocuments: ["doc-1"],
+    });
+    const foundVerdictDocs2 = attr({
+      quote: "x",
+      check: "found",
+      verdict: "Supported.",
+      verdictDocuments: ["doc-1", "doc-2"],
+    });
+    expect(citedAttributesCover(foundVerdictDocs1.attrs, foundVerdictDocs2.attrs)).toBe(false);
+    expect(citedAttributesCover(foundVerdictDocs2.attrs, foundVerdictDocs1.attrs)).toBe(true);
+
+    // Pending repeat (checking or not-checked) covered by a settled Citation drops in both orders.
+    for (const pendingState of ["checking", "not-checked"] as const) {
+      const pending = attr({ quote: "Revenue rose", check: pendingState });
+      const settled = attr({ quote: "Revenue rose", check: "found" });
+      expect(citedAttributesCover(settled.attrs, pending.attrs)).toBe(true);
+      expect(citedAttributesCover(pending.attrs, settled.attrs)).toBe(false);
+      for (const pair of [
+        [pending, settled],
+        [settled, pending],
+      ] as const) {
+        const dropPending = placeCitationsInBlocks([
+          { type: "paragraph", content: [text("Growth "), pair[0], text(". "), pair[1]] },
+        ]);
+        expect(dropPending.dropped).toHaveLength(1);
+        expect(
+          dropPending.blocks[0]?.content
+            ?.filter((n) => n.type === CITATION_NODE)
+            .map((n) => n.attrs?.check),
+        ).toEqual(["found"]);
+      }
+    }
+
+    // Pass 1 (Note's own Citation covering a non-own Citation) uses the exact same rule:
+    // own found keeps non-own warning/unsure, own checking keeps non-own found, own found drops
+    // non-own found or pending.
+    const ownFound = attr({ quote: "Revenue rose", check: "found" });
+    const ownChecking = attr({ quote: "Revenue rose", check: "checking" });
+    const nonOwnContradicted = attr({ quote: "Revenue rose", check: "contradicted" });
+    const nonOwnUnsure = attr({ quote: "Revenue rose", check: "found", unsure: ["ten"] });
+    const nonOwnPending = attr({ quote: "Revenue rose", check: "not-checked" });
+    const nonOwnFound = attr({ quote: "Revenue rose", check: "found" });
+    const pass1Warn = placeCitationsInBlocks(
+      [
+        {
+          type: "paragraph",
+          content: [
+            text("Growth "),
+            ownFound,
+            text(". "),
+            nonOwnContradicted,
+            text(" "),
+            nonOwnUnsure,
+          ],
+        },
+      ],
+      { own: (node) => node === ownFound },
+    );
+    expect(pass1Warn.dropped).toHaveLength(0);
+    const pass1PendingOwn = placeCitationsInBlocks(
+      [{ type: "paragraph", content: [text("Growth "), ownChecking, text(". "), nonOwnFound] }],
+      { own: (node) => node === ownChecking },
+    );
+    expect(pass1PendingOwn.dropped).toHaveLength(0);
+    const pass1DropsPending = placeCitationsInBlocks(
+      [{ type: "paragraph", content: [text("Growth "), ownFound, text(". "), nonOwnPending] }],
+      { own: (node) => node === ownFound },
+    );
+    expect(pass1DropsPending.dropped).toHaveLength(1);
+
+    // Word boundary protection (Latin) and CJK substring coverage.
+    expect(
+      citedAttributesCover(attr({ quote: "category growth" }).attrs, attr({ quote: "cat" }).attrs),
+    ).toBe(false);
+    expect(
+      citedAttributesCover(
+        attr({ quote: "五月收入增长了，六月成本下降了" }).attrs,
+        attr({ quote: "五月收入增长了" }).attrs,
+      ),
+    ).toBe(true);
+
+    // Wider page range covers narrower on same version; a byte-for-byte copy (matching
+    // contentHash) covers the same quote, while a different contentHash or unversioned over
+    // versioned does not cover.
+    expect(
+      citedAttributesCover(
+        attr({ pageFrom: 3, pageTo: 4 }).attrs,
+        attr({ pageFrom: 3, pageTo: 3 }).attrs,
+      ),
+    ).toBe(true);
+    expect(
+      citedAttributesCover(
+        attr({ pageFrom: 3, pageTo: 3 }).attrs,
+        attr({ pageFrom: 3, pageTo: 4 }).attrs,
+      ),
+    ).toBe(false);
+    expect(
+      citedAttributesCover(
+        attr({ contentHash: "hash-2" }).attrs,
+        attr({ contentHash: "hash-1" }).attrs,
+      ),
+    ).toBe(false);
+    expect(
+      citedAttributesCover(
+        attr({ documentId: "doc-2", contentHash: "hash-1" }).attrs,
+        attr({ documentId: "doc-1", contentHash: "hash-1" }).attrs,
+      ),
+    ).toBe(true);
+    expect(
+      citedAttributesCover(
+        attr({ documentId: "doc-2", contentHash: "hash-2" }).attrs,
+        attr({ documentId: "doc-1", contentHash: "hash-1" }).attrs,
+      ),
+    ).toBe(false);
+    expect(
+      citedAttributesCover(
+        attr({ contentHash: null }).attrs,
+        attr({ contentHash: "hash-1" }).attrs,
+      ),
+    ).toBe(false);
+    // A legacy pre-Location (whole-Document) Citation covers a specific paragraph Location in the
+    // same file, while the narrower paragraph Location does not drop the whole-Document one.
+    expect(
+      citedAttributesCover(
+        attr({ pageFrom: null, pageTo: null, location: null }).attrs,
+        attr({
+          pageFrom: null,
+          pageTo: null,
+          location: { kind: "section", heading: null, paragraphs: { from: 1, to: 1 } },
+        }).attrs,
+      ),
+    ).toBe(true);
+    expect(
+      citedAttributesCover(
+        attr({
+          pageFrom: null,
+          pageTo: null,
+          location: { kind: "section", heading: null, paragraphs: { from: 1, to: 1 } },
+        }).attrs,
+        attr({ pageFrom: null, pageTo: null, location: null }).attrs,
+      ),
+    ).toBe(false);
+
+    // Distinct non-page Locations (e.g. transcript timestamps, speakers, sections, sheets) never
+    // drop each other, while exact or wider matching Locations still cover narrower ones.
+    expect(
+      citedAttributesCover(
+        attr({
+          pageFrom: null,
+          pageTo: null,
+          location: { kind: "time", from: 10_000, to: 12_000 },
+        }).attrs,
+        attr({
+          pageFrom: null,
+          pageTo: null,
+          location: { kind: "time", from: 40_000, to: 42_000 },
+        }).attrs,
+      ),
+    ).toBe(false);
+    expect(
+      citedAttributesCover(
+        attr({
+          pageFrom: null,
+          pageTo: null,
+          location: { kind: "time", from: 10_000, to: 15_000, speaker: "Alex" },
+        }).attrs,
+        attr({
+          pageFrom: null,
+          pageTo: null,
+          location: { kind: "time", from: 11_000, to: 12_000, speaker: "Alex" },
+        }).attrs,
+      ),
+    ).toBe(true);
+    expect(
+      citedAttributesCover(
+        attr({
+          pageFrom: null,
+          pageTo: null,
+          location: { kind: "time", from: 10_000, to: 12_000, speaker: "Alex" },
+        }).attrs,
+        attr({
+          pageFrom: null,
+          pageTo: null,
+          location: { kind: "time", from: 10_000, to: 12_000, speaker: "Sam" },
+        }).attrs,
+      ),
+    ).toBe(false);
+    expect(
+      citedAttributesCover(
+        attr({
+          pageFrom: null,
+          pageTo: null,
+          location: { kind: "rows", sheet: "Revenue", from: 10, to: 12 },
+        }).attrs,
+        attr({
+          pageFrom: null,
+          pageTo: null,
+          location: { kind: "rows", sheet: "Costs", from: 10, to: 12 },
+        }).attrs,
+      ),
+    ).toBe(false);
+    expect(
+      citedAttributesCover(
+        attr({
+          pageFrom: null,
+          pageTo: null,
+          location: { kind: "section", heading: "Overview" },
+        }).attrs,
+        attr({
+          pageFrom: null,
+          pageTo: null,
+          location: { kind: "section", heading: "Risks" },
+        }).attrs,
+      ),
+    ).toBe(false);
+  });
+
+  test("closes horizontal space before curly closing quotes and never drops across a hard break", () => {
+    const a: NodeJSON = {
+      type: CITATION_NODE,
+      attrs: {
+        documentId: "doc-1",
+        contentHash: "hash-1",
+        pageFrom: 1,
+        pageTo: 1,
+        quote: "Exact quote",
+        check: "found",
+      },
+    };
+    const show = (content: readonly NodeJSON[]) =>
+      content
+        .map((node) =>
+          node.type === "text"
+            ? node.text
+            : node.type === "hardBreak"
+              ? "\n"
+              : `[${String(node.attrs?.documentId)}]`,
+        )
+        .join("");
+    const quoted = placeCitationsInBlocks([
+      {
+        type: "paragraph",
+        content: [text("He wrote “yes "), a, text(" ”."), text(" 她说「对 "), a, text(" 」。")],
+      },
+    ]).blocks[0]?.content;
+    expect(show(quoted ?? [])).toBe("He wrote “yes [doc-1]”. 她说「对 [doc-1]」。");
+
+    const broken = placeCitationsInBlocks([
+      {
+        type: "paragraph",
+        content: [
+          text("First line "),
+          a,
+          text("."),
+          { type: "hardBreak" },
+          a,
+          text(" Second line."),
+        ],
+      },
+    ]);
+    expect(broken.dropped).toHaveLength(0);
+    expect(show(broken.blocks[0]?.content ?? [])).toBe("First line [doc-1].\n[doc-1] Second line.");
+  });
+
+  // protects=tidying a Block preserves the Check's exact per-sentence Citation set (same sentences, every before-Citation present or strictly covered in that exact sentence) while placing every Citation before its stop with no stray gaps; fails_when=a Citation drifts into another sentence or a sentence loses an uncovered Citation.
+  test("Check per-sentence Citation set is unchanged before and after tidying across cases", () => {
+    const mk = (quote: string, page = 1, doc = "doc-1"): NodeJSON => ({
+      type: CITATION_NODE,
+      attrs: {
+        documentId: doc,
+        contentHash: `${doc}-v1`,
+        pageFrom: page,
+        pageTo: page,
+        quote,
+        check: "found",
+      },
+    });
+    const identityOf = (node: NodeJSON) =>
+      JSON.stringify([
+        node.attrs?.documentId ?? null,
+        node.attrs?.contentHash ?? null,
+        node.attrs?.pageFrom ?? null,
+        node.attrs?.pageTo ?? null,
+        node.attrs?.location ?? null,
+        node.attrs?.quote ?? null,
+      ]);
+    const sentencesWithCitations = (content: readonly NodeJSON[]) => {
+      const nodes: (NodeJSON | null)[] = [];
+      let str = "";
+      for (const node of content) {
+        if (node.type === "text") {
+          for (const ch of node.text ?? "") {
+            nodes.push(null);
+            str += ch;
+          }
+        } else {
+          nodes.push(node);
+          str += node.type === "hardBreak" ? "\n" : INLINE_NODE;
+        }
+      }
+      return sentenceSpans(str).map((span) => ({
+        sentence: comparableSentence(str.slice(span.from, span.to)),
+        citations: nodes
+          .slice(span.from, span.to)
+          .filter((n): n is NodeJSON => n !== null && n.type === CITATION_NODE),
+      }));
+    };
+
+    const a = mk("Freight vans delayed boarding");
+    const b = mk("Ramp opens in 2029", 2);
+    const c = mk("Same page second quote", 1);
+    const wideA = mk("Freight vans delayed boarding on the 07:40 crossing");
+    const cases: readonly { name: string; content: NodeJSON[] }[] = [
+      {
+        name: "after stop with repeat",
+        content: [text("Loading took longer "), a, text(" "), b, text(". "), a, text(" "), c],
+      },
+      {
+        name: "two sentences with after-stop chips",
+        content: [text("Value was $10.  "), a, text(" Costs fell.   "), b, text(" "), c],
+      },
+      {
+        name: "closing parenthesis and quotes after chips",
+        content: [text("(Loading took longer. "), a, text(") He said “done. "), b, text("”")],
+      },
+      {
+        name: "wider quote after stop replaces narrower before stop",
+        content: [text("Loading took longer "), a, text(". "), wideA],
+      },
+      {
+        name: "Chinese two sentences with spaces and repeats",
+        content: [text("装船耗时较长。 "), a, text(" "), a, text("成本下降。 "), b],
+      },
+    ];
+
+    for (const each of cases) {
+      const before = sentencesWithCitations(each.content);
+      const tidied = placeCitationsInBlocks([{ type: "paragraph", content: each.content }])
+        .blocks[0]?.content;
+      expect(tidied, each.name).toBeDefined();
+      const after = sentencesWithCitations(tidied ?? []);
+      expect(after, each.name).toHaveLength(before.length);
+      for (let i = 0; i < before.length; i++) {
+        // Sentence text stays intact (modulo closing paren/quote moving back onto the sentence it
+        // closes and spaces before punctuation collapsed when a Citation moved or dropped).
+        const stripOuter = (s: string) =>
+          s
+            .replace(/^[)）"”’]+|[)）"”’]+$/gu, "")
+            .replace(/\s+([.!?。！？…])/gu, "$1")
+            .trim();
+        expect(stripOuter(after[i]?.sentence ?? ""), `${each.name} sentence ${i} text`).toBe(
+          stripOuter(before[i]?.sentence ?? ""),
+        );
+        const prevCites = before[i]?.citations ?? [];
+        const nextCites = after[i]?.citations ?? [];
+        // Every Citation before tidying is either still in that exact sentence or strictly covered by one in it.
+        for (const prev of prevCites) {
+          expect(
+            nextCites.some((next) => citedAttributesCover(next.attrs, prev.attrs)),
+            `${each.name} sentence ${i}`,
+          ).toBe(true);
+        }
+        // Every Citation after tidying came from that exact sentence before tidying by full identity.
+        for (const next of nextCites) {
+          expect(
+            prevCites.some((prev) => identityOf(prev) === identityOf(next)),
+            `${each.name} sentence ${i}`,
+          ).toBe(true);
+        }
+      }
+    }
+  });
+
+  test("moves after-stop Citations before a sentence starting with a digit, parenthesized number, or percentage while leaving abbreviations alone", () => {
+    const a: NodeJSON = {
+      type: CITATION_NODE,
+      attrs: {
+        documentId: "doc-a",
+        contentHash: "hash-a",
+        pageFrom: 1,
+        pageTo: 1,
+        quote: "Bays lack insulated air-locks.",
+        check: "found",
+      },
+    };
+    const b: NodeJSON = {
+      type: CITATION_NODE,
+      attrs: {
+        documentId: "doc-b",
+        contentHash: "hash-b",
+        pageFrom: 2,
+        pageTo: 2,
+        quote: "Totals reached 2.185 million.",
+        check: "found",
+      },
+    };
+    const show = (nodes: readonly NodeJSON[]) =>
+      nodes
+        .map((node) => (node.type === "text" ? node.text : `[${String(node.attrs?.documentId)}]`))
+        .join("");
+
+    expect(
+      show(
+        placeCitationsInBlocks([
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "Bays lack insulated air-locks. " },
+              a,
+              { type: "text", text: " 46 legacy probes failed." },
+            ],
+          },
+        ]).blocks[0]?.content ?? [],
+      ),
+    ).toBe("Bays lack insulated air-locks[doc-a]. 46 legacy probes failed.");
+
+    expect(
+      show(
+        placeCitationsInBlocks([
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "Totals reached 2.185 million. " },
+              a,
+              { type: "text", text: " " },
+              b,
+              { type: "text", text: " 62 analogue probes failed." },
+            ],
+          },
+        ]).blocks[0]?.content ?? [],
+      ),
+    ).toBe("Totals reached 2.185 million[doc-a][doc-b]. 62 analogue probes failed.");
+
+    expect(
+      show(
+        placeCitationsInBlocks([
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "Buffer zone held. " },
+              a,
+              { type: "text", text: " (14) batches waited. " },
+              b,
+              { type: "text", text: " 94.8% capacity hit." },
+            ],
+          },
+        ]).blocks[0]?.content ?? [],
+      ),
+    ).toBe("Buffer zone held[doc-a]. (14) batches waited[doc-b]. 94.8% capacity hit.");
+
+    // Abbreviations and bare list numbers never falsely move Citations before their dot.
+    expect(
+      show(
+        placeCitationsInBlocks([
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "See p. " },
+              a,
+              { type: "text", text: " 46 for details." },
+            ],
+          },
+        ]).blocks[0]?.content ?? [],
+      ),
+    ).toBe("See p. [doc-a] 46 for details.");
+    expect(
+      show(
+        placeCitationsInBlocks([
+          {
+            type: "paragraph",
+            content: [{ type: "text", text: "1. " }, a, { type: "text", text: " First item." }],
+          },
+        ]).blocks[0]?.content ?? [],
+      ),
+    ).toBe("1. [doc-a] First item.");
+  });
+
+  test("dedupes repeated same Citations in one sentence (stacked and multi-clause) while leaving clause commas untouched", () => {
+    const cite = (quote: string): NodeJSON => ({
+      type: CITATION_NODE,
+      attrs: {
+        documentId: "doc-1",
+        contentHash: "hash-1",
+        pageFrom: 1,
+        pageTo: 1,
+        quote,
+        check: "found",
+      },
+    });
+    const show = (nodes: readonly NodeJSON[]) =>
+      nodes
+        .map((node) => (node.type === "text" ? node.text : `[${String(node.attrs?.quote)}]`))
+        .join("");
+
+    // 32 stacked identical Citations in one sentence collapse to 1.
+    const stacked: NodeJSON[] = [{ type: "text", text: "Loading took longer " }];
+    for (let i = 0; i < 32; i++) {
+      if (i > 0) stacked.push({ type: "text", text: " " });
+      stacked.push(cite("q"));
+    }
+    stacked.push({ type: "text", text: "." });
+    const stackedOut = placeCitationsInBlocks([{ type: "paragraph", content: stacked }]);
+    expect(show(stackedOut.blocks[0]?.content ?? [])).toBe("Loading took longer [q].");
+    expect(stackedOut.dropped).toHaveLength(31);
+
+    // Multi-clause repeat in one sentence keeps the first and keeps the prose comma intact.
+    const multiClause = placeCitationsInBlocks([
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "Recovery took two hours " },
+          cite("q"),
+          { type: "text", text: ", and leads audited paper logs " },
+          cite("q"),
+          { type: "text", text: "." },
+        ],
+      },
+    ]);
+    expect(show(multiClause.blocks[0]?.content ?? [])).toBe(
+      "Recovery took two hours [q], and leads audited paper logs.",
+    );
+
+    // Dropping a covered Citation after a clause comma leaves the clause's own comma untouched.
+    const clauseComma = placeCitationsInBlocks([
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "The harbour reopened " },
+          cite("q"),
+          { type: "text", text: ", " },
+          cite("q"),
+          { type: "text", text: " but the east quay stayed shut." },
+        ],
+      },
+    ]);
+    expect(show(clauseComma.blocks[0]?.content ?? [])).toBe(
+      "The harbour reopened [q], but the east quay stayed shut.",
+    );
+  });
+
+  test("removes spaces between 5 joined same-page distinct-quote Citations and before punctuation, and collapses double spaces before a chip", () => {
+    const quotes = ["q1", "q2", "q3", "q4", "q5"];
+    const chips: NodeJSON[] = quotes.map((quote) => ({
+      type: CITATION_NODE,
+      attrs: {
+        documentId: "doc-1",
+        contentHash: "hash-1",
+        pageFrom: 1,
+        pageTo: 1,
+        quote,
+        check: "found",
+      },
+    }));
+    const show = (nodes: readonly NodeJSON[]) =>
+      nodes
+        .map((node) => (node.type === "text" ? node.text : `[${String(node.attrs?.quote)}]`))
+        .join("");
+
+    const beforeStop = placeCitationsInBlocks([
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "Emergency charges  " },
+          chips[0] as NodeJSON,
+          { type: "text", text: " " },
+          chips[1] as NodeJSON,
+          { type: "text", text: " " },
+          chips[2] as NodeJSON,
+          { type: "text", text: " " },
+          chips[3] as NodeJSON,
+          { type: "text", text: " " },
+          chips[4] as NodeJSON,
+          { type: "text", text: " ." },
+        ],
+      },
+    ]);
+    expect(beforeStop.dropped).toHaveLength(0);
+    expect(show(beforeStop.blocks[0]?.content ?? [])).toBe(
+      "Emergency charges [q1][q2][q3][q4][q5].",
+    );
+
+    const beforeComma = placeCitationsInBlocks([
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "First 26 weeks " },
+          chips[0] as NodeJSON,
+          { type: "text", text: " " },
+          chips[1] as NodeJSON,
+          { type: "text", text: " " },
+          chips[2] as NodeJSON,
+          { type: "text", text: " , plus monthly review." },
+        ],
+      },
+    ]);
+    expect(show(beforeComma.blocks[0]?.content ?? [])).toBe(
+      "First 26 weeks [q1][q2][q3], plus monthly review.",
+    );
   });
 });
