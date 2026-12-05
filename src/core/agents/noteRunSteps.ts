@@ -1,0 +1,144 @@
+import type { OwnAiProgress } from "../adapters";
+import type { AgentToolName, NoteStep } from "../api";
+
+type CallStep = Extract<NoteStep, { kind: "call" }>;
+type ReasoningStep = Extract<NoteStep, { kind: "reasoning" }>;
+type OwnStep = Extract<NoteStep, { kind: "own" }>;
+
+export function createNoteRunSteps() {
+  const calls = new Map<string, { step: CallStep; steps: NoteStep[] }>();
+  const recorded = new WeakSet<CallStep>();
+  const runningOnServer = new WeakSet<CallStep>();
+  const thoughts = new Map<string, ReasoningStep>();
+  const titleOnly = new WeakSet<NoteStep>();
+  const discardCall = (steps: NoteStep[], step: CallStep) => {
+    const at = steps.indexOf(step);
+    if (at !== -1) steps.splice(at, 1);
+    if (step.id !== undefined) calls.delete(step.id);
+  };
+
+  return {
+    discardCall,
+    /** What a call that has told only its title so far says of its row. */
+    titled(step: OwnStep, progress: Extract<OwnAiProgress, { kind: "own" }>) {
+      if (step.going && step.action.kind === "other") titleOnly.add(step);
+      if (progress.state !== "going") delete step.going;
+      if (progress.state === "failed") step.failed = true;
+      if (progress.output !== undefined) step.output = progress.output;
+    },
+    classified(step: NoteStep) {
+      titleOnly.delete(step);
+    },
+    thought(steps: NoteStep[], progress: Extract<OwnAiProgress, { kind: "thinking" }>) {
+      const { id, text, startedAt, completedAt } = progress;
+      if (id === undefined) return;
+      let step = thoughts.get(id);
+      if (!step) {
+        step = { kind: "reasoning", id, text: "", ...(startedAt !== undefined && { startedAt }) };
+        thoughts.set(id, step);
+        steps.push(step);
+      }
+      if (text !== undefined) step.text = text;
+      if (completedAt !== undefined) {
+        step.completedAt ??= completedAt;
+        delete step.going;
+      } else if (step.completedAt === undefined) {
+        step.going = true;
+      }
+    },
+    streamedCall(steps: NoteStep[], id: string, tool: AgentToolName) {
+      let step = calls.get(id)?.step;
+      if (!step) {
+        step = steps.find(
+          (each): each is CallStep =>
+            each.kind === "call" && each.tool === tool && each.id === undefined && !!each.going,
+        ) ?? { kind: "call", tool, summary: "", going: true };
+        if (step.id === undefined && !steps.includes(step)) steps.push(step);
+        step.id = id;
+        calls.set(id, { step, steps });
+      }
+      return step;
+    },
+    startedCall(steps: NoteStep[], tool: AgentToolName) {
+      const preview = steps.find(
+        (step): step is CallStep =>
+          step.kind === "call" && step.tool === tool && !!step.going && !runningOnServer.has(step),
+      );
+      if (preview) {
+        runningOnServer.add(preview);
+        return preview;
+      }
+      const step: CallStep = { kind: "call", tool, summary: "", going: true };
+      runningOnServer.add(step);
+      steps.push(step);
+      return step;
+    },
+    recordedCall(steps: NoteStep[], result: CallStep, started?: CallStep) {
+      const candidates = steps.filter(
+        (step): step is CallStep =>
+          step.kind === "call" && step.tool === result.tool && !recorded.has(step),
+      );
+      const documents = result.documentIds ?? (result.documentId ? [result.documentId] : []);
+      const step =
+        started ??
+        candidates.find(
+          (each) =>
+            documents.length > 0 &&
+            each.documentIds?.length === documents.length &&
+            documents.every((id) => each.documentIds?.includes(id)),
+        ) ??
+        candidates.find((each) => each.summary !== "" && each.summary === result.summary) ??
+        candidates.find((each) => each.summary === "") ??
+        (candidates.length === 1 ? candidates[0] : undefined);
+      if (step) {
+        delete step.documentIds;
+        delete step.readBatch;
+        Object.assign(step, result);
+        delete step.going;
+        recorded.add(step);
+      } else {
+        recorded.add(result);
+        steps.push(result);
+      }
+      return step ?? result;
+    },
+    finishCall(id: string, failed: boolean) {
+      const entry = calls.get(id);
+      if (!entry) return undefined;
+      const { step, steps } = entry;
+      if (!failed && !recorded.has(step)) {
+        if (!runningOnServer.has(step)) {
+          discardCall(steps, step);
+        }
+        return steps;
+      }
+      if (failed && step.done === undefined) step.done = false;
+      delete step.going;
+      return steps;
+    },
+    hasRecordedCall(steps: readonly NoteStep[], tool: AgentToolName) {
+      return steps.some((step) => step.kind === "call" && step.tool === tool && recorded.has(step));
+    },
+    settle(steps: NoteStep[]) {
+      for (const step of [...steps]) {
+        if (step.kind === "call" && step.tool === "hand_over_file" && !recorded.has(step)) {
+          discardCall(steps, step);
+          continue;
+        }
+        // A call known only by its title may never have run.
+        if (step.kind === "own" && step.going && titleOnly.has(step)) {
+          steps.splice(steps.indexOf(step), 1);
+          continue;
+        }
+        if (step.kind === "reasoning" && step.going) {
+          step.completedAt = Date.now();
+          delete step.going;
+        }
+        if ((step.kind === "call" || step.kind === "own") && step.going) {
+          step.stopped = true;
+          delete step.going;
+        }
+      }
+    },
+  };
+}

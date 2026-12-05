@@ -11,7 +11,6 @@ import { formatDateTime } from "../../../../shared/dates";
 import type { MessageKey } from "../../../../shared/i18n";
 import { shortModel } from "../../../../shared/modelName";
 import { mindName } from "../../../../shared/naming";
-import { countUniqueReads } from "../../../../shared/noteRead";
 import { decisionsOn } from "../../../../shared/proposals";
 import { useAiOutputsSubscription } from "../../aiOutputsStore";
 import { writeClipboardText } from "../../clipboard";
@@ -46,16 +45,17 @@ import {
 import { SidebarToggle } from "../SidebarToggle";
 import { ConversationMenu } from "./ConversationMenu";
 import { CopyRequest } from "./CopyRequest";
-import { failedStepsOf, groupNoteSteps, liveReadRun } from "./groupNoteSteps";
+import { failedStepsOf, groupNoteSteps, liveReadRun, showInStepList } from "./groupNoteSteps";
 import { HeldMessage } from "./HeldMessage";
 import { madeStepsOf } from "./madeSteps";
 import { EndAction, FailureLine, failureProblemText, keptLine } from "./NoteAskPill";
+import { ReadLabel } from "./NoteReadLabel";
 import { ASKS_NOTHING, OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
 import { AGENT_DOING, AGENT_STARTED, backgroundWords, doingOf } from "./ownAskWords";
 import { ReadingLine } from "./ReadingLine";
 import { Reply } from "./Reply";
 import { ReplyCheckButton } from "./ReplyCheckButton";
-import { FailedStepsList, GroupedStepsList, ReadLabel, StepLine } from "./StepRows";
+import { FailedStepsList, GroupedStepsList, StepLine } from "./StepRows";
 import { TurnArtifactCards, useTurnArtifactCards } from "./TurnArtifactCards";
 
 type Translate = ReturnType<typeof useT>;
@@ -81,44 +81,12 @@ const workedOf = (trail: NoteTrail) =>
     ? Math.max(1, Math.floor(trail.workedMs / 1000))
     : secondsOf(trail, trail.waitedMs);
 
-/** The steps folded to one line after the reply (#3940): how long the request worked. */
-const foldedOf = (seconds: number, t: Translate): string => t("noteColumn.worked", { seconds });
+/** The steps folded to one line once the request ends (#3940): how long it worked, or ran to Stop. */
+const foldedOf = (seconds: number, stopped: boolean, t: Translate): string =>
+  t(stopped ? "noteColumn.stoppedAfter" : "noteColumn.worked", { seconds });
 
 /** Whether a step is one the AI took with a tool of its own and didn't ask about. */
 export const unasked = (step: NoteStep) => step.kind === "own" && step.by === undefined;
-
-/** What a stopped run had done: what it read, as one line. */
-function stoppedOf(steps: readonly NoteStep[], t: Translate): string {
-  const what = readOf(steps, t);
-  return what ? t("noteColumn.stopped", { what }) : t("noteColumn.stopped.nothing");
-}
-
-/** What a run read, in words: the Note and the Documents; null when it read none. */
-function readOf(steps: readonly NoteStep[], t: Translate): string | null {
-  const mind = steps.find(
-    (step) => step.kind === "call" && step.tool === "read_mind" && step.done !== false,
-  );
-  const reads = steps.filter(
-    (step): step is Extract<NoteStep, { kind: "call" }> =>
-      step.kind === "call" && step.tool === "read_passages" && step.done !== false,
-  );
-  const count = countUniqueReads(reads);
-  const only =
-    count === 1
-      ? (reads
-          .map((step) => (step.readBatch ? (step.readBatch.names[0] ?? "") : step.summary.trim()))
-          .find((name) => name !== "") ?? null)
-      : null;
-  const named = mind?.kind === "call" && mind.summary.trim() !== "" ? mind.summary : null;
-  if (named && count > 1) return t("noteColumn.what.mindAnd", { mind: named, count });
-  if (named && only) return t("noteColumn.what.mindAndOne", { mind: named, document: only });
-  if (named && count === 1) return t("noteColumn.what.mindAndOneDoc", { mind: named });
-  if (named) return t("noteColumn.what.mind", { mind: named });
-  if (count > 1) return t("noteColumn.what.docs", { count });
-  if (only) return t("noteColumn.what.doc", { document: only });
-  if (count === 1) return t("noteColumn.what.oneDoc");
-  return null;
-}
 
 /**
  * The Note's conversation, opened as the window's column beside the tab groups (#3677, #3759):
@@ -519,6 +487,7 @@ function Turn({
   const language = useLanguage();
   const minds = useAppStore((state) => state.minds);
   const [open, setOpen] = useState(false);
+  const [liveOpen, setLiveOpen] = useState(true);
   const [putting, setPutting] = useState(false);
   const state =
     turn.outcome === "unsent"
@@ -536,7 +505,7 @@ function Turn({
   const hasPersistedSteps = steps.length > 0;
   // In-between AI messages are not steps in the finished step list (#3918).
   const finishedSteps = steps.filter((step) => step.kind !== "said");
-  const groupedFinished = groupNoteSteps(steps);
+  const groupedFinished = useMemo(() => (finished ? groupNoteSteps(steps) : []), [finished, steps]);
   const failedSteps = failedStepsOf(finishedSteps);
   const failedCallSteps = failedSteps.filter((step) => step.kind === "call");
   const made = madeStepsOf(finishedSteps);
@@ -551,10 +520,6 @@ function Turn({
   const replyMindId = liveTurnMind ? liveTurnMind.id : mindId;
   const turnNoteTitle =
     (liveTurnMind && mindName(liveTurnMind)) || turn.mindTitle || t("mind.untitled");
-  // A step that didn't run for the stop already says it stopped: the line goes, unless it says
-  // what the run had read.
-  const stopSaid =
-    steps.some((step) => step.kind === "own" && step.by === "stopped") && readOf(steps, t) === null;
   if (state === "held" && conversationId !== null) {
     return (
       <div
@@ -678,10 +643,13 @@ function Turn({
           trail={trail}
           steps={steps}
           first={first}
+          open={liveOpen}
+          setOpen={setLiveOpen}
           question={questions[0]}
           agent={agent}
         />
-      ) : state === "landed" && (workedSeconds !== null || groupedFinished.length > 0) ? (
+      ) : (state === "landed" || state === "stopped") &&
+        (workedSeconds !== null || groupedFinished.length > 0) ? (
         <div className="note-column-steps">
           {groupedFinished.length > 0 ? (
             <>
@@ -692,7 +660,9 @@ function Turn({
                 onClick={() => setOpen((was) => !was)}
                 className="answer-steps-line note-column-fold"
               >
-                <span className="answer-steps-text">{foldedOf(workedSeconds ?? 1, t)}</span>
+                <span className="answer-steps-text">
+                  {foldedOf(workedSeconds ?? 1, state === "stopped", t)}
+                </span>
                 <ChevronRightLineIcon
                   className={`answer-steps-icon ${open ? "rotate-90" : ""}`}
                   aria-hidden="true"
@@ -706,12 +676,14 @@ function Turn({
             </>
           ) : (
             <span className="answer-steps-line note-column-fold">
-              <span className="answer-steps-text">{foldedOf(workedSeconds ?? 1, t)}</span>
+              <span className="answer-steps-text">
+                {foldedOf(workedSeconds ?? 1, state === "stopped", t)}
+              </span>
             </span>
           )}
         </div>
       ) : null}
-      {(state === "stopped" || state === "failed") &&
+      {state === "failed" &&
         (trail || hasPersistedSteps) &&
         steps.some((step) => step.kind === "own") && (
           <ol data-testid="note-column-own-steps" className="note-column-list">
@@ -725,9 +697,9 @@ function Turn({
               ))}
           </ol>
         )}
-      {(state === "stopped" || state === "failed") &&
-        (trail || hasPersistedSteps) &&
-        failedCallSteps.length > 0 && <FailedStepsList steps={failedCallSteps} />}
+      {state === "failed" && (trail || hasPersistedSteps) && failedCallSteps.length > 0 && (
+        <FailedStepsList steps={failedCallSteps} />
+      )}
       {(state === "stopped" || state === "failed") && !showReply && cardsNode}
       {/* Single reply slot preserved across working -> landed so streamed text never remounts or jumps. */}
       {showReply && (
@@ -820,7 +792,6 @@ function Turn({
         />
       )}
       {state === "stopped" &&
-        !stopSaid &&
         (turn.closed.length > 0 && !trail && !hasPersistedSteps ? (
           <ol data-testid="note-column-interrupted" className="note-column-list own-closed">
             {turn.closed.map((action, index) => (
@@ -848,7 +819,7 @@ function Turn({
           </ol>
         ) : (
           <p data-testid="note-column-interrupted" className="note-column-interrupted">
-            {trail || hasPersistedSteps ? stoppedOf(steps, t) : t("noteAsk.stopped")}
+            {t("noteAsk.stopped")}
           </p>
         ))}
       {state === "stopped" && !showReply && <ReadingLine reading={reading} />}
@@ -1042,25 +1013,28 @@ function NotSent({
 
 /**
  * While the AI works, one non-wrapping line of the step under way, the time so far, and a chevron
- * (#3940); pressing the line opens the grouped steps so far, closed at the start of every request.
+ * (#3940); pressing the line folds or opens the grouped steps so far.
  * While the AI's question waits, the waiting line takes its place (#3653).
  */
 function LiveSteps({
   trail,
   steps,
   first,
+  open,
+  setOpen,
   question,
   agent,
 }: {
   trail: NoteTrail;
   steps: readonly NoteStep[];
   first: boolean;
+  open: boolean;
+  setOpen(open: boolean): void;
   question: NoteQuestion | undefined;
   agent: string;
 }) {
   const t = useT();
   const announce = useAnnounce(question, agent);
-  const [open, setOpen] = useState(false);
   const [, tick] = useState(0);
   useEffect(() => {
     const timer = setInterval(() => tick((n) => n + 1), 1000);
@@ -1068,13 +1042,16 @@ function LiveSteps({
   }, []);
   const last = steps.at(-1) ?? null;
   // A step of its own that waits on the question is listed only once it is answered.
-  const shown =
-    question && last?.kind === "own" && last.by === undefined ? steps.slice(0, -1) : steps;
-  const grouped = groupNoteSteps(shown);
-  const canOpen = grouped.length > 0;
+  const hidesQuestion = question !== undefined && last?.kind === "own" && last.by === undefined;
+  const shown = useMemo(() => (hidesQuestion ? steps.slice(0, -1) : steps), [hidesQuestion, steps]);
+  const grouped = useMemo(() => (open ? groupNoteSteps(shown) : []), [open, shown]);
+  const canOpen = open ? grouped.length > 0 : shown.some(showInStepList);
   const seconds = secondsOf(trail);
   const timeText = seconds >= 3 ? t("noteAsk.seconds", { count: seconds }) : null;
-  const liveRead = liveReadRun(shown, trail.doing);
+  const liveRead = liveReadRun(
+    shown.filter((step) => step.kind !== "call" || !step.going),
+    trail.doing,
+  );
   const { doing } = trail;
 
   const liveStepLabel = (): ReactNode => {
@@ -1173,7 +1150,7 @@ function LiveSteps({
           type="button"
           data-testid={question ? "own-waiting" : "note-column-live-toggle"}
           aria-expanded={open}
-          onClick={() => setOpen((was) => !was)}
+          onClick={() => setOpen(!open)}
           className={`answer-steps-line note-column-fold note-column-live-line${
             question ? " own-waiting" : ""
           }`}

@@ -2127,6 +2127,201 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(last?.documentsFound).toBe(1);
   });
 
+  // protects=live steps remain on the same rows through completion and Stop; fails_when=partial reasoning or input appears only after the call ends, output creates a second row, or Stop leaves Thinking running
+  it.each(["finish", "stop"] as const)(
+    "streams and settles the Note's steps on %s",
+    async (ending) => {
+      const continueRun = Promise.withResolvers<void>();
+      const continueThinking = Promise.withResolvers<void>();
+      const run = runner(async (agent, request) => {
+        const progress = request.progress;
+        progress?.({ kind: "thinking", id: "first", startedAt: 1000, text: "Reading the" });
+        await continueThinking.promise;
+        if (ending === "stop") {
+          if (!request.signal.aborted) {
+            await new Promise<void>((resolve) => {
+              request.signal.addEventListener("abort", () => resolve(), { once: true });
+            });
+          }
+          progress?.({ kind: "thinking", id: "first", text: "Late text" });
+          return { kind: "failed", reason: "other" };
+        }
+        progress?.({
+          kind: "thinking",
+          id: "first",
+          startedAt: 1000,
+          text: "Reading the report.",
+          completedAt: 3000,
+        });
+        progress?.({ kind: "tool", name: "propose_changes", id: "write" });
+        await continueRun.promise;
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: mindIdOf(request),
+            version: "invalid",
+            changes: [{ paragraph: "end", text: "A long summary" }],
+          },
+        });
+        progress?.({
+          kind: "tool",
+          name: "propose_changes",
+          id: "write",
+          done: true,
+          failed: true,
+        });
+        return { kind: "finished", reply: "I could not write the summary." };
+      });
+      const { core, mindId, turns, ended } = await written(run.adapter);
+      await core.askInNote({ mindId, words: "Summarise this folder" });
+      await expect
+        .poll(() => turns.at(-1)?.steps.at(-1))
+        .toMatchObject({
+          kind: "reasoning",
+          id: "first",
+          text: "Reading the",
+          going: true,
+        });
+      const conversationId = turns.at(-1)?.conversationId;
+      if (!conversationId) throw new Error("The Note's conversation did not begin.");
+      continueThinking.resolve();
+      if (ending === "stop") {
+        await core.stopInNote(conversationId);
+        const stopped = await ended();
+        expect(stopped?.state).toBe("stopped");
+        expect(stopped?.steps).toEqual([
+          {
+            kind: "reasoning",
+            id: "first",
+            text: "Reading the",
+            startedAt: 1000,
+            completedAt: expect.any(Number),
+          },
+        ]);
+        return;
+      }
+      await expect
+        .poll(() => turns.at(-1)?.steps)
+        .toMatchObject([
+          { kind: "reasoning", id: "first", text: "Reading the report.", completedAt: 3000 },
+          { kind: "call", tool: "propose_changes", id: "write", going: true },
+        ]);
+      continueRun.resolve();
+      const landed = await ended();
+      expect(landed?.steps.filter((step) => step.kind === "call")).toEqual([
+        {
+          kind: "call",
+          tool: "propose_changes",
+          id: "write",
+          summary: expect.any(String),
+          done: false,
+          writeProblem: "paragraph",
+        },
+      ]);
+    },
+  );
+
+  // protects=a turn Stop ended reads the same reopened: every step in order with its failed or stopped mark, and a call known only by its title in neither; fails_when=reopening drops a read, a command or a cut-off call, loses a mark, or says a tool was used that may never have run
+  it("keeps every step of a stopped turn, in order, for when the Note is reopened", async () => {
+    const release = Promise.withResolvers<void>();
+    const run = runner(async (agent, request) => {
+      await agent.callTool({ name: "read_mind", arguments: { mindId: mindIdOf(request) } });
+      await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: "no-such-document" },
+      });
+      request.progress?.({
+        kind: "own",
+        id: "command",
+        action: { kind: "command", value: "sleep 60" },
+        state: "going",
+      });
+      request.progress?.({
+        kind: "own",
+        id: "title",
+        action: { kind: "other", value: "Bash" },
+        state: "going",
+        preview: true,
+      });
+      request.progress?.({ kind: "tool", id: "write", name: "propose_changes" });
+      await release.promise;
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, turns, ended } = await written(run.adapter);
+    await core.askInNote({ mindId, words: "Count the crossings" });
+    await expect.poll(() => turns.at(-1)?.steps.length).toBe(5);
+    const conversationId = turns.at(-1)?.conversationId ?? "";
+    await core.stopInNote(conversationId);
+    release.resolve();
+    const stopped = await ended();
+    expect(stopped?.state).toBe("stopped");
+    const marks = (steps: readonly NoteStep[] = []) =>
+      steps.map((step) =>
+        step.kind === "call"
+          ? [step.tool, step.done === false ? "failed" : step.stopped ? "stopped" : "done"]
+          : step.kind === "own"
+            ? [step.action.kind, step.stopped ? "stopped" : "done"]
+            : [step.kind],
+      );
+    const happened = [
+      ["read_mind", "done"],
+      ["read_passages", "failed"],
+      ["command", "stopped"],
+      ["propose_changes", "stopped"],
+    ];
+    expect(marks(stopped?.steps)).toEqual(happened);
+    await expect
+      .poll(async () => marks((await core.noteConversation(conversationId))[0]?.steps))
+      .toEqual(happened);
+  });
+
+  // protects=live previews stay in the open Note without saving their contents; fails_when=the stored steps contain reasoning or a transient field
+  it("stores only the allowed display fields from a finished Note conversation", async () => {
+    const reasoning = "Private reasoning for the current turn.";
+    const output = "Private output from the current Tool.";
+    const run = runner(async (agent, request) => {
+      request.progress?.({ kind: "thinking", id: "thought", text: reasoning });
+      request.progress?.({
+        kind: "own",
+        id: "command",
+        action: { kind: "command", value: "printf demo" },
+        state: "done",
+        output,
+      });
+      request.progress?.({ kind: "tool", id: "read", name: "read_mind" });
+      await agent.callTool({ name: "read_mind", arguments: { mindId: mindIdOf(request) } });
+      request.progress?.({ kind: "tool", id: "pending", name: "list_minds" });
+      return { kind: "finished", reply: "Here is the report." };
+    });
+    const { core, dataDir, mindId, ended } = await written(run.adapter);
+    const started = await core.askInNote({ mindId, words: "Read the Note" });
+    const event = await ended();
+    expect(event?.state).toBe("landed");
+    expect(event?.steps).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: "reasoning", text: reasoning }),
+        expect.objectContaining({ kind: "own", output }),
+        expect.objectContaining({ kind: "call", id: "pending", stopped: true }),
+      ]),
+    );
+    const [saved] = await core.noteConversation(convOf(started));
+    expect(saved?.steps).toEqual(
+      expect.arrayContaining([
+        { kind: "own", action: { kind: "command", value: "" } },
+        expect.objectContaining({ kind: "call", tool: "read_mind", done: true }),
+      ]),
+    );
+    const [record] = queryDatabase<{ steps: string }>(
+      dataDir,
+      "SELECT steps FROM own_ai_turns WHERE id = ?",
+      [saved?.id ?? ""],
+    );
+    expect(record?.steps).toBeDefined();
+    expect(record?.steps).not.toMatch(/"(?:output|id|going|stopped|reasoning)"/);
+    expect(record?.steps).not.toContain(reasoning);
+    expect(record?.steps).not.toContain(output);
+  });
+
   // protects=multi-Document read_passages calls name the Folder or Documents in live doing (never leaking unshared Folders or Documents), count every read Document in documentsFound, and never attach a single documentId/part to a multi-Document step (#3977); fails_when=doing is blank for folderId/documentIds, only the first Document is counted, or multi-Document steps claim one documentId
   it("names folderId and documentIds reads live and counts every read Document", async () => {
     const holds = holdCalls();

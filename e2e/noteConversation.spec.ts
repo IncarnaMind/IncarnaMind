@@ -517,7 +517,23 @@ test("while a run goes with the conversation open upward, its line shows once, i
   }
 });
 
-test("a run stopped after it read says what it read, and still says so after a restart, its steps kept (#4114), in English and Chinese", async () => {
+/** The last turn, stopped: how long it ran over its steps, opened here, and one line that it stopped. */
+async function expectStoppedTurn(window: Page, panel: Locator) {
+  const turn = panel.getByTestId("note-column-turn").last();
+  const toggle = turn.getByTestId("note-column-steps-toggle");
+  await expect(toggle).toHaveText(/^Stopped after \d+s$/);
+  await expect(turn.getByTestId("note-column-interrupted")).toHaveText("Stopped.");
+  await pointAndClick(window, toggle);
+  const list = turn.getByTestId("note-column-steps-list");
+  await expect(list).toContainText("Read “Harbour notes”");
+  await expect(list.getByTestId("note-column-reads-toggle")).toContainText("Read 2 Documents");
+  await setLanguage(window, "zh-CN");
+  await expect(toggle).toHaveText(/^已停止，用时 \d+ 秒$/);
+  await expect(turn.getByTestId("note-column-interrupted")).toHaveText("已停止。");
+  await setLanguage(window, "en");
+}
+
+test("a stopped run shows how long it ran over every step and one line that it stopped, the same after a restart, in English and Chinese", async () => {
   let { app, window } = await launched();
   let mindId = "";
   try {
@@ -534,14 +550,11 @@ test("a run stopped after it read says what it read, and still says so after a r
     await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
     const liveToggle = panel.getByTestId("note-column-live-toggle");
     await expect(liveToggle).toContainText("Thinking", { timeout: 20_000 });
-    await pointAndClick(window, liveToggle);
     await expect(panel.getByTestId("note-column-reads-toggle")).toContainText("Read 2 Documents", {
       timeout: 20_000,
     });
     await pointAndClick(window, group.getByTestId("note-ask-stop"));
-    await expect(panel.getByTestId("note-column-interrupted")).toHaveText(
-      "Stopped. It had read “Harbour notes” and 2 Documents.",
-    );
+    await expectStoppedTurn(window, panel);
   } finally {
     await app.close();
   }
@@ -552,10 +565,7 @@ test("a run stopped after it read says what it read, and still says so after a r
     await open(window, mindId);
     const group = window.locator('[data-testid="tab-group"][data-focused]');
     await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
-    const stopped = group.getByTestId("note-ask-panel").getByTestId("note-column-interrupted");
-    await expect(stopped).toHaveText("Stopped. It had read “Harbour notes” and 2 Documents.");
-    await setLanguage(window, "zh-CN");
-    await expect(stopped).toHaveText("已停止。停止前读了“Harbour notes”和 2 个文档。");
+    await expectStoppedTurn(window, group.getByTestId("note-ask-panel"));
   } finally {
     await app.close();
   }

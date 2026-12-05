@@ -287,7 +287,7 @@ function keepTrail(event: NoteTurnEvent): void {
           mindId: event.mindId,
           state: event.state,
           doing: ended ? (was?.doing ?? null) : event.doing,
-          steps: event.steps.length > 0 || !was ? event.steps : was.steps,
+          steps: event.steps.length === 0 && was?.endedAt ? was.steps : event.steps,
           reply: event.reply,
           citations: event.citations,
           model: event.model ?? was?.model ?? null,

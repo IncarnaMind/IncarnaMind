@@ -219,7 +219,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     });
   };
 
-  // protects=while working, ten Documents including a multi-part long Document show as one line ("Reading 10 Documents"), closed by default, opening on press to one grouped "Read 10 Documents" row that expands to ten distinct names with no percentages, and closing on second press; fails_when=steps render open while working, duplicate a long Document, or show percentages
+  // protects=the live timeline starts open and groups ten Documents into one expandable row; fails_when=steps start closed, duplicate a long Document, or show percentages
   test("shows one working line that opens and closes grouped steps in EN and zh-CN", async () => {
     const turn = makeTurn("turn-1");
     const steps = tenReadSteps();
@@ -249,16 +249,10 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
 
     const toggle = container.querySelector('[data-testid="note-column-live-toggle"]');
     expect(toggle?.textContent).toContain("Reading 10 Documents");
-    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
-    expect(container.querySelector('[data-testid="note-column-steps-list"]')).toBeNull();
+    expect(toggle?.getAttribute("aria-expanded")).toBe("true");
     expect(container.textContent).not.toContain("%");
     expect(container.textContent).not.toContain("it is long");
 
-    // Press opens the steps so far: one "Read 10 Documents" row.
-    await act(async () => {
-      (toggle as HTMLButtonElement | null)?.click();
-    });
-    expect(toggle?.getAttribute("aria-expanded")).toBe("true");
     const readsToggle = container.querySelector('[data-testid="note-column-reads-toggle"]');
     expect(readsToggle?.textContent).toContain("Read 10 Documents");
     expect(container.querySelectorAll('[data-testid="note-column-read-doc"]')).toHaveLength(0);
@@ -275,7 +269,6 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     expect(docs.filter((name) => name === "Long harbour report")).toHaveLength(1);
     expect(container.textContent).not.toContain("%");
 
-    // Second press on the live line closes the steps.
     await act(async () => {
       (toggle as HTMLButtonElement | null)?.click();
     });
@@ -301,8 +294,8 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     ).toContain("读了 10 个文档");
   });
 
-  // protects=every new request starts with its steps closed even when the previous turn was opened, and after a reply lands it shows "Worked for Ns" opening to the same grouped steps; fails_when=a new turn inherits open state or a landed turn shows "only in part"
-  test("starts every new request closed and collapses landed turns to Worked for Ns", async () => {
+  // protects=live steps start open and landed steps start collapsed; fails_when=either turn inherits the other's visibility
+  test("starts new requests open and collapses landed turns to Worked for Ns", async () => {
     const startedAt = "2026-11-29T10:00:00.000Z";
     const endedAt = "2026-11-29T10:00:45.000Z";
     const turn1 = makeTurn("turn-1", { outcome: "landed", reply: "Here is the comparison." });
@@ -351,8 +344,8 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     const landedToggle = container.querySelector('[data-testid="note-column-steps-toggle"]');
     expect(landedToggle?.textContent).toBe("Worked for 45s");
     expect(landedToggle?.textContent).not.toContain("only in part");
+    expect(landedToggle?.getAttribute("aria-expanded")).toBe("false");
 
-    // Open turn 1's landed steps; turn 2 stays closed.
     await act(async () => {
       (landedToggle as HTMLButtonElement | null)?.click();
     });
@@ -360,7 +353,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       container.querySelector('[data-testid="note-column-reads-toggle"]')?.textContent,
     ).toContain("Read 10 Documents");
     const liveToggle = container.querySelector('[data-testid="note-column-live-toggle"]');
-    expect(liveToggle?.getAttribute("aria-expanded")).toBe("false");
+    expect(liveToggle?.getAttribute("aria-expanded")).toBe("true");
     expect(liveToggle?.textContent).toContain("Reading “New file”");
   });
 
@@ -554,7 +547,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     expect(list?.textContent).not.toContain("由 ");
   });
 
-  // protects=a question the AI asks still shows its card by itself alongside the waiting line, and pressing the waiting line opens prior steps; fails_when=the question card disappears or prior steps cannot be opened
+  // protects=the question card stays visible when prior steps are open or closed; fails_when=toggling prior steps also hides the question
   test("shows a waiting question card by itself while keeping prior steps toggleable", async () => {
     const question: NoteQuestion = {
       id: "q-1",
@@ -625,15 +618,105 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     expect(container.querySelector('[data-testid="own-ask-card"]')).not.toBeNull();
     const waiting = container.querySelector('[data-testid="own-waiting"]');
     expect(waiting?.textContent).toContain("Waiting for you");
-    expect(waiting?.getAttribute("aria-expanded")).toBe("false");
-
-    await act(async () => {
-      (waiting as HTMLButtonElement | null)?.click();
-    });
     expect(waiting?.getAttribute("aria-expanded")).toBe("true");
     expect(
       container.querySelector('[data-testid="note-column-reads-toggle"]')?.textContent,
     ).toContain("Read 2 Documents");
+
+    await act(async () => {
+      (waiting as HTMLButtonElement | null)?.click();
+    });
+    expect(waiting?.getAttribute("aria-expanded")).toBe("false");
+    expect(container.querySelector('[data-testid="note-column-steps-list"]')).toBeNull();
+    expect(container.querySelector('[data-testid="own-ask-card"]')).not.toBeNull();
+  });
+
+  // protects=each row carries one mark that also says running, stopped or failed; a row opens only for more than it already says; a step cut off while running is never said to have finished or not run; fails_when=a second status mark returns, a path opens to itself, or a cut-off step reads "Read" or "Didn't run"
+  test("marks each step once, opens only for more, and keeps cut-off steps honest", async () => {
+    const path = "~/Documents/harbour.txt";
+    const steps: NoteStep[] = [
+      { kind: "own", action: { kind: "read", value: path }, output: `${path}\n` },
+      { kind: "own", action: { kind: "read", value: "~/tides.txt" }, output: "High water 06:12" },
+      { kind: "own", action: { kind: "read", value: "~/ferry.txt" }, stopped: true },
+      {
+        kind: "own",
+        action: { kind: "command", value: "sleep 60 && ./count.sh", description: "Count them" },
+        by: "once",
+        stopped: true,
+      },
+      { kind: "own", action: { kind: "command", value: "rm late.md" }, by: "stopped" },
+      { kind: "own", action: { kind: "command", value: "cat ferry.log" }, going: true },
+      {
+        kind: "call",
+        tool: "read_passages",
+        summary: "",
+        readBatch: { names: ["North Pier log"], total: 1 },
+        going: true,
+      },
+      { kind: "call", tool: "propose_changes", summary: "Harbour notes", going: true },
+    ];
+    useNoteTrails.setState({
+      byTurn: {
+        "turn-marks": {
+          conversationId: CONV_ID,
+          mindId: MIND_ID,
+          state: "working",
+          doing: null,
+          steps,
+          model: null,
+          startedAt: "2026-11-29T10:00:00.000Z",
+          endedAt: null,
+          fresh: false,
+          renewed: false,
+          documentsFound: 0,
+          mode: null,
+          askingSince: null,
+          waitedMs: 0,
+          changed: 0,
+        },
+      },
+    });
+    await renderTurns([makeTurn("turn-marks")]);
+
+    const rows = [
+      ...(container.querySelectorAll(
+        '[data-testid="note-column-steps-list"] .note-column-step-row',
+      ) as unknown as Iterable<HTMLElement>),
+    ];
+    const seen = rows.map((row) => {
+      const marks = [...row.querySelectorAll("[data-step-icon]")];
+      expect(marks).toHaveLength(1);
+      return {
+        mark: marks[0]?.getAttribute("data-step-icon"),
+        said: marks[0]?.getAttribute("aria-label") ?? null,
+        words: row.textContent,
+        opens: row.getAttribute("aria-expanded") !== null,
+      };
+    });
+    expect(seen).toEqual([
+      { mark: "read", said: null, words: `Read ${path}`, opens: false },
+      { mark: "read", said: null, words: "Read ~/tides.txt", opens: true },
+      { mark: "stopped", said: "Stopped", words: "Reading ~/ferry.txt", opens: false },
+      { mark: "stopped", said: "Stopped", words: "Count them · allowed once", opens: true },
+      {
+        mark: "stopped",
+        said: "Stopped",
+        words: "Didn’t run a command: stopped before you answered",
+        opens: true,
+      },
+      { mark: "running", said: "Running", words: "Running a command", opens: true },
+      { mark: "running", said: "Running", words: "Reading “North Pier log”", opens: false },
+      { mark: "running", said: "Running", words: "Changing “Harbour notes”", opens: false },
+    ]);
+    // A name cut short in the row stays readable on hover.
+    expect(rows.at(-2)?.getAttribute("title")).toBe("Reading “North Pier log”");
+
+    await act(async () => {
+      setLanguage("zh-CN");
+    });
+    expect(rows.at(-1)?.querySelector("[data-step-icon]")?.getAttribute("aria-label")).toBe(
+      "运行中",
+    );
   });
 
   // protects=command rows display AI-supplied purposes (plain text via visible(), collapsing line breaks, showing direction-changing marks, never rendering markdown/links), put state first when denied or failed, fall back to "Ran a command" when purpose is empty, and keep the "· by" suffix in a non-shrinking span; fails_when=a purpose renders raw markdown, hides control characters, loses its state prefix, or merges the by suffix into the truncating label
@@ -1254,114 +1337,97 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     },
   );
 
-  // protects=stopped line reports unique Document count after a 40-Document batch, an 11-Document Folder read in 2 parts, and a nameless Document instead of saying it read nothing (#3977); fails_when=readOf ignores documentIds or readBatch
+  // protects=a stopped turn reads like a settled one, live and reopened: "Stopped after Ns" opening to every step in order with its mark, then one "Stopped." line; fails_when=the reads come back as a sentence, the failed read sits outside the list, or the top row is missing
   test.each([
     {
       language: "en" as const,
-      afterBatch: "Stopped. It had read 40 Documents.",
-      afterFolder: "Stopped. It had read 11 Documents.",
-      afterNameless: "Stopped. It had read 1 Document.",
+      top: "Stopped after 9s",
+      line: "Stopped.",
+      rows: [
+        ["read", "Read “Harbour notes”"],
+        ["read", "Read “Morning ferry log”"],
+        ["failed", "Couldn’t read “Pier scan”"],
+        ["stopped", "Running a command"],
+      ],
     },
     {
       language: "zh-CN" as const,
-      afterBatch: "已停止。停止前读了 40 个文档。",
-      afterFolder: "已停止。停止前读了 11 个文档。",
-      afterNameless: "已停止。停止前读了 1 个文档。",
+      top: "已停止，用时 9 秒",
+      line: "已停止。",
+      rows: [
+        ["read", "读了“Harbour notes”"],
+        ["read", "读了“Morning ferry log”"],
+        ["failed", "无法读取“Pier scan”"],
+        ["stopped", "正在运行命令"],
+      ],
     },
-  ])(
-    "reports accurate stopped counts after batch, Folder and nameless reads in $language",
-    async ({ language, afterBatch, afterFolder, afterNameless }) => {
-      setLanguage(language);
-      const batch40Ids = Array.from({ length: 40 }, (_, i) => `b-${i + 1}`);
-      const folderPart1Ids = Array.from({ length: 6 }, (_, i) => `f-${i + 1}`);
-      const folderPart2Ids = Array.from({ length: 6 }, (_, i) => `f-${i + 6}`);
-      const scenarios: { id: string; steps: NoteStep[]; expected: string }[] = [
-        {
-          id: `stop-batch-${language}`,
-          steps: [
-            {
-              kind: "call",
-              tool: "read_passages",
-              summary: "Report 01, Report 02 and 38 more",
-              done: true,
-              documentIds: batch40Ids,
-              readBatch: { names: ["Report 01", "Report 02"], total: 40 },
-            },
-          ],
-          expected: afterBatch,
-        },
-        {
-          id: `stop-folder-${language}`,
-          steps: [
-            {
-              kind: "call",
-              tool: "read_passages",
-              summary: "Harbour · 6 Documents",
-              done: true,
-              documentIds: folderPart1Ids,
-              readBatch: {
-                names: ["H1", "H2"],
-                total: 6,
-                folderId: "folder-harbour",
-                folder: "Harbour",
-              },
-            },
-            {
-              kind: "call",
-              tool: "read_passages",
-              summary: "Harbour · 6 Documents",
-              done: true,
-              documentIds: folderPart2Ids,
-              readBatch: {
-                names: ["H6", "H7"],
-                total: 6,
-                folderId: "folder-harbour",
-                folder: "Harbour",
-              },
-            },
-          ],
-          expected: afterFolder,
-        },
-        {
-          id: `stop-nameless-${language}`,
-          steps: [{ kind: "call", tool: "read_passages", summary: "", documentId: "doc-blank" }],
-          expected: afterNameless,
-        },
-      ];
+  ])("shows a stopped turn like a settled one, live and reopened, in $language", async (want) => {
+    setLanguage(want.language);
+    const steps: NoteStep[] = [
+      { kind: "call", tool: "read_mind", summary: "Harbour notes", done: true },
+      readStep("doc-1", "Morning ferry log"),
+      { kind: "call", tool: "read_passages", summary: "Pier scan", done: false },
+      { kind: "own", action: { kind: "command", value: "" }, stopped: true },
+    ];
+    const trail = {
+      conversationId: CONV_ID,
+      mindId: MIND_ID,
+      state: "stopped" as const,
+      doing: null,
+      steps,
+      model: null,
+      startedAt: "2026-11-29T10:00:00.000Z",
+      endedAt: "2026-11-29T10:00:09.000Z",
+      fresh: false,
+      renewed: false,
+      documentsFound: 0,
+      mode: null,
+      askingSince: null,
+      waitedMs: 0,
+      changed: 0,
+    };
+    const texts = (selector: string) =>
+      [...(container.querySelectorAll(selector) as unknown as Iterable<HTMLElement>)].map(
+        (element) => element.textContent,
+      );
 
-      for (const scenario of scenarios) {
-        const turn = makeTurn(scenario.id, { outcome: "stopped", reply: "" });
-        await act(async () => {
-          useNoteTrails.setState({
-            byTurn: {
-              [scenario.id]: {
-                conversationId: CONV_ID,
-                mindId: MIND_ID,
-                state: "stopped",
-                doing: null,
-                steps: scenario.steps,
-                model: null,
-                startedAt: "2026-11-29T10:00:00.000Z",
-                endedAt: "2026-11-29T10:00:04.000Z",
-                fresh: false,
-                renewed: false,
-                documentsFound: 0,
-                mode: null,
-                askingSince: null,
-                waitedMs: 0,
-                changed: 0,
-              },
-            },
-          });
-        });
-        await renderTurns([turn]);
-        const notice = container.querySelector(
-          '[data-testid="note-column-interrupted"]',
-        )?.textContent;
-        expect(notice).toBe(scenario.expected);
-      }
-    },
-  );
+    for (const reopened of [false, true]) {
+      const id = reopened ? "stopped-reopened" : "stopped-live";
+      await act(async () => {
+        useNoteTrails.setState({ byTurn: reopened ? {} : { [id]: trail } });
+      });
+      await renderTurns([
+        makeTurn(id, { outcome: "stopped", ...(reopened && { steps, workedMs: 9000 }) }),
+      ]);
+      const toggle = container.querySelector(
+        '[data-testid="note-column-steps-toggle"]',
+      ) as HTMLButtonElement | null;
+      expect(toggle?.textContent).toBe(want.top);
+      expect(texts('[data-testid="note-column-interrupted"]')).toEqual([want.line]);
+
+      await act(async () => {
+        toggle?.click();
+      });
+      const rows = [
+        ...(container.querySelectorAll(
+          ".note-column-step-row",
+        ) as unknown as Iterable<HTMLElement>),
+      ];
+      // Every row is in the one list, in the order it happened.
+      expect(
+        rows.map((row) => [
+          row.querySelector("[data-step-icon]")?.getAttribute("data-step-icon"),
+          row.textContent,
+        ]),
+      ).toEqual(want.rows);
+      expect(container.querySelectorAll(".note-column-list")).toHaveLength(1);
+      expect(container.querySelector('[data-testid="note-column-failed-steps"]')).toBeNull();
+      expect(texts('[data-testid="note-column-interrupted"]')).toEqual([want.line]);
+      await act(async () => {
+        toggle?.click();
+      });
+    }
+  });
 
   // protects=a mixed run of a 2-part 11-Document Folder read, a single read, and a 40-Document batch sums to 52 unique Documents in the header, keeps Folder count on its row, keeps two same-prefix batches separate, and separates clippable names from non-shrinking counts (#3977); fails_when=header counts calls, Folder loses its count, distinct batches collapse, or long names clip the count
   test.each(["en", "zh-CN"] as const)(

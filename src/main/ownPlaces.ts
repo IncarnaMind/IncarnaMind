@@ -58,7 +58,7 @@ export function realOf(path: string): string | null {
 }
 
 // Paths compared as the disk compares them: macOS's and Windows's in any case.
-const asCompared = (path: string) => (process.platform === "linux" ? path : path.toLowerCase());
+export const pathKey = (path: string) => (process.platform === "linux" ? path : path.toLowerCase());
 
 // A path, or a place a walk reaches, longer than this asks: the hook walks in the main process.
 export const LONGEST_PATH = 4096;
@@ -163,7 +163,7 @@ export function placeOf(
   const root = home === "" ? "" : resolve(home);
   const outside = (where: string) => {
     const fromHome =
-      root !== "" && asCompared(where.slice(0, root.length)) === asCompared(root)
+      root !== "" && pathKey(where.slice(0, root.length)) === pathKey(root)
         ? where.slice(root.length)
         : null;
     if (fromHome === "") return { value: "~", inFolder: false };
@@ -492,10 +492,10 @@ export function steeringOf(names: SteeringNames) {
     const readings = [...new Set([given, folded])].flatMap(readingsOf);
     if (readings.some((real) => real === null)) return "unknown";
     const found = places(cwd);
-    const compared = found.map(asCompared);
+    const compared = found.map(pathKey);
     const reached = readings.some((real) => {
       if (real === null || asNamed(real)) return true;
-      const at = asCompared(real);
+      const at = pathKey(real);
       return compared.some((place) => at === place || at.startsWith(`${place}${sep}`));
     });
     if (reached) return "known";

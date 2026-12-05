@@ -40,6 +40,7 @@ import {
   type PanelCommand,
   type PanelState,
 } from "../shared/meetingPanel";
+import { NOTE_TURN_STREAM_READY } from "../shared/noteTurnStream";
 import {
   PERMISSION_GUIDE_ARGUMENT,
   PERMISSION_GUIDE_BRIDGE_KEY,
@@ -91,6 +92,7 @@ const bridge: CoreBridge = {
     }
     const entry = listener as (payload: unknown) => void;
     set.add(entry);
+    if (event === "agents.noteTurn" && set.size === 1) send(NOTE_TURN_STREAM_READY);
     return () => {
       set.delete(entry);
     };

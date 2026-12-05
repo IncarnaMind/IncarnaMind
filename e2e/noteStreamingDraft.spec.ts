@@ -517,15 +517,15 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
     await pointAndClick(window, focusedGroup.getByTestId("note-ask-handle-toggle"));
     const panel = focusedGroup.getByTestId("note-ask-panel");
     await expect(panel).toBeVisible();
-    await expect(panel.getByTestId("note-column-interrupted")).toHaveText(
-      "Stopped. It had read “Harbour schedule review”.",
-      { timeout: 10_000 },
+    await expect(panel.getByTestId("note-column-interrupted")).toHaveText("Stopped.", {
+      timeout: 10_000,
+    });
+    await expect(panel.getByTestId("note-column-steps-toggle").last()).toHaveText(
+      /^Stopped after \d+s$/,
     );
 
     await shotAllVariants(app, window, "05-stop-mid-write", async () => {
-      await expect(panel.getByTestId("note-column-interrupted")).toHaveText(
-        "已停止。停止前读了“Harbour schedule review”。",
-      );
+      await expect(panel.getByTestId("note-column-interrupted")).toHaveText("已停止。");
     });
 
     // Fold the conversation before continuing.
