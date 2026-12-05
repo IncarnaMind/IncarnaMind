@@ -337,15 +337,14 @@ describe("OwnAiProgramsSection in Settings › AI", () => {
       lastUsedAt: null,
     };
 
-    // Case 1: Mixed outside list has newer unticked Codex first, hosted Note list has Claude Code.
     listAgentsToAsk.mockResolvedValue([untickedCodex, claudePairing]);
     listNoteAgents.mockResolvedValue([claudePairing]);
     await preloadAgentsToAsk("mind-mixed");
     expect(backgroundAgentNow("mind-mixed")?.id).toBe("p-claude");
 
-    // Case 2: Hosted-only Kimi ticked -> Note composer gets Kimi, Document Ask gets empty list.
     listAgentsToAsk.mockResolvedValue([]);
     listNoteAgents.mockResolvedValue([kimiPairing]);
+    ownAiRunsHere.mockResolvedValue([]);
     await preloadAgentsToAsk("mind-kimi");
     await preloadAgentsToAsk(null, "doc-1");
     expect(backgroundAgentNow("mind-kimi")?.id).toBe("p-kimi");

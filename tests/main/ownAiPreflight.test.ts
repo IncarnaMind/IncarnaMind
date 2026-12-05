@@ -5,7 +5,7 @@
  * restart — tested through the real login-shell process launcher with a temporary login profile.
  */
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -539,16 +539,13 @@ process.exit(res.status ?? 1);
     await clearSpawns();
     const readsAfterWarm = await profileReadCount();
 
-    // 1. Unchanged profile + unchanged binary within 60 s: zero subprocesses AND zero login-shell re-reads!
     nowMs += 10_000;
     await expect(own.status("claude-code")).resolves.toEqual({ kind: "ready" });
     expect(await own.preflightFresh?.("claude-code")).toBe(true);
     expect(await readSpawns()).toEqual([]);
     expect(await profileReadCount()).toBe(readsAfterWarm);
 
-    // 2. Put a different executable FIRST on the login profile's PATH while leaving original present.
     await writeLoginProfile([earlierBin, bin]);
-    // App comes to the front -> refreshEnvironment() re-reads the login profile!
     await launcher.refreshEnvironment();
     expect(await own.preflightFresh?.("claude-code")).toBe(false);
     await expect(own.status("claude-code")).resolves.toEqual({
@@ -560,14 +557,12 @@ process.exit(res.status ?? 1);
       (await readSpawns()).some((s) => s.executable === earlierClaude && s.args[0] === "--version"),
     ).toBe(true);
 
-    // 3. Revert login profile to original PATH and advance clock >= 60 s (periodic refresh without focus).
     await writeLoginProfile([bin]);
     nowMs += 61_000;
     await expect(own.status("claude-code")).resolves.toEqual({ kind: "ready" });
     expect(await own.preflightFresh?.("claude-code")).toBe(true);
     await clearSpawns();
 
-    // 4. Replace the cached binary in place with an older version (different size/mtime): re-checks immediately!
     const origBody = await readFile(origClaude, "utf8");
     const replacedScript = join(root, "claude-replaced.mjs");
     await writeFile(
@@ -585,7 +580,6 @@ process.exit(res.status ?? 1);
       lowest: expect.any(String),
     });
 
-    // 5. Restore original binary, re-warm, then remove it: reports missing immediately with ZERO spawns!
     await writeFile(origClaude, origBody);
     if (process.platform !== "win32") await chmod(origClaude, 0o755);
     await expect(own.status("claude-code")).resolves.toEqual({ kind: "ready" });
@@ -595,5 +589,73 @@ process.exit(res.status ?? 1);
     await expect(own.installed("claude-code")).resolves.toBe(false);
     await expect(own.status("claude-code")).resolves.toEqual({ kind: "missing" });
     expect(await readSpawns()).toEqual([]);
+  });
+
+  // protects=after a launch failure invalidates the login-shell environment, the very first retry resolves against the refreshed login-shell PATH rather than the stale cached PATH; fails_when=first retry after a launch failure still sees the old PATH and reports missing before a second retry finds the new PATH entry
+  it("sees an updated login-shell PATH on the very first retry after a launch failure", async () => {
+    if (process.platform === "win32") return;
+    const zshBin = existsSync("/bin/zsh") ? "/bin/zsh" : loginShellPath();
+    const interpDir = join(root, "interp-bin");
+    const earlierBin = join(root, "earlier-retry-bin");
+    await mkdir(interpDir, { recursive: true });
+    await mkdir(earlierBin, { recursive: true });
+
+    const interpCopy = join(interpDir, "node-interp");
+    await symlink(process.execPath, interpCopy);
+
+    const origClaude = join(bin, "claude");
+    await writeFile(
+      origClaude,
+      `#!${interpCopy}\n` +
+        `if (process.argv.includes("--version")) { console.log("2.1.332 (Claude Code)"); process.exit(0); }\n` +
+        `if (process.argv[2] === "auth" && process.argv[3] === "status") { process.exit(0); }\n` +
+        `process.exit(0);\n`,
+    );
+    await chmod(origClaude, 0o755);
+
+    const oldScript = join(root, "claude-retry-old.mjs");
+    await writeFile(
+      oldScript,
+      `
+      if (process.argv.includes("--version")) { console.log("2.0.1 (Claude Code)"); process.exit(0); }
+      if (process.argv[2] === "auth" && process.argv[3] === "status") { process.exit(0); }
+      process.exit(0);
+    `,
+    );
+    await writeExecutableStub(earlierBin, "claude", oldScript, "claude-retry-old");
+
+    if (zshBin === "/bin/zsh") {
+      launcher = resetProcesses({
+        env: { ...baseEnv, SHELL: zshBin },
+        shell: zshBin,
+        clock: () => nowMs,
+        refreshIntervalMs: 60_000,
+      });
+    }
+    await writeLoginProfile([bin]);
+    const own = createOwnAi({ conversations });
+    await expect(own.status("claude-code")).resolves.toEqual({ kind: "ready" });
+
+    await writeLoginProfile([earlierBin, bin]);
+    await rm(interpCopy, { force: true });
+
+    const failed = await own.run({
+      client: "claude-code",
+      server: DUMMY_SERVER,
+      tools: "all",
+      instructions: "Test",
+      prompt: "Hello",
+      conversation: { key: "conv-retry", sessionId: "sess-retry", resume: false },
+      own: { ask: async () => "deny" },
+      signal: AbortSignal.timeout(5_000),
+    });
+    expect(failed).toEqual({ kind: "failed", reason: "missing" });
+
+    const firstRetry = await own.status("claude-code");
+    expect(firstRetry).toEqual({
+      kind: "too-old",
+      found: "2.0.1",
+      lowest: expect.any(String),
+    });
   });
 });

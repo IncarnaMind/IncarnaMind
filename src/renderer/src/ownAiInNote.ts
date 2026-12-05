@@ -25,13 +25,7 @@ import type {
 } from "../../core/api";
 import { NODE_CHARACTER, proposalRequestOf } from "../../shared/proposals";
 import { runnerName } from "./askedAgent";
-import {
-  askFirstAgent,
-  noteAgentsNow,
-  ownAiRunsHereNow,
-  useNoteAgents,
-  useOwnAiRunsHere,
-} from "./askYourAi";
+import { askFirstAgent, noteAgentsNow, useNoteAgents } from "./askYourAi";
 import type { ChangedMind } from "./changedMinds";
 import { clientId } from "./clientId";
 import { core } from "./core";
@@ -58,7 +52,7 @@ import {
   useNoteConversations,
 } from "./noteConversations";
 import { useNotices } from "./notices";
-import { hiddenForOwnAiNow, runsInBackground, useHiddenForOwnAi } from "./ownAiPanel";
+import { hiddenForOwnAiNow, useHiddenForOwnAi } from "./ownAiPanel";
 import { useAppStore } from "./store";
 import { UndoRefused, useUndo } from "./undo";
 
@@ -345,15 +339,13 @@ export const turnApplied = (turnId: string): Promise<void> =>
 export function useBackgroundAgent(mindId: string): AgentPairing | null {
   const hidden = useHiddenForOwnAi();
   const agents = useNoteAgents(mindId);
-  const runsHere = useOwnAiRunsHere();
   if (!hidden) return null;
-  return agents.find((each) => runsInBackground(each, runsHere)) ?? null;
+  return agents[0] ?? null;
 }
 
 export function backgroundAgentNow(mindId: string): AgentPairing | null {
   if (!hiddenForOwnAiNow()) return null;
-  const runsHere = ownAiRunsHereNow();
-  return noteAgentsNow(mindId).find((each) => runsInBackground(each, runsHere)) ?? null;
+  return noteAgentsNow(mindId)[0] ?? null;
 }
 
 /** What a Note's conversation calls the agent that runs it: Codex on a connection still named as listed. */
@@ -361,9 +353,7 @@ const nameIn = (pairing: AgentPairing) => runnerName({ agent: pairing, backgroun
 
 /** The name of the agent the Note's input runs on, or "" when none can run here. */
 export function useNoteAgentName(mindId: string): string {
-  const agents = useNoteAgents(mindId);
-  const runsHere = useOwnAiRunsHere();
-  const agent = agents.find((each) => runsInBackground(each, runsHere));
+  const agent = useNoteAgents(mindId)[0];
   return agent ? nameIn(agent) : "";
 }
 

@@ -12,13 +12,11 @@ import {
   agentsToAsk,
   noModel,
   noteAgentsNow,
-  ownAiRunsHereNow,
   useAgentsToAsk,
   useAgentsToAskRead,
   useNoModel,
   useNoteAgents,
   useNoteAgentsRead,
-  useOwnAiRunsHere,
   useReadAgentsToAsk,
 } from "./askYourAi";
 import { useClaudeCodeInstallAvailability } from "./claudeCodeInstall";
@@ -128,14 +126,13 @@ const pillOf = (
   hidden: boolean,
   on: AskedOn,
   agents: readonly AgentPairing[],
-  runsHere: readonly string[],
-  noteAgents: readonly AgentPairing[] = agents,
+  noteAgents: readonly AgentPairing[],
 ): OwnAiPill | null =>
   hidden &&
   (on.mindId !== null || on.documentId !== null) &&
   agents.length > 0 &&
   // The Note's own input asks in its place.
-  !(on.mindId !== null && noteAgents.some((each) => runsInBackground(each, runsHere)))
+  !(on.mindId !== null && noteAgents.length > 0)
     ? { ...on, agents }
     : null;
 
@@ -162,10 +159,9 @@ function useReadAskedOn(): void {
 export function useKeyAsksOwnAi(): boolean {
   const hidden = useHiddenForOwnAi();
   const on = useAskedOn();
-  const runsHere = useOwnAiRunsHere();
   const outside = useAgentsToAsk(on.mindId, on.documentId ?? undefined);
   const hosted = useNoteAgents(on.mindId);
-  return pillOf(hidden, on, outside, runsHere, on.mindId !== null ? hosted : outside) !== null;
+  return pillOf(hidden, on, outside, on.mindId !== null ? hosted : outside) !== null;
 }
 
 /**
@@ -176,12 +172,10 @@ export function useKeyAsksOwnAi(): boolean {
 export function useOwnAiPillAt(mindId: string): OwnAiPill | null {
   const hidden = useHiddenForOwnAi();
   useReadAgentsToAsk(mindId);
-  const runsHere = useOwnAiRunsHere();
   return pillOf(
     hidden,
     { mindId, documentId: null },
     useAgentsToAsk(mindId),
-    runsHere,
     useNoteAgents(mindId),
   );
 }
@@ -197,7 +191,6 @@ export function ownAiPillNow(): OwnAiPill | null {
     hiddenForOwnAiNow(),
     on,
     outside,
-    ownAiRunsHereNow(),
     on.mindId !== null ? noteAgentsNow(on.mindId) : outside,
   );
 }

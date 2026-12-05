@@ -31,10 +31,33 @@ const keyOf = (mindId: string | null, documentId?: string) =>
 const sameAsHeld = <T>(held: T, read: T): T =>
   JSON.stringify(held) === JSON.stringify(read) ? held : read;
 
+const filterByRunsHere = (
+  agents: readonly AgentPairing[],
+  runsHere: readonly string[],
+): readonly AgentPairing[] => {
+  if (agents.length === 0 || runsHere.length === 0) return NONE;
+  const filtered = agents.filter((each) => each.client !== null && runsHere.includes(each.client));
+  return filtered.length === 0 ? NONE : filtered;
+};
+
+const rebuildFallbackNote = (
+  byMind: Readonly<Record<string, readonly AgentPairing[]>>,
+  runsHere: readonly string[],
+  held: Readonly<Record<string, readonly AgentPairing[]>>,
+): Readonly<Record<string, readonly AgentPairing[]>> => {
+  const next: Record<string, readonly AgentPairing[]> = {};
+  for (const [key, agents] of Object.entries(byMind)) {
+    next[key] = sameAsHeld(held[key] ?? NONE, filterByRunsHere(agents, runsHere));
+  }
+  return next;
+};
+
 const useAskable = create<{
   byMind: Readonly<Record<string, readonly AgentPairing[]>>;
-  /** Hosted Note candidates by mindId ("" for any Note), ordered like `askInNote`. */
+  /** Hosted Note candidates by mindId ("" for any Note), already filtered by core availability. */
   noteByMind: Readonly<Record<string, readonly AgentPairing[]>>;
+  /** Fallback for partial test proxies that omit `listNoteAgents`, derived from `byMind` + `runsHere`. */
+  fallbackNoteByMind: Readonly<Record<string, readonly AgentPairing[]>>;
   /** True once `core.listNoteAgents` has answered with an array (false on partial test proxies). */
   noteAgentsKnown: boolean;
   /** The User's own command-line AIs that can run here in the background, as last read. */
@@ -44,6 +67,7 @@ const useAskable = create<{
 }>()(() => ({
   byMind: {},
   noteByMind: {},
+  fallbackNoteByMind: {},
   noteAgentsKnown: false,
   runsHere: NO_CLIENTS,
   runsHereRead: false,
@@ -52,7 +76,20 @@ const useAskable = create<{
 const putAgents = (key: string, agents: readonly AgentPairing[]) =>
   useAskable.setState((held) => {
     const kept = sameAsHeld(held.byMind[key] ?? NONE, agents);
-    return kept === held.byMind[key] ? held : { byMind: { ...held.byMind, [key]: kept } };
+    if (kept === held.byMind[key]) return held;
+    const byMind = { ...held.byMind, [key]: kept };
+    return held.noteAgentsKnown
+      ? { byMind }
+      : {
+          byMind,
+          fallbackNoteByMind: {
+            ...held.fallbackNoteByMind,
+            [key]: sameAsHeld(
+              held.fallbackNoteByMind[key] ?? NONE,
+              filterByRunsHere(kept, held.runsHere),
+            ),
+          },
+        };
   });
 
 const putNoteAgents = (key: string, agents: readonly AgentPairing[]) =>
@@ -66,9 +103,14 @@ const putNoteAgents = (key: string, agents: readonly AgentPairing[]) =>
 const putRunsHere = (runsHere: readonly string[]) =>
   useAskable.setState((held) => {
     const kept = sameAsHeld(held.runsHere, runsHere);
-    return kept === held.runsHere && held.runsHereRead
-      ? held
-      : { runsHere: kept, runsHereRead: true };
+    if (kept === held.runsHere && held.runsHereRead) return held;
+    return held.noteAgentsKnown
+      ? { runsHere: kept, runsHereRead: true }
+      : {
+          runsHere: kept,
+          runsHereRead: true,
+          fallbackNoteByMind: rebuildFallbackNote(held.byMind, kept, held.fallbackNoteByMind),
+        };
   });
 
 const putAgentsAndRunsHere = (
@@ -80,16 +122,21 @@ const putAgentsAndRunsHere = (
   useAskable.setState((held) => {
     const kept = sameAsHeld(held.byMind[key] ?? NONE, agents);
     const keptRuns = sameAsHeld(held.runsHere, runsHere);
+    const byMind = kept === held.byMind[key] ? held.byMind : { ...held.byMind, [key]: kept };
     const hasNote = Array.isArray(noteAgents);
     const keptNote = hasNote ? sameAsHeld(held.noteByMind[key] ?? NONE, noteAgents) : undefined;
+    const nextKnown = held.noteAgentsKnown || hasNote;
     return {
-      byMind: kept === held.byMind[key] ? held.byMind : { ...held.byMind, [key]: kept },
+      byMind,
       ...(keptNote !== undefined && {
         noteByMind:
           keptNote === held.noteByMind[key]
             ? held.noteByMind
             : { ...held.noteByMind, [key]: keptNote },
         noteAgentsKnown: true,
+      }),
+      ...(!nextKnown && {
+        fallbackNoteByMind: rebuildFallbackNote(byMind, keptRuns, held.fallbackNoteByMind),
       }),
       runsHere: keptRuns,
       runsHereRead: true,
@@ -189,31 +236,35 @@ export const useAgentsToAskRead = (
     return state.byMind[""]?.length === 0 ? NONE : null;
   });
 
-/** The hosted Note candidates for `mindId`, ordered identically to `askInNote` (switched-on first). */
+/** The available hosted Note candidates for `mindId`, ordered and filtered by the core. */
 export const noteAgentsNow = (mindId: string | null): readonly AgentPairing[] => {
   const state = useAskable.getState();
   const key = keyOf(mindId);
-  return state.noteByMind[key] ?? (state.noteAgentsKnown ? NONE : (state.byMind[key] ?? NONE));
+  return state.noteAgentsKnown
+    ? (state.noteByMind[key] ?? NONE)
+    : (state.fallbackNoteByMind[key] ?? NONE);
 };
 
 export const useNoteAgents = (mindId: string | null): readonly AgentPairing[] =>
   useAskable((state) => {
     const key = keyOf(mindId);
-    return state.noteByMind[key] ?? (state.noteAgentsKnown ? NONE : (state.byMind[key] ?? NONE));
+    return state.noteAgentsKnown
+      ? (state.noteByMind[key] ?? NONE)
+      : (state.fallbackNoteByMind[key] ?? NONE);
   });
 
 /** As `useNoteAgents`, and null until first read. */
 export const useNoteAgentsRead = (mindId: string | null): readonly AgentPairing[] | null =>
   useAskable((state) => {
     const key = keyOf(mindId);
-    const known = state.noteByMind[key];
-    if (known !== undefined) return known;
-    if (!state.noteAgentsKnown) {
-      const fallback = state.byMind[key];
-      if (fallback !== undefined) return fallback;
-      return state.byMind[""]?.length === 0 ? NONE : null;
+    if (state.noteAgentsKnown) {
+      const known = state.noteByMind[key];
+      if (known !== undefined) return known;
+      return state.noteByMind[""]?.length === 0 ? NONE : null;
     }
-    return state.noteByMind[""]?.length === 0 ? NONE : null;
+    const fallback = state.fallbackNoteByMind[key];
+    if (fallback !== undefined) return fallback;
+    return state.byMind[""]?.length === 0 ? NONE : null;
   });
 
 /**

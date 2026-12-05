@@ -32,6 +32,7 @@ function fakeRunner() {
   const runs: {
     client: OwnAiClient;
     prompt: string;
+    model?: string;
     listModels?: boolean;
     serverEnv: Record<string, string>;
   }[] = [];
@@ -47,12 +48,16 @@ function fakeRunner() {
     choosesModes: (client) => client === "claude-code",
     installed: async (client) => installedByClient.get(client) ?? true,
     preflightFresh: async (client) => freshByClient.get(client) ?? true,
-    status: async (client) =>
-      (installedByClient.get(client) ?? true) ? { kind: "ready" } : { kind: "missing" },
+    status: async (client) => {
+      if (!(installedByClient.get(client) ?? true)) return { kind: "missing" };
+      freshByClient.set(client, true);
+      return { kind: "ready" };
+    },
     run: async (request) => {
       runs.push({
         client: request.client,
         prompt: request.prompt,
+        ...(request.model !== undefined && { model: request.model }),
         ...(request.listModels !== undefined && { listModels: request.listModels }),
         serverEnv: { ...request.server.env },
       });
@@ -506,7 +511,6 @@ describe("tick to use, nothing installed, and optional external setup", () => {
     expect(controls.models.map((each) => each.value)).toEqual(["sonnet"]);
     expect(controls.mode).toBe("auto");
     expect(controls.chosen).toBe(true);
-    // Hosted Note list puts Claude Code first and excludes unticked Codex.
     const noteCandidates = await core.listNoteAgents(note.id);
     expect(noteCandidates.map((each) => each.client)).toEqual(["claude-code"]);
   });
@@ -523,7 +527,6 @@ describe("tick to use, nothing installed, and optional external setup", () => {
     if (first.kind !== "started") throw new Error("Expected started");
     await waitForTurns(1);
 
-    // Untick Codex: pairing stays with the same id; history stays visible, readable, and attributed to Codex!
     const unticked = await core.setOwnAiProgram("codex", false);
     expect(unticked.hostedEnabled).toEqual([]);
     expect(unticked.pairings.find((p) => p.id === codexId)?.client).toBe("codex");
@@ -539,7 +542,6 @@ describe("tick to use, nothing installed, and optional external setup", () => {
     expect(turnsWhileUnticked).toHaveLength(1);
     expect(turnsWhileUnticked[0]?.request).toBe("First Codex turn");
 
-    // Re-tick Codex: reuses the EXACT same pairing id and follow-up in that conversation resumes!
     const reticked = await core.setOwnAiProgram("codex", true);
     expect(reticked.pairings.filter((p) => p.client === "codex").map((p) => p.id)).toEqual([
       codexId,
@@ -554,34 +556,26 @@ describe("tick to use, nothing installed, and optional external setup", () => {
     expect(run.runs[1]?.client).toBe("codex");
   });
 
-  // protects=replacing a warm program drops both its cached preflight check and cached model list so old models are never offered or sent to the new binary; fails_when=replaced binary keeps stale cached models or skips listModels
-  it("drops cached model choices together with cached preflight when a program binary changes (#4088 re-review #2)", async () => {
+  // protects=when a program is replaced on disk, cached models drop immediately and a request still carrying an old model falls back to the program's current default without error, refreshing the model picker; fails_when=stale model throws an error or is passed to the new binary
+  it("drops cached models when a binary changes and falls back to the current default when a stale model is sent", async () => {
     const { core, note, run, waitForTurns } = await setupEnv();
     let binaryVersion: "old" | "new" = "old";
     run.setOnRun(async (request) => {
+      const modelId = binaryVersion === "old" ? "old-model" : "new-model";
       if (request.listModels) {
         request.progress?.({
           kind: "models",
-          models:
-            binaryVersion === "old"
-              ? [
-                  {
-                    value: "old-model",
-                    resolvedModel: "old-model",
-                    displayName: "Old",
-                    description: "",
-                  },
-                ]
-              : [
-                  {
-                    value: "new-model",
-                    resolvedModel: "new-model",
-                    displayName: "New",
-                    description: "",
-                  },
-                ],
+          models: [
+            {
+              value: modelId,
+              resolvedModel: modelId,
+              displayName: binaryVersion === "old" ? "Old" : "New",
+              description: "",
+            },
+          ],
         });
       }
+      request.progress?.({ kind: "model", model: modelId });
       return { kind: "finished", reply: `Answered by ${binaryVersion}.` };
     });
     await core.setOwnAiProgram("claude-code", true);
@@ -591,21 +585,116 @@ describe("tick to use, nothing installed, and optional external setup", () => {
     await waitForTurns(1);
     expect((await core.noteModels(note.id)).models.map((m) => m.value)).toEqual(["old-model"]);
 
-    // Binary is replaced on disk: preflightFresh returns false -> cached models MUST drop at once!
     binaryVersion = "new";
     run.setFresh("claude-code", false);
     expect((await core.noteModels(note.id)).models).toEqual([]);
-    await expect(
-      core.askInNote({ mindId: note.id, words: "Stale model ask", model: "old-model" }),
-    ).rejects.toThrow();
-
-    // Next normal ask re-lists models from the new binary!
-    run.setFresh("claude-code", true);
-    const second = await core.askInNote({ mindId: note.id, words: "Ask new binary" });
-    expect(second.kind).toBe("started");
+    const staleAsk = await core.askInNote({
+      mindId: note.id,
+      words: "Stale model ask",
+      model: "old-model",
+    });
+    expect(staleAsk.kind).toBe("started");
     await waitForTurns(2);
+    expect(run.runs[1]?.model).toBeUndefined();
     expect(run.runs[1]?.listModels).toBe(true);
-    expect((await core.noteModels(note.id)).models.map((m) => m.value)).toEqual(["new-model"]);
+    const refreshed = await core.noteModels(note.id);
+    expect(refreshed.models.map((m) => m.value)).toEqual(["new-model"]);
+    expect(refreshed.ran).toBe("new-model");
+  });
+
+  // protects=removing a warmed program before asking with its stale model surfaces the missing-program problem instead of throwing a bad-request error; fails_when=model validation throws before checking installation
+  it("reports missing instead of throwing when a stale model is sent after the program was removed", async () => {
+    const { core, note, run, waitForTurns } = await setupEnv();
+    run.setOnRun(async (request) => {
+      if (request.listModels) {
+        request.progress?.({
+          kind: "models",
+          models: [
+            {
+              value: "old-model",
+              resolvedModel: "old-model",
+              displayName: "Old",
+              description: "",
+            },
+          ],
+        });
+      }
+      request.progress?.({ kind: "model", model: "old-model" });
+      return { kind: "finished", reply: "Warm reply." };
+    });
+    await core.setOwnAiProgram("claude-code", true);
+
+    const first = await core.askInNote({ mindId: note.id, words: "Warm up" });
+    expect(first.kind).toBe("started");
+    await waitForTurns(1);
+    expect((await core.noteModels(note.id)).models.map((m) => m.value)).toEqual(["old-model"]);
+
+    run.setInstalled("claude-code", false);
+    run.setFresh("claude-code", false);
+    expect((await core.noteModels(note.id)).models).toEqual([]);
+
+    const afterRemoval = await core.askInNote({
+      mindId: note.id,
+      words: "Ask after removal",
+      model: "old-model",
+    });
+    expect(afterRemoval).toMatchObject({ kind: "problem", problem: "missing" });
+  });
+
+  // protects=when the default ticked program is removed while another ticked program remains installed, listNoteAgents, untargeted asks, and Note model/mode controls all skip the missing program and fall through to the installed one; fails_when=removed program stays first in listNoteAgents or blocks untargeted asks and controls
+  it("skips a removed program across listNoteAgents, default asks, and model/mode controls", async () => {
+    const { core, note, run, waitForTurns } = await setupEnv();
+    run.setOnRun(async (request) => {
+      if (request.listModels) {
+        request.progress?.({
+          kind: "models",
+          models: [
+            {
+              value: `${request.client}-model`,
+              resolvedModel: `${request.client}-model`,
+              displayName: request.client,
+              description: "",
+            },
+          ],
+        });
+      }
+      request.progress?.({ kind: "model", model: `${request.client}-model` });
+      return { kind: "finished", reply: `Reply from ${request.client}.` };
+    });
+
+    await core.setOwnAiProgram("claude-code", true);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await core.setOwnAiProgram("codex", true);
+
+    const warmClaude = await core.askInNote({
+      mindId: note.id,
+      pairingId: (await core.getAgents()).pairings.find((p) => p.client === "claude-code")?.id,
+      words: "Warm Claude",
+    });
+    expect(warmClaude.kind).toBe("started");
+    await waitForTurns(1);
+
+    const warmCodex = await core.askInNote({ mindId: note.id, words: "Warm Codex" });
+    expect(warmCodex.kind).toBe("started");
+    await waitForTurns(2);
+    expect(run.runs[1]?.client).toBe("codex");
+
+    run.setInstalled("codex", false);
+    run.setFresh("codex", false);
+
+    expect(await core.ownAiRunsHere()).not.toContain("codex");
+    expect((await core.listNoteAgents(note.id)).map((p) => p.client)).toEqual(["claude-code"]);
+
+    await core.chooseNoteMode(note.id, null, "auto");
+    const controls = await core.noteModels(note.id, null);
+    expect(controls.models.map((m) => m.value)).toEqual(["claude-code-model"]);
+    expect(controls.mode).toBe("auto");
+    expect(controls.chosen).toBe(true);
+
+    const untargeted = await core.askInNote({ mindId: note.id, words: "Ask after Codex removed" });
+    expect(untargeted.kind).toBe("started");
+    await waitForTurns(3);
+    expect(run.runs[2]?.client).toBe("claude-code");
   });
 
   // protects=hosted-only (ticked-only) pairings appear in the Note candidate list (listNoteAgents) and NEVER in the outside handoff list (listAgentsToAsk) or Document Ask, matching askAgent's refusal; fails_when=Document Ask offers a ticked-only Kimi pairing or listNoteAgents omits it
@@ -615,7 +704,6 @@ describe("tick to use, nothing installed, and optional external setup", () => {
     const kimiId = ticked.pairings.find((p) => p.client === "kimi-code")?.id ?? "";
     expect(kimiId).not.toBe("");
 
-    // Outside handoff lists (Note outside Ask and Document Ask) must NOT offer hosted-only Kimi.
     expect(await core.listAgentsToAsk(note.id)).toEqual([]);
     expect(await core.listAgentsToAsk(null, doc.id)).toEqual([]);
     await expect(
@@ -626,7 +714,6 @@ describe("tick to use, nothing installed, and optional external setup", () => {
       }),
     ).rejects.toThrow();
 
-    // Hosted Note list offers Kimi and Note asks run Kimi.
     expect((await core.listNoteAgents(note.id)).map((p) => p.id)).toEqual([kimiId]);
     const asked = await core.askInNote({ mindId: note.id, words: "Ask Kimi in Note" });
     expect(asked.kind).toBe("started");

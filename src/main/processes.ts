@@ -386,27 +386,33 @@ export function createLoginShellProcesses(options: LoginShellOptions = {}): Logi
   const refreshIntervalMs = options.refreshIntervalMs ?? LOGIN_SHELL_REFRESH_MS;
   const clock = options.clock ?? Date.now;
   let cached: Promise<Environment> | undefined;
-  let inFlight: Promise<Environment> | undefined;
+  let inFlight: { generation: number; promise: Promise<Environment> } | undefined;
   let fetchedAt = Number.NEGATIVE_INFINITY;
   let stale = false;
+  let generation = 0;
 
   const readFresh = (): Promise<Environment> => {
-    if (inFlight) return inFlight;
-    stale = false;
+    if (inFlight && inFlight.generation === generation) return inFlight.promise;
+    const readGen = generation;
     const reading = readLoginShellEnvironment(options).then((env) => {
-      fetchedAt = clock();
-      cached = Promise.resolve(env);
+      if (readGen === generation) {
+        fetchedAt = clock();
+        cached = Promise.resolve(env);
+        stale = false;
+      }
       return env;
     });
-    inFlight = reading;
+    inFlight = { generation: readGen, promise: reading };
     void reading.finally(() => {
-      if (inFlight === reading) inFlight = undefined;
+      if (inFlight?.promise === reading) inFlight = undefined;
     });
-    cached ??= reading;
     return reading;
   };
 
   const environment = (): Promise<Environment> => {
+    if (inFlight && inFlight.generation === generation) {
+      return inFlight.promise;
+    }
     if (!cached || stale || clock() - fetchedAt >= refreshIntervalMs) {
       return readFresh();
     }
@@ -417,6 +423,7 @@ export function createLoginShellProcesses(options: LoginShellOptions = {}): Logi
     environment,
     refreshEnvironment: readFresh,
     invalidateEnvironment: () => {
+      generation += 1;
       stale = true;
     },
     ...createProcessLauncher(environment),
