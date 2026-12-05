@@ -436,7 +436,8 @@ export type SettingsStore = ReturnType<typeof createSettings>;
 /**
  * `scriptSandbox`: the level of the Executor Skill scripts run on
  * (`Settings.scriptSandbox`); `meetingAudio`: what a Meeting can record here;
- * `sandboxProblem`: why the OS sandbox can't start here (`Settings.sandboxProblem`).
+ * `sandboxProblem`: why the OS sandbox can't start here (`Settings.sandboxProblem`);
+ * `localTranscription`: whether a Meeting can be transcribed here.
  */
 export function createSettings(
   db: Database,
@@ -446,6 +447,7 @@ export function createSettings(
   meetingAudio: Settings["meetingAudio"] = "none",
   systemUserName: () => string = () => "",
   sandboxProblem: SandboxProblem | null = null,
+  localTranscription = false,
 ) {
   const get = (): Settings => {
     const user = read(db, userScope);
@@ -477,6 +479,7 @@ export function createSettings(
       scriptSandbox,
       sandboxProblem,
       meetingAudio,
+      localTranscription,
       author,
       chineseScript,
     };
@@ -487,11 +490,8 @@ export function createSettings(
 
     update(patch: unknown): Settings {
       if (!isRecord(patch)) throw new InvalidInputError("updateSettings expects an object.");
-      for (const key of Object.keys(patch)) {
-        if (key !== "user" && key !== "device") {
-          throw new InvalidInputError(`Unknown settings group "${key}".`);
-        }
-      }
+      const unknown = Object.keys(patch).find((key) => key !== "user" && key !== "device");
+      if (unknown) throw new InvalidInputError(`Unknown settings group "${unknown}".`);
       // Validate everything before writing anything.
       const changes = [
         ...parsePatch(userScope, patch.user).map((change) => [userScope.table, ...change] as const),

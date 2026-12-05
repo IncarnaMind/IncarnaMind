@@ -147,6 +147,7 @@ describe("A Meeting's live Transcript", { timeout: 60_000 }, () => {
     const { core } = await transcribingCore(await createTempDataFolder(), {
       transcriptionModelSource: { ...NO_TRANSCRIPTION_FILES, model: server.source },
     });
+    expect((await core.getSettings()).localTranscription).toBe(true);
     const progress: number[] = [];
     core.on("transcriptionModel.status", (status) => progress.push(status.downloadedBytes));
     expect(await core.getTranscriptionModel()).toMatchObject({

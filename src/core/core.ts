@@ -1225,6 +1225,7 @@ export function createCore(adapters: CoreAdapters): Core {
     !capture ? "none" : capture.systemAudio ? "both" : "microphone",
     () => adapters.systemUserName?.() || accountName(),
     adapters.sandboxProblem ?? null,
+    adapters.transcriber !== undefined,
   );
   try {
     if (ensureWorkspace(db, now).made) {

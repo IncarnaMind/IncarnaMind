@@ -4199,6 +4199,11 @@ export interface Settings {
    */
   meetingAudio: "both" | "microphone" | "none";
   /**
+   * Whether this copy can transcribe a Meeting on this computer with its speech model, found out
+   * when the app starts: not a setting. False where the host has no transcriber.
+   */
+  localTranscription: boolean;
+  /**
    * The name the User's edits go under as tracked changes in a Word file
    * (#107): `UserSettings.authorName`, or the name the computer knows them by.
    */

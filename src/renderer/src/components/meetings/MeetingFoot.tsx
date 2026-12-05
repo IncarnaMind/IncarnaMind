@@ -206,6 +206,11 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
   return (
     <div data-beside-conversation="" className="meeting-foot-stack">
       <div className="meeting-foot-over">
+        {live && !open && (
+          <div className="meeting-foot-card">
+            <TranscriptLines meeting={meeting} over problemsOnly />
+          </div>
+        )}
         {/* With the sheet up, its own line says it. */}
         {micProblem && !open && (
           <div data-testid="meeting-foot-problem" className="meeting-foot-tip meeting-foot-problem">
@@ -225,20 +230,23 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
           </div>
         )}
         {/*
-         * One line over the control: a problem first, else the Transcript's status, else what the
-         * call captures. After Stop the page says the Transcript's and the recording's lines itself
-         * (MeetingInMind); with the sheet up, the sheet.
+         * Every problem keeps its card over the control (#1252); while none shows, one quiet line:
+         * the Transcript's status, else what the call captures. After Stop the page says the
+         * Transcript's and the recording's lines itself (MeetingInMind); with the sheet up, the sheet.
          */}
-        {live && !open && !micProblem && (
+        {live && !open && (
           <MeetingLines
             meeting={meeting}
             cards
             fallback={
-              <TranscriptLines
-                meeting={meeting}
-                over
-                fallback={<CaptureLine meeting={meeting} />}
-              />
+              !micProblem &&
+              !meeting.transcript?.problem && (
+                <TranscriptLines
+                  meeting={meeting}
+                  over
+                  fallback={<CaptureLine meeting={meeting} />}
+                />
+              )
             }
           />
         )}

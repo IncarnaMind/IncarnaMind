@@ -27,13 +27,14 @@ export function FirstRecordingSheet() {
   const open = useRequests((state) => state.firstRecording !== null);
   const chosen = useAppStore((state) => state.settings?.device.transcriptionRoute != null);
   const here = useAppStore(transcribesHere);
-  const read = useSpeechModel(open && here);
+  const model = open && !chosen && here;
+  const read = useSpeechModel(model);
   const state = read.state === "ready" ? read.data?.state : undefined;
   const start = useRef<HTMLButtonElement>(null);
   const dialog = useModal(open, { initialFocus: start });
   useEffect(() => {
-    if (open && state === "not-downloaded") void downloadSpeechModel();
-  }, [open, state]);
+    if (model && state === "not-downloaded") void downloadSpeechModel();
+  }, [model, state]);
 
   const record = () => {
     const recording = useRequests.getState().firstRecording;

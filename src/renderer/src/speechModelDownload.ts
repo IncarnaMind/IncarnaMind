@@ -18,6 +18,7 @@ export function speechModelDownload(
 
 /** Whether this device turns meeting audio into text itself, so it needs the speech model. */
 export const transcribesHere = (state: AppState) => {
-  const route = state.settings?.device.transcriptionRoute ?? null;
+  if (!state.settings?.localTranscription) return false;
+  const route = state.settings.device.transcriptionRoute ?? null;
   return route === null || route === "local" || state.embedding?.localOnly === true;
 };
