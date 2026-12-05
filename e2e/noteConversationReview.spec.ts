@@ -541,7 +541,7 @@ test("unseen other-Note notices across Claude Code and Codex survive reload and 
 
     await openNoteInFolder(running.window, "Codex Folder", noteB);
     await pointAndClick(running.window, input());
-    await running.window.keyboard.type("slow:1000");
+    await running.window.keyboard.type("slow:3500");
     await running.window.keyboard.press("Enter");
     const consent = running.window.getByTestId("consent-dialog");
     await expect(consent).toBeVisible({ timeout: 20_000 });
@@ -597,7 +597,7 @@ test("unseen other-Note notices across Claude Code and Codex survive reload and 
     });
     const codexPanel = group().getByTestId("note-ask-panel");
     await expect(codexPanel).toBeVisible({ timeout: 20_000 });
-    await expect(codexPanel.getByTestId("note-conversation-body")).toContainText("slow:1000");
+    await expect(codexPanel.getByTestId("note-conversation-body")).toContainText("slow:3500");
 
     await running.app.close();
     running = await launch();

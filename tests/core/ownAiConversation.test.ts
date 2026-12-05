@@ -3927,13 +3927,22 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     core.windowCalled(1, "askInNote", fromA);
     const starting = core.askInNote(fromA);
     await checking.at;
+    const afterGone = turns.length;
     core.windowGone(1);
     checking.open();
     const start = await starting;
     const turnId = idOf(start);
     await step.at;
-    expect(turns.filter((each) => each.turnId === turnId).map((each) => each.askedIn)).toEqual(
-      turns.filter((each) => each.turnId === turnId).map(() => null),
+    expect(
+      turns
+        .slice(afterGone)
+        .filter((each) => each.turnId === turnId)
+        .map((each) => each.askedIn),
+    ).toEqual(
+      turns
+        .slice(afterGone)
+        .filter((each) => each.turnId === turnId)
+        .map(() => null),
     );
 
     const fromB = { mindId, words: "and the ferry", clientId: "window-b" };

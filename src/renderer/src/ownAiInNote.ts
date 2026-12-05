@@ -28,7 +28,6 @@ import type {
   NoteUnseenTurn,
 } from "../../core/api";
 import { NODE_CHARACTER, proposalRequestOf } from "../../shared/proposals";
-import { dismissAgentNote } from "./agentNotes";
 import { runnerName } from "./askedAgent";
 import {
   agentsToAsk,
@@ -540,9 +539,16 @@ export function dismissOtherNoteNotice(notice: NoteUnseenTurn, clearSidebar = tr
   }));
   void core.markNoteTurnsSeen({ turnId: notice.turnId }).catch(useAppStore.getState().reportError);
   if (clearSidebar) {
-    for (const made of notice.made) dismissAgentNote(made.mindId);
-    for (const wait of notice.waiting) dismissAgentNote(wait.mindId);
-    if (notice.changed > 0) dismissAgentNote(notice.mindId);
+    const mindIds = [
+      ...notice.made.map((each) => each.mindId),
+      ...notice.waiting.map((each) => each.mindId),
+      ...(notice.changed > 0 ? [notice.mindId] : []),
+    ];
+    if (mindIds.length > 0) {
+      void import("./agentNotes").then(({ dismissAgentNote }) => {
+        for (const id of mindIds) dismissAgentNote(id);
+      });
+    }
   }
 }
 
