@@ -9220,6 +9220,10 @@ export const en = {
     "Context above sentences {sentences} changed before this report, so those results weren’t kept; draw them again.",
   "agents.check.framingChanged.shared.one":
     "Context above sentence {sentences} changed before this report, so that result wasn’t kept; draw it again.",
+  "agents.check.editedInConversation":
+    "Sentences {sentences} or their context changed before this report. Their results weren’t kept.",
+  "agents.check.editedInConversation.one":
+    "Sentence {sentences} or its context changed before this report. Its result wasn’t kept.",
   "agents.check.evidenceCite.unit": "the citation on “{document}” (unit {from})",
   "agents.check.evidenceCite.units": "the citation on “{document}” (units {from}–{to})",
   "agents.check.evidenceCite.incomplete": "the citation on “{document}” (incomplete unit range)",

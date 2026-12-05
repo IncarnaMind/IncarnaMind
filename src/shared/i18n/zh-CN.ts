@@ -8625,6 +8625,10 @@ export const zhCN = {
     "第 {sentences} 句上方的上下文在交回前已变动，这些结果未保留，请重新抽取核对。",
   "agents.check.framingChanged.shared.one":
     "第 {sentences} 句上方的上下文在交回前已变动，这条结果未保留，请重新抽取核对。",
+  "agents.check.editedInConversation":
+    "第 {sentences} 句或相关上下文在提交结果前有改动，原结果未保留。",
+  "agents.check.editedInConversation.one":
+    "第 {sentences} 句或相关上下文在提交结果前有改动，原结果未保留。",
   "agents.check.evidenceCite.unit": "“{document}”上的引用（第 {from} 单元）",
   "agents.check.evidenceCite.units": "“{document}”上的引用（第 {from}–{to} 单元）",
   "agents.check.evidenceCite.incomplete": "“{document}”上的引用（范围不完整）",
