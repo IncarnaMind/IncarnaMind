@@ -134,6 +134,13 @@ export interface ConversationRun extends ConversationHears {
   };
 }
 
+/** What the server already knows a Tool call names as it starts, from its own input. */
+export interface CallStarting {
+  summary?: string;
+  readBatch?: NoteReadBatch;
+  documentIds?: readonly string[];
+}
+
 /** What a conversation's run hears of its own calls, and only its own (#3627). */
 export interface ConversationHears {
   /**
@@ -141,7 +148,7 @@ export interface ConversationHears {
    * rest of that call, for the request the run was on as it started: the AI may take a request
    * sent meanwhile before the call ends (#3765).
    */
-  calling?(tool: AgentToolName): CallHears;
+  calling?(tool: AgentToolName, starting?: CallStarting): CallHears;
   /** A call refused before it started, as its activity row records it. */
   called?(call: RunCall): void;
   /** Records Document ids shown to this conversation through our Tools (#4050). */
@@ -230,6 +237,12 @@ export type RunCall = Pick<
   };
   changeFilled?: true;
   blockIds?: string[];
+  /** Published or updated Canvas id and version (`publish_canvas`, `update_canvas`). */
+  canvasId?: string;
+  canvasVersion?: number;
+  /** Saved or handed agent file id and version (`save_as_word`, `hand_over_file`). */
+  fileId?: string;
+  fileVersion?: number;
 };
 
 /** A request of changes in the front Note that applies at once, and what it changed, as its line counts. */

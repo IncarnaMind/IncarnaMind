@@ -892,6 +892,317 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     });
   });
 
+  // protects=Codex clears pending throttled thinking at mcpToolCall/agentMessage/contextCompaction start so a stale timer never fires after tool or reply starts, and emits done:true when our own mcpToolCall completes (and never for another server's tool) (#4046); fails_when=a throttled thought fires after tool/message/compaction start or completing our mcpToolCall omits done:true
+  it("clears pending throttled thought at tool/message/compaction start and emits done:true when our mcpToolCall completes (#4046)", async () => {
+    const script = join(bin, "scripted-codex-4046.mjs");
+    await writeFile(
+      script,
+      `
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+rl.on("line", async (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    send({ id: msg.id, result: {} });
+    return;
+  }
+  if (msg.method === "model/list") {
+    send({ id: msg.id, result: { data: [] } });
+    return;
+  }
+  if (msg.method === "thread/memoryMode/set") {
+    send({ id: msg.id, result: {} });
+    return;
+  }
+  if (msg.method === "thread/start") {
+    send({ id: msg.id, result: { thread: { id: "th-1", cwd: process.cwd() }, approvalPolicy: "on-request" } });
+    return;
+  }
+  if (msg.method === "turn/start") {
+    send({ id: msg.id, result: { turn: { id: "turn-1" } } });
+    // 1. Emit initial thought (fires immediately) then a second delta (< 1s, schedules throttled timer)
+    //    followed immediately by our mcpToolCall start -> timer MUST be cancelled!
+    send({ method: "item/started", params: { threadId: "th-1", turnId: "turn-1", item: { type: "reasoning", id: "r-1" } } });
+    send({ method: "item/reasoning/summaryTextDelta", params: { threadId: "th-1", turnId: "turn-1", itemId: "r-1", delta: "First thought. " } });
+    send({ method: "item/reasoning/summaryTextDelta", params: { threadId: "th-1", turnId: "turn-1", itemId: "r-1", delta: "Stale before tool." } });
+    send({ method: "item/started", params: { threadId: "th-1", turnId: "turn-1", item: { type: "mcpToolCall", id: "our-1", server: "incarnamind_note", tool: "propose_changes", arguments: { mindId: "m1" } } } });
+    await wait(1150);
+    send({ method: "item/completed", params: { threadId: "th-1", turnId: "turn-1", item: { type: "mcpToolCall", id: "our-1", server: "incarnamind_note", tool: "propose_changes", status: "completed" } } });
+    // Another server's mcpToolCall completing MUST NOT emit { kind: "tool", done: true }.
+    send({ method: "item/started", params: { threadId: "th-1", turnId: "turn-1", item: { type: "mcpToolCall", id: "other-1", server: "other_server", tool: "propose_changes", arguments: {} } } });
+    send({ method: "item/completed", params: { threadId: "th-1", turnId: "turn-1", item: { type: "mcpToolCall", id: "other-1", server: "other_server", tool: "propose_changes", status: "completed" } } });
+    // 2. Throttled thought right before contextCompaction start -> timer MUST be cancelled!
+    send({ method: "item/started", params: { threadId: "th-1", turnId: "turn-1", item: { type: "reasoning", id: "r-2" } } });
+    send({ method: "item/reasoning/summaryTextDelta", params: { threadId: "th-1", turnId: "turn-1", itemId: "r-2", delta: "Second thought. " } });
+    send({ method: "item/reasoning/summaryTextDelta", params: { threadId: "th-1", turnId: "turn-1", itemId: "r-2", delta: "Stale before compact." } });
+    send({ method: "item/started", params: { threadId: "th-1", turnId: "turn-1", item: { type: "contextCompaction", id: "c-1" } } });
+    await wait(1150);
+    send({ method: "item/completed", params: { threadId: "th-1", turnId: "turn-1", item: { type: "contextCompaction", id: "c-1" } } });
+    // 3. Throttled thought right before agentMessage start -> timer MUST be cancelled!
+    send({ method: "item/started", params: { threadId: "th-1", turnId: "turn-1", item: { type: "reasoning", id: "r-3" } } });
+    send({ method: "item/reasoning/summaryTextDelta", params: { threadId: "th-1", turnId: "turn-1", itemId: "r-3", delta: "Third thought. " } });
+    send({ method: "item/reasoning/summaryTextDelta", params: { threadId: "th-1", turnId: "turn-1", itemId: "r-3", delta: "Stale before reply." } });
+    send({ method: "item/started", params: { threadId: "th-1", turnId: "turn-1", item: { type: "agentMessage", id: "msg-1" } } });
+    send({ method: "item/agentMessage/delta", params: { threadId: "th-1", turnId: "turn-1", itemId: "msg-1", delta: "Done." } });
+    await wait(1150);
+    send({ method: "item/completed", params: { threadId: "th-1", turnId: "turn-1", item: { type: "agentMessage", id: "msg-1", text: "Done." } } });
+    send({ method: "turn/completed", params: { threadId: "th-1", turn: { id: "turn-1", status: "completed" } } });
+  }
+});
+`,
+    );
+    launch.mockImplementationOnce(
+      async (
+        _command: string,
+        _args: string[],
+        options: { cwd?: string; env?: Record<string, string> },
+      ) => {
+        const child = spawnNode(process.execPath, [script], {
+          cwd: options.cwd,
+          env: { ...process.env, ...options.env },
+          detached: process.platform !== "win32",
+          stdio: "pipe",
+        });
+        await new Promise<void>((resolve, reject) => {
+          child.once("spawn", resolve);
+          child.once("error", reject);
+        });
+        return child;
+      },
+    );
+    const steps: OwnAiProgress[] = [];
+    const end = await runCodexConversation({
+      path: join(bin, "codex"),
+      cwd: bin,
+      server: SERVER,
+      tools: "all",
+      instructions: INSTRUCTIONS,
+      prompt: "go",
+      thread: null,
+      kept: async () => {},
+      own: { ask: async () => "deny" },
+      progress: (step) => steps.push(step),
+      signal: new AbortController().signal,
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(end).toEqual({ kind: "finished", reply: "Done." });
+
+    const doneTools = steps.filter(
+      (step) => step.kind === "tool" && step.name === "propose_changes" && step.done === true,
+    );
+    expect(doneTools).toHaveLength(1);
+
+    const toolStartIdx = steps.findIndex(
+      (step) => step.kind === "tool" && step.name === "propose_changes" && !step.done,
+    );
+    const toolDoneIdx = steps.findIndex(
+      (step) => step.kind === "tool" && step.name === "propose_changes" && step.done === true,
+    );
+    expect(toolStartIdx).toBeGreaterThanOrEqual(0);
+    expect(toolDoneIdx).toBeGreaterThan(toolStartIdx);
+    // No stale throttled thought fired while our tool ran.
+    expect(steps.slice(toolStartIdx, toolDoneIdx).some((step) => step.kind === "thinking")).toBe(
+      false,
+    );
+
+    const compactStartIdx = steps.findIndex((step) => step.kind === "compacting");
+    const compactDoneIdx = steps.findIndex((step) => step.kind === "compacted");
+    expect(compactStartIdx).toBeGreaterThan(toolDoneIdx);
+    expect(
+      steps.slice(compactStartIdx, compactDoneIdx).some((step) => step.kind === "thinking"),
+    ).toBe(false);
+
+    const saidIdx = steps.findIndex((step) => step.kind === "said");
+    expect(saidIdx).toBeGreaterThan(compactDoneIdx);
+    expect(steps.slice(saidIdx).some((step) => step.kind === "thinking")).toBe(false);
+  }, 15_000);
+
+  // protects=Codex cancels a pending throttled thought timer when an own tool (commandExecution/fileChange/webSearch/foreign mcpToolCall) starts and never emits done:true for a prior turn's mcpToolCall after mid-turn steering (#4046); fails_when=throttled thinking overwrites a running own step or a prior turn's tool completion emits done:true against the new turn
+  it("cancels pending thought timer on own tool start and ignores prior-turn mcpToolCall completion after steering (#4046)", async () => {
+    const script = join(bin, "scripted-codex-4046-own.mjs");
+    await writeFile(
+      script,
+      `
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+rl.on("line", async (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    send({ id: msg.id, result: {} });
+    return;
+  }
+  if (msg.method === "model/list") {
+    send({ id: msg.id, result: { data: [] } });
+    return;
+  }
+  if (msg.method === "thread/memoryMode/set") {
+    send({ id: msg.id, result: {} });
+    return;
+  }
+  if (msg.method === "thread/start") {
+    send({ id: msg.id, result: { thread: { id: "th-own", cwd: process.cwd() }, approvalPolicy: "on-request" } });
+    return;
+  }
+  if (msg.method === "turn/start") {
+    send({ id: msg.id, result: { turn: { id: "turn-1" } } });
+    // Throttled thought right before commandExecution start -> timer MUST be cancelled.
+    send({ method: "item/started", params: { threadId: "th-own", turnId: "turn-1", item: { type: "reasoning", id: "r-cmd" } } });
+    send({ method: "item/reasoning/summaryTextDelta", params: { threadId: "th-own", turnId: "turn-1", itemId: "r-cmd", delta: "First. " } });
+    send({ method: "item/reasoning/summaryTextDelta", params: { threadId: "th-own", turnId: "turn-1", itemId: "r-cmd", delta: "Stale before cmd." } });
+    send({ method: "item/started", params: { threadId: "th-own", turnId: "turn-1", item: { type: "commandExecution", id: "cmd-1", command: "ls -la" } } });
+    await wait(1150);
+    send({ method: "item/completed", params: { threadId: "th-own", turnId: "turn-1", item: { type: "commandExecution", id: "cmd-1", command: "ls -la", exitCode: 0, status: "completed" } } });
+    // Mid-turn steering: turn 1 started read_passages, turn 2 is taken, then turn 1's read_passages completes.
+    send({ method: "item/started", params: { threadId: "th-own", turnId: "turn-1", item: { type: "mcpToolCall", id: "old-tool", server: "incarnamind_note", tool: "read_passages", arguments: {} } } });
+    send({ method: "item/started", params: { threadId: "th-own", turnId: "turn-1", item: { type: "userMessage", id: "u-2", clientId: "turn-2" } } });
+    send({ method: "item/completed", params: { threadId: "th-own", turnId: "turn-1", item: { type: "mcpToolCall", id: "old-tool", server: "incarnamind_note", tool: "read_passages", status: "completed" } } });
+    send({ method: "item/started", params: { threadId: "th-own", turnId: "turn-1", item: { type: "agentMessage", id: "msg-2" } } });
+    send({ method: "item/completed", params: { threadId: "th-own", turnId: "turn-1", item: { type: "agentMessage", id: "msg-2", text: "Steered." } } });
+    send({ method: "turn/completed", params: { threadId: "th-own", turn: { id: "turn-1", status: "completed" } } });
+  }
+});
+`,
+    );
+    launch.mockImplementationOnce(
+      async (
+        _command: string,
+        _args: string[],
+        options: { cwd?: string; env?: Record<string, string> },
+      ) => {
+        const child = spawnNode(process.execPath, [script], {
+          cwd: options.cwd,
+          env: { ...process.env, ...options.env },
+          detached: process.platform !== "win32",
+          stdio: "pipe",
+        });
+        await new Promise<void>((resolve, reject) => {
+          child.once("spawn", resolve);
+          child.once("error", reject);
+        });
+        return child;
+      },
+    );
+    const steps: OwnAiProgress[] = [];
+    const end = await runCodexConversation({
+      path: join(bin, "codex"),
+      cwd: bin,
+      server: SERVER,
+      tools: "all",
+      instructions: INSTRUCTIONS,
+      prompt: "go",
+      thread: null,
+      kept: async () => {},
+      own: { ask: async () => "deny" },
+      progress: (step) => steps.push(step),
+      signal: new AbortController().signal,
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(end).toEqual({ kind: "finished", reply: "Steered." });
+    const cmdStartIdx = steps.findIndex((step) => step.kind === "own" && step.state === "going");
+    const cmdDoneIdx = steps.findIndex((step) => step.kind === "own" && step.state === "done");
+    expect(cmdStartIdx).toBeGreaterThan(-1);
+    expect(cmdDoneIdx).toBeGreaterThan(cmdStartIdx);
+    expect(
+      steps.slice(cmdStartIdx + 1, cmdDoneIdx).filter((step) => step.kind === "thinking"),
+    ).toEqual([]);
+    const takenIdx = steps.findIndex((step) => step.kind === "taken" && step.id === "turn-2");
+    expect(takenIdx).toBeGreaterThan(-1);
+    expect(
+      steps.slice(takenIdx + 1).filter((step) => step.kind === "tool" && step.done === true),
+    ).toEqual([]);
+  }, 15_000);
+
+  // protects=a refused/failed IncarnaMind Tool call emits done:true even without item/completed, and whitespace-only agentMessage deltas never emit said while keeping leading whitespace (#4046); fails_when=a refused call sticks on Reading or whitespace deltas flip the live line to Writing reply
+  it("reports refused IncarnaMind calls done and withholds said on whitespace-only deltas (#4046)", async () => {
+    const script = join(bin, "refused-and-ws.mjs");
+    await writeFile(
+      script,
+      `
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") { send({ id: msg.id, result: {} }); return; }
+  if (msg.method === "thread/memoryMode/set") { send({ id: msg.id, result: {} }); return; }
+  if (msg.method === "thread/start") {
+    send({ id: msg.id, result: { thread: { id: "th-ws", cwd: process.cwd() }, approvalPolicy: "on-request" } });
+    return;
+  }
+  if (msg.method === "turn/start") {
+    send({ id: msg.id, result: { turn: { id: "turn-1" } } });
+    // 1. Announced IncarnaMind tool that fails before the server runs it (item/completed status: failed).
+    send({ method: "item/started", params: { threadId: "th-ws", turnId: "turn-1", item: { type: "mcpToolCall", id: "rej-1", server: "incarnamind_note", tool: "read_passages", arguments: {} } } });
+    send({ method: "item/completed", params: { threadId: "th-ws", turnId: "turn-1", item: { type: "mcpToolCall", id: "rej-1", server: "incarnamind_note", tool: "read_passages", status: "failed" } } });
+    // 2. Announced IncarnaMind tool refused via serverRequest with no follow-up item/completed.
+    send({ method: "item/started", params: { threadId: "th-ws", turnId: "turn-1", item: { type: "mcpToolCall", id: "rej-2", server: "incarnamind_note", tool: "search", arguments: {} } } });
+    send({ id: 99, method: "mcpServer/elicitation/request", params: { itemId: "rej-2", serverName: "incarnamind_note", message: "form", requestedSchema: {} } });
+    return;
+  }
+  if (msg.id === 99) {
+    // 3. Whitespace-only deltas must not emit said; real text emits with accumulated whitespace preserved.
+    send({ method: "item/started", params: { threadId: "th-ws", turnId: "turn-1", item: { type: "agentMessage", id: "msg-ws" } } });
+    send({ method: "item/agentMessage/delta", params: { threadId: "th-ws", turnId: "turn-1", itemId: "msg-ws", delta: "\\n\\n" } });
+    send({ method: "item/agentMessage/delta", params: { threadId: "th-ws", turnId: "turn-1", itemId: "msg-ws", delta: "   " } });
+    send({ method: "item/agentMessage/delta", params: { threadId: "th-ws", turnId: "turn-1", itemId: "msg-ws", delta: "Done." } });
+    send({ method: "item/completed", params: { threadId: "th-ws", turnId: "turn-1", item: { type: "agentMessage", id: "msg-ws", text: "\\n\\n   Done." } } });
+    send({ method: "turn/completed", params: { threadId: "th-ws", turn: { id: "turn-1", status: "completed" } } });
+  }
+});
+`,
+    );
+    launch.mockImplementationOnce(
+      async (
+        _command: string,
+        _args: string[],
+        options: { cwd?: string; env?: Record<string, string> },
+      ) => {
+        const child = spawnNode(process.execPath, [script], {
+          cwd: options.cwd,
+          env: { ...process.env, ...options.env },
+          detached: process.platform !== "win32",
+          stdio: "pipe",
+        });
+        await new Promise<void>((resolve, reject) => {
+          child.once("spawn", resolve);
+          child.once("error", reject);
+        });
+        return child;
+      },
+    );
+    const steps: OwnAiProgress[] = [];
+    const end = await runCodexConversation({
+      path: join(bin, "codex"),
+      cwd: bin,
+      server: SERVER,
+      tools: "all",
+      instructions: INSTRUCTIONS,
+      prompt: "go",
+      thread: null,
+      kept: async () => {},
+      own: { ask: async () => "deny" },
+      progress: (step) => steps.push(step),
+      signal: new AbortController().signal,
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(end).toEqual({ kind: "finished", reply: "\n\n   Done." });
+    expect(steps.filter((step) => step.kind === "tool" && step.done === true)).toEqual([
+      { kind: "tool", name: "read_passages", done: true },
+      { kind: "tool", name: "search", done: true },
+    ]);
+    expect(steps.filter((step) => step.kind === "said")).toEqual([
+      { kind: "said", text: "\n\n   Done." },
+      { kind: "said", text: "\n\n   Done." },
+    ]);
+  });
+
   // protects=both outside emission sites in codexConversation.ts (subAgentActivity and unmapped non-exempt items), exact exempt-list matching (plan vs plam/plans), and completion-only items never seen at item/started (#4050); fails_when=either outside site is removed, a near-miss item type stays known, or a completion-only item is silently dropped
   it("emits outside on subagent and unmapped items, exempts only exact plan, and counts completion-only items (#4050)", async () => {
     const runScriptedCodex = async (notifications: Record<string, unknown>[]) => {

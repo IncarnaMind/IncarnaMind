@@ -82,6 +82,7 @@ const WORDS = {
     ask: "Save the Word brief and hand over the deck and workbook",
     reply: "I saved your note as a Word file and added the deck and workbook to your Library.",
     deckTitle: "Board review",
+    deckKind: "PowerPoint · Version 2",
     wbTitle: "Large model",
     open: "Open",
     check: "Check",
@@ -94,6 +95,7 @@ const WORDS = {
     ask: "保存 Word 简报，并把演示文稿和工作簿加入资料库",
     reply: "已把这篇笔记保存为 Word 文件，并将演示文稿和工作簿加入了资料库。",
     deckTitle: "董事会汇报",
+    deckKind: "PowerPoint · 第 2 版",
     wbTitle: "财务模型",
     open: "打开",
     check: "核对",
@@ -212,14 +214,16 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(wordCard.locator(".note-column-made-title")).toHaveText(words.title);
       await expect(wordCard.locator(".note-column-made-title")).not.toContainText(".docx");
       await expect(wordCard.getByTestId("note-column-saved-kind")).toHaveText("Word");
-      await expect(wordCard.getByTestId("note-column-saved-show")).toBeVisible();
-      await expect(wordCard.getByTestId("note-column-saved-show")).toHaveText("");
+      await expect(wordCard.getByTestId("note-column-saved-open")).toHaveText(words.open);
+      await expect(wordCard.getByTestId("note-column-saved-check")).toHaveText(words.check);
+      await expect(wordCard.getByTestId("note-column-saved-more")).toBeVisible();
 
       const deckCard = cards.nth(1);
       await expect(deckCard).toContainText(words.deckTitle);
-      await expect(deckCard.getByTestId("note-column-saved-kind")).toHaveText("PowerPoint");
+      await expect(deckCard.getByTestId("note-column-saved-kind")).toHaveText(words.deckKind);
       await expect(deckCard.getByTestId("note-column-saved-open")).toHaveText(words.open);
       await expect(deckCard.getByTestId("note-column-saved-check")).toHaveText(words.check);
+      await expect(deckCard.getByTestId("note-column-saved-more")).toBeVisible();
       await expect(deckCard.getByTestId("note-column-saved-why")).toHaveCount(0);
 
       const wbCard = cards.nth(2);
@@ -227,6 +231,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(wbCard.getByTestId("note-column-saved-kind")).toHaveText("Excel");
       await expect(wbCard.getByTestId("note-column-saved-open")).toHaveText(words.open);
       await expect(wbCard.getByTestId("note-column-saved-check")).toHaveCount(0);
+      await expect(wbCard.getByTestId("note-column-saved-more")).toBeVisible();
       await expect(wbCard.getByTestId("note-column-saved-why")).toHaveText(words.whyExact);
 
       // Every card keeps its actions on the title's row in the 360px column.

@@ -560,19 +560,117 @@ async function run(message) {
     await gate(1);
     const readNote = await use("read_mind", { mindId, named: true });
     await gate(2);
+    const previewRead = (index, id, args) => {
+      say({
+        type: "stream_event",
+        event: {
+          type: "content_block_start",
+          index,
+          content_block: {
+            type: "tool_use",
+            id,
+            name: "mcp__incarnamind__read_passages",
+            input: {},
+          },
+        },
+      });
+      say({
+        type: "stream_event",
+        event: {
+          type: "content_block_delta",
+          index,
+          delta: { type: "input_json_delta", partial_json: JSON.stringify(args) },
+        },
+      });
+      say({ type: "stream_event", event: { type: "content_block_stop", index } });
+    };
     let pageRead = await use("read_passages", { documentId: plan.longDocId });
     if (pageRead?.next) pageRead = await use("read_passages", { from: pageRead.next });
-    if (pageRead?.next) await use("read_passages", { from: pageRead.next });
+    const lastPart = pageRead?.next ? { from: pageRead.next } : { documentId: plan.longDocId };
+    // Hold part 3 of the long Document at gate 3, then the 10th Document at gate 4, so the spec
+    // verifies active read labels before all 10 finish and transition to Thinking at gate 5 (#4046).
+    previewRead(1, "read_passages-long-last", lastPart);
     await gate(3);
-    for (const documentId of plan.docIds) {
+    await agent.callTool({ name: "read_passages", arguments: lastPart });
+    for (const documentId of plan.docIds.slice(0, -1)) {
       await use("read_passages", { documentId });
     }
-    await gate(4);
-    await use("read_passages", { documentId: plan.badDocId });
+    const lastDoc = { documentId: plan.docIds.at(-1) };
     const names = [...(readNote?.markdown ?? "").matchAll(/^¶(\d+)/gm)].map((each) =>
       Number(each[1]),
     );
     const paragraph = names.length === 0 ? "¶0+" : `¶${Math.max(...names)}+`;
+    // Send the 10th MCP read before gate 4 so the server holds it open while the parallel draft
+    // streams at gate 4, then releases the read before gate 5 ends the draft separately (#4046).
+    previewRead(2, "read_passages-tenth", lastDoc);
+    const tenthRead = agent.callTool({ name: "read_passages", arguments: lastDoc }).then(
+      (result) => {
+        say({
+          type: "user",
+          message: {
+            content: [
+              { type: "tool_result", tool_use_id: "read_passages-tenth", content: "read done" },
+            ],
+          },
+        });
+        return { ok: true, result };
+      },
+      (error) => ({ ok: false, error }),
+    );
+    await gate(4);
+    // Stream a draft delta while the 10th read is held open on the server: the draft shows in the
+    // Note while the live line keeps "Reading 10 Documents" until the server read returns (#4046).
+    const parallelDraftId = "propose_changes-parallel-draft";
+    say({
+      type: "stream_event",
+      event: {
+        type: "content_block_start",
+        index: 3,
+        content_block: {
+          type: "tool_use",
+          id: parallelDraftId,
+          name: "mcp__incarnamind__propose_changes",
+          input: {},
+        },
+      },
+    });
+    say({
+      type: "stream_event",
+      event: {
+        type: "content_block_delta",
+        index: 3,
+        delta: {
+          type: "input_json_delta",
+          partial_json: JSON.stringify({
+            mindId,
+            version: readNote?.version,
+            changes: [{ paragraph, text: "Harbour summary draft streaming in parallel." }],
+          }).slice(0, -3),
+        },
+      },
+    });
+    await gate(5);
+    const tenthResult = await tenthRead;
+    if (!tenthResult.ok) throw tenthResult.error;
+    say({
+      type: "stream_event",
+      event: {
+        type: "content_block_delta",
+        index: 3,
+        delta: { type: "input_json_delta", partial_json: "}]}" },
+      },
+    });
+    say({ type: "stream_event", event: { type: "content_block_stop", index: 3 } });
+    say({
+      type: "user",
+      message: {
+        content: [
+          { type: "tool_result", tool_use_id: parallelDraftId, content: "parallel draft done" },
+        ],
+      },
+    });
+    await gate(6);
+    await use("read_passages", { documentId: plan.badDocId });
     await use("propose_changes", {
       mindId,
       version: readNote?.version,
@@ -585,7 +683,6 @@ async function run(message) {
         },
       ],
     });
-    await gate(5);
     await ownCall(
       {
         tool_name: "Bash",
@@ -845,6 +942,59 @@ async function run(message) {
         subtype: "success",
         is_error: false,
         result: readOr(`${modeFile}.reply`, "") || "Done.",
+      });
+      return;
+    }
+    if (mode === "artifact-turn") {
+      // Drives multi-turn Note, Canvas, Word, and handed-file creation/updates from a JSON plan.
+      const plan = JSON.parse(readOr(`${modeFile}.plan.json`, "{}"));
+      const out = {};
+      for (const created of plan.createNotes ?? []) {
+        const res = await use("create_mind", {
+          title: created.title,
+          markdown: created.markdown,
+        });
+        if (res?.mindId) out.createdMindId = res.mindId;
+      }
+      for (const edit of plan.editNotes ?? []) {
+        const targetId = edit.mindId || mindId;
+        const read = await use("read_mind", { mindId: targetId, named: true });
+        await use("propose_changes", {
+          mindId: targetId,
+          version: read?.version,
+          changes: edit.changes,
+        });
+      }
+      for (const canvas of plan.publishCanvases ?? []) {
+        const res = await use("publish_canvas", {
+          title: canvas.title,
+          html: canvas.html,
+        });
+        if (res?.canvasId) out.canvasId = res.canvasId;
+      }
+      for (const canvas of plan.updateCanvases ?? []) {
+        await use("update_canvas", {
+          canvasId: canvas.canvasId,
+          version: canvas.version,
+          ...(canvas.title !== undefined && { title: canvas.title }),
+          html: canvas.html,
+        });
+      }
+      if (plan.word) await use("save_as_word", { mindId: plan.wordMindId || mindId });
+      for (const item of plan.files ?? []) {
+        const dest = join(process.cwd(), item.name);
+        copyFileSync(item.source, dest);
+        await use("hand_over_file", { path: dest });
+      }
+      if (Object.keys(out).length > 0) {
+        writeAtomic(`${modeFile}.plan.out.json`, JSON.stringify(out));
+      }
+      await agent.close();
+      say({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: plan.reply || "Done.",
       });
       return;
     }
