@@ -214,6 +214,8 @@ export type RunCall = Pick<
   checkReport?: CheckReportUsage;
   handed?: AgentHandedFileInfo;
   readBatch?: NoteReadBatch;
+  /** Continuation and restart cursors for a `read_passages` call, used if delivery is cut (#3948). */
+  readCursor?: { next?: string; restart?: string };
   nothingLeft?: true;
   /** Proposal request id, counts, and touched Block ids of a `propose_changes` call, for Note cards and Open. */
   changeRequest?: string;

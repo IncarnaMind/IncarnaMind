@@ -1292,7 +1292,8 @@ rl.on("line", (line) => {
     );
 
     const deliveryStates: boolean[] = [];
-    let truncated = 0;
+    let settled = 0;
+    const truncatedFractions: (number | undefined)[] = [];
     const end = await runCodexConversation({
       path: join(bin, "codex"),
       cwd: bin,
@@ -1304,8 +1305,11 @@ rl.on("line", (line) => {
       kept: async () => {},
       own: { ask: async () => "deny" },
       onPartDelivery: (verified) => deliveryStates.push(verified),
-      onOutputTruncated: () => {
-        truncated++;
+      onDeliverySettled: () => {
+        settled++;
+      },
+      onOutputTruncated: (keptFraction) => {
+        truncatedFractions.push(keptFraction);
       },
       signal: new AbortController().signal,
       maxBytes: 1_000_000,
@@ -1313,6 +1317,7 @@ rl.on("line", (line) => {
     });
     expect(end).toEqual({ kind: "finished", reply: "Done." });
     expect(deliveryStates).toEqual([true, false]);
-    expect(truncated).toBe(1);
+    expect(settled).toBe(0);
+    expect(truncatedFractions).toEqual([10_000 / 36_500]);
   });
 });

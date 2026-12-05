@@ -42,6 +42,7 @@ import {
 } from "../../src/core/api";
 import { openDatabase } from "../../src/core/storage";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
+import { createCodexDeliveryTracker } from "../../src/main/codexDelivery";
 import { sendsAgain } from "../../src/renderer/src/components/noteAsk/sendsAgain";
 import { sentenceReasonText } from "../../src/renderer/src/cost";
 import { writeAccepted } from "../../src/renderer/src/editor/arrivedChanges";
@@ -1006,6 +1007,170 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       expect(read.bytes).toBeLessThanOrEqual(32_000);
       expect(read.next).not.toBeNull();
     }
+  });
+
+  // protects=when a Codex exec with a valid large pragma finishes read_passages and then yields before printing so a default wait cuts output at 10,000 tokens, the truncation notice downgrades every reading step from that cut exec/wait to partial with its continuation cursor in both live steps and the settled turn (leaving earlier clean exec reads complete), and following the continuation stays within 32,000 bytes (#3948); fails_when=the cut Document's reading step stays complete in live steps or the settled turn, loses its continuation, downgrades an earlier clean exec read, or fails to cap the continuation read to 32,000 bytes
+  it("downgrades reading steps from a valid-pragma exec that yields and gets cut by wait to partial with continuation in live steps and settled turn", async () => {
+    const bigBody = Array.from(
+      { length: 220 },
+      (_, i) =>
+        `## Section ${i + 1}\n\n${"The harbour audit recorded every crossing, berth depth, tidal delay and maintenance notice across the season. ".repeat(5)}`,
+    ).join("\n\n");
+    const smallBody =
+      "# Earlier brief\n\nShort summary paragraph that fits easily in one clean exec.";
+    const textOf = (res: unknown) =>
+      (res as { content: { text: string }[] }).content[0]?.text ?? "";
+
+    let turnNumber = 0;
+    const firstLargeReads: { bytes: number; next: string | null }[] = [];
+    let continuationFromStep: string | undefined;
+    const resumedReads: { bytes: number; next: string | null }[] = [];
+    const run = runner(async (agent, request) => {
+      turnNumber++;
+      if (turnNumber === 1) {
+        const delivery = createCodexDeliveryTracker({
+          server: "incarnamind_note",
+          onVerified: (verified) => request.onPartDelivery?.(verified),
+          onSettled: () => request.onDeliverySettled?.(),
+          onTruncated: (keptFraction) => request.onOutputTruncated?.(keptFraction),
+        });
+
+        // 1. Earlier clean exec with valid pragma finishes reading Earlier brief without yielding or truncation.
+        delivery.onRawResponseItem({
+          type: "custom_tool_call",
+          call_id: "call_clean",
+          name: "exec",
+          input:
+            '// @exec: {"max_output_tokens": 200000}\nawait tools.mcp__incarnamind_note__read_passages({});',
+        });
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: "Earlier brief", cited: true },
+        });
+        delivery.onRawResponseItem({
+          type: "custom_tool_call_output",
+          call_id: "call_clean",
+          output: "Script completed\nWall time 0.1 seconds\nOutput:\nEarlier brief ok",
+        });
+
+        // 2. Second exec with valid large pragma finishes reading Large review whole, then yields before printing.
+        delivery.onRawResponseItem({
+          type: "custom_tool_call",
+          call_id: "call_cut_exec",
+          name: "exec",
+          input:
+            '// @exec: {"max_output_tokens": 200000}\nconst r = await tools.mcp__incarnamind_note__read_passages({});\ntext(JSON.stringify(r));',
+        });
+        const whole = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: "Large review", cited: true },
+        });
+        firstLargeReads.push({
+          bytes: Buffer.byteLength(textOf(whole), "utf8"),
+          next: structured<{ next: string | null }>(whole).next,
+        });
+        delivery.onRawResponseItem({
+          type: "custom_tool_call_output",
+          call_id: "call_cut_exec",
+          output: "Script running with cell ID 1\nWall time 30.0 seconds\nOutput:\n",
+        });
+
+        // 3. Default wait cuts the yielded script's output at 10,000 tokens.
+        delivery.onRawResponseItem({
+          type: "function_call",
+          call_id: "call_cut_wait",
+          namespace: "functions",
+          name: "wait",
+          arguments: JSON.stringify({ cell_id: "1", yield_time_ms: 5000 }),
+        });
+        delivery.onRawResponseItem({
+          type: "function_call_output",
+          call_id: "call_cut_wait",
+          output: [
+            { type: "input_text", text: "Script completed\nWall time 0.2 seconds\nOutput:\n" },
+            {
+              type: "input_text",
+              text: "Warning: truncated output (original token count: 36500, limit: 10000)\n...",
+            },
+          ],
+        });
+        return { kind: "finished", reply: "Wait output was cut." };
+      }
+
+      // Turn 2: follow the downgraded step's continuation cursor and confirm it reads safely within 32,000 bytes.
+      const res = await agent.callTool({
+        name: "read_passages",
+        arguments: { from: continuationFromStep, cited: true },
+      });
+      resumedReads.push({
+        bytes: Buffer.byteLength(textOf(res), "utf8"),
+        next: structured<{ next: string | null }>(res).next,
+      });
+      return { kind: "finished", reply: "Continued." };
+    });
+
+    const env = await written(run.adapter, { client: "codex" });
+    const [smallDoc, bigDoc] = await addAndProcess(env.core, [
+      await writeSourceFile(env.sources, "Earlier brief.md", smallBody),
+      await writeSourceFile(env.sources, "Large review.md", bigBody),
+    ]);
+    if (!smallDoc || !bigDoc) throw new Error("Documents were not added.");
+    await env.core.assignDocumentGroup(smallDoc.id, env.harbourId);
+    await env.core.assignDocumentGroup(bigDoc.id, env.harbourId);
+
+    const asked = await env.core.askInNote({
+      mindId: env.mindId,
+      words: "Read Earlier brief and Large review",
+    });
+    if (asked.kind !== "started") throw new Error("Expected turn 1 to start.");
+    await env.ended();
+
+    // The read inside the valid-pragma exec went out large (> 32,000 B) with next null before yielding.
+    expect(firstLargeReads).toHaveLength(1);
+    expect(firstLargeReads[0]?.bytes ?? 0).toBeGreaterThan(32_000);
+    expect(firstLargeReads[0]?.next).toBeNull();
+
+    const turn1Events = env.turns.filter((event) => event.turnId === asked.turnId);
+    const liveWorkingAfterCut = turn1Events.filter((event) => event.state === "working").at(-1);
+    const settledTurn = turn1Events.filter((event) => event.state === "landed").at(-1);
+    expect(liveWorkingAfterCut).toBeDefined();
+    expect(settledTurn).toBeDefined();
+
+    for (const [label, snapshot] of [
+      ["live steps", liveWorkingAfterCut],
+      ["settled turn", settledTurn],
+    ] as const) {
+      const steps = snapshot?.steps ?? [];
+      const cleanStep = steps.find(
+        (step) =>
+          step.kind === "call" && step.tool === "read_passages" && step.documentId === smallDoc.id,
+      );
+      const cutStep = steps.find(
+        (step) =>
+          step.kind === "call" && step.tool === "read_passages" && step.documentId === bigDoc.id,
+      );
+      expect(
+        cleanStep?.kind === "call" ? cleanStep.part : "missing",
+        `${label} clean`,
+      ).toBeUndefined();
+      expect(cutStep?.kind === "call" ? cutStep.part : undefined, `${label} cut part`).toBe(27);
+      expect(cutStep?.kind === "call" ? cutStep.next : undefined, `${label} cut next`).toBeTruthy();
+      if (label === "settled turn" && cutStep?.kind === "call") {
+        continuationFromStep = cutStep.next;
+      }
+    }
+
+    // Turn 2 uses the continuation cursor from the downgraded step and stays within 32,000 bytes with next !== null.
+    expect(continuationFromStep).toBeTruthy();
+    await env.core.askInNote({
+      mindId: env.mindId,
+      conversationId: asked.conversationId,
+      words: "Continue reading Large review",
+    });
+    await env.ended(2);
+    expect(resumedReads).toHaveLength(1);
+    expect(resumedReads[0]?.bytes ?? 0).toBeLessThanOrEqual(32_000);
+    expect(resumedReads[0]?.next).not.toBeNull();
   });
 
   // protects=when OpenCode triggers onOutputTruncated on a conversation, remaining calls in that turn and later turns in that conversation drop back to 48,000-byte parts even if initialize still reports 2.4.2, while another conversation keeps 288,000-byte parts (#4043); fails_when=a truncated conversation stays on 288,000 or poisons other conversations

@@ -2679,6 +2679,8 @@ interface Done<T> {
   handed?: AgentHandedFileInfo;
   /** Bounded Document names and total count for a multi-Document read step (#3977). */
   readBatch?: NoteReadBatch;
+  /** Continuation and restart cursors for a `read_passages` call, used if delivery is cut (#3948). */
+  readCursor?: { next?: string; restart?: string };
   /** `check_mind_yourself` found no unchecked sentences left to judge. */
   nothingLeft?: true;
   /** Proposal request id, counts, and touched Block ids of a `propose_changes` call, for Note cards and Open. */
@@ -3424,6 +3426,7 @@ export function createAgentAccess(
       changeCounts?: ChangeCounts,
       changeFilled?: true,
       blockIds?: string[],
+      readCursor?: { next?: string; restart?: string },
     ) => {
       const activity = {
         pairingId,
@@ -3448,6 +3451,7 @@ export function createAgentAccess(
         ...(checkReport && { checkReport }),
         ...(handed && { handed }),
         ...(readBatch && { readBatch }),
+        ...(readCursor && { readCursor }),
         ...(nothingLeft && { nothingLeft }),
         ...(changeRequest && { changeRequest }),
         ...(heldRequests && heldRequests.length > 0 && { heldRequests }),
@@ -3551,6 +3555,7 @@ export function createAgentAccess(
         done.changeCounts,
         done.changeFilled,
         done.blockIds,
+        done.readCursor,
       );
       return bounded;
     } catch (error) {
@@ -9734,6 +9739,18 @@ export function createAgentAccess(
           folder,
           t,
         );
+        const firstDocId = result.documents[0]?.documentId;
+        const firstNext = result.documents.find((each) => each.next !== undefined)?.next;
+        const restart =
+          firstNext ??
+          (firstDocId ? deps.passagesBetween(firstDocId, 0, 0)[0]?.passageId : undefined);
+        const readCursor =
+          firstNext !== undefined || restart !== undefined
+            ? {
+                ...(firstNext !== undefined && { next: firstNext }),
+                ...(restart !== undefined && { restart }),
+              }
+            : undefined;
         return {
           result,
           bound: currentPartBound(),
@@ -9742,6 +9759,7 @@ export function createAgentAccess(
           ...(disclosedDocumentIds.length > 0 && { disclosedDocumentIds }),
           summary: named.summary,
           ...(named.readBatch && { readBatch: named.readBatch }),
+          ...(readCursor && { readCursor }),
         };
       });
     },
@@ -9963,6 +9981,17 @@ export function createAgentAccess(
                 input?.from !== undefined
                   ? readOn(pairing, reach, input.from, cited, limit)
                   : await readStart(pairing, reach, input?.documentId, cited, limit);
+              const restart =
+                typeof input?.from === "string" && input.from !== ""
+                  ? input.from
+                  : result.passages[0]?.passageId;
+              const readCursor =
+                result.next !== null || restart !== undefined
+                  ? {
+                      ...(result.next !== null && { next: result.next }),
+                      ...(restart !== undefined && { restart }),
+                    }
+                  : undefined;
               // The Document it read, by its name: what the Note's line says it is reading (#3677).
               return {
                 result,
@@ -9970,6 +9999,7 @@ export function createAgentAccess(
                 count: result.passages.length,
                 documentIds: [result.documentId],
                 summary: result.document.trim(),
+                ...(readCursor && { readCursor }),
               };
             } catch (error) {
               if (typeof input?.documentId === "string" && reach.has(input.documentId)) {

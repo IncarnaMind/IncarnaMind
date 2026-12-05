@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CODEX_MIN_EXEC_YIELD_MS,
+  codexTruncatedKeptFraction,
   createCodexDeliveryTracker,
   isCodexOutputTruncated,
   parseCodexExecPragma,
@@ -34,12 +35,16 @@ describe("Codex delivery verification for large parts (#3948)", () => {
   // protects=direct MCP calls and covering exec scripts verify delivery only while open, whereas default exec, under-budget exec and short yield_time_ms exec stay unverified; fails_when=an unverified exec path unlocks 288 kB parts or verification leaks past call completion
   it("verifies direct MCP calls and covering exec budgets, and rejects default or short-yield exec", () => {
     const events: boolean[] = [];
-    let truncated = 0;
+    let settled = 0;
+    const truncatedFractions: (number | undefined)[] = [];
     const tracker = createCodexDeliveryTracker({
       server: "incarnamind_note",
       onVerified: (verified) => events.push(verified),
-      onTruncated: () => {
-        truncated++;
+      onSettled: () => {
+        settled++;
+      },
+      onTruncated: (keptFraction) => {
+        truncatedFractions.push(keptFraction);
       },
     });
 
@@ -136,19 +141,24 @@ describe("Codex delivery verification for large parts (#3948)", () => {
       output: "Script completed",
     });
     expect(tracker.isVerified()).toBe(false);
-    expect(truncated).toBe(0);
+    expect(truncatedFractions).toEqual([]);
+    expect(settled).toBeGreaterThan(0);
     expect(events).toEqual([true, false, true, false, true, false, true, false, true, false]);
   });
 
   // protects=a yielded exec script that hands off to wait immediately drops delivery verification, keeps it off while the cell runs (including through wait calls with or without max_tokens), and latches permanent fallback if wait truncates output at its 10,000-token cap (#3948); fails_when=a yielded wait path stays verified or survives a truncation notice
   it("drops verification when an exec cell yields to wait and latches fallback when wait truncates", () => {
     const events: boolean[] = [];
-    let truncated = 0;
+    let settled = 0;
+    const truncatedFractions: (number | undefined)[] = [];
     const tracker = createCodexDeliveryTracker({
       server: "incarnamind_note",
       onVerified: (verified) => events.push(verified),
-      onTruncated: () => {
-        truncated++;
+      onSettled: () => {
+        settled++;
+      },
+      onTruncated: (keptFraction) => {
+        truncatedFractions.push(keptFraction);
       },
     });
 
@@ -216,8 +226,14 @@ describe("Codex delivery verification for large parts (#3948)", () => {
         },
       ],
     });
-    expect(truncated).toBe(1);
+    expect(truncatedFractions).toEqual([10_000 / 36_500]);
+    expect(settled).toBe(0);
     expect(tracker.isVerified()).toBe(false);
+    expect(
+      codexTruncatedKeptFraction(
+        "Warning: truncated output (original token count: 36500, limit: 10000)",
+      ),
+    ).toBeCloseTo(10_000 / 36_500, 6);
 
     // 4. Even after a turn reset and a fresh covering exec, truncation stays latched.
     tracker.onTurnReset();

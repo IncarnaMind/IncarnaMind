@@ -1807,6 +1807,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         "SELECT COUNT(*) AS count FROM passages WHERE document_id = ? AND deleted_at IS NULL",
         [documentId],
       )?.count ?? 0;
+    const firstPassageOf = (documentId: string) =>
+      db.get<{ id: string }>(
+        "SELECT id FROM passages WHERE document_id = ? AND deleted_at IS NULL ORDER BY position LIMIT 1",
+        [documentId],
+      )?.id;
     const event = (
       of: Taken,
       rest: Partial<NoteTurnEvent> & Pick<NoteTurnEvent, "state">,
@@ -2752,19 +2757,31 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const mind = call.effects.find(({ scope }) => scope.kind === "mind")?.scope;
       const other = mind?.kind === "mind" && mind.mindId !== mindId ? mind.mindId : undefined;
       if (read) {
-        const sofar = (of.readOf.get(read) ?? 0) + (call.count ?? 0);
+        const priorRead = of.readOf.get(read) ?? 0;
+        const sofar = priorRead + (call.count ?? 0);
         of.readOf.set(read, sofar);
         const total = passagesIn(read);
         const part = total > 0 && sofar < total ? Math.round((sofar / total) * 100) : undefined;
-        of.steps.push({
+        const step: Extract<NoteStep, { kind: "call" }> = {
           kind: "call",
           tool: call.tool,
           summary: call.summary,
           documentId: read,
           ...(part !== undefined && { part }),
+          ...(part !== undefined && call.readCursor?.next && { next: call.readCursor.next }),
+        };
+        of.steps.push(step);
+        of.unconfirmedReads.push({
+          step,
+          documentId: read,
+          priorRead,
+          total,
+          ...(call.readCursor?.restart !== undefined && {
+            continuation: call.readCursor.restart,
+          }),
         });
       } else {
-        of.steps.push({
+        const step: Extract<NoteStep, { kind: "call" }> = {
           kind: "call",
           tool: call.tool,
           summary: call.summary,
@@ -2783,7 +2800,18 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             call.blockIds.length > 0 && { blockIds: call.blockIds }),
           ...(call.saved && call.outcome === "done" && { file: call.saved }),
           ...(call.handed && call.outcome === "done" && { handed: call.handed }),
-        });
+        };
+        of.steps.push(step);
+        if (call.tool === "read_passages" && call.outcome === "done") {
+          of.unconfirmedReads.push({
+            step,
+            priorRead: 0,
+            total: 0,
+            ...(call.readCursor?.restart !== undefined && {
+              continuation: call.readCursor.restart,
+            }),
+          });
+        }
       }
       let checkAdvanced = false;
       if (
@@ -2956,12 +2984,59 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
                 grant.setProgramVersion?.(fallbackPartBound.has(conversation.id) ? null : reported),
               onPartDelivery: (verified) =>
                 grant.setPartDelivery?.(!fallbackPartBound.has(conversation.id) && verified),
-              onOutputTruncated: () => {
+              onDeliverySettled: () => {
+                (current ?? latest)?.unconfirmedReads.splice(0);
+              },
+              onOutputTruncated: (keptFraction) => {
                 fallbackPartBound.add(conversation.id);
                 grant.setProgramVersion?.(null);
                 grant.setPartDelivery?.(false);
                 sessions.markUnknown(conversation.id);
-                (current ?? latest)?.readOf.clear();
+                const of = current ?? latest;
+                if (!of) return;
+                const cut = of.unconfirmedReads.splice(0);
+                const rewound = new Set<string>();
+                for (const entry of cut) {
+                  if (entry.documentId !== undefined && !rewound.has(entry.documentId)) {
+                    rewound.add(entry.documentId);
+                    if (entry.priorRead > 0) of.readOf.set(entry.documentId, entry.priorRead);
+                    else of.readOf.delete(entry.documentId);
+                  }
+                  const keptPct =
+                    keptFraction !== undefined && keptFraction > 0 && keptFraction < 1
+                      ? Math.max(1, Math.min(99, Math.round(keptFraction * 100)))
+                      : undefined;
+                  const existing =
+                    entry.step.part !== undefined && entry.step.part > 0 && entry.step.part < 100
+                      ? entry.step.part
+                      : undefined;
+                  entry.step.part =
+                    keptPct !== undefined
+                      ? existing !== undefined
+                        ? Math.min(existing, keptPct)
+                        : keptPct
+                      : existing !== undefined
+                        ? existing
+                        : entry.total > 1 && entry.priorRead > 0
+                          ? Math.max(
+                              1,
+                              Math.min(99, Math.round((entry.priorRead / entry.total) * 100)),
+                            )
+                          : 1;
+                  const next =
+                    entry.continuation ??
+                    entry.step.next ??
+                    (entry.documentId ? firstPassageOf(entry.documentId) : undefined);
+                  if (next !== undefined) entry.step.next = next;
+                }
+                if (cut.length === 0) of.readOf.clear();
+                if (current === of && !signal.aborted && !over) {
+                  if (pending !== null) {
+                    clearTimeout(pending);
+                    pending = null;
+                  }
+                  tell(event(of, { state: "working" }));
+                }
               },
               conversation: { key: conversation.id, sessionId: sid, resume },
               ...(turn.model !== undefined && { model: turn.model }),
@@ -4020,6 +4095,14 @@ interface Taken {
   /** The Documents its searches found and its reads reached, and how many Passages of each it read. */
   found: Set<string>;
   readOf: Map<string, number>;
+  /** Reading steps whose tool output has not yet been confirmed delivered without truncation (#3948). */
+  unconfirmedReads: {
+    step: Extract<NoteStep, { kind: "call" }>;
+    documentId?: string;
+    priorRead: number;
+    total: number;
+    continuation?: string;
+  }[];
   calledSince: boolean;
   /** Its calls still running, and its end, once its AI took a later request, kept until they end. */
   calls: number;
@@ -4059,6 +4142,7 @@ const taking = (
   steps: [],
   found: new Set(),
   readOf: new Map(),
+  unconfirmedReads: [],
   calledSince: false,
   calls: 0,
   closing: null,

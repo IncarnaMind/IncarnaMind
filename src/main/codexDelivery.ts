@@ -12,6 +12,7 @@ const YIELDED_CELL = /^Script running with cell ID (\S+)/m;
 const TERMINAL_CELL = /^(?:Script (?:completed|failed|terminated)\b|exec cell \S+ not found\b)/m;
 const CODEX_TRUNCATION =
   /Warning:\s*truncated output\b|…\d+\s+(?:tokens|chars)\s+truncated…|<truncated\s+omitted_approx_tokens=/i;
+const CODEX_TRUNCATION_COUNTS = /original token count:\s*(\d+)[^)\n]*?limit:\s*(\d+)/i;
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
@@ -64,6 +65,18 @@ export function isCodexOutputTruncated(output: string): boolean {
   return output !== "" && CODEX_TRUNCATION.test(output);
 }
 
+/** Fraction of tokens kept when Codex reports original token count and limit, else undefined. */
+export function codexTruncatedKeptFraction(output: string): number | undefined {
+  const match = CODEX_TRUNCATION_COUNTS.exec(output);
+  if (!match?.[1] || !match[2]) return undefined;
+  const original = Number(match[1]);
+  const limit = Number(match[2]);
+  if (!Number.isFinite(original) || !Number.isFinite(limit) || original <= 0 || limit <= 0) {
+    return undefined;
+  }
+  return Math.min(0.99, limit / original);
+}
+
 interface OpenCall {
   readonly kind: "direct" | "exec" | "wait";
   readonly verified: boolean;
@@ -74,7 +87,9 @@ export interface CodexDeliveryTrackerOptions {
   /** IncarnaMind's per-run MCP server name in Codex (`incarnamind_note`). */
   server: string;
   onVerified(verified: boolean): void;
-  onTruncated(): void;
+  /** Called once all open tracked calls and yielded cells finish cleanly without truncation (#3948). */
+  onSettled?(): void;
+  onTruncated(keptFraction?: number): void;
 }
 
 /**
@@ -178,10 +193,13 @@ export function createCodexDeliveryTracker(options: CodexDeliveryTrackerOptions)
         if (!truncated && ours && isCodexOutputTruncated(output)) {
           truncated = true;
           sync();
-          options.onTruncated();
+          options.onTruncated(codexTruncatedKeptFraction(output));
           return;
         }
         sync();
+        if (!truncated && prior !== undefined && openCalls.size === 0 && yieldedCells.size === 0) {
+          options.onSettled?.();
+        }
       }
     },
 

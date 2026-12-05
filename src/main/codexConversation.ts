@@ -137,8 +137,10 @@ export interface CodexConversation {
   progress?(step: OwnAiProgress): void;
   /** Reports whether the active Codex call path is verified to carry a larger part whole (#3948). */
   onPartDelivery?(verified: boolean): void;
+  /** Called once all open Codex tool calls and yielded cells settle cleanly without truncation (#3948). */
+  onDeliverySettled?(): void;
   /** Called if Codex truncates an `exec`, `wait`, or direct Tool output (#3948). */
-  onOutputTruncated?(): void;
+  onOutputTruncated?(keptFraction?: number): void;
   /** Resets the per-request working-time budget at most once per user-sent message id (#3815). */
   resetTime?(id: string): void;
   started?(): void;
@@ -161,11 +163,12 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
   const delivery = createCodexDeliveryTracker({
     server: SERVER,
     onVerified: (verified) => run.onPartDelivery?.(verified),
-    onTruncated: () => {
+    onSettled: () => run.onDeliverySettled?.(),
+    onTruncated: (keptFraction) => {
       console.warn(
         "Codex truncated an exec, wait, or Tool output; dropping this conversation to 32,000-byte parts.",
       );
-      run.onOutputTruncated?.();
+      run.onOutputTruncated?.(keptFraction);
     },
   });
   const environment = await processes.environment();
