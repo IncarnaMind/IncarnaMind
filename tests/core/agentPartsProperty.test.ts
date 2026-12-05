@@ -378,7 +378,7 @@ function saidOf(state: string | undefined): Said | null {
 
 /** Text without its spaces: a Passage read in pieces may be cut between two words or inside one. */
 const words = (text: string) => text.replace(/\s+/g, "");
-const HANDLE = /\[cite:([a-z0-9]+)\.(\d+)\] /g;
+const HANDLE = /\[:(\d+)\.(\d+)([a-z]{2})\] /g;
 
 /** Where a chunk of a Document's text came in reading order: its part, then each read on from it. */
 type Place = readonly [part: number, step: number];
@@ -451,19 +451,32 @@ async function run(
   const cited = () => rand.next() < citedOften;
 
   /** Each handle a result gives, as it comes, against the words after it. */
-  const given: { handle: string; index: number; passageId: string; quote: string }[] = [];
+  const given: {
+    passageNumber: number;
+    index: number;
+    check: string;
+    passageId: string;
+    quote: string;
+  }[] = [];
   const quoting = (name: string, passages: AgentReadResult["passages"]) => {
     for (const passage of passages) {
       for (const found of passage.text.matchAll(HANDLE)) {
-        const handle = found[1] ?? "";
+        const passageNumber = Number(found[1]);
         const index = Number(found[2]);
-        const resolved = passageCites.resolve("pairing", handle, index);
+        const check = found[3] ?? "";
+        const resolved = passageCites.resolveShort("pairing", passageNumber, index, check);
         const quoted = resolved.status === "ok" ? resolved : null;
         const after = passage.text.slice((found.index ?? 0) + found[0].length);
         if (quoted?.passageId !== passage.passageId || !after.startsWith(quoted.quote)) {
           problems.push(`${name}: ${found[0].trim()} doesn't quote what follows it`);
         } else {
-          given.push({ handle, index, passageId: quoted.passageId, quote: quoted.quote });
+          given.push({
+            passageNumber,
+            index,
+            check,
+            passageId: quoted.passageId,
+            quote: quoted.quote,
+          });
         }
       }
     }
@@ -482,7 +495,12 @@ async function run(
     let start = 0;
     let passageId: string | null = null;
     for (const found of text.matchAll(HANDLE)) {
-      const resolved = passageCites.resolve("pairing", found[1] ?? "", Number(found[2]));
+      const resolved = passageCites.resolveShort(
+        "pairing",
+        Number(found[1]),
+        Number(found[2]),
+        found[3] ?? "",
+      );
       const at = resolved.status === "ok" ? resolved.passageId : undefined;
       if (at === undefined || at === passageId) continue;
       if (passageId !== null) {
@@ -982,7 +1000,7 @@ async function run(
     // past the plan (grown ends, Documents read again) took the read past the handles one
     // connection keeps, when citing one says to read it again.
     const lost = given.filter((each) => {
-      const now = passageCites.resolve("pairing", each.handle, each.index);
+      const now = passageCites.resolveShort("pairing", each.passageNumber, each.index, each.check);
       return now.status !== "ok" || now.passageId !== each.passageId || now.quote !== each.quote;
     });
     const passagesGiven = new Set(given.map((each) => each.passageId)).size;

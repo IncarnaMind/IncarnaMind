@@ -605,4 +605,23 @@ describe("multi-window window.json v2 (#3937)", () => {
     expect(mru).toEqual(["win-b", "main"]);
     expect(menuWindow).toBe("win-b");
   });
+
+  it("shows via showInactive without taking focus when noFocus is enabled", () => {
+    const calls: string[] = [];
+    const win = {
+      show: () => calls.push("show"),
+      showInactive: () => calls.push("showInactive"),
+      focus: () => calls.push("focus"),
+      maximize: () => calls.push("maximize"),
+    };
+    showPreparedWindow(win, {
+      maximized: false,
+      focus: true,
+      stealAppFocus: true,
+      noFocus: true,
+      onFocused: () => calls.push("onFocused"),
+      stealFocus: () => calls.push("stealFocus"),
+    });
+    expect(calls).toEqual(["showInactive", "onFocused"]);
+  });
 });

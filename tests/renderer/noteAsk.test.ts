@@ -616,10 +616,18 @@ describe("words given back to the input", () => {
     });
   });
 
-  // protects=live pill text strips minted tokens, sentence handles, inline quote tags (with nested brackets), and partial streaming tags (#3753); fails_when=raw citation tags flash in the Note pill
+  // protects=live pill text strips minted tokens, short & legacy sentence handles, inline quote tags (with nested brackets), and partial streaming tags while keeping benign brackets (#3753, #4065); fails_when=raw citation tags flash in the Note pill or benign brackets are stripped
   test("strips complete and streaming citation tags from reply previews", () => {
     expect(withoutCitations("Output rose 4% [cite:abcd1234].")).toBe("Output rose 4%.");
     expect(withoutCitations("Output rose 4% [cite:k3x9a.2].")).toBe("Output rose 4%.");
+    expect(withoutCitations("Output rose 4% [:7.12ka].")).toBe("Output rose 4%.");
+    expect(withoutCitations("Output rose 4% [:7.12ka, .13bd].")).toBe("Output rose 4%.");
+    expect(withoutCitations("Streaming [:7.12k")).toBe("Streaming");
+    expect(withoutCitations("Streaming [:7.")).toBe("Streaming");
+    expect(withoutCitations("Streaming [:7")).toBe("Streaming");
+    expect(withoutCitations("Keep [:alpha:] and [:)] and [:30].")).toBe(
+      "Keep [:alpha:] and [:)] and [:30].",
+    );
     expect(
       withoutCitations("Clocks run [cite:p-1: 06:00 [winter schedule]] and hold [cite:k3x9"),
     ).toBe("Clocks run and hold");

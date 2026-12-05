@@ -91,6 +91,7 @@ import {
 } from "./startupError";
 import { DatabaseHeldError, migrateOffThread } from "./storageStart";
 import { showMessageBox } from "./systemDialogs";
+import { applyNoFocusPolicy, isNoFocusTest } from "./testFocus";
 import { realHomeProblem } from "./testHome";
 import { reportFullScreen, titleBarOptions } from "./titleBar";
 import { guardQuit } from "./unsavedChanges";
@@ -257,10 +258,14 @@ const rendererUrl = process.env.ELECTRON_RENDERER_URL;
 /** Test-only launch flag: lets the smoke tests drive UI directly, e.g. open the Document viewer at a page. */
 const testHooks = process.env.INCARNAMIND_TEST_HOOKS === "1";
 
+/** Test-only launch flag: keeps local test windows from activating the app or taking focus. */
+const testNoFocus = isNoFocusTest();
+applyNoFocusPolicy(app, testNoFocus);
+
 // The smoke tests sample painted frames to check that nothing moves. Chromium stops painting a
 // window it takes for hidden or covered, which a busy CI runner's windows often are, so a check saw
 // no frames at all while the page was right.
-if (testHooks) {
+if (testHooks || testNoFocus) {
   app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
   app.commandLine.appendSwitch("disable-renderer-backgrounding");
   app.commandLine.appendSwitch("disable-background-timer-throttling");
@@ -430,6 +435,11 @@ function showFront(): BrowserWindow | null {
     return core ? reopenSavedWindows() : null;
   }
   if (front.isMinimized()) front.restore();
+  if (testNoFocus) {
+    front.showInactive();
+    rememberMru(front);
+    return front;
+  }
   front.show();
   front.focus();
   rememberMru(front);
@@ -525,7 +535,7 @@ function exposeCore(core: Core): void {
         window.webContents.once("did-finish-load", () => {
           if (!window.isDestroyed()) window.webContents.send(EVENT_CHANNEL, name, payload);
         });
-        if (brings) {
+        if (brings && !testNoFocus) {
           window.once("ready-to-show", () => {
             if (!window.isDestroyed()) {
               window.focus();
@@ -623,6 +633,7 @@ function createWindow(options?: {
       maximized: place.maximized,
       focus: shouldFocus,
       stealAppFocus: options?.focus === true,
+      noFocus: testNoFocus,
       onFocused: () => {
         rememberMru(window);
         setFocusedMenuWindow(window);
@@ -760,7 +771,8 @@ async function showUpdateProblem(
 app.whenReady().then(async () => {
   if (!ownsDataFolder || engineCheckReport) return;
   if (instance.kind === "owner") instance.owner.starting();
-  showDevelopmentDockIcon();
+  applyNoFocusPolicy(app, testNoFocus);
+  if (!testNoFocus) showDevelopmentDockIcon();
   const createChatModel = await testChatModel();
   const taskKinds = await testTaskKinds();
   const { executor, problem: sandboxProblem } = await scriptSandbox;
@@ -819,7 +831,7 @@ app.whenReady().then(async () => {
     core = createCore({
       ...adapters,
       agents: { ...adapters.agents, openNoteEditor },
-      notifications: createSystemNotifications(appWindows, windowIdOf),
+      notifications: createSystemNotifications(appWindows, windowIdOf, { noFocus: testNoFocus }),
       ...callWatching(),
       loginItem: systemLoginItems
         ? createSystemLoginItem({
@@ -884,6 +896,7 @@ app.whenReady().then(async () => {
     mac: process.platform === "darwin",
     log: logger,
     testHooks,
+    noFocus: testNoFocus,
   });
   let restartingForPermission = false;
   const restartForPermission = () => {
