@@ -447,7 +447,10 @@ export function createHandOver(deps: HandOverDeps) {
       // Kept, so that after a quit a check that ended reads as checked and one that didn't is resumed.
       if (outcome.kind === "checked" || outcome.kind === "nothing") {
         const version = store.ofMind(mindId)?.version;
-        if (version) store.setChecked(version.id, deps.now());
+        if (version) {
+          store.setChecked(version.id, deps.now());
+          deps.notesChanged();
+        }
       }
     });
     runs.set(mindId, run);
