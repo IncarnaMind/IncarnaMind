@@ -4086,6 +4086,9 @@
       line-height: 22px;
       color: var(--color-ink-answer);
     }
+    &[data-streaming]:has(.note-ask-reply-text > p:only-child > br:only-child) {
+      display: none;
+    }
   }
   .note-column-reply-foot {
     display: flex;
@@ -4383,6 +4386,9 @@
     padding: var(--scroll-head) var(--note-ask-end) var(--scroll-foot) var(--note-ask-start);
     .note-column-reply-foot {
       min-height: 16px;
+      &[data-has-actions] {
+        min-height: 24px;
+      }
     }
     .note-column-reply-foot .note-column-icon {
       margin-block: -6px;

@@ -626,7 +626,7 @@ rl.on("line", (line) => {
     });
 
     const { core, mindId, harbourId, mindClient, drafts, ended } = await setupEnv(run);
-    const emptyMind = await core.createMind({ title: "Blank note", folderId: harbourId });
+    const emptyMind = await core.createMind({ folderId: harbourId });
     emptyMindId = emptyMind.id;
     const blockAId = String(readMind(mindClient).child(0).attrs.id ?? "");
     const blockSecondId = String(readMind(mindClient).child(1).attrs.id ?? "");
@@ -770,7 +770,7 @@ rl.on("line", (line) => {
     });
 
     const { core, mindId, harbourId, mindClient, drafts, ended } = await setupEnv(run);
-    const emptyMind = await core.createMind({ title: "Empty target", folderId: harbourId });
+    const emptyMind = await core.createMind({ folderId: harbourId });
     emptyMindId = emptyMind.id;
     writeMind(mindClient, [
       note("Keep before. Old middle. Keep after."),
@@ -1823,5 +1823,135 @@ rl.on("line", (line) => {
       "[cite:abc\ncontinuation",
       "[cite:abc\ncontinuation]",
     ]);
+  });
+
+  // protects=a versionless ¶0+ propose_changes into an untitled empty Note streams live and lands without read_mind, while a Note holding a filled title heading, a stored title, or a non-prose Block (codeBlock) does not stream as emptyNote (#4033, #4046); fails_when=versionless empty-Note stream stalls waiting for version or a titled/non-prose Note streams as empty
+  it("streams versionless ¶0+ into an untitled empty Note and does not treat a titled or code-block-only Note as empty", async () => {
+    const emptyMid = gate();
+    const emptyRelease = gate();
+    const titledMid = gate();
+    const titledRelease = gate();
+    const storedMid = gate();
+    const storedRelease = gate();
+    const codeMid = gate();
+    const codeRelease = gate();
+    const run = scriptedRunner(async (agent, request) => {
+      const targetId = mindIdOf(request);
+      if (request.prompt.includes("write empty draft")) {
+        request.progress?.({ kind: "tool", name: "propose_changes" });
+        request.progress?.({
+          kind: "draft",
+          callId: "c-empty",
+          mindId: targetId,
+          changes: [{ index: 0, paragraph: "¶0+", textDelta: "Direct streamed opening." }],
+        });
+        emptyMid.reached();
+        await emptyRelease.shut;
+        const res = structured<{ status: string }>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: targetId,
+              changes: [{ paragraph: "¶0+", text: "Direct streamed opening." }],
+            },
+          }),
+        );
+        expect(res.status).toBe("applied");
+        return { kind: "finished", reply: "Wrote opening." };
+      }
+      const isTitled = request.prompt.includes("heading only");
+      const isStored = request.prompt.includes("stored title");
+      const callId = isTitled ? "c-titled" : isStored ? "c-stored" : "c-code-nonempty";
+      const mid = isTitled ? titledMid : isStored ? storedMid : codeMid;
+      const release = isTitled ? titledRelease : isStored ? storedRelease : codeRelease;
+      request.progress?.({ kind: "tool", name: "propose_changes" });
+      request.progress?.({
+        kind: "draft",
+        callId,
+        mindId: targetId,
+        changes: [{ index: 0, paragraph: "¶0+", textDelta: "Should stay held without version." }],
+      });
+      mid.reached();
+      await release.shut;
+      const denied = (await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: targetId,
+          changes: [{ paragraph: "¶0+", text: "Should stay held without version." }],
+        },
+      })) as { isError?: boolean };
+      expect(denied.isError).toBe(true);
+      return { kind: "finished", reply: "Refused as non-empty." };
+    });
+
+    const { core, harbourId, drafts, ended } = await setupEnv(run);
+
+    const empty = await core.createMind({ folderId: harbourId });
+    const emptyClient = await connectToMind(core, empty.id);
+    await writeMind(emptyClient, [note("")]);
+    onTestFinished(() => emptyClient.doc.destroy());
+
+    await core.askInNote({ mindId: empty.id, words: "write empty draft" });
+    await emptyMid.at;
+    const emptySnaps = await core.noteDrafts();
+    expect(emptySnaps).toHaveLength(1);
+    expect(emptySnaps[0]).toMatchObject({
+      mindId: empty.id,
+      mode: "apply",
+      parts: [{ index: 0, anchor: { kind: "top" }, text: "Direct streamed opening." }],
+    });
+    emptyRelease.open();
+    await ended(1);
+    expect(drafts.some((e) => e.kind === "landing" && e.mindId === empty.id)).toBe(true);
+    expect(await core.noteDrafts()).toEqual([]);
+
+    const titledOnly = await core.createMind({ folderId: harbourId });
+    const titledClient = await connectToMind(core, titledOnly.id);
+    await writeMind(titledClient, [
+      {
+        type: "heading",
+        attrs: { id: "draft-heading-1", level: 1 },
+        content: [{ type: "text", text: "Q3 Review" }],
+      },
+      note(""),
+    ]);
+    onTestFinished(() => titledClient.doc.destroy());
+
+    await core.askInNote({ mindId: titledOnly.id, words: "try versionless on heading only" });
+    await titledMid.at;
+    expect(await core.noteDrafts()).toEqual([]);
+    titledRelease.open();
+    await ended(2);
+    expect(drafts.some((e) => e.mindId === titledOnly.id)).toBe(false);
+
+    const storedTitle = await core.createMind({ folderId: harbourId, title: "Q3 Review" });
+    const storedClient = await connectToMind(core, storedTitle.id);
+    await writeMind(storedClient, [note("")]);
+    onTestFinished(() => storedClient.doc.destroy());
+
+    await core.askInNote({ mindId: storedTitle.id, words: "try versionless on stored title" });
+    await storedMid.at;
+    expect(await core.noteDrafts()).toEqual([]);
+    storedRelease.open();
+    await ended(3);
+    expect(drafts.some((e) => e.mindId === storedTitle.id)).toBe(false);
+
+    const codeOnly = await core.createMind({ folderId: harbourId });
+    const codeClient = await connectToMind(core, codeOnly.id);
+    await writeMind(codeClient, [
+      {
+        type: "codeBlock",
+        attrs: { id: "draft-code-1", language: "ts" },
+        content: [{ type: "text", text: "const x = 1;" }],
+      },
+    ]);
+    onTestFinished(() => codeClient.doc.destroy());
+
+    await core.askInNote({ mindId: codeOnly.id, words: "try versionless on code block" });
+    await codeMid.at;
+    expect(await core.noteDrafts()).toEqual([]);
+    codeRelease.open();
+    await ended(4);
+    expect(drafts.some((e) => e.mindId === codeOnly.id)).toBe(false);
   });
 });

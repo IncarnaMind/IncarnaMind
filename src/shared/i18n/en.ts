@@ -9454,7 +9454,10 @@ export const en = {
   "agents.propose.text": "Give the text for {name}.",
   "agents.propose.textTooLong":
     "The text in this call is longer than {max} characters. Send at most {max} characters a call, and the rest in another propose_changes call on the version this one returns.",
-  "agents.propose.version": "Give the version read_mind returned with named.",
+  "agents.propose.version":
+    "Give the version read_mind (named: true) or your last propose_changes returned. You can omit version only for a first add (¶0+) into an empty note.",
+  "agents.propose.versionNotEmpty":
+    "This note is not empty, so a version is required. Read it with read_mind (named: true) and pass its version.",
   "agents.propose.citationNotFound":
     "Not attached: this quote wasn’t found word for word in that passage. Copy the exact words from the passage below and update the note:",
   "agents.propose.citationNotFoundShort":
@@ -10532,7 +10535,7 @@ export const en = {
   "noteAsk.wholeNote": "Ask about the whole note",
   "noteAsk.command": "Ask, or describe a change to this note…",
   "noteAsk.noAi": "Asking needs your AI",
-  "noteAsk.askElsewhere": "{agent} doesn’t run in a note — ask it in its own window.",
+  "noteAsk.askElsewhere": "Ask in {agent}’s window.",
   "noteAsk.connectToAsk": "Connect your AI to ask",
   "noteAsk.connect": "Connect",
   "noteAsk.cantRead.one": "{agent} can’t read this note",
@@ -10563,8 +10566,7 @@ export const en = {
     "{agent} can’t run here: a path on this computer has characters it can’t use.",
   "noteAsk.problem.no-answer":
     "{agent} didn’t answer on this computer, so nothing was sent. Try again.",
-  "noteAsk.problem.plan-limit":
-    "{agent} stopped: your Claude plan or API key has reached its limit.",
+  "noteAsk.problem.plan-limit": "{agent} stopped: your plan or API key has reached its limit.",
   "noteAsk.problem.billing":
     "{agent} stopped: the account it signs in with can’t be billed. Check its billing, then try again.",
   "noteAsk.problem.timeout": "{agent} took longer than 15 minutes, so it stopped.",

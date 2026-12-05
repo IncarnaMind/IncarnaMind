@@ -8836,7 +8836,10 @@ export const zhCN = {
   "agents.propose.text": "给出 {name} 的文字。",
   "agents.propose.textTooLong":
     "本次调用的文字超过 {max} 个字符。单次最多发送 {max} 个字符，其余内容请带上返回的 version，再调用一次 propose_changes。",
-  "agents.propose.version": "给出 read_mind 加 named 时返回的 version。",
+  "agents.propose.version":
+    "给出带 named: true 的 read_mind 或上一次 propose_changes 返回的 version。只有首次向空笔记添加内容（¶0+）时可以省略 version。",
+  "agents.propose.versionNotEmpty":
+    "这篇笔记不是空的，必须给出 version。请先带 named: true 调用 read_mind，再传入返回的 version。",
   "agents.propose.outsideSelection":
     "它在笔记里等用户确认：改动超出了用户选中的文字。只改这些文字的修改单独调用一次，就会直接生效。",
   "agents.propose.heldMostText":
@@ -9838,7 +9841,7 @@ export const zhCN = {
   "noteAsk.wholeNote": "改为针对整篇笔记",
   "noteAsk.command": "提问，或描述对这篇笔记的修改…",
   "noteAsk.noAi": "提问需要你的 AI",
-  "noteAsk.askElsewhere": "{agent} 不能在笔记里运行，请在它自己的窗口中提问。",
+  "noteAsk.askElsewhere": "在 {agent} 窗口中提问。",
   "noteAsk.connectToAsk": "连接你的 AI 后即可提问",
   "noteAsk.connect": "连接",
   "noteAsk.cantRead.one": "{agent} 无法读取这篇笔记",
@@ -9863,7 +9866,7 @@ export const zhCN = {
   "noteAsk.problem.unusable-path":
     "{agent} 无法在这里运行：这台电脑上的某个路径含有它无法使用的字符。",
   "noteAsk.problem.no-answer": "{agent} 在这台电脑上没有响应，没有发送任何内容。再试一次。",
-  "noteAsk.problem.plan-limit": "{agent} 已停止：你的 Claude 订阅或 API 密钥已达用量上限。",
+  "noteAsk.problem.plan-limit": "{agent} 已停止：你的订阅或 API 密钥已达用量上限。",
   "noteAsk.problem.billing": "{agent} 已停止：它登录的账号无法计费。检查账单后再试。",
   "noteAsk.problem.timeout": "{agent} 超过 15 分钟仍未完成，已停止。",
   "noteAsk.problem.stalled": "{agent} 三分钟没有回应，已停止。",

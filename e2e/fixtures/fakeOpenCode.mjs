@@ -2417,6 +2417,225 @@ async function runPrompt(promptMode, promptText) {
     return { stopReason: "end_turn" };
   }
 
+  if (promptMode === "conv-thought-before-tool") {
+    const root = currentSession;
+    sendUpdate(
+      {
+        sessionUpdate: "agent_thought_chunk",
+        content: { type: "text", text: "Planning first." },
+      },
+      root,
+    );
+    await new Promise((done) => setTimeout(done, 40));
+    sendUpdate(
+      {
+        sessionUpdate: "agent_thought_chunk",
+        content: { type: "text", text: " Still planning before proposing changes." },
+      },
+      root,
+    );
+    await new Promise((done) => setTimeout(done, 20));
+    sendUpdate(
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "call-propose-thought",
+        title: "incarnamind_note_propose_changes",
+        kind: "other",
+        status: "pending",
+        name: "incarnamind_note_propose_changes",
+      },
+      root,
+    );
+    await new Promise((done) => setTimeout(done, 1150));
+    sendUpdate(
+      {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call-propose-thought",
+        title: "incarnamind_note_propose_changes",
+        kind: "other",
+        status: "in_progress",
+        rawInput: { mindId: "m1", changes: [{ paragraph: "¶+", text: "Summary." }] },
+      },
+      root,
+    );
+    sendUpdate(
+      {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call-propose-thought",
+        status: "completed",
+        rawOutput: { output: "ok" },
+      },
+      root,
+    );
+    sendText("Done.", root);
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-thought-no-spurious-flush") {
+    const root = currentSession;
+    // Start a real tool first, then emit throttled thought chunks followed by a detail-less update,
+    // an already-finished update, and a whitespace message chunk: none of those may flush a
+    // thinking event on top of the running tool.
+    sendUpdate(
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "call-running",
+        title: "incarnamind_note_read_passages",
+        kind: "other",
+        status: "pending",
+        name: "incarnamind_note_read_passages",
+      },
+      root,
+    );
+    sendUpdate(
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "call-already-done",
+        title: "ls",
+        kind: "execute",
+        status: "completed",
+        name: "shell",
+        rawInput: { command: "ls" },
+      },
+      root,
+    );
+    sendUpdate(
+      {
+        sessionUpdate: "agent_thought_chunk",
+        content: { type: "text", text: "First thought." },
+      },
+      root,
+    );
+    await new Promise((done) => setTimeout(done, 40));
+    sendUpdate(
+      {
+        sessionUpdate: "agent_thought_chunk",
+        content: { type: "text", text: " Buffered second thought." },
+      },
+      root,
+    );
+    // Duplicate finished tool update and empty toolCallId update
+    sendUpdate(
+      {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call-already-done",
+        status: "completed",
+      },
+      root,
+    );
+    sendUpdate(
+      {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "",
+        status: "in_progress",
+      },
+      root,
+    );
+    // Whitespace-only message chunk and non-text message chunk
+    sendUpdate(
+      {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "   \n  " },
+      },
+      root,
+    );
+    sendUpdate(
+      {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "image", data: "" },
+      },
+      root,
+    );
+    sendUpdate(
+      {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call-running",
+        status: "completed",
+        rawOutput: { output: "ok" },
+      },
+      root,
+    );
+    sendText("Done.", root);
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-thought-before-permission") {
+    const root = currentSession;
+    sendUpdate(
+      {
+        sessionUpdate: "agent_thought_chunk",
+        content: { type: "text", text: "Planning command." },
+      },
+      root,
+    );
+    await new Promise((done) => setTimeout(done, 40));
+    sendUpdate(
+      {
+        sessionUpdate: "agent_thought_chunk",
+        content: { type: "text", text: " Still planning command." },
+      },
+      root,
+    );
+    await new Promise((done) => setTimeout(done, 20));
+    const answer = await ask("session/request_permission", {
+      sessionId: root,
+      toolCall: {
+        toolCallId: "call-perm-thought",
+        title: "ls -la",
+        kind: "execute",
+        name: "shell",
+        rawInput: { command: "ls -la" },
+      },
+      options: STANDARD_OPTIONS,
+    });
+    if (!wasAllowed(answer)) {
+      sendUpdate(
+        {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "call-perm-thought",
+          status: "cancelled",
+        },
+        root,
+      );
+      return { stopReason: "cancelled" };
+    }
+    sendUpdate(
+      {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call-perm-thought",
+        status: "completed",
+      },
+      root,
+    );
+    sendText("Done.", root);
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-tool-cancelled") {
+    const root = currentSession;
+    sendUpdate(
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "call-cancel-our",
+        title: "incarnamind_note_read_passages",
+        kind: "other",
+        status: "pending",
+        name: "incarnamind_note_read_passages",
+      },
+      root,
+    );
+    sendUpdate(
+      {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call-cancel-our",
+        status: "cancelled",
+      },
+      root,
+    );
+    sendText("Cancelled.", root);
+    return { stopReason: "end_turn" };
+  }
+
   if (promptMode === "conv-helper-quiet-write") {
     const childId = "ses_child_qwrite";
     sendUpdate({
