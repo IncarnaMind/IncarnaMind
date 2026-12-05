@@ -4064,6 +4064,7 @@ export function createAgentAccess(
     from = 0,
     until?: number,
     parts?: LaterParts,
+    limit: ResultBound = bound,
   ): AgentReadResult => {
     const passages: AgentReadResult["passages"] = [];
     let behind = position > 0 ? deps.passagesBetween(documentId, position - 1, position - 1) : [];
@@ -4083,7 +4084,7 @@ export function createAgentAccess(
     const entryOf = (passage: WindowedPassage, window: { start: number; end: number }) =>
       readEntry(pairing, passage, window, cited);
     const fits = (cost: { tokens: number; bytes: number }) =>
-      size.tokens + cost.tokens <= bound.tokens && size.bytes + cost.bytes <= bound.bytes;
+      size.tokens + cost.tokens <= limit.tokens && size.bytes + cost.bytes <= limit.bytes;
     const notRead = partialFor([documentId])[0]?.notRead ?? null;
     for (let at = position; next === null && at <= (until ?? at); at += PART_BATCH) {
       const batch = deps.passagesBetween(
@@ -4095,16 +4096,19 @@ export function createAgentAccess(
       if (!first) break;
       if (document === null) {
         document = first.documentName;
-        const opening = resultSize({
-          documentId,
-          document,
-          passages,
-          previous,
-          next: onward(first, first.text.length, true),
-          ...(notRead !== null && { notRead }),
-        });
+        const opening = resultSize(
+          {
+            documentId,
+            document,
+            passages,
+            previous,
+            next: onward(first, first.text.length, true),
+            ...(notRead !== null && { notRead }),
+          },
+          limit,
+        );
         size = {
-          tokens: opening.tokens + tokensOfParts(room.wide, room.other),
+          tokens: opening.tokens + joinedTokens([room], limit),
           bytes: opening.bytes + room.bytes,
         };
       }
@@ -4125,7 +4129,7 @@ export function createAgentAccess(
           end: passage.text.length,
         };
         const entry = entryOf(passage, window);
-        const cost = resultSize(entry);
+        const cost = resultSize(entry, limit);
         if (fits(cost)) {
           passages.push(entry);
           size = { tokens: size.tokens + cost.tokens + 1, bytes: size.bytes + cost.bytes + 1 };
@@ -4145,18 +4149,22 @@ export function createAgentAccess(
               ? bounded - 1
               : bounded;
           };
-          const piece = fitWhile(span, (chars) => {
-            const end = endFor(chars);
-            return {
-              documentId,
-              document,
-              passages: [entryOf(passage, { start: window.start, end })],
-              previous,
-              next: onward(passage, end, true),
-              state: widest,
-              ...(notRead !== null && { notRead }),
-            };
-          });
+          const piece = fitWhileBound(
+            span,
+            (chars) => {
+              const end = endFor(chars);
+              return {
+                documentId,
+                document,
+                passages: [entryOf(passage, { start: window.start, end })],
+                previous,
+                next: onward(passage, end, true),
+                state: widest,
+                ...(notRead !== null && { notRead }),
+              };
+            },
+            limit,
+          );
           const end = endFor(piece.count);
           passages.push(entryOf(passage, { start: window.start, end }));
           if (end < window.end) {
@@ -4284,6 +4292,7 @@ export function createAgentAccess(
     reach: ReadonlySet<string>,
     given: unknown,
     cited: boolean,
+    limit: ResultBound = bound,
   ): Promise<AgentReadResult> => {
     const documentId = resolveDocumentRef(rawDocumentRef(given, "passageId or documentId"), reach);
     const refresh = deps.refreshLiveTranscripts([documentId]);
@@ -4302,7 +4311,7 @@ export function createAgentAccess(
         [documentId],
       );
     }
-    return partOf(pairing, documentId, 0, cited);
+    return partOf(pairing, documentId, 0, cited, 0, undefined, undefined, limit);
   };
 
   /**
@@ -4315,6 +4324,7 @@ export function createAgentAccess(
     reach: ReadonlySet<string>,
     given: unknown,
     cited: boolean,
+    limit: ResultBound = bound,
   ): AgentReadResult => {
     const next = text(given, "from", 200);
     const [from = "", piece, end, first, last, plan] = next.split(PIECE);
@@ -4358,6 +4368,7 @@ export function createAgentAccess(
         Number.isFinite(at) && at > 0 && at < passage.text.length ? at : 0,
         segmentEnd,
         later,
+        limit,
       );
     const earlier = live ? null : deps.citationSource(from);
     if (earlier && !earlier.documentDeleted && reach.has(earlier.documentId)) {
@@ -9894,13 +9905,15 @@ export function createAgentAccess(
           const cited = input?.cited === true;
           if (input?.passageId === undefined) {
             try {
+              const limit = currentPartBound();
               const result =
                 input?.from !== undefined
-                  ? readOn(pairing, reach, input.from, cited)
-                  : await readStart(pairing, reach, input?.documentId, cited);
+                  ? readOn(pairing, reach, input.from, cited, limit)
+                  : await readStart(pairing, reach, input?.documentId, cited, limit);
               // The Document it read, by its name: what the Note's line says it is reading (#3677).
               return {
                 result,
+                bound: limit,
                 count: result.passages.length,
                 documentIds: [result.documentId],
                 summary: result.document.trim(),

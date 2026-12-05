@@ -366,7 +366,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     }
   });
 
-  // protects=only the Claude Code a Note's conversation starts reads parts as large as read_passages declares to it, the declared characters within Claude Code's 500,000 and its bytes under them, so a part is never saved to a file in any script; the User's own terminal and every other host keep their part (#3970); fails_when=the declared size passes Claude Code's ceiling, a part's bytes pass what it declares, or a terminal, Codex, OpenCode or an unknown host gets the larger part
+  // protects=only the Claude Code a Note's conversation starts reads parts as large as read_passages declares to it, the declared characters within Claude Code's 500,000 and its bytes under them, so a part is never saved to a file in any script; the User's own terminal and hosts without a verified started bound keep their part (#3970, #3948); fails_when=the declared size passes Claude Code's ceiling, a part's bytes pass what it declares, or an outside terminal, unverified OpenCode or an unknown host gets the larger part
   it("bounds a part of the Claude Code a Note's conversation starts by what its Tool declares", () => {
     const started = partBoundFor("claude-code", true);
     const declared = started.declaredChars ?? 0;
@@ -375,7 +375,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     expect(started.ceiling).toBe(true);
     expect(partBoundFor("claude-code", false)).toEqual(partBoundFor("claude-code"));
     expect(partBoundFor("claude-code").declaredChars).toBeUndefined();
-    for (const client of ["codex", "opencode", "another-host", null, undefined]) {
+    for (const client of ["opencode", "another-host", null, undefined]) {
       expect(partBoundFor(client, true)).toEqual(partBoundFor(client));
     }
     // Characters never outnumber UTF-8 bytes, so a part within its bytes is within what it declares.
@@ -383,6 +383,17 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       const text = character.repeat(1_000);
       expect(text.length).toBeLessThanOrEqual(Buffer.byteLength(text, "utf8"));
     }
+  });
+
+  // protects=a started Codex Note conversation gets a 288,000-byte part bound (72,000 Codex UTF-8-bytes/4 tokens, so two parts fit in one script under tool_output_token_limit=200,000) while an outside Codex terminal keeps DEFAULT_RESULT_BOUND (#3948); fails_when=started Codex stays on 32,000 bytes, exceeds half of tool_output_token_limit per part, or an outside Codex terminal gets more than DEFAULT_RESULT_BOUND
+  it("gives a started Codex Note conversation a 288,000-byte part bound while external Codex keeps the default", () => {
+    expect(partBoundFor("codex")).toEqual(DEFAULT_RESULT_BOUND);
+    expect(partBoundFor("codex", false)).toEqual(DEFAULT_RESULT_BOUND);
+    const started = partBoundFor("codex", true);
+    expect(started).toEqual({ tokens: 144_000, bytes: 288_000, ceiling: true });
+    expect(started.declaredChars).toBeUndefined();
+    // Codex counts tool_output_token_limit as UTF-8 bytes / 4; two full parts stay under 200,000.
+    expect(2 * Math.ceil(started.bytes / 4)).toBeLessThanOrEqual(200_000);
   });
 
   // protects=OpenCode's started part bound and per-run tool_output setting derive from one constant with byte headroom and line cap, and only activate on a verified initialize version >= 2.4.2 (#4043); fails_when=a part could exceed OPENCODE_TOOL_OUTPUT bytes or lines, or an older/unreported/outside OpenCode takes more than 48,000 bytes

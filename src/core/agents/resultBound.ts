@@ -102,9 +102,16 @@ const HOST_LIMITS: Readonly<Record<string, HostLimits>> = {
     started: { tokens: 144_000, bytes: 288_000, ceiling: true, declaredChars: 300_000 },
   },
   // Past `tool_output_token_limit`, 10,000 tokens counted as UTF-8 bytes / 4, the middle of a
-  // result is cut out, and the model is given less than it is sent even under it (#3941): only
-  // the default is known to hold.
-  codex: { result: DEFAULT_RESULT_BOUND, parts: DEFAULT_RESULT_BOUND },
+  // result is cut out (#3941), so outside runs keep the default. When IncarnaMind starts Codex
+  // for a Note's conversation (`src/main/codexConversation.ts`, floor `LOWEST_CODEX`), it sets
+  // `tool_output_token_limit: 200_000` (800,000 UTF-8 bytes) and instructs `exec` scripts to set
+  // `max_output_tokens: 200000` (#3948): 288,000 bytes is 72,000 Codex tokens (two parts fit in
+  // one script) and matches Claude Code and OpenCode.
+  codex: {
+    result: DEFAULT_RESULT_BOUND,
+    parts: DEFAULT_RESULT_BOUND,
+    started: { tokens: 144_000, bytes: 288_000, ceiling: true },
+  },
   // By default the first 51,200 bytes and 2,000 lines of a result are kept (#3941); when
   // IncarnaMind starts OpenCode with `OPENCODE_TOOL_OUTPUT` and ACP `initialize` reports a
   // verified version, parts scale with `OPENCODE_STARTED_PART_BOUND` (#4043).

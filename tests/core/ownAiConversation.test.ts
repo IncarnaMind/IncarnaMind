@@ -251,7 +251,7 @@ async function folderLinesFor(
   }: {
     reports?: number;
     texts?: readonly [string, string][];
-    client?: "codex";
+    client?: "codex" | "opencode";
     /** Only the reports and texts in the Folder, without its first Document. */
     alone?: boolean;
   } = {},
@@ -703,6 +703,165 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     await terminal.close();
   });
 
+  // protects=a started Codex Note conversation packs ten long reports into 2 parts (<= 288,000 B and <= 72,000 Codex UTF-8-bytes/4 tokens each) matching Claude Code and OpenCode, while the User's own external Codex terminal stays on the 32,000 B default (#3948); fails_when=started Codex stays fragmented into ~15 parts, exceeds 288,000 B, or raises the external terminal's part size
+  it("packs ten long reports into 2 parts for a started Codex Note conversation while keeping external Codex on 32,000 B", async () => {
+    const sent: string[] = [];
+    const reads: { plan: string; documents: { documentId: string }[] }[] = [];
+    const run = runner(async (agent, request) => {
+      const folderId = request.prompt.match(/Its Folder “Harbour” \(folderId: ([^)]+)\)/)?.[1];
+      const [, parts, plan] = request.prompt.match(/in (\d+) parts with plan ([a-z0-9]+):/) ?? [];
+      const count = Number(parts ?? 0);
+      const answers = await Promise.all(
+        Array.from({ length: count }, (_, at) =>
+          agent.callTool({ name: "read_passages", arguments: { folderId, part: at + 1, plan } }),
+        ),
+      );
+      for (const answer of answers) {
+        const text = (answer as { content: { text: string }[] }).content[0]?.text ?? "";
+        sent.push(text);
+        reads.push(structured(answer));
+      }
+      return { kind: "finished", reply: "Summarised." };
+    });
+    const {
+      core,
+      claude: codex,
+      harbourId: folderId,
+      mindId,
+      reportId,
+      sources,
+      ended,
+    } = await written(run.adapter, { client: "codex" });
+    const rand = random(3948);
+    const reports = await addAndProcess(
+      core,
+      await Promise.all(
+        Array.from({ length: 10 }, (_, at) =>
+          writeSourceFile(sources, `Codex report ${at + 1}.md`, terminalReport(at, rand)),
+        ),
+      ),
+    );
+    for (const each of reports) await core.assignDocumentGroup(each.id, folderId);
+
+    await core.askInNote({ mindId, words: "summarise every report in the Folder" });
+    await ended();
+    expect(reads).toHaveLength(2);
+    for (const text of sent) {
+      const bytes = Buffer.byteLength(text, "utf8");
+      expect(bytes).toBeLessThanOrEqual(288_000);
+      expect(Math.ceil(bytes / 4)).toBeLessThanOrEqual(72_000);
+    }
+    const given = new Set(reads.flatMap((each) => each.documents.map((at) => at.documentId)));
+    expect(given).toEqual(new Set([reportId, ...reports.map((each) => each.id)]));
+
+    // The User's own external Codex terminal keeps the 32,000 B default part bound.
+    const terminal = await connectLegacyAgent(codex.launch);
+    const first = structured<{ parts: number }>(
+      await terminal.callTool({
+        name: "read_passages",
+        arguments: { folderId, part: 1, cited: true },
+      }),
+    );
+    expect(first.parts).toBeGreaterThanOrEqual(10);
+    await terminal.close();
+  });
+
+  // protects=single-Document read_passages(documentId) uses currentPartBound() in started Note conversations for Codex, Claude Code and verified OpenCode (288,000 B, whole ~120 KB Document in 1 call), uses OpenCode's 48,000 B fallback on older versions, keeps external Codex at 32,000 B, and keeps passageId neighbour reads at DEFAULT_RESULT_BOUND (#3948); fails_when=a large single Document still fragments at 32,000 B in a started conversation, external Codex exceeds 32,000 B, or around-reads grow past 32,000 B
+  it("sizes single-Document read_passages by currentPartBound across Codex, Claude Code and OpenCode", async () => {
+    const rand = random(394802);
+    const bigBody = Array.from({ length: 4 }, (_, at) => terminalReport(at, rand)).join("\n\n");
+    const textOf = (res: unknown) =>
+      (res as { content: { text: string }[] }).content[0]?.text ?? "";
+
+    for (const client of ["codex", "claude-code", "opencode"] as const) {
+      const seenReads: { next: string | null; passages: { passageId: string }[]; bytes: number }[] =
+        [];
+      let aroundBytes = 0;
+      const run = runner(async (agent, request) => {
+        if (client === "opencode") request.onProgramVersion?.("2.4.2");
+        const whole = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: "Large review", cited: true },
+        });
+        const wholeText = textOf(whole);
+        const parsed = structured<{ next: string | null; passages: { passageId: string }[] }>(
+          whole,
+        );
+        seenReads.push({
+          next: parsed.next,
+          passages: parsed.passages,
+          bytes: Buffer.byteLength(wholeText, "utf8"),
+        });
+        const firstId = parsed.passages[0]?.passageId ?? "";
+        const around = await agent.callTool({
+          name: "read_passages",
+          arguments: { passageId: firstId, before: 20, after: 20, cited: true },
+        });
+        aroundBytes = Buffer.byteLength(textOf(around), "utf8");
+        return { kind: "finished", reply: "Done." };
+      });
+      const {
+        core,
+        claude: paired,
+        harbourId: folderId,
+        mindId,
+        sources,
+        ended,
+      } = await written(run.adapter, { client });
+      const [bigDoc] = await addAndProcess(core, [
+        await writeSourceFile(sources, "Large review.md", bigBody),
+      ]);
+      if (!bigDoc) throw new Error("Large review was not added.");
+      await core.assignDocumentGroup(bigDoc.id, folderId);
+
+      await core.askInNote({ mindId, words: "Read Large review" });
+      await ended();
+      const seenRead = seenReads[0];
+      expect(seenRead?.next, client).toBeNull();
+      expect(seenRead?.bytes ?? 0, client).toBeGreaterThan(32_000);
+      expect(seenRead?.bytes ?? 0, client).toBeLessThanOrEqual(288_000);
+      expect(aroundBytes, `${client} around-read`).toBeLessThanOrEqual(32_000);
+
+      if (client === "codex") {
+        // External Codex terminal still splits at DEFAULT_RESULT_BOUND (32,000 B).
+        const terminal = await connectLegacyAgent(paired.launch);
+        const first = await terminal.callTool({
+          name: "read_passages",
+          arguments: { documentId: bigDoc.id, cited: true },
+        });
+        expect(Buffer.byteLength(textOf(first), "utf8")).toBeLessThanOrEqual(32_000);
+        expect(structured<{ next: string | null }>(first).next).not.toBeNull();
+        await terminal.close();
+      }
+    }
+
+    // OpenCode < 2.4.2 falls back to 48,000-byte parts on single-Document reads too.
+    const ocParts: number[] = [];
+    const oldOcRun = runner(async (agent, request) => {
+      request.onProgramVersion?.("2.1.4");
+      let from: string | null = null;
+      let args: Record<string, unknown> = { documentId: "Large review", cited: true };
+      do {
+        const res = await agent.callTool({ name: "read_passages", arguments: args });
+        ocParts.push(Buffer.byteLength(textOf(res), "utf8"));
+        from = structured<{ next: string | null }>(res).next;
+        args = { from, cited: true };
+      } while (from !== null);
+      return { kind: "finished", reply: "Done." };
+    });
+    const oldOc = await written(oldOcRun.adapter, { client: "opencode" });
+    const [oldBig] = await addAndProcess(oldOc.core, [
+      await writeSourceFile(oldOc.sources, "Large review.md", bigBody),
+    ]);
+    if (!oldBig) throw new Error("Large review was not added.");
+    await oldOc.core.assignDocumentGroup(oldBig.id, oldOc.harbourId);
+    await oldOc.core.askInNote({ mindId: oldOc.mindId, words: "Read Large review" });
+    await oldOc.ended();
+    expect(ocParts.length).toBeGreaterThanOrEqual(2);
+    expect(Math.max(...ocParts)).toBeGreaterThan(32_000);
+    expect(Math.max(...ocParts)).toBeLessThanOrEqual(48_000);
+  });
+
   // protects=when OpenCode triggers onOutputTruncated on a conversation, remaining calls in that turn and later turns in that conversation drop back to 48,000-byte parts even if initialize still reports 2.4.2, while another conversation keeps 288,000-byte parts (#4043); fails_when=a truncated conversation stays on 288,000 or poisons other conversations
   it("drops a conversation back to 48,000-byte parts after onOutputTruncated while keeping other conversations at 288,000", async () => {
     let truncateTurn1 = true;
@@ -936,19 +1095,29 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     );
   });
 
-  // protects=the parts are counted at the size of the program the conversation starts: a small Folder in several parts of Codex's size is still read whole, every part at once with the plan (#3970); fails_when=the parts are counted at another program's size, or a small Folder in parts is sent to search
-  it("counts a small Folder in Codex's parts, read whole with the plan", async () => {
-    const { lines, folderId } = await folderLinesFor(["how many fog holds did report 1 count?"], {
+  // protects=the parts are counted at the size of the program the conversation starts: started Codex reads a small Folder in one part (288,000 B, #3948), while a small Folder in several parts of a 48,000 B program (unverified OpenCode) is still read whole, every part at once with the plan (#3970); fails_when=started Codex stays on 32,000 B parts, or a small Folder in parts is sent to search
+  it("counts a small Folder in each started program's parts, read whole with the plan", async () => {
+    const codex = await folderLinesFor(["how many fog holds did report 1 count?"], {
       reports: 1,
       client: "codex",
     });
-    const [line] = lines;
-    expect(line).toMatch(
+    expect(codex.lines[0]).toMatch(
       new RegExp(
-        `^Its Folder “Harbour” \\(folderId: ${folderId}\\) holds 2 Documents; their whole text is about [0-9,]+ tokens in ([2-9]) parts, small enough to read whole for any request: ask read_passages with folderId and plan P for parts 1 to \\1 at once, no list_minds first\\.$`,
+        `^Its Folder “Harbour” \\(folderId: ${codex.folderId}\\) holds 2 Documents; their whole text is about [0-9,]+ tokens in one part, small enough to read whole for any request: read_passages with folderId, part 1 and cited: true, no list_minds first\\.$`,
       ),
     );
-    expect(tokensSaid(line)).toBeLessThan(20_000);
+    expect(tokensSaid(codex.lines[0])).toBeLessThan(20_000);
+
+    const opencode = await folderLinesFor(["how many fog holds did report 1 count?"], {
+      reports: 1,
+      client: "opencode",
+    });
+    expect(opencode.lines[0]).toMatch(
+      new RegExp(
+        `^Its Folder “Harbour” \\(folderId: ${opencode.folderId}\\) holds 2 Documents; their whole text is about [0-9,]+ tokens in ([2-9]) parts, small enough to read whole for any request: ask read_passages with folderId and plan P for parts 1 to \\1 at once, no list_minds first\\.$`,
+      ),
+    );
+    expect(tokensSaid(opencode.lines[0])).toBeLessThan(20_000);
   });
 
   // protects=the line is the same whatever the request asks or names, in English or Chinese: no rule in code about kinds of question, the model chooses from what the line says; Chinese text is said at a token a character at least, as the estimate counts it (#3970); fails_when=the line changes with the request's words or language, or counts Chinese text at the English rate
