@@ -13360,6 +13360,8 @@ export interface AgentSettings {
    * asking the User to reinstall or reconnect. Cleared once that pairing connects with v2.
    */
   shimsOutOfDate: string[];
+  /** Names of previously connected pairings that were disconnected, keyed by pairing id. */
+  disconnectedNames?: Record<string, string>;
 }
 
 /** What Disconnect left behind (#3430). */

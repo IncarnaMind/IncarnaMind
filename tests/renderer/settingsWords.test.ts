@@ -113,6 +113,10 @@ const CONSENT_FACTS = [
   "embeddingProviders.confirm.cloud",
   "embeddingProviders.settings.sendsTo",
   "privacy.flows.intro",
+  // What a Meeting's summary and transcriber send (ADR-0022).
+  "meetings.summary.disclosure",
+  "privacy.meetings.words",
+  "privacy.meetings.wordsHere",
   // What the AI use record sends while usage data is on (ADR-0014, #1993).
   "privacy.aiUse.private",
   "privacy.skills.body",
