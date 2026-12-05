@@ -128,8 +128,8 @@ for (const language of ["en", "zh-CN"] as const) {
           openLabel: "Open",
           undoLabel: "Undo",
           heldCount: "Waiting for you: this rewrites most of your text",
-          applyLabel: "Apply",
-          discardLabel: "Discard",
+          applyLabel: "Accept",
+          discardLabel: "Reject",
         }
       : {
           folder: "海岸",
@@ -147,8 +147,8 @@ for (const language of ["en", "zh-CN"] as const) {
           openLabel: "打开",
           undoLabel: "撤销",
           heldCount: "等你确认：这会改写你自己写的大部分内容",
-          applyLabel: "应用",
-          discardLabel: "放弃",
+          applyLabel: "接受",
+          discardLabel: "拒绝",
         };
 
   // protects=outside-app AI edits to the User's own Note apply at once with Checkpoint, 1-step Undo (including keyboard Cmd+Z on hidden and closed Notes), inline line only in front tab, sidebar Open notice for hidden/closed Notes, and lossless typing guard including concurrent typing (#3839); fails_when=changes wait with Accept all, sidebar notice duplicates front inline line, hidden/closed open misses inline line or Cmd+Z Undo, or typing is lost

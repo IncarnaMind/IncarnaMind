@@ -447,7 +447,7 @@ export function createWordImports(options: WordImportsOptions) {
       const sha256 = createHash("sha256").update(bytes).digest("hex");
       keeping.add(sha256);
       const fileName = basename(path);
-      const title = original?.title ?? basename(fileName, extname(fileName)).trim();
+      const baseTitle = (original?.title ?? basename(fileName, extname(fileName))).trim();
       let mind: Mind;
       let documentId: string | null = original?.documentId ?? null;
       let notAdded: { failed: unknown } | null = null;
@@ -460,6 +460,10 @@ export function createWordImports(options: WordImportsOptions) {
         }
         const at = options.now();
         mind = db.transaction(() => {
+          const existing = db.all<{ title: string; auto_title: string }>(
+            `SELECT title, auto_title FROM minds WHERE deleted_at IS NULL`,
+          );
+          const title = baseTitle === "" ? "" : freeTitle(baseTitle, existing);
           const made = minds.create({ title, kind: DEFAULT_MIND_KIND, folderId });
           db.run(
             `INSERT INTO word_packages (id, mind_id, sha256, file_name, size, document_id,
@@ -856,4 +860,20 @@ export function createWordImports(options: WordImportsOptions) {
       }
     },
   };
+}
+
+function freeTitle(
+  base: string,
+  existing: readonly { title: string; auto_title: string }[],
+): string {
+  const taken = new Set(
+    existing
+      .map((row) => (row.title.trim() || row.auto_title.trim()).toLocaleLowerCase())
+      .filter((name) => name !== ""),
+  );
+  if (!taken.has(base.toLocaleLowerCase())) return base;
+  for (let number = 2; ; number++) {
+    const candidate = `${base} ${number}`;
+    if (!taken.has(candidate.toLocaleLowerCase())) return candidate;
+  }
 }

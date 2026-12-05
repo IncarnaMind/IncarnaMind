@@ -1,23 +1,30 @@
 import { autoUpdate } from "@floating-ui/dom";
 import { type Editor, isMacOS } from "@tiptap/core";
+import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { useEditorState } from "@tiptap/react";
 import {
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type RefObject,
   useEffect,
   useLayoutEffect,
   useRef,
 } from "react";
-import { actOnAppliedEdit, heldProposalRequests } from "../appliedEdits";
-import { PencilLineIcon, SparkLineIcon } from "../components/icons";
+import { actOnAppliedEdit } from "../appliedEdits";
+import {
+  CheckLineIcon,
+  ChevronLeftLineIcon,
+  ChevronRightLineIcon,
+  CloseLineIcon,
+  PencilLineIcon,
+} from "../components/icons";
 import { drawnNoteAskBox, watchDrawnNoteAskBox } from "../components/noteAsk/noteAskBox";
 import { regenerateChange, resolveProposalsIn, speak, useEdits } from "../editWithAi";
 import { useLanguage, useT } from "../i18n";
-import { useActiveConversation, useNoteAskShown } from "../ownAiInNote";
 import { useReviewPanes } from "../reviewPane";
 import { useAppStore } from "../store";
 import { isAppliedAction, redrawAppliedLine } from "./appliedEditLine";
-import { type ChangeBarBox, changeBarPlace, GAP_PX } from "./changeBarPlace";
+import { type ChangeBarBox, changeBarPlace, footBarPlace } from "./changeBarPlace";
 import {
   changeReason,
   clearHovered,
@@ -34,12 +41,8 @@ import {
 import { redrawProposalRewrites, toggleProposalOriginal } from "./proposalRewrites";
 import { madeByLine, namesList } from "./theirChanges";
 import { type SentenceRange, uncitedSentences } from "./uncitedSentences";
-import { withKeys } from "./withShortcut";
 
-/** How long the bar stays once the pointer leaves its change, so it can reach the bar. */
 const LEAVE_MS = 300;
-
-/** At most this much of a change's words is read out. */
 const SPOKEN_CHARACTERS = 120;
 
 const spokenText = (text: string) => {
@@ -47,35 +50,35 @@ const spokenText = (text: string) => {
   return flat.length > SPOKEN_CHARACTERS ? `${flat.slice(0, SPOKEN_CHARACTERS - 1)}…` : flat;
 };
 
-/**
- * Proposals waiting in the Mind (#93), reviewed in place:
- *
- * - at the top of the Mind, while any wait: "3 changes waiting ·
- *   Accept all · Reject all", which stays in view as the Mind scrolls, and,
- *   for other people's changes from a Word file (#108), "4 changes from Dana
- *   Kim and Luis Ortega · Review", which opens the reviewing pane (#697) and
- *   goes while it is open;
- * - beside the change the pointer or the cursor is on, in the page's right
- *   margin, or, when there is no room, docked at the page's foot, its own bar:
- *   "Change 1 of 3 · Accept · Reject" (⌘↵, ⌘⌫), with who made someone's change and
- *   when, or "Proposed by {agent}" for an outside agent's (#352), and when it
- *   would remove a Citation, that it does, or when a
- *   Document it cites has been deleted, "Source removed" (#94); why the
- *   assistant made it, as a tooltip, and as a line under the bar when the
- *   cursor is in it (#202);
- * - under a change out of date, instead of its bar, "Out of date ·
- *   Regenerate · Reject" (drawn by `ProposalReview`; its buttons are handled
- *   here), without Regenerate for someone's: it can't be accepted;
- * - for screen readers, the change the cursor moves into, what it does and
- *   the keys that accept and reject it.
- *
- * The words themselves show what each change does: removed words struck,
- * new words underlined (styles.css), never colour alone. The second click
- * of a double click does nothing, so a change is never applied twice, nor
- * the next one that slid under the pointer.
- */
+/** Places the cursor in `proposal`, scrolls it into view, and optionally focuses the editor. */
+export function focusProposal(
+  editor: Editor,
+  proposal: Pick<PendingProposal, "from" | "to" | "ranges">,
+  { focusEditor = true }: { focusEditor?: boolean } = {},
+): void {
+  if (editor.isDestroyed) return;
+  const { doc } = editor.state;
+  const first = proposal.ranges[0] ?? proposal;
+  const pos = Math.max(0, Math.min(first.from, doc.content.size));
+  const node = doc.nodeAt(pos);
+  const selection =
+    "node" in first && first.node && node
+      ? node.isAtom || !node.isTextblock
+        ? NodeSelection.create(doc, pos)
+        : TextSelection.near(doc.resolve(Math.min(pos + 1, doc.content.size)))
+      : TextSelection.near(doc.resolve(pos));
+  editor.view.dispatch(editor.state.tr.setSelection(selection));
+  const scroller = editor.view.dom.closest<HTMLElement>(".mind-scroller");
+  if (scroller) {
+    const coords = editor.view.coordsAtPos(selection.from);
+    const view = scroller.getBoundingClientRect();
+    const targetY = view.top + view.height * 0.35;
+    scroller.scrollTop += coords.top - targetY;
+  }
+  if (focusEditor) editor.view.focus();
+}
+
 export function ProposalBars({ editor, mindId }: { editor: Editor; mindId: string }) {
-  // "Regenerate" and "Reject" under a change out of date, in the note's text.
   useEffect(() => {
     const dom = editor.view.dom;
     const buttonOf = (event: Event) =>
@@ -84,7 +87,6 @@ export function ProposalBars({ editor, mindId }: { editor: Editor; mindId: strin
             "[data-proposal-regenerate], [data-proposal-reject], [data-applied-action], [data-change-original]",
           )
         : null;
-    // The text keeps the focus and its selection.
     const press = (event: MouseEvent) => {
       if (buttonOf(event)) event.preventDefault();
     };
@@ -122,96 +124,60 @@ export function ProposalBars({ editor, mindId }: { editor: Editor; mindId: strin
       dom.removeEventListener("click", click);
     };
   }, [editor, mindId]);
-  // The applied edit's lines and the "Was: …" lines are drawn outside React: again once the language changes.
+
   const language = useLanguage();
   useEffect(() => {
     redrawAppliedLine(editor, language);
     redrawProposalRewrites(editor);
   }, [editor, language]);
+
+  return <TheirChangesBar editor={editor} mindId={mindId} />;
+}
+
+/** Mounted after the editor body so Tab from a waiting change reaches the control and foot bar. */
+export function ProposalControls({ editor, mindId }: { editor: Editor; mindId: string }) {
   return (
     <>
-      <ProposalsBar editor={editor} mindId={mindId} />
       <ChangeBar editor={editor} mindId={mindId} />
+      <WaitingChangesFootBar editor={editor} mindId={mindId} />
       <Spoken editor={editor} mindId={mindId} />
     </>
   );
 }
 
-/** The second click of a double click: it does nothing more. */
 const repeated = (event: MouseEvent) => event.detail > 1;
-
-interface Group {
-  ids: string[];
-  stale: boolean;
-}
 
 interface Theirs {
   count: number;
   authors: (string | null)[];
 }
 
-/** The outside agents whose changes wait (#352), named when they made all the AI's there. */
-interface Agents {
-  names: string[];
-  only: boolean;
-}
-
-function ProposalsBar({ editor, mindId }: { editor: Editor; mindId: string }) {
+function TheirChangesBar({ editor, mindId }: { editor: Editor; mindId: string }) {
   const t = useT();
   const reviewing = useReviewPanes((state) => state.panes[mindId] !== undefined);
-  const { theirs, assistant, agents } = useEditorState({
+  const theirs = useEditorState({
     editor,
-    selector: ({ editor: current }): { theirs: Theirs; assistant: Group; agents: Agents } => {
-      const theirs: Theirs = { count: 0, authors: [] };
-      const assistant: Group = { ids: [], stale: false };
-      const agents: Agents = { names: [], only: true };
-      // An edit held back has its own line.
-      const ownLine = heldProposalRequests(current);
+    selector: ({ editor: current }): Theirs => {
+      const result: Theirs = { count: 0, authors: [] };
       for (const each of pendingIn(current.state)) {
-        if (ownLine.has(each.request)) continue;
-        if (each.theirs) {
-          const author = theirChange(current, each)?.author ?? null;
-          theirs.count++;
-          if (!theirs.authors.includes(author)) theirs.authors.push(author);
-          continue;
-        }
-        assistant.ids.push(each.id);
-        assistant.stale ||= each.outOfDate;
-        const agent = outsideAgentOf(current, each);
-        if (agent === null) agents.only = false;
-        else if (!agents.names.includes(agent)) agents.names.push(agent);
+        if (!each.theirs) continue;
+        const author = theirChange(current, each)?.author ?? null;
+        result.count++;
+        if (!result.authors.includes(author)) result.authors.push(author);
       }
-      return { theirs, assistant, agents };
+      return result;
     },
   });
-  // The Note's input says it, with its Accept all, once a request for this Note ends: in its line,
-  // or under the reply in the open conversation (#3677, #3731).
-  const activeAsk = useActiveConversation(mindId).ask;
-  const landed =
-    activeAsk?.mindId === mindId && (activeAsk.state === "landed" || activeAsk.state === "stopped");
-  const inputShown = useNoteAskShown(mindId);
-  const pillSaysIt = landed && inputShown;
-  const theirLine = theirs.count > 0 && !reviewing;
-  const aiLine = assistant.ids.length > 0 && !pillSaysIt;
-  if (!theirLine && !aiLine) return null;
+  if (theirs.count === 0 || reviewing) return null;
   return (
     // biome-ignore lint/a11y/useSemanticElements: a region of the Mind, not a page landmark.
     <div
       role="region"
-      aria-label={t(theirs.count > 0 ? "proposal.region.review" : "proposal.region")}
+      aria-label={t("proposal.region.review")}
       data-testid="proposals-bar"
       className="proposals-bar"
     >
-      {theirLine && <TheirChangesLine theirs={theirs} mindId={mindId} />}
-      {aiLine && (
-        <GroupLine
-          group={assistant}
-          agents={agents.only ? agents.names : []}
-          every={theirs.count === 0}
-          editor={editor}
-          mindId={mindId}
-        />
-      )}
+      <TheirChangesLine theirs={theirs} mindId={mindId} />
     </div>
   );
 }
@@ -251,79 +217,6 @@ function TheirChangesLine({ theirs, mindId }: { theirs: Theirs; mindId: string }
   );
 }
 
-/**
- * The assistant's line: how many changes, and Accept all · Reject all for
- * them; for every change the Mind holds as it acts, when no one else's wait
- * (`every`), those an Undo has just brought back too.
- */
-function GroupLine({
-  group,
-  agents,
-  every,
-  editor,
-  mindId,
-}: {
-  group: Group;
-  /** The outside agents that proposed them all; none when the assistant made any. */
-  agents: string[];
-  every: boolean;
-  editor: Editor;
-  mindId: string;
-}) {
-  const t = useT();
-  const language = useLanguage();
-  const count = group.ids.length;
-  const resolveAll = (outcome: "accept" | "reject") => {
-    resolveProposalsIn(editor, mindId, every ? "all" : group.ids, outcome);
-  };
-  return (
-    <div className="proposals-bar-line" data-testid="proposals-line">
-      <SparkLineIcon className="proposals-bar-icon" />
-      <span data-testid="proposals-count" className="min-w-0 truncate">
-        {count === 1 ? t("proposal.count.one") : t("proposal.count", { count })}
-      </span>
-      {agents.length > 0 && (
-        <>
-          <span aria-hidden="true" className="proposal-dot">
-            ·
-          </span>
-          <span data-testid="proposals-agents" className="min-w-0 truncate">
-            {t("proposal.proposedBy", { agent: namesList(agents, language) })}
-          </span>
-        </>
-      )}
-      <span aria-hidden="true" className="proposal-dot">
-        ·
-      </span>
-      <button
-        type="button"
-        data-testid="proposals-accept-all"
-        title={group.stale ? t("proposal.acceptAll.outOfDate") : undefined}
-        onClick={(event) => {
-          if (!repeated(event.nativeEvent)) resolveAll("accept");
-        }}
-        className="proposal-action"
-      >
-        {t("proposal.acceptAll")}
-      </button>
-      <span aria-hidden="true" className="proposal-dot">
-        ·
-      </span>
-      <button
-        type="button"
-        data-testid="proposals-reject-all"
-        onClick={(event) => {
-          if (!repeated(event.nativeEvent)) resolveAll("reject");
-        }}
-        className="proposal-action"
-      >
-        {t("proposal.rejectAll")}
-      </button>
-    </div>
-  );
-}
-
-/** Who made someone's change and when, as the file says: "Dana Kim, 2 Oct 2026". */
 function useMadeBy(made: { author: string | null; date: string | null } | null): string | null {
   const t = useT();
   const language = useLanguage();
@@ -337,21 +230,15 @@ interface Shown {
   from: number;
   to: number;
   end: number;
+  ranges: PendingProposal["ranges"];
   dropped: number;
   citations: PendingProposal["citations"];
-  /** Who made someone's change, and when; null for the assistant's. */
   made: { author: string | null; date: string | null } | null;
-  /** The outside agent that proposed it (#352); null for anyone else's. */
-  agent: string | null;
-  /** An outside agent's: the sentences it would leave with no Citation, in order. */
   uncited: SentenceRange[];
-  /** Why the assistant made it; null when it didn't say. */
   reason: string | null;
-  /** The cursor is in it, not only the pointer on it. */
   focused: boolean;
 }
 
-/** Every line the words of a change show, as one box; null when none of it shows. */
 function changeBox(editor: Editor, from: number, to: number): ChangeBarBox | null {
   const start = editor.view.domAtPos(from);
   const end = editor.view.domAtPos(to);
@@ -375,7 +262,6 @@ function changeBox(editor: Editor, from: number, to: number): ChangeBarBox | nul
 
 const TEXT_BLOCK = "p, h1, h2, h3, h4, h5, h6, li, blockquote, pre, figcaption, td, th";
 
-/** The text Block at a position, from either side of a Block boundary. */
 function blockAt(editor: Editor, pos: number): Element | null {
   for (const at of [pos, pos + 1, pos - 1]) {
     if (at < 0 || at > editor.state.doc.content.size) continue;
@@ -387,17 +273,12 @@ function blockAt(editor: Editor, pos: number): Element | null {
   return null;
 }
 
-/** The line box of the text at `pos`: how far down a card placed beside it may reach. */
 function lineHeightAt(editor: Editor, pos: number): number {
   const block = blockAt(editor, pos) ?? editor.view.dom;
   const line = Number.parseFloat(getComputedStyle(block).lineHeight);
   return Number.isFinite(line) && line > 0 ? line : 26;
 }
 
-/**
- * Where the text on a change's lines ends, across the Blocks it spans: the
- * card goes past it, so it never covers words the change doesn't.
- */
 function textRightOn(editor: Editor, from: number, to: number, band: ChangeBarBox): number {
   const first = blockAt(editor, from);
   if (!first) return band.right;
@@ -418,34 +299,6 @@ function textRightOn(editor: Editor, from: number, to: number, band: ChangeBarBo
   return right;
 }
 
-/**
- * Scrolls the Mind so a docked card's change, and the line after it, stay
- * above the card, and the change's first line stays in view.
- */
-function scrollAboveCard(
-  editor: Editor,
-  change: ChangeBarBox,
-  lineHeight: number,
-  cardTop: number,
-): void {
-  const scroller = editor.view.dom.closest<HTMLElement>(".mind-scroller");
-  if (!scroller) return;
-  const view = scroller.getBoundingClientRect();
-  let down = change.bottom + lineHeight + GAP_PX - cardTop;
-  if (down <= 0) return;
-  down = Math.min(down, Math.max(0, change.top - view.top - GAP_PX));
-  const most = scroller.scrollHeight - scroller.clientHeight;
-  const next = Math.min(most, scroller.scrollTop + down);
-  if (next > scroller.scrollTop) scroller.scrollTop = next;
-}
-
-/**
- * A change's bar goes beside the change in the page view's right margin when
- * about 300px are free there, and at the page view's foot otherwise, never at
- * the window's corner (#1358, #1826); it follows the change as the Mind scrolls.
- * Docked, it scrolls the change above it only while the cursor is in the
- * change: scrolling under a still pointer would move the text out from under it.
- */
 function useBarPlace(
   editor: Editor,
   bar: RefObject<HTMLDivElement | null>,
@@ -464,58 +317,44 @@ function useBarPlace(
         .closest(".mind-editor-frame")
         ?.querySelector(".proposals-bar")
         ?.getBoundingClientRect();
-      const pill = editor.view.dom
-        .closest(".workbench")
-        ?.querySelector("[data-ask-pill]")
-        ?.getBoundingClientRect();
-      const badge = pageOf?.querySelector(".mind-foot-badge .note-check")?.getBoundingClientRect();
-      // The Note's own input at its foot, with its line (#3627), or what it opened over the Note.
+      const footBar = pageOf?.querySelector(".changes-foot-bar")?.getBoundingClientRect();
       const input = pageOf ? drawnNoteAskBox(pageOf)?.getBoundingClientRect() : undefined;
-      // Its width at the widest it is drawn, before this placement's own cap.
       element.style.maxWidth = "";
       const size = { width: element.offsetWidth, height: element.offsetHeight };
       const line = lineHeightAt(editor, change.from);
       const textRight = textRightOn(editor, change.from, change.end, box);
-      const pageBox = {
+      const textColumnRight = editor.view.dom.getBoundingClientRect().right;
+      const pageBox: ChangeBarBox = {
         left: page.left,
         top: Math.max(page.top, barOfChanges?.bottom ?? page.top),
         right: page.right,
         bottom: page.bottom,
       };
-      const limits = {
-        right: Math.min(page.right, badge ? badge.left - GAP_PX : page.right),
-        bottom: Math.min(
-          page.bottom,
-          pill ? pill.top : page.bottom,
-          input ? input.top : page.bottom,
-        ),
-      };
-      const at = changeBarPlace(box, textRight, pageBox, size, line, limits);
+      const bottomLimit = Math.min(
+        page.bottom,
+        footBar ? footBar.top : page.bottom,
+        input ? input.top : page.bottom,
+      );
+      const at = changeBarPlace(box, textRight, textColumnRight, pageBox, size, line, {
+        bottom: bottomLimit,
+      });
       element.style.maxWidth = `${at.maxWidth}px`;
-      // A cap may give the bar another line, and a docked bar's cap may be narrower than the
-      // beside one: the size it draws at is measured before its place is taken, so a docked bar
-      // stays clear of the page's foot and its change, and inside the page.
-      let wrapped = { width: element.offsetWidth, height: element.offsetHeight };
-      let placed =
-        wrapped.height === size.height
+      const wrapped = { width: element.offsetWidth, height: element.offsetHeight };
+      const placed =
+        wrapped.height === size.height && wrapped.width === size.width
           ? at
-          : changeBarPlace(box, textRight, pageBox, wrapped, line, limits);
-      if (placed.maxWidth < at.maxWidth) {
-        element.style.maxWidth = `${placed.maxWidth}px`;
-        wrapped = { width: element.offsetWidth, height: element.offsetHeight };
-        placed = changeBarPlace(box, textRight, pageBox, wrapped, line, limits);
-      }
+          : changeBarPlace(box, textRight, textColumnRight, pageBox, wrapped, line, {
+              bottom: bottomLimit,
+            });
+      element.dataset.place = placed.kind;
       Object.assign(element.style, {
         left: `${placed.x}px`,
         top: `${placed.y}px`,
         visibility: "visible",
       });
-      if (placed.kind === "dock" && change.focused) scrollAboveCard(editor, box, line, placed.y);
     };
     const page = editor.view.dom.closest(".mind-tab-page");
     const stopFollowing = autoUpdate(editor.view.dom, element, place);
-    // The box at the Note's foot grows and shrinks by itself, as a question or a reply comes, with
-    // no scroll or resize of the page.
     const stopWatching = page ? watchDrawnNoteAskBox(page, place) : undefined;
     return () => {
       stopFollowing();
@@ -524,15 +363,82 @@ function useBarPlace(
   }, [editor, bar, change]);
 }
 
+function useFootBarPlace(
+  editor: Editor,
+  bar: RefObject<HTMLDivElement | null>,
+  visible: boolean,
+): void {
+  useLayoutEffect(() => {
+    const element = bar.current;
+    if (!visible || !element || editor.isDestroyed) return;
+    const place = () => {
+      if (editor.isDestroyed) return;
+      const pageOf = editor.view.dom.closest(".mind-tab-page");
+      const page = pageOf?.getBoundingClientRect();
+      if (!page) return;
+      const pill = editor.view.dom
+        .closest(".workbench")
+        ?.querySelector("[data-ask-pill]")
+        ?.getBoundingClientRect();
+      const inputRect = pageOf ? drawnNoteAskBox(pageOf)?.getBoundingClientRect() : undefined;
+      const inputBox: ChangeBarBox | null = inputRect
+        ? {
+            left: inputRect.left,
+            top: inputRect.top,
+            right: inputRect.right,
+            bottom: inputRect.bottom,
+          }
+        : null;
+      const pageBox: ChangeBarBox = {
+        left: page.left,
+        top: page.top,
+        right: page.right,
+        bottom: page.bottom,
+      };
+      element.style.maxWidth = "";
+      const size = { width: element.offsetWidth, height: element.offsetHeight };
+      const placed = footBarPlace(
+        pageBox,
+        inputBox,
+        size,
+        pill ? Math.min(page.bottom, pill.top) : page.bottom,
+      );
+      element.style.maxWidth = `${placed.maxWidth}px`;
+      const fitted = { width: element.offsetWidth, height: element.offsetHeight };
+      const finalPlace =
+        fitted.width === size.width && fitted.height === size.height
+          ? placed
+          : footBarPlace(
+              pageBox,
+              inputBox,
+              fitted,
+              pill ? Math.min(page.bottom, pill.top) : page.bottom,
+            );
+      Object.assign(element.style, {
+        left: `${finalPlace.x}px`,
+        top: `${finalPlace.y}px`,
+        visibility: "visible",
+      });
+    };
+    const page = editor.view.dom.closest(".mind-tab-page");
+    const stopFollowing = autoUpdate(editor.view.dom, element, place);
+    const stopWatching = page ? watchDrawnNoteAskBox(page, place) : undefined;
+    return () => {
+      stopFollowing();
+      stopWatching?.();
+    };
+  }, [editor, bar, visible]);
+}
+
 function ChangeBar({ editor, mindId }: { editor: Editor; mindId: string }) {
   const t = useT();
   const bar = useRef<HTMLDivElement>(null);
   const over = useRef(false);
+  const focusedInside = useRef(false);
   const shown = useEditorState({
     editor,
     selector: ({ editor: current }): Shown | null => {
       const proposal = shownProposal(current.state);
-      // One out of date has its line under it instead.
       if (!proposal || proposal.outOfDate) return null;
       const all = pendingIn(current.state);
       const first = proposal.ranges[0] ?? proposal;
@@ -544,10 +450,10 @@ function ChangeBar({ editor, mindId }: { editor: Editor; mindId: string }) {
         from: first.from,
         to: first.to,
         end: last.to,
+        ranges: proposal.ranges,
         dropped: proposal.droppedCitations,
         citations: proposal.citations,
         made: proposal.theirs ? theirChange(current, proposal) : null,
-        agent: proposal.theirs ? null : outsideAgentOf(current, proposal),
         uncited:
           !proposal.theirs && outsideAgentOf(current, proposal) !== null
             ? uncitedSentences(current.state.doc, proposal)
@@ -557,22 +463,19 @@ function ChangeBar({ editor, mindId }: { editor: Editor; mindId: string }) {
       };
     },
   });
-  const madeBy =
-    useMadeBy(shown?.made ?? null) ??
-    (shown?.agent ? t("proposal.proposedBy", { agent: shown.agent }) : null);
+  const madeBy = useMadeBy(shown?.made ?? null);
   const documents = useAppStore((state) =>
     state.status.kind === "ready" ? state.documents : null,
   );
   const kept = useAppStore((state) => state.keptCitationTexts);
 
-  // The pointer leaving a change takes its bar away, unless it went onto the bar.
   useEffect(() => {
     const dom = editor.view.dom;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const leave = () => {
       clearTimeout(timer);
       timer = setTimeout(() => {
-        if (!over.current) clearHovered(editor);
+        if (!over.current && !focusedInside.current) clearHovered(editor);
       }, LEAVE_MS);
     };
     const move = (event: MouseEvent) => {
@@ -580,12 +483,46 @@ function ChangeBar({ editor, mindId }: { editor: Editor; mindId: string }) {
       if (target?.closest("[data-proposal-id]")) clearTimeout(timer);
       else leave();
     };
+    const keydown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.key !== "Tab" ||
+        event.shiftKey ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.isComposing
+      ) {
+        return;
+      }
+      if (editor.isDestroyed || pendingAtSelection(editor.state).length === 0) return;
+      const { $from } = editor.state.selection;
+      for (let d = $from.depth; d > 0; d--) {
+        const name = $from.node(d).type.name;
+        if (
+          name === "tableCell" ||
+          name === "tableHeader" ||
+          name === "listItem" ||
+          name === "taskItem"
+        ) {
+          return;
+        }
+      }
+      const first = bar.current?.querySelector<HTMLElement>("button:not(:disabled)");
+      if (!first) return;
+      event.preventDefault();
+      focusedInside.current = true;
+      keepShownChange(editor.view);
+      first.focus();
+    };
     dom.addEventListener("mousemove", move);
     dom.addEventListener("mouseleave", leave);
+    dom.addEventListener("keydown", keydown);
     return () => {
       clearTimeout(timer);
       dom.removeEventListener("mousemove", move);
       dom.removeEventListener("mouseleave", leave);
+      dom.removeEventListener("keydown", keydown);
     };
   }, [editor]);
 
@@ -593,8 +530,6 @@ function ChangeBar({ editor, mindId }: { editor: Editor; mindId: string }) {
 
   if (!shown) return null;
   const removedSources = sourcesRemoved(shown, documents, kept);
-  // Each click selects the one after the sentence selected, the first after the last or after
-  // any other selection; never all of them at once.
   const selectNextUncited = () => {
     if (editor.isDestroyed) return;
     const { uncited } = shown;
@@ -608,15 +543,25 @@ function ChangeBar({ editor, mindId }: { editor: Editor; mindId: string }) {
   const resolve = (event: ReactMouseEvent, outcome: "accept" | "reject") => {
     if (repeated(event.nativeEvent)) return;
     over.current = false;
+    focusedInside.current = false;
     resolveProposalsIn(editor, mindId, [shown.id], outcome);
     if (!editor.isDestroyed) editor.commands.focus();
   };
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.nativeEvent.isComposing || event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    focusedInside.current = false;
+    focusProposal(editor, shown);
+  };
   const keys = isMacOS()
-    ? { accept: "⌘↩", reject: "⌘⌫" }
+    ? { accept: "⌘↵", reject: "⌘⌫" }
     : { accept: "Ctrl+Enter", reject: "Ctrl+Backspace" };
   const why = shown.reason ? t("proposal.why", { reason: shown.reason }) : null;
+  const hasLeading =
+    madeBy !== null || shown.uncited.length > 0 || shown.dropped > 0 || removedSources > 0;
   return (
-    // biome-ignore lint/a11y/useSemanticElements: a toolbar of one change's actions, beside the text.
+    // biome-ignore lint/a11y/useSemanticElements: floating toolbar for one waiting change.
     <div
       ref={bar}
       role="group"
@@ -629,86 +574,91 @@ function ChangeBar({ editor, mindId }: { editor: Editor; mindId: string }) {
       }}
       onMouseLeave={() => {
         over.current = false;
-        clearHovered(editor);
+        if (!focusedInside.current) clearHovered(editor);
       }}
-      // The text keeps the focus and its selection.
+      onFocus={() => {
+        focusedInside.current = true;
+        keepShownChange(editor.view);
+      }}
+      onBlur={(event) => {
+        if (event.relatedTarget instanceof Node && bar.current?.contains(event.relatedTarget)) {
+          return;
+        }
+        focusedInside.current = false;
+        if (!over.current) clearHovered(editor);
+      }}
+      onKeyDown={onKeyDown}
       onMouseDown={(event) => event.preventDefault()}
       title={why ?? undefined}
       className="change-bar"
       style={{ visibility: "hidden" }}
     >
-      <div className="change-bar-row meta-line">
-        <span className="change-bar-position">
-          {t("proposal.position", { index: shown.index, count: shown.count })}
-        </span>
-        {madeBy && (
-          <span data-testid="change-bar-author" className="change-bar-author">
-            {madeBy}
-          </span>
+      <div className="change-bar-row">
+        {hasLeading && (
+          <div className="change-bar-notes">
+            {madeBy && (
+              <span data-testid="change-bar-author" className="change-bar-note" title={madeBy}>
+                {madeBy}
+              </span>
+            )}
+            {shown.uncited.length > 0 && (
+              <button
+                type="button"
+                data-testid="change-bar-uncited"
+                title={t("proposal.uncited.next")}
+                onClick={selectNextUncited}
+                className="change-bar-uncited"
+              >
+                {shown.uncited.length === 1
+                  ? t("proposal.uncited.one")
+                  : t("proposal.uncited", { count: shown.uncited.length })}
+              </button>
+            )}
+            {shown.dropped > 0 && (
+              <span data-testid="change-bar-drops" className="change-bar-drops">
+                {shown.dropped === 1
+                  ? t("proposal.dropsCitations.one")
+                  : t("proposal.dropsCitations", { count: shown.dropped })}
+              </span>
+            )}
+            {removedSources > 0 && (
+              <span
+                data-testid="change-bar-source-removed"
+                title={t("proposal.sourceRemoved.why")}
+                className="change-bar-drops"
+              >
+                {t("proposal.sourceRemoved")}
+              </span>
+            )}
+          </div>
         )}
-        {shown.uncited.length > 0 && (
-          <span className="meta-part change-bar-dotted">
-            <span aria-hidden="true" className="meta-dot">
-              ·
-            </span>
-            {/* A way to find them, not a warning: quiet, as a chart's "1 with no Citation" is. */}
-            <button
-              type="button"
-              data-testid="change-bar-uncited"
-              title={t("proposal.uncited.next")}
-              onClick={selectNextUncited}
-              className="change-bar-uncited"
-            >
-              {shown.uncited.length === 1
-                ? t("proposal.uncited.one")
-                : t("proposal.uncited", { count: shown.uncited.length })}
-            </button>
-          </span>
-        )}
-        {shown.dropped > 0 && (
-          <span data-testid="change-bar-drops" className="change-bar-drops">
-            {shown.dropped === 1
-              ? t("proposal.dropsCitations.one")
-              : t("proposal.dropsCitations", { count: shown.dropped })}
-          </span>
-        )}
-        {removedSources > 0 && (
-          <span
-            data-testid="change-bar-source-removed"
-            title={t("proposal.sourceRemoved.why")}
-            className="change-bar-drops"
-          >
-            {t("proposal.sourceRemoved")}
-          </span>
-        )}
-        <button
-          type="button"
-          data-testid="change-accept"
-          title={withKeys(t, t("proposal.accept"), keys.accept)}
-          aria-keyshortcuts={isMacOS() ? "Meta+Enter" : "Control+Enter"}
-          onClick={(event) => resolve(event, "accept")}
-          className="proposal-action"
-        >
-          {t("proposal.accept")}
-        </button>
-        <span className="meta-part change-bar-dotted">
-          <span aria-hidden="true" className="meta-dot">
-            ·
-          </span>
+        <div className="change-bar-actions">
           <button
             type="button"
             data-testid="change-reject"
-            title={withKeys(t, t("proposal.reject"), keys.reject)}
+            title={`${keys.reject} ${t("proposal.reject")}`}
             aria-keyshortcuts={isMacOS() ? "Meta+Backspace" : "Control+Backspace"}
             onClick={(event) => resolve(event, "reject")}
-            className="proposal-action"
+            className="change-bar-btn change-bar-btn--quiet"
           >
-            {t("proposal.reject")}
+            <CloseLineIcon className="change-bar-icon" />
+            <span>{t("proposal.reject")}</span>
           </button>
-        </span>
+          <button
+            type="button"
+            data-testid="change-accept"
+            title={`${keys.accept} ${t("proposal.accept")}`}
+            aria-keyshortcuts={isMacOS() ? "Meta+Enter" : "Control+Enter"}
+            onClick={(event) => resolve(event, "accept")}
+            className="change-bar-btn change-bar-btn--primary"
+          >
+            <CheckLineIcon className="change-bar-icon" />
+            <span>{t("proposal.accept")}</span>
+          </button>
+        </div>
       </div>
       {why && shown.focused && (
-        <div data-testid="change-bar-why" className="change-bar-why">
+        <div data-testid="change-bar-why" className="change-bar-why" title={why}>
           {why}
         </div>
       )}
@@ -716,7 +666,155 @@ function ChangeBar({ editor, mindId }: { editor: Editor; mindId: string }) {
   );
 }
 
-/** What a change does, in words, for a screen reader; whose, for someone's (`author`). */
+interface FootState {
+  waiting: PendingProposal[];
+  activeId: string | null;
+  agents: string[];
+  stale: boolean;
+}
+
+function WaitingChangesFootBar({ editor, mindId }: { editor: Editor; mindId: string }) {
+  const t = useT();
+  const language = useLanguage();
+  const bar = useRef<HTMLDivElement>(null);
+  const lastActiveId = useRef<string | null>(null);
+  const state = useEditorState({
+    editor,
+    selector: ({ editor: current }): FootState => {
+      const waiting: PendingProposal[] = [];
+      const agentNames: string[] = [];
+      let allAgents = true;
+      let stale = false;
+      for (const each of pendingIn(current.state)) {
+        if (each.theirs) continue;
+        waiting.push(each);
+        stale ||= each.outOfDate;
+        const agent = outsideAgentOf(current, each);
+        if (agent === null) allAgents = false;
+        else if (!agentNames.includes(agent)) agentNames.push(agent);
+      }
+      const active = shownProposal(current.state);
+      const activeId = active && !active.theirs ? active.id : null;
+      return {
+        waiting,
+        activeId,
+        agents: allAgents ? agentNames : [],
+        stale,
+      };
+    },
+  });
+
+  if (state.activeId !== null) lastActiveId.current = state.activeId;
+  const visible = state.waiting.length >= 2;
+  useFootBarPlace(editor, bar, visible);
+
+  if (!visible) return null;
+
+  const currentId = state.activeId ?? lastActiveId.current;
+  const foundIndex = currentId ? state.waiting.findIndex((each) => each.id === currentId) : -1;
+  const activeIndex = foundIndex >= 0 ? foundIndex : 0;
+  const count = state.waiting.length;
+
+  const step = (delta: -1 | 1, viaKeyboard: boolean) => {
+    const nextIndex = (activeIndex + delta + count) % count;
+    const target = state.waiting[nextIndex];
+    if (!target) return;
+    lastActiveId.current = target.id;
+    focusProposal(editor, target, { focusEditor: !viaKeyboard });
+  };
+
+  const resolveAll = (event: ReactMouseEvent, outcome: "accept" | "reject") => {
+    if (repeated(event.nativeEvent)) return;
+    resolveProposalsIn(
+      editor,
+      mindId,
+      state.waiting.map((each) => each.id),
+      outcome,
+    );
+    if (!editor.isDestroyed) editor.commands.focus();
+  };
+
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.nativeEvent.isComposing || event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    const target = state.waiting[activeIndex] ?? state.waiting[0];
+    if (target) focusProposal(editor, target);
+  };
+
+  const fromLabel =
+    state.agents.length > 0
+      ? t("proposal.foot.from", { names: namesList(state.agents, language) })
+      : null;
+
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: floating review bar above the Note input.
+    <div
+      ref={bar}
+      role="region"
+      aria-label={t("proposal.foot.label")}
+      data-testid="changes-foot-bar"
+      className="changes-foot-bar"
+      onKeyDown={onKeyDown}
+      style={{ visibility: "hidden" }}
+    >
+      <div className="changes-foot-nav">
+        <button
+          type="button"
+          data-testid="changes-foot-prev"
+          aria-label={t("proposal.foot.previous")}
+          title={t("proposal.foot.previous")}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => step(-1, event.detail === 0)}
+          className="change-bar-nav-btn"
+        >
+          <ChevronLeftLineIcon className="change-bar-icon" />
+        </button>
+        <span data-testid="changes-foot-position" className="changes-foot-position">
+          {t("proposal.foot.position", { index: activeIndex + 1, count })}
+        </span>
+        <button
+          type="button"
+          data-testid="changes-foot-next"
+          aria-label={t("proposal.foot.next")}
+          title={t("proposal.foot.next")}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => step(1, event.detail === 0)}
+          className="change-bar-nav-btn"
+        >
+          <ChevronRightLineIcon className="change-bar-icon" />
+        </button>
+      </div>
+      {fromLabel && (
+        <span data-testid="changes-foot-from" className="changes-foot-from" title={fromLabel}>
+          {fromLabel}
+        </span>
+      )}
+      <div className="change-bar-actions">
+        <button
+          type="button"
+          data-testid="proposals-reject-all"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => resolveAll(event, "reject")}
+          className="change-bar-btn change-bar-btn--quiet"
+        >
+          {t("proposal.rejectAll")}
+        </button>
+        <button
+          type="button"
+          data-testid="proposals-accept-all"
+          title={state.stale ? t("proposal.acceptAll.outOfDate") : undefined}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => resolveAll(event, "accept")}
+          className="change-bar-btn change-bar-btn--primary"
+        >
+          {t("proposal.acceptAll")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function describe(
   proposal: PendingProposal,
   t: ReturnType<typeof useT>,
@@ -742,7 +840,6 @@ function describe(
   return t("proposal.announce", { what, accept, reject });
 }
 
-/** The Mind's polite live region: the change the cursor moves into, and what was accepted or rejected. */
 function Spoken({ editor, mindId }: { editor: Editor; mindId: string }) {
   const t = useT();
   const spoken = useEdits((state) => state.spoken[mindId]);

@@ -312,6 +312,61 @@ export function startApplying(editor: Editor, mindId: string, requestId: string)
   return edit;
 }
 
+/** Keeps an applied edit's inline line cleared when undone and restored when redone. */
+function followAppliedLine(edit: KeptApplying, initial: AppliedLine): void {
+  const { followed } = edit;
+  if (!followed) return;
+  const owner = edit.kept ?? edit.editor;
+  if (!owner) return;
+  let saved: AppliedLine | null = initial;
+  let wasOnTop = followed.onTop();
+  let stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    unobserve();
+  };
+  const unobserve = followed.observe(() => {
+    if (stopped) return;
+    if (lastApplied.get(owner) !== edit) {
+      stop();
+      return;
+    }
+    const state = followed.state();
+    const nowOnTop = followed.onTop();
+    if (wasOnTop && !nowOnTop) {
+      if (edit.editor && !edit.editor.isDestroyed) {
+        const live = appliedLineIn(edit.editor.state);
+        if (live?.kind === "applied") saved = live;
+        setAppliedLine(edit.editor, null);
+      }
+      lineWhenHidden.delete(owner);
+      pendingHidden.delete(owner);
+      if (state === "gone") {
+        saved = null;
+        stop();
+      }
+    } else if (!wasOnTop && nowOnTop && state === "done") {
+      if (saved) {
+        if (edit.editor && !edit.editor.isDestroyed) setAppliedLine(edit.editor, saved);
+        else if (edit.kept) lineWhenHidden.set(edit.kept, saved);
+      }
+    } else if (state === "gone") {
+      if (edit.editor && !edit.editor.isDestroyed) setAppliedLine(edit.editor, null);
+      lineWhenHidden.delete(owner);
+      pendingHidden.delete(owner);
+      saved = null;
+      stop();
+    }
+    wasOnTop = nowOnTop;
+  });
+  const previousForget = edit.forget;
+  edit.forget = () => {
+    stop();
+    previousForget();
+  };
+}
+
 function beginEdit(editor: Editor, mindId: string, requestId: string): Applying | null {
   const doc = editorDoc(editor);
   const stack = undoStackOf(editor);
@@ -329,7 +384,7 @@ function beginEdit(editor: Editor, mindId: string, requestId: string): Applying 
     doc.getMap(MIND_REVISIONS_FIELD),
   ]);
   const popped = ({ stackItem }: { stackItem: UndoStep }) => {
-    if (!edit.steps.includes(stackItem) || latest.get(owner) !== edit) return;
+    if (edit.followed || !edit.steps.includes(stackItem) || latest.get(owner) !== edit) return;
     if (!edit.editor.isDestroyed) setAppliedLine(edit.editor, null);
     lineWhenHidden.delete(owner);
     pendingHidden.delete(owner);
@@ -591,13 +646,15 @@ export function applyInsertedBlocks(
   edit.followed = followSteps(editor, edit.steps);
   lastApplied.set(historyOwnerOf(editor), edit);
   const inserted = insertedBlocksOf(editor.state.doc, insertedIds);
-  setAppliedLine(editor, {
+  const shownLine: AppliedLine = {
     kind: "applied",
     blockId: insertedIds[0] ?? null,
     blocks: inserted,
     reason: null,
     kept: null,
-  });
+  };
+  setAppliedLine(editor, shownLine);
+  followAppliedLine(edit, shownLine);
   offerEditorUndo(editor, (t) => appliedText(t, inserted), pageUndoPlace);
   return insertedIds;
 }
@@ -623,14 +680,16 @@ function apply(edit: KeptApplying, editor: Editor, request: string, parts?: numb
   edit.followed = followSteps(editor, edit.steps);
   lastApplied.set(historyOwnerOf(editor), edit);
   const changed = changedBlocksOf(editor.state, changes);
-  setAppliedLine(editor, {
+  const shownLine: AppliedLine = {
     kind: "applied",
     blockId: firstBlockOf(editor.state, changes),
     blocks: changed,
     reason: reasonOf(edit.doc, request),
     kept: keptLineOf(edit.leftOut.filter((part) => blockAt(doc, part.blockId) !== null)),
     ...(parts !== undefined && parts > 1 && { parts }),
-  });
+  };
+  setAppliedLine(editor, shownLine);
+  followAppliedLine(edit, shownLine);
   offerEditorUndo(editor, (t) => appliedText(t, changed), pageUndoPlace);
   return changed;
 }
@@ -1213,6 +1272,7 @@ export function applyArrived(
         ...(turn && { turn }),
       };
       setAppliedLine(editor, shownLine);
+      followAppliedLine(edit, shownLine);
       if (application) {
         if (followed?.onTop()) {
           if (!retainHeadless) offerCoreUndo(edit, followed, said);
@@ -1450,10 +1510,9 @@ export async function finishApplying(
 
 function undoEdit(editor: Editor): void {
   const owner = historyOwnerOf(editor);
-  const edit = latest.get(owner);
+  const edit = latest.get(owner) ?? lastApplied.get(owner);
   if (!edit?.followed?.onTop()) return;
   void undoCoreChange(edit.followed);
-  setAppliedLine(editor, null);
 }
 
 function resolveHeld(editor: Editor, outcome: "accept" | "reject"): void {
@@ -1584,15 +1643,9 @@ export function showCapturedAgentLine(
     lineWhenHidden.delete(history);
     pendingHidden.delete(history);
   };
-  const popped = ({ stackItem }: { stackItem: UndoStep }) => {
-    if (edit.steps.includes(stackItem)) clear();
-  };
   const takenOut = (removed: ReadonlySet<UndoStep>) => {
     if (edit.steps.some((each) => removed.has(each))) clear();
   };
-  const stopStepWatch = steps.observe(() => {
-    if (!steps.onTop()) clear();
-  });
   const edit: KeptApplying = {
     requestId: `agent-own:${change.step ?? ""}`,
     mindId: change.mindId,
@@ -1607,16 +1660,14 @@ export function showCapturedAgentLine(
     leftOut: [],
     stopTaking: () => undefined,
     forget: () => {
-      stopStepWatch();
-      history.off("stack-item-popped", popped);
       stopTaken();
       if (latest.get(history) === edit) latest.delete(history);
     },
   };
-  history.on("stack-item-popped", popped);
   const stopTaken = onTakenOut(history, takenOut);
   latest.set(history, edit);
   lastApplied.set(history, edit);
+  followAppliedLine(edit, line);
   if (currentEditor && !currentEditor.isDestroyed) {
     setAppliedLine(currentEditor, line);
   } else {
@@ -1663,8 +1714,23 @@ export function showClosedAgentLine(
     stopAll();
     edit.forget();
   };
+  const restoreLine = () => {
+    if (!edit.editor.isDestroyed && lastApplied.get(historyOwnerOf(edit.editor)) === edit) {
+      setAppliedLine(edit.editor, line);
+    }
+  };
+  let wasDone = useUndo.getState().done.includes(undoable);
   const stopUndoWatch = useUndo.subscribe((state) => {
-    if (!state.done.includes(undoable)) {
+    const inDone = state.done.includes(undoable);
+    const inUndone = state.undone.includes(undoable);
+    const running = state.running?.change === undoable;
+    if (inDone) {
+      if (!wasDone) restoreLine();
+      wasDone = true;
+    } else if (inUndone || running) {
+      if (wasDone) clearLine();
+      wasDone = false;
+    } else {
       clearLine();
       stopAll();
       edit.forget();

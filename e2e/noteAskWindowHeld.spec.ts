@@ -206,9 +206,10 @@ for (const language of ["en", "zh-CN"] as const) {
       const [, held] = await run.told();
       expect(held).toMatchObject({ status: "waiting" });
       expect(HELD_WHY).toContain(held?.why);
-      await expect(noteAskBox(window).getByTestId("note-ask-accept-all")).toBeVisible({
+      await expect(frontMind(window).locator("ins, del, .proposal-node").first()).toBeVisible({
         timeout: 30_000,
       });
+      await expect(noteAskBox(window).getByTestId("note-ask-accept-all")).toHaveCount(0);
     } finally {
       await app.close();
     }
@@ -245,7 +246,10 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(HELD_WHY).toContain(held?.why);
       expect(await reloaded(false)).toBeNull();
       await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId, { timeout: 30_000 });
-      await expect(window.getByTestId("proposals-bar")).toBeVisible({ timeout: 30_000 });
+      await expect(frontMind(window).locator("ins, del, .proposal-node").first()).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(window.getByTestId("proposals-bar")).toHaveCount(0);
     } finally {
       await app.close();
     }

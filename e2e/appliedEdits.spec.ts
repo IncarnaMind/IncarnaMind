@@ -240,8 +240,8 @@ test("an edit that would remove most of what was selected, and can't be mapped o
   await expect(line.getByTestId("applied-count")).toHaveText(
     "等你确认：这次修改会删掉选中的一部分内容",
   );
-  await expect(line.getByTestId("applied-apply")).toHaveText("应用");
-  await expect(line.getByTestId("applied-discard")).toHaveText("放弃");
+  await expect(line.getByTestId("applied-apply")).toHaveText("接受");
+  await expect(line.getByTestId("applied-discard")).toHaveText("拒绝");
   await setLanguage(window, "en");
 
   // A screen reader hears the change the cursor is in, and no more once the cursor is out of it.
@@ -466,7 +466,7 @@ test("an edit whose last update never reaches the window waits as changes to rev
   );
   await expect(window.getByTestId("edit-pending")).toHaveCount(0);
   await expect(editor.locator("del.proposal-delete").first()).toBeVisible();
-  await expect(window.getByTestId("proposals-bar")).toBeVisible();
+  await expect(window.getByTestId("changes-foot-bar")).toBeVisible();
   await setLanguage(window, "zh-CN");
   await expect(problem).toContainText("这次修改送达太慢，没有直接应用。请接受或拒绝这些修订。");
   await setLanguage(window, "en");

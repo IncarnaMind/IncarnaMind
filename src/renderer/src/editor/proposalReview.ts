@@ -46,6 +46,7 @@ import {
   targetTextIn,
 } from "../../../shared/proposals";
 import { nameOlderCitations } from "../../../shared/signOffs";
+import { iconMarkup } from "../components/icons";
 
 /** A Proposal waiting in the Mind, as the editor shows it. */
 export interface PendingProposal {
@@ -684,32 +685,34 @@ function outOfDateLine(
     line.setAttribute("role", "group");
     line.setAttribute("aria-label", t("proposal.outOfDate.label", { index, count }));
     const label = document.createElement("span");
+    label.className = "change-bar-note";
     label.textContent = t("proposal.outOfDate");
     label.title = t(made ? "proposal.outOfDate.why" : "proposal.outOfDate.why.theirs");
-    const dot = () => {
-      const each = document.createElement("span");
-      each.className = "proposal-dot";
-      each.setAttribute("aria-hidden", "true");
-      each.textContent = "·";
-      return each;
+    const icon = (name: "x" | "refresh") => {
+      const holder = document.createElement("span");
+      holder.innerHTML = iconMarkup(name, "change-bar-icon");
+      return holder.firstElementChild ?? holder;
     };
-    const regenerate = document.createElement("button");
-    regenerate.type = "button";
-    regenerate.className = "proposal-action";
-    regenerate.dataset.testid = "change-regenerate";
-    regenerate.dataset.proposalRegenerate = proposal.id;
-    regenerate.textContent = t("proposal.regenerate");
-    regenerate.setAttribute("aria-label", t("proposal.regenerate.label", { index }));
+    const actions = document.createElement("span");
+    actions.className = "change-bar-actions";
     const reject = document.createElement("button");
     reject.type = "button";
-    reject.className = "proposal-action";
+    reject.className = "change-bar-btn change-bar-btn--quiet";
     reject.dataset.testid = "change-reject";
     reject.dataset.proposalReject = proposal.id;
-    reject.textContent = t("proposal.reject");
     reject.setAttribute("aria-label", t("proposal.reject.label", { index }));
+    reject.append(icon("x"), document.createTextNode(t("proposal.reject")));
+    const regenerate = document.createElement("button");
+    regenerate.type = "button";
+    regenerate.className = "change-bar-btn change-bar-btn--primary";
+    regenerate.dataset.testid = "change-regenerate";
+    regenerate.dataset.proposalRegenerate = proposal.id;
+    regenerate.setAttribute("aria-label", t("proposal.regenerate.label", { index }));
+    regenerate.append(icon("refresh"), document.createTextNode(t("proposal.regenerate")));
     // Someone's change, or an outside agent's, can't be made again: only rejected, or edited by hand.
-    if (!made) line.append(label, dot(), reject);
-    else line.append(label, dot(), regenerate, dot(), reject);
+    if (!made) actions.append(reject);
+    else actions.append(reject, regenerate);
+    line.append(label, actions);
     return line;
   };
 }

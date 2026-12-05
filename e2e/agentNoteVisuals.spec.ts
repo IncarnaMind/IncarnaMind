@@ -202,7 +202,7 @@ test("an agent's picture swap and corrected chart wait in the User's Note, old s
         .poll(async () => boxesOverlap(await boxOf(bar), await boxOf(pill)), `at ${width}`)
         .toBe(false);
     }
-    await expect(window.getByTestId("change-bar-author")).toHaveText("Proposed by Ferry agent");
+    await expect(window.getByTestId("changes-foot-from")).toHaveText("from Ferry agent");
     await shot(window, "agent-visuals-picture-en-light");
     // The old one's frame in view, with the new one under it.
     const fromTop = (block: Locator) =>

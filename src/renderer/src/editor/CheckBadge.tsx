@@ -66,6 +66,7 @@ import { EveryResultSwitch } from "./EveryResultSwitch";
 import { MindCheckAsk, MindUnchanged, useRunningCheck } from "./MindCheckLine";
 import { HealthCard, useHealth } from "./NoteHealth";
 import { Popover } from "./Popover";
+import { pendingIn } from "./proposalReview";
 import { useEveryCheckResult } from "./useEveryCheckResult";
 import { useVerificationBrief } from "./VerifyBrief";
 import { useVerifyState, VerifyAsk, VerifyCard, verifyDone } from "./VerifyLine";
@@ -189,7 +190,11 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
     problem: problem || askedFailed,
   });
   const shownAsked = asked !== null && !backgroundRun;
-  const view = checkButtonOf(
+  const waitingChanges = useEditorState({
+    editor,
+    selector: ({ editor: current }) => pendingIn(current.state).length,
+  });
+  const baseView = checkButtonOf(
     {
       state,
       running: progress,
@@ -201,6 +206,21 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
     t,
     language,
   );
+  const view: CheckButtonView | null =
+    baseView ??
+    (waitingChanges > 0
+      ? {
+          kind: "said",
+          words: t("mindCheck.command"),
+          count: null,
+          short: null,
+          title: t(waitingChanges === 1 ? "checks.decideWaiting.one" : "checks.decideWaiting"),
+          tone: "neutral",
+          mark: "notChecked",
+          fresh: false,
+          widest: t("checkButton.checking.uncounted"),
+        }
+      : null);
   // Once the Note's check is done its card offers to check again, quietly: the new and edited
   // sentences when there are any. A question, a problem's line or the User's own AI's line holds
   // the next step instead.

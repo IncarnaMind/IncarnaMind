@@ -8,6 +8,8 @@ import {
   CLAIM_CHECK_MARK,
   type ClaimCheckAttributes,
   type ClaimCheckPart,
+  PROPOSAL_DELETE_MARK,
+  PROPOSAL_INSERT_MARK,
 } from "../../src/core/api";
 import { claimsOf } from "../../src/renderer/src/editor/claimChecks";
 import {
@@ -1184,5 +1186,45 @@ describe("The check card's rows (#2831)", () => {
     });
     // All 4 symbol cells (✓, —, ✗, —) are counted in toCheck; their row labels only label their rows (#3506).
     expect(shortHealth.toCheck).toHaveLength(4);
+  });
+
+  test("sentences inside waiting deletions or replacements are excluded from health counts", () => {
+    const proposal = { id: "p1", request: "r1" };
+    const doc = docOf(
+      paragraph(
+        {
+          type: "text",
+          text: "The north quay holds 42 boats.",
+          marks: [{ type: PROPOSAL_DELETE_MARK, attrs: proposal }],
+        },
+        {
+          type: "text",
+          text: "The 07:40 crossing leaves at 07:55.",
+          marks: [{ type: PROPOSAL_INSERT_MARK, attrs: proposal }],
+        },
+      ),
+    );
+    const waitingOnly = healthOf(doc);
+    expect(waitingOnly.toCheck).toHaveLength(0);
+    expect(waitingOnly.checkable).toBe(0);
+
+    const mixed = docOf(
+      paragraph(
+        text("Accepted sentence with 12 boats. "),
+        {
+          type: "text",
+          text: "Old draft with 42 boats.",
+          marks: [{ type: PROPOSAL_DELETE_MARK, attrs: proposal }],
+        },
+        {
+          type: "text",
+          text: "New draft with 19 boats.",
+          marks: [{ type: PROPOSAL_INSERT_MARK, attrs: proposal }],
+        },
+      ),
+    );
+    const mixedHealth = healthOf(mixed);
+    expect(mixedHealth.toCheck).toHaveLength(1);
+    expect(mixedHealth.checkable).toBe(1);
   });
 });

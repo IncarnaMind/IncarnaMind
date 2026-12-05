@@ -20,6 +20,9 @@ import {
   CITATION_NODE,
   type CitationAttributes,
   type CitationCheck,
+  PROPOSAL_ATTRIBUTE,
+  PROPOSAL_DELETE_MARK,
+  PROPOSAL_INSERT_MARK,
 } from "../../../core/api";
 import type { AnalysisTableShown } from "../../../shared/analysisTables";
 import {
@@ -48,6 +51,7 @@ import {
   emptyHealth,
   type NoteHealth,
 } from "../../../shared/noteHealth";
+import { readProposalAttribute } from "../../../shared/proposals";
 import { INLINE_NODE, onlyNamesItsTable } from "../../../shared/sentences";
 import { onlyNamesItsSource } from "../../../shared/sourceNames";
 import type { Verification, WorkbookCheck } from "../../../shared/verification";
@@ -304,13 +308,37 @@ interface ParagraphSentence {
 const paragraphSentences = new WeakMap<ProseMirrorNode, readonly ParagraphSentence[]>();
 const workbookCellSentences = new WeakMap<ProseMirrorNode, readonly ParagraphSentence[]>();
 
+const hasWaitingProposal = (node: ProseMirrorNode): boolean =>
+  readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE]) !== null ||
+  node.marks.some(
+    (mark) => mark.type.name === PROPOSAL_INSERT_MARK || mark.type.name === PROPOSAL_DELETE_MARK,
+  );
+
+function spanTouchesWaitingProposal(paragraph: ProseMirrorNode, from: number, to: number): boolean {
+  const start = Math.max(0, from - 1);
+  const end = Math.min(paragraph.content.size, to - 1);
+  if (start >= end) return false;
+  let touches = false;
+  paragraph.nodesBetween(start, end, (child) => {
+    if (touches) return false;
+    if (hasWaitingProposal(child)) {
+      touches = true;
+      return false;
+    }
+    return true;
+  });
+  return touches;
+}
+
 function readParagraphSentences(
   paragraph: ProseMirrorNode,
   fallbackToWorkbookCells: boolean,
 ): readonly ParagraphSentence[] {
   let hasProposed = false;
+  let hasAnyWaiting = false;
   paragraph.forEach((child) => {
     if (!hasProposed && proposed(child)) hasProposed = true;
+    if (!hasAnyWaiting && hasWaitingProposal(child)) hasAnyWaiting = true;
   });
   const places = hasProposed ? claimPlaces(paragraph, 0, proposed) : claimPlaces(paragraph, 0);
   const { inline } = places;
@@ -341,6 +369,7 @@ function readParagraphSentences(
   return spans.flatMap(({ from, to, start, end, text }) => {
     const occurrence = occurrences.get(text) ?? 0;
     occurrences.set(text, occurrence + 1);
+    if (hasAnyWaiting && spanTouchesWaitingProposal(paragraph, from, to)) return [];
     const cited = citations.filter((each) => each.pos >= from && each.pos < to);
     // As the core reads it: a sentence that only names its source is no check's (#3093).
     if (
@@ -480,7 +509,7 @@ function eachSentence(
         walk(child, pos + 1 + offset, blockId, nextTable);
       });
     };
-    if (UNCOUNTED.has(node.type.name) || proposed(node)) return;
+    if (UNCOUNTED.has(node.type.name) || hasWaitingProposal(node)) return;
     // An Analysis's own table and its caption are its run's, never sentences to check (#2378).
     if (
       node.type.name === "table" &&

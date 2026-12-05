@@ -50,6 +50,8 @@ import { NotYetCitedRow } from "./NotYetCitedRow";
 import { OpinionsLine } from "./OpinionsLine";
 import { useOpinionChecks } from "./opinionChecks";
 import { opinionSentenceRanges } from "./opinionLocations";
+import { focusProposal } from "./ProposalBars";
+import { pendingIn } from "./proposalReview";
 import { useSignOffCounts } from "./signOffActions";
 import { UncoveredLine } from "./UncoveredLine";
 import { COUNT_IDLE_MS } from "./WordCount";
@@ -404,9 +406,36 @@ export function HealthCard({
     );
   };
 
+  const waitingChanges = useEditorState({
+    editor,
+    selector: ({ editor: current }) => pendingIn(current.state).length,
+  });
+  const onlyWaiting =
+    !running && waitingChanges > 0 && (state === null || problem?.kind === "no-claims");
+
   return (
     <>
       <CheckCardHead stage={stage} doc={doc} mindId={mindId} onNext={goToNext} />
+      {onlyWaiting && (
+        <ProblemLine
+          testId="checks-decide-waiting"
+          className="mind-health-line"
+          action={{
+            label: t(
+              waitingChanges === 1 ? "checks.decideWaiting.go.one" : "checks.decideWaiting.go",
+            ),
+            testId: "checks-go-to-waiting",
+            onClick: () => {
+              dismissCheckProblem(mindId);
+              setCheckCardOpen(place, false);
+              const first = pendingIn(editor.state)[0];
+              if (first) focusProposal(editor, first);
+            },
+          }}
+        >
+          {t(waitingChanges === 1 ? "checks.decideWaiting.one" : "checks.decideWaiting")}
+        </ProblemLine>
+      )}
       <AddedDocumentsLine doc={doc} mindId={mindId} />
       <div ref={rowsRef} className="check-rows" data-testid="mind-health">
         {rows.filter(({ row: part }) => rowShownAt(stage, part)).map(({ row: part }) => row(part))}
@@ -585,6 +614,7 @@ export function HealthCard({
       )}
       {!running &&
         problem &&
+        !(problem.kind === "no-claims" && onlyWaiting) &&
         problem.kind !== "not-ready" &&
         problem.kind !== "local-mode" &&
         problem.kind !== "no-documents" &&
