@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { errorDetails, errorLine } from "../errorDetails";
 import { useDismissOnEscape } from "../escapeDismiss";
@@ -10,7 +11,8 @@ import { UnsavedNotices, useUnsavedShown } from "./UnsavedNotice";
 import { buttonStyle } from "./ui";
 import { useTopModal } from "./useModal";
 
-/** Whether any visible tab currently shows a meeting footer with recording controls. */
+const TAB_BAND_PX = 44;
+
 function useMeetingFootVisible(): boolean {
   const layout = useAppStore((state) => state.layout);
   const meetings = useMeetings((state) => state.meetings);
@@ -28,7 +30,8 @@ function useMeetingFootVisible(): boolean {
 /**
  * What failed where the action had no line of its own, in plain words, bottom right (DESIGN.md,
  * Problems). When a meeting footer is visible (outside a modal), notices move below the pane
- * header at the top right so they never cover the recording controls at any window width.
+ * header at the top right and reserve clearance so neither the recording controls nor an open
+ * Transcript sheet header is covered.
  * Each stays until the User dismisses it, with its button or Esc: it never goes by
  * itself, as an error the User didn't read would be lost. What was said, what was being done and
  * what to do are one click away under Details, in plain words. Nothing here shows Electron's
@@ -42,10 +45,38 @@ export function ErrorNotices() {
   const unsaved = useUnsavedShown();
   const modal = useTopModal();
   const meetingFoot = useMeetingFootVisible();
-  if (errors.length === 0 && !unsaved) return null;
-  const position = !modal && meetingFoot ? "top-14 right-4" : "right-4 bottom-4";
+  const container = useRef<HTMLDivElement>(null);
+  const visible = errors.length > 0 || unsaved;
+  const topDocked = visible && !modal && meetingFoot;
+
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    const element = container.current;
+    if (!topDocked || !element) {
+      root.style.removeProperty("--meeting-notice-clear");
+      return;
+    }
+    const update = () => {
+      const clear = Math.max(
+        0,
+        Math.ceil(element.getBoundingClientRect().bottom - TAB_BAND_PX + 8),
+      );
+      root.style.setProperty("--meeting-notice-clear", `${clear}px`);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--meeting-notice-clear");
+    };
+  }, [topDocked]);
+
+  if (!visible) return null;
+  const position = topDocked ? "top-14 right-4" : "right-4 bottom-4";
   const list = (
     <div
+      ref={container}
       className={`fixed ${position} z-30 flex max-w-[min(24rem,calc(100vw-2rem))] flex-col gap-2`}
     >
       <UnsavedNotices />

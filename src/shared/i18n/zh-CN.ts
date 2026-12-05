@@ -3957,6 +3957,8 @@ export const zhCN = {
     "技能脚本在这台电脑上运行，可发送它读取的内容。每个脚本运行前都会询问，除非你设为“始终允许”。",
   "privacy.meetings.words":
     "每场会议的转写会用到你的名字、要识别的词、会议所在文件夹的名称，以及会议笔记、日历事件和该文件夹文档里的名字和首字母大写的词。用云服务转写时，这些词会随音频一起发送给该服务。",
+  "privacy.meetings.wordsHere":
+    "每场会议的转写会用到你的名字、要识别的词、会议所在文件夹的名称，以及会议笔记、日历事件和该文件夹文档里的名字和首字母大写的词。",
   "privacy.screen.title": "共享屏幕",
   "privacy.screen.sendsText": "你提问时，屏幕文字可能发给所选模型。",
   "privacy.screen.sendsPicture": "问题需要看图时，还可能发送一张画面。",
@@ -4249,6 +4251,7 @@ export const zhCN = {
   "ai.limits.read.one": "已允许 1 个服务",
   "ai.limits.read.other": "已允许 {count} 个服务",
   "ai.limits.read.review": "在“隐私”中查看 ›",
+  "ai.moved": "已移到“设置 › {page}”",
   "ai.add.title": "添加密钥",
   "ai.add.search": "搜索 {count} 个服务",
   "ai.add.foot": "每项都会打开自己的页面，说明会发送什么。",
@@ -7256,9 +7259,9 @@ export const zhCN = {
   "meetings.duration.minutes": "{count} 分钟",
   "meetings.duration.hours": "{hours} 小时 {minutes} 分钟",
   "meetings.audio.recorded": "已录制 {time}",
-  "meetings.audio.kept": "音频只存在这台电脑上，一天内删除。",
-  "meetings.audio.keptCloud": "录音本身只存在这台电脑上，一天内删除。",
-  "meetings.audio.keptToDelete": "音频只存在这台电脑上，直到你删除。",
+  "meetings.audio.kept": "只存在这台电脑上，会议结束一天后删除。",
+  "meetings.audio.keptCloud": "录音本身只存在这台电脑上，会议结束一天后删除。",
+  "meetings.audio.keptToDelete": "只存在这台电脑上，直到你删除。",
   "meetings.audio.keptToDeleteCloud": "录音本身只存在这台电脑上，直到你删除。",
   "meetings.audio.keptUntil": "音频保存在这台电脑上，{time} 删除",
   "meetings.audio.keptWhile": "音频只存在这台电脑上，会议结束一天后删除。",
@@ -9890,6 +9893,10 @@ export const zhCN = {
   "meetings.help.agent.original": "原话 {number} · {location}",
   "meetings.summary.setting": "自动生成会议摘要",
   "meetings.summary.body": "会议进行时由你的 AI 持续更新摘要。",
+  "meetings.summary.confirm":
+    "录音期间大约每分钟以及会议结束后，{ai} 会收到新确认的转写内容，以及上一版概览、决定和待办事项。云端请求计入你的 AI 用量。",
+  "meetings.summary.allow": "允许",
+  "meetings.summary.cancel": "取消",
   "meetings.summary.disclosure":
     "录音期间大约每分钟以及结束录音后，所选 AI 会收到新确认的转写内容，以及上一版概览、决定和待办事项。云端请求计入所选服务的用量。",
   "meetings.summary.off": "关闭",

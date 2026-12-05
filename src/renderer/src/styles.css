@@ -2890,7 +2890,7 @@
   }
   .meeting-sheet-place {
     position: absolute;
-    inset: 0 0 8px;
+    inset: var(--meeting-notice-clear, 0px) 0 8px;
     z-index: 20;
     container: mind / inline-size;
     display: flex;
@@ -2903,7 +2903,7 @@
      */
     > .mind-measure {
       container: meeting-sheet / size;
-      height: max(min(560px, 100% - 72px), min(100%, 280px));
+      height: min(100%, max(min(560px, 100% - 72px), min(100%, 280px)));
       pointer-events: auto;
     }
   }

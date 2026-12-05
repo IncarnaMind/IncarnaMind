@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import {
+  acceptPlainTextKeys,
   addDocuments,
   useLocalChatModel as connectLocalChatModel,
   createDataFolder,
@@ -52,7 +53,7 @@ test.afterEach(async () => {
   await removeDataFolder(sources);
 });
 
-test("meetings: clean meeting start shows no error, error notices clear the recording footer, transcript follows theme, and missing-AI fill offers Connect your AI until an AI is set up", async () => {
+test("meetings: clean meeting start shows no error, error notices clear recording controls and transcript header, transcript follows theme, and missing-AI fill offers Connect your AI until an AI is set up", async () => {
   test.setTimeout(120_000);
   const { app, window } = await launchApp(dataDir, {
     systemColours: true,
@@ -63,20 +64,16 @@ test("meetings: clean meeting start shows no error, error notices clear the reco
     await setLanguage(window, "zh-CN");
     await runCommand(window, "appearance.switch", "切换到深色");
 
-    // Add a sample document before recording (indexing pauses during recording) so we can later
-    // trigger a deterministic error notice for 10.1 after verifying clean meeting start.
+    // Indexing pauses while recording, so add the document before starting the meeting.
     const sample = join(sources, "Harbour.txt");
     await writeFile(sample, "Morning crossing departs at 07:40.\n");
     await addDocuments(window, [sample]);
 
-    // Start a meeting cleanly first and verify no error notice appears.
     const foot = await recordMeeting(window);
     await expect(foot).toBeVisible();
     await expect(window.getByTestId("error-notice")).toHaveCount(0);
     await shot(window, "meeting-live-zh-dark-900");
 
-    // Trigger an unrelated core error notice (too-long Document rename in Library) while the meeting runs,
-    // then return to the meeting tab so we can verify 10.1 (notice sits clear of recording controls).
     await window.getByTestId("open-library").click();
     const row = window.getByTestId("library-document").first();
     await row.locator("[data-row-main]").focus();
@@ -85,12 +82,10 @@ test("meetings: clean meeting start shows no error, error notices clear the reco
     await window.keyboard.press("Enter");
     const notice = window.getByTestId("error-notice");
     await expect(notice).toBeVisible();
-    // Close the Library tab to return to the active meeting tab.
     await window.keyboard.press("ControlOrMeta+w");
     await expect(foot).toBeVisible();
     await shot(window, "meeting-notice-zh-dark-900");
 
-    // Check 10.1 at narrow (900x720) and normal (1300x780).
     const noticeBox900 = await notice.boundingBox();
     const footBox900 = await foot.boundingBox();
     await setWindowSize(app, window, 1300, 780);
@@ -100,38 +95,64 @@ test("meetings: clean meeting start shows no error, error notices clear the reco
     const noticeBox1300 = await notice.boundingBox();
     const footBox1300 = await foot.boundingBox();
 
-    // Return to Dark 900 to open the transcript sheet while the notice is still visible.
+    // Open the Transcript sheet while the notice is still showing and verify Hide stays clear at both widths.
+    await pointAndClick(window, window.getByTestId("meeting-foot-transcript"));
+    const sheet = window.getByTestId("meeting-sheet");
+    await expect(sheet).toBeVisible();
+    const hideBtn = sheet.getByTestId("meeting-sheet-hide");
+    const sheetHead = sheet.locator(".meeting-sheet-head");
+    const noticeSheet1300 = await notice.boundingBox();
+    const headBox1300 = await sheetHead.boundingBox();
+    const hideBox1300 = await hideBtn.boundingBox();
+
     await setWindowSize(app, window, 900, 720);
     await runCommand(window, "appearance.switch", "Switch to Dark");
     await expect(notice).toBeVisible();
-    const openSheetBtn = window.getByTestId("meeting-foot-transcript");
-    const openBtnBox = await openSheetBtn.boundingBox();
-    const noticeBoxCheck = await notice.boundingBox();
-    const overlapNoticeFoot900 =
-      noticeBox900 !== null && footBox900 !== null && rectsOverlap(noticeBox900, footBox900);
-    const overlapNoticeFoot1300 =
-      noticeBox1300 !== null && footBox1300 !== null && rectsOverlap(noticeBox1300, footBox1300);
+    const noticeSheet900 = await notice.boundingBox();
+    const headBox900 = await sheetHead.boundingBox();
+    const hideBox900 = await hideBtn.boundingBox();
 
-    // Dismiss notice if it blocks clicking in the failing-first baseline so we can still capture 10.2 & 10.3 stills.
-    const blocked =
-      openBtnBox !== null && noticeBoxCheck !== null && rectsOverlap(openBtnBox, noticeBoxCheck);
-    if (blocked) {
-      await pointAndClick(window, notice.getByTestId("error-notice-dismiss"));
-    }
-    await pointAndClick(window, openSheetBtn);
-    const sheet = window.getByTestId("meeting-sheet");
+    expect(
+      noticeBox900 !== null && footBox900 !== null && rectsOverlap(noticeBox900, footBox900),
+      "notice must not cover meeting footer at 900px",
+    ).toBe(false);
+    expect(
+      noticeBox1300 !== null && footBox1300 !== null && rectsOverlap(noticeBox1300, footBox1300),
+      "notice must not cover meeting footer at 1300px",
+    ).toBe(false);
+    expect(
+      noticeSheet1300 !== null &&
+        headBox1300 !== null &&
+        rectsOverlap(noticeSheet1300, headBox1300),
+      "notice must not cover transcript header at 1300px",
+    ).toBe(false);
+    expect(
+      noticeSheet1300 !== null &&
+        hideBox1300 !== null &&
+        rectsOverlap(noticeSheet1300, hideBox1300),
+      "notice must not cover transcript Hide button at 1300px",
+    ).toBe(false);
+    expect(
+      noticeSheet900 !== null && headBox900 !== null && rectsOverlap(noticeSheet900, headBox900),
+      "notice must not cover transcript header at 900px",
+    ).toBe(false);
+    expect(
+      noticeSheet900 !== null && hideBox900 !== null && rectsOverlap(noticeSheet900, hideBox900),
+      "notice must not cover transcript Hide button at 900px",
+    ).toBe(false);
+
+    // Click Hide directly with the notice still showing, then reopen for transcript theme verification.
+    await pointAndClick(window, hideBtn);
+    await expect(sheet).toHaveCount(0);
+    await pointAndClick(window, notice.getByTestId("error-notice-dismiss"));
+    await pointAndClick(window, window.getByTestId("meeting-foot-transcript"));
     await expect(sheet).toBeVisible();
-    if (!blocked) {
-      await pointAndClick(window, notice.getByTestId("error-notice-dismiss"));
-    }
 
-    // Wait for fake transcript lines, then stop recording.
     const transcriptLines = sheet.getByTestId("transcript-line");
     await expect(transcriptLines.first()).toBeVisible({ timeout: 20_000 });
     await pointAndClick(window, window.getByTestId("meeting-foot-stop"));
     await expect(foot).toHaveAttribute("data-status", "stopped", { timeout: 20_000 });
 
-    // Capture 10.3 stills in Dark 900 EN/ZH and Light 1300 EN.
     await shot(window, "meeting-transcript-en-dark-900");
     const darkTranscriptColors = await sheet.locator(".transcript-page").evaluate((el) => {
       const text = el.querySelector(".transcript-text");
@@ -146,7 +167,6 @@ test("meetings: clean meeting start shows no error, error notices clear the reco
     await runCommand(window, "appearance.switch", "切换到浅色");
     await shot(window, "meeting-transcript-zh-light-1300");
 
-    // Hide transcript sheet to inspect the missing-AI fill line (10.2).
     await pointAndClick(window, sheet.getByTestId("meeting-sheet-hide"));
     await expect(sheet).toHaveCount(0);
     const fillLine = window.getByTestId("meeting-fill-line");
@@ -159,12 +179,6 @@ test("meetings: clean meeting start shows no error, error notices clear the reco
     await runCommand(window, "appearance.switch", "Switch to Dark");
     await shot(window, "meeting-fill-en-dark-1300");
 
-    // Assert 10.1
-    expect(overlapNoticeFoot900, "notice must not cover meeting footer at 900px").toBe(false);
-    expect(overlapNoticeFoot1300, "notice must not cover meeting footer at 1300px").toBe(false);
-    expect(blocked, "notice must not block clicking transcript toggle").toBe(false);
-
-    // Assert 10.3
     const darkBg = parseRgb(darkTranscriptColors.pageBg);
     const darkFg = parseRgb(darkTranscriptColors.textColor);
     expect(darkBg.r, "dark transcript page bg should be dark").toBeLessThanOrEqual(55);
@@ -172,7 +186,6 @@ test("meetings: clean meeting start shows no error, error notices clear the reco
     expect(darkBg.b, "dark transcript page bg should be dark").toBeLessThanOrEqual(55);
     expect(darkFg.r, "dark transcript text should be light").toBeGreaterThanOrEqual(180);
 
-    // Assert 10.2: Connect your AI beside missing-AI line, no Retry until AI is set up.
     await expect(fillLine.getByTestId("meeting-fill-connect")).toBeVisible();
     await expect(fillLine.getByTestId("meeting-fill-again")).toHaveCount(0);
     await pointAndClick(window, fillLine.getByTestId("meeting-fill-connect"));
@@ -180,7 +193,6 @@ test("meetings: clean meeting start shows no error, error notices clear the reco
     await window.keyboard.press("Escape");
     await expect(window.getByTestId("settings")).toBeHidden();
 
-    // Once an AI is set up, Retry appears instead of Connect your AI.
     await connectLocalChatModel(window);
     await expect(fillLine.getByTestId("meeting-fill-connect")).toHaveCount(0);
     await expect(fillLine.getByTestId("meeting-fill-again")).toBeVisible();
@@ -189,14 +201,14 @@ test("meetings: clean meeting start shows no error, error notices clear the reco
   }
 });
 
-test("settings: Privacy distinguishes no allowed services from local-only state, Approvals and Meetings disclosures are clear, audio retention has one live line, and Meetings AI rows offer Connect your AI when no AI is set up", async () => {
+test("settings: Privacy and Meetings rows, summary consent before save, and unavailable-AI recovery", async () => {
   test.setTimeout(120_000);
   const { app, window } = await launchApp(dataDir, { systemColours: true });
   try {
     await dismissChatSetup(window);
+    await acceptPlainTextKeys(window);
     await setWindowSize(app, window, 1300, 780);
 
-    // Privacy: EN Light 1300 (top + lower sections) & EN Dark 900.
     const privacy = await openSettings(window, "privacy");
     const noneRow = privacy.getByTestId("data-flows-none");
     await expect(noneRow).toBeVisible();
@@ -213,7 +225,6 @@ test("settings: Privacy distinguishes no allowed services from local-only state,
     await expect(meetingsPrivacyEn).toContainText("Each meeting’s transcriber is told");
     await shot(window, "privacy-lower-en-light-1300");
 
-    // ZH Dark 900 (top + lower sections) & ZH Light 1300.
     await window.keyboard.press("Escape");
     await setWindowSize(app, window, 900, 720);
     await setLanguage(window, "zh-CN");
@@ -231,7 +242,6 @@ test("settings: Privacy distinguishes no allowed services from local-only state,
     await expect(meetingsPrivacyZh).toContainText("每场会议的转写会用到你的名字");
     await shot(window, "privacy-lower-zh-dark-900");
 
-    // Meetings settings: ZH Dark 900 (recording + words + help).
     const meetingsZh = await showSettingsPage(window, "meetings");
     await expect(meetingsZh.getByTestId("meetings-settings")).toBeVisible();
     await expect(meetingsZh.getByTestId("meeting-summary-off")).toHaveText("关闭");
@@ -250,7 +260,6 @@ test("settings: Privacy distinguishes no allowed services from local-only state,
     await helpSectionZh.scrollIntoViewIfNeeded();
     await shot(window, "meetings-help-zh-dark-900");
 
-    // Meetings settings: EN Dark 900 -> EN Light 1300.
     await window.keyboard.press("Escape");
     await setLanguage(window, "en");
     await window.keyboard.press("ControlOrMeta+,");
@@ -274,7 +283,6 @@ test("settings: Privacy distinguishes no allowed services from local-only state,
     await helpSectionEn.scrollIntoViewIfNeeded();
     await shot(window, "meetings-help-en-light-1300");
 
-    // Assert 11.1
     expect(noneTextEn.trim()).toBe("No services allowed yet");
     expect(noneTextZh.trim()).toBe("尚未允许任何服务");
     expect(localValEnOff, "local-mode row on Privacy should show its current value").toBe(1);
@@ -285,12 +293,14 @@ test("settings: Privacy distinguishes no allowed services from local-only state,
       await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.setLocalOnly(true);
     });
     await expect(privacyCheck.getByTestId("local-mode-moved-value")).toHaveText("On");
+    await expect(privacyCheck.getByTestId("meetings-privacy-note")).not.toContainText(
+      "A cloud service you transcribe with gets them with the audio.",
+    );
     await window.evaluate(async () => {
       await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.setLocalOnly(false);
     });
     await expect(privacyCheck.getByTestId("local-mode-moved-value")).toHaveText("Off");
 
-    // Assert Automatic meeting summary (no AI -> Off + Connect your AI) & 11.2 audio retention line.
     await window.keyboard.press("Escape");
     const meetingsCheck = await openSettings(window, "meetings");
     const section = meetingsCheck.getByTestId("meetings-settings");
@@ -306,14 +316,13 @@ test("settings: Privacy distinguishes no allowed services from local-only state,
     await showSettingsPage(window, "meetings");
 
     const offText = (await section.textContent()) ?? "";
-    expect(offText).toContain("Audio stays on this computer; deleted within a day.");
+    expect(offText).toContain("Stays on this computer; deleted a day after the meeting ends.");
     expect(offText).not.toContain("A meeting’s audio is deleted a day after it ends.");
     const audioSwitch = section.getByTestId("meetings-keep-audio");
     await pointAndClick(window, audioSwitch);
-    await expect(section).toContainText("Audio stays on this computer until you delete it.");
-    await expect(section).not.toContainText("deleted within a day");
+    await expect(section).toContainText("Stays on this computer until you delete it.");
+    await expect(section).not.toContainText("deleted a day after the meeting ends");
 
-    // Assert 11.3: In-call help shows no AI set up with Connect your AI instead of a missing model.
     const help = meetingsCheck.getByTestId("help-settings");
     await help.scrollIntoViewIfNeeded();
     await expect(help.getByTestId("call-help-agent-route")).toHaveCount(0);
@@ -322,6 +331,97 @@ test("settings: Privacy distinguishes no allowed services from local-only state,
     await expect(connectBtn).toHaveText("Connect your AI");
     await pointAndClick(window, connectBtn);
     await expect(window.getByTestId("settings-page-ai")).toBeVisible();
+
+    // Connect Claude Code, then return to Settings › Meetings: summary picker offers it directly with Allow/Cancel consent before saving.
+    const claudeId = await window.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      await bridge.setAgentsEnabled(true);
+      const connected = await bridge.connectAgent({ name: "Claude Code", client: "claude-code" });
+      return connected.pairing.id;
+    });
+    const meetingsConnected = await showSettingsPage(window, "meetings");
+    await meetingsConnected.getByTestId("meetings-settings").scrollIntoViewIfNeeded();
+    const route = meetingsConnected.getByTestId("meeting-summary-route");
+    await expect(route).toBeEnabled();
+    await expect(route.locator(`option[value="${claudeId}"]`)).toHaveText("Claude Code");
+
+    await route.selectOption(claudeId);
+    const consent = meetingsConnected.getByTestId("meeting-summary-consent");
+    await expect(consent).toBeVisible();
+    await expect(consent).toContainText("Claude Code receives newly confirmed transcript lines");
+    await shot(window, "meetings-summary-consent-en-light-1300");
+
+    // Nothing is saved before Allow.
+    const beforeAllow = await window.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      return (await bridge.getSettings()).device;
+    });
+    expect(beforeAllow.meetingSummaryRoute).toBeNull();
+    expect(beforeAllow.meetingNotesAgentId).toBeNull();
+
+    const setAppearance = (appearance: "light" | "dark") =>
+      window.evaluate(async (value) => {
+        document.documentElement.dataset.theme = value;
+        await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
+          device: { appearance: value },
+        });
+      }, appearance);
+    await setWindowSize(app, window, 900, 720);
+    await setAppearance("dark");
+    await meetingsConnected.getByTestId("meetings-settings").scrollIntoViewIfNeeded();
+    await expect(consent).toBeVisible();
+    await shot(window, "meetings-summary-consent-en-dark-900");
+
+    await setLanguage(window, "zh-CN");
+    await expect(consent).toContainText("Claude Code 会收到新确认的转写内容");
+    await shot(window, "meetings-summary-consent-zh-dark-900");
+
+    await setWindowSize(app, window, 1300, 780);
+    await setAppearance("light");
+    await shot(window, "meetings-summary-consent-zh-light-1300");
+
+    // Cancel leaves Automatic meeting summary Off and saves nothing.
+    await pointAndClick(window, meetingsConnected.getByTestId("meeting-summary-cancel"));
+    await expect(consent).toHaveCount(0);
+    await expect(route).toHaveValue("");
+    const afterCancel = await window.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      return (await bridge.getSettings()).device;
+    });
+    expect(afterCancel.meetingSummaryRoute).toBeNull();
+    expect(afterCancel.meetingNotesAgentId).toBeNull();
+
+    // Allow saves both meetingSummaryRoute and meetingNotesAgentId.
+    await setLanguage(window, "en");
+    await route.selectOption(claudeId);
+    await pointAndClick(window, meetingsConnected.getByTestId("meeting-summary-allow"));
+    await expect(consent).toHaveCount(0);
+    await expect
+      .poll(async () =>
+        window.evaluate(async () => {
+          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          const device = (await bridge.getSettings()).device;
+          return {
+            summary: device.meetingSummaryRoute,
+            notes: device.meetingNotesAgentId,
+          };
+        }),
+      )
+      .toEqual({ summary: claudeId, notes: claudeId });
+
+    // Disconnecting the chosen AI shows unavailable state with Connect your AI and no disabled picker.
+    await window.evaluate(async (id) => {
+      await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.disconnectAgent(id);
+    }, claudeId);
+    await expect(meetingsConnected.getByTestId("meeting-summary-unavailable")).toBeVisible();
+    await expect(meetingsConnected.getByTestId("meeting-summary-connect-ai")).toBeVisible();
+    await expect(meetingsConnected.getByTestId("meeting-summary-route")).toHaveCount(0);
+    await shot(window, "meetings-summary-unavailable-en-light-1300");
+
+    await setWindowSize(app, window, 900, 720);
+    await setLanguage(window, "zh-CN");
+    await setAppearance("dark");
+    await shot(window, "meetings-summary-unavailable-zh-dark-900");
   } finally {
     await app.close();
   }

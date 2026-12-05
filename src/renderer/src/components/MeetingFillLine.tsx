@@ -163,7 +163,6 @@ export function MeetingFillLine({ meeting, editor }: { meeting: Meeting; editor?
           },
         }
       : undefined;
-  // Offer Connect your AI while no AI is set up; Retry appears only once one is available.
   const connectAi: ProblemAction | undefined =
     fill.problem?.kind === "no-model" && noAi
       ? {

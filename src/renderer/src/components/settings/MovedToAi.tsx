@@ -1,6 +1,6 @@
 import type { MessageKey } from "../../../../shared/i18n";
 import { useT } from "../../i18n";
-import type { SettingsTarget } from "../../settingsPages";
+import { type SettingsTarget, settingsPageLabels } from "../../settingsPages";
 import { useAppStore } from "../../store";
 import { ChevronRightLineIcon } from "../icons";
 import { SettingsGroup, SettingsRowAction, SettingsSection } from "./SettingsGroup";
@@ -11,11 +11,13 @@ export function MovedToAi({
   title,
   at,
   value,
+  showMoved = true,
 }: {
   testId: string;
   title: MessageKey;
   at: SettingsTarget;
   value?: string;
+  showMoved?: boolean;
 }) {
   const t = useT();
   const open = useAppStore((state) => state.openSettings);
@@ -25,6 +27,7 @@ export function MovedToAi({
         <SettingsRowAction
           testId={`${testId}-link`}
           label={t(title)}
+          detail={showMoved ? t("ai.moved", { page: t(settingsPageLabels.ai) }) : undefined}
           trailing={
             value !== undefined ? (
               <span className="flex shrink-0 items-center gap-1.5">

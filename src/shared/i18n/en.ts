@@ -4185,6 +4185,8 @@ export const en = {
     "Skill scripts run here and can send what they read. Each asks before it runs, unless you set it to Always allow.",
   "privacy.meetings.words":
     "Each meeting’s transcriber is told your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents. A cloud service you transcribe with gets them with the audio.",
+  "privacy.meetings.wordsHere":
+    "Each meeting’s transcriber is told your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
   "privacy.screen.title": "Shared screen",
   "privacy.screen.sendsText": "Questions can send screen text to your selected model.",
   "privacy.screen.sendsPicture": "A visual question can also send one picture.",
@@ -4488,6 +4490,7 @@ export const en = {
   "ai.limits.read.one": "1 service allowed",
   "ai.limits.read.other": "{count} services allowed",
   "ai.limits.read.review": "Review in Privacy ›",
+  "ai.moved": "Moved to Settings › {page}",
   "ai.add.title": "Add a key",
   "ai.add.search": "Search {count} services",
   "ai.add.foot": "Each opens its own page, with what it sends.",
@@ -7747,9 +7750,10 @@ export const en = {
   "meetings.duration.minutes": "{count} min",
   "meetings.duration.hours": "{hours} h {minutes} min",
   "meetings.audio.recorded": "Recorded {time}",
-  "meetings.audio.kept": "Audio stays on this computer; deleted within a day.",
-  "meetings.audio.keptCloud": "The recording stays on this computer; deleted within a day.",
-  "meetings.audio.keptToDelete": "Audio stays on this computer until you delete it.",
+  "meetings.audio.kept": "Stays on this computer; deleted a day after the meeting ends.",
+  "meetings.audio.keptCloud":
+    "The recording stays on this computer; deleted a day after the meeting ends.",
+  "meetings.audio.keptToDelete": "Stays on this computer until you delete it.",
   "meetings.audio.keptToDeleteCloud": "The recording stays on this computer until you delete it.",
   "meetings.audio.keptUntil": "Audio stays on this computer until {time}",
   "meetings.audio.keptWhile": "Audio stays on this computer until a day after the meeting.",
@@ -10604,6 +10608,10 @@ export const en = {
   "meetings.help.agent.original": "Source {number} · {location}",
   "meetings.summary.setting": "Automatic meeting summary",
   "meetings.summary.body": "A summary of the meeting that updates as it goes, written by your AI.",
+  "meetings.summary.confirm":
+    "{ai} receives newly confirmed transcript lines, the previous overview, and its decisions and action items about once a minute and after the meeting stops. Cloud requests count toward your AI’s usage.",
+  "meetings.summary.allow": "Allow",
+  "meetings.summary.cancel": "Cancel",
   "meetings.summary.disclosure":
     "The selected AI receives newly confirmed transcript lines, the previous overview, and its decisions and action items about once a minute and after you stop. Cloud requests count toward your AI’s usage.",
   "meetings.summary.off": "Off",

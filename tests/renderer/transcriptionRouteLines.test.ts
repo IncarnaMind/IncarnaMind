@@ -67,6 +67,7 @@ let Consent: ComponentType<{ read: ServicesView }>;
 let Line: ComponentType<{ read: ServicesView }>;
 let Choice: ComponentType;
 let Words: ComponentType<{ services: ServicesView }>;
+let PrivacyMeetings: ComponentType<{ services: ServicesView }>;
 let SetUp: ComponentType<{ service: TranscriptionServiceStatus; onDone(): void }>;
 let useSetUp: (
   selectId: string,
@@ -136,6 +137,8 @@ beforeEach(async () => {
   ({ TranscriptionRouteChoice: Choice } = await import(choicePath));
   const wordsPath = "../../src/renderer/src/components/meetings/WordsToKnow.tsx";
   ({ WordsToKnow: Words } = await import(wordsPath));
+  const privacyPath = "../../src/renderer/src/components/PrivacySettings.tsx";
+  ({ MeetingsPrivacyNote: PrivacyMeetings } = await import(privacyPath));
   const setUpPath = "../../src/renderer/src/components/meetings/TranscriptionSetUp.tsx";
   ({ TranscriptionSetUp: SetUp, useTranscriptionSetUp: useSetUp } = await import(setUpPath));
   ({ useAppStore } = await import("../../src/renderer/src/store"));
@@ -440,7 +443,7 @@ const WORDS_HELP = {
 } as const;
 
 describe.each(["en", "zh-CN"] as const)(
-  "Settings › Meetings, under Words to know (%s)",
+  "Settings › Privacy (Meetings) and Settings › Meetings (Words to know) (%s)",
   (language) => {
     const said = WORDS_HELP[language];
     const render = async (route: string, localOnly: boolean, service = soniox()) => {
@@ -452,11 +455,21 @@ describe.each(["en", "zh-CN"] as const)(
         } as unknown as Settings,
         embedding: { localOnly } as never,
       } as never);
-      await act(() => root?.render(createElement(Words, { services: ready(service) })));
+      const services = ready(service);
+      await act(() =>
+        root?.render(
+          createElement(
+            "div",
+            null,
+            createElement(Words, { services }),
+            createElement(PrivacyMeetings, { services }),
+          ),
+        ),
+      );
       return container.textContent ?? "";
     };
 
-    // protects=the help under Words to know says a cloud service gets the words only where one could: with Local mode on it says what the transcriber is told and nothing of a cloud service, whether a route is chosen, none is, or one's words wait; fails_when=Local mode shows the sentence that a cloud service gets the words with the audio, or the waiting line; no_claim=what the core sends, which cloudWords.test.ts holds.
+    // protects=Privacy's Meetings note says a cloud service gets the words only where one could: with Local mode on it says what the transcriber is told and nothing of a cloud service, whether a route is chosen, none is, or one's words wait; fails_when=Local mode shows the sentence that a cloud service gets the words with the audio, or the waiting line; no_claim=what the core sends, which cloudWords.test.ts holds.
     test.each([
       ["soniox", soniox()],
       ["local", soniox()],
@@ -480,7 +493,7 @@ describe.each(["en", "zh-CN"] as const)(
       },
     );
 
-    test("with Local mode off and the words waiting, the waiting line says what Send gives, and the help doesn't say a cloud service gets them", async () => {
+    test("with Local mode off and the words waiting, the waiting line says what Send gives, and Privacy doesn't say a cloud service gets them", async () => {
       const text = await render("soniox", false, soniox({ wordsWaiting: true }));
       expect(text).toContain(said.told);
       expect(text).toContain(said.waiting);

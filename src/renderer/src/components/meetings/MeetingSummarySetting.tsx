@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 import { meetingSummaryModelRoute } from "../../../../shared/meetingSummary";
 import { useAgentsToAskRead, useReadAgentsToAsk } from "../../askYourAi";
 import { useT } from "../../i18n";
@@ -7,6 +7,12 @@ import { useAppStore } from "../../store";
 import { PopUpSelect } from "../settings/PopUpButton";
 import { SettingsRow } from "../settings/SettingsGroup";
 import { buttonStyle } from "../ui";
+
+interface SummaryOption {
+  route: string;
+  label: string;
+  kind: "builtin" | "agent";
+}
 
 export function MeetingSummarySetting() {
   const id = useId();
@@ -18,8 +24,10 @@ export function MeetingSummarySetting() {
   const openSettings = useAppStore((state) => state.openSettings);
   const readiness = useAppStore((state) => state.chatReadiness);
   const nameOf = useModelNames();
+  const [pendingRoute, setPendingRoute] = useState<string | null>(null);
+
   const builtIn =
-    !notesAgentId && readiness?.ready && readiness.consent !== "needed"
+    readiness?.ready && readiness.consent !== "needed"
       ? {
           route: meetingSummaryModelRoute(
             {
@@ -33,26 +41,101 @@ export function MeetingSummarySetting() {
             readiness.provider.service?.name ?? t(`providers.kind.${readiness.provider.kind}`),
         }
       : null;
+
   useReadAgentsToAsk(null);
   const agents = useAgentsToAskRead(null);
-  const hasCapableAgent =
-    agents?.some((agent) => agent.client === "codex" || agent.client === "claude-code") ?? false;
-  const agent = agents?.find(
-    (agent) =>
-      agent.id === notesAgentId && (agent.client === "codex" || agent.client === "claude-code"),
-  );
-  const option = builtIn
-    ? { route: builtIn.route, label: t("meetings.summary.builtin", builtIn) }
-    : agent && { route: agent.id, label: agent.name };
-  const unavailable = selected && option?.route !== selected;
-  const noAi = !selected && !option && !hasCapableAgent;
+  const capableAgents =
+    agents?.filter((agent) => agent.client === "codex" || agent.client === "claude-code") ?? [];
+
+  const options: SummaryOption[] = [
+    ...(builtIn
+      ? [
+          {
+            route: builtIn.route,
+            label: t("meetings.summary.builtin", builtIn),
+            kind: "builtin" as const,
+          },
+        ]
+      : []),
+    ...capableAgents.map((agent) => ({
+      route: agent.id,
+      label: agent.name,
+      kind: "agent" as const,
+    })),
+  ];
+
+  // A saved summary grant only applies when it agrees with meetingNotesAgentId (summaryRoute.ts).
+  const activeOption =
+    selected === ""
+      ? null
+      : notesAgentId
+        ? (options.find(
+            (opt) => opt.kind === "agent" && opt.route === selected && selected === notesAgentId,
+          ) ?? null)
+        : (options.find((opt) => opt.kind === "builtin" && opt.route === selected) ?? null);
+
+  const unavailable = selected !== "" && activeOption === null && agents !== null;
+  const pending = pendingRoute ? (options.find((opt) => opt.route === pendingRoute) ?? null) : null;
+  const noAi = selected === "" && options.length === 0;
+  const showSelect = !noAi && !(unavailable && options.length === 0);
+
+  const choose = (value: string) => {
+    if (value === "") {
+      setPendingRoute(null);
+      void update({ device: { meetingSummaryRoute: null } });
+      return;
+    }
+    if (activeOption?.route === value) {
+      setPendingRoute(null);
+      return;
+    }
+    if (options.some((opt) => opt.route === value)) {
+      setPendingRoute(value);
+    }
+  };
+
+  const allow = () => {
+    if (!pending) return;
+    const chosen = pending;
+    setPendingRoute(null);
+    void update({
+      device: {
+        meetingNotesAgentId: chosen.kind === "agent" ? chosen.route : null,
+        meetingSummaryRoute: chosen.route,
+      },
+    });
+  };
 
   return (
     <SettingsRow
       label={t("meetings.summary.setting")}
-      detail={t("meetings.summary.body")}
+      detail={
+        unavailable ? (
+          <>
+            <p>{t("meetings.summary.body")}</p>
+            <p data-testid="meeting-summary-unavailable" className="mt-0.5 text-ink-secondary">
+              {t("meetings.summary.agentUnavailable")}
+              {options.length > 0 && (
+                <>
+                  {" · "}
+                  <button
+                    type="button"
+                    data-testid="meeting-summary-connect-ai"
+                    onClick={() => openSettings("ai")}
+                    className="rounded-sm text-accent underline-offset-2 hover:underline"
+                  >
+                    {t("agents.install.connectYourAi")}
+                  </button>
+                </>
+              )}
+            </p>
+          </>
+        ) : (
+          t("meetings.summary.body")
+        )
+      }
       detailId={detailId}
-      htmlFor={noAi ? undefined : id}
+      htmlFor={showSelect ? id : undefined}
       control={
         noAi ? (
           agents === null ? (
@@ -72,16 +155,32 @@ export function MeetingSummarySetting() {
               </button>
             </>
           )
+        ) : unavailable && options.length === 0 ? (
+          <>
+            <button
+              type="button"
+              data-testid="meeting-summary-turn-off"
+              onClick={() => choose("")}
+              className={buttonStyle("ghost", "sm")}
+            >
+              {t("meetings.summary.off")}
+            </button>
+            <button
+              type="button"
+              data-testid="meeting-summary-connect-ai"
+              onClick={() => openSettings("ai")}
+              className={buttonStyle("secondary", "sm")}
+            >
+              {t("agents.install.connectYourAi")}
+            </button>
+          </>
         ) : (
           <PopUpSelect
             id={id}
             aria-describedby={detailId}
             data-testid="meeting-summary-route"
-            value={selected}
-            disabled={!selected && !option}
-            onChange={(event) =>
-              void update({ device: { meetingSummaryRoute: event.target.value || null } })
-            }
+            value={pending?.route ?? (activeOption ? selected : unavailable ? selected : "")}
+            onChange={(event) => choose(event.target.value)}
           >
             <option value="">{t("meetings.summary.off")}</option>
             {unavailable && (
@@ -89,10 +188,43 @@ export function MeetingSummarySetting() {
                 {t("meetings.summary.agentUnavailable")}
               </option>
             )}
-            {option && <option value={option.route}>{option.label}</option>}
+            {options.map((option) => (
+              <option key={option.route} value={option.route}>
+                {option.label}
+              </option>
+            ))}
           </PopUpSelect>
         )
       }
-    />
+    >
+      {pending && (
+        <div
+          data-testid="meeting-summary-consent"
+          className="mt-2 flex flex-col gap-2 border-t border-rule pt-2"
+        >
+          <p className="text-small leading-[18px] text-ink-secondary">
+            {t("meetings.summary.confirm", { ai: pending.label })}
+          </p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              data-testid="meeting-summary-allow"
+              onClick={allow}
+              className={buttonStyle("primary", "sm")}
+            >
+              {t("meetings.summary.allow")}
+            </button>
+            <button
+              type="button"
+              data-testid="meeting-summary-cancel"
+              onClick={() => setPendingRoute(null)}
+              className={buttonStyle("secondary", "sm")}
+            >
+              {t("meetings.summary.cancel")}
+            </button>
+          </div>
+        </div>
+      )}
+    </SettingsRow>
   );
 }
