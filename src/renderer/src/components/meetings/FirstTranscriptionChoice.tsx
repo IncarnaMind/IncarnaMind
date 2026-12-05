@@ -185,7 +185,7 @@ export function FirstTranscriptionChoiceFields({
               />
               <div className="flex flex-col gap-1">
                 <KeysStay />
-                <AudioGoes service={service} />
+                {step.typed && <AudioGoes service={service} />}
               </div>
             </>
           )}

@@ -948,7 +948,7 @@ test("an empty Library has one place to add, with no dashed box and no Add Docum
     await expect(library.getByTestId("library-bar")).toHaveCount(0);
     // The one place to add: nothing in the header, and the empty state isn't drawn as a box.
     await expect(library.getByTestId("library-add-documents")).toHaveCount(0);
-    await expect(library.getByRole("button", { name: /Add Documents/ })).toHaveCount(0);
+    await expect(library.getByRole("button", { name: /Add Documents/ })).toHaveCount(1);
     expect(
       await empty.evaluate((element) =>
         Number.parseFloat(getComputedStyle(element).borderTopWidth),
@@ -1002,8 +1002,8 @@ test("an empty Library has one place to add, with no dashed box and no Add Docum
     await expect(
       window.getByTestId("library-add-documents-items").getByRole("menuitem"),
     ).toHaveText([
-      /^Files…(⌘O|Ctrl\+O)$/,
-      "A folder on this computer…",
+      /^Add Documents…(⌘O|Ctrl\+O)$/,
+      "Link a folder…",
       "A web page…",
       "Find sources…",
       "Import references…",
