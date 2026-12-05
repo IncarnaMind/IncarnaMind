@@ -62,7 +62,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await interceptOpenDialog(app, linked);
     await window.keyboard.press("ControlOrMeta+k");
     await expect(window.getByTestId("palette-search")).toBeFocused();
-    await window.keyboard.type(language === "en" ? "Link a folder" : "添加关联文件夹");
+    await window.keyboard.type(language === "en" ? "Link a folder" : "关联文件夹");
     await window.keyboard.press("Enter");
     const dialog = window.getByTestId("link-folder-dialog");
     await expect(dialog.getByTestId("link-folder-files")).toBeVisible();
