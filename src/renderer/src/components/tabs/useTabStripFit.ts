@@ -156,14 +156,18 @@ export function useTabStripFit(
         // Short of the shown tab's least width, the strip is tight: Export and the conversation's
         // button leave it (styles.css).
         const fits = () => fitFrom(0, -1, roomNow() - taken).run === null;
+        const cramped = () => shown >= 0 && roomNow() - taken < least;
+        // The shown tab shrinks into a list narrower than its least width, so tabs that "fit" can
+        // still be short of it: without the second test the Check lost its word before Export did.
+        const enough = () => fits() && !cramped();
         const short = () => {
           holdRunningRoom();
           band.removeAttribute("data-fit");
-          if (!fits()) {
+          if (!enough()) {
             band.dataset.fit = "label";
-            if (!fits()) band.dataset.fit = "split";
+            if (!enough()) band.dataset.fit = "split";
           }
-          return shown >= 0 && roomNow() - taken < least;
+          return cramped();
         };
         let tight = short();
         // The room a run's words took, held after it ends until the User types so nothing moves,
@@ -177,7 +181,9 @@ export function useTabStripFit(
         // row or the shown tab goes under its least width (#3794).
         if (tight && check) {
           band.dataset.checkCompact = "";
-          tight = short();
+          // Export's word stays gone once the Check's has: no step is given back out of order.
+          holdRunningRoom();
+          tight = cramped();
         }
         if (tight) band.dataset.tight = "";
         // A run's words widen as it counts, so only a resting Check lends its running room to the
