@@ -10,6 +10,7 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { OPENCODE_TOOL_OUTPUT } from "../../src/core/agents/resultBound";
 import {
   effectiveActionEffect,
   findOpenCode,
@@ -265,6 +266,28 @@ describe("OpenCode v2.4.2 compiled permissions parsing", () => {
     expect(parsed.snapshots).toBe(false);
     expect(parsed.share).toBe("disabled");
     expect(parsed.update).toBe("disable");
+    expect(parsed.tool_output).toEqual(OPENCODE_TOOL_OUTPUT);
+
+    // Our per-run tool_output overwrites inherited env values (lower or higher), and null omits it.
+    const overwritten = mergeOpenCodeConfig(
+      JSON.stringify({ tool_output: { max_bytes: 51200, max_lines: 2000 } }),
+      "incarnamind_note",
+    );
+    expect(overwritten.kind).toBe("ok");
+    expect(
+      (
+        JSON.parse(overwritten.kind === "ok" ? overwritten.content : "{}") as Record<
+          string,
+          unknown
+        >
+      ).tool_output,
+    ).toEqual(OPENCODE_TOOL_OUTPUT);
+    const omitted = mergeOpenCodeConfig(undefined, "incarnamind_note", undefined, undefined, null);
+    expect(omitted.kind).toBe("ok");
+    expect(
+      "tool_output" in
+        (JSON.parse(omitted.kind === "ok" ? omitted.content : "{}") as Record<string, unknown>),
+    ).toBe(false);
 
     // String permission expands to "*" + our server allow rules (never overbroad `incarnamind_note*`).
     const mergedStr = mergeOpenCodeConfig(

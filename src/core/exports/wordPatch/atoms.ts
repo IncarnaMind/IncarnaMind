@@ -218,7 +218,13 @@ function isAt(node: NodeJSON, file: PlaceFile, imported: NodeJSON | undefined): 
   const source = sourceOf(node);
   const element = source ? file.places.get(source) : undefined;
   if (node.type === IMAGE_NODE) {
-    return imported?.type === IMAGE_NODE && imported.attrs?.src === node.attrs?.src;
+    return (
+      imported?.type === IMAGE_NODE &&
+      imported.attrs?.src === node.attrs?.src &&
+      (imported.attrs?.width ?? null) === (node.attrs?.width ?? null) &&
+      (imported.attrs?.height ?? null) === (node.attrs?.height ?? null) &&
+      (imported.attrs?.alt ?? "") === (node.attrs?.alt ?? "")
+    );
   }
   if (node.type === FOOTNOTE_NODE) {
     const mark = node.attrs?.endnote === true ? "w:endnoteReference" : "w:footnoteReference";
