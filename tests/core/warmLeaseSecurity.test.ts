@@ -1596,4 +1596,76 @@ if (args.includes("app-server")) {
       await ownAi.closeWarm?.();
     }
   });
+
+  // protects=stopping a live Note turn keeps the warm lease alive for fast reuse while immediately dropping MCP authority to zero between turns; fails_when=a stopped warm lease still allows tool calls while idle or calls closeWarm unnecessarily on user Stop
+  it("keeps the warm lease with zero idle authority after user Stop and re-binds on the next turn", async () => {
+    const { core, noteA, run, waitForTurns } = await setupEnv();
+    try {
+      await core.setOwnAiProgram("codex", true);
+      let persistedClient: Awaited<ReturnType<typeof connectLegacyAgent>> | null = null;
+      const enteredTurn1 = Promise.withResolvers<void>();
+      let turn2Passages = 0;
+      let calls = 0;
+      run.setOnRun(async (request) => {
+        calls += 1;
+        if (!persistedClient) {
+          persistedClient = await connectLegacyAgent(request.server);
+        }
+        if (calls === 1) {
+          request.started?.();
+          enteredTurn1.resolve();
+          await new Promise<void>((_resolve, reject) => {
+            request.signal.addEventListener(
+              "abort",
+              () => reject(new DOMException("Stopped", "AbortError")),
+              { once: true },
+            );
+          });
+        }
+        const found = await persistedClient.callTool({
+          name: "search",
+          arguments: { query: "212,000 riders" },
+        });
+        const passages =
+          (found.structuredContent as { passages?: { passageId: string }[] })?.passages ?? [];
+        turn2Passages = passages.length;
+        return { kind: "finished", reply: "Recovered after Stop." };
+      });
+
+      const first = await core.askInNote({ mindId: noteA.id, words: "Stop me" });
+      expect(first.kind).toBe("started");
+      if (first.kind !== "started") return;
+      await enteredTurn1.promise;
+      run.closedWarms.length = 0;
+      await core.stopInNote(first.conversationId);
+      await waitForTurns(1);
+
+      // User Stop did not tear down the warm lease/pool, yet idle authority is immediately zero.
+      expect(run.closedWarms).toHaveLength(0);
+      const getClient = () => persistedClient;
+      const idleClient = getClient();
+      if (!idleClient) throw new Error("Expected warm MCP client to be connected.");
+      const idleSearch = await idleClient.callTool({
+        name: "search",
+        arguments: { query: "212,000 riders" },
+      });
+      expect(idleSearch.isError).toBe(true);
+
+      // Next prompt reuses the SAME warm lease and re-binds active access cleanly.
+      const second = await core.askInNote({
+        mindId: noteA.id,
+        conversationId: first.conversationId,
+        words: "Continue after Stop",
+      });
+      expect(second.kind).toBe("started");
+      await waitForTurns(2);
+      expect(run.runs[1]?.leaseKey).toBe(run.runs[0]?.leaseKey);
+      expect(run.runs[1]?.token).toBe(run.runs[0]?.token);
+      expect(turn2Passages).toBeGreaterThan(0);
+
+      await idleClient.close().catch(() => undefined);
+    } finally {
+      core.close();
+    }
+  });
 });

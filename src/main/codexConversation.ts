@@ -156,6 +156,10 @@ export interface CodexConversation {
   resetTime?(id: string): void;
   started?(): void;
   signal: AbortSignal;
+  /** User-initiated Stop signal, distinct from the run's working-time timeout signal. */
+  stopSignal?: AbortSignal;
+  /** Bounded grace window for protocol-native `turn/interrupt` before forcing tree termination. */
+  stopGraceMs?: number;
   maxBytes: number;
   stallMs: number;
   /** Where what it starts is noted while it runs, for the next start to end after a crash. */
@@ -175,8 +179,12 @@ export interface CodexWarmServerHandle {
   initialized: boolean;
   cachedModels: readonly OwnAiModel[] | null;
   readonly openThreads: Map<string, CodexOpenThreadState>;
+  /** Set when the most recent turn settled cleanly via `turn/interrupt` within grace. */
+  lastTurnGracefulStop?: boolean;
   close(): Promise<void>;
 }
+
+const DEFAULT_CODEX_STOP_GRACE_MS = 3_000;
 
 /**
  * Runs the request until Codex's turn for it, and each one sent meanwhile, ends; aborting
@@ -220,6 +228,7 @@ export async function runCodexConversation(
     tree = wholeTree(child, closed, run.processes);
   }
 
+  if (warm) warm.lastTurnGracefulStop = false;
   let rpc: ReturnType<typeof appServerWriter<OwnAiEnd>> | null = warm?.rpc ?? null;
   let threadId: string | null = null;
   let turnId: string | null = null;
@@ -447,6 +456,12 @@ export async function runCodexConversation(
   const ask = (id: unknown, method: string, params: Record<string, unknown>) => {
     if (!rpc) return;
     const writer = rpc;
+    if (gracefullyStopping) {
+      const refusal = refusalOf(method, params);
+      if (refusal) writer.respond(id, refusal);
+      else writer.unsupported(id, method);
+      return;
+    }
     const meta = object(params._meta);
     if (
       method === "mcpServer/elicitation/request" &&
@@ -671,6 +686,69 @@ export async function runCodexConversation(
     }
   };
 
+  const hardStop = new AbortController();
+  let gracefullyStopping = false;
+  let gracefullyStopped = false;
+  let stopGraceTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearStopGrace = () => {
+    if (stopGraceTimer !== undefined) {
+      clearTimeout(stopGraceTimer);
+      stopGraceTimer = undefined;
+    }
+  };
+  const abortReason = () =>
+    run.signal.reason ?? new DOMException("The request was stopped.", "AbortError");
+  const onRunAbort = () => {
+    const isUserStop = run.stopSignal ? run.stopSignal.aborted : true;
+    if (
+      !warm ||
+      !isUserStop ||
+      !rpc ||
+      threadId === null ||
+      turnId === null ||
+      !turning ||
+      !warm.proc.alive() ||
+      gracefullyStopping
+    ) {
+      hardStop.abort(abortReason());
+      return;
+    }
+    gracefullyStopping = true;
+    queued.length = 0;
+    steered.clear();
+    for (const [qId, waiting] of questions) {
+      waiting.abort();
+      rpc.respond(qId, { decision: "cancel" });
+    }
+    questions.clear();
+    const targetThread = threadId;
+    const targetTurn = turnId;
+    rpc.request("turn/interrupt", { threadId: targetThread, turnId: targetTurn }, (res) => {
+      if (res.error !== undefined) {
+        clearStopGrace();
+        // -32600 covers an already-inactive turn; any other error forces process-tree shutdown.
+        if (object(res.error).code === -32600) {
+          gracefullyStopped = true;
+          warm.lastTurnGracefulStop = true;
+          return { kind: "failed", reason: "other" };
+        }
+        hardStop.abort(abortReason());
+      }
+      return undefined;
+    });
+    stopGraceTimer = setTimeout(() => {
+      stopGraceTimer = undefined;
+      hardStop.abort(abortReason());
+    }, run.stopGraceMs ?? DEFAULT_CODEX_STOP_GRACE_MS);
+  };
+  if (warm) {
+    if (run.signal.aborted) {
+      hardStop.abort(abortReason());
+    } else {
+      run.signal.addEventListener("abort", onRunAbort, { once: true });
+    }
+  }
+
   const turnEnded = (turn: Record<string, unknown>): OwnAiEnd | undefined => {
     if (turnId !== null && turn.id !== turnId) return undefined;
     turning = false;
@@ -679,6 +757,12 @@ export async function runCodexConversation(
     openSubagents.clear();
     openCommands.clear();
     ourTools.clear();
+    if (gracefullyStopping) {
+      clearStopGrace();
+      gracefullyStopped = true;
+      if (warm && !hadBackground) warm.lastTurnGracefulStop = true;
+      return { kind: "failed", reason: "other" };
+    }
     const failedReason =
       failureOf(turn.error) ?? failure ?? (turn.status === "failed" ? "service" : "other");
     const failedLimit =
@@ -715,7 +799,7 @@ export async function runCodexConversation(
   };
 
   const turnHandlers = {
-    signal: run.signal,
+    signal: warm ? hardStop.signal : run.signal,
     kept,
     lineMaxBytes: MAX_LINE_BYTES,
     // What IncarnaMind keeps whole of Codex's messages (#3955): a question of Codex's while it
@@ -847,7 +931,9 @@ export async function runCodexConversation(
 
   try {
     if (warm) {
-      return await warm.proc.runTurn<OwnAiEnd>(turnHandlers);
+      const end = await warm.proc.runTurn<OwnAiEnd>(turnHandlers);
+      if (gracefullyStopped) throw abortReason();
+      return end;
     }
     if (!child || !tree) throw new Error("Codex process was not started.");
     return await readJsonLines<OwnAiEnd>(child, {
@@ -856,6 +942,8 @@ export async function runCodexConversation(
       ...turnHandlers,
     });
   } finally {
+    clearStopGrace();
+    if (warm) run.signal.removeEventListener("abort", onRunAbort);
     for (const waiting of questions.values()) waiting.abort();
     questions.clear();
     if (thoughtLater !== null) clearTimeout(thoughtLater);

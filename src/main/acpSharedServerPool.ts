@@ -44,6 +44,7 @@ import { QWEN_ACP_PROGRAM } from "./qwenAcp";
 export type AcpPoolClient = "opencode" | "qwen-code" | "kimi-code";
 
 export const WARM_ACP_IDLE_MS = 60_000;
+export const WARM_ACP_STOP_GRACE_MS = 3_000;
 const PREWARM_TIMEOUT_MS = 15_000;
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
@@ -133,8 +134,11 @@ const staticSpawnSpec = (
         clientCapabilities: {},
       };
 
-export function createAcpSharedServerPool(options: { idleMs?: number } = {}): AcpSharedServerPool {
+export function createAcpSharedServerPool(
+  options: { idleMs?: number; stopGraceMs?: number } = {},
+): AcpSharedServerPool {
   const idleMs = options.idleMs ?? WARM_ACP_IDLE_MS;
+  const stopGraceMs = options.stopGraceMs ?? WARM_ACP_STOP_GRACE_MS;
   const servers = new Map<string, PooledAcpServer>();
   const retiring = new Set<PooledAcpServer>();
   const pendingStarts = new Set<PendingAcpStart>();
@@ -523,8 +527,7 @@ export function createAcpSharedServerPool(options: { idleMs?: number } = {}): Ac
 
       entry.conversations.add(request.conversationKey);
       const sessionsBefore = new Set(entry.handle.loadedSessions.keys());
-      try {
-        const end = await runAcpConversation(program, request, entry.handle);
+      const recordConvSessions = () => {
         const convSessions =
           entry.conversationSessions.get(request.conversationKey) ?? new Set<string>();
         if (request.session !== null && entry.handle.loadedSessions.has(request.session)) {
@@ -536,6 +539,14 @@ export function createAcpSharedServerPool(options: { idleMs?: number } = {}): Ac
         if (convSessions.size > 0) {
           entry.conversationSessions.set(request.conversationKey, convSessions);
         }
+      };
+      try {
+        const end = await runAcpConversation(
+          program,
+          { ...request, stopGraceMs: request.stopGraceMs ?? stopGraceMs },
+          entry.handle,
+        );
+        recordConvSessions();
         const keepWarm =
           end.kind === "finished" &&
           !end.backgroundStopped &&
@@ -557,7 +568,21 @@ export function createAcpSharedServerPool(options: { idleMs?: number } = {}): Ac
         }
         return end;
       } catch (error) {
-        await closeEntry(entry);
+        recordConvSessions();
+        const graceful = entry.handle.lastTurnGracefulStop === true;
+        entry.handle.lastTurnGracefulStop = false;
+        if (
+          graceful &&
+          entry.handle.proc.alive() &&
+          servers.get(key) === entry &&
+          entry.conversations.size > 0
+        ) {
+          entry.busy = false;
+          entry.activeConversation = null;
+          scheduleIdle(entry);
+        } else {
+          await closeEntry(entry);
+        }
         throw error;
       } finally {
         if (entry.activeConversation === request.conversationKey) {

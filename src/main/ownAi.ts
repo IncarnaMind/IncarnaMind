@@ -425,6 +425,7 @@ export function createOwnAi({
   acpScratchRoot,
   extraSearchFolders,
   warmIdleMs,
+  stopGraceMs,
 }: {
   command?: string | null;
   codexCommand?: string | null;
@@ -461,12 +462,16 @@ export function createOwnAi({
   extraSearchFolders?: () => Promise<readonly string[]>;
   /** Idle duration before warm conversation processes and pooled servers close; defaults to 60 s. */
   warmIdleMs?: number;
+  /** Bounded grace window for protocol-native Stop before forcing process-tree termination. */
+  stopGraceMs?: number;
 } = {}): OwnAiRunner {
-  const warmClaude = createWarmClaudePool(warmIdleMs !== undefined ? { idleMs: warmIdleMs } : {});
-  const codexPool = createCodexSharedServerPool(
-    warmIdleMs !== undefined ? { idleMs: warmIdleMs } : {},
-  );
-  const acpPool = createAcpSharedServerPool(warmIdleMs !== undefined ? { idleMs: warmIdleMs } : {});
+  const poolOptions = {
+    ...(warmIdleMs !== undefined && { idleMs: warmIdleMs }),
+    ...(stopGraceMs !== undefined && { stopGraceMs }),
+  };
+  const warmClaude = createWarmClaudePool(poolOptions);
+  const codexPool = createCodexSharedServerPool(poolOptions);
+  const acpPool = createAcpSharedServerPool(poolOptions);
   const closeWarmPools = async (
     client?: OwnAiClient,
     conversationKey?: string,
@@ -799,6 +804,7 @@ export function createOwnAi({
         resetTime: resetTimeFor,
         ...(request.started && { started: request.started }),
         signal,
+        stopSignal: request.signal,
         maxBytes: maxRunBytes,
         stallMs,
         ...(noted && { processes: noted }),
@@ -2543,6 +2549,7 @@ export function createOwnAi({
           conversation !== undefined
             ? await warmClaude.run({
                 ...sharedTurn,
+                stopSignal: request.signal,
                 conversationKey: conversation.key,
                 leaseKey: request.leaseKey,
                 serverLaunch: request.server,

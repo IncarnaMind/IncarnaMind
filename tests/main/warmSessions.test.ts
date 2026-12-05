@@ -371,6 +371,7 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
       command: claudeCmd,
       conversations,
       warmIdleMs: 250,
+      stopGraceMs: 150,
     });
     try {
       const turn1 = await runner.run({
@@ -479,6 +480,7 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
       codexCommand: codexCmd,
       conversations,
       warmIdleMs: 250,
+      stopGraceMs: 150,
     });
     try {
       const turn1 = await runner.run({
@@ -571,6 +573,7 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
       conversations,
       acpScratchRoot,
       warmIdleMs: 250,
+      stopGraceMs: 150,
     });
     try {
       // OpenCode: status(warm) prewarms the exact server Turn 1 uses.
