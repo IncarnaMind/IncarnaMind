@@ -13,11 +13,13 @@
  * own once the agent takes it (#3765).
  */
 
+import type * as Y from "yjs";
 import { clockTime } from "../../shared/clock";
 import { translate } from "../../shared/i18n";
 import { isLibraryDocumentId } from "../../shared/libraryFacts";
 import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
 import { summarizeNoteRead } from "../../shared/noteRead";
+import { decisionsOn, pendingProposals } from "../../shared/proposals";
 import type {
   Logger,
   OwnAiAsk,
@@ -65,6 +67,7 @@ import {
   type NoteRequestStart,
   type NoteStep,
   type NoteTurn,
+  type NoteTurnChange,
   type NoteTurnEvent,
   type NoteTurnProblem,
   type RestoreDiscardedResult,
@@ -104,7 +107,7 @@ const INSTRUCTIONS = [
   "Read and change their notes and Documents through IncarnaMind's Tools (its server, incarnamind), never as files. A Note changes only through those Tools: when none does what is needed, tell the User rather than look for IncarnaMind's own files.",
   "The Note the conversation is in and the selection are the request's context, not its limit: use the User's other Notes and Documents when the request needs them or names them.",
   "Write into or change a Note only when the request asks for text to be written or changed there (a summary, draft, report, brief, outline, rewrite, or edit), however it is phrased. Answer every other request in the conversation and change no Note: a question, a lookup or a comparison too, however long the answer and even when it needs a table.",
-  "When writing into a Note, pass cited: true to search or read_passages so each source sentence comes with its [:…] handle, and put those handles directly after each claim in propose_changes or create_mind (no separate cite call needed). When writing from their Documents, state only what the cited sentences say — keep exact figures, dates, qualifiers, and conditions, and omit uncited takeaways or editorializing. If the User asks for a new Note, create it with create_mind; if the request asks to write into another Note by name (a different title from the first line's), find its mindId with list_minds, read it with read_mind (named: true) and write there with propose_changes (in a Note you wrote, changes apply at once; in any other, they wait for the User); in either case, never change the note whose mindId the first line gives. A write that names no other Note goes into the note whose mindId the first line gives (the Note the conversation is in) with read_mind (named: true) and propose_changes (your changes in the Note the conversation is in apply at once).",
+  "When writing into a Note from Documents, pass cited: true to search/read_passages, put each sentence's [:…] handle directly after its claim in propose_changes/create_mind (skip cite), and state only what cited sentences say — keep exact figures, dates, qualifiers, and conditions, with no uncited takeaways. When rewriting or editing Note text without asking for Document facts, edit it directly with read_mind and propose_changes, keeping any existing Citations without searching Documents or adding unasked facts or Citations. If the User asks for a new Note, create it with create_mind; if the request asks to write into another Note by name (a different title from the first line's), find its mindId with list_minds, read it with read_mind (named: true) and write there with propose_changes (in a Note you wrote, changes apply at once; in any other, they wait for the User); in either case, never change the note whose mindId the first line gives. A write that names no other Note goes into the note whose mindId the first line gives (the Note the conversation is in) with read_mind (named: true) and propose_changes (your changes in the Note the conversation is in apply at once).",
   "Cover every Document asked about: when the request names the Documents it is about, read those first, in one call (read_passages, documentIds with their names, cited: true), with no search or list_minds before it; then read more only when the request needs it: the next parts read_passages plans for a long Document, or the other Documents the request describes (“compare it with the other reports”); for the same few facts from many Documents, call search once with phrases (the words those sentences use) rather than searching or reading each; the whole Folder is for a request about the Folder — call read_passages (by folderId or documentIds) in one turn for every part the request or list_minds counts, with its plan. If any asked Document is left unread, name which ones were left out instead of claiming you covered them all.",
   "Where to write in a Note: with words selected, change those words and nothing else, unless the User asks for more; in an empty Note, write with ¶0+; otherwise where the User's cursor is, if the request says, else at the end.",
   "When answering from the User's Documents, pass cited: true to search or read_passages so each source sentence comes with its [:…] handle, put those exact [:…] handles directly after each fact in your reply (IncarnaMind turns them into clickable Citation chips — never replace them with plain Document names or '(Source: …)', and skip cite/check_citations), and state only what the cited sentences say — keep exact figures, dates, qualifiers, and conditions, and omit uncited takeaways or editorializing.",
@@ -284,6 +287,8 @@ export interface OwnAiConversationsOptions {
   titleOf(mindId: string): string;
   /** Builds a per-call lookup of live Note titles so History and turns never scan all Notes per row. */
   noteStatus(): (mindId: string, fallback: string) => { title: string; deleted: boolean };
+  /** Reads a Note's stored/live Blocks synchronously to hydrate waiting and accepted proposal counts. */
+  mindBlocks?<T>(mindId: string, look: (blocks: Y.XmlFragment) => T): T;
   /** Display name of a connection, for History rows and permanent-delete prompts. */
   agentName(pairingId: string): string;
   /** Client program of a connection, for program-specific delete confirmation wording (#4049). */
@@ -342,8 +347,59 @@ interface TurnRow {
   problem: string | null;
   mode: string | null;
   changed_count: number;
+  note_changes: string;
   ended_at_ask: number;
   created_at: string;
+  updated_at: string;
+}
+
+function parseNoteChanges(raw: string, log?: Logger): NoteTurnChange[] {
+  if (!raw || raw === "[]") return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.flatMap((each): NoteTurnChange[] => {
+      if (!isRecord(each) || typeof each.mindId !== "string" || each.mindId === "") return [];
+      const requests = Array.isArray(each.requests)
+        ? each.requests.filter((id): id is string => typeof id === "string" && id !== "")
+        : [];
+      const waitingRequests = Array.isArray(each.waitingRequests)
+        ? each.waitingRequests.filter((id): id is string => typeof id === "string" && id !== "")
+        : undefined;
+      const accepted =
+        typeof each.accepted === "number" && each.accepted > 0 ? each.accepted : undefined;
+      const blockIds = Array.isArray(each.blockIds)
+        ? each.blockIds.filter((id): id is string => typeof id === "string" && id !== "")
+        : [];
+      return [
+        {
+          mindId: each.mindId,
+          title: typeof each.title === "string" ? each.title : "",
+          ...(each.created === true && { created: true as const }),
+          ...(each.filled === true && { filled: true as const }),
+          changed: typeof each.changed === "number" && each.changed > 0 ? each.changed : 0,
+          added: typeof each.added === "number" && each.added > 0 ? each.added : 0,
+          removed: typeof each.removed === "number" && each.removed > 0 ? each.removed : 0,
+          tablesAdded:
+            typeof each.tablesAdded === "number" && each.tablesAdded > 0 ? each.tablesAdded : 0,
+          tablesRemoved:
+            typeof each.tablesRemoved === "number" && each.tablesRemoved > 0
+              ? each.tablesRemoved
+              : 0,
+          waiting: typeof each.waiting === "number" && each.waiting > 0 ? each.waiting : 0,
+          requests,
+          ...(waitingRequests !== undefined && { waitingRequests }),
+          ...(accepted !== undefined && { accepted }),
+          blockIds,
+        },
+      ];
+    });
+  } catch (error) {
+    log?.warn("agents.ownAiConversation.noteChangesMalformed", {
+      error: error instanceof Error ? error.name : "unknown",
+    });
+    return [];
+  }
 }
 
 function parseReplyCitations(raw: string, log?: Logger): NoteCitation[] {
@@ -921,12 +977,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     replyCitations: readonly NoteCitation[],
     mode: string | null,
     changedCount: number,
+    noteChanges: readonly NoteTurnChange[],
     endedAtAsk = false,
   ) => {
     db.run(
       `UPDATE own_ai_turns
        SET outcome = ?, problem = ?, reply = ?, reply_citations = ?, mode = ?, changed_count = ?,
-           ended_at_ask = ?, updated_at = ?
+           note_changes = ?, ended_at_ask = ?, updated_at = ?
        WHERE id = ?`,
       [
         outcome,
@@ -935,6 +992,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         JSON.stringify(replyCitations),
         mode,
         changedCount,
+        JSON.stringify(noteChanges),
         endedAtAsk ? 1 : 0,
         options.now(),
         turnId,
@@ -957,6 +1015,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       madeNote: boolean;
       carriedCitations: boolean;
     },
+    waitingRequests?: ReadonlySet<string>,
   ): NoteTurnEvent | null => {
     if (options.lifetime.aborted) return null;
     const persisted =
@@ -978,10 +1037,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     });
     // Only immediate applied changes in this turn's Note count as "Changed N paragraphs": waiting
     // Proposals elsewhere or here are never called "Changed" (#3731).
-    const appliedCount = (rest.applied ?? [])
-      .filter((each) => each.mindId === turn.mindId)
-      .reduce((sum, each) => sum + each.changed + each.added, 0);
-    const changedCount = Math.max(0, appliedCount);
+    const appliedHere = (rest.applied ?? []).filter(
+      (each) => each.mindId === turn.mindId && !(waitingRequests?.has(each.request) ?? false),
+    );
+    const changedCount = Math.max(
+      0,
+      appliedHere.reduce((sum, each) => sum + each.changed + each.added, 0),
+    );
+    const noteChanges = rest.noteChanges ?? [];
     try {
       finishTurn(
         turn.turnId,
@@ -991,6 +1054,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         storedCitations,
         rest.mode ?? null,
         changedCount,
+        noteChanges,
         rest.endedAtAsk === true,
       );
       const told: NoteTurnEvent = {
@@ -1143,7 +1207,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           db.run(
             `UPDATE own_ai_turns
              SET request = '', selection = '', reply = '', reply_citations = '[]',
-                 check_doc = NULL, mind_title = '', deleted_at = ?, updated_at = ?
+                 check_doc = NULL, mind_title = '', note_changes = '[]',
+                 deleted_at = ?, updated_at = ?
              WHERE conversation_id = ? AND deleted_at IS NULL`,
             [at, at, id],
           );
@@ -1510,6 +1575,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       told: () => undefined,
       unsent: () => false,
       checkDocSaved: () => undefined,
+      landed: () => ({
+        applied: [],
+        waiting: [],
+        made: [],
+        noteChanges: [],
+        waitingRequests: new Set(),
+      }),
       usage: () => ({
         startedAt,
         wroteNote: false,
@@ -1533,10 +1605,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const openId = live.turnId();
       if (openId !== null) {
         const snapshot = live.usage();
+        const landed = live.landed();
         endTurn(
           { conversationId: conversation.id, mindId, pairingId: pairing.id, turnId: openId },
           { state: "failed", problem: "failed" },
-          {},
+          {
+            applied: landed.applied,
+            waiting: landed.waiting,
+            made: landed.made,
+            noteChanges: landed.noteChanges,
+          },
           snapshot.tracked && (options.usageEnabled?.() ?? true)
             ? {
                 program: aiProgramOf(pairing.client),
@@ -1546,6 +1624,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
                 carriedCitations: snapshot.carriedCitations,
               }
             : undefined,
+          landed.waitingRequests,
         );
       } else if (dropped || heldDropped) {
         toldHeld(conversation.id);
@@ -1743,6 +1822,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       applied: of.applied,
       waiting: [...of.waiting.values()],
       made: of.made,
+      noteChanges: noteChangesOf(of, mindId, (id, fallback) => options.titleOf(id) || fallback),
       fresh: false,
       // Said once, at the run's first request: the later ones continue the conversation it began.
       renewed: renewed && of.turnId === turnId,
@@ -1981,6 +2061,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               carriedCitations: of.wroteCitations,
             }
           : undefined,
+        of.waitingRequests,
       );
       if (of.checks.size > 0 && sendUsage && !options.lifetime.aborted) {
         const endedAt = Date.parse(options.now());
@@ -2437,6 +2518,20 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (over || !lastEnd || lastEnd.turnId !== id) return;
       lastEnd = { ...lastEnd, checkDoc: new Uint8Array(bytes) };
     };
+    turn.live.landed = () => {
+      const of = current ?? latest;
+      const liveTitle = (id: string, fallback: string) => options.titleOf(id) || fallback;
+      return {
+        applied: of.applied,
+        waiting: [...of.waiting.values()].map((item) => ({
+          ...item,
+          title: liveTitle(item.mindId, item.title),
+        })),
+        made: of.made.map((item) => ({ ...item, title: liveTitle(item.mindId, item.title) })),
+        noteChanges: noteChangesOf(of, mindId, liveTitle),
+        waitingRequests: of.waitingRequests,
+      };
+    };
     turn.live.usage = () => {
       const of = current ?? latest;
       return {
@@ -2510,6 +2605,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         const createdId = wrote?.scope.kind === "mind" ? wrote.scope.mindId : "";
         if (createdId !== "") {
           of.made.push({ mindId: createdId, title: call.summary });
+          recordNoteChange(of, { mindId: createdId, title: call.summary, created: true });
           touchNote(conversation.id, createdId, call.summary, options.now());
           options.changed?.(conversation.id);
         }
@@ -2587,18 +2683,46 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           }
         }
       }
-      if (call.outcome === "done" && call.tool === "propose_changes" && call.count) {
+      if (call.outcome === "done" && call.tool === "propose_changes") {
         for (const { scope } of call.effects) {
           if (scope.kind !== "mind") continue;
-          const was = of.waiting.get(scope.mindId);
-          of.waiting.set(scope.mindId, {
-            mindId: scope.mindId,
-            title: call.summary,
-            count: (was?.count ?? 0) + call.count,
-          });
-          if (scope.mindId !== mindId) {
-            touchNote(conversation.id, scope.mindId, call.summary, options.now());
-            options.changed?.(conversation.id);
+          if (call.count) {
+            let addedWaiting = call.count;
+            if (call.changeRequest) of.waitingRequests.add(call.changeRequest);
+            if (call.heldRequests) {
+              for (const held of call.heldRequests) {
+                if (!of.waitingRequests.has(held.request)) {
+                  of.waitingRequests.add(held.request);
+                  addedWaiting += held.count;
+                }
+              }
+            }
+            const was = of.waiting.get(scope.mindId);
+            of.waiting.set(scope.mindId, {
+              mindId: scope.mindId,
+              title: call.summary,
+              count: (was?.count ?? 0) + addedWaiting,
+            });
+            if (scope.mindId !== mindId) {
+              touchNote(conversation.id, scope.mindId, call.summary, options.now());
+              options.changed?.(conversation.id);
+            }
+            recordNoteChange(of, {
+              mindId: scope.mindId,
+              title: call.summary,
+              ...(call.changeRequest && { request: call.changeRequest }),
+              waiting: addedWaiting,
+              ...(call.blockIds && { blockIds: call.blockIds }),
+            });
+          } else if (call.changeCounts) {
+            recordNoteChange(of, {
+              mindId: scope.mindId,
+              title: call.summary,
+              ...(call.changeRequest && { request: call.changeRequest }),
+              counts: call.changeCounts,
+              ...(call.changeFilled && { filled: true as const }),
+              ...(call.blockIds && { blockIds: call.blockIds }),
+            });
           }
         }
       }
@@ -2649,6 +2773,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ...(call.readBatch && { readBatch: call.readBatch }),
           ...(other && call.outcome === "done" && { mindId: other }),
           ...(other && call.tool === "propose_changes" && call.count && { waiting: call.count }),
+          ...(other &&
+            call.tool === "propose_changes" &&
+            call.changeRequest && { requests: [call.changeRequest] }),
+          ...(other &&
+            call.tool === "propose_changes" &&
+            call.blockIds &&
+            call.blockIds.length > 0 && { blockIds: call.blockIds }),
           ...(call.saved && call.outcome === "done" && { file: call.saved }),
           ...(call.handed && call.outcome === "done" && { handed: call.handed }),
         });
@@ -2698,7 +2829,23 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return {
           own: of.own,
           // Applied in the Note while a request works on it: never between one's end and the next.
-          asked: (change) => of.applied.push(change),
+          asked: (change) => {
+            of.applied.push(change);
+            recordNoteChange(of, {
+              mindId: change.mindId,
+              title: options.titleOf(change.mindId),
+              request: change.request,
+              counts: {
+                changed: change.changed,
+                added: change.added,
+                removed: change.removed ?? 0,
+                tables: change.tables,
+                tablesRemoved: change.tablesRemoved ?? 0,
+              },
+              ...(change.filled && { filled: true as const }),
+              ...(change.blockIds && { blockIds: change.blockIds }),
+            });
+          },
           stopped: () => signal.aborted || over,
           signal: callSignal,
           unshared: () => lost === "access",
@@ -2960,6 +3107,113 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (row.outcome !== "waiting") continue;
       for (const each of held.get(row.conversation_id) ?? []) holding.add(each.turnId);
     }
+    const parsedByTurn = new Map<string, NoteTurnChange[]>();
+    const legacyRowsByConv = new Map<string, TurnRow[]>();
+    const isFinished = (outcome: NoteTurn["outcome"]) =>
+      outcome === "landed" || outcome === "stopped" || outcome === "failed";
+    for (const row of rows) {
+      const parsed = parseNoteChanges(row.note_changes, options.log);
+      parsedByTurn.set(row.id, parsed);
+      if (parsed.length === 0 && isFinished(row.outcome)) {
+        const list = legacyRowsByConv.get(row.conversation_id) ?? [];
+        list.push(row);
+        legacyRowsByConv.set(row.conversation_id, list);
+      }
+    }
+    // Pre-migration-178 turns recorded no proposal request ids: only a single-turn conversation can
+    // tie other Notes in own_ai_conversation_notes to that turn, with name and Open and no count.
+    const derivedByTurn = new Map<string, NoteTurnChange[]>();
+    if (legacyRowsByConv.size > 0) {
+      const candidateConvIds = [...legacyRowsByConv.entries()]
+        .filter(([, turns]) => turns.length === 1)
+        .map(([convId]) => convId);
+      if (candidateConvIds.length > 0) {
+        const singleTurnConvs = new Set<string>();
+        for (const row of db.all<{ conversation_id: string; count: number }>(
+          `SELECT conversation_id, COUNT(*) AS count
+           FROM own_ai_turns
+           WHERE conversation_id IN (${candidateConvIds.map(() => "?").join(", ")})
+             AND deleted_at IS NULL
+           GROUP BY conversation_id`,
+          candidateConvIds,
+        )) {
+          if (row.count === 1) singleTurnConvs.add(row.conversation_id);
+        }
+        if (singleTurnConvs.size > 0) {
+          const singleIds = [...singleTurnConvs];
+          for (const each of db.all<{
+            conversation_id: string;
+            mind_id: string;
+            mind_title: string;
+          }>(
+            `SELECT conversation_id, mind_id, mind_title
+             FROM own_ai_conversation_notes
+             WHERE conversation_id IN (${singleIds.map(() => "?").join(", ")})
+               AND deleted_at IS NULL
+             ORDER BY touched_at, rowid`,
+            singleIds,
+          )) {
+            const singleTurn = legacyRowsByConv.get(each.conversation_id)?.[0];
+            if (!singleTurn || each.mind_id === "" || each.mind_id === singleTurn.mind_id) continue;
+            const noteInfo = statusOf(each.mind_id, each.mind_title);
+            const list = derivedByTurn.get(singleTurn.id) ?? [];
+            if (list.some((card) => card.mindId === each.mind_id)) continue;
+            list.push({
+              mindId: each.mind_id,
+              title: noteInfo.title,
+              changed: 0,
+              added: 0,
+              removed: 0,
+              tablesAdded: 0,
+              tablesRemoved: 0,
+              waiting: 0,
+              requests: [],
+              blockIds: [],
+            });
+            derivedByTurn.set(singleTurn.id, list);
+          }
+        }
+      }
+    }
+    const hydrateCard = (card: NoteTurnChange): NoteTurnChange => {
+      const noteInfo = statusOf(card.mindId, card.title);
+      if (noteInfo.deleted || !options.mindBlocks) {
+        return { ...card, title: noteInfo.title };
+      }
+      const hasLanded =
+        card.changed > 0 ||
+        card.added > 0 ||
+        card.removed > 0 ||
+        card.tablesAdded > 0 ||
+        card.tablesRemoved > 0;
+      const wReqs = card.waitingRequests ?? (hasLanded ? [] : card.requests);
+      if (wReqs.length === 0) {
+        return { ...card, title: noteInfo.title };
+      }
+      try {
+        const reqSet = new Set(wReqs);
+        const live = options.mindBlocks(card.mindId, (blocks) => {
+          const liveWaiting = pendingProposals(blocks).filter((ref) =>
+            reqSet.has(ref.request),
+          ).length;
+          const doc = blocks.doc;
+          const accepted = doc
+            ? wReqs.reduce((sum, req) => sum + decisionsOn(doc, req).accepted, 0)
+            : 0;
+          return { liveWaiting, accepted };
+        });
+        return {
+          ...card,
+          title: noteInfo.title,
+          changed: card.changed + live.accepted,
+          waiting: live.liveWaiting,
+          ...(live.accepted > 0 && { accepted: live.accepted }),
+          ...(card.waitingRequests && { waitingRequests: card.waitingRequests }),
+        };
+      } catch {
+        return { ...card, title: noteInfo.title };
+      }
+    };
     return rows.map((row) => {
       const pairingId = pairingIdByConversation.get(row.conversation_id) ?? "";
       const found = foundByScope.get(scopeKey(pairingId, row.mind_id));
@@ -2986,6 +3240,35 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         closed: closed.get(row.id) ?? [],
         mode: row.mode,
         changedCount: row.changed_count,
+        ...(() => {
+          const parsed = parsedByTurn.get(row.id) ?? [];
+          if (parsed.length > 0) {
+            return { noteChanges: parsed.map(hydrateCard) };
+          }
+          const derived = derivedByTurn.get(row.id);
+          if (!derived || derived.length === 0) return {};
+          const cards =
+            row.changed_count > 0 &&
+            row.mind_id !== "" &&
+            !derived.some((each) => each.mindId === row.mind_id)
+              ? [
+                  {
+                    mindId: row.mind_id,
+                    title: note.title,
+                    changed: row.changed_count,
+                    added: 0,
+                    removed: 0,
+                    tablesAdded: 0,
+                    tablesRemoved: 0,
+                    waiting: 0,
+                    requests: [],
+                    blockIds: [],
+                  },
+                  ...derived,
+                ]
+              : derived;
+          return { noteChanges: cards };
+        })(),
         ...(row.ended_at_ask === 1 && { endedAtAsk: true }),
       };
     });
@@ -3207,8 +3490,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (!conversation) return [];
       const rows = db.all<TurnRow>(
         `SELECT id, conversation_id, mind_id, mind_title, request, selection, reply,
-                reply_citations, check_doc, outcome, problem, mode, changed_count, ended_at_ask,
-                created_at
+                reply_citations, check_doc, outcome, problem, mode, changed_count,
+                note_changes, ended_at_ask, created_at, updated_at
          FROM own_ai_turns WHERE conversation_id = ? AND deleted_at IS NULL
          ORDER BY created_at, rowid`,
         [conversation.id],
@@ -3221,7 +3504,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const rows = db.all<TurnRow & { pairing_id: string }>(
         `SELECT t.id, t.conversation_id, t.mind_id, t.mind_title, t.request, t.selection, t.reply,
                 t.reply_citations, t.check_doc, t.outcome, t.problem, t.mode, t.changed_count,
-                t.ended_at_ask, t.created_at, c.pairing_id
+                t.note_changes, t.ended_at_ask, t.created_at, t.updated_at, c.pairing_id
          FROM own_ai_turns t
          JOIN own_ai_conversations c ON c.id = t.conversation_id AND c.deleted_at IS NULL
          WHERE t.mind_id = ? AND t.deleted_at IS NULL
@@ -3647,6 +3930,14 @@ interface Live {
   unsent(): boolean;
   /** Updates a settled reply's cached `checkDoc` while the conversation's run is still live. */
   checkDocSaved(turnId: string, bytes: Uint8Array): void;
+  /** Landed Note changes for the active turn, carried when `converse()` throws unexpectedly. */
+  landed(): {
+    applied: NoteChangeApplied[];
+    waiting: { mindId: string; title: string; count: number }[];
+    made: { mindId: string; title: string }[];
+    noteChanges: NoteTurnChange[];
+    waitingRequests: ReadonlySet<string>;
+  };
   /** Usage-tracking state for the currently active turn, used if the run throws unexpectedly. */
   usage(): {
     startedAt: string;
@@ -3677,6 +3968,27 @@ interface Held {
   stays?: boolean;
 }
 
+interface AppliedChangeSlice {
+  request: string;
+  changed: number;
+  added: number;
+  removed: number;
+  tablesAdded: number;
+  tablesRemoved: number;
+  filled: boolean;
+}
+
+interface TrackedNoteChange {
+  mindId: string;
+  title: string;
+  created: boolean;
+  waiting: number;
+  requests: string[];
+  blockIds: string[];
+  applied: AppliedChangeSlice[];
+  countedRequests: Set<string>;
+}
+
 /** A request of a run as its AI works on it, the first or one sent meanwhile and taken (#3765). */
 interface Taken {
   turnId: string;
@@ -3687,6 +3999,8 @@ interface Taken {
   readDocIds: Set<string>;
   applied: NoteChangeApplied[];
   waiting: Map<string, { mindId: string; title: string; count: number }>;
+  waitingRequests: Set<string>;
+  noteChanges: Map<string, TrackedNoteChange>;
   made: { mindId: string; title: string }[];
   readOnly: boolean;
   /** A call of IncarnaMind's that wrote something finished: marks, a page, a file. */
@@ -3726,6 +4040,8 @@ const taking = (
   readDocIds: new Set(),
   applied: [],
   waiting: new Map(),
+  waitingRequests: new Set(),
+  noteChanges: new Map(),
   made: [],
   readOnly: false,
   wrote: false,
@@ -3742,6 +4058,129 @@ const taking = (
   wroteCitations: false,
   checks: new Map(),
 });
+
+function recordNoteChange(
+  of: Taken,
+  input: {
+    mindId: string;
+    title?: string;
+    created?: true;
+    request?: string;
+    waiting?: number;
+    counts?: {
+      changed: number;
+      added: number;
+      removed: number;
+      tables: number;
+      tablesRemoved: number;
+    };
+    filled?: true;
+    blockIds?: readonly string[];
+  },
+): void {
+  if (!input.mindId) return;
+  let entry = of.noteChanges.get(input.mindId);
+  if (!entry) {
+    entry = {
+      mindId: input.mindId,
+      title: input.title ?? "",
+      created: false,
+      waiting: 0,
+      requests: [],
+      blockIds: [],
+      applied: [],
+      countedRequests: new Set(),
+    };
+    of.noteChanges.set(input.mindId, entry);
+  }
+  if (input.title) entry.title = input.title;
+  if (input.created) entry.created = true;
+  if (input.request && !entry.requests.includes(input.request)) {
+    entry.requests.push(input.request);
+  }
+  if (input.blockIds) {
+    for (const id of input.blockIds) {
+      if (id && !entry.blockIds.includes(id)) entry.blockIds.push(id);
+    }
+  }
+  if (input.waiting && input.waiting > 0) entry.waiting += input.waiting;
+  if (input.counts) {
+    if (!input.request || !entry.countedRequests.has(input.request)) {
+      if (input.request) entry.countedRequests.add(input.request);
+      entry.applied.push({
+        request: input.request ?? "",
+        changed: input.counts.changed,
+        added: input.counts.added,
+        removed: input.counts.removed,
+        tablesAdded: input.counts.tables - input.counts.tablesRemoved,
+        tablesRemoved: input.counts.tablesRemoved,
+        filled: input.filled === true,
+      });
+    }
+  }
+}
+
+function noteChangesOf(
+  of: Taken,
+  ownMindId: string,
+  liveTitle: (mindId: string, fallback: string) => string,
+): NoteTurnChange[] {
+  const ordered: TrackedNoteChange[] = [];
+  const own = of.noteChanges.get(ownMindId);
+  if (own) ordered.push(own);
+  for (const entry of of.noteChanges.values()) {
+    if (entry.mindId !== ownMindId) ordered.push(entry);
+  }
+  const result: NoteTurnChange[] = [];
+  for (const entry of ordered) {
+    let rawChanged = 0;
+    let rawAdded = 0;
+    let rawRemoved = 0;
+    let rawTablesAdded = 0;
+    let rawTablesRemoved = 0;
+    let filled = false;
+    for (const slice of entry.applied) {
+      if (slice.request !== "" && of.waitingRequests.has(slice.request)) continue;
+      rawChanged += slice.changed;
+      rawAdded += slice.added;
+      rawRemoved += slice.removed;
+      rawTablesAdded += slice.tablesAdded;
+      rawTablesRemoved += slice.tablesRemoved;
+      if (slice.filled) filled = true;
+    }
+    const changed = Math.max(0, rawChanged);
+    const added = Math.max(0, rawAdded);
+    const removed = Math.min(changed, Math.max(0, rawRemoved));
+    const tablesAdded = Math.max(0, rawTablesAdded);
+    const tablesRemoved = Math.max(0, rawTablesRemoved);
+    const waiting = Math.max(0, entry.waiting);
+    if (
+      !entry.created &&
+      entry.applied.length === 0 &&
+      entry.requests.length === 0 &&
+      waiting === 0
+    ) {
+      continue;
+    }
+    const waitingRequests = entry.requests.filter((req) => of.waitingRequests.has(req));
+    result.push({
+      mindId: entry.mindId,
+      title: liveTitle(entry.mindId, entry.title),
+      ...(entry.created && { created: true as const }),
+      ...(filled && { filled: true as const }),
+      changed,
+      added,
+      removed,
+      tablesAdded,
+      tablesRemoved,
+      waiting,
+      requests: [...entry.requests],
+      ...(entry.requests.length > 0 && { waitingRequests }),
+      blockIds: [...entry.blockIds],
+    });
+  }
+  return result;
+}
 
 /**
  * Kinds of a step of the AI's own that leave nothing changed, a tool of its own known only by its

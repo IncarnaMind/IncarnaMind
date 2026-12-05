@@ -1378,6 +1378,8 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       "call read_passages (by folderId or documentIds) in one turn for every part the request or list_minds counts, with its plan",
     );
     expect(request?.instructions).toContain("name which ones were left out");
+    expect(request?.instructions).toContain("When writing into a Note from Documents");
+    expect(request?.instructions).toContain("without searching Documents");
     expect(request?.instructions.length).toBeLessThanOrEqual(5_350);
 
     const working = turns.filter((turn) => turn.state === "working");
@@ -8983,6 +8985,874 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
     // latestNoteConversation scopes to the requested pairingId.
     expect(await core.latestNoteConversation(mindId, claude.pairing.id)).toBe(conv1);
     expect(await core.latestNoteConversation(mindId, secondPairing.pairing.id)).toBe(conv2);
+  });
+
+  // protects=own-AI turns persist per-Note changes (own Note, created Notes, other changed Notes, paragraph removals, table removals, request ids, and surviving Block ids) across reads from SQLite; fails_when=other Notes vanish on reload, table or paragraph removals produce no entry, request ids are missing, or surviving neighbor Block ids are dropped
+  it("persists noteChanges for own Note, other Notes, created Notes, paragraph removals, and table removals", async () => {
+    let emptyMindId = "";
+    let otherMindId = "";
+    let tableMindId = "";
+    const run = runner(async (agent, request) => {
+      if (request.prompt.includes("write empty")) {
+        const read = structured<{ version: string }>(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId: emptyMindId, named: true },
+          }),
+        );
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: emptyMindId,
+            version: read.version,
+            changes: [{ paragraph: "¶0+", text: "First drafted line.\n\nSecond drafted line." }],
+          },
+        });
+        return { kind: "finished", reply: "Drafted the note." };
+      }
+      if (request.prompt.includes("other and create")) {
+        await agent.callTool({
+          name: "create_mind",
+          arguments: { title: "Delay brief", markdown: "Created summary." },
+        });
+        await rewrite(agent, otherMindId, [[FARES, "Updated ferry fare note."]]);
+        return { kind: "finished", reply: "Created Delay brief and proposed a change to Fares." };
+      }
+      if (request.prompt.includes("remove paragraph")) {
+        const read = structured<{ version: string }>(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId, named: true },
+          }),
+        );
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId,
+            version: read.version,
+            changes: [{ paragraph: "¶2", remove: true }],
+          },
+        });
+        return { kind: "finished", reply: "Removed the second paragraph." };
+      }
+      if (request.prompt.includes("add then remove table")) {
+        const read1 = structured<{ version: string }>(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId: tableMindId, named: true },
+          }),
+        );
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: tableMindId,
+            version: read1.version,
+            changes: [
+              { paragraph: "¶1+", text: "| Route | Vessels |\n| --- | --- |\n| North | 2 |" },
+            ],
+          },
+        });
+        return { kind: "finished", reply: "Added the table." };
+      }
+      if (request.prompt.includes("remove table only")) {
+        const read = structured<{ version: string; markdown?: string }>(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId: tableMindId, named: true },
+          }),
+        );
+        const tableName = (read.markdown ?? "").match(/^(¶\d+)\s+\(table/m)?.[1] ?? "¶2";
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: tableMindId,
+            version: read.version,
+            changes: [{ paragraph: tableName, remove: true }],
+          },
+        });
+        return { kind: "finished", reply: "Removed the table." };
+      }
+      if (request.prompt.includes("hold all own")) {
+        await rewrite(agent, mindId, [
+          [FERRY, "Completely replaced ferry paragraph."],
+          [FARES, "Completely replaced fares paragraph."],
+        ]);
+        return { kind: "finished", reply: "Proposed rewriting both paragraphs." };
+      }
+      return { kind: "finished", reply: "Nothing changed." };
+    });
+    const paired = await written(run.adapter);
+    const { core, mindId, otherId, claude, ended } = paired;
+    otherMindId = otherId;
+    const folderId = (await core.listMinds()).find((m) => m.id === mindId)?.folderId ?? null;
+    const emptyMind = await core.createMind({ title: "Blank draft", folderId });
+    emptyMindId = emptyMind.id;
+    const tableMind = await core.createMind({ title: "Fleet register", folderId });
+    tableMindId = tableMind.id;
+    const tableClient = await connectToMind(core, tableMindId);
+    tableClient.doc.transact(() => {
+      const para = new Y.XmlElement("paragraph");
+      para.setAttribute("id", "tbl-intro");
+      para.insert(0, [new Y.XmlText("Introductory line before the table.")]);
+      tableClient.blocks.insert(tableClient.blocks.length, [para]);
+    });
+    await tableClient.settled();
+
+    // 1. Write into empty Note -> filled: true, added: 2, request id & blockIds persisted.
+    const convEmpty = convOf(
+      await core.askInNote({
+        mindId: emptyMindId,
+        words: "write empty",
+        pairingId: claude.pairing.id,
+      }),
+    );
+    await ended(1);
+    const emptyTurn = (await core.noteConversation(convEmpty))[0];
+    expect(emptyTurn?.changedCount).toBe(2);
+    expect(emptyTurn?.noteChanges).toHaveLength(1);
+    expect(emptyTurn?.noteChanges?.[0]).toMatchObject({
+      mindId: emptyMindId,
+      filled: true,
+      added: 2,
+      changed: 0,
+      removed: 0,
+      tablesAdded: 0,
+      tablesRemoved: 0,
+      waiting: 0,
+    });
+    expect(emptyTurn?.noteChanges?.[0]?.requests).toHaveLength(1);
+    expect(emptyTurn?.noteChanges?.[0]?.blockIds.length).toBeGreaterThanOrEqual(2);
+
+    // 2. Other Notes (created Note + waiting proposal on another Note) persist in SQLite.
+    const convOther = convOf(
+      await core.askInNote({
+        mindId,
+        words: "other and create",
+        pairingId: claude.pairing.id,
+      }),
+    );
+    await ended(2);
+    const otherTurn = (await core.noteConversation(convOther))[0];
+    expect(otherTurn?.changedCount).toBe(0);
+    expect(otherTurn?.noteChanges).toHaveLength(2);
+    const createdCard = otherTurn?.noteChanges?.find((each) => each.created);
+    const proposedOtherCard = otherTurn?.noteChanges?.find((each) => each.mindId === otherId);
+    expect(createdCard?.title).toBe("Delay brief");
+    expect(proposedOtherCard).toMatchObject({
+      mindId: otherId,
+      changed: 0,
+      added: 0,
+      removed: 0,
+      tablesAdded: 0,
+      tablesRemoved: 0,
+      waiting: 1,
+    });
+    expect(proposedOtherCard?.requests).toHaveLength(1);
+    expect(proposedOtherCard?.blockIds.length).toBeGreaterThanOrEqual(1);
+
+    // 2b. Held waiting proposal on own Note (>50% rewrite) also keeps 0 landed counts.
+    const convHold = convOf(
+      await core.askInNote({
+        mindId,
+        words: "hold all own",
+        pairingId: claude.pairing.id,
+        conversationId: null,
+      }),
+    );
+    await ended(3);
+    const holdTurn = (await core.noteConversation(convHold))[0];
+    expect(holdTurn?.changedCount).toBe(0);
+    expect(holdTurn?.noteChanges).toHaveLength(1);
+    expect(holdTurn?.noteChanges?.[0]).toMatchObject({
+      mindId,
+      changed: 0,
+      added: 0,
+      removed: 0,
+      tablesAdded: 0,
+      tablesRemoved: 0,
+      waiting: 2,
+    });
+    expect(holdTurn?.noteChanges?.[0]?.requests).toHaveLength(1);
+    expect(holdTurn?.noteChanges?.[0]?.blockIds.length).toBeGreaterThanOrEqual(1);
+
+    // Clear held proposals on mindId before paragraph-removal step.
+    const mainClient = await connectToMind(core, mindId);
+    const { decideProposals } = await import("../../src/shared/proposals");
+    mainClient.doc.transact(() => {
+      decideProposals(mainClient.blocks, () => true, "reject");
+    });
+    await mainClient.settled();
+
+    // 3. Paragraph-only removal persists removed count & surviving neighbor Block id.
+    const convRemovePara = convOf(
+      await core.askInNote({
+        mindId,
+        words: "remove paragraph",
+        pairingId: claude.pairing.id,
+        conversationId: null,
+      }),
+    );
+    await ended(4);
+    const removeParaTurn = (await core.noteConversation(convRemovePara))[0];
+    expect(removeParaTurn?.noteChanges).toHaveLength(1);
+    expect(removeParaTurn?.noteChanges?.[0]).toMatchObject({
+      mindId,
+      changed: 1,
+      added: 0,
+      removed: 1,
+      tablesAdded: 0,
+      tablesRemoved: 0,
+    });
+    expect(removeParaTurn?.noteChanges?.[0]?.blockIds.length).toBeGreaterThanOrEqual(1);
+
+    // 4. Table-only addition, then table-only removal persists tablesRemoved: 1 & neighbor Block id.
+    const convTable = convOf(
+      await core.askInNote({
+        mindId: tableMindId,
+        words: "add then remove table",
+        pairingId: claude.pairing.id,
+      }),
+    );
+    await ended(5);
+    await tableClient.settled();
+    // Accept the added table proposal so the next turn removes a live table.
+    tableClient.doc.transact(() => {
+      decideProposals(tableClient.blocks, () => true, "accept");
+    });
+    await tableClient.settled();
+
+    await core.askInNote({
+      mindId: tableMindId,
+      words: "remove table only",
+      pairingId: claude.pairing.id,
+      conversationId: convTable,
+    });
+    await ended(6);
+    const tableTurns = await core.noteConversation(convTable);
+    expect(tableTurns[0]?.noteChanges?.[0]).toMatchObject({
+      mindId: tableMindId,
+      tablesAdded: 1,
+      tablesRemoved: 0,
+    });
+    expect(tableTurns[1]?.noteChanges).toHaveLength(1);
+    expect(tableTurns[1]?.noteChanges?.[0]).toMatchObject({
+      mindId: tableMindId,
+      changed: 0,
+      added: 0,
+      removed: 0,
+      tablesAdded: 0,
+      tablesRemoved: 1,
+    });
+    expect(tableTurns[1]?.noteChanges?.[0]?.blockIds).toContain("tbl-intro");
+  });
+
+  // protects=when converse() throws unexpectedly after Note changes already landed, the failed turn still persists noteChanges and changedCount so those cards survive reload; fails_when=the catch handler saves note_changes as '[]' and drops cards for landed edits
+  it("keeps landed noteChanges when converse() throws unexpectedly after changes landed", async () => {
+    let targetMindId = "";
+    const base = runner(async (agent, request) => {
+      if (request.prompt.includes("seed session")) {
+        return { kind: "finished", reply: "Ready." };
+      }
+      await rewrite(agent, targetMindId, [[FARES, "Updated fares before runner crash."]]);
+      await agent.callTool({
+        name: "create_mind",
+        arguments: { title: "Before crash", markdown: "Drafted before the runner threw." },
+      });
+      return { kind: "failed", reason: "lost-conversation" };
+    });
+    let runCalls = 0;
+    const throwingAdapter: OwnAiRunner = {
+      ...base.adapter,
+      run(request) {
+        runCalls += 1;
+        if (runCalls === 3) throw new Error("runner crashed synchronously");
+        return base.adapter.run(request);
+      },
+    };
+    const { core, mindId, claude, ended } = await written(throwingAdapter);
+    targetMindId = mindId;
+
+    const convId = convOf(
+      await core.askInNote({
+        mindId,
+        words: "seed session",
+        pairingId: claude.pairing.id,
+      }),
+    );
+    await ended(1);
+
+    await core.askInNote({
+      mindId,
+      words: "edit then crash",
+      pairingId: claude.pairing.id,
+      conversationId: convId,
+    });
+    await ended(2);
+
+    const turns = await core.noteConversation(convId);
+    const failedTurn = turns[1];
+    expect(failedTurn?.outcome).toBe("failed");
+    expect(failedTurn?.problem).toBe("failed");
+    expect(failedTurn?.changedCount).toBe(1);
+    expect(failedTurn?.noteChanges).toHaveLength(2);
+    expect(failedTurn?.noteChanges?.find((each) => each.mindId === mindId)).toMatchObject({
+      mindId,
+      changed: 1,
+      waiting: 0,
+    });
+    expect(failedTurn?.noteChanges?.find((each) => each.created)).toMatchObject({
+      title: "Before crash",
+      created: true,
+    });
+  });
+
+  // protects=when a later call in a turn triggers a hold on the front Note, an earlier call in that turn whose Proposal the window already applied keeps its landed count while an earlier call still pending in the Note is held back with the later one; fails_when=a later held call marks every request in of.own as waiting and drops already-applied changes from changedCount and noteChanges
+  it("preserves already-applied window requests when a later call in the same turn is held", async () => {
+    let targetMindId = "";
+    let acceptBeforeSecond: (() => Promise<void>) | null = null;
+    const run = runner(async (agent, request) => {
+      await rewrite(agent, targetMindId, [[FARES, "Fares rose by twelve percent."]]);
+      if (request.prompt.includes("apply first")) {
+        await acceptBeforeSecond?.();
+      }
+      await rewrite(agent, targetMindId, [[FERRY, "Completely replaced ferry paragraph."]]);
+      return { kind: "finished", reply: "Updated fares and proposed ferry rewrite." };
+    });
+    const { core, mindId, harbourId, client, claude, ended } = await written(run.adapter);
+    const secondNote = await core.createMind({ title: "Second pier note", folderId: harbourId });
+    const secondClient = await connectToMind(core, secondNote.id);
+    writeMind(secondClient, [note(FERRY), note(FARES)]);
+    await secondClient.settled();
+    const { decideProposals } = await import("../../src/shared/proposals");
+    acceptBeforeSecond = async () => {
+      client.doc.transact(() => {
+        decideProposals(client.blocks, () => true, "accept");
+      });
+      await client.settled();
+    };
+
+    // 1. First call applied in the window before the second call triggers a >50% hold:
+    //    the applied paragraph stays counted in changedCount and noteChanges.
+    targetMindId = mindId;
+    const convApplied = convOf(
+      await core.askInNote({
+        mindId,
+        words: "apply first then rewrite ferry",
+        pairingId: claude.pairing.id,
+        conversationId: null,
+      }),
+    );
+    await ended(1);
+    const appliedTurn = (await core.noteConversation(convApplied))[0];
+    expect(appliedTurn?.changedCount).toBe(1);
+    expect(appliedTurn?.noteChanges).toHaveLength(1);
+    expect(appliedTurn?.noteChanges?.[0]).toMatchObject({
+      mindId,
+      changed: 1,
+      waiting: 1,
+    });
+    expect(appliedTurn?.noteChanges?.[0]?.requests).toHaveLength(2);
+
+    // 2. First call still pending in the Note when the second call triggers a >50% hold:
+    //    both requests now wait, so neither counts as landed.
+    targetMindId = secondNote.id;
+    const convPending = convOf(
+      await core.askInNote({
+        mindId: secondNote.id,
+        words: "leave first pending then rewrite ferry",
+        pairingId: claude.pairing.id,
+        conversationId: null,
+      }),
+    );
+    await ended(2);
+    const pendingTurn = (await core.noteConversation(convPending))[0];
+    expect(pendingTurn?.changedCount).toBe(0);
+    expect(pendingTurn?.noteChanges).toHaveLength(1);
+    expect(pendingTurn?.noteChanges?.[0]).toMatchObject({
+      mindId: secondNote.id,
+      changed: 0,
+      waiting: 2,
+    });
+    expect(pendingTurn?.noteChanges?.[0]?.requests).toHaveLength(2);
+  });
+
+  // protects=accepting waiting proposals in another Note feeds into the card's landed count on reload while rejecting leaves 0, and a migration-177 turn (note_changes '[]') with proposals still waiting in another Note derives its card on reopen without in-memory steps; fails_when=accepted waiting proposals vanish on reload or pre-migration-178 waiting turns lose their card on reopen
+  it("hydrates accepted waiting proposals and derives pre-migration-178 waiting cards on reload", async () => {
+    let otherMindId = "";
+    const run = runner(async (agent, request) => {
+      if (request.prompt.includes("two changes")) {
+        await rewrite(agent, otherMindId, [
+          [FERRY, "The ferry carried 215,000 passengers in 2025."],
+          [FARES, "Fares rose by twelve percent."],
+        ]);
+        return { kind: "finished", reply: "Proposed two changes in Fares." };
+      }
+      await rewrite(agent, otherMindId, [[FARES, "Fares rose by fifteen percent."]]);
+      return { kind: "finished", reply: "Proposed one change in Fares." };
+    });
+    const { core, otherId, otherClient, claude, mindId, ended, dataDir } = await written(
+      run.adapter,
+    );
+    otherMindId = otherId;
+    writeMind(otherClient, [note(FERRY), note(FARES)]);
+    await otherClient.settled();
+    const { decideProposals } = await import("../../src/shared/proposals");
+
+    // 1. Propose 2 waiting changes in another Note, accept 1 and reject 1 -> reload reports changed: 1, waiting: 0.
+    const convMixed = convOf(
+      await core.askInNote({
+        mindId,
+        words: "propose two changes in Fares",
+        pairingId: claude.pairing.id,
+        conversationId: null,
+      }),
+    );
+    await ended(1);
+    const beforeDecision = (await core.noteConversation(convMixed))[0];
+    expect(beforeDecision?.noteChanges?.[0]).toMatchObject({
+      mindId: otherId,
+      changed: 0,
+      waiting: 2,
+    });
+    await otherClient.settled();
+    const pendingTwo = (await import("../../src/shared/proposals")).pendingProposals(
+      otherClient.blocks,
+    );
+    expect(pendingTwo).toHaveLength(2);
+    otherClient.doc.transact(() => {
+      decideProposals(otherClient.blocks, (ref) => ref.id === pendingTwo[0]?.id, "accept");
+      decideProposals(otherClient.blocks, (ref) => ref.id === pendingTwo[1]?.id, "reject");
+    });
+    await otherClient.settled();
+    const afterMixed = (await core.noteConversation(convMixed))[0];
+    expect(afterMixed?.noteChanges?.[0]).toMatchObject({
+      mindId: otherId,
+      changed: 1,
+      accepted: 1,
+      waiting: 0,
+    });
+
+    // 2. Propose 1 waiting change in another Note and reject it -> reload reports changed: 0, waiting: 0.
+    const convReject = convOf(
+      await core.askInNote({
+        mindId,
+        words: "propose one change to reject",
+        pairingId: claude.pairing.id,
+        conversationId: null,
+      }),
+    );
+    await ended(2);
+    await otherClient.settled();
+    otherClient.doc.transact(() => {
+      decideProposals(otherClient.blocks, () => true, "reject");
+    });
+    await otherClient.settled();
+    const afterReject = (await core.noteConversation(convReject))[0];
+    expect(afterReject?.noteChanges?.[0]).toMatchObject({
+      mindId: otherId,
+      changed: 0,
+      waiting: 0,
+    });
+    expect(afterReject?.noteChanges?.[0]?.accepted).toBeUndefined();
+
+    // 3. Pre-migration-178 single-turn conversation (note_changes '[]') touching another Note
+    //    derives a name-and-Open card with no count (never attributing proposals by connection/time).
+    writeMind(otherClient, [note(FERRY), note(FARES)]);
+    await otherClient.settled();
+    const convLegacy = convOf(
+      await core.askInNote({
+        mindId,
+        words: "propose two changes for legacy reopen",
+        pairingId: claude.pairing.id,
+        conversationId: null,
+      }),
+    );
+    await ended(3);
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      db.run("UPDATE own_ai_turns SET note_changes = '[]' WHERE conversation_id = ?", [convLegacy]);
+    } finally {
+      db.close();
+    }
+    const reopenedLegacy = (await core.noteConversation(convLegacy))[0];
+    expect(reopenedLegacy?.noteChanges).toHaveLength(1);
+    expect(reopenedLegacy?.noteChanges?.[0]).toMatchObject({
+      mindId: otherId,
+      title: "Fares",
+      changed: 0,
+      waiting: 0,
+      requests: [],
+    });
+  });
+
+  // protects=upgrading a migration-177 database never matches proposals by connection, time, or order: two single-turn conversations on the same AI connection touching the same other Note each show name and Open with no count (whether pending, accepted, or rejected), and a multi-turn v177 conversation shows no derived other-Note card at all; fails_when=two conversations cross-claim proposals and show wrong waiting counts, accepted v177 proposals lose their card on restart, or a multi-turn v177 conversation guesses a turn
+  it("upgrades a migration-177 database without cross-claiming proposals, losing accepted cards, or guessing turns", async () => {
+    const { migrations, migrate } = await import("../../src/core/storage/migrations");
+    const { ensureWorkspace } = await import("../../src/core/workspace");
+    const { AGENT_FLOW_SENDS, HOSTED_FLOW_SENDS } = await import("../../src/core/agents");
+    const { recordProposalRequest, decideProposals } = await import("../../src/shared/proposals");
+    const dataDir = await createTempDataFolder();
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    migrate(
+      db,
+      migrations.filter((m) => m.version <= 177),
+    );
+    const t0 = "2026-11-28T09:00:00.000Z";
+    const t1 = "2026-11-28T09:05:00.000Z";
+    const t2 = "2026-11-28T09:10:00.000Z";
+    const t3 = "2026-11-28T09:15:00.000Z";
+    ensureWorkspace(db, () => t0);
+    db.transaction(() => {
+      db.run(
+        `INSERT INTO library_groups (id, name, description, created_at, updated_at)
+         VALUES ('f-177', 'Harbour', '', ?, ?)`,
+        [t0, t0],
+      );
+      db.run(
+        `INSERT INTO agent_pairings (id, name, folder_ids, client, propose, created_at, updated_at)
+         VALUES ('p-177', 'Claude Code', '["f-177"]', 'claude-code', 1, ?, ?)`,
+        [t0, t0],
+      );
+      db.run(
+        `INSERT INTO data_flow_consents
+           (id, flow, service_id, service_name, decision, data_kinds, chosen, created_at, updated_at)
+         VALUES
+           ('c-177-ag', 'agents', 'agent:p-177', 'Claude Code', 'accepted', ?, 1, ?, ?),
+           ('c-177-ho', 'hosted-agents', 'agent:p-177', 'Claude Code', 'accepted', ?, 1, ?, ?)`,
+        [JSON.stringify(AGENT_FLOW_SENDS), t0, t0, JSON.stringify(HOSTED_FLOW_SENDS), t0, t0],
+      );
+      db.run(
+        `INSERT INTO device_settings (id, key, value, created_at, updated_at)
+         VALUES ('ds-177-ag', 'agentsEnabled', 'true', ?, ?)`,
+        [t0, t0],
+      );
+      db.run(
+        `INSERT INTO minds (id, title, auto_title, folder_id, created_at, updated_at)
+         VALUES
+           ('m-ask', 'Harbour notes', '', 'f-177', ?, ?),
+           ('m-other-pending', 'Ferry timetable', '', 'f-177', ?, ?),
+           ('m-other-accepted', 'Berth schedule', '', 'f-177', ?, ?),
+           ('m-other-rejected', 'Tide chart', '', 'f-177', ?, ?),
+           ('m-other-multi', 'Cargo log', '', 'f-177', ?, ?)`,
+        [t0, t0, t0, t0, t0, t0, t0, t0, t0, t0],
+      );
+      db.run(
+        `INSERT INTO own_ai_conversations
+           (id, mind_id, pairing_id, session_id, anew, created_at, updated_at)
+         VALUES
+           ('conv-one', 'm-ask', 'p-177', 'sess-one', 0, ?, ?),
+           ('conv-two', 'm-ask', 'p-177', 'sess-two', 0, ?, ?),
+           ('conv-acc', 'm-ask', 'p-177', 'sess-acc', 0, ?, ?),
+           ('conv-rej', 'm-ask', 'p-177', 'sess-rej', 0, ?, ?),
+           ('conv-multi', 'm-ask', 'p-177', 'sess-multi', 0, ?, ?)`,
+        [t0, t1, t1, t2, t2, t2, t2, t2, t0, t3],
+      );
+      db.run(
+        `INSERT INTO own_ai_turns
+           (id, conversation_id, mind_id, mind_title, request, selection, reply, outcome, changed_count, created_at, updated_at)
+         VALUES
+           ('turn-one', 'conv-one', 'm-ask', 'Harbour notes', 'Edit timetable 1', '', 'Proposed change 1.', 'landed', 0, ?, ?),
+           ('turn-two', 'conv-two', 'm-ask', 'Harbour notes', 'Edit timetable 2', '', 'Proposed change 2.', 'landed', 0, ?, ?),
+           ('turn-acc', 'conv-acc', 'm-ask', 'Harbour notes', 'Edit berth schedule', '', 'Proposed berth change.', 'landed', 0, ?, ?),
+           ('turn-rej', 'conv-rej', 'm-ask', 'Harbour notes', 'Edit tide chart', '', 'Proposed tide change.', 'landed', 0, ?, ?),
+           ('turn-m1', 'conv-multi', 'm-ask', 'Harbour notes', 'First turn', '', 'First reply.', 'landed', 0, ?, ?),
+           ('turn-m2', 'conv-multi', 'm-ask', 'Harbour notes', 'Second turn', '', 'Second reply.', 'landed', 0, ?, ?)`,
+        [t0, t1, t1, t2, t2, t2, t2, t2, t0, t1, t2, t3],
+      );
+      db.run(
+        `INSERT INTO own_ai_conversation_notes
+           (id, conversation_id, mind_id, mind_title, touched_at, created_at, updated_at)
+         VALUES
+           ('cn-1', 'conv-one', 'm-ask', 'Harbour notes', ?, ?, ?),
+           ('cn-2', 'conv-one', 'm-other-pending', 'Ferry timetable', ?, ?, ?),
+           ('cn-3', 'conv-two', 'm-ask', 'Harbour notes', ?, ?, ?),
+           ('cn-4', 'conv-two', 'm-other-pending', 'Ferry timetable', ?, ?, ?),
+           ('cn-5', 'conv-acc', 'm-ask', 'Harbour notes', ?, ?, ?),
+           ('cn-6', 'conv-acc', 'm-other-accepted', 'Berth schedule', ?, ?, ?),
+           ('cn-7', 'conv-rej', 'm-ask', 'Harbour notes', ?, ?, ?),
+           ('cn-8', 'conv-rej', 'm-other-rejected', 'Tide chart', ?, ?, ?),
+           ('cn-9', 'conv-multi', 'm-ask', 'Harbour notes', ?, ?, ?),
+           ('cn-10', 'conv-multi', 'm-other-multi', 'Cargo log', ?, ?, ?)`,
+        [
+          t0,
+          t0,
+          t0,
+          t1,
+          t1,
+          t1,
+          t1,
+          t1,
+          t1,
+          t2,
+          t2,
+          t2,
+          t2,
+          t2,
+          t2,
+          t2,
+          t2,
+          t2,
+          t2,
+          t2,
+          t2,
+          t2,
+          t2,
+          t2,
+          t0,
+          t0,
+          t0,
+          t3,
+          t3,
+          t3,
+        ],
+      );
+    });
+    db.close();
+
+    // First boot upgrades v177 -> v178; seed two pending proposals in m-other-pending (one per conv)
+    // and one proposal in m-other-accepted that the User accepts, plus one in m-other-multi.
+    const run = runner(async () => ({ kind: "finished", reply: "Done." }));
+    const core1 = startCore(dataDir, { ownAi: run.adapter, agents: await agentsAdapter(dataDir) });
+    try {
+      const pendingClient = await connectToMind(core1, "m-other-pending");
+      pendingClient.doc.transact(() => {
+        const p1 = new Y.XmlElement("paragraph");
+        p1.setAttribute("id", "b-p1");
+        const t = new Y.XmlText();
+        t.insert(0, "Ferry at 07:55.", {
+          proposalInsert: { id: "prop-1", request: "req-v177-1" },
+        });
+        p1.insert(0, [t]);
+        const p2 = new Y.XmlElement("paragraph");
+        p2.setAttribute("id", "b-p2");
+        const tTwo = new Y.XmlText();
+        tTwo.insert(0, "Ferry at 09:10.", {
+          proposalInsert: { id: "prop-2", request: "req-v177-2" },
+        });
+        p2.insert(0, [tTwo]);
+        pendingClient.blocks.insert(0, [p1, p2]);
+        recordProposalRequest(pendingClient.doc, "req-v177-1", {
+          source: "outside-agent",
+          agent: "Claude Code",
+          pairingId: "p-177",
+          createdAt: t1,
+        });
+        recordProposalRequest(pendingClient.doc, "req-v177-2", {
+          source: "outside-agent",
+          agent: "Claude Code",
+          pairingId: "p-177",
+          createdAt: t2,
+        });
+      });
+      await pendingClient.settled();
+
+      const accClient = await connectToMind(core1, "m-other-accepted");
+      accClient.doc.transact(() => {
+        const p = new Y.XmlElement("paragraph");
+        p.setAttribute("id", "b-acc");
+        const tx = new Y.XmlText();
+        tx.insert(0, "Berth 4 confirmed.", {
+          proposalInsert: { id: "prop-acc", request: "req-v177-acc" },
+        });
+        p.insert(0, [tx]);
+        accClient.blocks.insert(0, [p]);
+        recordProposalRequest(accClient.doc, "req-v177-acc", {
+          source: "outside-agent",
+          agent: "Claude Code",
+          pairingId: "p-177",
+          createdAt: t2,
+        });
+      });
+      await accClient.settled();
+      // User accepts the proposal before restarting.
+      accClient.doc.transact(() => {
+        decideProposals(accClient.blocks, () => true, "accept");
+      });
+      await accClient.settled();
+
+      const rejClient = await connectToMind(core1, "m-other-rejected");
+      rejClient.doc.transact(() => {
+        const p = new Y.XmlElement("paragraph");
+        p.setAttribute("id", "b-rej");
+        const tx = new Y.XmlText();
+        tx.insert(0, "High tide at 14:15.", {
+          proposalInsert: { id: "prop-rej", request: "req-v177-rej" },
+        });
+        p.insert(0, [tx]);
+        rejClient.blocks.insert(0, [p]);
+        recordProposalRequest(rejClient.doc, "req-v177-rej", {
+          source: "outside-agent",
+          agent: "Claude Code",
+          pairingId: "p-177",
+          createdAt: t2,
+        });
+      });
+      await rejClient.settled();
+      rejClient.doc.transact(() => {
+        decideProposals(rejClient.blocks, () => true, "reject");
+      });
+      await rejClient.settled();
+
+      const multiClient = await connectToMind(core1, "m-other-multi");
+      multiClient.doc.transact(() => {
+        const p = new Y.XmlElement("paragraph");
+        p.setAttribute("id", "b-m");
+        const tx = new Y.XmlText();
+        tx.insert(0, "Cargo note.", {
+          proposalInsert: { id: "prop-m", request: "req-v177-m" },
+        });
+        p.insert(0, [tx]);
+        multiClient.blocks.insert(0, [p]);
+        recordProposalRequest(multiClient.doc, "req-v177-m", {
+          source: "outside-agent",
+          agent: "Claude Code",
+          pairingId: "p-177",
+          createdAt: t3,
+        });
+      });
+      await multiClient.settled();
+    } finally {
+      await core1.close();
+    }
+
+    // Restart after upgrade + Accept: verify every rule.
+    const core2 = startCore(dataDir, { ownAi: run.adapter, agents: await agentsAdapter(dataDir) });
+    try {
+      // 1. Two conversations on the same AI connection: neither claims 2 waiting (no count at all).
+      const convOneTurns = await core2.noteConversation("conv-one");
+      const convTwoTurns = await core2.noteConversation("conv-two");
+      expect(convOneTurns[0]?.noteChanges).toEqual([
+        expect.objectContaining({
+          mindId: "m-other-pending",
+          title: "Ferry timetable",
+          changed: 0,
+          added: 0,
+          removed: 0,
+          tablesAdded: 0,
+          tablesRemoved: 0,
+          waiting: 0,
+          requests: [],
+        }),
+      ]);
+      expect(convTwoTurns[0]?.noteChanges).toEqual([
+        expect.objectContaining({
+          mindId: "m-other-pending",
+          title: "Ferry timetable",
+          changed: 0,
+          added: 0,
+          removed: 0,
+          tablesAdded: 0,
+          tablesRemoved: 0,
+          waiting: 0,
+          requests: [],
+        }),
+      ]);
+
+      // 2. Accepted and rejected v177 proposals both keep their card on restart (name and Open, no count).
+      const convAccTurns = await core2.noteConversation("conv-acc");
+      expect(convAccTurns[0]?.noteChanges).toEqual([
+        expect.objectContaining({
+          mindId: "m-other-accepted",
+          title: "Berth schedule",
+          changed: 0,
+          added: 0,
+          removed: 0,
+          tablesAdded: 0,
+          tablesRemoved: 0,
+          waiting: 0,
+          requests: [],
+        }),
+      ]);
+      const convRejTurns = await core2.noteConversation("conv-rej");
+      expect(convRejTurns[0]?.noteChanges).toEqual([
+        expect.objectContaining({
+          mindId: "m-other-rejected",
+          title: "Tide chart",
+          changed: 0,
+          added: 0,
+          removed: 0,
+          tablesAdded: 0,
+          tablesRemoved: 0,
+          waiting: 0,
+          requests: [],
+        }),
+      ]);
+
+      // 3. Multi-turn v177 conversation has no turn_id on own_ai_conversation_notes -> no card at all.
+      const convMultiTurns = await core2.noteConversation("conv-multi");
+      expect(convMultiTurns).toHaveLength(2);
+      expect(convMultiTurns[0]?.noteChanges).toBeUndefined();
+      expect(convMultiTurns[1]?.noteChanges).toBeUndefined();
+
+      // Same check through noteTurnsForMind (partial slice of turns): multi-turn still gets no card.
+      const byMind = await core2.noteTurnsForMind("m-ask");
+      expect(byMind.find((each) => each.id === "turn-m1")?.noteChanges).toBeUndefined();
+      expect(byMind.find((each) => each.id === "turn-m2")?.noteChanges).toBeUndefined();
+      expect(byMind.find((each) => each.id === "turn-acc")?.noteChanges?.[0]).toMatchObject({
+        mindId: "m-other-accepted",
+        title: "Berth schedule",
+        changed: 0,
+        waiting: 0,
+        requests: [],
+      });
+    } finally {
+      await core2.close();
+    }
+  });
+
+  // protects=when the AI edits a Note and restores it to zero net change before finishing, both the live finished event and the reloaded turn keep the card with zero counts (so the UI shows the Note's name and Open) without falsely counting accepted proposals on reload; fails_when=finishNoteChanges drops the zero-net card or reload counts the applied-then-restored request as accepted
+  it("keeps a zero-net Note card live and across reload when a draft is restored before finishing", async () => {
+    let targetMindId = "";
+    const run = runner(async (agent) => {
+      await rewrite(agent, targetMindId, [[FARES, "Temporary draft text."]]);
+      await rewrite(agent, targetMindId, [["Temporary draft text.", FARES]]);
+      return { kind: "finished", reply: "Restored the paragraph as it was." };
+    });
+    const { core, mindId, claude, ended } = await written(run.adapter);
+    targetMindId = mindId;
+
+    const liveEnds: NoteTurnEvent[] = [];
+    core.on("agents.noteTurn", (event) => {
+      if (event.state !== "working") liveEnds.push(event);
+    });
+
+    const convId = convOf(
+      await core.askInNote({
+        mindId,
+        words: "draft then restore",
+        pairingId: claude.pairing.id,
+        conversationId: null,
+      }),
+    );
+    await ended(1);
+
+    const liveEnd = liveEnds[0];
+    expect(liveEnd?.noteChanges).toHaveLength(1);
+    expect(liveEnd?.noteChanges?.[0]).toMatchObject({
+      mindId,
+      changed: 0,
+      added: 0,
+      removed: 0,
+      tablesAdded: 0,
+      tablesRemoved: 0,
+      waiting: 0,
+      waitingRequests: [],
+    });
+
+    const reloaded = (await core.noteConversation(convId))[0];
+    expect(reloaded?.changedCount).toBe(0);
+    expect(reloaded?.noteChanges).toHaveLength(1);
+    expect(reloaded?.noteChanges?.[0]).toMatchObject({
+      mindId,
+      changed: 0,
+      added: 0,
+      removed: 0,
+      tablesAdded: 0,
+      tablesRemoved: 0,
+      waiting: 0,
+      waitingRequests: [],
+    });
+    expect(reloaded?.noteChanges?.[0]?.accepted).toBeUndefined();
   });
 
   // protects=a database written by main's pre-#3731 schema (migration 167, one conversation per Note) upgrades cleanly with zero data loss: deleted turns stay scrubbed, untitled Notes use auto_title, #3765 new_after/anew boundaries split into separate conversations, every pre-upgrade conversation appears in History with its Note, latestNoteConversation finds it, and continuing across another Note resumes the session (#3731); fails_when=deleted turns regain Note titles, new_after turns stay merged, untitled Notes get empty titles, or continuing across another Note fails

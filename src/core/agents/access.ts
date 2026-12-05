@@ -2401,18 +2401,42 @@ function askedChangeApplies(
 interface ChangeCounts {
   changed: number;
   added: number;
+  removed: number;
   tables: number;
+  tablesRemoved: number;
 }
 
-const NONE_COUNTED: ChangeCounts = { changed: 0, added: 0, tables: 0 };
+const NONE_COUNTED: ChangeCounts = {
+  changed: 0,
+  added: 0,
+  removed: 0,
+  tables: 0,
+  tablesRemoved: 0,
+};
 
-/** A change's paragraphs as the line that says what it did counts them: added whole, or changed. */
+/** Every non-table paragraph/heading change removes whole Blocks and adds or edits none. */
+function removesOnlyParagraphs(kinds: readonly ChangeKind[]): boolean {
+  let removed = false;
+  for (const kind of kinds) {
+    if (kind === "table-added" || kind === "table-removed" || kind === "kept") continue;
+    if (kind === "removed" || kind === "title-removed") removed = true;
+    else return false;
+  }
+  return removed;
+}
+
+/** A change's paragraphs and tables as the line and Note card count them. */
 function countsOf(kinds: readonly ChangeKind[]): ChangeCounts {
-  const added = addsOnly(kinds) ? countChanged(kinds) : 0;
+  const total = countChanged(kinds);
+  const added = addsOnly(kinds) ? total : 0;
+  const tablesAdded = kinds.filter((kind) => kind === "table-added").length;
+  const tablesRemoved = kinds.filter((kind) => kind === "table-removed").length;
   return {
-    changed: added > 0 ? 0 : countChanged(kinds),
+    changed: added > 0 ? 0 : total,
     added,
-    tables: kinds.filter((kind) => kind === "table-added").length,
+    removed: removesOnlyParagraphs(kinds) ? total : 0,
+    tables: tablesAdded + tablesRemoved,
+    tablesRemoved,
   };
 }
 
@@ -2423,7 +2447,9 @@ function countedBy(blocks: Y.XmlFragment, requests: Iterable<string>): ChangeCou
     const each = countsOf(changeKinds(blocks, (ref) => ref.request === request));
     total.changed += each.changed;
     total.added += each.added;
+    total.removed += each.removed;
     total.tables += each.tables;
+    total.tablesRemoved += each.tablesRemoved;
   }
   return total;
 }
@@ -2655,6 +2681,12 @@ interface Done<T> {
   readBatch?: NoteReadBatch;
   /** `check_mind_yourself` found no unchecked sentences left to judge. */
   nothingLeft?: true;
+  /** Proposal request id, counts, and touched Block ids of a `propose_changes` call, for Note cards and Open. */
+  changeRequest?: string;
+  heldRequests?: { request: string; count: number }[];
+  changeCounts?: ChangeCounts;
+  changeFilled?: true;
+  blockIds?: string[];
   /** The bound its result is fitted to, when not the connection's own: a part's (#3970). */
   bound?: ResultBound;
   checkReport?: CheckReportUsage;
@@ -3386,6 +3418,11 @@ export function createAgentAccess(
       handed?: AgentHandedFileInfo,
       readBatch?: NoteReadBatch,
       nothingLeft?: true,
+      changeRequest?: string,
+      heldRequests?: { request: string; count: number }[],
+      changeCounts?: ChangeCounts,
+      changeFilled?: true,
+      blockIds?: string[],
     ) => {
       const activity = {
         pairingId,
@@ -3411,6 +3448,11 @@ export function createAgentAccess(
         ...(handed && { handed }),
         ...(readBatch && { readBatch }),
         ...(nothingLeft && { nothingLeft }),
+        ...(changeRequest && { changeRequest }),
+        ...(heldRequests && heldRequests.length > 0 && { heldRequests }),
+        ...(changeCounts && { changeCounts }),
+        ...(changeFilled && { changeFilled }),
+        ...(blockIds && blockIds.length > 0 && { blockIds }),
       };
       if (hears) hears.called(heard);
       else if (grant?.kind === "conversation" || grant?.kind === "check") grant.called?.(heard);
@@ -3506,6 +3548,11 @@ export function createAgentAccess(
         done.handed,
         done.readBatch,
         done.nothingLeft,
+        done.changeRequest,
+        done.heldRequests,
+        done.changeCounts,
+        done.changeFilled,
+        done.blockIds,
       );
       return bounded;
     } catch (error) {
@@ -12916,7 +12963,9 @@ export function createAgentAccess(
             ? {
                 changed: after.changed - before.changed,
                 added: after.added - before.added,
+                removed: after.removed - before.removed,
                 tables: after.tables - before.tables,
+                tablesRemoved: after.tablesRemoved - before.tablesRemoved,
               }
             : null;
           // Applied in the Note once the request ends, as the window that asked decides it then:
@@ -12930,14 +12979,46 @@ export function createAgentAccess(
                   : null
               : null;
           // The request's earlier changes here, told they applied, now wait with this one.
-          const earlier =
+          const earlierPending =
             holds === null
-              ? 0
-              : waitingChanges(
-                  blocks,
+              ? []
+              : pendingProposals(blocks).filter(
                   (each) => each.request !== request && requestOwn.has(each.request),
                 );
+          const earlier = earlierPending.length;
+          const heldCounts = new Map<string, number>();
+          for (const each of earlierPending) {
+            heldCounts.set(each.request, (heldCounts.get(each.request) ?? 0) + 1);
+          }
+          const heldRequests = [...heldCounts.entries()].map(([heldRequest, count]) => ({
+            request: heldRequest,
+            count,
+          }));
           const left = leftAs(blocks);
+          const emptyNote = note.paragraphs.every((paragraph) => paragraph.name === "¶0");
+          const firstRemovedAt = placed.reduce(
+            (earliest, change) =>
+              change.kind === "remove" ? Math.min(earliest, change.at) : earliest,
+            Number.POSITIVE_INFINITY,
+          );
+          const survivingIds = new Set(
+            left.now.paragraphs
+              .filter((paragraph) => paragraph.yours !== "removed" && !paragraph.gone)
+              .map((paragraph) => paragraph.blockId),
+          );
+          const removalNeighbors: string[] = [];
+          if (Number.isFinite(firstRemovedAt)) {
+            const afterRemoval = note.paragraphs
+              .slice(firstRemovedAt + 1)
+              .find((paragraph) => survivingIds.has(paragraph.blockId))?.blockId;
+            const beforeRemoval = note.paragraphs
+              .slice(0, firstRemovedAt)
+              .reverse()
+              .find((paragraph) => survivingIds.has(paragraph.blockId))?.blockId;
+            if (afterRemoval) removalNeighbors.push(afterRemoval);
+            if (beforeRemoval && beforeRemoval !== afterRemoval)
+              removalNeighbors.push(beforeRemoval);
+          }
           return {
             ...proposed,
             kinds,
@@ -12949,6 +13030,8 @@ export function createAgentAccess(
             prevMovedFrom,
             placedAtEndFromRead,
             placedAfterAccepted,
+            emptyNote,
+            removalNeighbors,
             beforeLastParagraph: note.paragraphs.at(-1)?.name ?? null,
             beforeIds: new Set(note.paragraphs.map((paragraph) => paragraph.blockId)),
             rewrittenIds: new Set(
@@ -12959,6 +13042,7 @@ export function createAgentAccess(
             moved,
             holds,
             earlier,
+            heldRequests,
             adds: changeEndOf(placed, note),
             ...left,
             takenOut: takenOutBeyond(
@@ -12986,8 +13070,12 @@ export function createAgentAccess(
               written = staged;
               appliedNow = true;
             } else {
-              const summary = staged.summary ?? {
-                ...countsOf(staged.kinds),
+              const fallback = countsOf(staged.kinds);
+              const summary: ProposalSummary = staged.summary ?? {
+                changed: fallback.changed,
+                added: fallback.added,
+                tables: fallback.tables,
+                ...(fallback.tablesRemoved > 0 && { tablesRemoved: true as const }),
                 firstBlockId: null,
               };
               let editorOutcome: Awaited<ReturnType<OpenNoteEditor["acceptInEditor"]>>;
@@ -13090,6 +13178,14 @@ export function createAgentAccess(
         // What the agent is told applied: at once, or this run's own at the foot it was asked from.
         const applied = appliedNow || (askedHere && written.holds === null);
         const writtenInfo = writtenByChange(written.beforeIds, written.rewrittenIds, written.now);
+        const blockIds = [
+          ...new Set([
+            ...(written.summary?.firstBlockId ? [written.summary.firstBlockId] : []),
+            ...writtenInfo.blockIds,
+            ...written.removalNeighbors,
+          ]),
+        ];
+        const callCounts = written.moved ?? countsOf(written.kinds);
         const wroteStretch =
           writtenInfo.names.length > 0 ? paragraphStretches(writtenInfo.names, t) : null;
         const outline =
@@ -13149,8 +13245,10 @@ export function createAgentAccess(
             hears.asked({
               mindId: mind.id,
               request,
-              ...(written.moved ?? countsOf(written.kinds)),
+              ...callCounts,
               ...(ownFront && { own: true as const }),
+              ...(written.emptyNote && { filled: true as const }),
+              ...(blockIds.length > 0 && { blockIds }),
             });
           } catch (error) {
             reportHookError("hears.asked", mind.id, pairing, error);
@@ -13158,8 +13256,12 @@ export function createAgentAccess(
         }
         if (appliedNow && (step !== null || appliedInEditor)) {
           if (fromFixAsk) deps.onFixAskLanded?.(request);
-          const summary = written.summary ?? {
-            ...countsOf(written.kinds),
+          const fallback = countsOf(written.kinds);
+          const summary: ProposalSummary = written.summary ?? {
+            changed: fallback.changed,
+            added: fallback.added,
+            tables: fallback.tables,
+            ...(fallback.tablesRemoved > 0 && { tablesRemoved: true as const }),
             firstBlockId: null,
           };
           try {
@@ -13302,6 +13404,15 @@ export function createAgentAccess(
           ),
           // An activity row of changes that applied at once counts none waiting: null says so.
           count: applied ? null : written.waiting,
+          ...(written.kinds.length > 0 && {
+            changeRequest: request,
+            ...(written.heldRequests.length > 0 && { heldRequests: written.heldRequests }),
+            ...(applied && {
+              changeCounts: callCounts,
+              ...(written.emptyNote && { changeFilled: true as const }),
+            }),
+            ...(blockIds.length > 0 && { blockIds }),
+          }),
           documentIds: [
             ...[...tokens.values()].flatMap((each) =>
               each.cited ? [each.cited.minted.documentId] : [],
