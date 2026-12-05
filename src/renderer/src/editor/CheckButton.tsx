@@ -84,6 +84,7 @@ export function CheckButton({
       data-testid={place === "strip" ? "note-check-place" : "note-check-line"}
       data-place={place}
       data-running={view.kind === "checking" ? "" : undefined}
+      data-held={held === null ? undefined : ""}
       style={held === null ? undefined : ({ "--note-check-held": `${held}px` } as CSSProperties)}
     >
       <button

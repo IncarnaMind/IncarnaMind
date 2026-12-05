@@ -63,10 +63,11 @@ function nameBoxOf(tab: HTMLElement): { left: number; right: number } | null {
  * A strip too full for its tabs makes room in steps, each only while the one before isn't
  * enough, and takes them back in reverse when the room returns (`data-fit` in styles.css):
  * Export's label alone, then the split button leaving, then tabs hidden at the strip's ends and
- * the shown tab narrowed to its least width. The controls are fitted with the Check holding the
- * room it will have when it runs, so a press moves nothing to its right (#3765). Short even of
- * that, the Note's Check gives up its word, keeping its mark and number (`data-check-compact`,
- * #3794); short still, the strip is
+ * the shown tab narrowed to its least width. The controls' steps are measured with the Check
+ * holding the room it will have when it runs, so a press moves nothing to its right (#3765).
+ * The tabs are cut to that room only while a run is on or its room is held: beside a resting
+ * Check they take what it leaves (#3957). Short even of those steps, the Note's Check gives up its
+ * word, keeping its mark and number (`data-check-compact`, #3794); short still, the strip is
  * tight (`data-tight`): Export, which the ⋯ menu holds, and the conversation's button, which the
  * Note's input holds, leave it, and only then the shown tab goes under its least width down to
  * its icon and ✕. Short even of those, the Note's other controls give up their room, and then the
@@ -167,7 +168,7 @@ export function useTabStripFit(
         let tight = short();
         // The room a run's words took, held after it ends until the User types so nothing moves,
         // never costs the row a control: short of it, it is given back first (#3794).
-        if (tight && controls?.querySelector(".note-check[style]:not([data-running])")) {
+        if (tight && controls?.querySelector(".note-check[data-held]:not([data-running])")) {
           band.dataset.checkUnheld = "";
           tight = short();
         }
@@ -179,8 +180,11 @@ export function useTabStripFit(
           tight = short();
         }
         if (tight) band.dataset.tight = "";
-        // Fit the tabs to what the Check actually takes, so its idle room can show a whole tab (#3957).
-        else controls?.style.removeProperty("--note-check-reserve");
+        // A run's words widen as it counts, so only a resting Check lends its running room to the
+        // tabs: they never move under a run with no input (#2519).
+        else if (!controls?.querySelector(".note-check:is([data-running], [data-held])")) {
+          controls?.style.removeProperty("--note-check-reserve");
+        }
         // The Check's whole box with its margins, rounded up, so none of it is cut while the
         // Note's other controls give up theirs.
         const checkRoom = () => {
@@ -226,6 +230,8 @@ export function useTabStripFit(
           element.style.setProperty("--tab-run", `${result.run}px`);
           element.style.setProperty("--tab-run-gap", `${result.gap}px`);
         }
+        // Tight, the Note's controls are cut to the room they were measured in, the Check's included.
+        if (!tight) controls?.style.removeProperty("--note-check-reserve");
         return {
           result,
           hiding: result.run === null ? 0 : tabs.length - (result.last - result.first + 1),
@@ -325,7 +331,8 @@ export function useTabStripFit(
         subtree: true,
         characterData: true,
         attributes: true,
-        attributeFilter: ["data-words"],
+        // A held room given back may change no size or words, yet the tabs may take it again.
+        attributeFilter: ["data-words", "data-held"],
       });
     }
     for (const tab of element.querySelectorAll(':scope > [role="tab"]')) resized.observe(tab);

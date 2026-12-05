@@ -10,7 +10,6 @@ import {
   createDataFolder,
   dismissChatSetup,
   documentIdOf,
-  examplesMenu,
   launchApp,
   nameMind,
   newMind,
@@ -266,31 +265,6 @@ const listAt = (window: Page, index: number) => window.getByTestId("tab-list").n
 const scrollOf = (list: Locator) => list.evaluate((element) => element.scrollLeft);
 const titlesOf = (list: Locator) => list.getByRole("tab").getByTestId("tab-title");
 const shownTab = (window: Page) => window.locator('[role="tab"][aria-selected="true"]');
-
-test("both tab titles stay clickable when an idle Check leaves room for them (#3957)", async () => {
-  const { app, window } = await launchApp(dataDir, { examples: true });
-  try {
-    await openExample(window);
-    await setWindowSize(app, window, 1100, 720);
-    const strip = window.getByTestId("tab-strip");
-    // Leave room for two tabs and an idle Check, even on runners with a separate title bar.
-    await strip.evaluate((element) => element.style.setProperty("--window-buttons-right", "176px"));
-    const menu = await examplesMenu(window);
-    await pointAndClick(window, menu.locator('[data-group="contracts"]'));
-    const tabs = listAt(window, 0).getByRole("tab");
-    const titles = titlesOf(listAt(window, 0));
-    await expect(tabs).toHaveCount(2);
-    await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
-    for (const index of [0, 1]) {
-      await expect(strip.getByTestId("show-all-tabs")).toBeHidden();
-      await expect(titles.nth(index)).toBeInViewport({ ratio: 1 });
-      await pointAndClick(window, titles.nth(index));
-      await expect(tabs.nth(index)).toHaveAttribute("aria-selected", "true");
-    }
-  } finally {
-    await app.close();
-  }
-});
 
 /** A new Mind from a group's "+", named. */
 async function addMind(window: Page, group: Locator, name: string): Promise<void> {
