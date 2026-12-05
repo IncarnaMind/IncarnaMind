@@ -128,11 +128,13 @@ for (const language of ["en", "zh-CN"] as const) {
     const editor = window.getByTestId("mind-editor");
     await pointAndClick(window, editor);
 
-    // "/" finds the table by its name, and inserts a heading row over two rows, three columns wide.
+    // "/" finds the table by its name and opens Word's grid picker; Enter inserts the default 3 × 3 table.
     await window.keyboard.type(words.slash);
     const item = window.getByTestId("slash-item-table");
     await expect(item).toHaveAttribute("aria-selected", "true");
     await expect(item).toContainText(words.table);
+    await window.keyboard.press("Enter");
+    await expect(window.getByTestId("table-grid-picker")).toBeVisible();
     await window.keyboard.press("Enter");
     const table = editor.locator("table");
     await expect(table.locator("tr")).toHaveCount(3);
@@ -303,6 +305,8 @@ for (const language of ["en", "zh-CN"] as const) {
     const editor = window.getByTestId("mind-editor");
     await pointAndClick(window, editor);
     await window.keyboard.type(words.slash);
+    await window.keyboard.press("Enter");
+    await expect(window.getByTestId("table-grid-picker")).toBeVisible();
     await window.keyboard.press("Enter");
     const table = editor.locator("table");
     await expect(table.locator("tr")).toHaveCount(3);
