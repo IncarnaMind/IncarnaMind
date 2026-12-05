@@ -424,8 +424,12 @@ for (const language of ["en", "zh-CN"] as const) {
     const { app, window } = await launchApp(dataDir, { fakeChat: true });
     try {
       await setWindowSize(app, window, 1600, 900);
+      // Another Note in the group, whose tab the strip can hide.
+      await newMind(window);
+      await nameMind(window, "Harbour log");
       await noteToCheck(window, language);
       const { strip, settled, started, stopped, typed, take } = runSteps(app, window, language);
+      await expect(strip.getByTestId("mind-tab")).toHaveCount(2);
       await motionSettled(window);
 
       // The most room that can be taken from the row with every tab still whole at rest.
