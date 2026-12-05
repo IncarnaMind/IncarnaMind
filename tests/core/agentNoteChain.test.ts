@@ -5869,4 +5869,388 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     const edgeTail = await readNamed(agent, mEdge.id, { from: "¶3", to: "¶3" });
     expect(edgeTail.markdown).toBe("¶3 Tail.");
   }, 120_000);
+
+  // protects=writing into an untitled or titled empty Note lands directly with ¶0+ without read_mind or version and chains into follow-up calls; fails_when=first write into an empty Note still requires a prior read_mind or breaks chaining
+  it("writes directly into untitled and titled empty Notes without reading first and chains cleanly", async () => {
+    const { core, folder, agent } = await setup();
+
+    // 1. Untitled empty Note ([heading(""), note("")]): omit version, land with ¶0+, then chain with ¶+ and rewrite ¶0.
+    const untitled = await core.createMind({ folderId: folder.id });
+    const untitledClient = await connectToMind(core, untitled.id);
+    writeMind(untitledClient, [heading(1, ""), note("")]);
+    await untitledClient.settled();
+
+    const first = structured<Proposed>(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: untitled.id,
+          changes: [{ paragraph: "¶0+", text: "# Coast Brief\n\nOpening paragraph." }],
+        },
+      }),
+    );
+    expect(first.status).toBe("applied");
+    expect(first.version).toBeTruthy();
+    expect(first.wrote).toBe("¶0 to ¶1");
+    expect(first.lastParagraph).toBe("¶1");
+
+    const chained = structured<Proposed>(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: untitled.id,
+          version: first.version,
+          changes: [{ paragraph: "¶+", text: "Second paragraph." }],
+        },
+      }),
+    );
+    expect(chained.status).toBe("applied");
+    expect(chained.wrote).toBe("¶2");
+
+    const rewroteOwnTitle = structured<Proposed>(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: untitled.id,
+          version: chained.version,
+          changes: [{ paragraph: "¶0", text: "# Coast Brief Revised" }],
+        },
+      }),
+    );
+    expect(rewroteOwnTitle.status).toBe("applied");
+    await untitledClient.settled();
+    expect(lines(readMind(untitledClient).toJSON() as JSONContent)).toEqual([
+      "Coast Brief Revised",
+      "Opening paragraph.",
+      "Second paragraph.",
+    ]);
+
+    // 2. Untitled empty Note ([note("")]): multi-change add (¶0+ then ¶+) without version.
+    const blank = await core.createMind({ folderId: folder.id });
+    const blankClient = await connectToMind(core, blank.id);
+    writeMind(blankClient, [note("")]);
+    await blankClient.settled();
+
+    const multi = structured<Proposed>(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: blank.id,
+          changes: [
+            { paragraph: "¶0+", text: "First line." },
+            { paragraph: "¶+", text: "Second line." },
+          ],
+        },
+      }),
+    );
+    expect(multi.status).toBe("applied");
+    await blankClient.settled();
+    expect(lines(readMind(blankClient).toJSON() as JSONContent)).toEqual([
+      "First line.",
+      "Second line.",
+    ]);
+
+    // 3. Titled empty Note ([heading("Q3 Review"), note("")]): preserve title ¶0, insert body at ¶1,
+    //    chain ¶+ at ¶2, and still refuse rewriting unread User title ¶0 without reading first.
+    const titled = await core.createMind({ folderId: folder.id, title: "Q3 Review" });
+    const titledClient = await connectToMind(core, titled.id);
+    writeMind(titledClient, [heading(1, "Q3 Review"), note("")]);
+    await titledClient.settled();
+
+    const titledFirst = structured<Proposed>(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: titled.id,
+          changes: [{ paragraph: "¶0+", text: "First body paragraph." }],
+        },
+      }),
+    );
+    expect(titledFirst.status).toBe("applied");
+    expect(titledFirst.wrote).toBe("¶1");
+    expect(titledFirst.lastParagraph).toBe("¶1");
+
+    const titledSecond = structured<Proposed>(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: titled.id,
+          version: titledFirst.version,
+          changes: [{ paragraph: "¶+", text: "Second body paragraph." }],
+        },
+      }),
+    );
+    expect(titledSecond.status).toBe("applied");
+    expect(titledSecond.wrote).toBe("¶2");
+
+    const unreadTitleRefusal = refusal(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: titled.id,
+          version: titledSecond.version,
+          changes: [{ paragraph: "¶0", text: "# Overwritten Title" }],
+        },
+      }),
+    );
+    expect(unreadTitleRefusal).toContain("¶0");
+
+    await titledClient.settled();
+    const titledLines = lines(readMind(titledClient).toJSON() as JSONContent).filter(
+      (line) => line !== "",
+    );
+    expect(titledLines).toEqual(["Q3 Review", "First body paragraph.", "Second body paragraph."]);
+
+    // 4. Heading-only titled empty Note ([heading("Heading Only")]) with explicit empty version and ¶end+.
+    const headingOnly = await core.createMind({ folderId: folder.id, title: "Heading Only" });
+    const headingOnlyClient = await connectToMind(core, headingOnly.id);
+    writeMind(headingOnlyClient, [heading(1, "Heading Only")]);
+    await headingOnlyClient.settled();
+
+    const addedEnd = structured<Proposed>(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: headingOnly.id,
+          version: "",
+          changes: [{ paragraph: "¶end+", text: "Added under heading." }],
+        },
+      }),
+    );
+    expect(addedEnd.status).toBe("applied");
+    await headingOnlyClient.settled();
+    expect(lines(readMind(headingOnlyClient).toJSON() as JSONContent)).toEqual([
+      "Heading Only",
+      "Added under heading.",
+    ]);
+  }, 120_000);
+
+  // protects=versionless propose_changes write-time guard refuses non-empty Notes (prose, non-prose blocks, waiting proposals, second writes), non-add changes, and write-time races; fails_when=omitting version writes into a non-empty Note or mutates existing blocks
+  it("refuses versionless propose_changes on non-empty Notes, waiting proposals, non-add changes, and write-time races", async () => {
+    const { core, folder, agent } = await setup();
+
+    // 1. Body text present -> refused with versionNotEmpty (EN and zh-CN).
+    const withBody = await core.createMind({ folderId: folder.id, title: "Q3 Review" });
+    const bodyClient = await connectToMind(core, withBody.id);
+    writeMind(bodyClient, [heading(1, "Q3 Review"), note("Existing paragraph.")]);
+    await bodyClient.settled();
+
+    const enRefusal = refusal(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: withBody.id,
+          changes: [{ paragraph: "¶0+", text: "Should not land." }],
+        },
+      }),
+    );
+    expect(enRefusal).toBe(translate("en", "agents.propose.versionNotEmpty"));
+
+    await core.updateSettings({ user: { language: "zh-CN" } });
+    const zhRefusal = refusal(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: withBody.id,
+          changes: [{ paragraph: "¶0+", text: "不应写入。" }],
+        },
+      }),
+    );
+    expect(zhRefusal).toBe(translate("zh-CN", "agents.propose.versionNotEmpty"));
+    await core.updateSettings({ user: { language: "en" } });
+
+    // 2. Non-prose block only (codeBlock, horizontalRule) -> NOT empty, refused.
+    const withCode = await core.createMind({ folderId: folder.id });
+    const codeClient = await connectToMind(core, withCode.id);
+    writeMind(codeClient, [
+      {
+        type: "codeBlock",
+        attrs: { id: "guard-code-1", language: "ts" },
+        content: [{ type: "text", text: "export const n = 1;" }],
+      },
+    ]);
+    await codeClient.settled();
+    expect(
+      refusal(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: withCode.id,
+            changes: [{ paragraph: "¶0+", text: "Must not land." }],
+          },
+        }),
+      ),
+    ).toBe(translate("en", "agents.propose.versionNotEmpty"));
+
+    const withRule = await core.createMind({ folderId: folder.id });
+    const ruleClient = await connectToMind(core, withRule.id);
+    writeMind(ruleClient, [{ type: "horizontalRule", attrs: { id: "guard-rule-1" } }]);
+    await ruleClient.settled();
+    expect(
+      refusal(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: withRule.id,
+            changes: [{ paragraph: "¶0+", text: "Must not land." }],
+          },
+        }),
+      ),
+    ).toBe(translate("en", "agents.propose.versionNotEmpty"));
+
+    // 3. Non-add changes or named anchors (¶0, ¶1, remove, ¶1+) without version -> refused with agents.propose.version.
+    const empty = await core.createMind({ folderId: folder.id, title: "Empty Titled" });
+    const emptyClient = await connectToMind(core, empty.id);
+    writeMind(emptyClient, [heading(1, "Empty Titled"), note("")]);
+    await emptyClient.settled();
+
+    for (const badChanges of [
+      [{ paragraph: "¶0", text: "# Renamed" }],
+      [{ paragraph: "¶1", text: "Rewrite" }],
+      [{ paragraph: "¶0", remove: true }],
+      [{ paragraph: "¶1+", text: "After ¶1" }],
+      [
+        { paragraph: "¶0+", text: "Add" },
+        { paragraph: "¶0", text: "# Renamed" },
+      ],
+    ]) {
+      expect(
+        refusal(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: { mindId: empty.id, changes: badChanges },
+          }),
+        ),
+      ).toBe(translate("en", "agents.propose.version"));
+    }
+
+    // 4. Second write omitting version after first write succeeded -> refused as non-empty.
+    const first = structured<Proposed>(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: empty.id,
+          changes: [{ paragraph: "¶0+", text: "First write." }],
+        },
+      }),
+    );
+    expect(first.status).toBe("applied");
+    expect(
+      refusal(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: empty.id,
+            changes: [{ paragraph: "¶0+", text: "Second write without version." }],
+          },
+        }),
+      ),
+    ).toBe(translate("en", "agents.propose.versionNotEmpty"));
+
+    // 5. Waiting proposal in an otherwise empty Note -> refused as non-empty.
+    const doc = new Y.Doc();
+    const fragment = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const versions = new Map<string, ToldVersionsState>();
+    let ids = 0;
+    const nextId = () => `guard-${++ids}`;
+    const emptyP = new Y.XmlElement("paragraph");
+    emptyP.setAttribute(BLOCK_ID_ATTRIBUTE, nextId());
+    fragment.push([emptyP]);
+    const mind = {
+      id: "m-guard",
+      title: "",
+      autoTitle: "",
+      folderId: "coast",
+      kind: "note" as const,
+      createdAt: "2026-11-01T00:00:00.000Z",
+      updatedAt: "2026-11-01T00:00:00.000Z",
+    };
+    const sharedDeps: Partial<AgentAccessDeps> = {
+      minds: () => [mind],
+      mindBlocks: (_id, look) => look(fragment),
+      editMind: (_id, change) => change(fragment),
+      editOwnMind: (_id, change) => ({ value: change(fragment), step: nextId() }),
+      admit: () => ({
+        id: "pairing",
+        name: "PrimaryAI",
+        folderIds: ["coast"],
+        createdAt: "2026-11-01T00:00:00.000Z",
+        propose: true,
+      }),
+      reachOf: () => ({
+        id: "pairing",
+        name: "PrimaryAI",
+        folderIds: ["coast"],
+        createdAt: "2026-11-01T00:00:00.000Z",
+        propose: true,
+      }),
+      versions,
+      newId: nextId,
+    };
+    const waitingAgent = accessAnswering({ asked: false, reason: "not-ready" }, sharedDeps, {
+      kind: "conversation",
+      tools: ["read_mind", "propose_changes"],
+      front: { mindId: "other-note", words: "edit", selection: null, folder: "coast" },
+    });
+    const stagedWaiting = await waitingAgent.proposeChanges({
+      mindId: mind.id,
+      changes: [{ paragraph: "¶0+", text: "Waiting change." }],
+    });
+    expect(stagedWaiting.status).toBe("waiting");
+    expect(pendingProposals(fragment).length).toBeGreaterThan(0);
+
+    await expect(
+      waitingAgent.proposeChanges({
+        mindId: mind.id,
+        changes: [{ paragraph: "¶0+", text: "Second versionless write while waiting." }],
+      }),
+    ).rejects.toThrow(translate("en", "agents.propose.versionNotEmpty"));
+    doc.destroy();
+
+    // 6. Write-time race: Note is empty when proposeChanges starts, User writes during prepareWrite,
+    //    atomic guard inside editMind refuses and leaves User text intact.
+    const raceDoc = new Y.Doc();
+    const raceFragment = raceDoc.getXmlFragment(MIND_CONTENT_FIELD);
+    const raceEmpty = new Y.XmlElement("paragraph");
+    raceEmpty.setAttribute(BLOCK_ID_ATTRIBUTE, "race-empty");
+    raceFragment.push([raceEmpty]);
+    const raceAgent = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        ...sharedDeps,
+        mindBlocks: (_id, look) => look(raceFragment),
+        editMind: (_id, change) => change(raceFragment),
+        editOwnMind: (_id, change) => ({ value: change(raceFragment), step: nextId() }),
+        versions: new Map(),
+        openNoteEditor: {
+          prepareWrite: async () => {
+            raceDoc.transact(() => {
+              const userP = new Y.XmlElement("paragraph");
+              userP.setAttribute(BLOCK_ID_ATTRIBUTE, "user-race");
+              userP.insert(0, [new Y.XmlText("User typed this right before write.")]);
+              raceFragment.push([userP]);
+            });
+            return { open: true, busy: false, token: "race-tok" };
+          },
+          acceptInEditor: async () => "applied",
+        },
+      },
+    );
+    await expect(
+      raceAgent.proposeChanges({
+        mindId: mind.id,
+        changes: [{ paragraph: "¶0+", text: "Must be refused by write-time guard." }],
+      }),
+    ).rejects.toMatchObject({
+      problem: "changed",
+      message: translate("en", "agents.propose.versionNotEmpty"),
+    });
+    const afterRaceText = raceFragment
+      .toArray()
+      .map((child) => (child instanceof Y.XmlElement ? child.toString() : ""))
+      .join("\n");
+    expect(afterRaceText).toContain("User typed this right before write.");
+    expect(afterRaceText).not.toContain("Must be refused by write-time guard.");
+    raceDoc.destroy();
+  }, 120_000);
 });

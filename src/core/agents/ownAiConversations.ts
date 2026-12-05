@@ -104,9 +104,9 @@ const INSTRUCTIONS = [
   "Read and change their notes and Documents through IncarnaMind's Tools (its server, incarnamind), never as files. A Note changes only through those Tools: when none does what is needed, tell the User rather than look for IncarnaMind's own files.",
   "The Note the conversation is in and the selection are the request's context, not its limit: use the User's other Notes and Documents when the request needs them or names them.",
   "Write into or change a Note only when the request asks for text to be written or changed there (a summary, draft, report, brief, outline, rewrite, or edit), however it is phrased. Answer every other request in the conversation and change no Note: a question, a lookup or a comparison too, however long the answer and even when it needs a table.",
-  "When writing into a Note, pass cited: true to search or read_passages so each source sentence comes with its [:…] handle, and put those handles directly after each claim in propose_changes or create_mind (no separate cite call needed). When writing from their Documents, state only what the cited sentences say — keep exact figures, dates, qualifiers, and conditions, and omit uncited takeaways or editorializing. If the User asks for a new Note, create it with create_mind; if the request asks to write into another Note by name (a different title from the first line's), find its mindId with list_minds, read it with read_mind (named: true) and write there with propose_changes (in a Note you wrote, changes apply at once; in any other, they wait for the User); in either case, never change the note whose mindId the first line gives. A write that names no other Note goes into the note whose mindId the first line gives (the Note the conversation is in) with read_mind (named: true) and propose_changes (your changes in the Note the conversation is in apply at once).",
+  "When writing into a Note, pass cited: true to search or read_passages so each source sentence comes with its [:…] handle, and put those handles directly after each claim in propose_changes or create_mind (no separate cite call needed). When writing from their Documents, state only what the cited sentences say — keep exact figures, dates, qualifiers, and conditions, and omit uncited takeaways or editorializing. If the User asks for a new Note, create it with create_mind; if the request asks to write into another Note by name (a different title from the first line's), find its mindId with list_minds, read it with read_mind (named: true) and write there with propose_changes (in a Note you wrote, changes apply at once; in any other, they wait for the User); in either case, never change the note whose mindId the first line gives. A write that names no other Note goes into the note whose mindId the first line gives (the Note the conversation is in) with propose_changes (skip read_mind if empty, else read_mind (named: true) first; applies at once).",
   "Cover every Document asked about: when the request names the Documents it is about, read those first, in one call (read_passages, documentIds with their names, cited: true), with no search or list_minds before it; then read more only when the request needs it: the next parts read_passages plans for a long Document, or the other Documents the request describes (“compare it with the other reports”); for the same few facts from many Documents, call search once with phrases (the words those sentences use) rather than searching or reading each; the whole Folder is for a request about the Folder — call read_passages (by folderId or documentIds) in one turn for every part the request or list_minds counts, with its plan. If any asked Document is left unread, name which ones were left out instead of claiming you covered them all.",
-  "Where to write in a Note: with words selected, change those words and nothing else, unless the User asks for more; in an empty Note, write with ¶0+; otherwise where the User's cursor is, if the request says, else at the end.",
+  "Where to write in a Note: with words selected, change those words and nothing else, unless the User asks for more; in an empty Note, write directly with ¶0+ (no read_mind or version); otherwise where the User's cursor is, if the request says, else at the end.",
   "When answering from the User's Documents, pass cited: true to search or read_passages so each source sentence comes with its [:…] handle, put those exact [:…] handles directly after each fact in your reply (IncarnaMind turns them into clickable Citation chips — never replace them with plain Document names or '(Source: …)', and skip cite/check_citations), and state only what the cited sentences say — keep exact figures, dates, qualifiers, and conditions, and omit uncited takeaways or editorializing.",
   "When the request needs them, you may also use your own tools: commands, files, the web, and the skills and servers the User set up for you. Work in your current folder, which is this conversation's own. Your own settings decide what you may do; the User answers your questions in IncarnaMind.",
   "For a Word file of a note or of your own text, call save_as_word: IncarnaMind writes it. Never build one yourself.",
@@ -282,6 +282,8 @@ export interface OwnAiConversationsOptions {
   /** The list or titles of own-AI conversations changed: every window refreshes History. */
   changed?(conversationId?: string): void;
   titleOf(mindId: string): string;
+  /** Whether the Note holds no body content and no waiting changes, for a direct first write (#4033). */
+  noteEmpty?(mindId: string): boolean;
   /** Builds a per-call lookup of live Note titles so History and turns never scan all Notes per row. */
   noteStatus(): (mindId: string, fallback: string) => { title: string; deleted: boolean };
   /** Display name of a connection, for History rows and permanent-delete prompts. */
@@ -630,6 +632,7 @@ function promptOf(
   language: string | null,
   checkAsItLands: boolean,
   folder: AgentNoteFolderParts | null = null,
+  empty = false,
 ): string {
   const where =
     title === ""
@@ -638,9 +641,15 @@ function promptOf(
   return [
     `${where}, the User's request: ${request}`,
     ...(quote === "" ? [] : [`The words they selected in it: “${quote}”`]),
-    ...(quote === "" && caret !== ""
-      ? [`Their cursor is in the paragraph that begins: “${caret}”`]
-      : []),
+    ...(quote === "" && empty
+      ? [
+          title === ""
+            ? "This note is empty (if writing into it, call propose_changes with ¶0+ directly — no read_mind or version needed)."
+            : "This note is empty except for its title (if writing into it, call propose_changes with ¶0+ directly — no read_mind or version needed).",
+        ]
+      : quote === "" && caret !== ""
+        ? [`Their cursor is in the paragraph that begins: “${caret}”`]
+        : []),
     ...meetingLines(meeting),
     ...folderLines(folder),
     ...(checkAsItLands
@@ -2413,6 +2422,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         meeting,
         options.language?.() ?? null,
         options.checksWritten?.() ?? false,
+        null,
+        options.noteEmpty?.(mindId) ?? false,
       );
       sent.push({ turnId: id, prompt, words, ...(fixAsk && { fixAsk: true as const }) });
       send?.(id, prompt);
@@ -2784,6 +2795,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.language?.() ?? null,
         options.checksWritten?.() ?? false,
         folderParts,
+        options.noteEmpty?.(mindId) ?? false,
       );
     };
     const runOnce = (resume: boolean, sid: string) => {
