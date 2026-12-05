@@ -62,6 +62,7 @@ await vi.hoisted(async () => {
 });
 
 import { newBlocks } from "../../src/core/agents/proposals";
+import { markdownToBlocks } from "../../src/core/answers/markdown";
 import {
   MIND_CONTENT_FIELD,
   type NoteDraftEvent,
@@ -69,9 +70,10 @@ import {
 } from "../../src/core/api";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { StreamedDraft, streamedDraftKey } from "../../src/renderer/src/editor/streamedDraft";
+import { stripStreamedCitations } from "../../src/renderer/src/editor/streamedDraftCitations";
 import {
   IncrementalDraftDom,
-  stripStreamedCitations,
+  renderNodeJson,
 } from "../../src/renderer/src/editor/streamedDraftDom";
 import { useDraftScrollFollow } from "../../src/renderer/src/editor/useDraftScrollFollow";
 import {
@@ -1287,5 +1289,154 @@ describe("Streamed Note draft renderer (#4046)", () => {
     });
     away.restoreCreateElement();
     expect(away.scroller.scrollTop).toBe(780);
+  });
+});
+
+describe("Short Citation handles in a streamed Note draft (#4153)", () => {
+  const draftOf = (draftId: string) =>
+    new IncrementalDraftDom({
+      doc: document,
+      mode: "apply",
+      wordLookKey: null,
+      draftId,
+      partIndex: 0,
+    });
+
+  const htmlOf = (markdown: string) => {
+    const host = document.createElement("div");
+    for (const block of markdownToBlocks(markdown)) {
+      host.appendChild(renderNodeJson(block, document, null));
+    }
+    return host.innerHTML;
+  };
+
+  const note = (lines: string[]) => `${lines.join("\n")}\n\nEnd of the brief.\n\n`;
+
+  // protects=no complete or partial [:P.Sxx] handle or list of them shows in a heading, paragraph, list item, quote or table cell while an AI program writes (#4153); fails_when=raw handle text appears at any point of the stream, or the finished draft differs from the text without its handles
+  it("never shows a handle in a stream arriving one character at a time", () => {
+    const written = note([
+      "## Crossings [:81.2qq]",
+      "",
+      "Ferries carried 212,000 [:81.2qq]. Evenings held [:7.2ka, .3bd] and mornings [:7.2ka, 8.1rc][cite:abcd2345].",
+      "",
+      "- Winter sailings rose [:81.3ab]",
+      "- [:81.4cd] Spring sailings fell",
+      "",
+      "> Quoted from the log [:81.5ef].",
+      "",
+      "| Terminal | Sailings [:81.2qq] |",
+      "| --- | --- |",
+      "| North Harbor [:81.2qq] | 212,000 [:81.3ab, .4cd] |",
+      "| [:81.5ef] | 96% [cite:wxyz2345] |",
+    ]);
+    const expected = note([
+      "## Crossings",
+      "",
+      "Ferries carried 212,000. Evenings held and mornings.",
+      "",
+      "- Winter sailings rose",
+      "- Spring sailings fell",
+      "",
+      "> Quoted from the log.",
+      "",
+      "| Terminal | Sailings |",
+      "| --- | --- |",
+      "| North Harbor | 212,000 |",
+      "| | 96% |",
+    ]);
+    const dom = draftOf("c1:handles");
+    let soFar = "";
+    for (const char of written) {
+      dom.append(char);
+      soFar += char;
+      expect(dom.root.textContent, soFar).not.toMatch(/\[[:c]/);
+    }
+    expect(dom.root.innerHTML).toBe(htmlOf(expected));
+  });
+
+  // protects=a half-typed handle or handle list at the open end is held back (#4153); fails_when=a fragment such as [:12. shows while it is typed
+  it("holds back every half-typed handle at the open end", () => {
+    for (const half of [
+      "[",
+      "[:",
+      "[:1",
+      "[:12",
+      "[:12.",
+      "[:12.3",
+      "[:12.3a",
+      "[:12.3ab",
+      "[:12.3ab,",
+      "[:12.3ab, .",
+      "[:12.3ab, .13b",
+      "[:12.3ab, 8.1rc",
+    ]) {
+      expect(stripStreamedCitations(`Ferries sailed ${half}`, true), half).toBe("Ferries sailed");
+    }
+  });
+
+  // protects=a slipped handle, which the write strips and reports, doesn't flash either (#4153); fails_when=a malformed [:…] handle shows in the draft
+  it("hides slipped handles, as the finished write does", () => {
+    expect(stripStreamedCitations("One [:1.2] two [:12ab] three [:1.2KA].", false)).toBe(
+      "One two three.",
+    );
+  });
+
+  // protects=text that only looks like a handle stays on screen (#4153); fails_when=[1], [:)], a time such as [:30] or other brackets are hidden
+  it("leaves text that only looks similar", () => {
+    for (const text of [
+      "See [1].",
+      "Smile [:) now",
+      "Doors close at [:30].",
+      "The [:alpha:] class",
+      "Slice a[:n] here",
+      "Item [3.14a] noted",
+    ]) {
+      expect(stripStreamedCitations(text, false), text).toBe(text);
+      expect(stripStreamedCitations(text, true), text).toBe(text);
+    }
+    for (const unfinished of ["See [1", "Smile [:)", "Slice a[:n"]) {
+      expect(stripStreamedCitations(unfinished, true), unfinished).toBe(unfinished);
+    }
+  });
+
+  // protects=a tag left unclosed on one line holds back nothing on the lines after it (#4153); fails_when=lines written after an unclosed [:3 or [cite: stay hidden while the list streams, or the cut-off tag differs from what lands
+  it("holds nothing back past a line break", () => {
+    const itemsOf = (written: string) => {
+      const dom = draftOf("c1:handle-lines");
+      dom.append(written);
+      return [...dom.root.querySelectorAll("li")].map((each) => each.textContent);
+    };
+    const later = "\n- South Pier followed\n- West Quay was last";
+    expect(itemsOf(`- Ratio [:3${later}`)).toEqual([
+      "Ratio [:3",
+      "South Pier followed",
+      "West Quay was last",
+    ]);
+    expect(itemsOf(`- Ratio [cite:abc${later}`)).toEqual([
+      "Ratio",
+      "South Pier followed",
+      "West Quay was last",
+    ]);
+  });
+
+  // protects=inside code a complete handle stays literal and only a half-typed one is held back, as the write leaves code untouched (#4153); fails_when=code loses a handle or shows half of one
+  it("keeps handles in code literal and holds back only a half-typed one", () => {
+    const dom = draftOf("c1:handle-code");
+    dom.append("Write `[:1.2ka]` after it.\n\n```\nx = [:81.2");
+    expect(dom.root.querySelector("p code")?.textContent).toBe("[:1.2ka]");
+    const code = () => dom.root.querySelector(".code-block code")?.textContent;
+    expect(code()).toBe("x = ");
+
+    dom.append("qq]");
+    expect(code()).toBe("x = [:81.2qq]");
+
+    dom.append(" + y[:3");
+    expect(code()).toBe("x = [:81.2qq] + y");
+
+    dom.append("]\n[:12.");
+    expect(code()).toBe("x = [:81.2qq] + y[:3]");
+
+    dom.append("3ab]\n```\n");
+    expect(code()).toBe("x = [:81.2qq] + y[:3]\n[:12.3ab]");
   });
 });
