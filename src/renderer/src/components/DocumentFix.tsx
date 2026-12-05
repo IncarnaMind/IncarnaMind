@@ -6,7 +6,6 @@ import { canOpenFix, documentFix } from "../documentFix";
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
 import { ViewerMessage } from "../viewer/ViewerMessage";
-import { quietButtonClass } from "./library/LibrarySection";
 import { actionParts, MetaLine } from "./MetaLine";
 import type { ProblemAction } from "./ProblemLine";
 import { useOfficeConverter } from "./SkippedFilesLine";
@@ -141,7 +140,7 @@ export function DocumentFix({
                 data-testid={action.testId}
                 onClick={action.onClick}
                 disabled={action.disabled}
-                className={quietButtonClass}
+                className="shrink-0 rounded-sm text-ui text-ink-secondary hover:text-ink hover:underline disabled:opacity-50 disabled:hover:no-underline"
               >
                 {action.label}
               </button>

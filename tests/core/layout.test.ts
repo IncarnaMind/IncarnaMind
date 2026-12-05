@@ -31,15 +31,13 @@ function describeLayout(layout: WindowLayout, names: Record<string, string>): st
             ? "Library"
             : tab.item.kind === "home"
               ? "Home"
-              : tab.item.kind === "artifacts"
-                ? "Artifacts"
-                : (names[
-                    tab.item.kind === "mind" || tab.item.kind === "figures"
-                      ? tab.item.mindId
-                      : tab.item.kind === "canvas"
-                        ? tab.item.canvasId
-                        : tab.item.documentId
-                  ] ?? "?");
+              : (names[
+                  tab.item.kind === "mind" || tab.item.kind === "figures"
+                    ? tab.item.mindId
+                    : tab.item.kind === "canvas"
+                      ? tab.item.canvasId
+                      : tab.item.documentId
+                ] ?? "?");
         return `${tab.id === group.activeTabId ? "*" : ""}${tab.pinned ? "^" : ""}${tab.preview ? "~" : ""}${name}`;
       })
       .join(" "),

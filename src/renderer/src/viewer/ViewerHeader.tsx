@@ -14,7 +14,7 @@ import { displayName, sourceOf } from "../../../shared/documentNames";
 import { useAnnotations } from "../annotations";
 import { useCitationRecheck, useQuoteLook } from "../citationVersion";
 import { CountItLine } from "../components/CountItLine";
-import { YourNoteLabel } from "../components/DocumentsSection";
+import { YourNoteLabel } from "../components/DocumentLabels";
 import { InlineName } from "../components/InlineName";
 import {
   AreaIcon,
@@ -23,13 +23,13 @@ import {
   OpenExternallyIcon,
   PinLineIcon,
 } from "../components/icons";
-import { moveDocumentsBeside } from "../components/library/DocumentMoveTo";
 import { ObjectMenu, useObjectMenu } from "../components/ObjectMenu";
 import { ProblemLine } from "../components/ProblemLine";
 import { DocumentTagChips } from "../components/TagChips";
 import { useLeftOutOfEvidence } from "../evidence";
 import { useGap, useLanguage, useT } from "../i18n";
 import { isListedDocument } from "../meetingTranscript";
+import { moveFromMenu } from "../sidebarMoves";
 import { useAppStore, type ViewerTarget } from "../store";
 import { useRename } from "../useRename";
 import { pageDate } from "../webPages";
@@ -337,7 +337,8 @@ ${sourceOf(document)}`
             here={{
               ...(onRetry && { "document.retry": onRetry }),
               "document.rename": rename.start,
-              "document.moveTo": () => moveDocumentsBeside(header.current, [document.id]),
+              "document.moveTo": () =>
+                moveFromMenu(header.current, { kind: "document", id: document.id }),
             }}
             className="viewer-icon-button"
           />

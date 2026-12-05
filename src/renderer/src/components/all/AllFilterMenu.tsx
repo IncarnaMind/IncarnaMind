@@ -1,0 +1,169 @@
+import type { ReactNode } from "react";
+import type { LibraryGroup } from "../../../../core/api";
+import { ALL_SORTS, type AllKind, type AllSort } from "../../allItems";
+import { useAllView } from "../../allView";
+import { useT } from "../../i18n";
+import { CheckLineIcon, FilterLineIcon } from "../icons";
+import { iconButtonClass, menuClass, menuItemClass, menuRuleClass, menuTitleClass } from "../ui";
+import { usePopoverMenu } from "../usePopoverMenu";
+import { kindWords } from "./itemWords";
+
+const SORT_KEYS = {
+  opened: "all.sort.opened",
+  changed: "all.sort.changed",
+  added: "all.sort.added",
+  name: "all.sort.name",
+} as const satisfies Record<AllSort, string>;
+
+function Choice({
+  checked,
+  role,
+  testId,
+  value,
+  onChoose,
+  children,
+}: {
+  checked: boolean;
+  role: "menuitemcheckbox" | "menuitemradio";
+  testId: string;
+  value: string;
+  onChoose(): void;
+  children: ReactNode;
+}) {
+  const shared = {
+    type: "button",
+    "data-testid": testId,
+    "data-value": value,
+    onClick: onChoose,
+    className: `${menuItemClass} pl-2`,
+  } as const;
+  const inside = (
+    <>
+      <CheckLineIcon className={`shrink-0 ${checked ? "text-ink" : "invisible"}`} />
+      <span className="min-w-0 flex-1 truncate">{children}</span>
+    </>
+  );
+  return role === "menuitemradio" ? (
+    <button role="menuitemradio" aria-checked={checked} {...shared}>
+      {inside}
+    </button>
+  ) : (
+    <button role="menuitemcheckbox" aria-checked={checked} {...shared}>
+      {inside}
+    </button>
+  );
+}
+
+/**
+ * Filter and sort: which Folders (the User's own and Linked folders, a Linked folder marked) and
+ * which formats to show, and the order, by when each was last opened (the default), changed or
+ * added, or by name. It stays open as choices are made.
+ */
+export function AllFilterMenu({
+  folders,
+  kinds,
+}: {
+  folders: readonly Pick<LibraryGroup, "id" | "name" | "boundFolderId">[];
+  kinds: readonly AllKind[];
+}) {
+  const t = useT();
+  const view = useAllView();
+  const menu = usePopoverMenu({ focus: "first", align: "end" });
+  const active = view.folderIds.size + view.kinds.size;
+  const label = active > 0 ? `${t("all.filterSort")} (${active})` : t("all.filterSort");
+  return (
+    <>
+      <button
+        {...menu.buttonProps}
+        type="button"
+        data-testid="all-filter-button"
+        aria-label={label}
+        title={t("all.filterSort")}
+        className={`${iconButtonClass} relative text-ink-secondary`}
+      >
+        <FilterLineIcon />
+        {active > 0 && (
+          <span
+            aria-hidden="true"
+            className="absolute top-1 right-1 size-1.5 rounded-full bg-accent"
+          />
+        )}
+      </button>
+      <div
+        {...menu.menuProps}
+        role="menu"
+        aria-label={t("all.filterSort")}
+        data-testid="all-filter-menu"
+        className={`${menuClass} max-h-[70vh] w-64 overflow-y-auto`}
+      >
+        {menu.open && (
+          <>
+            <p className={menuTitleClass}>{t("all.filterSort.sort")}</p>
+            {ALL_SORTS.map((sort) => (
+              <Choice
+                key={sort}
+                role="menuitemradio"
+                testId="all-sort"
+                value={sort}
+                checked={view.sort === sort}
+                onChoose={() => view.setSort(sort)}
+              >
+                {t(SORT_KEYS[sort])}
+              </Choice>
+            ))}
+            {folders.length > 0 && (
+              <>
+                <div className={menuRuleClass} />
+                <p className={menuTitleClass}>{t("all.filterSort.folder")}</p>
+                {folders.map((folder) => (
+                  <Choice
+                    key={folder.id}
+                    role="menuitemcheckbox"
+                    testId="all-filter-folder"
+                    value={folder.id}
+                    checked={view.folderIds.has(folder.id)}
+                    onChoose={() => view.toggleFolder(folder.id)}
+                  >
+                    {folder.boundFolderId ? t("all.linked", { folder: folder.name }) : folder.name}
+                  </Choice>
+                ))}
+              </>
+            )}
+            {kinds.length > 1 && (
+              <>
+                <div className={menuRuleClass} />
+                <p className={menuTitleClass}>{t("all.filterSort.format")}</p>
+                {kinds.map((kind) => (
+                  <Choice
+                    key={kind}
+                    role="menuitemcheckbox"
+                    testId="all-filter-kind"
+                    value={kind}
+                    checked={view.kinds.has(kind)}
+                    onChoose={() => view.toggleKind(kind)}
+                  >
+                    {kindWords(kind, false, t)}
+                  </Choice>
+                ))}
+              </>
+            )}
+            {active > 0 && (
+              <>
+                <div className={menuRuleClass} />
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="all-filter-clear"
+                  onClick={() => view.clearFilters()}
+                  className={`${menuItemClass} pl-2 text-ink-secondary`}
+                >
+                  <span className="min-w-0 flex-1 truncate">{t("all.filterSort.clear")}</span>
+                </button>
+              </>
+            )}
+          </>
+        )}
+      </div>
+    </>
+  );
+}

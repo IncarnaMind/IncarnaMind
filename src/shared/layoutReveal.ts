@@ -1,10 +1,22 @@
 import type { LayoutChange, LayoutGroup, LayoutTab, TabItem, WindowLayout } from "../core/api";
 
 /** Items that have at most one tab per window: revealed wherever they are open. */
-export const oneTabEach = (
-  item: TabItem,
-): item is { kind: "library" } | { kind: "home" } | { kind: "artifacts" } =>
-  item.kind === "library" || item.kind === "home" || item.kind === "artifacts";
+export const oneTabEach = (item: TabItem): item is { kind: "library" } | { kind: "home" } =>
+  item.kind === "library" || item.kind === "home";
+
+/**
+ * A filter that lets through the first tab of each one-tab kind and drops the rest: a Library tab
+ * and a Made by AI tab saved side by side are both All now (#4169).
+ */
+export function firstOfOneTabEach(): (item: TabItem) => boolean {
+  const seen = new Set<TabItem["kind"]>();
+  return (item) => {
+    if (!oneTabEach(item)) return true;
+    if (seen.has(item.kind)) return false;
+    seen.add(item.kind);
+    return true;
+  };
+}
 
 export const sameTabItem = (a: TabItem, b: TabItem): boolean =>
   a.kind === b.kind &&

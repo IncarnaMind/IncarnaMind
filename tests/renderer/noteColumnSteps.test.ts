@@ -2476,6 +2476,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     expect(changeLayout).toHaveBeenCalledWith({
       type: "open",
       item: { kind: "canvas", canvasId: "canvas-delays" },
+      preview: false,
       where: { in: "place" },
     });
 

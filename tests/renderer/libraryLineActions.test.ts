@@ -2,7 +2,7 @@ import { DOMParser } from "linkedom";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { Document, RunEstimate } from "../../src/core/api";
+import type { Document } from "../../src/core/api";
 
 /** A line is rendered as the Library shows it, in a DOM with no layout: its structure is what these read. */
 async function mounted<Props extends object>(
@@ -82,39 +82,6 @@ describe("A Library line's actions are one part of it (#3114)", () => {
     expect(print.part).toBe(open.part);
     expect(open.part?.querySelector(":scope > .meta-line")?.children).toHaveLength(2);
     expect(open.row.querySelectorAll(".meta-dot")).toHaveLength(1);
-    await unmount();
-  });
-
-  // protects=Organize's estimate line is a shared meta line whose two actions are one part, and it draws no dot of its own (#3114); fails_when=Organize and Not now are parts apart, or an action draws its own dot as a separate item
-  test("Organize's estimate: Organize and Not now share one part, and no dot is drawn but the line's", async () => {
-    const estimate = {
-      billing: "per-token",
-      cost: { currency: "USD", amount: 1.4 },
-    } as RunEstimate;
-    const { container, unmount } = await mounted(
-      "../../src/renderer/src/components/library/OrganizeLines.tsx",
-      "OrganizeLines",
-      {},
-      async () => {
-        const path = "../../src/renderer/src/organizeReview.ts";
-        const { useOrganizeReview } = (await import(path)) as {
-          useOrganizeReview: { setState(state: object): void };
-        };
-        useOrganizeReview.setState({
-          estimate: { estimate, input: {}, count: 40 },
-          run: null,
-        });
-      },
-    );
-    const go = partOf(container, "organize-estimate", "organize-estimate-go");
-    const notNow = partOf(container, "organize-estimate", "organize-estimate-not-now");
-    expect(go.part).toBeDefined();
-    expect(notNow.part).toBe(go.part);
-    expect(go.part?.querySelector(":scope > .meta-line")?.children).toHaveLength(2);
-    expect(go.row.querySelectorAll(".meta-dot")).toHaveLength(2);
-    expect([...go.row.querySelectorAll("span")].filter((each) => each.textContent === "·")).toEqual(
-      [],
-    );
     await unmount();
   });
 });

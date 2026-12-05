@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { MOST_QUOTES_AT_ONCE } from "../shared/documentViewer";
-import { findOpenTab, oneTabEach, sameTabItem } from "../shared/layoutReveal";
+import { findOpenTab, firstOfOneTabEach, oneTabEach, sameTabItem } from "../shared/layoutReveal";
 import { parseCitedArea, parseLocation } from "../shared/locations";
 import {
   type AssistantCorner,
@@ -130,9 +130,9 @@ function parseItem(value: unknown): TabItem {
     if (value.kind === "mind" && isId(value.mindId)) return { kind: "mind", mindId: value.mindId };
     if (value.kind === "figures" && isId(value.mindId))
       return { kind: "figures", mindId: value.mindId };
-    if (value.kind === "library") return { kind: "library" };
+    // The Library and Made by AI were one page each until All holds both (#4169).
+    if (value.kind === "library" || value.kind === "artifacts") return { kind: "library" };
     if (value.kind === "home") return { kind: "home" };
-    if (value.kind === "artifacts") return { kind: "artifacts" };
     if (value.kind === "document" && isId(value.documentId)) {
       return { kind: "document", documentId: value.documentId };
     }
@@ -494,12 +494,13 @@ function readSavedLayout(value: unknown): Layout | null {
   if (!isRecord(value) || !Array.isArray(value.groups)) return null;
   const groups: LayoutGroup[] = [];
   const seen = new Set<string>();
+  const once = firstOfOneTabEach();
   for (const saved of value.groups.slice(0, MAX_TAB_GROUPS)) {
     if (!isRecord(saved) || !isId(saved.id) || !Array.isArray(saved.tabs)) continue;
     const tabs = saved.tabs
       .slice(0, MAX_TABS_PER_GROUP)
       .map(readSavedTab)
-      .filter((tab): tab is LayoutTab => tab !== null && !seen.has(tab.id));
+      .filter((tab): tab is LayoutTab => tab !== null && !seen.has(tab.id) && once(tab.item));
     for (const tab of tabs) seen.add(tab.id);
     const width = typeof saved.width === "number" && saved.width > 0 ? saved.width : 1;
     groups.push({

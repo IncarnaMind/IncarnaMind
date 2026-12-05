@@ -19,7 +19,6 @@ import { DropOverlay, useFileDrop, useWindowDrop } from "./components/FileDrop";
 import { FileWriteDialog } from "./components/FileWriteDialog";
 import { HistoryView } from "./components/history/HistoryView";
 import { InfoPanel } from "./components/InfoPanel";
-import { DocumentMoveTo } from "./components/library/DocumentMoveTo";
 import { MindStyleHost } from "./components/MindStyle";
 import { PanelBoundary } from "./components/PanelBoundary";
 import { Peek } from "./components/Peek";
@@ -31,7 +30,6 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { SharedScreenPicker } from "./components/SharedScreenPicker";
 import { Sidebar } from "./components/Sidebar";
 import { SidebarControlContext } from "./components/SidebarToggle";
-import { SortMenu } from "./components/SortMenu";
 import { TagsDialog } from "./components/TagsDialog";
 import { WordImportDialog } from "./components/WordImportDialog";
 import { WorkbookSheetDialog } from "./components/WorkbookSheetDialog";
@@ -365,8 +363,6 @@ export function Workspace() {
           <HistoryView />
           <TagsDialog />
           <RequestedDialogs />
-          <SortMenu />
-          <DocumentMoveTo />
           <InfoPanel />
           <Peek />
           <PictureViewer />

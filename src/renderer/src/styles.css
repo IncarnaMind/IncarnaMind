@@ -265,6 +265,16 @@
   }
 }
 
+/* A workbook's card in All (#4169): a sheet's cells, drawn as lines rather than read from the file. */
+@utility all-sheet-grid {
+  background-image:
+    linear-gradient(var(--color-rule) 1px, transparent 1px),
+    linear-gradient(90deg, var(--color-rule) 1px, transparent 1px);
+  background-size:
+    100% 12px,
+    36px 100%;
+}
+
 /* The Word look's point (wordLookCss.ts): a length, so its zoom to the frame's width is worked out once, not in every rule. */
 @property --word-pt {
   syntax: "<length>";

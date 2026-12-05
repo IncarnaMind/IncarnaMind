@@ -1,0 +1,85 @@
+import { useEffect, useState } from "react";
+import type { AllItem } from "../../allItems";
+import { core } from "../../core";
+import { useAppStore } from "../../store";
+
+/** As much of the first page as a card shows. */
+const KEPT = 240;
+
+/** Each Document's first words, by version: read once, as its card first shows (#4169). */
+const firstWords = new Map<string, Promise<string>>();
+
+function wordsOf(documentId: string, contentHash: string): Promise<string> {
+  const key = `${documentId}:${contentHash}`;
+  let words = firstWords.get(key);
+  if (!words) {
+    words = core
+      .readVersionText({ documentId, contentHash, pageFrom: 1, pageTo: 1 })
+      .then((text) =>
+        (text?.pages ?? [])
+          .map((page) => page.text)
+          .join(" ")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, KEPT),
+      )
+      .catch((error: unknown) => {
+        firstWords.delete(key);
+        console.warn("All: a card's first words couldn't be read", { documentId, error });
+        return "";
+      });
+    firstWords.set(key, words);
+  }
+  return words;
+}
+
+function useFirstWords(item: AllItem): string {
+  const contentHash = useAppStore((state) =>
+    item.ref.kind === "document"
+      ? (state.documents.find((each) => each.id === item.ref.id)?.contentHash ?? "")
+      : "",
+  );
+  const [words, setWords] = useState("");
+  useEffect(() => {
+    if (item.ref.kind !== "document" || contentHash === "") return;
+    let current = true;
+    void wordsOf(item.ref.id, contentHash).then((read) => {
+      if (current) setWords(read);
+    });
+    return () => {
+      current = false;
+    };
+  }, [item.ref.kind, item.ref.id, contentHash]);
+  return words;
+}
+
+const frameClass = "h-full overflow-hidden rounded-t-sm border border-b-0 border-rule bg-sheet";
+
+/**
+ * A card's picture of the item: a page with its first lines for a Note, a meeting or a Document, a
+ * slide for a deck, a sheet's grid for a workbook. Drawn from text, never from the file itself.
+ */
+export function AllPreview({ item, snippet }: { item: AllItem; snippet: string | undefined }) {
+  const words = useFirstWords(item);
+  return (
+    <div
+      aria-hidden="true"
+      className="h-[92px] shrink-0 overflow-hidden border-b border-rule bg-wash px-3.5 pt-3"
+    >
+      {item.kind === "pptx" ? (
+        <div
+          className={`${frameClass} flex items-center justify-center px-3 text-center text-small text-ink`}
+        >
+          <span className="line-clamp-2">{item.name}</span>
+        </div>
+      ) : item.kind === "xlsx" || item.kind === "csv" ? (
+        <div className={`${frameClass} all-sheet-grid`} />
+      ) : (
+        <div className={`${frameClass} px-2.5 py-2 text-small text-ink-secondary`}>
+          <b className="mb-0.5 block truncate font-semibold text-ink">{item.name}</b>
+          <span className="line-clamp-3">{item.ref.kind === "mind" ? (snippet ?? "") : words}</span>
+        </div>
+      )}
+    </div>
+  );
+}
