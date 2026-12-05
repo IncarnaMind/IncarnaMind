@@ -10209,7 +10209,7 @@ export const en = {
   "noteColumn.writeProblem.change-count":
     "The AI sent an empty list or too many changes. Ask for one change at a time.",
   "noteColumn.writeProblem.paragraph":
-    "The AI didn’t identify a paragraph it could change. Select the text or tell it where to add the new text.",
+    "The AI couldn’t find the paragraph. Select the text or say where to add the new text.",
   "noteColumn.writeProblem.empty-text":
     "The AI sent no usable text. Ask it to write the replacement text or remove the paragraph.",
   "noteColumn.writeProblem.markup":
@@ -10217,7 +10217,7 @@ export const en = {
   "noteColumn.writeProblem.formula":
     "The AI put a Citation inside a formula. Ask it to move the Citation next to the formula.",
   "noteColumn.writeProblem.citation":
-    "The AI sent a Citation or reference the note couldn’t place. Ask it to put the reference after the words it supports.",
+    "The AI sent an unusable reference. Ask it to put the reference after the words it supports.",
   "noteColumn.writeProblem.preserve-text":
     "The change would remove text you wrote. Ask the AI to keep that text in the revised paragraph.",
   "noteColumn.writeProblem.table":
@@ -10227,13 +10227,13 @@ export const en = {
   "noteColumn.writeProblem.figure":
     "The AI couldn’t keep a figure as shown. Ask it to reread the affected text and preserve the figures.",
   "noteColumn.writeProblem.reread":
-    "The AI didn’t have the current text for this change. Ask it to reread the affected paragraphs and try again.",
+    "The AI needs the current text. Ask it to reread the affected paragraphs and try again.",
   "noteColumn.writeProblem.waiting":
-    "Another change is still being written or waiting for review. Let it finish or review it, then try again.",
+    "Another edit is in progress or waiting for review. Let it finish or review it, then try again.",
   "noteColumn.writeProblem.read-only":
     "This AI can only read your notes. Allow changes in its connection settings, then try again.",
   "noteColumn.writeProblem.unavailable":
-    "The AI couldn’t access the note or a source it needed. Check what’s shared with this AI, then try again.",
+    "The AI couldn’t access the note or a source. Check what’s shared, then try again.",
   "noteColumn.writeProblem.connection":
     "This AI’s connection doesn’t allow the change right now. Check its access in Settings and try again.",
   "noteColumn.writeProblem.invalid":
