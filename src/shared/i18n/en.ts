@@ -10328,6 +10328,7 @@ export const en = {
     "Removes IncarnaMind’s copy; {agent} keeps its own conversation record. This can’t be undone.",
   "noteColumn.changed.one": "Changed 1 paragraph",
   "noteColumn.changed.other": "Changed {count} paragraphs",
+  "noteColumn.removed": "Removed {changes}",
   "noteColumn.reading.all": "Read all {total} Documents",
   "noteColumn.reading.some": "Read {read} of {total} Documents",
   "noteColumn.reading.partial": "{count} in part",

@@ -3822,6 +3822,14 @@ export const migrations: readonly Migration[] = [
   {
     version: 178,
     description:
+      "Persist per-Note changes (own Note and others, request ids, and touched Block ids) on own-AI turns",
+    sql: `
+      ALTER TABLE own_ai_turns ADD COLUMN note_changes TEXT NOT NULL DEFAULT '[]';
+    `,
+  },
+  {
+    version: 180,
+    description:
       "Store Note-conversation run steps, active duration, and Document read coverage (#3977)",
     sql: `
       -- Persisted run steps, active duration (excluding question wait), true Document reading
