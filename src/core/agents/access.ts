@@ -191,6 +191,7 @@ import {
 } from "./deckEdits";
 import { type AgentHandedFile, createHandedFileTool, type HandedFileToolDeps } from "./handedFiles";
 import {
+  extractCitationTokens,
   findInlineQuoteTags,
   type ParsedInlineTag,
   parseSentenceHandle,
@@ -198,6 +199,7 @@ import {
   type SentenceRef,
   sentenceRefKey,
   sentenceRefTag,
+  trimIncompleteCitationTail,
 } from "./inlineCitations";
 import {
   type ChangeEnd,
@@ -1304,6 +1306,15 @@ export interface AgentAccess {
   proposeDeckChanges(input: ProposeDeckChangesInput): Promise<object>;
   /** Resolves sentence handles and inline quotes in a completed Note reply into durable tokens (#3753, #3889). */
   persistReplyCitations(reply: string): PersistedReplyCitations;
+  /**
+   * Read-only Citation preview for a streaming Note reply: holds back unfinished trailing handles,
+   * turns complete verified handles into transient Citation tokens without writing to SQLite, and
+   * strips unverified handles so raw handles never appear on screen.
+   */
+  previewReplyCitations(
+    reply: string,
+    cache?: Map<string, Citation | null>,
+  ): PersistedReplyCitations;
 }
 
 export { AgentRefusedError } from "./refusals";
@@ -9729,6 +9740,184 @@ export function createAgentAccess(
       });
     }).result;
 
+  const resolveReplyCitations = (
+    reply: string,
+    persist: boolean,
+    cache?: Map<string, Citation | null>,
+    resolveMinted?: (tokens: readonly string[]) => Array<{ citation: Citation | null }>,
+  ): PersistedReplyCitations => {
+    const safe = trimIncompleteCitationTail(reply);
+    if (!safe.includes("[cite:") && !safe.includes("[:")) {
+      return { reply: safe, citations: [] };
+    }
+    const pairing = deps.reachOf(pairingId);
+    const inScope = new Set(scopeOf(pairing, undefined));
+    const citations: NoteCitation[] = [];
+    const usedTokens = new Set<string>();
+    const previewTokens = new Map<string, string>();
+    let seq = 0;
+
+    const syntheticToken = () => {
+      for (;;) {
+        const token = `r${randomCiteCode(9)}`;
+        if (!usedTokens.has(token)) {
+          usedTokens.add(token);
+          return token;
+        }
+      }
+    };
+
+    const emitCitation = (cacheKey: string, citation: Citation, confirmed: boolean): string => {
+      if (persist) {
+        if (confirmed) return citeTag(mint(pairing, citation).token);
+        const token = syntheticToken();
+        citations.push({
+          token,
+          documentName: citation.documentName,
+          quote: citation.quote,
+          citation,
+        });
+        return citeTag(token);
+      }
+      const existing = previewTokens.get(cacheKey);
+      if (existing) return citeTag(existing);
+      const token = `s${++seq}`;
+      previewTokens.set(cacheKey, token);
+      citations.push({
+        token,
+        documentName: citation.documentName,
+        quote: citation.quote,
+        citation,
+      });
+      return citeTag(token);
+    };
+
+    const unverifiedCitation = (
+      check: "not-found" | "cant-check",
+      quote: string,
+      documentId = "",
+      documentName = "",
+    ): Citation => ({
+      passageId: "",
+      documentId,
+      documentName,
+      contentHash: "",
+      pageFrom: null,
+      pageTo: null,
+      location: null,
+      quote,
+      check,
+      checkReason: null,
+    });
+
+    const resolveSentence = (ref: SentenceRef): string | null => {
+      const key = `sent:${sentenceRefKey(ref)}`;
+      let citation: Citation | null;
+      if (!persist && cache?.has(key)) {
+        citation = cache.get(key) ?? null;
+      } else {
+        const resolved = resolveLiveSentenceHandle(pairing, inScope, ref, persist);
+        if (resolved.status === "found" && resolved.citation) {
+          citation = resolved.citation;
+        } else if (
+          (resolved.status === "cant-check" || resolved.status === "not-found") &&
+          resolved.citation
+        ) {
+          citation = resolved.citation;
+        } else if (resolved.status === "changed") {
+          citation = unverifiedCitation(
+            "not-found",
+            "",
+            resolved.documentId ?? "",
+            resolved.document ?? "",
+          );
+        } else {
+          // Short handles carry a check bigram; a wrong-check or unresolved short handle is stripped
+          // with nothing stored rather than keeping a synthetic empty not-found Citation (#4065).
+          citation = ref.passageNumber !== undefined ? null : unverifiedCitation("not-found", "");
+        }
+        if (!persist) cache?.set(key, citation);
+      }
+      return citation ? emitCitation(key, citation, citation.check === "found") : null;
+    };
+
+    const resolvePassage = (ref: string, quote: string): string => {
+      const key = `passage:${ref}\u0000${quote}`;
+      let citation: Citation;
+      if (!persist && cache?.has(key)) {
+        citation = cache.get(key) ?? unverifiedCitation("not-found", quote);
+      } else if (ref === "" || quote === "" || quote.length > MAX_QUOTE_CHARS) {
+        citation = unverifiedCitation("not-found", quote);
+        if (!persist) cache?.set(key, citation);
+      } else {
+        const passage = findPassageInScope(pairing, inScope, ref);
+        const cited =
+          passage && !deps.notCited(passage.passageId)
+            ? deps.citing.citeQuote(passage.passageId, quote)
+            : null;
+        citation = cited ?? unverifiedCitation("not-found", quote);
+        if (!persist) cache?.set(key, citation);
+      }
+      return emitCitation(key, citation, citation.check === "found");
+    };
+
+    const rewritten =
+      rewriteInlineQuoteTags([safe], (tag) => {
+        if (tag.kind === "malformed") return null;
+        if (tag.kind === "sentence") return resolveSentence(tag);
+        if (tag.kind === "sentence-list") {
+          const out: string[] = [];
+          const seen = new Set<string>();
+          for (const ref of tag.refs) {
+            const tok = resolveSentence(ref);
+            if (tok !== null && !seen.has(tok)) {
+              seen.add(tok);
+              out.push(tok);
+            }
+          }
+          return out.length > 0 ? out.join(" ") : null;
+        }
+        if (tag.kind === "passage") return resolvePassage(tag.ref, tag.quote);
+        // File-path tags cannot be read synchronously during reply persistence; mark them
+        // cannot-check rather than falsely claiming "Quote not found" (#3889).
+        const fileKey = `file:${tag.raw}`;
+        return emitCitation(fileKey, unverifiedCitation("cant-check", tag.quote), false);
+      })[0] ?? safe;
+
+    if (!persist && resolveMinted) {
+      const seenMinted = new Set<string>();
+      const mintedTokens = extractCitationTokens(rewritten).filter((tok) =>
+        /^[a-z0-9]{8}$/.test(tok),
+      );
+      if (mintedTokens.length > 0) {
+        const uncached = mintedTokens.filter((tok) => !cache?.has(`minted:${tok}`));
+        if (uncached.length > 0) {
+          const checked = resolveMinted(uncached);
+          uncached.forEach((tok, idx) => {
+            cache?.set(`minted:${tok}`, checked[idx]?.citation ?? null);
+          });
+        }
+        for (const tok of mintedTokens) {
+          if (seenMinted.has(tok)) continue;
+          seenMinted.add(tok);
+          const cached = cache
+            ? (cache.get(`minted:${tok}`) ?? null)
+            : (resolveMinted([tok])[0]?.citation ?? null);
+          if (cached !== null) {
+            citations.push({
+              token: tok,
+              documentName: cached.documentName,
+              quote: cached.quote,
+              citation: cached,
+            });
+          }
+        }
+      }
+    }
+
+    return { reply: rewritten, citations };
+  };
+
   const resolveReadNamed = (
     pairing: AdmittedPairing,
     { documentId, documentIds, passageId, folderId }: AgentReadNamedRef,
@@ -10695,114 +10884,14 @@ export function createAgentAccess(
      * render as not-found / cant-check chips instead of being silently dropped.
      */
     persistReplyCitations(reply: string): PersistedReplyCitations {
-      if (!reply.includes("[cite:") && !reply.includes("[:")) return { reply, citations: [] };
-      const pairing = deps.reachOf(pairingId);
-      const inScope = new Set(scopeOf(pairing, undefined));
-      const citations: NoteCitation[] = [];
-      const usedTokens = new Set<string>();
-      const syntheticToken = () => {
-        for (;;) {
-          const token = `r${randomCiteCode(9)}`;
-          if (!usedTokens.has(token)) {
-            usedTokens.add(token);
-            return token;
-          }
-        }
-      };
-      const keepUnconfirmed = (citation: Citation, documentName: string, quote: string): string => {
-        const token = syntheticToken();
-        citations.push({ token, documentName, quote, citation });
-        return citeTag(token);
-      };
-      const unverifiedTag = (check: "not-found" | "cant-check", quote: string): string =>
-        keepUnconfirmed(
-          {
-            passageId: "",
-            documentId: "",
-            documentName: "",
-            contentHash: "",
-            pageFrom: null,
-            pageTo: null,
-            location: null,
-            quote,
-            check,
-            checkReason: null,
-          },
-          "",
-          quote,
-        );
-      const notFoundTag = (quote: string): string => unverifiedTag("not-found", quote);
-      const cantCheckTag = (quote: string): string => unverifiedTag("cant-check", quote);
-      const resolveSentence = (ref: SentenceRef): string | null => {
-        const resolved = resolveLiveSentenceHandle(pairing, inScope, ref);
-        if (resolved.status === "found" && resolved.citation) {
-          return citeTag(mint(pairing, resolved.citation).token);
-        }
-        if (
-          (resolved.status === "cant-check" || resolved.status === "not-found") &&
-          resolved.citation
-        ) {
-          return keepUnconfirmed(
-            resolved.citation,
-            resolved.citation.documentName,
-            resolved.citation.quote,
-          );
-        }
-        if (resolved.status === "changed") {
-          const docName = resolved.document ?? "";
-          return keepUnconfirmed(
-            {
-              passageId: "",
-              documentId: resolved.documentId ?? "",
-              documentName: docName,
-              contentHash: "",
-              pageFrom: null,
-              pageTo: null,
-              location: null,
-              quote: "",
-              check: "not-found",
-              checkReason: null,
-            },
-            docName,
-            "",
-          );
-        }
-        // Short handles carry a check bigram; a wrong-check or unresolved short handle is stripped
-        // with nothing stored rather than keeping a synthetic empty not-found Citation (#4065).
-        return ref.passageNumber !== undefined ? null : notFoundTag("");
-      };
-      const rewritten =
-        rewriteInlineQuoteTags([reply], (tag) => {
-          if (tag.kind === "malformed") return null;
-          if (tag.kind === "sentence") return resolveSentence(tag);
-          if (tag.kind === "sentence-list") {
-            const minted: string[] = [];
-            const seenTokens = new Set<string>();
-            for (const ref of tag.refs) {
-              const tok = resolveSentence(ref);
-              if (tok !== null && !seenTokens.has(tok)) {
-                seenTokens.add(tok);
-                minted.push(tok);
-              }
-            }
-            return minted.length > 0 ? minted.join(" ") : null;
-          }
-          if (tag.kind === "passage") {
-            if (tag.ref === "" || tag.quote === "" || tag.quote.length > MAX_QUOTE_CHARS) {
-              return notFoundTag(tag.quote);
-            }
-            const passage = findPassageInScope(pairing, inScope, tag.ref);
-            if (!passage || deps.notCited(passage.passageId)) return notFoundTag(tag.quote);
-            const citation = deps.citing.citeQuote(passage.passageId, tag.quote);
-            if (!citation) return notFoundTag(tag.quote);
-            if (citation.check === "found") return citeTag(mint(pairing, citation).token);
-            return keepUnconfirmed(citation, citation.documentName, citation.quote);
-          }
-          // File-path tags cannot be read synchronously during reply persistence; mark them
-          // cannot-check rather than falsely claiming "Quote not found" (#3889).
-          return cantCheckTag(tag.quote);
-        })[0] ?? reply;
-      return { reply: rewritten, citations };
+      return resolveReplyCitations(reply, true);
+    },
+
+    previewReplyCitations(
+      reply: string,
+      cache?: Map<string, Citation | null>,
+    ): PersistedReplyCitations {
+      return resolveReplyCitations(reply, false, cache, (tokens) => this.citationsNow(tokens));
     },
 
     noteFolderParts(mindId) {
