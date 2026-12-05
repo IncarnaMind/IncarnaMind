@@ -11,7 +11,12 @@ import { figureResultText } from "../../shared/figures";
 import { LIBRARY_FACTS } from "../../shared/libraryFacts";
 import { locate, workPlain } from "../../shared/plainFigures";
 import type { AnalysisRuntime } from "../adapters";
-import { type AnalysisToolOptions, analysisTool, writtenIn } from "../analysis/tool";
+import {
+  type AnalysisCodeRead,
+  type AnalysisToolOptions,
+  analysisTool,
+  writtenIn,
+} from "../analysis/tool";
 import { answerLanguage, givenList } from "../answers/calculations";
 import { libraryRead } from "../answers/checks/checkSetup";
 import { endedAs, rowsOf, workingOf } from "../answers/checks/claimCheck";
@@ -22,6 +27,7 @@ import type { CitationSource } from "../documents";
 import type { WindowedPassage } from "../documents/search";
 import { isLibraryList, type LibraryLists } from "../library/lists";
 import type { AgentCitations } from "./citations";
+import type { RunCallRead } from "./readCoverage";
 
 /** What a pairing may read now, as a run over the Library's lists reads it. */
 export interface AgentReach {
@@ -112,6 +118,8 @@ export interface WorkFor {
 interface Done<T> {
   result: T;
   documentIds: string[];
+  codeReads?: RunCallRead[];
+  touchedDocuments?: boolean;
 }
 
 export interface AgentAnalysed {
@@ -193,7 +201,8 @@ export function createWorkOut(deps: WorkOutDeps) {
       run: AnswerAnalysis | null;
       lists: ReturnType<WorkFor["lists"]> | null;
       listed: string[];
-    } = { run: null, lists: null, listed: [] };
+      codeReads: AnalysisCodeRead[];
+    } = { run: null, lists: null, listed: [], codeReads: [] };
     let figures = 0;
     // The check the run is of is the one going when it began: one begun meanwhile can't rest on it.
     const mindId = checking(to.pairingId);
@@ -231,6 +240,9 @@ export function createWorkOut(deps: WorkOutDeps) {
       readLibrary(_run, read) {
         got.listed = [...new Set(read)];
       },
+      readCode(_run, reads) {
+        got.codeReads = [...reads];
+      },
       ...(deps.wholeFile && { wholeFile: deps.wholeFile }),
       ...(deps.unreadParts && { unreadParts: deps.unreadParts }),
     });
@@ -240,8 +252,15 @@ export function createWorkOut(deps: WorkOutDeps) {
       return file === undefined ? rest : { ...rest, passage: file };
     });
     const report = await tool.call({ ...given, inputs }, { toolCallId: deps.newId(), signal });
-    const { run, lists: read, listed } = got;
-    if (!run) return { result: { id: null, report }, documentIds: [] };
+    const { run, lists: read, listed, codeReads: rawCodeReads } = got;
+    if (!run) {
+      return {
+        result: { id: null, report },
+        documentIds: [],
+        codeReads: [],
+        touchedDocuments: false,
+      };
+    }
     const rows = rowsOf(run);
     const documentIds = [
       ...new Set([
@@ -249,6 +268,26 @@ export function createWorkOut(deps: WorkOutDeps) {
         ...(read?.read.documentIds ?? []),
       ]),
     ];
+    const codeReads: RunCallRead[] = rawCodeReads.map((each) => ({
+      documentId: each.documentId,
+      contentHash: each.contentHash,
+      totalParts: 0,
+      via: "code" as const,
+      ...(each.sheet !== null && each.requiredSheets !== null
+        ? {
+            codeSheets: {
+              sheet: each.sheet,
+              requiredSheets: each.requiredSheets,
+              wholeSheet: each.wholeSheet,
+            },
+          }
+        : { codePartialOnly: true as const }),
+    }));
+    const touchedDocuments =
+      documentIds.length > 0 ||
+      codeReads.length > 0 ||
+      listed.includes("documents") ||
+      listed.includes("folders");
     const counted = read && listed.some(isLibraryList) ? { ...read, listed } : null;
     const id = keep("run", {
       pairingId: to.pairingId,
@@ -271,7 +310,7 @@ export function createWorkOut(deps: WorkOutDeps) {
         report: fullReport,
       });
     }
-    return { result: { id, report: fullReport }, documentIds };
+    return { result: { id, report: fullReport }, documentIds, codeReads, touchedDocuments };
   }
 
   /**

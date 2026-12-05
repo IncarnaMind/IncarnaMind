@@ -7,6 +7,7 @@ type Translate = ReturnType<typeof useT>;
 
 import { daysAfter } from "../../../../shared/dates";
 import { mindName } from "../../../../shared/naming";
+import { hasUnreadDocuments } from "../../../../shared/readingCoverage";
 import { dismissAgentNote } from "../../agentNotes";
 import { undoAsked, useAskedState } from "../../askedChanges";
 import { useAgentsToAsk } from "../../askYourAi";
@@ -250,6 +251,13 @@ export function NoteAskPill({
   const words = ask.endedAtAsk
     ? t("ownAsk.endedAtAsk", { agent: ask.agent })
     : (keptLine(t, ask.problem, ask.agent) ?? firstWordsOf(ask.newest ?? ask.reply));
+  const unreadNoteWrite =
+    hasUnreadDocuments(ask.reading) &&
+    ask.reading &&
+    ask.reading.total !== null &&
+    (ask.changed > 0 || ask.made.length > 0 || ask.waiting.length > 0)
+      ? { read: ask.reading.read, total: ask.reading.total }
+      : null;
   return (
     <div data-testid="note-ask-pill" data-state="landed" className="note-ask-pill note-ask-end">
       {words === "" ? (
@@ -264,6 +272,17 @@ export function NoteAskPill({
           className="note-ask-pill-text note-ask-pill-reply"
         >
           {words}
+        </button>
+      )}
+      {unreadNoteWrite && (
+        <button
+          type="button"
+          data-testid="note-ask-unread"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={onOpen}
+          className="note-ask-unread"
+        >
+          {t("noteAsk.unreadFoot", unreadNoteWrite)}
         </button>
       )}
       <EndAction ask={ask} mindId={mindId} editor={editor} named={words === ""} />

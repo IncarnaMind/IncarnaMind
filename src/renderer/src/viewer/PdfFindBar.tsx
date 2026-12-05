@@ -1,0 +1,137 @@
+import { type KeyboardEvent, useContext, useEffect, useMemo, useRef } from "react";
+import { useFindHandle, ViewerTabContext } from "../commands/handles";
+import { ChevronDownLineIcon, ChevronUpLineIcon, CloseLineIcon } from "../components/icons";
+import { ProblemMark } from "../components/ProblemLine";
+import { useT } from "../i18n";
+
+export function PdfFindBar({
+  query,
+  count,
+  current,
+  searching,
+  focusRequest,
+  onQueryChange,
+  onStep,
+  onClose,
+}: {
+  query: string;
+  count: number;
+  current: number;
+  searching: boolean;
+  focusRequest: number;
+  onQueryChange(query: string): void;
+  onStep(delta: 1 | -1): void;
+  onClose(): void;
+}) {
+  const t = useT();
+  const tabId = useContext(ViewerTabContext);
+  const bar = useRef<HTMLElement>(null);
+  const field = useRef<HTMLInputElement>(null);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `focusRequest` asks to focus the field.
+  useEffect(() => {
+    field.current?.focus();
+    field.current?.select();
+  }, [focusRequest]);
+
+  const handle = useMemo(
+    () => ({
+      next: () => onStep(1),
+      previous: () => onStep(-1),
+      contains: (element: Element | null) =>
+        element !== null && (bar.current?.contains(element) ?? false),
+    }),
+    [onStep],
+  );
+  useFindHandle(tabId, handle);
+
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing || event.key === "Process") return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      onStep(event.shiftKey ? -1 : 1);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    }
+  };
+
+  const onBarKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    onClose();
+  };
+
+  const hasQuery = query.trim() !== "";
+  const noMatches = hasQuery && !searching && count === 0;
+  const status = !hasQuery
+    ? ""
+    : count > 0
+      ? t("editor.find.count", { current: current + 1, total: count })
+      : searching
+        ? ""
+        : t("editor.find.none");
+
+  return (
+    <search
+      ref={bar}
+      data-testid="pdf-find-bar"
+      aria-label={t("viewer.find.label")}
+      className="find-bar pdf-find-bar"
+      onKeyDown={onBarKeyDown}
+    >
+      <div className="find-row">
+        <input
+          ref={field}
+          type="text"
+          data-testid="pdf-find-field"
+          aria-label={t("viewer.find.label")}
+          placeholder={t("editor.find.placeholder")}
+          value={query}
+          spellCheck={false}
+          onChange={(event) => onQueryChange(event.target.value)}
+          onKeyDown={onKeyDown}
+        />
+        <span
+          data-testid="pdf-find-count"
+          aria-live="polite"
+          className={`find-count ${noMatches ? "find-count--none" : ""}`}
+        >
+          {noMatches && <ProblemMark />}
+          {status}
+        </span>
+        <button
+          type="button"
+          data-testid="pdf-find-previous"
+          title={t("editor.find.previous")}
+          aria-label={t("editor.find.previous")}
+          disabled={count === 0}
+          onClick={() => onStep(-1)}
+        >
+          <ChevronUpLineIcon />
+        </button>
+        <button
+          type="button"
+          data-testid="pdf-find-next"
+          title={t("editor.find.next")}
+          aria-label={t("editor.find.next")}
+          disabled={count === 0}
+          onClick={() => onStep(1)}
+        >
+          <ChevronDownLineIcon />
+        </button>
+        <button
+          type="button"
+          data-testid="pdf-find-close"
+          title={t("editor.find.close")}
+          aria-label={t("editor.find.close")}
+          onClick={onClose}
+        >
+          <CloseLineIcon />
+        </button>
+      </div>
+    </search>
+  );
+}

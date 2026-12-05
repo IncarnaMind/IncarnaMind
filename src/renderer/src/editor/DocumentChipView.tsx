@@ -26,7 +26,7 @@ export function DocumentChipView({ node }: ReactNodeViewProps) {
         title={document ? t("editor.chip.open", { name }) : t("editor.chip.deleted", { name })}
         aria-disabled={document ? undefined : true}
         className="document-chip"
-        onClick={() => openChipDocument(documentId)}
+        onClick={(event) => openChipDocument(documentId, { focus: event.detail === 0 })}
       >
         <DocumentLineIcon kind={document?.kind ?? "text"} className="flex-none" />
         <span className="document-chip-name">{name}</span>

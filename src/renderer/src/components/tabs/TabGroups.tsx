@@ -352,12 +352,12 @@ function TabGroup({
       aria-label={t("tabs.group", { n: index + 1 })}
       className="tab-group"
       style={{ flexGrow: share }}
-      onPointerDownCapture={() => {
-        if (!focused)
+      onPointerDownCapture={(event) => {
+        if (!focused && !(event.target as Element).closest('[data-testid="sidebar-toggle"]'))
           void useAppStore.getState().changeLayout({ type: "focus", groupId: group.id });
       }}
-      onFocusCapture={() => {
-        if (!focused)
+      onFocusCapture={(event) => {
+        if (!focused && !(event.target as Element).closest('[data-testid="sidebar-toggle"]'))
           void useAppStore.getState().changeLayout({ type: "focus", groupId: group.id });
       }}
     >
