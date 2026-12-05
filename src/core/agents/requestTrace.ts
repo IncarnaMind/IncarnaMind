@@ -1,6 +1,8 @@
 import type { Logger, OwnAiClient } from "../adapters";
 import { redactSecrets } from "../redact";
 
+export const MAX_TRACE_DATA_BYTES = 1_000_000;
+
 export interface RequestTraceEvent {
   at: string;
   elapsedMs: number;
@@ -14,8 +16,10 @@ export interface RequestTraceStore {
     conversationId: string,
     requestId: string,
     secrets?: readonly string[],
+    checkPairingId?: string,
   ): (event: RequestTraceEvent) => void;
   remove(conversationId: string): Promise<boolean>;
+  removePairing(pairingId: string): Promise<void>;
 }
 
 export interface RequestTraceChannel {
@@ -51,6 +55,7 @@ function createRequestTrace({
   program,
   mode,
   secrets,
+  checkPairingId,
 }: {
   log: Logger;
   store: RequestTraceStore;
@@ -59,8 +64,9 @@ function createRequestTrace({
   program: OwnAiClient;
   mode: string;
   secrets: readonly string[];
+  checkPairingId?: string;
 }) {
-  const write = store.open(conversationId, requestId, secrets);
+  const write = store.open(conversationId, requestId, secrets, checkPairingId);
   const fields = { conversationId, requestId, program };
   const started = performance.now();
   const elapsed = () => Math.round(performance.now() - started);
@@ -188,13 +194,14 @@ export type RequestTrace = ReturnType<typeof createRequestTrace>;
 export function traceBackgroundCheck(
   options: { log: Logger; requestTraces?: RequestTraceStore },
   conversationId: string,
+  checkPairingId: string,
   program: OwnAiClient,
   signal: AbortSignal,
 ) {
   const { log, requestTraces: store } = options;
   if (!store) return undefined;
   return createRequestTraceChannel(
-    { log, store, conversationId, program, mode: "check" },
+    { log, store, conversationId, checkPairingId, program, mode: "check" },
     crypto.randomUUID(),
     signal,
   );

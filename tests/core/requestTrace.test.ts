@@ -233,7 +233,8 @@ it.each(CLIENTS)("records a sealed background Check on %s", async (...client) =>
   const mode = client[0] === "opencode" ? "check-ok" : "check";
   const ctx = await setup(client, mode);
   expect((await ctx.core.checkWithOwnAi(ctx.mind.id, ctx.pairing.id)).kind).toBe("started");
-  const folder = join(ctx.traces, ctx.mind.id);
+  const noteFolder = join(ctx.traces, ctx.mind.id);
+  const folder = join(noteFolder, ctx.pairing.id);
   const file = await vi.waitFor(async () => {
     const names = await readdir(folder);
     expect(names).toHaveLength(1);
@@ -249,7 +250,39 @@ it.each(CLIENTS)("records a sealed background Check on %s", async (...client) =>
   expect(summary).not.toContain(CONTENT);
   await ctx.core.deleteMind(ctx.mind.id);
   await ctx.core.deletePermanently([{ kind: "mind", id: ctx.mind.id }]);
-  expect(existsSync(folder)).toBe(false);
+  expect(existsSync(noteFolder)).toBe(false);
+});
+
+it("disconnects one pairing's standalone Check traces without removing another pairing's traces", async () => {
+  const ctx = await setup(CLIENTS[0], "check");
+  const { pairing: other } = await ctx.core.connectAgent({
+    name: "Other Claude Code pairing",
+    client: "claude-code",
+    folderIds: ctx.pairing.folderIds,
+    propose: true,
+  });
+  const runCheck = async (pairingId: string) => {
+    expect(await ctx.core.checkWithOwnAi(ctx.mind.id, pairingId)).toMatchObject({
+      kind: "started",
+      pairing: { id: pairingId },
+    });
+    const folder = join(ctx.traces, ctx.mind.id, pairingId);
+    const file = await vi.waitFor(async () => {
+      const [file] = await readdir(folder);
+      if (!file) throw new Error("Check trace missing.");
+      return join(folder, file);
+    });
+    await readTrace(file);
+    return file;
+  };
+  const first = await runCheck(ctx.pairing.id);
+  const second = await runCheck(other.id);
+  expect(await ctx.core.noteConversations()).toEqual([]);
+
+  await ctx.core.disconnectAgent(ctx.pairing.id);
+
+  expect(existsSync(first)).toBe(false);
+  expect((await readTrace(second)).text).toContain(CONTENT);
 });
 
 it("keeps Stop in the trace and ends the summary when a running request is stopped", async () => {
@@ -316,13 +349,21 @@ it("sweeps expired traces at startup and waits for queued appends before removin
   await mkdir(folder, { recursive: true });
   const old = join(folder, `${randomUUID()}.jsonl`);
   const recent = join(folder, `${randomUUID()}.jsonl`);
+  const pairingFolder = join(folder, randomUUID());
+  const oldCheck = join(pairingFolder, `${randomUUID()}.jsonl`);
+  const recentCheck = join(pairingFolder, `${randomUUID()}.jsonl`);
   await writeFile(old, "{}\n");
   await writeFile(recent, "{}\n");
+  await mkdir(pairingFolder);
+  await writeFile(oldCheck, "{}\n");
+  await writeFile(recentCheck, "{}\n");
   const fifteenDaysAgo = new Date(Date.now() - 15 * 24 * 60 * 60 * 1_000);
   await utimes(old, fifteenDaysAgo, fifteenDaysAgo);
+  await utimes(oldCheck, fifteenDaysAgo, fifteenDaysAgo);
   const store = createRequestTraceStore(dataDir, logger);
-  await vi.waitFor(() => expect(existsSync(old)).toBe(false));
+  await vi.waitFor(() => expect([existsSync(old), existsSync(oldCheck)]).toEqual([false, false]));
   expect(existsSync(recent)).toBe(true);
+  expect(existsSync(recentCheck)).toBe(true);
   const append = store.open(conversationId, randomUUID());
   const event = { at: new Date().toISOString(), event: "start", elapsedMs: 0 };
   append(event);

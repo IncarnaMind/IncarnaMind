@@ -1,8 +1,8 @@
 import type { ChildProcess } from "node:child_process";
 import type { Writable } from "node:stream";
-import { StringDecoder } from "node:string_decoder";
 import type { RequestTrace, RequestTraceChannel } from "../core/agents/requestTrace";
 import { object } from "./agentCommand";
+import { recordStderr } from "./requestTraceStderr";
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
@@ -197,36 +197,11 @@ export function traceProgram(protocol: Protocol, channel: RequestTraceChannel | 
       channel.current()?.record("program.output", line);
     },
     stderr(child: ChildProcess) {
-      const stderr = child.stderr;
-      if (!stderr) return undefined;
-      const decode = new StringDecoder("utf8");
-      let pendingLine = "";
-      let privateKey = false;
-      const lineOf = (line: string) => {
-        const opening = /-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(line);
-        if (opening) privateKey = true;
-        const trace = channel.current();
-        if (!privateKey) trace?.record("program.stderr", line);
-        else if (opening) trace?.record("program.stderr", "[redacted]");
-        if (/-----END [A-Z ]*PRIVATE KEY-----/.test(line)) privateKey = false;
-      };
-      const data = (chunk: Buffer | string) => {
-        const lines = (
-          pendingLine + (typeof chunk === "string" ? chunk : decode.write(chunk))
-        ).split("\n");
-        pendingLine = lines.pop() ?? "";
-        for (const line of lines) lineOf(line.replace(/\r$/, ""));
-      };
-      const end = () => {
-        stderr.off("data", data);
-        stderr.off("end", end);
-        const tail = pendingLine + decode.end();
-        pendingLine = "";
-        if (tail) lineOf(tail);
-      };
-      stderr.on("data", data);
-      stderr.once("end", end);
-      return end;
+      if (child.stderr) {
+        return recordStderr(child.stderr, (line) =>
+          channel.current()?.record("program.stderr", line),
+        );
+      }
     },
   };
 }

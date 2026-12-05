@@ -1,12 +1,15 @@
 import { appendFile, mkdir, readdir, rm, rmdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Logger } from "../core/adapters";
-import type { RequestTraceEvent, RequestTraceStore } from "../core/agents/requestTrace";
+import {
+  MAX_TRACE_DATA_BYTES,
+  type RequestTraceEvent,
+  type RequestTraceStore,
+} from "../core/agents/requestTrace";
 import { REDACTED, redactSecrets } from "../core/redact";
 
 const ID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
-const MAX_DATA_BYTES = 1_000_000;
 const SECRET_FIELD =
   /(?:^|_)(?:access_key|api_key|authorization|cookie|credential|jwt|password|passwd|private_key|secret|secret_key|token)$/i;
 
@@ -31,10 +34,10 @@ function traceData(data: unknown, secrets?: readonly string[]) {
 
 function clippedData(data: string): string {
   let fittingLength = 0;
-  let maxLength = Math.min(data.length, MAX_DATA_BYTES - 2);
+  let maxLength = Math.min(data.length, MAX_TRACE_DATA_BYTES - 2);
   while (fittingLength < maxLength) {
     const length = Math.ceil((fittingLength + maxLength) / 2);
-    if (Buffer.byteLength(JSON.stringify(data.slice(0, length))) <= MAX_DATA_BYTES) {
+    if (Buffer.byteLength(JSON.stringify(data.slice(0, length))) <= MAX_TRACE_DATA_BYTES) {
       fittingLength = length;
     } else {
       maxLength = length - 1;
@@ -47,7 +50,7 @@ export function requestTraceLine(event: RequestTraceEvent, secrets?: readonly st
   const { data, ...metadata } = event;
   const serialized = traceData(data, secrets);
   if (serialized === undefined) return `${JSON.stringify(metadata)}\n`;
-  const truncated = Buffer.byteLength(serialized) > MAX_DATA_BYTES;
+  const truncated = Buffer.byteLength(serialized) > MAX_TRACE_DATA_BYTES;
   const header = JSON.stringify(truncated ? { ...metadata, truncated } : metadata).slice(0, -1);
   return `${header},"data":${truncated ? clippedData(serialized) : serialized}}\n`;
 }
@@ -66,10 +69,11 @@ async function sweep(directory: string, before: number, failed: (error: unknown)
   const ignoreMissing = (error: unknown) => {
     if (codeOf(error) !== "ENOENT") failed(error);
   };
-  for (const entry of await filesIn(directory)) {
-    if (!entry.isDirectory() || !ID.test(entry.name)) continue;
-    const folder = join(directory, entry.name);
+  async function sweepFolder(folder: string, includePairings: boolean) {
     for (const file of await filesIn(folder)) {
+      if (includePairings && file.isDirectory() && ID.test(file.name)) {
+        await sweepFolder(join(folder, file.name), false);
+      }
       if (!file.isFile() || !file.name.endsWith(".jsonl") || !ID.test(file.name.slice(0, -6))) {
         continue;
       }
@@ -83,6 +87,11 @@ async function sweep(directory: string, before: number, failed: (error: unknown)
     await rmdir(folder).catch((error: unknown) => {
       if (codeOf(error) !== "ENOTEMPTY" && codeOf(error) !== "EEXIST") ignoreMissing(error);
     });
+  }
+  for (const entry of await filesIn(directory)) {
+    if (entry.isDirectory() && ID.test(entry.name)) {
+      await sweepFolder(join(directory, entry.name), true);
+    }
   }
 }
 
@@ -101,6 +110,7 @@ export function createRequestTraceStore(dataDir: string, log: Logger): RequestTr
   };
   const ready = sweep(directory, Date.now() - RETENTION_MS, reportSweep).catch(reportSweep);
   const groups = new Map<string, ConversationWrites>();
+  const disconnected = new Set<string>();
   const groupFor = (id: string) => {
     const existing = groups.get(id);
     if (existing) return existing;
@@ -109,19 +119,26 @@ export function createRequestTraceStore(dataDir: string, log: Logger): RequestTr
     return group;
   };
   return {
-    open(conversationId, requestId, secrets) {
-      if (!ID.test(conversationId) || !ID.test(requestId)) {
+    open(conversationId, requestId, secrets, checkPairingId) {
+      if (
+        !ID.test(conversationId) ||
+        !ID.test(requestId) ||
+        (checkPairingId !== undefined && !ID.test(checkPairingId))
+      ) {
         log.warn("request.traceWriteFailed", { code: "invalid-id" });
         return () => undefined;
       }
-      const folder = join(directory, conversationId);
+      const scope = join(directory, conversationId);
+      const folder = checkPairingId ? join(scope, checkPairingId) : scope;
       const file = join(folder, `${requestId}.jsonl`);
       const group = groupFor(conversationId);
+      const deleted = () =>
+        group.deleted || (checkPairingId !== undefined && disconnected.has(checkPairingId));
       let batch: RequestTraceEvent[] = [];
       let scheduled = false;
       let failed = false;
       return (event) => {
-        if (failed || group.deleted) return;
+        if (failed || deleted()) return;
         batch.push(event);
         if (scheduled) return;
         scheduled = true;
@@ -130,7 +147,7 @@ export function createRequestTraceStore(dataDir: string, log: Logger): RequestTr
           const events = batch;
           batch = [];
           scheduled = false;
-          if (failed || group.deleted) return;
+          if (failed || deleted()) return;
           try {
             await mkdir(folder, { recursive: true, mode: 0o700 });
             await appendFile(
@@ -167,6 +184,22 @@ export function createRequestTraceStore(dataDir: string, log: Logger): RequestTr
         return false;
       } finally {
         if (group.tail === settled) groups.delete(conversationId);
+      }
+    },
+    async removePairing(pairingId) {
+      if (!ID.test(pairingId)) return;
+      disconnected.add(pairingId);
+      try {
+        await Promise.all([ready, ...Array.from(groups.values(), (group) => group.tail)]);
+        const entries = await readdir(directory, { withFileTypes: true });
+        for (const entry of entries) {
+          if (entry.isDirectory() && ID.test(entry.name)) {
+            await rm(join(directory, entry.name, pairingId), { recursive: true, force: true });
+          }
+        }
+      } catch (error) {
+        if (codeOf(error) !== "ENOENT")
+          log.warn("request.traceDeleteFailed", { code: codeOf(error) });
       }
     },
   };

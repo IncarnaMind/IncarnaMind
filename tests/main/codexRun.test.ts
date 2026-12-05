@@ -328,6 +328,7 @@ describe("a check run on the User's own Codex (#3639)", () => {
             recorded.push(requestTraceLine(event, secrets));
           },
           remove: async () => true,
+          removePairing: async () => undefined,
         },
         conversationId: "conversation",
         mode: "check",

@@ -8513,19 +8513,16 @@ export function createCore(adapters: CoreAdapters): Core {
     void claudeCodeInstall.onLocalOnlyChanged();
   };
   // A connection's conversations go with the connection, and with its consent to start it (ADR-0034).
-  const forgetConversations = (pairingId: string) =>
-    ownAiConversations
-      .forgetPairing(pairingId)
-      .catch((error: unknown) =>
-        console.error("A Note's conversation couldn't be deleted:", error),
-      );
   agents.watch({
     connected: () => undefined,
-    disconnected: (pairingId, disconnectOptions) => {
+    disconnected: async (pairingId, disconnectOptions) => {
       ownAiConversations.invalidatePreflight();
-      return disconnectOptions?.keepConversations
-        ? ownAiConversations.stopPairing(pairingId)
-        : forgetConversations(pairingId);
+      await Promise.all([
+        disconnectOptions?.keepConversations
+          ? ownAiConversations.stopPairing(pairingId)
+          : ownAiConversations.forgetPairing(pairingId),
+        adapters.requestTraces?.removePairing(pairingId),
+      ]);
     },
   });
   events.on("dataFlows.changed", () => {

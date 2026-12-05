@@ -29,14 +29,14 @@ const SECRET_LIKE =
 const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const CREDENTIAL =
   /(?<![\w-])(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{12,}|(?:im_|gh[pousr]_|github_pat_|xox[baprs]-|AIza)[A-Za-z0-9_-]{12,}|eyJ[\w-]+\.[\w-]+\.[\w-]+|(?:AKIA|ASIA)[A-Z\d]{16})(?![\w-])/g;
-const AUTH_VALUE = /(\b(?:bearer|authorization\s*[:=]\s*basic)\s+)[A-Za-z\d+/_=-]{4,}/gi;
+const AUTH_VALUE = /(\b(?:bearer|authorization\s*[:=]\s*basic)\s+)[A-Za-z\d+./_=-]{4,}/gi;
 const URL_CREDENTIAL = /(\b[a-z][\w+.-]*:\/\/)[^\s/@]+:[^\s/@]+@/gi;
 const NAMED_SECRET =
-  /(\b(?:[\w-]*[_-])?(?:(?:api|access|private|secret)[_-]?key|(?:access[_-]?|auth[_-]?|refresh[_-]?|session[_-]?|id[_-]?)?token|password|passwd|jwt|client[_-]?secret|authorization|cookie)(?:\\?["'])?\s*[:=]\s*)(?:"(?:[^"\\\r\n]|\\.)*"|'[^'\r\n]*'|\x60[^\x60\r\n]*\x60|\\?"[^\r\n"]*\\?"|[^,;&\s}\]"']+)/gi;
+  /(\b(?:[\w-]*[_-])?(?:(?:api|access|private|secret)[_-]?key|(?:access[_-]?|auth[_-]?|refresh[_-]?|session[_-]?|id[_-]?)?token|password|passwd|jwt|client[_-]?secret|authorization|cookie)(?:\\?["'])?\s*[:=]\s*)(?:\$?"(?:[^"\\\r\n]|\\.)*"|\$?'(?:[^'\\\r\n]|\\.)*'|\x60[^\x60\r\n]*\x60|\\?"[^\r\n"]*\\?"|(?:\\[^\r\n]|[^\\,;&\s}\]"'])+)/gi;
 const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g;
 
 export function redactSecrets(value: string, secrets: readonly string[] = []): string {
-  let result = value;
+  let result = value.replace(AUTH_VALUE, "$1[redacted]");
   const known = secrets.filter((secret) => secret.length >= MIN_SECRET_LENGTH);
   for (const secret of known.toSorted((a, b) => b.length - a.length)) {
     result = result.split(secret).join(REDACTED);
@@ -44,11 +44,10 @@ export function redactSecrets(value: string, secrets: readonly string[] = []): s
   return result
     .replace(PRIVATE_KEY, REDACTED)
     .replace(URL_CREDENTIAL, "$1[redacted]@")
-    .replace(AUTH_VALUE, "$1[redacted]")
     .replace(NAMED_SECRET, (match, label: string) => {
       const secret = match.slice(label.length);
-      const quote = /^(?:\\?["'\x60])/.exec(secret)?.[0];
-      return label + (quote ? quote + REDACTED + quote : REDACTED);
+      const quote = /^(?:[$\\]?["']|\x60)/.exec(secret)?.[0];
+      return label + (quote ? quote + REDACTED + quote.replace(/^\$/, "") : REDACTED);
     })
     .replace(CREDENTIAL, REDACTED)
     .replace(SECRET_LIKE, (match) => (UUID.test(match) ? match : REDACTED));

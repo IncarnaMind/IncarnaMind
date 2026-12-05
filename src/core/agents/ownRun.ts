@@ -425,12 +425,8 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     const stop = new AbortController();
     const deadline = AbortSignal.timeout(options.checkMs ?? CHECK_MS);
     const signal = AbortSignal.any([options.lifetime, stop.signal, canceled, deadline]);
-    const trace = traceBackgroundCheck(
-      options,
-      target.kind === "reply" ? target.conversationId : target.scopeMindId,
-      client,
-      signal,
-    );
+    const traceScope = target.kind === "reply" ? target.conversationId : target.scopeMindId;
+    const trace = traceBackgroundCheck(options, traceScope, pairing.id, client, signal);
     const clock = options.clock ?? Date.now;
     const startedAtMs = clock();
     const verdicts = createCheckVerdictTracker();
