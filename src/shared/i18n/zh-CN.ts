@@ -9548,13 +9548,12 @@ export const zhCN = {
     "AI 发来的修改无法用在这个表格里。可以让 AI 指定要修改的行或列。",
   "noteColumn.writeProblem.visual": "AI 未能添加或替换图片或图表。可以让 AI 单独重试这项修改。",
   "noteColumn.writeProblem.figure":
-    "AI 没有保留计算结果。可以让 AI 重新读取相关文字，并保留这个数字。",
+    "AI 未能按原样保留数字。可以让 AI 重新读取相关文字，再保留原有数字。",
   "noteColumn.writeProblem.reread":
     "AI 没有拿到相关段落的最新内容。可以让 AI 重新读取这些段落后再试。",
   "noteColumn.writeProblem.waiting": "还有修改正在写入或等待确认。等写入完成或处理完修订后再试。",
   "noteColumn.writeProblem.read-only": "这个 AI 只能读取笔记。在连接设置中允许修改笔记后再试。",
-  "noteColumn.writeProblem.unavailable":
-    "AI 无法打开要修改的笔记。打开笔记，确认它已共享给这个 AI。",
+  "noteColumn.writeProblem.unavailable": "AI 无法访问笔记或所需的来源。检查共享范围后再试。",
   "noteColumn.writeProblem.connection": "当前连接不允许这个 AI 修改笔记。在设置中检查权限后再试。",
   "noteColumn.writeProblem.invalid":
     "AI 发来的修改无法写入笔记。可以告诉 AI 具体要改哪段文字、怎么改。",

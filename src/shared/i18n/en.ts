@@ -10222,7 +10222,7 @@ export const en = {
   "noteColumn.writeProblem.visual":
     "The AI couldn’t add or replace an image or chart. Ask it to try that change on its own.",
   "noteColumn.writeProblem.figure":
-    "The AI didn’t preserve a calculated figure. Ask it to reread the affected text and keep the figure.",
+    "The AI couldn’t keep a figure as shown. Ask it to reread the affected text and preserve the figures.",
   "noteColumn.writeProblem.reread":
     "The AI didn’t have the current text for this change. Ask it to reread the affected paragraphs and try again.",
   "noteColumn.writeProblem.waiting":
@@ -10230,7 +10230,7 @@ export const en = {
   "noteColumn.writeProblem.read-only":
     "This AI can only read your notes. Allow changes in its connection settings, then try again.",
   "noteColumn.writeProblem.unavailable":
-    "The AI couldn’t open the note it tried to change. Open the note and make sure it’s shared with this AI.",
+    "The AI couldn’t access the note or a source it needed. Check what’s shared with this AI, then try again.",
   "noteColumn.writeProblem.connection":
     "This AI’s connection doesn’t allow the change right now. Check its access in Settings and try again.",
   "noteColumn.writeProblem.invalid":

@@ -3941,7 +3941,6 @@
   }
   .note-column-step-label--problem {
     white-space: normal;
-    overflow-wrap: anywhere;
   }
   .note-read-parts {
     display: flex;
