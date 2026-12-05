@@ -85,7 +85,7 @@ import { pageDate } from "../webPages";
 import { CardKeyHint } from "./CardKeyHint";
 import { CitationGroupCard } from "./CitationGroupCard";
 import { CitationQuotedWords } from "./CitationQuotedWords";
-import { CitationRunPager } from "./CitationRunPager";
+import { CitationRunPager, focusRunStep } from "./CitationRunPager";
 import { cameBack, enterCard, goingElsewhere, isSpaceKey, returnAtEnds } from "./cardFocus";
 import { citationClusters, clusterPlaceOf, memberMarker } from "./citationClusters";
 import {
@@ -636,8 +636,11 @@ export function CitationView({
     hold("focus", true, true);
     enterWhenDrawn.current = !enterCard(cardRef.current);
   };
+  const runShown = useRef(run);
+  runShown.current = run;
   const cardEntry = useRef({
     focus: () => {
+      if (focusRunStep(cardRef.current, runShown.current)) return;
       if (!enterWhenDrawn.current) return;
       enterWhenDrawn.current = false;
       enterCard(cardRef.current);
@@ -971,7 +974,12 @@ export function CitationView({
           <Popover
             anchor={marker.current}
             placement="top"
-            onDismiss={dismiss}
+            onDismiss={(how) => {
+              // Cards of pressed words came from the Note, whose caret Esc goes back to, wherever a
+              // step through the run left the focus.
+              if (how === "escape" && run && !enteredBySpace.current) editor.view.focus();
+              dismiss();
+            }}
             initialFocus={cardEntry}
             aria-label={label}
             data-testid="citation-card"
@@ -1000,8 +1008,6 @@ export function CitationView({
               returnAtEnds(event, event.currentTarget, marker.current);
               // Esc goes back to the marker, which a second Esc closes the card from.
               if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
-              // Cards of pressed words came from the Note, whose caret the focus goes back to.
-              if (run && !enteredBySpace.current) editor.view.focus();
               if (!enteredBySpace.current) return;
               event.preventDefault();
               marker.current?.focus();

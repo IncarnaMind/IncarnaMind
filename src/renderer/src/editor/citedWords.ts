@@ -1,6 +1,6 @@
 import { Extension } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { type EditorState, Plugin, PluginKey } from "@tiptap/pm/state";
+import { type EditorState, Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { CITATION_NODE } from "../../../core/api";
 import {
@@ -231,13 +231,37 @@ function focusedHiddenCitation(view: EditorView): number | null {
   );
 }
 
+/** Where the focused hidden Citation is in each version of the Note, and versions it was deleted from. */
+const focusedIn = new WeakMap<ProseMirrorNode, number>();
+const focusLost = new WeakSet<ProseMirrorNode>();
+
+function followFocused(trs: readonly Transaction[], before: EditorState, after: EditorState) {
+  let at = focusedIn.get(before.doc);
+  if (at === undefined || before.doc === after.doc) return null;
+  for (const tr of trs) {
+    const mapped = tr.mapping.mapResult(at, 1);
+    if (mapped.deleted) {
+      focusLost.add(after.doc);
+      return null;
+    }
+    at = mapped.pos;
+  }
+  focusedIn.set(after.doc, at);
+  return null;
+}
+
 /**
  * Underlines, in accent, the words of the hidden Citation whose chip has the focus, and nothing once
  * no hidden chip has it: when the focus leaves, the chip shows its number or the Citation is gone.
  */
 export function underlineFocused(view: EditorView) {
   if (view.isDestroyed) return;
+  const { doc } = view.state;
+  // A deleted Citation's chip can be redrawn as its neighbour's, keeping the focus: it goes to the Note.
+  if (focusLost.has(doc) && focusedHiddenCitation(view) !== null) view.focus();
   const at = focusedHiddenCitation(view);
+  if (at === null) focusedIn.delete(doc);
+  else focusedIn.set(doc, at);
   underline(view, FOCUSED, at === null ? null : citedWordsOf(view.state, at));
 }
 
@@ -247,6 +271,7 @@ export function citedWordsPlugin(numbersShown: () => boolean): Plugin {
   return new Plugin({
     key: citedWordsKey,
     state: { init: () => true, apply: (_tr, value) => value },
+    appendTransaction: followFocused,
     props: {
       // The caret goes where the press was, as in any text; the card opens beside it.
       handleClick(view, _pos, event) {
