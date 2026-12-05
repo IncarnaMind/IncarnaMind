@@ -398,8 +398,11 @@ describe("the card of a file the User's AI saved or handed over", () => {
     await card.unmount();
   });
 
-  // protects=a file handed over before its Document was read can be pressed once Made by AI knows it (#4154); fails_when=the card only reads the Document the step named, which was none
-  test("goes to the Document the file's saved version names when the step had none yet", async () => {
+  // protects=a card goes to the Document Made by AI has for the file now: one read after the step, or a new one made once the User deleted the step's (#4154); fails_when=the card keeps what its step named, which was no Document or a deleted one
+  test.each([
+    ["none yet", null],
+    ["one since deleted", "doc-deleted"],
+  ])("goes to the file's Document of now when its step named %s", async (_, named) => {
     const card = await mounted(
       () => Promise.resolve(),
       () => Promise.resolve(),
@@ -422,7 +425,7 @@ describe("the card of a file the User's AI saved or handed over", () => {
         createElement(card.SavedFileCard, {
           handed: {
             fileId: "file-deck",
-            documentId: null,
+            documentId: named,
             mindId: null,
             kind: "pptx",
             title: "Tides",
@@ -435,6 +438,7 @@ describe("the card of a file the User's AI saved or handed over", () => {
     );
     await card.pressCard();
     expect(card.openDocument).toHaveBeenCalledWith({ documentId: "doc-deck" });
+    expect(card.why()).toBeNull();
     await card.unmount();
   });
 

@@ -64,8 +64,10 @@ export function SavedFileCard(props: SavedFileCardProps) {
         : liveOutput.versions.at(-1);
     return matched?.file ?? liveOutput.file ?? null;
   })();
+  // Made by AI first: a file handed over again after its Document was deleted has a new one, while
+  // an older step still names the deleted one (#4154).
   const documentId =
-    props.handed?.documentId ?? persistedFile?.documentId ?? liveFileVersion?.documentId ?? null;
+    liveFileVersion?.documentId ?? props.handed?.documentId ?? persistedFile?.documentId ?? null;
   const liveDocument = useAppStore((state) =>
     documentId ? state.documents.find((each) => each.id === documentId) : undefined,
   );

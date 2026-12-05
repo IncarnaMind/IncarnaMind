@@ -6,7 +6,7 @@
  */
 import { Editor } from "@tiptap/core";
 import { DOMParser } from "linkedom";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import * as Y from "yjs";
 import type { NoteQuestion, NoteStep, NoteTurn, NoteTurnChange } from "../../src/core/api";
 
@@ -2425,6 +2425,14 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
   // protects=pressing a page's card goes to its tab, as its Open does (#4154); fails_when=the press asks the layout for anything else, or a deleted page can still be pressed
   test("pressing a page's card opens its tab, and a deleted page's card can't be pressed", async () => {
     const { useCanvases } = await import("../../src/renderer/src/canvases");
+    const { changeLayout: real } = useAppStore.getState();
+    const { canvases } = useCanvases.getState();
+    onTestFinished(async () => {
+      await act(async () => {
+        useAppStore.setState({ changeLayout: real });
+        useCanvases.setState({ canvases });
+      });
+    });
     const changeLayout = vi.fn(async () => null);
     useAppStore.setState({ changeLayout });
     useCanvases.setState({ canvases: [{ id: "canvas-delays", title: "Delays" }] as never });
