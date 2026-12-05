@@ -1285,11 +1285,13 @@ export function createOwnAi({
   };
   const CLIENT_ENV_KEYS: Record<OwnAiClient, readonly string[]> = {
     "claude-code": ["CLAUDE_CONFIG_DIR"],
-    codex: ["CODEX_HOME"],
+    codex: ["CODEX_HOME", "OPENAI_BASE_URL"],
     opencode: ["OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT"],
     "qwen-code": ["QWEN_HOME", "QWEN_CONFIG_DIR"],
     "kimi-code": ["KIMI_CODE_HOME"],
   };
+  /** Custom-provider env key names Codex readiness depended on; tracked by presence only (never values). */
+  const codexWatchedEnvKeys = new Set<string>();
   const launchEnvKey = async (client: OwnAiClient): Promise<string> => {
     const env = await processes.environment();
     const extra = extraSearchFolders ? await extraSearchFolders() : [];
@@ -1310,7 +1312,18 @@ export function createOwnAi({
         return `${key}=${found?.[1] ?? ""}`;
       })
       .join("\u0000");
-    return `${envPart}\u0000extra=${extra.join("\u0001")}`;
+    const presencePart =
+      client === "codex"
+        ? [...new Set(["OPENAI_API_KEY", ...codexWatchedEnvKeys])]
+            .sort()
+            .map((key) => {
+              const upper = key.toUpperCase();
+              const found = entries.find(([k]) => k.toUpperCase() === upper);
+              return `has:${key}=${found?.[1] ? "1" : "0"}`;
+            })
+            .join("\u0000")
+        : "";
+    return `${envPart}\u0000${presencePart}\u0000extra=${extra.join("\u0001")}`;
   };
   const inAppBundle = (filePath: string) =>
     filePath
@@ -1353,6 +1366,9 @@ export function createOwnAi({
   const opencodeModeCache = new Map<string, typeof OPENCODE_UNASKED_MODE | null>();
   const invalidateClient = (client?: OwnAiClient) => {
     preflight.invalidate(client);
+    if (client === undefined || client === "codex") {
+      codexWatchedEnvKeys.clear();
+    }
     if (client === undefined || client === "opencode") {
       opencodeModeCache.clear();
       opencodeVersionId = null;
@@ -1524,10 +1540,21 @@ export function createOwnAi({
         }
       }
       const resolvedPath = snap.kind === "found" ? snap.path : null;
+      let watchedKeyAdded = false;
       const result = await preflight.checkStatus(client, async () => {
         if (client === "codex") {
           const path = resolvedPath ?? (await codex());
-          return { status: path === null ? { kind: "missing" } : await codexStatus(path) };
+          return {
+            status:
+              path === null
+                ? { kind: "missing" }
+                : await codexStatus(path, (key) => {
+                    if (!codexWatchedEnvKeys.has(key)) {
+                      codexWatchedEnvKeys.add(key);
+                      watchedKeyAdded = true;
+                    }
+                  }),
+          };
         }
         if (client === "opencode") {
           const path = resolvedPath ?? (await opencode());
@@ -1574,7 +1601,15 @@ export function createOwnAi({
         return { status: { kind: "unknown" } };
       });
       if (snap.kind === "found" && result.kind === "ready") {
-        preflight.rememberFingerprint(client, snap.fingerprint);
+        let fingerprint = snap.fingerprint;
+        if (watchedKeyAdded) {
+          const [envKey, statId] = await Promise.all([
+            launchEnvKey(client),
+            binaryStatId(snap.path),
+          ]);
+          if (statId !== null) fingerprint = `${envKey}\u0000${snap.path}\u0000${statId}`;
+        }
+        preflight.rememberFingerprint(client, fingerprint);
         await preflight.resolvePath(client, async () => snap.path);
       }
       return result;
