@@ -9648,7 +9648,7 @@ export const en = {
   "agents.mind.rangeNeedsNamed": "from and to name paragraphs, so pass named: true with them.",
   "agents.mind.fromOrOffset": "Pass either from or offset, not both.",
   "agents.mind.paragraphName":
-    "{field} must be a paragraph name such as ¶12 or an exact unique Markdown heading.",
+    "{field} must be a paragraph name such as ¶12 or the exact text of a unique Markdown heading in this note.",
   "agents.mind.emptyRange": "This note is empty: it has no paragraphs to read from {from}.",
   "agents.mind.fromOutOfRange": "{from} isn’t in this note: its paragraphs are {first} to {last}.",
   "agents.mind.rangeOrder":
