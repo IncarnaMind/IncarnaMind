@@ -626,7 +626,7 @@ rl.on("line", (line) => {
     });
 
     const { core, mindId, harbourId, mindClient, drafts, ended } = await setupEnv(run);
-    const emptyMind = await core.createMind({ title: "Blank note", folderId: harbourId });
+    const emptyMind = await core.createMind({ folderId: harbourId });
     emptyMindId = emptyMind.id;
     const blockAId = String(readMind(mindClient).child(0).attrs.id ?? "");
     const blockSecondId = String(readMind(mindClient).child(1).attrs.id ?? "");
@@ -770,7 +770,7 @@ rl.on("line", (line) => {
     });
 
     const { core, mindId, harbourId, mindClient, drafts, ended } = await setupEnv(run);
-    const emptyMind = await core.createMind({ title: "Empty target", folderId: harbourId });
+    const emptyMind = await core.createMind({ folderId: harbourId });
     emptyMindId = emptyMind.id;
     writeMind(mindClient, [
       note("Keep before. Old middle. Keep after."),
