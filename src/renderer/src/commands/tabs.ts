@@ -1,7 +1,6 @@
 import { type LayoutGroup, type LayoutTab, MAX_TAB_GROUPS } from "../../../core/api";
 import { KEYS_FROM_CANVASES } from "../../../shared/commands";
 import {
-  closeSome,
   cycleTabs,
   focusGroup,
   moveToGroup,
@@ -241,7 +240,9 @@ const tabList: readonly Command[] = [
     group: "danger",
     reversible: true,
     when: (ctx) => (targetOf(ctx)?.group.tabs.length ?? 0) > 1,
-    run: onTarget(({ tab }) => closeSome({ type: "closeOthers", tabId: tab.id }, tab)),
+    run: onTarget(async ({ tab }) => {
+      await store().changeLayout({ type: "closeOthers", tabId: tab.id });
+    }),
   },
   {
     id: "tab.closeToTheRight",
@@ -253,7 +254,9 @@ const tabList: readonly Command[] = [
       const target = targetOf(ctx);
       return target !== null && target.group.tabs.at(-1)?.id !== target.tab.id;
     },
-    run: onTarget(({ tab }) => closeSome({ type: "closeToTheRight", tabId: tab.id }, tab)),
+    run: onTarget(async ({ tab }) => {
+      await store().changeLayout({ type: "closeToTheRight", tabId: tab.id });
+    }),
   },
   {
     id: "group.close",
@@ -261,7 +264,9 @@ const tabList: readonly Command[] = [
     group: "main",
     reversible: true,
     when: (ctx) => targetOf(ctx) !== null,
-    run: onTarget(({ tab, group }) => closeSome({ type: "closeGroup", groupId: group.id }, tab)),
+    run: onTarget(async ({ group }) => {
+      await store().changeLayout({ type: "closeGroup", groupId: group.id });
+    }),
   },
   {
     id: "group.equalize",
