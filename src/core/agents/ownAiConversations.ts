@@ -328,6 +328,8 @@ export interface OwnAiConversationsOptions {
   log: Logger;
   /** How long a run may send nothing before the line says so; QUIET_MS by default. */
   quietMs?: number;
+  /** How often windows hear working updates at most; TELL_EVERY_MS by default. */
+  tellMs?: number;
 }
 
 interface ConversationRow {
@@ -1777,9 +1779,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let lastEnd = null as NoteTurnEvent | null;
     let lost: NoteTurnProblem | null = null;
     let answeredOn: string | null = null;
-    // The agent's own steps by their call's id, what it asks that waits on the User, its mode,
-    // and the latest text it read that the User didn't write (#3653).
-    const ownSteps = new Map<string, Extract<NoteStep, { kind: "own" }>>();
+    // The agent's own steps by their call's id (with the turn they started in), what it asks that
+    // waits on the User, its mode, and the latest text it read that the User didn't write (#3653).
+    const ownSteps = new Map<string, { step: Extract<NoteStep, { kind: "own" }>; of: Taken }>();
     const waitingOn = new Map<
       string,
       {
@@ -1884,12 +1886,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // Once the run has ended, a call of it that finishes late, or a word, tells no window anything:
     // the turn's end is the last they hear of it.
     let over = false;
+    const tellEveryMs = options.tellMs ?? TELL_EVERY_MS;
     const tellWorking = () => {
       if (pending !== null || signal.aborted || over) return;
       pending = setTimeout(() => {
         pending = null;
         if (!signal.aborted && !over && current) tell(event(current, { state: "working" }));
-      }, TELL_EVERY_MS);
+      }, tellEveryMs);
     };
     // A clock that stands still while the computer sleeps: a sleep isn't the AI gone quiet.
     let heardAt = performance.now();
@@ -1925,8 +1928,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const uiLanguage = () =>
       options.language?.() === LANGUAGE_NAMES["zh-CN"] ? ("zh-CN" as const) : ("en" as const);
     /**
-     * What a call's whole input names that the line says while it runs: a search's words, or the
-     * Document or Folder a read reaches, by its name; null where the call names it only as it runs.
+     * What a streamed Tool input names while the call is on its way to IncarnaMind's server:
+     * read-only live preview only, never mutating `readDocIds` or `named` so a rejected call can
+     * neither inflate counts nor shift later server calls (#3677, #4046).
      */
     const namedIn = (
       tool: AgentToolName,
@@ -1970,19 +1974,44 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const p = of.turnChecks.current();
       return p ? { kind: "checking", ...p } : null;
     };
+    const readDocCount = (of: Taken, previewDocIds?: readonly string[]): number => {
+      let extra = 0;
+      let seen: Set<string> | null = null;
+      const addUnique = (ids: readonly string[] | undefined) => {
+        if (!ids) return;
+        for (const id of ids) {
+          if (of.readDocIds.has(id) || seen?.has(id)) continue;
+          if (!seen) seen = new Set();
+          seen.add(id);
+          extra += 1;
+        }
+      };
+      for (const each of of.activeCalls) {
+        if (each.tool === "read_passages") addUnique(each.documentIds);
+      }
+      addUnique(previewDocIds);
+      return of.readDocIds.size + extra;
+    };
+    const keepsDoing = (of: Taken) =>
+      of.doing?.kind === "background" ||
+      of.doing?.kind === "compacting" ||
+      (of.doing?.kind === "said" && !of.calledSince);
+    const hasActiveOwn = (of: Taken) =>
+      of.steps.some((each) => each.kind === "own" && each.going && each.action.kind !== "other");
     const doingCall = (
       of: Taken,
       tool: AgentToolName,
       summary: string,
       readBatch?: NoteReadBatch,
       documentIds?: readonly string[],
+      preview = false,
     ) => {
       let count: number;
       if (tool === "read_passages") {
-        if (documentIds) {
-          for (const id of documentIds) of.readDocIds.add(id);
-        }
-        count = of.readDocIds.size;
+        count = readDocCount(of, preview ? documentIds : undefined);
+      } else if (preview) {
+        const seen = of.named.get(tool);
+        count = (seen?.size ?? 0) + (summary !== "" && !seen?.has(summary) ? 1 : 0);
       } else {
         const seen = of.named.get(tool) ?? new Set<string>();
         if (summary !== "") seen.add(summary);
@@ -2252,9 +2281,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (step.kind === "compacting" || step.kind === "compacted") {
         compacting = step.kind === "compacting";
         if (current) {
-          current.doing = compacting
-            ? { kind: "compacting" }
-            : (checkingDoing(current) ?? { kind: "thinking" });
+          current.doing = compacting ? { kind: "compacting" } : remainingDoing(current);
         }
         tellWorking();
         return;
@@ -2325,9 +2352,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return;
       }
       if (step.kind === "own") {
-        const taken = ownStep(now, step.id, step.action);
-        if (step.state === "refused") taken.by = "refused";
-        if (step.state === "done" || step.state === "failed") {
+        const entry = ownStep(now, step.id, step.action);
+        const taken = entry.step;
+        if (step.state === "refused") {
+          taken.by = "refused";
+          delete taken.going;
+          if (entry.of === now && !keepsDoing(now)) now.doing = remainingDoing(now);
+        } else if (step.state === "done" || step.state === "failed") {
           delete taken.going;
           if (
             step.state === "failed" &&
@@ -2338,13 +2369,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ) {
             taken.failed = true;
           }
-          if (now.calls === 0 && !ownGoing(now))
-            now.doing = checkingDoing(now) ?? { kind: "thinking" };
+          if (entry.of === now && !keepsDoing(now)) now.doing = remainingDoing(now);
         } else if (step.state === "going") {
           now.calledSince = true;
-          // A tool it names by its own name only ("ToolSearch") says nothing to the User: the line
-          // says it works.
-          now.doing = step.action.kind === "other" ? null : { kind: "own", action: step.action };
+          // A tool it names by its own name only ("ToolSearch") says nothing to the User: keep any
+          // other running work on the line, else say it works.
+          now.doing =
+            step.action.kind === "other"
+              ? remainingDoing(now)
+              : { kind: "own", action: step.action };
         }
         tellWorking();
         return;
@@ -2358,11 +2391,29 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         now.doing = { kind: "said", text: "" };
         now.calledSince = false;
       } else if (step.kind === "tool") {
-        // A Tool's name the stream gives as the call starts, and what it reads once its input is
-        // written whole; what else it names comes as IncarnaMind runs it.
+        // Stream tool starts and inputs preview the call before IncarnaMind's server runs it
+        // (without mutating `readDocIds`, `named` or `activeCalls`); once a server call is active,
+        // `calling()` / `ended()` own the line, and `done` clears any stream-only preview (#4046).
         if (!isAgentTool(step.name)) return;
-        if (!step.input) doingCall(now, step.name, "");
-        else {
+        if (step.done) {
+          if (
+            !keepsDoing(now) &&
+            ((now.doing?.kind === "call" && now.doing.tool === step.name) ||
+              (now.doing?.kind === "writing" && now.doing.tool === step.name))
+          ) {
+            now.doing = remainingDoing(now);
+          }
+        } else if (now.activeCalls.length > 0) {
+          return;
+        } else if (
+          step.name === "propose_changes" &&
+          (hasActiveOwn(now) ||
+            (now.doing?.kind === "call" && now.doing.tool !== "propose_changes"))
+        ) {
+          return;
+        } else if (!step.input) {
+          doingCall(now, step.name, "", undefined, undefined, true);
+        } else {
           // While the front Note already draws a live streamed draft for this call, keep the live
           // line on "Writing the change" rather than switching mid-stream (#4046).
           if (
@@ -2376,7 +2427,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           }
           const named = namedIn(step.name, step.input);
           if (named === null) return;
-          doingCall(now, step.name, named.summary, named.readBatch, named.documentIds);
+          doingCall(now, step.name, named.summary, named.readBatch, named.documentIds, true);
         }
       } else if (step.kind === "draft") {
         if (options.draftTarget && !signal.aborted && !over) {
@@ -2392,6 +2443,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           if (
             shown &&
             step.mindId === front.mindId &&
+            !keepsDoing(now) &&
+            now.activeCalls.length === 0 &&
+            !hasActiveOwn(now) &&
+            !(now.doing?.kind === "call" && now.doing.tool !== "propose_changes") &&
             (now.doing?.kind !== "writing" || now.doing.tool !== "propose_changes")
           ) {
             now.doing = { kind: "writing", tool: "propose_changes", text: "" };
@@ -2401,9 +2456,20 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return;
       } else if (step.kind === "draftEnd") {
         drafts.clearCall(conversation.id, step.callId);
+        if (
+          !keepsDoing(now) &&
+          now.doing?.kind === "writing" &&
+          now.doing.tool === "propose_changes" &&
+          !drafts.hasActiveFor(conversation.id, front.mindId)
+        ) {
+          now.doing = remainingDoing(now);
+          tellWorking();
+        }
         return;
       } else if (step.kind === "writing") {
         if (!isAgentTool(step.tool)) return;
+        if (now.activeCalls.length > 0 || hasActiveOwn(now)) return;
+        if (now.doing?.kind === "call" && now.doing.tool !== step.tool) return;
         if (now.doing?.kind === "call" && now.doing.tool === step.tool && now.doing.summary !== "")
           return;
         now.doing = { kind: "writing", tool: step.tool, text: "" };
@@ -2414,20 +2480,51 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ?.items[0]?.name.trim();
         if (!document) return;
         now.doing = { kind: "quoting", document };
-      } else if (now.doing?.kind !== "said" || now.calledSince) {
-        now.doing = checkingDoing(now) ?? { kind: "thinking" };
+      } else if (!keepsDoing(now)) {
+        now.doing = remainingDoing(now);
       }
       tellWorking();
     };
-    const ownGoing = (of: Taken) => of.steps.some((step) => step.kind === "own" && step.going);
+    const remainingDoing = (of: Taken): NoteDoing | null => {
+      const runningCall = of.activeCalls.at(-1);
+      if (runningCall) {
+        return (
+          (CHECKING_TOOLS.has(runningCall.tool) ? checkingDoing(of) : null) ?? {
+            kind: "call",
+            tool: runningCall.tool,
+            summary: runningCall.summary,
+            count:
+              runningCall.tool === "read_passages"
+                ? readDocCount(of)
+                : (of.named.get(runningCall.tool)?.size ?? 0),
+            ...(runningCall.documentIds &&
+              runningCall.documentIds.length > 0 && { documentIds: runningCall.documentIds }),
+            ...(runningCall.readBatch && { readBatch: runningCall.readBatch }),
+          }
+        );
+      }
+      let otherGoing = false;
+      for (let index = of.steps.length - 1; index >= 0; index -= 1) {
+        const step = of.steps[index];
+        if (step?.kind === "own" && step.going) {
+          if (step.action.kind !== "other") return { kind: "own", action: step.action };
+          otherGoing = true;
+        }
+      }
+      if (drafts.hasActiveFor(conversation.id, front.mindId)) {
+        return { kind: "writing", tool: "propose_changes", text: "" };
+      }
+      return checkingDoing(of) ?? (otherGoing ? null : { kind: "thinking" });
+    };
     /** The step of the agent's own call `id`, begun now in `of` if it wasn't heard yet. */
     const ownStep = (of: Taken, id: string | null, action: NoteAction) => {
       const known = id === null ? undefined : ownSteps.get(id);
       if (known) return known;
-      const begun: Extract<NoteStep, { kind: "own" }> = { kind: "own", action, going: true };
-      if (id !== null) ownSteps.set(id, begun);
-      of.steps.push(begun);
-      return begun;
+      const step: Extract<NoteStep, { kind: "own" }> = { kind: "own", action, going: true };
+      const entry = { step, of };
+      if (id !== null) ownSteps.set(id, entry);
+      of.steps.push(step);
+      return entry;
     };
     const settle = (questionId: string, answer: NoteAnswered) => {
       try {
@@ -2452,7 +2549,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         }
         const id = options.newId();
         const of = current ?? latest;
-        const step = ownStep(of, asked.step, asked.action);
+        const { step } = ownStep(of, asked.step, asked.action);
         try {
           const at = options.now();
           db.run(
@@ -2480,6 +2577,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           if (!options.lifetime.aborted) {
             step.by = "stopped";
             delete step.going;
+            if (current === of && !keepsDoing(of)) of.doing = remainingDoing(of);
             settle(id, "stopped");
             tellWorking();
           }
@@ -2494,7 +2592,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             withdrawn.removeEventListener("abort", gone);
             waitingOn.delete(id);
             step.by = answer;
-            if (answer === "deny") delete step.going;
+            if (answer === "deny") {
+              delete step.going;
+              if (current === of && !keepsDoing(of)) of.doing = remainingDoing(of);
+            }
             settle(id, answer);
             heard();
             tellWorking();
@@ -2800,15 +2901,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       const ids = call.documentIds ?? [];
       const uniqueIds = [...new Set(ids)];
-      if (call.outcome === "done" || call.tool !== "read_passages") {
-        doingCall(
-          of,
-          call.tool,
-          call.summary,
-          call.readBatch,
-          call.tool === "read_passages" && call.outcome === "done" ? uniqueIds : undefined,
-        );
+      if (call.tool === "read_passages") {
+        if (call.outcome === "done") {
+          for (const id of uniqueIds) of.readDocIds.add(id);
+        }
+      } else if (call.summary !== "") {
+        const seen = of.named.get(call.tool) ?? new Set<string>();
+        seen.add(call.summary);
+        of.named.set(call.tool, seen);
       }
+      of.calledSince = true;
       if (call.outcome === "done" && (call.tool === "search" || call.tool === "read_passages")) {
         for (const id of uniqueIds) of.found.add(id);
       }
@@ -2897,11 +2999,20 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // session of it, tells nothing here.
     const grant = options.conversationGrant(pairing.id, front, {
       checkRunPrefix,
-      calling: () => {
+      calling: (tool, starting) => {
         const of = current ?? latest;
+        const active: ActiveCall = {
+          tool,
+          summary: starting?.summary ?? "",
+          ...(starting?.readBatch && { readBatch: starting.readBatch }),
+          ...(starting?.documentIds && { documentIds: starting.documentIds }),
+        };
         calls += 1;
         of.calls += 1;
+        of.activeCalls.push(active);
         heard();
+        doingCall(of, tool, active.summary, active.readBatch, active.documentIds);
+        tellWorking();
         return {
           own: of.own,
           // Applied in the Note while a request works on it: never between one's end and the next.
@@ -2940,12 +3051,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ended: () => {
             calls -= 1;
             of.calls -= 1;
+            const at = of.activeCalls.lastIndexOf(active);
+            if (at >= 0) of.activeCalls.splice(at, 1);
             heard();
             if (of.calls === 0) closeLater(of);
             // Its result goes back to the AI, which works on its next step: the line never names
-            // as going on a call that has ended.
-            if (of.calls === 0 && current === of && !ownGoing(of)) {
-              of.doing = checkingDoing(of) ?? { kind: "thinking" };
+            // as going on a call that has ended, and restores any sibling call still running.
+            if (current === of && !keepsDoing(of)) {
+              of.doing = remainingDoing(of);
               tellWorking();
             }
           },
@@ -4044,6 +4157,13 @@ interface Held {
   stays?: boolean;
 }
 
+interface ActiveCall {
+  tool: AgentToolName;
+  summary: string;
+  readBatch?: NoteReadBatch;
+  documentIds?: readonly string[];
+}
+
 interface AppliedChangeSlice {
   request: string;
   changed: number;
@@ -4088,6 +4208,7 @@ interface Taken {
   calledSince: boolean;
   /** Its calls still running, and its end, once its AI took a later request, kept until they end. */
   calls: number;
+  activeCalls: ActiveCall[];
   closing: (() => void) | null;
   /** The changes it applied in the Note asked from, by their request ids. */
   own: Set<string>;
@@ -4126,6 +4247,7 @@ const taking = (
   readOf: new Map(),
   calledSince: false,
   calls: 0,
+  activeCalls: [],
   closing: null,
   own: new Set(),
   turnChecks,

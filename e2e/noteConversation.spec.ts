@@ -275,12 +275,12 @@ test("the Note's conversation opens upward in its input's box and moves to the w
     await window.keyboard.press("Enter");
     await expect(group.getByTestId("note-ask-stop")).toBeVisible();
     await stepTo(3);
-    await expect(panel.getByTestId("note-column-live")).toContainText("Ferry interview", {
+    await expect(panel.getByTestId("note-column-live-toggle")).toContainText("Thinking", {
       timeout: 20_000,
     });
     await capture(window, "conversation-running-upward-en");
     await fromConversationMenu(window, panel, "conversation-move-left");
-    await expect(column.getByTestId("note-column-live")).toContainText("Ferry interview");
+    await expect(column.getByTestId("note-column-live-toggle")).toContainText("Thinking");
     await expect(column.getByTestId("note-ask-stop")).toBeVisible();
     await capture(window, "conversation-running-column-en");
     await stepTo(99);
@@ -497,7 +497,7 @@ test("while a run goes with the conversation open upward, its line shows once, i
     await window.keyboard.press("Enter");
     await stepTo(3);
     await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
-    await expect(panel.getByTestId("note-column-live")).toContainText("Ferry interview", {
+    await expect(panel.getByTestId("note-column-live-toggle")).toContainText("Thinking", {
       timeout: 20_000,
     });
     // The box has no top row then: the line is the conversation's.
@@ -525,7 +525,10 @@ test("a run stopped after it read says what it read, and after a restart only th
     await window.keyboard.press("Enter");
     await stepTo(4);
     await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
-    await expect(panel.getByTestId("note-column-live")).toContainText("Reading 2 Documents", {
+    const liveToggle = panel.getByTestId("note-column-live-toggle");
+    await expect(liveToggle).toContainText("Thinking", { timeout: 20_000 });
+    await pointAndClick(window, liveToggle);
+    await expect(panel.getByTestId("note-column-reads-toggle")).toContainText("Read 2 Documents", {
       timeout: 20_000,
     });
     await pointAndClick(window, group.getByTestId("note-ask-stop"));
