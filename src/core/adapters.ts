@@ -2036,6 +2036,12 @@ export interface OwnAiRunner {
     };
     instructions: string;
     prompt: string;
+    /** Optional deferred prompt builder invoked after `initialize` reports the program's version (#4043). */
+    buildPrompt?(): string;
+    /** Called once `initialize` reports the program's version when the run configured its output limit (#4043). */
+    onProgramVersion?(version: string | null): void;
+    /** Called if the program truncates one of IncarnaMind's own Tool results despite raised limits (#4043). */
+    onOutputTruncated?(): void;
     conversation?: { key: string; sessionId: string; resume: boolean };
     /** One of the values a run's "models" step gave; absent: the agent's own default. */
     model?: string;

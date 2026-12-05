@@ -1382,6 +1382,98 @@ async function runPrompt(promptMode, promptText) {
     return { stopReason: "end_turn" };
   }
 
+  if (promptMode === "conv-truncated-our-tool") {
+    for (let at = 1; at <= 2; at++) {
+      const toolCallId = `call-trunc-${at}`;
+      sendUpdate({
+        sessionUpdate: "tool_call",
+        toolCallId,
+        title: "incarnamind_note_read_passages",
+        kind: "other",
+        status: "in_progress",
+        name: "incarnamind_note_read_passages",
+        rawInput: { part: at },
+      });
+      sendUpdate({
+        sessionUpdate: "tool_call_update",
+        toolCallId,
+        status: "completed",
+        rawOutput: { metadata: { truncated: true } },
+        content: [
+          {
+            type: "content",
+            content: {
+              type: "text",
+              text: `SECRET_PASSAGE_NEVER_LOGGED_${at}\n[showing 10 lines of 200; full output saved to /tmp/tool-out-${at}]`,
+            },
+          },
+        ],
+      });
+    }
+    sendText("Done.");
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-truncated-marker-only") {
+    const toolCallId = "call-trunc-marker";
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId,
+      title: "incarnamind_note_read_passages",
+      kind: "other",
+      status: "in_progress",
+      name: "incarnamind_note_read_passages",
+      rawInput: { part: 1 },
+    });
+    sendUpdate({
+      sessionUpdate: "tool_call_update",
+      toolCallId,
+      status: "completed",
+      rawOutput: {},
+      content: [
+        {
+          type: "content",
+          content: {
+            type: "text",
+            text: "truncated output\n[showing 0 lines of 1; full output saved to /tmp/tool-out-marker]",
+          },
+        },
+      ],
+    });
+    sendText("Done.");
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-truncated-other-tool") {
+    const toolCallId = "call-trunc-bash";
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId,
+      title: "bash",
+      kind: "execute",
+      status: "in_progress",
+      name: "bash",
+      rawInput: { command: "echo hi" },
+    });
+    sendUpdate({
+      sessionUpdate: "tool_call_update",
+      toolCallId,
+      status: "completed",
+      rawOutput: { metadata: { truncated: true } },
+      content: [
+        {
+          type: "content",
+          content: {
+            type: "text",
+            text: "hi\n[showing 1 line of 999; full output saved to /tmp/bash-out]",
+          },
+        },
+      ],
+    });
+    sendText("Done.");
+    return { stopReason: "end_turn" };
+  }
+
   if (promptMode === "conv-big-reads") {
     // Twelve finished reads of 40 KB each: more than a small run limit, all of it output not kept.
     const passage = "Long passage text. ".repeat(2_100);
@@ -2596,7 +2688,10 @@ lines.on("line", async (line) => {
     }
     answer({
       protocolVersion: 1,
-      agentInfo: { name: "opencode", version: "2.4.2" },
+      agentInfo:
+        liveMode === "init-version-none"
+          ? { name: "opencode" }
+          : { name: "opencode", version: liveMode === "init-version-old" ? "2.4.1" : "2.4.2" },
       agentCapabilities: {
         loadSession: true,
         sessionCapabilities: { resume: {}, delete: {} },

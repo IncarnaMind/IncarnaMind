@@ -41,7 +41,7 @@ export function stable(steps: unknown[]): string {
     let out = value;
     for (const task of tasks) out = out.split(task).join(name("task", task));
     return out
-      .replace(/\[cite:[^\]\s]+\]/g, (cite) => name("cite", cite))
+      .replace(/\[:\d+\.\d+[a-z]{2}\]|\[cite:[^\]\s]+\]/g, (cite) => name("cite", cite))
       .replace(UUID, (id) => name("id", id))
       .replace(TIME, "<time>");
   };

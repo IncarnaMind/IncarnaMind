@@ -410,16 +410,19 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
       }),
     );
     const tidesText = readDoc.passages.map((each) => each.text).join("\n");
-    const springMatch = tidesText.match(/\[cite:([a-z2-9]{6})\.(\d+)\] Spring tides happen/);
-    const rangeMatch = tidesText.match(/\[cite:([a-z2-9]{6})\.(\d+)\] Their range is the largest/);
-    const neapMatch = tidesText.match(/\[cite:([a-z2-9]{6})\.(\d+)\] Neap tides come/);
+    const springMatch = tidesText.match(/\[:(\d+)\.(\d+)([a-z]{2})\] Spring tides happen/);
+    const rangeMatch = tidesText.match(/\[:(\d+)\.(\d+)([a-z]{2})\] Their range is the largest/);
+    const neapMatch = tidesText.match(/\[:(\d+)\.(\d+)([a-z]{2})\] Neap tides come/);
     expect(springMatch?.[1]).toBeTruthy();
     expect(rangeMatch?.[1]).toBe(springMatch?.[1]);
     expect(neapMatch?.[1]).toBe(springMatch?.[1]);
-    const h = springMatch?.[1] ?? "";
+    const p = springMatch?.[1] ?? "";
     const n1 = Number(springMatch?.[2]);
     const n2 = Number(rangeMatch?.[2]);
     const n3 = Number(neapMatch?.[2]);
+    const c1 = springMatch?.[3] ?? "";
+    const c2 = rangeMatch?.[3] ?? "";
+    const c3 = neapMatch?.[3] ?? "";
 
     const created = structured<CreatedOut>(
       await agent.callTool({
@@ -427,19 +430,19 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
         arguments: {
           title: "Edge Forms",
           markdown: [
-            `Range covers both spring facts [cite:${h}.${n1}-${n2}].`,
+            `Shorthand list covers both spring facts [:${p}.${n1}${c1}, .${n2}${c2}].`,
             "",
-            `List covers spring and neap [cite:${h}.${n1}, ${h}.${n3}].`,
+            `List covers spring and neap [:${p}.${n1}${c1}, ${p}.${n3}${c3}].`,
             "",
             `Quote with right bracket attaches cleanly [cite:${tidesPassageId}: ${RIGHT_BRACKET}].`,
             "",
             `Complete quote leaves later escaped bracket prose untouched [cite:${tidesPassageId}: ${SPRING}]. Keep the literal bracket \\] in this example.`,
             "",
-            `[cite:abcde] ~~~text\nLater line after stripped prefix still resolves [cite:${h}.${n1}].`,
+            `[cite:abcde] ~~~text\nLater line after stripped prefix still resolves [:${p}.${n1}${c1}].`,
             "",
-            `Unbalanced open bracket does not break the later handle [cite:${tidesPassageId}: broken [bracket [cite:${h}.${n1}].`,
+            `Unbalanced open bracket does not break the later handle [cite:${tidesPassageId}: broken [bracket [:${p}.${n1}${c1}].`,
             "",
-            `Zero index and bare handles strip cleanly [cite:${h}.0] [cite:${h}] [cite:abcde].`,
+            `Zero index and bare handles strip cleanly [:${p}.0${c1}] [:${p}.${n1}] [cite:abcde].`,
             "",
             `Unclosed tag at end of line strips cleanly [cite:${tidesPassageId}: unclosed quote`,
           ].join("\n"),
@@ -448,7 +451,7 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
     );
 
     const inspected = await inspectMind(core, created.mindId);
-    expect(inspected.text).not.toMatch(/\[cite:/);
+    expect(inspected.text).not.toMatch(/\[cite:|\[:\d+\./);
     expect(inspected.text).not.toContain("[quote not found]");
     expect(inspected.text).not.toContain("open the outer gate before sunrise].");
     expect(inspected.text).toContain("Keep the literal bracket ] in this example.");
@@ -469,8 +472,8 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
     expect(malformedReports.map((each) => each.cite)).toEqual(
       expect.arrayContaining([
         `[cite:${tidesPassageId}: broken [bracket`,
-        `[cite:${h}.0]`,
-        `[cite:${h}]`,
+        `[:${p}.0${c1}]`,
+        `[:${p}.${n1}]`,
         "[cite:abcde]",
         `[cite:${tidesPassageId}: unclosed quote`,
       ]),
@@ -718,19 +721,19 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
 
     const suffixStart = full.indexOf("Second sentence");
     const suffix = formatCitedWindow(full, suffixStart, full.length, first);
-    expect(suffix).toContain(`[cite:${first.handle}.2] Second sentence has 42% growth.`);
-    expect(suffix).toContain(`[cite:${first.handle}.3] 第三句是中文陈述。`);
-    expect(suffix).not.toContain(`[cite:${first.handle}.1]`);
+    expect(suffix).toContain(`${first.shortTag(2)} Second sentence has 42% growth.`);
+    expect(suffix).toContain(`${first.shortTag(3)} 第三句是中文陈述。`);
+    expect(suffix).not.toContain(first.shortTag(1));
 
     const clipped = formatCitedWindow(full, 10, full.length, first, true);
     expect(clipped).toMatch(/^…/);
-    expect(clipped).not.toContain(`[cite:${first.handle}.1]`);
-    expect(clipped).toContain(`[cite:${first.handle}.2] Second sentence has 42% growth.`);
+    expect(clipped).not.toContain(first.shortTag(1));
+    expect(clipped).toContain(`${first.shortTag(2)} Second sentence has 42% growth.`);
 
     const timed =
       "[0:00 Me] First sentence of the passage. Second sentence has 42% growth.\n[0:05 Them] 第三句是中文陈述。";
     expect(formatCitedTimedText(timed, first)).toBe(
-      `[cite:${first.handle}.1] [0:00 Me] First sentence of the passage. [cite:${first.handle}.2] Second sentence has 42% growth.\n[cite:${first.handle}.3] [0:05 Them] 第三句是中文陈述。`,
+      `${first.shortTag(1)} [0:00 Me] First sentence of the passage. ${first.shortTag(2)} Second sentence has 42% growth.\n${first.shortTag(3)} [0:05 Them] 第三句是中文陈述。`,
     );
 
     expect(registry.resolve("pairing-b", second.handle, 2)).toEqual({ status: "unknown" });
@@ -750,10 +753,12 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
       }),
     );
     const tidesText = readDoc.passages.map((each) => each.text).join("\n");
-    const springHandle =
-      tidesText.match(/(\[cite:[a-z2-9]{6}\.\d+\]) Spring tides happen/)?.[1] ?? "";
-    const neapHandle = tidesText.match(/(\[cite:[a-z2-9]{6}\.\d+\]) Neap tides come/)?.[1] ?? "";
+    const springHandle = tidesText.match(/(\[:\d+\.\d+[a-z]{2}\]) Spring tides happen/)?.[1] ?? "";
+    const springRangeHandle =
+      tidesText.match(/(\[:\d+\.\d+[a-z]{2}\]) Their range is the largest/)?.[1] ?? "";
+    const neapHandle = tidesText.match(/(\[:\d+\.\d+[a-z]{2}\]) Neap tides come/)?.[1] ?? "";
     expect(springHandle).toBeTruthy();
+    expect(springRangeHandle).toBeTruthy();
     expect(neapHandle).toBeTruthy();
 
     const searchedZh = structured<{ passages: { passageId: string; text: string }[] }>(
@@ -766,7 +771,7 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
       searchedZh.passages
         .map((each) => each.text)
         .join("\n")
-        .match(/(\[cite:[a-z2-9]{6}\.\d+\]) 华东团队第三季度/)?.[1] ?? "";
+        .match(/(\[:\d+\.\d+[a-z]{2}\]) 华东团队第三季度/)?.[1] ?? "";
     expect(eastHandle).toBeTruthy();
 
     const fakeHandle = "[cite:zzzzzz.99]";
@@ -857,7 +862,7 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
         arguments: {
           text: [
             `Spring tides occur twice a month ${springHandle}.`,
-            `Range covers both spring facts [cite:${springHandle.slice("[cite:".length, -1).replace(/\.\d+$/, "")}.1-2].`,
+            `List covers both spring facts [:${springHandle.slice(2, -1)}, ${springRangeHandle.slice(2, -1)}].`,
             `Code-spanned handle does not cite this claim \`${springHandle}\`.`,
             `Harbour boats double every winter ${fakeHandle}.`,
           ].join("\n\n"),
@@ -867,6 +872,7 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
     expect(checkedDraft.citations).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ cite: springHandle, check: "found", quote: SPRING }),
+        expect.objectContaining({ cite: springRangeHandle, check: "found", quote: SPRING_RANGE }),
         expect.objectContaining({ cite: fakeHandle, check: "unknown" }),
       ]),
     );
@@ -911,12 +917,15 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
       }),
     );
     const revokedOut = revoked.citations.find((each) => each.cite === eastHandle);
-    expect(revokedOut?.check).toBe("not-found");
-    expect(revokedOut?.document).toBeNull();
-    expect(revokedOut?.quote).toBeNull();
-    expect(revokedOut?.text).toContain(translate("en", "agents.propose.citationHandleOutOfReach"));
-    expect(revokedOut?.text).toContain(translate("en", "agents.notShared"));
-    expect(revokedOut?.text).not.toContain("420");
+    expect(revokedOut).toEqual({
+      cite: eastHandle,
+      check: "unknown",
+      document: null,
+      location: null,
+      quote: null,
+      changed: false,
+      text: translate("en", "agents.propose.citationUnknownHandle"),
+    });
     expect((await inspectMind(core, revoked.mindId)).citations).toHaveLength(0);
 
     const fenced = structured<CreatedOut>(
@@ -943,7 +952,9 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
         arguments: { documentId: tides.id, cited: true },
       }),
     );
-    expect(workingRead.passages.map((each) => each.text).join("\n")).not.toMatch(/\[cite:/);
+    expect(workingRead.passages.map((each) => each.text).join("\n")).not.toMatch(
+      /\[cite:|\[:\d+\.\d+[a-z]{2}\]/,
+    );
     await core.setNotCited(tides.id, false);
 
     await core.deleteDocument(tides.id);
@@ -957,8 +968,15 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
       }),
     );
     const deletedOut = afterDelete.citations.find((each) => each.cite === springHandle);
-    expect(deletedOut?.check).toBe("not-found");
-    expect(deletedOut?.text).toContain(translate("en", "agents.propose.citationHandleOutOfReach"));
+    expect(deletedOut).toEqual({
+      cite: springHandle,
+      check: "unknown",
+      document: null,
+      location: null,
+      quote: null,
+      changed: false,
+      text: translate("en", "agents.propose.citationUnknownHandle"),
+    });
     expect((await inspectMind(core, afterDelete.mindId)).citations).toHaveLength(0);
 
     const activity = await core.listAgentActivity(pairing.id);
@@ -997,7 +1015,7 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
       found.passages
         .map((each) => each.text)
         .join("\n")
-        .match(/(\[cite:[a-z2-9]{6}\.\d+\]) North pier holds 14 boats/)?.[1] ?? "";
+        .match(/(\[:\d+\.\d+[a-z]{2}\]) North pier holds 14 boats/)?.[1] ?? "";
     expect(handle).toBeTruthy();
 
     await writeFile(filePath, "# Harbour\n\nNorth pier holds 28 boats every summer.\n", "utf8");
@@ -1044,7 +1062,7 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
       readSurvey.passages
         .map((each) => each.text)
         .join("\n")
-        .match(/(\[cite:[a-z2-9]{6}\.\d+\]) The north quay holds 42 boats/)?.[1] ?? "";
+        .match(/(\[:\d+\.\d+[a-z]{2}\]) The north quay holds 42 boats/)?.[1] ?? "";
     expect(handle).toBeTruthy();
 
     const deckPath = join(files, "Harbour.pptx");
@@ -1151,7 +1169,7 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
           found.passages
             .map((each) => each.text)
             .join("\n")
-            .match(/(\[cite:[a-z2-9]{6}\.\d+\]) Spring tides happen/)?.[1] ?? "";
+            .match(/(\[:\d+\.\d+[a-z]{2}\]) Spring tides happen/)?.[1] ?? "";
         await conn.close();
         return { kind: "finished", reply: `Spring tides occur twice a month ${replyHandle}.` };
       },
@@ -1251,7 +1269,7 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
     const handles = new Map<number, { handle: string; passage: number }>();
     read.passages.forEach((each, passage) => {
       for (const found of each.text.matchAll(
-        /Motion (\d{3}) on berth \d was put to the vote\. (\[cite:[a-z2-9]{6}\.\d+\]) Carried\./g,
+        /Motion (\d{3}) on berth \d was put to the vote\. (\[:\d+\.\d+[a-z]{2}\]) Carried\./g,
       )) {
         const at = Number(found[1]);
         if (!handles.has(at)) handles.set(at, { handle: found[2] ?? "", passage });
@@ -1368,7 +1386,7 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
       ...read.passages
         .map((each) => each.timedText ?? "")
         .join("\n")
-        .matchAll(/(\[cite:[a-z2-9]{6}\.\d+\]) (?:\[[^\]]+\] )*(Remark \d{3} puts[^.]*\.)/g),
+        .matchAll(/(\[:\d+\.\d+[a-z]{2}\]) (?:\[[^\]]+\] )*(Remark \d{3} puts[^.]*\.)/g),
     ].map((found) => ({ handle: found[1] ?? "", sentence: found[2] ?? "" }));
     expect(handed.length).toBeGreaterThan(2);
     const firstIds = read.passages.map((each) => each.passageId);
@@ -1422,11 +1440,11 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
     );
     const timedAll = readTranscript.passages.map((each) => each.timedText ?? "").join("\n");
     const firstHandle =
-      timedAll.match(/(\[cite:[a-z2-9]{6}\.\d+\]) \[[^\]]+\] Move the North crossing/)?.[1] ?? "";
+      timedAll.match(/(\[:\d+\.\d+[a-z]{2}\]) \[[^\]]+\] Move the North crossing/)?.[1] ?? "";
     const secondHandle =
-      timedAll.match(/(\[cite:[a-z2-9]{6}\.\d+\]) Inform the pier master tonight\./)?.[1] ?? "";
+      timedAll.match(/(\[:\d+\.\d+[a-z]{2}\]) Inform the pier master tonight\./)?.[1] ?? "";
     const thirdHandle =
-      timedAll.match(/(\[cite:[a-z2-9]{6}\.\d+\]) \[[^\]]+\] The harbour can open/)?.[1] ?? "";
+      timedAll.match(/(\[:\d+\.\d+[a-z]{2}\]) \[[^\]]+\] The harbour can open/)?.[1] ?? "";
     expect(firstHandle).toBeTruthy();
     expect(secondHandle).toBeTruthy();
     expect(thirdHandle).toBeTruthy();

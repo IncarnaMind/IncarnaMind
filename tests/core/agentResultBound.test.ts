@@ -14,9 +14,14 @@ import { DATABASE_FILE } from "../../src/core";
 import type { AgentAccess } from "../../src/core/agents/access";
 import { createAgentServer } from "../../src/core/agents/mcp";
 import {
+  countLines,
   DEFAULT_RESULT_BOUND,
   ensureResultFits,
   fitWhile,
+  MIN_OPENCODE_TOOL_OUTPUT_VERSION,
+  OPENCODE_PART_HEADROOM_BYTES,
+  OPENCODE_TOOL_OUTPUT,
+  opencodeHonoursToolOutput,
   partBoundFor,
   RESULT_BYTES,
   RESULT_TOKENS,
@@ -101,7 +106,8 @@ function minutes(language: Language, n: number, chars: number, breaks = true): s
   return breaks ? lines.join("\n") : lines.join(language === "en" ? " " : "");
 }
 
-const tokensIn = (text: string) => [...text.matchAll(/\[cite:[^\]]+\]/g)].map((match) => match[0]);
+const tokensIn = (text: string) =>
+  [...text.matchAll(/\[:\d+\.\d+[a-z]{2}\]|\[cite:[^\]]+\]/g)].map((match) => match[0]);
 const structured = <T>(result: unknown): T => {
   const { isError, structuredContent } = result as { isError?: boolean; structuredContent: T };
   expect(isError ?? false, resultText(result)).toBe(false);
@@ -377,6 +383,80 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       const text = character.repeat(1_000);
       expect(text.length).toBeLessThanOrEqual(Buffer.byteLength(text, "utf8"));
     }
+  });
+
+  // protects=OpenCode's started part bound and per-run tool_output setting derive from one constant with byte headroom and line cap, and only activate on a verified initialize version >= 2.4.2 (#4043); fails_when=a part could exceed OPENCODE_TOOL_OUTPUT bytes or lines, or an older/unreported/outside OpenCode takes more than 48,000 bytes
+  it("derives OpenCode's started part bound from OPENCODE_TOOL_OUTPUT and gates it on a verified version", () => {
+    const fallback = partBoundFor("opencode");
+    expect(fallback.bytes).toBe(48_000);
+    expect(OPENCODE_TOOL_OUTPUT).toEqual({ max_bytes: 307_200, max_lines: 20_000 });
+    expect(MIN_OPENCODE_TOOL_OUTPUT_VERSION).toBe("2.4.2");
+
+    const started = partBoundFor("opencode", true, MIN_OPENCODE_TOOL_OUTPUT_VERSION);
+    expect(started.bytes).toBe(OPENCODE_TOOL_OUTPUT.max_bytes - OPENCODE_PART_HEADROOM_BYTES);
+    expect(started.bytes).toBe(288_000);
+    expect(started.bytes + OPENCODE_PART_HEADROOM_BYTES).toBeLessThanOrEqual(
+      OPENCODE_TOOL_OUTPUT.max_bytes,
+    );
+    expect(started.bytes).toBeLessThan(OPENCODE_TOOL_OUTPUT.max_bytes);
+    expect(started.maxLines).toBe(OPENCODE_TOOL_OUTPUT.max_lines);
+    expect(started.maxLines).toBeLessThanOrEqual(OPENCODE_TOOL_OUTPUT.max_lines);
+
+    // Every canonical verified version >= 2.4.2 takes the derived bound; outside runs never do.
+    for (const version of ["2.4.2", "2.4.3", "2.5.0", "2.10.0", "3.0.0", "10.0.0"]) {
+      expect(opencodeHonoursToolOutput(version)).toBe(true);
+      expect(partBoundFor("opencode", true, version)).toEqual(started);
+      expect(partBoundFor("opencode", false, version)).toEqual(fallback);
+    }
+
+    // Any older, pre-release, leading-zero, whitespace-padded, extra-text, malformed, empty, or absent version stays on 48,000.
+    for (const version of [
+      undefined,
+      null,
+      "",
+      " ",
+      "unknown",
+      "0.0.0",
+      "1.14.23",
+      "2.1.4",
+      "2.4.1",
+      "02.4.2",
+      "2.04.2",
+      "2.4.02",
+      "00.4.2",
+      "2.4.00",
+      " 2.4.2",
+      "2.4.2 ",
+      " 2.4.2 ",
+      "2.4.2\n",
+      "2.4.2-rc.1",
+      "2.4.2+build.1",
+      "2.4.2.0",
+      "2.4",
+      "v2.4.2",
+      "+2.4.2",
+      "99999999999999999999.0.0",
+    ]) {
+      expect(opencodeHonoursToolOutput(version), String(version)).toBe(false);
+      expect(partBoundFor("opencode", true, version), String(version)).toEqual(fallback);
+    }
+
+    // A result at the exact derived byte cap fits both bytes and lines, and stays strictly below max_bytes.
+    const frame = JSON.stringify({ text: "" }).length;
+    const atLimit = { text: "a".repeat(started.bytes - frame) };
+    const overLimit = { text: "a".repeat(started.bytes - frame + 1) };
+    const measured = resultSize(atLimit, started);
+    expect(measured.bytes).toBe(started.bytes);
+    expect(measured.bytes).toBeLessThan(OPENCODE_TOOL_OUTPUT.max_bytes);
+    expect(measured.lines).toBe(1);
+    expect(measured.lines).toBeLessThanOrEqual(OPENCODE_TOOL_OUTPUT.max_lines);
+    expect(resultFits(atLimit, started)).toBe(true);
+    expect(resultFits(overLimit, started)).toBe(false);
+    expect(countLines("")).toBe(0);
+    expect(countLines("one")).toBe(1);
+    expect(countLines("a\nb\n")).toBe(2);
+    expect(countLines("a\nb\nc")).toBe(3);
+    expect(resultFits({ text: "ok" }, { tokens: 100, bytes: 100, maxLines: 0 })).toBe(false);
   });
 
   // protects=any oversized Tool result logs only tool name and sizes via agents.resultOverBound and is bounded before MCP sends it, preserving committed write identity/status; fails_when=oversized callback isn't called, leaks payload text, or MCP sends an oversized result raw
@@ -731,7 +811,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         expect(made.found).toBe(300 - bad);
         for (const each of made.citations) {
           expect(each.check).not.toBe("found");
-          expect(each.cite).toMatch(/^\[cite:/);
+          expect(each.cite).toMatch(/^(\[cite:|\[:)/);
         }
         if (bad > made.citations.length) {
           expect(made.left).toContain("read_mind");
@@ -1399,8 +1479,10 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         }),
       );
       const token =
-        minted.passages.map((p) => p.text.match(/\[cite:[^\]]+\]/)?.[0]).find(Boolean) ?? "";
-      expect(token).toMatch(/^\[cite:[^\]]+\]$/);
+        minted.passages
+          .map((p) => p.text.match(/\[:\d+\.\d+[a-z]{2}\]|\[cite:[^\]]+\]/)?.[0])
+          .find(Boolean) ?? "";
+      expect(token).toMatch(/^\[:\d+\.\d+[a-z]{2}\]$/);
 
       const mind = await core.createMind({ title: "Draft", folderId: folder.id });
       const initial = structured<{ version: string }>(

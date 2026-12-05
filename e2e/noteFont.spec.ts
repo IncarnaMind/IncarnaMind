@@ -118,6 +118,8 @@ for (const { language, width } of [
     await window.keyboard.press("Enter");
     await window.keyboard.type("/table");
     await window.keyboard.press("Enter");
+    await expect(window.getByTestId("table-grid-picker")).toBeVisible();
+    await window.keyboard.press("Enter");
     const cell = editor.locator("table td").first();
     await expect(cell).toBeVisible();
 

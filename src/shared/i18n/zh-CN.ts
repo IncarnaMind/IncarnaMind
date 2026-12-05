@@ -958,6 +958,12 @@ export const zhCN = {
   "editor.picture.pastedAsText": "已粘贴文字；其中的图片没有添加。",
   "editor.picture.open": "查看大图",
   "editor.picture.openKeywords": "查看 大图 放大 全尺寸 lightbox zoom",
+  "editor.picture.resize": "调整图片大小",
+  "editor.picture.larger": "放大图片",
+  "editor.picture.smaller": "缩小图片",
+  "editor.picture.fitWidth": "适应正文宽度",
+  "editor.picture.actualSize": "恢复图片原始大小",
+  "editor.picture.resizeKeywords": "缩放 调整大小 宽度 大小 resize scale width",
   "pictureViewer.count": "{at} / {total}",
   "pictureViewer.copy": "复制",
   "pictureViewer.save": "保存图片…",
@@ -988,6 +994,13 @@ export const zhCN = {
   "editor.block.delete": "删除",
   "block.delete.command": "删除光标所在的块",
   "editor.table.menu": "表格选项",
+  "editor.table.insert": "插入表格…",
+  "editor.table.insertKeywords": "表格 行 列 网格 grid table",
+  "editor.table.pickSize": "选择表格大小",
+  "editor.table.sizeOneRowOneCol": "1 行 × 1 列",
+  "editor.table.sizeOneRow": "1 行 × {columns} 列",
+  "editor.table.sizeOneCol": "{rows} 行 × 1 列",
+  "editor.table.size": "{rows} 行 × {columns} 列",
   "editor.table.rowAbove": "在上方插入行",
   "editor.table.rowBelow": "在下方插入行",
   "editor.table.columnLeft": "在左侧插入列",
@@ -8464,9 +8477,9 @@ export const zhCN = {
   "agents.read.planGone":
     "这些文档的第 {part} 部分没有可用的 plan：未提供，或已不再保留。请不带 plan 重新读取第 1 部分，再用它给出的 plan 读取之后的每一部分。",
   "agents.read.handles.with":
-    "这个 plan 是带 cited 建立的，所以各部分都带 [cite:…] 标识。如不需要，请以 cited: false、不带 plan 重新读取第 1 部分，再用它给出的 plan 读取之后的每一部分。",
+    "这个 plan 是带 cited 建立的，所以各部分都带 [:…] 标识。如不需要，请以 cited: false、不带 plan 重新读取第 1 部分，再用它给出的 plan 读取之后的每一部分。",
   "agents.read.handles.without":
-    "这个 plan 是不带 cited 建立的，所以各部分不带 [cite:…] 标识。如需引用，请以 cited: true、不带 plan 重新读取第 1 部分，再用它给出的 plan 读取之后的每一部分。",
+    "这个 plan 是不带 cited 建立的，所以各部分不带 [:…] 标识。如需引用，请以 cited: true、不带 plan 重新读取第 1 部分，再用它给出的 plan 读取之后的每一部分。",
   "agents.read.gone": "本部分不含 {names}：统计各部分之后已被删除、移走或不再共享。",
   "agents.read.goneAsked":
     "统计这些部分之后已被删除或不再共享：{names}。请用不含它们的 documentIds、不带 plan 重新读取第 1 部分。",
@@ -8482,6 +8495,10 @@ export const zhCN = {
     "documentId 指定一篇文档，而 folderId 或 documentIds 还指定了其他文档：要读这一篇，用 documentId 加 part 调用 read_passages；要全部读取，用 folderId 或 documentIds 加 part 调用，不带 documentId。",
   "agents.read.partOfWhat":
     "part 是 folderId、documentIds 或 documentId 所指内容的一部分：请用其中一个加 part 调用 read_passages。",
+  "agents.read.ambiguousName": "有 {count} 个可读文档同名。传入需要的文档 id：{candidates}。",
+  "agents.read.unknownName": "没有与该名称完全一致的可读文档。可读文档：{candidates}。",
+  "agents.read.moreCandidates.one": "{candidates}，以及另外 1 个（调用 list_minds 查看）",
+  "agents.read.moreCandidates.other": "{candidates}，以及另外 {count} 个（调用 list_minds 查看）",
   "agents.read.notInPart": "plan {plan} 的第 {part} 部分没有“{document}”的内容：它在{parts}。",
   "agents.read.alone.other":
     "plan {plan} 读取的是其他文档：这是“{document}”{parts} 部分中的第 {part} 部分，按它自己的 plan {own}。请用这个 plan 继续读。",
@@ -8535,6 +8552,8 @@ export const zhCN = {
     "这次核对只能引用共享给这个智能体的文件夹里的段落，不能按路径引用文件：请为每条引文填写 search 或 read_passages 给出的 passageId。",
   "agents.problem.runNoPath":
     "这次运行中，IncarnaMind 只为 hand_over_file 按路径打开文件。请使用共享给这个智能体的文档和笔记。",
+  "agents.problem.conversationNoReadRequest":
+    "这次对话已经包含用户的请求，这里不提供 read_request。",
   "agents.problem.read-only":
     "这个智能体只能读取。要让它新建笔记、对笔记提出修改，在“设置 → AI”中允许。",
   "agents.problem.checkUnshared":
@@ -8721,7 +8740,7 @@ export const zhCN = {
   "agents.check.changeNotOnce":
     "第 {sentences} 句的修改没有保留：要替换的文字没有在句中恰好出现一次。如需给出修改，请为这句重新交回同样的结论，replace 照句中原文逐字复制。",
   "agents.check.changeCitation":
-    "第 {sentences} 句的修改没有保留：其中含有 [cite:…] 标记。修改只写句中的文字，引用留在原处。如需给出修改，请为这句重新交回同样的结论，修改中不带标记。",
+    "第 {sentences} 句的修改没有保留：其中含有引用标记（[:…] 或 [cite:…]）。修改只写句中的文字，引用留在原处。如需给出修改，请为这句重新交回同样的结论，修改中不带标记。",
   "agents.check.changeLineBreak":
     "第 {sentences} 句的修改没有保留：其中有换行。修改只写一句话，在同一行内。如需给出修改，请为这句重新交回同样的结论，修改写在一行内。",
   "agents.check.changeObject":
@@ -8923,7 +8942,7 @@ export const zhCN = {
   "agents.propose.emptyTab":
     "{name} 中有一个空的标签页：请在它的 ```tab 块之后写上其中的内容，让用户能看到并决定是否接受。",
   "agents.propose.unplaced":
-    "无法写入这些修改：其中有 IncarnaMind 没有添加的引用、脚注或计算结果。引用时只用 IncarnaMind 给出的 [cite:…]。",
+    "无法写入这些修改：其中有 IncarnaMind 没有添加的引用、脚注或计算结果。引用时只用 IncarnaMind 给出的 [:…] 或 [cite:…]。",
   "agents.propose.missingNumber":
     "{name} 的文字漏掉了[缺少数字]，它表示一个未能计算的数字，因此没有写入任何修改。请按原样保留[缺少数字]。",
   "agents.propose.typedTag":
@@ -8962,7 +8981,7 @@ export const zhCN = {
   "agents.propose.citationHandleChangedNamed":
     "未添加：读取之后“{document}”的该段落有了改动。请带 cited: true 重新读取“{document}”。",
   "agents.propose.citationMalformed":
-    "未添加：引用标记格式有误。请使用 cited: true 返回的句子引用标识、[cite:passageId: 原文引文]，或 cite 返回的引用标识。",
+    "未添加：引用标记格式有误。请使用 cited: true 返回的 [:…] 句子引用标识、[cite:passageId: 原文引文]，或 cite 返回的 [cite:…] 引用标识。",
   "agents.propose.citationTooManyFiles":
     "未添加：单次调用最多核对 {max} 处文件引文，请分批补充其余引用。",
   "agents.create.emptyText": "请填写笔记内容。",

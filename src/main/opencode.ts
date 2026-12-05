@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { OwnAiStatus } from "../core/adapters";
 import { SERVER_KEY } from "../core/agents/clients";
+import { OPENCODE_TOOL_OUTPUT } from "../core/agents/resultBound";
 import type { AgentLaunch } from "../core/api";
 import { AGENT_TOKEN_ENV } from "../shared/agentSocket";
 import { probeAcp } from "./acpAdapter";
@@ -98,6 +99,7 @@ export function mergeOpenCodeConfig(
   runServer: string,
   instructionsFile?: string,
   server?: OpenCodeMcpServer,
+  toolOutput: Readonly<{ max_bytes: number; max_lines: number }> | null = OPENCODE_TOOL_OUTPUT,
 ): { kind: "ok"; content: string } | { kind: "invalid" } {
   let base: Record<string, unknown> = {};
   if (inherited !== undefined && inherited.trim() !== "") {
@@ -201,6 +203,12 @@ export function mergeOpenCodeConfig(
   merged.snapshots = false;
   merged.share = "disabled";
   merged.update = "disable";
+  if (toolOutput !== null) {
+    merged.tool_output = {
+      max_bytes: toolOutput.max_bytes,
+      max_lines: toolOutput.max_lines,
+    };
+  }
   return { kind: "ok", content: JSON.stringify(merged) };
 }
 

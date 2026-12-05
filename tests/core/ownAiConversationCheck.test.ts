@@ -296,7 +296,7 @@ async function loadDocCites(agent: Agent, cache: Map<string, string>): Promise<v
         }),
       );
       for (const passage of read.passages) {
-        const regex = /(\[cite:[^\]]+\])\s*([^\n[]+)/g;
+        const regex = /(\[:\d+\.\d+[a-z]{2}\]|\[cite:[^\]]+\])\s*([^\n[]+)/g;
         let match = regex.exec(passage.text);
         while (match) {
           const token = match[1];
@@ -319,7 +319,7 @@ async function citeForSentence(
 ): Promise<string> {
   for (const ref of sentence.passages ?? []) {
     const text = passages?.find((p) => p.ref === ref)?.text ?? "";
-    const match = text.match(/\[cite:[^\]]+\]/);
+    const match = text.match(/\[:\d+\.\d+[a-z]{2}\]|\[cite:[^\]]+\]/);
     if (match) return match[0];
   }
   if (citeCache) {
@@ -3290,7 +3290,7 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
         const token = res.passages
           .map((p) => p.text)
           .join("\n")
-          .match(/(\[cite:[^\]]+\])\s*Harbour crossing 1/)?.[1];
+          .match(/(\[:\d+\.\d+[a-z]{2}\]|\[cite:[^\]]+\])\s*Harbour crossing 1/)?.[1];
         if (!token) throw new Error("Missing crossing 1 cite");
         return token;
       };

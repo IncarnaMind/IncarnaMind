@@ -990,6 +990,12 @@ export const en = {
   "editor.picture.pastedAsText": "Pasted the text; a picture with it wasn’t added.",
   "editor.picture.open": "Open picture",
   "editor.picture.openKeywords": "full size zoom enlarge lightbox 大图 放大 查看",
+  "editor.picture.resize": "Resize picture",
+  "editor.picture.larger": "Make picture larger",
+  "editor.picture.smaller": "Make picture smaller",
+  "editor.picture.fitWidth": "Fit picture to text",
+  "editor.picture.actualSize": "Reset picture size",
+  "editor.picture.resizeKeywords": "resize width height scale size 缩放 调整大小 宽度",
   "pictureViewer.count": "{at} of {total}",
   "pictureViewer.copy": "Copy",
   "pictureViewer.save": "Save picture…",
@@ -1020,6 +1026,13 @@ export const en = {
   "editor.block.delete": "Delete",
   "block.delete.command": "Delete the Block the cursor is in",
   "editor.table.menu": "Table options",
+  "editor.table.insert": "Insert table…",
+  "editor.table.insertKeywords": "grid columns rows 表格 行 列",
+  "editor.table.pickSize": "Choose table size",
+  "editor.table.sizeOneRowOneCol": "1 row × 1 column",
+  "editor.table.sizeOneRow": "1 row × {columns} columns",
+  "editor.table.sizeOneCol": "{rows} rows × 1 column",
+  "editor.table.size": "{rows} rows × {columns} columns",
   "editor.table.rowAbove": "Insert row above",
   "editor.table.rowBelow": "Insert row below",
   "editor.table.columnLeft": "Insert column left",
@@ -9041,9 +9054,9 @@ export const en = {
   "agents.read.planGone":
     "There’s no plan for part {part} of these Documents: it wasn’t given, or isn’t kept any more. Read part 1 again without plan, then each later part with the plan it gives.",
   "agents.read.handles.with":
-    "This plan was made with cited, so its parts carry [cite:…] handles. To read them without, read part 1 again with cited: false and no plan, then each later part with the plan it gives.",
+    "This plan was made with cited, so its parts carry [:…] handles. To read them without, read part 1 again with cited: false and no plan, then each later part with the plan it gives.",
   "agents.read.handles.without":
-    "This plan was made without cited, so its parts carry no [cite:…] handles. For Citations, read part 1 again with cited: true and no plan, then each later part with the plan it gives.",
+    "This plan was made without cited, so its parts carry no [:…] handles. For Citations, read part 1 again with cited: true and no plan, then each later part with the plan it gives.",
   "agents.read.gone":
     "Not in this part: {names}, deleted, moved or no longer shared since the parts were counted.",
   "agents.read.goneAsked":
@@ -9060,6 +9073,12 @@ export const en = {
     "documentId names one Document, and folderId or documentIds names others with it: send read_passages with documentId and part to read that one, or with folderId or documentIds and part, and no documentId, to read them all.",
   "agents.read.partOfWhat":
     "part is a part of what folderId, documentIds or documentId names: send read_passages with one of them and part.",
+  "agents.read.ambiguousName":
+    "More than one readable Document has that exact name ({count}). Pass the id you want: {candidates}.",
+  "agents.read.unknownName":
+    "No readable Document matches that exact name. Readable Documents: {candidates}.",
+  "agents.read.moreCandidates.one": "{candidates}, and 1 more (call list_minds to browse)",
+  "agents.read.moreCandidates.other": "{candidates}, and {count} more (call list_minds to browse)",
   "agents.read.notInPart":
     "Part {part} of plan {plan} holds none of “{document}”: it is in {parts}.",
   "agents.read.alone.other":
@@ -9117,6 +9136,8 @@ export const en = {
     "This check cites only passages of the Folders shared with this agent, never a file by its path: give each quote the passageId that search or read_passages gave its passage.",
   "agents.problem.runNoPath":
     "In this run IncarnaMind opens a file by its path only for hand_over_file. Use the Documents and notes shared with this agent.",
+  "agents.problem.conversationNoReadRequest":
+    "This conversation already has the User’s request, so read_request isn’t available here.",
   "agents.problem.read-only":
     "This agent may only read. To let it write new notes and propose changes to your notes, allow it in Settings → AI.",
   "agents.problem.changed":
@@ -9319,7 +9340,7 @@ export const en = {
   "agents.check.changeNotOnce":
     "No change was kept for sentence {sentences}: its words to replace aren’t in the sentence exactly once. To give one, report that sentence again with the same verdict and replace copied exactly from the sentence’s words.",
   "agents.check.changeCitation":
-    "No change was kept for sentence {sentences}: it holds a [cite:…] token. A change is the sentence’s words only, and its Citations stay where they are. To give one, report that sentence again with the same verdict and the change without the token.",
+    "No change was kept for sentence {sentences}: it holds a citation handle or [cite:…] token. A change is the sentence’s words only, and its Citations stay where they are. To give one, report that sentence again with the same verdict and the change without the token.",
   "agents.check.changeLineBreak":
     "No change was kept for sentence {sentences}: it runs over a line break. A change is words of one sentence, on one line. To give one, report that sentence again with the same verdict and the change on one line.",
   "agents.check.changeObject":
@@ -9462,7 +9483,7 @@ export const en = {
   "agents.propose.citationHandleChangedNamed":
     "Not attached: that passage in “{document}” changed since it was read. Read “{document}” again with cited: true.",
   "agents.propose.citationMalformed":
-    "Not attached: malformed citation tag. Use a sentence handle from cited: true, [cite:passageId: exact quote], or a token from cite.",
+    "Not attached: malformed citation tag. Use a [:…] sentence handle from cited: true, [cite:passageId: exact quote], or a [cite:…] token from cite.",
   "agents.propose.citationTooManyFiles":
     "Not attached: at most {max} file citations are checked in one call. Cite the rest in a follow-up call.",
   "agents.create.emptyText": "Give the note’s text.",
@@ -9588,7 +9609,7 @@ export const en = {
   "agents.propose.emptyTab":
     "In {name}, a tab holds nothing: write what it holds after its ```tab block, so the User sees it to decide on.",
   "agents.propose.unplaced":
-    "These changes would add a Citation, footnote or figure IncarnaMind didn’t place, so nothing was written. Cite only with [cite:…] tokens.",
+    "These changes would add a Citation, footnote or figure IncarnaMind didn’t place, so nothing was written. Cite only with [:…] handles or [cite:…] tokens.",
   "agents.propose.missingNumber":
     "The text for {name} leaves out [number missing], which marks a number that couldn’t be calculated, so nothing was written. Keep [number missing] exactly as the paragraph has it.",
   "agents.propose.typedTag":

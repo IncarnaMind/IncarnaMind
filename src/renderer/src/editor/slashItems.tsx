@@ -9,7 +9,7 @@ import { showBibliography } from "./bibliographyCommands";
 import { openDocumentPicker } from "./documentPicker";
 import { insertFootnote } from "./footnoteSchema";
 import { insertBlock } from "./insertBlock";
-import { emptyTable } from "./tableCommands";
+import { insertEmptyTable } from "./tableCommands";
 
 /**
  * One entry of the slash menu. To add one, add it to `noteSlashItems`, or
@@ -130,15 +130,12 @@ export const noteSlashItems: readonly SlashItem[] = [
     keywords: ["grid", "columns", "rows"],
     icon: <TableLineIcon />,
     run(editor, range) {
-      const pos = insertBlock(editor, range, emptyTable());
-      // Into its first cell, to start typing the first heading.
-      if (pos !== null) {
-        editor
-          .chain()
-          .focus()
-          .setTextSelection(TextSelection.near(editor.state.doc.resolve(pos + 1)).from)
-          .run();
+      if (editor.storage.tableKeys?.openGridPicker) {
+        editor.chain().focus().deleteRange(range).run();
+        editor.storage.tableKeys.openGridPicker();
+        return;
       }
+      insertEmptyTable(editor, 3, 3, range);
     },
   },
   {

@@ -386,6 +386,12 @@ export interface AcpConversationRun {
   scratchRoot?: string;
   instructions: string;
   prompt: string;
+  /** Optional deferred prompt builder invoked after `initialize` reports the program's version (#4043). */
+  buildPrompt?(): string;
+  /** Called once `initialize` reports the program's version when the run configured its output limit (#4043). */
+  onProgramVersion?(version: string | null): void;
+  /** Called if the program truncates one of IncarnaMind's own Tool results despite raised limits (#4043). */
+  onOutputTruncated?(): void;
   /** Existing ACP session id to resume, or null to start a new session. */
   session: string | null;
   /** Persists the session id once opened, before `session/prompt` is sent. */
@@ -426,6 +432,10 @@ export type AcpPreparedRun =
       /** How `run.instructions` reaches the program, required so no adapter silently drops it. */
       instructions: AcpInstructionsDelivery;
       clientCapabilities?: Record<string, unknown>;
+      /** Called once ACP `initialize` returns, with `agentInfo.version` (or `""` if omitted; #4043). */
+      onInitialized?(reportedVersion: string): void;
+      /** Called when a completed tool update belongs directly to IncarnaMind's per-run server (#4043). */
+      onOurToolCompleted?(toolCall: Record<string, unknown>, reportedVersion: string): void;
       /**
        * Optional permission-mode inspector called on open and on mode updates.
        * Returns an unasked mode name to warn, `null` when confirmed asking, or `undefined` when
@@ -920,10 +930,11 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       const finishPrompt = (modelName: string) => {
         if (setupSignal.aborted) return;
         if (modelName !== "") progress?.({ kind: "model", model: modelName });
+        const rawPrompt = run.buildPrompt ? run.buildPrompt() : run.prompt;
         const promptText =
           run.session === null && prepared.instructions.kind === "prompt"
-            ? prepared.instructions.format(run.instructions, run.prompt)
-            : run.prompt;
+            ? prepared.instructions.format(run.instructions, rawPrompt)
+            : rawPrompt;
         sendPrompt(promptText, null);
       };
 
@@ -1186,6 +1197,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           if (!isChild && directTool !== null) {
             progress?.({ kind: "tool", name: directTool, done: true });
           }
+          if (status === "completed") prepared.onOurToolCompleted?.(merged, version);
         } else {
           const action = asks.actionOfTool(merged, places, steering, serverName);
           if (action) {
@@ -1422,6 +1434,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             }
             const reported = text(object(result.agentInfo).version);
             if (reported !== "") version = reported;
+            prepared.onInitialized?.(reported);
             if (run.session === null) {
               sessionNewRequestId = writer.request(
                 "session/new",
