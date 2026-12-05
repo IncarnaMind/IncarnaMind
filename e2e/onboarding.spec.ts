@@ -170,7 +170,7 @@ test("a first run's example, opened from its row, is the credit paper with no mo
   await expect(addOwn).toHaveText("Add your own files");
   await pointAndClick(window, addOwn);
   const ways = window.getByTestId("example-add-items");
-  await expect(ways.getByRole("menuitem")).toHaveText(["Add files…", "Link a folder…"]);
+  await expect(ways.getByRole("menuitem")).toHaveText(["Add Documents…", "Link a folder…"]);
   await expect(ways.getByRole("menuitem").first()).toBeFocused();
   await expect(window.getByTestId("mind-editor").locator("h1")).toHaveText(
     "Draft: credit committee paper",
@@ -181,7 +181,7 @@ test("a first run's example, opened from its row, is the credit paper with no mo
   await setLanguage(window, "zh-CN");
   await expect(addOwn).toHaveText("添加你自己的文件");
   await pointAndClick(window, addOwn);
-  await expect(ways.getByRole("menuitem")).toHaveText(["添加文件…", "添加关联文件夹…"]);
+  await expect(ways.getByRole("menuitem")).toHaveText(["添加文档…", "关联文件夹…"]);
   await window.keyboard.press("Escape");
 
   await setLanguage(window, "en");
