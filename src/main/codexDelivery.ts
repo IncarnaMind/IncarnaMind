@@ -190,14 +190,14 @@ export function createCodexDeliveryTracker(options: CodexDeliveryTrackerOptions)
           yieldedCells.delete(prior.cellId);
         }
         const ours = prior !== undefined || (callId === "" && sawRelevantInTurn);
-        if (!truncated && ours && isCodexOutputTruncated(output)) {
+        if (ours && isCodexOutputTruncated(output)) {
           truncated = true;
           sync();
           options.onTruncated(codexTruncatedKeptFraction(output));
           return;
         }
         sync();
-        if (!truncated && prior !== undefined && openCalls.size === 0 && yieldedCells.size === 0) {
+        if (prior !== undefined && openCalls.size === 0 && yieldedCells.size === 0) {
           options.onSettled?.();
         }
       }

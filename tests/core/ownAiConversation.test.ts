@@ -1207,6 +1207,149 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(resumedReads[0]?.next).not.toBeNull();
   });
 
+  // protects=two consecutive truncated Codex execs each downgrade their own reading steps while keeping onVerified latched off, and a later clean exec settles its own read so a subsequent truncation does not downgrade it (#3948); fails_when=the first truncation latch suppresses later onOutputTruncated or onDeliverySettled callbacks or re-enables verified large delivery
+  it("downgrades reading steps for two cut execs in a row and settles a later clean exec without re-enabling large delivery", async () => {
+    const body = (label: string) =>
+      `# ${label}\n\n${`Harbour inspection record for ${label} covering berths, tides and schedules. `.repeat(6)}`;
+    const verifiedEvents: boolean[] = [];
+
+    const run = runner(async (agent, request) => {
+      const delivery = createCodexDeliveryTracker({
+        server: "incarnamind_note",
+        onVerified: (verified) => {
+          verifiedEvents.push(verified);
+          request.onPartDelivery?.(verified);
+        },
+        onSettled: () => request.onDeliverySettled?.(),
+        onTruncated: (keptFraction) => request.onOutputTruncated?.(keptFraction),
+      });
+
+      // 1. First cut exec reads Doc one and is truncated to 40%.
+      delivery.onRawResponseItem({
+        type: "custom_tool_call",
+        call_id: "call_cut_1",
+        name: "exec",
+        input:
+          '// @exec: {"max_output_tokens": 200000}\nawait tools.mcp__incarnamind_note__read_passages({});',
+      });
+      await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: "Doc one", cited: true },
+      });
+      delivery.onRawResponseItem({
+        type: "custom_tool_call_output",
+        call_id: "call_cut_1",
+        output: "Warning: truncated output (original token count: 25000, limit: 10000)\n...",
+      });
+
+      // 2. Second cut exec immediately after reads Doc two and is truncated to 20%.
+      delivery.onRawResponseItem({
+        type: "custom_tool_call",
+        call_id: "call_cut_2",
+        name: "exec",
+        input:
+          '// @exec: {"max_output_tokens": 200000}\nawait tools.mcp__incarnamind_note__read_passages({});',
+      });
+      await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: "Doc two", cited: true },
+      });
+      delivery.onRawResponseItem({
+        type: "custom_tool_call_output",
+        call_id: "call_cut_2",
+        output: "Warning: truncated output (original token count: 50000, limit: 10000)\n...",
+      });
+
+      // 3. Clean exec after truncation reads Doc three and settles without re-enabling large delivery.
+      delivery.onRawResponseItem({
+        type: "custom_tool_call",
+        call_id: "call_clean_3",
+        name: "exec",
+        input:
+          '// @exec: {"max_output_tokens": 200000}\nawait tools.mcp__incarnamind_note__read_passages({});',
+      });
+      await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: "Doc three", cited: true },
+      });
+      delivery.onRawResponseItem({
+        type: "custom_tool_call_output",
+        call_id: "call_clean_3",
+        output: "Script completed\nWall time 0.1 seconds\nOutput:\nDoc three ok",
+      });
+
+      // 4. Another cut exec reads Doc four and is truncated to 50%, leaving settled Doc three intact.
+      delivery.onRawResponseItem({
+        type: "custom_tool_call",
+        call_id: "call_cut_4",
+        name: "exec",
+        input:
+          '// @exec: {"max_output_tokens": 200000}\nawait tools.mcp__incarnamind_note__read_passages({});',
+      });
+      await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: "Doc four", cited: true },
+      });
+      delivery.onRawResponseItem({
+        type: "custom_tool_call_output",
+        call_id: "call_cut_4",
+        output: "Warning: truncated output (original token count: 20000, limit: 10000)\n...",
+      });
+
+      return { kind: "finished", reply: "Done." };
+    });
+
+    const env = await written(run.adapter, { client: "codex" });
+    const [doc1, doc2, doc3, doc4] = await addAndProcess(env.core, [
+      await writeSourceFile(env.sources, "Doc one.md", body("Doc one")),
+      await writeSourceFile(env.sources, "Doc two.md", body("Doc two")),
+      await writeSourceFile(env.sources, "Doc three.md", body("Doc three")),
+      await writeSourceFile(env.sources, "Doc four.md", body("Doc four")),
+    ]);
+    if (!doc1 || !doc2 || !doc3 || !doc4) throw new Error("Documents were not added.");
+    for (const doc of [doc1, doc2, doc3, doc4]) {
+      await env.core.assignDocumentGroup(doc.id, env.harbourId);
+    }
+
+    const asked = await env.core.askInNote({
+      mindId: env.mindId,
+      words: "Read all four harbour documents",
+    });
+    if (asked.kind !== "started") throw new Error("Expected turn to start.");
+    await env.ended();
+
+    // Large delivery stayed latched off after the first truncation across execs 2, 3, and 4.
+    expect(verifiedEvents).toEqual([true, false]);
+
+    const turnEvents = env.turns.filter((event) => event.turnId === asked.turnId);
+    const liveWorking = turnEvents.filter((event) => event.state === "working").at(-1);
+    const settledTurn = turnEvents.filter((event) => event.state === "landed").at(-1);
+    expect(liveWorking).toBeDefined();
+    expect(settledTurn).toBeDefined();
+
+    for (const [label, snapshot] of [
+      ["live steps", liveWorking],
+      ["settled turn", settledTurn],
+    ] as const) {
+      const stepOf = (documentId: string) =>
+        (snapshot?.steps ?? []).find(
+          (step) =>
+            step.kind === "call" && step.tool === "read_passages" && step.documentId === documentId,
+        );
+      const s1 = stepOf(doc1.id);
+      const s2 = stepOf(doc2.id);
+      const s3 = stepOf(doc3.id);
+      const s4 = stepOf(doc4.id);
+      expect(s1?.kind === "call" ? s1.part : undefined, `${label} doc1 part`).toBe(40);
+      expect(s1?.kind === "call" ? s1.next : undefined, `${label} doc1 next`).toBeTruthy();
+      expect(s2?.kind === "call" ? s2.part : undefined, `${label} doc2 part`).toBe(20);
+      expect(s2?.kind === "call" ? s2.next : undefined, `${label} doc2 next`).toBeTruthy();
+      expect(s3?.kind === "call" ? s3.part : "missing", `${label} doc3 clean`).toBeUndefined();
+      expect(s4?.kind === "call" ? s4.part : undefined, `${label} doc4 part`).toBe(50);
+      expect(s4?.kind === "call" ? s4.next : undefined, `${label} doc4 next`).toBeTruthy();
+    }
+  });
+
   // protects=when a stored Folder plan counted at the 288,000 B bound is read after fallback to the 32,000 B bound, read_passages keeps the Documents that fit and returns a continuation plan for the rest so the generic result fitter never drops Document entries, and reading every part and continuation reads every Document once (#3948); fails_when=fallback trims the documents array and drops Documents, repeats any Document, or exceeds 32,000 B
   it("preserves every Document without loss when a 288,000 B stored plan is read after fallback to 32,000 B", async () => {
     const docCount = 120;
