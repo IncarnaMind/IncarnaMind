@@ -36,7 +36,14 @@ import {
   tableLayout,
 } from "../mindText";
 import { tabHeading } from "../noteTabs";
-import { HEADER_AND_FOOTER_DISTANCE, MARGIN, PAPER } from "../pageDefaults";
+import {
+  EMU_PER_PIXEL,
+  EMU_PER_TWIP,
+  emuToPixels,
+  HEADER_AND_FOOTER_DISTANCE,
+  MARGIN,
+  PAPER,
+} from "../pageDefaults";
 import { changeKey, isBlank, markRun } from "./citations";
 import type { ExportLabels } from "./labels";
 import { latexToOmml, MATH_NAMESPACE } from "./math";
@@ -155,9 +162,6 @@ const TODO_TEXT = 420;
 const TODO_STEP = 360;
 /** Word has no to-do: one is a paragraph that starts with this box and a tab. */
 const BOX = { open: "\u2610", done: "\u2612" } as const;
-/** EMUs (DrawingML's unit) per twip, and per CSS pixel at 96 dpi. */
-const EMU_PER_TWIP = 635;
-const EMU_PER_PIXEL = 9525;
 
 /** The headings a table of contents names: every one, when the Blocks hold such a Block. */
 export function tableOfContentsHeadings(blocks: readonly Block[]): HeadingEntry[] {
@@ -198,6 +202,7 @@ export function renderDocx(
   commented: FailedSentence[];
   checkComments: number;
   footnotes: number;
+  aiTextMarked: boolean;
   /** Comments whose words were all deleted: a new .docx has no range to keep them on (#328). */
   lostComments: MindComment[];
 } {
@@ -320,6 +325,7 @@ export function renderDocx(
     commented: review?.commentedSentences() ?? [],
     checkComments: review?.checkComments() ?? 0,
     footnotes: writer.footnoteCount,
+    aiTextMarked: review?.hasAiTextMarks() ?? false,
     lostComments: review?.lostComments ?? [],
   };
 }
@@ -1286,7 +1292,9 @@ export class DocxWriter {
     let cx = Math.round(width * EMU_PER_PIXEL);
     let cy = Math.round(height * EMU_PER_PIXEL);
     if (cx > maxWidth) {
-      cy = Math.round((cy * maxWidth) / cx);
+      if (emuToPixels(cx) > emuToPixels(maxWidth)) {
+        cy = Math.round((cy * maxWidth) / cx);
+      }
       cx = maxWidth;
     }
     const drawing = this.target.ids.take("drawing");

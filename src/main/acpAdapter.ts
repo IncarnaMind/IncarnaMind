@@ -21,6 +21,7 @@ import {
   wholeTree,
 } from "./agentCommand";
 import { keptBytes, told } from "./keptBytes";
+import { extractOwnAiLimit } from "./ownAiLimit";
 import {
   agentSteering,
   codexHomeOf,
@@ -409,7 +410,6 @@ export interface AcpConversationRun {
   /** User-initiated Stop signal, distinct from the run's working-time timeout signal. */
   stopSignal?: AbortSignal;
   maxBytes: number;
-  maxReplyChars: number;
   stallMs: number;
   /** How long an open tool call holds off `stallMs` (`STEP_MS` by default). */
   stepMs?: number;
@@ -504,10 +504,11 @@ export interface AcpSealedCheckRun {
   started?(): void;
   signal: AbortSignal;
   maxBytes: number;
-  maxReplyChars: number;
   stallMs: number;
   stepMs?: number;
   processes?: string;
+  /** Called if an ephemeral check session could not be deleted so the host can retry later. */
+  onUndeletedSession?(sessionId: string): Promise<void>;
 }
 
 export type AcpPreparedSealedCheck =
@@ -518,6 +519,12 @@ export type AcpPreparedSealedCheck =
       env: Record<string, string>;
       cwd: string;
       mcpServers: readonly Record<string, unknown>[];
+      /** True (default) to spawn with ONLY `env`; false to merge `env` onto the login-shell environment. */
+      replaceEnv?: boolean;
+      /** When set, `session/new` and every mode update must stay on this exact mode id, else fail closed as `"isolation"`. */
+      expectedMode?: string;
+      /** When true, deletes the ephemeral check session via `session/delete` once `session/prompt` finishes. */
+      deleteSessionAfterPrompt?: boolean;
       clientCapabilities?: Record<string, unknown>;
       cleanup?(): Promise<void>;
     };
@@ -530,10 +537,18 @@ export interface AcpSealedCheckProgram {
     "mergeToolCall" | "directOurTool" | "isDirectOurServer" | "allowOnce" | "refusal"
   >;
   classifyError?(error: unknown): OwnAiFailure;
+  isMissingSession?(error: unknown): boolean;
   prepareCheck(
     run: AcpSealedCheckRun,
     environment: Readonly<Record<string, string | undefined>>,
   ): Promise<AcpPreparedSealedCheck>;
+  deleteSessions?(
+    path: string,
+    sessions: readonly string[],
+    cwd: string,
+    signal: AbortSignal,
+    notedProcesses?: string,
+  ): Promise<boolean>;
 }
 
 export interface AcpLoadedSessionState {
@@ -720,6 +735,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     const childCalls = new Map<string, Set<string>>();
     const toldDirectStart = new Set<string>();
     const toldDirectInput = new Set<string>();
+    const announcedDirect = new Map<string, string>();
     const helpers = program.background
       ? program.background.create({
           ...(run.settleMs !== undefined && { settleMs: run.settleMs }),
@@ -729,19 +745,16 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       : NOOP_BACKGROUND;
     disposeHelpers = () => helpers.dispose();
     const joinedParts = () => [...replies, reply.trim()].filter(Boolean);
-    const joinReply = (parts: readonly string[]) => {
-      let from = 0;
-      while (from < parts.length - 1 && parts.slice(from).join("\n\n").length > run.maxReplyChars) {
-        from++;
-      }
-      return parts.slice(from).join("\n\n").slice(0, run.maxReplyChars);
-    };
+    const joinReply = (parts: readonly string[]) => parts.join("\n\n");
     const newestPart = (parts: readonly string[]) => {
       const last = parts.at(-1);
-      return parts.length > 1 && last !== undefined
-        ? { newest: last.slice(0, run.maxReplyChars) }
-        : {};
+      return parts.length > 1 && last !== undefined ? { newest: last } : {};
     };
+    const holdReplies = () =>
+      kept.hold(
+        "replies",
+        replies.reduce((sum, each) => sum + Buffer.byteLength(each), 0),
+      );
     let toldHeard = Number.NEGATIVE_INFINITY;
     let thought = "";
     let thoughtTold = "";
@@ -753,13 +766,21 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       cancelAndEnd();
     };
 
-    const tellThought = (saying: string | null) => {
+    const clearThoughtTimer = () => {
       if (thoughtLater !== null) clearTimeout(thoughtLater);
       thoughtLater = null;
+    };
+    const tellThought = (saying: string | null) => {
+      clearThoughtTimer();
       if (saying === null || saying === "" || saying === thoughtTold) return;
       thoughtAt = performance.now();
       thoughtTold = saying;
       progress?.({ kind: "thinking", text: saying });
+    };
+    const clearThought = () => {
+      tellThought(null);
+      thought = "";
+      thoughtTold = "";
     };
 
     // A question kept while it waits on the User: it counts until it is let go (#3955).
@@ -801,6 +822,9 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       replies = [];
       reply = "";
       partText = "";
+      kept.hold("reply", 0);
+      kept.hold("partText", 0);
+      kept.hold("replies", 0);
       resetPart = false;
       for (const callId of [...toolCalls.keys()]) dropCall(callId);
       finished.clear();
@@ -811,6 +835,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       childCalls.clear();
       toldDirectStart.clear();
       toldDirectInput.clear();
+      announcedDirect.clear();
       tellThought(null);
       thought = "";
       thoughtTold = "";
@@ -827,11 +852,20 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           const stopReason = text(object(message.result).stopReason);
           const next = queued.shift();
           if (message.error !== undefined || stopReason === "cancelled") {
+            const failedReason = message.error !== undefined ? failureOf(message.error) : "other";
+            const failedLimit =
+              message.error !== undefined && failedReason === "plan-limit"
+                ? extractOwnAiLimit([message.error])
+                : undefined;
             const end: OwnAiEnd =
               message.error !== undefined
-                ? { kind: "failed", reason: failureOf(message.error) }
+                ? {
+                    kind: "failed",
+                    reason: failedReason,
+                    ...(failedLimit && { limit: failedLimit }),
+                  }
                 : denied
-                  ? { kind: "finished", reply: reply.slice(0, run.maxReplyChars), endedAtAsk: true }
+                  ? { kind: "finished", reply, endedAtAsk: true }
                   : { kind: "failed", reason: "other" };
             denied = false;
             if (!next) return end;
@@ -840,7 +874,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             return undefined;
           }
           if (next) {
-            const end: OwnAiEnd = { kind: "finished", reply: reply.slice(0, run.maxReplyChars) };
+            const end: OwnAiEnd = { kind: "finished", reply };
             denied = false;
             progress?.({ kind: "answered", end });
             sendPrompt(next.prompt, next.id);
@@ -849,12 +883,17 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           const after = helpers.onEndTurn();
           denied = false;
           if (after === "done") {
-            return { kind: "finished", reply: reply.slice(0, run.maxReplyChars) };
+            return { kind: "finished", reply };
           }
           const interim = reply.trim();
-          if (interim !== "") replies.push(interim);
+          if (interim !== "") {
+            replies.push(interim);
+            holdReplies();
+          }
           reply = "";
           partText = "";
+          kept.hold("reply", 0);
+          kept.hold("partText", 0);
           resetPart = false;
           if (after === "background") {
             progress?.({ kind: "background", reply: joinReply(replies) });
@@ -1105,6 +1144,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         writer.respond(id, asks.refusal(params));
         return;
       }
+      clearThought();
       const rawTool = object(params.toolCall);
       const callId = text(rawTool.toolCallId);
       const merged = callId !== "" ? asks.mergeToolCall(toolCalls.get(callId), rawTool) : rawTool;
@@ -1119,21 +1159,33 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         }
       }
 
+      const finishRefusedDirect = (): boolean => {
+        if (callId === "") return false;
+        const directTool = announcedDirect.get(callId);
+        if (directTool === undefined) return false;
+        announcedDirect.delete(callId);
+        progress?.({ kind: "tool", name: directTool, done: true });
+        return true;
+      };
+
       const question = asks.question(params, merged, places, steering, serverName);
       if (!question) {
         denied = true;
         if (callId !== "") going.delete(callId);
         writer.respond(id, asks.refusal(params));
+        const closedDirect = finishRefusedDirect();
         const step = callId || String(id);
-        progress?.({
-          kind: "own",
-          id: step,
-          action: ownSteps.get(step) ?? {
-            kind: "other",
-            value: text(merged.name) || text(merged.title) || "tool",
-          },
-          state: "refused",
-        });
+        if (!closedDirect || ownSteps.has(step)) {
+          progress?.({
+            kind: "own",
+            id: step,
+            action: ownSteps.get(step) ?? {
+              kind: "other",
+              value: text(merged.name) || text(merged.title) || "tool",
+            },
+            state: "refused",
+          });
+        }
         if (helpers.isLive()) helpers.onAskDenied();
         return;
       }
@@ -1156,6 +1208,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             if (given === "deny") {
               denied = true;
               if (callId !== "") going.delete(callId);
+              finishRefusedDirect();
               if (helpers.isLive()) helpers.onAskDenied();
             } else if (given === "once" && callId !== "") {
               going.set(callId, performance.now());
@@ -1171,6 +1224,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             );
             denied = true;
             if (callId !== "") going.delete(callId);
+            finishRefusedDirect();
             if (helpers.isLive()) helpers.onAskDenied();
             writer.respond(id, answer("deny"));
           },
@@ -1192,18 +1246,22 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       keepCall(callId, merged);
       const status = text(merged.status);
 
-      if (status === "completed" || status === "failed") {
+      if (status === "completed" || status === "failed" || status === "cancelled") {
+        if (!isChild) clearThought();
         dropCall(callId);
         finished.add(callId);
         kept.add(callId);
         going.delete(callId);
         const inputTold = toldDirectInput.has(callId);
+        const startedDirect = announcedDirect.get(callId) ?? null;
         toldDirectStart.delete(callId);
         toldDirectInput.delete(callId);
+        announcedDirect.delete(callId);
         const bg = !isChild && status === "completed" ? helpers.onToolCompleted(merged) : null;
         const withBg = (action: NoteAction): NoteAction =>
           bg === "shell" && action.kind === "command" ? { ...action, background: true } : action;
         const existing = ownSteps.get(callId);
+        const directTool = asks.directOurTool(merged, serverName) ?? startedDirect;
         if (existing) {
           ownSteps.delete(callId);
           const conversationOnly = conversationOnlySteps.delete(callId);
@@ -1211,13 +1269,19 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             kind: "own",
             id: callId,
             action: withBg(existing),
-            state: status === "failed" ? "failed" : "done",
+            state: status === "completed" ? "done" : "failed",
             ...(conversationOnly && { conversationOnly: true as const }),
           });
-        } else if (asks.isOnlyOurServer(merged, serverName)) {
+          if (!isChild && startedDirect !== null) {
+            progress?.({ kind: "tool", name: startedDirect, done: true });
+          }
+        } else if (directTool !== null || asks.isOnlyOurServer(merged, serverName)) {
           // Its step is the one the server keeps once it hears it; one whose input wasn't told
           // counts here, as a told one did (#3955).
           if (!inputTold) kept.called(object(merged.rawInput));
+          if (!isChild && directTool !== null) {
+            progress?.({ kind: "tool", name: directTool, done: true });
+          }
           if (status === "completed") prepared.onOurToolCompleted?.(merged, version);
         } else {
           const action = asks.actionOfTool(merged, places, steering, serverName);
@@ -1227,7 +1291,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
               kind: "own",
               id: callId,
               action: withBg(action),
-              state: status === "failed" ? "failed" : "done",
+              state: status === "completed" ? "done" : "failed",
               ...(conversationOnly && { conversationOnly: true as const }),
             });
           } else {
@@ -1247,6 +1311,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       helpers.cancelSettle();
       const directTool = asks.directOurTool(merged, serverName);
       if (directTool !== null) {
+        if (!isChild) clearThought();
         const rawInput = object(merged.rawInput);
         const hasInput = Object.keys(rawInput).length > 0;
         if (
@@ -1254,10 +1319,12 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           !toldDirectStart.has(callId)
         ) {
           toldDirectStart.add(callId);
+          announcedDirect.set(callId, directTool);
           progress?.({ kind: "tool", name: directTool });
         }
         if (status === "in_progress" && hasInput && !toldDirectInput.has(callId)) {
           toldDirectInput.add(callId);
+          announcedDirect.set(callId, directTool);
           progress?.({ kind: "tool", name: directTool, input: rawInput });
         }
         return;
@@ -1274,6 +1341,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         progress?.({ kind: "outside" });
         return;
       }
+      if (!isChild) clearThought();
       const conversationOnly = isConversationOnly(merged, isChild);
       ownSteps.set(callId, action);
       if (conversationOnly) conversationOnlySteps.add(callId);
@@ -1300,8 +1368,11 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         const newWake = helpers.onParentEvent(msgId);
         if (newWake && reply.trim() !== "") {
           replies.push(reply.trim());
+          holdReplies();
           reply = "";
           partText = "";
+          kept.hold("reply", 0);
+          kept.hold("partText", 0);
           resetPart = false;
         }
       };
@@ -1313,12 +1384,20 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         if (substantive) noteParentWake();
         if (resetPart) {
           partText = "";
+          kept.hold("partText", 0);
           resetPart = false;
         }
-        partText = `${partText}${content.text}`.slice(0, run.maxReplyChars);
-        reply = partText;
-        if (substantive) helpers.onParentReply();
-        if (partText.trim() !== "") progress?.({ kind: "said", text: partText });
+        partText = `${partText}${content.text}`;
+        if (partText.trim() !== "") {
+          reply = partText;
+          kept.hold("reply", Buffer.byteLength(reply));
+          kept.hold("partText", 0);
+          if (substantive) helpers.onParentReply();
+          clearThought();
+          progress?.({ kind: "said", text: partText });
+        } else {
+          kept.hold("partText", Buffer.byteLength(partText));
+        }
         return;
       }
       if (kind === "agent_thought_chunk") {
@@ -1769,6 +1848,7 @@ export async function runAcpSealedCheck(
 ): Promise<OwnAiEnd> {
   const { agent, asks, serverName } = program;
   const failureOf = program.classifyError ?? defaultAcpFailure;
+  const isMissing = program.isMissingSession ?? missingAcpSession;
   const kept = keptBytes(run.maxBytes);
   const progress = run.progress && told(kept, run.progress);
   const environment = await processes.environment();
@@ -1778,6 +1858,9 @@ export async function runAcpSealedCheck(
 
   const lifecycle = new AbortController();
   const childGone = new AbortController();
+  let sessionId: string | null = null;
+  let sessionDeleted = false;
+  let deleteTimer: ReturnType<typeof setTimeout> | null = null;
   try {
     let toolsListedAt: number | null = null;
     const toolsReady = run.waitForToolsListed
@@ -1793,7 +1876,7 @@ export async function runAcpSealedCheck(
     const child = await processes.spawn(run.path, [...prepared.args], {
       cwd: prepared.cwd,
       env: prepared.env,
-      replaceEnv: true,
+      replaceEnv: prepared.replaceEnv ?? true,
       processGroup: true,
     });
     const closed = new Promise((resolve) =>
@@ -1805,9 +1888,9 @@ export async function runAcpSealedCheck(
     const tree = wholeTree(child, closed, run.processes);
 
     let rpc: ReturnType<typeof acpWriter<OwnAiEnd>> | null = null;
-    let sessionId: string | null = null;
     let turning = false;
     let waitingForTools = false;
+    let deletingSession = false;
     let reply = "";
     let partText = "";
     let resetPart = false;
@@ -1849,7 +1932,8 @@ export async function runAcpSealedCheck(
         return stray("a permission ask outside this check session");
       }
       const rawTool = object(params.toolCall);
-      if (asks.isDirectOurServer(rawTool, serverName)) {
+      const allowedTool = asks.directOurTool(rawTool, serverName);
+      if (allowedTool !== null && run.tools.includes(allowedTool)) {
         const allow = asks.allowOnce(params);
         if (allow) {
           rpc.respond(id, allow);
@@ -1860,7 +1944,11 @@ export async function runAcpSealedCheck(
       return stray("a permission ask outside IncarnaMind's server");
     };
 
-    const SEALED_PASSIVE_UPDATES = new Set(["available_commands_update", "usage_update"]);
+    const SEALED_PASSIVE_UPDATES = new Set([
+      "available_commands_update",
+      "usage_update",
+      "session_info_update",
+    ]);
 
     const handleSessionUpdate = (params: Record<string, unknown>): OwnAiEnd | undefined => {
       if (sessionId === null) return undefined;
@@ -1879,11 +1967,18 @@ export async function runAcpSealedCheck(
         if (content.type !== "text" || typeof content.text !== "string") return undefined;
         if (resetPart) {
           partText = "";
+          kept.hold("partText", 0);
           resetPart = false;
         }
-        partText = `${partText}${content.text}`.slice(0, run.maxReplyChars);
-        reply = partText;
-        if (partText.trim() !== "") progress?.({ kind: "said", text: partText });
+        partText = `${partText}${content.text}`;
+        if (partText.trim() !== "") {
+          reply = partText;
+          kept.hold("reply", Buffer.byteLength(reply));
+          kept.hold("partText", 0);
+          progress?.({ kind: "said", text: partText });
+        } else {
+          kept.hold("partText", Buffer.byteLength(partText));
+        }
         return undefined;
       }
       if (kind === "agent_thought_chunk") {
@@ -1891,6 +1986,16 @@ export async function runAcpSealedCheck(
         return undefined;
       }
       if (SEALED_PASSIVE_UPDATES.has(kind)) return undefined;
+      if (
+        prepared.expectedMode !== undefined &&
+        (kind === "current_mode_update" || kind === "config_option_update")
+      ) {
+        const nextMode = explicitModeOf(update);
+        if (nextMode !== "" && nextMode !== prepared.expectedMode) {
+          return stray(`a mode change to ${nextMode}`);
+        }
+        return undefined;
+      }
       if (kind !== "tool_call" && kind !== "tool_call_update") {
         return stray(`an unexpected session update (${kind || "unknown"})`);
       }
@@ -1900,7 +2005,7 @@ export async function runAcpSealedCheck(
       const merged = asks.mergeToolCall(toolCalls.get(callId), update);
       toolCalls.set(callId, merged);
       const directTool = asks.directOurTool(merged, serverName);
-      if (directTool === null) {
+      if (directTool === null || !run.tools.includes(directTool)) {
         return stray(
           `a tool call outside IncarnaMind's server (${text(merged.name) || text(merged.title) || callId})`,
         );
@@ -1958,12 +2063,29 @@ export async function runAcpSealedCheck(
           },
           (message) => {
             turning = false;
-            if (message.error !== undefined) {
-              return { kind: "failed", reason: failureOf(message.error) };
-            }
-            const stopReason = text(object(message.result).stopReason);
-            if (stopReason === "cancelled") return { kind: "failed", reason: "other" };
-            return { kind: "finished", reply: reply.slice(0, run.maxReplyChars) };
+            const result: OwnAiEnd =
+              message.error !== undefined
+                ? { kind: "failed", reason: failureOf(message.error) }
+                : text(object(message.result).stopReason) === "cancelled"
+                  ? { kind: "failed", reason: "other" }
+                  : { kind: "finished", reply };
+            if (!prepared.deleteSessionAfterPrompt || !rpc) return result;
+            deletingSession = true;
+            deleteTimer = setTimeout(() => {
+              deleteTimer = null;
+              if (deletingSession) failAsync(result);
+            }, DELETE_ON_FAIL_MS);
+            deleteTimer.unref?.();
+            rpc.request("session/delete", { sessionId: openedId }, (del) => {
+              deletingSession = false;
+              if (del.error === undefined || isMissing(del.error)) sessionDeleted = true;
+              if (deleteTimer !== null) {
+                clearTimeout(deleteTimer);
+                deleteTimer = null;
+              }
+              return result;
+            });
+            return undefined;
           },
         );
       })();
@@ -1978,7 +2100,7 @@ export async function runAcpSealedCheck(
       counted: () => false,
       stallMs: run.stallMs,
       busy: () => {
-        if (waitingForTools) return true;
+        if (waitingForTools || deletingSession) return true;
         const since = performance.now() - (run.stepMs ?? STEP_MS);
         return [...going.values()].some((at) => at > since);
       },
@@ -2007,9 +2129,16 @@ export async function runAcpSealedCheck(
                   );
                   return { kind: "failed", reason: failureOf(opened.error) };
                 }
-                const id = text(object(opened.result).sessionId);
+                const openedResult = object(opened.result);
+                const id = text(openedResult.sessionId);
                 if (id === "") return { kind: "failed", reason: "other" };
                 sessionId = id;
+                if (prepared.expectedMode !== undefined) {
+                  const activeMode = acpConfigOf(openedResult, "").activeMode;
+                  if (activeMode !== prepared.expectedMode) {
+                    return stray(`an unexpected check mode (${activeMode || "unknown"})`);
+                  }
+                }
                 startPrompt(id);
                 return undefined;
               },
@@ -2040,7 +2169,29 @@ export async function runAcpSealedCheck(
       throw error;
     });
   } finally {
+    if (deleteTimer !== null) clearTimeout(deleteTimer);
     lifecycle.abort();
+    if (
+      prepared.deleteSessionAfterPrompt &&
+      sessionId !== null &&
+      !sessionDeleted &&
+      program.deleteSessions
+    ) {
+      const deleted = await program
+        .deleteSessions(
+          run.path,
+          [sessionId],
+          prepared.cwd,
+          AbortSignal.timeout(DELETE_ON_FAIL_MS),
+          run.processes,
+        )
+        .catch(() => false);
+      if (!deleted) {
+        await run.onUndeletedSession?.(sessionId).catch((error: unknown) => {
+          console.warn(`Could not keep undeleted ${agent} check session for later sweep:`, error);
+        });
+      }
+    }
     await prepared.cleanup?.();
   }
 }

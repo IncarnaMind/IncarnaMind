@@ -135,6 +135,7 @@ export const useWordImport = create<WordImportState>()((set, get) => ({
       if (result.originalAdded === false) {
         set((state) => ({ notAdded: { ...state.notAdded, [result.mind.id]: path } }));
       }
+      useAppStore.setState({ bodyToFocus: result.mind.id });
       await useAppStore.getState().showNewMind(result.mind);
     } catch (error) {
       set({ importing: false });

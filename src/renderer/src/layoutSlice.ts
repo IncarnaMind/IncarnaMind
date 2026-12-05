@@ -273,6 +273,7 @@ export function sameTabItem(a: TabItem | null, b: TabItem | null): boolean {
       return b.kind === "canvas" && a.canvasId === b.canvasId;
     case "library":
     case "home":
+    case "artifacts":
       return true;
   }
 }

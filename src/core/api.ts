@@ -4444,6 +4444,7 @@ export type TabItem =
   | { kind: "figures"; mindId: string }
   | { kind: "library" }
   | { kind: "home" }
+  | { kind: "artifacts" }
   | { kind: "document"; documentId: string }
   | { kind: "canvas"; canvasId: string };
 
@@ -13374,6 +13375,8 @@ export interface AgentSettings {
    * file or Skill written yet.
    */
   tickedOnly?: string[];
+  /** Names of previously connected pairings that were disconnected, keyed by pairing id. */
+  disconnectedNames?: Record<string, string>;
 }
 
 /** What Disconnect left behind (#3430). */
@@ -13755,6 +13758,7 @@ export type OwnAiCheckProblem =
   | "check-unsupported"
   /** Managed system settings on this computer limit this program to Note conversations only (#4049). */
   | "managed-settings"
+  | "bad-config"
   | "failed";
 
 /**
@@ -13968,6 +13972,9 @@ export type NoteRequestStart =
       kind: "problem";
       pairing: AgentPairing;
       problem: NoteTurnProblem;
+      conversationId?: string;
+      turnId?: string;
+      hadQueued?: boolean;
       versions?: { found: string; lowest: string };
     };
 
@@ -14009,12 +14016,52 @@ export interface NoteChangeApplied {
    */
   changed: number;
   added: number;
+  /** Whole paragraphs/headings removed when no paragraphs were added or edited. */
+  removed?: number;
+  /** Tables added or removed whole. */
   tables: number;
+  /** Tables removed whole (subset of `tables`). */
+  tablesRemoved?: number;
   /**
    * In a Note the agent wrote: applied already, with its own Undo there (#3371), so nothing is left
    * for the window to apply; the line still counts it.
    */
   own?: true;
+  /** The Note held no body paragraphs before this change, so it was written rather than changed. */
+  filled?: true;
+  /** Surviving Block ids touched by this change, first change first, so Open can scroll to it. */
+  blockIds?: string[];
+}
+
+/** One Note created or changed by an own-AI conversation turn, persisted so its card survives reload. */
+export interface NoteTurnChange {
+  mindId: string;
+  /** Current Note title, or last known title when deleted. */
+  title: string;
+  /** True when this turn created this Note via `create_mind`. */
+  created?: true;
+  /** True when this turn wrote into a Note that held no body paragraphs. */
+  filled?: true;
+  /** Paragraphs changed (or mixed edits/adds/removals). */
+  changed: number;
+  /** Paragraphs added whole. */
+  added: number;
+  /** Paragraphs removed whole (equals `changed` when removals-only). */
+  removed: number;
+  /** Tables added whole. */
+  tablesAdded: number;
+  /** Tables removed whole. */
+  tablesRemoved: number;
+  /** Changes left waiting at turn end; live counts come from `requests`. */
+  waiting: number;
+  /** Proposal request ids written to this Note by this turn, tying waiting proposals to this turn. */
+  requests: string[];
+  /** Subset of `requests` that waited for the User at turn end, so Accept decisions count without double-counting auto-applied edits. */
+  waitingRequests?: string[];
+  /** Accepted waiting proposals already reflected in `changed` when hydrated from the Note's stored state. */
+  accepted?: number;
+  /** Surviving Block ids touched by this turn in this Note, first change first. */
+  blockIds: string[];
 }
 
 /** One request in a conversation with the User's own AI and how it went (ADR-0034, #3731). */
@@ -14062,8 +14109,39 @@ export interface NoteTurn {
   mode: string | null;
   /** Paragraphs changed at once in `mindId` by this turn (#3731). */
   changedCount: number;
+  /** Every Note created or changed by this turn (own Note and others), persisted across reloads. */
+  noteChanges?: NoteTurnChange[];
   /** Its AI ended it at a question it was told no to: what it asked didn't run (#3653). */
   endedAtAsk?: true;
+  pairingId?: string;
+  client?: AgentClientId;
+  agent?: string;
+  limit?: NoteTurnLimit;
+  versions?: { found: string; lowest: string };
+  seenAt?: string | null;
+}
+
+export interface NoteUnseenTurn {
+  conversationId: string;
+  turnId: string;
+  mindId: string;
+  mindTitle: string;
+  pairingId: string;
+  agent: string;
+  client?: AgentClientId;
+  state: "landed" | "stopped" | "failed";
+  request: string;
+  quote: string;
+  reply: string;
+  newest?: string;
+  problem: NoteTurnProblem | null;
+  limit?: NoteTurnLimit;
+  versions?: { found: string; lowest: string };
+  changed: number;
+  waiting: { mindId: string; title: string; count: number }[];
+  made: { mindId: string; title: string }[];
+  endedAtAsk?: true;
+  at: string;
 }
 
 /** Outcome of bringing back a discarded "Not sent" message for Undo (#3815). */
@@ -14191,6 +14269,11 @@ export interface NoteCitation {
   citation: Citation;
 }
 
+export interface NoteTurnLimit {
+  kind?: "plan" | "key";
+  resetsAt?: string;
+}
+
 /**
  * A request at a Note's foot, as it goes: what the agent is doing (`doing`, from IncarnaMind's
  * record of its Tool calls), then how it ended. `applied`: the changes in the Note asked from that
@@ -14206,6 +14289,8 @@ export interface NoteTurnEvent {
   /** What it is doing now, as the line above the input says it; null before its first step. */
   doing: NoteDoing | null;
   problem: NoteTurnProblem | null;
+  limit?: NoteTurnLimit;
+  versions?: { found: string; lowest: string };
   /** The AI's reply, as Markdown: whole at the end, and as it is written while it writes. */
   reply: string;
   /**
@@ -14219,6 +14304,8 @@ export interface NoteTurnEvent {
   waiting: { mindId: string; title: string; count: number }[];
   /** The Notes it wrote, to open from the line. */
   made: { mindId: string; title: string }[];
+  /** Every Note created or changed by this turn so far, deduplicated one per Note. */
+  noteChanges?: NoteTurnChange[];
   fresh: boolean;
   /**
    * The Note's conversation began before its AI kept its own abilities, so this request began a
@@ -14301,12 +14388,22 @@ export type NoteStep =
       mindId?: string;
       /** How many changes it left waiting there. */
       waiting?: number;
+      /** Proposal request id(s) written by this call, so Open can scroll to its change. */
+      requests?: string[];
+      /** Surviving Block ids touched by this call, first change first. */
+      blockIds?: string[];
       /** False when the call was refused or failed. */
       done?: boolean;
       /** The file it saved in the Output location, which the User can open or show (#3751). */
       file?: AgentSavedFile;
       /** The file it handed over to the Library, which the User can open (#3653). */
       handed?: AgentHandedFileInfo;
+      /** Published or updated Canvas id and version (`publish_canvas`, `update_canvas`). */
+      canvasId?: string;
+      canvasVersion?: number;
+      /** Saved or handed agent file id and version (`save_as_word`, `hand_over_file`). */
+      fileId?: string;
+      fileVersion?: number;
     };
 
 /** A file an agent's call saved in the Output location: where it is, and its name. */
@@ -14579,6 +14676,93 @@ export interface AgentNoteChange {
  * gone; "unavailable", it isn't the Note's last step, or the Note has left memory since.
  */
 export type AgentChangeStep = "done" | "nothing-left" | "unavailable";
+
+/** Kind of local AI-made item shown in the Made by AI list. */
+export type AiOutputKind = "note" | "canvas" | "word" | "file";
+
+/** The Note's conversation an AI-made item came from. */
+export interface AiOutputConversation {
+  id: string;
+  title: string;
+  mindId: string;
+}
+
+/** One version's Note-specific provenance. */
+export interface AiOutputNoteVersion {
+  mindId: string;
+  turnId: string;
+  created: boolean;
+  changedCount: number;
+  waitingCount: number;
+  firstBlockId: string | null;
+  requests: readonly string[];
+  hasSnapshot: boolean;
+}
+
+/** One version's Canvas-specific provenance. */
+export interface AiOutputCanvasVersion {
+  canvasId: string;
+  versionNumber: number;
+}
+
+/** One version's Word or handed-file provenance. */
+export interface AiOutputFileVersion {
+  fileId: string;
+  documentId: string | null;
+  fileKind: HandedFile["kind"];
+  versionNumber: number;
+  size: number;
+  savedPath: string | null;
+  mindId: string | null;
+  needsCheck: boolean;
+}
+
+/** One version of an AI-made item, ordered oldest to newest (1-based `version`). */
+export interface AiOutputVersion {
+  id: string;
+  version: number;
+  name: string;
+  createdAt: string;
+  pairingId: string;
+  client: AgentClientId | null;
+  program: string;
+  model: string | null;
+  conversation: AiOutputConversation | null;
+  turnId: string | null;
+  note?: AiOutputNoteVersion;
+  canvas?: AiOutputCanvasVersion;
+  file?: AiOutputFileVersion;
+}
+
+/** One item made or changed by the User's AI (one row per thing, with its versions). */
+export interface AiOutput {
+  id: string;
+  kind: AiOutputKind;
+  name: string;
+  pairingId: string;
+  client: AgentClientId | null;
+  program: string;
+  model: string | null;
+  createdAt: string;
+  conversation: AiOutputConversation | null;
+  deleted: boolean;
+  versions: readonly AiOutputVersion[];
+  note?: AiOutputNoteVersion;
+  canvas?: {
+    canvasId: string;
+    version: number;
+  };
+  file?: {
+    fileId: string;
+    documentId: string | null;
+    fileKind: HandedFile["kind"];
+    size: number;
+    version: number;
+    savedPath: string | null;
+    mindId: string | null;
+    needsCheck: boolean;
+  };
+}
 
 // ---------------------------------------------------------------------------
 
@@ -17209,6 +17393,10 @@ export interface CoreApi {
   noteTurnNow(conversationId: string): Promise<NoteTurnEvent | null>;
   /** Every request running in any own-AI conversation now, for a window opening mid-run (#3731). */
   noteRunningTurns(): Promise<NoteTurnEvent[]>;
+  /** Finished own-AI turns the User has not yet seen, newest per Note. */
+  noteUnseenTurns(): Promise<NoteUnseenTurn[]>;
+  /** Marks finished own-AI turns seen by Note id or turn id. */
+  markNoteTurnsSeen(target: { mindId?: string; turnId?: string }): Promise<void>;
   /** Every live streamed Note draft active right now, for a window or Note opened mid-write (#4046). */
   noteDrafts(): Promise<NoteDraftSnapshot[]>;
   /** The conversation's turns with the User's own AI, as IncarnaMind keeps them, oldest first. */
@@ -17350,6 +17538,10 @@ export interface CoreApi {
   deleteCanvas(canvasId: string): Promise<void>;
   /** The requests made of the User's own AI about this Note, the newest first (#3419). */
   listAgentRequests(mindId: string): Promise<AgentRequest[]>;
+  /** Everything the User's AI made or changed locally: one item per Note, Canvas, Word file or handed file, with versions. */
+  listAiOutputs(): Promise<AiOutput[]>;
+  /** Read-only Yjs snapshot stored for a Note version (`AiOutputVersion.id`), or null when none was stored. */
+  readAiOutputNoteSnapshot(versionId: string): Promise<Uint8Array | null>;
 }
 
 /**
@@ -17652,6 +17844,8 @@ export interface CoreEvents {
   "agents.canvasChanged": AgentCanvasChange;
   /** An outside agent made a Note, a file's Note or a Canvas: open it (#3534). */
   "agents.opened": AgentOpened;
+  /** The local list of AI-made items changed (a Note turn, Canvas, Word file or handed file). */
+  "aiOutputs.changed": null;
 }
 
 export type CoreEventName = keyof CoreEvents;
@@ -18191,6 +18385,8 @@ const methods: Record<CoreApiMethod, true> = {
   answerInNote: true,
   noteTurnNow: true,
   noteRunningTurns: true,
+  noteUnseenTurns: true,
+  markNoteTurnsSeen: true,
   noteDrafts: true,
   noteConversation: true,
   noteTurnsForMind: true,
@@ -18225,6 +18421,8 @@ const methods: Record<CoreApiMethod, true> = {
   canvasCitation: true,
   deleteCanvas: true,
   listAgentRequests: true,
+  listAiOutputs: true,
+  readAiOutputNoteSnapshot: true,
 };
 
 /** Every method of CoreApi, used to wire the IPC bridge. */

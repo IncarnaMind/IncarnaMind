@@ -26,6 +26,7 @@ import type {
   OwnAiClient,
   OwnAiEnd,
   OwnAiFailure,
+  OwnAiLimit,
   OwnAiRunner,
   OwnAiStatus,
 } from "../core/adapters";
@@ -96,8 +97,10 @@ import {
   deleteOpenCodeSessions,
   OPENCODE_ACP_PROGRAM,
   runOpenCodeConversation,
+  runOpenCodeSealedCheck,
   sweepOpenCodeRuns,
 } from "./opencodeAcp";
+import { extractOwnAiLimit, mergeOwnAiLimit } from "./ownAiLimit";
 import { modelsIn } from "./ownAiModels";
 import {
   codexHomeOf,
@@ -127,26 +130,18 @@ const RUN_MS = 15 * 60_000;
  * the run's time bounds those.
  */
 const MAX_RUN_BYTES = 8 * 1024 * 1024;
-/** As much of the agent's last reply as the Note's label and its conversation show. */
-const MAX_REPLY_CHARS = 4000;
 
-/**
- * A result's words, no more than the reply may hold: of the words of several results joined, the
- * last is kept whole and the earlier give way (#3897).
- */
+/** A result's words, joining multiple results when background work produced more than one (#3897). */
 const replyOf = (result: Record<string, unknown>) => {
   const replies = Array.isArray(result.replies)
     ? result.replies.map(String)
     : [String(result.result ?? "")];
-  let from = 0;
-  while (from < replies.length - 1 && replies.slice(from).join("\n\n").length > MAX_REPLY_CHARS)
-    from += 1;
-  return replies.slice(from).join("\n\n").slice(0, MAX_REPLY_CHARS);
+  return replies.join("\n\n");
 };
 /** Of a reply that joins the words of several results, the last's, which the line shows (#3947). */
 const newestOf = (result: Record<string, unknown>) =>
   Array.isArray(result.replies) && result.replies.length > 1
-    ? { newest: String(result.replies.at(-1)).slice(0, MAX_REPLY_CHARS) }
+    ? { newest: String(result.replies.at(-1)) }
     : {};
 /**
  * How long a run may send nothing that shows it getting anywhere before it is stopped as stalled
@@ -804,7 +799,6 @@ export function createOwnAi({
         ...(request.started && { started: request.started }),
         signal,
         maxBytes: maxRunBytes,
-        maxReplyChars: MAX_REPLY_CHARS,
         stallMs,
         ...(noted && { processes: noted }),
       };
@@ -858,7 +852,7 @@ export function createOwnAi({
         ...(request.started && { started: request.started }),
       });
       if (end.kind === "finished") {
-        return { kind: "finished", reply: end.reply.slice(0, MAX_REPLY_CHARS) };
+        return { kind: "finished", reply: end.reply };
       }
       if (end.cause) console.warn("A check run on Codex ended with:", end.cause);
       return { kind: "failed", reason: end.reason };
@@ -1097,7 +1091,6 @@ export function createOwnAi({
         signal,
         stopSignal: request.signal,
         maxBytes: maxRunBytes,
-        maxReplyChars: MAX_REPLY_CHARS,
         stallMs,
         ...(acpStepMs !== undefined && { stepMs: acpStepMs }),
         settleMs,
@@ -1126,14 +1119,16 @@ export function createOwnAi({
     }
   }
 
-  /** A request of a Note's conversation on OpenCode; background Checks stay sealed and excluded. */
   async function runOnOpenCode(
     request: Parameters<OwnAiRunner["run"]>[0],
   ): ReturnType<OwnAiRunner["run"]> {
-    if (!request.conversation || !request.own) return { kind: "failed", reason: "unsupported" };
     const path = await opencode();
     if (path === null) return { kind: "failed", reason: "missing" };
-    return runOpenCodeOwn(request, path, request.conversation, request.own);
+    if (request.conversation && request.own) {
+      return runOpenCodeOwn(request, path, request.conversation, request.own);
+    }
+    if (request.conversation) return { kind: "failed", reason: "unsupported" };
+    return runSimpleAcpCheck("OpenCode", runOpenCodeSealedCheck, request, path);
   }
 
   const keepAcpSession = async (records: string, what: string, key: string, id: string) => {
@@ -1210,7 +1205,6 @@ export function createOwnAi({
         signal,
         stopSignal: request.signal,
         maxBytes: maxRunBytes,
-        maxReplyChars: MAX_REPLY_CHARS,
         stallMs,
         ...(acpStepMs !== undefined && { stepMs: acpStepMs }),
         settleMs,
@@ -1240,8 +1234,8 @@ export function createOwnAi({
   }
 
   async function runSimpleAcpCheck(
-    agent: "Qwen Code",
-    runnerFn: typeof runQwenSealedCheck,
+    agent: "Qwen Code" | "OpenCode",
+    runnerFn: typeof runQwenSealedCheck | typeof runOpenCodeSealedCheck,
     request: Parameters<OwnAiRunner["run"]>[0],
     path: string,
   ): ReturnType<OwnAiRunner["run"]> {
@@ -1262,10 +1256,13 @@ export function createOwnAi({
         ...(request.started && { started: request.started }),
         signal,
         maxBytes: maxRunBytes,
-        maxReplyChars: MAX_REPLY_CHARS,
         stallMs,
         ...(acpStepMs !== undefined && { stepMs: acpStepMs }),
         ...(noted && { processes: noted }),
+        ...(agent === "OpenCode" &&
+          keptIn !== undefined && {
+            onUndeletedSession: (id: string) => keepOpenCodeSession(randomUUID(), id),
+          }),
       });
     } catch (error) {
       if (request.signal.aborted) throw error;
@@ -1375,11 +1372,13 @@ export function createOwnAi({
   };
   const CLIENT_ENV_KEYS: Record<OwnAiClient, readonly string[]> = {
     "claude-code": ["CLAUDE_CONFIG_DIR"],
-    codex: ["CODEX_HOME"],
+    codex: ["CODEX_HOME", "OPENAI_BASE_URL"],
     opencode: ["OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT"],
     "qwen-code": ["QWEN_HOME", "QWEN_CONFIG_DIR"],
     "kimi-code": ["KIMI_CODE_HOME"],
   };
+  /** Custom-provider env key names Codex readiness depended on; tracked by presence only (never values). */
+  const codexWatchedEnvKeys = new Set<string>();
   const launchEnvKey = async (client: OwnAiClient): Promise<string> => {
     const env = await processes.environment();
     const extra = extraSearchFolders ? await extraSearchFolders() : [];
@@ -1400,7 +1399,18 @@ export function createOwnAi({
         return `${key}=${found?.[1] ?? ""}`;
       })
       .join("\u0000");
-    return `${envPart}\u0000extra=${extra.join("\u0001")}`;
+    const presencePart =
+      client === "codex"
+        ? [...new Set(["OPENAI_API_KEY", ...codexWatchedEnvKeys])]
+            .sort()
+            .map((key) => {
+              const upper = key.toUpperCase();
+              const found = entries.find(([k]) => k.toUpperCase() === upper);
+              return `has:${key}=${found?.[1] ? "1" : "0"}`;
+            })
+            .join("\u0000")
+        : "";
+    return `${envPart}\u0000${presencePart}\u0000extra=${extra.join("\u0001")}`;
   };
   const inAppBundle = (filePath: string) =>
     filePath
@@ -1495,6 +1505,9 @@ export function createOwnAi({
   };
   const invalidateClient = (client?: OwnAiClient) => {
     preflight.invalidate(client);
+    if (client === undefined || client === "codex") {
+      codexWatchedEnvKeys.clear();
+    }
     if (client === undefined || client === "opencode") {
       opencodeModeCache.clear();
       opencodePermissionsInFlight.clear();
@@ -1671,6 +1684,7 @@ export function createOwnAi({
         }
       }
       const resolvedPath = snap.kind === "found" ? snap.path : null;
+      let watchedKeyAdded = false;
       const result = await preflight.checkStatus(client, async () => {
         const ensurePrewarmCwd = async (): Promise<string> => {
           if (!keptIn) return tmpdir();
@@ -1679,7 +1693,17 @@ export function createOwnAi({
         };
         if (client === "codex") {
           const path = resolvedPath ?? (await codex());
-          return { status: path === null ? { kind: "missing" } : await codexStatus(path) };
+          return {
+            status:
+              path === null
+                ? { kind: "missing" }
+                : await codexStatus(path, (key) => {
+                    if (!codexWatchedEnvKeys.has(key)) {
+                      codexWatchedEnvKeys.add(key);
+                      watchedKeyAdded = true;
+                    }
+                  }),
+          };
         }
         if (client === "opencode") {
           const path = resolvedPath ?? (await opencode());
@@ -1706,7 +1730,7 @@ export function createOwnAi({
               return { status: { kind: "ready" }, version: prewarmed.version || ver.version };
             }
           }
-          const checked = await opencodeStatus(path, undefined, noted);
+          const checked = await opencodeStatus(path, undefined, noted, acpScratchRoot);
           if (checked.status.kind === "ready" && checked.version) {
             opencodeVersionId = await binaryStatId(path);
           }
@@ -1794,7 +1818,15 @@ export function createOwnAi({
         return { status: { kind: "unknown" } };
       });
       if (snap.kind === "found" && result.kind === "ready") {
-        preflight.rememberFingerprint(client, snap.fingerprint);
+        let fingerprint = snap.fingerprint;
+        if (watchedKeyAdded) {
+          const [envKey, statId] = await Promise.all([
+            launchEnvKey(client),
+            binaryStatId(snap.path),
+          ]);
+          if (statId !== null) fingerprint = `${envKey}\u0000${snap.path}\u0000${statId}`;
+        }
+        preflight.rememberFingerprint(client, fingerprint);
         await preflight.resolvePath(client, async () => snap.path);
       }
       return result;
@@ -1839,6 +1871,7 @@ export function createOwnAi({
       // A run with its own abilities (#3653): its own calls as they go, by their ids, and until when
       // each command of them may run silently, as Claude Code's own time for it.
       const ownCalls = new Map<string, NonNullable<ReturnType<typeof actionOf>>>();
+      const ourTools = new Map<string, string>();
       const conversationOnlyCalls = new Set<string>();
       const commands = new Map<string, { wait: number; until: number }>();
       let places: Places = { folders: [cwd], home: process.env.HOME || homedir() };
@@ -1903,8 +1936,16 @@ export function createOwnAi({
       };
       // The category of the request that failed last, if Claude Code named one IncarnaMind words.
       let failure: OwnAiFailure | null = null;
+      let limitInfo: OwnAiLimit | undefined;
       let begun = false;
       let written = "";
+      const failedEnd = (reason: OwnAiFailure, extra?: unknown): OwnAiEnd => {
+        const limit =
+          reason === "plan-limit"
+            ? mergeOwnAiLimit(limitInfo, extractOwnAiLimit([extra]))
+            : undefined;
+        return { kind: "failed", reason, ...(limit && { limit }) };
+      };
       /** The limit that ended the run with `error`, or null for an error that is no limit. */
       const limitOf = (error: unknown): OwnAiFailure | null =>
         // Stuck retrying a limit Claude Code named, the User reads that limit.
@@ -1925,11 +1966,15 @@ export function createOwnAi({
               ...newestOf(result),
               ...(result.backgroundNoReply === true && { backgroundNoReply: true }),
             }
-          : { kind: "failed", reason: endedOf(result) ?? failure ?? "other" };
+          : failedEnd(endedOf(result) ?? failure ?? "other", result);
       // Ended early after its words (#3955): no reply came after them, and they aren't its answer.
       const early = (end: Extract<OwnAiEnd, { kind: "finished" }>, endedBy: OwnAiFailure) => {
         const { backgroundNoReply: _, ...rest } = end;
-        return { ...rest, endedBy };
+        return {
+          ...rest,
+          endedBy,
+          ...(endedBy === "plan-limit" && limitInfo && { endedLimit: limitInfo }),
+        };
       };
       let toldHeard = 0;
       // The calls of IncarnaMind's Tools sent and not yet answered: the run waits on them silently.
@@ -2065,31 +2110,36 @@ export function createOwnAi({
             if (call.input) kept.called(call.input);
           }
         }
-        if (event.type === "content_block_start" && block.type === "tool_use" && ours(block.name)) {
-          const existing = writing.get(index);
-          if (existing) letGo(index, !existing.input);
-          const name = String(block.name).slice(`mcp__${SERVER}__`.length);
-          const id = typeof block.id === "string" ? block.id.trim() : "";
-          writing.set(index, {
-            id,
-            name,
-            json: "",
-            bytes: 0,
-            told: "",
-            at: Number.NEGATIVE_INFINITY,
-            ...(name === "propose_changes"
-              ? {
-                  parser: new StreamedWriteParser(),
-                  draftCallId: id || `call-${++nextDraftSeq}-${index}`,
-                  draftPending: new Map(),
-                  draftAt: Number.NEGATIVE_INFINITY,
-                  draftTimer: null,
-                  draftEmitted: false,
-                }
-              : {}),
-          });
-          progress?.({ kind: "tool", name });
+        if (event.type === "content_block_start" && block.type === "tool_use") {
+          tellThought(null);
+          if (ours(block.name)) {
+            const existing = writing.get(index);
+            if (existing) letGo(index, !existing.input);
+            const name = String(block.name).slice(`mcp__${SERVER}__`.length);
+            const id = typeof block.id === "string" ? block.id.trim() : "";
+            writing.set(index, {
+              id,
+              name,
+              json: "",
+              bytes: 0,
+              told: "",
+              at: Number.NEGATIVE_INFINITY,
+              ...(name === "propose_changes"
+                ? {
+                    parser: new StreamedWriteParser(),
+                    draftCallId: id || `call-${++nextDraftSeq}-${index}`,
+                    draftPending: new Map(),
+                    draftAt: Number.NEGATIVE_INFINITY,
+                    draftTimer: null,
+                    draftEmitted: false,
+                  }
+                : {}),
+            });
+            if (id !== "") ourTools.set(id, name);
+            progress?.({ kind: "tool", name });
+          }
         } else if (event.type === "content_block_start" && block.type === "text") {
+          tellThought(null);
           written = "";
         } else if (event.type === "content_block_start" && block.type === "thinking") {
           tellThought(null);
@@ -2177,8 +2227,10 @@ export function createOwnAi({
               : { kind: "quoting", passageId: told },
           );
         } else if (delta.type === "text_delta" && typeof delta.text === "string") {
-          written = `${written}${delta.text}`.slice(0, MAX_REPLY_CHARS);
-          progress?.({ kind: "said", text: written });
+          if (progress) {
+            written = `${written}${delta.text}`;
+            if (written.trim() !== "") progress({ kind: "said", text: written });
+          }
         }
       };
       try {
@@ -2239,7 +2291,9 @@ export function createOwnAi({
                 const end = endOf(result);
                 if (shouldRecheckOwnAiPreflight(end)) invalidateClient("claude-code");
                 failure = null;
+                limitInfo = undefined;
                 written = "";
+                ourTools.clear();
                 progress?.({ kind: "answered", end });
               },
               readOn: (result: Record<string, unknown>) =>
@@ -2314,6 +2368,11 @@ export function createOwnAi({
                 if (emittedDraftCalls.delete(id)) {
                   progress?.({ kind: "draftEnd", callId: id });
                 }
+                const ourTool = ourTools.get(id);
+                if (ourTool !== undefined) {
+                  ourTools.delete(id);
+                  progress?.({ kind: "tool", name: ourTool, done: true });
+                }
                 const action = ownCalls.get(id);
                 if (action) {
                   ownCalls.delete(id);
@@ -2387,8 +2446,15 @@ export function createOwnAi({
                 progress?.({ kind: "model", model: message.model });
               return;
             }
+            if (message.type === "rate_limit_event") {
+              limitInfo = mergeOwnAiLimit(limitInfo, extractOwnAiLimit([message]));
+              return;
+            }
             if (message.type === "system" && message.subtype === "api_retry") {
               failure = failureOf(message.error);
+              if (failure === "plan-limit") {
+                limitInfo = mergeOwnAiLimit(limitInfo, extractOwnAiLimit([message]));
+              }
               return;
             }
             if (message.type !== "assistant") return;
@@ -2396,6 +2462,10 @@ export function createOwnAi({
             compactionEnds();
             // A reply that came back ends whatever an earlier retry was about.
             failure = failureOf(message.error);
+            limitInfo =
+              failure === "plan-limit"
+                ? mergeOwnAiLimit(limitInfo, extractOwnAiLimit([message]))
+                : undefined;
             written = "";
             const content = object(message.message).content;
             for (const part of Array.isArray(content) ? content.map(object) : []) {
@@ -2404,7 +2474,7 @@ export function createOwnAi({
                 typeof part.text === "string" &&
                 part.text.trim() !== ""
               ) {
-                progress?.({ kind: "said", text: part.text.slice(0, MAX_REPLY_CHARS) });
+                progress?.({ kind: "said", text: part.text });
               }
               if (stray(part)) throw new StrayRunError("a call to a tool of its own");
               const isToolUse = typeof part.type === "string" && part.type.endsWith("tool_use");
@@ -2412,6 +2482,9 @@ export function createOwnAi({
               if (part.type === "tool_use") whole(part);
               if (part.type === "tool_use" && (ours(part.name) || !own)) {
                 running.add(String(part.id));
+                if (ours(part.name) && typeof part.id === "string" && part.id !== "") {
+                  ourTools.set(part.id, String(part.name).slice(`mcp__${SERVER}__`.length));
+                }
                 continue;
               }
               if (!own) continue;
@@ -2421,6 +2494,7 @@ export function createOwnAi({
                 commands.set(String(part.id), { wait, until: performance.now() + wait });
               const action = actionOf(toolName, part.input, places);
               if (action) {
+                tellThought(null);
                 const callId = String(part.id);
                 const conversationOnly = CLAUDE_CODE_CONVERSATION_ONLY_TOOLS.has(toolName);
                 ownCalls.set(callId, action);
@@ -2476,7 +2550,7 @@ export function createOwnAi({
         // past ends the request early. Those words aren't its answer (#3955).
         if (error instanceof ClaudeCodeReadOnError && !request.signal.aborted) {
           const limited = limitOf(error.cause);
-          if (limited !== null && !error.running) return { kind: "failed", reason: limited };
+          if (limited !== null && !error.running) return failedEnd(limited);
           const end = endOf(error.result);
           if (end.kind === "finished" && !error.running) return early(end, failure ?? "other");
           if (end.kind === "finished" && limited !== null && limited !== "timeout")
@@ -2497,13 +2571,13 @@ export function createOwnAi({
           return { kind: "failed", reason: "isolation" };
         if (error instanceof ClaudeCodeHookError) return { kind: "failed", reason: "update" };
         const limited = limitOf(error);
-        if (limited !== null) return { kind: "failed", reason: limited };
+        if (limited !== null) return failedEnd(limited);
         if (errorCode(error) === "ENOENT") return { kind: "failed", reason: "missing" };
         console.warn(
           "A run of the User's own AI failed:",
           error instanceof Error ? error.message : "unknown",
         );
-        return { kind: "failed", reason: failure ?? "other" };
+        return failedEnd(failure ?? "other");
       } finally {
         worked.end();
         for (const waiting of asking.values()) waiting.abort();

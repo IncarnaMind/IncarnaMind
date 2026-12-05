@@ -44,8 +44,7 @@ import { asOneStep } from "./editor/editorUndo";
 import { selectionForEdit } from "./editor/editSelection";
 import { addMarkAllowed } from "./editor/figurePlaces";
 import { keptPlace } from "./editor/keptPlace";
-import { type BlockPlace, pendingIn, placeOnAccept, positionOf } from "./editor/proposalReview";
-import { resolveProposalsIn, useEdits } from "./editWithAi";
+import { useEdits } from "./editWithAi";
 import { modelInUseOf } from "./modelInUse";
 
 /** Why a check gave no marks, or what it left out, for the check badge's card. */
@@ -77,18 +76,11 @@ export interface CheckRunning {
     | "reading";
 }
 
-/**
- * Sentences a check left out, as they hold changes still waiting: the
- * changes, and where each sentence will be once they are accepted.
- */
+/** Sentences a check left out because they hold changes still waiting. */
 export interface LeftOut {
   kind: "waiting";
   changeIds: string[];
-  sentences: { from: BlockPlace; to: BlockPlace }[];
   count: number;
-  action: ClaimCheckAction;
-  allDocuments: boolean;
-  part?: { id: string; span: ClaimPartSpan };
 }
 
 interface ChecksState {
@@ -397,19 +389,10 @@ export async function checkSentences(
   const waiting =
     result.kind === "waiting" || result.kind === "checked" ? result.waiting : undefined;
   if (waiting && !editor.isDestroyed) {
-    const { doc: now } = editor.state;
     setFor("problems", mindId, {
       kind: "waiting",
       changeIds: waiting.changeIds,
-      sentences: waiting.sentences.flatMap(({ from, to }) => {
-        const start = placeOnAccept(now, from);
-        const end = placeOnAccept(now, to);
-        return start && end ? [{ from: start, to: end }] : [];
-      }),
       count: waiting.sentences.length,
-      action,
-      allDocuments,
-      ...(part && { part }),
     });
   } else if (
     result.kind !== "checked" &&
@@ -431,35 +414,6 @@ export async function checkSentences(
     );
   }
   if (result.kind === "checked") setFor("smallModel", mindId, result.smallModel ? true : null);
-}
-
-/**
- * Accept all and check: accepts the changes a check left out that are still
- * waiting, then checks the sentences they were in, as they read now. One out
- * of date can't be accepted, so its sentence is left out again.
- */
-export function acceptAndCheck(
-  editor: Editor,
-  mindId: string,
-  doc: Y.Doc,
-  leftOut: LeftOut,
-): Promise<void> {
-  if (editor.isDestroyed) return Promise.resolve();
-  const waiting = pendingIn(editor.state)
-    .filter((each) => leftOut.changeIds.includes(each.id) && !each.outOfDate)
-    .map((each) => each.id);
-  if (waiting.length > 0) resolveProposalsIn(editor, mindId, waiting, "accept");
-  const ranges = leftOut.sentences.flatMap(({ from, to }) => {
-    const start = positionOf(editor.state.doc, from);
-    const end = positionOf(editor.state.doc, to);
-    return start !== null && end !== null && start < end ? [{ from: start, to: end }] : [];
-  });
-  if (ranges.length === 0) return Promise.resolve();
-  return checkSentences(editor, mindId, doc, leftOut.action, {
-    ranges,
-    allDocuments: leftOut.allDocuments,
-    part: leftOut.part,
-  });
 }
 
 /** Whether no edit or check is running in the Mind, so one of its fixes can change it. */

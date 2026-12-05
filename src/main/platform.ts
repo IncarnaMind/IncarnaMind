@@ -34,7 +34,7 @@ import type {
   SystemCalendar,
 } from "../core/adapters";
 import { runAnalysis } from "../core/analysis";
-import type { SandboxProblem } from "../core/api";
+import type { AgentToolName, SandboxProblem } from "../core/api";
 import { calendarStandIns, GOOGLE_CALENDAR, MICROSOFT_CALENDAR } from "../core/calendars/endpoints";
 import {
   createFakeSystemCalendar,
@@ -519,6 +519,41 @@ function testReadingHold(): Pick<CoreAdapters, "readingHeldUntil"> {
     release: () => resolve(),
   };
   return { readingHeldUntil: promise };
+}
+
+type AgentCallHold = {
+  hold(tool: AgentToolName, summary?: string): void;
+  heldCount(): number;
+  release(): void;
+};
+
+/**
+ * Test-only (#4046): holds matching admitted MCP tool calls on the server before they run, until a
+ * smoke test releases them through `globalThis.incarnamindAgentCallHold`. Only a test build with
+ * test hooks honours it.
+ */
+function testAgentCallHold(): Pick<NonNullable<CoreAdapters["agents"]>, "beforeCall"> {
+  if (import.meta.env.MODE !== "test" || process.env.INCARNAMIND_TEST_HOOKS !== "1") return {};
+  let target: { tool: AgentToolName; summary?: string } | null = null;
+  const waiting: (() => void)[] = [];
+  const control: AgentCallHold = {
+    hold(tool, summary) {
+      target = summary === undefined ? { tool } : { tool, summary };
+    },
+    heldCount: () => waiting.length,
+    release() {
+      target = null;
+      for (const go of waiting.splice(0)) go();
+    },
+  };
+  (globalThis as { incarnamindAgentCallHold?: AgentCallHold }).incarnamindAgentCallHold = control;
+  return {
+    beforeCall: async (tool, summary) => {
+      if (!target || target.tool !== tool) return;
+      if (target.summary !== undefined && target.summary !== summary) return;
+      await new Promise<void>((go) => waiting.push(go));
+    },
+  };
 }
 
 /**
@@ -1261,6 +1296,7 @@ export async function createElectronAdapters(
       applications:
         testAgentApplications ?? appFolders(process.platform, app.getPath("home"), process.env),
       commandFolders: cliFolders,
+      ...testAgentCallHold(),
     },
     embedder: createUtilityProcessEmbedder({ fake: fakeEmbedder }),
     summarizeWithMeetingAgent,

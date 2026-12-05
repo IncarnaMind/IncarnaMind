@@ -8,7 +8,8 @@
  * - the optional external step writes settings + Skill with its own Undo and Disconnect, and an
  *   existing user's external setup is never removed by unticking.
  */
-import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
@@ -1040,6 +1041,66 @@ describe("tick to use, nothing installed, and optional external setup", () => {
     } finally {
       lifetime.abort();
       db.close();
+    }
+  });
+
+  // protects=when listener startup fails on first enable, rollback removes the pairing and hosted consent and clears the obsolete listenProblem so a second enable succeeds once the socket is fixed; fails_when=the second enable throws the stale socket error in ensureReachable before retrying listener startup
+  it("retries listener startup on a second enable after first enable fails at listener startup", async () => {
+    const dataDir = await createTempDataFolder();
+    const home = await createTempDataFolder();
+    const applications = await createTempDataFolder();
+    const commands = await createTempDataFolder();
+    const tempDir = await createTempDataFolder();
+    const shim = await buildAgentShim();
+    const run = fakeRunner();
+    const baseAgents = await agentsAdapter(dataDir);
+    const socketPath = baseAgents?.socketPath;
+    if (!baseAgents || !socketPath) throw new Error("Expected agents adapter with socketPath.");
+
+    // Occupy the socket path so listener startup fails on the first enable.
+    const blocker = createServer();
+    await new Promise<void>((resolve, reject) => {
+      blocker.once("error", reject);
+      blocker.listen(socketPath, () => resolve());
+    });
+
+    const core = startCore(dataDir, {
+      paths: { dataDir, home, documents: join(dataDir, "Documents"), tempDir },
+      ownAi: run.adapter,
+      agents: {
+        ...baseAgents,
+        shimScript: shim,
+        applications: [applications],
+        commandFolders: async () => [commands],
+        openLink: async () => undefined,
+      },
+    });
+    try {
+      await expect(core.setOwnAiProgram("codex", true)).rejects.toThrow();
+
+      // Rollback removed the newly created pairing and its hosted consent.
+      expect((await core.getAgents()).pairings).toHaveLength(0);
+      expect((await core.getAgents()).hostedEnabled).toEqual([]);
+      const flowsAfterFail = await core.listDataFlows();
+      expect(
+        flowsAfterFail.some((f) => f.flow.id === "hosted-agents" && f.consent === "accepted"),
+      ).toBe(false);
+
+      // Free the socket and retry enabling Codex.
+      await new Promise<void>((resolve) => blocker.close(() => resolve()));
+      await rm(socketPath, { force: true }).catch(() => undefined);
+
+      const retried = await core.setOwnAiProgram("codex", true);
+      expect(retried.pairings).toHaveLength(1);
+      expect(retried.pairings[0]?.client).toBe("codex");
+      expect(retried.hostedEnabled).toEqual(["codex"]);
+      const flowsAfterRetry = await core.listDataFlows();
+      expect(
+        flowsAfterRetry.some((f) => f.flow.id === "hosted-agents" && f.consent === "accepted"),
+      ).toBe(true);
+    } finally {
+      await new Promise<void>((resolve) => blocker.close(() => resolve())).catch(() => undefined);
+      core.close();
     }
   });
 });

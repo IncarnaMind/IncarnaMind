@@ -10,6 +10,7 @@ type AppState = ReturnType<typeof useAppStore.getState>;
 export function tabTitle(state: AppState, item: TabItem, t: Translate): string {
   if (item.kind === "library") return t("library.title");
   if (item.kind === "home") return t("home.title");
+  if (item.kind === "artifacts") return t("artifacts.title");
   if (item.kind === "mind" || item.kind === "figures") {
     const mind = state.minds.find((each) => each.id === item.mindId);
     const name = (mind && mindName(mind)) || t("mind.untitled");

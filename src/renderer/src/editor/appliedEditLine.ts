@@ -29,10 +29,10 @@ import { iconMarkup } from "../components/icons";
 import type { EstimateLine } from "../cost";
 import { anchorOf } from "./arrivedChanges";
 import { type LineSight, lineSight } from "./lineSight";
-import { fromDocument, proposalsIn } from "./proposalReview";
+import { fromDocument } from "./proposalReview";
 import { blockAt } from "./writingPlace";
 
-export const APPLIED_ACTIONS = ["undo", "apply", "discard", "remove-kept"] as const;
+export const APPLIED_ACTIONS = ["undo", "remove-kept"] as const;
 export type AppliedAction = (typeof APPLIED_ACTIONS)[number];
 
 export const isAppliedAction = (value: string): value is AppliedAction =>
@@ -93,13 +93,6 @@ export type AppliedLine = (
       /** The turn whose changes these are, an Answer or a request at the Note's foot. */
       turn?: string;
     }
-  | {
-      kind: "held";
-      blockId: string | null;
-      request: string;
-      /** Asked of the assistant: all of its requests in the Mind, held as they would rewrite most of the User's text. */
-      asked?: { mindId: string; requests: readonly string[]; facts: ChangeCounts };
-    }
   // An edit too long for one request, on a model billed per token, waits for the User here (#2348).
   | {
       kind: "ask";
@@ -138,7 +131,6 @@ export type AppliedLine = (
 
 const LINE_KINDS: ReadonlySet<unknown> = new Set<AppliedLine["kind"]>([
   "applied",
-  "held",
   "ask",
   "running",
   "failed",
@@ -209,9 +201,6 @@ function text(className: string, words: string, testId?: string): HTMLSpanElemen
   if (testId) span.dataset.testid = testId;
   return span;
 }
-
-const waitingOf = (doc: ProseMirrorNode, request: string) =>
-  proposalsIn(doc).filter((each) => each.request === request).length;
 
 interface Place {
   from: number;
@@ -645,14 +634,8 @@ function mainLine(line: AppliedLine, options: Options): HTMLElement {
     if (line.turn) element.dataset.turn = line.turn;
     return element;
   }
-  return lineElement("applied-line", "applied-line", [
-    sparkle(),
-    text("applied-count min-w-0", t(line.asked ? "edit.held.own" : "edit.held"), "applied-count"),
-    dot(),
-    button("apply", t("edit.held.apply")),
-    dot(),
-    button("discard", t("edit.held.discard")),
-  ]);
+  const neverLine: never = line;
+  return neverLine;
 }
 
 function keptLine(kept: KeptLine, t: Translate): HTMLElement {
@@ -758,23 +741,9 @@ export const AppliedEditLine = Extension.create<Options>({
           init: () => ({ line: null, marks: DecorationSet.empty }),
           apply: (tr, value, _before, state) => {
             const meta: unknown = tr.getMeta(appliedLineKey);
-            // Typing ends the line, but a held edit waits for its Apply or Discard.
-            const typedOver =
-              tr.docChanged &&
-              !fromDocument(tr) &&
-              value.line?.kind !== "held" &&
-              value.line?.kind !== "running";
-            const shown =
+            const typedOver = tr.docChanged && !fromDocument(tr) && value.line?.kind !== "running";
+            const line =
               meta === null || isAppliedLine(meta) ? meta : typedOver ? null : value.line;
-            // Applied or discarded one by one, a held edit's changes are all gone.
-            const gone =
-              shown !== null &&
-              shown.kind === "held" &&
-              (shown !== value.line || tr.docChanged) &&
-              (shown.asked?.requests ?? [shown.request]).every(
-                (request) => waitingOf(state.doc, request) === 0,
-              );
-            const line = gone ? null : shown;
             if (!line) return { line: null, marks: DecorationSet.empty };
             if (line !== value.line || (tr.docChanged && fromDocument(tr))) {
               return { line, marks: decorations(state, line, options, sight) };

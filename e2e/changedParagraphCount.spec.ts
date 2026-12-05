@@ -72,7 +72,7 @@ const CASES = [
     ],
     added: "渔船在退潮开始时出海。",
     pageLine: "修改了 5 个段落",
-    card: "已修改“潮汐报告”中的 5 段",
+    card: "已修改“潮汐报告”中的 5 个段落",
   },
 ] as const;
 

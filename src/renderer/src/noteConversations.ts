@@ -86,6 +86,8 @@ export function connectNoteAskState(bridge: NoteAskBridge): void {
 export const useNoteColumns = create<{
   open: boolean;
   activeByPairing: Readonly<Record<string, string | null>>;
+  /** Pairing explicitly selected for a Note (e.g. when opening an other-Note notice). */
+  selectedPairingByMind: Readonly<Record<string, string>>;
   /** Pairings whose first-open-after-upgrade conversation has been chosen in this window. */
   seeded: Readonly<Record<string, true>>;
   /**
@@ -107,6 +109,7 @@ export const useNoteColumns = create<{
 }>(() => ({
   open: false,
   activeByPairing: {},
+  selectedPairingByMind: {},
   seeded: {},
   adoptFirstByPairing: {},
   draftByMind: {},
@@ -186,6 +189,16 @@ function setActiveConversation(
 /** Sets the active conversation for a connected AI and keeps it across Note switches. */
 export function selectConversation(pairingId: string, conversationId: string | null): void {
   setActiveConversation(pairingId, conversationId, false);
+}
+
+/** Prefers `pairingId` when rendering `mindId`'s conversation (e.g. from an other-Note notice). */
+export function setSelectedPairingForMind(mindId: string, pairingId: string): void {
+  if (!mindId || !pairingId) return;
+  useNoteColumns.setState((state) =>
+    state.selectedPairingByMind[mindId] === pairingId
+      ? state
+      : { selectedPairingByMind: { ...state.selectedPairingByMind, [mindId]: pairingId } },
+  );
 }
 
 /** Starts a fresh empty conversation for `pairingId`; the earlier one stays in History (#3731). */

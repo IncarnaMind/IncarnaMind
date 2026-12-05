@@ -800,7 +800,7 @@ function NotInAFolder({
           testId="not-in-a-folder-section"
           title={title}
           headingTestId="not-in-a-folder-title"
-          count={apart && documents.length > 0 ? documents.length : undefined}
+          count={apart && ownCount > 0 ? ownCount : undefined}
           tooltip={!examplesOnly && hasFolders ? t("sidebar.notInFolder.hint") : undefined}
           actions={examplesOnly ? <ExamplesMenu /> : undefined}
           drop={drop}

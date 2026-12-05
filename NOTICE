@@ -1,8 +1,8 @@
-IncarnaMind
-Copyright (c) IncarnaMind contributors
+IncarnaMind includes components adapted from the following open-source software:
 
-This product includes software adapted from Orca (https://github.com/stablyai/orca),
-commit 4ecbd2556f032f4e586e661282b3524c8814c915, licensed under the MIT License:
+-------------------------------------------------------------------------------
+Orca (https://github.com/stablyai/orca)
+Commit: 4ecbd2556f032f4e586e661282b3524c8814c915
 
 MIT License
 

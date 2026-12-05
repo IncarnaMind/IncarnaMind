@@ -281,7 +281,6 @@ export function createAcpSharedServerPool(options: { idleMs?: number } = {}): Ac
           own: { ask: async () => "deny" },
           signal: request.signal ?? AbortSignal.timeout(PREWARM_TIMEOUT_MS),
           maxBytes: MAX_LINE_BYTES,
-          maxReplyChars: 4000,
           stallMs: PREWARM_TIMEOUT_MS,
           ...(request.version !== undefined && { version: request.version }),
           ...(request.scratchRoot !== undefined && { scratchRoot: request.scratchRoot }),

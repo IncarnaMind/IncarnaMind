@@ -51,7 +51,7 @@ The words from `CONTEXT.md`, then the ones the interaction rules bring in. Where
 | Document | 文档 | Counted with 个. |
 | Missing Document | (status) 文件缺失 | Long form: "找不到文件：引用保留原文，搜索不再包含它。" |
 | Unavailable Document | (status) 无法访问 | |
-| Linked folder | 关联文件夹 | "添加文件或文件夹…", "移除关联文件夹…". Nothing is synced to a cloud: IncarnaMind reads the folder where it is, and says so ("开始读取"). Not 同步文件夹, which promises a copy IncarnaMind doesn't make. |
+| Linked folder | 关联文件夹 | "添加文档…", "关联文件夹…", dialog button "关联文件夹", "移除关联文件夹…". Nothing is synced to a cloud: IncarnaMind reads the folder where it is, and says so ("开始读取"). Not 同步文件夹, which promises a copy IncarnaMind doesn't make. |
 | Other Documents | 其他文档 | |
 | Web page | 网页 | A Document saved from a web address (网址). Its snapshot is 快照, as search engines' 网页快照: "打开快照". Fetching it is 抓取: "重新抓取", "无法抓取：网页需要登录". The live page: 原网页 ("打开原网页"). |
 | Passage | 段落 | |

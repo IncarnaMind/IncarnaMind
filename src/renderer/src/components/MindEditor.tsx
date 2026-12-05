@@ -113,6 +113,7 @@ import { FigureEvidence } from "../editor/figureEvidence";
 import { FindInMind } from "../editor/findInMind";
 import { FootnoteKeys, focusNow } from "../editor/footnoteSchema";
 import { HeldSelection } from "../editor/heldSelection";
+import { InlineImageView } from "../editor/InlineImageView";
 import { drawHistory } from "../editor/keptHistories";
 import { LinkBubble } from "../editor/LinkBubble";
 import { useLibraryListsVersion } from "../editor/libraryVersion";
@@ -147,8 +148,9 @@ import { registerMindEditor } from "../editor/openEditors";
 import { pageBreakView, relabelBreaks } from "../editor/PageBreakView";
 import { PageMenu } from "../editor/PageMenu";
 import { PictureView } from "../editor/PictureView";
-import { ProposalBars } from "../editor/ProposalBars";
+import { ProposalBars, ProposalControls } from "../editor/ProposalBars";
 import { PageCaret } from "../editor/pageCaret";
+import { EXPORT_PICTURE_MAX_WIDTH, exportPictureMaxWidth } from "../editor/pictureResize";
 import { Pictures } from "../editor/pictures";
 import { editorDoc, ProposalReview, relabelProposals } from "../editor/proposalReview";
 import { ProposalRewrites } from "../editor/proposalRewrites";
@@ -173,6 +175,7 @@ import {
 import { deckSlides, SlideBreaks } from "../editor/slideBreaks";
 import { StreamedDraft } from "../editor/streamedDraft";
 import { Suggestions } from "../editor/suggestions";
+import { TableGridPicker } from "../editor/TableGridPicker";
 import { TableMenu } from "../editor/TableMenu";
 import { TableOfContentsView } from "../editor/TableOfContentsView";
 import { TableKeys } from "../editor/tableCommands";
@@ -676,16 +679,28 @@ const chartEvents: Parameters<typeof ReactNodeViewRenderer>[1] = {
   },
 };
 
+const isPictureControl = ({ event }: { event: Event }) => {
+  const target = event.target;
+  return (
+    target instanceof Element &&
+    (target.closest("[data-picture-alt]") !== null ||
+      target.closest("[data-picture-resize]") !== null)
+  );
+};
+
 /**
  * A picture pasted into the Note (#1937): it takes its own pointer over the
- * alt text's line, so the editor doesn't type into it; the picture itself is
- * the editor's to select and drag like any Block.
+ * alt text's line and corner resize handles, so the editor doesn't type into
+ * or drag-select over them; the picture itself is the editor's to select and
+ * drag like any Block.
  */
 const pictureView = ReactNodeViewRenderer(PictureView, {
-  stopEvent: ({ event }) => {
-    const target = event.target;
-    return target instanceof Element && target.closest("[data-picture-alt]") !== null;
-  },
+  stopEvent: isPictureControl,
+});
+
+const inlineImageView = ReactNodeViewRenderer(InlineImageView, {
+  as: "span",
+  stopEvent: isPictureControl,
 });
 
 /**
@@ -815,11 +830,26 @@ function MindEditorView({
       : text
         ? t("editor.footnote.labelWithText", { number, text })
         : t("editor.footnote.label", { number });
+  const [exportWidth, setExportWidth] = useState(EXPORT_PICTURE_MAX_WIDTH);
+  useEffect(() => {
+    let active = true;
+    void core
+      .getPageSetup(mindId)
+      .then((setup) => {
+        if (active) setExportWidth(exportPictureMaxWidth(setup));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [mindId]);
+
   /** The position of the formula whose LaTeX is being edited. */
   const [editingMath, setEditingMath] = useState<number | null>(null);
   const [cite, setCite] = useState<CitePlace | null>(null);
   /** A Mind still filling in from a Word file can't be edited until it has (#104). */
-  const importing = useWordFile(doc).progress !== null;
+  const wordState = useWordFile(doc);
+  const importing = wordState.progress !== null;
   /** The Mind's citation style, followed as it changes (#289). */
   const styleChoice = useMindStyleChoice(doc);
   const formRef = useRef<CitationForm>(citationForm(styleChoice.chosen ?? "numbered", undefined));
@@ -862,6 +892,7 @@ function MindEditorView({
           pageBreakView,
           tableOfContentsView: ReactNodeViewRenderer(TableOfContentsView),
           pictureView,
+          inlineImageView,
         }),
         // Footnotes are numbered as the Mind's citation style counts its Citations (#289), their
         // checks settled as the live Documents have them (#2292).
@@ -1125,6 +1156,7 @@ function MindEditorView({
       doc,
       cursorInMind: () => cursorInMind.current,
       cursorPlaced: () => cursorPlaced.current,
+      revealEditor,
       returnToNote() {
         if (editor.isDestroyed) return;
         const returningFromTranscript =
@@ -1334,11 +1366,12 @@ function MindEditorView({
   }, [bodyHere, editor]);
 
   // A Mind just made: its text has the cursor, under its title when it starts with one (#908).
+  const importedFromWord = wordState.file !== null;
   useEffect(() => {
-    if (!bodyHere || editor.isDestroyed || tookTypedKeys.current) return;
-    editor.commands.focus("end");
+    if (!bodyHere || readOnly || editor.isDestroyed || tookTypedKeys.current) return;
+    editor.commands.focus(importedFromWord ? "start" : "end");
     useAppStore.getState().bodyFocused();
-  }, [bodyHere, editor]);
+  }, [bodyHere, readOnly, editor, importedFromWord]);
 
   // A Question asked for from outside the editor, e.g. "Ask your own Question" in Get
   // started, or "Ask about this Folder" in the Library, which gives its Search scope:
@@ -1519,6 +1552,7 @@ function MindEditorView({
         {readOnly && <MindNotice kind="read-only" />}
         <div
           ref={frame}
+          data-export-width={exportWidth}
           className={`mind-editor-frame ${guide ? "mind-editor-frame--guide" : ""} ${wordLook ? `mind-editor-frame--word ${wordLook.className}` : ""}`}
         >
           {wordLook && <style>{wordLook.css}</style>}
@@ -1534,6 +1568,7 @@ function MindEditorView({
               <EditorContent editor={editor} />
             </OpinionMenu>
           </BlockHandle>
+          {!readOnly && <ProposalControls editor={editor} mindId={mindId} />}
           {meeting?.kind === "meeting" && (
             <MeetingFillAt editor={editor} doc={doc} meeting={meeting} lineShown={!myNotes} />
           )}
@@ -1543,6 +1578,7 @@ function MindEditorView({
           <CommentLayer editor={editor} mindId={mindId} doc={doc} readOnly={readOnly} />
           <DraftComment editor={editor} mindId={mindId} doc={doc} readOnly={readOnly} />
           {!readOnly && <TableMenu editor={editor} />}
+          {!readOnly && <TableGridPicker editor={editor} />}
           {!readOnly && <ListMenu editor={editor} />}
           <FootnoteArea editor={editor} citationView={citationView} />
           {(style !== "numbered" || styleChoice.bibliography) && (

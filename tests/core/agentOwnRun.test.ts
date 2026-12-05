@@ -1328,24 +1328,58 @@ describe("example Notes and outside-scope refusals on the User's own Claude Code
     }
   });
 
-  // protects=background Checks exclude OpenCode (sealed to Claude Code and Codex only), so connecting OpenCode keeps the link handoff and never runs OpenCode in the background (#3653); fails_when=checkWithOwnAi starts OpenCode or asks hosted-agents consent for an OpenCode background Check
-  it("excludes OpenCode from background Checks and keeps the link", async () => {
-    const run = runner();
-    const started = await written(run.adapter);
+  // protects=OpenCode runs sealed background Checks once consented, waits for tools/list, and reports plain-word problems instead of falling back to a linkless "Asked OpenCode" state when unsupported; fails_when=OpenCode Check returns link on unsupported or skips consent/waitForToolsListed
+  it("runs sealed background Checks on OpenCode and reports plain-word problems when unsupported", async () => {
+    const receivedWait: boolean[] = [];
+    let status: OwnAiStatus = { kind: "ready" };
+    const adapter: OwnAiRunner = {
+      installed: async () => true,
+      status: async () => status,
+      purge: async () => true,
+      choosesModes: (client: string) => client === "claude-code",
+      async run(request) {
+        receivedWait.push(typeof request.waitForToolsListed === "function");
+        request.started?.();
+        return checks(await connectLegacyAgent(request.server), request);
+      },
+    };
+    const started = await written(adapter);
+    const asked: string[] = [];
+    started.core.on("consent.requested", (request) => {
+      asked.push(request.flow.id);
+      void started.core.respondToConsent(request.requestId, true);
+    });
     const oc = await started.core.connectAgent({
       name: "OpenCode",
       client: "opencode",
       folderIds: [started.coast.id],
       propose: false,
     });
-    const asked: string[] = [];
-    started.core.on("consent.requested", (request) => asked.push(request.flow.id));
+
     expect(await started.core.checkWithOwnAi(started.mindId, oc.pairing.id)).toEqual({
-      kind: "link",
+      kind: "started",
+      pairing: oc.pairing,
     });
-    expect(run.runs).toEqual([]);
-    expect(run.statuses).toEqual([]);
-    expect(asked).toEqual([]);
+    expect((await started.ended())?.outcome).toBe("landed");
+    expect(receivedWait).toEqual([true]);
+    expect(asked.length).toBeGreaterThan(0);
+
+    // Unsupported OpenCode never falls back to a link (OpenCode has no prompt link); it reports check-unsupported.
+    status = { kind: "unsupported" };
+    expect(await started.core.checkWithOwnAi(started.mindId, oc.pairing.id)).toMatchObject({
+      kind: "problem",
+      pairing: { id: oc.pairing.id },
+      problem: "check-unsupported",
+    });
+
+    // Too-old OpenCode reports too-old with versions.
+    status = { kind: "too-old", found: "2.4.1", lowest: "2.4.2" };
+    expect(await started.core.checkWithOwnAi(started.mindId, oc.pairing.id)).toMatchObject({
+      kind: "problem",
+      pairing: { id: oc.pairing.id },
+      problem: "too-old",
+      versions: { found: "2.4.1", lowest: "2.4.2" },
+    });
   });
 
   // protects=waitForToolsListed is scoped strictly to Qwen Code (0 overhead for Claude Code & Codex), tools-unavailable surfaces as its own problem, and an unverified Qwen Code version reports check-unsupported in plain words (#4049); fails_when=Claude Code or Codex receives waitForToolsListed, tools-unavailable degrades to generic failed, or Qwen 0.29.2 fails silently

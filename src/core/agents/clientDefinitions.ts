@@ -270,6 +270,8 @@ const CLIENT_DEFINITIONS = [
     name: "OpenCode",
     setup: "command",
     noteConversation: true,
+    sealedCheck: true,
+    waitsForToolsListed: true,
     installUrl: "https://opencode.ai/docs/",
     command: (launch, platform) =>
       [
@@ -605,12 +607,15 @@ const COMMAND_LINE_PROGRAM_SET: ReadonlySet<string> = new Set(
 export const isCommandLineProgram = (client: string | null | undefined): boolean =>
   typeof client === "string" && COMMAND_LINE_PROGRAM_SET.has(client);
 
-/**
- * Whether the Note's foot should tell the User to ask `client` in its own window: true only for
- * non-chat programs whose definition does not run in a Note's conversation (#4049).
- */
-export const asksOutsideNote = (client: string | null | undefined): boolean =>
-  isCommandLineProgram(client) && !isNoteConversationClient(client);
+/** Whether a connection needs the Note's handoff line (#4049). */
+export function asksOutsideNote(client: string | null | undefined): boolean {
+  if (client === undefined || isNoteConversationClient(client)) return false;
+  return (
+    client === "other" ||
+    isCommandLineProgram(client) ||
+    !AGENT_CLIENT_DEFINITIONS.some((definition) => definition.id === client)
+  );
+}
 
 /** The server's entry, as most agents' `mcpServers` settings take it. */
 export const serverEntry = (launch: AgentLaunch) => ({
