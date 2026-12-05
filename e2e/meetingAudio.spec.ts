@@ -59,7 +59,7 @@ async function recordOnClose(app: ElectronApplication, window: Page, name: strin
 
 const WORDS = {
   en: {
-    notice: "Audio stays on this computer; deleted within a day.",
+    notice: "Stays on this computer; deleted a day after the meeting ends.",
     settings: "Settings",
     recorded: /^Recorded \d+:\d\d$/,
     until: /^Audio kept until \d{1,2}:\d{2}( ?[ap]\.?m\.?)? tomorrow$/i,
@@ -74,7 +74,7 @@ const WORDS = {
     deletedReason: "This meeting’s audio was deleted",
   },
   "zh-CN": {
-    notice: "音频只存在这台电脑上，一天内删除。",
+    notice: "只存在这台电脑上，会议结束一天后删除。",
     settings: "设置",
     recorded: /^已录制 \d+:\d\d$/,
     until: /^音频保留到明天 (上午|下午)?\d{1,2}:\d{2}$/,

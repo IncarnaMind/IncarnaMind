@@ -113,6 +113,10 @@ const CONSENT_FACTS = [
   "embeddingProviders.confirm.cloud",
   "embeddingProviders.settings.sendsTo",
   "privacy.flows.intro",
+  // What a Meeting's summary and transcriber send (ADR-0022).
+  "meetings.summary.disclosure",
+  "privacy.meetings.words",
+  "privacy.meetings.wordsHere",
   // What the AI use record sends while usage data is on (ADR-0014, #1993).
   "privacy.aiUse.private",
   "privacy.skills.body",
@@ -135,6 +139,12 @@ const CONSENT_FACTS = [
   // What a check sends to the decision model's host, where its switch is turned on or it is on by default (#3118).
   "ai.jobs.checks.sends",
   "ai.jobs.checks.sendsByDefault",
+  // What each found command-line AI program runs, reads and writes, shown beside its consent tick.
+  "agents.programs.consent.claude",
+  "agents.programs.consent.codex",
+  "agents.programs.consent.opencode",
+  "agents.programs.consent.qwen",
+  "agents.programs.consent.kimi",
 ];
 
 describe("The Settings pages", () => {

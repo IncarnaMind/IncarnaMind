@@ -633,6 +633,21 @@ async function act(mode, prompt) {
       return false;
     }
     reply("Done after the subagent.");
+  } else if (mode === "explain-gated") {
+    while (
+      Number(
+        (() => {
+          try {
+            return readFileSync(`${modeFile}.step`, "utf8").trim();
+          } catch {
+            return "0";
+          }
+        })(),
+      ) < 1
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    reply("South pier holds 19 boats.");
   } else if (prompt.startsWith("slow:")) {
     await new Promise((resolve) => setTimeout(resolve, Number(prompt.slice(5))));
     reply(`Answered: ${prompt}`);

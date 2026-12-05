@@ -1,18 +1,19 @@
 import type { Editor } from "@tiptap/react";
 import { useEditorState } from "@tiptap/react";
 import { type ReactNode, useEffect, useState } from "react";
-import type { NoteTurnProblem } from "../../../../core/api";
+import type { NoteTurnProblem, NoteUnseenTurn } from "../../../../core/api";
 
 type Translate = ReturnType<typeof useT>;
 
+import { daysAfter } from "../../../../shared/dates";
 import { mindName } from "../../../../shared/naming";
+import { dismissAgentNote } from "../../agentNotes";
 import { undoAsked, useAskedState } from "../../askedChanges";
 import { useAgentsToAsk } from "../../askYourAi";
 import { openClaudeCodeSignIn } from "../../claudeCodeInstall";
-import { CheckOnLine } from "../../editor/CheckButton";
+import { formatResetTime } from "../../cost";
 import { pendingIn } from "../../editor/proposalReview";
-import { resolveProposalsIn } from "../../editWithAi";
-import { useT } from "../../i18n";
+import { useLanguage, useT } from "../../i18n";
 import { showMeetingNoteView, useMeetingNoteView } from "../../meetingViews";
 import { showWaitingChanges } from "../../mindChanges";
 import { useNamedChanges } from "../../namedChanges";
@@ -20,16 +21,19 @@ import {
   allowAndAskAgain,
   askAgainInNote,
   askedAgain,
+  askFromUnseenTurn,
   clearNoteAsk,
+  dismissOtherNoteNotice,
   firstWordsOf,
   type NoteAsk,
+  openOtherNoteNotice,
 } from "../../ownAiInNote";
 import { useAppStore } from "../../store";
+import { CloseLineIcon, MindLineIcon } from "../icons";
 import { type ProblemAction, ProblemLine } from "../ProblemLine";
 import { useTabPlace } from "../tabs/tabItems";
 import { useAnnounce, WaitingLine } from "./OwnAsk";
 import { doingOf } from "./ownAskWords";
-import { ReplyCheckButton } from "./ReplyCheckButton";
 import { ReadLabel } from "./StepRows";
 import { sendsAgain } from "./sendsAgain";
 
@@ -51,7 +55,10 @@ const elsewhereOf = (ask: NoteAsk, mindId: string) => ({
   waiting: ask.waiting.filter((each) => each.mindId !== mindId),
 });
 
-const openNote = (mindId: string) => useAppStore.getState().openMind(mindId);
+const openNote = (mindId: string) => {
+  dismissAgentNote(mindId);
+  useAppStore.getState().openMind(mindId);
+};
 
 /** A sentence of the line, with the Note it names as a button that opens it. */
 function Naming({
@@ -175,9 +182,9 @@ export function NoteAskPill({
   const undone = useAskedState(ask.turnId ?? "", ask.mindId) === "undone";
   useEffect(() => {
     if (undone && (ask.state === "landed" || ask.state === "stopped")) {
-      clearNoteAsk(ask.conversationId, ask.mindId);
+      clearNoteAsk(ask.conversationId, ask.mindId, ask.pairingId, { force: true });
     }
-  }, [undone, ask.state, ask.conversationId, ask.mindId]);
+  }, [undone, ask.state, ask.conversationId, ask.mindId, ask.pairingId]);
   if (working && question) {
     return (
       <div
@@ -259,7 +266,7 @@ export function NoteAskPill({
           {words}
         </button>
       )}
-      <EndAction ask={ask} mindId={mindId} editor={editor} named={words === ""} onOpen={onOpen} />
+      <EndAction ask={ask} mindId={mindId} editor={editor} named={words === ""} />
     </div>
   );
 }
@@ -276,6 +283,111 @@ export const keptLine = (
   problem === null || problem === "background-stopped" || problem === "stalled"
     ? null
     : t("noteAsk.kept", { why: t(`noteAsk.problem.${problem}`, { agent, found: "", lowest: "" }) });
+
+export function OtherNoteActivityLine({
+  notice,
+  mindId,
+  editor,
+}: {
+  notice: NoteUnseenTurn;
+  mindId: string;
+  editor: Editor;
+}) {
+  const t = useT();
+  const minds = useAppStore((state) => state.minds);
+  const ask = askFromUnseenTurn(notice);
+  const noteTitle = liveMindTitle(minds, notice.mindId, notice.mindTitle, t);
+  const words = ask.endedAtAsk
+    ? t("ownAsk.endedAtAsk", { agent: ask.agent })
+    : (keptLine(t, ask.problem, ask.agent) ?? firstWordsOf(ask.newest ?? ask.reply));
+  const openTarget = () => openOtherNoteNotice(notice);
+  return (
+    <div data-testid="note-ask-other-note" data-state={ask.state} className="note-ask-other-note">
+      <button
+        type="button"
+        data-testid="note-ask-other-note-name"
+        title={t("noteAsk.open", { title: noteTitle })}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={openTarget}
+        className="note-ask-other-note-name"
+      >
+        <MindLineIcon className="note-ask-chip-icon" aria-hidden="true" />
+        <span className="truncate">{noteTitle}</span>
+      </button>
+      <span aria-hidden="true" className="note-ask-other-note-sep">
+        ·
+      </span>
+      {ask.state === "failed" ? (
+        <FailureLine ask={ask} mindId={ask.mindId} className="note-ask-other-note-detail" />
+      ) : (
+        <>
+          {words === "" ? (
+            <Facts ask={ask} mindId={mindId} />
+          ) : (
+            <button
+              type="button"
+              data-testid="note-ask-other-note-reply"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={openTarget}
+              className="note-ask-pill-text note-ask-pill-reply"
+            >
+              {words}
+            </button>
+          )}
+          <EndAction
+            ask={ask}
+            mindId={mindId}
+            editor={editor}
+            named={words === ""}
+            onActed={() => dismissOtherNoteNotice(notice)}
+          />
+        </>
+      )}
+      <button
+        type="button"
+        data-testid="note-ask-other-note-dismiss"
+        aria-label={t("error.dismiss")}
+        title={t("error.dismiss")}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => dismissOtherNoteNotice(notice)}
+        className="note-ask-other-note-dismiss"
+      >
+        <CloseLineIcon />
+      </button>
+    </div>
+  );
+}
+
+export function failureProblemText(
+  t: Translate,
+  language: "en" | "zh-CN",
+  ask: Pick<NoteAsk, "problem" | "agent" | "limit" | "versions">,
+): string {
+  if (ask.problem === "read-only") return t("noteAsk.readOnly", { agent: ask.agent });
+  if (ask.problem === "plan-limit") {
+    const limitBase =
+      ask.limit?.kind === "plan"
+        ? t("noteAsk.problem.planLimit.plan", { agent: ask.agent })
+        : ask.limit?.kind === "key"
+          ? t("noteAsk.problem.planLimit.key", { agent: ask.agent })
+          : t("noteAsk.problem.plan-limit", { agent: ask.agent });
+    const resetSuffix =
+      ask.limit?.resetsAt && !Number.isNaN(Date.parse(ask.limit.resetsAt))
+        ? `${language === "zh-CN" ? "" : " "}${t(
+            daysAfter(ask.limit.resetsAt) === 0
+              ? "noteAsk.problem.planLimit.resetsAt"
+              : "noteAsk.problem.planLimit.resetsOn",
+            { time: formatResetTime(ask.limit.resetsAt, language) },
+          )}`
+        : "";
+    return `${limitBase}${resetSuffix}`;
+  }
+  return t(`noteAsk.problem.${ask.problem ?? "failed"}`, {
+    agent: ask.agent,
+    found: ask.versions?.found ?? "",
+    lowest: ask.versions?.lowest ?? "",
+  });
+}
 
 /**
  * Why a request failed, in one line that wraps, with the one thing to do when there is one. In a
@@ -294,9 +406,9 @@ export function FailureLine({
   turn?: { request: string; quote: string };
 }) {
   const t = useT();
+  const language = useLanguage();
   const readOnly = ask.problem === "read-only";
-  // A request that never started keeps its words in the input, where Send is: only a run that
-  // stopped part way is sent again from its line.
+  const planLimit = ask.problem === "plan-limit";
   const again = ask.turnId !== null && sendsAgain(ask.problem) ? askedAgain(ask, turn) : null;
   const retryMindId = ask.mindId || mindId;
   const noteAgents = useAgentsToAsk(retryMindId);
@@ -304,45 +416,50 @@ export function FailureLine({
   const pairing =
     noteAgents.find((each) => each.id === ask.pairingId) ??
     allAgents.find((each) => each.id === ask.pairingId);
+  const client = ask.client ?? pairing?.client;
+  const tryAgainAction: ProblemAction | undefined = again
+    ? {
+        label: t("noteAsk.tryAgain"),
+        testId: "note-ask-try-again",
+        onClick: () =>
+          void askAgainInNote(retryMindId, again, ask.conversationId).catch(
+            useAppStore.getState().reportError,
+          ),
+      }
+    : undefined;
+  const switchAiAction: ProblemAction = {
+    label: t("noteAsk.switchAi"),
+    testId: "note-ask-settings-ai",
+    onClick: () => useAppStore.getState().openSettings("ai"),
+  };
   const action: ProblemAction | undefined = readOnly
     ? {
         label: t("noteAsk.allow"),
         testId: "note-ask-allow",
         onClick: () =>
-          void allowAndAskAgain(retryMindId, ask.conversationId, turn).catch(
+          void allowAndAskAgain(retryMindId, ask.conversationId, turn, ask.pairingId).catch(
             useAppStore.getState().reportError,
           ),
       }
-    : ask.problem === "signed-out" && pairing?.client === "claude-code"
+    : ask.problem === "signed-out" && client === "claude-code"
       ? {
           label: t("noteAsk.signIn"),
           testId: "note-ask-sign-in",
           onClick: () => void openClaudeCodeSignIn(),
         }
-      : again
-        ? {
-            label: t("noteAsk.tryAgain"),
-            testId: "note-ask-try-again",
-            onClick: () =>
-              void askAgainInNote(retryMindId, again, ask.conversationId).catch(
-                useAppStore.getState().reportError,
-              ),
-          }
-        : undefined;
+      : planLimit
+        ? switchAiAction
+        : tryAgainAction;
+  const also: ProblemAction | undefined = planLimit ? tryAgainAction : undefined;
   return (
     <ProblemLine
       testId="note-ask-problem"
       role={readOnly || turn ? "status" : "alert"}
       className={className}
       action={action}
+      also={also}
     >
-      {readOnly
-        ? t("noteAsk.readOnly", { agent: ask.agent })
-        : t(`noteAsk.problem.${ask.problem ?? "failed"}`, {
-            agent: ask.agent,
-            found: ask.versions?.found ?? "",
-            lowest: ask.versions?.lowest ?? "",
-          })}
+      {failureProblemText(t, language, ask)}
     </ProblemLine>
   );
 }
@@ -359,13 +476,13 @@ export function EndAction({
   mindId,
   editor,
   named,
-  onOpen,
+  onActed,
 }: {
   ask: NoteAsk;
   mindId: string;
   editor: Editor;
   named: boolean;
-  onOpen?: () => void;
+  onActed?: () => void;
 }) {
   const t = useT();
   const minds = useAppStore((state) => state.minds);
@@ -385,7 +502,11 @@ export function EndAction({
         <button
           type="button"
           data-testid="note-ask-open"
-          onClick={() => (waitingTarget ? showWaitingChanges(ask.mindId) : openNote(ask.mindId))}
+          onClick={() => {
+            onActed?.();
+            if (waitingTarget) showWaitingChanges(ask.mindId);
+            else openNote(ask.mindId);
+          }}
           className="note-ask-pill-action note-ask-pill-open-note"
         >
           {t("noteAsk.open", { title: targetTitle })}
@@ -405,25 +526,18 @@ export function EndAction({
       <button
         type="button"
         data-testid="note-ask-open"
-        onClick={() => (other.waits ? showWaitingChanges(other.mindId) : openNote(other.mindId))}
+        onClick={() => {
+          onActed?.();
+          if (other.waits) showWaitingChanges(other.mindId);
+          else openNote(other.mindId);
+        }}
         className="note-ask-pill-action note-ask-pill-open-note"
       >
         {t("noteAsk.open", { title: liveMindTitle(minds, other.mindId, other.title, t) })}
       </button>
     );
   }
-  if (waiting > 0) {
-    return (
-      <button
-        type="button"
-        data-testid="note-ask-accept-all"
-        onClick={() => resolveProposalsIn(editor, mindId, "all", "accept")}
-        className="note-ask-pill-action"
-      >
-        {t("proposal.acceptAll")}
-      </button>
-    );
-  }
+  if (waiting > 0) return null;
   const { made, waiting: elsewhere } = elsewhereOf(ask, mindId);
   const [wrote] = made;
   const [left] = elsewhere;
@@ -444,31 +558,7 @@ export function EndAction({
       </button>
     );
   }
-  if (!undoable || ask.turnId === null) {
-    // Only on the folded foot line (`onOpen` present): the opened reply already places Check beside
-    // "Put it in the Note" in its own footer (`NoteColumn.tsx`).
-    if (
-      onOpen &&
-      ask.turnId !== null &&
-      ask.changed === 0 &&
-      ask.citations.length > 0 &&
-      ask.reply.trim() !== ""
-    ) {
-      return (
-        <ReplyCheckButton
-          turnId={ask.turnId}
-          mindId={mindId}
-          pairingId={ask.pairingId}
-          reply={ask.reply}
-          citations={ask.citations}
-          checkDoc={ask.checkDoc}
-          place="line"
-          onOpenReply={onOpen}
-        />
-      );
-    }
-    return null;
-  }
+  if (!undoable || ask.turnId === null) return null;
   const { turnId } = ask;
   if (inMyNotes && tabId) {
     return (
@@ -482,20 +572,14 @@ export function EndAction({
       </button>
     );
   }
-  // The finished change is said once, here: the page draws no line of its own (#3762). The Check
-  // comes before Undo: it shows once the Note's sentences are counted, a moment after the line, and
-  // there it takes the room of the words before it, never moving Undo from under the pointer.
   return (
-    <>
-      <CheckOnLine mindId={mindId} />
-      <button
-        type="button"
-        data-testid="note-ask-undo"
-        onClick={() => undoAsked(turnId, mindId)}
-        className="note-ask-pill-action"
-      >
-        {t("edit.applied.undo")}
-      </button>
-    </>
+    <button
+      type="button"
+      data-testid="note-ask-undo"
+      onClick={() => undoAsked(turnId, mindId)}
+      className="note-ask-pill-action"
+    >
+      {t("edit.applied.undo")}
+    </button>
   );
 }

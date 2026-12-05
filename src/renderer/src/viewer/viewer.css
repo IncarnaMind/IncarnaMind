@@ -254,13 +254,16 @@
       outline-offset: -1.5px;
     }
   }
-  /* A Document's page is paper in both themes, with its own ink (#1262). */
+  /* A Document's page is paper in both themes, with its own ink (#1262).
+   * A Transcript is native sheet UI, so its rows and highlights follow the theme. */
   .viewer-page {
     @apply bg-sheet;
-    color-scheme: light;
     box-shadow:
       0 0 0 1px var(--color-rule),
       0 1px 2px var(--color-shadow-soft);
+  }
+  .viewer-page:not(.transcript-page) {
+    color-scheme: light;
   }
 
   /* A TXT or Markdown Document: one page, the Mind's serif at a readable measure. */
@@ -1119,23 +1122,23 @@
   }
   .annotation-highlight--yellow,
   .annotation-area--yellow {
-    --annotation-wash: #ffe066;
+    --annotation-wash: light-dark(#ffe066, rgb(180 138 20 / 0.38));
   }
   .annotation-highlight--green,
   .annotation-area--green {
-    --annotation-wash: #d4f0cc;
+    --annotation-wash: light-dark(#d4f0cc, rgb(56 142 60 / 0.34));
   }
   .annotation-highlight--blue,
   .annotation-area--blue {
-    --annotation-wash: #d6e8ff;
+    --annotation-wash: light-dark(#d6e8ff, rgb(59 130 246 / 0.32));
   }
   .annotation-highlight--pink,
   .annotation-area--pink {
-    --annotation-wash: #ffc2da;
+    --annotation-wash: light-dark(#ffc2da, rgb(219 39 119 / 0.34));
   }
   .annotation-highlight--purple,
   .annotation-area--purple {
-    --annotation-wash: #d6bdff;
+    --annotation-wash: light-dark(#d6bdff, rgb(139 92 246 / 0.36));
   }
 
   /* A region the User highlighted (#327, #118): its wash over the picture, under the words' ink. */

@@ -151,8 +151,10 @@ import {
 } from "lucide-react";
 import * as lockFile from "lucide-react/icons/lock";
 import * as chatFile from "lucide-react/icons/message-square";
+import * as refreshFile from "lucide-react/icons/refresh-cw";
 import * as sparkFile from "lucide-react/icons/sparkle";
 import * as noteFile from "lucide-react/icons/sticky-note";
+import * as xFile from "lucide-react/icons/x";
 import type { JSX, SVGProps } from "react";
 import type { AiOutputKind, CitationCheck, DocumentKind, HandedFile } from "../../../core/api";
 
@@ -195,7 +197,9 @@ const WIDGET_ICONS = {
   chat: drawingOf(chatFile),
   lock: drawingOf(lockFile),
   note: drawingOf(noteFile),
+  refresh: drawingOf(refreshFile),
   spark: drawingOf(sparkFile),
+  x: drawingOf(xFile),
 };
 export type WidgetIcon = keyof typeof WIDGET_ICONS;
 

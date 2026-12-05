@@ -98,7 +98,7 @@ import {
 import { createAgentAsk, type HandedFileAsked } from "./agents/ask";
 import { replyTargetId, replyTurnIdOf } from "./agents/askedChecks";
 import { createFileCiting } from "./agents/citedFiles";
-import { NOTE_CONVERSATION_CLIENTS } from "./agents/clients";
+import { isNoteConversationClient, NOTE_CONVERSATION_CLIENTS } from "./agents/clients";
 import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
 import { createNoteCheckShares } from "./agents/noteCheckShares";
@@ -2475,7 +2475,11 @@ export function createCore(adapters: CoreAdapters): Core {
         await outputs.remove(file.path, fingerprintOf(exported.data)).catch(() => undefined);
         throw error;
       }
-      await rememberExportChoices(exported, oneOff);
+      await rememberExportChoices(
+        exported,
+        oneOff,
+        format === "docx" ? written.markAiText === true : null,
+      );
       recordExport(written);
       return { file, marking: settled };
     },
@@ -4027,13 +4031,14 @@ export function createCore(adapters: CoreAdapters): Core {
    * it was.
    */
   async function rememberExportChoices(
-    exported: Pick<MindExportPreview, "markAiText" | "citationPlace">,
+    exported: Pick<MindExportPreview, "citationPlace">,
     named: MarkAiTextChoice | null,
+    chosenMarkAiText: boolean | null,
   ): Promise<void> {
     const preferences = settings.get().user.exportOptions;
     const markAiText =
-      named === null && exported.markAiText !== null && preferences.docx.markAiText === null
-        ? exported.markAiText
+      named === null && chosenMarkAiText !== null && preferences.docx.markAiText === null
+        ? chosenMarkAiText
           ? "mark"
           : "leave"
         : null;
@@ -8138,7 +8143,8 @@ export function createCore(adapters: CoreAdapters): Core {
   const hostedHeldBack = (pairing: AgentPairing, mindId: string) => {
     // Local mode pauses every pairing, so it comes before the reach it takes away.
     if (embedding.localOnly()) return "local-mode" as const;
-    if (!agents.askable(mindId).some((each) => each.id === pairing.id)) return "access" as const;
+    if (!agents.askable(mindId, undefined, { hosted: true }).some((each) => each.id === pairing.id))
+      return "access" as const;
     // An acceptance from before the flow grew still counts for what was allowed then.
     return consent.allows("hosted-agents", serviceOf(pairing)) ? null : ("taken-back" as const);
   };
@@ -8193,7 +8199,7 @@ export function createCore(adapters: CoreAdapters): Core {
   const noteCheckShares = createNoteCheckShares();
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
-    askable: (mindId) => agents.askable(mindId),
+    askable: (mindId) => agents.askable(mindId, undefined, { hosted: true }),
     checkGrant: (
       pairingId,
       mindId,
@@ -8265,6 +8271,7 @@ export function createCore(adapters: CoreAdapters): Core {
     clock: () => (adapters.now?.() ?? new Date()).getTime(),
     usageEnabled: () => usageData.isSending(),
     onCheckRun: (fields) => usageData.record({ event: "check_run", fields }),
+    onPreflightInvalidated: (client) => ownAiConversations.invalidatePreflight(client),
     lifetime: lifetime.signal,
     log: adapters.log ?? silentLogger,
   });
@@ -8327,8 +8334,12 @@ export function createCore(adapters: CoreAdapters): Core {
   const ownAiConversations = createOwnAiConversations({
     runner: adapters.ownAi,
     db,
-    askable: (mindId) => agents.askable(mindId),
+    askable: (mindId) => agents.askable(mindId, undefined, { hosted: true }),
     allowFixQuote,
+    isHostedEnabled: (pairing) =>
+      consent.status("hosted-agents", serviceOf(pairing)) === "accepted",
+    isHostedTakenBack: (pairing) => consent.takenBack("hosted-agents", serviceOf(pairing)),
+    isTickedOnly: (pairing) => agents.settings().tickedOnly?.includes(pairing.id) === true,
     conversationGrant: (pairingId, front, hears) =>
       agents.conversationGrant(pairingId, front, hears),
     ensureReachable: () => agents.ensureReachable(),
@@ -8355,6 +8366,8 @@ export function createCore(adapters: CoreAdapters): Core {
     turned: (turn) => events.emit("agents.noteTurn", turn),
     drafted: (draft) => events.emit("agents.noteDraft", draft),
     moded: (conversationId, mindId) => events.emit("agents.noteMode", { conversationId, mindId }),
+    modeled: (conversationId, mindId) =>
+      events.emit("agents.noteModel", { conversationId, mindId }),
     changed: (conversationId) =>
       events.emit(
         "agents.noteConversationsChanged",
@@ -8420,13 +8433,25 @@ export function createCore(adapters: CoreAdapters): Core {
   onUsageDisabled.push(() => ownAiConversations.clearUsage());
   replyTurns = ownAiConversations;
   ownAiRunsOn = (mindId) => ownAiConversations.runsOn(mindId);
+  const invalidateClientPreflight = (client?: string | null) => {
+    if (client === undefined || client === null) {
+      ownAiConversations.invalidatePreflight();
+      return;
+    }
+    if (isNoteConversationClient(client)) {
+      ownAiConversations.invalidatePreflight(client);
+    }
+  };
   const claudeCodeInstall = createClaudeCodeInstallController({
     installer: adapters.claudeCodeInstaller,
     consent,
     localOnly: () => embedding.localOnly(),
     clients: () => agentSetup.clients(),
     onChanged: (next) => events.emit("claudeCodeInstall.changed", next),
-    onClientsChanged: () => events.emit("agents.changed", agents.settings()),
+    onClientsChanged: () => {
+      ownAiConversations.invalidatePreflight("claude-code");
+      events.emit("agents.changed", agents.settings());
+    },
     lifetime: lifetime.signal,
     log: adapters.log ?? silentLogger,
   });
@@ -8440,14 +8465,29 @@ export function createCore(adapters: CoreAdapters): Core {
       .catch((error: unknown) =>
         console.error("A Note's conversation couldn't be deleted:", error),
       );
-  agents.watch({ connected: () => undefined, disconnected: forgetConversations });
+  agents.watch({
+    connected: () => undefined,
+    disconnected: (pairingId, disconnectOptions) => {
+      ownAiConversations.invalidatePreflight();
+      return disconnectOptions?.keepConversations
+        ? ownAiConversations.stopPairing(pairingId)
+        : forgetConversations(pairingId);
+    },
+  });
   events.on("dataFlows.changed", () => {
     const pairings = agents.settings().pairings;
+    for (const pairing of pairings) {
+      if (!consent.allows("hosted-agents", serviceOf(pairing))) {
+        invalidateClientPreflight(pairing.client);
+      }
+    }
     for (const pairingId of ownAiConversations.pairingsWithConversations()) {
       const pairing = pairings.find((each) => each.id === pairingId);
       if (pairing && consent.allows("hosted-agents", serviceOf(pairing))) continue;
-      void forgetConversations(pairingId);
+      void ownAiConversations.stopPairing(pairingId);
     }
+    void agents.syncListening();
+    events.emit("agents.changed", agents.settings());
   });
   ownAiConversations
     .dropPurged()
@@ -10477,7 +10517,11 @@ export function createCore(adapters: CoreAdapters): Core {
       }
       exportLedger.saved({ mindId, path: saved.file.path, format: options.format }, data);
       const sentKept = read === null || keepSent(mindId, options, saved.file.name, read);
-      await rememberExportChoices(counts, null);
+      await rememberExportChoices(
+        counts,
+        null,
+        options.format === "docx" ? options.markAiText === true : null,
+      );
       return { ...saved, ...counts, word, sentKept };
     },
     saveCheckRecord: async (mindId) => {
@@ -10967,12 +11011,28 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     getAgents: async () => agents.settings(),
     setAgentsEnabled: (enabled) => agents.setEnabled(enabled),
+    setOwnAiProgram: async (client, enabled) => {
+      const { settings: next, newlyConnected } = await agents.setOwnAiProgram(client, enabled);
+      invalidateClientPreflight(client);
+      if (newlyConnected) recordAiConnected(client);
+      await dataFlowsChanged();
+      if (!enabled) {
+        const clientPairings = next.pairings.filter((each) => each.client === client);
+        await Promise.all(clientPairings.map((each) => ownAiConversations.stopPairing(each.id)));
+      }
+      return next;
+    },
     connectAgent: async (input) => {
       const connected = await agents.connect(input);
+      invalidateClientPreflight(connected.pairing.client);
       recordAiConnected(connected.pairing.client);
       return connected;
     },
-    updateAgent: async (pairingId, input) => agents.update(pairingId, input),
+    updateAgent: async (pairingId, input) => {
+      const updated = await agents.update(pairingId, input);
+      invalidateClientPreflight(updated.client);
+      return updated;
+    },
     disconnectAgent: (pairingId) => agentSetup.disconnect(pairingId),
     replaceAgentSkill: (pairingId) => agentSetup.replaceSkill(pairingId),
     agentNeedsRepair: (pairingId) => agentSetup.needsRepair(pairingId),
@@ -11001,14 +11061,21 @@ export function createCore(adapters: CoreAdapters): Core {
     getClaudeCodeInstallAvailability: () => claudeCodeInstall.availability(),
     getClaudeCodeInstallState: async () => claudeCodeInstall.state(),
     installClaudeCode: () => claudeCodeInstall.install(),
-    openClaudeCodeSignIn: () => claudeCodeInstall.openSignIn(),
-    checkClaudeCodeAuth: () => claudeCodeInstall.checkAuth(),
+    openClaudeCodeSignIn: () => {
+      ownAiConversations.invalidatePreflight("claude-code");
+      return claudeCodeInstall.openSignIn();
+    },
+    checkClaudeCodeAuth: () => {
+      ownAiConversations.invalidatePreflight("claude-code");
+      return claudeCodeInstall.checkAuth();
+    },
     cancelClaudeCodeInstall: () => claudeCodeInstall.cancel(),
     resetClaudeCodeInstall: () => claudeCodeInstall.reset(),
     previewAgentSetup: async (client) => agentSetup.preview(client),
     setUpAgent: async (input) => {
       const before = new Set(agents.settings().pairings.map((each) => each.id));
       const out = await agentSetup.setUp(input);
+      invalidateClientPreflight(out.pairing.client);
       if (!before.has(out.pairing.id)) recordAiConnected(out.pairing.client);
       return out;
     },
@@ -11024,6 +11091,10 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     listAgentsToAsk: async (mindId, documentId) =>
       agents.askable(typeof mindId === "string" && mindId !== "" ? mindId : null, documentId),
+    listNoteAgents: async (mindId) =>
+      ownAiConversations.hostedCandidates(
+        typeof mindId === "string" && mindId !== "" ? mindId : null,
+      ),
     askAgent: (input) => agentAsk.ask(input),
     checkWithOwnAi(mindId, pairingId) {
       if (
@@ -11117,6 +11188,18 @@ export function createCore(adapters: CoreAdapters): Core {
       return ownAiConversations.now(conversationId);
     },
     noteRunningTurns: async () => ownAiConversations.runningTurns(),
+    noteUnseenTurns: async () => ownAiConversations.unseenTurns(),
+    markNoteTurnsSeen: async (target) => {
+      if (
+        !isRecord(target) ||
+        (target.mindId !== undefined && typeof target.mindId !== "string") ||
+        (target.turnId !== undefined && typeof target.turnId !== "string") ||
+        (!target.mindId && !target.turnId)
+      ) {
+        throw new InvalidInputError({ key: "error.agent.askRequest" });
+      }
+      ownAiConversations.markSeen(target);
+    },
     noteDrafts: async () => ownAiConversations.noteDrafts(),
     noteConversation: async (conversationId) => {
       if (typeof conversationId !== "string")
@@ -11153,8 +11236,18 @@ export function createCore(adapters: CoreAdapters): Core {
       ) {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       }
-      const { models, ...rest } = ownAiConversations.models(mindId, conversationId);
+      const { models, ...rest } = await ownAiConversations.models(mindId, conversationId);
       return { models: [...models], ...rest };
+    },
+    chooseNoteModel: async (mindId, conversationId, model) => {
+      if (
+        typeof mindId !== "string" ||
+        (conversationId !== null && typeof conversationId !== "string") ||
+        (model !== null && typeof model !== "string")
+      ) {
+        throw new InvalidInputError({ key: "error.agent.askRequest" });
+      }
+      await ownAiConversations.chooseModel(mindId, conversationId, model);
     },
     chooseNoteMode: async (mindId, conversationId, mode) => {
       if (

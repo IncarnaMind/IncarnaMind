@@ -9,7 +9,7 @@ import {
   isGlobalKeys,
 } from "../../../../shared/meetingHelp";
 import { SAYS_HIDDEN_FROM_SHARES } from "../../../../shared/meetingPanel";
-import { useAgentsToAskRead, useReadAgentsToAsk } from "../../askYourAi";
+import { useAgentsToAskRead, useNoModel, useReadAgentsToAsk } from "../../askYourAi";
 import { loadCallHelpOffer, useCallHelpOffer } from "../../callHelpOffer";
 import { keysHere } from "../../commands/keymap";
 import { files } from "../../core";
@@ -195,11 +195,31 @@ function CallHelpAgentRow({ selected }: { selected: string | null }) {
   const id = useId();
   const detailId = useId();
   const update = useAppStore((state) => state.updateSettings);
+  const openSettings = useAppStore((state) => state.openSettings);
+  const noModel = useNoModel();
   useReadAgentsToAsk(null);
+  const read = useAgentsToAskRead(null);
   const clients =
-    useAgentsToAskRead(null)?.filter(
-      (pair) => pair.client === "claude-code" || pair.client === "codex",
-    ) ?? [];
+    read?.filter((pair) => pair.client === "claude-code" || pair.client === "codex") ?? [];
+  if (noModel && read !== null && clients.length === 0 && !selected) {
+    return (
+      <SettingsRow
+        data-testid="call-help-agent-no-ai"
+        label={t("meetings.help.agent.setting")}
+        detail={t("meetings.help.agent.noAi")}
+        control={
+          <button
+            type="button"
+            data-testid="call-help-connect-ai"
+            onClick={() => openSettings("ai")}
+            className={buttonStyle("secondary", "sm")}
+          >
+            {t("agents.install.connectYourAi")}
+          </button>
+        }
+      />
+    );
+  }
   return (
     <SettingsRow
       label={t("meetings.help.agent.setting")}
@@ -216,7 +236,9 @@ function CallHelpAgentRow({ selected }: { selected: string | null }) {
             void update({ device: { meetingCallHelpAgentId: event.target.value || null } })
           }
         >
-          <option value="">{t("meetings.help.agent.builtin")}</option>
+          <option value="">
+            {t(noModel ? "meetings.help.agent.none" : "meetings.help.agent.builtin")}
+          </option>
           {selected && !clients.some((pair) => pair.id === selected) && (
             <option value={selected} disabled>
               {t("meetings.help.agent.missing")}

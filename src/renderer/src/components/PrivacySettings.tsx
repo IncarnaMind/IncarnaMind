@@ -9,10 +9,12 @@ import { core } from "../core";
 import { useT } from "../i18n";
 import { openSandboxHelp, useRunsWithoutSandbox } from "../sandbox";
 import { useAppStore } from "../store";
+import { type ServicesView, useTranscriptionServicesRead } from "../transcriptionServices";
 import { AiUseSettings } from "./AiUseSettings";
 import { ApprovalsSettings } from "./ApprovalsSettings";
 import { DetailsLine } from "./DetailsLine";
 import { ModelRuntimeFolderLine } from "./ModelRuntimeFolderLine";
+import { useWordsWaiting } from "./meetings/WordsWaitingLine";
 import { PrivacyServices, SERVICES_UNDO_PLACE } from "./PrivacyServices";
 import { ProblemLine } from "./ProblemLine";
 import { MovedToAi } from "./settings/MovedToAi";
@@ -33,6 +35,8 @@ const reportError = (failure: unknown) => useAppStore.getState().reportError(fai
 export function PrivacySettings() {
   const t = useT();
   const sandboxOff = useRunsWithoutSandbox();
+  const localOnly = useAppStore((state) => state.embedding?.localOnly);
+  const services = useTranscriptionServicesRead();
   const [flows, setFlows] = useState<RegisteredDataFlow[] | null>(null);
   const [traffic, setTraffic] = useState<NetworkTraffic[] | null>(null);
   // As loaded with the app, until the core's answer below.
@@ -133,6 +137,12 @@ export function PrivacySettings() {
         testId="local-mode-moved"
         title="embeddingProviders.localOnly.label"
         at="local-mode"
+        showMoved={false}
+        value={
+          localOnly === undefined
+            ? undefined
+            : t(localOnly ? "privacy.traffic.on" : "privacy.traffic.off")
+        }
       />
 
       <SettingsSection title={t("privacy.traffic.title")} testId="network-traffic">
@@ -192,6 +202,8 @@ export function PrivacySettings() {
         </SettingsSection>
       </div>
 
+      <MeetingsPrivacyNote services={services} />
+
       {/* What a Meeting reads from a shared window, and where it goes (ADR-0031). */}
       <div data-testid="shared-screen-note" role="note">
         <SettingsSection title={t("privacy.screen.title")}>
@@ -228,6 +240,23 @@ export function PrivacySettings() {
           onChange={(enabled) => void update({ crashReports: enabled })}
         />
       )}
+    </div>
+  );
+}
+
+export function MeetingsPrivacyNote({ services }: { services: ServicesView }) {
+  const t = useT();
+  const localMode = useAppStore((state) => state.embedding?.localOnly === true);
+  const waiting = useWordsWaiting(services);
+  const showWords = services.state === "ready" && !waiting && !localMode;
+  return (
+    <div data-testid="meetings-privacy-note" role="note">
+      <SettingsSection title={t("settings.pages.meetings")}>
+        <SettingsHelp className="flex flex-col gap-1.5">
+          <p>{t("meetings.summary.disclosure")}</p>
+          <p>{t(showWords ? "privacy.meetings.words" : "privacy.meetings.wordsHere")}</p>
+        </SettingsHelp>
+      </SettingsSection>
     </div>
   );
 }

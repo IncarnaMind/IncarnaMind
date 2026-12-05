@@ -13360,6 +13360,23 @@ export interface AgentSettings {
    * asking the User to reinstall or reconnect. Cleared once that pairing connects with v2.
    */
   shimsOutOfDate: string[];
+  /**
+   * Command-line AI programs currently ticked on for Note conversations and background runs
+   * (live pairing with "hosted-agents" consent).
+   */
+  hostedEnabled?: AgentClientId[];
+  /**
+   * Command-line AI programs with a legacy check-only consent (switch stays Off until Note use is
+   * explicitly allowed).
+   */
+  checksOnly?: AgentClientId[];
+  /**
+   * Pairings created only by ticking a found program in Settings › AI, with no external settings
+   * file or Skill written yet.
+   */
+  tickedOnly?: string[];
+  /** Names of previously connected pairings that were disconnected, keyed by pairing id. */
+  disconnectedNames?: Record<string, string>;
 }
 
 /** What Disconnect left behind (#3430). */
@@ -13929,7 +13946,9 @@ export type NoteTurnProblem =
   /** A path IncarnaMind hands the agent holds characters it can't take (#3966). */
   | "unusable-path"
   /** What it read was more than its model holds at once (#3970). */
-  | "too-long";
+  | "too-long"
+  /** The program is no longer installed on this computer. */
+  | "missing";
 
 /**
  * How a request at a Note's foot went to the User's own AI: "started", in the background; "sent",
@@ -13938,8 +13957,22 @@ export type NoteTurnProblem =
  * "problem", one can't run now, with why.
  */
 export type NoteRequestStart =
-  | { kind: "started"; pairing: AgentPairing; conversationId: string; turnId: string }
-  | { kind: "sent"; pairing: AgentPairing; conversationId: string; turnId: string }
+  | {
+      kind: "started";
+      pairing: AgentPairing;
+      conversationId: string;
+      turnId: string;
+      /** Model override the core chose for this request, or null when running on the program's default. */
+      model?: string | null;
+    }
+  | {
+      kind: "sent";
+      pairing: AgentPairing;
+      conversationId: string;
+      turnId: string;
+      /** Model override the core chose for this queued request, or null when running on default. */
+      model?: string | null;
+    }
   /** A request about words selected, while one of the conversation's runs: it is not sent (#3765). */
   | { kind: "busy"; pairing: AgentPairing }
   | { kind: "link" }
@@ -13947,6 +13980,9 @@ export type NoteRequestStart =
       kind: "problem";
       pairing: AgentPairing;
       problem: NoteTurnProblem;
+      conversationId?: string;
+      turnId?: string;
+      hadQueued?: boolean;
       versions?: { found: string; lowest: string };
     };
 
@@ -14085,6 +14121,35 @@ export interface NoteTurn {
   noteChanges?: NoteTurnChange[];
   /** Its AI ended it at a question it was told no to: what it asked didn't run (#3653). */
   endedAtAsk?: true;
+  pairingId?: string;
+  client?: AgentClientId;
+  agent?: string;
+  limit?: NoteTurnLimit;
+  versions?: { found: string; lowest: string };
+  seenAt?: string | null;
+}
+
+export interface NoteUnseenTurn {
+  conversationId: string;
+  turnId: string;
+  mindId: string;
+  mindTitle: string;
+  pairingId: string;
+  agent: string;
+  client?: AgentClientId;
+  state: "landed" | "stopped" | "failed";
+  request: string;
+  quote: string;
+  reply: string;
+  newest?: string;
+  problem: NoteTurnProblem | null;
+  limit?: NoteTurnLimit;
+  versions?: { found: string; lowest: string };
+  changed: number;
+  waiting: { mindId: string; title: string; count: number }[];
+  made: { mindId: string; title: string }[];
+  endedAtAsk?: true;
+  at: string;
 }
 
 /** Outcome of bringing back a discarded "Not sent" message for Undo (#3815). */
@@ -14212,6 +14277,11 @@ export interface NoteCitation {
   citation: Citation;
 }
 
+export interface NoteTurnLimit {
+  kind?: "plan" | "key";
+  resetsAt?: string;
+}
+
 /**
  * A request at a Note's foot, as it goes: what the agent is doing (`doing`, from IncarnaMind's
  * record of its Tool calls), then how it ended. `applied`: the changes in the Note asked from that
@@ -14227,6 +14297,8 @@ export interface NoteTurnEvent {
   /** What it is doing now, as the line above the input says it; null before its first step. */
   doing: NoteDoing | null;
   problem: NoteTurnProblem | null;
+  limit?: NoteTurnLimit;
+  versions?: { found: string; lowest: string };
   /** The AI's reply, as Markdown: whole at the end, and as it is written while it writes. */
   reply: string;
   /**
@@ -14377,7 +14449,11 @@ export type NoteMode = (typeof NOTE_MODES)[number];
 
 /** The models a Note's conversation may run on, and the one its last run named (#3653). */
 export interface NoteModels {
+  /** The pairing the core selected for this Note or conversation, or null when none is available. */
+  pairingId?: string | null;
   models: NoteModel[];
+  /** The model chosen by the input for this conversation or blank Note and pairing, or null. */
+  chosenModel?: string | null;
   /** As the run named it, e.g. "claude-haiku-5-5"; null until a run in this conversation has. */
   ran: string | null;
   /**
@@ -17156,6 +17232,12 @@ export interface CoreApi {
   /** Turns connecting agents on or off on this device. Off, nothing listens and every call is refused. */
   setAgentsEnabled(enabled: boolean): Promise<AgentSettings>;
   /**
+   * Ticks or unticks a found command-line AI program for Note conversations without writing its
+   * settings file or installing a Skill. Ticking records its consent and creates its pairing inside
+   * IncarnaMind; unticking takes that consent away without touching any optional external setup.
+   */
+  setOwnAiProgram(client: AgentClientId, enabled: boolean): Promise<AgentSettings>;
+  /**
    * Pairs a new agent, and records the User's consent to its data flow: call
    * it only once the User has confirmed what the agent will be able to read
    * and where that goes. Returns how the agent starts IncarnaMind's server.
@@ -17229,6 +17311,12 @@ export interface CoreApi {
   openAgentInstallAgain(pairingId: string): Promise<void>;
   /** The agents the User can ask about this Note now, or about none (null): the one connected or used last first (#3373). */
   listAgentsToAsk(mindId: string | null, documentId?: string): Promise<AgentPairing[]>;
+  /**
+   * The command-line AIs that can run in this Note's conversation inside IncarnaMind (or in any
+   * Note when `mindId` is null), ordered the same way as `askInNote` (switched-on programs first,
+   * unticked programs excluded).
+   */
+  listNoteAgents(mindId: string | null): Promise<AgentPairing[]>;
   /** With no Organize model, the connected agents that can read the whole target the User chose. */
   agentsForOrganize(target: OrganizeTarget): Promise<OrganizeAgents>;
   /**
@@ -17313,6 +17401,10 @@ export interface CoreApi {
   noteTurnNow(conversationId: string): Promise<NoteTurnEvent | null>;
   /** Every request running in any own-AI conversation now, for a window opening mid-run (#3731). */
   noteRunningTurns(): Promise<NoteTurnEvent[]>;
+  /** Finished own-AI turns the User has not yet seen, newest per Note. */
+  noteUnseenTurns(): Promise<NoteUnseenTurn[]>;
+  /** Marks finished own-AI turns seen by Note id or turn id. */
+  markNoteTurnsSeen(target: { mindId?: string; turnId?: string }): Promise<void>;
   /** Every live streamed Note draft active right now, for a window or Note opened mid-write (#4046). */
   noteDrafts(): Promise<NoteDraftSnapshot[]>;
   /** The conversation's turns with the User's own AI, as IncarnaMind keeps them, oldest first. */
@@ -17332,6 +17424,15 @@ export interface CoreApi {
    * and the model and mode of `conversationId` (or the agent's default for a blank conversation).
    */
   noteModels(mindId: string, conversationId?: string | null): Promise<NoteModels>;
+  /**
+   * Chooses the model for this conversation or blank Note, scoped to its current pairing; null
+   * clears the override back to the program's default. Kept in core memory across window reloads.
+   */
+  chooseNoteModel(
+    mindId: string,
+    conversationId: string | null,
+    model: string | null,
+  ): Promise<void>;
   /**
    * Chooses the AI's permission mode for the conversation by the input (#3765, #3731): for this
    * conversation only, taken by a request running now from its next step where the AI can; null
@@ -17737,6 +17838,8 @@ export interface CoreEvents {
   "agents.noteDraft": NoteDraftEvent;
   /** The mode the input shows for a conversation may have changed (see `noteModels`). */
   "agents.noteMode": { conversationId: string | null; mindId: string };
+  /** The chosen model the input shows for a conversation or blank Note may have changed. */
+  "agents.noteModel": { conversationId: string | null; mindId: string | null };
   /** The list or names of own-AI Note conversations changed (#3731). */
   "agents.noteConversationsChanged": { conversationId?: string };
   /** An outside agent asked to show one of its Citations: open it in the viewer, in front. */
@@ -18249,6 +18352,7 @@ const methods: Record<CoreApiMethod, true> = {
   openLoginItemSettings: true,
   getAgents: true,
   setAgentsEnabled: true,
+  setOwnAiProgram: true,
   connectAgent: true,
   updateAgent: true,
   disconnectAgent: true,
@@ -18272,6 +18376,7 @@ const methods: Record<CoreApiMethod, true> = {
   openAgentInstallAgain: true,
   agentsForOrganize: true,
   listAgentsToAsk: true,
+  listNoteAgents: true,
   askAgent: true,
   frontAgent: true,
   checkWithOwnAi: true,
@@ -18288,6 +18393,8 @@ const methods: Record<CoreApiMethod, true> = {
   answerInNote: true,
   noteTurnNow: true,
   noteRunningTurns: true,
+  noteUnseenTurns: true,
+  markNoteTurnsSeen: true,
   noteDrafts: true,
   noteConversation: true,
   noteTurnsForMind: true,
@@ -18296,6 +18403,7 @@ const methods: Record<CoreApiMethod, true> = {
   renameNoteConversation: true,
   deleteNoteConversation: true,
   noteModels: true,
+  chooseNoteModel: true,
   chooseNoteMode: true,
   ownAiRunsHere: true,
   handedFileOf: true,

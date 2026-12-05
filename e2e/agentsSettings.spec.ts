@@ -18,6 +18,7 @@ import {
   expectEveryAgentListed,
   expectReadyDocuments,
   launchApp,
+  openAgentConnectDialog,
   openSettings,
   removeDataFolder,
   runCommand,
@@ -745,10 +746,7 @@ test("connecting from Settings starts with writing ticked, and the box decides w
     );
     const page = await openSettings(window, "ai");
     const connect = async (untick: boolean) => {
-      await (await agentsToConnect(page))
-        .locator('[data-client="claude-code"]')
-        .getByTestId("agent-connect")
-        .click();
+      await openAgentConnectDialog(page, "claude-code");
       const dialog = window.getByTestId("connect-agent-dialog");
       const propose = dialog.getByTestId("agent-propose");
       await expect(propose).toBeChecked();

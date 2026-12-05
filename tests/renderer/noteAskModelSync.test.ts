@@ -1,0 +1,938 @@
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { DOMParser } from "linkedom";
+import { act, type ComponentType, createElement, type RefObject, useRef } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
+import type { NoteTurnEvent } from "../../src/core/api";
+import { agentsAdapter, buildAgentShim } from "../helpers/agents";
+import { createTempDataFolder, startCore } from "../helpers/core";
+
+const dirs: string[] = [];
+const cores: ReturnType<typeof startCore>[] = [];
+let root: Root | null = null;
+let container: HTMLElement | null = null;
+let savedGlobals: Record<string, unknown> = {};
+
+function installDom(core: ReturnType<typeof startCore>) {
+  const document = new DOMParser().parseFromString(
+    "<html><head></head><body></body></html>",
+    "text/html",
+  );
+  const view = document.defaultView;
+  const openPopovers = new WeakSet<Element>();
+  const origMatches = view.Element.prototype.matches;
+  Object.assign(view.Element.prototype, {
+    matches(this: Element, selector: string) {
+      if (selector === ":popover-open") return openPopovers.has(this);
+      return origMatches.call(this, selector);
+    },
+  });
+  Object.assign(view.HTMLElement.prototype, {
+    getClientRects: () => [{ width: 100, height: 20 }],
+    setSelectionRange: () => undefined,
+    showPopover(this: HTMLElement) {
+      if (openPopovers.has(this)) return;
+      openPopovers.add(this);
+      const before = Object.assign(new view.Event("beforetoggle"), {
+        newState: "open",
+        oldState: "closed",
+      });
+      this.dispatchEvent(before);
+    },
+    hidePopover(this: HTMLElement) {
+      openPopovers.delete(this);
+    },
+    togglePopover(this: HTMLElement) {
+      if (openPopovers.has(this)) (this as HTMLElement & { hidePopover(): void }).hidePopover();
+      else (this as HTMLElement & { showPopover(): void }).showPopover();
+    },
+  });
+  const openMenuFor = (_button: HTMLElement) => {
+    const menu = document.querySelector('[data-testid="note-ask-models"]') as
+      | (HTMLElement & { showPopover(): void })
+      | null;
+    menu?.showPopover();
+  };
+  const bridge = new Proxy(core, {
+    get: (target, prop) => {
+      if (prop in target) {
+        const value = target[prop as keyof typeof target];
+        return typeof value === "function" ? value.bind(target) : value;
+      }
+      return () => Promise.resolve(undefined);
+    },
+  });
+  Object.assign(view, {
+    incarnamind: bridge,
+    incarnamindFiles: bridge,
+    reportError: () => undefined,
+  });
+  const nextGlobals: Record<string, unknown> = {
+    document,
+    window: view,
+    HTMLElement: view.HTMLElement,
+    HTMLTextAreaElement: view.HTMLTextAreaElement,
+    Element: view.Element,
+    Event: view.Event,
+    CustomEvent: view.CustomEvent,
+    Node: view.Node,
+    MutationObserver: view.MutationObserver,
+    navigator: { languages: ["en-US"], language: "en-US", userAgent: "mac" },
+    localStorage: {
+      getItem: () => null,
+      setItem: () => undefined,
+      removeItem: () => undefined,
+    },
+    requestAnimationFrame: (cb: () => void) => setTimeout(cb, 0),
+    cancelAnimationFrame: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  savedGlobals = {};
+  for (const [key, value] of Object.entries(nextGlobals)) {
+    savedGlobals[key] = (globalThis as Record<string, unknown>)[key];
+    Object.defineProperty(globalThis, key, {
+      configurable: true,
+      writable: true,
+      value,
+    });
+  }
+  const host = document.createElement("div", undefined) as HTMLElement;
+  container = host;
+  document.body.appendChild(host);
+  return { document, view, openMenuFor };
+}
+
+function fakeRunner() {
+  const runs: { client: OwnAiClient; model?: string; listModels?: boolean }[] = [];
+  const installedByClient = new Map<OwnAiClient, boolean>();
+  const freshByClient = new Map<OwnAiClient, boolean>();
+  let onRun:
+    | ((
+        request: Parameters<OwnAiRunner["run"]>[0],
+      ) => Promise<Awaited<ReturnType<OwnAiRunner["run"]>>>)
+    | null = null;
+  const adapter: OwnAiRunner = {
+    choosesModes: (client) => client === "claude-code",
+    installed: async (client) => installedByClient.get(client) ?? true,
+    preflightFresh: async (client) => freshByClient.get(client) ?? true,
+    status: async (client) => {
+      if (!(installedByClient.get(client) ?? true)) return { kind: "missing" };
+      freshByClient.set(client, true);
+      return { kind: "ready" };
+    },
+    run: async (request) => {
+      runs.push({
+        client: request.client,
+        ...(request.model !== undefined && { model: request.model }),
+        ...(request.listModels !== undefined && { listModels: request.listModels }),
+      });
+      if (onRun) return onRun(request);
+      return { kind: "finished", reply: `Answered by ${request.client}.` };
+    },
+    purge: async () => true,
+  };
+  return {
+    adapter,
+    runs,
+    setInstalled: (client: OwnAiClient, value: boolean) => {
+      installedByClient.set(client, value);
+      freshByClient.set(client, value);
+    },
+    setFresh: (client: OwnAiClient, value: boolean) => {
+      freshByClient.set(client, value);
+    },
+    setOnRun: (fn: typeof onRun) => {
+      onRun = fn;
+    },
+  };
+}
+
+async function flush(rounds = 4) {
+  for (let i = 0; i < rounds; i += 1) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+  }
+}
+
+async function setupComposer() {
+  const dataDir = await createTempDataFolder();
+  const home = await createTempDataFolder();
+  const applications = await createTempDataFolder();
+  const commands = await createTempDataFolder();
+  const tempDir = await createTempDataFolder();
+  dirs.push(dataDir, home, applications, commands, tempDir);
+  await mkdir(join(home, ".codex"), { recursive: true });
+  await writeFile(join(home, ".claude.json"), "{}\n");
+  await writeFile(join(home, ".codex", "config.toml"), "\n");
+  const shim = await buildAgentShim();
+  const run = fakeRunner();
+
+  const core = startCore(dataDir, {
+    paths: { dataDir, home, documents: join(dataDir, "Documents"), tempDir },
+    ownAi: run.adapter,
+    agents: {
+      ...(await agentsAdapter(dataDir)),
+      shimScript: shim,
+      applications: [applications],
+      commandFolders: async () => [commands],
+      openLink: async () => undefined,
+    },
+  });
+  cores.push(core);
+  const note = await core.createMind({ title: "Composer sync note" });
+  const turns: NoteTurnEvent[] = [];
+  core.on("agents.noteTurn", (event) => {
+    if (event.state !== "working") turns.push(event);
+  });
+  const waitForTurns = async (count: number) => {
+    const deadline = Date.now() + 5_000;
+    while (turns.length < count && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    }
+    expect(turns.length).toBeGreaterThanOrEqual(count);
+  };
+
+  vi.resetModules();
+  const { openMenuFor } = installDom(core);
+  const noteAskInputPath = "../../src/renderer/src/components/noteAsk/NoteAskInput";
+  const { NoteAskInput } = (await import(noteAskInputPath)) as {
+    NoteAskInput: ComponentType<{
+      mindId: string;
+      conversationId: string | null;
+      noteTitle: string;
+      words: string;
+      onWords(words: string): void;
+      quote: string;
+      onWholeNote(): void;
+      working: boolean;
+      onSend(): void;
+      onStop(): void;
+      onKeyDown(): void;
+      carry: RefObject<null>;
+    }>;
+  };
+  const { askInNote, useActiveConversation, useNoteColumns } = await import(
+    "../../src/renderer/src/ownAiInNote"
+  );
+  const { preloadAgentsToAsk } = await import("../../src/renderer/src/askYourAi");
+
+  function Harness({
+    mindId,
+    forcedConversationId,
+  }: {
+    mindId: string;
+    forcedConversationId?: string | null;
+  }) {
+    const active = useActiveConversation(mindId);
+    const conversationId =
+      forcedConversationId !== undefined ? forcedConversationId : active.conversationId;
+    const carry = useRef(null);
+    return createElement(NoteAskInput, {
+      mindId,
+      conversationId,
+      noteTitle: "Composer sync note",
+      words: "Ask from composer",
+      onWords: () => undefined,
+      quote: "",
+      onWholeNote: () => undefined,
+      working: active.ask?.state === "working",
+      onSend: () => {
+        void askInNote(
+          mindId,
+          { words: "Ask from composer", quote: "", caret: "", selection: null },
+          {
+            conversationId,
+          },
+        );
+      },
+      onStop: () => undefined,
+      onKeyDown: () => undefined,
+      carry,
+    });
+  }
+
+  return {
+    core,
+    note,
+    run,
+    turns,
+    waitForTurns,
+    Harness,
+    askInNote,
+    useNoteColumns,
+    preloadAgentsToAsk,
+    openMenuFor,
+  };
+}
+
+afterEach(async () => {
+  if (root) {
+    await act(async () => {
+      root?.unmount();
+    });
+    root = null;
+  }
+  container?.remove();
+  container = null;
+  for (const [key, value] of Object.entries(savedGlobals)) {
+    if (value === undefined) delete (globalThis as Record<string, unknown>)[key];
+    else {
+      Object.defineProperty(globalThis, key, {
+        configurable: true,
+        writable: true,
+        value,
+      });
+    }
+  }
+  savedGlobals = {};
+  for (const core of cores.splice(0)) core.close();
+  for (const dir of dirs.splice(0)) {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+describe("Note composer model and mode sync with core decisions", () => {
+  // protects=a model chosen in a blank conversation belongs to its pairing so removing Codex switches the rendered pickers to Claude Code and sends Claude Code's own default without failing; fails_when=blank conversation keeps Codex's model after Codex is removed and sends it to Claude Code
+  it("scopes blank-conversation model choices to their pairing when the default program is removed", async () => {
+    const { core, note, run, waitForTurns, Harness, preloadAgentsToAsk, openMenuFor } =
+      await setupComposer();
+    run.setOnRun(async (request) => {
+      if (request.client === "claude-code") {
+        if (request.listModels) {
+          request.progress?.({
+            kind: "models",
+            models: [
+              {
+                value: "claude-default",
+                resolvedModel: "claude-default",
+                displayName: "Claude Default",
+                description: "",
+              },
+              {
+                value: "claude-alt",
+                resolvedModel: "claude-alt",
+                displayName: "Claude Alt",
+                description: "",
+              },
+            ],
+          });
+        }
+        request.progress?.({ kind: "mode", mode: "default" });
+        request.progress?.({ kind: "model", model: request.model ?? "claude-default" });
+      } else {
+        if (request.listModels) {
+          request.progress?.({
+            kind: "models",
+            models: [
+              {
+                value: "codex-default",
+                resolvedModel: "codex-default",
+                displayName: "Codex Default",
+                description: "",
+              },
+              {
+                value: "codex-alt",
+                resolvedModel: "codex-alt",
+                displayName: "Codex Alt",
+                description: "",
+              },
+            ],
+          });
+        }
+        request.progress?.({ kind: "model", model: request.model ?? "codex-default" });
+      }
+      return { kind: "finished", reply: `Reply from ${request.client}.` };
+    });
+
+    await core.setOwnAiProgram("claude-code", true);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await core.setOwnAiProgram("codex", true);
+
+    const claudeId = (await core.getAgents()).pairings.find((p) => p.client === "claude-code")?.id;
+    await core.askInNote({ mindId: note.id, pairingId: claudeId, words: "Warm Claude" });
+    await waitForTurns(1);
+    await core.askInNote({ mindId: note.id, words: "Warm Codex" });
+    await waitForTurns(2);
+
+    await preloadAgentsToAsk(note.id);
+    if (!container) throw new Error("Missing container");
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(createElement(Harness, { mindId: note.id, forcedConversationId: null }));
+    });
+    await flush();
+
+    const modelBtn = container.querySelector('[data-testid="note-ask-model"]') as HTMLElement;
+    expect(modelBtn).not.toBeNull();
+    await act(async () => {
+      openMenuFor(modelBtn);
+    });
+    await flush(2);
+    const items = [...container.querySelectorAll('[role="menuitemradio"]')];
+    const codexAlt = items.find((el) => el.textContent?.includes("Codex Alt")) as HTMLElement;
+    expect(codexAlt).toBeDefined();
+    await act(async () => {
+      codexAlt.click();
+    });
+    await flush();
+    expect(container.querySelector('[data-testid="note-ask-model"]')?.textContent).toContain(
+      "codex-alt",
+    );
+
+    run.setInstalled("codex", false);
+    run.setFresh("codex", false);
+    await act(async () => {
+      await preloadAgentsToAsk(note.id);
+    });
+    await flush();
+
+    expect(container.querySelector('[data-testid="note-ask-model"]')?.textContent).not.toContain(
+      "codex-alt",
+    );
+    expect(container.querySelector('[data-testid="note-ask-mode-choice"]')).not.toBeNull();
+
+    const sendBtn = container.querySelector('[data-testid="note-ask-send"]') as HTMLElement;
+    expect(sendBtn).not.toBeNull();
+    await act(async () => {
+      sendBtn.click();
+    });
+    await waitForTurns(3);
+    expect(run.runs[2]?.client).toBe("claude-code");
+    expect(run.runs[2]?.model).toBeUndefined();
+  });
+
+  // protects=when a replaced binary drops a stale model override and falls back to its new default while still listing the old model name, the rendered model picker shows the model that actually ran; fails_when=picker keeps showing the dropped alternative
+  it("shows the fallback default in the rendered model picker when a replaced binary still lists the dropped choice", async () => {
+    const { core, note, run, waitForTurns, Harness, preloadAgentsToAsk, openMenuFor } =
+      await setupComposer();
+    let build: "a" | "b" = "a";
+    run.setOnRun(async (request) => {
+      const models =
+        build === "a"
+          ? [
+              {
+                value: "old-default",
+                resolvedModel: "old-default",
+                displayName: "Old Default",
+                description: "",
+              },
+              {
+                value: "alt-model",
+                resolvedModel: "alt-model",
+                displayName: "Alt Model",
+                description: "",
+              },
+            ]
+          : [
+              {
+                value: "new-default",
+                resolvedModel: "new-default",
+                displayName: "New Default",
+                description: "",
+              },
+              {
+                value: "alt-model",
+                resolvedModel: "alt-model",
+                displayName: "Alt Model",
+                description: "",
+              },
+            ];
+      if (request.listModels) {
+        request.progress?.({ kind: "models", models });
+      }
+      request.progress?.({
+        kind: "model",
+        model: request.model ?? (build === "a" ? "old-default" : "new-default"),
+      });
+      return { kind: "finished", reply: `Reply from build ${build}.` };
+    });
+
+    await core.setOwnAiProgram("claude-code", true);
+    const first = await core.askInNote({ mindId: note.id, words: "Warm build A" });
+    expect(first.kind).toBe("started");
+    if (first.kind !== "started") throw new Error("Expected started");
+    await waitForTurns(1);
+
+    await preloadAgentsToAsk(note.id);
+    if (!container) throw new Error("Missing container");
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        createElement(Harness, {
+          mindId: note.id,
+          forcedConversationId: first.conversationId,
+        }),
+      );
+    });
+    await flush();
+
+    const modelBtn = container.querySelector('[data-testid="note-ask-model"]') as HTMLElement;
+    expect(modelBtn).not.toBeNull();
+    await act(async () => {
+      openMenuFor(modelBtn);
+    });
+    await flush(2);
+    const altOption = [...container.querySelectorAll('[role="menuitemradio"]')].find((el) =>
+      el.textContent?.includes("Alt Model"),
+    ) as HTMLElement;
+    expect(altOption).toBeDefined();
+    await act(async () => {
+      altOption.click();
+    });
+    await flush();
+    expect(container.querySelector('[data-testid="note-ask-model"]')?.textContent).toContain(
+      "alt-model",
+    );
+
+    build = "b";
+    run.setFresh("claude-code", false);
+    const sendBtn = container.querySelector('[data-testid="note-ask-send"]') as HTMLElement;
+    const origNoteModels = core.noteModels.bind(core);
+    const heldNoteModels = Promise.withResolvers<void>();
+    // Hold any mid-turn noteModels read until Build B finishes and emits its new model list
+    // (which still includes "alt-model"), matching normal IPC arrival after turn completion.
+    Object.assign(core, {
+      noteModels: async (mindId: string, conversationId?: string | null) => {
+        await heldNoteModels.promise;
+        return origNoteModels(mindId, conversationId);
+      },
+    });
+    await act(async () => {
+      sendBtn.click();
+    });
+    await waitForTurns(2);
+    heldNoteModels.resolve();
+    Object.assign(core, { noteModels: origNoteModels });
+    await flush();
+
+    expect(run.runs[1]?.model).toBeUndefined();
+    expect(container.querySelector('[data-testid="note-ask-model"]')?.textContent).toContain(
+      "new-default",
+    );
+    expect(container.querySelector('[data-testid="note-ask-model"]')?.textContent).not.toContain(
+      "alt-model",
+    );
+  });
+
+  // protects=sending from a blank Note after removing Codex before candidate refresh falls back to Claude Code on Claude Code's own default, even when both programs list the same model alias; fails_when=Send passes stale Codex pairingId/model and returns missing or carries a shared alias onto Claude Code
+  it("falls back to Claude Code's default on blank-Note Send before candidate refresh, even for a shared model alias", async () => {
+    const { core, note, run, waitForTurns, preloadAgentsToAsk, openMenuFor } =
+      await setupComposer();
+    run.setOnRun(async (request) => {
+      if (request.client === "claude-code") {
+        if (request.listModels) {
+          request.progress?.({
+            kind: "models",
+            models: [
+              {
+                value: "claude-default",
+                resolvedModel: "claude-default",
+                displayName: "Claude Default",
+                description: "",
+              },
+              {
+                value: "shared-alias",
+                resolvedModel: "shared-alias",
+                displayName: "Shared Alias",
+                description: "",
+              },
+            ],
+          });
+        }
+        request.progress?.({ kind: "model", model: request.model ?? "claude-default" });
+      } else {
+        if (request.listModels) {
+          request.progress?.({
+            kind: "models",
+            models: [
+              {
+                value: "codex-default",
+                resolvedModel: "codex-default",
+                displayName: "Codex Default",
+                description: "",
+              },
+              {
+                value: "codex-alt",
+                resolvedModel: "codex-alt",
+                displayName: "Codex Alt",
+                description: "",
+              },
+              {
+                value: "shared-alias",
+                resolvedModel: "shared-alias",
+                displayName: "Shared Alias",
+                description: "",
+              },
+            ],
+          });
+        }
+        request.progress?.({ kind: "model", model: request.model ?? "codex-default" });
+      }
+      return { kind: "finished", reply: `Reply from ${request.client}.` };
+    });
+
+    await core.setOwnAiProgram("claude-code", true);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await core.setOwnAiProgram("codex", true);
+    const claudeId = (await core.getAgents()).pairings.find((p) => p.client === "claude-code")?.id;
+    const codexId = (await core.getAgents()).pairings.find((p) => p.client === "codex")?.id ?? "";
+    await core.askInNote({ mindId: note.id, pairingId: claudeId, words: "Warm Claude" });
+    await waitForTurns(1);
+    await core.askInNote({ mindId: note.id, words: "Warm Codex" });
+    await waitForTurns(2);
+
+    await preloadAgentsToAsk(note.id);
+    const noteAskPath = "../../src/renderer/src/components/noteAsk/NoteAsk";
+    const { NoteAsk } = (await import(noteAskPath)) as {
+      NoteAsk: ComponentType<{ mindId: string; editor: unknown }>;
+    };
+    const { setNoteDraft, startNewConversation } = await import(
+      "../../src/renderer/src/ownAiInNote"
+    );
+    const fakeEditor = {
+      state: {
+        selection: { empty: true, from: 1, to: 1, $from: { depth: 0 } },
+        doc: {
+          textBetween: () => "",
+          nodeSize: 2,
+          resolve: () => ({ parent: { textContent: "" }, parentOffset: 0 }),
+        },
+      },
+      on: () => undefined,
+      off: () => undefined,
+    };
+
+    if (!container) throw new Error("Missing container");
+    root = createRoot(container);
+    await act(async () => {
+      startNewConversation(codexId);
+      setNoteDraft(note.id, "Ask before candidate refresh");
+      root?.render(createElement(NoteAsk, { mindId: note.id, editor: fakeEditor }));
+    });
+    await flush(6);
+
+    const modelBtn = container.querySelector('[data-testid="note-ask-model"]') as HTMLElement;
+    expect(modelBtn).not.toBeNull();
+    await act(async () => {
+      openMenuFor(modelBtn);
+    });
+    await flush(2);
+    const codexAlt = [...container.querySelectorAll('[role="menuitemradio"]')].find((el) =>
+      el.textContent?.includes("Codex Alt"),
+    ) as HTMLElement;
+    expect(codexAlt).toBeDefined();
+    await act(async () => {
+      codexAlt.click();
+    });
+    await flush();
+
+    run.setInstalled("codex", false);
+    run.setFresh("codex", false);
+    const sendBtn = container.querySelector('[data-testid="note-ask-send"]') as HTMLElement;
+    expect(sendBtn).not.toBeNull();
+    await act(async () => {
+      sendBtn.click();
+    });
+    await waitForTurns(3);
+    expect(run.runs[2]?.client).toBe("claude-code");
+    expect(run.runs[2]?.model).toBeUndefined();
+
+    run.setInstalled("codex", true);
+    run.setFresh("codex", true);
+    const note2 = await core.createMind({ title: "Shared alias note" });
+    await core.askInNote({ mindId: note2.id, words: "Re-warm Codex" });
+    await waitForTurns(4);
+    await preloadAgentsToAsk(note2.id);
+    await act(async () => {
+      startNewConversation(codexId);
+      setNoteDraft(note2.id, "Shared alias ask");
+      root?.render(createElement(NoteAsk, { mindId: note2.id, editor: fakeEditor }));
+    });
+    await flush(6);
+
+    const modelBtn2 = container.querySelector('[data-testid="note-ask-model"]') as HTMLElement;
+    expect(modelBtn2).not.toBeNull();
+    await act(async () => {
+      openMenuFor(modelBtn2);
+    });
+    await flush(2);
+    const sharedOption = [...container.querySelectorAll('[role="menuitemradio"]')].find((el) =>
+      el.textContent?.includes("Shared Alias"),
+    ) as HTMLElement;
+    expect(sharedOption).toBeDefined();
+    await act(async () => {
+      sharedOption.click();
+    });
+    await flush();
+
+    run.setInstalled("codex", false);
+    run.setFresh("codex", false);
+    const sendBtn2 = container.querySelector('[data-testid="note-ask-send"]') as HTMLElement;
+    await act(async () => {
+      sendBtn2.click();
+    });
+    await waitForTurns(5);
+    expect(run.runs[4]?.client).toBe("claude-code");
+    expect(run.runs[4]?.model).toBeUndefined();
+  });
+
+  // protects=an empty model list before a restored program re-lists never erases its stored choice, Claude options appear while Codex is absent, and Send after restoring Codex uses codex-alt; fails_when=empty models clears codex-alt or Claude options fail to appear
+  it("preserves codex-alt across remove, Claude choice, and restore with an empty pre-relist models response", async () => {
+    const { core, note, run, waitForTurns, Harness, preloadAgentsToAsk, openMenuFor } =
+      await setupComposer();
+    run.setOnRun(async (request) => {
+      if (request.client === "claude-code") {
+        if (request.listModels) {
+          request.progress?.({
+            kind: "models",
+            models: [
+              {
+                value: "claude-default",
+                resolvedModel: "claude-default",
+                displayName: "Claude Default",
+                description: "",
+              },
+              {
+                value: "claude-alt",
+                resolvedModel: "claude-alt",
+                displayName: "Claude Alt",
+                description: "",
+              },
+            ],
+          });
+        }
+        request.progress?.({ kind: "model", model: request.model ?? "claude-default" });
+      } else {
+        if (request.listModels) {
+          request.progress?.({
+            kind: "models",
+            models: [
+              {
+                value: "codex-default",
+                resolvedModel: "codex-default",
+                displayName: "Codex Default",
+                description: "",
+              },
+              {
+                value: "codex-alt",
+                resolvedModel: "codex-alt",
+                displayName: "Codex Alt",
+                description: "",
+              },
+            ],
+          });
+        }
+        request.progress?.({ kind: "model", model: request.model ?? "codex-default" });
+      }
+      return { kind: "finished", reply: `Reply from ${request.client}.` };
+    });
+
+    await core.setOwnAiProgram("claude-code", true);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await core.setOwnAiProgram("codex", true);
+    const claudeId = (await core.getAgents()).pairings.find((p) => p.client === "claude-code")?.id;
+    await core.askInNote({ mindId: note.id, pairingId: claudeId, words: "Warm Claude" });
+    await waitForTurns(1);
+    await core.askInNote({ mindId: note.id, words: "Warm Codex" });
+    await waitForTurns(2);
+
+    await preloadAgentsToAsk(note.id);
+    if (!container) throw new Error("Missing container");
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(createElement(Harness, { mindId: note.id, forcedConversationId: null }));
+    });
+    await flush();
+
+    await act(async () => {
+      openMenuFor(container?.querySelector('[data-testid="note-ask-model"]') as HTMLElement);
+    });
+    await flush(2);
+    const codexAlt = [...container.querySelectorAll('[role="menuitemradio"]')].find((el) =>
+      el.textContent?.includes("Codex Alt"),
+    ) as HTMLElement;
+    expect(codexAlt).toBeDefined();
+    await act(async () => {
+      codexAlt.click();
+    });
+    await flush();
+
+    run.setInstalled("codex", false);
+    run.setFresh("codex", false);
+    await act(async () => {
+      await preloadAgentsToAsk(note.id);
+    });
+    await flush();
+    const claudeModelBtn = container.querySelector('[data-testid="note-ask-model"]') as HTMLElement;
+    expect(claudeModelBtn).not.toBeNull();
+    await act(async () => {
+      openMenuFor(claudeModelBtn);
+    });
+    await flush(2);
+    const claudeAlt = [...container.querySelectorAll('[role="menuitemradio"]')].find((el) =>
+      el.textContent?.includes("Claude Alt"),
+    ) as HTMLElement;
+    expect(claudeAlt).toBeDefined();
+    await act(async () => {
+      claudeAlt.click();
+    });
+    await flush();
+
+    run.setInstalled("codex", true);
+    run.setFresh("codex", true);
+    await act(async () => {
+      await preloadAgentsToAsk(note.id);
+    });
+    await flush();
+    expect((await core.noteModels(note.id, null)).models).toEqual([]);
+
+    const sendBtn = container.querySelector('[data-testid="note-ask-send"]') as HTMLElement;
+    await act(async () => {
+      sendBtn.click();
+    });
+    await waitForTurns(3);
+    expect(run.runs[2]?.client).toBe("codex");
+    expect(run.runs[2]?.model).toBe("codex-alt");
+  });
+
+  // protects=a model choice on an existing conversation lives in core memory and survives a full renderer reload while the core stays running; fails_when=reloading the renderer loses the chosen model
+  it("keeps an existing conversation's chosen model across a renderer reload while the core stays running", async () => {
+    const { core, note, run, waitForTurns, Harness, preloadAgentsToAsk, openMenuFor } =
+      await setupComposer();
+    run.setOnRun(async (request) => {
+      if (request.listModels) {
+        request.progress?.({
+          kind: "models",
+          models: [
+            {
+              value: "claude-default",
+              resolvedModel: "claude-default",
+              displayName: "Claude Default",
+              description: "",
+            },
+            {
+              value: "claude-alt",
+              resolvedModel: "claude-alt",
+              displayName: "Claude Alt",
+              description: "",
+            },
+          ],
+        });
+      }
+      request.progress?.({ kind: "model", model: request.model ?? "claude-default" });
+      return { kind: "finished", reply: "Reply from Claude." };
+    });
+
+    await core.setOwnAiProgram("claude-code", true);
+    const first = await core.askInNote({ mindId: note.id, words: "Start conversation" });
+    expect(first.kind).toBe("started");
+    if (first.kind !== "started") throw new Error("Expected started");
+    const conversationId = first.conversationId;
+    await waitForTurns(1);
+
+    await preloadAgentsToAsk(note.id);
+    if (!container) throw new Error("Missing container");
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        createElement(Harness, {
+          mindId: note.id,
+          forcedConversationId: conversationId,
+        }),
+      );
+    });
+    await flush();
+
+    await act(async () => {
+      openMenuFor(container?.querySelector('[data-testid="note-ask-model"]') as HTMLElement);
+    });
+    await flush(2);
+    const altOption = [...container.querySelectorAll('[role="menuitemradio"]')].find((el) =>
+      el.textContent?.includes("Claude Alt"),
+    ) as HTMLElement;
+    expect(altOption).toBeDefined();
+    await act(async () => {
+      altOption.click();
+    });
+    await flush();
+    expect(container.querySelector('[data-testid="note-ask-model"]')?.textContent).toContain(
+      "claude-alt",
+    );
+
+    await act(async () => {
+      root?.unmount();
+    });
+    root = null;
+    container.remove();
+    container = null;
+    vi.resetModules();
+    const reloaded = installDom(core);
+    const noteAskInputPath = "../../src/renderer/src/components/noteAsk/NoteAskInput";
+    const { NoteAskInput: ReloadedInput } = (await import(noteAskInputPath)) as {
+      NoteAskInput: ComponentType<{
+        mindId: string;
+        conversationId: string | null;
+        noteTitle: string;
+        words: string;
+        onWords(words: string): void;
+        quote: string;
+        onWholeNote(): void;
+        working: boolean;
+        onSend(): void;
+        onStop(): void;
+        onKeyDown(): void;
+        carry: RefObject<null>;
+      }>;
+    };
+    const { askInNote: reloadedAsk } = await import("../../src/renderer/src/ownAiInNote");
+    const { preloadAgentsToAsk: reloadedPreload } = await import(
+      "../../src/renderer/src/askYourAi"
+    );
+    await reloadedPreload(note.id);
+
+    function ReloadedHarness() {
+      const carry = useRef(null);
+      return createElement(ReloadedInput, {
+        mindId: note.id,
+        conversationId,
+        noteTitle: "Composer sync note",
+        words: "Send after reload",
+        onWords: () => undefined,
+        quote: "",
+        onWholeNote: () => undefined,
+        working: false,
+        onSend: () => {
+          void reloadedAsk(
+            note.id,
+            { words: "Send after reload", quote: "", caret: "", selection: null },
+            { conversationId },
+          );
+        },
+        onStop: () => undefined,
+        onKeyDown: () => undefined,
+        carry,
+      });
+    }
+
+    const reloadedHost = reloaded.document.body.firstElementChild as HTMLElement | null;
+    if (!reloadedHost) throw new Error("Missing container after reload");
+    root = createRoot(reloadedHost);
+    await act(async () => {
+      root?.render(createElement(ReloadedHarness));
+    });
+    await flush();
+    expect(reloadedHost.querySelector('[data-testid="note-ask-model"]')?.textContent).toContain(
+      "claude-alt",
+    );
+
+    const sendBtn = reloadedHost.querySelector('[data-testid="note-ask-send"]') as HTMLElement;
+    await act(async () => {
+      sendBtn.click();
+    });
+    await waitForTurns(2);
+    expect(run.runs[1]?.model).toBe("claude-alt");
+  });
+});

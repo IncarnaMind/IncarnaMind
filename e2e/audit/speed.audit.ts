@@ -731,7 +731,7 @@ test("B2 typing: a short Mind and a long one (~300 blocks, many Citations)", asy
   }
 });
 
-// Shorten applies at once now, so no changes wait for `proposals-count` to count (#2926).
+// Shorten applies at once now, so no changes wait for `changes-foot-position` to count (#2926).
 test.fixme("B2b typing with 500 changes from Edit with AI waiting in the Mind (#93)", async () => {
   test.setTimeout(10 * 60_000);
   const dataDir = tempDir("data");
@@ -788,7 +788,7 @@ test.fixme("B2b typing with 500 changes from Edit with AI waiting in the Mind (#
       });
       await window.keyboard.up("Shift");
       await click(window, window.getByTestId("selection-action-shorten"));
-      await expect(window.getByTestId("proposals-count")).toHaveText(`${count} changes waiting`, {
+      await expect(window.getByTestId("changes-foot-position")).toContainText(`of ${count}`, {
         timeout: 60_000,
       });
     }

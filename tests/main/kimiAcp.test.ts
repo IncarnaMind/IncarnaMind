@@ -900,7 +900,7 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
       maxBytes: 1024 * 1024,
       stallMs: 10_000,
     });
-    expect(quotaEnd).toEqual({ kind: "failed", reason: "plan-limit" });
+    expect(quotaEnd).toEqual({ kind: "failed", reason: "plan-limit", limit: { kind: "key" } });
 
     // Generic "login service unavailable" stays `service` rather than misdirecting as `signed-out`.
     const loginOutageCli = await writeFakeCli(
