@@ -2227,4 +2227,140 @@ if (args[0] === "acp") {
       await ownAi.closeWarm?.();
     }
   });
+
+  // protects=a stale result from an earlier prompt arriving during Claude Stop grace does not settle the interrupted follow-up turn or leave the process/MCP lease reusable; fails_when=saving the earlier prompt's result on interrupt receipt marks the warm process idle and reuses PID 1 on the next turn
+  it("retires the warm Claude process and lease when only a stale earlier result arrives during Stop grace", async () => {
+    const dataDir = await createTempDataFolder();
+    const home = await createTempDataFolder();
+    const applications = await createTempDataFolder();
+    const commands = await createTempDataFolder();
+    const tempDir = await createTempDataFolder();
+    const shim = await buildAgentShim();
+    const logFile = join(tempDir, "claude-stale-result.ndjson");
+    const p2TakenFile = join(tempDir, "claude-p2-taken");
+
+    const fakeClaude = join(commands, "fake-claude-stale-result.mjs");
+    await writeFile(
+      fakeClaude,
+      `#!${process.execPath}
+import { appendFileSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const args = process.argv.slice(2);
+const log = (o) => appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ pid: process.pid, ...o }) + "\\n");
+if (args.includes("--version")) { console.log("2.1.332 (Claude Code)"); process.exit(0); }
+if (args[0] === "auth" && args[1] === "status") { console.log("ok"); process.exit(0); }
+log({ event: "spawn" });
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+let initialized = false;
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.type === "control_request") {
+    const sub = msg.request?.subtype;
+    if (sub === "initialize") {
+      send({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: { hooks_applied: true, hook_on_failure_supported: true, current_permission_mode: "default", capabilities: ["interrupt_cancel_queued_v1"] } } });
+    } else if (sub === "get_settings") {
+      send({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: { effective: {} } } });
+    } else if (sub === "interrupt") {
+      log({ event: "interrupt" });
+      // Emit ONLY Prompt 1's stale result before the interrupt receipt; Prompt 2's interrupted turn never finishes within grace.
+      send({ type: "result", subtype: "success", is_error: false, result: "Stale P1 result" });
+      send({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: { still_queued: [], cancelled: [] } } });
+    }
+  } else if (msg.type === "user") {
+    const text = msg.message?.content ?? "";
+    if (!initialized) {
+      initialized = true;
+      send({ type: "system", subtype: "init", session_id: "sess-stale-1", model: "claude-sonnet-5-5", permissionMode: "default", tools: [], mcp_servers: [{ name: "incarnamind", status: "connected" }] });
+    }
+    send({ type: "user", isReplay: true, message: msg.message });
+    if (text.includes("HOLD_P1")) {
+      send({ type: "assistant", message: { content: [{ type: "text", text: "P1 working..." }] } });
+    } else if (text.includes("ACTIVE_P2")) {
+      writeFileSync(${JSON.stringify(p2TakenFile)}, "1");
+    } else {
+      send({ type: "assistant", message: { content: [{ type: "text", text: "FreshPID=" + process.pid }] } });
+      send({ type: "result", subtype: "success", is_error: false, result: "FreshPID=" + process.pid });
+    }
+  }
+});
+`,
+    );
+    await chmod(fakeClaude, 0o755);
+
+    const ownAi = createOwnAi({
+      command: fakeClaude,
+      conversations: join(dataDir, "conversations"),
+      warmIdleMs: 10_000,
+      stopGraceMs: 250,
+    });
+    const core = startCore(dataDir, {
+      paths: { dataDir, home, documents: join(dataDir, "Documents"), tempDir },
+      ownAi,
+      agents: {
+        ...(await agentsAdapter(dataDir)),
+        shimScript: shim,
+        applications: [applications],
+        commandFolders: async () => [commands],
+        openLink: async () => undefined,
+      },
+    });
+    try {
+      const harbour = await core.createLibraryGroup({ name: "Harbour", description: "" });
+      const noteA = await core.createMind({ title: "Note A", folderId: harbour.id });
+      await core.setOwnAiProgram("claude-code", true);
+      const events: NoteTurnEvent[] = [];
+      core.on("agents.noteTurn", (event) => {
+        if (event.state !== "working") events.push(event);
+      });
+      const readLog = async () =>
+        (await readFile(logFile, "utf8").catch(() => ""))
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line) as { pid: number; event: string });
+
+      const t1 = await core.askInNote({ mindId: noteA.id, words: "HOLD_P1" });
+      expect(t1.kind).toBe("started");
+      if (t1.kind !== "started") throw new Error("Expected started");
+      await expect.poll(async () => (await readLog()).some((e) => e.event === "spawn")).toBe(true);
+
+      // Send P2 into the live process so Claude replays it as active while P1's result is still pending.
+      const p2 = await core.askInNote({
+        mindId: noteA.id,
+        conversationId: t1.conversationId,
+        words: "ACTIVE_P2",
+      });
+      expect(p2.kind).toBe("sent");
+      if (p2.kind !== "sent") throw new Error("Expected sent");
+      await core.sendNowInNote(t1.conversationId, p2.turnId);
+      await expect
+        .poll(async () => (await readFile(p2TakenFile, "utf8").catch(() => "")) === "1")
+        .toBe(true);
+
+      await core.stopInNote(t1.conversationId);
+      await expect
+        .poll(() => events.some((e) => e.state === "stopped"), { timeout: 10_000 })
+        .toBe(true);
+
+      // Next turn MUST spawn a fresh Claude PID (PID 1 was retired because only stale P1's result arrived).
+      const tNext = await core.askInNote({
+        mindId: noteA.id,
+        conversationId: t1.conversationId,
+        words: "After stale result stop",
+      });
+      expect(tNext.kind).toBe("started");
+      if (tNext.kind !== "started") throw new Error("Expected started");
+      await expect
+        .poll(() => events.find((e) => e.turnId === tNext.turnId)?.state, { timeout: 10_000 })
+        .toBe("landed");
+
+      const spawns = (await readLog()).filter((e) => e.event === "spawn");
+      expect(spawns).toHaveLength(2);
+      expect(spawns[1]?.pid).not.toBe(spawns[0]?.pid);
+    } finally {
+      core.close();
+      await ownAi.closeWarm?.();
+    }
+  });
 });

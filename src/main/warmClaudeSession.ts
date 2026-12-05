@@ -281,6 +281,8 @@ export function createWarmClaudePool(
     const held: { id: string; prompt: OwnAiPrompt }[] = [];
     const untaken: string[] = [];
     let promptTaken = false;
+    let promptsWritten = 0;
+    let promptResultsReceived = 0;
     let gracefullyStopping = false;
     const send = (id: string, prompt: OwnAiPrompt) => {
       if (gracefullyStopping || request.signal.aborted) return;
@@ -288,6 +290,7 @@ export function createWarmClaudePool(
         held.push({ id, prompt });
         return;
       }
+      promptsWritten += 1;
       writeLine(input, claudeUserMessage(resolveOwnAiPrompt(prompt)));
       untaken.push(id);
     };
@@ -352,6 +355,7 @@ export function createWarmClaudePool(
       }
       prompted = true;
       attachModeListener(stdin);
+      promptsWritten += 1;
       writeLine(
         stdin,
         claudeUserMessage(request.deliverPrompt ? request.deliverPrompt() : request.prompt),
@@ -372,6 +376,7 @@ export function createWarmClaudePool(
       }
       prompted = true;
       attachModeListener(stdin);
+      promptsWritten += 1;
       writeLine(
         stdin,
         claudeUserMessage(request.deliverPrompt ? request.deliverPrompt() : request.prompt),
@@ -382,9 +387,10 @@ export function createWarmClaudePool(
     let reusable = true;
     const hardStop = new AbortController();
     let gracefullyStopped = false;
-    let hadUntakenOnStop = false;
+    let untakenCountOnStop = 0;
     let interruptConfirmed = false;
-    let pendingStopResult: Record<string, unknown> | null = null;
+    let expectedPromptResults: number | null = null;
+    let lastStopResult: Record<string, unknown> | null = null;
     let interruptRequestId: string | null = null;
     let stopGraceTimer: ReturnType<typeof setTimeout> | undefined;
     const clearStopGrace = () => {
@@ -397,15 +403,16 @@ export function createWarmClaudePool(
       request.signal.reason ?? new DOMException("The request was stopped.", "AbortError");
     const onRequestAbort = () => {
       const isUserStop = request.stopSignal ? request.stopSignal.aborted : true;
-      hadUntakenOnStop = untaken.length > 0;
+      untakenCountOnStop = untaken.length;
       if (
         !isUserStop ||
         !prompted ||
+        !promptTaken ||
         !input ||
         background.running() ||
         !entry.proc.alive() ||
         gracefullyStopping ||
-        (hadUntakenOnStop && !entry.supportsCancelQueued)
+        (untakenCountOnStop > 0 && !entry.supportsCancelQueued)
       ) {
         hardStop.abort(abortReason());
         return;
@@ -495,19 +502,38 @@ export function createWarmClaudePool(
             ) {
               const resp = object(control.response);
               const stillQueued = Array.isArray(resp.still_queued) ? resp.still_queued : null;
+              const cancelledQueued = Array.isArray(resp.cancelled) ? resp.cancelled : null;
               const hasStillQueued = stillQueued !== null && stillQueued.length > 0;
-              const queueUnconfirmed = hadUntakenOnStop && stillQueued === null;
-              if (control.subtype !== "success" || hasStillQueued || queueUnconfirmed) {
+              const queueUnconfirmed =
+                untakenCountOnStop > 0 && (stillQueued === null || cancelledQueued === null);
+              const cancelledCount = cancelledQueued?.length ?? 0;
+              const expected = promptsWritten - cancelledCount;
+              if (
+                control.subtype !== "success" ||
+                hasStillQueued ||
+                queueUnconfirmed ||
+                cancelledCount > untakenCountOnStop ||
+                expected < 0 ||
+                promptResultsReceived > expected
+              ) {
                 reusable = false;
                 clearStopGrace();
                 hardStop.abort(abortReason());
                 return undefined;
               }
               interruptConfirmed = true;
-              if (pendingStopResult !== null) {
+              expectedPromptResults = expected;
+              if (promptResultsReceived === expected) {
                 clearStopGrace();
                 gracefullyStopped = true;
-                return pendingStopResult;
+                return (
+                  lastStopResult ?? {
+                    type: "result",
+                    subtype: "error_during_execution",
+                    is_error: true,
+                    result: "",
+                  }
+                );
               }
               return undefined;
             }
@@ -655,17 +681,27 @@ export function createWarmClaudePool(
             settling = undefined;
           }
           if (msg.type === "result") {
+            const origin = object(msg.origin);
+            const isTaskNotification = origin.kind === "task-notification";
+            if (!isTaskNotification) promptResultsReceived += 1;
             if (gracefullyStopping) {
-              if (!interruptConfirmed) {
-                pendingStopResult = msg;
+              if (isTaskNotification) return undefined;
+              lastStopResult = msg;
+              if (!interruptConfirmed || expectedPromptResults === null) return undefined;
+              if (promptResultsReceived > expectedPromptResults) {
+                reusable = false;
+                clearStopGrace();
+                hardStop.abort(abortReason());
                 return undefined;
               }
-              clearStopGrace();
-              gracefullyStopped = true;
-              return msg;
+              if (promptResultsReceived === expectedPromptResults) {
+                clearStopGrace();
+                gracefullyStopped = true;
+                return msg;
+              }
+              return undefined;
             }
-            const origin = object(msg.origin);
-            if (!promptTaken && origin.kind === "task-notification") return undefined;
+            if (!promptTaken && isTaskNotification) return undefined;
             if (!promptTaken) {
               reusable = false;
               return msg;
