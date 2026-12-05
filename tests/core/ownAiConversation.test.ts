@@ -4116,6 +4116,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const { core, mindId, claude } = await written(counted);
     await core.revokeConsent("hosted-agents", `agent:${claude.pairing.id}`);
     expect(await core.noteModels(mindId)).toEqual({
+      pairingId: null,
       models: [],
       ran: null,
       mode: null,
@@ -4128,6 +4129,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const given = await written(counted);
     calls = 0;
     expect(await given.core.noteModels(given.mindId)).toEqual({
+      pairingId: null,
       models: [],
       ran: null,
       mode: null,
@@ -4139,6 +4141,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     await given.ended();
     expect(run.runs.at(-1)?.listModels).toBe(true);
     expect(await given.core.noteModels(given.mindId)).toEqual({
+      pairingId: given.claude.pairing.id,
       models: MODELS,
       ran: "claude-haiku-5-5",
       mode: null,
@@ -4146,6 +4149,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       refused: null,
     });
     expect(await given.core.noteModels(given.otherId)).toEqual({
+      pairingId: given.claude.pairing.id,
       models: MODELS,
       ran: null,
       mode: null,
@@ -4154,6 +4158,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     });
     await given.core.revokeConsent("hosted-agents", `agent:${given.claude.pairing.id}`);
     expect(await given.core.noteModels(given.mindId)).toEqual({
+      pairingId: null,
       models: [],
       ran: null,
       mode: null,

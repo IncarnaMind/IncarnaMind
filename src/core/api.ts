@@ -13945,8 +13945,22 @@ export type NoteTurnProblem =
  * "problem", one can't run now, with why.
  */
 export type NoteRequestStart =
-  | { kind: "started"; pairing: AgentPairing; conversationId: string; turnId: string }
-  | { kind: "sent"; pairing: AgentPairing; conversationId: string; turnId: string }
+  | {
+      kind: "started";
+      pairing: AgentPairing;
+      conversationId: string;
+      turnId: string;
+      /** Model override the core chose for this request, or null when running on the program's default. */
+      model?: string | null;
+    }
+  | {
+      kind: "sent";
+      pairing: AgentPairing;
+      conversationId: string;
+      turnId: string;
+      /** Model override the core chose for this queued request, or null when running on default. */
+      model?: string | null;
+    }
   /** A request about words selected, while one of the conversation's runs: it is not sent (#3765). */
   | { kind: "busy"; pairing: AgentPairing }
   | { kind: "link" }
@@ -14330,6 +14344,8 @@ export type NoteMode = (typeof NOTE_MODES)[number];
 
 /** The models a Note's conversation may run on, and the one its last run named (#3653). */
 export interface NoteModels {
+  /** The pairing the core selected for this Note or conversation, or null when none is available. */
+  pairingId?: string | null;
   models: NoteModel[];
   /** As the run named it, e.g. "claude-haiku-5-5"; null until a run in this conversation has. */
   ran: string | null;

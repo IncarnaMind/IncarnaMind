@@ -44,9 +44,11 @@ function fakeRunner() {
         request: Parameters<OwnAiRunner["run"]>[0],
       ) => Promise<Awaited<ReturnType<OwnAiRunner["run"]>>>)
     | null = null;
+  let onInstalled: ((client: OwnAiClient) => Promise<boolean>) | null = null;
   const adapter: OwnAiRunner = {
     choosesModes: (client) => client === "claude-code",
-    installed: async (client) => installedByClient.get(client) ?? true,
+    installed: async (client) =>
+      onInstalled ? onInstalled(client) : (installedByClient.get(client) ?? true),
     preflightFresh: async (client) => freshByClient.get(client) ?? true,
     status: async (client) => {
       if (!(installedByClient.get(client) ?? true)) return { kind: "missing" };
@@ -82,6 +84,9 @@ function fakeRunner() {
     },
     setOnRun: (fn: typeof onRun) => {
       onRun = fn;
+    },
+    setOnInstalled: (fn: typeof onInstalled) => {
+      onInstalled = fn;
     },
   };
 }
@@ -719,5 +724,28 @@ describe("tick to use, nothing installed, and optional external setup", () => {
     expect(asked.kind).toBe("started");
     await waitForTurns(1);
     expect(run.runs[0]?.client).toBe("kimi-code");
+  });
+
+  // protects=pressing Stop while an untargeted Note request is still discovering which program is installed cancels before the runner starts and ends as a stopped turn; fails_when=Stop is ignored during discovery and the runner launches and lands a reply
+  it("cancels an untargeted request stopped during program discovery with no runner call", async () => {
+    const { core, note, run, turns, waitForTurns } = await setupEnv();
+    await core.setOwnAiProgram("claude-code", true);
+    const gate = Promise.withResolvers<boolean>();
+    const entered = Promise.withResolvers<void>();
+    run.setOnInstalled(async () => {
+      entered.resolve();
+      return gate.promise;
+    });
+
+    const pendingAsk = core.askInNote({ mindId: note.id, words: "Stop during discovery" });
+    await entered.promise;
+    await core.stopInNote(note.id);
+    gate.resolve(true);
+
+    const started = await pendingAsk;
+    expect(started.kind).toBe("started");
+    await waitForTurns(1);
+    expect(turns.at(-1)?.state).toBe("stopped");
+    expect(run.runs).toHaveLength(0);
   });
 });

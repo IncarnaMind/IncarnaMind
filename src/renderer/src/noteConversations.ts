@@ -9,6 +9,10 @@ import { create } from "zustand";
 import type { NoteConversationSummary, NoteTurn, NoteTurnEvent } from "../../core/api";
 import { core } from "./core";
 
+/** Storage key for a chosen model: per conversation, or per pairing while blank. */
+export const noteModelKey = (conversationId: string | null, pairingId: string | null): string =>
+  conversationId ?? (pairingId ? `pairing:${pairingId}` : "");
+
 /** Display title of a conversation: user-chosen title, else its first request's words. */
 export const noteConversationTitle = (
   conversation: Pick<NoteConversationSummary, "title" | "firstRequest">,
@@ -93,7 +97,7 @@ export const useNoteColumns = create<{
    * first conversation started in another window, never after an explicit New conversation (#3937).
    */
   adoptFirstByPairing: Readonly<Record<string, true>>;
-  /** Chosen model per conversationId (or "" for a blank new conversation). */
+  /** Chosen model per conversationId (or `pairing:<id>` for a blank new conversation). */
   model: Readonly<Record<string, string>>;
   /** Unsent words in each Note's input, keyed by mindId (#3919). */
   draftByMind: Readonly<Record<string, string>>;

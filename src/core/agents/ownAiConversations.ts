@@ -694,6 +694,24 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     );
   const wasOffered = (client: OwnAiClient, model: string) =>
     previouslyOffered.get(client)?.has(model) === true;
+  const wasOfferedByAny = (model: string) => {
+    for (const seen of previouslyOffered.values()) {
+      if (seen.has(model)) return true;
+    }
+    return false;
+  };
+  const resolveRequestedModel = (
+    client: OwnAiClient,
+    requested: string | undefined,
+    allowOtherClientFallback: boolean,
+  ): string | undefined => {
+    if (requested === undefined) return undefined;
+    if (offers(client, requested)) return requested;
+    if (wasOffered(client, requested) || (allowOtherClientFallback && wasOfferedByAny(requested))) {
+      return undefined;
+    }
+    throw new InvalidInputError({ key: "error.agent.askRequest" });
+  };
   /**
    * The permission mode the User chose by the input, by conversation: it holds for that
    * conversation only and is written nowhere, the agent's settings least (#3765, #3731).
@@ -1364,9 +1382,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (options.lifetime.aborted || options.heldBack(pairing, targetMindId))
         return { kind: "link" };
       const targetClient = clientOf(pairing);
-      if (model !== undefined && (!targetClient || !offers(targetClient, model))) {
+      if (model !== undefined && !targetClient) {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       }
+      const queuedModel = targetClient
+        ? resolveRequestedModel(targetClient, model, pairingId === undefined)
+        : undefined;
       if (quote !== "" || selection !== null) return { kind: "busy", pairing };
       const turnId = options.newId();
       const at = options.now();
@@ -1388,7 +1409,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           mindId: targetMindId,
           words: request,
           pairing,
-          model,
+          model: queuedModel,
           ...(fixAsk && { fixAsk: true as const }),
           editors: new Set(),
         },
@@ -1397,7 +1418,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (asker !== null) askers.set(turnId, asker);
       toldHeld(conversationId);
       options.changed?.(conversationId);
-      return { kind: "sent", pairing, conversationId, turnId };
+      return { kind: "sent", pairing, conversationId, turnId, model: queuedModel ?? null };
     };
     const runOnMind = (id: string): Running | undefined => {
       for (const each of running.values()) {
@@ -1464,32 +1485,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const existing =
       typeof requestedConversation === "string" ? conversationById(requestedConversation) : null;
     const askable = options.askable(mindId);
-    let verifiedInstalled: boolean | null = null;
-    let verifiedFresh = false;
-    let pairing: AgentPairing | undefined;
-    if (existing) {
-      pairing = askable.find(
-        (each) =>
-          each.id === existing.pairing_id &&
-          (pairingId === undefined || each.id === pairingId) &&
-          canRun(each),
-      );
-    } else if (pairingId !== undefined) {
-      pairing = askable.find((each) => each.id === pairingId && canRun(each));
-    } else {
-      const picked = await pickDefaultPairing(askable);
-      if (picked) {
-        pairing = picked.pairing;
-        verifiedInstalled = true;
-        verifiedFresh = picked.verifiedFresh;
-      } else {
-        pairing = hostedCandidates(askable)[0];
-        if (pairing) verifiedInstalled = false;
-      }
-    }
-    const client = pairing && clientOf(pairing);
-    if (!runner || !pairing || !client) return { kind: "link" };
-
     const checkKeys =
       existing?.id && existing.id !== mindId ? [existing.id, mindId] : [existing?.id ?? mindId];
     const stopped = new AbortController();
@@ -1497,10 +1492,39 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const set = checking.get(key) ?? new Set<AbortController>();
       checking.set(key, set.add(stopped));
     }
-    let status: OwnAiStatus;
+    let verifiedInstalled: boolean | null = null;
+    let verifiedFresh = false;
+    let pairing: AgentPairing | undefined;
+    let client: OwnAiClient | null = null;
+    let effectiveModel: string | undefined;
+    let status: OwnAiStatus = { kind: "ready" };
     let reachable = true;
     let wasWarm = false;
+    const allowForeignFallback = !existing && pairingId === undefined;
     try {
+      if (existing) {
+        pairing = askable.find(
+          (each) =>
+            each.id === existing.pairing_id &&
+            (pairingId === undefined || each.id === pairingId) &&
+            canRun(each),
+        );
+      } else if (pairingId !== undefined) {
+        pairing = askable.find((each) => each.id === pairingId && canRun(each));
+      } else {
+        const picked = await pickDefaultPairing(askable);
+        if (picked) {
+          pairing = picked.pairing;
+          verifiedInstalled = true;
+          verifiedFresh = picked.verifiedFresh;
+        } else {
+          pairing = hostedCandidates(askable)[0];
+          if (pairing) verifiedInstalled = false;
+        }
+      }
+      client = pairing ? clientOf(pairing) : null;
+      if (!runner || !pairing || !client) return { kind: "link" };
+
       // Nothing of the User's agent is started, its `--version` included, before the consent.
       if (!preflightReady.has(client)) {
         if (
@@ -1511,12 +1535,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             ? { kind: "problem", pairing, problem: "missing" }
             : { kind: "link" };
         }
-        if (model !== undefined && !offers(client, model) && !wasOffered(client, model)) {
-          throw new InvalidInputError({ key: "error.agent.askRequest" });
-        }
+        effectiveModel = resolveRequestedModel(client, model, allowForeignFallback);
         if (!(await options.consented(pairing))) return { kind: "link" };
-        status = await runner.status(client);
-        if (status.kind === "ready") {
+        status = stopped.signal.aborted ? { kind: "ready" } : await runner.status(client);
+        if (!stopped.signal.aborted && status.kind === "ready") {
           preflightReady.add(client);
           everWarm.add(client);
         }
@@ -1529,31 +1551,25 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             if (!(await runner.installed(client))) {
               return { kind: "problem", pairing, problem: "missing" };
             }
-            if (model !== undefined && !offers(client, model) && !wasOffered(client, model)) {
-              throw new InvalidInputError({ key: "error.agent.askRequest" });
-            }
+            effectiveModel = resolveRequestedModel(client, model, allowForeignFallback);
             if (!(await options.consented(pairing))) return { kind: "link" };
-            status = await runner.status(client);
-            if (status.kind === "ready") {
+            status = stopped.signal.aborted ? { kind: "ready" } : await runner.status(client);
+            if (!stopped.signal.aborted && status.kind === "ready") {
               preflightReady.add(client);
               everWarm.add(client);
             }
           } else {
-            if (model !== undefined && !offers(client, model) && !wasOffered(client, model)) {
-              throw new InvalidInputError({ key: "error.agent.askRequest" });
-            }
+            effectiveModel = resolveRequestedModel(client, model, allowForeignFallback);
             if (!(await options.consented(pairing))) return { kind: "link" };
             status = { kind: "ready" };
           }
         } else {
-          if (model !== undefined && !offers(client, model) && !wasOffered(client, model)) {
-            throw new InvalidInputError({ key: "error.agent.askRequest" });
-          }
+          effectiveModel = resolveRequestedModel(client, model, allowForeignFallback);
           if (!(await options.consented(pairing))) return { kind: "link" };
           status = { kind: "ready" };
         }
       }
-      if (status.kind === "ready" && options.ensureReachable) {
+      if (!stopped.signal.aborted && status.kind === "ready" && options.ensureReachable) {
         try {
           await options.ensureReachable();
         } catch (error) {
@@ -1575,6 +1591,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (set?.size === 0) checking.delete(key);
       }
     }
+    if (!pairing || !client) return { kind: "link" };
     if (status.kind === "missing") {
       return everWarm.has(client) || wasWarm || options.isTickedOnly?.(pairing)
         ? { kind: "problem", pairing, problem: "missing" }
@@ -1642,8 +1659,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     });
     const asker = askedIn();
     if (asker !== null) askers.set(turnId, asker);
-    const effectiveModel = model !== undefined && offers(client, model) ? model : undefined;
-    const run = begin({
+    begin({
       mindId,
       pairing,
       turnId,
@@ -1654,10 +1670,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       selection,
       model: effectiveModel,
       ...(fixAsk && { fixAsk: true as const }),
+      ...(stopped.signal.aborted && { aborted: true as const }),
     });
-    if (stopped.signal.aborted) run.stop.abort();
     options.changed?.(conversation.id);
-    return { kind: "started", pairing, conversationId: conversation.id, turnId };
+    return {
+      kind: "started",
+      pairing,
+      conversationId: conversation.id,
+      turnId,
+      model: effectiveModel ?? null,
+    };
   }
 
   /** Runs the conversation for a request recorded as working. */
@@ -1672,9 +1694,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     selection: SelectedInBlock[] | null;
     model: string | undefined;
     fixAsk?: true;
+    aborted?: true;
   }): Running {
     const { mindId, pairing, conversation } = first;
     const stop = new AbortController();
+    if (first.aborted) stop.abort();
     const startedAt = options.now();
     let initialTracked = options.usageEnabled?.() ?? true;
     const live: Live = {
@@ -2956,6 +2980,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       };
     };
     const runOnce = (resume: boolean, sid: string) => {
+      if (signal.aborted) {
+        return Promise.resolve({ kind: "failed" as const, reason: "other" as const });
+      }
       const meeting = options.liveMeeting?.(mindId) ?? null;
       const folderParts = options.noteFolderParts?.(pairing.id, mindId) ?? null;
       notePromptDisclosures(conversation.id, meeting, folderParts);
@@ -3608,6 +3635,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       mindId: string,
       conversationId?: string | null,
     ): Promise<{
+      pairingId: string | null;
       models: readonly OwnAiModel[];
       ran: string | null;
       mode: string | null;
@@ -3615,7 +3643,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       refused: string | null;
     }> {
       if (listed.size === 0) {
-        return { models: [], ran: null, mode: null, chosen: false, refused: null };
+        return { pairingId: null, models: [], ran: null, mode: null, chosen: false, refused: null };
       }
       const existing = typeof conversationId === "string" ? conversationById(conversationId) : null;
       const run = typeof conversationId === "string" ? running.get(conversationId) : undefined;
@@ -3635,12 +3663,20 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       const models = client ? listed.get(client) : undefined;
       if (!models || !pairing || !client || options.heldBack(pairing, mindId))
-        return { models: [], ran: null, mode: null, chosen: false, refused: null };
+        return {
+          pairingId: null,
+          models: [],
+          ran: null,
+          mode: null,
+          chosen: false,
+          refused: null,
+        };
       // An agent whose modes the input doesn't choose (#3765) has a picker of models alone.
       const picks = options.runner?.choosesModes(client) === true;
       if (conversationId === null) {
         const pending = picks ? pendingModes.get(pairing.id) : undefined;
         return {
+          pairingId: pairing.id,
           models,
           ran: null,
           mode: picks ? (pending ?? lastOwnMode.get(pairing.id) ?? null) : null,
@@ -3660,6 +3696,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         (targetId ? ownModes.get(targetId) : undefined) ??
         lastOwnMode.get(pairing.id);
       return {
+        pairingId: pairing.id,
         models,
         ran: (targetId && ranOn.get(targetId)) ?? null,
         mode: picks ? (chosen ?? own ?? null) : null,

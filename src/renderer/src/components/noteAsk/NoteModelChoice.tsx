@@ -3,7 +3,13 @@ import type { NoteModel } from "../../../../core/api";
 import { core } from "../../core";
 import { useT } from "../../i18n";
 import { modelDescriptionOf } from "../../opencodeHosted";
-import { useNoteAsks, useNoteColumns, useNoteTrails } from "../../ownAiInNote";
+import {
+  noteModelKey,
+  useBackgroundAgent,
+  useNoteAsks,
+  useNoteColumns,
+  useNoteTrails,
+} from "../../ownAiInNote";
 import { useAppStore } from "../../store";
 import { CheckLineIcon, ChevronRightLineIcon } from "../icons";
 import { menuClass } from "../ui";
@@ -26,10 +32,13 @@ export function NoteModelChoice({
   busy: boolean;
 }) {
   const t = useT();
-  const modelKey = conversationId ?? "";
-  const [models, setModels] = useState<readonly NoteModel[]>([]);
-  // The model this conversation last ran on, as the core holds it for every window.
-  const [ran, setRan] = useState<string | null>(null);
+  const activePairingId = useBackgroundAgent(mindId)?.id ?? null;
+  const [resolved, setResolved] = useState<{
+    pairingId: string | null;
+    models: readonly NoteModel[];
+    ran: string | null;
+  }>({ pairingId: null, models: [], ran: null });
+  const modelKey = noteModelKey(conversationId, resolved.pairingId ?? activePairingId);
   const chosen = useNoteColumns((state) => state.model[modelKey]);
   const menu = usePopoverMenu({ align: "end", side: "above" });
   // A run hears the list before it names its model, so each run that names one, and each that
@@ -40,25 +49,27 @@ export function NoteModelChoice({
   const ended = useNoteAsks((state) =>
     conversationId !== null ? state.byConversation[conversationId]?.state !== "working" : true,
   );
-  // biome-ignore lint/correctness/useExhaustiveDependencies: read again as each run names its model and as it ends.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read again as each run names its model, as it ends, and when the active pairing changes.
   useEffect(() => {
     let current = true;
-    core.noteModels(mindId, conversationId).then(({ models: listed, ran: last }) => {
+    core.noteModels(mindId, conversationId).then(({ pairingId, models: listed, ran: last }) => {
       if (!current) return;
-      setModels(listed);
-      setRan(last);
+      const effectivePairing = pairingId ?? activePairingId;
+      setResolved({ pairingId: effectivePairing, models: listed, ran: last });
+      const key = noteModelKey(conversationId, effectivePairing);
       const { model } = useNoteColumns.getState();
-      const kept = model[modelKey];
+      const kept = model[key];
       // A model no longer offered isn't sent: the agent's own default answers instead.
       if (kept !== undefined && !listed.some((each) => each.value === kept)) {
-        const { [modelKey]: _gone, ...rest } = model;
+        const { [key]: _gone, ...rest } = model;
         useNoteColumns.setState({ model: rest });
       }
     }, useAppStore.getState().reportError);
     return () => {
       current = false;
     };
-  }, [mindId, conversationId, modelKey, runsNamed, ended]);
+  }, [mindId, conversationId, activePairingId, runsNamed, ended]);
+  const { models, ran } = resolved;
   if (models.length === 0) return null;
   // With none chosen, the model that last ran here, and none until one has: the User's own setting
   // may name another than the list's first, which is the agent's general default.
