@@ -60,8 +60,15 @@ async function modelServer(mode: "failing" | "holding" | "serving") {
       response.end(body);
       return;
     }
-    response.write(body.subarray(0, FIRST_PART - from));
-    held.push(() => response.end(body.subarray(FIRST_PART - from)));
+    let sent = FIRST_PART - from;
+    response.write(body.subarray(0, sent));
+    // A byte now and then, as a slow connection gives: the core moves on from a download that
+    // sends nothing for 25 seconds, and the percentage stays at 40.
+    const trickle = setInterval(() => response.write(body.subarray(sent, ++sent)), 8_000);
+    held.push(() => {
+      clearInterval(trickle);
+      response.end(body.subarray(sent));
+    });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
@@ -76,6 +83,7 @@ async function modelServer(mode: "failing" | "holding" | "serving") {
       for (const each of held.splice(0)) each();
     },
     close: () => {
+      for (const each of held.splice(0)) each();
       server.closeAllConnections();
       return new Promise<void>((resolve) => server.close(() => resolve()));
     },

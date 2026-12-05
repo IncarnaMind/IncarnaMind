@@ -114,10 +114,11 @@ export function SpeechModelSetting() {
   const t = useT();
   const here = useAppStore(transcribesHere);
   const read = useSpeechModel(here);
-  const target = useSettingsTarget<HTMLDivElement>(["speech-model"], true, () =>
+  const drawn = here && read.state !== "loading" && !(read.state === "ready" && !read.data);
+  const target = useSettingsTarget<HTMLDivElement>(["speech-model"], drawn, () =>
     target.current?.focus(),
   );
-  if (!here || (read.state === "ready" && read.data === null)) return null;
+  if (!drawn) return null;
   return (
     <SettingsRow
       ref={target}
