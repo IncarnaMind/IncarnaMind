@@ -887,7 +887,14 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           if (gracefullyStopping) {
             clearStopGrace();
             gracefullyStopped = true;
-            if (warm && !helpers.isLive() && going.size === 0) {
+            const stopReason = text(object(message.result).stopReason);
+            if (
+              warm &&
+              message.error === undefined &&
+              (stopReason === "cancelled" || stopReason === "end_turn") &&
+              !helpers.isLive() &&
+              going.size === 0
+            ) {
               warm.lastTurnGracefulStop = true;
             }
             return { kind: "failed", reason: "other" };
@@ -948,6 +955,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     };
 
     const send = (id: string, prompt: OwnAiPrompt) => {
+      if (gracefullyStopping || run.signal.aborted) return;
       if (!turning && helpers.isLive() && rpc && sessionId !== null && !run.signal.aborted) {
         const parts = joinedParts();
         progress?.({
@@ -1711,8 +1719,6 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       }
       gracefullyStopping = true;
       queued.length = 0;
-      for (const waiting of questions.values()) waiting.abort();
-      questions.clear();
       cancelSession();
       stopGraceTimer = setTimeout(() => {
         stopGraceTimer = undefined;

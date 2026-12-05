@@ -48,6 +48,7 @@ export interface CodexSharedServerPool {
     request: CodexConversation & { leaseKey: string; conversationKey: string },
   ): Promise<OwnAiEnd>;
   hasWarm(path: string, leaseKey: string): boolean;
+  hasWarmLease(leaseKey: string): boolean;
   close(conversationKey?: string, options?: { idleOnly?: boolean }): Promise<void>;
   size(): number;
 }
@@ -261,6 +262,14 @@ export function createCodexSharedServerPool(
     hasWarm(path: string, leaseKey: string) {
       const entry = servers.get(`${path}\u0000${leaseKey}`);
       return entry?.handle.proc.alive() ?? false;
+    },
+
+    hasWarmLease(leaseKey: string) {
+      const suffix = `\u0000${leaseKey}`;
+      for (const entry of servers.values()) {
+        if (entry.key.endsWith(suffix) && !entry.busy && entry.handle.proc.alive()) return true;
+      }
+      return false;
     },
 
     async close(conversationKey?: string, closeOptions?: { idleOnly?: boolean }) {

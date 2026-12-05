@@ -103,6 +103,7 @@ export interface AcpSharedServerPool {
     conversationKey?: string,
     options?: { idleOnly?: boolean },
   ): Promise<void>;
+  hasWarmLease(client: AcpPoolClient, leaseKey: string): boolean;
   size(client?: AcpPoolClient): number;
 }
 
@@ -649,6 +650,21 @@ export function createAcpSharedServerPool(
         );
         await Promise.all(residual.map((entry) => closeEntry(entry)));
       }
+    },
+
+    hasWarmLease(client: AcpPoolClient, leaseKey: string) {
+      const suffix = `\u0000${leaseKey}`;
+      for (const entry of servers.values()) {
+        if (
+          entry.client === client &&
+          entry.key.endsWith(suffix) &&
+          !entry.busy &&
+          entry.handle.proc.alive()
+        ) {
+          return true;
+        }
+      }
+      return false;
     },
 
     size(client?: AcpPoolClient) {

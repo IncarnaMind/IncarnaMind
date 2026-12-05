@@ -384,6 +384,11 @@ export function createOwnAiWhenPlaced(
         unplaced?.closeWarm?.(client, conversationKey),
       ]);
     },
+    hasWarm: (client, conversationKey, leaseKey) =>
+      Boolean(
+        placed?.hasWarm?.(client, conversationKey, leaseKey) ||
+          unplaced?.hasWarm?.(client, conversationKey, leaseKey),
+      ),
     sealedCheckBlocked: (client) => any().sealedCheckBlocked?.(client) ?? Promise.resolve(null),
     async run(request) {
       if (!request.conversation) return any().run(request);
@@ -1590,6 +1595,13 @@ export function createOwnAi({
     invalidatePreflight: invalidateClient,
 
     closeWarm: closeWarmPools,
+
+    hasWarm: (client, conversationKey, leaseKey) => {
+      if (client === "claude-code") return warmClaude.hasWarm(conversationKey, leaseKey);
+      if (client === "codex") return codexPool.hasWarmLease(leaseKey);
+      if (client === "opencode") return acpPool.hasWarmLease("opencode", leaseKey);
+      return false;
+    },
 
     async preflightFresh(client) {
       const snap = await syncClientSnapshot(client);

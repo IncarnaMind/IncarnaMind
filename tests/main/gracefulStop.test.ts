@@ -25,7 +25,7 @@ interface StopLogEvent {
   pid: number;
   method?: string;
   subtype?: string;
-  cancelQueued?: boolean;
+  cancel_queued?: boolean;
   threadId?: string;
   turnId?: string;
   sessionId?: string;
@@ -125,7 +125,9 @@ describe("protocol-native graceful Stop on warm Note sessions", () => {
           log({
             event: "control",
             subtype,
-            ...(msg.request?.cancelQueued !== undefined && { cancelQueued: msg.request.cancelQueued }),
+            ...(msg.request?.cancel_queued !== undefined && {
+              cancel_queued: msg.request.cancel_queued,
+            }),
           });
           if (subtype === "initialize") {
             send({
@@ -151,7 +153,7 @@ describe("protocol-native graceful Stop on warm Note sessions", () => {
               clearTimeout(activeTimer);
               activeTimer = null;
             }
-            send({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: {} } });
+            send({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: { still_queued: [] } } });
             send({ type: "result", subtype: "error_during_execution", is_error: true, result: "" });
           } else {
             send({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: {} } });
@@ -392,7 +394,7 @@ describe("protocol-native graceful Stop on warm Note sessions", () => {
         (e) => e.event === "control" && e.subtype === "interrupt",
       );
       expect(interrupts).toHaveLength(1);
-      expect(interrupts[0]?.cancelQueued).toBe(true);
+      expect(interrupts[0]?.cancel_queued).toBe(true);
 
       // Next prompt reuses the SAME warm Claude Code PID with 0 respawns!
       const followUp = await runner.run({

@@ -58,6 +58,7 @@ export interface WarmClaudeTurnRequest extends Omit<ClaudeCodeTurn, "scratch" | 
 
 interface WarmClaudeEntry {
   conversationKey: string;
+  leaseKey: string;
   fingerprint: string;
   scratch: string;
   proc: PersistentJsonProcess;
@@ -81,6 +82,7 @@ interface PendingClaudeStart {
 
 export interface WarmClaudePool {
   run(request: WarmClaudeTurnRequest): Promise<Record<string, unknown>>;
+  hasWarm(conversationKey: string, leaseKey: string): boolean;
   close(conversationKey?: string, options?: { idleOnly?: boolean }): Promise<void>;
   size(): number;
 }
@@ -237,6 +239,7 @@ export function createWarmClaudePool(
       const startedWithExplicitMode = request.own.modes?.start !== undefined;
       const entry: WarmClaudeEntry = {
         conversationKey: request.conversationKey,
+        leaseKey: request.leaseKey,
         fingerprint,
         scratch,
         proc,
@@ -278,7 +281,9 @@ export function createWarmClaudePool(
     const held: { id: string; prompt: OwnAiPrompt }[] = [];
     const untaken: string[] = [];
     let promptTaken = false;
+    let gracefullyStopping = false;
     const send = (id: string, prompt: OwnAiPrompt) => {
+      if (gracefullyStopping || request.signal.aborted) return;
       if (!prompted || !input) {
         held.push({ id, prompt });
         return;
@@ -376,8 +381,10 @@ export function createWarmClaudePool(
 
     let reusable = true;
     const hardStop = new AbortController();
-    let gracefullyStopping = false;
     let gracefullyStopped = false;
+    let hadUntakenOnStop = false;
+    let interruptConfirmed = false;
+    let pendingStopResult: Record<string, unknown> | null = null;
     let interruptRequestId: string | null = null;
     let stopGraceTimer: ReturnType<typeof setTimeout> | undefined;
     const clearStopGrace = () => {
@@ -390,13 +397,15 @@ export function createWarmClaudePool(
       request.signal.reason ?? new DOMException("The request was stopped.", "AbortError");
     const onRequestAbort = () => {
       const isUserStop = request.stopSignal ? request.stopSignal.aborted : true;
+      hadUntakenOnStop = untaken.length > 0;
       if (
         !isUserStop ||
         !prompted ||
         !input ||
         background.running() ||
         !entry.proc.alive() ||
-        gracefullyStopping
+        gracefullyStopping ||
+        (hadUntakenOnStop && !entry.supportsCancelQueued)
       ) {
         hardStop.abort(abortReason());
         return;
@@ -413,7 +422,7 @@ export function createWarmClaudePool(
         request_id: reqId,
         request: {
           subtype: "interrupt",
-          ...(entry.supportsCancelQueued && { cancelQueued: true }),
+          ...(entry.supportsCancelQueued && { cancel_queued: true }),
         },
       });
       stopGraceTimer = setTimeout(() => {
@@ -484,9 +493,21 @@ export function createWarmClaudePool(
               interruptRequestId !== null &&
               control.request_id === interruptRequestId
             ) {
-              if (control.subtype === "error") {
+              const resp = object(control.response);
+              const stillQueued = Array.isArray(resp.still_queued) ? resp.still_queued : null;
+              const hasStillQueued = stillQueued !== null && stillQueued.length > 0;
+              const queueUnconfirmed = hadUntakenOnStop && stillQueued === null;
+              if (control.subtype !== "success" || hasStillQueued || queueUnconfirmed) {
+                reusable = false;
                 clearStopGrace();
                 hardStop.abort(abortReason());
+                return undefined;
+              }
+              interruptConfirmed = true;
+              if (pendingStopResult !== null) {
+                clearStopGrace();
+                gracefullyStopped = true;
+                return pendingStopResult;
               }
               return undefined;
             }
@@ -635,6 +656,10 @@ export function createWarmClaudePool(
           }
           if (msg.type === "result") {
             if (gracefullyStopping) {
+              if (!interruptConfirmed) {
+                pendingStopResult = msg;
+                return undefined;
+              }
               clearStopGrace();
               gracefullyStopped = true;
               return msg;
@@ -793,6 +818,13 @@ export function createWarmClaudePool(
         throw new Error("Claude Code launch was closed before starting.");
       }
       return runOnEntry(fresh, request, false);
+    },
+
+    hasWarm(conversationKey: string, leaseKey: string) {
+      const entry = sessions.get(conversationKey);
+      return (
+        entry !== undefined && !entry.busy && entry.proc.alive() && entry.leaseKey === leaseKey
+      );
     },
 
     async close(conversationKey?: string, closeOptions?: { idleOnly?: boolean }) {

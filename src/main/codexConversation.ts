@@ -358,11 +358,12 @@ export async function runCodexConversation(
   };
   /** Steers what waits into the turn going, oldest first, once there is one to steer into. */
   const flush = () => {
-    if (!rpc || threadId === null || turnId === null || !turning) return;
+    if (!rpc || threadId === null || turnId === null || !turning || run.signal.aborted) return;
     for (const { id, prompt } of queued.splice(0)) steer(id, prompt);
   };
   // One line for every request sent meanwhile: a later one never goes ahead of one still waiting.
   const send = (id: string, prompt: OwnAiPrompt) => {
+    if (run.signal.aborted) return;
     knownSent.add(id);
     queued.push({ id, prompt });
     flush();
@@ -707,6 +708,8 @@ export async function runCodexConversation(
       threadId === null ||
       turnId === null ||
       !turning ||
+      openSubagents.size > 0 ||
+      openCommands.size > 0 ||
       !warm.proc.alive() ||
       gracefullyStopping
     ) {
@@ -726,12 +729,6 @@ export async function runCodexConversation(
     rpc.request("turn/interrupt", { threadId: targetThread, turnId: targetTurn }, (res) => {
       if (res.error !== undefined) {
         clearStopGrace();
-        // -32600 covers an already-inactive turn; any other error forces process-tree shutdown.
-        if (object(res.error).code === -32600) {
-          gracefullyStopped = true;
-          warm.lastTurnGracefulStop = true;
-          return { kind: "failed", reason: "other" };
-        }
         hardStop.abort(abortReason());
       }
       return undefined;
@@ -760,7 +757,8 @@ export async function runCodexConversation(
     if (gracefullyStopping) {
       clearStopGrace();
       gracefullyStopped = true;
-      if (warm && !hadBackground) warm.lastTurnGracefulStop = true;
+      const cleanStatus = turn.status === "interrupted" || turn.status === "completed";
+      if (warm && !hadBackground && cleanStatus) warm.lastTurnGracefulStop = true;
       return { kind: "failed", reason: "other" };
     }
     const failedReason =

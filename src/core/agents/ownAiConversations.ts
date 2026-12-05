@@ -4906,6 +4906,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       if (warmEntry !== null) {
         warmEntry.inUse = false;
+        const runnerRetainedWarm =
+          options.runner?.hasWarm?.(client, conversation.id, warmEntry.lease.id) === true;
         const keepWarm =
           !lost &&
           !options.lifetime.aborted &&
@@ -4915,8 +4917,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             end.kind === "finished" &&
             !signal.aborted &&
             !end.backgroundStopped &&
-            !end.endedAtAsk) ||
-            stop.signal.aborted);
+            !end.endedAtAsk &&
+            (options.runner?.hasWarm === undefined || runnerRetainedWarm)) ||
+            (stop.signal.aborted && runnerRetainedWarm));
         if (keepWarm) {
           scheduleLeaseIdle(warmEntry);
         } else {

@@ -2043,6 +2043,12 @@ export interface OwnAiRunner {
    */
   closeWarm?(client?: OwnAiClient, conversationKey?: string): Promise<void>;
   /**
+   * Whether a live, idle warm process or pooled server is still retained for
+   * `(client, conversationKey, leaseKey)`. Used after a turn ends or stops so the core keeps a
+   * warm MCP lease only while the adapter actually kept its process warm.
+   */
+  hasWarm?(client: OwnAiClient, conversationKey: string, leaseKey: string): boolean;
+  /**
    * One run, resolved when it ends. `server`: IncarnaMind's server as the agent starts it, with a
    * grant; `tools`: the only ones of it the agent may call, or all of them; `instructions`:
    * IncarnaMind's own, the same for every run of a conversation; `prompt`: what the run is asked;
