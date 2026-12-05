@@ -726,7 +726,6 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
       scratchRoot: dir,
       signal: AbortSignal.timeout(10_000),
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(end).toEqual({ kind: "failed", reason: "managed-settings" });
@@ -746,7 +745,6 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
       scratchRoot: dir,
       signal: AbortSignal.timeout(10_000),
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(endDefaults).toEqual({ kind: "failed", reason: "managed-settings" });
@@ -785,7 +783,6 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
           scratchRoot: dir,
           signal: AbortSignal.timeout(10_000),
           maxBytes: 1024 * 1024,
-          maxReplyChars: 4000,
           stallMs: 10_000,
         });
         expect(blocked).toEqual({ kind: "failed", reason: "managed-settings" });
@@ -829,7 +826,6 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
       scratchRoot: dir,
       signal: AbortSignal.timeout(10_000),
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(end).toEqual({ kind: "failed", reason: "isolation" });
@@ -885,7 +881,6 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
       scratchRoot: dir,
       signal: AbortSignal.timeout(10_000),
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(permEnd).toEqual({ kind: "failed", reason: "isolation" });
@@ -925,7 +920,6 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
       scratchRoot: dir,
       signal: AbortSignal.timeout(10_000),
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(modeEnd).toEqual({ kind: "failed", reason: "isolation" });
@@ -966,7 +960,6 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
         scratchRoot: dir,
         signal: AbortSignal.timeout(10_000),
         maxBytes: 1024 * 1024,
-        maxReplyChars: 4000,
         stallMs: 10_000,
       }),
     ).toEqual({ kind: "failed", reason: "isolation" });
@@ -1018,7 +1011,6 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
         scratchRoot: dir,
         signal: AbortSignal.timeout(10_000),
         maxBytes: 1024 * 1024,
-        maxReplyChars: 4000,
         stallMs: 10_000,
       }),
     ).toEqual({ kind: "failed", reason: "isolation" });
@@ -1061,7 +1053,6 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
         scratchRoot: dir,
         signal: AbortSignal.timeout(10_000),
         maxBytes: 1024 * 1024,
-        maxReplyChars: 4000,
         stallMs: 10_000,
       }),
     ).toEqual({ kind: "failed", reason: "isolation" });
@@ -1112,7 +1103,6 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
         scratchRoot: dir,
         signal: AbortSignal.timeout(10_000),
         maxBytes: 1024 * 1024,
-        maxReplyChars: 4000,
         stallMs: 10_000,
       }),
     ).toEqual({ kind: "failed", reason: "isolation" });
@@ -1177,7 +1167,6 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
       },
       signal: AbortSignal.timeout(10_000),
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(unkEnd).toEqual({ kind: "finished", reply: "Denied." });
@@ -1208,7 +1197,6 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
         scratchRoot: dir,
         signal: AbortSignal.timeout(10_000),
         maxBytes: 1024 * 1024,
-        maxReplyChars: 4000,
         stallMs: 10_000,
       });
       expect(end, `Qwen ${ver}`).toEqual({ kind: "failed", reason: "check-unsupported" });
@@ -1249,7 +1237,6 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
           scratchRoot: dir,
           signal: AbortSignal.timeout(10_000),
           maxBytes: 1024 * 1024,
-          maxReplyChars: 4000,
           stallMs: 10_000,
         }),
         `Qwen sealed ${label}`,
@@ -1345,7 +1332,6 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
         scratchRoot: dir,
         signal: AbortSignal.timeout(10_000),
         maxBytes: 1024 * 1024,
-        maxReplyChars: 4000,
         stallMs: 10_000,
       });
       expect(sealedEnd, `sealed Check (${label})`).toEqual(
@@ -1528,7 +1514,6 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
         scratchRoot: dir,
         signal: AbortSignal.timeout(10_000),
         maxBytes: 1024 * 1024,
-        maxReplyChars: 4000,
         stallMs: 10_000,
       });
       expect(sealedEnd).toEqual({ kind: "failed", reason: "unsupported" });
@@ -1662,7 +1647,6 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
         scratchRoot: dir,
         signal: AbortSignal.timeout(10_000),
         maxBytes: 1024 * 1024,
-        maxReplyChars: 4000,
         stallMs: 10_000,
       });
       expect(end).toEqual({ kind: "finished", reply: "Clean env." });
@@ -1745,7 +1729,6 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
           scratchRoot: dir,
           signal: AbortSignal.timeout(10_000),
           maxBytes: 1024 * 1024,
-          maxReplyChars: 4000,
           stallMs: 10_000,
         }),
       ).toEqual({ kind: "failed", reason: "check-unsupported" });
@@ -1788,7 +1771,6 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
           scratchRoot: dir,
           signal: AbortSignal.timeout(10_000),
           maxBytes: 1024 * 1024,
-          maxReplyChars: 4000,
           stallMs: 10_000,
         }),
       ).toEqual({ kind: "failed", reason: "unsupported" });
@@ -1848,7 +1830,6 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
         own: { ask: async () => "deny" },
         signal: AbortSignal.timeout(10_000),
         maxBytes: 1024 * 1024,
-        maxReplyChars: 4000,
         stallMs: 10_000,
       });
       expect(convEnd).toEqual({ kind: "finished", reply: "Clean env." });
@@ -1952,7 +1933,6 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
           scratchRoot: dir,
           signal: AbortSignal.timeout(10_000),
           maxBytes: 1024 * 1024,
-          maxReplyChars: 4000,
           stallMs: 10_000,
         });
         expect(end).toEqual({ kind: "finished", reply: "ok" });
@@ -2016,7 +1996,6 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
       own: { ask: async () => "deny" },
       signal: AbortSignal.timeout(10_000),
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(qEnd).toEqual({ kind: "finished", reply: "Clean." });
@@ -2066,7 +2045,6 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
       scratchRoot: dir,
       signal: AbortSignal.timeout(10_000),
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(checkEnd).toEqual({ kind: "failed", reason: "check-unsupported" });
@@ -2082,7 +2060,6 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
       own: { ask: async () => "deny" },
       signal: AbortSignal.timeout(10_000),
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(convEnd).toEqual({ kind: "finished", reply: "Hi from Qwen." });
@@ -2149,7 +2126,6 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
       scratchRoot: dir,
       signal: AbortSignal.timeout(10_000),
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(end).toEqual({ kind: "finished", reply: "Checked." });
@@ -2385,7 +2361,6 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
       },
       signal: AbortSignal.timeout(10_000),
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(end).toEqual({ kind: "finished", reply: "Both asked." });
@@ -3058,7 +3033,6 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
               scratchRoot: scratchParent,
               signal: AbortSignal.timeout(15_000),
               maxBytes: 2 * 1024 * 1024,
-              maxReplyChars: 4000,
               stallMs: 15_000,
             }),
           ).toEqual({ kind: "failed", reason: "unsupported" });
@@ -3084,7 +3058,6 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
             scratchRoot: scratchParent,
             signal: AbortSignal.timeout(25_000),
             maxBytes: 2 * 1024 * 1024,
-            maxReplyChars: 4000,
             stallMs: 20_000,
           });
           expect(end).toEqual({ kind: "finished", reply: "ok" });
@@ -3131,7 +3104,6 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
             scratchRoot: scratchParent,
             signal: AbortSignal.timeout(15_000),
             maxBytes: 2 * 1024 * 1024,
-            maxReplyChars: 4000,
             stallMs: 10_000,
           });
           expect(poisonedServerHits).toBe(0);
@@ -3346,7 +3318,6 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
           own: { ask: async () => "deny" },
           signal: AbortSignal.timeout(25_000),
           maxBytes: 2 * 1024 * 1024,
-          maxReplyChars: 4000,
           stallMs: 20_000,
         });
         expect(qwenConvEnd).toEqual({ kind: "finished", reply: "ok" });
@@ -3474,7 +3445,6 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
           own: { ask: async () => "deny" },
           signal: AbortSignal.timeout(25_000),
           maxBytes: 2 * 1024 * 1024,
-          maxReplyChars: 4000,
           stallMs: 20_000,
         });
         expect(missing).toEqual({ kind: "failed", reason: "lost-conversation" });
@@ -3497,7 +3467,6 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
           progress: (step) => steps1.push(step),
           signal: AbortSignal.timeout(25_000),
           maxBytes: 2 * 1024 * 1024,
-          maxReplyChars: 4000,
           stallMs: 20_000,
         });
         expect(first).toEqual({ kind: "finished", reply: "First Qwen turn." });
@@ -3518,7 +3487,6 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
           own: { ask: async () => "deny" },
           signal: AbortSignal.timeout(25_000),
           maxBytes: 2 * 1024 * 1024,
-          maxReplyChars: 4000,
           stallMs: 20_000,
         });
         expect(second).toEqual({ kind: "finished", reply: "Second Qwen turn." });
@@ -3633,7 +3601,6 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
       },
       signal: AbortSignal.timeout(10_000),
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(notePermEnd.kind).toBe("finished");
@@ -3691,7 +3658,6 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
       scratchRoot: dir,
       signal: AbortSignal.timeout(10_000),
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(sealedPermEnd).toEqual({ kind: "failed", reason: "isolation" });
@@ -3755,7 +3721,6 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
       progress: (step) => noteSteps.push(step),
       signal: AbortSignal.timeout(10_000),
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(noteMonitorEnd.kind).toBe("finished");
@@ -3804,7 +3769,6 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
       scratchRoot: dir,
       signal: AbortSignal.timeout(10_000),
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(sealedMonitorEnd).toEqual({ kind: "failed", reason: "isolation" });
@@ -3862,7 +3826,6 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
         own: { ask: async () => "deny" },
         signal: AbortSignal.timeout(5_000),
         maxBytes: 1024 * 1024,
-        maxReplyChars: 4000,
         stallMs: 5_000,
       });
       expect(end, item.label).toEqual({ kind: "failed", reason: "unsafe-settings" });
@@ -3956,7 +3919,6 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
       scratchRoot: dir,
       signal: AbortSignal.timeout(10_000),
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(qwenEnd).toEqual({ kind: "failed", reason: "managed-settings" });
@@ -4181,7 +4143,6 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
       scratchRoot: dir,
       signal: AbortSignal.timeout(10_000),
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     const qwenCheck = JSON.parse(await readFile(qwenCheckRec, "utf8")) as Recorded;
@@ -4217,7 +4178,6 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
       own: { ask: async () => "deny" },
       signal: AbortSignal.timeout(10_000),
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     const qwenNote = JSON.parse(await readFile(qwenNoteRec, "utf8")) as Recorded;
