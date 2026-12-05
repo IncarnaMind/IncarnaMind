@@ -3291,8 +3291,14 @@ async function edgesChecked(
       to: end.once.right - 2,
       blank: blankOf(end),
     });
+    // The card's own scroll can hide the heading even when its rectangle is in the column.
+    const body = card.locator(".own-ask-body");
+    await body.evaluate((node) => {
+      node.scrollTop = 0;
+    });
     const start = await scrolledTo(card, 0);
     const shown = await scrolledTo(card, start.scroll + start.line.top - (start.top + 40));
+    await expect(body).toHaveJSProperty("scrollTop", 0);
     const line = await inkOf(app, {
       ...shown.line,
       from: shown.line.left + 8,
@@ -3316,11 +3322,22 @@ async function edgesChecked(
       true,
     ]);
     if (!fadesTop) continue;
+    // A card that fits in the column needs room below it to scroll its heading through the top.
+    const tail = await card.evaluateHandle((node) => {
+      const spacer = document.createElement("div");
+      spacer.style.height = "100vh";
+      spacer.style.flex = "none";
+      node.after(spacer);
+      return spacer;
+    });
     // The heading's first line cut by the box's top, its middle 2px under the edge.
     const high = await scrolledTo(
       card,
       start.scroll + (start.line.top + start.line.bottom) / 2 - (start.top + 2),
     );
+    await expect(body).toHaveJSProperty("scrollTop", 0);
+    expect(high.line.top).toBeLessThan(high.top);
+    expect(high.line.bottom).toBeGreaterThan(high.top + 6);
     const head = await inkOf(app, {
       top: high.top,
       bottom: high.top + 6,
@@ -3328,6 +3345,8 @@ async function edgesChecked(
       to: high.line.right - 8,
       blank: blankOf(high),
     });
+    await tail.evaluate((node) => node.remove());
+    await tail.dispose();
     expect([...where, "top", Math.round((head / line) * 100) / 100 < 0.5]).toEqual([
       ...where,
       "top",
