@@ -45,6 +45,7 @@ import { renderRecordHtml } from "../../src/core/checkRecord/html";
 import { translatorFor } from "../../src/core/checkRecord/labels";
 import { readRecord } from "../../src/core/checkRecord/read";
 import { createWallGate, NO_READING_REASONS } from "../../src/core/checkRecord/wallGate";
+import type { ReadDeckResult } from "../../src/core/decks/readDeck";
 import { setProposal } from "../../src/core/proposals/write";
 import { resolveCapabilities } from "../../src/core/providers/capabilities";
 import { migrate, openDatabase } from "../../src/core/storage";
@@ -3986,11 +3987,11 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         arguments: { mindId },
       })) as { isError?: boolean; structuredContent?: unknown };
       expect(checkedOut.isError ?? false).toBe(false);
-      const serialized = JSON.stringify(checkedOut.structuredContent ?? checkedOut);
+      const checkMindFields = checkMindReaderFields(checkedOut.structuredContent);
       for (const leaked of ["991", "1403", leakedWorking]) {
-        expect(serialized).not.toContain(leaked);
+        expect(checkMindFields).not.toContain(leaked);
       }
-      expect(serialized).toContain(validWorking);
+      expect(checkMindFields).toContain(validWorking);
 
       // The mark stored on the Note itself does not change.
       const soleMark = markedSentences(client.blocks).find(
@@ -6937,7 +6938,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       join(out, `${savedNoWall.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
       "utf8",
     );
-    expect(csvNoWall).toContain("991");
+    expect(csvReaderFields(csvNoWall)).toContain("991");
     expect(csvNoWall).toContain("Ledger B");
 
     // 2. Reader WITH a wall (even an empty kept-inside Folder): gone Ledger B is unknown -> CLOSED
@@ -7216,7 +7217,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       join(out, `${savedOpen.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
       "utf8",
     );
-    expect(csvOpen).toContain("991");
+    expect(csvReaderFields(csvOpen)).toContain("991");
 
     // Move Ledger B into a Folder kept inside: CSV and PDF hide 991 and Ledger B.
     const walledFolder = await core.createLibraryGroup({
@@ -7310,6 +7311,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
   test("read_deck records the deck in a conversation's session reads so walling it hides smuggled figures (#4050)", async () => {
     const { printed, printer } = fakePrinter();
     const quoteA = "Port A logged 412 sailings in spring.";
+    const deckLine = "Private harbour logged 991 sailings in spring.";
     const sContra = "Port A logged 500 sailings in spring.";
     const sOver = "Port A doubled its spring sailings.";
     let folderAId = "";
@@ -7328,9 +7330,11 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
           const deckRes = (await convAgent.callTool({
             name: "read_deck",
             arguments: { documentId: deckId },
-          })) as { isError?: boolean; structuredContent?: unknown };
+          })) as { isError?: boolean; structuredContent?: Pick<ReadDeckResult, "slides"> };
           expect(deckRes.isError ?? false).toBe(false);
-          expect(JSON.stringify(deckRes.structuredContent)).toContain("991");
+          expect(
+            deckRes.structuredContent?.slides[0]?.shapes.flatMap((shape) => shape.paragraphs ?? []),
+          ).toContain(deckLine);
 
           const created = (await convAgent.callTool({
             name: "create_mind",
@@ -7407,7 +7411,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       plainDeck([
         {
           title: "Ledger Deck",
-          lines: ["Private harbour logged 991 sailings in spring."],
+          lines: [deckLine],
         },
       ]),
     );
@@ -7693,7 +7697,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         folderId: "coast",
         markdown: "Claim [cite:p-b: wrong quote].",
       });
-      expect(JSON.stringify(made)).toContain("991");
+      expect(made.citations[0]?.text).toContain("991 sailings.");
       expect(reads()).toEqual(["doc-b"]);
     }
 
@@ -7760,7 +7764,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         version: read.version ?? "",
         changes: [{ paragraph: "¶1", text: "Updated [cite:p-b: wrong quote]." }],
       });
-      expect(JSON.stringify(proposed)).toContain("991");
+      expect(proposed.citations[0]?.text).toContain("991 sailings.");
       expect(reads()).toEqual(["doc-b"]);
     }
 
