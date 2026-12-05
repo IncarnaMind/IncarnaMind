@@ -9800,7 +9800,7 @@ export const en = {
   "agents.activity.changed": "Changed the note “{text}”",
   "agents.activity.create_mind": "Wrote the note “{text}”",
   "agents.activity.check_mind": "Had the note “{text}” checked",
-  "agents.activity.check_this_note": "Requested the check status for “{text}”",
+  "agents.activity.check_this_note": "Requested the check status for the note “{text}”",
   "agents.activity.check_mind_yourself": "Read the note “{text}” to check it",
   "agents.activity.report_check": "Checked the note “{text}” itself",
   "agents.activity.calculate": "Worked out “{text}”",
