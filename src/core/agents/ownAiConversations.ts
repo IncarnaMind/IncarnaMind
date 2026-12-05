@@ -2959,7 +2959,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
                 grant.setProgramVersion?.(null);
               },
               ...(sheetContext && {
-                onToolOutput: sheetContext.received,
+                onCheckToolOutput: sheetContext.received,
                 onCheckContextLost: sheetContext.clear,
               }),
               conversation: { key: conversation.id, sessionId: sid, resume },

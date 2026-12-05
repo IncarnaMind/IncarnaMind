@@ -5877,12 +5877,14 @@ export function createAgentAccess(
     entries: readonly SheetLineEntry[],
     start: number,
     end: number,
-    sheets: readonly string[],
+    task: string,
+    part: { sheets: readonly string[]; sheetsNext?: number },
+    sheetsFrom?: number,
   ) => {
     if (!sheetContext || end <= start) return;
     const generation = sheetContext.generation();
     const keys = sheetEntryKeys(entries).slice(start, end);
-    sheetContext.given(sheets, () => {
+    sheetContext.given({ ...part, task }, sheetsFrom, () => {
       if (
         lastSheets?.mindId !== mindId ||
         lastSheets.scope !== scope ||
@@ -7361,7 +7363,8 @@ export function createAgentAccess(
         entries,
         packed.deliveredStart,
         packed.usedFraming ? packed.deliveredEnd : entries.length,
-        packed.sheets,
+        task,
+        packed,
       );
       return build({
         ...head,
@@ -13773,7 +13776,9 @@ export function createAgentAccess(
                   deliveryEntries,
                   packed.deliveredStart,
                   packed.deliveredEnd,
-                  packed.sheets,
+                  activeDelivery.task,
+                  packed,
+                  sheetsFrom,
                 );
               }
             }

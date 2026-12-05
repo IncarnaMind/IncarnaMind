@@ -119,7 +119,7 @@ function converse({
   maxRunBytes,
   stallMs,
   formerConversations,
-  onToolOutput,
+  onCheckToolOutput,
   onCheckContextLost,
 }: {
   answer?: (asked: OwnAiAsk, signal: AbortSignal) => Promise<NoteAnswer>;
@@ -130,7 +130,7 @@ function converse({
   maxRunBytes?: number;
   stallMs?: number;
   formerConversations?: string;
-  onToolOutput?: (text: string) => void;
+  onCheckToolOutput?: (output: Record<string, unknown>, sheetsFrom?: number) => void;
   onCheckContextLost?: () => void;
 } = {}) {
   const steps: OwnAiProgress[] = [];
@@ -161,7 +161,7 @@ function converse({
     conversation: { key: KEY, sessionId: "session-1", resume },
     listModels: true,
     progress: (step) => steps.push(step),
-    ...(onToolOutput && { onToolOutput }),
+    ...(onCheckToolOutput && { onCheckToolOutput }),
     ...(onCheckContextLost && { onCheckContextLost }),
     started: () => {
       started++;
@@ -181,7 +181,7 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     await mode("conv-workbook");
     const output = vi.fn();
     const lost = vi.fn();
-    const run = converse({ onToolOutput: output, onCheckContextLost: lost });
+    const run = converse({ onCheckToolOutput: output, onCheckContextLost: lost });
     expect(await run.ended).toEqual({ kind: "finished", reply: "Checked." });
     const [opened] = await sent("thread/start");
     expect(opened?.config).toMatchObject({
@@ -194,7 +194,7 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
       },
       features: { code_mode: { direct_only_tool_namespaces: ["mcp__incarnamind_note_check"] } },
     });
-    expect(output.mock.calls).toEqual([[JSON.stringify({ sheets: ["North sales"] })]]);
+    expect(output.mock.calls).toEqual([[{ sheets: ["North sales"] }, undefined]]);
     expect(lost).toHaveBeenCalledOnce();
   });
 

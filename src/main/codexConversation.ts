@@ -136,7 +136,7 @@ export interface CodexConversation {
   model?: string;
   listModels?: boolean;
   progress?(step: OwnAiProgress): void;
-  onToolOutput?(text: string): void;
+  onCheckToolOutput?(output: Record<string, unknown>, sheetsFrom?: number): void;
   onCheckContextLost?(): void;
   /** Resets the per-request working-time budget at most once per user-sent message id (#3815). */
   resetTime?(id: string): void;
@@ -581,10 +581,13 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
         item.server === CHECK_SERVER &&
         item.status === "completed"
       ) {
-        const result = object(item.result).structuredContent;
-        if (result !== undefined && result !== null) {
-          const output = JSON.stringify(result);
-          if (Buffer.byteLength(output) <= TOOL_OUTPUT_TOKENS * 4) run.onToolOutput?.(output);
+        const output = object(object(item.result).structuredContent);
+        if (
+          Array.isArray(output.sheets) &&
+          Buffer.byteLength(JSON.stringify(output)) <= TOOL_OUTPUT_TOKENS * 4
+        ) {
+          const from = object(item.arguments).sheetsFrom;
+          run.onCheckToolOutput?.(output, typeof from === "number" ? from : undefined);
         }
       }
       return;
@@ -711,7 +714,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
           if (message.error !== undefined) throw new Error("Codex didn't take the handshake.");
           // Only reuse output where this version's direct Tool routing and result bound are known.
           directCheckTools =
-            run.onToolOutput !== undefined &&
+            run.onCheckToolOutput !== undefined &&
             run.tools === "all" &&
             /^incarnamind\/0\.170\.0\s/.test(text(object(message.result).userAgent));
           writer.notify("initialized");

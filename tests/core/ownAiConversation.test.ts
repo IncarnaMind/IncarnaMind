@@ -357,14 +357,14 @@ describe("workbook parts in a Codex Note check", () => {
               },
             }),
           );
-        const readParts = async (page: Draw, missingPart?: number) => {
+        const readParts = async (page: Draw, missingPart?: number, initialFrom?: number) => {
           let cursor = page.sheetsNext;
           const parts = [page.sheets ?? []];
-          if (confirmed !== "none") request.onToolOutput?.(JSON.stringify(page));
+          if (confirmed !== "none") request.onCheckToolOutput?.(page, initialFrom);
           while (cursor !== undefined) {
             const part = await draw(cursor, page.task);
             if (confirmed !== "none" && parts.length !== missingPart) {
-              request.onToolOutput?.(JSON.stringify(part));
+              request.onCheckToolOutput?.(part, cursor);
             }
             cursor = part.sheetsNext;
             parts.push(part.sheets ?? []);
@@ -408,7 +408,7 @@ describe("workbook parts in a Codex Note check", () => {
         if (confirmed === "all") {
           const replay = await draw(0, next.task);
           expect(replay.sheets?.length).toBeGreaterThan(0);
-          await readParts({ ...replay, task: next.task });
+          await readParts({ ...replay, task: next.task }, undefined, 0);
           expect((await report(next)).marked).toBe(next.sentences.length);
         }
         return { kind: "finished", reply: "Checked." };
