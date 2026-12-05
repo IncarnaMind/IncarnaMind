@@ -210,7 +210,7 @@ async function openNote(language: "en" | "zh-CN") {
       },
       paragraph({ ...text(words.checked), marks: [contradicted] }, first),
       paragraph(text(words.problem), cite(1, "The office closes at noon.", "not-found")),
-      paragraph(text(words.pair), first, second),
+      paragraph(text(words.pair), first, text(" "), second),
     ],
   );
   await expect(editor.getByTestId("citation")).toHaveCount(8);
@@ -338,8 +338,44 @@ for (const language of ["en", "zh-CN"] as const) {
     );
     await expect(card).toContainText("The tables come in two parts");
     await expect(card.getByTestId("citation-run-next")).toBeDisabled();
+    // Esc from the card a step showed goes back to the Note, not to the page.
     await window.keyboard.press("Escape");
     await expect(card).toBeHidden();
+    await expect(editor).toBeFocused();
+
+    // One press steps past the pair and the space between them, which take no room, and one
+    // Backspace takes the full stop before them.
+    const pairEnd = await editor.evaluate((dom) => {
+      const note = (dom as unknown as { editor: Editor }).editor;
+      let end = 0;
+      for (let at = 0; at <= 7; at++) end += note.state.doc.child(at).nodeSize;
+      note
+        .chain()
+        .focus()
+        .setTextSelection(end - 1)
+        .run();
+      return end - 1;
+    });
+    await expect(editor).toBeFocused();
+    const beforeCaret = () =>
+      editor.evaluate((dom) => {
+        const { state } = (dom as unknown as { editor: Editor }).editor;
+        return state.doc.textBetween(state.selection.$head.start(), state.selection.head);
+      });
+    await window.keyboard.press("ArrowLeft");
+    expect(await beforeCaret()).toBe(words.pair.slice(0, -1));
+    await editor.evaluate(
+      (dom, end) => (dom as unknown as { editor: Editor }).editor.commands.setTextSelection(end),
+      pairEnd,
+    );
+    await window.keyboard.press("Backspace");
+    expect(await beforeCaret()).toBe(words.pair.slice(0, -1));
+    await window.keyboard.type(words.pair.slice(-1));
+    expect(
+      await editor.evaluate(
+        (dom) => (dom as unknown as { editor: Editor }).editor.state.doc.child(7).textContent,
+      ),
+    ).toBe(`${words.pair} `);
 
     // Backspace after a hidden chip takes the full stop before it, never the Citation unseen.
     await editor.evaluate((dom, wanted) => {
@@ -355,6 +391,7 @@ for (const language of ["en", "zh-CN"] as const) {
       });
       note.chain().focus().setTextSelection(at).run();
     }, words.cited.slice(-3));
+    await expect(editor).toBeFocused();
     await window.keyboard.press("Backspace");
     await expect(editor.getByTestId("citation")).toHaveCount(8);
     expect(
@@ -430,6 +467,114 @@ for (const language of ["en", "zh-CN"] as const) {
     await again.app.close();
   });
 }
+
+test("a hidden Citation's accent underline goes with its focus and its hiding (#4155)", async () => {
+  test.setTimeout(240_000);
+  const words = WORDS.en;
+  const { window, editor } = await openNote("en");
+  const card = window.getByTestId("citation-card");
+  const focusUnderline = () => underlined(window, "cited-words-focus");
+  const tabToCited = async () => {
+    await window.keyboard.press("Escape");
+    await expect(card).toBeHidden();
+    await pressOn(window, editor, words.plain.slice(1, 4));
+    await window.mouse.move(0, 0);
+    await window.keyboard.press("Tab");
+    await expect(hiddenChips(editor).first()).toBeFocused();
+    await expect.poll(focusUnderline).toBe(words.cited);
+  };
+  const setCheck = (check: string) =>
+    editor.evaluate((dom, wanted) => {
+      const note = (dom as unknown as { editor: Editor }).editor;
+      let at = -1;
+      note.state.doc.child(1).forEach((node, offset) => {
+        if (node.type.name === "citation") at = note.state.doc.child(0).nodeSize + 1 + offset;
+      });
+      const node = note.state.doc.nodeAt(at);
+      if (!node) throw new Error("No Citation in the cited sentence.");
+      note.view.dispatch(note.state.tr.setNodeMarkup(at, null, { ...node.attrs, check: wanted }));
+    }, check);
+  const setNumbers = (shown: boolean) =>
+    window.evaluate(
+      (on) =>
+        (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
+          user: { citationNumbers: on },
+        }),
+      shown,
+    );
+
+  // Its numbers turned on while it has the focus: the chip shows, and the underline goes.
+  await tabToCited();
+  await setNumbers(true);
+  await expect(hiddenChips(editor)).toHaveCount(0);
+  await expect.poll(focusUnderline).toBe("");
+  await setNumbers(false);
+  await expect(hiddenChips(editor)).toHaveCount(7);
+
+  // A problem found while it has the focus: the chip shows its number, and the underline goes.
+  await tabToCited();
+  await setCheck("not-found");
+  await expect(hiddenChips(editor)).toHaveCount(6);
+  await expect.poll(focusUnderline).toBe("");
+  await setCheck("found");
+  await expect(hiddenChips(editor)).toHaveCount(7);
+
+  // One of a pair deleted while it has the focus: nothing is underlined on the one left, nor after Undo.
+  await window.keyboard.press("Escape");
+  await hiddenChips(editor).nth(5).focus();
+  await expect.poll(focusUnderline).toBe(words.pair);
+  await editor.evaluate((dom) => {
+    const note = (dom as unknown as { editor: Editor }).editor;
+    let first = -1;
+    note.state.doc.child(7).forEach((node, offset) => {
+      if (first < 0 && node.type.name === "citation") first = offset;
+    });
+    let start = 0;
+    for (let index = 0; index < 7; index++) start += note.state.doc.child(index).nodeSize;
+    note.commands.deleteRange({ from: start + 1 + first, to: start + 2 + first });
+  });
+  await expect(editor.getByTestId("citation")).toHaveCount(7);
+  await expect.poll(focusUnderline).toBe("");
+  await editor.evaluate((dom) => (dom as unknown as { editor: Editor }).editor.commands.undo());
+  await expect(editor.getByTestId("citation")).toHaveCount(8);
+  await expect.poll(focusUnderline).toBe("");
+  // Undo may take the check's last change back with the deletion.
+  await setCheck("found");
+  await expect(hiddenChips(editor)).toHaveCount(7);
+
+  // Another Note: the underline stays with the Note it was on, and goes with the focus.
+  await tabToCited();
+  await window.keyboard.press("Escape");
+  await expect(card).toBeHidden();
+  await expect.poll(focusUnderline).toBe(words.cited);
+  await newMind(window);
+  await expect.poll(focusUnderline).toBe("");
+});
+
+test("a Note in an author–date style reads as before: no hidden chips, no underline, no card from its words (#4155)", async () => {
+  test.setTimeout(240_000);
+  const words = WORDS.en;
+  const { window, editor } = await openNote("en");
+  await runCommandNamed(window, "mind.citationStyle", "citationStyle.command");
+  const picker = window.getByTestId("citation-style-picker");
+  await expect(picker.getByTestId("citation-style-search")).toBeFocused();
+  await window.keyboard.type("apa");
+  await expect(picker.getByTestId("citation-style-option-label").first()).toHaveText("APA 7");
+  await window.keyboard.press("Enter");
+  await expect(picker).toBeHidden();
+  await expect(hiddenChips(editor)).toHaveCount(0);
+  await expect(editor.getByTestId("citation-chip").first()).toBeVisible();
+
+  const { x, y } = await pointOn(editor, words.cited.slice(2, 8));
+  await window.mouse.move(x, y);
+  await drawn(window);
+  expect(await underlined(window, "cited-words")).toBe("");
+  await window.mouse.click(x, y);
+  await expect(editor).toBeFocused();
+  await drawn(window);
+  await expect(window.getByTestId("citation-card")).toHaveCount(0);
+  await expect(window.getByTestId("claim-card")).toHaveCount(0);
+});
 
 test("an Answer in the assistant keeps its chips while the Note's are hidden", async () => {
   test.setTimeout(240_000);

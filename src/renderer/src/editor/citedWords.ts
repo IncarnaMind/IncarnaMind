@@ -1,10 +1,16 @@
 import { Extension } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { type EditorState, Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
+import { type EditorState, Plugin, PluginKey } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { CITATION_NODE } from "../../../core/api";
-import { type NumberedCitation, numberedCitations, sideBySide } from "./citationNumbers";
+import {
+  citationFormOf,
+  type NumberedCitation,
+  numberedCitations,
+  sideBySide,
+} from "./citationNumbers";
 import { claimPlaces, markKeyOf, shownClaims } from "./claimChecks";
+import { chipAt, pastHiddenChips } from "./hiddenChipKeys";
 import { pressCitation } from "./peek";
 
 interface Range {
@@ -116,14 +122,6 @@ function drawnMark(view: EditorView, key: string): HTMLButtonElement | null {
   return null;
 }
 
-/** The chip of the Citation at `pos`, as its node view draws it. */
-function chipAt(view: EditorView, pos: number): HTMLElement | null {
-  const dom = view.nodeDOM(pos);
-  return dom instanceof HTMLElement
-    ? dom.querySelector<HTMLElement>("[data-testid='citation-chip']")
-    : null;
-}
-
 /** Words that open something of their own when pressed: a link, a comment, a control, an atom. */
 const OWN_PRESS = "a, button, [data-comment-id], .word-atom";
 
@@ -191,11 +189,14 @@ function openRun(chips: readonly HTMLElement[], at: number, came?: -1 | 1) {
   pressCitation(chip, { run });
 }
 
-const citedWordsKey = new PluginKey<{ focused: number | null }>("citedWords");
+const citedWordsKey = new PluginKey<boolean>("citedWords");
 
-/** Whether the editor opens a card from pressed words, which lets a Citation's number hide. */
+/**
+ * Whether the editor opens a card from pressed words, which lets a Citation's number hide: only in
+ * the Numbered style, whose chips are the numbers. Other styles' Citations show their own text.
+ */
 export const pressesWords = (state: EditorState): boolean =>
-  citedWordsKey.getState(state) !== undefined;
+  citedWordsKey.getState(state) === true && citationFormOf(state) === "numbered";
 
 const POINTED = "cited-words";
 const FOCUSED = "cited-words-focus";
@@ -215,32 +216,91 @@ function underline(view: EditorView, name: string, words: Range | null) {
   }
 }
 
-/** Underlines, in accent, the words of the hidden Citation at `citationPos` while it has the focus. */
-export function showWordsOf(view: EditorView, citationPos: number | null) {
-  if (view.isDestroyed || citedWordsKey.getState(view.state)?.focused === citationPos) return;
-  view.dispatch(view.state.tr.setMeta(citedWordsKey, citationPos));
+/** The Citation whose hidden chip has the focus, read from the page as it is now. */
+function focusedHiddenCitation(view: EditorView): number | null {
+  const active = view.dom.ownerDocument.activeElement;
+  if (
+    !(active instanceof HTMLElement) ||
+    !view.dom.contains(active) ||
+    !active.classList.contains("citation-marker--hidden")
+  )
+    return null;
+  const pos = view.posAtDOM(active, 0);
+  return (
+    [pos, pos - 1].find((at) => view.state.doc.nodeAt(at)?.type.name === CITATION_NODE) ?? null
+  );
 }
 
 /**
- * Moves the caret past the zero-width chips a key would otherwise step onto one at a time or remove
- * unseen, so the key acts on what is beyond. Null where no hidden chip is next.
+ * Underlines, in accent, the words of the hidden Citation whose chip has the focus, and nothing once
+ * no hidden chip has it: when the focus leaves, the chip shows its number or the Citation is gone.
  */
-function pastHiddenChips(view: EditorView, step: -1 | 1, widen: boolean) {
-  const { selection, doc } = view.state;
-  if (!selection.empty && !widen) return null;
-  let at = selection.head;
-  let hidden = false;
-  for (;;) {
-    const $at = doc.resolve(at);
-    const node = step < 0 ? $at.nodeBefore : $at.nodeAfter;
-    if (node?.type.name !== CITATION_NODE) break;
-    const chip = chipAt(view, step < 0 ? at - node.nodeSize : at);
-    if (chip?.classList.contains("citation-marker--hidden")) hidden = true;
-    else if (!chip?.classList.contains("citation-marker--joined")) break;
-    at += step * node.nodeSize;
-  }
-  if (!hidden) return null;
-  return view.state.tr.setSelection(TextSelection.create(doc, widen ? selection.anchor : at, at));
+export function underlineFocused(view: EditorView) {
+  if (view.isDestroyed) return;
+  const at = focusedHiddenCitation(view);
+  underline(view, FOCUSED, at === null ? null : citedWordsOf(view.state, at));
+}
+
+/** The plugin of `CitedWords`; a press acts only while `numbersShown` says the numbers are hidden. */
+export function citedWordsPlugin(numbersShown: () => boolean): Plugin {
+  const pressing = (state: EditorState) => !numbersShown() && pressesWords(state);
+  return new Plugin({
+    key: citedWordsKey,
+    state: { init: () => true, apply: (_tr, value) => value },
+    props: {
+      // The caret goes where the press was, as in any text; the card opens beside it.
+      handleClick(view, _pos, event) {
+        if (
+          !pressing(view.state) ||
+          event.button !== 0 ||
+          event.shiftKey ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey
+        )
+          return false;
+        const words = pressedWords(view, event);
+        if (words) open(view, words);
+        return false;
+      },
+    },
+    view(view) {
+      let frame = 0;
+      let last: MouseEvent | null = null;
+      const point = () => {
+        frame = 0;
+        // A held button is selecting, not pointing.
+        const words =
+          last && last.buttons === 0 && pressing(view.state) ? pressedWords(view, last) : null;
+        underline(view, POINTED, words);
+      };
+      const move = (event: MouseEvent) => {
+        last = event;
+        if (!frame) frame = requestAnimationFrame(point);
+      };
+      const stop = () => {
+        last = null;
+        cancelAnimationFrame(frame);
+        frame = 0;
+        underline(view, POINTED, null);
+      };
+      view.dom.addEventListener("mousemove", move);
+      view.dom.addEventListener("mouseleave", stop);
+      return {
+        update(view, before) {
+          // Typing takes the pointer's underline away until the pointer moves again.
+          if (view.state.doc !== before.doc || !pressing(view.state)) stop();
+          underlineFocused(view);
+        },
+        destroy() {
+          view.dom.removeEventListener("mousemove", move);
+          view.dom.removeEventListener("mouseleave", stop);
+          stop();
+          underline(view, FOCUSED, null);
+        },
+      };
+    },
+  });
 }
 
 /**
@@ -274,77 +334,6 @@ export const CitedWords = Extension.create<{ numbersShown: () => boolean }>({
   },
 
   addProseMirrorPlugins() {
-    // With numbers shown, the chips open the cards and a press in the words only places the caret.
-    const { numbersShown } = this.options;
-    return [
-      new Plugin<{ focused: number | null }>({
-        key: citedWordsKey,
-        state: {
-          init: () => ({ focused: null }),
-          apply(tr, value) {
-            const asked = tr.getMeta(citedWordsKey) as number | null | undefined;
-            if (asked !== undefined) return { focused: asked };
-            return tr.docChanged && value.focused !== null
-              ? { focused: tr.mapping.map(value.focused) }
-              : value;
-          },
-        },
-        props: {
-          // The caret goes where the press was, as in any text; the card opens beside it.
-          handleClick(view, _pos, event) {
-            if (
-              numbersShown() ||
-              event.button !== 0 ||
-              event.shiftKey ||
-              event.metaKey ||
-              event.ctrlKey ||
-              event.altKey
-            )
-              return false;
-            const words = pressedWords(view, event);
-            if (words) open(view, words);
-            return false;
-          },
-        },
-        view(view) {
-          let frame = 0;
-          let last: MouseEvent | null = null;
-          const point = () => {
-            frame = 0;
-            // A held button is selecting, not pointing.
-            const words =
-              last && last.buttons === 0 && !numbersShown() ? pressedWords(view, last) : null;
-            underline(view, POINTED, words);
-          };
-          const move = (event: MouseEvent) => {
-            last = event;
-            if (!frame) frame = requestAnimationFrame(point);
-          };
-          const leave = () => {
-            last = null;
-            cancelAnimationFrame(frame);
-            frame = 0;
-            underline(view, POINTED, null);
-          };
-          view.dom.addEventListener("mousemove", move);
-          view.dom.addEventListener("mouseleave", leave);
-          return {
-            update(view, before) {
-              // Typing takes the pointer's underline away until the pointer moves again.
-              if (view.state.doc !== before.doc) underline(view, POINTED, null);
-              const focused = citedWordsKey.getState(view.state)?.focused ?? null;
-              underline(view, FOCUSED, focused === null ? null : citedWordsOf(view.state, focused));
-            },
-            destroy() {
-              cancelAnimationFrame(frame);
-              view.dom.removeEventListener("mousemove", move);
-              view.dom.removeEventListener("mouseleave", leave);
-              underline(view, POINTED, null);
-              underline(view, FOCUSED, null);
-            },
-          };
-        },
-      }),
-    ];
+    return [citedWordsPlugin(this.options.numbersShown)];
   },
 });

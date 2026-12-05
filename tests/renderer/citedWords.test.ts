@@ -4,8 +4,14 @@ import { describe, expect, test } from "vitest";
 import { CITATION_NODE, type CitationCheck } from "../../src/core/api";
 import { chipHidden } from "../../src/renderer/src/editor/citationMarker";
 import { citationNumbersPlugin } from "../../src/renderer/src/editor/citationNumbers";
-import { citedWordsOf, wordsAt } from "../../src/renderer/src/editor/citedWords";
+import {
+  citedWordsOf,
+  citedWordsPlugin,
+  pressesWords,
+  wordsAt,
+} from "../../src/renderer/src/editor/citedWords";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import type { CitationForm } from "../../src/shared/citationStyles";
 
 const schema = getSchema(noteExtensions());
 
@@ -160,5 +166,26 @@ describe("A Citation's number hides (#4155)", () => {
     expect(hides("found", { pressable: false })).toBe(false);
     expect(hides("found", { styled: { kind: "note" } })).toBe(false);
     expect(hides("found", { styled: { kind: "runs", runs: [], raised: false } })).toBe(false);
+  });
+});
+
+describe("Pressed words open cards (#4155)", () => {
+  const inStyle = (form: CitationForm) =>
+    EditorState.create({
+      doc: schema.nodeFromJSON({
+        type: "doc",
+        content: [paragraph(text("Tides rise."), cite("tides", 1))],
+      }),
+      plugins: [citationNumbersPlugin(() => form), citedWordsPlugin(() => false)],
+    });
+
+  test("only in the Numbered style, whose chips are the numbers; other styles' text shows as before", () => {
+    expect(pressesWords(inStyle("numbered"))).toBe(true);
+    expect(pressesWords(inStyle("in-text"))).toBe(false);
+    expect(pressesWords(inStyle("note"))).toBe(false);
+  });
+
+  test("not in an editor without them, such as a reply", () => {
+    expect(pressesWords(stateWith(paragraph(text("Tides rise."), cite("tides", 1))))).toBe(false);
   });
 });

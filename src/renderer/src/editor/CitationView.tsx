@@ -106,7 +106,7 @@ import {
   useScannedText,
 } from "./citationScan";
 import { sentenceAround } from "./citationSentence";
-import { pressesWords, showWordsOf } from "./citedWords";
+import { pressesWords, underlineFocused } from "./citedWords";
 import { asOneStep, offerEditorUndo } from "./editorUndo";
 import {
   AssistantFoldedContext,
@@ -773,6 +773,13 @@ export function CitationView({
       check: shownCheck,
       recheck: shownRecheck,
     });
+  // A chip that shows its number again with the focus (a problem found, numbers turned on) takes
+  // its words' accent underline away.
+  const wasUnnumbered = useRef(unnumbered);
+  useEffect(() => {
+    if (wasUnnumbered.current && !unnumbered) underlineFocused(editor.view);
+    wasUnnumbered.current = unnumbered;
+  }, [unnumbered, editor]);
 
   // The number, the Document, where it points and the check: the marker only shows the number.
   const label = inFootnote
@@ -895,11 +902,11 @@ export function CitationView({
           enteredBySpace.current = false;
           if (isQuietFocus(event.currentTarget) || cameBack(event.nativeEvent)) return;
           if (event.currentTarget.matches(":focus-visible")) keyboardTakesOver(event.currentTarget);
-          if (unnumbered) showWordsOf(editor.view, getPos() ?? null);
+          if (unnumbered) underlineFocused(editor.view);
           hold("focus", true, true);
         }}
         onBlur={(event) => {
-          if (unnumbered) showWordsOf(editor.view, null);
+          if (mindId !== null) underlineFocused(editor.view);
           // A Space that found no card drawn goes in when one is drawn, not for a card that opens later.
           enterWhenDrawn.current = false;
           hold("focus", false, goingElsewhere(event.relatedTarget, cardRef.current));
@@ -993,6 +1000,8 @@ export function CitationView({
               returnAtEnds(event, event.currentTarget, marker.current);
               // Esc goes back to the marker, which a second Esc closes the card from.
               if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+              // Cards of pressed words came from the Note, whose caret the focus goes back to.
+              if (run && !enteredBySpace.current) editor.view.focus();
               if (!enteredBySpace.current) return;
               event.preventDefault();
               marker.current?.focus();
