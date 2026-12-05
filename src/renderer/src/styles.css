@@ -1394,7 +1394,10 @@
   }
   .mind-measure {
     width: 680px;
-    margin-left: calc((100% - 784px) / 2 + 56px - var(--comment-shift, 0px));
+    margin-left: max(
+      var(--mind-left-min, 0px),
+      calc((100% - 784px) / 2 + 56px - var(--comment-shift, 0px))
+    );
   }
   /*
    * A Note alone beside its conversation keeps its text where it stood before the conversation
@@ -1407,6 +1410,7 @@
       > .tab-group:only-of-type
       .mind-measure {
       margin-left: max(
+        var(--mind-left-min, 0px),
         calc(56px - var(--comment-shift, 0px)),
         calc(
           (100% - 784px - var(--note-column-width, 360px)) /
@@ -1584,6 +1588,10 @@
    * as the outline opens under it, on the outline's frame then, else on the sheet, and above the
    * handle (z-index 10) of a Block scrolled under it.
    */
+  /* Keep the left gutter wide enough for the closed outline button (16px inset + 28px button + 8px gap). */
+  .mind-tab-row:has(> .note-outline-button-slot > .note-outline-button:not([data-open])) {
+    --mind-left-min: 52px;
+  }
   .note-outline-button-slot {
     position: absolute;
     top: 16px;
@@ -11007,7 +11015,10 @@
   /* The margins narrow, from 56px and 48px to 40px each at 760px, with the measure kept at 680px. */
   @container mind (width < 784px) {
     .mind-measure {
-      margin-left: calc(40px + (100% - 760px) * 2 / 3 - var(--comment-shift, 0px));
+      margin-left: max(
+        var(--mind-left-min, 0px),
+        calc(40px + (100% - 760px) * 2 / 3 - var(--comment-shift, 0px))
+      );
     }
     .margin-checks {
       width: 40px;
@@ -11024,10 +11035,10 @@
   @container mind (width < 760px) {
     .mind-measure {
       width: auto;
-      margin-inline: 40px;
+      margin-inline: max(var(--mind-left-min, 40px), 40px) 40px;
     }
     .mind-editor {
-      --editor-gutter: 40px;
+      --editor-gutter: max(var(--mind-left-min, 40px), 40px);
     }
     /* The layer covers the text column, so a mark can stand at its sentence's end in the text. */
     .margin-checks {

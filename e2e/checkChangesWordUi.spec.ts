@@ -260,6 +260,16 @@ test("waiting changes foot bar over Note input, compact change control, out-of-d
       expect(boxRight(barBox), `${label}: right inside page`).toBeLessThanOrEqual(
         boxRight(page) + 1,
       );
+      const outlineBtn = window
+        .locator('[data-testid="tab-group"][data-focused]')
+        .getByTestId("outline-button");
+      if ((await outlineBtn.count()) > 0 && (await outlineBtn.isVisible())) {
+        const btnBox = await boxOf(outlineBtn);
+        expect(
+          boxRight(btnBox),
+          `${label}: outline button stays in left gutter clear of text`,
+        ).toBeLessThanOrEqual(column.x - 4);
+      }
     };
 
     await checkFootGeometry("1440 en");
