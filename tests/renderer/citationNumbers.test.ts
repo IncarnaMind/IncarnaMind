@@ -425,6 +425,58 @@ describe("Citations side by side with one number (#3654)", () => {
       ),
     ).toBeNull();
   });
+  test("hidden by their chips (#4155), are passed by Backspace and Delete, which take only what is seen", () => {
+    // "A1 A2B1B2": two Citations of one place with a space between, then two of another; every
+    // chip hidden, as with numbers hidden. A key beside them acts on the text beyond, never on them.
+    const state = stateWith([
+      paragraph(
+        "a",
+        text("Words"),
+        placed("tides", 2),
+        text(" "),
+        placed("tides", 2),
+        placed("tides", 3),
+        placed("tides", 3),
+        text(". More"),
+      ),
+    ]);
+    const all = numberedCitations(state);
+    expect(all.map((each, place) => each.shownBy === place)).toEqual([true, false, true, false]);
+    const leads = new Set(
+      all.filter((each, place) => each.shownBy === place).map((each) => each.pos),
+    );
+    const hiddenChip = (pos: number) => leads.has(pos);
+    const first = all[0]?.pos ?? 0;
+    const end = (all.at(-1)?.pos ?? 0) + 1;
+    /** The key as the editor runs it: the group step, then the key's own deletion where it moved. */
+    const press = (at: number, key: "Backspace" | "Delete") => {
+      const start = state.apply(state.tr.setSelection(TextSelection.create(state.doc, at)));
+      const step = groupKeyStep(start, key, hiddenChip);
+      expect(step?.docChanged ?? false, `${key} at ${at}`).toBe(false);
+      const moved = step ? start.apply(step) : start;
+      const head = moved.selection.head;
+      return (key === "Delete" ? moved.tr.delete(head, head + 1) : moved.tr.delete(head - 1, head))
+        .doc;
+    };
+    const cases: [number, "Backspace" | "Delete", string][] = [
+      [first, "Delete", "Words  More"],
+      [first, "Backspace", "Word . More"],
+      [end, "Backspace", "Word . More"],
+      [end, "Delete", "Words  More"],
+      [first + 1, "Delete", "Words  More"],
+      [first + 2, "Backspace", "Word . More"],
+    ];
+    for (const [at, key, left] of cases) {
+      const doc = press(at, key);
+      expect(numberCitations(doc), `${key} at ${at}`).toHaveLength(4);
+      expect(doc.textContent.replace(/\s+/g, " "), `${key} at ${at}`).toBe(
+        left.replace(/\s+/g, " "),
+      );
+    }
+    // A chip that shows is removed whole by the key beside it, as before.
+    const shown = state.apply(state.tr.setSelection(TextSelection.create(state.doc, end)));
+    expect(numberCitations(groupKeyStep(shown, "Backspace")?.doc ?? state.doc)).toHaveLength(2);
+  });
 });
 
 describe("A change that only edits inside one text block", () => {
