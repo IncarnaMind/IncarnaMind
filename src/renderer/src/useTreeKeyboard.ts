@@ -158,11 +158,18 @@ function useOneTabStop(tree: RefObject<HTMLElement | null>): void {
       row.setAttribute("tabindex", "0");
       stop = row;
     };
-    // A row still there with the focus gone elsewhere is not one to put the focus back on.
+    // A row still there with the focus gone elsewhere is not one to put the focus back on,
+    // unless focus moved into a context/actions menu opened from that row.
     const onFocusOut = (event: FocusEvent) => {
       const left = event.target instanceof Element ? rowOf(event.target) : null;
       requestAnimationFrame(() => {
-        if (last === left && last?.isConnected && !root.contains(document.activeElement)) {
+        const active = document.activeElement;
+        if (
+          last === left &&
+          last?.isConnected &&
+          !root.contains(active) &&
+          !active?.closest('[role="menu"]')
+        ) {
           holdsFocus = false;
         }
       });
