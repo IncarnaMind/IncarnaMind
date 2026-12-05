@@ -527,6 +527,11 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
         ? CSS_UNITS
         : zoom.zoom * CSS_UNITS;
 
+  // A wheel event requests its zoom before React can cancel an in-flight draw.
+  const isCurrentScale = useCallback(
+    (renderScale: number) => Math.abs(renderScale / CSS_UNITS - shownZoom.current) < ZOOM_EPSILON,
+    [],
+  );
   const pageElement = (page: number) => pageElements.current[page - 1] ?? null;
 
   /** Pages whose canvas is painted in the DOM right now. */
@@ -1199,6 +1204,7 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
                   size={size}
                   scale={scale}
                   nearby={nearby.has(page) || preRenderPages.has(page)}
+                  isCurrentScale={isCurrentScale}
                   scanned={scanned.get(page)}
                   highlights={highlights.get(page)}
                   annotationRuns={pageRuns(page)}
@@ -1549,6 +1555,7 @@ interface PdfPageProps {
   activeFindMatch: number;
   /** The Citation's mark, for the page the quote starts on. */
   mark: QuoteMark | null;
+  isCurrentScale(scale: number): boolean;
   onSize(page: number, size: PageSize): void;
   onDrawn(page: number, drawn: boolean): void;
   onHighlightShown(page: number, element: HTMLElement): void;
@@ -1600,6 +1607,7 @@ const PdfPage = memo(function PdfPage(props: PdfPageProps) {
     findRuns,
     activeFindMatch,
     mark,
+    isCurrentScale,
     onSize,
     onDrawn,
     onHighlightShown,
@@ -1674,7 +1682,7 @@ const PdfPage = memo(function PdfPage(props: PdfPageProps) {
         transform: ratio === 1 ? undefined : [ratio, 0, 0, ratio, 0, 0],
       });
       await renderTask.promise;
-      if (cancelled) return;
+      if (cancelled || !isCurrentScale(scale)) return;
       canvasDiv.replaceChildren(canvas);
       hasDrawn.current = true;
       if (section.current) section.current.dataset.drawn = "true";
@@ -1692,7 +1700,7 @@ const PdfPage = memo(function PdfPage(props: PdfPageProps) {
         container.className = "textLayer";
         layer = new pdfjs.TextLayer({ textContentSource: content, container, viewport });
         await layer.render();
-        if (cancelled) return;
+        if (cancelled || !isCurrentScale(scale)) return;
         textDiv.replaceChildren(container);
         textRuns.current = { divs: layer.textDivs, strings: layer.textContentItemsStr };
       }
@@ -1716,7 +1724,7 @@ const PdfPage = memo(function PdfPage(props: PdfPageProps) {
       renderTask?.cancel();
       layer?.cancel();
     };
-  }, [pdfjs, pdf, page, scale, nearby, scanned, onSize, onDrawn]);
+  }, [pdfjs, pdf, page, scale, nearby, scanned, isCurrentScale, onSize, onDrawn]);
 
   // Marks the quote, the Document's highlights, and Find in Document matches in the text layer.
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-runs for each new text layer
