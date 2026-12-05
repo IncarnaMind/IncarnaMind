@@ -434,7 +434,7 @@ describe("IncarnaMind's entry read back from a settings file, in each format", (
     expect(clientWaitsForToolsListed("gemini-cli")).toBe(false);
     expect(clientWaitsForToolsListed("claude-code")).toBe(false);
     expect(clientWaitsForToolsListed("codex")).toBe(false);
-    expect(clientWaitsForToolsListed("opencode")).toBe(false);
+    expect(clientWaitsForToolsListed("opencode")).toBe(true);
     expect(clientWaitsForToolsListed(null)).toBe(false);
 
     expect(isCommandLineProgram("kimi-code")).toBe(true);

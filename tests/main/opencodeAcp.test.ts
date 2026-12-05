@@ -756,14 +756,34 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(await converse().ended).toEqual({ kind: "failed", reason: "signed-out" });
   });
 
-  // protects=< 2.4.2 guard blocks `run` directly without ever spawning `opencode acp`, and background Checks (no `own`/`conversation`) are always rejected as unsupported; fails_when=old OpenCode runs acp or background Check starts OpenCode
-  it("blocks < 2.4.2 before spawning acp and rejects background Checks on OpenCode", async () => {
+  // protects=< 2.4.2 guard blocks `run` directly without ever spawning `opencode acp`, while >= 2.4.2 runs sealed background Checks with dedicated deny-all-except-incarnamind_note permissions, disabled User MCP servers, and session/delete cleanup; fails_when=old OpenCode runs acp, a sealed Check leaks outside tools or User MCP servers, or an ephemeral check session stays behind
+  it("blocks < 2.4.2 before spawning acp and runs sealed background Checks on OpenCode >= 2.4.2", async () => {
     await mode("old-version");
     expect(await converse().ended).toEqual({ kind: "failed", reason: "unsupported" });
     expect(starts.map((each) => each.args)).toEqual([["--version"]]);
 
     starts = [];
-    await mode("");
+    await mode("old-version");
+    const ownOld = createOwnAi({
+      command: null,
+      codexCommand: null,
+      opencodeCommand: "opencode",
+      conversations,
+    });
+    expect(
+      await ownOld.run({
+        client: "opencode",
+        server: SERVER,
+        tools: ["check_mind_yourself", "report_check"],
+        instructions: INSTRUCTIONS,
+        prompt: "Check it.",
+        signal: new AbortController().signal,
+      }),
+    ).toEqual({ kind: "failed", reason: "check-unsupported" });
+    expect(starts.map((each) => each.args)).toEqual([["--version"]]);
+
+    starts = [];
+    await mode("check-ok");
     const own = createOwnAi({
       command: null,
       codexCommand: null,
@@ -779,8 +799,86 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
         prompt: "Check it.",
         signal: new AbortController().signal,
       }),
-    ).toEqual({ kind: "failed", reason: "unsupported" });
-    expect(starts).toEqual([]);
+    ).toEqual({ kind: "finished", reply: "Checked." });
+    expect(starts.map((each) => each.args)).toEqual([
+      ["--version"],
+      ["debug", "config", "--standalone"],
+      ["debug", "agents", "--standalone"],
+      ["acp"],
+    ]);
+    const acpStart = starts.find((each) => each.args[0] === "acp");
+    const cfg = JSON.parse(acpStart?.env.OPENCODE_CONFIG_CONTENT ?? "{}") as Record<
+      string,
+      unknown
+    >;
+    expect(cfg.default_agent).toBe("incarnamind_check");
+    expect(cfg.permissions).toEqual([
+      { action: "*", resource: "*", effect: "deny" },
+      { action: "incarnamind_note_check_mind_yourself", resource: "*", effect: "allow" },
+      { action: "incarnamind_note_report_check", resource: "*", effect: "allow" },
+    ]);
+    const servers = (cfg.mcp as { servers: Record<string, Record<string, unknown>> }).servers;
+    expect(servers.incarnamind?.disabled).toBe(true);
+    expect(servers.incarnamind_note?.codemode).toBe(false);
+    expect(acpStart?.env.OPENCODE_CONFIG_CONTENT).not.toContain(TOKEN);
+    expect(acpStart?.env.OPENCODE_DISABLE_CLAUDE_CODE).toBe("1");
+    expect(acpStart?.env.OPENCODE_DISABLE_FILEWATCHER).toBe("1");
+    expect(acpStart?.env.OPENCODE_DISABLE_MODELS_FETCH).toBe("1");
+    expect(acpStart?.env.XDG_CONFIG_HOME).toMatch(/config$/);
+    expect(acpStart?.env.XDG_DATA_HOME).toMatch(/data$/);
+    expect(acpStart?.env.OPENCODE_CONFIG).toBe("");
+    expect(acpStart?.env.OPENCODE_CONFIG_DIR).toBe("");
+    // Ephemeral check session is deleted before exit.
+    expect(JSON.parse(await readFile(join(bin, "sessions.json"), "utf8"))).toEqual([]);
+  });
+
+  // protects=OpenCode sealed Checks fail closed on invalid config, missing debug config, unisolated global config/dir, leaked permissions, wrong mode, outside tool calls, outside permission asks, service errors, and missing models; fails_when=any failure hangs or bypasses isolation
+  it("fails closed on OpenCode sealed Check isolation and config problems", async () => {
+    const runCheck = () =>
+      createOwnAi({
+        command: null,
+        codexCommand: null,
+        opencodeCommand: "opencode",
+        conversations,
+      }).run({
+        client: "opencode",
+        server: SERVER,
+        tools: ["check_mind_yourself", "report_check"],
+        instructions: INSTRUCTIONS,
+        prompt: "Check it.",
+        signal: new AbortController().signal,
+      });
+
+    shell.OPENCODE_CONFIG_CONTENT = "{invalid";
+    expect(await runCheck()).toEqual({ kind: "failed", reason: "bad-config" });
+    shell.OPENCODE_CONFIG_CONTENT = undefined;
+
+    await mode("debug-config-fail");
+    expect(await runCheck()).toEqual({ kind: "failed", reason: "check-unsupported" });
+
+    await mode("debug-config-leak-global");
+    expect(await runCheck()).toEqual({ kind: "failed", reason: "check-unsupported" });
+
+    await mode("debug-config-leak-dir");
+    expect(await runCheck()).toEqual({ kind: "failed", reason: "check-unsupported" });
+
+    await mode("check-perm-leak");
+    expect(await runCheck()).toEqual({ kind: "failed", reason: "isolation" });
+
+    await mode("check-wrong-mode");
+    expect(await runCheck()).toEqual({ kind: "failed", reason: "isolation" });
+
+    await mode("check-outside-tool");
+    expect(await runCheck()).toEqual({ kind: "failed", reason: "isolation" });
+
+    await mode("check-outside-permission");
+    expect(await runCheck()).toEqual({ kind: "failed", reason: "isolation" });
+
+    await mode("check-service-error");
+    expect(await runCheck()).toEqual({ kind: "failed", reason: "service" });
+
+    await mode("no-models");
+    expect(await runCheck()).toEqual({ kind: "failed", reason: "signed-out" });
   });
 
   // protects=grouped ACP configOptions[].options flatten cleanly, corrupt .opencode-sessions files are never overwritten, waiting on a User card pauses workingTime past runMs, and mid-turn EOF or invalid JSON fail cleanly without hanging; fails_when=grouped models are dropped, corrupt session ids are clobbered, card wait times out, or EOF/invalid JSON hangs

@@ -10100,6 +10100,8 @@ export const en = {
     "This version of {agent} can’t run background checks. Ask for a check in this note’s conversation.",
   "agents.ownCheck.problem.managed-settings":
     "Settings here limit {agent} to note conversations. Ask for a check in this note’s conversation.",
+  "agents.ownCheck.problem.bad-config":
+    "{agent} couldn’t start because OPENCODE_CONFIG_CONTENT isn’t valid JSON. Fix it, then try again.",
   "agents.ownCheck.marksStay": "{why} The sentences it checked keep their marks.",
   "agents.ownCheck.problem.unavailable":
     "Couldn’t reach your AI to run this check. Connect it in Settings and try again.",
