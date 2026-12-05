@@ -1149,6 +1149,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       madeNote: boolean;
       carriedCitations: boolean;
     },
+    recordLastEnded = true,
   ): NoteTurnEvent | null => {
     if (options.lifetime.aborted) return null;
     const persisted =
@@ -1212,7 +1213,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       };
       askers.delete(turn.turnId);
       windowless.delete(turn.turnId);
-      if (!running.has(turn.conversationId)) lastEnded.set(turn.conversationId, told);
+      if (recordLastEnded) lastEnded.set(turn.conversationId, told);
       options.turned(told);
       options.changed?.(turn.conversationId);
       if (usage) {
@@ -1605,6 +1606,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               carriedCitations: false,
             }
           : undefined,
+        !running.has(conversation.id),
       );
       return {
         kind: "started",
