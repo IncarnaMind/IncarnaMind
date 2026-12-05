@@ -7967,6 +7967,40 @@
     opacity: 0;
   }
   /*
+   * A Citation whose number the User keeps hidden (#4155): its words open its card, and the chip
+   * stays for the keyboard and screen readers, unseen. The focus shows on its words instead.
+   */
+  .citation-marker.citation-marker--hidden,
+  :is(.node-citation, .node-citation + .ProseMirror-separator, .citation-gap-space)
+    + .node-citation
+    .citation-marker--hidden,
+  .node-citation--side-by-side .citation-marker--hidden {
+    width: 0;
+    min-width: 0;
+    height: 1px;
+    min-height: 1px;
+    vertical-align: baseline;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    opacity: 0;
+    outline: none;
+  }
+  /* The space an outside agent writes before a marker would stand alone before the full stop. */
+  .citation-lead-space:has(+ .node-citation .citation-marker--hidden) {
+    font-size: 0;
+  }
+  /* The words a press opens a card for, under the pointer; a hidden Citation's, with its focus. */
+  .mind-editor .cited-words {
+    text-decoration: underline 1px var(--color-rule-strong);
+    text-decoration-skip-ink: none;
+    text-underline-offset: 3px;
+  }
+  .mind-editor .cited-words--focus {
+    text-decoration: underline 2px var(--color-accent);
+  }
+  /*
    * AI text (#95; DESIGN.md, Writing and text): the Answer's ink, a step
    * softer than the User's writing. A quote keeps its own, softer still.
    */

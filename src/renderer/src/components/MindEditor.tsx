@@ -83,6 +83,7 @@ import { checklistLabel } from "../editor/checklistLabel";
 import { useCardPlace } from "../editor/checkPlace";
 import { CitationClusters } from "../editor/citationClusters";
 import { CitationNumbers, redrawFootnotes, setCitationForm } from "../editor/citationNumbers";
+import { CitedWords } from "../editor/citedWords";
 import { type CitePlace, offerCite } from "../editor/citeRequest";
 import {
   ClaimChecks,
@@ -211,6 +212,7 @@ import {
   useMeetingViewFocus,
 } from "../meetingViews";
 import { openMindCopy } from "../mindCopies";
+import { mindExplained, rememberMindExplained } from "../mindExplained";
 import { isWritingIn } from "../mindStatus";
 import { followMindStyle } from "../mindStyles";
 import { useMindTools } from "../mindTools";
@@ -581,25 +583,6 @@ function useMindDocument(
   return opened;
 }
 
-const MIND_EXPLAINED_KEY = "incarnamind.mindExplained";
-
-/** Whether the sentence saying what a Mind is has been shown and written past (#721). */
-function mindExplained(): boolean {
-  try {
-    return localStorage.getItem(MIND_EXPLAINED_KEY) === "1";
-  } catch {
-    return true;
-  }
-}
-
-function rememberMindExplained(): void {
-  try {
-    localStorage.setItem(MIND_EXPLAINED_KEY, "1");
-  } catch {
-    // Without storage the sentence shows again next time, which does no harm.
-  }
-}
-
 const MY_NOTES_SAID = {
   fillUndo: "meetings.mine.fillUndo",
   fillRedo: "meetings.mine.fillRedo",
@@ -908,6 +891,8 @@ function MindEditorView({
           form: () => formRef.current,
           live: () => liveRef.current,
         }),
+        // Pressed words open their Citations' or check's card, so numbers can hide (#4155).
+        CitedWords,
         // Pictures pasted or dropped into the Note, and the picture chosen with "/" (#1937).
         Pictures,
         CitationClusters,

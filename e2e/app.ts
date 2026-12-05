@@ -374,6 +374,11 @@ export interface LaunchOptions {
    * nothing (`pathsOpened`, `urlsOpened`, `pathsShown`).
    */
   realOpen?: boolean;
+  /**
+   * Citations show their numbers, as every spec written before they hid by default expects
+   * (#4155). False leaves the User's default: numbers hidden, a Citation's words open its card.
+   */
+  citationNumbers?: boolean;
 }
 
 /**
@@ -462,6 +467,7 @@ export async function launchApp(
     systemColours = false,
     agentApps = [],
     realOpen = false,
+    citationNumbers = true,
   }: LaunchOptions = {},
 ): Promise<RunningApp> {
   assertInTemporaryFolder("data folder", dataDir);
@@ -571,6 +577,13 @@ export async function launchApp(
     .first()
     .waitFor();
   await waitUntilLive(app, window);
+  if (citationNumbers) {
+    await window.evaluate(() =>
+      (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
+        user: { citationNumbers: true },
+      }),
+    );
+  }
   if (!keepWindow) {
     await resizeContent(app, window, WINDOW_SIZE.width, WINDOW_SIZE.height, {
       waitForHeight: true,

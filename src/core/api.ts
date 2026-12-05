@@ -125,7 +125,7 @@ import type {
   MeetingHelpTemplate,
 } from "../shared/meetingHelp";
 import type { ChineseScript } from "../shared/meetingWords";
-import type { MindStyle } from "../shared/mindStyle";
+import type { CitationNumbersSetting, MindStyle } from "../shared/mindStyle";
 import type { TagColour } from "../shared/tagColours";
 import type { Anchor, UnitKind, UnitLabel } from "../shared/units";
 import type { ErrorWording } from "./errors";
@@ -3702,7 +3702,7 @@ export interface LeftOutPart {
 }
 
 /** Settings that belong to the User and will sync across their devices (ADR-0003). */
-export interface UserSettings {
+export interface UserSettings extends CitationNumbersSetting {
   language: LanguagePreference;
   /** The default model for Answers, or null before a chat provider is set up. */
   chatModel: ChatModelChoice | null;
