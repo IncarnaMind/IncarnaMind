@@ -1935,7 +1935,6 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       own: { ask: async () => "once" },
       signal: new AbortController().signal,
       maxBytes: 8 * 1024 * 1024,
-      maxReplyChars: 100_000,
       stallMs: 10_000,
     });
     expect(absent).toMatchObject({ kind: "finished" });
