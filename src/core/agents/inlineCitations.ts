@@ -590,7 +590,8 @@ export function rewriteInlineQuoteTags(
 
 const STREAMING_SHORT_PREFIX = /^\s*\d[\s\d.,，、;；:a-zA-Z_-]*$/;
 
-function isIncompleteCitationPrefix(tail: string): boolean {
+/** Whether `tail`, from its `[`, may still become a tag; a closing `]` in it is not looked for. */
+export function isIncompleteCitationPrefix(tail: string): boolean {
   if (tail === "[" || tail === "[:") return true;
   if ("[cite:".startsWith(tail) || tail.startsWith("[cite:")) return true;
   if (tail.startsWith("[:")) {
