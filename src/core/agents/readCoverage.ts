@@ -10,6 +10,7 @@ import {
   AGENT_TOOLS,
   type AgentHandedFileInfo,
   type AgentToolName,
+  NOTE_WRITE_PROBLEMS,
   type NoteAction,
   type NoteAnswered,
   type NoteReadBatch,
@@ -718,6 +719,7 @@ export function persistedStepsOf(steps: readonly NoteStep[]): NoteStep[] {
       ...(typeof step.mindId === "string" && { mindId: step.mindId }),
       ...(typeof step.waiting === "number" && { waiting: step.waiting }),
       ...(typeof step.done === "boolean" && { done: step.done }),
+      ...(step.writeProblem && { writeProblem: step.writeProblem }),
       ...(handed && { handed }),
     });
   }
@@ -763,6 +765,7 @@ export function parseTurnSteps(raw: string | null | undefined): NoteStep[] {
       ) {
         const readBatch = parseReadBatch(each.readBatch);
         const handed = parseHandedFile(each.handed);
+        const writeProblem = NOTE_WRITE_PROBLEMS.find((problem) => problem === each.writeProblem);
         const documentIds = Array.isArray(each.documentIds)
           ? each.documentIds.filter((id): id is string => typeof id === "string")
           : undefined;
@@ -777,6 +780,7 @@ export function parseTurnSteps(raw: string | null | undefined): NoteStep[] {
           ...(typeof each.mindId === "string" && { mindId: each.mindId }),
           ...(typeof each.waiting === "number" && { waiting: each.waiting }),
           ...(typeof each.done === "boolean" && { done: each.done }),
+          ...(writeProblem && { writeProblem }),
           ...(handed && { handed }),
         });
       }

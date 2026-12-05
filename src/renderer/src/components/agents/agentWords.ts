@@ -191,7 +191,9 @@ export function activityWords(activity: AgentActivity, t: Translate): string {
       ? t("agents.activity.read_request.none")
       : t(`agents.activity.${activity.tool}`, { text });
   if (activity.outcome !== "done") {
-    const reason = t(`agents.reason.${activity.problem ?? "failed"}`);
+    const reason = activity.writeProblem
+      ? t(`noteColumn.writeProblem.${activity.writeProblem}`)
+      : t(`agents.reason.${activity.problem ?? "failed"}`);
     return `${what} · ${t(
       activity.outcome === "refused" ? "agents.activity.refused" : "agents.activity.failed",
       { reason },

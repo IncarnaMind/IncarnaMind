@@ -3899,6 +3899,13 @@ export const migrations: readonly Migration[] = [
       ALTER TABLE own_ai_turns ADD COLUMN compacted INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    version: 185,
+    description: "Keep the recoverable cause of a refused Note write (#3970)",
+    sql: `
+      ALTER TABLE agent_activity ADD COLUMN write_problem TEXT;
+    `,
+  },
 ];
 
 /**

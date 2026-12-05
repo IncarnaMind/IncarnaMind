@@ -220,6 +220,12 @@ import {
   versionFromOtherNote,
 } from "./namedNotePlaces";
 import {
+  InvalidNoteWrite,
+  invalidNoteWrite,
+  noteWriteProblem,
+  refusedChangeProblem,
+} from "./noteWriteRefusal";
+import {
   type JudgingRules,
   OWN_VERDICTS,
   type OwnVerdict,
@@ -2335,7 +2341,7 @@ type Say = (key: MessageKey, params?: MessageParams) => string;
 /** A change's text: non-empty words without call markup, returning trimmed text and counted chars. */
 function changeText(value: unknown, name: string, t: Say): { text: string; chars: number } {
   if (typeof value !== "string" || value.trim() === "") {
-    throw new AgentRefusedError("invalid", t("agents.propose.text", { name }));
+    throw invalidNoteWrite(t, "empty-text", "agents.propose.text", { name });
   }
   refuseCallMarkup(value, "text", t);
   return { text: value.trim(), chars: value.length - inlinePictureChars(value) };
@@ -2345,13 +2351,13 @@ function changeText(value: unknown, name: string, t: Say): { text: string; chars
 function refuseCallMarkup(value: string, argument: string, t: Say): void {
   const markup = callMarkupIn(value, argument);
   if (markup !== null) {
-    throw new AgentRefusedError("invalid", t("agents.problem.callMarkup", { argument, markup }));
+    throw invalidNoteWrite(t, "markup", "agents.problem.callMarkup", { argument, markup });
   }
 }
 
 function parseChanges(value: unknown, t: Say, lastName?: () => string | null): AskedChange[] {
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_CHANGES) {
-    throw new AgentRefusedError("invalid", t("agents.propose.list", { max: MAX_CHANGES }));
+    throw invalidNoteWrite(t, "change-count", "agents.propose.list", { max: MAX_CHANGES });
   }
   let totalChars = 0;
   return value.map((entry): AskedChange => {
@@ -2360,30 +2366,29 @@ function parseChanges(value: unknown, t: Say, lastName?: () => string | null): A
     const read = PARAGRAPH_NAME.exec(name);
     if (!read) {
       const last = lastName?.() ?? null;
-      throw new AgentRefusedError(
-        "invalid",
+      throw new InvalidNoteWrite(
         last !== null
           ? t("agents.propose.name.last", { name: clip(name, 20), last })
           : t("agents.propose.name", { name: clip(name, 20) }),
+        "paragraph",
       );
     }
     const n = read[1] === undefined ? null : Number(read[1]);
     if (change.remove !== undefined && typeof change.remove !== "boolean") {
-      throw new AgentRefusedError("invalid", t("agents.propose.removeChoice"));
+      throw invalidNoteWrite(t, "paragraph", "agents.propose.removeChoice");
     }
     if (change.remove === true) {
       if (n === null || read[2] === "+" || change.text !== undefined) {
-        throw new AgentRefusedError("invalid", t("agents.propose.removeOnly", { name }));
+        throw invalidNoteWrite(t, "paragraph", "agents.propose.removeOnly", { name });
       }
       return { kind: "remove", name, n };
     }
     const { text: written, chars } = changeText(change.text, name, t);
     totalChars += chars;
     if (totalChars > MAX_CHANGE_CHARS) {
-      throw new AgentRefusedError(
-        "invalid",
-        t("agents.propose.textTooLong", { max: MAX_CHANGE_CHARS }),
-      );
+      throw invalidNoteWrite(t, "too-long", "agents.propose.textTooLong", {
+        max: MAX_CHANGE_CHARS,
+      });
     }
     const isEnd = read[3] === "end";
     if (isEnd) return { kind: "add", name, n: null, end: true, text: written };
@@ -2530,8 +2535,7 @@ function placeChanges(asked: readonly AskedChange[], note: NamedNote, t: Say): N
         before = n;
         return { kind: "add", after: null, text: change.text };
       }
-      throw new AgentRefusedError(
-        "invalid",
+      throw new InvalidNoteWrite(
         note.paragraphs.length === 0
           ? t("agents.propose.noParagraphs", { name: change.name })
           : titled && count === 0
@@ -2540,12 +2544,13 @@ function placeChanges(asked: readonly AskedChange[], note: NamedNote, t: Say): N
                 name: change.name,
                 count,
               }),
+        "paragraph",
       );
     }
     before = n;
     if (change.kind === "add") return { kind: "add", after: at, text: change.text };
     if (named.has(at)) {
-      throw new AgentRefusedError("invalid", t("agents.propose.twice", { name: change.name }));
+      throw invalidNoteWrite(t, "paragraph", "agents.propose.twice", { name: change.name });
     }
     named.add(at);
     return change.kind === "remove"
@@ -3677,7 +3682,10 @@ export function createAgentAccess(
     } catch (error) {
       // A pairing that no longer exists has no activity list to keep this in.
       if (error instanceof AgentRefusedError && error.problem !== "unpaired") {
-        record("refused", { problem: error.problem });
+        record("refused", {
+          problem: error.problem,
+          ...(tool === "propose_changes" && { writeProblem: noteWriteProblem(error) }),
+        });
       }
       throw error;
     }
@@ -3756,12 +3764,17 @@ export function createAgentAccess(
         }
         record(error.problem === "failed" ? "failed" : "refused", {
           problem: error.problem,
+          ...(tool === "propose_changes" && { writeProblem: noteWriteProblem(error) }),
           ...summaryField,
         });
         throw error instanceof NotReachedError ? withNotShared(error) : error;
       }
       deps.reportError(error);
-      record("failed", { problem: "failed", ...summaryField });
+      record("failed", {
+        problem: "failed",
+        ...(tool === "propose_changes" && { writeProblem: "failed" }),
+        ...summaryField,
+      });
       throw new AgentRefusedError("failed", t("agents.problem.failed"));
     } finally {
       hears?.ended();
@@ -13140,11 +13153,11 @@ export function createAgentAccess(
         const mind = mindInScope(admitted, text(input?.mindId, "mindId", 200));
         const rawVersion = input?.version;
         if (rawVersion !== undefined && typeof rawVersion !== "string") {
-          throw new AgentRefusedError("invalid", t("agents.propose.version"));
+          throw invalidNoteWrite(t, "reread", "agents.propose.version");
         }
         const version = typeof rawVersion === "string" ? rawVersion.trim() : "";
         if (version.length > 100) {
-          throw new AgentRefusedError("invalid", t("agents.propose.version"));
+          throw invalidNoteWrite(t, "reread", "agents.propose.version");
         }
         const asked = parseChanges(input?.changes, t, () =>
           deps.mindBlocks(
@@ -13158,7 +13171,7 @@ export function createAgentAccess(
           ),
         );
         if (version === "" && !isFirstWriteAddOnly(asked)) {
-          throw new AgentRefusedError("invalid", t("agents.propose.version"));
+          throw invalidNoteWrite(t, "reread", "agents.propose.version");
         }
         // The request this call was made for, as it is now: the AI may take one sent meanwhile
         // while the pictures are read, which moves the run on to that request's words (#3765).
@@ -13210,7 +13223,7 @@ export function createAgentAccess(
           if (change.kind === "remove") return change;
           const nextText = (inline.texts[textAt++] ?? "").trim();
           if (nextText === "") {
-            throw new AgentRefusedError("invalid", t("agents.propose.text", { name: change.name }));
+            throw invalidNoteWrite(t, "empty-text", "agents.propose.text", { name: change.name });
           }
           return { ...change, text: nextText };
         });
@@ -13237,15 +13250,12 @@ export function createAgentAccess(
           if (error instanceof ChangeRefused) {
             const line = error.left ? visuals.line(error.left) : "";
             const { rows } = error.values;
-            throw new AgentRefusedError(
-              "invalid",
-              t(error.key, {
-                ...error.values,
-                ...(typeof rows === "number" && { rows: rowsSaid(rows, t) }),
-                name: error.paragraph,
-                line,
-              }),
-            );
+            throw invalidNoteWrite(t, refusedChangeProblem(error.key), error.key, {
+              ...error.values,
+              ...(typeof rows === "number" && { rows: rowsSaid(rows, t) }),
+              name: error.paragraph,
+              line,
+            });
           }
           if (!(error instanceof HeldParagraph)) throw error;
           throw new AgentRefusedError(
@@ -13267,8 +13277,7 @@ export function createAgentAccess(
             if ((change.kind === "add" && change.end) || change.n === null) continue;
             if (change.n === 0 && change.kind === "add") continue;
             if (blocksMap.get(change.n) !== undefined) continue;
-            throw new AgentRefusedError(
-              "invalid",
+            throw new InvalidNoteWrite(
               blocksMap.size === 0
                 ? t("agents.propose.noParagraphs", { name: change.name })
                 : hasTitle && blocksMap.size === 1
@@ -13277,6 +13286,7 @@ export function createAgentAccess(
                       name: change.name,
                       count: blocksMap.size - (hasTitle ? 1 : 0),
                     }),
+              "paragraph",
             );
           }
         };
@@ -13293,7 +13303,7 @@ export function createAgentAccess(
         } => {
           if (version === "") {
             if (!isFirstWriteAddOnly(resolvedAsked)) {
-              throw new AgentRefusedError("invalid", t("agents.propose.version"));
+              throw invalidNoteWrite(t, "reread", "agents.propose.version");
             }
             const current = deps.minds().find((each) => each.id === mind.id);
             const currentTitle = current ? mindName(current) : "";
@@ -13316,7 +13326,7 @@ export function createAgentAccess(
             firstAsked?.kind === "add" && !firstAsked.end && firstAsked.n === null;
           if (!then && note.version === version) {
             if (opensWithBareAdd) {
-              throw new AgentRefusedError("invalid", t("agents.propose.bareAddNoRecord"));
+              throw invalidNoteWrite(t, "paragraph", "agents.propose.bareAddNoRecord");
             }
             const currentBlocks = new Map(
               note.paragraphs.map((paragraph) => [
@@ -13359,7 +13369,7 @@ export function createAgentAccess(
           // A version still current holds the words it was told; an older one must settle as it.
           if (!then || (note.version !== version && then.settled !== settled.version)) {
             if (!then && versionFromOtherNote(deps.versions, pairing.id, mind.id, version)) {
-              throw new AgentRefusedError("invalid", t("agents.problem.wrongNoteVersion"));
+              throw invalidNoteWrite(t, "reread", "agents.problem.wrongNoteVersion");
             }
             const rawVersion = settledOf(blocks, "", () => false).version;
             const otherAgent =
@@ -13400,7 +13410,7 @@ export function createAgentAccess(
                 effective.waitingRequest !== undefined &&
                 pendingProposals(blocks).some((ref) => ref.request === effective.waitingRequest);
               if (stillWaiting) {
-                throw new AgentRefusedError("invalid", t("agents.propose.bareAddWaiting"));
+                throw invalidNoteWrite(t, "waiting", "agents.propose.bareAddWaiting");
               }
               const accepted =
                 effective.settled === settled.version &&
@@ -13408,7 +13418,7 @@ export function createAgentAccess(
                   !blocks.doc ||
                   decisionsOn(blocks.doc, effective.waitingRequest).rejected === 0);
               if (!accepted) {
-                throw new AgentRefusedError("invalid", t("agents.propose.bareAddDeclined"));
+                throw invalidNoteWrite(t, "paragraph", "agents.propose.bareAddDeclined");
               }
               const ended = effective.waitingEnd
                 ? resolveChangeEnd(effective.waitingEnd, note)
@@ -13416,7 +13426,7 @@ export function createAgentAccess(
               const resolvedEnd =
                 ended === null ? undefined : ended === TOP_ENDED_AT ? 0 : now.get(ended);
               if (resolvedEnd === undefined) {
-                throw new AgentRefusedError("invalid", t("agents.propose.bareAddAcceptedUnknown"));
+                throw invalidNoteWrite(t, "paragraph", "agents.propose.bareAddAcceptedUnknown");
               }
               goesOn = resolvedEnd;
               placedAfterAccepted =
@@ -13431,7 +13441,7 @@ export function createAgentAccess(
                     ? 0
                     : now.get(effective.endedAt);
               if (resolvedEnd === undefined) {
-                throw new AgentRefusedError("invalid", t("agents.propose.bareAddUnknown"));
+                throw invalidNoteWrite(t, "paragraph", "agents.propose.bareAddUnknown");
               }
               goesOn = resolvedEnd;
             }
