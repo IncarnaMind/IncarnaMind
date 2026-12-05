@@ -861,7 +861,8 @@ function WaitingChangesFootBar({ editor, mindId }: { editor: Editor; mindId: str
         if (agent === null) allAgents = false;
         else if (!agentNames.includes(agent)) agentNames.push(agent);
       }
-      const active = shownProposal(current.state);
+      const selected = pendingAtSelection(current.state).find((each) => !each.theirs) ?? null;
+      const active = selected ?? shownProposal(current.state);
       const activeId = active && !active.theirs ? active.id : null;
       return {
         waiting,
