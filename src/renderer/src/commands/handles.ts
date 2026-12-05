@@ -138,6 +138,8 @@ interface ViewerActions {
   deckAsk: { focus(): void };
   /** Waiting AI deck proposals in an open deck (#149 part 2). */
   deckProposal: { confirm?: () => void; reject(): void };
+  /** Find in Document inside a PDF viewer. */
+  find: { open(): void };
 }
 
 const viewerActions: { [K in keyof ViewerActions]: Map<string, ViewerActions[K]> } = {
@@ -149,6 +151,7 @@ const viewerActions: { [K in keyof ViewerActions]: Map<string, ViewerActions[K]>
   quoteSteps: new Map(),
   deckAsk: new Map(),
   deckProposal: new Map(),
+  find: new Map(),
 };
 
 /** The tab a viewer is drawn in: what the handle it lends the commands is filed under. */
@@ -198,6 +201,18 @@ export function viewerHandleInUse<K extends keyof ViewerActions>(
   layout: Pick<WindowLayout, "groups" | "focusedGroupId"> | null,
 ): ViewerActions[K] | null {
   return handleInUse(viewerActions[kind] as Map<string, ViewerActions[K]>, layout);
+}
+
+/** The focused group's active viewer handle, or null if the focused tab is not that viewer. */
+export function activeViewerHandle<K extends keyof ViewerActions>(
+  kind: K,
+  layout: Pick<WindowLayout, "groups" | "focusedGroupId"> | null,
+): ViewerActions[K] | null {
+  if (!layout) return null;
+  const focused = layout.groups.find((group) => group.id === layout.focusedGroupId);
+  if (!focused?.activeTabId) return null;
+  const actions = viewerActions[kind] as Map<string, ViewerActions[K]>;
+  return actions.get(focused.activeTabId) ?? null;
 }
 
 /**

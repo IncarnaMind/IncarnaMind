@@ -204,12 +204,12 @@ export const LibraryRow = memo(function LibraryRow({
   const inside = match?.text ?? null;
   const foundAt = inside ? passagePlace(doc.kind, inside, t) : "";
   const line = inside ? foundLine(inside) : null;
-  const select = useSelectable({ kind: "document", id: doc.id }, "library", () =>
+  const select = useSelectable({ kind: "document", id: doc.id }, "library", ({ keyboard }) =>
     useAppStore
       .getState()
       .openDocument(
         { documentId: doc.id, ...(inside && atPassage(inside)) },
-        { as: "library", ...(place && { from: place.groupId }) },
+        { as: "library", ...(place && { from: place.groupId }), ...(keyboard && { focus: true }) },
       ),
   );
   const peek = usePeekKey(doc.id, "library");

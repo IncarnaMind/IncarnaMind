@@ -195,7 +195,10 @@ export const documentCommands: readonly Command[] = [
     when: onlyOne,
     reversible: true,
     run: (ctx) => {
-      void store().openDocument({ documentId: idsOf(ctx, "document")[0] ?? "" });
+      void store().openDocument(
+        { documentId: idsOf(ctx, "document")[0] ?? "" },
+        { as: "list", focus: true },
+      );
     },
   },
   {
@@ -206,7 +209,10 @@ export const documentCommands: readonly Command[] = [
     when: onlyOne,
     reversible: true,
     run: (ctx) => {
-      void store().openDocument({ documentId: idsOf(ctx, "document")[0] ?? "" }, { as: "here" });
+      void store().openDocument(
+        { documentId: idsOf(ctx, "document")[0] ?? "" },
+        { as: "here", focus: true },
+      );
     },
   },
   {

@@ -42,8 +42,55 @@ export function focusTab(
 
 /** The Note's text drawn in each tab, as what puts the focus in it where the cursor was. */
 const contentTakers = new Map<string, () => void>();
-/** The tab whose Note is to take the focus once drawn, and where the focus was when that was asked. */
+/** The tab whose content is to take the focus once drawn, and where the focus was when that was asked. */
 let contentWanted: { tabId: string; origin: Element | null } | null = null;
+
+/** Where a keyboard-opened tab returns focus when closed (e.g. its originating Note or list row). */
+interface TabReturnTarget {
+  element: HTMLElement | null;
+  inEditor: boolean;
+  selector: string | null;
+}
+const returnTargets = new Map<string, TabReturnTarget>();
+
+function selectorFor(element: Element | null): string | null {
+  if (!(element instanceof HTMLElement)) return null;
+  const libraryRow = element.closest<HTMLElement>(
+    '[data-testid="library-document"][data-document-id]',
+  );
+  if (libraryRow?.dataset.documentId) {
+    return `[data-testid="library-document"][data-document-id="${CSS.escape(libraryRow.dataset.documentId)}"] [data-row-main]`;
+  }
+  const sidebarRow = element.closest<HTMLElement>(
+    '[data-testid="document-list-item"][data-document-id]',
+  );
+  if (sidebarRow?.dataset.documentId) {
+    return `[data-testid="document-list-item"][data-document-id="${CSS.escape(sidebarRow.dataset.documentId)}"] [data-testid="open-document"]`;
+  }
+  return null;
+}
+
+/** Remembers where focus was when `tabId` was opened from the keyboard, so closing it returns there. */
+export function rememberTabReturn(tabId: string, origin: Element | null): void {
+  if (!(origin instanceof HTMLElement) || origin === document.body) {
+    returnTargets.delete(tabId);
+    return;
+  }
+  returnTargets.set(tabId, {
+    element: origin,
+    inEditor: origin.closest('[data-testid="mind-editor"]') !== null,
+    selector: selectorFor(origin),
+  });
+}
+
+/** Moves focus into `tabId`'s content (e.g. a Document viewer opened from the keyboard), now or once drawn. */
+export function focusTabContent(tabId: string): void {
+  if (typeof document === "undefined") return;
+  contentWanted = null;
+  const take = contentTakers.get(tabId);
+  if (take) take();
+  else contentWanted = { tabId, origin: document.activeElement };
+}
 
 /**
  * A click on a tab, or a shortcut that shows one, puts the focus in what it shows (#3115): a Note's
@@ -58,9 +105,7 @@ export function focusShownContent(tabId: string, kind: TabItem["kind"]): void {
     focusTab(tabId);
     return;
   }
-  const take = contentTakers.get(tabId);
-  if (take) take();
-  else contentWanted = { tabId, origin: document.activeElement };
+  focusTabContent(tabId);
 }
 
 /**
@@ -92,6 +137,8 @@ export function returnFocusAfterTabClose(
   before: WindowLayout | null,
 ): (after: WindowLayout) => void {
   pending?.stop();
+  const remembered = returnTargets.get(tabId) ?? null;
+  returnTargets.delete(tabId);
   const group = groupOfTab(before, tabId)?.group;
   const origin = document.activeElement;
   const onTab = origin?.closest<HTMLElement>("[data-tab-id]")?.dataset.tabId === tabId;
@@ -99,13 +146,14 @@ export function returnFocusAfterTabClose(
     group?.activeTabId === tabId &&
     origin?.closest<HTMLElement>("[data-group-body]")?.dataset.groupBody === group.id;
   const inEditor = inPage && origin?.closest('[data-testid="mind-editor"]') !== null;
+  const returnToEditor = inEditor || (remembered?.inEditor === true && (onTab || inPage));
   return (after) => {
     if (!group || (!onTab && !inPage)) return;
     const next =
       (!groupsMerged() && after.groups.find((each) => each.id === group.id)) ||
       focusedGroupOf(after);
     const nextTab = activeTabOf(next);
-    if (inEditor && nextTab?.item.kind === "mind") {
+    if (returnToEditor && nextTab?.item.kind === "mind") {
       let frame: number | undefined;
       const stop = () => {
         if (frame !== undefined) cancelAnimationFrame(frame);
@@ -141,6 +189,24 @@ export function returnFocusAfterTabClose(
       document.addEventListener("pointerdown", stop, true);
       document.addEventListener("keydown", stop, true);
       frame = requestAnimationFrame(finish);
+      return;
+    }
+    if (remembered) {
+      focusOnceDrawn(() => {
+        if (remembered.element?.isConnected) return remembered.element;
+        if (remembered.selector) {
+          const matched = document.querySelector<HTMLElement>(remembered.selector);
+          if (matched) return matched;
+        }
+        const pane = document.querySelector<HTMLElement>(
+          `[data-testid="tab-group"][data-group-id="${CSS.escape(next.id)}"]`,
+        );
+        return (
+          (next.activeTabId
+            ? document.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(next.activeTabId)}"]`)
+            : pane?.querySelector<HTMLElement>('[data-testid="new-tab"]')) ?? null
+        );
+      }, document.body);
       return;
     }
     focusOnceDrawn(() => {

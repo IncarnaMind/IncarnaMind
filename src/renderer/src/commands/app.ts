@@ -45,6 +45,7 @@ import { fileCommands } from "./fileInfo";
 import { footnoteCommands } from "./footnotes";
 import { formatCommands } from "./format";
 import {
+  activeViewerHandle,
   citationHandle,
   citedVersionInUse,
   findHandle,
@@ -496,6 +497,25 @@ const appCommands: readonly Command[] = [
     run: () => {
       const mindId = mindInFront();
       if (mindId) useMindTools.getState().showFind(mindId);
+    },
+  },
+  {
+    id: "viewer.find",
+    label: "viewer.find.label",
+    shortcut: { keys: "CmdOrCtrl+F" },
+    group: "main",
+    reversible: true,
+    when: (ctx) =>
+      (ctx.surface === "palette"
+        ? viewerHandleInUse("find", useAppStore.getState().layout)
+        : activeViewerHandle("find", useAppStore.getState().layout)) !== null,
+    run: (ctx) => {
+      const layout = useAppStore.getState().layout;
+      const handle =
+        ctx.surface === "palette"
+          ? viewerHandleInUse("find", layout)
+          : activeViewerHandle("find", layout);
+      handle?.open();
     },
   },
   {

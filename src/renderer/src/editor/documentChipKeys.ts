@@ -7,7 +7,7 @@ import { useAppStore } from "../store";
 export function openChipDocument(documentId: string): boolean {
   const { documents, openDocument } = useAppStore.getState();
   if (!documents.some((document) => document.id === documentId)) return false;
-  openDocument({ documentId });
+  openDocument({ documentId }, { as: "list", focus: true });
   return true;
 }
 

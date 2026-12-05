@@ -2286,6 +2286,7 @@ export const zhCN = {
   "viewer.outline.expand": "展开 {title}",
   "viewer.outline.collapse": "收起 {title}",
   "viewer.outline.untitled": "无标题",
+  "viewer.find.label": "在文档中搜索",
   "noteTabs.defaultTitle": "标签页 {n}",
   "noteTabs.panel": "标签页和目录",
   "noteTabs.show": "显示标签页和目录",

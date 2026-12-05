@@ -1100,7 +1100,7 @@ test("中文：侧边有笔记时，520–540 像素宽的 PDF 工具栏也放�
     const groups = document.querySelector('[data-testid="tab-groups"]');
     if (!groups) throw new Error("The split isn't there.");
     const room = groups.getBoundingClientRect().width - 1;
-    await bridge.changeLayout("main", { type: "resize", widths: [room - wanted, wanted] });
+    await bridge.changeLayout("main", { type: "resize", widths: [wanted, room - wanted] });
   }, 528);
   await expect
     .poll(() => window.getByTestId("viewer").evaluate((el) => el.getBoundingClientRect().width))

@@ -2419,6 +2419,7 @@ export const en = {
   "viewer.outline.expand": "Expand {title}",
   "viewer.outline.collapse": "Collapse {title}",
   "viewer.outline.untitled": "Untitled",
+  "viewer.find.label": "Find in Document",
   "noteTabs.defaultTitle": "Tab {n}",
   "noteTabs.panel": "Tabs and outline",
   "noteTabs.show": "Show tabs and outline",

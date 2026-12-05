@@ -12,6 +12,12 @@
     outline: 2px solid var(--color-accent);
     outline-offset: -2px;
   }
+  .pdf-find-bar {
+    position: absolute;
+    top: 8px;
+    right: 16px;
+    z-index: 30;
+  }
   .viewer-area-drawing {
     position: absolute;
     z-index: 20;
@@ -153,6 +159,15 @@
    * and never goes; the arrows, zoom, Select area, Open externally and ⋯ always stay.
    */
   @container viewer (width < 700px) {
+    .viewer-header {
+      @apply gap-px;
+    }
+    .viewer-divider {
+      @apply mx-0.5;
+    }
+    .viewer-keep {
+      @apply mx-0.5 px-1.5;
+    }
     .viewer-zoom-level {
       @apply sr-only;
       min-width: 0;
@@ -178,11 +193,6 @@
   @container viewer (width < 630px) {
     .viewer-name-area {
       @apply min-w-18;
-    }
-  }
-  @container viewer (width < 540px) {
-    .viewer-header {
-      @apply gap-px;
     }
   }
 
@@ -976,6 +986,20 @@
     &.appended {
       position: initial;
     }
+  }
+
+  .pdf-find-match {
+    position: initial;
+    margin: -1px;
+    padding: 1px;
+    border-radius: 2px;
+    background-color: var(--color-find);
+    mix-blend-mode: multiply;
+  }
+
+  .pdf-find-match--current {
+    background-color: var(--color-find-current);
+    box-shadow: 0 0 0 1px var(--color-warning);
   }
 
   ::selection {
