@@ -591,8 +591,8 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
       timeout: 20_000,
     });
     await expect(otherPane.getByTestId("streamed-draft")).toHaveCount(0);
-    await expect(otherPane).toContainText("1 change waiting");
-    await expect(otherPane).toContainText(
+    await expect(otherPane.locator("del.proposal-delete")).toContainText("$140,000 for 2025");
+    await expect(otherPane.locator("ins.proposal-insert")).toContainText(
       "$165,000 after adding weekend overtime for the winter berth inspection crew",
     );
 
