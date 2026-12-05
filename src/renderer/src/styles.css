@@ -4111,11 +4111,17 @@
   .note-column-reading-toggle {
     margin: 0 0 0 -6px;
     max-width: calc(100% + 6px);
+    align-items: flex-start;
+    text-align: left;
     font-size: var(--text-small);
     line-height: var(--text-small--line-height);
     color: var(--color-ink-meta);
     &[aria-expanded="true"] {
       color: var(--color-ink-secondary);
+    }
+    .answer-steps-icon {
+      margin-top: 2px;
+      flex-shrink: 0;
     }
   }
   .note-column-reading-incomplete .note-column-reading-toggle {
@@ -4137,9 +4143,7 @@
   }
   .note-column-reading-text {
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: normal;
   }
   .note-column-reading-list {
     display: flex;

@@ -121,17 +121,19 @@ async function setupFolder(
   options: {
     client?: OwnAiClient;
     docs: { name: string; content: string | Buffer }[];
-    analysis?: (job: AnalysisJob) => FakeAnswer | Promise<FakeAnswer>;
+    analysis?: (job: AnalysisJob) => FakeAnswer;
     propose?: boolean;
   },
 ) {
   const { adapter, runs } = makeRunner(act);
   const consents: ConsentRequest[] = [];
   const { core, dataDir } = await startAgentsCore(
-    checkingModel(),
+    checkingModel({}),
     {
       ownAi: adapter,
-      ...(options.analysis && { analysisRuntime: createFakeAnalysisRuntime(options.analysis) }),
+      ...(options.analysis && {
+        analysisRuntime: createFakeAnalysisRuntime({ answer: options.analysis }),
+      }),
     },
     { modelSetUp: false },
   );
@@ -277,7 +279,6 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
     const reopened = startCore(ctx.dataDir, {
       ownAi: makeRunner(async () => ({ kind: "finished", reply: "ok" })).adapter,
       agents: await agentsAdapter(ctx.dataDir),
-      chatModel: checkingModel(),
     });
     try {
       const turns = await reopened.noteConversation(convId);
@@ -330,8 +331,10 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
 
   // protects=multi-Document read_passages(folderId) across multiple parts marks Documents full only once every part containing them has been read, and returns unreadDocuments warning on propose_changes/create_mind when Documents remain unread; fails_when=reading part 1 of a multi-part Folder marks all Documents read or propose_changes omits the unreadDocuments warning
   it("tracks multi-Document readPart across parts and warns on propose_changes when Documents are unread", async () => {
-    let proposeWhileUnread: { unreadDocuments?: string } | null = null;
-    let createWhileComplete: { unreadDocuments?: string } | null = null;
+    const captured: {
+      proposeWhileUnread?: { unreadDocuments?: string };
+      createWhileComplete?: { unreadDocuments?: string };
+    } = {};
     const ctx = await setupFolder(
       async (agent, request) => {
         if (request.prompt.includes("part one only")) {
@@ -349,7 +352,7 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
               arguments: { mindId: ctx.mind.id, named: true },
             }),
           );
-          proposeWhileUnread = structured<{ unreadDocuments?: string }>(
+          captured.proposeWhileUnread = structured<{ unreadDocuments?: string }>(
             await agent.callTool({
               name: "propose_changes",
               arguments: {
@@ -374,7 +377,7 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
             arguments: { folderId: ctx.folder.id, part, plan: p1.plan },
           });
         }
-        createWhileComplete = structured<{ unreadDocuments?: string }>(
+        captured.createWhileComplete = structured<{ unreadDocuments?: string }>(
           await agent.callTool({
             name: "create_mind",
             arguments: {
@@ -408,7 +411,7 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
       expect(e1.reading?.total).toBe(4);
       expect(e1.reading?.read).toBeLessThan(4);
       expect(hasUnreadDocuments(e1.reading)).toBe(true);
-      expect(proposeWhileUnread?.unreadDocuments).toMatch(/of 4 Documents/);
+      expect(captured.proposeWhileUnread?.unreadDocuments).toMatch(/of 4 Documents/);
 
       const s2 = await ctx.core.askInNote({
         mindId: ctx.mind.id,
@@ -426,7 +429,7 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
         untouched: 0,
       });
       expect(hasUnreadDocuments(e2.reading)).toBe(false);
-      expect(createWhileComplete?.unreadDocuments).toBeUndefined();
+      expect(captured.createWhileComplete?.unreadDocuments).toBeUndefined();
     } finally {
       await ctx.core.close();
     }
@@ -493,12 +496,7 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
           { name: "ledger.xlsx", content: workbook },
           { name: "locked.xlsx", content: encryptedOfficeFile() },
         ],
-        analysis: (job) => ({
-          kind: "ok",
-          stdout: `Ran ${job.inputs.length} input(s)`,
-          stderr: "",
-          files: [],
-        }),
+        analysis: () => ({}),
       },
     );
 
