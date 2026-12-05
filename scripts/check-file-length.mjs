@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
-// The lockfile already installs this parser for Sentry. Comment ranges distinguish TS and JSX
-// comments from lookalikes in strings, templates, regular expressions and JSX text.
+// Comment ranges distinguish TS and JSX comments from lookalikes in strings, templates,
+// regular expressions and JSX text.
 import { parseSync } from "oxc-parser";
 
 const baselineFile = "scripts/file-length-baseline.json";

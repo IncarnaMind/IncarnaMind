@@ -11,25 +11,28 @@ function gh(...args) {
 }
 
 function previousGreenRun() {
-  const pages = gh(
-    "--method",
-    "GET",
-    "--paginate",
-    "--slurp",
-    `repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs`,
-    "-f",
-    "branch=main",
-    "-f",
-    "event=push",
-    "-f",
-    "status=success",
-    "-F",
-    "per_page=100",
-  );
-  return pages
-    .flatMap((page) => page.workflow_runs)
-    .filter((run) => run.run_number < Number(GITHUB_RUN_NUMBER))
-    .sort((a, b) => b.run_number - a.run_number)[0];
+  const pageSize = 100;
+  for (let page = 1; ; page += 1) {
+    const { workflow_runs: runs, total_count: total } = gh(
+      "--method",
+      "GET",
+      `repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs`,
+      "-f",
+      "branch=main",
+      "-f",
+      "event=push",
+      "-f",
+      "status=success",
+      "-F",
+      `per_page=${pageSize}`,
+      "-F",
+      `page=${page}`,
+    );
+    const green = runs
+      .filter((run) => run.run_number < Number(GITHUB_RUN_NUMBER))
+      .sort((a, b) => b.run_number - a.run_number)[0];
+    if (green || runs.length < pageSize || page * pageSize >= total) return green;
+  }
 }
 
 function mergedPullRequests(commits) {
