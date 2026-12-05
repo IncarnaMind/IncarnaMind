@@ -1993,7 +1993,10 @@ export interface OwnAiRunner {
    * run's `modes`; where it doesn't, the agent keeps the User's own settings for it.
    */
   choosesModes(client: OwnAiClient): boolean;
-  status(client: OwnAiClient): Promise<OwnAiStatus>;
+  status(
+    client: OwnAiClient,
+    warm?: { server: AgentLaunch; leaseKey: string; instructions: string },
+  ): Promise<OwnAiStatus>;
   /**
    * Whether the remembered preflight for `client` still matches the current launch environment
    * and resolved executable on disk (cheap filesystem check, no subprocesses). When false,
@@ -2006,6 +2009,11 @@ export interface OwnAiRunner {
    */
   invalidatePreflight?(client?: OwnAiClient): void;
   /**
+   * Stops warm conversation processes/pooled servers for `client` (or all programs when omitted),
+   * optionally narrowed to a single `conversationKey`.
+   */
+  closeWarm?(client?: OwnAiClient, conversationKey?: string): Promise<void>;
+  /**
    * One run, resolved when it ends. `server`: IncarnaMind's server as the agent starts it, with a
    * grant; `tools`: the only ones of it the agent may call, or all of them; `instructions`:
    * IncarnaMind's own, the same for every run of a conversation; `prompt`: what the run is asked;
@@ -2016,6 +2024,8 @@ export interface OwnAiRunner {
   run(request: {
     client: OwnAiClient;
     server: AgentLaunch;
+    /** Identifies a warm turn-gated MCP lease when reusing a warm conversation process or server pool. */
+    leaseKey?: string;
     /**
      * Resolves once IncarnaMind's grant server finishes answering `tools/list` after this call
      * subscribes, so agents whose MCP servers connect asynchronously can wait before sending a

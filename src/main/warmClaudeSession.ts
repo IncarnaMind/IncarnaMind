@@ -1,0 +1,598 @@
+/*
+ * Adapted from stablyai/orca (commit 4ecbd2556f032f4e586e661282b3524c8814c915),
+ * licensed under the MIT License. See NOTICE in the repository root.
+ */
+/**
+ * Per-conversation warm Claude Code session pool for Note conversations (ADR-0034): keeps one
+ * stream-json process alive for up to `idleMs` (60 s default) after a clean turn so follow-up
+ * turns in the same Note skip process startup, `initialize`, `get_settings`, and MCP reconnection.
+ * A warm process belongs strictly to one conversation, holds zero MCP tool authority between turns
+ * via the turn-gated lease, and is never used for sealed background Checks.
+ */
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Writable } from "node:stream";
+import type { AgentLaunch } from "../core/api";
+import {
+  MAX_LINE_BYTES,
+  object,
+  openPersistentJsonProcess,
+  type PersistentJsonProcess,
+  processes,
+  wholeTree,
+} from "./agentCommand";
+import {
+  backgroundWork,
+  buildClaudeCodeArgs,
+  ClaudeCodeHookError,
+  ClaudeCodeReadOnError,
+  type ClaudeCodeTurn,
+  claudeCodeEnvOf,
+  claudeUserMessage,
+  keptOfClaudeCode,
+  MODE_REFUSALS,
+  SYSTEM_PROMPT_FILE,
+} from "./claudeCode";
+import { STEERING_HOOK, STEERING_HOOKS, steeringAnswer } from "./claudeCodeAsks";
+
+export const WARM_CLAUDE_IDLE_MS = 60_000;
+
+const writeLine = (stdin: Writable, message: Record<string, unknown>) => {
+  if (stdin.writable) stdin.write(`${JSON.stringify(message)}\n`);
+};
+
+export interface WarmClaudeTurnRequest extends Omit<ClaudeCodeTurn, "scratch" | "server" | "own"> {
+  conversationKey: string;
+  leaseKey: string;
+  serverLaunch: AgentLaunch;
+  serverName: string;
+  serverTools: readonly string[] | "all";
+  own: NonNullable<ClaudeCodeTurn["own"]>;
+}
+
+interface WarmClaudeEntry {
+  conversationKey: string;
+  fingerprint: string;
+  scratch: string;
+  proc: PersistentJsonProcess;
+  initMessage: Record<string, unknown> | null;
+  lastMode: string | undefined;
+  nextRequestId: number;
+  busy: boolean;
+  idleTimer: ReturnType<typeof setTimeout> | null;
+  closing: Promise<void> | null;
+}
+
+export interface WarmClaudePool {
+  run(request: WarmClaudeTurnRequest): Promise<Record<string, unknown>>;
+  close(conversationKey?: string): Promise<void>;
+  size(): number;
+}
+
+export function createWarmClaudePool(options: { idleMs?: number } = {}): WarmClaudePool {
+  const idleMs = options.idleMs ?? WARM_CLAUDE_IDLE_MS;
+  const sessions = new Map<string, WarmClaudeEntry>();
+
+  const clearIdle = (entry: WarmClaudeEntry) => {
+    if (entry.idleTimer !== null) {
+      clearTimeout(entry.idleTimer);
+      entry.idleTimer = null;
+    }
+  };
+
+  const closeEntry = (entry: WarmClaudeEntry): Promise<void> => {
+    if (entry.closing !== null) return entry.closing;
+    clearIdle(entry);
+    if (sessions.get(entry.conversationKey) === entry) {
+      sessions.delete(entry.conversationKey);
+    }
+    entry.closing = (async () => {
+      try {
+        await entry.proc.close();
+      } finally {
+        await rm(entry.scratch, { recursive: true, force: true, maxRetries: 3 }).catch(() => {
+          console.warn("Could not remove the temporary folder of a warm Claude Code session.");
+        });
+      }
+    })();
+    return entry.closing;
+  };
+
+  const scheduleIdle = (entry: WarmClaudeEntry) => {
+    clearIdle(entry);
+    const timer = setTimeout(() => {
+      if (!entry.busy && sessions.get(entry.conversationKey) === entry) {
+        void closeEntry(entry);
+      }
+    }, idleMs);
+    timer.unref?.();
+    entry.idleTimer = timer;
+  };
+
+  const fingerprintOf = (request: WarmClaudeTurnRequest) =>
+    [
+      request.command ?? "claude",
+      request.cwd,
+      request.session?.id ?? "",
+      request.model ?? "",
+      request.leaseKey,
+    ].join("\u0000");
+
+  const startColdEntry = async (
+    request: WarmClaudeTurnRequest,
+    fingerprint: string,
+  ): Promise<WarmClaudeEntry> => {
+    const scratch = await mkdtemp(join(tmpdir(), "incarnamind-claude-warm-"));
+    try {
+      const configFile = join(scratch, "mcp.json");
+      const { command: server, args, env } = request.serverLaunch;
+      await Promise.all([
+        writeFile(
+          configFile,
+          JSON.stringify({
+            mcpServers: {
+              [request.serverName]: {
+                type: "stdio",
+                command: server,
+                args,
+                env,
+                alwaysLoad: true,
+              },
+            },
+          }),
+          { mode: 0o600 },
+        ),
+        writeFile(join(scratch, SYSTEM_PROMPT_FILE), request.systemPrompt, { mode: 0o600 }),
+      ]);
+
+      const turnArgs = buildClaudeCodeArgs({
+        ...request,
+        scratch,
+        server: { configFile, name: request.serverName, tools: request.serverTools },
+      });
+      const child = await processes.spawn(request.command ?? "claude", turnArgs, {
+        cwd: request.cwd,
+        env: claudeCodeEnvOf(request),
+        processGroup: true,
+      });
+      const closed = new Promise((resolve) => child.once("close", resolve));
+      const tree = wholeTree(child, closed, request.own.processes);
+
+      let entryRef: WarmClaudeEntry | null = null;
+      const proc = openPersistentJsonProcess(child, {
+        agent: "Claude Code",
+        end: tree.end,
+        onIdleMessage(msg, stdin) {
+          if (msg.type === "control_request" && typeof msg.request_id === "string") {
+            writeLine(stdin, {
+              type: "control_response",
+              response: {
+                subtype: "error",
+                request_id: msg.request_id,
+                error: "This session has no active request right now.",
+              },
+            });
+          }
+        },
+        onDead() {
+          if (entryRef) void closeEntry(entryRef);
+        },
+      });
+      const entry: WarmClaudeEntry = {
+        conversationKey: request.conversationKey,
+        fingerprint,
+        scratch,
+        proc,
+        initMessage: null,
+        lastMode: request.own.modes?.start,
+        nextRequestId: 0,
+        busy: true,
+        idleTimer: null,
+        closing: null,
+      };
+      entryRef = entry;
+      if (!sessions.has(request.conversationKey)) {
+        sessions.set(request.conversationKey, entry);
+      }
+      return entry;
+    } catch (error) {
+      await rm(scratch, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
+      throw error;
+    }
+  };
+
+  const runOnEntry = async (
+    entry: WarmClaudeEntry,
+    request: WarmClaudeTurnRequest,
+    isWarmReuse: boolean,
+  ): Promise<Record<string, unknown>> => {
+    const { own } = request;
+    let prompted = isWarmReuse;
+    let initDone = isWarmReuse;
+    let settingsDone = isWarmReuse;
+    let showThinkingSummaries = true;
+    let input: Writable | null = null;
+    const held: { id: string; prompt: string }[] = [];
+    const untaken: string[] = [];
+    let promptTaken = false;
+    const send = (id: string, prompt: string) => {
+      if (!prompted || !input) {
+        held.push({ id, prompt });
+        return;
+      }
+      writeLine(input, claudeUserMessage(prompt));
+      untaken.push(id);
+    };
+
+    const unanswered = new AbortController();
+    const waiting = isWarmReuse
+      ? undefined
+      : setTimeout(() => unanswered.abort(), own.initializeMs);
+    const modesAsked = new Map<string, string>();
+    let stopHearing = () => {};
+    const background = backgroundWork(request.kept);
+    let replied: string[] = [];
+    let last: Record<string, unknown> | null = null;
+    let kept: Record<string, unknown> | null = null;
+    let waitedBackground = false;
+    let repliedAfterBackground = false;
+    const settled = new AbortController();
+    let settling: ReturnType<typeof setTimeout> | undefined;
+    const settleLater = () => {
+      if (last === null || settling !== undefined || background.running()) return;
+      settling = setTimeout(() => {
+        settling = undefined;
+        if (!background.running()) settled.abort();
+      }, own.settleMs);
+    };
+    const bytesReset = new Set<string>();
+    const answeredAhead = new Set<string>();
+    const claimBytesReset = (id: string | undefined): boolean => {
+      if (id === undefined || bytesReset.has(id)) return false;
+      bytesReset.add(id);
+      return true;
+    };
+
+    const attachModeListener = (stdin: Writable) => {
+      if (!own.modes) return;
+      stopHearing = own.modes.hear((mode) => {
+        const id = `mode-${++entry.nextRequestId}`;
+        modesAsked.set(id, mode);
+        entry.lastMode = mode;
+        writeLine(stdin, {
+          type: "control_request",
+          request_id: id,
+          request: { subtype: "set_permission_mode", mode },
+        });
+      });
+    };
+
+    const launchPromptIfReady = (stdin: Writable) => {
+      if (prompted || !initDone || !settingsDone) return;
+      if (waiting !== undefined) clearTimeout(waiting);
+      request.signal.throwIfAborted();
+      if (showThinkingSummaries) {
+        writeLine(stdin, {
+          type: "control_request",
+          request_id: `thinking-${++entry.nextRequestId}`,
+          request: { subtype: "set_max_thinking_tokens", thinking_display: "summarized" },
+        });
+      }
+      prompted = true;
+      writeLine(stdin, claudeUserMessage(request.prompt));
+      for (const each of held.splice(0)) send(each.id, each.prompt);
+      attachModeListener(stdin);
+    };
+
+    let reusable = true;
+
+    try {
+      const result = await entry.proc.runTurn<Record<string, unknown>>({
+        signal: AbortSignal.any([request.signal, unanswered.signal, settled.signal]),
+        kept: request.kept,
+        lineMaxBytes: request.partial ? MAX_LINE_BYTES : request.kept.max,
+        counted: keptOfClaudeCode,
+        startsRequest: (msg) =>
+          msg.type === "user" &&
+          msg.isReplay === true &&
+          object(msg.origin).kind !== "task-notification" &&
+          promptTaken &&
+          claimBytesReset(untaken[0]),
+        ...(request.stallMs !== undefined && { stallMs: request.stallMs }),
+        ...(request.progressed && { progressed: request.progressed }),
+        busy: () => background.running() || (request.busy?.() ?? false),
+        begin(stdin) {
+          input = stdin;
+          if (isWarmReuse) {
+            if (entry.initMessage !== null) {
+              request.onMessage?.(entry.initMessage);
+            }
+            if (own.modes?.start !== undefined && own.modes.start !== entry.lastMode) {
+              const id = `mode-${++entry.nextRequestId}`;
+              modesAsked.set(id, own.modes.start);
+              entry.lastMode = own.modes.start;
+              writeLine(stdin, {
+                type: "control_request",
+                request_id: id,
+                request: { subtype: "set_permission_mode", mode: own.modes.start },
+              });
+            }
+            writeLine(stdin, claudeUserMessage(request.prompt));
+            own.meanwhile?.(send);
+            attachModeListener(stdin);
+            return;
+          }
+          // Pipeline initialize + get_settings together on cold start; prompt still waits until
+          // both succeed and `hooks_applied` / `hook_on_failure_supported` are verified.
+          writeLine(stdin, {
+            type: "control_request",
+            request_id: "models",
+            request: { subtype: "initialize", hooks: STEERING_HOOKS },
+          });
+          writeLine(stdin, {
+            type: "control_request",
+            request_id: "own-settings",
+            request: { subtype: "get_settings" },
+          });
+          own.meanwhile?.(send);
+        },
+        onMessage(msg, stdin) {
+          if (msg.type === "control_response") {
+            const control = object(msg.response);
+            if (control.request_id === "models" && !initDone) {
+              const answer = object(control.response);
+              if (
+                control.subtype !== "success" ||
+                answer.hooks_applied !== true ||
+                answer.hook_on_failure_supported !== true
+              ) {
+                throw new ClaudeCodeHookError();
+              }
+              if (
+                typeof answer.current_permission_mode === "string" &&
+                answer.current_permission_mode !== ""
+              ) {
+                entry.lastMode = answer.current_permission_mode;
+              }
+              request.onModels?.(answer);
+              request.signal.throwIfAborted();
+              initDone = true;
+              launchPromptIfReady(stdin);
+              return undefined;
+            }
+            if (control.request_id === "own-settings" && !settingsDone) {
+              const effective = object(object(control.response).effective);
+              showThinkingSummaries =
+                control.subtype === "success" && effective.showThinkingSummaries !== false;
+              settingsDone = true;
+              launchPromptIfReady(stdin);
+              return undefined;
+            }
+            const asked =
+              typeof control.request_id === "string" && modesAsked.get(control.request_id);
+            if (asked && control.subtype === "error") {
+              const said = typeof control.error === "string" ? control.error : "";
+              own.modes?.refused(
+                asked,
+                MODE_REFUSALS.find((code) => said.includes(code)) ?? "other",
+              );
+            }
+            return undefined;
+          }
+          if (msg.type === "user" && msg.isReplay === true) {
+            if (object(msg.origin).kind === "task-notification") {
+              background.taken(object(msg.origin));
+              return undefined;
+            }
+            if (!promptTaken) promptTaken = true;
+            else {
+              const id = untaken.shift();
+              if (id === undefined) return undefined;
+              if (kept !== null) {
+                own.answered?.(kept, id);
+                kept = null;
+                replied = [];
+                last = null;
+                waitedBackground = false;
+                repliedAfterBackground = false;
+                clearTimeout(settling);
+                settling = undefined;
+              }
+              own.taken?.(id);
+            }
+            return undefined;
+          }
+          if (msg.type === "control_request") {
+            const id = typeof msg.request_id === "string" ? msg.request_id : "";
+            const ctrlReq = object(msg.request);
+            if (ctrlReq.subtype === "hook_callback" && ctrlReq.callback_id === STEERING_HOOK) {
+              writeLine(stdin, {
+                type: "control_response",
+                response: {
+                  subtype: "success",
+                  request_id: id,
+                  response: steeringAnswer(object(ctrlReq.input), own.places()),
+                },
+              });
+            } else if (ctrlReq.subtype === "can_use_tool" && id !== "") {
+              own.asked(id, ctrlReq, (answer) =>
+                writeLine(stdin, {
+                  type: "control_response",
+                  response: { subtype: "success", request_id: id, response: answer },
+                }),
+              );
+            } else {
+              writeLine(stdin, {
+                type: "control_response",
+                response: {
+                  subtype: "error",
+                  request_id: id,
+                  error: "IncarnaMind doesn't answer this.",
+                },
+              });
+            }
+            return undefined;
+          }
+          if (msg.type === "control_cancel_request") {
+            if (typeof msg.request_id === "string") own.withdrawn(msg.request_id);
+            return undefined;
+          }
+          background.hear(msg);
+          if (msg.type === "system" && msg.subtype === "init") {
+            entry.initMessage = msg;
+            if (typeof msg.permissionMode === "string" && msg.permissionMode !== "") {
+              entry.lastMode = msg.permissionMode;
+            }
+            last = null;
+            clearTimeout(settling);
+            settling = undefined;
+          } else if (msg.type === "system") {
+            if (
+              (msg.subtype === "status" || msg.subtype === "compact_boundary") &&
+              typeof msg.permissionMode === "string" &&
+              msg.permissionMode !== ""
+            ) {
+              entry.lastMode = msg.permissionMode;
+            }
+            settleLater();
+          } else if (msg.type !== "result") {
+            clearTimeout(settling);
+            settling = undefined;
+          }
+          if (msg.type === "result") {
+            const origin = object(msg.origin);
+            if (!promptTaken && origin.kind === "task-notification") return undefined;
+            if (!promptTaken) {
+              reusable = false;
+              return msg;
+            }
+            background.answered(origin);
+            const failed = msg.subtype !== "success" || msg.is_error === true;
+            const words = !failed && typeof msg.result === "string" ? msg.result.trim() : "";
+            if (waitedBackground && !background.running() && words !== "") {
+              repliedAfterBackground = true;
+            }
+            const replies = [...replied, words].filter(Boolean);
+            const whole =
+              failed && kept !== null
+                ? { ...kept, failedAfter: true }
+                : { ...msg, result: replies.join("\n\n"), replies };
+            if (untaken.length > 0) {
+              const nextId = untaken[0];
+              if (origin.kind !== "task-notification") {
+                if (nextId !== undefined && !answeredAhead.has(nextId)) {
+                  answeredAhead.add(nextId);
+                  replied = [];
+                  kept = null;
+                  waitedBackground = false;
+                  repliedAfterBackground = false;
+                  own.answered?.(whole, nextId);
+                  if (claimBytesReset(nextId)) request.kept.reset();
+                }
+                return undefined;
+              }
+              if (kept !== null) {
+                if (words !== "") replied.push(words);
+                last = whole;
+                kept = whole;
+              }
+              return undefined;
+            }
+            if (!background.goesOn()) {
+              if (failed || waitedBackground) reusable = false;
+              return waitedBackground && !repliedAfterBackground
+                ? { ...whole, backgroundNoReply: true }
+                : whole;
+            }
+            waitedBackground = true;
+            if (words !== "") replied.push(words);
+            last = whole;
+            kept = whole;
+            clearTimeout(settling);
+            settling = undefined;
+            settleLater();
+            if (background.running()) own.readOn?.(whole);
+            return undefined;
+          }
+          request.onMessage?.(msg);
+          return undefined;
+        },
+      });
+      if (
+        reusable &&
+        entry.initMessage !== null &&
+        entry.proc.alive() &&
+        !request.signal.aborted &&
+        sessions.get(entry.conversationKey) === entry
+      ) {
+        entry.busy = false;
+        scheduleIdle(entry);
+      } else {
+        await closeEntry(entry);
+      }
+      return result;
+    } catch (error: unknown) {
+      await closeEntry(entry);
+      const getLast = (): Record<string, unknown> | null => last;
+      const getKept = (): Record<string, unknown> | null => kept;
+      const lastResult = getLast();
+      if (
+        settled.signal.aborted &&
+        error === settled.signal.reason &&
+        lastResult !== null &&
+        !request.signal.aborted
+      ) {
+        return waitedBackground && !repliedAfterBackground
+          ? { ...lastResult, backgroundNoReply: true }
+          : lastResult;
+      }
+      if (unanswered.signal.aborted && !request.signal.aborted) throw new ClaudeCodeHookError();
+      const keptResult = getKept();
+      if (keptResult !== null) {
+        throw new ClaudeCodeReadOnError(
+          !background.running() && waitedBackground && !repliedAfterBackground
+            ? { ...keptResult, backgroundNoReply: true }
+            : keptResult,
+          background.running(),
+          { cause: error },
+        );
+      }
+      throw error;
+    } finally {
+      if (waiting !== undefined) clearTimeout(waiting);
+      if (settling !== undefined) clearTimeout(settling);
+      stopHearing();
+    }
+  };
+
+  return {
+    async run(request) {
+      const fingerprint = fingerprintOf(request);
+      const existing = sessions.get(request.conversationKey);
+      if (existing) {
+        if (existing.proc.alive() && !existing.busy && existing.fingerprint === fingerprint) {
+          clearIdle(existing);
+          existing.busy = true;
+          return runOnEntry(existing, request, true);
+        }
+        if (!existing.busy) {
+          await closeEntry(existing);
+        }
+      }
+      const fresh = await startColdEntry(request, fingerprint);
+      return runOnEntry(fresh, request, false);
+    },
+
+    async close(conversationKey?: string) {
+      if (conversationKey !== undefined) {
+        const entry = sessions.get(conversationKey);
+        if (entry) await closeEntry(entry);
+        return;
+      }
+      await Promise.all([...sessions.values()].map((entry) => closeEntry(entry)));
+    },
+
+    size: () => sessions.size,
+  };
+}

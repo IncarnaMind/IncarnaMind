@@ -35,6 +35,11 @@ import {
 } from "../core/agents/ownAiPreflight";
 import type { OwnAiDraftChangeDelta } from "../core/api";
 import {
+  ACP_POOL_PROGRAMS,
+  type AcpPoolClient,
+  createAcpSharedServerPool,
+} from "./acpSharedServerPool";
+import {
   endLeftRuns,
   OutputTooLargeError,
   object,
@@ -61,6 +66,7 @@ import {
 } from "./claudeCodeAsks";
 import { codexStatus, findCodex, runCodex, sweepCodexRuns } from "./codex";
 import { deleteCodexThreads, runCodexConversation } from "./codexConversation";
+import { createCodexSharedServerPool } from "./codexSharedServerPool";
 import {
   CODEX_THREADS,
   CONVERSATION_KEY,
@@ -80,12 +86,18 @@ import { findKimi, kimiStatus, kimiVersion } from "./kimi";
 import { runKimiConversation } from "./kimiAcp";
 import {
   findOpenCode,
+  mergeOpenCodeConfig,
   type OPENCODE_UNASKED_MODE,
   opencodeStatus,
   opencodeVersion,
-  readOpenCodePermissions,
+  readAllOpenCodePermissions,
 } from "./opencode";
-import { deleteOpenCodeSessions, runOpenCodeConversation, sweepOpenCodeRuns } from "./opencodeAcp";
+import {
+  deleteOpenCodeSessions,
+  OPENCODE_ACP_PROGRAM,
+  runOpenCodeConversation,
+  sweepOpenCodeRuns,
+} from "./opencodeAcp";
 import { modelsIn } from "./ownAiModels";
 import {
   codexHomeOf,
@@ -99,6 +111,7 @@ import {
 import { findQwen, inspectQwenManagedSettings, qwenStatus, qwenVersion } from "./qwen";
 import { QWEN_SERVER, runQwenConversation, runQwenSealedCheck, sweepQwenRuns } from "./qwenAcp";
 import { quotingNow, StreamedWriteParser, sayingNow, writingNow } from "./streamedInput";
+import { createWarmClaudePool } from "./warmClaudeSession";
 
 /** Restricted mode, which the run rests on, came in Claude Code 2.1.248. */
 export const LOWEST_CLAUDE_CODE = "2.1.248";
@@ -368,11 +381,17 @@ export function createOwnAiWhenPlaced(
   return {
     choosesModes: (client) => any().choosesModes(client),
     installed: (client) => any().installed(client),
-    status: (client) => any().status(client),
+    status: (client, warm) => any().status(client, warm),
     preflightFresh: (client) => any().preflightFresh?.(client) ?? Promise.resolve(true),
     invalidatePreflight: (client) => {
       placed?.invalidatePreflight?.(client);
       unplaced?.invalidatePreflight?.(client);
+    },
+    closeWarm: async (client, conversationKey) => {
+      await Promise.all([
+        placed?.closeWarm?.(client, conversationKey),
+        unplaced?.closeWarm?.(client, conversationKey),
+      ]);
     },
     sealedCheckBlocked: (client) => any().sealedCheckBlocked?.(client) ?? Promise.resolve(null),
     async run(request) {
@@ -414,6 +433,7 @@ export function createOwnAi({
   acpStepMs,
   acpScratchRoot,
   extraSearchFolders,
+  warmIdleMs,
 }: {
   command?: string | null;
   codexCommand?: string | null;
@@ -448,7 +468,29 @@ export function createOwnAi({
   acpScratchRoot?: string;
   /** Additional folders (matching Settings detection) checked when a CLI is not on login-shell PATH. */
   extraSearchFolders?: () => Promise<readonly string[]>;
+  /** Idle duration before warm conversation processes and pooled servers close; defaults to 60 s. */
+  warmIdleMs?: number;
 } = {}): OwnAiRunner {
+  const warmClaude = createWarmClaudePool(warmIdleMs !== undefined ? { idleMs: warmIdleMs } : {});
+  const codexPool = createCodexSharedServerPool(
+    warmIdleMs !== undefined ? { idleMs: warmIdleMs } : {},
+  );
+  const acpPool = createAcpSharedServerPool(warmIdleMs !== undefined ? { idleMs: warmIdleMs } : {});
+  const closeWarmPools = async (client?: OwnAiClient, conversationKey?: string): Promise<void> => {
+    const tasks: Promise<void>[] = [];
+    if (client === undefined || client === "claude-code") {
+      tasks.push(warmClaude.close(conversationKey));
+    }
+    if (client === undefined || client === "codex") {
+      tasks.push(codexPool.close(conversationKey));
+    }
+    if (client === undefined) {
+      tasks.push(acpPool.close(undefined, conversationKey));
+    } else if (client === "opencode" || client === "qwen-code" || client === "kimi-code") {
+      tasks.push(acpPool.close(client, conversationKey));
+    }
+    await Promise.all(tasks);
+  };
   const keptIn = conversations ?? formerConversations;
   const folderOf = (key: string) => {
     if (!keptIn || !CONVERSATION_KEY.test(key)) {
@@ -744,7 +786,7 @@ export function createOwnAi({
       },
     };
     try {
-      return await runCodexConversation({
+      const codexArgs = {
         path,
         cwd,
         movedFrom: await formerFolders(conversation.key),
@@ -753,7 +795,7 @@ export function createOwnAi({
         instructions: request.instructions,
         prompt: request.prompt,
         thread,
-        kept: (id) => keepThread(conversation.key, id),
+        kept: (id: string) => keepThread(conversation.key, id),
         own: asking,
         ...(request.model && { model: request.model }),
         ...(request.listModels && { listModels: true }),
@@ -765,7 +807,14 @@ export function createOwnAi({
         maxReplyChars: MAX_REPLY_CHARS,
         stallMs,
         ...(noted && { processes: noted }),
-      });
+      };
+      return request.leaseKey !== undefined
+        ? await codexPool.run({
+            ...codexArgs,
+            leaseKey: request.leaseKey,
+            conversationKey: conversation.key,
+          })
+        : await runCodexConversation(codexArgs);
     } catch (error) {
       if (request.signal.aborted) throw error;
       if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
@@ -953,8 +1002,32 @@ export function createOwnAi({
         });
       },
     };
+    const opencodePermissionPrefix = async (
+      binaryPath: string,
+      inheritedConfigContent: string,
+    ): Promise<string> => {
+      const env = await processes.environment();
+      const home = env.HOME || env.USERPROFILE || homedir();
+      const dir = expandHome(opencodeConfigOf(env), home);
+      const custom = opencodeConfigFileOf(env);
+      const watched = [
+        ...(custom ? [expandHome(custom, home)] : []),
+        ...(dir ? [join(dir, "opencode.json"), join(dir, "opencode.jsonc")] : []),
+      ];
+      const [stamps, identity] = await Promise.all([
+        Promise.all(
+          watched.map((file) =>
+            stat(file)
+              .then((info) => `${file}:${info.mtimeMs}:${info.size}`)
+              .catch(() => `${file}:-`),
+          ),
+        ),
+        identityOf(binaryPath),
+      ]);
+      return [inheritedConfigContent, identity ?? binaryPath, stamps.join("|")].join("\u0000");
+    };
     try {
-      return await runOpenCodeConversation({
+      const openCodeArgs = {
         path,
         version,
         cwd,
@@ -969,52 +1042,53 @@ export function createOwnAi({
         ...(request.onProgramVersion && { onProgramVersion: request.onProgramVersion }),
         ...(request.onOutputTruncated && { onOutputTruncated: request.onOutputTruncated }),
         session,
-        kept: (id) => keepOpenCodeSession(conversation.key, id),
+        kept: (id: string) => keepOpenCodeSession(conversation.key, id),
         own: asking,
         inspectPermissions: async (
-          activeAgent,
-          mergedConfigContent,
-          inheritedConfigContent,
-          reportedVersion,
-          inspectSignal,
+          activeAgent: string,
+          mergedConfigContent: string,
+          inheritedConfigContent: string,
+          reportedVersion: string,
+          inspectSignal: AbortSignal,
         ) => {
-          const env = await processes.environment();
-          const home = env.HOME || env.USERPROFILE || homedir();
-          const dir = expandHome(opencodeConfigOf(env), home);
-          const custom = opencodeConfigFileOf(env);
-          const watched = [
-            ...(custom ? [expandHome(custom, home)] : []),
-            ...(dir ? [join(dir, "opencode.json"), join(dir, "opencode.jsonc")] : []),
-          ];
-          const stamps = await Promise.all(
-            watched.map((file) =>
-              stat(file)
-                .then((info) => `${file}:${info.mtimeMs}:${info.size}`)
-                .catch(() => `${file}:-`),
-            ),
-          );
-          const identity = await identityOf(path);
-          const cacheKey = [
-            inheritedConfigContent,
-            activeAgent,
-            identity ?? path,
-            stamps.join("|"),
-          ].join("\u0000");
+          const prefix = await opencodePermissionPrefix(path, inheritedConfigContent);
+          const target = activeAgent || "build";
+          const cacheKey = `${prefix}\u0000${target}`;
           const cached = opencodeModeCache.get(cacheKey);
           if (cached !== undefined) return cached;
-          const mode = await readOpenCodePermissions(
+          const pending = opencodePermissionsInFlight.get(`${path}\u0000${reportedVersion}`);
+          if (pending) {
+            await new Promise<void>((resolve) => {
+              if (inspectSignal.aborted) {
+                resolve();
+                return;
+              }
+              const done = () => {
+                inspectSignal.removeEventListener("abort", done);
+                resolve();
+              };
+              inspectSignal.addEventListener("abort", done, { once: true });
+              void pending.finally(done);
+            });
+            if (inspectSignal.aborted) return undefined;
+            const afterPrewarm = opencodeModeCache.get(cacheKey);
+            if (afterPrewarm !== undefined) return afterPrewarm;
+          }
+          const all = await readAllOpenCodePermissions(
             path,
             cwd,
-            activeAgent,
             reportedVersion,
             inspectSignal,
             undefined,
             mergedConfigContent,
           );
-          if (!inspectSignal.aborted && mode !== undefined) {
-            opencodeModeCache.set(cacheKey, mode);
+          if (!all) return undefined;
+          if (!inspectSignal.aborted) {
+            for (const [agentId, mode] of all) {
+              opencodeModeCache.set(`${prefix}\u0000${agentId}`, mode);
+            }
           }
-          return mode;
+          return all.get(target);
         },
         ...(request.model && { model: request.model }),
         ...(request.listModels && { listModels: true }),
@@ -1028,7 +1102,14 @@ export function createOwnAi({
         ...(acpStepMs !== undefined && { stepMs: acpStepMs }),
         settleMs,
         ...(noted && { processes: noted }),
-      });
+      };
+      return request.leaseKey !== undefined
+        ? await acpPool.run("opencode", OPENCODE_ACP_PROGRAM, {
+            ...openCodeArgs,
+            leaseKey: request.leaseKey,
+            conversationKey: conversation.key,
+          })
+        : await runOpenCodeConversation(openCodeArgs);
     } catch (error) {
       if (request.signal.aborted) throw error;
       if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
@@ -1108,7 +1189,7 @@ export function createOwnAi({
       },
     };
     try {
-      return await runnerFn({
+      const acpArgs = {
         path,
         version,
         cwd,
@@ -1120,7 +1201,7 @@ export function createOwnAi({
         instructions: request.instructions,
         prompt: request.prompt,
         session,
-        kept: (id) => keepAcpSession(records, what, conversation.key, id),
+        kept: (id: string) => keepAcpSession(records, what, conversation.key, id),
         own: asking,
         ...(request.model && { model: request.model }),
         ...(request.listModels && { listModels: true }),
@@ -1134,7 +1215,15 @@ export function createOwnAi({
         ...(acpStepMs !== undefined && { stepMs: acpStepMs }),
         settleMs,
         ...(noted && { processes: noted }),
-      });
+      };
+      const poolClient: AcpPoolClient = agent === "Qwen Code" ? "qwen-code" : "kimi-code";
+      return request.leaseKey !== undefined
+        ? await acpPool.run(poolClient, ACP_POOL_PROGRAMS[poolClient], {
+            ...acpArgs,
+            leaseKey: request.leaseKey,
+            conversationKey: conversation.key,
+          })
+        : await runnerFn(acpArgs);
     } catch (error) {
       if (request.signal.aborted) throw error;
       if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
@@ -1352,12 +1441,66 @@ export function createOwnAi({
     }
   };
   const opencodeModeCache = new Map<string, typeof OPENCODE_UNASKED_MODE | null>();
+  const opencodePermissionsInFlight = new Map<string, Promise<void>>();
+  const prewarmOpenCodePermissions = async (
+    binaryPath: string,
+    cwd: string,
+    version: string,
+  ): Promise<void> => {
+    const env = await processes.environment();
+    const inheritedConfigContent = env.OPENCODE_CONFIG_CONTENT ?? "";
+    const precheck = mergeOpenCodeConfig(env.OPENCODE_CONFIG_CONTENT, "incarnamind_note");
+    if (precheck.kind !== "ok") return;
+    const home = env.HOME || env.USERPROFILE || homedir();
+    const dir = expandHome(opencodeConfigOf(env), home);
+    const custom = opencodeConfigFileOf(env);
+    const watched = [
+      ...(custom ? [expandHome(custom, home)] : []),
+      ...(dir ? [join(dir, "opencode.json"), join(dir, "opencode.jsonc")] : []),
+    ];
+    const [stamps, identity, all] = await Promise.all([
+      Promise.all(
+        watched.map((file) =>
+          stat(file)
+            .then((info) => `${file}:${info.mtimeMs}:${info.size}`)
+            .catch(() => `${file}:-`),
+        ),
+      ),
+      identityOf(binaryPath),
+      readAllOpenCodePermissions(binaryPath, cwd, version, undefined, undefined, precheck.content),
+    ]);
+    if (!all) return;
+    const prefix = [inheritedConfigContent, identity ?? binaryPath, stamps.join("|")].join(
+      "\u0000",
+    );
+    for (const [agentId, mode] of all) {
+      opencodeModeCache.set(`${prefix}\u0000${agentId}`, mode);
+    }
+  };
+  const startPrewarmOpenCodePermissions = (
+    binaryPath: string,
+    cwd: string,
+    version: string,
+  ): void => {
+    const key = `${binaryPath}\u0000${version}`;
+    if (opencodePermissionsInFlight.has(key)) return;
+    const pending = prewarmOpenCodePermissions(binaryPath, cwd, version)
+      .catch(() => undefined)
+      .finally(() => {
+        if (opencodePermissionsInFlight.get(key) === pending) {
+          opencodePermissionsInFlight.delete(key);
+        }
+      });
+    opencodePermissionsInFlight.set(key, pending);
+  };
   const invalidateClient = (client?: OwnAiClient) => {
     preflight.invalidate(client);
     if (client === undefined || client === "opencode") {
       opencodeModeCache.clear();
+      opencodePermissionsInFlight.clear();
       opencodeVersionId = null;
     }
+    void closeWarmPools(client);
   };
   type ClientSnapshot =
     | { kind: "found"; path: string; fingerprint: string; fresh: boolean }
@@ -1403,6 +1546,8 @@ export function createOwnAi({
 
     invalidatePreflight: invalidateClient,
 
+    closeWarm: closeWarmPools,
+
     async preflightFresh(client) {
       const snap = await syncClientSnapshot(client);
       return snap.kind === "found" && snap.fresh;
@@ -1422,6 +1567,7 @@ export function createOwnAi({
       const folder = folderOf(key);
       // A move already putting its files in place ends first; none puts any after (#3985).
       deleted.add(key);
+      await closeWarmPools(undefined, key);
       await mover?.settled();
       let ok = true;
       let handled = false;
@@ -1517,7 +1663,7 @@ export function createOwnAi({
       return null;
     },
 
-    async status(client): Promise<OwnAiStatus> {
+    async status(client, warm): Promise<OwnAiStatus> {
       const snap = await syncClientSnapshot(client);
       if (snap.kind === "missing") {
         if (client !== "claude-code" || command === null || snap.wasKnown) {
@@ -1526,6 +1672,11 @@ export function createOwnAi({
       }
       const resolvedPath = snap.kind === "found" ? snap.path : null;
       const result = await preflight.checkStatus(client, async () => {
+        const ensurePrewarmCwd = async (): Promise<string> => {
+          if (!keptIn) return tmpdir();
+          await mkdir(keptIn, { recursive: true });
+          return keptIn;
+        };
         if (client === "codex") {
           const path = resolvedPath ?? (await codex());
           return { status: path === null ? { kind: "missing" } : await codexStatus(path) };
@@ -1533,6 +1684,28 @@ export function createOwnAi({
         if (client === "opencode") {
           const path = resolvedPath ?? (await opencode());
           if (path === null) return { status: { kind: "missing" } };
+          if (warm !== undefined) {
+            const ver = await opencodeVersion(path);
+            if (ver.kind === "absent") return { status: { kind: "missing" } };
+            if (ver.kind === "unsupported") return { status: { kind: "unsupported" } };
+            const prewarmCwd = await ensurePrewarmCwd();
+            const prewarmed = await acpPool.prewarm({
+              client: "opencode",
+              path,
+              cwd: prewarmCwd,
+              server: warm.server,
+              leaseKey: warm.leaseKey,
+              instructions: warm.instructions,
+              version: ver.version,
+              ...(acpScratchRoot !== undefined && { scratchRoot: acpScratchRoot }),
+              ...(noted !== undefined && { processes: noted }),
+            });
+            if (prewarmed.kind === "ready") {
+              opencodeVersionId = await binaryStatId(path);
+              startPrewarmOpenCodePermissions(path, prewarmCwd, prewarmed.version || ver.version);
+              return { status: { kind: "ready" }, version: prewarmed.version || ver.version };
+            }
+          }
           const checked = await opencodeStatus(path, undefined, noted);
           if (checked.status.kind === "ready" && checked.version) {
             opencodeVersionId = await binaryStatId(path);
@@ -1542,11 +1715,57 @@ export function createOwnAi({
         if (client === "qwen-code") {
           const path = resolvedPath ?? (await qwen());
           if (path === null) return { status: { kind: "missing" } };
+          if (warm !== undefined) {
+            const ver = await qwenVersion(path);
+            if (ver.kind === "absent") return { status: { kind: "missing" } };
+            if (ver.kind === "too-old") {
+              return { status: { kind: "too-old", found: ver.found, lowest: ver.lowest } };
+            }
+            if (ver.kind === "unsupported") return { status: { kind: "unsupported" } };
+            const prewarmCwd = await ensurePrewarmCwd();
+            const prewarmed = await acpPool.prewarm({
+              client: "qwen-code",
+              path,
+              cwd: prewarmCwd,
+              server: warm.server,
+              leaseKey: warm.leaseKey,
+              instructions: warm.instructions,
+              version: ver.version,
+              ...(noted !== undefined && { processes: noted }),
+            });
+            if (prewarmed.kind === "ready") {
+              return { status: { kind: "ready" }, version: prewarmed.version || ver.version };
+            }
+            return { status: { kind: "unsupported" } };
+          }
           return qwenStatus(path, undefined, noted, acpScratchRoot);
         }
         if (client === "kimi-code") {
           const path = resolvedPath ?? (await kimi());
           if (path === null) return { status: { kind: "missing" } };
+          if (warm !== undefined) {
+            const ver = await kimiVersion(path);
+            if (ver.kind === "absent") return { status: { kind: "missing" } };
+            if (ver.kind === "too-old") {
+              return { status: { kind: "too-old", found: ver.found, lowest: ver.lowest } };
+            }
+            if (ver.kind === "unsupported") return { status: { kind: "unsupported" } };
+            const prewarmCwd = await ensurePrewarmCwd();
+            const prewarmed = await acpPool.prewarm({
+              client: "kimi-code",
+              path,
+              cwd: prewarmCwd,
+              server: warm.server,
+              leaseKey: warm.leaseKey,
+              instructions: warm.instructions,
+              version: ver.version,
+              ...(noted !== undefined && { processes: noted }),
+            });
+            if (prewarmed.kind === "ready") {
+              return { status: { kind: "ready" }, version: prewarmed.version || ver.version };
+            }
+            return { status: { kind: "unsupported" } };
+          }
           return kimiStatus(path, undefined, noted, acpScratchRoot);
         }
         if (client !== "claude-code") {
@@ -1603,8 +1822,10 @@ export function createOwnAi({
       const signal = AbortSignal.any([request.signal, worked.signal, compactionOver.signal]);
       const kept = keptBytes(maxRunBytes);
       const progress = request.progress && told(kept, request.progress);
-      const scratch = await mkdtemp(join(tmpdir(), "incarnamind-check-"));
-      const cwd = ready?.folder ?? scratch;
+      const useWarmClaude =
+        request.leaseKey !== undefined && conversation !== undefined && request.own !== undefined;
+      const scratch = useWarmClaude ? null : await mkdtemp(join(tmpdir(), "incarnamind-check-"));
+      const cwd = ready?.folder ?? scratch ?? tmpdir();
       const ours = (tool: unknown) =>
         typeof tool === "string" && tool.startsWith(`mcp__${SERVER}__`);
       const { own } = request;
@@ -1961,11 +2182,15 @@ export function createOwnAi({
         }
       };
       try {
-        if (own) {
-          const environment = await processes.environment();
+        const [environment, realCwd, claudeSnap] = await Promise.all([
+          own ? processes.environment() : Promise.resolve(null),
+          own ? realpath(cwd).catch(() => cwd) : Promise.resolve(cwd),
+          syncClientSnapshot("claude-code"),
+        ]);
+        if (own && environment !== null) {
           places = {
             ...places,
-            folders: [cwd, await realpath(cwd).catch(() => cwd)],
+            folders: [cwd, realCwd],
             codexHome: codexHomeOf(environment),
             opencodeConfig: opencodeConfigOf(environment),
             opencodeData: opencodeDataOf(environment),
@@ -1974,27 +2199,6 @@ export function createOwnAi({
             kimiHome: kimiHomeOf(environment),
           };
         }
-        const configFile = join(scratch, "mcp.json");
-        const { command: server, args, env } = request.server;
-        // A Note's conversation has its Tools in its first turn: deferred, they cost each request a
-        // tool search with no content first (#3753). Only this run pays for their definitions in
-        // each call; a sealed check has no tool search, and the agents the User runs keep their own.
-        await writeFile(
-          configFile,
-          JSON.stringify({
-            mcpServers: {
-              [SERVER]: {
-                type: "stdio",
-                command: server,
-                args,
-                env,
-                ...(own && { alwaysLoad: true }),
-              },
-            },
-          }),
-          { mode: 0o600 },
-        );
-        const claudeSnap = await syncClientSnapshot("claude-code");
         if (claudeSnap.kind === "missing" && claudeSnap.wasKnown) {
           return { kind: "failed", reason: "missing" };
         }
@@ -2006,20 +2210,8 @@ export function createOwnAi({
           timeReset.add(id);
           worked.reset();
         };
-        const result = await runClaudeCodeTurn({
-          command: executable,
-          cwd,
-          scratch,
-          systemPrompt: request.instructions,
-          prompt: request.prompt,
-          signal,
-          kept,
-          server: { configFile, name: SERVER, tools: request.tools },
-          ...(conversation && {
-            session: { id: conversation.sessionId, resume: conversation.resume },
-          }),
-          ...(own && {
-            own: {
+        const ownCallbacks = own
+          ? {
               asked: ask,
               places: () => places,
               withdrawn: (id: string) => {
@@ -2052,7 +2244,40 @@ export function createOwnAi({
               },
               readOn: (result: Record<string, unknown>) =>
                 progress?.({ kind: "background", reply: replyOf(result) }),
-            },
+            }
+          : undefined;
+        let configFile = "";
+        if (!useWarmClaude && scratch !== null) {
+          configFile = join(scratch, "mcp.json");
+          const { command: server, args, env } = request.server;
+          // A Note's conversation has its Tools in its first turn: deferred, they cost each request a
+          // tool search with no content first (#3753). Only this run pays for their definitions in
+          // each call; a sealed check has no tool search, and the agents the User runs keep their own.
+          await writeFile(
+            configFile,
+            JSON.stringify({
+              mcpServers: {
+                [SERVER]: {
+                  type: "stdio",
+                  command: server,
+                  args,
+                  env,
+                  ...(own && { alwaysLoad: true }),
+                },
+              },
+            }),
+            { mode: 0o600 },
+          );
+        }
+        const sharedTurn = {
+          command: executable,
+          cwd,
+          systemPrompt: request.instructions,
+          prompt: request.prompt,
+          signal,
+          kept,
+          ...(conversation && {
+            session: { id: conversation.sessionId, resume: conversation.resume },
           }),
           ...(request.model && { model: request.model }),
           ...((request.listModels || own) && {
@@ -2073,7 +2298,7 @@ export function createOwnAi({
             compacting !== null ||
             asking.size > 0 ||
             [...commands.values()].some(({ until }) => until > performance.now()),
-          onMessage(message) {
+          onMessage(message: Record<string, unknown>) {
             // A heartbeat or a retry's notice says the AI isn't getting anywhere, rather than that it is.
             if (progressed(message) && performance.now() - toldHeard >= HEARD_EVERY_MS) {
               toldHeard = performance.now();
@@ -2212,7 +2437,27 @@ export function createOwnAi({
               }
             }
           },
-        });
+        };
+        const result =
+          useWarmClaude &&
+          ownCallbacks !== undefined &&
+          request.leaseKey !== undefined &&
+          conversation !== undefined
+            ? await warmClaude.run({
+                ...sharedTurn,
+                conversationKey: conversation.key,
+                leaseKey: request.leaseKey,
+                serverLaunch: request.server,
+                serverName: SERVER,
+                serverTools: request.tools,
+                own: ownCallbacks,
+              })
+            : await runClaudeCodeTurn({
+                ...sharedTurn,
+                scratch: scratch ?? tmpdir(),
+                server: { configFile, name: SERVER, tools: request.tools },
+                ...(ownCallbacks !== undefined && { own: ownCallbacks }),
+              });
         if (!begun) {
           // A resume that finds no conversation ends before the session starts, with this subtype.
           const lost = conversation?.resume && result.subtype === "error_during_execution";
@@ -2269,9 +2514,11 @@ export function createOwnAi({
           if (call.draftTimer) clearTimeout(call.draftTimer);
         }
         writing.clear();
-        await rm(scratch, { recursive: true, force: true, maxRetries: 3 }).catch(() =>
-          console.warn("Could not remove the temporary folder of a run of the User's own AI."),
-        );
+        if (scratch !== null) {
+          await rm(scratch, { recursive: true, force: true, maxRetries: 3 }).catch(() =>
+            console.warn("Could not remove the temporary folder of a run of the User's own AI."),
+          );
+        }
       }
     },
   };

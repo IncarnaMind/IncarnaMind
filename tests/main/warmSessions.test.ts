@@ -1,0 +1,708 @@
+/**
+ * Warm Note conversation pools across all five CLI programs (Claude Code, Codex, OpenCode,
+ * Qwen Code, Kimi Code):
+ * - Warm Claude Code: Turn 1 -> Turn 2 on the same conversation reuses 1 process and 1 initialize
+ *   handshake; a separate conversation spawns its own isolated process; idle timeout reaps the
+ *   process cleanly; abort kills and evicts.
+ * - Warm Codex shared app-server pool: Turn 1 -> Turn 2 reuses 1 server and the open thread with
+ *   0 thread/resume calls; Note 2 reuses the same server with a fresh thread/start in its own cwd;
+ *   idle timeout reaps the server; abort kills and evicts.
+ * - Warm ACP shared server pool (OpenCode, Qwen Code, Kimi Code): OpenCode status(warm) + Turn 1
+ *   spawns 1 acp server total; Turn 2 reuses the loaded session with 0 session/load calls; Note 2
+ *   reuses the server with fresh session/new; idle timeout reaps the server and deletes any 0o600
+ *   scratch token directory; abort kills and evicts.
+ */
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { AgentLaunch } from "../../src/core/api";
+import { resetProcesses } from "../../src/main/agentCommand";
+import { createOwnAi } from "../../src/main/ownAi";
+
+interface LogEvent {
+  event: string;
+  program: string;
+  pid: number;
+  method?: string;
+  subtype?: string;
+  cwd?: string;
+  sessionId?: string;
+  threadId?: string;
+}
+
+const DUMMY_SERVER: AgentLaunch = {
+  command: process.execPath,
+  args: ["-e", ""],
+  env: {
+    INCARNAMIND_AGENT_SOCKET: "/tmp/warm-test.sock",
+    INCARNAMIND_AGENT_TOKEN: "warm-test-token",
+  },
+};
+
+const DUMMY_OWN = {
+  ask: async () => "deny" as const,
+};
+
+function isPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function waitUntilDead(pid: number, timeoutMs = 4_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (isPidAlive(pid) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  expect(isPidAlive(pid)).toBe(false);
+}
+
+describe("warm Note conversation pools across Claude Code, Codex, and ACP", () => {
+  let root: string;
+  let bin: string;
+  let conversations: string;
+  let acpScratchRoot: string;
+  let logFile: string;
+  let claudeCmd: string;
+  let codexCmd: string;
+  let opencodeCmd: string;
+  let qwenCmd: string;
+  let kimiCmd: string;
+
+  const readEvents = async (): Promise<LogEvent[]> => {
+    const raw = await readFile(logFile, "utf8").catch(() => "");
+    return raw
+      .split("\n")
+      .filter((line) => line.trim() !== "")
+      .map((line) => JSON.parse(line) as LogEvent);
+  };
+
+  const clearEvents = async (): Promise<void> => {
+    await writeFile(logFile, "");
+  };
+
+  const writeFakeCli = async (name: string, body: string): Promise<string> => {
+    const script = join(root, `${name}.mjs`);
+    await writeFile(script, body);
+    const cmd = join(bin, name);
+    await writeFile(cmd, `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
+    await chmod(cmd, 0o755);
+    return cmd;
+  };
+
+  beforeEach(async () => {
+    resetProcesses();
+    root = await mkdtemp(join(tmpdir(), "incarnamind-warm-sessions-"));
+    bin = join(root, "bin");
+    conversations = join(root, "conversations");
+    acpScratchRoot = join(root, "acp-scratch");
+    logFile = join(root, "events.jsonl");
+    await mkdir(bin, { recursive: true });
+    await mkdir(acpScratchRoot, { recursive: true });
+    await writeFile(logFile, "");
+
+    claudeCmd = await writeFakeCli(
+      "claude",
+      `
+      import { appendFileSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      const log = (obj) => appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ program: "claude-code", pid: process.pid, ...obj }) + "\\n");
+      if (process.argv.includes("--version")) {
+        console.log("2.1.332 (Claude Code)");
+        process.exit(0);
+      }
+      if (process.argv[2] === "auth" && process.argv[3] === "status") {
+        console.log(JSON.stringify({ loggedIn: true }));
+        process.exit(0);
+      }
+      log({ event: "spawn" });
+      const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+      let inited = false;
+      const rl = createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.type === "control_request") {
+          const subtype = msg.request?.subtype ?? "";
+          log({ event: "control", subtype });
+          if (subtype === "initialize") {
+            send({
+              type: "control_response",
+              response: {
+                subtype: "success",
+                request_id: msg.request_id,
+                response: {
+                  hooks_applied: true,
+                  hook_on_failure_supported: true,
+                  models: [
+                    { value: "claude-default", displayName: "Claude Default", description: "" },
+                  ],
+                },
+              },
+            });
+          } else if (subtype === "get_settings") {
+            send({
+              type: "control_response",
+              response: {
+                subtype: "success",
+                request_id: msg.request_id,
+                response: { effective: { permissions: { defaultMode: "default" } } },
+              },
+            });
+          } else {
+            send({
+              type: "control_response",
+              response: { subtype: "success", request_id: msg.request_id, response: {} },
+            });
+          }
+          return;
+        }
+        if (msg.type === "user") {
+          const text = typeof msg.message?.content === "string" ? msg.message.content : "";
+          log({ event: "user" });
+          if (!inited) {
+            inited = true;
+            send({
+              type: "system",
+              subtype: "init",
+              session_id: "claude-sess-1",
+              model: "claude-default",
+              permissionMode: "default",
+              tools: [],
+              mcp_servers: [{ name: "incarnamind", status: "connected" }],
+            });
+          }
+          send({ type: "user", isReplay: true, message: msg.message });
+          if (text.includes("HOLD_TURN")) return;
+          send({
+            type: "assistant",
+            message: { content: [{ type: "text", text: "Claude warm reply." }] },
+          });
+          send({
+            type: "result",
+            subtype: "success",
+            is_error: false,
+            result: "Claude warm reply.",
+          });
+        }
+      });
+      `,
+    );
+
+    codexCmd = await writeFakeCli(
+      "codex",
+      `
+      import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      const log = (obj) => appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ program: "codex", pid: process.pid, ...obj }) + "\\n");
+      const cwdsFile = ${JSON.stringify(join(root, "codex-cwds.json"))};
+      const loadCwds = () => { try { return JSON.parse(readFileSync(cwdsFile, "utf8")); } catch { return {}; } };
+      const saveCwd = (id, cwd) => { const all = loadCwds(); all[id] = cwd; writeFileSync(cwdsFile, JSON.stringify(all)); };
+      if (process.argv.includes("--version")) {
+        console.log("codex-cli 0.170.0");
+        process.exit(0);
+      }
+      if (process.argv[2] === "login" && process.argv[3] === "status") {
+        console.log("Logged in");
+        process.exit(0);
+      }
+      log({ event: "spawn" });
+      const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+      let threadSeq = 0;
+      let turnSeq = 0;
+      const rl = createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (!msg.method) return;
+        log({
+          event: "rpc",
+          method: msg.method,
+          ...(msg.params?.cwd && { cwd: msg.params.cwd }),
+          ...(msg.params?.threadId && { threadId: msg.params.threadId }),
+        });
+        if (msg.method === "initialize") {
+          send({ id: msg.id, result: { userAgent: "codex-cli/0.170.0" } });
+        } else if (msg.method === "model/list") {
+          send({
+            id: msg.id,
+            result: {
+              data: [{ id: "gpt-6", displayName: "GPT-6", description: "", isDefault: true }],
+            },
+          });
+        } else if (msg.method === "thread/start") {
+          const id = "thr-" + (++threadSeq);
+          saveCwd(id, msg.params?.cwd ?? process.cwd());
+          send({ id: msg.id, result: { thread: { id, cwd: msg.params?.cwd ?? process.cwd() } } });
+        } else if (msg.method === "thread/read" || msg.method === "thread/resume") {
+          const id = msg.params.threadId;
+          send({ id: msg.id, result: { thread: { id, cwd: loadCwds()[id] ?? process.cwd() } } });
+        } else if (msg.method === "turn/start") {
+          const turnId = "turn-" + (++turnSeq);
+          const threadId = msg.params.threadId;
+          const text = msg.params?.input?.[0]?.text ?? "";
+          send({ id: msg.id, result: { turn: { id: turnId } } });
+          if (text.includes("HOLD_TURN")) return;
+          send({
+            method: "item/agentMessage/delta",
+            params: { threadId, turnId, itemId: "item-1", delta: "Codex warm reply." },
+          });
+          send({
+            method: "item/completed",
+            params: {
+              threadId,
+              turnId,
+              item: { id: "item-1", type: "agentMessage", text: "Codex warm reply." },
+            },
+          });
+          send({
+            method: "turn/completed",
+            params: { threadId, turn: { id: turnId, status: "completed" } },
+          });
+        } else if (msg.id !== undefined) {
+          send({ id: msg.id, result: {} });
+        }
+      });
+      `,
+    );
+
+    const makeAcpScript = (program: string, versionLine: string) => `
+      import { appendFileSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      const log = (obj) => appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ program: ${JSON.stringify(program)}, pid: process.pid, ...obj }) + "\\n");
+      if (process.argv.includes("--version")) {
+        console.log(${JSON.stringify(versionLine)});
+        process.exit(0);
+      }
+      if (process.argv[2] === "debug" && process.argv[3] === "agents") {
+        console.log(JSON.stringify([{ name: "build", permission: [] }]));
+        process.exit(0);
+      }
+      if (process.argv[2] === "auth" && process.argv[3] === "list") {
+        console.log("openai");
+        process.exit(0);
+      }
+      log({ event: "spawn" });
+      const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+      let sessSeq = 0;
+      const rl = createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (!msg.method) return;
+        log({
+          event: "rpc",
+          method: msg.method,
+          ...(msg.params?.cwd && { cwd: msg.params.cwd }),
+          ...(msg.params?.sessionId && { sessionId: msg.params.sessionId }),
+        });
+        if (msg.method === "initialize") {
+          send({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: {
+              protocolVersion: 1,
+              agentCapabilities: { loadSession: true },
+              agentInfo: { name: ${JSON.stringify(program)}, version: ${JSON.stringify(versionLine)} },
+            },
+          });
+        } else if (msg.method === "session/new") {
+          const sessionId = "sess-" + (++sessSeq);
+          send({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: {
+              sessionId,
+              models: {
+                currentModelId: "m-default",
+                availableModels: [{ modelId: "m-default", name: "Default Model" }],
+              },
+            },
+          });
+        } else if (msg.method === "session/load") {
+          send({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: { sessionId: msg.params.sessionId },
+          });
+        } else if (msg.method === "session/prompt") {
+          const promptText = msg.params?.prompt?.[0]?.text ?? "";
+          if (promptText.includes("HOLD_TURN")) return;
+          send({
+            jsonrpc: "2.0",
+            method: "session/update",
+            params: {
+              sessionId: msg.params.sessionId,
+              update: {
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: "ACP warm reply." },
+              },
+            },
+          });
+          send({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: { stopReason: "end_turn" },
+          });
+        } else if (msg.id !== undefined) {
+          send({ jsonrpc: "2.0", id: msg.id, result: {} });
+        }
+      });
+    `;
+
+    opencodeCmd = await writeFakeCli("opencode", makeAcpScript("opencode", "2.4.2"));
+    qwenCmd = await writeFakeCli("qwen", makeAcpScript("qwen-code", "0.29.1"));
+    kimiCmd = await writeFakeCli("kimi", makeAcpScript("kimi-code", "2.3.1"));
+  });
+
+  afterEach(async () => {
+    resetProcesses();
+    await rm(root, { recursive: true, force: true });
+  });
+
+  // protects=WarmClaudeSessionPool reuses 1 process across Turn 1 and Turn 2 of one conversation, isolates a second conversation into its own process, reaps after warmIdleMs, and kills and evicts on abort; fails_when=Claude respawns per turn, shares processes across conversations, or leaks after idle or abort
+  it("reuses warm Claude Code per conversation, isolates separate conversations, and cleans up on idle and abort", async () => {
+    const runner = createOwnAi({
+      command: claudeCmd,
+      conversations,
+      warmIdleMs: 250,
+    });
+    try {
+      const turn1 = await runner.run({
+        client: "claude-code",
+        server: DUMMY_SERVER,
+        tools: "all",
+        own: DUMMY_OWN,
+        instructions: "Be brief.",
+        prompt: "Turn 1",
+        conversation: {
+          key: "conv-1",
+          sessionId: "11111111-1111-4111-8111-111111111111",
+          resume: false,
+        },
+        leaseKey: "lease-conv-1",
+        listModels: true,
+        signal: new AbortController().signal,
+      });
+      expect(turn1).toMatchObject({ kind: "finished", reply: "Claude warm reply." });
+
+      const turn2 = await runner.run({
+        client: "claude-code",
+        server: DUMMY_SERVER,
+        tools: "all",
+        own: DUMMY_OWN,
+        instructions: "Be brief.",
+        prompt: "Turn 2",
+        conversation: {
+          key: "conv-1",
+          sessionId: "11111111-1111-4111-8111-111111111111",
+          resume: true,
+        },
+        leaseKey: "lease-conv-1",
+        signal: new AbortController().signal,
+      });
+      expect(turn2).toMatchObject({ kind: "finished", reply: "Claude warm reply." });
+
+      const afterConv1 = await readEvents();
+      const conv1Spawns = afterConv1.filter((e) => e.event === "spawn");
+      const conv1Inits = afterConv1.filter(
+        (e) => e.event === "control" && e.subtype === "initialize",
+      );
+      expect(conv1Spawns).toHaveLength(1);
+      expect(conv1Inits).toHaveLength(1);
+      const conv1Pid = conv1Spawns[0]?.pid ?? 0;
+
+      // Separate conversation gets its own isolated process.
+      const note2 = await runner.run({
+        client: "claude-code",
+        server: DUMMY_SERVER,
+        tools: "all",
+        own: DUMMY_OWN,
+        instructions: "Be brief.",
+        prompt: "Note 2",
+        conversation: {
+          key: "conv-2",
+          sessionId: "22222222-2222-4222-8222-222222222222",
+          resume: false,
+        },
+        leaseKey: "lease-conv-2",
+        signal: new AbortController().signal,
+      });
+      expect(note2).toMatchObject({ kind: "finished", reply: "Claude warm reply." });
+      const allSpawns = (await readEvents()).filter((e) => e.event === "spawn");
+      expect(allSpawns).toHaveLength(2);
+      const conv2Pid = allSpawns[1]?.pid ?? 0;
+      expect(conv2Pid).not.toBe(conv1Pid);
+
+      // Idle timeout reaps both processes cleanly.
+      await waitUntilDead(conv1Pid);
+      await waitUntilDead(conv2Pid);
+
+      // Abort mid-turn kills and evicts the process cleanly.
+      await clearEvents();
+      const abort = new AbortController();
+      const held = runner.run({
+        client: "claude-code",
+        server: DUMMY_SERVER,
+        tools: "all",
+        own: DUMMY_OWN,
+        instructions: "Be brief.",
+        prompt: "HOLD_TURN",
+        conversation: {
+          key: "conv-1",
+          sessionId: "11111111-1111-4111-8111-111111111111",
+          resume: true,
+        },
+        leaseKey: "lease-conv-1",
+        signal: abort.signal,
+      });
+      await expect
+        .poll(async () => (await readEvents()).some((e) => e.event === "user"))
+        .toBe(true);
+      const abortedPid = (await readEvents()).find((e) => e.event === "spawn")?.pid ?? 0;
+      abort.abort();
+      await held.catch(() => undefined);
+      await waitUntilDead(abortedPid);
+    } finally {
+      await runner.closeWarm?.();
+    }
+  });
+
+  // protects=CodexSharedServerPool reuses 1 codex app-server and open thread across Turn 1 and Turn 2 (0 thread/resume), reuses the server for Note 2 with a fresh thread/start in its own cwd, and cleans up on idle and abort; fails_when=Codex respawns app-server, calls thread/resume on a warm thread, or leaks on idle/abort
+  it("reuses one shared Codex app-server across turns and Notes with zero thread/resume and cleans up on idle and abort", async () => {
+    const runner = createOwnAi({
+      codexCommand: codexCmd,
+      conversations,
+      warmIdleMs: 250,
+    });
+    try {
+      const turn1 = await runner.run({
+        client: "codex",
+        server: DUMMY_SERVER,
+        tools: "all",
+        own: DUMMY_OWN,
+        instructions: "Be brief.",
+        prompt: "Turn 1",
+        conversation: { key: "codex-conv-1", sessionId: "s1", resume: false },
+        leaseKey: "lease-codex",
+        listModels: true,
+        signal: new AbortController().signal,
+      });
+      expect(turn1).toMatchObject({ kind: "finished", reply: "Codex warm reply." });
+
+      const turn2 = await runner.run({
+        client: "codex",
+        server: DUMMY_SERVER,
+        tools: "all",
+        own: DUMMY_OWN,
+        instructions: "Be brief.",
+        prompt: "Turn 2",
+        conversation: { key: "codex-conv-1", sessionId: "s1", resume: true },
+        leaseKey: "lease-codex",
+        signal: new AbortController().signal,
+      });
+      expect(turn2).toMatchObject({ kind: "finished", reply: "Codex warm reply." });
+
+      // Note 2 reuses the SAME app-server with its own fresh thread/start and cwd.
+      const note2 = await runner.run({
+        client: "codex",
+        server: DUMMY_SERVER,
+        tools: "all",
+        own: DUMMY_OWN,
+        instructions: "Be brief.",
+        prompt: "Note 2",
+        conversation: { key: "codex-conv-2", sessionId: "s2", resume: false },
+        leaseKey: "lease-codex",
+        signal: new AbortController().signal,
+      });
+      expect(note2).toMatchObject({ kind: "finished", reply: "Codex warm reply." });
+
+      const events = await readEvents();
+      const spawns = events.filter((e) => e.event === "spawn");
+      expect(spawns).toHaveLength(1);
+      const serverPid = spawns[0]?.pid ?? 0;
+      expect(events.filter((e) => e.method === "initialize")).toHaveLength(1);
+      const starts = events.filter((e) => e.method === "thread/start");
+      expect(starts).toHaveLength(2);
+      expect(starts[0]?.cwd).not.toBe(starts[1]?.cwd);
+      expect(events.filter((e) => e.method === "thread/resume")).toHaveLength(0);
+      expect(events.filter((e) => e.method === "turn/start")).toHaveLength(3);
+
+      // Idle timeout reaps the shared server cleanly.
+      await waitUntilDead(serverPid);
+
+      // Abort mid-turn kills and evicts the server cleanly.
+      await clearEvents();
+      const abort = new AbortController();
+      const held = runner.run({
+        client: "codex",
+        server: DUMMY_SERVER,
+        tools: "all",
+        own: DUMMY_OWN,
+        instructions: "Be brief.",
+        prompt: "HOLD_TURN",
+        conversation: { key: "codex-conv-1", sessionId: "s1", resume: true },
+        leaseKey: "lease-codex",
+        signal: abort.signal,
+      });
+      await expect
+        .poll(async () => (await readEvents()).some((e) => e.method === "turn/start"))
+        .toBe(true);
+      const abortedPid = (await readEvents()).find((e) => e.event === "spawn")?.pid ?? 0;
+      abort.abort();
+      await held.catch(() => undefined);
+      await waitUntilDead(abortedPid);
+    } finally {
+      await runner.closeWarm?.();
+    }
+  });
+
+  // protects=AcpSharedServerPool prewarms OpenCode during status(warm) so Turn 1 reuses that server (1 spawn total), Turn 2 skips session/load, Note 2 reuses the server with fresh session/new, Qwen and Kimi share servers the same way, and idle/abort reap processes and scratch token folders; fails_when=OpenCode respawns after prewarm, calls session/load on a loaded session, or leaks processes or scratch folders
+  it("prewarms OpenCode in status, reuses shared ACP servers for OpenCode, Qwen, and Kimi, and cleans up scratch dirs on idle and abort", async () => {
+    const runner = createOwnAi({
+      opencodeCommand: opencodeCmd,
+      qwenCommand: qwenCmd,
+      kimiCommand: kimiCmd,
+      conversations,
+      acpScratchRoot,
+      warmIdleMs: 250,
+    });
+    try {
+      // OpenCode: status(warm) prewarms the exact server Turn 1 uses.
+      const status = await runner.status("opencode", {
+        server: DUMMY_SERVER,
+        leaseKey: "lease-opencode",
+        instructions: "Be brief.",
+      });
+      expect(status).toEqual({ kind: "ready" });
+
+      const oc1 = await runner.run({
+        client: "opencode",
+        server: DUMMY_SERVER,
+        tools: "all",
+        own: DUMMY_OWN,
+        instructions: "Be brief.",
+        prompt: "OpenCode Turn 1",
+        conversation: { key: "oc-conv-1", sessionId: "oc1", resume: false },
+        leaseKey: "lease-opencode",
+        listModels: true,
+        signal: new AbortController().signal,
+      });
+      expect(oc1).toMatchObject({ kind: "finished", reply: "ACP warm reply." });
+
+      const oc2 = await runner.run({
+        client: "opencode",
+        server: DUMMY_SERVER,
+        tools: "all",
+        own: DUMMY_OWN,
+        instructions: "Be brief.",
+        prompt: "OpenCode Turn 2",
+        conversation: { key: "oc-conv-1", sessionId: "oc1", resume: true },
+        leaseKey: "lease-opencode",
+        signal: new AbortController().signal,
+      });
+      expect(oc2).toMatchObject({ kind: "finished", reply: "ACP warm reply." });
+
+      const ocNote2 = await runner.run({
+        client: "opencode",
+        server: DUMMY_SERVER,
+        tools: "all",
+        own: DUMMY_OWN,
+        instructions: "Be brief.",
+        prompt: "OpenCode Note 2",
+        conversation: { key: "oc-conv-2", sessionId: "oc2", resume: false },
+        leaseKey: "lease-opencode",
+        signal: new AbortController().signal,
+      });
+      expect(ocNote2).toMatchObject({ kind: "finished", reply: "ACP warm reply." });
+
+      const ocEvents = (await readEvents()).filter((e) => e.program === "opencode");
+      expect(ocEvents.filter((e) => e.event === "spawn")).toHaveLength(1);
+      expect(ocEvents.filter((e) => e.method === "initialize")).toHaveLength(1);
+      expect(ocEvents.filter((e) => e.method === "session/new")).toHaveLength(2);
+      expect(ocEvents.filter((e) => e.method === "session/load")).toHaveLength(0);
+      expect(ocEvents.filter((e) => e.method === "session/prompt")).toHaveLength(3);
+      const ocPid = ocEvents.find((e) => e.event === "spawn")?.pid ?? 0;
+
+      // Qwen Code & Kimi Code: Turn 1 -> Turn 2 -> Note 2 share 1 server each.
+      for (const client of ["qwen-code", "kimi-code"] as const) {
+        const t1 = await runner.run({
+          client,
+          server: DUMMY_SERVER,
+          tools: "all",
+          own: DUMMY_OWN,
+          instructions: "Be brief.",
+          prompt: `${client} Turn 1`,
+          conversation: { key: `${client}-conv-1`, sessionId: `${client}-1`, resume: false },
+          leaseKey: `lease-${client}`,
+          listModels: true,
+          signal: new AbortController().signal,
+        });
+        expect(t1).toMatchObject({ kind: "finished", reply: "ACP warm reply." });
+
+        const t2 = await runner.run({
+          client,
+          server: DUMMY_SERVER,
+          tools: "all",
+          own: DUMMY_OWN,
+          instructions: "Be brief.",
+          prompt: `${client} Turn 2`,
+          conversation: { key: `${client}-conv-1`, sessionId: `${client}-1`, resume: true },
+          leaseKey: `lease-${client}`,
+          signal: new AbortController().signal,
+        });
+        expect(t2).toMatchObject({ kind: "finished", reply: "ACP warm reply." });
+
+        const n2 = await runner.run({
+          client,
+          server: DUMMY_SERVER,
+          tools: "all",
+          own: DUMMY_OWN,
+          instructions: "Be brief.",
+          prompt: `${client} Note 2`,
+          conversation: { key: `${client}-conv-2`, sessionId: `${client}-2`, resume: false },
+          leaseKey: `lease-${client}`,
+          signal: new AbortController().signal,
+        });
+        expect(n2).toMatchObject({ kind: "finished", reply: "ACP warm reply." });
+
+        const ev = (await readEvents()).filter((e) => e.program === client);
+        expect(ev.filter((e) => e.event === "spawn")).toHaveLength(1);
+        expect(ev.filter((e) => e.method === "session/load")).toHaveLength(0);
+        expect(ev.filter((e) => e.method === "session/new")).toHaveLength(2);
+      }
+
+      // Idle timeout reaps OpenCode (and Qwen/Kimi) and cleans up ACP scratch token dirs.
+      await waitUntilDead(ocPid);
+      await expect.poll(async () => (await readdir(acpScratchRoot).catch(() => [])).length).toBe(0);
+
+      // Abort mid-turn kills and evicts OpenCode cleanly.
+      await clearEvents();
+      const abort = new AbortController();
+      const held = runner.run({
+        client: "opencode",
+        server: DUMMY_SERVER,
+        tools: "all",
+        own: DUMMY_OWN,
+        instructions: "Be brief.",
+        prompt: "HOLD_TURN",
+        conversation: { key: "oc-conv-1", sessionId: "oc1", resume: true },
+        leaseKey: "lease-opencode",
+        signal: abort.signal,
+      });
+      await expect
+        .poll(async () => (await readEvents()).some((e) => e.method === "session/prompt"))
+        .toBe(true);
+      const abortedPid = (await readEvents()).find((e) => e.event === "spawn")?.pid ?? 0;
+      abort.abort();
+      await held.catch(() => undefined);
+      await waitUntilDead(abortedPid);
+    } finally {
+      await runner.closeWarm?.();
+    }
+  });
+});

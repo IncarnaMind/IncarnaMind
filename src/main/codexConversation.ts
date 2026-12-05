@@ -11,7 +11,14 @@ import type { Writable } from "node:stream";
 import type { OwnAiAsk, OwnAiEnd, OwnAiFailure, OwnAiModel, OwnAiProgress } from "../core/adapters";
 import { SERVER_KEY } from "../core/agents/clients";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
-import { MAX_LINE_BYTES, object, processes, readJsonLines, wholeTree } from "./agentCommand";
+import {
+  MAX_LINE_BYTES,
+  object,
+  type PersistentJsonProcess,
+  processes,
+  readJsonLines,
+  wholeTree,
+} from "./agentCommand";
 import { TOOL_OUTPUT_TOKENS } from "./codex";
 import { APP_SERVER_ARGS, appServerWriter, initializeParams } from "./codexAppServer";
 import {
@@ -145,12 +152,32 @@ export interface CodexConversation {
   processes?: string;
 }
 
+export interface CodexOpenThreadState {
+  cwd: string;
+  model: string;
+  mode: string | null;
+  sandboxed: boolean;
+}
+
+export interface CodexWarmServerHandle {
+  readonly proc: PersistentJsonProcess;
+  readonly rpc: ReturnType<typeof appServerWriter<OwnAiEnd>>;
+  initialized: boolean;
+  cachedModels: readonly OwnAiModel[] | null;
+  readonly openThreads: Map<string, CodexOpenThreadState>;
+  close(): Promise<void>;
+}
+
 /**
  * Runs the request until Codex's turn for it, and each one sent meanwhile, ends; aborting
  * `signal` ends it, and every process it started, at once. A thread to continue that Codex no
- * longer has ends "lost-conversation".
+ * longer has ends "lost-conversation". When `warm` is provided, reuses the pooled `codex
+ * app-server` and any already-open thread rather than spawning a fresh process.
  */
-export async function runCodexConversation(run: CodexConversation): Promise<OwnAiEnd> {
+export async function runCodexConversation(
+  run: CodexConversation,
+  warm?: CodexWarmServerHandle,
+): Promise<OwnAiEnd> {
   const { own } = run;
   const kept = keptBytes(run.maxBytes);
   const progress = run.progress && told(kept, run.progress);
@@ -171,15 +198,19 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     files: (item) => fileItems.get(item),
     sandboxed: true,
   };
-  const child = await processes.spawn(
-    run.path,
-    [...APP_SERVER_ARGS, "-c", "check_for_update_on_startup=false"],
-    { cwd: run.cwd, env: { ...run.server.env }, processGroup: true },
-  );
-  const closed = new Promise((resolve) => child.once("close", resolve));
-  const tree = wholeTree(child, closed, run.processes);
+  let child: Awaited<ReturnType<typeof processes.spawn>> | null = null;
+  let tree: ReturnType<typeof wholeTree> | null = null;
+  if (!warm) {
+    child = await processes.spawn(
+      run.path,
+      [...APP_SERVER_ARGS, "-c", "check_for_update_on_startup=false"],
+      { cwd: run.cwd, env: { ...run.server.env }, processGroup: true },
+    );
+    const closed = new Promise((resolve) => child?.once("close", resolve));
+    tree = wholeTree(child, closed, run.processes);
+  }
 
-  let rpc: ReturnType<typeof appServerWriter<OwnAiEnd>> | null = null;
+  let rpc: ReturnType<typeof appServerWriter<OwnAiEnd>> | null = warm?.rpc ?? null;
   let threadId: string | null = null;
   let turnId: string | null = null;
   let turning = false;
@@ -339,11 +370,18 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     rpc?.request("thread/memoryMode/set", { threadId: id, mode: "disabled" }, (set) => {
       if (set.error !== undefined)
         throw new Error("Codex didn't keep the thread out of its memories.");
+      warm?.openThreads.set(id, {
+        cwd: run.cwd,
+        model: model || (run.model ?? ""),
+        mode,
+        sandboxed: asking.sandboxed,
+      });
       void run.kept(id).then(
         () => startTurn(run.prompt, null),
         (error: unknown) => {
           console.warn("Could not keep the id of Codex's thread:", error);
-          tree.end();
+          if (warm) void warm.close();
+          else tree?.end();
         },
       );
       return undefined;
@@ -363,6 +401,19 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     const thread = run.thread;
     if (thread === null) {
       writer.request("thread/start", params, opened);
+      return;
+    }
+    const alreadyOpen = warm?.openThreads.get(thread);
+    if (
+      alreadyOpen &&
+      alreadyOpen.cwd === run.cwd &&
+      (!run.model || run.model === alreadyOpen.model)
+    ) {
+      threadId = thread;
+      asking.sandboxed = alreadyOpen.sandboxed;
+      if (alreadyOpen.mode) progress?.({ kind: "mode", mode: alreadyOpen.mode });
+      if (alreadyOpen.model !== "") progress?.({ kind: "model", model: alreadyOpen.model });
+      startTurn(run.prompt, null);
       return;
     }
     // The id comes from a file of IncarnaMind's: a thread of another folder is never resumed here.
@@ -618,121 +669,142 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     return undefined;
   };
 
-  try {
-    return await readJsonLines<OwnAiEnd>(child, {
-      agent: "Codex",
-      signal: run.signal,
-      end: tree.end,
-      kept,
-      lineMaxBytes: MAX_LINE_BYTES,
-      // What IncarnaMind keeps whole of Codex's messages (#3955): a question of Codex's while it
-      // waits, a step, a call or a file's change as it starts, and a whole message's words. The
-      // words as they come count where they are kept, until their message comes whole. The rest is
-      // read and let go: the thinking and output as they come, what a step or call returned, its
-      // thinking whole, the turn's and the thread's notices, what answers IncarnaMind's own
-      // requests, and another thread's items.
-      counted: (message) => {
-        const method = text(message.method);
-        if (method !== "" && "id" in message) return true;
-        const params = object(message.params);
-        if (typeof params.threadId === "string" && params.threadId !== threadId) return false;
-        const item = object(params.item);
-        if (method === "item/started") return !STARTS_KEPT_NOT.has(text(item.type));
-        return method === "item/completed" && item.type === "agentMessage";
-      },
-      startsRequest: (message) => {
-        if (text(message.method) !== "item/started") return false;
-        const params = object(message.params);
-        if (threadId === null || params.threadId !== threadId) return false;
-        const item = object(params.item);
-        return item.type === "userMessage" && claimBytesReset(text(item.clientId));
-      },
-      stallMs: run.stallMs,
-      // A question waits on the User for as long as they take; a command of its own, as a long
-      // build, runs as long as Codex's own limit for it lets it.
-      busy: () => {
-        if (questions.size > 0) return true;
-        const since = performance.now() - STEP_MS;
-        return (
-          (compacting !== null && compacting > since) ||
-          [...going.values()].some((at) => at > since)
-        );
-      },
-      begin(stdin: Writable) {
-        rpc = appServerWriter<OwnAiEnd>(stdin);
-        const writer = rpc;
+  const turnHandlers = {
+    signal: run.signal,
+    kept,
+    lineMaxBytes: MAX_LINE_BYTES,
+    // What IncarnaMind keeps whole of Codex's messages (#3955): a question of Codex's while it
+    // waits, a step, a call or a file's change as it starts, and a whole message's words. The
+    // words as they come count where they are kept, until their message comes whole. The rest is
+    // read and let go: the thinking and output as they come, what a step or call returned, its
+    // thinking whole, the turn's and the thread's notices, what answers IncarnaMind's own
+    // requests, and another thread's items.
+    counted: (message: Record<string, unknown>) => {
+      const method = text(message.method);
+      if (method !== "" && "id" in message) return true;
+      const params = object(message.params);
+      if (typeof params.threadId === "string" && params.threadId !== threadId) return false;
+      const item = object(params.item);
+      if (method === "item/started") return !STARTS_KEPT_NOT.has(text(item.type));
+      return method === "item/completed" && item.type === "agentMessage";
+    },
+    startsRequest: (message: Record<string, unknown>) => {
+      if (text(message.method) !== "item/started") return false;
+      const params = object(message.params);
+      if (threadId === null || params.threadId !== threadId) return false;
+      const item = object(params.item);
+      return item.type === "userMessage" && claimBytesReset(text(item.clientId));
+    },
+    stallMs: run.stallMs,
+    // A question waits on the User for as long as they take; a command of its own, as a long
+    // build, runs as long as Codex's own limit for it lets it.
+    busy: () => {
+      if (questions.size > 0) return true;
+      const since = performance.now() - STEP_MS;
+      return (
+        (compacting !== null && compacting > since) || [...going.values()].some((at) => at > since)
+      );
+    },
+    begin(stdin: Writable) {
+      rpc = warm ? warm.rpc : appServerWriter<OwnAiEnd>(stdin);
+      const writer = rpc;
+      const afterInit = () => {
+        if (!run.listModels) {
+          openThread();
+          return;
+        }
+        if (warm?.cachedModels && warm.cachedModels.length > 0) {
+          progress?.({ kind: "models", models: [...warm.cachedModels] });
+          openThread();
+          return;
+        }
+        writer.request("model/list", { includeHidden: false }, (models) => {
+          const listed = modelsOf(object(models.result));
+          if (warm && listed.length > 0) warm.cachedModels = listed;
+          if (listed.length > 0) progress?.({ kind: "models", models: listed });
+          openThread();
+          return undefined;
+        });
+      };
+      if (warm?.initialized) {
+        afterInit();
+      } else {
         writer.request("initialize", initializeParams("incarnamind"), (message) => {
           if (message.error !== undefined) throw new Error("Codex didn't take the handshake.");
           writer.notify("initialized");
-          if (!run.listModels) {
-            openThread();
-            return undefined;
-          }
-          writer.request("model/list", { includeHidden: false }, (models) => {
-            const listed = modelsOf(object(models.result));
-            if (listed.length > 0) progress?.({ kind: "models", models: listed });
-            openThread();
-            return undefined;
-          });
+          if (warm) warm.initialized = true;
+          afterInit();
           return undefined;
         });
-        own.meanwhile?.(send);
-      },
-      onMessage(message) {
-        if (performance.now() - toldHeard >= HEARD_EVERY_MS) {
-          toldHeard = performance.now();
-          progress?.({ kind: "heard" });
-        }
-        const method = text(message.method);
-        if (method !== "" && "id" in message) {
-          ask(message.id, method, object(message.params));
-          return undefined;
-        }
-        if (method === "") return rpc?.answered(message)?.value;
-        const params = object(message.params);
-        // A subagent's thread tells its turns and items on this connection too: they aren't the
-        // request's, whose turn they would otherwise end or be steered into.
-        const from = params.threadId;
-        if (
-          (method.startsWith("turn/") || method.startsWith("item/")) &&
-          typeof from === "string" &&
-          from !== threadId
-        ) {
-          return undefined;
-        }
-        if (method === "turn/started") {
-          const turn = object(params.turn);
-          if (typeof turn.id === "string") turnId = turn.id;
-          turning = true;
-          flush();
-          return undefined;
-        }
-        if (method === "turn/completed") return turnEnded(object(params.turn));
-        if (method === "item/started") itemStarted(object(params.item));
-        else if (method === "item/completed") itemCompleted(object(params.item));
-        else if (method === "item/agentMessage/delta") {
-          const id = text(params.itemId);
-          const said = `${written.get(id) ?? ""}${text(params.delta)}`.slice(0, run.maxReplyChars);
-          written.set(id, said);
-          kept.hold(wordsOf(id), Buffer.byteLength(said));
-          progress?.({ kind: "said", text: said });
-        } else if (method === "item/reasoning/summaryTextDelta") {
-          const delta = text(params.delta);
-          if (delta === "") return undefined;
-          thought = `${thought}${delta}`.slice(-MAX_THOUGHT_CHARS);
-          const wait = thoughtAt + SAY_EVERY_MS - performance.now();
-          if (wait <= 0) tellThought(sayingNow(thought));
-          else thoughtLater ??= setTimeout(() => tellThought(sayingNow(thought)), wait);
-        } else if (method === "serverRequest/resolved") {
-          // Withdrawn: the turn it belonged to ended, as a Stop of Codex's own does.
-          const id = params.requestId;
-          questions.get(id)?.abort();
-          questions.delete(id);
-        } else if (method === "error") {
-          failure = failureOf(params.error) ?? failure;
-        }
+      }
+      own.meanwhile?.(send);
+    },
+    onMessage(message: Record<string, unknown>): OwnAiEnd | undefined {
+      if (performance.now() - toldHeard >= HEARD_EVERY_MS) {
+        toldHeard = performance.now();
+        progress?.({ kind: "heard" });
+      }
+      const method = text(message.method);
+      if (method !== "" && "id" in message) {
+        ask(message.id, method, object(message.params));
         return undefined;
-      },
+      }
+      if (method === "") return rpc?.answered(message)?.value;
+      const params = object(message.params);
+      // A subagent's thread tells its turns and items on this connection too: they aren't the
+      // request's, whose turn they would otherwise end or be steered into.
+      const from = params.threadId;
+      if (
+        (method.startsWith("turn/") || method.startsWith("item/")) &&
+        typeof from === "string" &&
+        from !== threadId
+      ) {
+        return undefined;
+      }
+      if (method === "turn/started") {
+        const turn = object(params.turn);
+        if (typeof turn.id === "string") turnId = turn.id;
+        turning = true;
+        flush();
+        return undefined;
+      }
+      if (method === "turn/completed") return turnEnded(object(params.turn));
+      if (method === "item/started") itemStarted(object(params.item));
+      else if (method === "item/completed") itemCompleted(object(params.item));
+      else if (method === "item/agentMessage/delta") {
+        const id = text(params.itemId);
+        const said = `${written.get(id) ?? ""}${text(params.delta)}`.slice(0, run.maxReplyChars);
+        written.set(id, said);
+        kept.hold(wordsOf(id), Buffer.byteLength(said));
+        progress?.({ kind: "said", text: said });
+      } else if (method === "item/reasoning/summaryTextDelta") {
+        const delta = text(params.delta);
+        if (delta === "") return undefined;
+        thought = `${thought}${delta}`.slice(-MAX_THOUGHT_CHARS);
+        const wait = thoughtAt + SAY_EVERY_MS - performance.now();
+        if (wait <= 0) tellThought(sayingNow(thought));
+        else thoughtLater ??= setTimeout(() => tellThought(sayingNow(thought)), wait);
+      } else if (method === "serverRequest/resolved") {
+        // Withdrawn: the turn it belonged to ended, as a Stop of Codex's own does.
+        const id = params.requestId;
+        questions.get(id)?.abort();
+        questions.delete(id);
+      } else if (method === "error") {
+        failure = failureOf(params.error) ?? failure;
+      }
+      return undefined;
+    },
+  };
+
+  try {
+    if (warm) {
+      return await warm.proc.runTurn<OwnAiEnd>(turnHandlers);
+    }
+    if (!child || !tree) throw new Error("Codex process was not started.");
+    return await readJsonLines<OwnAiEnd>(child, {
+      agent: "Codex",
+      end: tree.end,
+      ...turnHandlers,
     });
   } finally {
     for (const waiting of questions.values()) waiting.abort();
