@@ -185,6 +185,8 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
   let rpc: ReturnType<typeof appServerWriter<OwnAiEnd>> | null = null;
   let threadId: string | null = null;
   let directCheckTools = false;
+  const isOurServer = (server: unknown) =>
+    server === SERVER || (directCheckTools && server === CHECK_SERVER);
   let checkOutputsKnown = true;
   const checksMayHaveLostContext = () => {
     checkOutputsKnown = false;
@@ -414,7 +416,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     const meta = object(params._meta);
     if (
       method === "mcpServer/elicitation/request" &&
-      (params.serverName === SERVER || (directCheckTools && params.serverName === CHECK_SERVER)) &&
+      isOurServer(params.serverName) &&
       meta.codex_approval_kind === "mcp_tool_call"
     ) {
       // IncarnaMind's own Tool: its grant decides what it may do.
@@ -508,7 +510,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       progress?.({ kind: "compacting" });
       return;
     }
-    if (item.type === "mcpToolCall" && (item.server === SERVER || item.server === CHECK_SERVER)) {
+    if (item.type === "mcpToolCall" && isOurServer(item.server)) {
       if (key !== "") startedItems.add(key);
       going.set(id, performance.now());
       const name = text(item.tool);
@@ -569,7 +571,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       progress?.({ kind: "compacted" });
       return;
     }
-    if (item.type === "mcpToolCall" && (item.server === SERVER || item.server === CHECK_SERVER)) {
+    if (item.type === "mcpToolCall" && isOurServer(item.server)) {
       going.delete(id);
       if (
         directCheckTools &&
@@ -747,7 +749,9 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
           typeof from === "string" &&
           from !== threadId
         ) {
-          if (object(params.item).server === CHECK_SERVER) checksMayHaveLostContext();
+          if (directCheckTools && object(params.item).server === CHECK_SERVER) {
+            checksMayHaveLostContext();
+          }
           return undefined;
         }
         if (method === "turn/started") {
