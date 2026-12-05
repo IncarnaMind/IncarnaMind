@@ -37,24 +37,35 @@ function clampWidth(width: number, minWidth: number, maxWidth: number): number {
   return Math.min(high, Math.max(low, Math.round(width)));
 }
 
-/** Scales width and height proportionally from a corner drag, clamped to `[minWidth, maxWidth]`. */
+/**
+ * Scales width and height proportionally from a corner drag starting at the drawn size `start`.
+ * Outward drags clamp to `[minWidth, maxWidth]` without shrinking a saved size already over
+ * `maxWidth`; inward drags follow the pointer down from `start` without growing a size below
+ * `minWidth`.
+ */
 export function sizeFromCornerDrag(
   corner: PictureCorner,
   start: PictureSize,
   delta: { dx: number; dy: number },
   maxWidth: number,
   minWidth = MIN_PICTURE_WIDTH,
+  saved: PictureSize = start,
 ): PictureSize {
-  const aspect = start.width > 0 && start.height > 0 ? start.width / start.height : 1;
+  const aspect =
+    saved.width > 0 && saved.height > 0
+      ? saved.width / saved.height
+      : start.width > 0 && start.height > 0
+        ? start.width / start.height
+        : 1;
   const { sx, sy } = CORNER_SIGNS[corner];
   const rx = start.width > 0 ? (sx * delta.dx) / start.width : 0;
   const ry = start.height > 0 ? (sy * delta.dy) / start.height : 0;
   const change = Math.abs(rx) >= Math.abs(ry) ? rx : ry;
   const high = Math.max(1, Math.round(maxWidth));
   const low = Math.min(high, Math.max(1, Math.round(minWidth)));
-  if (change === 0) return start;
-  if (change > 0 && start.width >= high) return start;
-  if (change < 0 && start.width <= low) return start;
+  if (change === 0) return saved;
+  if (change > 0 && (start.width >= high || saved.width >= high)) return saved;
+  if (change < 0 && start.width <= low) return saved;
   const raw = Math.round(start.width * (1 + change));
   const width = change > 0 ? clampWidth(raw, low, high) : Math.max(low, raw);
   const height = Math.max(1, Math.round(width / aspect));
@@ -133,6 +144,7 @@ export function pictureMetrics(
   image: HTMLImageElement | null,
 ): {
   current: PictureSize;
+  drawn: PictureSize;
   natural: PictureSize;
   aspect: number;
   minWidth: number;
@@ -143,8 +155,13 @@ export function pictureMetrics(
     typeof node.attrs.height === "number" && node.attrs.height > 0 ? node.attrs.height : 0;
   const natW = image?.naturalWidth || attrW || image?.clientWidth || 320;
   const natH = image?.naturalHeight || attrH || image?.clientHeight || 200;
-  const curW = attrW || Math.round(image?.getBoundingClientRect().width ?? 0) || natW;
-  const curH = attrH || Math.round(image?.getBoundingClientRect().height ?? 0) || natH;
+  const rect = image?.getBoundingClientRect();
+  const rectW = Math.round(rect?.width ?? 0);
+  const rectH = Math.round(rect?.height ?? 0);
+  const curW = attrW || rectW || natW;
+  const curH = attrH || rectH || natH;
+  const drawnW = rectW || curW;
+  const drawnH = rectH || curH;
   const aspect =
     attrW > 0 && attrH > 0
       ? attrW / attrH
@@ -157,6 +174,7 @@ export function pictureMetrics(
   const minWidth = Math.min(MIN_PICTURE_WIDTH, natW);
   return {
     current: { width: curW, height: curH },
+    drawn: { width: drawnW, height: drawnH },
     natural: { width: natW, height: natH },
     aspect,
     minWidth,

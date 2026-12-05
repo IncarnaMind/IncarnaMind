@@ -396,7 +396,7 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 }
 
-test("outward corner drag keeps an oversized picture and a positive key step reaches the minimum width", async () => {
+test("corner drags follow the drawn size at 900 px and 1300 px for oversized, ordinary, and undersized pictures", async () => {
   const running = await launchApp(dataDir);
   const { app, window } = running;
   try {
@@ -404,13 +404,16 @@ test("outward corner drag keeps an oversized picture and a positive key step rea
     await setWindowSize(app, window, 1300, 780);
     await newMind(window);
     const editor = window.getByTestId("mind-editor");
-    await pointAndClick(window, editor.locator("p").last());
-    await afterEditorFocus(window);
-    await pasteSamplePng(window, 650, 130);
-    await pointAndClick(window, editor.locator("p").last());
-    await afterEditorFocus(window);
-    await pasteSamplePng(window, 200, 200);
-    await expect(editor.getByTestId("mind-picture")).toHaveCount(2);
+    for (const [w, h] of [
+      [650, 130],
+      [420, 130],
+      [200, 200],
+    ] as const) {
+      await pointAndClick(window, editor.locator("p").last());
+      await afterEditorFocus(window);
+      await pasteSamplePng(window, w, h);
+    }
+    await expect(editor.getByTestId("mind-picture")).toHaveCount(3);
 
     const core = await coreOf(window);
     const mindId = await core.evaluate(async (c) => (await c.listMinds())[0]?.id ?? "");
@@ -425,7 +428,11 @@ test("outward corner drag keeps an oversized picture and a positive key step rea
       (await archive.read("word/document.xml")) ?? new Uint8Array(),
     );
     const fallbackSize = { cx: 10 * EMU_PER_PIXEL, cy: 10 * EMU_PER_PIXEL };
-    const targetSizes = [{ cx: 650 * EMU_PER_PIXEL, cy: 130 * EMU_PER_PIXEL }, fallbackSize];
+    const targetSizes = [
+      { cx: 650 * EMU_PER_PIXEL, cy: 130 * EMU_PER_PIXEL },
+      { cx: 420 * EMU_PER_PIXEL, cy: 130 * EMU_PER_PIXEL },
+      fallbackSize,
+    ];
     let extentIndex = 0;
     let extIndex = 0;
     const patchedXml = docXml
@@ -466,37 +473,78 @@ test("outward corner drag keeps an oversized picture and a positive key step rea
     await window.locator(`[data-testid="mind-list-item"][data-mind-id="${importedId}"]`).click();
 
     const images = editor.locator("img.mind-image");
-    await expect(images).toHaveCount(2);
-
-    // Dragging the SE corner handle outward on a saved 650 x 130 A4 picture never shrinks it.
+    await expect(images).toHaveCount(3);
     const wideImage = images.nth(0);
-    await expect.poll(async () => (await pictureAttrs(wideImage)).width).toBe(650);
-    await pointAndClick(window, wideImage);
-    const wideHandle = editor.getByTestId("picture-resize-se");
-    await expect(wideHandle).toBeVisible();
-    const wideBox = await wideHandle.boundingBox();
-    if (!wideBox) throw new Error("Missing SE resize handle for oversized picture");
-    await window.mouse.move(wideBox.x + wideBox.width / 2, wideBox.y + wideBox.height / 2);
-    await window.mouse.down();
-    await window.mouse.move(wideBox.x + wideBox.width / 2 + 40, wideBox.y + wideBox.height / 2, {
-      steps: 4,
-    });
-    await window.mouse.up();
-    const afterOutwardDrag = await pictureAttrs(wideImage);
-    expect(afterOutwardDrag.width).toBe(650);
-    expect(afterOutwardDrag.height).toBe(130);
+    const mediumImage = images.nth(1);
+    const tinyImage = images.nth(2);
 
-    // Pressing ArrowRight on a saved 10 x 10 picture with a 48 px minimum steps to 48 x 48.
-    const tinyImage = images.nth(1);
-    await expect.poll(async () => (await pictureAttrs(tinyImage)).width).toBe(10);
+    const dragSe = async (img: Locator, dx: number) => {
+      await img.scrollIntoViewIfNeeded();
+      await pointAndClick(window, img);
+      const handle = editor.getByTestId("picture-resize-se");
+      await expect(handle).toBeVisible();
+      const box = await handle.boundingBox();
+      if (!box) throw new Error("Missing SE resize handle");
+      const cx = box.x + box.width / 2;
+      const cy = box.y + box.height / 2;
+      await window.mouse.move(cx, cy);
+      await window.mouse.down();
+      await window.mouse.move(cx + dx, cy, { steps: 4 });
+      await window.mouse.up();
+    };
+
+    for (const width of [900, 1300]) {
+      await setWindowSize(app, window, width, 780);
+      await motionSettled(window);
+
+      // Oversized 650 x 130 A4 picture: outward drag keeps 650 x 130 saved; inward drag shrinks
+      // visibly from the size drawn on screen and saves what the User saw.
+      await expect.poll(async () => (await pictureAttrs(wideImage)).width).toBe(650);
+      const wideBefore = await pictureAttrs(wideImage);
+      if (width === 900) expect(wideBefore.renderedWidth).toBeLessThan(650);
+      await dragSe(wideImage, 40);
+      expect(await pictureAttrs(wideImage)).toMatchObject({ width: 650, height: 130 });
+
+      await dragSe(wideImage, -20);
+      const wideAfterIn = await pictureAttrs(wideImage);
+      expect(Math.abs(wideAfterIn.width - (wideBefore.renderedWidth - 20))).toBeLessThanOrEqual(2);
+      expect(Math.abs(wideAfterIn.renderedWidth - wideAfterIn.width)).toBeLessThanOrEqual(2);
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect.poll(async () => (await pictureAttrs(wideImage)).width).toBe(650);
+
+      // Ordinary 420 x 130 picture: both inward and outward drags follow pointer and save.
+      const medBefore = await pictureAttrs(mediumImage);
+      expect(medBefore.width).toBe(420);
+      await dragSe(mediumImage, -40);
+      const medSmaller = await pictureAttrs(mediumImage);
+      expect(Math.abs(medSmaller.width - 380)).toBeLessThanOrEqual(2);
+      await dragSe(mediumImage, 40);
+      const medLarger = await pictureAttrs(mediumImage);
+      expect(Math.abs(medLarger.width - 420)).toBeLessThanOrEqual(2);
+      await window.keyboard.press("ControlOrMeta+z");
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect.poll(async () => (await pictureAttrs(mediumImage)).width).toBe(420);
+
+      // Undersized 10 x 10 picture (48 px minimum): inward drag stays 10 x 10; outward drag grows.
+      await expect.poll(async () => (await pictureAttrs(tinyImage)).width).toBe(10);
+      await dragSe(tinyImage, -20);
+      expect(await pictureAttrs(tinyImage)).toMatchObject({ width: 10, height: 10 });
+      await dragSe(tinyImage, 60);
+      const tinyGrown = await pictureAttrs(tinyImage);
+      expect(tinyGrown.width).toBeGreaterThanOrEqual(48);
+      expect(Math.abs(tinyGrown.renderedWidth - tinyGrown.width)).toBeLessThanOrEqual(2);
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect.poll(async () => (await pictureAttrs(tinyImage)).width).toBe(10);
+    }
+
+    // Positive keyboard step on 10 x 10 reaches the 48 px minimum.
     await pointAndClick(window, tinyImage);
     const tinyHandle = editor.getByTestId("picture-resize-se");
     await expect(tinyHandle).toBeVisible();
     await tinyHandle.focus();
     await window.keyboard.press("ArrowRight");
     await expect.poll(async () => (await pictureAttrs(tinyImage)).width).toBe(48);
-    const afterStepUp = await pictureAttrs(tinyImage);
-    expect(afterStepUp.height).toBe(48);
+    expect((await pictureAttrs(tinyImage)).height).toBe(48);
   } finally {
     await app.close().catch(() => undefined);
   }

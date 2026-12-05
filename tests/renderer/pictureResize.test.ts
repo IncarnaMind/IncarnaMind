@@ -52,6 +52,32 @@ describe("picture resize calculations", () => {
       width: 620,
       height: 124,
     });
+    expect(
+      sizeFromCornerDrag(
+        "se",
+        { width: 556, height: 111 },
+        { dx: -20, dy: 0 },
+        556,
+        MIN_PICTURE_WIDTH,
+        { width: 650, height: 130 },
+      ),
+    ).toEqual({
+      width: 536,
+      height: 107,
+    });
+    expect(
+      sizeFromCornerDrag(
+        "se",
+        { width: 556, height: 111 },
+        { dx: 40, dy: 0 },
+        556,
+        MIN_PICTURE_WIDTH,
+        { width: 650, height: 130 },
+      ),
+    ).toEqual({
+      width: 650,
+      height: 130,
+    });
     expect(sizeFromStep({ width: 10, height: 10 }, 1, 24, 602, MIN_PICTURE_WIDTH)).toEqual({
       width: MIN_PICTURE_WIDTH,
       height: MIN_PICTURE_WIDTH,

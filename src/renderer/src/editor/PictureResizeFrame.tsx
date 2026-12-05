@@ -108,7 +108,7 @@ export function PictureResizeFrame({
     if (!editable || event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
-    const { current, minWidth, maxWidth } = pictureMetrics(node, imageRef.current);
+    const { current, drawn, minWidth, maxWidth } = pictureMetrics(node, imageRef.current);
     const startX = event.clientX;
     const startY = event.clientY;
     draftRef.current = null;
@@ -133,16 +133,17 @@ export function PictureResizeFrame({
     const onMove = (move: PointerEvent) => {
       const next = sizeFromCornerDrag(
         corner,
-        current,
+        drawn,
         { dx: move.clientX - startX, dy: move.clientY - startY },
         maxWidth,
         minWidth,
+        current,
       );
-      if (
-        draftRef.current === null &&
-        next.width === current.width &&
-        next.height === current.height
-      ) {
+      if (next.width === current.width && next.height === current.height) {
+        if (draftRef.current !== null) {
+          draftRef.current = null;
+          setDraftSize(null);
+        }
         return;
       }
       draftRef.current = next;
