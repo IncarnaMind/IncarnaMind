@@ -21,6 +21,7 @@ import {
   type NoteSelectionBlock,
 } from "../api";
 import type { CheckReportUsage } from "../ownAiUsage";
+import type { RunCallDeclaredScope, RunCallRead } from "./readCoverage";
 
 export { ASKED_CHECK_MS };
 
@@ -197,6 +198,8 @@ export interface CallHears {
   landingDraft?(mindId: string, requestId: string, callId?: string): void;
   /** Clears the matching streamed draft for `mindId` when `propose_changes` fails or is refused (#4046). */
   clearDraft?(mindId: string, callId?: string): void;
+  /** Live bounded-set read count when the turn has unread Documents in scope (#3977). */
+  coverageStatus?(): { read: number; total: number } | null;
 }
 
 /** A call of a run, as its activity row records it, and any file it saved or handed over. */
@@ -209,6 +212,12 @@ export type RunCall = Pick<
   handed?: AgentHandedFileInfo;
   readBatch?: NoteReadBatch;
   nothingLeft?: true;
+  /** Exact Document coverage delivered by read Tools during this call (#3977). */
+  reads?: readonly RunCallRead[];
+  /** Confirmed Folder or Document list declared by the AI through this call (#3977). */
+  declared?: RunCallDeclaredScope;
+  /** True when a multi-purpose Tool (`run_analysis`, `list_minds`) actually touched Documents (#3977). */
+  touchedDocuments?: boolean;
 };
 
 /** A request of changes in the front Note that applies at once, and what it changed, as its line counts. */
