@@ -361,7 +361,9 @@ const DocumentRow = memo(function DocumentRow({
   });
   const object = { kind: "document", id: item.id } as const;
   const objectMenu = useObjectMenu(object);
-  const select = useSelectable(object, "sidebar", () => openDocument({ documentId: item.id }));
+  const select = useSelectable(object, "sidebar", ({ keyboard }) =>
+    openDocument({ documentId: item.id }, { as: "list", ...(keyboard && { focus: true }) }),
+  );
   const several = useSeveralSelected("sidebar");
   const peek = usePeekKey(item.id, "sidebar");
   const lit = select.selected;

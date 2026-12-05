@@ -635,10 +635,13 @@ test("the folded line opens by click, Enter and Space, at once, to the reasoning
   ).toHaveText([SPRING]);
   const groups = window.getByTestId("tab-group");
   await expect(
-    groups.first().getByTestId("mind-tab").filter({ hasText: "Lit review: tides" }),
+    groups.nth(1).getByTestId("mind-tab").filter({ hasText: "Lit review: tides" }),
   ).toHaveAttribute("aria-selected", "true");
 
-  // Read goes to that Mind's tab.
+  // Read goes to that Mind's tab. Bring the sidebar back after it folded for the viewer.
+  if (await window.getByTestId("sidebar-panel").getAttribute("data-hidden")) {
+    await window.getByTestId("sidebar-toggle").click();
+  }
   await pointAndClick(
     window,
     window.getByTestId("mind-list-item").filter({ hasText: "Moon notes" }),
