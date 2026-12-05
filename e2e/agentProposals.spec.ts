@@ -279,7 +279,8 @@ test("an agent's small change lands at once with Undo, and a rewrite of most of 
 
     await setLanguage(window, "zh-CN");
     await cycles("2 句无引用");
-    await expect(bar.getByTestId("change-bar-held")).toHaveText("会改写大部分内容");
+    await expect(bar.getByTestId("change-bar-held")).toHaveCount(0);
+    await expect(bar.getByTestId("change-accept")).toHaveAttribute("title", /会改写大部分内容/);
     await expect(footBar.getByTestId("changes-foot-from")).toHaveText(
       "来自 Research assistant agent",
     );
@@ -326,6 +327,21 @@ test("an agent's small change lands at once with Undo, and a rewrite of most of 
         const { change } = await changeOnScreen(editor, added);
         const card = await boxOf(bar);
         expect.soft(boxesOverlap(card, change), `${where}: over its change`).toBe(false);
+        const askBox = window
+          .locator('[data-testid="tab-group"][data-focused]')
+          .getByTestId("note-ask-box");
+        if ((await askBox.count()) > 0 && (await askBox.isVisible())) {
+          const input = await boxOf(askBox);
+          expect
+            .soft(boxBottom(card), `${where}: clear of Note input box`)
+            .toBeLessThanOrEqual(input.y + 1);
+        }
+        const column = await boxOf(
+          window.locator('[data-testid="tab-group"][data-focused] .mind-measure').first(),
+        );
+        expect
+          .soft(card.width, `${where}: never wider than text column`)
+          .toBeLessThanOrEqual(column.width + 1);
         const page = await boxOf(window.locator(".mind-tab-page:visible"));
         expect.soft(card.x, `${where}: inside the page`).toBeGreaterThanOrEqual(page.x);
         expect

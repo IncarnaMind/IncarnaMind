@@ -25,6 +25,7 @@ import {
   PROPOSAL_INSERT_MARK,
 } from "../../../core/api";
 import type { AnalysisTableShown } from "../../../shared/analysisTables";
+import { readCalculatedFigureEvidence } from "../../../shared/calculatedFigures";
 import {
   chartCheckText,
   chartPoints,
@@ -40,9 +41,14 @@ import {
   type KeptMark,
   keptOn,
 } from "../../../shared/claimChecks";
+import {
+  checkableSentenceSpans,
+  claimSentenceFrame,
+  type WaitingProposalRange,
+} from "../../../shared/claimSentences";
 import { readTableBinding } from "../../../shared/figureRuns";
 import { holdsFigures } from "../../../shared/figures";
-import { inlineRange } from "../../../shared/inlineText";
+import type { InlineTextPiece } from "../../../shared/inlineText";
 import { memoized } from "../../../shared/memo";
 import { sentenceKey } from "../../../shared/mindCheck";
 import {
@@ -70,7 +76,7 @@ import {
   workbookCellSpans,
   workbookRowLabel,
 } from "../../../shared/workbookTable";
-import { claimPlaces, keptSpans, type ShownClaim, shownClaims } from "./claimChecks";
+import { keptSpans, type ShownClaim, shownClaims } from "./claimChecks";
 import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
 import { cellRawWords, cellWords, proposed, workbookRowCells } from "./workbookCells";
 
@@ -314,73 +320,67 @@ const hasWaitingProposal = (node: ProseMirrorNode): boolean =>
     (mark) => mark.type.name === PROPOSAL_INSERT_MARK || mark.type.name === PROPOSAL_DELETE_MARK,
   );
 
-function spanTouchesWaitingProposal(paragraph: ProseMirrorNode, from: number, to: number): boolean {
-  const start = Math.max(0, from - 1);
-  const end = Math.min(paragraph.content.size, to - 1);
-  if (start >= end) return false;
-  let touches = false;
-  paragraph.nodesBetween(start, end, (child) => {
-    if (touches) return false;
-    if (hasWaitingProposal(child)) {
-      touches = true;
-      return false;
-    }
-    return true;
-  });
-  return touches;
-}
-
 function readParagraphSentences(
   paragraph: ProseMirrorNode,
-  fallbackToWorkbookCells: boolean,
+  inWorkbookCell: boolean,
 ): readonly ParagraphSentence[] {
-  let hasProposed = false;
-  let hasAnyWaiting = false;
-  paragraph.forEach((child) => {
-    if (!hasProposed && proposed(child)) hasProposed = true;
-    if (!hasAnyWaiting && hasWaitingProposal(child)) hasAnyWaiting = true;
+  const pieces: InlineTextPiece[] = [];
+  const waitingProposals: WaitingProposalRange[] = [];
+  const citations: { attributes: CitationAttributes; at: number; pos: number }[] = [];
+  const figures: { from: number; to: number }[] = [];
+  let projectedAt = 0;
+  paragraph.forEach((child, offset) => {
+    const from = 1 + offset;
+    const to = from + child.nodeSize;
+    if (hasWaitingProposal(child)) waitingProposals.push({ from, to });
+    if (child.isText) {
+      const words = child.text ?? "";
+      pieces.push({ kind: "text", text: words, from, to });
+      projectedAt += words.length;
+      return;
+    }
+    const type = child.type.name;
+    if (type === CITATION_NODE) {
+      citations.push({ attributes: child.attrs as CitationAttributes, at: projectedAt, pos: from });
+      pieces.push({ kind: "citation", from, to });
+      return;
+    }
+    if (type === "hardBreak") {
+      pieces.push({ kind: "break", from, to });
+      projectedAt += 1;
+      return;
+    }
+    const figure =
+      type === CALCULATED_FIGURE_NODE ? readCalculatedFigureEvidence(child.attrs) : null;
+    if (type === CALCULATED_FIGURE_NODE) figures.push({ from, to });
+    pieces.push({ kind: "atom", from, to, ...(figure && { shown: figure.figure.shown }) });
+    projectedAt += (figure?.figure.shown ?? INLINE_NODE).length;
   });
-  const places = hasProposed ? claimPlaces(paragraph, 0, proposed) : claimPlaces(paragraph, 0);
-  const { inline } = places;
-  const citations = inline.flatMap(({ node: child, at, pos: place }) =>
-    child.type.name === CITATION_NODE
-      ? [{ attributes: child.attrs as CitationAttributes, at, pos: place }]
-      : [],
-  );
-  const figures = inline.filter(({ node }) => node.type.name === CALCULATED_FIGURE_NODE);
-  let spans = places.sentences;
-  if (fallbackToWorkbookCells && spans.length === 0) {
-    spans = workbookCellSpans(places.text).flatMap((span) => {
-      const range = inlineRange(places, span.from, span.to);
-      return range
-        ? [
-            {
-              start: span.from,
-              end: span.to,
-              from: range.from,
-              to: range.to,
-              text: places.text.slice(span.from, span.to),
-            },
-          ]
-        : [];
-    });
-  }
-  const occurrences = new Map<string, number>();
-  return spans.flatMap(({ from, to, start, end, text }) => {
-    const occurrence = occurrences.get(text) ?? 0;
-    occurrences.set(text, occurrence + 1);
-    if (hasAnyWaiting && spanTouchesWaitingProposal(paragraph, from, to)) return [];
-    const cited = citations.filter((each) => each.pos >= from && each.pos < to);
+  const frame = claimSentenceFrame(pieces, { waitingProposals, workbookCell: inWorkbookCell });
+  return checkableSentenceSpans(frame).flatMap((span) => {
+    const cited = citations.filter((each) => each.pos >= span.from && each.pos < span.extent);
     // As the core reads it: a sentence that only names its source is no check's (#3093).
     if (
       onlyNamesItsSource(
-        text,
+        span.text,
         cited.map((each) => each.attributes),
       )
     )
       return [];
-    const hasFigures = figures.some(({ at }) => at >= start && at < end) || holdsFiguresOnce(text);
-    return [{ from, to, text, cited, hasFigures, key: sentenceKey(text), occurrence }];
+    const hasFigures =
+      figures.some((figure) => figure.from >= span.from && figure.to <= span.to) ||
+      holdsFiguresOnce(span.text);
+    return [
+      {
+        from: span.from,
+        to: span.extent,
+        text: span.text,
+        cited,
+        hasFigures,
+        key: sentenceKey(span.text),
+        occurrence: span.occurrence,
+      },
+    ];
   });
 }
 

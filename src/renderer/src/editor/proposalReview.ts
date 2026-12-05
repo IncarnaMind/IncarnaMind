@@ -116,11 +116,21 @@ export function relabelProposals(view: EditorView): void {
  */
 const HOVER_SWITCH_MS = 250;
 const hoverSwitches = new WeakMap<EditorView, ReturnType<typeof setTimeout>>();
+const lastPointers = new WeakMap<EditorView, { x: number; y: number; ignored: boolean }>();
 
 function clearHoverSwitch(view: EditorView): void {
   const timer = hoverSwitches.get(view);
   if (timer !== undefined) clearTimeout(timer);
   hoverSwitches.delete(view);
+}
+
+function ignoreStationaryHover(view: EditorView): void {
+  const prev = lastPointers.get(view);
+  lastPointers.set(view, {
+    x: prev?.x ?? Number.NaN,
+    y: prev?.y ?? Number.NaN,
+    ignored: true,
+  });
 }
 
 /** Keeps a card's change while the pointer travels from the change onto the card. */
@@ -881,6 +891,7 @@ export const ProposalReview = Extension.create<{
               target = from < to ? { from, to } : null;
             }
             if (meta && "hovered" in meta) hovered = meta.hovered;
+            else if (tr.selectionSet) hovered = null;
             if (meta && "target" in meta) target = meta.target;
             if (hovered && !proposals.some((each) => each.id === hovered)) hovered = null;
             const current = proposalsAt(proposals, state.selection)[0]?.id ?? null;
@@ -959,7 +970,26 @@ export const ProposalReview = Extension.create<{
           },
 
           handleDOMEvents: {
+            mousemove(view, event) {
+              const prev = lastPointers.get(view);
+              if (!prev || prev.x !== event.clientX || prev.y !== event.clientY) {
+                lastPointers.set(view, {
+                  x: event.clientX,
+                  y: event.clientY,
+                  ignored: false,
+                });
+              }
+              return false;
+            },
             mouseover(view, event) {
+              const prev = lastPointers.get(view);
+              if (
+                prev?.ignored &&
+                (Number.isNaN(prev.x) || (prev.x === event.clientX && prev.y === event.clientY))
+              ) {
+                return false;
+              }
+              lastPointers.set(view, { x: event.clientX, y: event.clientY, ignored: false });
               const target = event.target instanceof Element ? event.target : null;
               const id =
                 target?.closest("[data-proposal-id]")?.getAttribute("data-proposal-id") || null;
@@ -995,6 +1025,7 @@ export const ProposalReview = Extension.create<{
 export function clearHovered(editor: Editor): void {
   if (editor.isDestroyed) return;
   clearHoverSwitch(editor.view);
+  ignoreStationaryHover(editor.view);
   if (!proposalReviewKey.getState(editor.state)?.hovered) return;
   editor.commands.command(({ tr }) => {
     tr.setMeta(proposalReviewKey, { hovered: null } satisfies Meta);

@@ -11,6 +11,7 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
+  useState,
 } from "react";
 import { actOnAppliedEdit, type HeldReason, heldReasonOf } from "../appliedEdits";
 import {
@@ -43,6 +44,7 @@ import {
 import { redrawProposalRewrites, toggleProposalOriginal } from "./proposalRewrites";
 import { madeByLine, namesList } from "./theirChanges";
 import { type SentenceRange, uncitedSentences } from "./uncitedSentences";
+import { withKeys } from "./withShortcut";
 
 const LEAVE_MS = 300;
 const SPOKEN_CHARACTERS = 120;
@@ -52,6 +54,40 @@ const spokenText = (text: string) => {
   return flat.length > SPOKEN_CHARACTERS ? `${flat.slice(0, SPOKEN_CHARACTERS - 1)}…` : flat;
 };
 
+function visibleProposalTarget(
+  editor: Editor,
+  proposal: Pick<PendingProposal, "from" | "to" | "ranges">,
+): {
+  range: PendingProposal["ranges"][number] | Pick<PendingProposal, "from" | "to">;
+  pos: number;
+} {
+  const { doc } = editor.state;
+  const ranges = proposal.ranges.length > 0 ? proposal.ranges : [proposal];
+  for (const range of ranges) {
+    if ("node" in range && range.node) {
+      return { range, pos: Math.max(0, Math.min(range.from, doc.content.size)) };
+    }
+    let found: number | null = null;
+    doc.nodesBetween(range.from, range.to, (node, nodePos) => {
+      if (found !== null) return false;
+      if (!node.isText) return true;
+      const start = Math.max(nodePos, range.from);
+      const end = Math.min(nodePos + node.nodeSize, range.to);
+      const probe = start < end ? start + 1 : start;
+      const dom = editor.view.domAtPos(probe).node;
+      const element = dom instanceof Element ? dom : dom.parentElement;
+      if (element && element.getClientRects().length > 0) {
+        found = start;
+        return false;
+      }
+      return true;
+    });
+    if (found !== null) return { range, pos: found };
+  }
+  const first = ranges[0] ?? proposal;
+  return { range: first, pos: Math.max(0, Math.min(first.from, doc.content.size)) };
+}
+
 /** Places the cursor in `proposal`, scrolls it into view, and optionally focuses the editor. */
 export function focusProposal(
   editor: Editor,
@@ -60,8 +96,7 @@ export function focusProposal(
 ): void {
   if (editor.isDestroyed) return;
   const { doc } = editor.state;
-  const first = proposal.ranges[0] ?? proposal;
-  const pos = Math.max(0, Math.min(first.from, doc.content.size));
+  const { range: first, pos } = visibleProposalTarget(editor, proposal);
   const node = doc.nodeAt(pos);
   const selection =
     "node" in first && first.node && node
@@ -69,6 +104,7 @@ export function focusProposal(
         ? NodeSelection.create(doc, pos)
         : TextSelection.near(doc.resolve(Math.min(pos + 1, doc.content.size)))
       : TextSelection.near(doc.resolve(pos));
+  if (focusEditor) editor.view.focus();
   editor.view.dispatch(editor.state.tr.setSelection(selection));
   const scroller = editor.view.dom.closest<HTMLElement>(".mind-scroller");
   if (scroller) {
@@ -77,7 +113,6 @@ export function focusProposal(
     const targetY = view.top + view.height * 0.35;
     scroller.scrollTop += coords.top - targetY;
   }
-  if (focusEditor) editor.view.focus();
 }
 
 export function ProposalBars({ editor, mindId }: { editor: Editor; mindId: string }) {
@@ -306,10 +341,24 @@ function useBarPlace(
   editor: Editor,
   bar: RefObject<HTMLDivElement | null>,
   change: { from: number; to: number; end: number; focused: boolean } | null,
+  {
+    compact,
+    canCompact,
+    fullWidth,
+    notesKey,
+    onCompactChange,
+  }: {
+    compact: boolean;
+    canCompact: boolean;
+    fullWidth: RefObject<number | null>;
+    notesKey: string;
+    onCompactChange: (next: boolean) => void;
+  },
 ): void {
   useLayoutEffect(() => {
     const element = bar.current;
     if (!change || !element || editor.isDestroyed) return;
+    element.dataset.notesKey = notesKey;
     const place = () => {
       if (editor.isDestroyed) return;
       const box = changeBox(editor, change.from, change.end);
@@ -326,7 +375,9 @@ function useBarPlace(
       const size = { width: element.offsetWidth, height: element.offsetHeight };
       const line = lineHeightAt(editor, change.from);
       const textRight = textRightOn(editor, change.from, change.end, box);
-      const textColumnRight = editor.view.dom.getBoundingClientRect().right;
+      const textColumn =
+        editor.view.dom.closest(".mind-measure")?.getBoundingClientRect() ??
+        editor.view.dom.getBoundingClientRect();
       const pageBox: ChangeBarBox = {
         left: page.left,
         top: Math.max(page.top, barOfChanges?.bottom ?? page.top),
@@ -338,17 +389,48 @@ function useBarPlace(
         footBar ? footBar.top : page.bottom,
         input ? input.top : page.bottom,
       );
-      const at = changeBarPlace(box, textRight, textColumnRight, pageBox, size, line, {
+      const limits = {
         bottom: bottomLimit,
-      });
+        textColumnLeft: textColumn.left,
+      };
+      if (!compact) {
+        fullWidth.current = size.width;
+        const probe = changeBarPlace(box, textRight, textColumn.right, pageBox, size, line, limits);
+        if (probe.kind !== "beside" && canCompact) {
+          onCompactChange(true);
+          return;
+        }
+      } else if (fullWidth.current !== null) {
+        const probe = changeBarPlace(
+          box,
+          textRight,
+          textColumn.right,
+          pageBox,
+          { width: fullWidth.current, height: size.height },
+          line,
+          limits,
+        );
+        if (probe.kind === "beside") {
+          onCompactChange(false);
+          return;
+        }
+      }
+      const inlineLimits = { ...limits, preferInline: compact };
+      const at = changeBarPlace(
+        box,
+        textRight,
+        textColumn.right,
+        pageBox,
+        size,
+        line,
+        inlineLimits,
+      );
       element.style.maxWidth = `${at.maxWidth}px`;
       const wrapped = { width: element.offsetWidth, height: element.offsetHeight };
       const placed =
         wrapped.height === size.height && wrapped.width === size.width
           ? at
-          : changeBarPlace(box, textRight, textColumnRight, pageBox, wrapped, line, {
-              bottom: bottomLimit,
-            });
+          : changeBarPlace(box, textRight, textColumn.right, pageBox, wrapped, line, inlineLimits);
       element.dataset.place = placed.kind;
       Object.assign(element.style, {
         left: `${placed.x}px`,
@@ -363,7 +445,7 @@ function useBarPlace(
       stopFollowing();
       stopWatching?.();
     };
-  }, [editor, bar, change]);
+  }, [editor, bar, change, compact, canCompact, fullWidth, notesKey, onCompactChange]);
 }
 
 function useFootBarPlace(
@@ -435,9 +517,12 @@ function useFootBarPlace(
 
 function ChangeBar({ editor, mindId }: { editor: Editor; mindId: string }) {
   const t = useT();
+  const language = useLanguage();
   const bar = useRef<HTMLDivElement>(null);
   const over = useRef(false);
   const focusedInside = useRef(false);
+  const fullWidth = useRef<number | null>(null);
+  const [compact, setCompact] = useState(false);
   const shown = useEditorState({
     editor,
     selector: ({ editor: current }): Shown | null => {
@@ -530,10 +615,40 @@ function ChangeBar({ editor, mindId }: { editor: Editor; mindId: string }) {
     };
   }, [editor]);
 
-  useBarPlace(editor, bar, shown);
+  const removedSources = shown ? sourcesRemoved(shown, documents, kept) : 0;
+  const heldNote =
+    shown?.held === "most-text"
+      ? t("proposal.held.mostText")
+      : shown?.held === "selection"
+        ? t("proposal.held.selection")
+        : null;
+  const notesKey = shown
+    ? `${shown.id}:${shown.uncited.length}:${shown.dropped}:${removedSources}:${madeBy ?? ""}:${heldNote ?? ""}:${language}`
+    : "";
+  const lastNotesKey = useRef(notesKey);
+  useLayoutEffect(() => {
+    if (lastNotesKey.current === notesKey) return;
+    lastNotesKey.current = notesKey;
+    fullWidth.current = null;
+    setCompact(false);
+  }, [notesKey]);
+
+  const noteCount =
+    (shown && shown.uncited.length > 0 ? 1 : 0) +
+    (shown && shown.dropped > 0 ? 1 : 0) +
+    (removedSources > 0 ? 1 : 0) +
+    (madeBy ? 1 : 0) +
+    (heldNote ? 1 : 0);
+
+  useBarPlace(editor, bar, shown, {
+    compact,
+    canCompact: noteCount > 1,
+    fullWidth,
+    notesKey,
+    onCompactChange: setCompact,
+  });
 
   if (!shown) return null;
-  const removedSources = sourcesRemoved(shown, documents, kept);
   const selectNextUncited = () => {
     if (editor.isDestroyed) return;
     const { uncited } = shown;
@@ -562,33 +677,8 @@ function ChangeBar({ editor, mindId }: { editor: Editor; mindId: string }) {
     ? { accept: "⌘↵", reject: "⌘⌫" }
     : { accept: "Ctrl+Enter", reject: "Ctrl+Backspace" };
   const why = shown.reason ? t("proposal.why", { reason: shown.reason }) : null;
-  const heldNote =
-    shown.held === "most-text"
-      ? t("proposal.held.mostText")
-      : shown.held === "selection"
-        ? t("proposal.held.selection")
-        : null;
+  // Check's notes come first so compact inline placement keeps the Check note and moves the held reason to tooltips.
   const notes: { key: string; node: ReactNode }[] = [];
-  if (madeBy) {
-    notes.push({
-      key: "author",
-      node: (
-        <span data-testid="change-bar-author" className="change-bar-note" title={madeBy}>
-          {madeBy}
-        </span>
-      ),
-    });
-  }
-  if (heldNote) {
-    notes.push({
-      key: "held",
-      node: (
-        <span data-testid="change-bar-held" className="change-bar-note" title={heldNote}>
-          {heldNote}
-        </span>
-      ),
-    });
-  }
   if (shown.uncited.length > 0) {
     notes.push({
       key: "uncited",
@@ -633,6 +723,35 @@ function ChangeBar({ editor, mindId }: { editor: Editor; mindId: string }) {
       ),
     });
   }
+  if (madeBy) {
+    notes.push({
+      key: "author",
+      node: (
+        <span data-testid="change-bar-author" className="change-bar-note" title={madeBy}>
+          {madeBy}
+        </span>
+      ),
+    });
+  }
+  if (heldNote) {
+    notes.push({
+      key: "held",
+      node: (
+        <span data-testid="change-bar-held" className="change-bar-note" title={heldNote}>
+          {heldNote}
+        </span>
+      ),
+    });
+  }
+  const visibleNotes = compact && notes.length > 1 ? notes.slice(0, 1) : notes;
+  const heldInTooltip =
+    heldNote && !visibleNotes.some((each) => each.key === "held") ? heldNote : null;
+  const rejectTitle = heldInTooltip
+    ? `${withKeys(t, t("proposal.reject"), keys.reject)} · ${heldInTooltip}`
+    : withKeys(t, t("proposal.reject"), keys.reject);
+  const acceptTitle = heldInTooltip
+    ? `${withKeys(t, t("proposal.accept"), keys.accept)} · ${heldInTooltip}`
+    : withKeys(t, t("proposal.accept"), keys.accept);
   return (
     // biome-ignore lint/a11y/useSemanticElements: floating toolbar for one waiting change.
     <div
@@ -667,9 +786,9 @@ function ChangeBar({ editor, mindId }: { editor: Editor; mindId: string }) {
       style={{ visibility: "hidden" }}
     >
       <div className="change-bar-row">
-        {notes.length > 0 && (
+        {visibleNotes.length > 0 && (
           <div className="change-bar-notes">
-            {notes.map(({ key, node }, index) => (
+            {visibleNotes.map(({ key, node }, index) => (
               <Fragment key={key}>
                 {index > 0 && (
                   <span aria-hidden="true" className="proposal-dot">
@@ -685,7 +804,7 @@ function ChangeBar({ editor, mindId }: { editor: Editor; mindId: string }) {
           <button
             type="button"
             data-testid="change-reject"
-            title={`${keys.reject} ${t("proposal.reject")}`}
+            title={rejectTitle}
             aria-keyshortcuts={isMacOS() ? "Meta+Backspace" : "Control+Backspace"}
             onClick={(event) => resolve(event, "reject")}
             className="change-bar-btn change-bar-btn--quiet"
@@ -696,7 +815,7 @@ function ChangeBar({ editor, mindId }: { editor: Editor; mindId: string }) {
           <button
             type="button"
             data-testid="change-accept"
-            title={`${keys.accept} ${t("proposal.accept")}`}
+            title={acceptTitle}
             aria-keyshortcuts={isMacOS() ? "Meta+Enter" : "Control+Enter"}
             onClick={(event) => resolve(event, "accept")}
             className="change-bar-btn change-bar-btn--primary"
@@ -764,12 +883,13 @@ function WaitingChangesFootBar({ editor, mindId }: { editor: Editor; mindId: str
   const activeIndex = foundIndex >= 0 ? foundIndex : 0;
   const count = state.waiting.length;
 
-  const step = (delta: -1 | 1, viaKeyboard: boolean) => {
+  const step = (delta: -1 | 1) => {
     const nextIndex = (activeIndex + delta + count) % count;
     const target = state.waiting[nextIndex];
     if (!target) return;
     lastActiveId.current = target.id;
-    focusProposal(editor, target, { focusEditor: !viaKeyboard });
+    clearHovered(editor);
+    focusProposal(editor, target);
   };
 
   const resolveAll = (event: ReactMouseEvent, outcome: "accept" | "reject") => {
@@ -814,7 +934,7 @@ function WaitingChangesFootBar({ editor, mindId }: { editor: Editor; mindId: str
           aria-label={t("proposal.foot.previous")}
           title={t("proposal.foot.previous")}
           onMouseDown={(event) => event.preventDefault()}
-          onClick={(event) => step(-1, event.detail === 0)}
+          onClick={() => step(-1)}
           className="change-bar-nav-btn"
         >
           <ChevronLeftLineIcon className="change-bar-icon" />
@@ -828,7 +948,7 @@ function WaitingChangesFootBar({ editor, mindId }: { editor: Editor; mindId: str
           aria-label={t("proposal.foot.next")}
           title={t("proposal.foot.next")}
           onMouseDown={(event) => event.preventDefault()}
-          onClick={(event) => step(1, event.detail === 0)}
+          onClick={() => step(1)}
           className="change-bar-nav-btn"
         >
           <ChevronRightLineIcon className="change-bar-icon" />

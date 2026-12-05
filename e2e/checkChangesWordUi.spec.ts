@@ -98,6 +98,7 @@ test("waiting changes foot bar over Note input, compact change control, out-of-d
   const { app, window } = await launchApp(dataDir, {
     home,
     ownAi: join(bin, "claude"),
+    extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
   try {
     await dismissChatSetup(window);
@@ -211,7 +212,6 @@ test("waiting changes foot bar over Note input, compact change control, out-of-d
     await pointAndClick(window, editor.locator("ins.proposal-insert").first());
     await expect(footBar.getByTestId("changes-foot-position")).toHaveText("1 of 5");
     await expect(changeBar).toBeVisible();
-    await expect(changeBar.getByTestId("change-bar-held")).toHaveText("Rewrites most of your text");
     await expect(changeBar.getByTestId("change-bar-uncited")).toHaveText("1 with no Citation");
     await expect(changeBar.getByTestId("change-bar-author")).toHaveCount(0);
 
@@ -234,12 +234,28 @@ test("waiting changes foot bar over Note input, compact change control, out-of-d
     };
 
     const checkChangeBarGeometry = async (label: string, target: ReturnType<Page["locator"]>) => {
-      const [barBox, page] = [
+      const [barBox, page, column, input] = [
         await boxOf(changeBar),
         await boxOf(window.locator(".mind-tab-page:visible")),
+        await boxOf(
+          window.locator('[data-testid="tab-group"][data-focused] .mind-measure').first(),
+        ),
+        await boxOf(askBox),
       ];
       const { change } = await changeOnScreen(editor, target);
       expect(boxesOverlap(barBox, change), `${label}: never covers its change`).toBe(false);
+      expect(boxBottom(barBox), `${label}: never overlaps Note input`).toBeLessThanOrEqual(
+        input.y + 1,
+      );
+      if ((await footBar.count()) > 0 && (await footBar.isVisible())) {
+        const foot = await boxOf(footBar);
+        expect(boxBottom(barBox), `${label}: never overlaps foot bar`).toBeLessThanOrEqual(
+          foot.y + 1,
+        );
+      }
+      expect(barBox.width, `${label}: never wider than text column`).toBeLessThanOrEqual(
+        column.width + 1,
+      );
       expect(barBox.x, `${label}: left inside page`).toBeGreaterThanOrEqual(page.x);
       expect(boxRight(barBox), `${label}: right inside page`).toBeLessThanOrEqual(
         boxRight(page) + 1,
@@ -257,20 +273,86 @@ test("waiting changes foot bar over Note input, compact change control, out-of-d
     await setWindowSize(app, window, 900, 720);
     await pointAndClick(window, editor.locator("ins.proposal-insert").first());
     await expect(changeBar).toBeVisible();
+    // Under the change at 900px, show at most one note (Check's note first); held reason moves to tooltips.
+    await expect(changeBar.getByTestId("change-bar-uncited")).toHaveText("1 with no Citation");
+    await expect(changeBar.getByTestId("change-bar-held")).toHaveCount(0);
+    await expect(changeBar.getByTestId("change-accept")).toHaveAttribute(
+      "title",
+      /Accept \(.+\) · Rewrites most of your text/,
+    );
+    await expect(changeBar.getByTestId("change-reject")).toHaveAttribute(
+      "title",
+      /Reject \(.+\) · Rewrites most of your text/,
+    );
     await checkFootGeometry("900 en");
     await checkChangeBarGeometry("900 en", editor.locator("ins.proposal-insert").first());
     await shot(window, "five-changes-en-light-900");
 
+    // Keyboard arrow from foot bar wins over stationary pointer hovering change 1, and focuses editor.
+    await editor.locator("ins.proposal-insert").first().hover();
+    await expect(footBar.getByTestId("changes-foot-position")).toHaveText("1 of 5");
+    await footBar.getByTestId("changes-foot-prev").focus();
+    await window.keyboard.press("Enter");
+    await expect(footBar.getByTestId("changes-foot-position")).toHaveText("5 of 5");
+    await expect(editor).toBeFocused();
+    await checkChangeBarGeometry("900 en arrow 5", editor.locator("ins.proposal-insert").last());
+    await shot(window, "foot-arrow-keyboard-en-900");
+
+    // With the Note input grown (an AI question card over the foot), the control on the last change moves above.
+    await writeFile(join(bin, "mode"), "ask-command");
+    await pointAndClick(window, askBox.getByTestId("note-ask-input"));
+    await window.keyboard.type("Check the late crossings");
+    await window.keyboard.press("Enter");
+    const askCard = window.getByTestId("own-ask-card");
+    await expect(askCard).toBeVisible({ timeout: 20_000 });
+    await window
+      .locator('[data-testid="tab-group"][data-focused] [data-testid="mind-scroller"]')
+      .evaluate((el) => {
+        el.scrollTop = el.scrollHeight;
+      });
+    await pointAndClick(window, editor.locator("ins.proposal-insert").last());
+    await expect(changeBar).toBeVisible();
+    await checkChangeBarGeometry(
+      "900 en grown input",
+      editor.locator("ins.proposal-insert").last(),
+    );
+    await shot(window, "change-bar-grown-input-en-900");
+
     await setLanguage(window, "zh-CN");
+    await expect(footBar.getByTestId("changes-foot-position")).toHaveText("第 5 处，共 5 处");
+    await expect(changeBar.getByTestId("change-bar-uncited")).toHaveText("1 句无引用");
+    await expect(changeBar.getByTestId("change-bar-held")).toHaveCount(0);
+    await expect(changeBar.getByTestId("change-accept")).toHaveAttribute(
+      "title",
+      /接受（.+） · 会改写大部分内容/,
+    );
+    await checkChangeBarGeometry(
+      "900 zh grown input",
+      editor.locator("ins.proposal-insert").last(),
+    );
+    await shot(window, "change-bar-grown-input-zh-900");
+
+    await pointAndClick(window, askCard.getByTestId("own-ask-deny"));
+    await expect(askCard).toHaveCount(0);
+
+    await pointAndClick(window, editor.locator("ins.proposal-insert").first());
     await expect(footBar.getByTestId("changes-foot-position")).toHaveText("第 1 处，共 5 处");
     await expect(footBar.getByTestId("changes-foot-from")).toHaveText("来自 Claude Code");
-    await expect(changeBar.getByTestId("change-bar-held")).toHaveText("会改写大部分内容");
     await expect(changeBar.getByTestId("change-bar-uncited")).toHaveText("1 句无引用");
+    await expect(changeBar.getByTestId("change-bar-held")).toHaveCount(0);
     await checkFootGeometry("900 zh");
     await checkChangeBarGeometry("900 zh", editor.locator("ins.proposal-insert").first());
     await setAppearance(window, "dark");
     await shot(window, "five-changes-zh-dark-900");
     await setAppearance(window, "light");
+
+    await editor.locator("ins.proposal-insert").first().hover();
+    await footBar.getByTestId("changes-foot-prev").focus();
+    await window.keyboard.press("Enter");
+    await expect(footBar.getByTestId("changes-foot-position")).toHaveText("第 5 处，共 5 处");
+    await expect(editor).toBeFocused();
+    await shot(window, "foot-arrow-keyboard-zh-900");
+    await pointAndClick(window, editor.locator("ins.proposal-insert").first());
 
     await setWindowSize(app, window, 1440, 900);
     await pointAndClick(window, editor.locator("ins.proposal-insert").first());
@@ -413,6 +495,99 @@ test("waiting changes foot bar over Note input, compact change control, out-of-d
     await pointAndClick(window, theirIns);
     await expect(changeBar).toBeVisible();
     await shot(window, "word-author-change-zh-dark-900");
+
+    // An edit that lands while its tab's editor is unmounted still clears on Undo and returns on Redo.
+    await setAppearance(window, "light");
+    await setLanguage(window, "en");
+    await setWindowSize(app, window, 1300, 780);
+    await newMind(window);
+    await nameMind(window, "Unmounted redo brief");
+    await enterContent(window);
+    await window.keyboard.type("Harbour notes for October.");
+    const redoId = await frontMind(window).getAttribute("data-mind-id");
+    if (!redoId) throw new Error("Expected redo mind id.");
+    await window.evaluate(
+      async (place) => {
+        await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.moveToFolder({
+          mindIds: [place.mindId],
+          folderId: place.folderId,
+        });
+      },
+      { mindId: redoId, folderId },
+    );
+    const turnsBefore = await window.evaluate(
+      async (id) =>
+        (
+          await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.noteTurnsForMind(
+            id,
+          )
+        ).length,
+      redoId,
+    );
+    await writeFile(join(bin, "mode"), "summary-two");
+    await writeFile(join(bin, "mode.step"), "0");
+    const redoAskInput = window
+      .locator('[data-testid="tab-group"][data-focused]')
+      .getByTestId("note-ask-input");
+    await pointAndClick(window, redoAskInput);
+    await window.keyboard.type("Add ferry interview summary");
+    await window.keyboard.press("Enter");
+    await expect(frontMind(window).getByTestId("mind-editor")).toContainText("Ferry interviews", {
+      timeout: 25_000,
+    });
+    // Open another tab so Unmounted redo brief's editor unmounts while the turn finishes.
+    await newMind(window);
+    await expect(frontMind(window)).not.toHaveAttribute("data-mind-id", redoId);
+    await writeFile(join(bin, "mode.step"), "1");
+    await expect
+      .poll(
+        () =>
+          window.evaluate(async (id) => {
+            const turns = await (
+              globalThis as unknown as { incarnamind: CoreBridge }
+            ).incarnamind.noteTurnsForMind(id);
+            return turns.length > 0 ? turns.at(-1)?.outcome : null;
+          }, redoId),
+        { timeout: 25_000 },
+      )
+      .not.toBe("working");
+    await expect
+      .poll(
+        () =>
+          window.evaluate(
+            async (id) =>
+              (
+                await (
+                  globalThis as unknown as { incarnamind: CoreBridge }
+                ).incarnamind.noteTurnsForMind(id)
+              ).length,
+            redoId,
+          ),
+        { timeout: 10_000 },
+      )
+      .toBeGreaterThan(turnsBefore);
+    // Switch back: applied line is drawn, clears on Undo, and returns on Redo.
+    await pointAndClick(
+      window,
+      window.getByTestId("tab-strip").getByRole("tab").filter({ hasText: "Unmounted redo brief" }),
+    );
+    await expect(frontMind(window)).toHaveAttribute("data-mind-id", redoId);
+    const returnedEditor = frontMind(window).getByTestId("mind-editor");
+    const returnedLine = returnedEditor.getByTestId("applied-line");
+    await expect(returnedEditor).toContainText("Commuters miss the 08:15 train", {
+      timeout: 15_000,
+    });
+    const redoUndoPill = window
+      .locator('[data-testid="tab-group"][data-focused]')
+      .getByTestId("note-ask-undo");
+    await expect(returnedLine).toHaveCount(1);
+    await expect(redoUndoPill).toBeVisible();
+    await returnedEditor.focus();
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect(returnedLine).toHaveCount(0);
+    await expect(redoUndoPill).toHaveCount(0);
+    await window.keyboard.press("ControlOrMeta+Shift+z");
+    await expect(returnedLine).toBeVisible();
   } finally {
     await app.close();
   }

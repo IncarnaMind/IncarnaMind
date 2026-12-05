@@ -42,12 +42,7 @@ import { useGroupsMerged } from "../useWindowWidth";
 import { checkClaims, findClaims, stopVerify } from "../verify";
 import { useWatchAddedDocuments } from "./AddedDocumentsLine";
 import { AskAgentAllButton, useAskAll } from "./AskAgentAll";
-import {
-  CheckButton,
-  setCheckCardFrom,
-  useCheckCardFrom,
-  useShareCheckButton,
-} from "./CheckButton";
+import { CheckButton } from "./CheckButton";
 import { CheckFasterLine } from "./CheckFasterLine";
 import { ContradictionAsk, ContradictionLine } from "./ContradictionLine";
 import { useCheckThisMindPlan } from "./changedSentences";
@@ -651,12 +646,9 @@ function BadgeFrame({
     (state) => tab === undefined || frontTabOfMind(state.layout, mindId, merged)?.id === tab,
   );
   const open = useChecks((state) => state.cardOpen[place] === true);
-  const [home, setHome] = useState<HTMLElement | null>(null);
-  const from = useCheckCardFrom((state) => state.byPlace[place]);
-  const anchor = from?.isConnected ? from : home;
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   // From the button at the Note's top right (#3677) the card opens down, hanging from its top
-  // edge; from the line above the Note's input it opens up, hanging from its foot. Only read while
-  // the card is open so background updates never force layout (#3943).
+  // edge. Only read while the card is open so background updates never force layout (#3943).
   const fromTop =
     open && anchor !== null && anchor.getBoundingClientRect().top < window.innerHeight / 2;
   // The card takes its first paint's height, so what lands later never moves what is above it;
@@ -672,7 +664,6 @@ function BadgeFrame({
   useLayoutEffect(() => {
     if (!open) {
       setHeldHeight(null);
-      setCheckCardFrom(place, null);
       return;
     }
     if (heldHeight !== null) return;
@@ -736,7 +727,7 @@ function BadgeFrame({
       card?.removeEventListener("pointerenter", touched);
       card?.removeEventListener("focusin", touched);
     };
-  }, [open, heldHeight, anchor, fromTop, counted, place]);
+  }, [open, heldHeight, anchor, fromTop, counted]);
   useScrollFade(body, open && anchor !== null);
   useEffect(() => {
     if (ask && front) setCheckCardOpen(place, true);
@@ -758,34 +749,24 @@ function BadgeFrame({
     cardClosed(mindId, how);
     setCheckCardOpen(place, false);
   };
-  /** The card, from where it was pressed: pressed again there, it closes, as its × does. */
-  const toggle = (pressed: HTMLElement) => {
-    const elsewhere = home !== null && !home.contains(pressed) ? pressed : null;
-    if (open && (from ?? null) === elsewhere) {
+  const toggle = () => {
+    if (open) {
       cardClosed(mindId, "toggle");
       setCheckCardOpen(place, false);
       return;
     }
-    setCheckCardFrom(place, elsewhere);
     setCheckCardOpen(place, true);
   };
-  const press = (pressed: HTMLElement) => {
+  const press = () => {
     if (view?.kind === "check") onCheck();
-    else toggle(pressed);
+    else toggle();
   };
-  useShareCheckButton(place, view && { view, stoppable: onStop !== null }, press, onStop);
   // The card is placed from this box's right edge, which the button growing left never moves, so
   // a run's wider button leaves the card where it was (#1312, #2313).
   return (
-    <div ref={setHome} className="note-check-frame">
+    <div ref={setAnchor} className="note-check-frame">
       {view ? (
-        <CheckButton
-          view={view}
-          open={open && !from}
-          place="strip"
-          onPress={press}
-          onStop={onStop}
-        />
+        <CheckButton view={view} open={open} place="strip" onPress={press} onStop={onStop} />
       ) : (
         <span className="note-check-anchor" />
       )}

@@ -28,6 +28,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import * as Y from "yjs";
+import { numberedName } from "../shared/naming";
 import { recordProposalRequest } from "../shared/proposals";
 import { setTextOrigin } from "../shared/textOrigins";
 import {
@@ -463,7 +464,8 @@ export function createWordImports(options: WordImportsOptions) {
           const existing = db.all<{ title: string; auto_title: string }>(
             `SELECT title, auto_title FROM minds WHERE deleted_at IS NULL`,
           );
-          const title = baseTitle === "" ? "" : freeTitle(baseTitle, existing);
+          const taken = existing.map((row) => row.title.trim() || row.auto_title.trim());
+          const title = baseTitle === "" ? "" : (numberedName(baseTitle, taken) ?? baseTitle);
           const made = minds.create({ title, kind: DEFAULT_MIND_KIND, folderId });
           db.run(
             `INSERT INTO word_packages (id, mind_id, sha256, file_name, size, document_id,
@@ -860,20 +862,4 @@ export function createWordImports(options: WordImportsOptions) {
       }
     },
   };
-}
-
-function freeTitle(
-  base: string,
-  existing: readonly { title: string; auto_title: string }[],
-): string {
-  const taken = new Set(
-    existing
-      .map((row) => (row.title.trim() || row.auto_title.trim()).toLocaleLowerCase())
-      .filter((name) => name !== ""),
-  );
-  if (!taken.has(base.toLocaleLowerCase())) return base;
-  for (let number = 2; ; number++) {
-    const candidate = `${base} ${number}`;
-    if (!taken.has(candidate.toLocaleLowerCase())) return candidate;
-  }
 }

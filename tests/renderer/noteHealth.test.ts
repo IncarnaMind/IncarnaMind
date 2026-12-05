@@ -1,6 +1,8 @@
 import { getSchema, type JSONContent } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { describe, expect, test } from "vitest";
+import * as Y from "yjs";
+import { everySentence } from "../../src/core/answers/checks/sentences";
 import {
   BLOCK_ID_ATTRIBUTE,
   CITATION_NODE,
@@ -8,6 +10,7 @@ import {
   CLAIM_CHECK_MARK,
   type ClaimCheckAttributes,
   type ClaimCheckPart,
+  MIND_CONTENT_FIELD,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
 } from "../../src/core/api";
@@ -306,6 +309,29 @@ describe("A Mind's health", () => {
     );
 
     expect(parts(healthOf(doc))).toEqual({ ...NOTHING, toCheck: 1 });
+  });
+
+  test("agrees with core everySentence when a waiting insertion completes a sentence", () => {
+    const change = { id: "c1", request: "r1", target: "x" };
+    const doc = docOf(
+      paragraph(text("The north quay holds 42 boats"), {
+        ...text(" in winter."),
+        marks: [{ type: PROPOSAL_INSERT_MARK, attrs: change }],
+      }),
+    );
+
+    const ydoc = new Y.Doc();
+    const blocks = ydoc.getXmlFragment(MIND_CONTENT_FIELD);
+    const p = new Y.XmlElement("paragraph");
+    const ytext = new Y.XmlText();
+    p.insert(0, [ytext]);
+    blocks.insert(0, [p]);
+    p.setAttribute(BLOCK_ID_ATTRIBUTE, "p1");
+    ytext.insert(0, "The north quay holds 42 boats");
+    ytext.insert(ytext.length, " in winter.", { [PROPOSAL_INSERT_MARK]: change });
+
+    expect(everySentence(blocks)).toHaveLength(0);
+    expect(healthOf(doc).toCheck).toHaveLength(0);
   });
 
   // protects=a sentence the User keeps as their own view (#1111) counts as nothing to fix and isn't one to check, while its Citation still counts, until its words change; fails_when=it counts to check, or its Citation stops counting; no_claim=how the card sets it.

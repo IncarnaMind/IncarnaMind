@@ -256,7 +256,7 @@ export function NoteAskPill({
           {words}
         </button>
       )}
-      <EndAction ask={ask} mindId={mindId} editor={editor} named={words === ""} onOpen={onOpen} />
+      <EndAction ask={ask} mindId={mindId} editor={editor} named={words === ""} />
     </div>
   );
 }
@@ -361,7 +361,6 @@ export function EndAction({
   mindId: string;
   editor: Editor;
   named: boolean;
-  onOpen?: () => void;
 }) {
   const t = useT();
   const minds = useAppStore((state) => state.minds);

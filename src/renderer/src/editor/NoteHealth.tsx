@@ -10,7 +10,6 @@ import { citationState } from "../../../shared/citations";
 import { keptBinding } from "../../../shared/figureRuns";
 import { verificationOf } from "../../../shared/verification";
 import {
-  acceptAndCheck,
   type CheckProblem,
   checkSentences,
   dismissCheckProblem,
@@ -411,7 +410,10 @@ export function HealthCard({
     selector: ({ editor: current }) => pendingIn(current.state).length,
   });
   const onlyWaiting =
-    !running && waitingChanges > 0 && (state === null || problem?.kind === "no-claims");
+    !running &&
+    waitingChanges > 0 &&
+    problem?.kind !== "waiting" &&
+    (state === null || problem?.kind === "no-claims");
 
   return (
     <>
@@ -583,18 +585,24 @@ export function HealthCard({
           testId="checks-waiting"
           className="mind-health-line"
           action={{
-            label: t("checks.acceptAndCheck"),
-            testId: "checks-accept-and-check",
+            label: t(
+              problem.changeIds.length === 1
+                ? "checks.decideWaiting.go.one"
+                : "checks.decideWaiting.go",
+            ),
+            testId: "checks-go-to-waiting",
             onClick: () => {
               dismissCheckProblem(mindId);
-              void acceptAndCheck(editor, mindId, doc, problem);
+              setCheckCardOpen(place, false);
+              const target =
+                pendingIn(editor.state).find((each) => problem.changeIds.includes(each.id)) ??
+                pendingIn(editor.state)[0];
+              if (target) focusProposal(editor, target);
             },
           }}
           also={close}
         >
-          {problem.count === 1
-            ? t("checks.waiting.one")
-            : t("checks.waiting", { count: format(problem.count) })}
+          {t(problem.changeIds.length === 1 ? "checks.decideWaiting.one" : "checks.decideWaiting")}
         </ProblemLine>
       )}
       {!running && problem?.kind === "find-failed" && (

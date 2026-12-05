@@ -47,20 +47,37 @@ describe("Where a change's control goes", () => {
   test("stays clear of the change and moves above it when no room remains below", () => {
     const change: ChangeBarBox = { left: 300, top: 750, right: 960, bottom: 769 };
     const place = changeBarPlace(change, change.right, 980, page, card, line, { bottom: 780 });
-    expect(place.kind).toBe("under");
+    expect(place.kind).toBe("above");
     expect(place.y + card.height).toBeLessThanOrEqual(change.top);
     expect(overlap(cardBox(place), change)).toBe(false);
   });
 
-  test("stays inside a narrow 900px page without covering the change", () => {
+  test("stays inside a narrow 900px page without covering the change or exceeding the text column", () => {
     const narrow: ChangeBarBox = { left: 240, top: 44, right: 900, bottom: 720 };
     const change: ChangeBarBox = { left: 280, top: 200, right: 820, bottom: 246 };
     const wideCard = { width: 290, height: 28 };
-    const place = changeBarPlace(change, change.right, 840, narrow, wideCard, line);
+    const place = changeBarPlace(change, change.right, 700, narrow, wideCard, line, {
+      textColumnLeft: 280,
+    });
     expect(place.kind).toBe("under");
+    expect(place.maxWidth).toBeLessThanOrEqual(700 - 280);
     expect(place.x).toBeGreaterThanOrEqual(narrow.left + GAP_PX);
     expect(cardBox(place, wideCard).right).toBeLessThanOrEqual(narrow.right - GAP_PX);
     expect(overlap(cardBox(place, wideCard), change)).toBe(false);
+  });
+
+  test("moves above both the change and a grown input box when the input reaches past the change's top", () => {
+    const narrow: ChangeBarBox = { left: 240, top: 44, right: 900, bottom: 720 };
+    const change: ChangeBarBox = { left: 280, top: 560, right: 820, bottom: 586 };
+    const inputTop = 550;
+    const place = changeBarPlace(change, change.right, 840, narrow, card, line, {
+      bottom: inputTop,
+      textColumnLeft: 280,
+    });
+    expect(place.kind).toBe("above");
+    expect(place.y + card.height).toBeLessThanOrEqual(inputTop - GAP_PX);
+    expect(place.y + card.height).toBeLessThanOrEqual(change.top);
+    expect(overlap(cardBox(place), change)).toBe(false);
   });
 });
 
