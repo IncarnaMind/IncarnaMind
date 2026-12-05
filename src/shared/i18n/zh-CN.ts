@@ -9413,6 +9413,8 @@ export const zhCN = {
     "这个版本的 {agent} 不能在这里运行后台核对。请改在这篇笔记的对话里让它核对。",
   "agents.ownCheck.problem.managed-settings":
     "这台电脑上的设置使 {agent} 只能用于笔记对话。请改在这篇笔记的对话里让它核对。",
+  "agents.ownCheck.problem.bad-config":
+    "{agent} 无法启动：OPENCODE_CONFIG_CONTENT 不是有效的 JSON。修正后再试一次。",
   "agents.ownCheck.marksStay": "{why}已核对的句子保留标记。",
   "agents.ownCheck.problem.unavailable": "无法连上你的 AI 来核对。在“设置”中连接后再试。",
   // A request typed at a Note's foot, run on the User's own command-line AI (#3627).

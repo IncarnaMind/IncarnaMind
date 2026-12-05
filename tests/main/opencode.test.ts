@@ -16,14 +16,18 @@ import {
   findOpenCode,
   hasOpenCodeSubstitution,
   inspectOpenCodePermissions,
+  isOpenCodeSealedPermissions,
   LOWEST_OPENCODE,
   mergeOpenCodeConfig,
+  mergeOpenCodeSealedCheckConfig,
+  OPENCODE_CHECK_AGENT,
   OPENCODE_UNASKED_MODE,
   openCodeMcpServerFor,
   opencodeAsksNothing,
   opencodeStatus,
   opencodeVersion,
   parseOpenCodeAgents,
+  parseOpenCodeConfigServers,
 } from "../../src/main/opencode";
 
 const launch = vi.hoisted(() => vi.fn());
@@ -625,12 +629,18 @@ describe("OpenCode version and ACP capability guard", () => {
     expect(starts[0]?.env.OPENCODE_DISABLE_PROJECT_CONFIG).toBe("1");
     expect(starts[0]?.env.OPENCODE_DISABLE_AUTOUPDATE).toBe("1");
     starts = [];
-    expect(await opencodeStatus("opencode")).toEqual({ status: { kind: "unsupported" } });
+    expect(await opencodeStatus("opencode")).toEqual({
+      status: { kind: "too-old", found: "2.4.1", lowest: LOWEST_OPENCODE },
+    });
     expect(starts.map((each) => each.args)).toEqual([["--version"]]);
 
     // Version is parsed from stdout ONLY: a higher version printed to stderr must never bypass the 2.4.2 gate.
     await mode("version-stderr-noise");
     expect(await opencodeVersion("opencode")).toEqual({ kind: "unsupported", found: "2.3.0" });
+
+    // Unparseable version output still returns unsupported without ever starting acp.
+    await mode("bad-version");
+    expect(await opencodeStatus("opencode")).toEqual({ status: { kind: "unsupported" } });
   });
 
   // protects=missing or broken ACP on >= 2.4.2 returns unsupported; working ACP returns ready and invokes `opencode acp` without --standalone; fails_when=broken ACP claims ready or passes --standalone to acp
@@ -659,5 +669,101 @@ describe("OpenCode version and ACP capability guard", () => {
     await writeFile(join(fallbackDir, binaryName), "#!/bin/sh\nexit 0\n");
     await chmod(join(fallbackDir, binaryName), 0o755);
     expect(await findOpenCode("opencode")).toBe(join(fallbackDir, binaryName));
+  });
+
+  // protects=OpenCode sealed Check config parses only MCP server names from debug config, overrides permissions/agents/instructions while keeping provider/model, and verifies that only incarnamind_note* is allowed after * deny; fails_when=a User MCP server stays enabled or a built-in tool remains allowed
+  it("parses MCP server names, builds sealed Check config, and verifies deny-all permissions", () => {
+    expect(
+      parseOpenCodeConfigServers(
+        JSON.stringify([
+          {
+            type: "document",
+            path: "/cfg/opencode.json",
+            info: {
+              mcp: { servers: { github: { command: ["gh"] }, slack: { url: "https://x" } } },
+            },
+          },
+          { type: "directory", path: "/cfg" },
+        ]),
+      ),
+    ).toEqual(["github", "slack"]);
+    expect(parseOpenCodeConfigServers("not json")).toBeNull();
+    expect(parseOpenCodeConfigServers("{}")).toBeNull();
+
+    const checkTools = ["check_mind_yourself", "report_check", "search"];
+    const merged = mergeOpenCodeSealedCheckConfig(
+      JSON.stringify({
+        model: "deepseek/deepseek-flash",
+        provider: { deepseek: { options: { baseURL: "https://api.deepseek.test" } } },
+        permission: "allow",
+        agent: { build: { permission: { "*": "allow" } } },
+        instructions: ["/user/global.md"],
+        mcp: { servers: { inherited_srv: { type: "local", command: ["x"] } } },
+      }),
+      "incarnamind_note",
+      checkTools,
+      "/tmp/check-instructions.md",
+      {
+        command: ["/usr/bin/node", "/app/shim.js"],
+        environment: { INCARNAMIND_AGENT_TOKEN: "{file:/tmp/token}" },
+      },
+      ["github"],
+    );
+    expect(merged.kind).toBe("ok");
+    const parsed = JSON.parse(merged.kind === "ok" ? merged.content : "{}") as Record<
+      string,
+      unknown
+    >;
+    expect(parsed.model).toBe("deepseek/deepseek-flash");
+    expect(parsed.default_agent).toBe(OPENCODE_CHECK_AGENT);
+    expect(parsed.instructions).toEqual(["/tmp/check-instructions.md"]);
+    expect("permission" in parsed).toBe(false);
+    expect("agent" in parsed).toBe(false);
+    expect(
+      (parsed.mcp as { servers: Record<string, Record<string, unknown>> }).servers,
+    ).toMatchObject({
+      incarnamind: { disabled: true },
+      github: { disabled: true },
+      inherited_srv: { disabled: true },
+      incarnamind_note: { codemode: false, protocol: "legacy" },
+    });
+
+    expect(
+      isOpenCodeSealedPermissions(
+        [
+          { action: "*", resource: "*", effect: "allow" },
+          { action: "*", resource: "*", effect: "deny" },
+          { action: "incarnamind_note_check_mind_yourself", resource: "*", effect: "allow" },
+          { action: "incarnamind_note_report_check", resource: "*", effect: "allow" },
+          { action: "incarnamind_note_search", resource: "*", effect: "allow" },
+          { action: "browser", resource: "*", effect: "deny" },
+        ],
+        "incarnamind_note",
+        checkTools,
+      ),
+    ).toBe(true);
+    expect(
+      isOpenCodeSealedPermissions(
+        [
+          { action: "*", resource: "*", effect: "deny" },
+          { action: "incarnamind_note_*", resource: "*", effect: "allow" },
+        ],
+        "incarnamind_note",
+        checkTools,
+      ),
+    ).toBe(false);
+    expect(
+      isOpenCodeSealedPermissions(
+        [
+          { action: "*", resource: "*", effect: "deny" },
+          { action: "incarnamind_note_check_mind_yourself", resource: "*", effect: "allow" },
+          { action: "incarnamind_note_report_check", resource: "*", effect: "allow" },
+          { action: "incarnamind_note_search", resource: "*", effect: "allow" },
+          { action: "shell", resource: "*", effect: "allow" },
+        ],
+        "incarnamind_note",
+        checkTools,
+      ),
+    ).toBe(false);
   });
 });

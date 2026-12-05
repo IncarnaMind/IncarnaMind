@@ -17,7 +17,7 @@ import { processRunning } from "../helpers/processRunning";
 
 const launch = vi.hoisted(() => vi.fn());
 /** The login shell's PATH, as the launcher reads it. */
-const shell = vi.hoisted(() => ({ PATH: "" }));
+const shell = vi.hoisted(() => ({ PATH: "" }) as Record<string, string>);
 vi.mock("../../src/main/processes", () => ({
   createLoginShellProcesses: () => ({ spawn: launch, environment: async () => shell }),
 }));
@@ -67,6 +67,7 @@ beforeEach(async () => {
   if (process.platform === "win32") await writeFile(join(bin, "codex.cmd"), "@exit /b 0\r\n");
   await writeFile(join(bin, "server.cjs"), SERVER_PROGRAM);
   shell.PATH = bin;
+  delete shell.DEEPSEEK_API_KEY;
   starts = [];
   launch.mockImplementation(
     async (
@@ -143,6 +144,7 @@ describe("a check run on the User's own Codex (#3639)", () => {
     expect(told).toBe(1);
     expect(starts.map((start) => start.args.slice(0, 2).join(" "))).toEqual([
       "debug models",
+      "app-server --listen",
       "debug prompt-input",
       expect.stringMatching(/^exec --json/),
     ]);
@@ -249,7 +251,7 @@ describe("a check run on the User's own Codex (#3639)", () => {
   // protects=a catalog the binary prints that IncarnaMind can't read, and a preflight that exits on a switch this Codex no longer knows (a feature renamed in a later release), each leave the check to the link before exec starts; fails_when=a run starts with a catalog or switches Codex didn't take
   it.each([
     ["bad-catalog", ["debug models"]],
-    ["renamed", ["debug models", "debug prompt-input"]],
+    ["renamed", ["debug models", "app-server --listen", "debug prompt-input"]],
   ])("starts nothing on %s", async (shown, commands) => {
     await mode(shown);
     await expect(run()).resolves.toEqual({ kind: "failed", reason: "unsupported" });
@@ -412,7 +414,71 @@ describe("whether Codex can run a check", () => {
       "--version",
       "--version",
       "login status",
+      "app-server --listen stdio:// -c check_for_update_on_startup=false",
     ]);
+  });
+
+  // protects=a Codex configured with a custom model_provider (non-OpenAI auth) reports ready when its env_key is present, preserves its model/provider across --ignore-user-config without putting header secrets on argv, uses use_responses_lite:false for exec while preflight verifies exact tools with use_responses_lite:true, and tolerates pre-turn error notices and benign non-item events while still failing closed on unknown item events; fails_when=custom providers are dropped by --ignore-user-config, secrets reach argv, pre-turn error notices stop the check, or unknown item events slip past
+  it("runs custom model providers across --ignore-user-config and handles pre-turn notices and benign events", async () => {
+    const userConfig = {
+      model: "deepseek-flash",
+      model_provider: "deepseek",
+      model_providers: {
+        deepseek: {
+          name: "DeepSeek",
+          base_url: "https://api.deepseek.test/v1",
+          env_key: "DEEPSEEK_API_KEY",
+          wire_api: "responses",
+          requires_openai_auth: false,
+          http_headers: { "X-Custom-Auth": "secret-header-value-12345" },
+        },
+      },
+    };
+    await writeFile(join(bin, "user-config.json"), JSON.stringify(userConfig));
+    await mode("signed-out");
+    const own = createOwnAi({ command: null, codexCommand: "codex" });
+    // Missing DEEPSEEK_API_KEY -> not ready.
+    await expect(own.status("codex")).resolves.toEqual({ kind: "unsupported" });
+    // Present DEEPSEEK_API_KEY -> ready even when `codex login status` exits 1.
+    shell.DEEPSEEK_API_KEY = "test-deepseek-key";
+    await expect(own.status("codex")).resolves.toEqual({ kind: "ready" });
+
+    starts = [];
+    await mode("pre-turn-error");
+    await expect(run()).resolves.toEqual({ kind: "finished", reply: "Checked." });
+    const preflight = starts.find((start) => start.args[1] === "prompt-input");
+    const exec = execOf();
+    if (!preflight || !exec) throw new Error("expected preflight and exec");
+    expect(exec.args).toContain("--ignore-user-config");
+    expect(value(exec.args, "model")).toBe('"deepseek-flash"');
+    expect(value(exec.args, "model_provider")).toBe('"deepseek"');
+    expect(value(exec.args, "model_providers.deepseek.base_url")).toBe(
+      '"https://api.deepseek.test/v1"',
+    );
+    expect(value(exec.args, "model_providers.deepseek.env_key")).toBe('"DEEPSEEK_API_KEY"');
+    expect(value(exec.args, "model_providers.deepseek.requires_openai_auth")).toBe("false");
+    // Secret HTTP header stays in env via env_http_headers, never on argv.
+    expect(exec.args.join(" ")).not.toContain("secret-header-value-12345");
+    expect(Object.values(exec.env)).toContain("secret-header-value-12345");
+    const preflightModels = JSON.parse(preflight.catalog ?? "{}").models as Record<
+      string,
+      unknown
+    >[];
+    const execModels = JSON.parse(exec.catalog ?? "{}").models as Record<string, unknown>[];
+    expect(preflightModels.find((m) => m.slug === "deepseek-flash")?.use_responses_lite).toBe(true);
+    expect(execModels.find((m) => m.slug === "deepseek-flash")?.use_responses_lite).toBe(false);
+
+    // Benign unknown top-level non-item events are ignored cleanly.
+    await mode("unknown-event");
+    await expect(run()).resolves.toEqual({ kind: "finished", reply: "Checked." });
+
+    // Unknown item.* events still fail closed as unreadable.
+    await mode("unknown-item-event");
+    await expect(run()).resolves.toEqual({ kind: "failed", reason: "unreadable" });
+
+    // Auth failure after turn start reports signed-out.
+    await mode("auth-failed");
+    await expect(run()).resolves.toEqual({ kind: "failed", reason: "signed-out" });
   });
 
   // protects=the codex inside the ChatGPT app's bundle is never started, even when the login shell's PATH reaches it through a link; one installed on its own is; fails_when=IncarnaMind starts the copy an app ships for itself

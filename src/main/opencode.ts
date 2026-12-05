@@ -25,6 +25,43 @@ export const LOWEST_OPENCODE = "2.4.2";
 /** Mode emitted when OpenCode's compiled permissions allow write, edit or shell without asking. */
 export const OPENCODE_UNASKED_MODE = "never";
 
+/** Dedicated primary agent id used for sealed background Checks on OpenCode. */
+export const OPENCODE_CHECK_AGENT = "incarnamind_check";
+
+/** Environment flags that disable project config, auto-updates, Claude Code bridges, watchers and remote model fetches during sealed Checks. */
+export const OPENCODE_CHECK_DISABLED_ENV: Readonly<Record<string, string>> = {
+  OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+  OPENCODE_DISABLE_AUTOUPDATE: "1",
+  OPENCODE_DISABLE_CLAUDE_CODE: "1",
+  OPENCODE_DISABLE_FILEWATCHER: "1",
+  OPENCODE_DISABLE_MODELS_FETCH: "1",
+};
+
+/** Built-in OpenCode actions that must resolve to `"deny"` during a sealed background Check. */
+const OPENCODE_SEALED_DENIED_ACTIONS = [
+  "*",
+  "shell",
+  "bash",
+  "edit",
+  "write",
+  "patch",
+  "apply_patch",
+  "read",
+  "glob",
+  "grep",
+  "list",
+  "ls",
+  "webfetch",
+  "websearch",
+  "web_search",
+  "skill",
+  "task",
+  "question",
+  "execute",
+  "browser",
+  "external_directory",
+] as const;
+
 /** Environment for non-conversation OpenCode ACP invocations (probe, session deletion). */
 export const OPENCODE_STANDALONE_ENV: Readonly<Record<string, string>> = {
   OPENCODE_DISABLE_PROJECT_CONFIG: "1",
@@ -212,6 +249,210 @@ export function mergeOpenCodeConfig(
   return { kind: "ok", content: JSON.stringify(merged) };
 }
 
+function mcpServerNamesFrom(mcp: unknown): string[] {
+  if (!isPlainObject(mcp)) return [];
+  if ("servers" in mcp && isPlainObject(mcp.servers)) {
+    return Object.keys(mcp.servers);
+  }
+  return Object.entries(mcp)
+    .filter(([, value]) => isPlainObject(value))
+    .map(([name]) => name);
+}
+
+/**
+ * Parses ONLY MCP server names from `opencode debug config --standalone` JSON output, ignoring
+ * every command, URL, environment value, header and credential. Returns `null` on unrecognized
+ * output so sealed Checks fail closed.
+ */
+export function parseOpenCodeConfigServers(stdout: string): string[] | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(parsed)) return null;
+  const names = new Set<string>();
+  for (const raw of parsed) {
+    if (!isPlainObject(raw)) return null;
+    if (isPlainObject(raw.info)) {
+      for (const name of mcpServerNamesFrom(raw.info.mcp)) names.add(name);
+    }
+  }
+  return [...names];
+}
+
+/**
+ * Reads configured MCP server names through `opencode debug config --standalone` without reading
+ * `~/.config/opencode` directly or logging any config values. Returns `null` on failure.
+ */
+export async function readOpenCodeMcpServers(
+  path: string,
+  cwd: string,
+  signal?: AbortSignal,
+  inheritedConfigContent?: string,
+): Promise<string[] | null> {
+  const result = await short(path, ["debug", "config", "--standalone"], {
+    cwd,
+    env: {
+      ...OPENCODE_CHECK_DISABLED_ENV,
+      ...(inheritedConfigContent !== undefined && {
+        OPENCODE_CONFIG_CONTENT: inheritedConfigContent,
+      }),
+    },
+    ...(signal && { signal }),
+  });
+  if (signal?.aborted || result.kind !== "exited" || result.code !== 0) return null;
+  return parseOpenCodeConfigServers(result.stdout);
+}
+
+/**
+ * Builds `OPENCODE_CONFIG_CONTENT` for a sealed background Check: preserves User provider/model
+ * settings from inherited `OPENCODE_CONFIG_CONTENT`, defines a dedicated `incarnamind_check`
+ * primary agent denying `*` and allowing only `${runServer}_${tool}` for `tools`, replaces
+ * `instructions` with `instructionsFile` alone, and disables `incarnamind` plus every discovered
+ * User MCP server.
+ */
+export function mergeOpenCodeSealedCheckConfig(
+  inherited: string | undefined,
+  runServer: string,
+  tools: readonly string[],
+  instructionsFile?: string,
+  server?: OpenCodeMcpServer,
+  discoveredServers: readonly string[] = [],
+): { kind: "ok"; content: string } | { kind: "invalid" } {
+  let base: Record<string, unknown> = {};
+  if (inherited !== undefined && inherited.trim() !== "") {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(inherited);
+    } catch {
+      return { kind: "invalid" };
+    }
+    if (!isPlainObject(parsed)) return { kind: "invalid" };
+    base = parsed;
+  }
+
+  const merged: Record<string, unknown> = { ...base };
+  delete merged.permission;
+  delete merged.permissions;
+  delete merged.agent;
+  delete merged.agents;
+  delete merged.mcp;
+  delete merged.instructions;
+  delete merged.snapshot;
+
+  const sealedRules: OpenCodePermissionRule[] = [
+    { action: "*", resource: "*", effect: "deny" },
+    ...tools.map((tool) => ({
+      action: `${runServer}_${tool}`,
+      resource: "*",
+      effect: "allow" as const,
+    })),
+  ];
+  merged.default_agent = OPENCODE_CHECK_AGENT;
+  merged.permissions = sealedRules;
+  merged.agents = {
+    [OPENCODE_CHECK_AGENT]: {
+      mode: "primary",
+      permissions: sealedRules,
+    },
+  };
+  if (instructionsFile !== undefined) {
+    merged.instructions = [instructionsFile];
+  }
+
+  const disableServer = {
+    type: "local",
+    command: ["true"],
+    disabled: true,
+  };
+  const servers: Record<string, unknown> = {
+    [SERVER_KEY]: disableServer,
+  };
+  for (const name of [...discoveredServers, ...mcpServerNamesFrom(base.mcp)]) {
+    if (name !== "" && name !== runServer) servers[name] = disableServer;
+  }
+  if (server !== undefined) {
+    servers[runServer] = {
+      type: "local",
+      command: [...server.command],
+      environment: { ...server.environment },
+      codemode: false,
+      protocol: "legacy",
+    };
+  }
+  merged.mcp = { servers };
+  merged.snapshots = false;
+  merged.share = "disabled";
+  merged.update = "disable";
+  return { kind: "ok", content: JSON.stringify(merged) };
+}
+
+/**
+ * Verifies compiled permissions for `OPENCODE_CHECK_AGENT`: `*`, every built-in action and any
+ * non-check MCP tool resolve to `"deny"`, no rule after the final `*` deny allows or asks anything
+ * outside the exact `${runServer}_${tool}` allowlist, and each allowed tool resolves to `"allow"`.
+ */
+export function isOpenCodeSealedPermissions(
+  permissions: readonly OpenCodePermissionRule[],
+  runServer: string,
+  tools: readonly string[],
+): boolean {
+  if (tools.length === 0) return false;
+  const allowedActions = new Set(tools.map((tool) => `${runServer}_${tool}`));
+  let lastWildcardDeny = -1;
+  for (let i = 0; i < permissions.length; i++) {
+    const rule = permissions[i];
+    if (rule && rule.action === "*" && rule.resource === "*" && rule.effect === "deny") {
+      lastWildcardDeny = i;
+    }
+  }
+  if (lastWildcardDeny < 0) return false;
+  for (let i = lastWildcardDeny + 1; i < permissions.length; i++) {
+    const rule = permissions[i];
+    if (!rule || rule.effect === "deny") continue;
+    if (!allowedActions.has(rule.action)) return false;
+  }
+  for (const action of OPENCODE_SEALED_DENIED_ACTIONS) {
+    if (effectiveActionEffect(permissions, action) !== "deny") return false;
+  }
+  if (effectiveActionEffect(permissions, `${runServer}_list_minds`) !== "deny") return false;
+  return [...allowedActions].every(
+    (action) => effectiveActionEffect(permissions, action) === "allow",
+  );
+}
+
+/**
+ * Verifies through `opencode debug agents --standalone` that the sealed Check config compiles to
+ * deny-all-except-`tools` on `OPENCODE_CHECK_AGENT`. Fails closed before `opencode acp` spawns.
+ */
+export async function verifyOpenCodeSealedPermissions(
+  path: string,
+  cwd: string,
+  runServer: string,
+  tools: readonly string[],
+  configContent: string,
+  signal?: AbortSignal,
+): Promise<"ok" | "isolation" | "unsupported"> {
+  const result = await short(path, ["debug", "agents", "--standalone"], {
+    cwd,
+    env: {
+      ...OPENCODE_CHECK_DISABLED_ENV,
+      OPENCODE_CONFIG_CONTENT: configContent,
+    },
+    ...(signal && { signal }),
+  });
+  if (signal?.aborted || result.kind !== "exited" || result.code !== 0) return "unsupported";
+  const agents = parseOpenCodeAgents(result.stdout);
+  if (!agents) return "unsupported";
+  const checkAgent = agents.find(
+    (each) => each.id === OPENCODE_CHECK_AGENT && (each.mode === "primary" || each.mode === "all"),
+  );
+  if (!checkAgent) return "isolation";
+  return isOpenCodeSealedPermissions(checkAgent.permissions, runServer, tools) ? "ok" : "isolation";
+}
+
 export type OpenCodePermissionEffect = "allow" | "ask" | "deny";
 
 export interface OpenCodePermissionRule {
@@ -307,6 +548,9 @@ export async function opencodeStatus(
     console.info(
       `OpenCode ${version.found ?? "(no version)"} runs no conversation here (needs ${LOWEST_OPENCODE} or later).`,
     );
+    if (version.found !== undefined) {
+      return { status: { kind: "too-old", found: version.found, lowest: LOWEST_OPENCODE } };
+    }
     return { status: { kind: "unsupported" } };
   }
   if (!(await probeOpenCodeAcp(path, signal, notedProcesses))) {

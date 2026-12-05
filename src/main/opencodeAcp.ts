@@ -6,7 +6,7 @@
  * `codemode: false` (its token in a `0o600` file via `{file:...}`), empty ACP `mcpServers`,
  * OpenCode's error classification, compiled permission inspection, and child-session updates.
  */
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OwnAiEnd, OwnAiFailure } from "../core/adapters";
@@ -15,22 +15,31 @@ import { AGENT_TOKEN_ENV } from "../shared/agentSocket";
 import {
   type AcpConversationRun,
   type AcpPreparedRun,
+  type AcpPreparedSealedCheck,
   type AcpProgram,
+  type AcpSealedCheckProgram,
+  type AcpSealedCheckRun,
   defaultAcpFailure,
   deleteAcpSessions,
   missingAcpSession,
   runAcpConversation,
+  runAcpSealedCheck,
   sweepAcpRuns,
 } from "./acpAdapter";
 import { object } from "./agentCommand";
 import {
   hasOpenCodeSubstitution,
   mergeOpenCodeConfig,
+  mergeOpenCodeSealedCheckConfig,
+  OPENCODE_CHECK_AGENT,
+  OPENCODE_CHECK_DISABLED_ENV,
   OPENCODE_STANDALONE_ENV,
   type OPENCODE_UNASKED_MODE,
   openCodeMcpServerFor,
   opencodeVersion,
+  readOpenCodeMcpServers,
   readOpenCodePermissions,
+  verifyOpenCodeSealedPermissions,
 } from "./opencode";
 import {
   actionOfOpenCodeTool,
@@ -313,4 +322,150 @@ export const OPENCODE_ACP_PROGRAM: AcpProgram<OpenCodeConversation> = {
  */
 export function runOpenCodeConversation(run: OpenCodeConversation): Promise<OwnAiEnd> {
   return runAcpConversation(OPENCODE_ACP_PROGRAM, run);
+}
+
+async function prepareOpenCodeSealedCheck(
+  run: AcpSealedCheckRun,
+  environment: Readonly<Record<string, string | undefined>>,
+): Promise<AcpPreparedSealedCheck> {
+  const precheck = mergeOpenCodeSealedCheckConfig(
+    environment.OPENCODE_CONFIG_CONTENT,
+    SERVER,
+    run.tools,
+  );
+  if (precheck.kind === "invalid") {
+    console.warn("OpenCode check couldn't start because OPENCODE_CONFIG_CONTENT isn't valid JSON.");
+    return { kind: "failed", reason: "bad-config" };
+  }
+
+  const version = await opencodeVersion(run.path, run.signal);
+  if (version.kind !== "ok") {
+    return { kind: "failed", reason: "check-unsupported" };
+  }
+
+  const scratchParent = run.scratchRoot ?? tmpdir();
+  if (run.scratchRoot !== undefined) await mkdir(scratchParent, { recursive: true, mode: 0o700 });
+  const scratch = await mkdtemp(join(scratchParent, `${RUN_FOLDER_PREFIX}${process.pid}-`));
+  const work = join(scratch, "work");
+  const cleanup = () =>
+    rm(scratch, { recursive: true, force: true, maxRetries: 3 }).catch(() => {
+      console.warn("Could not remove the temporary folder of an OpenCode check run.");
+    });
+
+  try {
+    await writeFile(join(scratch, RUN_MARK), "", { mode: 0o600 });
+    await mkdir(work, { mode: 0o700 });
+    const instructionsFile = join(scratch, "instructions.md");
+    await writeFile(instructionsFile, run.instructions, { mode: 0o600 });
+    if (hasOpenCodeSubstitution(instructionsFile)) {
+      console.warn(
+        "OpenCode check stopped: its instructions' path holds an OpenCode substitution.",
+      );
+      await cleanup();
+      return { kind: "failed", reason: "unusable-path" };
+    }
+    const token = run.server.env[AGENT_TOKEN_ENV];
+    const tokenFile = join(scratch, "token");
+    if (token !== undefined) {
+      await writeFile(tokenFile, token, { mode: 0o600 });
+    }
+    const mcpServer = openCodeMcpServerFor(run.server, tokenFile);
+    if (mcpServer === null) {
+      console.warn(
+        "OpenCode check stopped: a path of IncarnaMind's tool server can't be passed to it.",
+      );
+      await cleanup();
+      return { kind: "failed", reason: "unusable-path" };
+    }
+
+    const discoveredServers = await readOpenCodeMcpServers(
+      run.path,
+      work,
+      run.signal,
+      environment.OPENCODE_CONFIG_CONTENT,
+    );
+    run.signal.throwIfAborted();
+    if (discoveredServers === null) {
+      console.warn("OpenCode check stopped: could not inspect configured MCP servers.");
+      await cleanup();
+      return { kind: "failed", reason: "check-unsupported" };
+    }
+
+    const inspectConfig = mergeOpenCodeSealedCheckConfig(
+      environment.OPENCODE_CONFIG_CONTENT,
+      SERVER,
+      run.tools,
+      instructionsFile,
+      undefined,
+      discoveredServers,
+    );
+    const runConfig = mergeOpenCodeSealedCheckConfig(
+      environment.OPENCODE_CONFIG_CONTENT,
+      SERVER,
+      run.tools,
+      instructionsFile,
+      mcpServer,
+      discoveredServers,
+    );
+    if (inspectConfig.kind === "invalid" || runConfig.kind === "invalid") {
+      await cleanup();
+      return { kind: "failed", reason: "bad-config" };
+    }
+    if (token !== undefined && token.length >= 8 && runConfig.content.includes(token)) {
+      console.warn("OpenCode check stopped: grant token appeared in OPENCODE_CONFIG_CONTENT.");
+      await cleanup();
+      return { kind: "failed", reason: "tools-unavailable" };
+    }
+
+    const verified = await verifyOpenCodeSealedPermissions(
+      run.path,
+      work,
+      SERVER,
+      run.tools,
+      inspectConfig.content,
+      run.signal,
+    );
+    run.signal.throwIfAborted();
+    if (verified !== "ok") {
+      console.warn(`OpenCode check stopped: sealed permission verification returned ${verified}.`);
+      await cleanup();
+      return {
+        kind: "failed",
+        reason: verified === "isolation" ? "isolation" : "check-unsupported",
+      };
+    }
+
+    return {
+      kind: "ready",
+      args: ["acp"],
+      env: {
+        ...OPENCODE_CHECK_DISABLED_ENV,
+        OPENCODE_CONFIG_CONTENT: runConfig.content,
+      },
+      cwd: work,
+      mcpServers: [],
+      replaceEnv: false,
+      expectedMode: OPENCODE_CHECK_AGENT,
+      deleteSessionAfterPrompt: true,
+      cleanup,
+    };
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
+}
+
+/** OpenCode program settings for sealed background Checks over the general ACP adapter. */
+export const OPENCODE_SEALED_CHECK_PROGRAM: AcpSealedCheckProgram = {
+  agent: "OpenCode",
+  serverName: SERVER,
+  asks: OPENCODE_ACP_PROGRAM.asks,
+  classifyError: classifyOpenCodeError,
+  prepareCheck: prepareOpenCodeSealedCheck,
+  deleteSessions: deleteOpenCodeSessions,
+};
+
+/** Runs a sealed background Check on the User's own OpenCode over ACP v1 (`>= 2.4.2`). */
+export function runOpenCodeSealedCheck(run: AcpSealedCheckRun): Promise<OwnAiEnd> {
+  return runAcpSealedCheck(OPENCODE_SEALED_CHECK_PROGRAM, run);
 }

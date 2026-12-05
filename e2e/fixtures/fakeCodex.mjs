@@ -198,22 +198,31 @@ if (args[0] === "debug" && args[1] === "prompt-input") {
     setInterval(() => undefined, 1000);
     await new Promise(() => undefined);
   }
+  const file = settings.get("model_catalog_json");
+  const model = settings.get("model") ?? "gpt-6.2-sol";
+  const entry = (file ? JSON.parse(readFileSync(file, "utf8")) : CATALOG).models.find(
+    (each) => each.slug === model,
+  );
   const started = await server();
-  say([
-    {
-      type: "additional_tools",
-      role: "developer",
-      tools: [
-        { type: "namespace", name: "functions", tools: ownTools().map((name) => ({ name })) },
-        {
-          type: "namespace",
-          name: "mcp__incarnamind",
-          tools: started.tools.map((name) => ({ name })),
-        },
-      ],
-    },
-    { type: "message", role: "user", content: [] },
-  ]);
+  say(
+    entry?.use_responses_lite === false
+      ? [{ type: "message", role: "user", content: [] }]
+      : [
+          {
+            type: "additional_tools",
+            role: "developer",
+            tools: [
+              { type: "namespace", name: "functions", tools: ownTools().map((name) => ({ name })) },
+              {
+                type: "namespace",
+                name: "mcp__incarnamind",
+                tools: started.tools.map((name) => ({ name })),
+              },
+            ],
+          },
+          { type: "message", role: "user", content: [] },
+        ],
+  );
   started.close();
   process.exit(0);
 }
@@ -241,6 +250,20 @@ if (mode === "late-split") {
 }
 const started = await server();
 say({ type: "thread.started", thread_id: "00000000-0000-7000-8000-000000000000" });
+if (mode === "pre-turn-error") {
+  say({
+    type: "item.completed",
+    item: {
+      id: "item_0",
+      type: "error",
+      message:
+        "Model metadata for `deepseek-flash` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.",
+    },
+  });
+}
+if (mode === "unknown-event") {
+  say({ type: "thread.status.changed", status: "active" });
+}
 if (mode === "early-item") {
   say({
     type: "item.completed",
@@ -249,10 +272,23 @@ if (mode === "early-item") {
   setInterval(() => undefined, 1000);
 }
 say({ type: "turn.started" });
+if (mode === "unknown-event") {
+  say({ type: "rate_limits.updated", remaining: 99 });
+}
 let item = 0;
 const message = (text) =>
   say({ type: "item.completed", item: { id: `item_${item++}`, type: "agent_message", text } });
-if (mode === "wait") {
+if (mode === "unknown-item-event") {
+  say({
+    type: "item.unknown",
+    item: { id: `item_${item++}`, type: "command_execution", command: "ls" },
+  });
+  setInterval(() => undefined, 1000);
+} else if (mode === "auth-failed") {
+  say({ type: "error", message: "Unauthorized: invalid_api_key" });
+  say({ type: "turn.failed", error: { message: "Unauthorized: invalid_api_key" } });
+  started.close();
+} else if (mode === "wait") {
   message("Looking at your note.");
   publish("pids", `${process.pid} ${started.child.pid}`);
   setInterval(() => undefined, 1000);

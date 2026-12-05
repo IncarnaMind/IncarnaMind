@@ -28,7 +28,9 @@ import {
   StalledError,
   short,
   UnreadableLineError,
+  wholeTree,
 } from "./agentCommand";
+import { APP_SERVER_ARGS, appServerWriter, initializeParams } from "./codexAppServer";
 import { keptBytes, told } from "./keptBytes";
 
 /**
@@ -43,6 +45,9 @@ const RUN_FOLDER_PREFIX = "incarnamind-codex-";
 /** The file `runFolder` writes first, so the sweep removes only folders it made. */
 const RUN_MARK = ".incarnamind-codex-run";
 const CATALOG = "catalog.json";
+const EXEC_CATALOG = "catalog-exec.json";
+const CONFIG_READ_MS = 5_000;
+const PROVIDER_KEY_PATTERN = /^[A-Za-z0-9_-]+$/;
 /** As long as a Tool of IncarnaMind's may take; Codex's own default is a minute. */
 const TOOL_TIMEOUT_SEC = 120;
 
@@ -113,6 +118,255 @@ const toml = (value: string | readonly string[]) =>
     (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
   );
 
+const tomlTable = (entries: Readonly<Record<string, string>>) =>
+  `{${Object.entries(entries)
+    .map(([key, value]) => `${toml(key)}=${toml(value)}`)
+    .join(",")}}`;
+
+interface CodexProviderSpec {
+  name?: string;
+  base_url?: string;
+  env_key?: string;
+  wire_api?: string;
+  query_params?: Record<string, string>;
+  http_headers?: Record<string, string>;
+  env_http_headers?: Record<string, string>;
+  experimental_bearer_token?: string;
+  requires_openai_auth?: boolean;
+  supports_websockets?: boolean;
+  request_max_retries?: number;
+  stream_max_retries?: number;
+  stream_idle_timeout_ms?: number;
+  websocket_connect_timeout_ms?: number;
+  project_id?: string;
+  location?: string;
+  credential_file?: string;
+}
+
+export interface CodexUserProvider {
+  model: string | null;
+  modelProvider: string | null;
+  provider: CodexProviderSpec | null;
+}
+
+const stringField = (rec: Record<string, unknown>, key: string): string | undefined => {
+  const value = rec[key];
+  return typeof value === "string" && value !== "" ? value : undefined;
+};
+
+const boolField = (rec: Record<string, unknown>, key: string): boolean | undefined => {
+  const value = rec[key];
+  return typeof value === "boolean" ? value : undefined;
+};
+
+const intField = (rec: Record<string, unknown>, key: string): number | undefined => {
+  const value = rec[key];
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined;
+};
+
+const stringMapField = (
+  rec: Record<string, unknown>,
+  key: string,
+): Record<string, string> | undefined => {
+  const raw = rec[key];
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const out: Record<string, string> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v === "string") {
+      out[k] = v;
+      count++;
+    }
+  }
+  return count > 0 ? out : undefined;
+};
+
+function parseProviderSpec(raw: unknown): CodexProviderSpec | null {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  const spec: CodexProviderSpec = {};
+  for (const key of [
+    "name",
+    "base_url",
+    "env_key",
+    "wire_api",
+    "project_id",
+    "location",
+    "credential_file",
+    "experimental_bearer_token",
+  ] as const) {
+    const val = stringField(rec, key);
+    if (val !== undefined) spec[key] = val;
+  }
+  for (const key of ["requires_openai_auth", "supports_websockets"] as const) {
+    const val = boolField(rec, key);
+    if (val !== undefined) spec[key] = val;
+  }
+  for (const key of [
+    "request_max_retries",
+    "stream_max_retries",
+    "stream_idle_timeout_ms",
+    "websocket_connect_timeout_ms",
+  ] as const) {
+    const val = intField(rec, key);
+    if (val !== undefined) spec[key] = val;
+  }
+  for (const key of ["query_params", "http_headers", "env_http_headers"] as const) {
+    const val = stringMapField(rec, key);
+    if (val !== undefined) spec[key] = val;
+  }
+  return Object.keys(spec).length > 0 ? spec : null;
+}
+
+/**
+ * Reads the User's active `model`, `model_provider` and matching `model_providers.<key>` table
+ * through `codex app-server`'s `config/read` without touching `~/.codex/config.toml` directly.
+ */
+export async function readCodexUserProvider(
+  path: string,
+  signal?: AbortSignal,
+): Promise<CodexUserProvider | null> {
+  const timeout = AbortSignal.timeout(CONFIG_READ_MS);
+  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  if (combined.aborted) return null;
+  let child: Awaited<ReturnType<typeof processes.spawn>>;
+  try {
+    child = await processes.spawn(
+      path,
+      [...APP_SERVER_ARGS, "-c", "check_for_update_on_startup=false"],
+      { cwd: tmpdir(), processGroup: true },
+    );
+  } catch {
+    return null;
+  }
+  const closed = new Promise((resolve) => child.once("close", resolve));
+  const tree = wholeTree(child, closed);
+  let rpc: ReturnType<typeof appServerWriter<CodexUserProvider | null>> | null = null;
+  try {
+    return await readJsonLines<CodexUserProvider | null>(child, {
+      agent: "Codex",
+      signal: combined,
+      end: () => tree.end(),
+      kept: keptBytes(256 * 1024),
+      lineMaxBytes: 1024 * 1024,
+      begin(stdin) {
+        rpc = appServerWriter<CodexUserProvider | null>(stdin);
+        const writer = rpc;
+        writer.request("initialize", initializeParams("incarnamind"), (init) => {
+          if (init.error !== undefined) return null;
+          writer.notify("initialized");
+          writer.request("config/read", {}, (reply) => {
+            if (reply.error !== undefined) return null;
+            const config = object(object(reply.result).config);
+            const model = stringField(config, "model") ?? null;
+            const modelProvider = stringField(config, "model_provider") ?? null;
+            const providers = object(config.model_providers);
+            const key = modelProvider ?? "openai";
+            const provider = parseProviderSpec(providers[key]);
+            if (model === null && modelProvider === null && provider === null) return null;
+            return { model, modelProvider, provider };
+          });
+          return undefined;
+        });
+      },
+      onMessage(message) {
+        if ("method" in message && "id" in message) {
+          rpc?.unsupported(message.id, String(message.method));
+          return undefined;
+        }
+        return rpc?.answered(message)?.value;
+      },
+    });
+  } catch {
+    return null;
+  }
+}
+
+function isCustomProviderConfigured(
+  userProvider: CodexUserProvider | null,
+  env: Readonly<Record<string, string | undefined>>,
+): boolean {
+  if (userProvider?.modelProvider && userProvider.modelProvider !== "openai") return true;
+  if (userProvider?.provider?.base_url) return true;
+  return typeof env.OPENAI_BASE_URL === "string" && env.OPENAI_BASE_URL !== "";
+}
+
+function isCustomProviderReady(
+  userProvider: CodexUserProvider | null,
+  env: Readonly<Record<string, string | undefined>>,
+): boolean {
+  if (!userProvider || !isCustomProviderConfigured(userProvider, env)) return false;
+  const provider = userProvider.provider;
+  if (!provider || provider.requires_openai_auth === true) return false;
+  if (provider.env_key) return Boolean(env[provider.env_key]);
+  if (provider.experimental_bearer_token) return true;
+  return provider.requires_openai_auth === false;
+}
+
+interface ProviderOverrides {
+  args: string[];
+  env: Record<string, string>;
+}
+
+function providerOverridesOf(userProvider: CodexUserProvider | null): ProviderOverrides {
+  if (!userProvider) return { args: [], env: {} };
+  const args: string[] = [];
+  const env: Record<string, string> = {};
+  const set = (key: string, value: string) => args.push("-c", `${key}=${value}`);
+  if (userProvider.model) set("model", toml(userProvider.model));
+  const providerKey = userProvider.modelProvider ?? "openai";
+  if (!PROVIDER_KEY_PATTERN.test(providerKey)) return { args, env };
+  if (userProvider.modelProvider) set("model_provider", toml(userProvider.modelProvider));
+  const spec = userProvider.provider;
+  if (!spec) return { args, env };
+  const prefix = `model_providers.${providerKey}`;
+  for (const key of [
+    "name",
+    "base_url",
+    "wire_api",
+    "project_id",
+    "location",
+    "credential_file",
+  ] as const) {
+    const val = spec[key];
+    if (val !== undefined) set(`${prefix}.${key}`, toml(val));
+  }
+  if (spec.env_key !== undefined) {
+    set(`${prefix}.env_key`, toml(spec.env_key));
+  } else if (spec.experimental_bearer_token !== undefined) {
+    const tokenVar = "INCARNAMIND_CODEX_PROVIDER_TOKEN";
+    env[tokenVar] = spec.experimental_bearer_token;
+    set(`${prefix}.env_key`, toml(tokenVar));
+  }
+  for (const key of ["requires_openai_auth", "supports_websockets"] as const) {
+    const val = spec[key];
+    if (val !== undefined) set(`${prefix}.${key}`, val ? "true" : "false");
+  }
+  for (const key of [
+    "request_max_retries",
+    "stream_max_retries",
+    "stream_idle_timeout_ms",
+    "websocket_connect_timeout_ms",
+  ] as const) {
+    const val = spec[key];
+    if (val !== undefined) set(`${prefix}.${key}`, String(val));
+  }
+  if (spec.query_params) set(`${prefix}.query_params`, tomlTable(spec.query_params));
+  const envHeaders: Record<string, string> = { ...(spec.env_http_headers ?? {}) };
+  if (spec.http_headers) {
+    let idx = 0;
+    for (const [header, val] of Object.entries(spec.http_headers)) {
+      const envName = `INCARNAMIND_CODEX_HDR_${idx++}`;
+      env[envName] = val;
+      envHeaders[header] = envName;
+    }
+  }
+  if (Object.keys(envHeaders).length > 0) {
+    set(`${prefix}.env_http_headers`, tomlTable(envHeaders));
+  }
+  return { args, env };
+}
+
 /** A path names Codex's copy inside an app (ChatGPT.app's, or a Windows app's), which IncarnaMind never starts. */
 const inApp = (path: string) =>
   path.split(/[\\/]/).some((part) => /\.app$/i.test(part) || part.toLowerCase() === "windowsapps");
@@ -140,6 +394,11 @@ export async function codexStatus(path: string): Promise<OwnAiStatus> {
   }
   const login = await short(path, ["login", "status"]);
   if (login.kind === "exited" && login.code === 0) return { kind: "ready" };
+  const [userProvider, environment] = await Promise.all([
+    readCodexUserProvider(path),
+    processes.environment(),
+  ]);
+  if (isCustomProviderReady(userProvider, environment)) return { kind: "ready" };
   console.info("Codex isn't signed in here, or didn't say; the check goes by its link.");
   return { kind: "unsupported" };
 }
@@ -225,43 +484,76 @@ const defaultModel = (models: Record<string, unknown>[], apiKey: boolean) =>
 interface Defaults {
   signedIn: string;
   apiKey: unknown;
+  execCatalog: string;
 }
 
-/**
- * Writes the catalog built from the installed binary into the run's folder, and gives the models
- * Codex could use there with none set: null when the binary gives none IncarnaMind can read.
- */
-async function writeCatalog(
+async function readBundledModels(
   path: string,
   folder: Folder,
   signal: AbortSignal,
-): Promise<Defaults | null> {
+): Promise<Record<string, unknown>[] | null> {
   const printed = await short(path, ["debug", "models", "--bundled"], {
     env: { CODEX_HOME: folder.codexHome },
     cwd: folder.work,
     signal,
   });
   if (printed.kind !== "exited" || printed.code !== 0) return null;
-  let models: Record<string, unknown>[] | null;
   try {
-    models = modelsOf(JSON.parse(printed.stdout));
+    return modelsOf(JSON.parse(printed.stdout));
   } catch {
-    models = null;
+    return null;
   }
-  if (!models) return null;
+}
+
+async function writeCatalog(
+  models: Record<string, unknown>[],
+  folder: Folder,
+  userProvider: CodexUserProvider | null,
+  customProvider: boolean,
+): Promise<Defaults | null> {
+  const baseModels: Record<string, unknown>[] = models.map((model) => ({
+    ...model,
+    ...TOOL_FIELDS,
+  }));
+  const customSlug = userProvider?.model ?? null;
+  if (customSlug !== null && !baseModels.some((each) => each.slug === customSlug)) {
+    const template = baseModels.find((each) => each.visibility === "list") ?? baseModels[0];
+    if (template) {
+      baseModels.push({
+        ...template,
+        slug: customSlug,
+        display_name: customSlug,
+        visibility: "list",
+        supported_in_api: true,
+        ...TOOL_FIELDS,
+      });
+    }
+  }
+  const separateExecCatalog = customProvider || customSlug !== null;
+  const preflightModels = separateExecCatalog
+    ? baseModels.map((model) => ({ ...model, use_responses_lite: true }))
+    : baseModels;
+  const execModels = customProvider
+    ? baseModels.map((model) => ({ ...model, use_responses_lite: false }))
+    : baseModels;
   try {
-    await writeFile(
-      join(folder.root, CATALOG),
-      JSON.stringify({ models: models.map((model) => ({ ...model, ...TOOL_FIELDS })) }),
-      { mode: 0o600 },
-    );
+    await writeFile(join(folder.root, CATALOG), JSON.stringify({ models: preflightModels }), {
+      mode: 0o600,
+    });
+    if (separateExecCatalog) {
+      await writeFile(join(folder.root, EXEC_CATALOG), JSON.stringify({ models: execModels }), {
+        mode: 0o600,
+      });
+    }
   } catch (error) {
     console.info("Could not write the run's model catalog:", errorCode(error));
     return null;
   }
   const signedIn = defaultModel(models, false);
   const apiKey = defaultModel(models, true);
-  return typeof signedIn === "string" ? { signedIn, apiKey } : null;
+  return typeof signedIn === "string"
+    ? { signedIn, apiKey, execCatalog: separateExecCatalog ? EXEC_CATALOG : CATALOG }
+    : null;
 }
 
 /** What a run and its preflight are both given: everything but the subcommand and the prompt. */
@@ -270,6 +562,8 @@ function overrides(
   server: AgentLaunch,
   tools: readonly string[],
   instructions: string,
+  catalogName = CATALOG,
+  providerArgs: readonly string[] = [],
 ): string[] {
   const set = (key: string, value: string) => ["-c", `${key}=${value}`];
   const mcp = `mcp_servers.${SERVER}`;
@@ -300,10 +594,11 @@ function overrides(
     ...set("otel.trace_exporter", toml("none")),
     ...set("sqlite_home", toml(join(folder.root, "sqlite"))),
     ...set("log_dir", toml(join(folder.root, "logs"))),
-    ...set("model_catalog_json", toml(join(folder.root, CATALOG))),
+    ...set("model_catalog_json", toml(join(folder.root, catalogName))),
     // As TOML, a line break is written `\n`: none reaches the command line, which on Windows
     // cmd.exe would cut at it.
     ...set("developer_instructions", toml(instructions)),
+    ...providerArgs,
   ];
 }
 
@@ -350,13 +645,18 @@ async function preflight(
   tools: readonly string[],
   instructions: string,
   defaults: Defaults,
+  userProvider: CodexUserProvider | null,
+  providerOverrides: ProviderOverrides,
   signal: AbortSignal,
 ): Promise<boolean> {
   const expected = [
     ...RESOURCE_TOOLS.map((tool) => `functions.${tool}`),
     ...tools.map((tool) => `mcp__${SERVER}.${tool}`),
   ].sort();
-  const pins = [null, ...(defaults.apiKey === defaults.signedIn ? [] : [defaults.signedIn])];
+  const pins =
+    userProvider?.model !== null && userProvider?.model !== undefined
+      ? [null]
+      : [null, ...(defaults.apiKey === defaults.signedIn ? [] : [defaults.signedIn])];
   const offered = await Promise.all(
     pins.map(async (model) => {
       const printed = await short(
@@ -364,10 +664,14 @@ async function preflight(
         [
           "debug",
           "prompt-input",
-          ...overrides(folder, server, tools, instructions),
+          ...overrides(folder, server, tools, instructions, CATALOG, providerOverrides.args),
           ...(model ? ["-c", `model=${toml(model)}`] : []),
         ],
-        { env: { ...server.env, CODEX_HOME: folder.codexHome }, cwd: folder.work, signal },
+        {
+          env: { ...server.env, ...providerOverrides.env, CODEX_HOME: folder.codexHome },
+          cwd: folder.work,
+          signal,
+        },
       );
       return printed.kind === "exited" && printed.code === 0 ? toolsOffered(printed.stdout) : null;
     }),
@@ -426,7 +730,20 @@ export async function runCodex(run: CodexRun): Promise<CodexEnd> {
   if (folder === null) return { kind: "failed", reason: "unsupported" };
   try {
     run.signal.throwIfAborted();
-    const defaults = await writeCatalog(run.path, folder, run.signal);
+    const models = await readBundledModels(run.path, folder, run.signal);
+    run.signal.throwIfAborted();
+    if (!models) {
+      console.info("Codex gave no model catalog IncarnaMind can read; the check goes by its link.");
+      return { kind: "failed", reason: "unsupported" };
+    }
+    const [userProvider, environment] = await Promise.all([
+      readCodexUserProvider(run.path, run.signal),
+      processes.environment(),
+    ]);
+    run.signal.throwIfAborted();
+    const customProvider = isCustomProviderConfigured(userProvider, environment);
+    const providerOverrides = providerOverridesOf(userProvider);
+    const defaults = await writeCatalog(models, folder, userProvider, customProvider);
     run.signal.throwIfAborted();
     if (!defaults) {
       console.info("Codex gave no model catalog IncarnaMind can read; the check goes by its link.");
@@ -439,11 +756,13 @@ export async function runCodex(run: CodexRun): Promise<CodexEnd> {
       run.tools,
       run.instructions,
       defaults,
+      userProvider,
+      providerOverrides,
       run.signal,
     );
     run.signal.throwIfAborted();
     if (!offered) return { kind: "failed", reason: "unsupported" };
-    return await execute(run, folder);
+    return await execute(run, folder, defaults.execCatalog, providerOverrides);
   } finally {
     await rm(folder.root, { recursive: true, force: true, maxRetries: 3 }).catch((error: unknown) =>
       console.warn("Could not remove the folder of a Codex run:", errorCode(error)),
@@ -451,7 +770,13 @@ export async function runCodex(run: CodexRun): Promise<CodexEnd> {
   }
 }
 
-async function execute(run: CodexRun, folder: Folder): Promise<CodexEnd> {
+async function execute(
+  run: CodexRun,
+  folder: Folder,
+  execCatalog: string,
+  providerOverrides: ProviderOverrides,
+): Promise<CodexEnd> {
+  const childEnv = { ...run.server.env, ...providerOverrides.env };
   const child = await processes
     .spawn(
       run.path,
@@ -465,10 +790,17 @@ async function execute(run: CodexRun, folder: Folder): Promise<CodexEnd> {
         "--skip-git-repo-check",
         "--sandbox",
         "read-only",
-        ...overrides(folder, run.server, run.tools, run.instructions),
+        ...overrides(
+          folder,
+          run.server,
+          run.tools,
+          run.instructions,
+          execCatalog,
+          providerOverrides.args,
+        ),
         "-",
       ],
-      { cwd: folder.work, env: { ...run.server.env }, processGroup: true },
+      { cwd: folder.work, env: childEnv, processGroup: true },
     )
     .catch((error: unknown) => {
       // Gone or unrunnable since its preflight: nothing reached a model.
@@ -535,21 +867,32 @@ async function execute(run: CodexRun, folder: Folder): Promise<CodexEnd> {
             return begun ? { kind: "finished", reply } : undefined;
           case "turn.failed": {
             const cause = String(object(message.error).message ?? notice).slice(0, 300);
-            return begun
-              ? { kind: "failed", reason: "service", cause }
-              : { kind: "failed", reason: "unsupported", cause };
+            if (!begun) return { kind: "failed", reason: "unsupported", cause };
+            const authError =
+              /unauthorized|invalid[_ ]api[_ ]key|authentication failed|not logged in/i.test(cause);
+            return { kind: "failed", reason: authError ? "signed-out" : "service", cause };
           }
           case "item.started":
           case "item.updated":
           case "item.completed":
             break;
-          default:
-            throw new OutsideError(
-              "unreadable",
-              `an event it doesn't know (${String(message.type)})`,
-            );
+          default: {
+            const type = typeof message.type === "string" ? message.type : "";
+            if (type === "" || type.startsWith("item.") || "item" in message) {
+              throw new OutsideError(
+                "unreadable",
+                `an event it doesn't know (${String(message.type)})`,
+              );
+            }
+            return undefined;
+          }
         }
         const item = object(message.item);
+        // Codex's own notice in the stream (including pre-turn model-metadata notices), not an action.
+        if (item.type === "error") {
+          notice = String(item.message ?? "").slice(0, 300);
+          return undefined;
+        }
         if (!begun) throw new OutsideError("unreadable", "an item before its turn started");
         if (item.type === "agent_message") {
           if (message.type === "item.completed" && typeof item.text === "string") {
@@ -560,11 +903,6 @@ async function execute(run: CodexRun, folder: Folder): Promise<CodexEnd> {
         }
         if (item.type === "reasoning") {
           progress?.({ kind: "thinking" });
-          return undefined;
-        }
-        // Codex's own notice in the stream, not an action.
-        if (item.type === "error") {
-          notice = String(item.message ?? "").slice(0, 300);
           return undefined;
         }
         if (!allowed(item)) {
@@ -595,7 +933,7 @@ async function execute(run: CodexRun, folder: Folder): Promise<CodexEnd> {
       console.info(
         "Codex ended before its turn started; the check goes by its link.",
         error instanceof Error ? error.message : "",
-        lastLine(redacted(errors ?? "", run.server.env)).slice(0, MAX_LOGGED_STDERR),
+        lastLine(redacted(errors ?? "", childEnv)).slice(0, MAX_LOGGED_STDERR),
       );
       return { kind: "failed", reason: "unsupported" };
     }

@@ -517,6 +517,12 @@ export type AcpPreparedSealedCheck =
       env: Record<string, string>;
       cwd: string;
       mcpServers: readonly Record<string, unknown>[];
+      /** True (default) to spawn with ONLY `env`; false to merge `env` onto the login-shell environment. */
+      replaceEnv?: boolean;
+      /** When set, `session/new` and every mode update must stay on this exact mode id, else fail closed as `"isolation"`. */
+      expectedMode?: string;
+      /** When true, deletes the ephemeral check session via `session/delete` once `session/prompt` finishes. */
+      deleteSessionAfterPrompt?: boolean;
       clientCapabilities?: Record<string, unknown>;
       cleanup?(): Promise<void>;
     };
@@ -533,6 +539,13 @@ export interface AcpSealedCheckProgram {
     run: AcpSealedCheckRun,
     environment: Readonly<Record<string, string | undefined>>,
   ): Promise<AcpPreparedSealedCheck>;
+  deleteSessions?(
+    path: string,
+    sessions: readonly string[],
+    cwd: string,
+    signal: AbortSignal,
+    notedProcesses?: string,
+  ): Promise<boolean>;
 }
 
 /**
@@ -1597,6 +1610,9 @@ export async function runAcpSealedCheck(
 
   const lifecycle = new AbortController();
   const childGone = new AbortController();
+  let sessionId: string | null = null;
+  let sessionDeleted = false;
+  let deleteTimer: ReturnType<typeof setTimeout> | null = null;
   try {
     let toolsListedAt: number | null = null;
     const toolsReady = run.waitForToolsListed
@@ -1612,7 +1628,7 @@ export async function runAcpSealedCheck(
     const child = await processes.spawn(run.path, [...prepared.args], {
       cwd: prepared.cwd,
       env: prepared.env,
-      replaceEnv: true,
+      replaceEnv: prepared.replaceEnv ?? true,
       processGroup: true,
     });
     const closed = new Promise((resolve) =>
@@ -1624,9 +1640,9 @@ export async function runAcpSealedCheck(
     const tree = wholeTree(child, closed, run.processes);
 
     let rpc: ReturnType<typeof acpWriter<OwnAiEnd>> | null = null;
-    let sessionId: string | null = null;
     let turning = false;
     let waitingForTools = false;
+    let deletingSession = false;
     let reply = "";
     let partText = "";
     let resetPart = false;
@@ -1668,7 +1684,8 @@ export async function runAcpSealedCheck(
         return stray("a permission ask outside this check session");
       }
       const rawTool = object(params.toolCall);
-      if (asks.isDirectOurServer(rawTool, serverName)) {
+      const allowedTool = asks.directOurTool(rawTool, serverName);
+      if (allowedTool !== null && run.tools.includes(allowedTool)) {
         const allow = asks.allowOnce(params);
         if (allow) {
           rpc.respond(id, allow);
@@ -1679,7 +1696,11 @@ export async function runAcpSealedCheck(
       return stray("a permission ask outside IncarnaMind's server");
     };
 
-    const SEALED_PASSIVE_UPDATES = new Set(["available_commands_update", "usage_update"]);
+    const SEALED_PASSIVE_UPDATES = new Set([
+      "available_commands_update",
+      "usage_update",
+      "session_info_update",
+    ]);
 
     const handleSessionUpdate = (params: Record<string, unknown>): OwnAiEnd | undefined => {
       if (sessionId === null) return undefined;
@@ -1710,6 +1731,16 @@ export async function runAcpSealedCheck(
         return undefined;
       }
       if (SEALED_PASSIVE_UPDATES.has(kind)) return undefined;
+      if (
+        prepared.expectedMode !== undefined &&
+        (kind === "current_mode_update" || kind === "config_option_update")
+      ) {
+        const nextMode = explicitModeOf(update);
+        if (nextMode !== "" && nextMode !== prepared.expectedMode) {
+          return stray(`a mode change to ${nextMode}`);
+        }
+        return undefined;
+      }
       if (kind !== "tool_call" && kind !== "tool_call_update") {
         return stray(`an unexpected session update (${kind || "unknown"})`);
       }
@@ -1719,7 +1750,7 @@ export async function runAcpSealedCheck(
       const merged = asks.mergeToolCall(toolCalls.get(callId), update);
       toolCalls.set(callId, merged);
       const directTool = asks.directOurTool(merged, serverName);
-      if (directTool === null) {
+      if (directTool === null || !run.tools.includes(directTool)) {
         return stray(
           `a tool call outside IncarnaMind's server (${text(merged.name) || text(merged.title) || callId})`,
         );
@@ -1777,12 +1808,29 @@ export async function runAcpSealedCheck(
           },
           (message) => {
             turning = false;
-            if (message.error !== undefined) {
-              return { kind: "failed", reason: failureOf(message.error) };
-            }
-            const stopReason = text(object(message.result).stopReason);
-            if (stopReason === "cancelled") return { kind: "failed", reason: "other" };
-            return { kind: "finished", reply: reply.slice(0, run.maxReplyChars) };
+            const result: OwnAiEnd =
+              message.error !== undefined
+                ? { kind: "failed", reason: failureOf(message.error) }
+                : text(object(message.result).stopReason) === "cancelled"
+                  ? { kind: "failed", reason: "other" }
+                  : { kind: "finished", reply: reply.slice(0, run.maxReplyChars) };
+            if (!prepared.deleteSessionAfterPrompt || !rpc) return result;
+            deletingSession = true;
+            deleteTimer = setTimeout(() => {
+              deleteTimer = null;
+              if (deletingSession) failAsync(result);
+            }, DELETE_ON_FAIL_MS);
+            deleteTimer.unref?.();
+            rpc.request("session/delete", { sessionId: openedId }, () => {
+              deletingSession = false;
+              sessionDeleted = true;
+              if (deleteTimer !== null) {
+                clearTimeout(deleteTimer);
+                deleteTimer = null;
+              }
+              return result;
+            });
+            return undefined;
           },
         );
       })();
@@ -1797,7 +1845,7 @@ export async function runAcpSealedCheck(
       counted: () => false,
       stallMs: run.stallMs,
       busy: () => {
-        if (waitingForTools) return true;
+        if (waitingForTools || deletingSession) return true;
         const since = performance.now() - (run.stepMs ?? STEP_MS);
         return [...going.values()].some((at) => at > since);
       },
@@ -1826,9 +1874,16 @@ export async function runAcpSealedCheck(
                   );
                   return { kind: "failed", reason: failureOf(opened.error) };
                 }
-                const id = text(object(opened.result).sessionId);
+                const openedResult = object(opened.result);
+                const id = text(openedResult.sessionId);
                 if (id === "") return { kind: "failed", reason: "other" };
                 sessionId = id;
+                if (prepared.expectedMode !== undefined) {
+                  const activeMode = acpConfigOf(openedResult, "").activeMode;
+                  if (activeMode !== prepared.expectedMode) {
+                    return stray(`an unexpected check mode (${activeMode || "unknown"})`);
+                  }
+                }
                 startPrompt(id);
                 return undefined;
               },
@@ -1859,7 +1914,24 @@ export async function runAcpSealedCheck(
       throw error;
     });
   } finally {
+    if (deleteTimer !== null) clearTimeout(deleteTimer);
     lifecycle.abort();
+    if (
+      prepared.deleteSessionAfterPrompt &&
+      sessionId !== null &&
+      !sessionDeleted &&
+      program.deleteSessions
+    ) {
+      await program
+        .deleteSessions(
+          run.path,
+          [sessionId],
+          prepared.cwd,
+          AbortSignal.timeout(DELETE_ON_FAIL_MS),
+          run.processes,
+        )
+        .catch(() => undefined);
+    }
     await prepared.cleanup?.();
   }
 }
