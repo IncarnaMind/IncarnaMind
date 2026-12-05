@@ -6,7 +6,7 @@
  */
 import { Editor } from "@tiptap/core";
 import { DOMParser } from "linkedom";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import * as Y from "yjs";
 import type { NoteQuestion, NoteStep, NoteTurn, NoteTurnChange } from "../../src/core/api";
 
@@ -2009,13 +2009,13 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       const card0Open = card0?.querySelector(
         '[data-testid="note-column-made-open"]',
       ) as HTMLButtonElement | null;
-      const card0Preview = card0?.querySelector(
-        '[data-testid="note-column-made-preview"]',
+      const card0Main = card0?.querySelector(
+        '[data-testid="note-column-made-main"]',
       ) as HTMLButtonElement | null;
       expect(card0).not.toBeNull();
-      // Preview is NOT offered when aiOutputs has no entry for this turn, while Open stays enabled.
-      expect(card0Preview?.disabled).toBe(true);
-      expect(card0?.getAttribute("data-clickable")).toBeNull();
+      // The card itself can be pressed with no entry in Made by AI for the turn (#4154).
+      expect(card0Main?.disabled).toBe(false);
+      expect(card0?.getAttribute("data-clickable")).toBe("true");
       expect(card0Open?.disabled).toBe(false);
       expect(card0?.querySelector(".note-column-made-title")?.textContent).toBe("Harbour notes");
       expect(card0?.querySelector(".note-column-made-kind")?.textContent).toBe(
@@ -2025,79 +2025,6 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       expect(
         turns[0]?.querySelector('[data-testid="note-column-reply"]')?.contains(card0 ?? null),
       ).toBe(true);
-
-      // Once aiOutputs holds the matching turn version, Preview becomes enabled and opens that version.
-      const { useAiOutputsStore } = await import("../../src/renderer/src/aiOutputsStore");
-      await act(async () => {
-        useAiOutputsStore.setState({
-          items: [
-            {
-              id: `note:${MIND_ID}`,
-              kind: "note",
-              name: "Harbour notes",
-              pairingId: "pairing-1",
-              client: "claude-code",
-              program: "Claude Code",
-              model: null,
-              createdAt: "2026-11-29T10:00:00.000Z",
-              conversation: null,
-              deleted: false,
-              versions: [
-                {
-                  id: "turn:turn-old",
-                  version: 1,
-                  name: "Harbour notes",
-                  createdAt: "2026-11-29T10:00:00.000Z",
-                  pairingId: "pairing-1",
-                  client: "claude-code",
-                  program: "Claude Code",
-                  model: null,
-                  conversation: null,
-                  turnId: "turn-old",
-                  note: {
-                    mindId: MIND_ID,
-                    turnId: "turn-old",
-                    created: false,
-                    changedCount: 2,
-                    waitingCount: 0,
-                    firstBlockId: "b-2",
-                    requests: ["req-old"],
-                    hasSnapshot: false,
-                  },
-                },
-              ],
-              note: {
-                mindId: MIND_ID,
-                turnId: "turn-old",
-                created: false,
-                changedCount: 2,
-                waitingCount: 0,
-                firstBlockId: "b-2",
-                requests: ["req-old"],
-                hasSnapshot: false,
-              },
-            },
-          ],
-          loaded: true,
-          conversationPreview: null,
-        });
-      });
-      const card0Indexed = container.querySelector('[data-testid="note-column-made"]');
-      const card0IndexedPreview = card0Indexed?.querySelector(
-        '[data-testid="note-column-made-preview"]',
-      ) as HTMLButtonElement | null;
-      expect(card0IndexedPreview?.disabled).toBe(false);
-      expect(card0Indexed?.getAttribute("data-clickable")).toBe("true");
-      await act(async () => {
-        card0IndexedPreview?.click();
-      });
-      expect(useAiOutputsStore.getState().conversationPreview).toEqual({
-        outputId: `note:${MIND_ID}`,
-        version: 1,
-      });
-      await act(async () => {
-        useAiOutputsStore.setState({ items: [], loaded: false, conversationPreview: null });
-      });
 
       // Clicking Open on older resolved turn jumps to b-2, NEVER selecting newer turn's proposal on b-3.
       await act(async () => setColumnOpen(true));
@@ -2120,6 +2047,18 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
         flushFrames();
       });
       expect(editor.state.selection.$from.parent.attrs.id).toBe("b-3");
+
+      // Pressing the card does what Open does (#4154).
+      editor.commands.setTextSelection(1);
+      openMind.mockClear();
+      await act(async () => setColumnOpen(true));
+      await act(async () => {
+        card0Main?.click();
+        flushFrames();
+      });
+      expect(useNoteColumns.getState().open).toBe(false);
+      expect(openMind).toHaveBeenCalledWith(MIND_ID);
+      expect(editor.state.selection.$from.parent.attrs.id).toBe("b-2");
 
       // Chinese strings follow docs/agents/zh-CN.md rule 9 (个段落, not 段).
       await act(async () => setLanguage("zh-CN"));
@@ -2468,12 +2407,12 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       });
       await renderTurns([deletedTurn]);
       const deletedCard = container.querySelector('[data-testid="note-column-made"]');
-      const deletedPreview = deletedCard?.querySelector(
-        '[data-testid="note-column-made-preview"]',
+      const deletedMain = deletedCard?.querySelector(
+        '[data-testid="note-column-made-main"]',
       ) as HTMLButtonElement | null;
       expect(deletedCard).not.toBeNull();
       expect(deletedCard?.getAttribute("data-disabled")).toBe("true");
-      expect(deletedPreview?.disabled).toBe(true);
+      expect(deletedMain?.disabled).toBe(true);
       expect(deletedCard?.querySelector(".note-column-made-open")).toBeNull();
     } finally {
       otherDoc.off("update", otherUpdateListener);
@@ -2481,6 +2420,68 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       if (readMindHandle.current === handle) readMindHandle.current = null;
       vi.stubGlobal("requestAnimationFrame", () => 0);
     }
+  });
+
+  // protects=pressing a page's card goes to its tab, as its Open does (#4154); fails_when=the press asks the layout for anything else, or a deleted page can still be pressed
+  test("pressing a page's card opens its tab, and a deleted page's card can't be pressed", async () => {
+    const { useCanvases } = await import("../../src/renderer/src/canvases");
+    const { changeLayout: real } = useAppStore.getState();
+    const { canvases } = useCanvases.getState();
+    onTestFinished(async () => {
+      await act(async () => {
+        useAppStore.setState({ changeLayout: real });
+        useCanvases.setState({ canvases });
+      });
+    });
+    const changeLayout = vi.fn(async () => null);
+    useAppStore.setState({ changeLayout });
+    useCanvases.setState({ canvases: [{ id: "canvas-delays", title: "Delays" }] as never });
+    useNoteTrails.setState({
+      byTurn: {
+        "turn-page": {
+          conversationId: CONV_ID,
+          mindId: MIND_ID,
+          state: "landed",
+          doing: null,
+          steps: [
+            {
+              kind: "call",
+              tool: "publish_canvas",
+              summary: "Delays",
+              done: true,
+              canvasId: "canvas-delays",
+              canvasVersion: 1,
+            },
+          ],
+          model: null,
+          startedAt: "2026-11-29T10:00:00.000Z",
+          endedAt: "2026-11-29T10:00:05.000Z",
+          fresh: false,
+          renewed: false,
+          documentsFound: 0,
+          mode: null,
+          askingSince: null,
+          waitedMs: 0,
+          changed: 0,
+        },
+      },
+    });
+
+    await renderTurns([makeTurn("turn-page", { outcome: "landed", reply: "Published it." })]);
+    const main = () =>
+      container.querySelector(
+        '[data-artifact-kind="canvas"] [data-testid="note-column-made-main"]',
+      ) as HTMLButtonElement | null;
+    await act(async () => main()?.click());
+    expect(changeLayout).toHaveBeenCalledWith({
+      type: "open",
+      item: { kind: "canvas", canvasId: "canvas-delays" },
+      where: { in: "place" },
+    });
+
+    await act(async () => useCanvases.setState({ canvases: [{ id: "another" }] as never }));
+    expect(main()?.disabled).toBe(true);
+    expect(container.querySelector('[data-testid="note-column-made-open"]')).toBeNull();
   });
 
   // protects=turns saved before migration 178 (note_changes '[]') whose step left changes waiting in another Note still show the step's waiting count instead of falling through to "Note"; fails_when=a card with no request ids drops liveWaiting to 0 and renders "Note"

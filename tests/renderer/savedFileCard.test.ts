@@ -4,7 +4,7 @@
  * Show in Finder/folder inside its menu). Only the newest press's problem shows under the card.
  */
 import { DOMParser } from "linkedom";
-import { act, type ComponentType, createElement } from "react";
+import { act, type ComponentProps, type ComponentType, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
@@ -124,6 +124,9 @@ async function mounted(
     openDocument,
     openMind,
     open: () => press("note-column-saved-open"),
+    pressCard: () => press("note-column-saved-main"),
+    cardButton: () =>
+      container.querySelector('[data-testid="note-column-saved-main"]') as HTMLButtonElement | null,
     openMenu,
     show: showFromMenu,
     check: () => press("note-column-saved-check"),
@@ -336,6 +339,106 @@ describe("the card of a file the User's AI saved or handed over", () => {
     expect(card.why()).toBe(why);
     await card.open();
     expect(card.openDocument).toHaveBeenCalledWith({ documentId: "doc-wb" });
+    await card.unmount();
+  });
+
+  // protects=pressing a file's card goes to its tab; a Word file's Open still opens Word, and only a file with no Document yet opens there from its card (#4154); fails_when=a press opens Word for a file that has a tab, or does nothing for one still on disk
+  test("pressing a file's card opens its tab, or does what Open does when it has none", async () => {
+    const openSaved = vi.fn(async () => undefined);
+    const card = await mounted(openSaved, () => Promise.resolve());
+    const file = { path: "/Users/ada/Documents/IncarnaMind/Tides.docx", name: "Tides.docx" };
+    const handed = (documentId: string | null, kind: "pptx" | "docx") => ({
+      fileId: `file-${kind}`,
+      documentId,
+      mindId: null,
+      kind,
+      title: "Tides",
+      version: 1,
+      status: "checked" as const,
+      why: null,
+    });
+    const render = (props: ComponentProps<typeof card.SavedFileCard>) =>
+      act(async () => card.root.render(createElement(card.SavedFileCard, props)));
+    card.useAppStore.setState({
+      documents: [
+        { id: "doc-deck", name: "Tides" },
+        { id: "doc-word", name: "Tides" },
+      ] as never,
+    });
+
+    await render({ handed: handed("doc-deck", "pptx") });
+    await card.pressCard();
+    expect(card.openDocument).toHaveBeenLastCalledWith({ documentId: "doc-deck" });
+
+    card.openDocument.mockClear();
+    await render({ file, handed: handed("doc-word", "docx") });
+    await card.pressCard();
+    expect(card.openDocument).toHaveBeenLastCalledWith({ documentId: "doc-word" });
+    expect(openSaved).not.toHaveBeenCalled();
+    card.openDocument.mockClear();
+    await card.open();
+    expect(openSaved).toHaveBeenCalledWith(file.path);
+    expect(card.openDocument).not.toHaveBeenCalled();
+
+    openSaved.mockClear();
+    await render({ file, handed: handed(null, "docx") });
+    await card.pressCard();
+    expect(openSaved).toHaveBeenCalledWith(file.path);
+    expect(card.openDocument).not.toHaveBeenCalled();
+
+    // Removed from the Library: a deck has nowhere to go, a Word file is still on disk.
+    card.useAppStore.setState({ documents: [] });
+    await render({ handed: handed("doc-deck", "pptx") });
+    expect(card.cardButton()?.disabled).toBe(true);
+    openSaved.mockClear();
+    await render({ file, handed: handed("doc-word", "docx") });
+    await card.pressCard();
+    expect(openSaved).toHaveBeenCalledWith(file.path);
+    expect(card.openDocument).not.toHaveBeenCalled();
+    await card.unmount();
+  });
+
+  // protects=a card goes to the Document Made by AI has for the file now: one read after the step, or a new one made once the User deleted the step's (#4154); fails_when=the card keeps what its step named, which was no Document or a deleted one
+  test.each([
+    ["none yet", null],
+    ["one since deleted", "doc-deleted"],
+  ])("goes to the file's Document of now when its step named %s", async (_, named) => {
+    const card = await mounted(
+      () => Promise.resolve(),
+      () => Promise.resolve(),
+    );
+    const { useAiOutputsStore } = await import("../../src/renderer/src/aiOutputsStore");
+    card.useAppStore.setState({ documents: [{ id: "doc-deck", name: "Tides" }] as never });
+    await act(async () => {
+      useAiOutputsStore.setState({
+        items: [
+          {
+            id: "file:file-deck",
+            deleted: false,
+            versions: [{ version: 1, file: { documentId: "doc-deck", mindId: null } }],
+          },
+        ] as never,
+      });
+    });
+    await act(async () =>
+      card.root.render(
+        createElement(card.SavedFileCard, {
+          handed: {
+            fileId: "file-deck",
+            documentId: named,
+            mindId: null,
+            kind: "pptx",
+            title: "Tides",
+            version: 1,
+            status: "checked",
+            why: null,
+          },
+        }),
+      ),
+    );
+    await card.pressCard();
+    expect(card.openDocument).toHaveBeenCalledWith({ documentId: "doc-deck" });
+    expect(card.why()).toBeNull();
     await card.unmount();
   });
 

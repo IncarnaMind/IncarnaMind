@@ -4,28 +4,19 @@ import type { AiOutput, AiOutputVersion } from "../../core/api";
 import { core } from "./core";
 import { useAppStore } from "./store";
 
-export interface ConversationArtifactPreviewTarget {
-  outputId: string;
-  version: number | null;
-}
-
 interface AiOutputsState {
   items: readonly AiOutput[];
   loaded: boolean;
   failed: boolean;
-  conversationPreview: ConversationArtifactPreviewTarget | null;
   load(options?: { report?: boolean }): Promise<void>;
-  openConversationPreview(outputId: string, version: number | null): void;
-  closeConversationPreview(): void;
 }
 
 let inFlight = 0;
 
-export const useAiOutputsStore = create<AiOutputsState>((set, get) => ({
+export const useAiOutputsStore = create<AiOutputsState>((set) => ({
   items: [],
   loaded: false,
   failed: false,
-  conversationPreview: null,
 
   async load(options) {
     if (typeof core.listAiOutputs !== "function") return;
@@ -38,26 +29,6 @@ export const useAiOutputsStore = create<AiOutputsState>((set, get) => ({
       if (seq !== inFlight) return;
       set({ failed: true });
       if (options?.report) useAppStore.getState().reportError(error);
-    }
-  },
-
-  openConversationPreview(outputId, version) {
-    set({ conversationPreview: { outputId, version } });
-    const state = get();
-    const hasOutput = state.items.some((each) => each.id === outputId);
-    const hasVersion =
-      version === null ||
-      state.items
-        .find((each) => each.id === outputId)
-        ?.versions.some((each) => each.version === version);
-    if (!state.loaded || !hasOutput || !hasVersion) {
-      void state.load();
-    }
-  },
-
-  closeConversationPreview() {
-    if (get().conversationPreview !== null) {
-      set({ conversationPreview: null });
     }
   },
 }));

@@ -14,6 +14,7 @@ import { showNoteChange, useWaitingChanges } from "../../mindChanges";
 import { turnBlocksKey, useNamedChanges } from "../../namedChanges";
 import { type NoteTrail, setColumnOpen } from "../../ownAiInNote";
 import { useAppStore } from "../../store";
+import { openCanvasTab } from "../artifacts/artifact-open";
 import { ArtifactReplyCard } from "./ArtifactReplyCard";
 import { madeKind } from "./madeSteps";
 import { SavedFileCard } from "./SavedFileCard";
@@ -27,7 +28,6 @@ interface NoteCardEntry {
   outputId: string | null;
   version: number | null;
   outputDeleted: boolean;
-  canPreview: boolean;
 }
 
 interface CanvasCardModel {
@@ -36,7 +36,6 @@ interface CanvasCardModel {
   deleted: boolean;
   outputId: string;
   version: number;
-  canPreview: boolean;
 }
 
 interface PersistedFileCardModel {
@@ -235,9 +234,6 @@ export function useTurnArtifactCards({
       });
     }
 
-    const outputById = new Map<string, AiOutput>();
-    for (const item of aiOutputs) outputById.set(item.id, item);
-
     const shownNoteCards: NoteCardEntry[] = (
       finished ? allNoteCards : allNoteCards.filter((each) => each.mindId !== turn.mindId)
     ).map((card) => {
@@ -248,7 +244,6 @@ export function useTurnArtifactCards({
         outputId: persisted?.output.id ?? null,
         version: persisted?.version.version ?? null,
         outputDeleted: Boolean(persisted?.output.deleted),
-        canPreview: Boolean(persisted),
       };
     });
 
@@ -261,7 +256,6 @@ export function useTurnArtifactCards({
       seenCanvases.add(step.canvasId);
       const live = canvases.find((each) => each.id === step.canvasId);
       const persisted = outputByTarget.get(`canvas:${step.canvasId}`);
-      const indexed = persisted?.output ?? outputById.get(`canvas:${step.canvasId}`);
       const versionNumber = persisted?.version.version ?? step.canvasVersion ?? 1;
       canvasCards.push({
         canvasId: step.canvasId,
@@ -269,7 +263,6 @@ export function useTurnArtifactCards({
         deleted: canvases.length > 0 && !live,
         outputId: `canvas:${step.canvasId}`,
         version: versionNumber,
-        canPreview: Boolean(indexed),
       });
     }
     for (const { output, version } of turnOutputs) {
@@ -284,7 +277,6 @@ export function useTurnArtifactCards({
         deleted: output.deleted || (canvases.length > 0 && !live),
         outputId: output.id,
         version: version.version,
-        canPreview: true,
       });
     }
 
@@ -422,7 +414,13 @@ function TurnNoteCard({
     what !== null && version !== null && version > 1
       ? t("noteColumn.made.version", { what, version })
       : what;
-  const disabled = deleted || !mindId;
+  const open =
+    !deleted && mindId
+      ? () => {
+          if (inPanel) setColumnOpen(false);
+          showNoteChange(mindId, { requests: card.requests, blockIds, defer: inPanel });
+        }
+      : undefined;
 
   return (
     <ArtifactReplyCard
@@ -432,23 +430,15 @@ function TurnNoteCard({
       subtitle={subtitle}
       outputId={outputId}
       version={version}
-      disabled={disabled}
+      disabled={!open}
       extraData={{ "data-mind-id": mindId }}
-      onPreview={
-        !disabled && entry.canPreview && outputId
-          ? () => useAiOutputsStore.getState().openConversationPreview(outputId, version)
-          : undefined
-      }
+      onPress={open}
       actions={
-        !disabled && mindId ? (
+        open ? (
           <button
             type="button"
             data-testid="note-column-made-open"
-            onClick={() => {
-              useAiOutputsStore.getState().closeConversationPreview();
-              if (inPanel) setColumnOpen(false);
-              showNoteChange(mindId, { requests: card.requests, blockIds, defer: inPanel });
-            }}
+            onClick={open}
             className="note-column-made-open"
           >
             {t("noteColumn.made.open")}
@@ -525,6 +515,12 @@ export function TurnArtifactCards({
           card.version > 1
             ? t("noteColumn.made.version", { what: baseWhat, version: card.version })
             : baseWhat;
+        const open = card.deleted
+          ? undefined
+          : () => {
+              if (inPanel) setColumnOpen(false);
+              openCanvasTab(card.canvasId);
+            };
         return (
           <ArtifactReplyCard
             key={`canvas:${card.canvasId}`}
@@ -534,33 +530,15 @@ export function TurnArtifactCards({
             subtitle={subtitle}
             outputId={card.outputId}
             version={card.version}
-            disabled={card.deleted}
+            disabled={!open}
             extraData={{ "data-canvas-id": card.canvasId }}
-            onPreview={
-              !card.deleted && card.canPreview
-                ? () =>
-                    useAiOutputsStore
-                      .getState()
-                      .openConversationPreview(card.outputId, card.version)
-                : undefined
-            }
+            onPress={open}
             actions={
-              !card.deleted ? (
+              open ? (
                 <button
                   type="button"
                   data-testid="note-column-made-open"
-                  onClick={() => {
-                    useAiOutputsStore.getState().closeConversationPreview();
-                    if (inPanel) setColumnOpen(false);
-                    void useAppStore
-                      .getState()
-                      .changeLayout({
-                        type: "open",
-                        item: { kind: "canvas", canvasId: card.canvasId },
-                        where: { in: "place" },
-                      })
-                      .catch(useAppStore.getState().reportError);
-                  }}
+                  onClick={open}
                   className="note-column-made-open"
                 >
                   {t("noteColumn.made.open")}

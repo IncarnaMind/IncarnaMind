@@ -33,9 +33,9 @@ const showNamedFileLabelKey = (platform: string) =>
 
 /**
  * A file the AI saved in the Output location (#3751) or handed over to the Library (#3653):
- * uses the shared `ArtifactReplyCard` shell so clicking previews beside the conversation at that
- * version, while every file card offers the same actions in the same order: Open, quiet Check
- * when the file has text not yet checked, and Show in folder inside its menu.
+ * uses the shared `ArtifactReplyCard` shell, and every file card offers the same actions in the
+ * same order: Open, quiet Check when the file has text not yet checked, and Show in folder inside
+ * its menu.
  */
 export function SavedFileCard(props: SavedFileCardProps) {
   const t = useT();
@@ -45,7 +45,6 @@ export function SavedFileCard(props: SavedFileCardProps) {
   const isWord = props.file !== undefined || props.persisted?.output.kind === "word";
   const kind = props.handed?.kind ?? persistedFile?.fileKind ?? "docx";
   const savedPath = props.file?.path ?? persistedFile?.savedPath ?? null;
-  const documentId = props.handed?.documentId ?? persistedFile?.documentId ?? null;
   const fileId = props.handed?.fileId ?? persistedFile?.fileId ?? null;
   const version =
     props.version ?? props.persisted?.version.version ?? props.handed?.version ?? null;
@@ -54,9 +53,6 @@ export function SavedFileCard(props: SavedFileCardProps) {
     props.persisted?.output.id ??
     (fileId ? `${isWord ? "word" : "file"}:${fileId}` : null);
 
-  const liveDocument = useAppStore((state) =>
-    documentId ? state.documents.find((each) => each.id === documentId) : undefined,
-  );
   const liveOutput = useAiOutputsStore((state) =>
     resolvedOutputId ? (state.items.find((each) => each.id === resolvedOutputId) ?? null) : null,
   );
@@ -68,7 +64,13 @@ export function SavedFileCard(props: SavedFileCardProps) {
         : liveOutput.versions.at(-1);
     return matched?.file ?? liveOutput.file ?? null;
   })();
-  const canPreview = Boolean(resolvedOutputId && (props.persisted || liveOutput));
+  // Made by AI first: a file handed over again after its Document was deleted has a new one, while
+  // an older step still names the deleted one (#4154).
+  const documentId =
+    liveFileVersion?.documentId ?? props.handed?.documentId ?? persistedFile?.documentId ?? null;
+  const liveDocument = useAppStore((state) =>
+    documentId ? state.documents.find((each) => each.id === documentId) : undefined,
+  );
   const checkMindId =
     props.handed?.mindId ?? persistedFile?.mindId ?? liveFileVersion?.mindId ?? null;
   const liveMind = useAppStore((state) =>
@@ -107,8 +109,25 @@ export function SavedFileCard(props: SavedFileCardProps) {
         : persistedFile !== null
           ? persistedFile.needsCheck
           : false);
-  const canOpen = (isWord && savedPath !== null) || (!deleted && documentId !== null);
   const canShow = savedPath !== null || (!deleted && documentId !== null);
+
+  const openInTab =
+    !deleted && documentId !== null && liveDocument !== undefined
+      ? () => {
+          if (props.inPanel) setColumnOpen(false);
+          void useAppStore
+            .getState()
+            .openDocument({ documentId })
+            .catch(useAppStore.getState().reportError);
+        }
+      : undefined;
+  const openInWord =
+    isWord && savedPath !== null
+      ? () => run(() => files.openSavedFile(savedPath), "export.failed.open")
+      : undefined;
+  // Open on a Word file means Word; the card itself stays in IncarnaMind when it has a tab (#4154).
+  const open = openInWord ?? openInTab;
+  const press = openInTab ?? openInWord;
 
   return (
     <ArtifactReplyCard
@@ -120,33 +139,17 @@ export function SavedFileCard(props: SavedFileCardProps) {
       subtitleTestId="note-column-saved-kind"
       outputId={resolvedOutputId}
       version={version}
-      disabled={deleted && !canPreview}
-      onPreview={
-        canPreview && resolvedOutputId
-          ? () => useAiOutputsStore.getState().openConversationPreview(resolvedOutputId, version)
-          : undefined
-      }
+      disabled={deleted && !press}
+      onPress={press}
       extraData={{ "data-handed-file": fileId ?? undefined }}
       actions={
         <>
-          {canOpen && (
+          {open && (
             <button
               type="button"
               data-testid="note-column-saved-open"
               aria-label={t("noteColumn.saved.openLabel", { title })}
-              onClick={() => {
-                useAiOutputsStore.getState().closeConversationPreview();
-                if (isWord && savedPath !== null) {
-                  run(() => files.openSavedFile(savedPath), "export.failed.open");
-                  return;
-                }
-                if (!documentId) return;
-                if (props.inPanel) setColumnOpen(false);
-                void useAppStore
-                  .getState()
-                  .openDocument({ documentId })
-                  .catch(useAppStore.getState().reportError);
-              }}
+              onClick={open}
               className="note-column-made-open"
             >
               {t("export.open")}
@@ -158,7 +161,6 @@ export function SavedFileCard(props: SavedFileCardProps) {
               data-testid="note-column-saved-check"
               aria-label={t("noteColumn.saved.checkLabel", { title })}
               onClick={() => {
-                useAiOutputsStore.getState().closeConversationPreview();
                 if (props.inPanel) setColumnOpen(false);
                 useAppStore.getState().openMind(checkMindId);
               }}
