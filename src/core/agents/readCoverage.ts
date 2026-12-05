@@ -686,7 +686,10 @@ function parseHandedFile(raw: unknown): AgentHandedFileInfo | undefined {
 export function persistedStepsOf(steps: readonly NoteStep[]): NoteStep[] {
   const out: NoteStep[] = [];
   for (const step of steps) {
-    if (step.kind === "said" || step.kind === "reasoning" || step.stopped) continue;
+    if (step.kind === "said" || step.kind === "reasoning") continue;
+    // A program's own step that Stop cut off may have done its work, so it stays; one known only by
+    // a title may never have run.
+    if (step.stopped && (step.kind === "call" || step.action.kind === "other")) continue;
     if (step.kind === "own") {
       const size = parseActionSize(step.action.size);
       const by = step.by !== undefined && OWN_ANSWERED.has(step.by) ? step.by : undefined;
@@ -704,10 +707,7 @@ export function persistedStepsOf(steps: readonly NoteStep[]): NoteStep[] {
     }
     const readBatch = parseReadBatch(step.readBatch);
     const handed = parseHandedFile(step.handed);
-    const documentIds =
-      step.documentIds && step.documentIds.length > 0
-        ? step.documentIds.filter((id) => typeof id === "string")
-        : undefined;
+    const documentIds = step.documentIds?.filter((id) => typeof id === "string");
     out.push({
       kind: "call",
       tool: step.tool,

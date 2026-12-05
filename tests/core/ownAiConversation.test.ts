@@ -2221,6 +2221,38 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     },
   );
 
+  // protects=a command still running at Stop stays in the saved conversation, a call known only by its title doesn't; fails_when=reopening the Note no longer says a command ran, or says a tool was used that may never have run
+  it("keeps a command that Stop cut off in the saved conversation", async () => {
+    const release = Promise.withResolvers<void>();
+    const run = runner(async (_agent, request) => {
+      request.progress?.({
+        kind: "own",
+        id: "command",
+        action: { kind: "command", value: "sleep 60" },
+        state: "going",
+      });
+      request.progress?.({
+        kind: "own",
+        id: "title",
+        action: { kind: "other", value: "Bash" },
+        state: "going",
+        preview: true,
+      });
+      await release.promise;
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, turns, ended } = await written(run.adapter);
+    await core.askInNote({ mindId, words: "Count the crossings" });
+    await expect.poll(() => turns.at(-1)?.steps.length).toBe(2);
+    const conversationId = turns.at(-1)?.conversationId ?? "";
+    await core.stopInNote(conversationId);
+    release.resolve();
+    expect((await ended())?.state).toBe("stopped");
+    await expect
+      .poll(async () => (await core.noteConversation(conversationId))[0]?.steps)
+      .toEqual([{ kind: "own", action: { kind: "command", value: "" } }]);
+  });
+
   // protects=live previews stay in the open Note without saving their contents; fails_when=the stored steps contain reasoning or a transient field
   it("stores only the allowed display fields from a finished Note conversation", async () => {
     const reasoning = "Private reasoning for the current turn.";
