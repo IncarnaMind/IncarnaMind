@@ -1909,12 +1909,19 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let sessionStartTurnId: string | null = unbegun ? turnId : null;
     const finalizeReading = (
       of: Taken,
+      writingNow = false,
     ): { reading: NoteTurnReading | null; readVersions: ReadVersion[] } => {
       if (!options.liveDocuments) return { reading: null, readVersions: [] };
       const appScope = options.askScope ? options.askScope(pairing.id, mindId, of.scope) : null;
       const earlier = of.compacted
         ? undefined
         : earlierReadingOf(conversation.id, of.turnId, sessionStartTurnId);
+      const wroteNote =
+        writingNow ||
+        of.wroteNote ||
+        of.applied.length > 0 ||
+        of.waiting.size > 0 ||
+        of.made.length > 0;
       return of.tracker.finalize({
         appScope,
         resolveFolderDocuments: (folderIds) =>
@@ -1925,6 +1932,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             unreadable: new Map(),
           },
         earlier,
+        wroteNote,
       });
     };
     const workedMsOf = (of: Taken): number => {
@@ -1944,7 +1952,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       };
     };
     const coverageStatusOf = (of: Taken): { read: number; total: number } | null => {
-      const { reading } = finalizeReading(of);
+      const { reading } = finalizeReading(of, true);
       if (!reading || reading.kind === "open" || reading.total === null || reading.total <= 0) {
         return null;
       }
@@ -3168,6 +3176,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               onOutputTruncated: () => {
                 fallbackPartBound.add(conversation.id);
                 grant.setProgramVersion?.(null);
+                current?.tracker.markOutputTruncated();
               },
               conversation: { key: conversation.id, sessionId: sid, resume },
               ...(turn.model !== undefined && { model: turn.model }),

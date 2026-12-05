@@ -3330,6 +3330,58 @@ export function createAgentAccess(
   };
   const fitResult = <R extends object>(result: R, largest: ResultBound = bound): R =>
     ensureResultFits(result, largest, describeCut);
+
+  /**
+   * Reconciles `done.reads` against `bounded` when `fitResult` cut `done.result` before delivery
+   * (#3977): Documents dropped completely are omitted and clipped Documents are marked incomplete.
+   */
+  const clippedRead = (read: RunCallRead): RunCallRead => {
+    const { whole: _whole, parts: _parts, codeSheets, ...rest } = read;
+    return {
+      ...rest,
+      ...(codeSheets && { codeSheets: { ...codeSheets, wholeSheet: false } }),
+    };
+  };
+
+  const deliveredReads = (
+    reads: readonly RunCallRead[] | undefined,
+    original: unknown,
+    bounded: unknown,
+  ): readonly RunCallRead[] | undefined => {
+    if (!reads || reads.length === 0 || bounded === original) return reads;
+    const origRec = isRecord(original) ? original : {};
+    const boundRec = isRecord(bounded) ? bounded : {};
+    if (Array.isArray(origRec.documents)) {
+      const boundDocs = Array.isArray(boundRec.documents) ? boundRec.documents : [];
+      const origById = new Map<string, unknown>();
+      for (const doc of origRec.documents) {
+        if (isRecord(doc) && typeof doc.documentId === "string") origById.set(doc.documentId, doc);
+      }
+      const boundById = new Map<string, Record<string, unknown>>();
+      for (const doc of boundDocs) {
+        if (isRecord(doc) && typeof doc.documentId === "string") boundById.set(doc.documentId, doc);
+      }
+      return reads.flatMap((read) => {
+        const kept = boundById.get(read.documentId);
+        if (!kept) return [];
+        const hasText = typeof kept.text === "string" && kept.text.length > 0;
+        const hasPassages = Array.isArray(kept.passages) && kept.passages.length > 0;
+        if (!hasText && !hasPassages) return [];
+        const orig = origById.get(read.documentId);
+        if (orig !== undefined && JSON.stringify(kept) === JSON.stringify(orig)) return [read];
+        return [clippedRead(read)];
+      });
+    }
+    if (Array.isArray(origRec.passages)) {
+      if (!Array.isArray(boundRec.passages) || boundRec.passages.length === 0) return [];
+      return reads.map(clippedRead);
+    }
+    if (Array.isArray(origRec.slides)) {
+      if (!Array.isArray(boundRec.slides) || boundRec.slides.length === 0) return [];
+      return reads.map(clippedRead);
+    }
+    return reads.map(clippedRead);
+  };
   // These three return full raw citations from their helper and apply `tellCitations` + `fitResult` outside `call`.
   const RAW_BEFORE_TELL: ReadonlySet<AgentToolName> = new Set([
     "save_as_word",
@@ -3567,7 +3619,7 @@ export function createAgentAccess(
         done.handed,
         done.readBatch,
         done.nothingLeft,
-        done.reads,
+        deliveredReads(done.reads, done.result, bounded),
         done.declared,
         done.touchedDocuments,
         done.changeRequest,
@@ -4306,6 +4358,7 @@ export function createAgentAccess(
         contentHash: contentHash ?? "",
         totalParts,
         parts: readParts,
+        ...(notRead !== null && { incomplete: true }),
       },
     };
   };
@@ -5126,6 +5179,7 @@ export function createAgentAccess(
     const addedSinceIds = narrowTo !== undefined ? [] : readIds.filter((id) => !planned.has(id));
     const since = narrowTo !== undefined ? {} : sinceOf(addedSinceIds, using.listed);
     const partials = partialFor(read.map((each) => each.documentId));
+    const partialIds = new Set(partials.map((each) => each.id));
     const notRead = notReadSummary(partials);
     const goneDocIds = [
       ...new Set(segments.map((each) => each.documentId).filter((id) => !present.has(id))),
@@ -5217,6 +5271,7 @@ export function createAgentAccess(
             documentId: each.documentId,
             contentHash: entries[0]?.passage.contentHash ?? "",
             totalParts,
+            ...(partialIds.has(each.documentId) && { incomplete: true }),
             parts: entries.map(({ passage, window, requiredStart }) => ({
               position: passage.position,
               start: window.start,
@@ -10152,6 +10207,7 @@ export function createAgentAccess(
                 documentId,
                 contentHash: first.contentHash,
                 totalParts: next === null ? (inRange.at(-1)?.position ?? 0) + 1 : to + 1 + rest,
+                ...(notRead !== null && { incomplete: true }),
                 parts: inRange.map((each) => ({
                   position: each.position,
                   start: 0,

@@ -569,6 +569,7 @@ export function createDeckEditTools(context: DeckEditToolContext) {
                 contentHash: doc.contentHash,
                 totalParts: structure.slideCount,
                 ...(deliveredSlides.length === structure.slideCount && { whole: true }),
+                ...(shapeTruncated && { incomplete: true }),
                 parts: deliveredSlides,
               }
             : undefined;

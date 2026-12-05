@@ -6,9 +6,10 @@
 
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { Core } from "../../src/core";
 import type { OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
+import * as resultBound from "../../src/core/agents/resultBound";
 import { createFakeAnalysisRuntime, type FakeAnswer } from "../../src/core/analysis/fake";
 import {
   type AgentLaunch,
@@ -557,6 +558,500 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
         state: "read",
         via: "code",
       });
+    } finally {
+      await ctx.core.close();
+    }
+  });
+
+  // protects=own_ai_turns.steps persists only an allowlist of display fields (never transient said text, file paths, write bodies, diffs, command values, or raw Tool inputs); fails_when=private paths, write bodies, command values, raw Tool inputs, or said text leak into own_ai_turns.steps
+  it("persists only allowlisted display fields in own_ai_turns.steps, never private paths, write bodies, command values, raw Tool inputs, or said text", async () => {
+    const privatePath = "/Users/private/secrets/tax-2026.txt";
+    const privateChangePath = "/Users/private/secrets/ledger.csv";
+    const privateWriteBody = "SECRET_WRITE_BODY_9941_PRIVATE";
+    const privateDiff = "- old balance\n+ SECRET_DIFF_LINE_4412";
+    const privateCommand = "cat /Users/private/secrets/id_rsa";
+    const privateFolder = "/Users/private/secrets";
+    const privateReason = "SECRET_COMMAND_REASON_1182";
+    const privateToolName = "secret_internal_tool";
+    const privateServer = "private-mcp-server";
+    const privateToolInput = "RAW_TOOL_INPUT_TOKEN_7731";
+    const transientSaid = "TRANSIENT_SAID_REPLY_TEXT_5520";
+
+    const ctx = await setupFolder(
+      async (agent, request) => {
+        request.progress?.({ kind: "said", text: transientSaid });
+        request.progress?.({
+          kind: "own",
+          id: "own-write",
+          action: {
+            kind: "write",
+            value: privatePath,
+            content: privateWriteBody,
+            size: { kind: "new", count: 4 },
+          },
+          state: "done",
+        });
+        request.progress?.({
+          kind: "own",
+          id: "own-change",
+          action: {
+            kind: "change",
+            value: privateChangePath,
+            change: privateDiff,
+            size: { kind: "changes", count: 2 },
+          },
+          state: "done",
+        });
+        request.progress?.({
+          kind: "own",
+          id: "own-command",
+          action: {
+            kind: "command",
+            value: privateCommand,
+            description: "Check totals",
+            folder: privateFolder,
+            reason: privateReason,
+          },
+          state: "done",
+        });
+        request.progress?.({
+          kind: "own",
+          id: "own-tool",
+          action: {
+            kind: "tool",
+            value: privateToolName,
+            server: privateServer,
+            input: [{ name: "token", value: privateToolInput }],
+          },
+          state: "done",
+        });
+        await readWholeDocument(agent, ctx.docIds[0] ?? "");
+        return { kind: "finished", reply: "Done." };
+      },
+      {
+        docs: [{ name: "brief.md", content: "Harbour brief for Q4." }],
+      },
+    );
+
+    const start = await ctx.core.askInNote({
+      mindId: ctx.mind.id,
+      words: "review brief and check files",
+      pairingId: ctx.pairing.id,
+    });
+    const ended = await waitTurnEnded(ctx.core, start, ctx.events);
+    expect(ended.state).toBe("landed");
+    if (start.kind !== "started") throw new Error("Expected started");
+    const convId = start.conversationId;
+    await ctx.core.close();
+
+    const rows = queryDatabase<{ steps: string; worked_ms: number | null }>(
+      ctx.dataDir,
+      "SELECT steps, worked_ms FROM own_ai_turns WHERE conversation_id = ?",
+      [convId],
+    );
+    expect(rows).toHaveLength(1);
+    const rawSteps = rows[0]?.steps ?? "";
+    expect(typeof rows[0]?.worked_ms).toBe("number");
+    for (const secret of [
+      privatePath,
+      privateChangePath,
+      privateWriteBody,
+      privateDiff,
+      privateCommand,
+      privateFolder,
+      privateReason,
+      privateToolName,
+      privateServer,
+      privateToolInput,
+      transientSaid,
+    ]) {
+      expect(rawSteps).not.toContain(secret);
+    }
+
+    const reopened = startCore(ctx.dataDir, {
+      ownAi: makeRunner(async () => ({ kind: "finished", reply: "ok" })).adapter,
+      agents: await agentsAdapter(ctx.dataDir),
+    });
+    try {
+      const turns = await reopened.noteConversation(convId);
+      const steps = turns[0]?.steps ?? [];
+      expect(steps.some((step) => step.kind === "said")).toBe(false);
+      const cmdStep = steps.find(
+        (step): step is Extract<typeof step, { kind: "own" }> =>
+          step.kind === "own" && step.action.kind === "command",
+      );
+      expect(cmdStep?.action).toEqual({
+        kind: "command",
+        value: "",
+        description: "Check totals",
+      });
+      const writeStep = steps.find(
+        (step): step is Extract<typeof step, { kind: "own" }> =>
+          step.kind === "own" && step.action.kind === "write",
+      );
+      expect(writeStep?.action).toEqual({
+        kind: "write",
+        value: "",
+        size: { kind: "new", count: 4 },
+      });
+      expect(steps.some((step) => step.kind === "call" && step.tool === "read_passages")).toBe(
+        true,
+      );
+    } finally {
+      await reopened.close();
+    }
+  });
+
+  // protects=Documents whose read Tool reports undecoded/unread text (notRead) never count as read in full in single-Document, multi-Document, or passageId reads; fails_when=a Document with notRead is reported as read in full
+  it("never counts a Document with undecoded text (notRead) as read in full", async () => {
+    const damagedBytes = new Uint8Array(
+      new TextEncoder().encode("第一季度港口费用为一百二十万元。\nSpring tides happen.\n"),
+    );
+    damagedBytes[damagedBytes.findIndex((byte) => byte >= 0xe0)] = 0xff;
+
+    let damagedPassageId = "";
+    const seenNotRead: { single?: string; multi?: string; byPassage?: string } = {};
+    const ctx = await setupFolder(
+      async (agent, request) => {
+        if (request.prompt.includes("single reads")) {
+          await readWholeDocument(agent, ctx.docIds[0] ?? "");
+          const damagedRes = structured<{
+            next: string | null;
+            notRead?: string;
+            passages: { passageId: string }[];
+          }>(
+            await agent.callTool({
+              name: "read_passages",
+              arguments: { documentId: ctx.docIds[1] ?? "" },
+            }),
+          );
+          expect(damagedRes.next).toBeNull();
+          seenNotRead.single = damagedRes.notRead;
+          damagedPassageId = damagedRes.passages[0]?.passageId ?? "";
+          return { kind: "finished", reply: "Read both individually." };
+        }
+        if (request.prompt.includes("multi read")) {
+          const batch = structured<{ parts: number; notRead?: string }>(
+            await agent.callTool({
+              name: "read_passages",
+              arguments: { folderId: ctx.folder.id, part: 1 },
+            }),
+          );
+          expect(batch.parts).toBe(1);
+          seenNotRead.multi = batch.notRead;
+          return { kind: "finished", reply: "Read Folder part 1." };
+        }
+        const byPassage = structured<{ next: string | null; notRead?: string }>(
+          await agent.callTool({
+            name: "read_passages",
+            arguments: { passageId: damagedPassageId },
+          }),
+        );
+        expect(byPassage.next).toBeNull();
+        seenNotRead.byPassage = byPassage.notRead;
+        return { kind: "finished", reply: "Read by passageId." };
+      },
+      {
+        docs: [
+          { name: "clean.md", content: "Clean harbour schedule for Q1." },
+          { name: "damaged.txt", content: Buffer.from(damagedBytes) },
+        ],
+      },
+    );
+
+    try {
+      const s1 = await ctx.core.askInNote({
+        mindId: ctx.mind.id,
+        words: "single reads across folder",
+        pairingId: ctx.pairing.id,
+      });
+      const e1 = await waitTurnEnded(ctx.core, s1, ctx.events);
+      expect(seenNotRead.single).toBeTruthy();
+      expect(e1.reading).toMatchObject({
+        kind: "scope",
+        total: 2,
+        read: 1,
+        partial: 1,
+        untouched: 0,
+      });
+      expect(e1.reading?.documents).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ name: "clean", state: "read" }),
+          expect.objectContaining({ name: "damaged", state: "partial" }),
+        ]),
+      );
+
+      const s2 = await ctx.core.askInNote({
+        mindId: ctx.mind.id,
+        words: "multi read of folder",
+        pairingId: ctx.pairing.id,
+        conversationId: null,
+      });
+      const e2 = await waitTurnEnded(ctx.core, s2, ctx.events);
+      expect(seenNotRead.multi).toBeTruthy();
+      expect(e2.reading).toMatchObject({
+        kind: "scope",
+        total: 2,
+        read: 1,
+        partial: 1,
+        untouched: 0,
+      });
+      expect(e2.reading?.documents.find((d) => d.name === "damaged")?.state).toBe("partial");
+
+      const s3 = await ctx.core.askInNote({
+        mindId: ctx.mind.id,
+        words: "passage read of damaged",
+        pairingId: ctx.pairing.id,
+        conversationId: null,
+      });
+      const e3 = await waitTurnEnded(ctx.core, s3, ctx.events);
+      expect(seenNotRead.byPassage).toBeTruthy();
+      expect(e3.reading).toMatchObject({
+        kind: "scope",
+        total: 2,
+        read: 0,
+        partial: 1,
+        untouched: 1,
+      });
+      expect(e3.reading?.documents.find((d) => d.name === "damaged")?.state).toBe("partial");
+    } finally {
+      await ctx.core.close();
+    }
+  });
+
+  // protects=Documents whose read Tool result was truncated by the runner (onOutputTruncated) or cut by fitResult never count as read in full until cleanly re-read; fails_when=a truncated Tool result counts as a full read or persists as readEarlier
+  it("never counts a runner-truncated (onOutputTruncated) or fitResult-cut Tool result as read in full", async () => {
+    let longPassageId = "";
+    const ctx = await setupFolder(
+      async (agent, request) => {
+        if (request.prompt.includes("runner cuts output")) {
+          const read = structured<{ next: string | null; passages: { passageId: string }[] }>(
+            await agent.callTool({
+              name: "read_passages",
+              arguments: { documentId: ctx.docIds[0] ?? "" },
+            }),
+          );
+          expect(read.next).toBeNull();
+          longPassageId = read.passages[0]?.passageId ?? "";
+          request.onOutputTruncated?.();
+          return { kind: "finished", reply: "Attempted read." };
+        }
+        if (request.prompt.includes("read second cleanly")) {
+          await readWholeDocument(agent, ctx.docIds[1] ?? "");
+          return { kind: "finished", reply: "Read berths." };
+        }
+        if (request.prompt.includes("re-read first cleanly")) {
+          await readWholeDocument(agent, ctx.docIds[0] ?? "");
+          return { kind: "finished", reply: "Re-read harbour cleanly." };
+        }
+        // fitResult-cut path: read_passages by passageId fits DEFAULT_RESULT_BOUND (32 KB)
+        // internally, then fitResult cuts it against the tighter bound from resultBoundFor.
+        const cutRes = structured<{ shortened?: string; passages: unknown[] }>(
+          await agent.callTool({
+            name: "read_passages",
+            arguments: { passageId: longPassageId, before: 2, after: 10 },
+          }),
+        );
+        expect(cutRes.shortened).toBeTruthy();
+        return { kind: "finished", reply: "Got shortened passage result." };
+      },
+      {
+        docs: [
+          { name: "harbour.md", content: longParagraphs("Harbour log", 5) },
+          { name: "berths.md", content: "Berth 4 holds vessels up to 140 metres." },
+        ],
+      },
+    );
+
+    try {
+      const s1 = await ctx.core.askInNote({
+        mindId: ctx.mind.id,
+        words: "runner cuts output",
+        pairingId: ctx.pairing.id,
+      });
+      const e1 = await waitTurnEnded(ctx.core, s1, ctx.events);
+      expect(e1.reading).toMatchObject({
+        kind: "scope",
+        total: 2,
+        read: 0,
+        partial: 1,
+        untouched: 1,
+      });
+      expect(e1.reading?.documents.find((d) => d.name === "harbour")?.state).toBe("partial");
+      expect(hasUnreadDocuments(e1.reading)).toBe(true);
+
+      if (s1.kind !== "started") throw new Error("Expected started");
+      const convId = s1.conversationId;
+
+      // Turn 2 reads berths cleanly: harbour must NOT be remembered as readEarlier from the truncated turn.
+      const s2 = await ctx.core.askInNote({
+        mindId: ctx.mind.id,
+        conversationId: convId,
+        words: "read second cleanly",
+        pairingId: ctx.pairing.id,
+      });
+      const e2 = await waitTurnEnded(ctx.core, s2, ctx.events);
+      expect(e2.reading).toMatchObject({
+        total: 2,
+        read: 1,
+        readThisTurn: 1,
+        readEarlier: 0,
+        untouched: 1,
+      });
+
+      // Turn 3 re-reads harbour without truncation -> now reaches 2 of 2 read!
+      const s3 = await ctx.core.askInNote({
+        mindId: ctx.mind.id,
+        conversationId: convId,
+        words: "re-read first cleanly",
+        pairingId: ctx.pairing.id,
+      });
+      const e3 = await waitTurnEnded(ctx.core, s3, ctx.events);
+      expect(e3.reading).toMatchObject({
+        total: 2,
+        read: 2,
+        readThisTurn: 1,
+        readEarlier: 1,
+        partial: 0,
+        untouched: 0,
+      });
+
+      // Fresh conversation: fitResult cuts the read_passages(passageId) payload against a tighter bound -> partial, NOT read.
+      const boundSpy = vi
+        .spyOn(resultBound, "resultBoundFor")
+        .mockReturnValue({ tokens: 400, bytes: 1_500 });
+      try {
+        const s4 = await ctx.core.askInNote({
+          mindId: ctx.mind.id,
+          words: "fitResult cuts passage payload",
+          pairingId: ctx.pairing.id,
+          conversationId: null,
+        });
+        const e4 = await waitTurnEnded(ctx.core, s4, ctx.events);
+        expect(e4.reading).toMatchObject({
+          kind: "scope",
+          total: 2,
+          read: 0,
+          partial: 1,
+          untouched: 1,
+        });
+        expect(e4.reading?.documents.find((d) => d.name === "harbour")?.state).toBe("partial");
+      } finally {
+        boundSpy.mockRestore();
+      }
+    } finally {
+      await ctx.core.close();
+    }
+  });
+
+  // protects=writing a Note (propose_changes or create_mind) in a known Document scope without calling any Document Tool still returns unreadDocuments and settles a reading summary, while a non-writing chat reply with no Document Tools leaves reading unset; fails_when=a zero-read write omits unreadDocuments or reading summary
+  it("warns with unreadDocuments and reports reading summary when a write in a known scope reads nothing", async () => {
+    const captured: {
+      proposeResult?: { unreadDocuments?: string };
+      createResult?: { unreadDocuments?: string };
+    } = {};
+    const ctx = await setupFolder(
+      async (agent, request) => {
+        if (request.prompt.includes("write via propose")) {
+          const noteRead = structured<{ version: string }>(
+            await agent.callTool({
+              name: "read_mind",
+              arguments: { mindId: ctx.mind.id, named: true },
+            }),
+          );
+          captured.proposeResult = structured<{ unreadDocuments?: string }>(
+            await agent.callTool({
+              name: "propose_changes",
+              arguments: {
+                mindId: ctx.mind.id,
+                version: noteRead.version,
+                changes: [{ paragraph: "¶0+", text: "Written without reading any Document." }],
+              },
+            }),
+          );
+          return { kind: "finished", reply: "Proposed a paragraph." };
+        }
+        if (request.prompt.includes("write via create")) {
+          captured.createResult = structured<{ unreadDocuments?: string }>(
+            await agent.callTool({
+              name: "create_mind",
+              arguments: {
+                title: "Unread summary",
+                folderId: ctx.folder.id,
+                markdown: "Created without reading any Document.",
+              },
+            }),
+          );
+          return { kind: "finished", reply: "Created a new Note." };
+        }
+        return { kind: "finished", reply: "Just answering a quick question." };
+      },
+      {
+        docs: [
+          { name: "first.md", content: "First filing details." },
+          { name: "second.md", content: "Second filing details." },
+          { name: "third.md", content: "Third filing details." },
+        ],
+      },
+    );
+
+    try {
+      const s1 = await ctx.core.askInNote({
+        mindId: ctx.mind.id,
+        words: "write via propose without reading",
+        pairingId: ctx.pairing.id,
+        conversationId: null,
+      });
+      const e1 = await waitTurnEnded(ctx.core, s1, ctx.events);
+      expect(e1.state).toBe("landed");
+      expect(captured.proposeResult?.unreadDocuments).toMatch(/0 of 3 Documents/);
+      expect(e1.reading).toMatchObject({
+        kind: "scope",
+        total: 3,
+        read: 0,
+        partial: 0,
+        searched: 0,
+        untouched: 3,
+      });
+      expect(hasUnreadDocuments(e1.reading)).toBe(true);
+
+      if (s1.kind !== "started") throw new Error("Expected started");
+      const persisted1 = await ctx.core.noteConversation(s1.conversationId);
+      expect(persisted1[0]?.reading).toMatchObject({
+        kind: "scope",
+        total: 3,
+        read: 0,
+        untouched: 3,
+      });
+
+      const s2 = await ctx.core.askInNote({
+        mindId: ctx.mind.id,
+        words: "write via create without reading",
+        pairingId: ctx.pairing.id,
+        conversationId: null,
+      });
+      const e2 = await waitTurnEnded(ctx.core, s2, ctx.events);
+      expect(e2.state).toBe("landed");
+      expect(captured.createResult?.unreadDocuments).toMatch(/0 of 3 Documents/);
+      expect(e2.reading).toMatchObject({
+        kind: "scope",
+        total: 3,
+        read: 0,
+        partial: 0,
+        searched: 0,
+        untouched: 3,
+      });
+
+      // Plain non-writing reply with no Document Tools still leaves reading unset.
+      const s3 = await ctx.core.askInNote({
+        mindId: ctx.mind.id,
+        words: "just say hello",
+        pairingId: ctx.pairing.id,
+        conversationId: null,
+      });
+      const e3 = await waitTurnEnded(ctx.core, s3, ctx.events);
+      expect(e3.state).toBe("landed");
+      expect(e3.reading ?? null).toBeNull();
     } finally {
       await ctx.core.close();
     }

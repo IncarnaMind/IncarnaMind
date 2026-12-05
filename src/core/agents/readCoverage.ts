@@ -9,7 +9,6 @@
 import {
   AGENT_TOOLS,
   type AgentHandedFileInfo,
-  type AgentSavedFile,
   type AgentToolName,
   type NoteAction,
   type NoteAnswered,
@@ -56,6 +55,8 @@ export interface RunCallRead {
   codeSheets?: RunCallCodeSheets;
   /** Present for non-workbook tables (PDF/Word/deck) read by `run_analysis` — always partial by code alone. */
   codePartialOnly?: boolean;
+  /** True when the Document had undecoded/unread parts (`notRead`) or the Tool result was clipped before reaching the AI. */
+  incomplete?: boolean;
 }
 
 /** Structured Folder or Document list declared by the AI through a Tool call, confirmed by code. */
@@ -116,6 +117,7 @@ interface DocumentCoverage {
   contentHash: string;
   totalParts: number;
   whole: boolean;
+  textForcedPartial: boolean;
   textTouched: boolean;
   parts: Map<number, PartCoverage>;
   codeTouched: boolean;
@@ -156,6 +158,7 @@ function partFullyCovered(part: PartCoverage | undefined): boolean {
 }
 
 function documentTextFullyRead(entry: DocumentCoverage): boolean {
+  if (entry.textForcedPartial) return false;
   if (entry.whole && entry.totalParts > 0) return true;
   if (!entry.textTouched || entry.totalParts <= 0) return false;
   if (entry.parts.size < entry.totalParts) return false;
@@ -207,6 +210,8 @@ export interface FinalizeReadingInput {
   liveDocuments(documentIds: readonly string[]): LiveDocumentLookup;
   /** Documents read (full or partial code sheets) in earlier uncompacted turns of this conversation. */
   earlier?: EarlierReadingState;
+  /** True when the turn wrote or is writing a Note, so a known bounded scope reports even if no Document Tool ran. */
+  wroteNote?: boolean;
 }
 
 const EMPTY_EARLIER: EarlierReadingState = {
@@ -269,6 +274,7 @@ export function createRunReadTracker() {
         contentHash: read.contentHash,
         totalParts: read.totalParts,
         whole: false,
+        textForcedPartial: false,
         textTouched: false,
         parts: new Map(),
         codeTouched: false,
@@ -283,15 +289,18 @@ export function createRunReadTracker() {
         if (read.codeSheets.requiredSheets.length > 0) {
           entry.codeRequiredSheets = new Set(read.codeSheets.requiredSheets);
         }
-        if (read.codeSheets.wholeSheet) {
+        if (read.codeSheets.wholeSheet && !read.incomplete) {
           entry.codeWholeSheets.add(read.codeSheets.sheet);
         }
       }
       return;
     }
     entry.textTouched = true;
+    if (read.incomplete) {
+      entry.textForcedPartial = true;
+    }
     entry.totalParts = Math.max(entry.totalParts, read.totalParts);
-    if (read.whole && read.totalParts > 0) {
+    if (read.whole && read.totalParts > 0 && !read.incomplete) {
       entry.whole = true;
     }
     for (const part of read.parts ?? []) {
@@ -344,6 +353,15 @@ export function createRunReadTracker() {
   /** Resets in-turn Document coverage when context compaction fires mid-turn. */
   const resetOnCompaction = (): void => {
     coverage.clear();
+  };
+
+  /** Downgrades Documents read so far in this turn to partial after the runner truncated a Tool result. */
+  const markOutputTruncated = (): void => {
+    for (const entry of coverage.values()) {
+      entry.whole = false;
+      entry.parts.clear();
+      entry.codeWholeSheets.clear();
+    }
   };
 
   const finalize = (
@@ -514,6 +532,17 @@ export function createRunReadTracker() {
     };
 
     if (!touchedDocs) {
+      if (!input.wroteNote) {
+        return { reading: null, readVersions };
+      }
+      if (candidateApp !== null) {
+        const bounded = resolveBounded("scope", candidateApp);
+        if (bounded) return bounded;
+      }
+      if (candidateDeclaredUnion !== null) {
+        const bounded = resolveBounded("declared", candidateDeclaredUnion);
+        if (bounded) return bounded;
+      }
       return { reading: null, readVersions };
     }
 
@@ -544,6 +573,7 @@ export function createRunReadTracker() {
     recordListedDocuments,
     recordNoteTool,
     resetOnCompaction,
+    markOutputTruncated,
     finalize,
   };
 }
@@ -571,6 +601,15 @@ const ACTION_KINDS = new Set<string>([
   "skill",
   "other",
 ]);
+const ACTION_SIZE_KINDS = new Set<string>([
+  "new",
+  "whole",
+  "changes",
+  "everywhere",
+  "cellNew",
+  "cellWhole",
+  "cellGone",
+]);
 const READING_KINDS = new Set<string>(["scope", "declared", "open"]);
 const READ_STATES = new Set<string>(["read", "earlier", "partial", "searched", "untouched"]);
 const UNREADABLE_REASONS = new Set<string>(["processing", "failed", "no-text"]);
@@ -590,11 +629,19 @@ function parseReadBatch(raw: unknown): NoteReadBatch | undefined {
   };
 }
 
-function parseSavedFile(raw: unknown): AgentSavedFile | undefined {
-  if (!isRecord(raw) || typeof raw.path !== "string" || typeof raw.name !== "string") {
+function parseActionSize(raw: unknown): NoteAction["size"] | undefined {
+  if (
+    !isRecord(raw) ||
+    typeof raw.kind !== "string" ||
+    !ACTION_SIZE_KINDS.has(raw.kind) ||
+    typeof raw.count !== "number"
+  ) {
     return undefined;
   }
-  return { path: raw.path, name: raw.name };
+  return {
+    kind: raw.kind as NonNullable<NoteAction["size"]>["kind"],
+    count: raw.count,
+  };
 }
 
 function parseHandedFile(raw: unknown): AgentHandedFileInfo | undefined {
@@ -625,13 +672,57 @@ function parseHandedFile(raw: unknown): AgentHandedFileInfo | undefined {
   };
 }
 
-/** Strips transient `going` flags from own steps before persisting `own_ai_turns.steps`. */
+/**
+ * Reduces steps to an explicit display-field allowlist before persisting `own_ai_turns.steps`:
+ * drops transient `said` text, file paths, write bodies, raw Tool inputs, and command values.
+ */
 export function persistedStepsOf(steps: readonly NoteStep[]): NoteStep[] {
-  return steps.map((step) => {
-    if (step.kind !== "own" || !step.going) return step;
-    const { going: _going, ...rest } = step;
-    return rest;
-  });
+  const out: NoteStep[] = [];
+  for (const step of steps) {
+    if (step.kind === "said") continue;
+    if (step.kind === "own") {
+      const size = parseActionSize(step.action.size);
+      const description =
+        step.action.kind === "command" &&
+        typeof step.action.description === "string" &&
+        step.action.description !== ""
+          ? step.action.description
+          : undefined;
+      const by = step.by !== undefined && OWN_ANSWERED.has(step.by) ? step.by : undefined;
+      out.push({
+        kind: "own",
+        action: {
+          kind: step.action.kind,
+          value: "",
+          ...(description !== undefined && { description }),
+          ...(size !== undefined && { size }),
+        },
+        ...(by !== undefined && { by }),
+        ...(step.failed === true && { failed: true as const }),
+      });
+      continue;
+    }
+    const readBatch = parseReadBatch(step.readBatch);
+    const handed = parseHandedFile(step.handed);
+    const documentIds =
+      step.documentIds && step.documentIds.length > 0
+        ? step.documentIds.filter((id) => typeof id === "string")
+        : undefined;
+    out.push({
+      kind: "call",
+      tool: step.tool,
+      summary: step.summary,
+      ...(readBatch && { readBatch }),
+      ...(typeof step.documentId === "string" && { documentId: step.documentId }),
+      ...(documentIds && documentIds.length > 0 && { documentIds }),
+      ...(typeof step.part === "number" && { part: step.part }),
+      ...(typeof step.mindId === "string" && { mindId: step.mindId }),
+      ...(typeof step.waiting === "number" && { waiting: step.waiting }),
+      ...(typeof step.done === "boolean" && { done: step.done }),
+      ...(handed && { handed }),
+    });
+  }
+  return out;
 }
 
 /** Parses a persisted `own_ai_turns.steps` JSON array back into `NoteStep[]`. */
@@ -643,22 +734,32 @@ export function parseTurnSteps(raw: string | null | undefined): NoteStep[] {
     const out: NoteStep[] = [];
     for (const each of parsed) {
       if (!isRecord(each) || typeof each.kind !== "string") continue;
-      if (each.kind === "said" && typeof each.text === "string") {
-        out.push({ kind: "said", text: each.text });
-      } else if (
+      if (
         each.kind === "own" &&
         isRecord(each.action) &&
         typeof each.action.kind === "string" &&
-        ACTION_KINDS.has(each.action.kind) &&
-        typeof each.action.value === "string"
+        ACTION_KINDS.has(each.action.kind)
       ) {
+        const actionKind = each.action.kind as NoteAction["kind"];
+        const description =
+          actionKind === "command" &&
+          typeof each.action.description === "string" &&
+          each.action.description !== ""
+            ? each.action.description
+            : undefined;
+        const size = parseActionSize(each.action.size);
         const by =
           typeof each.by === "string" && OWN_ANSWERED.has(each.by)
             ? (each.by as NoteAnswered)
             : undefined;
         out.push({
           kind: "own",
-          action: each.action as unknown as NoteAction,
+          action: {
+            kind: actionKind,
+            value: "",
+            ...(description !== undefined && { description }),
+            ...(size !== undefined && { size }),
+          },
           ...(by !== undefined && { by }),
           ...(each.failed === true && { failed: true as const }),
         });
@@ -669,7 +770,6 @@ export function parseTurnSteps(raw: string | null | undefined): NoteStep[] {
         typeof each.summary === "string"
       ) {
         const readBatch = parseReadBatch(each.readBatch);
-        const file = parseSavedFile(each.file);
         const handed = parseHandedFile(each.handed);
         const documentIds = Array.isArray(each.documentIds)
           ? each.documentIds.filter((id): id is string => typeof id === "string")
@@ -685,7 +785,6 @@ export function parseTurnSteps(raw: string | null | undefined): NoteStep[] {
           ...(typeof each.mindId === "string" && { mindId: each.mindId }),
           ...(typeof each.waiting === "number" && { waiting: each.waiting }),
           ...(typeof each.done === "boolean" && { done: each.done }),
-          ...(file && { file }),
           ...(handed && { handed }),
         });
       }
