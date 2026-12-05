@@ -204,6 +204,8 @@ const STATE_ORDER: Record<NoteReadDocument["state"], number> = {
 export interface FinalizeReadingInput {
   /** Live Document ids of the app-known asked-about set (explicit selection or Note's Folder), or null when none. */
   appScope: readonly string[] | null;
+  /** True when `appScope` came from an explicit request or saved Note selection rather than a default Folder. */
+  explicitAppScope?: boolean;
   /** Resolves reachable Document ids (readable and unreadable) inside the given Folder ids. */
   resolveFolderDocuments(folderIds: readonly string[]): readonly string[];
   /** Splits candidate Document ids into live reachable readable (counted in N) and unreadable (excluded from N). */
@@ -532,6 +534,10 @@ export function createRunReadTracker() {
     };
 
     if (!touchedDocs) {
+      if (input.explicitAppScope && candidateApp !== null) {
+        const bounded = resolveBounded("scope", candidateApp);
+        if (bounded) return bounded;
+      }
       if (!input.wroteNote) {
         return { reading: null, readVersions };
       }

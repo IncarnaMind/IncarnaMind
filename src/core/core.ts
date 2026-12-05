@@ -8227,28 +8227,39 @@ export function createCore(adapters: CoreAdapters): Core {
         return ids.filter((id) => !otherTranscriptIds.has(id) || explicitlyNamed?.has(id) === true);
       };
       if (explicitScope && hasSearchScope(explicitScope)) {
-        return excludeOtherTranscripts(
-          resolveScope(explicitScope, mindId) ?? [],
-          explicitScope.documentIds,
-        );
+        return {
+          documentIds: excludeOtherTranscripts(
+            resolveScope(explicitScope, mindId) ?? [],
+            explicitScope.documentIds,
+          ),
+          explicit: true,
+        };
       }
       const chosen = content.readSettings(mindId, mindScopeIn);
       if (chosen !== null) {
         return hasSearchScope(chosen)
-          ? excludeOtherTranscripts(resolveScope(chosen, mindId) ?? [], chosen.documentIds)
+          ? {
+              documentIds: excludeOtherTranscripts(
+                resolveScope(chosen, mindId) ?? [],
+                chosen.documentIds,
+              ),
+              explicit: true,
+            }
           : null;
       }
       const exampleDocs = examples.documentsOf(mindId);
-      if (exampleDocs && exampleDocs.length > 0) return exampleDocs;
+      if (exampleDocs && exampleDocs.length > 0) {
+        return { documentIds: exampleDocs, explicit: false };
+      }
       const mind = minds.list().find((each) => each.id === mindId);
       if (mind && mind.folderId !== null) {
         const inFolder = excludeOtherTranscripts(
           agents.folderDocuments(pairingId, [mind.folderId], mindId),
         );
-        if (inFolder.length > 0) return inFolder;
+        if (inFolder.length > 0) return { documentIds: inFolder, explicit: false };
       }
       const ownTranscript = heldTranscripts.find((each) => each.mindId === mindId)?.documentId;
-      if (ownTranscript) return [ownTranscript];
+      if (ownTranscript) return { documentIds: [ownTranscript], explicit: false };
       return null;
     },
     folderDocumentIds: (pairingId, mindId, folderIds) => {

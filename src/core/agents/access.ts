@@ -3359,6 +3359,21 @@ export function createAgentAccess(
   const fitResult = <R extends object>(result: R, largest: ResultBound = bound): R =>
     ensureResultFits(result, largest, describeCut);
 
+  const unreadNoteWarning = (
+    hears: { coverageStatus?(): { read: number; total: number } | null } | null,
+  ): string | undefined => {
+    if (!hears?.coverageStatus) return undefined;
+    try {
+      const coverage = hears.coverageStatus();
+      return coverage && coverage.read < coverage.total
+        ? t("agents.write.unreadDocuments", { read: coverage.read, total: coverage.total })
+        : undefined;
+    } catch (error) {
+      deps.reportError(error);
+      return undefined;
+    }
+  };
+
   /**
    * Reconciles `done.reads` against `bounded` when `fitResult` cut `done.result` before delivery
    * (#3977): Documents dropped completely are omitted and clipped Documents are marked incomplete.
@@ -13757,11 +13772,7 @@ export function createAgentAccess(
           ),
           ...inline.disclosed,
         ];
-        const coverage = hears?.coverageStatus?.();
-        const unreadDocuments =
-          coverage && coverage.read < coverage.total
-            ? t("agents.write.unreadDocuments", { read: coverage.read, total: coverage.total })
-            : undefined;
+        const unreadDocuments = unreadNoteWarning(hears);
         return {
           result: tellCitations(
             { kind: "note", id: mind.id },
@@ -13934,11 +13945,7 @@ export function createAgentAccess(
           ),
           ...inline.disclosed,
         ];
-        const coverage = hears?.coverageStatus?.();
-        const unreadDocuments =
-          coverage && coverage.read < coverage.total
-            ? t("agents.write.unreadDocuments", { read: coverage.read, total: coverage.total })
-            : undefined;
+        const unreadDocuments = unreadNoteWarning(hears);
         return {
           result: tellCitations(
             { kind: "note", id: mind.id },

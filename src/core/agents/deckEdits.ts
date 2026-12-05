@@ -258,7 +258,7 @@ function boundDeckResult(
   fromShape: number,
   t: DeckEditToolContext["t"],
   bound: ResultBound = DEFAULT_RESULT_BOUND,
-): Record<string, unknown> {
+): { result: Record<string, unknown>; shapeClipped: boolean } {
   const [headSlide, ...tailSlides] = slides;
   const effectiveSlides =
     fromShape > 0 && headSlide
@@ -287,7 +287,7 @@ function boundDeckResult(
   };
   const fitted = fitWhile(effectiveSlides.length, buildWhole, bound);
   const [first, ...afterFirst] = effectiveSlides;
-  if (fitted.count > 0 || !first) return fitted.result;
+  if (fitted.count > 0 || !first) return { result: fitted.result, shapeClipped: false };
 
   const restSlides = afterFirst.map((each) => each.slide);
   const nextSlides = restSlides.length > 500 ? restSlides.slice(0, 500) : restSlides;
@@ -321,7 +321,7 @@ function boundDeckResult(
     };
   };
   const byShapes = fitWhile(first.shapes.length, (shapeCount) => buildSlide(shapeCount), bound);
-  if (byShapes.count > 0) return byShapes.result;
+  if (byShapes.count > 0) return { result: byShapes.result, shapeClipped: false };
 
   // A single shape (or speaker notes) alone exceeds the bound: clip its text/rows/notes so it fits.
   const firstShape = first.shapes[0];
@@ -368,7 +368,7 @@ function boundDeckResult(
       ],
     };
   };
-  return fitWhile(bound.bytes, buildClipped, bound).result;
+  return { result: fitWhile(bound.bytes, buildClipped, bound).result, shapeClipped: true };
 }
 
 const MINTED_CITE_TAG = /\[cite:([a-z0-9]{8})\]/g;
@@ -530,7 +530,7 @@ export function createDeckEditTools(context: DeckEditToolContext) {
         const afterParse = context.recheck(pairing.id, false);
         context.documentInScope(afterParse, doc.id);
         const masked = maskSlideCitations(structure.slides, context, afterParse);
-        const result = boundDeckResult(
+        const { result, shapeClipped } = boundDeckResult(
           {
             documentId: doc.id,
             name: doc.name,
@@ -551,8 +551,7 @@ export function createDeckEditTools(context: DeckEditToolContext) {
           ? (result.slides as DeckSlideSummary[])
           : [];
         const keptSlides = resultSlides.length;
-        const shapeTruncated =
-          fromShape > 0 || result.nextShape !== undefined || result.shapeClipped === true;
+        const shapeTruncated = fromShape > 0 || result.nextShape !== undefined || shapeClipped;
         const deliveredSlides = shapeTruncated
           ? []
           : resultSlides.map((slide) => ({

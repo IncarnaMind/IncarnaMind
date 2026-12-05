@@ -286,7 +286,7 @@ export interface OwnAiConversationsOptions {
     pairingId: string,
     mindId: string,
     explicitScope?: SearchScope,
-  ): readonly string[] | null;
+  ): { documentIds: readonly string[]; explicit: boolean } | null;
   /** Live readable and unreadable Document ids in Tool-declared Folders within `pairingId`'s reach (#3977). */
   folderDocumentIds?(
     pairingId: string,
@@ -2010,6 +2010,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             }
           : undefined,
         undefined,
+        undefined,
         !running.has(conversation.id),
       );
       return {
@@ -2262,6 +2263,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               carriedCitations: false,
             }
           : undefined,
+        undefined,
         undefined,
         !running.has(conversation.id),
       );
@@ -2777,7 +2779,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       writingNow = false,
     ): { reading: NoteTurnReading | null; readVersions: ReadVersion[] } => {
       if (!options.liveDocuments) return { reading: null, readVersions: [] };
-      const appScope = options.askScope ? options.askScope(pairing.id, mindId, of.scope) : null;
+      const scoped = options.askScope ? options.askScope(pairing.id, mindId, of.scope) : null;
       const earlier = of.compacted
         ? undefined
         : earlierReadingOf(conversation.id, of.turnId, sessionStartTurnId);
@@ -2788,7 +2790,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         of.waiting.size > 0 ||
         of.made.length > 0;
       return of.tracker.finalize({
-        appScope,
+        appScope: scoped ? scoped.documentIds : null,
+        explicitAppScope: scoped?.explicit === true,
         resolveFolderDocuments: (folderIds) =>
           options.folderDocumentIds?.(pairing.id, mindId, folderIds) ?? [],
         liveDocuments: (documentIds) =>
@@ -2800,6 +2803,20 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         wroteNote,
       });
     };
+    const safeFinalizeReading = (
+      of: Taken,
+      writingNow = false,
+    ): { reading: NoteTurnReading | null; readVersions: ReadVersion[] } => {
+      try {
+        return finalizeReading(of, writingNow);
+      } catch (error) {
+        options.log.warn("agents.ownAiConversation.readingFailed", {
+          turnId: of.turnId,
+          error: error instanceof Error ? error.name : "unknown",
+        });
+        return { reading: null, readVersions: [] };
+      }
+    };
     const workedMsOf = (of: Taken): number => {
       const nowMs = Date.parse(options.now());
       const openWait = of.askingSince !== null ? Math.max(0, nowMs - of.askingSince) : 0;
@@ -2807,7 +2824,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       return Math.max(0, elapsed - of.waitedMs - openWait);
     };
     const runRecordOf = (of: Taken): TurnRunRecord => {
-      const { reading, readVersions } = finalizeReading(of);
+      const { reading, readVersions } = safeFinalizeReading(of);
       return {
         steps: of.steps,
         workedMs: workedMsOf(of),
@@ -2817,7 +2834,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       };
     };
     const coverageStatusOf = (of: Taken): { read: number; total: number } | null => {
-      const { reading } = finalizeReading(of, true);
+      const { reading } = safeFinalizeReading(of, true);
       if (!reading || reading.kind === "open" || reading.total === null || reading.total <= 0) {
         return null;
       }

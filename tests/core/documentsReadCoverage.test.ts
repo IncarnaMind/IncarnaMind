@@ -7,8 +7,9 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import type { Core } from "../../src/core";
+import type { Core, Logger } from "../../src/core";
 import type { OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
+import * as readCoverage from "../../src/core/agents/readCoverage";
 import * as resultBound from "../../src/core/agents/resultBound";
 import { createFakeAnalysisRuntime, type FakeAnswer } from "../../src/core/analysis/fake";
 import {
@@ -19,17 +20,21 @@ import {
   type NoteTurnEvent,
 } from "../../src/core/api";
 import type { AnalysisJob } from "../../src/shared/analysis";
+import { setMindScope } from "../../src/shared/mindScope";
 import { hasUnreadDocuments, shouldShowReadingLine } from "../../src/shared/readingCoverage";
 import {
   agentsAdapter,
   buildAgentShim,
+  captureLog,
   connectLegacyAgent,
   startAgentsCore,
 } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { queryDatabase, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { connectToMind } from "../helpers/mindClient";
 import { encryptedOfficeFile, xlsxOf } from "../helpers/office";
+import { plainDeck } from "../helpers/pptx";
 
 interface Agent {
   callTool(params: { name: string; arguments: Record<string, unknown> }): Promise<unknown>;
@@ -124,6 +129,7 @@ async function setupFolder(
     docs: { name: string; content: string | Buffer }[];
     analysis?: (job: AnalysisJob) => FakeAnswer;
     propose?: boolean;
+    log?: Logger;
   },
 ) {
   const { adapter, runs } = makeRunner(act);
@@ -132,6 +138,7 @@ async function setupFolder(
     checkingModel({}),
     {
       ownAi: adapter,
+      ...(options.log && { log: options.log }),
       ...(options.analysis && {
         analysisRuntime: createFakeAnalysisRuntime({ answer: options.analysis }),
       }),
@@ -1069,6 +1076,298 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
       const e3 = await waitTurnEnded(ctx.core, s3, ctx.events);
       expect(e3.state).toBe("landed");
       expect(e3.reading ?? null).toBeNull();
+    } finally {
+      await ctx.core.close();
+    }
+  });
+
+  // protects=read_deck marks a one-slide deck whose single oversized shape was clipped by buildClipped as partial (never whole), while pagination by complete slides still accumulates to read in full; fails_when=a clipped single-shape slide counts as whole or multi-slide pagination stops accumulating coverage
+  it("marks a clipped single-shape slide partial while keeping complete-slide deck pagination accumulating to full read", async () => {
+    const clippedDeck = plainDeck([
+      {
+        lines: [
+          "Harbour berth operational log entry with vessel tonnage and quay depth details. ".repeat(
+            600,
+          ),
+        ],
+      },
+    ]);
+    const pagedDeck = plainDeck([
+      {
+        title: "Slide 1",
+        lines: ["Slide one harbour berth review detail and cargo inspection record. ".repeat(340)],
+      },
+      {
+        title: "Slide 2",
+        lines: ["Slide two harbour berth review detail and tidal schedule record. ".repeat(340)],
+      },
+    ]);
+    const seen: {
+      clipped?: { truncated?: boolean; nextShape?: number };
+      paged1?: { truncated?: boolean; nextSlides?: number[] };
+      paged2?: { truncated?: boolean };
+    } = {};
+
+    const ctx = await setupFolder(
+      async (agent) => {
+        seen.clipped = structured<{ truncated?: boolean; nextShape?: number }>(
+          await agent.callTool({
+            name: "read_deck",
+            arguments: { documentId: ctx.docIds[0] ?? "" },
+          }),
+        );
+        seen.paged1 = structured<{ truncated?: boolean; nextSlides?: number[] }>(
+          await agent.callTool({
+            name: "read_deck",
+            arguments: { documentId: ctx.docIds[1] ?? "" },
+          }),
+        );
+        seen.paged2 = structured<{ truncated?: boolean }>(
+          await agent.callTool({
+            name: "read_deck",
+            arguments: { documentId: ctx.docIds[1] ?? "", slides: [2] },
+          }),
+        );
+        return { kind: "finished", reply: "Reviewed both decks." };
+      },
+      {
+        docs: [
+          { name: "clipped.pptx", content: clippedDeck },
+          { name: "paged.pptx", content: pagedDeck },
+        ],
+      },
+    );
+
+    try {
+      const start = await ctx.core.askInNote({
+        mindId: ctx.mind.id,
+        words: "read both decks",
+        pairingId: ctx.pairing.id,
+      });
+      const ended = await waitTurnEnded(ctx.core, start, ctx.events);
+      expect(ended.state).toBe("landed");
+      expect(seen.clipped?.truncated).toBe(true);
+      expect(seen.clipped?.nextShape).toBeUndefined();
+      expect(seen.paged1?.truncated).toBe(true);
+      expect(seen.paged1?.nextSlides).toEqual([2]);
+      expect(seen.paged2?.truncated).toBeUndefined();
+      expect(ended.reading).toMatchObject({
+        kind: "scope",
+        total: 2,
+        read: 1,
+        partial: 1,
+        untouched: 0,
+      });
+      expect(ended.reading?.documents).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ name: "clipped", state: "partial" }),
+          expect.objectContaining({ name: "paged", state: "read" }),
+        ]),
+      );
+    } finally {
+      await ctx.core.close();
+    }
+  });
+
+  // protects=a throwing coverage lookup during close still settles the turn via endTurn with reply, steps, worked time, and reading null, logging the failure; fails_when=the turn stays stuck in working or drops reply/steps/workedMs
+  it("settles the turn and logs when coverage lookup throws during close", async () => {
+    const log = captureLog();
+    const ctx = await setupFolder(
+      async (agent) => {
+        await readWholeDocument(agent, ctx.docIds[0] ?? "");
+        return { kind: "finished", reply: "Settled despite coverage error." };
+      },
+      {
+        docs: [{ name: "brief.md", content: "Harbour brief for Q4." }],
+        log,
+      },
+    );
+
+    const boom = vi.spyOn(readCoverage, "earlierReadingFrom").mockImplementation(() => {
+      throw new Error("coverage lookup boom");
+    });
+    try {
+      const start = await ctx.core.askInNote({
+        mindId: ctx.mind.id,
+        words: "read brief",
+        pairingId: ctx.pairing.id,
+      });
+      const ended = await waitTurnEnded(ctx.core, start, ctx.events);
+      expect(ended.state).toBe("landed");
+      expect(ended.reply).toBe("Settled despite coverage error.");
+      expect(ended.reading).toBeNull();
+      expect(typeof ended.workedMs).toBe("number");
+      expect(
+        ended.steps.some((step) => step.kind === "call" && step.tool === "read_passages"),
+      ).toBe(true);
+      if (start.kind !== "started") throw new Error("Expected started");
+      const persisted = await ctx.core.noteConversation(start.conversationId);
+      expect(persisted).toHaveLength(1);
+      expect(persisted[0]?.outcome).toBe("landed");
+      expect(persisted[0]?.reply).toBe("Settled despite coverage error.");
+      expect(persisted[0]?.reading ?? null).toBeNull();
+      expect(typeof persisted[0]?.workedMs).toBe("number");
+      expect(persisted[0]?.steps?.length).toBeGreaterThanOrEqual(1);
+      expect(
+        log.lines.some((line) => line.includes("agents.ownAiConversation.readingFailed")),
+      ).toBe(true);
+    } finally {
+      boom.mockRestore();
+      await ctx.core.close();
+    }
+  });
+
+  // protects=a coverage lookup that throws after propose_changes or create_mind has written keeps the write's result, logs the failure, and omits unreadDocuments instead of returning a Tool error; fails_when=a completed write turns into a Tool error
+  it("keeps propose_changes and create_mind results when coverage lookup throws after writing", async () => {
+    const log = captureLog();
+    const captured: {
+      proposed?: { unreadDocuments?: string };
+      created?: { mindId: string; unreadDocuments?: string };
+    } = {};
+    const ctx = await setupFolder(
+      async (agent, request) => {
+        if (request.prompt.includes("propose now")) {
+          const noteRead = structured<{ version: string }>(
+            await agent.callTool({
+              name: "read_mind",
+              arguments: { mindId: ctx.mind.id, named: true },
+            }),
+          );
+          captured.proposed = structured<{ unreadDocuments?: string }>(
+            await agent.callTool({
+              name: "propose_changes",
+              arguments: {
+                mindId: ctx.mind.id,
+                version: noteRead.version,
+                changes: [{ paragraph: "¶0+", text: "Written while coverage lookup fails." }],
+              },
+            }),
+          );
+          return { kind: "finished", reply: "Proposed change." };
+        }
+        captured.created = structured<{ mindId: string; unreadDocuments?: string }>(
+          await agent.callTool({
+            name: "create_mind",
+            arguments: {
+              title: "Created under coverage error",
+              folderId: ctx.folder.id,
+              markdown: "Body written while coverage lookup fails.",
+            },
+          }),
+        );
+        return { kind: "finished", reply: "Created Note." };
+      },
+      {
+        docs: [{ name: "memo.md", content: "Harbour memo." }],
+        log,
+      },
+    );
+
+    const boom = vi.spyOn(readCoverage, "earlierReadingFrom").mockImplementation(() => {
+      throw new Error("coverage lookup boom");
+    });
+    try {
+      const s1 = await ctx.core.askInNote({
+        mindId: ctx.mind.id,
+        words: "propose now",
+        pairingId: ctx.pairing.id,
+        conversationId: null,
+      });
+      const e1 = await waitTurnEnded(ctx.core, s1, ctx.events);
+      expect(e1.state).toBe("landed");
+      expect(captured.proposed).toBeDefined();
+      expect(captured.proposed?.unreadDocuments).toBeUndefined();
+
+      const s2 = await ctx.core.askInNote({
+        mindId: ctx.mind.id,
+        words: "create now",
+        pairingId: ctx.pairing.id,
+        conversationId: null,
+      });
+      const e2 = await waitTurnEnded(ctx.core, s2, ctx.events);
+      expect(e2.state).toBe("landed");
+      expect(captured.created?.mindId).toBeTruthy();
+      expect(captured.created?.unreadDocuments).toBeUndefined();
+      const minds = await ctx.core.listMinds();
+      expect(minds.some((mind) => mind.id === captured.created?.mindId)).toBe(true);
+      expect(
+        log.lines.some((line) => line.includes("agents.ownAiConversation.readingFailed")),
+      ).toBe(true);
+    } finally {
+      boom.mockRestore();
+      await ctx.core.close();
+    }
+  });
+
+  // protects=a reply that read nothing and did not write still reports an explicitly selected Document set (via request scope or saved Note scope) as unread; fails_when=explicitly selected Documents disappear with reading null
+  it("reports explicitly selected Documents as unread on a reply that read nothing", async () => {
+    const ctx = await setupFolder(
+      async () => ({ kind: "finished", reply: "Answered without opening any Document." }),
+      {
+        docs: [
+          { name: "alpha.md", content: "Alpha filing." },
+          { name: "beta.md", content: "Beta filing." },
+          { name: "gamma.md", content: "Gamma filing." },
+        ],
+      },
+    );
+
+    const client = await connectToMind(ctx.core, ctx.mind.id);
+    try {
+      // 1. Explicit request scope with zero Document Tools and no Note writes.
+      const s1 = await ctx.core.askInNote({
+        mindId: ctx.mind.id,
+        words: "answer using these two selected documents",
+        pairingId: ctx.pairing.id,
+        scope: {
+          folderIds: [],
+          tagIds: [],
+          documentIds: [ctx.docIds[0] ?? "", ctx.docIds[1] ?? ""],
+        },
+        conversationId: null,
+      });
+      const e1 = await waitTurnEnded(ctx.core, s1, ctx.events);
+      expect(e1.state).toBe("landed");
+      expect(e1.reading).toMatchObject({
+        kind: "scope",
+        total: 2,
+        read: 0,
+        partial: 0,
+        searched: 0,
+        untouched: 2,
+      });
+      expect(e1.reading?.documents.map((d) => [d.name, d.state])).toEqual([
+        ["alpha", "untouched"],
+        ["beta", "untouched"],
+      ]);
+
+      // 2. Saved Note scope with zero Document Tools and no Note writes.
+      setMindScope(client.doc, {
+        folderIds: [],
+        tagIds: [],
+        documentIds: [ctx.docIds[0] ?? "", ctx.docIds[2] ?? ""],
+      });
+      await client.settled();
+      const s2 = await ctx.core.askInNote({
+        mindId: ctx.mind.id,
+        words: "answer from the saved note scope",
+        pairingId: ctx.pairing.id,
+        conversationId: null,
+      });
+      const e2 = await waitTurnEnded(ctx.core, s2, ctx.events);
+      expect(e2.state).toBe("landed");
+      expect(e2.reading).toMatchObject({
+        kind: "scope",
+        total: 2,
+        read: 0,
+        partial: 0,
+        searched: 0,
+        untouched: 2,
+      });
+      expect(e2.reading?.documents.map((d) => [d.name, d.state])).toEqual([
+        ["alpha", "untouched"],
+        ["gamma", "untouched"],
+      ]);
     } finally {
       await ctx.core.close();
     }
