@@ -28,9 +28,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
 import type { AgentAccess } from "../../src/core/agents/access";
 import { serveConnection } from "../../src/core/agents/mcp";
+import { OPENCODE_TOOL_OUTPUT, partBoundFor } from "../../src/core/agents/resultBound";
 import type { NoteAnswer } from "../../src/core/api";
 import { FORMER_CONVERSATIONS } from "../../src/main/conversationsFolder";
-import { sweepOpenCodeRuns } from "../../src/main/opencodeAcp";
+import {
+  isOpenCodeResultTruncated,
+  runOpenCodeConversation,
+  sweepOpenCodeRuns,
+} from "../../src/main/opencodeAcp";
 import { createOwnAi } from "../../src/main/ownAi";
 import { processRunning } from "../helpers/processRunning";
 
@@ -189,6 +194,9 @@ function converse({
   acpScratchRoot,
   maxRunBytes,
   prompt = "In their note “Tides”, the User asks: count the late crossings",
+  buildPrompt,
+  onProgramVersion,
+  onOutputTruncated,
   formerConversations,
 }: {
   answer?: (asked: OwnAiAsk, signal: AbortSignal) => Promise<NoteAnswer>;
@@ -206,6 +214,9 @@ function converse({
   acpScratchRoot?: string;
   maxRunBytes?: number;
   prompt?: string;
+  buildPrompt?: () => string;
+  onProgramVersion?: (version: string | null) => void;
+  onOutputTruncated?: () => void;
   formerConversations?: string;
 } = {}) {
   const steps: OwnAiProgress[] = [];
@@ -240,6 +251,9 @@ function converse({
     },
     instructions: INSTRUCTIONS,
     prompt,
+    ...(buildPrompt && { buildPrompt }),
+    ...(onProgramVersion && { onProgramVersion }),
+    ...(onOutputTruncated && { onOutputTruncated }),
     conversation: { key: KEY, sessionId: "session-1", resume },
     ...(model !== undefined && { model }),
     listModels: true,
@@ -1836,5 +1850,197 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     await mode("conv-helper-open-tool-stall");
     const openTool = converse({ settleMs: 60, acpStepMs: 80, stallMs: 220 });
     expect(await openTool.ended).toEqual({ kind: "failed", reason: "stalled" });
+  });
+
+  // protects=OpenCode runs send OPENCODE_TOOL_OUTPUT in OPENCODE_CONFIG_CONTENT, report initialize's agentInfo.version before buildPrompt runs, keep 48,000 on older or missing initialize versions, and keep 48,000 when tool_output is absent (#4043); fails_when=tool_output is omitted from config, buildPrompt runs before initialize, or unverified/unset runs get 288,000
+  it("raises OpenCode's part bound only when tool_output is set and initialize reports a verified version", async () => {
+    // 1. Default run with verified initialize version ("2.4.2"): buildPrompt sees 288,000 after initialize.
+    await mode("");
+    const seen: (string | null)[] = [];
+    let boundAtPrompt = 0;
+    const verified = converse({
+      onProgramVersion: (version) => {
+        seen.push(version);
+      },
+      buildPrompt: () => {
+        boundAtPrompt = partBoundFor("opencode", true, seen.at(-1)).bytes;
+        return `bound=${boundAtPrompt}`;
+      },
+    });
+    expect(await verified.ended).toMatchObject({ kind: "finished" });
+    expect(seen).toEqual(["2.4.2"]);
+    expect(boundAtPrompt).toBe(288_000);
+    const acpEnv = starts.findLast((each) => each.args[0] === "acp")?.env.OPENCODE_CONFIG_CONTENT;
+    expect(JSON.parse(acpEnv ?? "{}").tool_output).toEqual(OPENCODE_TOOL_OUTPUT);
+    const prompts = await sent("session/prompt");
+    expect(JSON.stringify(prompts.at(-1))).toContain("bound=288000");
+
+    // 2. Older initialize version ("2.4.1") -> stays on 48,000 even though --version was 2.4.2.
+    await mode("init-version-old");
+    const oldSeen: (string | null)[] = [];
+    let oldBound = 0;
+    const oldRun = converse({
+      onProgramVersion: (version) => {
+        oldSeen.push(version);
+      },
+      buildPrompt: () => {
+        oldBound = partBoundFor("opencode", true, oldSeen.at(-1)).bytes;
+        return `bound=${oldBound}`;
+      },
+    });
+    expect(await oldRun.ended).toMatchObject({ kind: "finished" });
+    expect(oldSeen).toEqual(["2.4.1"]);
+    expect(oldBound).toBe(48_000);
+
+    // 3. Missing agentInfo.version at initialize -> reports null, stays on 48,000 (never falls back to --version).
+    await mode("init-version-none");
+    const noneSeen: (string | null)[] = [];
+    let noneBound = 0;
+    const noneRun = converse({
+      onProgramVersion: (version) => {
+        noneSeen.push(version);
+      },
+      buildPrompt: () => {
+        noneBound = partBoundFor("opencode", true, noneSeen.at(-1)).bytes;
+        return `bound=${noneBound}`;
+      },
+    });
+    expect(await noneRun.ended).toMatchObject({ kind: "finished" });
+    expect(noneSeen).toEqual([null]);
+    expect(noneBound).toBe(48_000);
+
+    // 4. tool_output absent (toolOutput: null) -> config has no tool_output and adapter stays on 48,000 even on 2.4.2.
+    await mode("");
+    const absentSeen: (string | null)[] = [];
+    let absentBound = 0;
+    const cwd = join(bin, "absent-cwd");
+    await mkdir(cwd, { recursive: true });
+    const absent = await runOpenCodeConversation({
+      path: join(bin, "opencode"),
+      version: "2.4.2",
+      cwd,
+      server: SERVER,
+      instructions: INSTRUCTIONS,
+      prompt: "fallback",
+      toolOutput: null,
+      onProgramVersion: (version) => {
+        absentSeen.push(version);
+      },
+      buildPrompt: () => {
+        absentBound = partBoundFor("opencode", true, absentSeen.at(-1)).bytes;
+        return `bound=${absentBound}`;
+      },
+      session: null,
+      kept: async () => undefined,
+      own: { ask: async () => "once" },
+      signal: new AbortController().signal,
+      maxBytes: 8 * 1024 * 1024,
+      maxReplyChars: 100_000,
+      stallMs: 10_000,
+    });
+    expect(absent).toMatchObject({ kind: "finished" });
+    expect(absentSeen).toEqual([null]);
+    expect(absentBound).toBe(48_000);
+    const absentEnv = starts.findLast((each) => each.args[0] === "acp")?.env
+      .OPENCODE_CONFIG_CONTENT;
+    expect("tool_output" in (JSON.parse(absentEnv ?? "{}") as Record<string, unknown>)).toBe(false);
+  });
+
+  // protects=when OpenCode truncates one of our own incarnamind_note tool results despite raised tool_output (via rawOutput.metadata.truncated or its trailing [showing ...] notice), the adapter fires onOutputTruncated once and logs one warning naming the version with zero payload text, while ignoring OpenCode's own tools (#4043); fails_when=silent truncation goes unnoticed, payload text leaks into logs, or unrelated bash/read truncation trips the fallback
+  it("detects OpenCode truncation on our own tool results once without logging payload text", async () => {
+    expect(isOpenCodeResultTruncated({ rawOutput: { metadata: { truncated: false } } })).toBe(
+      false,
+    );
+    expect(isOpenCodeResultTruncated({ rawOutput: { metadata: { truncated: true } } })).toBe(true);
+    expect(
+      isOpenCodeResultTruncated({
+        content: [
+          {
+            type: "content",
+            content: {
+              type: "text",
+              text: "body\n[showing lines 1-1 of 1 (last line cut); full output saved to /tmp/tool_1]",
+            },
+          },
+        ],
+      }),
+    ).toBe(true);
+    expect(
+      isOpenCodeResultTruncated({
+        content: [
+          {
+            type: "content",
+            content: {
+              type: "text",
+              text: "body\n[showing 0 lines of 1; output couldn't be saved: EACCES]",
+            },
+          },
+        ],
+      }),
+    ).toBe(true);
+    expect(
+      isOpenCodeResultTruncated({
+        content: [
+          {
+            type: "content",
+            content: {
+              type: "text",
+              text: "Document quotes [showing 0 lines of 1; not trailing] here.",
+            },
+          },
+        ],
+      }),
+    ).toBe(false);
+
+    // 1. Metadata flag + marker across two of our calls: fires once, warns once with version and zero payload text.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const truncWarns = () =>
+      warn.mock.calls
+        .map(([first]) => String(first ?? ""))
+        .filter((msg) => msg.includes("truncated an IncarnaMind tool result"));
+    await mode("conv-truncated-our-tool");
+    let fired = 0;
+    expect(
+      await converse({
+        onOutputTruncated: () => {
+          fired++;
+        },
+      }).ended,
+    ).toMatchObject({ kind: "finished" });
+    expect(fired).toBe(1);
+    expect(truncWarns()).toHaveLength(1);
+    const logged = truncWarns()[0] ?? "";
+    expect(logged).toContain("2.4.2");
+    expect(warn.mock.calls.flat().map(String).join("\n")).not.toContain(
+      "SECRET_PASSAGE_NEVER_LOGGED",
+    );
+
+    // 2. Trailing [showing ...] marker alone (no metadata.truncated): still fires once.
+    warn.mockClear();
+    await mode("conv-truncated-marker-only");
+    let markerFired = 0;
+    expect(
+      await converse({
+        onOutputTruncated: () => {
+          markerFired++;
+        },
+      }).ended,
+    ).toMatchObject({ kind: "finished" });
+    expect(markerFired).toBe(1);
+    expect(truncWarns()).toHaveLength(1);
+
+    // 3. Truncation on OpenCode's own tool (bash): never trips our fallback.
+    warn.mockClear();
+    await mode("conv-truncated-other-tool");
+    let otherFired = 0;
+    expect(
+      await converse({
+        onOutputTruncated: () => {
+          otherFired++;
+        },
+      }).ended,
+    ).toMatchObject({ kind: "finished" });
+    expect(otherFired).toBe(0);
+    expect(truncWarns()).toHaveLength(0);
   });
 });
