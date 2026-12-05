@@ -50,6 +50,7 @@ import {
   type AgentLaunch,
   type AgentPairing,
   type AgentToolName,
+  type Citation,
   NOTE_MODES,
   type NoteAction,
   type NoteAnswer,
@@ -89,7 +90,11 @@ import type { AgentNoteFolderParts, AgentReadNamed, AgentReadNamedRef } from "./
 import type { ConversationHears, ConversationRun, RunCall, SelectedInBlock } from "./askedChecks";
 import { isNoteConversationClient } from "./clients";
 import { handedTitleOf } from "./handedFiles";
-import { extractCitationTokens } from "./inlineCitations";
+import {
+  extractCitationTokens,
+  rewriteInlineQuoteTags,
+  trimIncompleteCitationTail,
+} from "./inlineCitations";
 import { CHECKING_TOOLS, createTurnChecks, type NoteCheckShareLease } from "./noteCheckShares";
 import { ONE_READ_TOKENS } from "./readParts";
 import { createConversationSessions } from "./sessionState";
@@ -110,9 +115,9 @@ const INSTRUCTIONS = [
   "Read and change their notes and Documents through IncarnaMind's Tools (its server, incarnamind), never as files. A Note changes only through those Tools: when none does what is needed, tell the User rather than look for IncarnaMind's own files.",
   "The Note the conversation is in and the selection are the request's context, not its limit: use the User's other Notes and Documents when the request needs them or names them.",
   "Write into or change a Note only when the request asks for text to be written or changed there (a summary, draft, report, brief, outline, rewrite, or edit), however it is phrased. Answer every other request in the conversation and change no Note: a question, a lookup or a comparison too, however long the answer and even when it needs a table.",
-  "When writing into a Note from Documents, pass cited: true to search/read_passages, put each sentence's [:…] handle directly after its claim in propose_changes/create_mind (skip cite), and state only what cited sentences say — keep exact figures, dates, qualifiers, and conditions, with no uncited takeaways. When rewriting or editing Note text without asking for Document facts, edit it directly with read_mind and propose_changes, keeping any existing Citations without searching Documents or adding unasked facts or Citations. If the User asks for a new Note, create it with create_mind; if the request asks to write into another Note by name (a different title from the first line's), find its mindId with list_minds, read it with read_mind (named: true) and write there with propose_changes (in a Note you wrote, changes apply at once; in any other, they wait for the User); in either case, never change the note whose mindId the first line gives. A write that names no other Note goes into the note whose mindId the first line gives (the Note the conversation is in) with read_mind (named: true) and propose_changes (your changes in the Note the conversation is in apply at once).",
+  "When writing into a Note from Documents, pass cited: true to search/read_passages, put each sentence's [:…] handle directly after its claim in propose_changes/create_mind (skip cite), and state only what cited sentences say — keep exact figures, dates, qualifiers, and conditions, with no uncited takeaways. When rewriting or editing Note text without asking for Document facts, edit it directly with read_mind and propose_changes, keeping any existing Citations without searching Documents or adding unasked facts or Citations. If the User asks for a new Note, create it with create_mind; if the request asks to write into another Note by name (a different title from the first line's), find its mindId with list_minds, read it with read_mind (named: true) and write there with propose_changes (in a Note you wrote, changes apply at once; in any other, they wait for the User); in either case, never change the note whose mindId the first line gives. A write that names no other Note goes into the note whose mindId the first line gives (the Note the conversation is in) with propose_changes (skip read_mind if empty, else read_mind (named) first; applies at once).",
   "Cover every Document asked about: when the request names the Documents it is about, read those first, in one call (read_passages, documentIds with their names, cited: true), with no search or list_minds before it; then read more only when the request needs it: the next parts read_passages plans for a long Document, or the other Documents the request describes (“compare it with the other reports”); for the same few facts from many Documents, call search once with phrases (the words those sentences use) rather than searching or reading each; the whole Folder is for a request about the Folder — call read_passages (by folderId or documentIds) in one turn for every part the request or list_minds counts, with its plan. If any asked Document is left unread, name which ones were left out instead of claiming you covered them all.",
-  "Where to write in a Note: with words selected, change those words and nothing else, unless the User asks for more; in an empty Note, write with ¶0+; otherwise where the User's cursor is, if the request says, else at the end.",
+  "Where to write in a Note: with words selected, change those words and nothing else, unless the User asks for more; in an empty Note, use ¶0+ directly (no read_mind/version); otherwise where the User's cursor is, if the request says, else at the end.",
   "When answering from the User's Documents, pass cited: true to search or read_passages so each source sentence comes with its [:…] handle, put those exact [:…] handles directly after each fact in your reply (IncarnaMind turns them into clickable Citation chips — never replace them with plain Document names or '(Source: …)', and skip cite/check_citations), and state only what the cited sentences say — keep exact figures, dates, qualifiers, and conditions, and omit uncited takeaways or editorializing.",
   "When the request needs them, you may also use your own tools: commands, files, the web, and the skills and servers the User set up for you. Work in your current folder, which is this conversation's own. Your own settings decide what you may do; the User answers your questions in IncarnaMind.",
   "For a Word file of a note or of your own text, call save_as_word: IncarnaMind writes it. Never build one yourself.",
@@ -126,6 +131,8 @@ const INSTRUCTIONS = [
 const MAX_WORDS = MAX_NOTE_ASK_CHARS;
 /** How often the windows hear what a run is doing at most, as its words come a few at a time. */
 const TELL_EVERY_MS = 200;
+/** Faster coalescing cadence for live streamed chat reply text, with immediate leading-edge flush. */
+const STREAM_TELL_EVERY_MS = 50;
 /**
  * How long a run may send nothing, no call of it running here, before the line says it is still
  * waiting for the AI: a line that doesn't change for longer reads as stuck (#3677).
@@ -239,6 +246,13 @@ export interface OwnAiConversationsOptions {
     reply: string,
     mindId?: string,
   ): { reply: string; citations: NoteCitation[] };
+  /** Read-only Citation preview for a streaming reply: trims partial handles and verifies complete ones. */
+  previewReplyCitations?(
+    pairingId: string,
+    reply: string,
+    mindId?: string,
+    cache?: Map<string, Citation | null>,
+  ): { reply: string; citations: NoteCitation[] };
   /** Stops running reply checks for deleted turns before/after conversation deletion (#3889). */
   stopReplyChecks?(turnIds: readonly string[]): void;
   /** Releases retained check evidence for deleted reply turns inside the deletion transaction (#3889). */
@@ -288,6 +302,8 @@ export interface OwnAiConversationsOptions {
   /** The list or titles of own-AI conversations changed: every window refreshes History. */
   changed?(conversationId?: string): void;
   titleOf(mindId: string): string;
+  /** Whether the Note holds no body content and no waiting changes, for a direct first write (#4033). */
+  noteEmpty?(mindId: string): boolean;
   /** Builds a per-call lookup of live Note titles so History and turns never scan all Notes per row. */
   noteStatus(): (mindId: string, fallback: string) => { title: string; deleted: boolean };
   /** Reads a Note's stored/live Blocks synchronously to hydrate waiting and accepted proposal counts. */
@@ -330,6 +346,8 @@ export interface OwnAiConversationsOptions {
   log: Logger;
   /** How long a run may send nothing before the line says so; QUIET_MS by default. */
   quietMs?: number;
+  /** How often windows hear working updates at most; TELL_EVERY_MS by default. */
+  tellMs?: number;
 }
 
 interface ConversationRow {
@@ -790,6 +808,7 @@ function promptOf(
   language: string | null,
   checkAsItLands: boolean,
   folder: AgentNoteFolderParts | null = null,
+  empty = false,
 ): string {
   const where =
     title === ""
@@ -798,9 +817,13 @@ function promptOf(
   return [
     `${where}, the User's request: ${request}`,
     ...(quote === "" ? [] : [`The words they selected in it: “${quote}”`]),
-    ...(quote === "" && caret !== ""
-      ? [`Their cursor is in the paragraph that begins: “${caret}”`]
-      : []),
+    ...(quote === "" && empty && title.trim() === ""
+      ? [
+          "This note is empty (if writing into it, call propose_changes with ¶0+ directly — no read_mind or version needed).",
+        ]
+      : quote === "" && caret !== ""
+        ? [`Their cursor is in the paragraph that begins: “${caret}”`]
+        : []),
     ...meetingLines(meeting),
     ...folderLines(folder),
     ...(checkAsItLands
@@ -1187,7 +1210,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const persisted =
       rest.reply && options.persistReplyCitations
         ? options.persistReplyCitations(turn.pairingId, rest.reply, turn.mindId)
-        : { reply: rest.reply ?? "", citations: [] as NoteCitation[] };
+        : {
+            reply: rest.reply ? trimIncompleteCitationTail(rest.reply) : "",
+            citations: [] as NoteCitation[],
+          };
     const { reply, citations: storedCitations } = persisted;
     const tokens = tokensOfReply(reply);
     const storedMap =
@@ -1934,6 +1960,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       unsent: () => false,
       checkDocSaved: () => undefined,
       landed: () => ({
+        reply: "",
         applied: [],
         waiting: [],
         made: [],
@@ -1968,6 +1995,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           { conversationId: conversation.id, mindId, pairingId: pairing.id, turnId: openId },
           { state: "failed", problem: "failed" },
           {
+            reply: landed.reply,
             applied: landed.applied,
             waiting: landed.waiting,
             made: landed.made,
@@ -2102,9 +2130,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let lastEnd = null as NoteTurnEvent | null;
     let lost: NoteTurnProblem | null = null;
     let answeredOn: string | null = null;
-    // The agent's own steps by their call's id, what it asks that waits on the User, its mode,
-    // and the latest text it read that the User didn't write (#3653).
-    const ownSteps = new Map<string, Extract<NoteStep, { kind: "own" }>>();
+    // The agent's own steps by their call's id (with the turn they started in), what it asks that
+    // waits on the User, its mode, and the latest text it read that the User didn't write (#3653).
+    const ownSteps = new Map<string, { step: Extract<NoteStep, { kind: "own" }>; of: Taken }>();
     const waitingOn = new Map<
       string,
       {
@@ -2163,39 +2191,65 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         "SELECT COUNT(*) AS count FROM passages WHERE document_id = ? AND deleted_at IS NULL",
         [documentId],
       )?.count ?? 0;
+    const previewOf = (of: Taken): { reply: string; citations: NoteCitation[] } => {
+      if (of.written === of.previewInput) return of.previewResult;
+      const raw = of.written;
+      let result: { reply: string; citations: NoteCitation[] };
+      if (raw.trim() === "") {
+        result = { reply: "", citations: [] };
+      } else if (options.previewReplyCitations) {
+        result = options.previewReplyCitations(pairing.id, raw, mindId, of.previewCache);
+      } else {
+        const safe = trimIncompleteCitationTail(raw);
+        const reply =
+          safe.includes("[cite:") || safe.includes("[:")
+            ? (rewriteInlineQuoteTags([safe], () => null)[0] ?? safe)
+            : safe;
+        const tokens = tokensOfReply(reply);
+        const citations =
+          tokens.length > 0 ? options.citationsOf(pairing.id, tokens, undefined, mindId) : [];
+        result = { reply, citations };
+      }
+      of.previewInput = raw;
+      of.previewResult = result;
+      return result;
+    };
     const event = (
       of: Taken,
       rest: Partial<NoteTurnEvent> & Pick<NoteTurnEvent, "state">,
-    ): NoteTurnEvent => ({
-      conversationId: conversation.id,
-      mindId,
-      turnId: of.turnId,
-      pairingId: pairing.id,
-      doing: of.doing,
-      problem: null,
-      reply: of.written,
-      citations: [],
-      checkDoc: null,
-      startedAt: of.startedAt,
-      applied: of.applied,
-      waiting: [...of.waiting.values()],
-      made: of.made,
-      noteChanges: noteChangesOf(of, mindId, (id, fallback) => options.titleOf(id) || fallback),
-      fresh: false,
-      // Said once, at the run's first request: the later ones continue the conversation it began.
-      renewed: renewed && of.turnId === turnId,
-      quiet,
-      model: answeredOn,
-      steps: of.steps.map((step) => ({ ...step })),
-      documentsFound: of.found.size,
-      questions: [...waitingOn.values()].map(questionOf),
-      mode,
-      modeNew,
-      queued: sent.map((each) => each.turnId),
-      held: heldIds(conversation.id),
-      askedIn: askers.get(of.turnId) ?? null,
-      ...rest,
-    });
+    ): NoteTurnEvent => {
+      const live = rest.state === "working" ? previewOf(of) : null;
+      return {
+        conversationId: conversation.id,
+        mindId,
+        turnId: of.turnId,
+        pairingId: pairing.id,
+        doing: of.doing,
+        problem: null,
+        reply: live ? live.reply : of.written,
+        citations: live ? live.citations : [],
+        checkDoc: null,
+        startedAt: of.startedAt,
+        applied: of.applied,
+        waiting: [...of.waiting.values()],
+        made: of.made,
+        noteChanges: noteChangesOf(of, mindId, (id, fallback) => options.titleOf(id) || fallback),
+        fresh: false,
+        // Said once, at the run's first request: the later ones continue the conversation it began.
+        renewed: renewed && of.turnId === turnId,
+        quiet,
+        model: answeredOn,
+        steps: of.steps.map((step) => ({ ...step })),
+        documentsFound: of.found.size,
+        questions: [...waitingOn.values()].map(questionOf),
+        mode,
+        modeNew,
+        queued: sent.map((each) => each.turnId),
+        held: heldIds(conversation.id),
+        askedIn: askers.get(of.turnId) ?? null,
+        ...rest,
+      };
+    };
     const tell = (each: NoteTurnEvent) => {
       try {
         options.turned(each);
@@ -2206,15 +2260,35 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
     };
     let pending: ReturnType<typeof setTimeout> | null = null;
+    let pendingAt = Number.POSITIVE_INFINITY;
+    let lastToldAt = Number.NEGATIVE_INFINITY;
     // Once the run has ended, a call of it that finishes late, or a word, tells no window anything:
     // the turn's end is the last they hear of it.
     let over = false;
-    const tellWorking = () => {
-      if (pending !== null || signal.aborted || over) return;
-      pending = setTimeout(() => {
+    const tellEveryMs = options.tellMs ?? TELL_EVERY_MS;
+    const flushWorking = () => {
+      if (pending !== null) {
+        clearTimeout(pending);
         pending = null;
-        if (!signal.aborted && !over && current) tell(event(current, { state: "working" }));
-      }, TELL_EVERY_MS);
+      }
+      pendingAt = Number.POSITIVE_INFINITY;
+      if (!signal.aborted && !over && current) {
+        lastToldAt = performance.now();
+        tell(event(current, { state: "working" }));
+      }
+    };
+    const tellWorking = (delayMs?: number) => {
+      if (signal.aborted || over) return;
+      if (delayMs === 0) {
+        flushWorking();
+        return;
+      }
+      const delay = delayMs ?? tellEveryMs;
+      const targetAt = performance.now() + delay;
+      if (pending !== null && pendingAt <= targetAt) return;
+      if (pending !== null) clearTimeout(pending);
+      pendingAt = targetAt;
+      pending = setTimeout(flushWorking, delay);
     };
     // A clock that stands still while the computer sleeps: a sleep isn't the AI gone quiet.
     let heardAt = performance.now();
@@ -2250,8 +2324,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const uiLanguage = () =>
       options.language?.() === LANGUAGE_NAMES["zh-CN"] ? ("zh-CN" as const) : ("en" as const);
     /**
-     * What a call's whole input names that the line says while it runs: a search's words, or the
-     * Document or Folder a read reaches, by its name; null where the call names it only as it runs.
+     * What a streamed Tool input names while the call is on its way to IncarnaMind's server:
+     * read-only live preview only, never mutating `readDocIds` or `named` so a rejected call can
+     * neither inflate counts nor shift later server calls (#3677, #4046).
      */
     const namedIn = (
       tool: AgentToolName,
@@ -2295,19 +2370,44 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const p = of.turnChecks.current();
       return p ? { kind: "checking", ...p } : null;
     };
+    const readDocCount = (of: Taken, previewDocIds?: readonly string[]): number => {
+      let extra = 0;
+      let seen: Set<string> | null = null;
+      const addUnique = (ids: readonly string[] | undefined) => {
+        if (!ids) return;
+        for (const id of ids) {
+          if (of.readDocIds.has(id) || seen?.has(id)) continue;
+          if (!seen) seen = new Set();
+          seen.add(id);
+          extra += 1;
+        }
+      };
+      for (const each of of.activeCalls) {
+        if (each.tool === "read_passages") addUnique(each.documentIds);
+      }
+      addUnique(previewDocIds);
+      return of.readDocIds.size + extra;
+    };
+    const keepsDoing = (of: Taken) =>
+      of.doing?.kind === "background" ||
+      of.doing?.kind === "compacting" ||
+      (of.doing?.kind === "said" && !of.calledSince);
+    const hasActiveOwn = (of: Taken) =>
+      of.steps.some((each) => each.kind === "own" && each.going && each.action.kind !== "other");
     const doingCall = (
       of: Taken,
       tool: AgentToolName,
       summary: string,
       readBatch?: NoteReadBatch,
       documentIds?: readonly string[],
+      preview = false,
     ) => {
       let count: number;
       if (tool === "read_passages") {
-        if (documentIds) {
-          for (const id of documentIds) of.readDocIds.add(id);
-        }
-        count = of.readDocIds.size;
+        count = readDocCount(of, preview ? documentIds : undefined);
+      } else if (preview) {
+        const seen = of.named.get(tool);
+        count = (seen?.size ?? 0) + (summary !== "" && !seen?.has(summary) ? 1 : 0);
       } else {
         const seen = of.named.get(tool) ?? new Set<string>();
         if (summary !== "") seen.add(summary);
@@ -2585,9 +2685,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (step.kind === "compacting" || step.kind === "compacted") {
         compacting = step.kind === "compacting";
         if (current) {
-          current.doing = compacting
-            ? { kind: "compacting" }
-            : (checkingDoing(current) ?? { kind: "thinking" });
+          current.doing = compacting ? { kind: "compacting" } : remainingDoing(current);
         }
         tellWorking();
         return;
@@ -2658,9 +2756,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return;
       }
       if (step.kind === "own") {
-        const taken = ownStep(now, step.id, step.action);
-        if (step.state === "refused") taken.by = "refused";
-        if (step.state === "done" || step.state === "failed") {
+        const entry = ownStep(now, step.id, step.action);
+        const taken = entry.step;
+        if (step.state === "refused") {
+          taken.by = "refused";
+          delete taken.going;
+          if (entry.of === now && !keepsDoing(now)) now.doing = remainingDoing(now);
+        } else if (step.state === "done" || step.state === "failed") {
           delete taken.going;
           if (
             step.state === "failed" &&
@@ -2671,31 +2773,58 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ) {
             taken.failed = true;
           }
-          if (now.calls === 0 && !ownGoing(now))
-            now.doing = checkingDoing(now) ?? { kind: "thinking" };
+          if (entry.of === now && !keepsDoing(now)) now.doing = remainingDoing(now);
         } else if (step.state === "going") {
           now.calledSince = true;
-          // A tool it names by its own name only ("ToolSearch") says nothing to the User: the line
-          // says it works.
-          now.doing = step.action.kind === "other" ? null : { kind: "own", action: step.action };
+          // A tool it names by its own name only ("ToolSearch") says nothing to the User: keep any
+          // other running work on the line, else say it works.
+          now.doing =
+            step.action.kind === "other"
+              ? remainingDoing(now)
+              : { kind: "own", action: step.action };
         }
         tellWorking();
         return;
       }
       if (step.kind === "said") {
+        if (step.text.trim() === "") return;
         // The words of one line grow as they come; a line that doesn't start as the last did is new.
         const last = now.steps.at(-1);
         if (last?.kind === "said" && step.text.startsWith(last.text)) last.text = step.text;
         else now.steps.push({ kind: "said", text: step.text });
+        const wait =
+          now.doing?.kind === "said"
+            ? Math.max(0, lastToldAt + STREAM_TELL_EVERY_MS - performance.now())
+            : 0;
         now.written = step.text;
         now.doing = { kind: "said", text: "" };
         now.calledSince = false;
+        tellWorking(wait);
+        return;
       } else if (step.kind === "tool") {
-        // A Tool's name the stream gives as the call starts, and what it reads once its input is
-        // written whole; what else it names comes as IncarnaMind runs it.
+        // Stream tool starts and inputs preview the call before IncarnaMind's server runs it
+        // (without mutating `readDocIds`, `named` or `activeCalls`); once a server call is active,
+        // `calling()` / `ended()` own the line, and `done` clears any stream-only preview (#4046).
         if (!isAgentTool(step.name)) return;
-        if (!step.input) doingCall(now, step.name, "");
-        else {
+        if (step.done) {
+          if (
+            !keepsDoing(now) &&
+            ((now.doing?.kind === "call" && now.doing.tool === step.name) ||
+              (now.doing?.kind === "writing" && now.doing.tool === step.name))
+          ) {
+            now.doing = remainingDoing(now);
+          }
+        } else if (now.activeCalls.length > 0) {
+          return;
+        } else if (
+          step.name === "propose_changes" &&
+          (hasActiveOwn(now) ||
+            (now.doing?.kind === "call" && now.doing.tool !== "propose_changes"))
+        ) {
+          return;
+        } else if (!step.input) {
+          doingCall(now, step.name, "", undefined, undefined, true);
+        } else {
           // While the front Note already draws a live streamed draft for this call, keep the live
           // line on "Writing the change" rather than switching mid-stream (#4046).
           if (
@@ -2709,7 +2838,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           }
           const named = namedIn(step.name, step.input);
           if (named === null) return;
-          doingCall(now, step.name, named.summary, named.readBatch, named.documentIds);
+          doingCall(now, step.name, named.summary, named.readBatch, named.documentIds, true);
         }
       } else if (step.kind === "draft") {
         if (options.draftTarget && !signal.aborted && !over) {
@@ -2725,6 +2854,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           if (
             shown &&
             step.mindId === front.mindId &&
+            !keepsDoing(now) &&
+            now.activeCalls.length === 0 &&
+            !hasActiveOwn(now) &&
+            !(now.doing?.kind === "call" && now.doing.tool !== "propose_changes") &&
             (now.doing?.kind !== "writing" || now.doing.tool !== "propose_changes")
           ) {
             now.doing = { kind: "writing", tool: "propose_changes", text: "" };
@@ -2734,9 +2867,20 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return;
       } else if (step.kind === "draftEnd") {
         drafts.clearCall(conversation.id, step.callId);
+        if (
+          !keepsDoing(now) &&
+          now.doing?.kind === "writing" &&
+          now.doing.tool === "propose_changes" &&
+          !drafts.hasActiveFor(conversation.id, front.mindId)
+        ) {
+          now.doing = remainingDoing(now);
+          tellWorking();
+        }
         return;
       } else if (step.kind === "writing") {
         if (!isAgentTool(step.tool)) return;
+        if (now.activeCalls.length > 0 || hasActiveOwn(now)) return;
+        if (now.doing?.kind === "call" && now.doing.tool !== step.tool) return;
         if (now.doing?.kind === "call" && now.doing.tool === step.tool && now.doing.summary !== "")
           return;
         now.doing = { kind: "writing", tool: step.tool, text: "" };
@@ -2747,20 +2891,51 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ?.items[0]?.name.trim();
         if (!document) return;
         now.doing = { kind: "quoting", document };
-      } else if (now.doing?.kind !== "said" || now.calledSince) {
-        now.doing = checkingDoing(now) ?? { kind: "thinking" };
+      } else if (!keepsDoing(now)) {
+        now.doing = remainingDoing(now);
       }
       tellWorking();
     };
-    const ownGoing = (of: Taken) => of.steps.some((step) => step.kind === "own" && step.going);
+    const remainingDoing = (of: Taken): NoteDoing | null => {
+      const runningCall = of.activeCalls.at(-1);
+      if (runningCall) {
+        return (
+          (CHECKING_TOOLS.has(runningCall.tool) ? checkingDoing(of) : null) ?? {
+            kind: "call",
+            tool: runningCall.tool,
+            summary: runningCall.summary,
+            count:
+              runningCall.tool === "read_passages"
+                ? readDocCount(of)
+                : (of.named.get(runningCall.tool)?.size ?? 0),
+            ...(runningCall.documentIds &&
+              runningCall.documentIds.length > 0 && { documentIds: runningCall.documentIds }),
+            ...(runningCall.readBatch && { readBatch: runningCall.readBatch }),
+          }
+        );
+      }
+      let otherGoing = false;
+      for (let index = of.steps.length - 1; index >= 0; index -= 1) {
+        const step = of.steps[index];
+        if (step?.kind === "own" && step.going) {
+          if (step.action.kind !== "other") return { kind: "own", action: step.action };
+          otherGoing = true;
+        }
+      }
+      if (drafts.hasActiveFor(conversation.id, front.mindId)) {
+        return { kind: "writing", tool: "propose_changes", text: "" };
+      }
+      return checkingDoing(of) ?? (otherGoing ? null : { kind: "thinking" });
+    };
     /** The step of the agent's own call `id`, begun now in `of` if it wasn't heard yet. */
     const ownStep = (of: Taken, id: string | null, action: NoteAction) => {
       const known = id === null ? undefined : ownSteps.get(id);
       if (known) return known;
-      const begun: Extract<NoteStep, { kind: "own" }> = { kind: "own", action, going: true };
-      if (id !== null) ownSteps.set(id, begun);
-      of.steps.push(begun);
-      return begun;
+      const step: Extract<NoteStep, { kind: "own" }> = { kind: "own", action, going: true };
+      const entry = { step, of };
+      if (id !== null) ownSteps.set(id, entry);
+      of.steps.push(step);
+      return entry;
     };
     const settle = (questionId: string, answer: NoteAnswered) => {
       try {
@@ -2785,7 +2960,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         }
         const id = options.newId();
         const of = current ?? latest;
-        const step = ownStep(of, asked.step, asked.action);
+        const { step } = ownStep(of, asked.step, asked.action);
         try {
           const at = options.now();
           db.run(
@@ -2813,6 +2988,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           if (!options.lifetime.aborted) {
             step.by = "stopped";
             delete step.going;
+            if (current === of && !keepsDoing(of)) of.doing = remainingDoing(of);
             settle(id, "stopped");
             tellWorking();
           }
@@ -2827,7 +3003,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             withdrawn.removeEventListener("abort", gone);
             waitingOn.delete(id);
             step.by = answer;
-            if (answer === "deny") delete step.going;
+            if (answer === "deny") {
+              delete step.going;
+              if (current === of && !keepsDoing(of)) of.doing = remainingDoing(of);
+            }
             settle(id, answer);
             heard();
             tellWorking();
@@ -2860,6 +3039,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         meeting,
         options.language?.() ?? null,
         options.checksWritten?.() ?? false,
+        null,
+        options.noteEmpty?.(mindId) ?? false,
       );
       sent.push({ turnId: id, prompt, words, ...(fixAsk && { fixAsk: true as const }) });
       send?.(id, prompt);
@@ -2888,6 +3069,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const of = current ?? latest;
       const liveTitle = (id: string, fallback: string) => options.titleOf(id) || fallback;
       return {
+        reply: of.written.trim(),
         applied: of.applied,
         waiting: [...of.waiting.values()].map((item) => ({
           ...item,
@@ -3133,15 +3315,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       const ids = call.documentIds ?? [];
       const uniqueIds = [...new Set(ids)];
-      if (call.outcome === "done" || call.tool !== "read_passages") {
-        doingCall(
-          of,
-          call.tool,
-          call.summary,
-          call.readBatch,
-          call.tool === "read_passages" && call.outcome === "done" ? uniqueIds : undefined,
-        );
+      if (call.tool === "read_passages") {
+        if (call.outcome === "done") {
+          for (const id of uniqueIds) of.readDocIds.add(id);
+        }
+      } else if (call.summary !== "") {
+        const seen = of.named.get(call.tool) ?? new Set<string>();
+        seen.add(call.summary);
+        of.named.set(call.tool, seen);
       }
+      of.calledSince = true;
       if (call.outcome === "done" && (call.tool === "search" || call.tool === "read_passages")) {
         for (const id of uniqueIds) of.found.add(id);
       }
@@ -3230,11 +3413,20 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // session of it, tells nothing here.
     const grant = options.conversationGrant(pairing.id, front, {
       checkRunPrefix,
-      calling: () => {
+      calling: (tool, starting) => {
         const of = current ?? latest;
+        const active: ActiveCall = {
+          tool,
+          summary: starting?.summary ?? "",
+          ...(starting?.readBatch && { readBatch: starting.readBatch }),
+          ...(starting?.documentIds && { documentIds: starting.documentIds }),
+        };
         calls += 1;
         of.calls += 1;
+        of.activeCalls.push(active);
         heard();
+        doingCall(of, tool, active.summary, active.readBatch, active.documentIds);
+        tellWorking();
         return {
           own: of.own,
           // Applied in the Note while a request works on it: never between one's end and the next.
@@ -3273,12 +3465,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ended: () => {
             calls -= 1;
             of.calls -= 1;
+            const at = of.activeCalls.lastIndexOf(active);
+            if (at >= 0) of.activeCalls.splice(at, 1);
             heard();
             if (of.calls === 0) closeLater(of);
             // Its result goes back to the AI, which works on its next step: the line never names
-            // as going on a call that has ended.
-            if (of.calls === 0 && current === of && !ownGoing(of)) {
-              of.doing = checkingDoing(of) ?? { kind: "thinking" };
+            // as going on a call that has ended, and restores any sibling call still running.
+            if (current === of && !keepsDoing(of)) {
+              of.doing = remainingDoing(of);
               tellWorking();
             }
           },
@@ -3341,6 +3535,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.language?.() ?? null,
         options.checksWritten?.() ?? false,
         folderParts,
+        options.noteEmpty?.(mindId) ?? false,
       );
     };
     const runOnce = (resume: boolean, sid: string) => {
@@ -3425,15 +3620,21 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // conversation again on that.
     const neverTaken = unsent();
     if (current) {
-      // Kept as the AI wrote it: the conversation shows its Markdown, the line its first words.
+      const outcome = lost
+        ? ({ state: "failed", problem: lost } as const)
+        : signal.aborted && !(end.kind === "finished" && end.backgroundStopped)
+          ? ({ state: "stopped", problem: null } as const)
+          : answeredOf(current, end);
+      const reply =
+        end.kind === "finished"
+          ? end.reply.trim() || (outcome.state !== "landed" ? current.written.trim() : "")
+          : outcome.problem === "read-only"
+            ? ""
+            : current.written.trim();
       close(
         current,
-        lost
-          ? { state: "failed", problem: lost }
-          : signal.aborted && !(end.kind === "finished" && end.backgroundStopped)
-            ? { state: "stopped", problem: null }
-            : answeredOf(current, end),
-        end.kind === "finished" ? end.reply.trim() : "",
+        outcome,
+        reply,
         !lost && !signal.aborted && end.kind === "finished" && end.endedAtAsk === true,
         end.kind === "finished" ? end.newest : undefined,
       );
@@ -4491,6 +4692,7 @@ interface Live {
   checkDocSaved(turnId: string, bytes: Uint8Array): void;
   /** Landed Note changes for the active turn, carried when `converse()` throws unexpectedly. */
   landed(): {
+    reply: string;
     applied: NoteChangeApplied[];
     waiting: { mindId: string; title: string; count: number }[];
     made: { mindId: string; title: string }[];
@@ -4527,6 +4729,13 @@ interface Held {
   stays?: boolean;
 }
 
+interface ActiveCall {
+  tool: AgentToolName;
+  summary: string;
+  readBatch?: NoteReadBatch;
+  documentIds?: readonly string[];
+}
+
 interface AppliedChangeSlice {
   request: string;
   changed: number;
@@ -4554,6 +4763,9 @@ interface Taken {
   startedAt: string;
   doing: NoteDoing | null;
   written: string;
+  previewCache: Map<string, Citation | null>;
+  previewInput: string;
+  previewResult: { reply: string; citations: NoteCitation[] };
   named: Map<string, Set<string>>;
   readDocIds: Set<string>;
   applied: NoteChangeApplied[];
@@ -4571,6 +4783,7 @@ interface Taken {
   calledSince: boolean;
   /** Its calls still running, and its end, once its AI took a later request, kept until they end. */
   calls: number;
+  activeCalls: ActiveCall[];
   closing: (() => void) | null;
   /** The changes it applied in the Note asked from, by their request ids. */
   own: Set<string>;
@@ -4595,6 +4808,9 @@ const taking = (
   startedAt,
   doing: null,
   written: "",
+  previewCache: new Map(),
+  previewInput: "",
+  previewResult: { reply: "", citations: [] },
   named: new Map(),
   readDocIds: new Set(),
   applied: [],
@@ -4609,6 +4825,7 @@ const taking = (
   readOf: new Map(),
   calledSince: false,
   calls: 0,
+  activeCalls: [],
   closing: null,
   own: new Set(),
   turnChecks,
