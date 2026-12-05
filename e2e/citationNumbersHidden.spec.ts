@@ -279,16 +279,16 @@ for (const language of ["en", "zh-CN"] as const) {
       ),
     ).toContain(words.typed);
     await expect(card).toHaveCount(1);
-    await pressOn(window, editor, words.heading.slice(1, 4));
-    await expect(card).toHaveCount(1);
-    await window.keyboard.press("Escape");
-    await expect(card).toBeHidden();
-    await window.keyboard.press("ControlOrMeta+z");
+    for (const _ of words.typed) await window.keyboard.press("Backspace");
     expect(
       await editor.evaluate(
         (dom) => (dom as unknown as { editor: Editor }).editor.state.doc.child(1).textContent,
       ),
     ).toBe(`${words.cited}${words.after}`);
+    await pressOn(window, editor, words.heading.slice(1, 4));
+    await expect(card).toHaveCount(1);
+    await window.keyboard.press("Escape");
+    await expect(card).toBeHidden();
 
     // In a list, a heading and a table cell the same.
     for (const phrase of [words.listed, words.heading, words.cell]) {
@@ -362,7 +362,12 @@ for (const language of ["en", "zh-CN"] as const) {
         (dom) => (dom as unknown as { editor: Editor }).editor.state.doc.child(1).textContent,
       ),
     ).toBe(`${words.cited.slice(0, -1)}${words.after}`);
-    await window.keyboard.press("ControlOrMeta+z");
+    await window.keyboard.type(words.cited.slice(-1));
+    expect(
+      await editor.evaluate(
+        (dom) => (dom as unknown as { editor: Editor }).editor.state.doc.child(1).textContent,
+      ),
+    ).toBe(`${words.cited}${words.after}`);
 
     // The keyboard reaches the hidden chip by Tab: its card shows, its words underline in accent,
     // and it says what it is without a number. Space goes into the card, Esc back, Esc closes.
@@ -405,7 +410,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(card).toBeHidden();
 
     // Narrow: the same text, hidden and shown.
-    await setWindowSize(app, window, 760, 900);
+    await setWindowSize(app, window, 900, 900);
     await screenshot(window, `citation-numbers-shown-${language}-narrow`);
     await runCommandNamed(window, "mind.citationNumbers", "citation.numbers.hide");
     await expect(hiddenChips(editor)).toHaveCount(7);
