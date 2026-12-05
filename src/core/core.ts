@@ -7795,7 +7795,12 @@ export function createCore(adapters: CoreAdapters): Core {
     onFixAskLanded: recordFixAskLanded,
     reportError: (error) => console.error(error),
   });
-  agentsLocalModeChanged = () => agents.localModeChanged();
+  agentsLocalModeChanged = () => {
+    agents.localModeChanged();
+    if (embedding.localOnly()) {
+      void ownAiConversations.closeWarm().catch((error: unknown) => console.error(error));
+    }
+  };
   agentsModelChanged = (ready) => agents.modelChanged(ready);
   agentsMindsChanged = () => agents.mindsChanged();
   agents.start().catch((error: unknown) => console.error(error));
@@ -8343,6 +8348,7 @@ export function createCore(adapters: CoreAdapters): Core {
     isTickedOnly: (pairing) => agents.settings().tickedOnly?.includes(pairing.id) === true,
     conversationGrant: (pairingId, front, hears) =>
       agents.conversationGrant(pairingId, front, hears),
+    conversationLease: (pairingId, scope) => agents.conversationLease(pairingId, scope),
     ensureReachable: () => agents.ensureReachable(),
     citationsOf: (pairingId, tokens, stored, mindId) =>
       agents.citationsOf(pairingId, tokens, stored, mindId),
@@ -11513,6 +11519,7 @@ export function createCore(adapters: CoreAdapters): Core {
       // Notes being filled in are left as they were: the next start says so.
       meetingFill.close();
       // Outside agents can't reach the core while it closes.
+      void ownAiConversations.closeWarm().catch((error: unknown) => console.error(error));
       void agents.close().catch((error: unknown) => console.error(error));
       // First, so stopping the Answers below starts no background work.
       citedPages.close();

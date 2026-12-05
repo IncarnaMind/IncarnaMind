@@ -59,6 +59,7 @@ import type { Database } from "../storage";
 import type { AiRequestPlace, UsageEventFields } from "../usageEvents";
 import {
   type AdmittedPairing,
+  type AgentAccess,
   type AgentAccessDeps,
   type AgentNoteFolderParts,
   type AgentReadNamedRef,
@@ -866,19 +867,52 @@ export function createAgents(options: AgentsOptions) {
   };
 
   /**
-   * The grants of runs IncarnaMind started (`checkGrant`, `conversationGrant`), by their token's
-   * digest, each with the connections opened with it.
+   * The grants of runs IncarnaMind started (`checkGrant`, `conversationGrant`, `conversationLease`),
+   * by their token's digest, each with the connections opened with it.
    */
   const grants = new Map<
     string,
     {
       pairingId: string;
-      grant: RunGrant;
+      access: () => AgentAccess;
       token: string;
       connections: Set<ServedConnection>;
       markToolsListed: () => void;
     }
   >();
+
+  /**
+   * Wraps a mutable per-turn `AgentAccess` slot for a warm MCP connection: advertises result/part
+   * bounds immediately so `tools/list` completes once, and refuses every tool call whenever no turn
+   * is active (`getActive() === null`) so idle warm processes hold zero ambient authority.
+   */
+  const createTurnGatedAccess = (
+    getActive: () => AgentAccess | null,
+    resultBound: AgentAccess["resultBound"],
+    partBound: AgentAccess["partBound"],
+  ): AgentAccess => {
+    const requireActive = (): AgentAccess => {
+      const active = getActive();
+      if (!active) {
+        throw new AgentRefusedError("off", "This session has no active request right now.");
+      }
+      return active;
+    };
+    return new Proxy({} as AgentAccess, {
+      get(_target, prop) {
+        if (prop === "resultBound") return getActive()?.resultBound ?? resultBound;
+        if (prop === "partBound") return getActive()?.partBound ?? partBound;
+        if (prop === "allowedTools") return getActive()?.allowedTools ?? CONVERSATION_TOOLS;
+        if (prop === "then" || typeof prop === "symbol") return undefined;
+        const key = prop as keyof AgentAccess;
+        return (...args: unknown[]) => {
+          const active = requireActive();
+          const fn = active[key] as (...params: unknown[]) => unknown;
+          return fn.apply(active, args);
+        };
+      },
+    });
+  };
 
   /** A grant admitted as the pairing, held in memory only until `end`, which closes its connections. */
   const grantFor = (pairingId: string, grant: RunGrant) => {
@@ -905,12 +939,121 @@ export function createAgents(options: AgentsOptions) {
         signal.addEventListener("abort", onAbort, { once: true });
       });
     };
-    grants.set(key, { pairingId, grant, token, connections, markToolsListed });
+    grants.set(key, {
+      pairingId,
+      access: () => createAgentAccess(hostedAccessDeps, pairingId, grant),
+      token,
+      connections,
+      markToolsListed,
+    });
     return {
       launch: launchFor(token),
       waitForToolsListed,
       end: async () => {
         grants.delete(key);
+        listedWaiters.clear();
+        await Promise.all([...connections].map((connection) => connection.close()));
+      },
+    };
+  };
+
+  /**
+   * A turn-gated MCP lease for a warm Note conversation process or pooled server: its connection
+   * stays authenticated and `tools/list` is latched once, while every tool call is refused whenever
+   * no turn is bound via `beginTurn`. Never used for sealed background Checks.
+   */
+  const leaseFor = (pairingId: string, scope: { conversationId: string; mindId: string }) => {
+    const id = randomUUID();
+    const token = `im_${randomBytes(32).toString("base64url")}`;
+    const key = digest(token).toString("hex");
+    const connections = new Set<ServedConnection>();
+    const listedWaiters = new Set<{ resolve: () => void; reject: (error: unknown) => void }>();
+    let listed = false;
+    let activeAccess: AgentAccess | null = null;
+    let closedLease = false;
+    const markToolsListed = () => {
+      listed = true;
+      for (const waiter of listedWaiters) waiter.resolve();
+      listedWaiters.clear();
+    };
+    const waitForToolsListed = (signal: AbortSignal): Promise<void> => {
+      if (closedLease) {
+        return Promise.reject(new AgentRefusedError("off", "This session has already closed."));
+      }
+      if (listed) return Promise.resolve();
+      if (signal.aborted) return Promise.reject(signal.reason);
+      return new Promise<void>((resolve, reject) => {
+        const onAbort = () => {
+          listedWaiters.delete(waiter);
+          reject(signal.reason);
+        };
+        const waiter = {
+          resolve: () => {
+            signal.removeEventListener("abort", onAbort);
+            resolve();
+          },
+          reject: (error: unknown) => {
+            signal.removeEventListener("abort", onAbort);
+            reject(error);
+          },
+        };
+        listedWaiters.add(waiter);
+        signal.addEventListener("abort", onAbort, { once: true });
+      });
+    };
+    const gated = createTurnGatedAccess(
+      () => (closedLease ? null : activeAccess),
+      resultBoundFor(findPairing(pairingId)?.client),
+      partBoundOf(pairingId, true),
+    );
+    grants.set(key, {
+      pairingId,
+      access: () => gated,
+      token,
+      connections,
+      markToolsListed,
+    });
+    return {
+      id,
+      launch: launchFor(token),
+      waitForToolsListed,
+      beginTurn(front: ConversationRun["front"], hears: ConversationHears = {}) {
+        if (closedLease) {
+          throw new AgentRefusedError("off", "This session has already closed.");
+        }
+        if (front.mindId !== scope.mindId) {
+          throw new AgentRefusedError("off", "This session belongs to another Note.");
+        }
+        if (activeAccess !== null) {
+          throw new AgentRefusedError("off", "This session already has an active request.");
+        }
+        let version: string | null = null;
+        const turnAccess = createAgentAccess(hostedAccessDeps, pairingId, {
+          kind: "conversation",
+          tools: CONVERSATION_TOOLS,
+          programVersion: () => version,
+          front,
+          ...hears,
+        });
+        activeAccess = turnAccess;
+        return {
+          waitForToolsListed,
+          setProgramVersion: (reported: string | null) => {
+            version = reported;
+          },
+          programVersion: () => version,
+          end: async () => {
+            if (activeAccess === turnAccess) activeAccess = null;
+          },
+        };
+      },
+      close: async () => {
+        if (closedLease) return;
+        closedLease = true;
+        activeAccess = null;
+        grants.delete(key);
+        const closedError = new AgentRefusedError("off", "This session has already closed.");
+        for (const waiter of listedWaiters) waiter.reject(closedError);
         listedWaiters.clear();
         await Promise.all([...connections].map((connection) => connection.close()));
       },
@@ -933,7 +1076,7 @@ export function createAgents(options: AgentsOptions) {
     if (grant) {
       return {
         pairingId: grant.pairingId,
-        access: createAgentAccess(hostedAccessDeps, grant.pairingId, grant.grant),
+        access: grant.access(),
         grant: key,
       };
     }
@@ -970,7 +1113,7 @@ export function createAgents(options: AgentsOptions) {
           if (!active) return null;
           return {
             pairingId: active.pairingId,
-            access: createAgentAccess(hostedAccessDeps, active.pairingId, active.grant),
+            access: active.access(),
             grant: key,
           };
         },
@@ -1732,6 +1875,15 @@ export function createAgents(options: AgentsOptions) {
         },
         programVersion: () => version,
       };
+    },
+
+    /**
+     * A turn-gated MCP lease for a warm Note conversation process or pooled server: zero tool
+     * access between turns (`beginTurn` / `end`), closed on idle, disconnect, consent revocation,
+     * Local mode, or shutdown.
+     */
+    conversationLease(pairingId: string, scope: { conversationId: string; mindId: string }) {
+      return leaseFor(pairingId, scope);
     },
 
     /**

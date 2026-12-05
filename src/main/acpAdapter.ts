@@ -22,6 +22,7 @@ import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
 import {
   MAX_LINE_BYTES,
   object,
+  type PersistentJsonProcess,
   processes,
   readJsonLines,
   StalledError,
@@ -145,7 +146,7 @@ function waitSettle(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 /** Strict JSON-RPC 2.0 writer for ACP over newline-delimited stdio. */
-function acpWriter<T>(stdin: Writable) {
+export function acpWriter<T>(stdin: Writable) {
   let last = 0;
   const waiting = new Map<number, (message: Record<string, unknown>) => T | undefined>();
   const write = (message: Record<string, unknown>) => {
@@ -441,6 +442,8 @@ export type AcpPreparedRun =
       /** How `run.instructions` reaches the program, required so no adapter silently drops it. */
       instructions: AcpInstructionsDelivery;
       clientCapabilities?: Record<string, unknown>;
+      /** True when the prepared process config raised output limits (#4043). */
+      raisedToolOutput?: boolean;
       /** Called once ACP `initialize` returns, with `agentInfo.version` (or `""` if omitted; #4043). */
       onInitialized?(reportedVersion: string): void;
       /** Called when a completed tool update belongs directly to IncarnaMind's per-run server (#4043). */
@@ -559,13 +562,40 @@ export interface AcpSealedCheckProgram {
   ): Promise<boolean>;
 }
 
+export interface AcpLoadedSessionState {
+  cwd: string;
+  activeMode: string;
+  currentModel: string;
+  modelConfigId: string | null;
+  models: readonly OwnAiModel[];
+  toolsReady: boolean;
+}
+
+export interface AcpWarmServerHandle {
+  readonly proc: PersistentJsonProcess;
+  readonly rpc: ReturnType<typeof acpWriter<OwnAiEnd>>;
+  /** When set, the warm pool owns the prepared environment/scratch and skips per-turn prepareRun. */
+  readonly prepared?: Extract<AcpPreparedRun, { kind: "ready" }>;
+  /** Per-turn callbacks rebound to the live request when reusing `prepared`. */
+  turnCallbacks?: Pick<
+    Extract<AcpPreparedRun, { kind: "ready" }>,
+    "onInitialized" | "onOurToolCompleted" | "inspectMode"
+  >;
+  initialized: boolean;
+  agentCapabilities: Record<string, unknown>;
+  agentVersion: string;
+  readonly loadedSessions: Map<string, AcpLoadedSessionState>;
+  close(): Promise<void>;
+}
+
 /**
  * Runs a Note conversation turn (and any requests sent meanwhile) over ACP v1 using `program`'s
- * settings.
+ * settings. When `warm` is provided, reuses the pooled ACP process and any already-loaded session.
  */
 export async function runAcpConversation<TRun extends AcpConversationRun>(
   program: AcpProgram<TRun>,
   run: TRun,
+  warm?: AcpWarmServerHandle,
 ): Promise<OwnAiEnd> {
   const { agent, asks, serverName } = program;
   const failureOf = program.classifyError ?? defaultAcpFailure;
@@ -576,7 +606,13 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
   const progress = run.progress && told(kept, run.progress);
   const environment = await processes.environment();
 
-  const prepared = await program.prepareRun(run, environment);
+  const prepared: AcpPreparedRun =
+    warm?.prepared !== undefined
+      ? {
+          ...warm.prepared,
+          ...(warm.turnCallbacks ?? {}),
+        }
+      : await program.prepareRun(run, environment);
   if (prepared.kind === "failed") return prepared;
 
   const lifecycle = new AbortController();
@@ -606,34 +642,38 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     };
     const steering = agentSteering(places);
 
+    let sessionId: string | null = null;
     let toolsListedAt: number | null = null;
-    const toolsReady = run.waitForToolsListed
-      ? run.waitForToolsListed(lifecycle.signal).then(
-          () => {
-            toolsListedAt = performance.now();
-            return true;
-          },
-          (error: unknown) => {
-            if (!lifecycle.signal.aborted) {
-              console.warn(`IncarnaMind's tools didn't report ready to ${agent}:`, error);
-            }
-            return false;
-          },
-        )
-      : null;
+    const reusingReadySession =
+      run.session !== null &&
+      warm?.loadedSessions.get(run.session)?.cwd === run.cwd &&
+      warm?.loadedSessions.get(run.session)?.toolsReady === true;
+    const toolsReady = reusingReadySession
+      ? null
+      : run.waitForToolsListed
+        ? run.waitForToolsListed(lifecycle.signal).then(
+            () => {
+              toolsListedAt = performance.now();
+              if (sessionId !== null) {
+                const loaded = warm?.loadedSessions.get(sessionId);
+                if (loaded) loaded.toolsReady = true;
+              }
+              return true;
+            },
+            (error: unknown) => {
+              if (!lifecycle.signal.aborted) {
+                console.warn(`IncarnaMind's tools didn't report ready to ${agent}:`, error);
+              }
+              return false;
+            },
+          )
+        : null;
 
-    const child = await processes.spawn(run.path, [...prepared.args], {
-      cwd: run.cwd,
-      env: prepared.env,
-      processGroup: true,
-    });
-    const closed = new Promise((resolve) =>
-      child.once("close", (code, sig) => {
-        childGone.abort();
-        resolve([code, sig]);
-      }),
-    );
-    if (run.session === null && child.stdout) {
+    let child: Awaited<ReturnType<typeof processes.spawn>> | null = null;
+    let tree: ReturnType<typeof wholeTree> | null = null;
+    const attachNewSessionObserver = (
+      stdout: NonNullable<Awaited<ReturnType<typeof processes.spawn>>["stdout"]>,
+    ) => {
       let leftover = "";
       const decoder = new StringDecoder("utf8");
       const onData = (chunk: Buffer | string) => {
@@ -657,18 +697,39 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           }
         }
       };
-      child.stdout.on("data", onData);
-      stopListeningNewSession = () => {
-        child.stdout?.off("data", onData);
-        stopListeningNewSession = null;
+      stdout.on("data", onData);
+      const stop = () => {
+        stdout.off("data", onData);
+        if (stopListeningNewSession === stop) stopListeningNewSession = null;
       };
+      return stop;
+    };
+    if (warm) {
+      void warm.proc.closed.then(() => childGone.abort());
+      if (run.session === null && warm.proc.child.stdout) {
+        stopListeningNewSession = attachNewSessionObserver(warm.proc.child.stdout);
+      }
+    } else {
+      child = await processes.spawn(run.path, [...prepared.args], {
+        cwd: run.cwd,
+        env: prepared.env,
+        processGroup: true,
+      });
+      const closed = new Promise((resolve) =>
+        child?.once("close", (code, sig) => {
+          childGone.abort();
+          resolve([code, sig]);
+        }),
+      );
+      if (run.session === null && child.stdout) {
+        stopListeningNewSession = attachNewSessionObserver(child.stdout);
+      }
+      tree = wholeTree(child, closed, run.processes);
     }
-    const tree = wholeTree(child, closed, run.processes);
 
-    let rpc: ReturnType<typeof acpWriter<OwnAiEnd>> | null = null;
-    let sessionId: string | null = null;
+    let rpc: ReturnType<typeof acpWriter<OwnAiEnd>> | null = warm?.rpc ?? null;
     let loadingSession = false;
-    let version = run.version ?? "";
+    let version = warm?.agentVersion || run.version || "";
     let turning = false;
     let waitingForTools = false;
     let first = true;
@@ -770,7 +831,8 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     };
     const cancelAndEnd = () => {
       cancelSession();
-      tree.end();
+      if (warm) void warm.close();
+      else tree?.end();
     };
 
     const sendPrompt = (prompt: OwnAiPrompt, takenId: string | null) => {
@@ -1057,10 +1119,19 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           }
           const changedResult = object(changed.result);
           const updated = parseConfig(changedResult);
+          const nextModel = updated.currentModel || wanted;
+          const tracked = warm?.loadedSessions.get(openedId);
+          if (tracked) {
+            tracked.currentModel = nextModel;
+            if (updated.models.length > 0) tracked.models = updated.models;
+          }
           const switchedMode = explicitModeOf(changedResult);
-          if (switchedMode !== "") void queueModeCheck(switchedMode, setupSignal);
+          if (switchedMode !== "") {
+            if (tracked) tracked.activeMode = switchedMode;
+            void queueModeCheck(switchedMode, setupSignal);
+          }
           void waitPendingModeChecks(setupSignal).then(() => {
-            finishPrompt(updated.currentModel || wanted);
+            finishPrompt(nextModel);
           });
           return undefined;
         });
@@ -1069,6 +1140,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
 
     const onSessionOpened = (message: Record<string, unknown>): OwnAiEnd | undefined => {
       loadingSession = false;
+      sessionNewRequestId = null;
       if (message.error !== undefined) {
         if (run.session !== null && isMissing(message.error)) {
           return { kind: "failed", reason: "lost-conversation" };
@@ -1083,6 +1155,14 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       stopListeningNewSession?.();
       if (run.session === null) pendingNewSession = id;
       const parsed = parseConfig(result);
+      warm?.loadedSessions.set(id, {
+        cwd: run.cwd,
+        activeMode: parsed.activeMode,
+        currentModel: parsed.currentModel,
+        modelConfigId: parsed.modelConfigId,
+        models: parsed.models,
+        toolsReady: toolsListedAt !== null,
+      });
       if (run.listModels && parsed.models.length > 0) {
         progress?.({ kind: "models", models: parsed.models });
       }
@@ -1381,6 +1461,8 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         if (childSession) return;
         const nextMode = explicitModeOf(update);
         if (nextMode !== "") {
+          const cached = warm?.loadedSessions.get(sessionId);
+          if (cached) cached.activeMode = nextMode;
           void queueModeCheck(
             nextMode,
             AbortSignal.any([run.signal, lifecycle.signal, childGone.signal]),
@@ -1451,10 +1533,148 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
 
     const childUpdateMethod = program.background?.childUpdateMethod;
 
-    return await readJsonLines<OwnAiEnd>(child, {
-      agent,
-      signal: AbortSignal.any([run.signal, settled.signal]),
-      end: cancelAndEnd,
+    const startSessionOnServer = (writer: ReturnType<typeof acpWriter<OwnAiEnd>>) => {
+      const caps = warm?.agentCapabilities ?? {};
+      if (program.background?.supportsChildUpdates(caps)) {
+        helpers.markChildUpdatesSupported();
+      }
+      if (warm?.agentVersion) {
+        version = warm.agentVersion;
+      }
+      prepared.onInitialized?.(warm?.agentVersion ?? version);
+      if (run.session === null) {
+        sessionNewRequestId = writer.request(
+          "session/new",
+          { cwd: run.cwd, mcpServers: prepared.mcpServers },
+          onSessionOpened,
+        );
+        return;
+      }
+      const alreadyLoaded = warm?.loadedSessions.get(run.session);
+      if (alreadyLoaded && alreadyLoaded.cwd === run.cwd) {
+        sessionId = run.session;
+        if (run.listModels && alreadyLoaded.models.length > 0) {
+          progress?.({ kind: "models", models: [...alreadyLoaded.models] });
+        }
+        const setupSignal = AbortSignal.any([run.signal, lifecycle.signal, childGone.signal]);
+        const waitCachedToolsReady = async (): Promise<boolean> => {
+          if (toolsReady === null) return true;
+          waitingForTools = true;
+          const ok = await waitBounded(toolsReady, run.toolsReadyMs ?? TOOLS_READY_MS, setupSignal);
+          waitingForTools = false;
+          if (setupSignal.aborted) return false;
+          if (!ok) {
+            console.warn(
+              `${agent} didn't load IncarnaMind's tools in time; stopping without sending the request.`,
+            );
+            if (!run.signal.aborted) failAsync({ kind: "failed", reason: "tools-unavailable" });
+            return false;
+          }
+          const settleMs = run.toolsSettleMs ?? TOOLS_SETTLE_MS;
+          if (toolsListedAt !== null && settleMs > 0) {
+            const left = settleMs - (performance.now() - toolsListedAt);
+            if (left > 0) await waitSettle(left, setupSignal);
+          }
+          return !setupSignal.aborted;
+        };
+        void queueModeCheck(alreadyLoaded.activeMode, setupSignal);
+        const needsSwitch = Boolean(run.model && run.model !== alreadyLoaded.currentModel);
+        if (!needsSwitch) {
+          void (async () => {
+            if (!(await waitCachedToolsReady())) return;
+            await waitPendingModeChecks(setupSignal);
+            if (setupSignal.aborted) return;
+            if (alreadyLoaded.currentModel !== "") {
+              progress?.({ kind: "model", model: alreadyLoaded.currentModel });
+            }
+            sendPrompt(
+              run.deliverPrompt
+                ? run.deliverPrompt()
+                : run.buildPrompt
+                  ? run.buildPrompt()
+                  : run.prompt,
+              null,
+            );
+          })();
+          return;
+        }
+        const wanted = run.model;
+        if (!wanted) return;
+        const useSetModel =
+          alreadyLoaded.modelConfigId === null && program.modelSetMethod === "session/set_model";
+        const setMethod = useSetModel ? "session/set_model" : "session/set_config_option";
+        const setParams = useSetModel
+          ? { sessionId: run.session, modelId: wanted }
+          : {
+              sessionId: run.session,
+              configId: alreadyLoaded.modelConfigId ?? "model",
+              value: wanted,
+            };
+        writer.request(setMethod, setParams, (changed) => {
+          if (changed.error !== undefined) {
+            console.warn(`${agent} refused model selection:`, text(object(changed.error).message));
+            return { kind: "failed", reason: failureOf(changed.error) };
+          }
+          const changedResult = object(changed.result);
+          const updated = parseConfig(changedResult);
+          const nextModel = updated.currentModel || wanted;
+          alreadyLoaded.currentModel = nextModel;
+          if (updated.models.length > 0) alreadyLoaded.models = updated.models;
+          const switchedMode = explicitModeOf(changedResult);
+          if (switchedMode !== "") {
+            alreadyLoaded.activeMode = switchedMode;
+            void queueModeCheck(switchedMode, setupSignal);
+          }
+          void (async () => {
+            if (!(await waitCachedToolsReady())) return;
+            await waitPendingModeChecks(setupSignal);
+            if (setupSignal.aborted) return;
+            if (nextModel !== "") progress?.({ kind: "model", model: nextModel });
+            sendPrompt(
+              run.deliverPrompt
+                ? run.deliverPrompt()
+                : run.buildPrompt
+                  ? run.buildPrompt()
+                  : run.prompt,
+              null,
+            );
+          })();
+          return undefined;
+        });
+        return;
+      }
+      const sessionCaps = object(caps.sessionCapabilities);
+      const supportsResume =
+        sessionCaps.resume !== undefined &&
+        sessionCaps.resume !== null &&
+        sessionCaps.resume !== false;
+      const supportsLoad = caps.loadSession === true;
+      const reconnectMethod =
+        program.resumeMethod ??
+        (supportsResume ? "session/resume" : supportsLoad ? "session/load" : null);
+      if (reconnectMethod === null) {
+        console.warn(
+          `${agent} advertises neither session/resume nor session/load; cannot continue the conversation.`,
+        );
+        failAsync({ kind: "failed", reason: "lost-conversation" });
+        return;
+      }
+      if (reconnectMethod === "session/load") loadingSession = true;
+      writer.request(
+        reconnectMethod,
+        { sessionId: run.session, cwd: run.cwd, mcpServers: prepared.mcpServers },
+        onSessionOpened,
+      );
+    };
+
+    const turnSignal = AbortSignal.any([run.signal, settled.signal]);
+    const onWarmAbort = () => {
+      cancelSession();
+    };
+    if (warm) turnSignal.addEventListener("abort", onWarmAbort, { once: true });
+
+    const turnHandlers = {
+      signal: turnSignal,
       kept,
       lineMaxBytes: MAX_LINE_BYTES,
       // IncarnaMind keeps none of the agent's messages whole (#3955). A question counts while it
@@ -1472,62 +1692,73 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         return [...going.values()].some((at) => at > since);
       },
       begin(stdin: Writable) {
-        rpc = acpWriter<OwnAiEnd>(stdin);
+        rpc = warm ? warm.rpc : acpWriter<OwnAiEnd>(stdin);
         const writer = rpc;
-        writer.request(
-          "initialize",
-          {
-            protocolVersion: 1,
-            clientCapabilities: prepared.clientCapabilities ?? {},
-            clientInfo: { name: "incarnamind", version: "1" },
-          },
-          (message) => {
-            if (message.error !== undefined || object(message.result).protocolVersion !== 1) {
-              throw new Error(`${agent} didn't take the ACP handshake.`);
-            }
-            const result = object(message.result);
-            const caps = object(result.agentCapabilities);
-            if (program.background?.supportsChildUpdates(caps)) {
-              helpers.markChildUpdatesSupported();
-            }
-            const reported = text(object(result.agentInfo).version);
-            if (reported !== "") version = reported;
-            prepared.onInitialized?.(reported);
-            if (run.session === null) {
-              sessionNewRequestId = writer.request(
-                "session/new",
-                { cwd: run.cwd, mcpServers: prepared.mcpServers },
-                onSessionOpened,
-              );
-            } else {
-              const sessionCaps = object(caps.sessionCapabilities);
-              const supportsResume =
-                sessionCaps.resume !== undefined &&
-                sessionCaps.resume !== null &&
-                sessionCaps.resume !== false;
-              const supportsLoad = caps.loadSession === true;
-              const reconnectMethod =
-                program.resumeMethod ??
-                (supportsResume ? "session/resume" : supportsLoad ? "session/load" : null);
-              if (reconnectMethod === null) {
-                console.warn(
-                  `${agent} advertises neither session/resume nor session/load; cannot continue the conversation.`,
-                );
-                return { kind: "failed", reason: "lost-conversation" };
+        if (warm?.initialized) {
+          startSessionOnServer(writer);
+        } else {
+          writer.request(
+            "initialize",
+            {
+              protocolVersion: 1,
+              clientCapabilities: prepared.clientCapabilities ?? {},
+              clientInfo: { name: "incarnamind", version: "1" },
+            },
+            (message) => {
+              if (message.error !== undefined || object(message.result).protocolVersion !== 1) {
+                throw new Error(`${agent} didn't take the ACP handshake.`);
               }
-              if (reconnectMethod === "session/load") loadingSession = true;
-              writer.request(
-                reconnectMethod,
-                { sessionId: run.session, cwd: run.cwd, mcpServers: prepared.mcpServers },
-                onSessionOpened,
-              );
-            }
-            return undefined;
-          },
-        );
+              const result = object(message.result);
+              const caps = object(result.agentCapabilities);
+              const reported = text(object(result.agentInfo).version);
+              if (reported !== "") version = reported;
+              if (warm) {
+                warm.initialized = true;
+                warm.agentCapabilities = caps;
+                warm.agentVersion = version;
+                startSessionOnServer(writer);
+                return undefined;
+              }
+              if (program.background?.supportsChildUpdates(caps)) {
+                helpers.markChildUpdatesSupported();
+              }
+              prepared.onInitialized?.(reported);
+              if (run.session === null) {
+                sessionNewRequestId = writer.request(
+                  "session/new",
+                  { cwd: run.cwd, mcpServers: prepared.mcpServers },
+                  onSessionOpened,
+                );
+              } else {
+                const sessionCaps = object(caps.sessionCapabilities);
+                const supportsResume =
+                  sessionCaps.resume !== undefined &&
+                  sessionCaps.resume !== null &&
+                  sessionCaps.resume !== false;
+                const supportsLoad = caps.loadSession === true;
+                const reconnectMethod =
+                  program.resumeMethod ??
+                  (supportsResume ? "session/resume" : supportsLoad ? "session/load" : null);
+                if (reconnectMethod === null) {
+                  console.warn(
+                    `${agent} advertises neither session/resume nor session/load; cannot continue the conversation.`,
+                  );
+                  return { kind: "failed", reason: "lost-conversation" };
+                }
+                if (reconnectMethod === "session/load") loadingSession = true;
+                writer.request(
+                  reconnectMethod,
+                  { sessionId: run.session, cwd: run.cwd, mcpServers: prepared.mcpServers },
+                  onSessionOpened,
+                );
+              }
+              return undefined;
+            },
+          );
+        }
         own.meanwhile?.(send);
       },
-      onMessage(message) {
+      onMessage(message: Record<string, unknown>): OwnAiEnd | undefined {
         if (performance.now() - toldHeard >= HEARD_EVERY_MS) {
           toldHeard = performance.now();
           progress?.({ kind: "heard" });
@@ -1548,7 +1779,22 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         }
         return undefined;
       },
-    }).catch((error: unknown) => {
+    };
+
+    const runPromise = warm
+      ? warm.proc.runTurn<OwnAiEnd>(turnHandlers).finally(() => {
+          turnSignal.removeEventListener("abort", onWarmAbort);
+        })
+      : (() => {
+          if (!child) throw new Error(`${agent} process was not started.`);
+          return readJsonLines<OwnAiEnd>(child, {
+            agent,
+            end: cancelAndEnd,
+            ...turnHandlers,
+          });
+        })();
+
+    return await runPromise.catch((error: unknown) => {
       if (
         error instanceof StalledError &&
         !run.signal.aborted &&
@@ -1633,7 +1879,9 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     if (pendingNewSession !== null) {
       await forgetUnkeptSession(program, run, pendingNewSession);
     }
-    await prepared.cleanup?.();
+    if (!warm || warm.prepared === undefined) {
+      await prepared.cleanup?.();
+    }
   }
 }
 

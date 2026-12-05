@@ -343,6 +343,31 @@ export interface OwnAiConversationsOptions {
     programVersion?(): string | null;
     end(): Promise<void>;
   };
+  /**
+   * A turn-gated MCP lease for a warm conversation process or pooled server: zero tool access
+   * between turns (`beginTurn` / `end`), closed on idle, disconnect, consent revocation, Local
+   * mode, or shutdown.
+   */
+  conversationLease?(
+    pairingId: string,
+    scope: { conversationId: string; mindId: string },
+  ): {
+    id: string;
+    launch: AgentLaunch;
+    waitForToolsListed(signal: AbortSignal): Promise<void>;
+    beginTurn(
+      front: ConversationRun["front"],
+      hears?: ConversationHears,
+    ): {
+      waitForToolsListed(signal: AbortSignal): Promise<void>;
+      setProgramVersion?(version: string | null): void;
+      programVersion?(): string | null;
+      end(): Promise<void>;
+    };
+    close(): Promise<void>;
+  };
+  /** Idle duration before a warm MCP lease self-closes in core; defaults to 65 s. */
+  warmLeaseIdleMs?: number;
   /** Waits until IncarnaMind's local agent socket is listening, or rejects if it can't open. */
   ensureReachable?(): Promise<void>;
   /**
@@ -962,6 +987,222 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     }
     if (changed) options.modeled?.(null, null);
   };
+  const WARM_LEASE_IDLE_MS = options.warmLeaseIdleMs ?? 65_000;
+  type ConversationLease = ReturnType<NonNullable<OwnAiConversationsOptions["conversationLease"]>>;
+  interface WarmLeaseEntry {
+    key: string;
+    pairingId: string;
+    client: OwnAiClient;
+    conversationId: string;
+    mindId: string;
+    lease: ConversationLease;
+    inUse: boolean;
+    idleTimer: ReturnType<typeof setTimeout> | null;
+  }
+  const warmLeases = new Map<string, WarmLeaseEntry>();
+  const warmLeaseKey = (
+    pairingId: string,
+    client: OwnAiClient,
+    conversationId: string,
+    mindId: string,
+  ) => `${client}:${pairingId}:${conversationId}:${mindId}`;
+  const clearLeaseTimer = (entry: WarmLeaseEntry) => {
+    if (entry.idleTimer !== null) {
+      clearTimeout(entry.idleTimer);
+      entry.idleTimer = null;
+    }
+  };
+  const closeLeaseEntry = async (entry: WarmLeaseEntry) => {
+    clearLeaseTimer(entry);
+    if (warmLeases.get(entry.key) === entry) warmLeases.delete(entry.key);
+    await entry.lease.close().catch((error: unknown) => {
+      options.log.warn("agents.ownAiConversation.leaseCloseFailed", {
+        error: error instanceof Error ? error.name : "unknown",
+      });
+    });
+  };
+  const scheduleLeaseIdle = (entry: WarmLeaseEntry) => {
+    clearLeaseTimer(entry);
+    const timer = setTimeout(() => {
+      if (!entry.inUse && warmLeases.get(entry.key) === entry) {
+        void closeLeaseEntry(entry);
+      }
+    }, WARM_LEASE_IDLE_MS);
+    timer.unref?.();
+    entry.idleTimer = timer;
+  };
+  const closeWarmLeases = async (filter?: {
+    pairingId?: string;
+    client?: OwnAiClient;
+    conversationId?: string;
+    idleOnly?: boolean;
+  }) => {
+    const matching = [...warmLeases.values()].filter((entry) => {
+      if (filter?.pairingId !== undefined && entry.pairingId !== filter.pairingId) return false;
+      if (filter?.client !== undefined && entry.client !== filter.client) return false;
+      if (filter?.conversationId !== undefined && entry.conversationId !== filter.conversationId) {
+        return false;
+      }
+      return true;
+    });
+    const toClose: WarmLeaseEntry[] = [];
+    let anyInUse = false;
+    for (const entry of matching) {
+      if (filter?.idleOnly && entry.inUse) {
+        anyInUse = true;
+        if (warmLeases.get(entry.key) === entry) warmLeases.delete(entry.key);
+      } else {
+        toClose.push(entry);
+      }
+    }
+    const closeRunner = (client?: OwnAiClient, conversationId?: string) =>
+      options.runner?.closeWarm?.(client, conversationId)?.catch((error: unknown) => {
+        options.log.warn("agents.ownAiConversation.closeWarmFailed", {
+          error: error instanceof Error ? error.name : "unknown",
+        });
+      }) ?? Promise.resolve();
+    const runnerTasks: Promise<void>[] = [];
+    if (filter?.pairingId !== undefined) {
+      const closedKeys = new Set<string>();
+      for (const entry of toClose) {
+        const key = `${entry.client}\u0000${entry.conversationId}`;
+        if (closedKeys.has(key)) continue;
+        closedKeys.add(key);
+        runnerTasks.push(closeRunner(entry.client, entry.conversationId));
+      }
+      if (filter.conversationId !== undefined) {
+        const raw = filter.client ?? options.agentClient?.(filter.pairingId);
+        const pairingClient = raw && isNoteConversationClient(raw) ? raw : undefined;
+        if (pairingClient !== undefined) {
+          const key = `${pairingClient}\u0000${filter.conversationId}`;
+          if (!closedKeys.has(key)) {
+            runnerTasks.push(closeRunner(pairingClient, filter.conversationId));
+          }
+        }
+      }
+    } else if (filter?.idleOnly) {
+      const closedKeys = new Set<string>();
+      for (const entry of toClose) {
+        const key = `${entry.client}\u0000${entry.conversationId}`;
+        if (closedKeys.has(key)) continue;
+        closedKeys.add(key);
+        runnerTasks.push(closeRunner(entry.client, entry.conversationId));
+      }
+    } else if (!anyInUse) {
+      runnerTasks.push(closeRunner(filter?.client, filter?.conversationId));
+    }
+    await Promise.all([...toClose.map((entry) => closeLeaseEntry(entry)), ...runnerTasks]);
+  };
+  const isWarmSessionClient = (client: OwnAiClient) =>
+    client === "claude-code" || client === "codex" || client === "opencode";
+  const isPrewarmableAcpClient = (client: OwnAiClient) => client === "opencode";
+  const getOrCreatePrewarmLease = (
+    pairingId: string,
+    client: OwnAiClient,
+    conversationId: string,
+    mindId: string,
+  ): {
+    entry: WarmLeaseEntry;
+    warm: { server: AgentLaunch; leaseKey: string; instructions: string };
+  } | null => {
+    if (
+      !options.conversationLease ||
+      !options.runner?.closeWarm ||
+      !isPrewarmableAcpClient(client) ||
+      options.lifetime.aborted
+    ) {
+      return null;
+    }
+    const instructions = instructionsOf(options.language?.() ?? null);
+    const key = warmLeaseKey(pairingId, client, conversationId, mindId);
+    const existing = warmLeases.get(key);
+    if (existing) {
+      if (existing.inUse) return null;
+      scheduleLeaseIdle(existing);
+      return {
+        entry: existing,
+        warm: {
+          server: existing.lease.launch,
+          leaseKey: existing.lease.id,
+          instructions,
+        },
+      };
+    }
+    const lease = options.conversationLease(pairingId, { conversationId, mindId });
+    const entry: WarmLeaseEntry = {
+      key,
+      pairingId,
+      client,
+      conversationId,
+      mindId,
+      lease,
+      inUse: false,
+      idleTimer: null,
+    };
+    warmLeases.set(key, entry);
+    scheduleLeaseIdle(entry);
+    return {
+      entry,
+      warm: { server: lease.launch, leaseKey: lease.id, instructions },
+    };
+  };
+  const acquireWarmLease = (
+    pairingId: string,
+    client: OwnAiClient,
+    conversationId: string,
+    mindId: string,
+  ): WarmLeaseEntry | null => {
+    if (
+      !options.conversationLease ||
+      !options.runner?.closeWarm ||
+      !isWarmSessionClient(client) ||
+      options.lifetime.aborted
+    ) {
+      return null;
+    }
+    // Cross-Note continuation of the same conversation gets a distinct Note-scoped lease; close
+    // any idle lease left by an earlier Note on the same conversation so nothing lingers.
+    for (const each of [...warmLeases.values()]) {
+      if (
+        each.pairingId === pairingId &&
+        each.client === client &&
+        each.conversationId === conversationId &&
+        each.mindId !== mindId
+      ) {
+        if (each.inUse) return null;
+        void closeLeaseEntry(each);
+      }
+    }
+    const key = warmLeaseKey(pairingId, client, conversationId, mindId);
+    const existing = warmLeases.get(key);
+    if (existing) {
+      // Never share an active lease across concurrent turns.
+      if (existing.inUse) return null;
+      clearLeaseTimer(existing);
+      existing.inUse = true;
+      return existing;
+    }
+    const lease = options.conversationLease(pairingId, { conversationId, mindId });
+    const entry: WarmLeaseEntry = {
+      key,
+      pairingId,
+      client,
+      conversationId,
+      mindId,
+      lease,
+      inUse: true,
+      idleTimer: null,
+    };
+    warmLeases.set(key, entry);
+    return entry;
+  };
+  options.lifetime.addEventListener(
+    "abort",
+    () => {
+      void closeWarmLeases();
+    },
+    { once: true },
+  );
   const dropClientState = (client?: OwnAiClient, opts?: { replaced?: boolean }) => {
     if (client !== undefined) {
       preflightReady.delete(client);
@@ -980,6 +1221,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       ranOn.clear();
     }
     if (opts?.replaced) dropStoredModelsForClient(client);
+    void closeWarmLeases({ ...(client !== undefined && { client }), idleOnly: true });
   };
   const invalidatePreflight = (client?: OwnAiClient) => {
     dropClientState(client);
@@ -1793,6 +2035,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         lastEnded.delete(id);
         sessions.delete(id);
       }
+      for (const id of deletedIds) await closeWarmLeases({ conversationId: id });
       for (const id of deletedIds) await purged(id);
       return deletedIds;
     } finally {
@@ -2363,7 +2606,94 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let explicitModel: string | undefined;
     let status: OwnAiStatus = { kind: "ready" };
     let reachable = true;
+    let reachChecked = false;
     let wasWarm = false;
+    const ensureSocket = async (): Promise<boolean> => {
+      if (reachChecked) return reachable;
+      reachChecked = true;
+      if (!options.ensureReachable) return true;
+      try {
+        await options.ensureReachable();
+      } catch (error) {
+        if (!options.lifetime.aborted && !stopped.signal.aborted) {
+          options.log.warn("agents.ownAiConversation.socketUnreachable", {
+            path: "note",
+            problem:
+              error instanceof TranslatableError ? (error.wording?.key ?? "unknown") : "unknown",
+            error: error instanceof Error ? error.name : "unknown",
+          });
+        }
+        reachable = false;
+      }
+      return reachable;
+    };
+    const checkStatusWithOptionalWarm = async (
+      activeRunner: OwnAiRunner,
+      resolvedPairing: AgentPairing,
+      resolvedClient: OwnAiClient,
+    ): Promise<OwnAiStatus> => {
+      let prewarm: ReturnType<typeof getOrCreatePrewarmLease> = null;
+      const prewarmAbort = new AbortController();
+      const abortPrewarm = () => prewarmAbort.abort();
+      stopped.signal.addEventListener("abort", abortPrewarm, { once: true });
+      options.lifetime.addEventListener("abort", abortPrewarm, { once: true });
+      const offReach = options.onReachChange(() => {
+        if (options.heldBack(resolvedPairing, mindId) !== null) prewarmAbort.abort();
+      });
+      try {
+        if (
+          stopped.signal.aborted ||
+          options.lifetime.aborted ||
+          options.heldBack(resolvedPairing, mindId) !== null
+        ) {
+          prewarmAbort.abort();
+        }
+        if (
+          !prewarmAbort.signal.aborted &&
+          isPrewarmableAcpClient(resolvedClient) &&
+          options.conversationLease &&
+          (await ensureSocket())
+        ) {
+          if (stopped.signal.aborted || prewarmAbort.signal.aborted) return { kind: "ready" };
+          prewarm = getOrCreatePrewarmLease(
+            resolvedPairing.id,
+            resolvedClient,
+            conversation.id,
+            mindId,
+          );
+        }
+        const warmArg =
+          prewarm !== null
+            ? {
+                ...prewarm.warm,
+                conversationKey: conversation.id,
+                signal: prewarmAbort.signal,
+              }
+            : undefined;
+        const checked = await activeRunner.status(resolvedClient, warmArg);
+        if (
+          (checked.kind !== "ready" ||
+            stopped.signal.aborted ||
+            prewarmAbort.signal.aborted ||
+            options.heldBack(resolvedPairing, mindId) !== null) &&
+          prewarm !== null &&
+          !prewarm.entry.inUse
+        ) {
+          await closeLeaseEntry(prewarm.entry);
+          const hasOtherLiveForConversation =
+            running.has(conversation.id) ||
+            [...warmLeases.values()].some((entry) => entry.conversationId === conversation.id);
+          if (!hasOtherLiveForConversation) {
+            await activeRunner.closeWarm?.(resolvedClient, conversation.id)?.catch(() => undefined);
+          }
+        }
+        return checked;
+      } finally {
+        offReach();
+        stopped.signal.removeEventListener("abort", abortPrewarm);
+        options.lifetime.removeEventListener("abort", abortPrewarm);
+      }
+    };
     try {
       // Nothing of the User's agent is started, its `--version` included, before the consent.
       if (!preflightReady.has(client)) {
@@ -2394,7 +2724,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           return { kind: "link" };
         }
         if (stopped.signal.aborted) return stopPreflight();
-        status = await runner.status(client);
+        status = await checkStatusWithOptionalWarm(runner, pairing, client);
         if (stopped.signal.aborted) return stopPreflight();
         if (status.kind === "ready") {
           preflightReady.add(client);
@@ -2427,7 +2757,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               return { kind: "link" };
             }
             if (stopped.signal.aborted) return stopPreflight();
-            status = await runner.status(client);
+            status = await checkStatusWithOptionalWarm(runner, pairing, client);
             if (stopped.signal.aborted) return stopPreflight();
             if (status.kind === "ready") {
               preflightReady.add(client);
@@ -2454,20 +2784,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           status = { kind: "ready" };
         }
       }
-      if (status.kind === "ready" && options.ensureReachable) {
-        try {
-          await options.ensureReachable();
-        } catch (error) {
-          if (!options.lifetime.aborted && !stopped.signal.aborted) {
-            options.log.warn("agents.ownAiConversation.socketUnreachable", {
-              path: "note",
-              problem:
-                error instanceof TranslatableError ? (error.wording?.key ?? "unknown") : "unknown",
-              error: error instanceof Error ? error.name : "unknown",
-            });
-          }
-          reachable = false;
-        }
+      if (status.kind === "ready") {
+        await ensureSocket();
         if (stopped.signal.aborted) return stopPreflight();
       }
       if (status.kind === "missing") {
@@ -4331,7 +4649,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     sessions.begin(conversation.id, hadEarlier || renewed);
     // Only this run's own calls and changes: another run of the connection, or the User's own
     // session of it, tells nothing here.
-    const grant = options.conversationGrant(pairing.id, front, {
+    const hears: ConversationHears = {
       checkRunPrefix,
       calling: (tool, starting) => {
         const taken = current;
@@ -4406,7 +4724,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       noteDocumentsRead: (ids) => sessions.noteRead(conversation.id, ids),
       markReadsUnknown: () => sessions.markUnknown(conversation.id),
       sessionReads: () => sessions.reads(conversation.id),
-    });
+    };
+    const warmEntry = acquireWarmLease(pairing.id, client, conversation.id, mindId);
+    const leaseKey = warmEntry?.lease.id;
+    const grant = warmEntry
+      ? {
+          launch: warmEntry.lease.launch,
+          ...warmEntry.lease.beginTurn(front, hears),
+        }
+      : options.conversationGrant(pairing.id, front, hears);
     // Every window hears it started: one that sends another meanwhile sends it into this run.
     if (current) tell(event(current, { state: "working" }));
     const offReach = options.onReachChange(() => {
@@ -4485,6 +4811,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             .run({
               client,
               server: grant.launch,
+              ...(leaseKey !== undefined && { leaseKey }),
               ...(grant.waitForToolsListed && { waitForToolsListed: grant.waitForToolsListed }),
               tools: "all",
               own: { ask, meanwhile },
@@ -4534,7 +4861,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         : Promise.resolve({ kind: "failed" as const, reason: "other" as const });
     };
 
-    let end: OwnAiEnd;
+    let end: OwnAiEnd | undefined;
     let listening: ReturnType<typeof setInterval> | undefined;
     try {
       listening = listen();
@@ -4568,26 +4895,45 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           error: error instanceof Error ? error.name : "unknown",
         });
       }
+      if (warmEntry !== null) {
+        warmEntry.inUse = false;
+        const keepWarm =
+          end !== undefined &&
+          end.kind === "finished" &&
+          !signal.aborted &&
+          !lost &&
+          !end.backgroundStopped &&
+          !end.endedAtAsk &&
+          !options.lifetime.aborted &&
+          warmLeases.get(warmEntry.key) === warmEntry;
+        if (keepWarm) {
+          scheduleLeaseIdle(warmEntry);
+        } else {
+          await closeLeaseEntry(warmEntry);
+          await options.runner?.closeWarm?.(client, conversation.id)?.catch(() => undefined);
+        }
+      }
       if (running.get(conversation.id)?.live === turn.live) running.delete(conversation.id);
       // A call that never ended keeps no request from its end.
       for (const of of closingLater) closeLater(of);
       current?.turnChecks.finish(!signal.aborted && !lost, checkRunPrefix);
     }
+    const finalEnd = end ?? { kind: "failed" as const, reason: "other" as const };
     // A message sent into the run that its AI never took isn't refused once the reply ends or the
     // User stops it: the next run begins with it (#3765). Failed or held back, it stays never sent.
-    const next = carried(!lost && (end.kind === "finished" || stop.signal.aborted));
+    const next = carried(!lost && (finalEnd.kind === "finished" || stop.signal.aborted));
     // What its AI never took is kept as such before the last end is told: every window reads the
     // conversation again on that.
     const neverTaken = unsent();
     if (current) {
       const outcome = lost
         ? ({ state: "failed", problem: lost } as const)
-        : signal.aborted && !(end.kind === "finished" && end.backgroundStopped)
+        : signal.aborted && !(finalEnd.kind === "finished" && finalEnd.backgroundStopped)
           ? ({ state: "stopped", problem: null } as const)
-          : answeredOf(current, end);
+          : answeredOf(current, finalEnd);
       const reply =
-        end.kind === "finished"
-          ? end.reply.trim() || (outcome.state !== "landed" ? current.written.trim() : "")
+        finalEnd.kind === "finished"
+          ? finalEnd.reply.trim() || (outcome.state !== "landed" ? current.written.trim() : "")
           : outcome.problem === "read-only"
             ? ""
             : current.written.trim();
@@ -4595,8 +4941,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         current,
         outcome,
         reply,
-        !lost && !signal.aborted && end.kind === "finished" && end.endedAtAsk === true,
-        end.kind === "finished" ? end.newest : undefined,
+        !lost && !signal.aborted && finalEnd.kind === "finished" && finalEnd.endedAtAsk === true,
+        finalEnd.kind === "finished" ? finalEnd.newest : undefined,
       );
     } else if (
       (neverTaken || next.length > 0 || heldCleared) &&
@@ -5780,8 +6126,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         toldHeld(conversationId);
       }
       const active = [...running.values()].filter((each) => each.pairing.id === pairingId);
+      const pending = [...preflighting.values()].filter((each) => each.pairing.id === pairingId);
       for (const each of active) each.stop.abort();
-      await Promise.all(active.map((each) => each.ended));
+      for (const each of pending) each.stop.abort();
+      await closeWarmLeases({ pairingId });
+      await Promise.all([
+        ...active.map((each) => each.ended),
+        ...pending.map((each) => each.ended),
+      ]);
+      await closeWarmLeases({ pairingId });
     },
 
     /** Deletes a connection's conversations: it was removed, or its consent taken back. */
@@ -5801,6 +6154,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         byPairing.delete(pairingId);
         if (byPairing.size === 0) pendingModels.delete(mindId);
       }
+      await closeWarmLeases({ pairingId });
       await forget(
         db.all<{ id: string }>(
           "SELECT id FROM own_ai_conversations WHERE pairing_id = ? AND deleted_at IS NULL",
@@ -5808,6 +6162,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ),
       );
       options.changed?.();
+    },
+
+    /** Closes warm turn-gated leases and underlying warm processes (e.g. Local mode or shutdown). */
+    closeWarm(client?: OwnAiClient, conversationId?: string): Promise<void> {
+      return closeWarmLeases({
+        ...(client !== undefined && { client }),
+        ...(conversationId !== undefined && { conversationId }),
+      });
     },
 
     /** The connections that have conversations kept, for the consent to be checked against. */

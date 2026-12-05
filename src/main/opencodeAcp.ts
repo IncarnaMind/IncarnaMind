@@ -124,18 +124,65 @@ export interface OpenCodeConversation extends AcpConversationRun {
   ): Promise<typeof OPENCODE_UNASKED_MODE | null | undefined>;
 }
 
+export function bindOpenCodeTurnCallbacks(
+  run: OpenCodeConversation,
+  raisedToolOutput: boolean,
+  environment: Readonly<Record<string, string | undefined>>,
+): Pick<
+  Extract<AcpPreparedRun, { kind: "ready" }>,
+  "onInitialized" | "onOurToolCompleted" | "inspectMode"
+> {
+  const inheritedConfigContent = environment.OPENCODE_CONFIG_CONTENT ?? "";
+  const precheck = mergeOpenCodeConfig(environment.OPENCODE_CONFIG_CONTENT, SERVER);
+  const inspectConfigContent = precheck.kind === "ok" ? precheck.content : "";
+  let reportedAtInit = "";
+  let droppedToDefault = false;
+  return {
+    onInitialized: (reported) => {
+      reportedAtInit = reported;
+      run.onProgramVersion?.(raisedToolOutput && reported !== "" ? reported : null);
+    },
+    onOurToolCompleted: (merged, reportedVersion) => {
+      if (!isOpenCodeResultTruncated(merged)) return;
+      if (raisedToolOutput && !droppedToDefault) {
+        droppedToDefault = true;
+        console.warn(
+          `OpenCode ${reportedAtInit || reportedVersion || "unknown"} truncated an IncarnaMind tool result despite tool_output settings; dropping this conversation to 48,000-byte parts.`,
+        );
+      }
+      run.onOutputTruncated?.();
+    },
+    inspectMode: (activeAgent, reportedVersion, signal) =>
+      run.inspectPermissions
+        ? run.inspectPermissions(
+            activeAgent,
+            inspectConfigContent,
+            inheritedConfigContent,
+            reportedVersion,
+            signal,
+          )
+        : readOpenCodePermissions(
+            run.path,
+            run.cwd,
+            activeAgent,
+            reportedVersion,
+            signal,
+            undefined,
+            inspectConfigContent,
+          ),
+  };
+}
+
 async function prepareOpenCodeRun(
   run: OpenCodeConversation,
   environment: Readonly<Record<string, string | undefined>>,
 ): Promise<AcpPreparedRun> {
-  const inheritedConfigContent = environment.OPENCODE_CONFIG_CONTENT ?? "";
   // Validate inherited OPENCODE_CONFIG_CONTENT before touching disk or spawning any OpenCode process.
   const precheck = mergeOpenCodeConfig(environment.OPENCODE_CONFIG_CONTENT, SERVER);
   if (precheck.kind === "invalid") {
     console.warn("OpenCode couldn't start because OPENCODE_CONFIG_CONTENT isn't valid JSON.");
     return { kind: "failed", reason: "bad-config" };
   }
-  const inspectConfigContent = precheck.content;
   // OpenCode adds a system update to its prompt on resume when the instructions' path changes.
   const instructionsFile = join(run.cwd, INSTRUCTIONS_FILE);
   if (hasOpenCodeSubstitution(instructionsFile)) {
@@ -200,8 +247,7 @@ async function prepareOpenCodeRun(
       configuredToolOutput.max_bytes >= OPENCODE_TOOL_OUTPUT.max_bytes &&
       configuredToolOutput.max_lines >= OPENCODE_TOOL_OUTPUT.max_lines;
 
-    let reportedAtInit = "";
-    let droppedToDefault = false;
+    const callbacks = bindOpenCodeTurnCallbacks(run, raisedToolOutput, environment);
 
     return {
       kind: "ready",
@@ -219,38 +265,8 @@ async function prepareOpenCodeRun(
       clientCapabilities: {
         _meta: { "opencode/child-session-updates": true },
       },
-      onInitialized: (reported) => {
-        reportedAtInit = reported;
-        run.onProgramVersion?.(raisedToolOutput && reported !== "" ? reported : null);
-      },
-      onOurToolCompleted: (merged, reportedVersion) => {
-        if (!isOpenCodeResultTruncated(merged)) return;
-        if (raisedToolOutput && !droppedToDefault) {
-          droppedToDefault = true;
-          console.warn(
-            `OpenCode ${reportedAtInit || reportedVersion || "unknown"} truncated an IncarnaMind tool result despite tool_output settings; dropping this conversation to 48,000-byte parts.`,
-          );
-        }
-        run.onOutputTruncated?.();
-      },
-      inspectMode: (activeAgent, reportedVersion, signal) =>
-        run.inspectPermissions
-          ? run.inspectPermissions(
-              activeAgent,
-              inspectConfigContent,
-              inheritedConfigContent,
-              reportedVersion,
-              signal,
-            )
-          : readOpenCodePermissions(
-              run.path,
-              run.cwd,
-              activeAgent,
-              reportedVersion,
-              signal,
-              undefined,
-              inspectConfigContent,
-            ),
+      raisedToolOutput,
+      ...callbacks,
       cleanup,
     };
   } catch (error) {
