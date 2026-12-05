@@ -1,12 +1,7 @@
 import { useState } from "react";
-import type { AgentToolName, NoteReadBatch, NoteStep } from "../../../../core/api";
+import type { AgentToolName, NoteStep } from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
-import {
-  countUniqueReads,
-  type NoteReadKind,
-  noteReadSegments,
-  noteReadText,
-} from "../../../../shared/noteRead";
+import { countUniqueReads, noteReadText } from "../../../../shared/noteRead";
 import { useT } from "../../i18n";
 import { visible } from "../../visibleText";
 import {
@@ -18,6 +13,9 @@ import {
 } from "../icons";
 import { ProblemMark } from "../ProblemLine";
 import { type GroupedDocumentRead, type GroupedStepRow, isFailedStep } from "./groupNoteSteps";
+import { NativeChatReasoningRow } from "./NativeChatReasoningRow";
+import { NativeChatToolOutput, NativeChatToolRun } from "./NativeChatToolRun";
+import { ReadLabel } from "./NoteReadLabel";
 import { OwnStepText } from "./OwnAsk";
 import {
   AGENT_DOING,
@@ -120,7 +118,7 @@ export function commandStepParts(
         : t("noteColumn.command.denied"),
     };
   }
-  if (step.by === "stopped") {
+  if (step.by === "stopped" || step.stopped) {
     return {
       label: purpose
         ? t("noteColumn.command.stoppedWith", { purpose })
@@ -165,40 +163,9 @@ export function commandStepLabel(
   return parts.suffix ? `${parts.label}${parts.suffix}` : parts.label;
 }
 
-/** Renders a bounded read label so Document and Folder names shorten with an ellipsis while counts stay visible. */
-export function ReadLabel({
-  batch,
-  kind,
-  className,
-  testId,
-}: {
-  batch: NoteReadBatch;
-  kind: NoteReadKind;
-  className?: string;
-  testId?: string;
-}) {
-  const t = useT();
-  const segments = noteReadSegments(batch, kind, t);
-  return (
-    <span
-      data-testid={testId}
-      className={className ? `${className} note-read-parts` : "note-read-parts"}
-    >
-      {segments.map((segment, index) => (
-        <span
-          // biome-ignore lint/suspicious/noArrayIndexKey: static segments of one label
-          key={index}
-          className={segment.clip ? "note-read-name" : "note-read-fixed"}
-        >
-          {segment.text}
-        </span>
-      ))}
-    </span>
-  );
-}
-
 /** Plain localized text for a non-command step row. */
 export function stepText(step: NoteStep, t: Translate, going: boolean): string {
+  if (step.kind === "reasoning") return t("noteAsk.pill.thinking");
   if (step.kind === "said") return going ? t("noteAsk.doing.reply") : "";
   if (step.kind === "own") {
     if (step.action.kind === "command") return commandStepLabel(step, going, t);
@@ -239,6 +206,9 @@ function CommandStepRow({
   const parts = commandStepParts(step, going, t);
   const fullLabel = parts.suffix ? `${parts.label}${parts.suffix}` : parts.label;
   const command = visible(step.action.value);
+  const preview = step.going
+    ? commandPurpose(step.action.description) || command.replace(/\s+/g, " ").slice(0, 160)
+    : "";
   const iconKind: StepIconKind = failed ? "failed" : "command";
   if (command === "") {
     return (
@@ -272,6 +242,7 @@ function CommandStepRow({
         <StepIcon kind={iconKind} />
         <span className="note-column-step-label">{parts.label}</span>
         {parts.suffix && <span className="note-column-step-suffix">{parts.suffix}</span>}
+        {preview && <span className="note-column-step-preview">{preview}</span>}
         <ChevronRightLineIcon
           className={`answer-steps-icon ${expanded ? "rotate-90" : ""}`}
           aria-hidden="true"
@@ -282,6 +253,7 @@ function CommandStepRow({
           <pre data-testid="note-column-command-code" className="note-column-command-code">
             <code>{command}</code>
           </pre>
+          {step.output && <NativeChatToolOutput text={step.output} output />}
           {ownNotice && (
             <p data-testid="own-first" className="note-column-command-notice">
               {ownNotice}
@@ -304,51 +276,69 @@ export function StepLine({
   ownNotice?: string;
 }) {
   const t = useT();
+  if (step.kind === "reasoning") return <NativeChatReasoningRow step={step} />;
   if (step.kind === "own" && step.action.kind === "command") {
     return <CommandStepRow step={step} going={going} ownNotice={ownNotice} />;
   }
   const failed = !going && isFailedStep(step);
   const iconKind = stepIconKind(step, going);
+  const state =
+    (step.kind === "own" || step.kind === "call") && step.going
+      ? "running"
+      : failed
+        ? "failed"
+        : ((step.kind === "call" || step.kind === "own") && step.stopped) ||
+            (step.kind === "own" &&
+              (step.by === "stopped" ||
+                step.by === "closed" ||
+                step.by === "deny" ||
+                step.by === "refused"))
+          ? "stopped"
+          : "done";
   if (step.kind === "own" && (step.action.kind !== "other" || step.by !== undefined)) {
     return (
-      <div className={`note-column-step-row${failed ? " note-column-step-row--failed" : ""}`}>
-        <StepIcon kind={iconKind} />
-        <OwnStepText
-          action={step.action}
-          by={step.by}
-          going={going || step.going}
-          className="note-column-step-label"
-        />
-        {failed && (
-          <span className="note-column-step-suffix">{` · ${t("noteColumn.step.failed")}`}</span>
-        )}
-      </div>
+      <NativeChatToolRun
+        icon={<StepIcon kind={iconKind} />}
+        label={
+          <OwnStepText
+            action={step.action}
+            by={step.by}
+            going={going || step.going}
+            className="note-column-step-label"
+          />
+        }
+        state={state}
+        output={step.output}
+      />
     );
   }
-  const text = stepText(step, t, going);
+  const text = stepText(step, t, going || state === "running" || state === "stopped");
   const writeProblem = failed && step.kind === "call" && step.writeProblem;
   const readBatch =
     step.kind === "call" && !failed && step.tool === "read_passages" ? step.readBatch : undefined;
+  const inputLength = step.kind === "call" ? step.inputLength : undefined;
+  const preview =
+    state === "running" && inputLength
+      ? t("noteColumn.step.input", { count: inputLength })
+      : step.kind === "own" && step.action.kind === "other"
+        ? step.action.value
+        : undefined;
   return (
-    <div
-      title={text}
-      className={`note-column-step-row${failed ? " note-column-step-row--failed" : ""}`}
-    >
-      <StepIcon kind={iconKind} />
-      {readBatch ? (
-        <ReadLabel
-          batch={readBatch}
-          kind={going ? "doing" : "did"}
-          className="note-column-step-label"
-        />
-      ) : (
-        <span
-          className={`note-column-step-label${writeProblem ? " note-column-step-label--problem" : ""}`}
-        >
-          {text}
-        </span>
-      )}
-    </div>
+    <NativeChatToolRun
+      icon={<StepIcon kind={iconKind} />}
+      label={
+        readBatch ? (
+          <ReadLabel batch={readBatch} kind={state === "done" ? "did" : "doing"} />
+        ) : writeProblem ? (
+          <span className="note-column-step-label--problem">{text}</span>
+        ) : (
+          text
+        )
+      }
+      preview={preview}
+      state={state}
+      output={step.kind === "own" ? step.output : undefined}
+    />
   );
 }
 
@@ -436,18 +426,11 @@ export function GroupedStepsList({
             return (
               // biome-ignore lint/suspicious/noArrayIndexKey: grouped rows append in order
               <li key={index} className="note-column-step-item">
-                <div title={label} className="note-column-step-row">
-                  <StepIcon kind="read" />
-                  {only.readBatch ? (
-                    <ReadLabel
-                      batch={only.readBatch}
-                      kind="did"
-                      className="note-column-step-label"
-                    />
-                  ) : (
-                    <span className="note-column-step-label">{label}</span>
-                  )}
-                </div>
+                <NativeChatToolRun
+                  icon={<StepIcon kind="read" />}
+                  label={only.readBatch ? <ReadLabel batch={only.readBatch} kind="did" /> : label}
+                  state="done"
+                />
               </li>
             );
           }
@@ -459,8 +442,14 @@ export function GroupedStepsList({
             ? ownNoticeText
             : undefined;
         return (
-          // biome-ignore lint/suspicious/noArrayIndexKey: grouped rows append in order
-          <li key={index} className="note-column-step-item">
+          <li
+            key={
+              (row.step.kind === "reasoning" || row.step.kind === "call") && row.step.id
+                ? `${row.step.kind}:${row.step.id}`
+                : index
+            }
+            className="note-column-step-item"
+          >
             <StepLine step={row.step} going={false} ownNotice={rowNotice} />
           </li>
         );

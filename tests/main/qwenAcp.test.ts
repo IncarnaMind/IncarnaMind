@@ -3805,12 +3805,29 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
     });
     expect(qwenDirectEnd).toEqual({ kind: "finished", reply: "Done." });
     expect(qwenDirectSteps.filter((step) => step.kind === "tool")).toEqual([
-      { kind: "tool", name: "read_passages" },
-      { kind: "tool", name: "read_passages", done: true },
-      { kind: "tool", name: "search", input: { query: "harbour" } },
-      { kind: "tool", name: "search", done: true },
-      { kind: "tool", name: "list_minds" },
-      { kind: "tool", name: "list_minds", done: true },
+      { kind: "tool", name: "read_passages", id: "q-call-1" },
+      { kind: "tool", name: "read_passages", id: "q-call-1", done: true },
+      {
+        kind: "tool",
+        name: "search",
+        id: `mcp__${QWEN_SERVER}__search__call_2`,
+        input: { query: "harbour" },
+      },
+      {
+        kind: "tool",
+        name: "search",
+        id: `mcp__${QWEN_SERVER}__search__call_2`,
+        done: true,
+        failed: true,
+      },
+      { kind: "tool", name: "list_minds", id: `mcp__${QWEN_SERVER}__list_minds-1700000000-3` },
+      {
+        kind: "tool",
+        name: "list_minds",
+        id: `mcp__${QWEN_SERVER}__list_minds-1700000000-3`,
+        done: true,
+        failed: true,
+      },
     ]);
     expect(qwenDirectSteps.filter((step) => step.kind === "own")).toEqual([]);
 

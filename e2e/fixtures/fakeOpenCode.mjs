@@ -1605,6 +1605,9 @@ async function runPrompt(promptMode, promptText) {
       sessionUpdate: "tool_call_update",
       toolCallId,
       status: "completed",
+      content: [
+        { type: "content", content: { type: "text", text: "Freight boarded in two groups." } },
+      ],
       rawOutput: { metadata: { truncated: false } },
     });
     // Zero-arg direct tool arriving directly as in_progress with rawInput: {} (no prior pending).
@@ -1622,6 +1625,16 @@ async function runPrompt(promptMode, promptText) {
       toolCallId: "call-direct-zero-arg",
       status: "completed",
       rawOutput: {},
+    });
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "harbour-path",
+      name: "bash",
+      title: "List the harbour files",
+      kind: "execute",
+      status: "completed",
+      rawInput: { command: "pwd" },
+      rawOutput: { stdout: process.env.HOME },
     });
     sendText("Read doc-1 directly.");
     return { stopReason: "end_turn" };

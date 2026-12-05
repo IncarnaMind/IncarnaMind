@@ -45,6 +45,7 @@ import {
   StalledError,
   short,
 } from "./agentCommand";
+import { createClaudeStreamedThinking } from "./claude-streamed-thinking";
 import { resolveCommandInFolders, resolveCommandOnPath } from "./claudeBinary";
 import {
   ClaudeCodeHookError,
@@ -109,8 +110,11 @@ import {
 } from "./ownPlaces";
 import { findQwen, inspectQwenManagedSettings, qwenStatus, qwenVersion } from "./qwen";
 import { QWEN_SERVER, runQwenConversation, runQwenSealedCheck, sweepQwenRuns } from "./qwenAcp";
-import { quotingNow, StreamedWriteParser, sayingNow, writingNow } from "./streamedInput";
+import { quotingNow, StreamedWriteParser, writingNow } from "./streamedInput";
+import { createStreamedThinking } from "./streamedThinking";
+import { shortenPlaces, toolOutput, withShortenedToolPaths } from "./toolOutput";
 import { createWarmClaudePool } from "./warmClaudeSession";
+import { waitOf, workingTime } from "./workingTime";
 
 /** Restricted mode, which the run rests on, came in Claude Code 2.1.248. */
 export const LOWEST_CLAUDE_CODE = "2.1.248";
@@ -153,13 +157,6 @@ const STALL_MS = 3 * 60_000;
 const CODEX_STALL_MS = 6 * 60_000;
 
 /**
- * Claude Code's own time for a command of its Bash or PowerShell tool: two minutes unless the call
- * asks for more, ten at most (2.1.332's defaults). A run waiting on one longer is stuck.
- */
-const COMMAND_MS = 2 * 60_000;
-const COMMAND_MAX_MS = 10 * 60_000;
-
-/**
  * Whether a line of Claude Code's stream shows the run getting somewhere: not its liveness
  * heartbeat (`keep_alive`), a tool's heartbeat or a subagent's retry (`tool_progress`), a retry of
  * its own or a status line, which it sends on while nothing moves (#3677).
@@ -168,45 +165,6 @@ const progressed = (message: Record<string, unknown>): boolean =>
   message.type !== "keep_alive" &&
   message.type !== "tool_progress" &&
   !(message.type === "system" && (message.subtype === "api_retry" || message.subtype === "status"));
-
-/** How long a call of Claude Code's own tool may keep the run waiting silently, by its input. */
-function waitOf(name: string, given: unknown): number {
-  const input = object(given);
-  if ((name !== "Bash" && name !== "PowerShell") || input.run_in_background === true) return 0;
-  const asked = typeof input.timeout === "number" && input.timeout > 0 ? input.timeout : COMMAND_MS;
-  return Math.min(asked, COMMAND_MAX_MS);
-}
-
-/**
- * Aborts once a request has worked for `ms`, left out the time `waiting` says it waits on the User,
- * on a clock that stands still while the computer sleeps; `reset` starts a fresh budget for the
- * next request (#3815).
- */
-function workingTime(ms: number, waiting: () => boolean) {
-  const over = new AbortController();
-  let left = ms;
-  let at = performance.now();
-  const watch = setInterval(
-    () => {
-      const now = performance.now();
-      if (!waiting()) left -= now - at;
-      at = now;
-      if (left > 0) return;
-      clearInterval(watch);
-      over.abort();
-    },
-    Math.min(1_000, ms / 4),
-  );
-  watch.unref?.();
-  return {
-    signal: over.signal,
-    reset: () => {
-      left = ms;
-      at = performance.now();
-    },
-    end: () => clearInterval(watch),
-  };
-}
 
 /**
  * How long Claude Code may spend compacting a conversation, saying nothing meanwhile, before the
@@ -245,8 +203,6 @@ const HEARD_EVERY_MS = 1_000;
 const SAY_EVERY_MS = 1_000;
 /** Cadence for pushing incremental `propose_changes` draft chunks into the Note (#4046). */
 const DRAFT_FLUSH_MS = 50;
-/** As much of the AI's thinking as its latest heading or sentence needs. */
-const MAX_THOUGHT_CHARS = 4000;
 
 /** An executable as it is on disk (its real path, size and time), or null when it can't be read. */
 async function identityOf(executable: string): Promise<string | null> {
@@ -1897,11 +1853,16 @@ export function createOwnAi({
       const worked = workingTime(runMs, () => asking.size > 0);
       const signal = AbortSignal.any([request.signal, worked.signal, compactionOver.signal]);
       const kept = keptBytes(maxRunBytes);
-      const progress = request.progress && told(kept, request.progress);
+      let shorten = (text: string) => text;
+      const publish =
+        request.progress &&
+        withShortenedToolPaths(request.progress, (text) => shorten(text), kept.max);
+      const progress = publish && told(kept, publish);
       const useWarmClaude =
         request.leaseKey !== undefined && conversation !== undefined && request.own !== undefined;
       const scratch = useWarmClaude ? null : await mkdtemp(join(tmpdir(), "incarnamind-check-"));
       const cwd = ready?.folder ?? scratch ?? tmpdir();
+      let places: Places = { folders: [cwd], home: process.env.HOME || homedir() };
       const ours = (tool: unknown) =>
         typeof tool === "string" && tool.startsWith(`mcp__${SERVER}__`);
       const { own } = request;
@@ -1918,7 +1879,6 @@ export function createOwnAi({
       const ourTools = new Map<string, string>();
       const conversationOnlyCalls = new Set<string>();
       const commands = new Map<string, { wait: number; until: number }>();
-      let places: Places = { folders: [cwd], home: process.env.HOME || homedir() };
       const mode = (value: unknown) => {
         if (own && typeof value === "string" && value !== "") {
           progress?.({ kind: "mode", mode: value });
@@ -2125,24 +2085,16 @@ export function createOwnAi({
         for (const [index, call] of writing) {
           if (call.id === "" || call.id !== part.id) continue;
           letGo(index);
-          if (!call.input) progress?.({ kind: "tool", name: call.name, input: object(part.input) });
+          if (!call.input)
+            progress?.({
+              kind: "tool",
+              name: call.name,
+              ...(call.id !== "" && { id: call.id }),
+              input: object(part.input),
+            });
         }
       };
-      let thought = "";
-      let thoughtTold = "";
-      let thoughtAt = 0;
-      let thinkingBlock = -1;
-      // A summary comes in bursts: what the limit held back of one is told once the limit allows,
-      // not when the next burst comes, seconds later.
-      let thoughtLater: ReturnType<typeof setTimeout> | null = null;
-      const tellThought = (saying: string | null) => {
-        if (thoughtLater !== null) clearTimeout(thoughtLater);
-        thoughtLater = null;
-        if (saying === null || saying === "" || saying === thoughtTold) return;
-        thoughtAt = performance.now();
-        thoughtTold = saying;
-        progress?.({ kind: "thinking", text: saying });
-      };
+      const thinking = createClaudeStreamedThinking(createStreamedThinking(progress));
       const heardPart = (event: Record<string, unknown>) => {
         const block = object(event.content_block);
         const delta = object(event.delta);
@@ -2154,50 +2106,34 @@ export function createOwnAi({
             if (call.input) kept.called(call.input);
           }
         }
-        if (event.type === "content_block_start" && block.type === "tool_use") {
-          tellThought(null);
-          if (ours(block.name)) {
-            const existing = writing.get(index);
-            if (existing) letGo(index, !existing.input);
-            const name = String(block.name).slice(`mcp__${SERVER}__`.length);
-            const id = typeof block.id === "string" ? block.id.trim() : "";
-            writing.set(index, {
-              id,
-              name,
-              json: "",
-              bytes: 0,
-              told: "",
-              at: Number.NEGATIVE_INFINITY,
-              ...(name === "propose_changes"
-                ? {
-                    parser: new StreamedWriteParser(),
-                    draftCallId: id || `call-${++nextDraftSeq}-${index}`,
-                    draftPending: new Map(),
-                    draftAt: Number.NEGATIVE_INFINITY,
-                    draftTimer: null,
-                    draftEmitted: false,
-                  }
-                : {}),
-            });
-            if (id !== "") ourTools.set(id, name);
-            progress?.({ kind: "tool", name });
-          }
+        if (event.type === "content_block_start" && block.type === "tool_use" && ours(block.name)) {
+          const existing = writing.get(index);
+          if (existing) letGo(index, !existing.input);
+          const name = String(block.name).slice(`mcp__${SERVER}__`.length);
+          const id = typeof block.id === "string" ? block.id.trim() : "";
+          if (id !== "") ourTools.set(id, name);
+          writing.set(index, {
+            id,
+            name,
+            json: "",
+            bytes: 0,
+            told: "",
+            at: Number.NEGATIVE_INFINITY,
+            ...(name === "propose_changes"
+              ? {
+                  parser: new StreamedWriteParser(),
+                  draftCallId: id || `call-${++nextDraftSeq}-${index}`,
+                  draftPending: new Map(),
+                  draftAt: Number.NEGATIVE_INFINITY,
+                  draftTimer: null,
+                  draftEmitted: false,
+                }
+              : {}),
+          });
+          progress?.({ kind: "tool", name, ...(id !== "" && { id, inputLength: 0 }) });
         } else if (event.type === "content_block_start" && block.type === "text") {
-          tellThought(null);
           written = "";
-        } else if (event.type === "content_block_start" && block.type === "thinking") {
-          tellThought(null);
-          thought = "";
-          thoughtTold = "";
-          thoughtAt = Number.NEGATIVE_INFINITY;
-          thinkingBlock = index;
-          progress?.({ kind: "thinking", text: "" });
         } else if (event.type === "content_block_stop") {
-          // Its last words, whole, before the calls it led to start.
-          if (index === thinkingBlock) {
-            thinkingBlock = -1;
-            tellThought(thought.trim());
-          }
           const call = writing.get(index);
           if (call?.parser) flushDraft(call);
           const input = call
@@ -2210,17 +2146,25 @@ export function createOwnAi({
             // Told now, its input still held: its whole message counts it, once (#3955).
             call.input = input;
             kept.called();
-            request.progress?.({ kind: "tool", name: call.name, input });
+            request.progress?.({
+              kind: "tool",
+              name: call.name,
+              ...(call.id !== "" && { id: call.id }),
+              input,
+            });
           }
-        } else if (delta.type === "thinking_delta" && typeof delta.thinking === "string") {
-          if (delta.thinking === "") return;
-          thought = `${thought}${delta.thinking}`.slice(-MAX_THOUGHT_CHARS);
-          const wait = thoughtAt + SAY_EVERY_MS - performance.now();
-          if (wait <= 0) tellThought(sayingNow(thought));
-          else thoughtLater ??= setTimeout(() => tellThought(sayingNow(thought)), wait);
         } else if (delta.type === "input_json_delta" && typeof delta.partial_json === "string") {
           const call = writing.get(index);
           if (!call) return;
+          call.bytes += Buffer.byteLength(delta.partial_json);
+          if (call.id !== "") {
+            request.progress?.({
+              kind: "tool",
+              name: call.name,
+              id: call.id,
+              inputLength: call.bytes,
+            });
+          }
           if (call.parser && call.draftPending) {
             const parsed = call.parser.feed(delta.partial_json);
             if (parsed) {
@@ -2256,7 +2200,6 @@ export function createOwnAi({
             return;
           }
           call.json += delta.partial_json;
-          call.bytes += Buffer.byteLength(delta.partial_json);
           kept.hold(inputOf(index), call.bytes);
           if (performance.now() - call.at < SAY_EVERY_MS) return;
           const text = writingNow(call.name, call.json);
@@ -2294,6 +2237,7 @@ export function createOwnAi({
             opencodeDb: opencodeDbOf(environment),
             kimiHome: kimiHomeOf(environment),
           };
+          shorten = shortenPlaces(places);
         }
         if (claudeSnap.kind === "missing" && claudeSnap.wasKnown) {
           return { kind: "failed", reason: "missing" };
@@ -2416,17 +2360,25 @@ export function createOwnAi({
                 const ourTool = ourTools.get(id);
                 if (ourTool !== undefined) {
                   ourTools.delete(id);
-                  progress?.({ kind: "tool", name: ourTool, done: true });
+                  progress?.({
+                    kind: "tool",
+                    name: ourTool,
+                    id,
+                    done: true,
+                    ...(part.is_error === true && { failed: true as const }),
+                  });
                 }
                 const action = ownCalls.get(id);
                 if (action) {
                   ownCalls.delete(id);
                   const conversationOnly = conversationOnlyCalls.delete(id);
+                  const output = ourTool === undefined ? toolOutput(part.content) : "";
                   progress?.({
                     kind: "own",
                     id,
                     action,
                     state: part.is_error === true ? "failed" : "done",
+                    ...(output && { output }),
                     ...(conversationOnly && { conversationOnly: true as const }),
                   });
                 }
@@ -2448,7 +2400,27 @@ export function createOwnAi({
                   throw new StrayRunError("a call to a tool of its own");
                 }
               }
-              if (begun) heardPart(event);
+              if (begun) {
+                thinking.observe(message);
+                if (own && event.type === "content_block_start") {
+                  const block = object(event.content_block);
+                  if (
+                    block.type === "tool_use" &&
+                    !ours(block.name) &&
+                    typeof block.id === "string"
+                  ) {
+                    const name = String(block.name ?? "");
+                    publish?.({
+                      kind: "own",
+                      id: block.id,
+                      action: { kind: "other", value: name },
+                      state: "going",
+                      preview: true,
+                    });
+                  }
+                }
+                heardPart(event);
+              }
               return;
             }
             if (
@@ -2505,6 +2477,7 @@ export function createOwnAi({
             if (message.type !== "assistant") return;
             if (!begun) throw new StrayRunError("a reply before its start");
             compactionEnds();
+            thinking.finalize(message);
             // A reply that came back ends whatever an earlier retry was about.
             failure = failureOf(message.error);
             limitInfo =
@@ -2528,7 +2501,11 @@ export function createOwnAi({
               if (part.type === "tool_use" && (ours(part.name) || !own)) {
                 running.add(String(part.id));
                 if (ours(part.name) && typeof part.id === "string" && part.id !== "") {
-                  ourTools.set(part.id, String(part.name).slice(`mcp__${SERVER}__`.length));
+                  const name = String(part.name).slice(`mcp__${SERVER}__`.length);
+                  if (!ourTools.has(part.id)) {
+                    publish?.({ kind: "tool", name, id: part.id, input: object(part.input) });
+                  }
+                  ourTools.set(part.id, name);
                 }
                 continue;
               }
@@ -2539,7 +2516,6 @@ export function createOwnAi({
                 commands.set(String(part.id), { wait, until: performance.now() + wait });
               const action = actionOf(toolName, part.input, places);
               if (action) {
-                tellThought(null);
                 const callId = String(part.id);
                 const conversationOnly = CLAUDE_CODE_CONVERSATION_ONLY_TOOLS.has(toolName);
                 ownCalls.set(callId, action);
@@ -2629,7 +2605,7 @@ export function createOwnAi({
         for (const waiting of asking.values()) waiting.abort();
         asking.clear();
         if (compacting !== null) clearTimeout(compacting);
-        if (thoughtLater !== null) clearTimeout(thoughtLater);
+        thinking.finishOpen();
         for (const call of writing.values()) {
           if (call.draftTimer) clearTimeout(call.draftTimer);
         }

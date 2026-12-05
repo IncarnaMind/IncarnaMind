@@ -3095,6 +3095,7 @@ describe("what Claude Code asks in a Note's conversation, and does with its own 
         id: "toolu_1",
         action: { kind: "command", value: COMMAND.input.command, description: "Count" },
         state: "done",
+        output: "ok",
       },
     ]);
   });
@@ -4021,7 +4022,7 @@ describe("a run that goes quiet, and one that says what it does (#3677)", () => 
     });
   });
 
-  // protects=the words of what the AI thinks, the Passage of the quote it writes and the paragraph of the change it writes reach IncarnaMind as they stream, a call's input once whole, and none more often than once a second (#3677); fails_when=the line stands on "Thinking", "Checking quotes" or "Writing the change" while the stream carries what the AI is at, or changes faster than it can be read
+  // protects=the words of what the AI thinks, the Passage of the quote it writes and the paragraph of the change it writes reach IncarnaMind as they stream, a call's input once whole, and thinking settles when its block ends; fails_when=the line stands on "Thinking", "Checking quotes" or "Writing the change" while the stream carries what the AI is at, or the same thought is published on separate rows
   it("says what the AI thinks and writes as its stream carries it", async () => {
     const steps: unknown[] = [];
     const part = (event: unknown) => ({ type: "stream_event", event });
@@ -4064,9 +4065,15 @@ describe("a run that goes quiet, and one that says what it does (#3677)", () => 
     // The thought's last sentence came within the second: it is told as its thinking ends, before
     // the call it led to.
     expect(steps.filter((step) => (step as { kind: string }).kind !== "heard")).toEqual([
-      { kind: "thinking", text: "" },
-      { kind: "thinking", text: thought },
-      { kind: "thinking", text: `${thought} Then the quotes.` },
+      { kind: "thinking", text: "", id: expect.any(String), startedAt: expect.any(Number) },
+      { kind: "thinking", text: thought, id: expect.any(String), startedAt: expect.any(Number) },
+      {
+        kind: "thinking",
+        text: `${thought} Then the quotes.`,
+        id: expect.any(String),
+        startedAt: expect.any(Number),
+        completedAt: expect.any(Number),
+      },
       { kind: "tool", name: "cite" },
       { kind: "quoting", passageId: "p-one" },
       {
@@ -4092,8 +4099,8 @@ describe("a run that goes quiet, and one that says what it does (#3677)", () => 
     ]);
   });
 
-  // protects=words of a thought held back by the once-a-second limit are told once it allows, though nothing more comes: a summary streams in bursts seconds apart (#3677); fails_when=the line stands on a thought's first words, cut mid-sentence, until the next burst
-  it("tells the rest of a burst of thought once the limit allows, though no more comes", async () => {
+  // protects=partial sentences stream before the thought settles; fails_when=a delta is withheld until the next sentence or the final frame
+  it("streams a thought before the sentence or message ends", async () => {
     const steps: unknown[] = [];
     const part = (event: unknown) => ({ type: "stream_event", event });
     const delta = (thinking: string) =>
@@ -4114,9 +4121,21 @@ describe("a run that goes quiet, and one that says what it does (#3677)", () => 
     });
     await ask((step) => steps.push(step));
     expect(steps.filter((step) => (step as { kind: string }).kind !== "heard")).toEqual([
-      { kind: "thinking", text: "" },
-      { kind: "thinking", text: "I'm sorting what each clinic said." },
-      { kind: "thinking", text: whole },
+      { kind: "thinking", text: "", id: expect.any(String), startedAt: expect.any(Number) },
+      {
+        kind: "thinking",
+        text: "I'm sorting what each clinic said. Then I'll",
+        id: expect.any(String),
+        startedAt: expect.any(Number),
+      },
+      { kind: "thinking", text: whole, id: expect.any(String), startedAt: expect.any(Number) },
+      {
+        kind: "thinking",
+        text: whole,
+        id: expect.any(String),
+        startedAt: expect.any(Number),
+        completedAt: expect.any(Number),
+      },
     ]);
   });
 });
@@ -4721,7 +4740,18 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
       part({ type: "content_block_stop", index: 0 });
       say({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_whole", content: "found" }] } });`);
     expect(whole.end).toEqual({ kind: "finished", reply: "Checked." });
-    expect(whole.steps).toContainEqual({ kind: "tool", name: "search", input: { query } });
+    expect(whole.steps).toContainEqual({
+      kind: "tool",
+      name: "search",
+      id: "toolu_whole",
+      input: { query },
+    });
+    expect(whole.steps).toContainEqual({
+      kind: "tool",
+      name: "search",
+      id: "toolu_whole",
+      done: true,
+    });
 
     // The same, with its block's end before its whole message: the input still counts once.
     const ended = await checked(`
@@ -4733,12 +4763,16 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
       say({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_ended", content: "found" }] } });`);
     expect(ended.end).toEqual({ kind: "finished", reply: "Checked." });
     expect(ended.steps.filter((step) => step.kind === "tool" && step.input)).toEqual([
-      { kind: "tool", name: "search", input: { query } },
+      { kind: "tool", name: "search", id: "toolu_ended", input: { query } },
     ]);
   });
 
   /** A request in a Note's conversation whose Claude Code prints the lines `printing` makes, then its result. */
-  const asked = async (printing: string, maxRunBytes = CAP) => {
+  const asked = async (
+    printing: string,
+    maxRunBytes = CAP,
+    progress?: (step: OwnAiProgress) => void,
+  ) => {
     useClaude({
       run: `
         const lines = require("node:readline").createInterface({ input: process.stdin });
@@ -4754,7 +4788,7 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
           if (v.type !== "user" || !first) return;
           first = false;
           say({ ...v, isReplay: true });
-          say(${JSON.stringify(init(["Bash", "mcp__incarnamind__read_mind"]))});
+          say(${JSON.stringify(init(["Bash", "Read", "mcp__incarnamind__read_mind", "mcp__incarnamind__read_passages"]))});
           ${printing}
           say({ type: "result", subtype: "success", is_error: false, result: "Done." });
         });
@@ -4769,6 +4803,7 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
       own: { ask: async () => "deny" },
       instructions: INSTRUCTIONS,
       prompt: "In their note “Tides” (mindId: m1), the User's request: shorter",
+      progress,
       conversation: {
         key: "5e1a7c3b-9d2f-4b8e-a6c0-1f3e5d7b9a2c",
         sessionId: "7c3e5a1b-2d4f-4e6a-8b0c-9d1f3a5c7e2b",
@@ -4777,6 +4812,52 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
       signal: new AbortController().signal,
     });
   };
+
+  // protects=Tool steps show shortened Paths and app labels; fails_when=a home path or raw Passage appears in the emitted steps
+  it("shortens paths in Read and Bash previews and omits raw Passage results", async () => {
+    const path = join(homedir(), "Documents", "harbour.txt");
+    const short = join("~", "Documents", "harbour.txt");
+    const passage = "Freight boarded in two groups. 货车分两批登船。";
+    const steps: OwnAiProgress[] = [];
+    const calls = [
+      { id: "file", name: "Read", input: { file_path: path }, output: [{ text: `Read ${path}` }] },
+      { id: "shell", name: "Bash", input: { command: "pwd" }, output: `位置：${path}` },
+      {
+        id: "passages",
+        name: "mcp__incarnamind__read_passages",
+        input: { documentId: "doc-1" },
+        output: [{ text: passage }],
+      },
+    ];
+    const end = await asked(
+      `for (const { id, name, input, output } of ${JSON.stringify(calls)}) {
+        say({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } });
+        say({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: output }] } });
+      }`,
+      CAP,
+      (step) => steps.push(step),
+    );
+    expect(end).toEqual({ kind: "finished", reply: "Done." });
+    expect(steps).toContainEqual(
+      expect.objectContaining({ kind: "own", id: "file", state: "done", output: `Read ${short}` }),
+    );
+    expect(steps).toContainEqual(
+      expect.objectContaining({
+        kind: "own",
+        id: "shell",
+        state: "done",
+        output: `位置：${short}`,
+      }),
+    );
+    expect(steps).toContainEqual({
+      kind: "tool",
+      id: "passages",
+      name: "read_passages",
+      done: true,
+    });
+    expect(JSON.stringify(steps)).not.toContain(JSON.stringify(homedir()).slice(1, -1));
+    expect(JSON.stringify(steps)).not.toContain(passage);
+  });
 
   /**
    * The lines of a summary of 20 Documents on Claude Code 2.1.332 that the old count cut off at
@@ -5057,9 +5138,9 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
     });
     expect(end).toEqual({ kind: "finished", reply: "Done." });
     expect(steps.filter((step) => step.kind === "tool")).toEqual([
-      { kind: "tool", name: "read_passages" },
-      { kind: "tool", name: "read_passages", input: {} },
-      { kind: "tool", name: "read_passages", done: true },
+      { kind: "tool", name: "read_passages", id: "toolu_rej", inputLength: 0 },
+      { kind: "tool", name: "read_passages", id: "toolu_rej", input: {} },
+      { kind: "tool", name: "read_passages", id: "toolu_rej", done: true, failed: true },
     ]);
   });
 

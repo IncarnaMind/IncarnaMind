@@ -105,6 +105,8 @@ import {
   trimIncompleteCitationTail,
 } from "./inlineCitations";
 import { CHECKING_TOOLS, createTurnChecks, type NoteCheckShareLease } from "./noteCheckShares";
+import { createNoteRunSteps } from "./noteRunSteps";
+import { type NoteChangesState, noteChangesOf, recordNoteChange } from "./noteTurnChanges";
 import { shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
 import type { OwnAiNoteCheck } from "./ownRun";
 import {
@@ -3172,6 +3174,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let lastEnd = null as NoteTurnEvent | null;
     let lost: NoteTurnProblem | null = null;
     let answeredOn: string | null = null;
+    const runSteps = createNoteRunSteps();
     // The agent's own steps by their call's id (with the turn they started in), what it asks that
     // waits on the User, its mode, and the latest text it read that the User didn't write (#3653).
     const ownSteps = new Map<string, { step: Extract<NoteStep, { kind: "own" }>; of: Taken }>();
@@ -3645,6 +3648,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       for (const [id, item] of of.waiting) {
         of.waiting.set(id, { ...item, title: liveTitle(id, item.title) });
       }
+      runSteps.settle(of.steps);
       const runRecord = runRecordOf(of);
       const told = event(of, {
         ...outcome,
@@ -3837,6 +3841,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         );
     };
     const progress = (step: OwnAiProgress) => {
+      // A title in the stream is a preview. Only the program's classified event can change read scope.
+      if (step.kind === "own" && step.preview) {
+        if (!current || signal.aborted || over) return;
+        const { step: preview } = ownStep(current, step.id, step.action);
+        if (step.state !== "going") delete preview.going;
+        if (step.state === "failed") preview.failed = true;
+        if (step.output !== undefined) preview.output = step.output;
+        tellWorking();
+        return;
+      }
       if (!isAllowedProgressStep(step)) sessions.markUnknown(conversation.id);
       if (!over && BEGUN[step.kind]) begun();
       if (signal.aborted || over) return;
@@ -3948,6 +3962,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (step.kind === "own") {
         const entry = ownStep(now, step.id, step.action);
         const taken = entry.step;
+        if (taken.action.kind === "other" || step.action.kind !== "other") {
+          taken.action = step.action;
+        }
+        if (step.output !== undefined) taken.output = step.output;
         if (step.state === "refused") {
           taken.by = "refused";
           delete taken.going;
@@ -3964,7 +3982,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             taken.failed = true;
           }
           if (entry.of === now && !keepsDoing(now)) now.doing = remainingDoing(now);
-        } else if (step.state === "going") {
+        } else if (entry.of === now && step.state === "going") {
           now.calledSince = true;
           // A tool it names by its own name only ("ToolSearch") says nothing to the User: keep any
           // other running work on the line, else say it works.
@@ -3997,14 +4015,31 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         // `calling()` / `ended()` own the line, and `done` clears any stream-only preview (#4046).
         if (!isAgentTool(step.name)) return;
         if (step.done) {
+          const completed = step.id
+            ? runSteps.finishCall(step.id, step.failed === true)
+            : undefined;
           if (
+            (completed === undefined ? !step.id : now.steps === completed) &&
             !keepsDoing(now) &&
             ((now.doing?.kind === "call" && now.doing.tool === step.name) ||
               (now.doing?.kind === "writing" && now.doing.tool === step.name))
           ) {
             now.doing = remainingDoing(now);
           }
-        } else if (now.activeCalls.length > 0) {
+          tellWorking();
+          return;
+        }
+        const named =
+          step.input && now.activeCalls.length === 0 ? namedIn(step.name, step.input) : null;
+        if (step.id) {
+          const call = runSteps.streamedCall(now.steps, step.id, step.name);
+          if (call.going) {
+            if (step.inputLength !== undefined) call.inputLength = step.inputLength;
+            if (named) Object.assign(call, named);
+          }
+          tellWorking();
+        }
+        if (now.activeCalls.length > 0) {
           return;
         } else if (
           step.name === "propose_changes" &&
@@ -4023,12 +4058,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             step.input.mindId === front.mindId
           ) {
             now.doing = { kind: "writing", tool: "propose_changes", text: "" };
-            tellWorking();
-            return;
+          } else if (named !== null) {
+            doingCall(now, step.name, named.summary, named.readBatch, named.documentIds, true);
           }
-          const named = namedIn(step.name, step.input);
-          if (named === null) return;
-          doingCall(now, step.name, named.summary, named.readBatch, named.documentIds, true);
         }
       } else if (step.kind === "draft") {
         if (options.draftTarget && !signal.aborted && !over) {
@@ -4081,8 +4113,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ?.items[0]?.name.trim();
         if (!document) return;
         now.doing = { kind: "quoting", document };
-      } else if (!keepsDoing(now)) {
-        now.doing = remainingDoing(now);
+      } else if (step.kind === "thinking") {
+        runSteps.thought(now.steps, step);
+        if (!keepsDoing(now)) now.doing = remainingDoing(now);
       }
       tellWorking();
     };
@@ -4343,14 +4376,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     front.folder = folder;
     // What a call did goes to the request the run was on as the call started: the AI may take one
     // sent meanwhile before the call ends (#3765).
-    const heardCall = (of: Taken, call: RunCall) => {
+    const heardCall = (of: Taken, call: RunCall, started?: Extract<NoteStep, { kind: "call" }>) => {
       if (signal.aborted || over) return;
       if (
         call.tool === "check_this_note" &&
-        (of.wholeCheck?.pending ||
-          of.steps.some((step) => step.kind === "call" && step.tool === "check_this_note"))
-      )
+        (of.wholeCheck?.pending || runSteps.hasRecordedCall(of.steps, "check_this_note"))
+      ) {
+        if (started) runSteps.discardCall(of.steps, started);
         return;
+      }
       if (call.outcome === "refused" && call.problem === "read-only") of.readOnly = true;
       if (call.outcome === "done" && call.effects.some((each) => each.action === "write"))
         of.wrote = true;
@@ -4596,9 +4630,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ...(part !== undefined && { part }),
           ...(part !== undefined && call.readCursor?.next && { next: call.readCursor.next }),
         };
-        of.steps.push(step);
+        const row = runSteps.recordedCall(of.steps, step, started);
         of.unconfirmedReads.push({
-          step,
+          step: row,
           documentId: read,
           priorRead,
           total,
@@ -4633,10 +4667,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ...(call.fileId && call.outcome === "done" && { fileId: call.fileId }),
           ...(call.fileVersion && call.outcome === "done" && { fileVersion: call.fileVersion }),
         };
-        of.steps.push(step);
+        const row = runSteps.recordedCall(of.steps, step, started);
         if (call.tool === "read_passages" && call.outcome === "done") {
           of.unconfirmedReads.push({
-            step,
+            step: row,
             priorRead: 0,
             total: 0,
             ...(call.readCursor?.restart !== undefined && {
@@ -4692,6 +4726,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ...(starting?.readBatch && { readBatch: starting.readBatch }),
           ...(starting?.documentIds && { documentIds: starting.documentIds }),
         };
+        const started = runSteps.startedCall(of.steps, tool);
+        Object.assign(started, active);
         calls += 1;
         of.calls += 1;
         of.activeCalls.push(active);
@@ -4734,8 +4770,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             drafts.clearForCall(conversation.id, targetMindId, callId);
           },
           coverageStatus: () => coverageStatusOf(of),
-          called: (call) => heardCall(of, call),
+          called: (call) => heardCall(of, call, started),
           ended: () => {
+            if (!signal.aborted) delete started.going;
             calls -= 1;
             of.calls -= 1;
             const at = of.activeCalls.lastIndexOf(active);
@@ -6394,29 +6431,8 @@ interface ActiveCall {
   documentIds?: readonly string[];
 }
 
-interface AppliedChangeSlice {
-  request: string;
-  changed: number;
-  added: number;
-  removed: number;
-  tablesAdded: number;
-  tablesRemoved: number;
-  filled: boolean;
-}
-
-interface TrackedNoteChange {
-  mindId: string;
-  title: string;
-  created: boolean;
-  waiting: number;
-  requests: string[];
-  blockIds: string[];
-  applied: AppliedChangeSlice[];
-  countedRequests: Set<string>;
-}
-
 /** A request of a run as its AI works on it, the first or one sent meanwhile and taken (#3765). */
-interface Taken {
+interface Taken extends NoteChangesState {
   turnId: string;
   startedAt: string;
   scope?: SearchScope;
@@ -6434,7 +6450,6 @@ interface Taken {
   applied: NoteChangeApplied[];
   waiting: Map<string, { mindId: string; title: string; count: number }>;
   waitingRequests: Set<string>;
-  noteChanges: Map<string, TrackedNoteChange>;
   made: { mindId: string; title: string }[];
   readOnly: boolean;
   /** A call of IncarnaMind's that wrote something finished: marks, a page, a file. */
@@ -6514,129 +6529,6 @@ const taking = (
   wroteCitations: false,
   checks: new Map(),
 });
-
-function recordNoteChange(
-  of: Taken,
-  input: {
-    mindId: string;
-    title?: string;
-    created?: true;
-    request?: string;
-    waiting?: number;
-    counts?: {
-      changed: number;
-      added: number;
-      removed: number;
-      tables: number;
-      tablesRemoved: number;
-    };
-    filled?: true;
-    blockIds?: readonly string[];
-  },
-): void {
-  if (!input.mindId) return;
-  let entry = of.noteChanges.get(input.mindId);
-  if (!entry) {
-    entry = {
-      mindId: input.mindId,
-      title: input.title ?? "",
-      created: false,
-      waiting: 0,
-      requests: [],
-      blockIds: [],
-      applied: [],
-      countedRequests: new Set(),
-    };
-    of.noteChanges.set(input.mindId, entry);
-  }
-  if (input.title) entry.title = input.title;
-  if (input.created) entry.created = true;
-  if (input.request && !entry.requests.includes(input.request)) {
-    entry.requests.push(input.request);
-  }
-  if (input.blockIds) {
-    for (const id of input.blockIds) {
-      if (id && !entry.blockIds.includes(id)) entry.blockIds.push(id);
-    }
-  }
-  if (input.waiting && input.waiting > 0) entry.waiting += input.waiting;
-  if (input.counts) {
-    if (!input.request || !entry.countedRequests.has(input.request)) {
-      if (input.request) entry.countedRequests.add(input.request);
-      entry.applied.push({
-        request: input.request ?? "",
-        changed: input.counts.changed,
-        added: input.counts.added,
-        removed: input.counts.removed,
-        tablesAdded: input.counts.tables - input.counts.tablesRemoved,
-        tablesRemoved: input.counts.tablesRemoved,
-        filled: input.filled === true,
-      });
-    }
-  }
-}
-
-function noteChangesOf(
-  of: Taken,
-  ownMindId: string,
-  liveTitle: (mindId: string, fallback: string) => string,
-): NoteTurnChange[] {
-  const ordered: TrackedNoteChange[] = [];
-  const own = of.noteChanges.get(ownMindId);
-  if (own) ordered.push(own);
-  for (const entry of of.noteChanges.values()) {
-    if (entry.mindId !== ownMindId) ordered.push(entry);
-  }
-  const result: NoteTurnChange[] = [];
-  for (const entry of ordered) {
-    let rawChanged = 0;
-    let rawAdded = 0;
-    let rawRemoved = 0;
-    let rawTablesAdded = 0;
-    let rawTablesRemoved = 0;
-    let filled = false;
-    for (const slice of entry.applied) {
-      if (slice.request !== "" && of.waitingRequests.has(slice.request)) continue;
-      rawChanged += slice.changed;
-      rawAdded += slice.added;
-      rawRemoved += slice.removed;
-      rawTablesAdded += slice.tablesAdded;
-      rawTablesRemoved += slice.tablesRemoved;
-      if (slice.filled) filled = true;
-    }
-    const changed = Math.max(0, rawChanged);
-    const added = Math.max(0, rawAdded);
-    const removed = Math.min(changed, Math.max(0, rawRemoved));
-    const tablesAdded = Math.max(0, rawTablesAdded);
-    const tablesRemoved = Math.max(0, rawTablesRemoved);
-    const waiting = Math.max(0, entry.waiting);
-    if (
-      !entry.created &&
-      entry.applied.length === 0 &&
-      entry.requests.length === 0 &&
-      waiting === 0
-    ) {
-      continue;
-    }
-    const waitingRequests = entry.requests.filter((req) => of.waitingRequests.has(req));
-    result.push({
-      mindId: entry.mindId,
-      title: liveTitle(entry.mindId, entry.title),
-      ...(entry.created && { created: true as const }),
-      ...(filled && { filled: true as const }),
-      changed,
-      added,
-      removed,
-      tablesAdded,
-      tablesRemoved,
-      waiting,
-      requests: [...entry.requests],
-      ...(entry.requests.length > 0 && { waitingRequests }),
-      blockIds: [...entry.blockIds],
-    });
-  }
-  return result;
-}
 
 /**
  * Kinds of a step of the AI's own that leave nothing changed, a tool of its own known only by its

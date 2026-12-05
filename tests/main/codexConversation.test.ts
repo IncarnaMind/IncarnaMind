@@ -18,7 +18,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
@@ -371,7 +371,18 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     const run = converse({ answer: async () => "suggested" });
     expect(await run.ended).toEqual({ kind: "finished", reply: "Used it." });
     expect(run.asked).toHaveLength(1);
-    expect(run.steps).toContainEqual({ kind: "tool", name: "read_mind" });
+    expect(run.steps).toContainEqual({
+      kind: "tool",
+      name: "read_mind",
+      id: "call-ours",
+      input: {},
+    });
+    expect(run.steps).toContainEqual({
+      kind: "tool",
+      name: "read_mind",
+      id: "call-ours",
+      done: true,
+    });
     expect(ownSteps(run.steps)).toEqual([]);
     expect(run.asked[0]).toMatchObject({
       action: {
@@ -1194,8 +1205,8 @@ rl.on("line", (line) => {
     });
     expect(end).toEqual({ kind: "finished", reply: "\n\n   Done." });
     expect(steps.filter((step) => step.kind === "tool" && step.done === true)).toEqual([
-      { kind: "tool", name: "read_passages", done: true },
-      { kind: "tool", name: "search", done: true },
+      { kind: "tool", name: "read_passages", id: "rej-1", done: true, failed: true },
+      { kind: "tool", name: "search", id: "rej-2", done: true, failed: true },
     ]);
     expect(steps.filter((step) => step.kind === "said")).toEqual([
       { kind: "said", text: "\n\n   Done." },
@@ -1431,6 +1442,9 @@ rl.on("line", (line) => {
 
     // Same mcpToolCall id reused across servers: an open IncarnaMind tool call never masks a
     // completion-only foreign MCP tool call (with or without server/tool metadata) sharing its id.
+    const file = join(homedir(), "harbour.md");
+    const shortenedFile = join("~", "harbour.md");
+    const passage = "The ferry left after the freight van boarded.";
     const sameMcpIdSteps = await runScriptedCodex([
       {
         method: "item/started",
@@ -1464,10 +1478,37 @@ rl.on("line", (line) => {
             server: "incarnamind_note",
             tool: "read_mind",
             status: "completed",
+            result: { content: [{ type: "text", text: passage }] },
+          },
+        },
+      },
+      {
+        method: "item/completed",
+        params: {
+          item: {
+            type: "fileChange",
+            id: "file-change",
+            status: "completed",
+            changes: [
+              {
+                path: file,
+                kind: { type: "update" },
+                diff: `--- ${file}\n+++ ${file}\n@@ -1 +1 @@\n-Late.\n+On time.`,
+              },
+            ],
           },
         },
       },
     ]);
+    expect(sameMcpIdSteps).toContainEqual(
+      expect.objectContaining({
+        kind: "own",
+        id: "file-change",
+        action: expect.objectContaining({ value: shortenedFile, change: "- Late.\n+ On time." }),
+        output: `--- ${shortenedFile}\n+++ ${shortenedFile}\n@@ -1 +1 @@\n-Late.\n+On time.`,
+      }),
+    );
+    expect(JSON.stringify(sameMcpIdSteps)).not.toContain(passage);
     expect(
       sameMcpIdSteps.some(
         (step) =>

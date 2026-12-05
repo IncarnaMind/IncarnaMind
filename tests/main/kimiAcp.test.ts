@@ -1240,10 +1240,21 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
     });
     expect(end).toEqual({ kind: "finished", reply: "Done." });
     expect(steps.filter((step) => step.kind === "tool")).toEqual([
-      { kind: "tool", name: "read_passages" },
-      { kind: "tool", name: "read_passages", done: true },
-      { kind: "tool", name: "search", input: { query: "ferry" } },
-      { kind: "tool", name: "search", done: true },
+      { kind: "tool", name: "read_passages", id: "k-call-1" },
+      { kind: "tool", name: "read_passages", id: "k-call-1", done: true },
+      {
+        kind: "tool",
+        name: "search",
+        id: "mcp__incarnamind__search__call_2",
+        input: { query: "ferry" },
+      },
+      {
+        kind: "tool",
+        name: "search",
+        id: "mcp__incarnamind__search__call_2",
+        done: true,
+        failed: true,
+      },
     ]);
     expect(
       steps

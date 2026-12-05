@@ -686,7 +686,7 @@ function parseHandedFile(raw: unknown): AgentHandedFileInfo | undefined {
 export function persistedStepsOf(steps: readonly NoteStep[]): NoteStep[] {
   const out: NoteStep[] = [];
   for (const step of steps) {
-    if (step.kind === "said") continue;
+    if (step.kind === "said" || step.kind === "reasoning" || step.stopped) continue;
     if (step.kind === "own") {
       const size = parseActionSize(step.action.size);
       const by = step.by !== undefined && OWN_ANSWERED.has(step.by) ? step.by : undefined;
