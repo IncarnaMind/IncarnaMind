@@ -36,11 +36,13 @@ function makeRunner() {
         request: Parameters<OwnAiRunner["run"]>[0],
       ) => Promise<Awaited<ReturnType<OwnAiRunner["run"]>>>)
     | null = null;
+  let warmRetained = true;
   const adapter: OwnAiRunner = {
     choosesModes: (client) => client === "claude-code",
     installed: async () => true,
     preflightFresh: async () => true,
     status: async () => ({ kind: "ready" }),
+    hasWarm: () => warmRetained,
     run: async (request) => {
       runs.push({
         client: request.client,
@@ -65,6 +67,9 @@ function makeRunner() {
     adapter,
     runs,
     closedWarms,
+    setWarmRetained: (retained: boolean) => {
+      warmRetained = retained;
+    },
     setOnRun: (fn: typeof onRun) => {
       onRun = fn;
     },
@@ -1591,6 +1596,864 @@ if (args.includes("app-server")) {
         .map((line) => JSON.parse(line) as { pid: number; event: string });
       expect(turns).toHaveLength(2);
       expect(turns[1]?.pid).not.toBe(turns[0]?.pid);
+    } finally {
+      core.close();
+      await ownAi.closeWarm?.();
+    }
+  });
+
+  // protects=stopping a live Note turn immediately drops MCP authority to zero even during the graceful stop grace window, keeps the warm lease alive only when the runner retains its warm process, and re-binds on the next turn; fails_when=an MCP call succeeds during grace or while idle after user Stop
+  it("keeps the warm lease with zero idle authority during grace and after user Stop, and re-binds on the next turn", async () => {
+    const { core, noteA, run, waitForTurns } = await setupEnv();
+    try {
+      await core.setOwnAiProgram("codex", true);
+      let persistedClient: Awaited<ReturnType<typeof connectLegacyAgent>> | null = null;
+      const enteredTurn1 = Promise.withResolvers<void>();
+      const graceEntered = Promise.withResolvers<void>();
+      const finishGrace = Promise.withResolvers<void>();
+      let turn2Passages = 0;
+      let calls = 0;
+      run.setOnRun(async (request) => {
+        calls += 1;
+        if (!persistedClient) {
+          persistedClient = await connectLegacyAgent(request.server);
+        }
+        if (calls === 1) {
+          request.started?.();
+          enteredTurn1.resolve();
+          await new Promise<void>((resolve) => {
+            request.signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+          graceEntered.resolve();
+          await finishGrace.promise;
+          throw new DOMException("Stopped", "AbortError");
+        }
+        const found = await persistedClient.callTool({
+          name: "search",
+          arguments: { query: "212,000 riders" },
+        });
+        const passages =
+          (found.structuredContent as { passages?: { passageId: string }[] })?.passages ?? [];
+        turn2Passages = passages.length;
+        return { kind: "finished", reply: "Recovered after Stop." };
+      });
+
+      const first = await core.askInNote({ mindId: noteA.id, words: "Stop me" });
+      expect(first.kind).toBe("started");
+      if (first.kind !== "started") return;
+      await enteredTurn1.promise;
+      run.closedWarms.length = 0;
+      const stopPromise = core.stopInNote(first.conversationId);
+      await graceEntered.promise;
+
+      // Even DURING the grace window before the runner finishes settling, MCP calls MUST be refused!
+      const getClient = () => persistedClient;
+      const idleClient = getClient();
+      if (!idleClient) throw new Error("Expected warm MCP client to be connected.");
+      const duringGraceSearch = await idleClient.callTool({
+        name: "search",
+        arguments: { query: "212,000 riders" },
+      });
+      expect(duringGraceSearch.isError).toBe(true);
+
+      finishGrace.resolve();
+      await stopPromise;
+      await waitForTurns(1);
+
+      // User Stop did not tear down the warm lease/pool, yet idle authority remains zero.
+      expect(run.closedWarms).toHaveLength(0);
+      const idleSearch = await idleClient.callTool({
+        name: "search",
+        arguments: { query: "212,000 riders" },
+      });
+      expect(idleSearch.isError).toBe(true);
+
+      // Next prompt reuses the SAME warm lease and re-binds active access cleanly.
+      const second = await core.askInNote({
+        mindId: noteA.id,
+        conversationId: first.conversationId,
+        words: "Continue after Stop",
+      });
+      expect(second.kind).toBe("started");
+      await waitForTurns(2);
+      expect(run.runs[1]?.leaseKey).toBe(run.runs[0]?.leaseKey);
+      expect(run.runs[1]?.token).toBe(run.runs[0]?.token);
+      expect(turn2Passages).toBeGreaterThan(0);
+
+      await idleClient.close().catch(() => undefined);
+    } finally {
+      core.close();
+    }
+  });
+
+  // protects=Finding 4: when a hard Stop evicts the warm server, the core closes the old MCP lease so a surviving connection cannot regain authority when the next turn starts; fails_when=a hard Stop retains the old leaseKey/token and grants the surviving connection Turn 2 authority
+  it("closes the warm MCP lease on hard Stop when the runner evicts the server so a surviving connection cannot regain authority", async () => {
+    const { core, noteA, run, waitForTurns } = await setupEnv();
+    try {
+      await core.setOwnAiProgram("codex", true);
+      let survivingClient: Awaited<ReturnType<typeof connectLegacyAgent>> | null = null;
+      const enteredTurn1 = Promise.withResolvers<void>();
+      const turn2Active = Promise.withResolvers<void>();
+      const releaseTurn2 = Promise.withResolvers<void>();
+      let calls = 0;
+      run.setOnRun(async (request) => {
+        calls += 1;
+        if (calls === 1) {
+          survivingClient = await connectLegacyAgent(request.server);
+          request.started?.();
+          enteredTurn1.resolve();
+          await new Promise<void>((_resolve, reject) => {
+            request.signal.addEventListener(
+              "abort",
+              () => {
+                // Simulate hard Stop fallback: runner kills and evicts the warm server.
+                run.setWarmRetained(false);
+                reject(new DOMException("Stopped", "AbortError"));
+              },
+              { once: true },
+            );
+          });
+        }
+        request.started?.();
+        turn2Active.resolve();
+        await releaseTurn2.promise;
+        return { kind: "finished", reply: "Turn 2 fresh." };
+      });
+
+      const first = await core.askInNote({ mindId: noteA.id, words: "Hard stop me" });
+      expect(first.kind).toBe("started");
+      if (first.kind !== "started") return;
+      await enteredTurn1.promise;
+      await core.stopInNote(first.conversationId);
+      await waitForTurns(1);
+
+      // Start Turn 2: must allocate a brand-new leaseKey and token, never reusing the evicted lease.
+      run.setWarmRetained(true);
+      const second = await core.askInNote({
+        mindId: noteA.id,
+        conversationId: first.conversationId,
+        words: "Fresh lease after hard Stop",
+      });
+      expect(second.kind).toBe("started");
+      await turn2Active.promise;
+
+      expect(run.runs[1]?.leaseKey).toBeTruthy();
+      expect(run.runs[1]?.leaseKey).not.toBe(run.runs[0]?.leaseKey);
+      expect(run.runs[1]?.token).not.toBe(run.runs[0]?.token);
+
+      // The surviving MCP connection from the hard-stopped Turn 1 MUST NOT regain authority during Turn 2.
+      const getOldClient = () => survivingClient;
+      const oldClient = getOldClient();
+      if (!oldClient) throw new Error("Expected surviving client.");
+      const probe = await oldClient
+        .callTool({ name: "search", arguments: { query: "212,000 riders" } })
+        .catch(() => ({ isError: true }));
+      expect(probe.isError).toBe(true);
+
+      releaseTurn2.resolve();
+      await waitForTurns(2);
+      await oldClient.close().catch(() => undefined);
+    } finally {
+      core.close();
+    }
+  });
+
+  // protects=Finding 1: Claude Code Stop sends cancel_queued (never cancelQueued), stops forwarding prompts during grace, and retires the warm process when queued prompts cannot be confirmed drained (still_queued non-empty); fails_when=cancelQueued is sent or a process with unconfirmed queued work is reused
+  it("sends cancel_queued on Claude Stop and retires the warm process when queued work is not confirmed drained", async () => {
+    const dataDir = await createTempDataFolder();
+    const home = await createTempDataFolder();
+    const applications = await createTempDataFolder();
+    const commands = await createTempDataFolder();
+    const tempDir = await createTempDataFolder();
+    const shim = await buildAgentShim();
+    const logFile = join(tempDir, "claude-cancel-queued.ndjson");
+    const queuedSeenFile = join(tempDir, "claude-queued-seen");
+
+    const fakeClaude = join(commands, "fake-claude-cancel-queued.mjs");
+    await writeFile(
+      fakeClaude,
+      `#!${process.execPath}
+import { appendFileSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const args = process.argv.slice(2);
+const log = (o) => appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ pid: process.pid, ...o }) + "\\n");
+if (args.includes("--version")) { console.log("2.1.332 (Claude Code)"); process.exit(0); }
+if (args[0] === "auth" && args[1] === "status") { console.log("ok"); process.exit(0); }
+log({ event: "spawn" });
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+let initialized = false;
+let userCount = 0;
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.type === "control_request") {
+    const sub = msg.request?.subtype;
+    if (sub === "initialize") {
+      send({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: { hooks_applied: true, hook_on_failure_supported: true, current_permission_mode: "default", capabilities: ["interrupt_cancel_queued_v1"] } } });
+    } else if (sub === "get_settings") {
+      send({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: { effective: {} } } });
+    } else if (sub === "interrupt") {
+      log({ event: "interrupt", keys: Object.keys(msg.request ?? {}), cancel_queued: msg.request?.cancel_queued, cancelQueued: msg.request?.cancelQueued });
+      // Report still_queued non-empty so adapter must retire this process instead of reusing it.
+      send({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: { still_queued: ["q-1"] } } });
+      send({ type: "result", subtype: "error_during_execution", is_error: true, result: "" });
+    }
+  } else if (msg.type === "user") {
+    userCount += 1;
+    const text = msg.message?.content ?? "";
+    log({ event: "user", userCount, text: text.slice(-40) });
+    if (!initialized) {
+      initialized = true;
+      send({ type: "system", subtype: "init", session_id: "sess-cq-1", model: "claude-sonnet-5-5", permissionMode: "default", tools: [], mcp_servers: [{ name: "incarnamind", status: "connected" }] });
+    }
+    if (text.includes("HOLD_TURN_1")) {
+      send({ type: "user", isReplay: true, message: msg.message });
+      send({ type: "assistant", message: { content: [{ type: "text", text: "Holding..." }] } });
+    } else if (text.includes("QUEUED_FOLLOWUP") && userCount === 2) {
+      // Do NOT replay yet (remains untaken on stdin), signal test that it arrived on stdin.
+      writeFileSync(${JSON.stringify(queuedSeenFile)}, "1");
+    } else {
+      send({ type: "user", isReplay: true, message: msg.message });
+      send({ type: "assistant", message: { content: [{ type: "text", text: "FreshPID=" + process.pid }] } });
+      send({ type: "result", subtype: "success", is_error: false, result: "FreshPID=" + process.pid });
+    }
+  }
+});
+`,
+    );
+    await chmod(fakeClaude, 0o755);
+
+    const ownAi = createOwnAi({
+      command: fakeClaude,
+      conversations: join(dataDir, "conversations"),
+      warmIdleMs: 10_000,
+      stopGraceMs: 500,
+    });
+    const core = startCore(dataDir, {
+      paths: { dataDir, home, documents: join(dataDir, "Documents"), tempDir },
+      ownAi,
+      agents: {
+        ...(await agentsAdapter(dataDir)),
+        shimScript: shim,
+        applications: [applications],
+        commandFolders: async () => [commands],
+        openLink: async () => undefined,
+      },
+    });
+    try {
+      const harbour = await core.createLibraryGroup({ name: "Harbour", description: "" });
+      const noteA = await core.createMind({ title: "Note A", folderId: harbour.id });
+      await core.setOwnAiProgram("claude-code", true);
+      const events: NoteTurnEvent[] = [];
+      core.on("agents.noteTurn", (event) => {
+        if (event.state !== "working") events.push(event);
+      });
+      const readLog = async () =>
+        (await readFile(logFile, "utf8").catch(() => ""))
+          .split("\n")
+          .filter(Boolean)
+          .map(
+            (line) =>
+              JSON.parse(line) as {
+                pid: number;
+                event: string;
+                cancel_queued?: boolean;
+                cancelQueued?: boolean;
+              },
+          );
+
+      const t1 = await core.askInNote({ mindId: noteA.id, words: "HOLD_TURN_1" });
+      expect(t1.kind).toBe("started");
+      if (t1.kind !== "started") throw new Error("Expected started");
+      await expect.poll(async () => (await readLog()).some((e) => e.event === "user")).toBe(true);
+
+      // Queue a follow-up while Turn 1 is live and send it now so it sits untaken on Claude's stdin.
+      const q = await core.askInNote({
+        mindId: noteA.id,
+        conversationId: t1.conversationId,
+        words: "QUEUED_FOLLOWUP",
+      });
+      expect(q.kind).toBe("sent");
+      if (q.kind !== "sent") throw new Error("Expected sent");
+      await core.sendNowInNote(t1.conversationId, q.turnId);
+      await expect
+        .poll(async () => (await readFile(queuedSeenFile, "utf8").catch(() => "")) === "1")
+        .toBe(true);
+
+      await core.stopInNote(t1.conversationId);
+      // Core carries the untaken follow-up into a new turn -> must spawn a FRESH PID (never reuse PID 1).
+      await expect
+        .poll(() => events.filter((e) => e.state === "landed").length, { timeout: 10_000 })
+        .toBe(1);
+
+      const log = await readLog();
+      const interrupts = log.filter((e) => e.event === "interrupt");
+      expect(interrupts).toHaveLength(1);
+      expect(interrupts[0]?.cancel_queued).toBe(true);
+      expect(interrupts[0]?.cancelQueued).toBeUndefined();
+      const spawns = log.filter((e) => e.event === "spawn");
+      expect(spawns).toHaveLength(2);
+      expect(spawns[1]?.pid).not.toBe(spawns[0]?.pid);
+    } finally {
+      core.close();
+      await ownAi.closeWarm?.();
+    }
+  });
+
+  // protects=Finding 2: Codex rejects turn/interrupt with -32600 -> warm server is evicted/closed instead of reused on the next turn; fails_when=-32600 marks lastTurnGracefulStop true and reuses the same Codex PID
+  it("closes the warm Codex server when turn/interrupt returns -32600 instead of reusing it", async () => {
+    const dataDir = await createTempDataFolder();
+    const home = await createTempDataFolder();
+    const applications = await createTempDataFolder();
+    const commands = await createTempDataFolder();
+    const tempDir = await createTempDataFolder();
+    const shim = await buildAgentShim();
+    const logFile = join(tempDir, "codex-32600.ndjson");
+    const activeFile = join(tempDir, "codex-32600-active");
+
+    const fakeCodex = join(commands, "fake-codex-32600.mjs");
+    await writeFile(
+      fakeCodex,
+      `#!${process.execPath}
+import { appendFileSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const args = process.argv.slice(2);
+const log = (o) => appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ pid: process.pid, ...o }) + "\\n");
+if (args.includes("--version")) { console.log("codex-cli 0.170.0"); process.exit(0); }
+if (args[0] === "login" && args[1] === "status") { console.log("ok"); process.exit(0); }
+if (args.includes("app-server")) {
+  log({ event: "spawn" });
+  const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+  let turns = 0;
+  const rl = createInterface({ input: process.stdin });
+  rl.on("line", (line) => {
+    if (!line.trim()) return;
+    const msg = JSON.parse(line);
+    if (msg.method === "initialize") {
+      send({ id: msg.id, result: { userAgent: "codex-cli/0.170.0" } });
+    } else if (msg.method === "model/list") {
+      send({ id: msg.id, result: { data: [] } });
+    } else if (msg.method === "thread/start" || msg.method === "thread/resume") {
+      send({ id: msg.id, result: { thread: { id: "thr-32600", cwd: msg.params?.cwd ?? "" }, model: "m1" } });
+    } else if (msg.method === "turn/start") {
+      turns += 1;
+      const tid = msg.params?.threadId ?? "thr-32600";
+      const text = (msg.params?.input ?? []).map((x) => x.text ?? "").join("");
+      const turnId = "t-" + turns;
+      log({ event: "turn" });
+      send({ id: msg.id, result: { turn: { id: turnId } } });
+      send({ method: "turn/started", params: { threadId: tid, turn: { id: turnId } } });
+      if (text.includes("HOLD_32600")) {
+        writeFileSync(${JSON.stringify(activeFile)}, String(process.pid));
+      } else {
+        send({ method: "item/completed", params: { threadId: tid, item: { id: "m-" + turns, type: "agentMessage", text: "PID=" + process.pid } } });
+        send({ method: "turn/completed", params: { threadId: tid, turn: { id: turnId, status: "completed" } } });
+      }
+    } else if (msg.method === "turn/interrupt") {
+      log({ event: "interrupt" });
+      send({ id: msg.id, error: { code: -32600, message: "different turn is active" } });
+    } else if (msg.id !== undefined) {
+      send({ id: msg.id, result: {} });
+    }
+  });
+}
+`,
+    );
+    await chmod(fakeCodex, 0o755);
+
+    const ownAi = createOwnAi({
+      codexCommand: fakeCodex,
+      conversations: join(dataDir, "conversations"),
+      warmIdleMs: 10_000,
+      stopGraceMs: 500,
+    });
+    const core = startCore(dataDir, {
+      paths: { dataDir, home, documents: join(dataDir, "Documents"), tempDir },
+      ownAi,
+      agents: {
+        ...(await agentsAdapter(dataDir)),
+        shimScript: shim,
+        applications: [applications],
+        commandFolders: async () => [commands],
+        openLink: async () => undefined,
+      },
+    });
+    try {
+      const harbour = await core.createLibraryGroup({ name: "Harbour", description: "" });
+      const noteA = await core.createMind({ title: "Note A", folderId: harbour.id });
+      await core.setOwnAiProgram("codex", true);
+      const events: NoteTurnEvent[] = [];
+      core.on("agents.noteTurn", (event) => {
+        if (event.state !== "working") events.push(event);
+      });
+
+      const t1 = await core.askInNote({ mindId: noteA.id, words: "HOLD_32600" });
+      expect(t1.kind).toBe("started");
+      if (t1.kind !== "started") throw new Error("Expected started");
+      await expect
+        .poll(async () => (await readFile(activeFile, "utf8").catch(() => "")) !== "")
+        .toBe(true);
+
+      await core.stopInNote(t1.conversationId);
+      await expect.poll(() => events.length).toBe(1);
+      expect(events[0]?.state).toBe("stopped");
+
+      // Turn 2 must NOT reuse the PID whose turn/interrupt returned -32600.
+      const t2 = await core.askInNote({
+        mindId: noteA.id,
+        conversationId: t1.conversationId,
+        words: "After 32600",
+      });
+      expect(t2.kind).toBe("started");
+      await expect.poll(() => events.length).toBe(2);
+      expect(events[1]?.state).toBe("landed");
+
+      const log = (await readFile(logFile, "utf8"))
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as { pid: number; event: string });
+      const startedTurns = log.filter((e) => e.event === "turn");
+      expect(startedTurns).toHaveLength(2);
+      expect(startedTurns[1]?.pid).not.toBe(startedTurns[0]?.pid);
+    } finally {
+      core.close();
+      await ownAi.closeWarm?.();
+    }
+  });
+
+  // protects=Finding 3: OpenCode Stop sends the required cancelled reply to a pending permission request before session/cancel (keeping the warm server alive when cancelled cleanly) and retires the warm server if session/prompt settles with an error during grace; fails_when=pending questions are dropped without replying cancelled or a prompt error is treated as a clean graceful stop
+  it("answers pending OpenCode permission prompt cancelled on Stop and retires the warm session on prompt error", async () => {
+    const dataDir = await createTempDataFolder();
+    const home = await createTempDataFolder();
+    const applications = await createTempDataFolder();
+    const commands = await createTempDataFolder();
+    const tempDir = await createTempDataFolder();
+    const acpScratchRoot = join(tempDir, "acp-scratch");
+    await mkdir(acpScratchRoot, { recursive: true });
+    const shim = await buildAgentShim();
+    const logFile = join(tempDir, "opencode-stop-f3.ndjson");
+    const permPendingFile = join(tempDir, "opencode-perm-pending");
+    const errPendingFile = join(tempDir, "opencode-err-pending");
+
+    const fakeOpencode = join(commands, "fake-opencode-stop-f3.mjs");
+    await writeFile(
+      fakeOpencode,
+      `#!${process.execPath}
+import { spawn } from "node:child_process";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const args = process.argv.slice(2);
+const log = (o) => appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ pid: process.pid, ...o }) + "\\n");
+if (args.includes("--version")) { console.log("2.4.2"); process.exit(0); }
+if (args[0] === "debug" && args[1] === "agent") { console.log(JSON.stringify({ permission: [] })); process.exit(0); }
+if (args[0] === "acp") {
+  log({ event: "spawn" });
+  const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+  let activePromptId = null;
+  let activeMode = "";
+  let gotPermCancelled = false;
+  let gotCancelNotify = false;
+  const finishPermCancelIfReady = () => {
+    if (activeMode === "perm" && activePromptId !== null && gotPermCancelled && gotCancelNotify) {
+      const id = activePromptId;
+      activePromptId = null;
+      send({ jsonrpc: "2.0", id, result: { stopReason: "cancelled" } });
+    }
+  };
+  const connectMcpFromConfig = () => {
+    try {
+      const cfg = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT || "{}");
+      const entry = cfg.mcp?.servers?.incarnamind_note ?? cfg.mcp?.incarnamind_note;
+      if (!entry || !Array.isArray(entry.command)) return;
+      const [cmd, ...cmdArgs] = entry.command;
+      const env = { ...process.env, ...(entry.environment || {}) };
+      for (const [k, v] of Object.entries(env)) {
+        if (typeof v === "string" && v.startsWith("{file:") && v.endsWith("}")) {
+          env[k] = readFileSync(v.slice(6, -1), "utf8").trim();
+        }
+      }
+      const mcp = spawn(cmd, cmdArgs, { env, stdio: ["pipe", "pipe", "ignore"] });
+      mcp.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "opencode", version: "2.4.2" } } }) + "\\n");
+      mcp.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\\n");
+      mcp.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }) + "\\n");
+      mcp.stdout.on("data", (d) => { if (String(d).includes('"id":2')) mcp.kill(); });
+    } catch {}
+  };
+  const rl = createInterface({ input: process.stdin });
+  rl.on("line", (line) => {
+    if (!line.trim()) return;
+    const msg = JSON.parse(line);
+    if (msg.method === "initialize") {
+      send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentInfo: { name: "opencode", version: "2.4.2" }, agentCapabilities: { loadSession: true } } });
+    } else if (msg.method === "session/new" || msg.method === "session/load") {
+      connectMcpFromConfig();
+      send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "oc-f3-1", modes: { currentModeId: "build", availableModes: [{ id: "build", name: "Build" }] } } });
+    } else if (msg.method === "session/prompt") {
+      const text = (msg.params?.prompt ?? []).map((p) => p.text ?? "").join("");
+      if (text.includes("HOLD_PERM")) {
+        activePromptId = msg.id;
+        activeMode = "perm";
+        gotPermCancelled = false;
+        gotCancelNotify = false;
+        send({
+          jsonrpc: "2.0",
+          id: 901,
+          method: "session/request_permission",
+          params: {
+            sessionId: "oc-f3-1",
+            toolCall: { toolCallId: "tc-1", kind: "execute", title: "Run shell", rawInput: { command: "echo hi" } },
+            options: [{ optionId: "once", kind: "allow_once", name: "Allow once" }, { optionId: "deny", kind: "reject_once", name: "Deny" }],
+          },
+        });
+        writeFileSync(${JSON.stringify(permPendingFile)}, "1");
+      } else if (text.includes("HOLD_ERR")) {
+        activePromptId = msg.id;
+        activeMode = "err";
+        writeFileSync(${JSON.stringify(errPendingFile)}, "1");
+      } else {
+        send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "oc-f3-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "PID=" + process.pid } } } });
+        send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+      }
+    } else if (msg.method === "session/cancel") {
+      log({ event: "session/cancel" });
+      if (activeMode === "perm") {
+        gotCancelNotify = true;
+        finishPermCancelIfReady();
+      } else if (activeMode === "err" && activePromptId !== null) {
+        const id = activePromptId;
+        activePromptId = null;
+        send({ jsonrpc: "2.0", id, error: { code: -32603, message: "prompt failed during cancel" } });
+      }
+    } else if (msg.id === 901 && msg.result !== undefined) {
+      log({ event: "perm_reply", outcome: msg.result?.outcome?.outcome });
+      if (msg.result?.outcome?.outcome === "cancelled") {
+        gotPermCancelled = true;
+        finishPermCancelIfReady();
+      }
+    } else if (msg.id !== undefined) {
+      send({ jsonrpc: "2.0", id: msg.id, result: {} });
+    }
+  });
+}
+`,
+    );
+    await chmod(fakeOpencode, 0o755);
+
+    const ownAi = createOwnAi({
+      opencodeCommand: fakeOpencode,
+      conversations: join(dataDir, "conversations"),
+      acpScratchRoot,
+      warmIdleMs: 10_000,
+      stopGraceMs: 600,
+    });
+    const core = startCore(dataDir, {
+      paths: { dataDir, home, documents: join(dataDir, "Documents"), tempDir },
+      ownAi,
+      agents: {
+        ...(await agentsAdapter(dataDir)),
+        shimScript: shim,
+        applications: [applications],
+        commandFolders: async () => [commands],
+        openLink: async () => undefined,
+      },
+    });
+    try {
+      const harbour = await core.createLibraryGroup({ name: "Harbour", description: "" });
+      const noteA = await core.createMind({ title: "Note A", folderId: harbour.id });
+      await core.setOwnAiProgram("opencode", true);
+      const events: NoteTurnEvent[] = [];
+      core.on("agents.noteTurn", (event) => {
+        if (event.state !== "working") events.push(event);
+      });
+      const readLog = async () =>
+        (await readFile(logFile, "utf8").catch(() => ""))
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line) as { pid: number; event: string; outcome?: string });
+
+      // Part A: Stop while a permission prompt is pending -> receives { outcome: "cancelled" } + session/cancel, keeps PID 1 warm!
+      const t1 = await core.askInNote({ mindId: noteA.id, words: "HOLD_PERM" });
+      expect(t1.kind).toBe("started");
+      if (t1.kind !== "started") throw new Error("Expected started");
+      await expect
+        .poll(async () => (await readFile(permPendingFile, "utf8").catch(() => "")) === "1", {
+          timeout: 10_000,
+        })
+        .toBe(true);
+      await core.stopInNote(t1.conversationId);
+      await expect.poll(() => events.length, { timeout: 10_000 }).toBe(1);
+      expect(events[0]?.state).toBe("stopped");
+
+      const afterPermStop = await readLog();
+      expect(afterPermStop.some((e) => e.event === "perm_reply" && e.outcome === "cancelled")).toBe(
+        true,
+      );
+      const pid1 = afterPermStop.find((e) => e.event === "spawn")?.pid ?? 0;
+      expect(pid1).toBeGreaterThan(0);
+
+      // Part B: Turn 2 reuses PID 1, then Stop triggers a session/prompt JSON-RPC error -> must retire PID 1!
+      const t2 = await core.askInNote({
+        mindId: noteA.id,
+        conversationId: t1.conversationId,
+        words: "HOLD_ERR",
+      });
+      expect(t2.kind).toBe("started");
+      await expect
+        .poll(async () => (await readFile(errPendingFile, "utf8").catch(() => "")) === "1", {
+          timeout: 10_000,
+        })
+        .toBe(true);
+      expect((await readLog()).filter((e) => e.event === "spawn")).toHaveLength(1);
+
+      await core.stopInNote(t1.conversationId);
+      await expect.poll(() => events.length, { timeout: 10_000 }).toBe(2);
+      expect(events[1]?.state).toBe("stopped");
+
+      // Turn 3 must NOT reuse PID 1 after the prompt error!
+      const t3 = await core.askInNote({
+        mindId: noteA.id,
+        conversationId: t1.conversationId,
+        words: "After prompt error",
+      });
+      expect(t3.kind).toBe("started");
+      await expect.poll(() => events.length, { timeout: 10_000 }).toBe(3);
+      expect(events[2]?.state).toBe("landed");
+      const spawns = (await readLog()).filter((e) => e.event === "spawn");
+      expect(spawns).toHaveLength(2);
+      expect(spawns[1]?.pid).not.toBe(pid1);
+    } finally {
+      core.close();
+      await ownAi.closeWarm?.();
+    }
+  });
+
+  // protects=a stale result from an earlier prompt arriving during Claude Stop grace does not settle the interrupted follow-up turn or leave the process/MCP lease reusable; fails_when=saving the earlier prompt's result on interrupt receipt marks the warm process idle and reuses PID 1 on the next turn
+  it("retires the warm Claude process and lease when only a stale earlier result arrives during Stop grace", async () => {
+    const dataDir = await createTempDataFolder();
+    const home = await createTempDataFolder();
+    const applications = await createTempDataFolder();
+    const commands = await createTempDataFolder();
+    const tempDir = await createTempDataFolder();
+    const shim = await buildAgentShim();
+    const logFile = join(tempDir, "claude-stale-result.ndjson");
+    const p2TakenFile = join(tempDir, "claude-p2-taken");
+
+    const fakeClaude = join(commands, "fake-claude-stale-result.mjs");
+    await writeFile(
+      fakeClaude,
+      `#!${process.execPath}
+import { appendFileSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const args = process.argv.slice(2);
+const log = (o) => appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ pid: process.pid, ...o }) + "\\n");
+if (args.includes("--version")) { console.log("2.1.332 (Claude Code)"); process.exit(0); }
+if (args[0] === "auth" && args[1] === "status") { console.log("ok"); process.exit(0); }
+log({ event: "spawn" });
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+let initialized = false;
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.type === "control_request") {
+    const sub = msg.request?.subtype;
+    if (sub === "initialize") {
+      send({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: { hooks_applied: true, hook_on_failure_supported: true, current_permission_mode: "default", capabilities: ["interrupt_cancel_queued_v1"] } } });
+    } else if (sub === "get_settings") {
+      send({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: { effective: {} } } });
+    } else if (sub === "interrupt") {
+      log({ event: "interrupt" });
+      // Emit ONLY Prompt 1's stale result before the interrupt receipt; Prompt 2's interrupted turn never finishes within grace.
+      send({ type: "result", subtype: "success", is_error: false, result: "Stale P1 result" });
+      send({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: { still_queued: [], cancelled: [] } } });
+    }
+  } else if (msg.type === "user") {
+    const text = msg.message?.content ?? "";
+    if (!initialized) {
+      initialized = true;
+      send({ type: "system", subtype: "init", session_id: "sess-stale-1", model: "claude-sonnet-5-5", permissionMode: "default", tools: [], mcp_servers: [{ name: "incarnamind", status: "connected" }] });
+    }
+    send({ type: "user", isReplay: true, message: msg.message });
+    if (text.includes("HOLD_P1")) {
+      send({ type: "assistant", message: { content: [{ type: "text", text: "P1 working..." }] } });
+    } else if (text.includes("ACTIVE_P2")) {
+      writeFileSync(${JSON.stringify(p2TakenFile)}, "1");
+    } else {
+      send({ type: "assistant", message: { content: [{ type: "text", text: "FreshPID=" + process.pid }] } });
+      send({ type: "result", subtype: "success", is_error: false, result: "FreshPID=" + process.pid });
+    }
+  }
+});
+`,
+    );
+    await chmod(fakeClaude, 0o755);
+
+    const ownAi = createOwnAi({
+      command: fakeClaude,
+      conversations: join(dataDir, "conversations"),
+      warmIdleMs: 10_000,
+      stopGraceMs: 250,
+    });
+    const core = startCore(dataDir, {
+      paths: { dataDir, home, documents: join(dataDir, "Documents"), tempDir },
+      ownAi,
+      agents: {
+        ...(await agentsAdapter(dataDir)),
+        shimScript: shim,
+        applications: [applications],
+        commandFolders: async () => [commands],
+        openLink: async () => undefined,
+      },
+    });
+    try {
+      const harbour = await core.createLibraryGroup({ name: "Harbour", description: "" });
+      const noteA = await core.createMind({ title: "Note A", folderId: harbour.id });
+      await core.setOwnAiProgram("claude-code", true);
+      const events: NoteTurnEvent[] = [];
+      core.on("agents.noteTurn", (event) => {
+        if (event.state !== "working") events.push(event);
+      });
+      const readLog = async () =>
+        (await readFile(logFile, "utf8").catch(() => ""))
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line) as { pid: number; event: string });
+
+      const t1 = await core.askInNote({ mindId: noteA.id, words: "HOLD_P1" });
+      expect(t1.kind).toBe("started");
+      if (t1.kind !== "started") throw new Error("Expected started");
+      await expect.poll(async () => (await readLog()).some((e) => e.event === "spawn")).toBe(true);
+
+      // Send P2 into the live process so Claude replays it as active while P1's result is still pending.
+      const p2 = await core.askInNote({
+        mindId: noteA.id,
+        conversationId: t1.conversationId,
+        words: "ACTIVE_P2",
+      });
+      expect(p2.kind).toBe("sent");
+      if (p2.kind !== "sent") throw new Error("Expected sent");
+      await core.sendNowInNote(t1.conversationId, p2.turnId);
+      await expect
+        .poll(async () => (await readFile(p2TakenFile, "utf8").catch(() => "")) === "1")
+        .toBe(true);
+
+      await core.stopInNote(t1.conversationId);
+      await expect
+        .poll(() => events.some((e) => e.state === "stopped"), { timeout: 10_000 })
+        .toBe(true);
+
+      // Next turn MUST spawn a fresh Claude PID (PID 1 was retired because only stale P1's result arrived).
+      const tNext = await core.askInNote({
+        mindId: noteA.id,
+        conversationId: t1.conversationId,
+        words: "After stale result stop",
+      });
+      expect(tNext.kind).toBe("started");
+      if (tNext.kind !== "started") throw new Error("Expected started");
+      await expect
+        .poll(() => events.find((e) => e.turnId === tNext.turnId)?.state, { timeout: 10_000 })
+        .toBe("landed");
+
+      const spawns = (await readLog()).filter((e) => e.event === "spawn");
+      expect(spawns).toHaveLength(2);
+      expect(spawns[1]?.pid).not.toBe(spawns[0]?.pid);
+    } finally {
+      core.close();
+      await ownAi.closeWarm?.();
+    }
+  });
+
+  // protects=when Claude finishes a background task (background.running() false) while still owing the follow-up background result (background.goesOn() true, saved answer in kept), Stop takes the hard-stop path and preserves the saved answer instead of dropping it; fails_when=graceful Stop runs while background.goesOn() is true and drops the saved answer
+  it("preserves Claude's saved answer when Stop arrives while a completed background task's result is still owed", async () => {
+    const dataDir = await createTempDataFolder();
+    const home = await createTempDataFolder();
+    const applications = await createTempDataFolder();
+    const commands = await createTempDataFolder();
+    const tempDir = await createTempDataFolder();
+    const shim = await buildAgentShim();
+    const readyToStopFile = join(tempDir, "claude-bg-owed-ready");
+
+    const fakeClaude = join(commands, "fake-claude-bg-owed.mjs");
+    await writeFile(
+      fakeClaude,
+      `#!${process.execPath}
+import { writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const args = process.argv.slice(2);
+if (args.includes("--version")) { console.log("2.1.332 (Claude Code)"); process.exit(0); }
+if (args[0] === "auth" && args[1] === "status") { console.log("ok"); process.exit(0); }
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.type === "control_request") {
+    const sub = msg.request?.subtype;
+    if (sub === "initialize") {
+      send({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: { hooks_applied: true, hook_on_failure_supported: true, current_permission_mode: "default", capabilities: ["interrupt_cancel_queued_v1"] } } });
+    } else if (sub === "get_settings") {
+      send({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: { effective: {} } } });
+    } else if (sub === "interrupt") {
+      send({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: { still_queued: [], cancelled: [] } } });
+    }
+  } else if (msg.type === "user") {
+    send({ type: "system", subtype: "init", session_id: "sess-bg-owed-1", model: "claude-sonnet-5-5", permissionMode: "default", tools: [], mcp_servers: [{ name: "incarnamind", status: "connected" }] });
+    send({ type: "user", isReplay: true, message: msg.message });
+    send({ type: "system", subtype: "task_started", task_id: "bg-1", is_backgrounded: true });
+    send({ type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "bg-1" }] });
+    send({ type: "assistant", message: { content: [{ type: "text", text: "Saved initial answer." }] } });
+    send({ type: "result", subtype: "success", is_error: false, result: "Saved initial answer." });
+    // Task ends (background.running() becomes false), but run-1 is unanswered so background.goesOn() stays true.
+    send({ type: "system", subtype: "task_notification", task_id: "bg-1", run_id: "run-1", status: "completed" });
+    send({ type: "system", subtype: "background_tasks_changed", tasks: [] });
+    setTimeout(() => writeFileSync(${JSON.stringify(readyToStopFile)}, "1"), 30);
+  }
+});
+`,
+    );
+    await chmod(fakeClaude, 0o755);
+
+    const ownAi = createOwnAi({
+      command: fakeClaude,
+      conversations: join(dataDir, "conversations"),
+      warmIdleMs: 10_000,
+      settleMs: 5_000,
+      stopGraceMs: 500,
+    });
+    const core = startCore(dataDir, {
+      paths: { dataDir, home, documents: join(dataDir, "Documents"), tempDir },
+      ownAi,
+      agents: {
+        ...(await agentsAdapter(dataDir)),
+        shimScript: shim,
+        applications: [applications],
+        commandFolders: async () => [commands],
+        openLink: async () => undefined,
+      },
+    });
+    try {
+      const harbour = await core.createLibraryGroup({ name: "Harbour", description: "" });
+      const noteA = await core.createMind({ title: "Note A", folderId: harbour.id });
+      await core.setOwnAiProgram("claude-code", true);
+      const events: NoteTurnEvent[] = [];
+      core.on("agents.noteTurn", (event) => {
+        if (event.state !== "working") events.push(event);
+      });
+
+      const t1 = await core.askInNote({ mindId: noteA.id, words: "Run background task" });
+      expect(t1.kind).toBe("started");
+      if (t1.kind !== "started") throw new Error("Expected started");
+      await expect
+        .poll(async () => (await readFile(readyToStopFile, "utf8").catch(() => "")) === "1", {
+          timeout: 10_000,
+        })
+        .toBe(true);
+
+      await core.stopInNote(t1.conversationId);
+      await expect.poll(() => events.length, { timeout: 10_000 }).toBe(1);
+      expect(events[0]?.problem).toBe("background-stopped");
+      expect(events[0]?.reply).toContain("Saved initial answer.");
     } finally {
       core.close();
       await ownAi.closeWarm?.();

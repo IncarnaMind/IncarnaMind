@@ -22,6 +22,7 @@ import {
 } from "./codexConversation";
 
 export const WARM_CODEX_IDLE_MS = 60_000;
+export const WARM_CODEX_STOP_GRACE_MS = 3_000;
 
 interface PooledCodexServer {
   readonly key: string;
@@ -47,14 +48,16 @@ export interface CodexSharedServerPool {
     request: CodexConversation & { leaseKey: string; conversationKey: string },
   ): Promise<OwnAiEnd>;
   hasWarm(path: string, leaseKey: string): boolean;
+  hasWarmLease(leaseKey: string): boolean;
   close(conversationKey?: string, options?: { idleOnly?: boolean }): Promise<void>;
   size(): number;
 }
 
 export function createCodexSharedServerPool(
-  options: { idleMs?: number } = {},
+  options: { idleMs?: number; stopGraceMs?: number } = {},
 ): CodexSharedServerPool {
   const idleMs = options.idleMs ?? WARM_CODEX_IDLE_MS;
+  const stopGraceMs = options.stopGraceMs ?? WARM_CODEX_STOP_GRACE_MS;
   const servers = new Map<string, PooledCodexServer>();
   const retiring = new Set<PooledCodexServer>();
   const startingKeys = new Set<string>();
@@ -194,8 +197,7 @@ export function createCodexSharedServerPool(
       }
       entry.conversations.add(request.conversationKey);
       const threadsBefore = new Set(entry.handle.openThreads.keys());
-      try {
-        const end = await runCodexConversation(request, entry.handle);
+      const recordConvThreads = () => {
         const convThreads =
           entry.conversationThreads.get(request.conversationKey) ?? new Set<string>();
         if (request.thread !== null && entry.handle.openThreads.has(request.thread)) {
@@ -207,6 +209,13 @@ export function createCodexSharedServerPool(
         if (convThreads.size > 0) {
           entry.conversationThreads.set(request.conversationKey, convThreads);
         }
+      };
+      try {
+        const end = await runCodexConversation(
+          { ...request, stopGraceMs: request.stopGraceMs ?? stopGraceMs },
+          entry.handle,
+        );
+        recordConvThreads();
         const keepWarm =
           end.kind === "finished" &&
           !end.backgroundStopped &&
@@ -227,7 +236,21 @@ export function createCodexSharedServerPool(
         }
         return end;
       } catch (error) {
-        await closeEntry(entry);
+        recordConvThreads();
+        const graceful = entry.handle.lastTurnGracefulStop === true;
+        entry.handle.lastTurnGracefulStop = false;
+        if (
+          graceful &&
+          entry.handle.proc.alive() &&
+          servers.get(key) === entry &&
+          entry.conversations.size > 0
+        ) {
+          entry.busy = false;
+          entry.activeConversation = null;
+          scheduleIdle(entry);
+        } else {
+          await closeEntry(entry);
+        }
         throw error;
       } finally {
         if (entry.activeConversation === request.conversationKey) {
@@ -239,6 +262,14 @@ export function createCodexSharedServerPool(
     hasWarm(path: string, leaseKey: string) {
       const entry = servers.get(`${path}\u0000${leaseKey}`);
       return entry?.handle.proc.alive() ?? false;
+    },
+
+    hasWarmLease(leaseKey: string) {
+      const suffix = `\u0000${leaseKey}`;
+      for (const entry of servers.values()) {
+        if (entry.key.endsWith(suffix) && !entry.busy && entry.handle.proc.alive()) return true;
+      }
+      return false;
     },
 
     async close(conversationKey?: string, closeOptions?: { idleOnly?: boolean }) {

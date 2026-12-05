@@ -38,6 +38,8 @@ import {
 import { STEERING_HOOK, STEERING_HOOKS, steeringAnswer } from "./claudeCodeAsks";
 
 export const WARM_CLAUDE_IDLE_MS = 60_000;
+export const WARM_CLAUDE_STOP_GRACE_MS = 3_000;
+const INTERRUPT_CANCEL_QUEUED_CAPABILITY = "interrupt_cancel_queued_v1";
 
 const writeLine = (stdin: Writable, message: Record<string, unknown>) => {
   if (stdin.writable) stdin.write(`${JSON.stringify(message)}\n`);
@@ -50,10 +52,13 @@ export interface WarmClaudeTurnRequest extends Omit<ClaudeCodeTurn, "scratch" | 
   serverName: string;
   serverTools: readonly string[] | "all";
   own: NonNullable<ClaudeCodeTurn["own"]>;
+  /** User-initiated Stop signal, distinct from the run's working-time timeout signal. */
+  stopSignal?: AbortSignal;
 }
 
 interface WarmClaudeEntry {
   conversationKey: string;
+  leaseKey: string;
   fingerprint: string;
   scratch: string;
   proc: PersistentJsonProcess;
@@ -61,6 +66,7 @@ interface WarmClaudeEntry {
   startedWithExplicitMode: boolean;
   initialMode: string | undefined;
   confirmedMode: string | undefined;
+  supportsCancelQueued: boolean;
   nextRequestId: number;
   busy: boolean;
   idleTimer: ReturnType<typeof setTimeout> | null;
@@ -76,12 +82,16 @@ interface PendingClaudeStart {
 
 export interface WarmClaudePool {
   run(request: WarmClaudeTurnRequest): Promise<Record<string, unknown>>;
+  hasWarm(conversationKey: string, leaseKey: string): boolean;
   close(conversationKey?: string, options?: { idleOnly?: boolean }): Promise<void>;
   size(): number;
 }
 
-export function createWarmClaudePool(options: { idleMs?: number } = {}): WarmClaudePool {
+export function createWarmClaudePool(
+  options: { idleMs?: number; stopGraceMs?: number } = {},
+): WarmClaudePool {
   const idleMs = options.idleMs ?? WARM_CLAUDE_IDLE_MS;
+  const stopGraceMs = options.stopGraceMs ?? WARM_CLAUDE_STOP_GRACE_MS;
   const sessions = new Map<string, WarmClaudeEntry>();
   const retiring = new Set<WarmClaudeEntry>();
   const pendingStarts = new Set<PendingClaudeStart>();
@@ -229,6 +239,7 @@ export function createWarmClaudePool(options: { idleMs?: number } = {}): WarmCla
       const startedWithExplicitMode = request.own.modes?.start !== undefined;
       const entry: WarmClaudeEntry = {
         conversationKey: request.conversationKey,
+        leaseKey: request.leaseKey,
         fingerprint,
         scratch,
         proc,
@@ -236,6 +247,7 @@ export function createWarmClaudePool(options: { idleMs?: number } = {}): WarmCla
         startedWithExplicitMode,
         initialMode: undefined,
         confirmedMode: undefined,
+        supportsCancelQueued: false,
         nextRequestId: 0,
         busy: true,
         idleTimer: null,
@@ -269,11 +281,16 @@ export function createWarmClaudePool(options: { idleMs?: number } = {}): WarmCla
     const held: { id: string; prompt: OwnAiPrompt }[] = [];
     const untaken: string[] = [];
     let promptTaken = false;
+    let promptsWritten = 0;
+    let promptResultsReceived = 0;
+    let gracefullyStopping = false;
     const send = (id: string, prompt: OwnAiPrompt) => {
+      if (gracefullyStopping || request.signal.aborted) return;
       if (!prompted || !input) {
         held.push({ id, prompt });
         return;
       }
+      promptsWritten += 1;
       writeLine(input, claudeUserMessage(resolveOwnAiPrompt(prompt)));
       untaken.push(id);
     };
@@ -338,6 +355,7 @@ export function createWarmClaudePool(options: { idleMs?: number } = {}): WarmCla
       }
       prompted = true;
       attachModeListener(stdin);
+      promptsWritten += 1;
       writeLine(
         stdin,
         claudeUserMessage(request.deliverPrompt ? request.deliverPrompt() : request.prompt),
@@ -358,6 +376,7 @@ export function createWarmClaudePool(options: { idleMs?: number } = {}): WarmCla
       }
       prompted = true;
       attachModeListener(stdin);
+      promptsWritten += 1;
       writeLine(
         stdin,
         claudeUserMessage(request.deliverPrompt ? request.deliverPrompt() : request.prompt),
@@ -366,10 +385,68 @@ export function createWarmClaudePool(options: { idleMs?: number } = {}): WarmCla
     };
 
     let reusable = true;
+    const hardStop = new AbortController();
+    let gracefullyStopped = false;
+    let untakenCountOnStop = 0;
+    let interruptConfirmed = false;
+    let expectedPromptResults: number | null = null;
+    let lastStopResult: Record<string, unknown> | null = null;
+    let interruptRequestId: string | null = null;
+    let stopGraceTimer: ReturnType<typeof setTimeout> | undefined;
+    const clearStopGrace = () => {
+      if (stopGraceTimer !== undefined) {
+        clearTimeout(stopGraceTimer);
+        stopGraceTimer = undefined;
+      }
+    };
+    const abortReason = () =>
+      request.signal.reason ?? new DOMException("The request was stopped.", "AbortError");
+    const onRequestAbort = () => {
+      const isUserStop = request.stopSignal ? request.stopSignal.aborted : true;
+      untakenCountOnStop = untaken.length;
+      if (
+        !isUserStop ||
+        !prompted ||
+        !promptTaken ||
+        !input ||
+        background.goesOn() ||
+        kept !== null ||
+        !entry.proc.alive() ||
+        gracefullyStopping ||
+        (untakenCountOnStop > 0 && !entry.supportsCancelQueued)
+      ) {
+        hardStop.abort(abortReason());
+        return;
+      }
+      gracefullyStopping = true;
+      held.length = 0;
+      untaken.length = 0;
+      clearTimeout(settling);
+      settling = undefined;
+      const reqId = `interrupt-${++entry.nextRequestId}`;
+      interruptRequestId = reqId;
+      writeLine(input, {
+        type: "control_request",
+        request_id: reqId,
+        request: {
+          subtype: "interrupt",
+          ...(entry.supportsCancelQueued && { cancel_queued: true }),
+        },
+      });
+      stopGraceTimer = setTimeout(() => {
+        stopGraceTimer = undefined;
+        hardStop.abort(abortReason());
+      }, stopGraceMs);
+    };
+    if (request.signal.aborted) {
+      hardStop.abort(abortReason());
+    } else {
+      request.signal.addEventListener("abort", onRequestAbort, { once: true });
+    }
 
     try {
       const result = await entry.proc.runTurn<Record<string, unknown>>({
-        signal: AbortSignal.any([request.signal, unanswered.signal, settled.signal]),
+        signal: AbortSignal.any([hardStop.signal, unanswered.signal, settled.signal]),
         kept: request.kept,
         lineMaxBytes: request.partial ? MAX_LINE_BYTES : request.kept.max,
         counted: keptOfClaudeCode,
@@ -419,6 +496,48 @@ export function createWarmClaudePool(options: { idleMs?: number } = {}): WarmCla
         onMessage(msg, stdin) {
           if (msg.type === "control_response") {
             const control = object(msg.response);
+            if (
+              gracefullyStopping &&
+              interruptRequestId !== null &&
+              control.request_id === interruptRequestId
+            ) {
+              const resp = object(control.response);
+              const stillQueued = Array.isArray(resp.still_queued) ? resp.still_queued : null;
+              const cancelledQueued = Array.isArray(resp.cancelled) ? resp.cancelled : null;
+              const hasStillQueued = stillQueued !== null && stillQueued.length > 0;
+              const queueUnconfirmed =
+                untakenCountOnStop > 0 && (stillQueued === null || cancelledQueued === null);
+              const cancelledCount = cancelledQueued?.length ?? 0;
+              const expected = promptsWritten - cancelledCount;
+              if (
+                control.subtype !== "success" ||
+                hasStillQueued ||
+                queueUnconfirmed ||
+                cancelledCount > untakenCountOnStop ||
+                expected < 0 ||
+                promptResultsReceived > expected
+              ) {
+                reusable = false;
+                clearStopGrace();
+                hardStop.abort(abortReason());
+                return undefined;
+              }
+              interruptConfirmed = true;
+              expectedPromptResults = expected;
+              if (promptResultsReceived === expected) {
+                clearStopGrace();
+                gracefullyStopped = true;
+                return (
+                  lastStopResult ?? {
+                    type: "result",
+                    subtype: "error_during_execution",
+                    is_error: true,
+                    result: "",
+                  }
+                );
+              }
+              return undefined;
+            }
             if (control.request_id === "models" && !initDone) {
               const answer = object(control.response);
               if (
@@ -428,6 +547,9 @@ export function createWarmClaudePool(options: { idleMs?: number } = {}): WarmCla
               ) {
                 throw new ClaudeCodeHookError();
               }
+              entry.supportsCancelQueued =
+                Array.isArray(answer.capabilities) &&
+                answer.capabilities.includes(INTERRUPT_CANCEL_QUEUED_CAPABILITY);
               if (
                 typeof answer.current_permission_mode === "string" &&
                 answer.current_permission_mode !== ""
@@ -504,6 +626,17 @@ export function createWarmClaudePool(options: { idleMs?: number } = {}): WarmCla
                 },
               });
             } else if (ctrlReq.subtype === "can_use_tool" && id !== "") {
+              if (gracefullyStopping) {
+                writeLine(stdin, {
+                  type: "control_response",
+                  response: {
+                    subtype: "success",
+                    request_id: id,
+                    response: { behavior: "deny", message: "The request was stopped." },
+                  },
+                });
+                return undefined;
+              }
               own.asked(id, ctrlReq, (answer) =>
                 writeLine(stdin, {
                   type: "control_response",
@@ -550,7 +683,26 @@ export function createWarmClaudePool(options: { idleMs?: number } = {}): WarmCla
           }
           if (msg.type === "result") {
             const origin = object(msg.origin);
-            if (!promptTaken && origin.kind === "task-notification") return undefined;
+            const isTaskNotification = origin.kind === "task-notification";
+            if (!isTaskNotification) promptResultsReceived += 1;
+            if (gracefullyStopping) {
+              if (isTaskNotification) return undefined;
+              lastStopResult = msg;
+              if (!interruptConfirmed || expectedPromptResults === null) return undefined;
+              if (promptResultsReceived > expectedPromptResults) {
+                reusable = false;
+                clearStopGrace();
+                hardStop.abort(abortReason());
+                return undefined;
+              }
+              if (promptResultsReceived === expectedPromptResults) {
+                clearStopGrace();
+                gracefullyStopped = true;
+                return msg;
+              }
+              return undefined;
+            }
+            if (!promptTaken && isTaskNotification) return undefined;
             if (!promptTaken) {
               reusable = false;
               return msg;
@@ -603,10 +755,27 @@ export function createWarmClaudePool(options: { idleMs?: number } = {}): WarmCla
             if (background.running()) own.readOn?.(whole);
             return undefined;
           }
+          if (gracefullyStopping) return undefined;
           request.onMessage?.(msg);
           return undefined;
         },
       });
+      if (gracefullyStopped) {
+        if (
+          reusable &&
+          !background.goesOn() &&
+          kept === null &&
+          entry.initMessage !== null &&
+          entry.proc.alive() &&
+          sessions.get(entry.conversationKey) === entry
+        ) {
+          entry.busy = false;
+          scheduleIdle(entry);
+        } else {
+          await closeEntry(entry);
+        }
+        throw abortReason();
+      }
       if (
         reusable &&
         entry.initMessage !== null &&
@@ -621,7 +790,7 @@ export function createWarmClaudePool(options: { idleMs?: number } = {}): WarmCla
       }
       return result;
     } catch (error: unknown) {
-      await closeEntry(entry);
+      if (!gracefullyStopped) await closeEntry(entry);
       const getLast = (): Record<string, unknown> | null => last;
       const getKept = (): Record<string, unknown> | null => kept;
       const lastResult = getLast();
@@ -637,7 +806,7 @@ export function createWarmClaudePool(options: { idleMs?: number } = {}): WarmCla
       }
       if (unanswered.signal.aborted && !request.signal.aborted) throw new ClaudeCodeHookError();
       const keptResult = getKept();
-      if (keptResult !== null) {
+      if (keptResult !== null && !gracefullyStopped) {
         throw new ClaudeCodeReadOnError(
           !background.running() && waitedBackground && !repliedAfterBackground
             ? { ...keptResult, backgroundNoReply: true }
@@ -648,6 +817,8 @@ export function createWarmClaudePool(options: { idleMs?: number } = {}): WarmCla
       }
       throw error;
     } finally {
+      clearStopGrace();
+      request.signal.removeEventListener("abort", onRequestAbort);
       if (waiting !== undefined) clearTimeout(waiting);
       if (settling !== undefined) clearTimeout(settling);
       stopHearing();
@@ -685,6 +856,13 @@ export function createWarmClaudePool(options: { idleMs?: number } = {}): WarmCla
         throw new Error("Claude Code launch was closed before starting.");
       }
       return runOnEntry(fresh, request, false);
+    },
+
+    hasWarm(conversationKey: string, leaseKey: string) {
+      const entry = sessions.get(conversationKey);
+      return (
+        entry !== undefined && !entry.busy && entry.proc.alive() && entry.leaseKey === leaseKey
+      );
     },
 
     async close(conversationKey?: string, closeOptions?: { idleOnly?: boolean }) {

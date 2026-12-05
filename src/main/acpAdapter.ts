@@ -45,6 +45,7 @@ import { sayingNow } from "./streamedInput";
 const PROBE_MS = 15_000;
 const TOOLS_READY_MS = 10_000;
 const TOOLS_SETTLE_MS = 50;
+const DEFAULT_ACP_STOP_GRACE_MS = 3_000;
 const DELETE_ON_FAIL_MS = 1_000;
 /** How long deleting a session opened for a run that never prompted may take after the run ends. */
 const DELETE_AFTER_MS = 15_000;
@@ -418,6 +419,8 @@ export interface AcpConversationRun {
   signal: AbortSignal;
   /** User-initiated Stop signal, distinct from the run's working-time timeout signal. */
   stopSignal?: AbortSignal;
+  /** Bounded grace window for protocol-native `session/cancel` before forcing tree termination. */
+  stopGraceMs?: number;
   maxBytes: number;
   stallMs: number;
   /** How long an open tool call holds off `stallMs` (`STEP_MS` by default). */
@@ -585,6 +588,8 @@ export interface AcpWarmServerHandle {
   agentCapabilities: Record<string, unknown>;
   agentVersion: string;
   readonly loadedSessions: Map<string, AcpLoadedSessionState>;
+  /** Set when the most recent turn settled cleanly via `session/cancel` within grace. */
+  lastTurnGracefulStop?: boolean;
   close(): Promise<void>;
 }
 
@@ -598,6 +603,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
   warm?: AcpWarmServerHandle,
 ): Promise<OwnAiEnd> {
   const { agent, asks, serverName } = program;
+  if (warm) warm.lastTurnGracefulStop = false;
   const failureOf = program.classifyError ?? defaultAcpFailure;
   const isMissing = program.isMissingSession ?? missingAcpSession;
   const parseConfig = (result: Record<string, unknown>) => acpConfigOf(result, program.defaultMode);
@@ -878,6 +884,21 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         },
         (message) => {
           turning = false;
+          if (gracefullyStopping) {
+            clearStopGrace();
+            gracefullyStopped = true;
+            const stopReason = text(object(message.result).stopReason);
+            if (
+              warm &&
+              message.error === undefined &&
+              (stopReason === "cancelled" || stopReason === "end_turn") &&
+              !helpers.isLive() &&
+              going.size === 0
+            ) {
+              warm.lastTurnGracefulStop = true;
+            }
+            return { kind: "failed", reason: "other" };
+          }
           tellThought(thought.trim() || null);
           const stopReason = text(object(message.result).stopReason);
           const next = queued.shift();
@@ -934,6 +955,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     };
 
     const send = (id: string, prompt: OwnAiPrompt) => {
+      if (gracefullyStopping || run.signal.aborted) return;
       if (!turning && helpers.isLive() && rpc && sessionId !== null && !run.signal.aborted) {
         const parts = joinedParts();
         progress?.({
@@ -1182,6 +1204,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       const writer = rpc;
       const from = text(params.sessionId);
       if (
+        gracefullyStopping ||
         loadingSession ||
         (!turning && !helpers.isLive()) ||
         (from !== "" && sessionId !== null && from !== sessionId)
@@ -1667,11 +1690,49 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       );
     };
 
-    const turnSignal = AbortSignal.any([run.signal, settled.signal]);
-    const onWarmAbort = () => {
-      cancelSession();
+    const hardStop = new AbortController();
+    let gracefullyStopping = false;
+    let gracefullyStopped = false;
+    let stopGraceTimer: ReturnType<typeof setTimeout> | undefined;
+    const clearStopGrace = () => {
+      if (stopGraceTimer !== undefined) {
+        clearTimeout(stopGraceTimer);
+        stopGraceTimer = undefined;
+      }
     };
-    if (warm) turnSignal.addEventListener("abort", onWarmAbort, { once: true });
+    const abortReason = () =>
+      run.signal.reason ?? new DOMException("The request was stopped.", "AbortError");
+    const onWarmAbort = () => {
+      const isUserStop = run.stopSignal ? run.stopSignal.aborted : true;
+      if (
+        !warm ||
+        !isUserStop ||
+        sessionId === null ||
+        !turning ||
+        helpers.isLive() ||
+        !warm.proc.alive() ||
+        gracefullyStopping
+      ) {
+        cancelSession();
+        hardStop.abort(abortReason());
+        return;
+      }
+      gracefullyStopping = true;
+      queued.length = 0;
+      cancelSession();
+      stopGraceTimer = setTimeout(() => {
+        stopGraceTimer = undefined;
+        hardStop.abort(abortReason());
+      }, run.stopGraceMs ?? DEFAULT_ACP_STOP_GRACE_MS);
+    };
+    if (warm) {
+      if (run.signal.aborted) {
+        hardStop.abort(abortReason());
+      } else {
+        run.signal.addEventListener("abort", onWarmAbort, { once: true });
+      }
+    }
+    const turnSignal = AbortSignal.any([warm ? hardStop.signal : run.signal, settled.signal]);
 
     const turnHandlers = {
       signal: turnSignal,
@@ -1782,9 +1843,16 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     };
 
     const runPromise = warm
-      ? warm.proc.runTurn<OwnAiEnd>(turnHandlers).finally(() => {
-          turnSignal.removeEventListener("abort", onWarmAbort);
-        })
+      ? warm.proc
+          .runTurn<OwnAiEnd>(turnHandlers)
+          .then((result) => {
+            if (gracefullyStopped) throw abortReason();
+            return result;
+          })
+          .finally(() => {
+            clearStopGrace();
+            run.signal.removeEventListener("abort", onWarmAbort);
+          })
       : (() => {
           if (!child) throw new Error(`${agent} process was not started.`);
           return readJsonLines<OwnAiEnd>(child, {

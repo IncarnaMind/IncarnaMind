@@ -384,6 +384,11 @@ export function createOwnAiWhenPlaced(
         unplaced?.closeWarm?.(client, conversationKey),
       ]);
     },
+    hasWarm: (client, conversationKey, leaseKey) =>
+      Boolean(
+        placed?.hasWarm?.(client, conversationKey, leaseKey) ||
+          unplaced?.hasWarm?.(client, conversationKey, leaseKey),
+      ),
     sealedCheckBlocked: (client) => any().sealedCheckBlocked?.(client) ?? Promise.resolve(null),
     async run(request) {
       if (!request.conversation) return any().run(request);
@@ -425,6 +430,7 @@ export function createOwnAi({
   acpScratchRoot,
   extraSearchFolders,
   warmIdleMs,
+  stopGraceMs,
 }: {
   command?: string | null;
   codexCommand?: string | null;
@@ -461,12 +467,16 @@ export function createOwnAi({
   extraSearchFolders?: () => Promise<readonly string[]>;
   /** Idle duration before warm conversation processes and pooled servers close; defaults to 60 s. */
   warmIdleMs?: number;
+  /** Bounded grace window for protocol-native Stop before forcing process-tree termination. */
+  stopGraceMs?: number;
 } = {}): OwnAiRunner {
-  const warmClaude = createWarmClaudePool(warmIdleMs !== undefined ? { idleMs: warmIdleMs } : {});
-  const codexPool = createCodexSharedServerPool(
-    warmIdleMs !== undefined ? { idleMs: warmIdleMs } : {},
-  );
-  const acpPool = createAcpSharedServerPool(warmIdleMs !== undefined ? { idleMs: warmIdleMs } : {});
+  const poolOptions = {
+    ...(warmIdleMs !== undefined && { idleMs: warmIdleMs }),
+    ...(stopGraceMs !== undefined && { stopGraceMs }),
+  };
+  const warmClaude = createWarmClaudePool(poolOptions);
+  const codexPool = createCodexSharedServerPool(poolOptions);
+  const acpPool = createAcpSharedServerPool(poolOptions);
   const closeWarmPools = async (
     client?: OwnAiClient,
     conversationKey?: string,
@@ -802,6 +812,7 @@ export function createOwnAi({
         resetTime: resetTimeFor,
         ...(request.started && { started: request.started }),
         signal,
+        stopSignal: request.signal,
         maxBytes: maxRunBytes,
         stallMs,
         ...(noted && { processes: noted }),
@@ -1587,6 +1598,13 @@ export function createOwnAi({
     invalidatePreflight: invalidateClient,
 
     closeWarm: closeWarmPools,
+
+    hasWarm: (client, conversationKey, leaseKey) => {
+      if (client === "claude-code") return warmClaude.hasWarm(conversationKey, leaseKey);
+      if (client === "codex") return codexPool.hasWarmLease(leaseKey);
+      if (client === "opencode") return acpPool.hasWarmLease("opencode", leaseKey);
+      return false;
+    },
 
     async preflightFresh(client) {
       const snap = await syncClientSnapshot(client);
@@ -2546,6 +2564,7 @@ export function createOwnAi({
           conversation !== undefined
             ? await warmClaude.run({
                 ...sharedTurn,
+                stopSignal: request.signal,
                 conversationKey: conversation.key,
                 leaseKey: request.leaseKey,
                 serverLaunch: request.server,

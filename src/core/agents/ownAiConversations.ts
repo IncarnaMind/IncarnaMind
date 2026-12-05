@@ -4764,6 +4764,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ...warmEntry.lease.beginTurn(front, hears),
         }
       : options.conversationGrant(pairing.id, front, hears);
+    // Unbind warm MCP authority the moment Stop fires, not only after the graceful stop window ends.
+    const onStopUnbind = () => {
+      void grant.end().catch(() => undefined);
+    };
+    if (warmEntry !== null) {
+      if (signal.aborted) onStopUnbind();
+      else signal.addEventListener("abort", onStopUnbind, { once: true });
+    }
     // Every window hears it started: one that sends another meanwhile sends it into this run.
     if (current) tell(event(current, { state: "working" }));
     const offReach = options.onReachChange(() => {
@@ -4970,6 +4978,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       over = true;
       drafts.clearConversation(conversation.id);
       callStop.abort();
+      signal.removeEventListener("abort", onStopUnbind);
       clearInterval(listening);
       offReach();
       if (pending !== null) clearTimeout(pending);
@@ -4983,15 +4992,20 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       if (warmEntry !== null) {
         warmEntry.inUse = false;
+        const runnerRetainedWarm =
+          options.runner?.hasWarm?.(client, conversation.id, warmEntry.lease.id) === true;
         const keepWarm =
-          end !== undefined &&
-          end.kind === "finished" &&
-          !signal.aborted &&
           !lost &&
-          !end.backgroundStopped &&
-          !end.endedAtAsk &&
           !options.lifetime.aborted &&
-          warmLeases.get(warmEntry.key) === warmEntry;
+          options.heldBack(pairing, mindId) === null &&
+          warmLeases.get(warmEntry.key) === warmEntry &&
+          ((end !== undefined &&
+            end.kind === "finished" &&
+            !signal.aborted &&
+            !end.backgroundStopped &&
+            !end.endedAtAsk &&
+            (options.runner?.hasWarm === undefined || runnerRetainedWarm)) ||
+            (stop.signal.aborted && runnerRetainedWarm));
         if (keepWarm) {
           scheduleLeaseIdle(warmEntry);
         } else {
@@ -6213,9 +6227,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       const active = [...running.values()].filter((each) => each.pairing.id === pairingId);
       const pending = [...preflighting.values()].filter((each) => each.pairing.id === pairingId);
+      await closeWarmLeases({ pairingId });
       for (const each of active) each.stop.abort();
       for (const each of pending) each.stop.abort();
-      await closeWarmLeases({ pairingId });
       await Promise.all([
         ...active.map((each) => each.ended),
         ...pending.map((each) => each.ended),
