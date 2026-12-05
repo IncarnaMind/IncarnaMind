@@ -49,6 +49,19 @@ const SHORT_PDF = buildPdf([
   },
 ]);
 
+const TOP_HEADER_PDF = buildPdf([
+  {
+    placed: [{ text: "Harbour board header", x: 320, y: 781, size: 11 }],
+    lines: [
+      "Autumn sailing consultation",
+      "The north quay holds 42 boats and the south quay holds 19 boats.",
+      "First tide alert logged at dawn.",
+      "Second tide alert logged at noon.",
+      "Third tide alert logged at dusk.",
+    ],
+  },
+]);
+
 const LONG_PDF = buildPdf(
   Array.from({ length: 181 }, (_, index) => {
     const page = index + 1;
@@ -239,6 +252,7 @@ for (const cfg of MATRIX) {
       await shortRow.focus();
       await window.keyboard.press("Enter");
       await expect(viewer).toBeVisible();
+      await expect(viewer.locator('[data-page-number="1"]')).toHaveAttribute("data-drawn", "true");
       await expect
         .poll(() =>
           window.evaluate(() => document.activeElement?.closest('[data-testid="viewer"]') !== null),
@@ -454,3 +468,170 @@ test("new window puts focus on Home's first control: composer when AI is set up,
     await app.close();
   }
 });
+
+for (const lang of ["en", "zh-CN"] as const) {
+  test(`Codex review regressions (4.1, 4.2) at 1440x900 [${lang}]`, async () => {
+    test.setTimeout(120_000);
+    const topPath = join(sources, "Harbour header.pdf");
+    await writeFile(topPath, TOP_HEADER_PDF);
+
+    const { app, window } = await launchApp(dataDir, {
+      fakeChat: true,
+      extraEnv: NO_FOCUS,
+    });
+    try {
+      await setWindowSize(app, window, 1440, 900);
+      await dismissChatSetup(window);
+      await setLanguage(window, lang);
+      await addDocuments(window, [topPath]);
+      await expectReadyDocuments(window, 1);
+
+      // Build two side-by-side Notes: Left note (group 0) and Right note (group 1).
+      const leftName = lang === "zh-CN" ? "左侧笔记" : "Left note";
+      const rightName = lang === "zh-CN" ? "右侧笔记" : "Right note";
+      const matchWord = lang === "zh-CN" ? "灯塔" : "beacon";
+      await newMind(window);
+      await nameMind(window, leftName);
+      await enterContent(window);
+      await window.keyboard.type("Left body.");
+
+      await newMind(window);
+      await nameMind(window, rightName);
+      await enterContent(window);
+      await window.keyboard.type(`${matchWord} 1. ${matchWord} 2. ${matchWord} 3. `);
+      await window.keyboard.press("ControlOrMeta+Alt+Backslash");
+
+      const groups = window.getByTestId("tab-group");
+      await expect(groups).toHaveCount(2);
+      // Close the duplicate Right note tab in group 0 so group 0 holds only Left note and group 1 holds Right note.
+      await pointAndClick(
+        window,
+        groups.nth(0).getByRole("tab", { name: rightName, exact: true }).getByTestId("tab-close"),
+      );
+      const leftEditor = groups.nth(0).getByTestId("mind-editor");
+      const rightEditor = groups.nth(1).getByTestId("mind-editor");
+      await expect(leftEditor).toContainText("Left body.");
+      await expect(rightEditor).toContainText(matchWord);
+
+      // 1) From the right Note's editor, open the PDF via ⌘K, then close with ⌘W:
+      //    focus must return to the right Note's editor, not the left Note's surviving group.
+      await pointAndClick(window, rightEditor);
+      await expect(rightEditor).toBeFocused();
+      await window.keyboard.press("ControlOrMeta+k");
+      await expect(window.getByTestId("palette")).toBeVisible();
+      await window.getByTestId("palette-search").fill("Harbour header");
+      await expect(
+        window.locator('[data-testid="palette"] [role="option"][aria-selected="true"]'),
+      ).toContainText("Harbour header");
+      await window.keyboard.press("Enter");
+
+      const viewer = window.getByTestId("viewer");
+      await expect(viewer).toBeVisible();
+      await expect(viewer.locator('[data-page-number="1"]')).toHaveAttribute("data-drawn", "true");
+      await expect
+        .poll(() =>
+          window.evaluate(() => document.activeElement?.closest('[data-testid="viewer"]') !== null),
+        )
+        .toBe(true);
+
+      await window.keyboard.press("ControlOrMeta+w");
+      await expect(viewer).toHaveCount(0);
+      await expect(rightEditor).toBeFocused();
+      await expect(groups.nth(1)).toHaveAttribute("data-focused", "true");
+      await saveStill(window, `4-1-two-notes-return-${lang}-1440`);
+
+      // 2) Document chip: pointer click keeps the Note active; keyboard Enter focuses the viewer.
+      await pointAndClick(window, rightEditor.locator(":scope > p").first());
+      await window.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
+      await window.keyboard.type(" @");
+      const picker = window.getByTestId("scope-picker");
+      await expect(picker).toBeVisible();
+      await window.keyboard.type("Harbour");
+      await window.keyboard.press("Enter");
+      const chip = rightEditor.getByTestId("document-chip").first();
+      await expect(chip).toBeVisible();
+
+      // Pointer click on chip opens viewer on the left but keeps the Note group focused.
+      await pointAndClick(window, chip);
+      await expect(viewer).toBeVisible();
+      await expect(groups.nth(1)).toHaveAttribute("data-focused", "true");
+      await expect
+        .poll(() =>
+          window.evaluate(() => document.activeElement?.closest('[data-testid="viewer"]') !== null),
+        )
+        .toBe(false);
+      await saveStill(window, `4-1-chip-click-${lang}-1440`);
+
+      // Close viewer via its tab close, then click past the chip at the paragraph's right edge,
+      // step left onto the chip, and press Enter.
+      await pointAndClick(window, window.getByTestId("document-tab").getByTestId("tab-close"));
+      await expect(viewer).toHaveCount(0);
+      const para = rightEditor.locator(":scope > p").first();
+      const paraBox = await para.boundingBox();
+      if (!paraBox) throw new Error("Paragraph not visible.");
+      await window.mouse.click(paraBox.x + paraBox.width - 8, paraBox.y + paraBox.height / 2);
+      for (let step = 0; step < 3; step++) {
+        await window.keyboard.press("ArrowLeft");
+        if ((await rightEditor.locator(".ProseMirror-selectednode").count()) > 0) break;
+      }
+      await expect(rightEditor.locator(".ProseMirror-selectednode")).toHaveCount(1);
+      await window.keyboard.press("Enter");
+      await expect(viewer).toBeVisible();
+      await expect(viewer.locator('[data-page-number="1"]')).toHaveAttribute("data-drawn", "true");
+      await expect
+        .poll(() =>
+          window.evaluate(() => document.activeElement?.closest('[data-testid="viewer"]') !== null),
+        )
+        .toBe(true);
+
+      // 3) Top-of-page-1 match (11pt from top) clears the Find bar when Find is open.
+      await window.keyboard.press("ControlOrMeta+f");
+      const pdfFindBar = window.getByTestId("pdf-find-bar");
+      const pdfFindField = window.getByTestId("pdf-find-field");
+      const pdfFindCount = window.getByTestId("pdf-find-count");
+      await expect(pdfFindBar).toBeVisible();
+      await expect(pdfFindField).toBeFocused();
+
+      await pdfFindField.fill("Harbour board header");
+      await expect(pdfFindCount).toContainText(lang === "zh-CN" ? "1 / 1" : "1 of 1");
+      await expect
+        .poll(async () => {
+          const barBox = await pdfFindBar.boundingBox();
+          const matchBox = await viewer.locator(".pdf-find-match--current").first().boundingBox();
+          if (!barBox || !matchBox) return -1;
+          return matchBox.y - (barBox.y + barBox.height);
+        })
+        .toBeGreaterThanOrEqual(8);
+      await saveStill(window, `4-2-page1-top-find-${lang}-1440`);
+
+      // 4) ⌘G advances only the focused tab's Find when both PDF Find and Note Find are open.
+      await pdfFindField.fill("tide alert");
+      await expect(pdfFindCount).toContainText(lang === "zh-CN" ? "1 / 3" : "1 of 3");
+
+      await pointAndClick(window, rightEditor);
+      await window.keyboard.press("ControlOrMeta+f");
+      const noteFindField = window.getByTestId("find-field");
+      const noteFindCount = window.getByTestId("find-count");
+      await expect(noteFindField).toBeFocused();
+      await noteFindField.fill(matchWord);
+      await expect(noteFindCount).toContainText(lang === "zh-CN" ? "1 / 3" : "1 of 3");
+
+      // Click back into PDF Find field and press ⌘G -> PDF moves to 2 of 3, Note stays at 1 of 3.
+      await pointAndClick(window, pdfFindField);
+      await expect(pdfFindField).toBeFocused();
+      await window.keyboard.press("ControlOrMeta+g");
+      await expect(pdfFindCount).toContainText(lang === "zh-CN" ? "2 / 3" : "2 of 3");
+      await expect(noteFindCount).toContainText(lang === "zh-CN" ? "1 / 3" : "1 of 3");
+      await saveStill(window, `4-2-both-find-cmdg-${lang}-1440`);
+
+      // Click into Note Find field and press ⌘G -> Note moves to 2 of 3, PDF stays at 2 of 3.
+      await pointAndClick(window, noteFindField);
+      await expect(noteFindField).toBeFocused();
+      await window.keyboard.press("ControlOrMeta+g");
+      await expect(noteFindCount).toContainText(lang === "zh-CN" ? "2 / 3" : "2 of 3");
+      await expect(pdfFindCount).toContainText(lang === "zh-CN" ? "2 / 3" : "2 of 3");
+    } finally {
+      await app.close();
+    }
+  });
+}

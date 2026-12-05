@@ -4,10 +4,10 @@ import { DOCUMENT_CHIP_NODE } from "../../../core/api";
 import { useAppStore } from "../store";
 
 /** Opens the Document a chip names, if it is still there: whether it was. */
-export function openChipDocument(documentId: string): boolean {
+export function openChipDocument(documentId: string, { focus = false } = {}): boolean {
   const { documents, openDocument } = useAppStore.getState();
   if (!documents.some((document) => document.id === documentId)) return false;
-  openDocument({ documentId }, { as: "list", focus: true });
+  openDocument({ documentId }, { as: "list", ...(focus && { focus: true }) });
   return true;
 }
 
@@ -26,7 +26,7 @@ export const DocumentChipKeys = Extension.create({
         const { selection } = editor.state;
         if (!(selection instanceof NodeSelection)) return false;
         if (selection.node.type.name !== DOCUMENT_CHIP_NODE) return false;
-        openChipDocument(String(selection.node.attrs.documentId));
+        openChipDocument(String(selection.node.attrs.documentId), { focus: true });
         return true;
       },
     };

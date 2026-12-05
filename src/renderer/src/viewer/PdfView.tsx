@@ -111,6 +111,8 @@ const MIN_FIT_ZOOM = 0.05;
 /** Space between pages, and around them, in CSS pixels. */
 const PAGE_GAP = 16;
 const PAGE_PADDING = 24;
+/** Extra space reserved above page 1 while Find in Document is open so top-of-page matches clear the bar. */
+const FIND_BAR_CLEARANCE = 56;
 /** A canvas larger than this many pixels is drawn at a lower resolution, to bound memory. */
 const MAX_CANVAS_PIXELS = 2 ** 24;
 /**
@@ -534,6 +536,8 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
   /** A page jump waiting for its target page's canvas to paint before scrolling there. */
   const pendingJump = useRef<{ page: number; fromScrollTop: number } | null>(null);
   const [findOpen, setFindOpen] = useState(false);
+  const findOpenRef = useRef(findOpen);
+  findOpenRef.current = findOpen;
   const [findFocusRequest, setFindFocusRequest] = useState(0);
   const [findQuery, setFindQuery] = useState("");
   const [findMatches, setFindMatches] = useState<readonly PdfFindMatch[]>([]);
@@ -543,6 +547,19 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
   currentPageRef.current = currentPage;
   const pendingFindScroll = useRef<number | null>(null);
 
+  // Keeps scrolled pages steady when extra top space opens or closes above page 1 for Find.
+  const prevFindOpen = useRef(false);
+  useLayoutEffect(() => {
+    if (prevFindOpen.current === findOpen) return;
+    prevFindOpen.current = findOpen;
+    const container = scroller.current;
+    if (!container || container.scrollTop === 0) return;
+    container.scrollTop = Math.max(
+      0,
+      container.scrollTop + (findOpen ? FIND_BAR_CLEARANCE : -FIND_BAR_CLEARANCE),
+    );
+  }, [findOpen]);
+
   /** Scrolls so `page` starts at the top of the view. */
   const scrollToPage = useCallback(
     (page: number) => {
@@ -551,7 +568,12 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
       if (!container || !element) return;
       const number = Number(element.dataset.pageNumber);
       // The page's top edge shows, with the gap above it (the padding, above the first).
-      const above = number === 1 ? PAGE_PADDING : PAGE_GAP;
+      const above =
+        number === 1
+          ? findOpenRef.current
+            ? PAGE_PADDING + FIND_BAR_CLEARANCE
+            : PAGE_PADDING
+          : PAGE_GAP;
       container.scrollTop = Math.max(0, element.offsetTop - above);
       placed.current = { page: number, scrollTop: container.scrollTop };
       anchor.current = {
@@ -1163,7 +1185,7 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
             className="flex w-max min-w-full flex-col items-center"
             style={{
               gap: PAGE_GAP,
-              padding: `${PAGE_PADDING}px ${PAGE_PADDING}px ${2 * PAGE_PADDING}px`,
+              padding: `${findOpen ? PAGE_PADDING + FIND_BAR_CLEARANCE : PAGE_PADDING}px ${PAGE_PADDING}px ${2 * PAGE_PADDING}px`,
             }}
           >
             {sizes.map((size, index) => {

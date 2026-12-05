@@ -1,5 +1,5 @@
-import { type KeyboardEvent, useEffect, useMemo, useRef } from "react";
-import { findHandle, useHandle } from "../commands/handles";
+import { type KeyboardEvent, useContext, useEffect, useMemo, useRef } from "react";
+import { useFindHandle, ViewerTabContext } from "../commands/handles";
 import { ChevronDownLineIcon, ChevronUpLineIcon, CloseLineIcon } from "../components/icons";
 import { ProblemMark } from "../components/ProblemLine";
 import { useT } from "../i18n";
@@ -24,6 +24,8 @@ export function PdfFindBar({
   onClose(): void;
 }) {
   const t = useT();
+  const tabId = useContext(ViewerTabContext);
+  const bar = useRef<HTMLElement>(null);
   const field = useRef<HTMLInputElement>(null);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `focusRequest` asks to focus the field.
@@ -36,10 +38,12 @@ export function PdfFindBar({
     () => ({
       next: () => onStep(1),
       previous: () => onStep(-1),
+      contains: (element: Element | null) =>
+        element !== null && (bar.current?.contains(element) ?? false),
     }),
     [onStep],
   );
-  useHandle(findHandle, handle);
+  useFindHandle(tabId, handle);
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.key === "Process") return;
@@ -72,6 +76,7 @@ export function PdfFindBar({
 
   return (
     <search
+      ref={bar}
       data-testid="pdf-find-bar"
       aria-label={t("viewer.find.label")}
       className="find-bar pdf-find-bar"

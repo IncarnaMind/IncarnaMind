@@ -28,8 +28,50 @@ export const citationHandle: Handle<{
   here(): CommandContext["here"];
 }> = { current: null };
 
-/** The open Mind's find bar: what "Find next" and "Find previous" do. */
-export const findHandle: Handle<{ next(): void; previous(): void }> = { current: null };
+/** An open Find bar (in a Note or a Document viewer): what "Find next" and "Find previous" do. */
+export interface FindActions {
+  next(): void;
+  previous(): void;
+  /** Whether `element` is inside this Find bar (needed for portaled Note Find bars). */
+  contains?(element: Element | null): boolean;
+}
+
+const findHandles = new Map<string, FindActions>();
+
+/** Registers an open Find bar under its tab id so side-by-side Find bars never overwrite each other. */
+export function useFindHandle(tabId: string | null | undefined, value: FindActions): void {
+  useEffect(() => {
+    const key = tabId ?? "__default__";
+    findHandles.set(key, value);
+    return () => {
+      if (findHandles.get(key) === value) findHandles.delete(key);
+    };
+  }, [tabId, value]);
+}
+
+/**
+ * The Find bar that ⌘G / ⇧⌘G acts on: whichever Find bar currently holds focus, else the focused
+ * tab's own Find bar (never a neighbour pane's). With `any` (e.g. from ⌘K), falls back to any open bar.
+ */
+export function findHandleInUse(
+  layout: Pick<WindowLayout, "groups" | "focusedGroupId"> | null,
+  { any = false }: { any?: boolean } = {},
+): FindActions | null {
+  const activeElement = typeof document !== "undefined" ? document.activeElement : null;
+  if (activeElement) {
+    for (const actions of findHandles.values()) {
+      if (actions.contains?.(activeElement)) return actions;
+    }
+  }
+  if (layout) {
+    const focused = layout.groups.find((group) => group.id === layout.focusedGroupId);
+    const active = focused?.activeTabId ? (findHandles.get(focused.activeTabId) ?? null) : null;
+    if (active) return active;
+    if (!any) return null;
+    return handleInUse(findHandles, layout);
+  }
+  return findHandles.get("__default__") ?? [...findHandles.values()].at(-1) ?? null;
+}
 
 /**
  * The command palette is open, or opening: its dialog takes the page's selection a frame after

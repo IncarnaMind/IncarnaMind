@@ -50,6 +50,8 @@ interface TabReturnTarget {
   element: HTMLElement | null;
   inEditor: boolean;
   selector: string | null;
+  groupId: string | null;
+  tabId: string | null;
 }
 const returnTargets = new Map<string, TabReturnTarget>();
 
@@ -76,10 +78,16 @@ export function rememberTabReturn(tabId: string, origin: Element | null): void {
     returnTargets.delete(tabId);
     return;
   }
+  const pane = origin.closest<HTMLElement>('[data-testid="tab-group"]');
+  const groupId = pane?.dataset.groupId ?? null;
+  const originTabId =
+    pane?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.dataset.tabId ?? null;
   returnTargets.set(tabId, {
     element: origin,
     inEditor: origin.closest('[data-testid="mind-editor"]') !== null,
     selector: selectorFor(origin),
+    groupId,
+    tabId: originTabId,
   });
 }
 
@@ -153,7 +161,18 @@ export function returnFocusAfterTabClose(
       (!groupsMerged() && after.groups.find((each) => each.id === group.id)) ||
       focusedGroupOf(after);
     const nextTab = activeTabOf(next);
-    if (returnToEditor && nextTab?.item.kind === "mind") {
+    const originGroup =
+      remembered?.inEditor && remembered.tabId
+        ? after.groups.find(
+            (each) =>
+              (remembered.groupId === null || each.id === remembered.groupId) &&
+              each.activeTabId === remembered.tabId,
+          )
+        : undefined;
+    const originTab = originGroup ? activeTabOf(originGroup) : undefined;
+    const editorGroup = originTab?.item.kind === "mind" && originGroup ? originGroup : next;
+    const editorTab = originTab?.item.kind === "mind" ? originTab : nextTab;
+    if (returnToEditor && editorTab?.item.kind === "mind") {
       let frame: number | undefined;
       const stop = () => {
         if (frame !== undefined) cancelAnimationFrame(frame);
@@ -170,11 +189,11 @@ export function returnFocusAfterTabClose(
           return;
         }
         const tab = document.querySelector<HTMLElement>(
-          `[data-tab-id="${CSS.escape(nextTab.id)}"][aria-selected="true"]`,
+          `[data-tab-id="${CSS.escape(editorTab.id)}"][aria-selected="true"]`,
         );
         if (!tab) return;
         const pane = tab.closest<HTMLElement>('[data-testid="tab-group"]');
-        if (pane?.dataset.groupId !== next.id) {
+        if (pane?.dataset.groupId !== editorGroup.id) {
           stop();
           return;
         }
@@ -184,7 +203,7 @@ export function returnFocusAfterTabClose(
         // Its cursor is where the User left it (#3115): coming back to it scrolls nothing.
         editor.focus({ preventScroll: true });
       };
-      pending = { groupId: next.id, tabId: nextTab.id, finish, stop };
+      pending = { groupId: editorGroup.id, tabId: editorTab.id, finish, stop };
       document.addEventListener("focusin", stop, true);
       document.addEventListener("pointerdown", stop, true);
       document.addEventListener("keydown", stop, true);
