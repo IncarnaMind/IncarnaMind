@@ -301,6 +301,7 @@ function sanitizeContext(
   libraryLoaded: boolean;
   documents: ReturnType<typeof useAppStore.getState>["documents"];
   walledFolderNames: ReadonlySet<string>;
+  walledFolderIds: ReadonlySet<string>;
   language: ReturnType<typeof languageNow>;
   figureRuns: CopyCitationsOptions["figureRuns"];
   sourceDoc: ProseMirrorNode;
@@ -311,9 +312,9 @@ function sanitizeContext(
   const libraryLoaded = library !== null;
   const folderId = options.folderId?.() ?? null;
   const gate = rendererWallGate(library, state.documents, folderId);
-  const walledFolderNames = new Set(
-    (library?.groups ?? []).filter((group) => group.keepInside).map((group) => group.name),
-  );
+  const walledGroups = (library?.groups ?? []).filter((group) => group.keepInside);
+  const walledFolderNames = new Set(walledGroups.map((group) => group.name));
+  const walledFolderIds = new Set(walledGroups.map((group) => group.id));
   const { selection } = editorState;
   return {
     schema: editorState.schema,
@@ -321,6 +322,7 @@ function sanitizeContext(
     libraryLoaded,
     documents: state.documents,
     walledFolderNames,
+    walledFolderIds,
     language: languageNow(),
     figureRuns: options.figureRuns,
     sourceDoc: editorState.doc,
@@ -343,6 +345,7 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
       noteKey: string | object;
       folderId: string | null;
       restricted: boolean;
+      modified: boolean;
     } | null = null;
     let draggedOriginal: Slice | null = null;
     let lastRestrictedPlain: string | null = null;
@@ -362,6 +365,7 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
         noteKey: noteKeyOf(view, this.options),
         folderId: this.options.folderId?.() ?? null,
         restricted: !ctx.libraryLoaded || !ctx.gate.seesAllDocuments,
+        modified: false,
       };
       return false;
     };
@@ -413,7 +417,7 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
             }
             const finalHtml = html ? withoutInertBrackets(wordFootnoteHtml(html)) : "";
             const finalPlain = text ? withoutInertBrackets(text) : "";
-            if (captured?.restricted && !noticed && data && finalHtml !== "") {
+            if (captured?.restricted && captured.modified && !noticed && data && finalHtml !== "") {
               const mark = crypto.randomUUID();
               const markedHtml = `${finalHtml}<span ${INTERNAL_COPY_MARK_ATTRIBUTE}="${mark}"></span>`;
               data.setData("text/html", markedHtml);
@@ -429,8 +433,12 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
               });
             } else {
               if (data) {
-                if (finalHtml || restrictedPlain !== null) data.setData("text/html", finalHtml);
-                if (finalPlain || restrictedPlain !== null) data.setData("text/plain", finalPlain);
+                if (finalHtml || (captured?.modified && restrictedPlain !== null)) {
+                  data.setData("text/html", finalHtml);
+                }
+                if (finalPlain || (captured?.modified && restrictedPlain !== null)) {
+                  data.setData("text/plain", finalPlain);
+                }
                 clearLastInternalCopy();
               }
             }
@@ -564,6 +572,7 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
               if (matchesSelection) {
                 const blockedLabel = blockedSelectionLabel(view.state, ctx);
                 if (blockedLabel !== null) {
+                  if (pendingCopy) pendingCopy.modified = true;
                   if (blockedLabel === "") return Slice.empty;
                   const paragraph = view.state.schema.nodes.paragraph;
                   return paragraph
@@ -576,27 +585,34 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
                 }
               }
             }
-            return sanitizeCopiedSlice(prepared, ctx);
+            const sanitized = sanitizeCopiedSlice(prepared, ctx);
+            if (pendingCopy && !sanitized.eq(prepared)) pendingCopy.modified = true;
+            return sanitized;
           },
           clipboardSerializer: (() => {
             const base = DOMSerializer.fromSchema(this.editor.schema);
             const serializer = new DOMSerializer(base.nodes, base.marks);
             serializer.serializeFragment = (fragment, options, target) => {
-              const ctx = sanitizeContext(this.editor.state, this.options);
+              const sel = this.editor.state.selection;
+              const matchesSel =
+                !sel.empty &&
+                (fragment.eq(sel.content().content) ||
+                  fragment.eq(this.editor.state.doc.slice(sel.from, sel.to).content));
+              const ctx = sanitizeContext(this.editor.state, this.options, matchesSel);
               const { gate, libraryLoaded } = ctx;
-              const restricted = !libraryLoaded || !gate.seesAllDocuments;
               const walledFolderNames = libraryLoaded ? ctx.walledFolderNames : undefined;
               const working = sanitizeCopiedFragment(fragment, ctx);
+              if (pendingCopy && !working.eq(fragment)) pendingCopy.modified = true;
 
               let left = working;
               let runs: RetainedFigureAnalysis[] = [];
               let failure: unknown = null;
               const blocks = clipboardBlocks(working);
               // An Analysis's table goes with the record of its run, as an Analysis figure does (#2378).
-              // Under a wall, figures flatten to shown text and Analysis bindings are stripped, so
-              // no `data-incarnamind-figure-runs` carrier leaves the Note (#4059).
+              // Walled figures and tables were already stripped above; open Analysis figures and tables
+              // still carry their open runs under an unrelated wall so copy matches `main` (#4059).
               if (
-                !restricted &&
+                libraryLoaded &&
                 (calculatedFiguresIn(blocks).some(({ figure }) => figure.analysis) ||
                   boundTablesIn(blocks).length > 0)
               ) {
@@ -652,14 +668,23 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
                 marker.hidden = true;
                 out.appendChild(marker);
               }
-              gateCopiedCitations(out, left, gate, ctx.language, walledFolderNames);
+              if (
+                gateCopiedCitations(out, left, gate, ctx.language, walledFolderNames) &&
+                pendingCopy
+              ) {
+                pendingCopy.modified = true;
+              }
               addFootnotes(out, left, sourceContext(), gate, walledFolderNames);
               return out;
             };
             return serializer;
           })(),
           clipboardTextSerializer: (slice, view) => {
-            const ctx = sanitizeContext(view.state, this.options);
+            const sel = view.state.selection;
+            const matchesSel =
+              !sel.empty &&
+              (slice.eq(sel.content()) || slice.eq(view.state.doc.slice(sel.from, sel.to)));
+            const ctx = sanitizeContext(view.state, this.options, matchesSel);
             const restricted = !ctx.libraryLoaded || !ctx.gate.seesAllDocuments;
             const content = restricted ? sanitizeCopiedFragment(slice.content, ctx) : slice.content;
             const text = copiedText(

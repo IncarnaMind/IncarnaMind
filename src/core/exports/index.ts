@@ -104,6 +104,7 @@ import { withTabSections } from "../noteTabs";
 import { withTheirChangesAccepted } from "../shownChanges";
 import { type CitationCard, citationCard } from "./citationCards";
 import { addSources, listCitations, styleCitations, withFigureNotes } from "./citations";
+import { gatedFigureText, withheldFootnoteText } from "./figures";
 import { exportLabels } from "./labels";
 import { picturesBeside, renderMarkdown } from "./markdown";
 import { piecesOf } from "./pieces";
@@ -210,9 +211,10 @@ const EXTENSIONS: Readonly<Record<ExportFormat, string>> = {
  * (#110). A typed title is cut only where a file name can't hold it (`safeFileName`); a name from
  * the first line is already cut as the Note shows it.
  */
-function exportName(mind: Mind, blocks: Y.XmlFragment): string {
+function exportName(mind: Mind, blocks: Y.XmlFragment, gatedFirstLine: string | null): string {
   const verified = blocks.doc ? verificationOf(blocks.doc) : null;
   if (verified?.documentName) return verified.documentName;
+  if (gatedFirstLine !== null) return gatedFirstLine;
   // A Mind edited before it kept its own name (`autoTitle`) is named by its first line here.
   return mindName(mind) || firstLineOf(blocks);
 }
@@ -313,8 +315,14 @@ export function createExports(deps: ExportsDependencies) {
       (style.form === "numbered" && !listed) || (format === "share-page" && parsed.citationCards);
 
     const t: Translate = (key, params) => translate(language, key, params);
+    const wallFigureWriting = {
+      gate,
+      withheldLabel: (folder: string) => withheldDocumentLabel(folder, t),
+      partsSeparator: t("export.parts.separator"),
+    };
     const live = new Set(documents.map((document) => document.id));
     let name = mindName(mind);
+    let resolvedTitle = mindName(mind);
     const readOptions: ReadOptions = {
       includeQuestions,
       footnote,
@@ -331,6 +339,9 @@ export function createExports(deps: ExportsDependencies) {
         }
         return defaultCitedWork(attributes);
       },
+      ...(!gate.seesAllDocuments && {
+        withheldFootnote: (element) => withheldFootnoteText(element, wallFigureWriting),
+      }),
       trimBeforeCitation,
       trimBeforeFootnote: true,
       comparisonText: (key, params) => translate(language, key, params),
@@ -378,7 +389,15 @@ export function createExports(deps: ExportsDependencies) {
       fromSomeoneElse,
     } = deps.read(mind.id, (fragment) => {
       const { doc } = fragment;
-      name = exportName(mind, fragment);
+      const gatedFirstLine =
+        !gate.seesAllDocuments && mind.title === ""
+          ? firstLineOf(fragment, {
+              figureText: (element) => gatedFigureText(element, wallFigureWriting),
+            })
+          : null;
+      resolvedTitle =
+        gatedFirstLine !== null ? (mind.autoTitle !== "" ? gatedFirstLine : "") : mindName(mind);
+      name = exportName(mind, fragment, gatedFirstLine);
       const fromWord = doc !== null && wordFileOf(doc) !== null;
       // A Word file shows what is waiting as tracked changes, and can mark AI text (#107); the
       // others show someone's changes from the Word file as changes, or accepted (#734). A source
@@ -393,7 +412,7 @@ export function createExports(deps: ExportsDependencies) {
         gate,
         folderId: mind.folderId,
         scope: doc ? mindScopeOf(doc) : null,
-        title: mindName(mind),
+        title: resolvedTitle,
         scopeItemName: deps.scopeItemName,
         sourceOf: (passage) => footnoteOf(passage, documents, kept, language, deps, gate).source,
         quoteOf: (passage) => {
@@ -503,7 +522,7 @@ export function createExports(deps: ExportsDependencies) {
       format,
       options,
       mindId: mind.id,
-      title: mindName(mind),
+      title: resolvedTitle,
       readOptions,
       word,
       blocks,

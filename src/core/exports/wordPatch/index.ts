@@ -513,6 +513,10 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
       const element = yOf.get(footnote);
       return !source || !element || wordFingerprint(element) !== source.f;
     },
+    withheld: (footnote) => {
+      const element = yOf.get(footnote);
+      return element ? (options.withheldFootnote?.(element) ?? null) : null;
+    },
     // A note kept as is can't be a note inside a note: its text goes in.
     tokensOf: (content) =>
       currentTokens(

@@ -337,6 +337,7 @@ import { createAgentWordFiles, type NoteReader } from "./exports/agentWordFiles"
 import { withholdWalledTextFigures } from "./exports/citations";
 import { createComparisonExport } from "./exports/comparisonExport";
 import { figureScheduleBook } from "./exports/figureScheduleBook";
+import { gatedFigureText, withheldFootnoteText } from "./exports/figures";
 import { exportLabels } from "./exports/labels";
 import { createExportLedger, ownFileOf } from "./exports/ledger";
 import { isPictureFile, renderMarkdown } from "./exports/markdown";
@@ -3406,21 +3407,58 @@ export function createCore(adapters: CoreAdapters): Core {
       documents.pageTexts(documentId, contentHash, from, to),
   };
 
+  const wallFigureWritingFor = (mindId: string) => {
+    if (!hasWallOutside(mindId)) return null;
+    const { language } = settings.get();
+    const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+      translate(language, key, params);
+    return {
+      gate: createWallGate({
+        documents: documents.names(),
+        keptInside: (documentId) =>
+          mayRecheckIn(mindId, documentId) ? null : (walledFolderName(documentId) ?? ""),
+        hasWall: true,
+      }),
+      withheldLabel: (folder: string) => withheldDocumentLabel(folder, t),
+      partsSeparator: t("export.parts.separator"),
+    };
+  };
+  const gatedAutoTitle = (mind: Mind): string => {
+    if (mind.title !== "" || mind.autoTitle === "") return mind.autoTitle;
+    const wallWriting = wallFigureWritingFor(mind.id);
+    if (!wallWriting) return mind.autoTitle;
+    return content.peek(mind.id, (fragment) =>
+      firstLineOf(fragment, {
+        figureText: (element) => gatedFigureText(element, wallWriting),
+      }),
+    );
+  };
+
   function readFigureSchedule(mindId: string) {
     const mind = minds.get(mindId);
     const scope = content.readSettings(mind.id, mindScopeIn);
+    const language = settings.get().language;
+    const wallWriting = wallFigureWritingFor(mind.id);
     return content.read(mind.id, (blocks) => {
+      const resolvedTitle =
+        wallWriting && mind.title === ""
+          ? mind.autoTitle !== ""
+            ? firstLineOf(blocks, {
+                figureText: (element) => gatedFigureText(element, wallWriting),
+              })
+            : ""
+          : mindName(mind);
       return figureSchedule({
         mindId: mind.id,
-        name: mindName(mind) || translate(settings.get().language, "mind.untitled"),
-        title: mindName(mind),
+        name: resolvedTitle || translate(language, "mind.untitled"),
+        title: resolvedTitle,
         basis: fingerprintOfBlocks(blocks),
         blocks,
         versions: versionsFor(mind.id),
         folderId: mind.folderId,
         scope,
         personId: settings.get().user.personId,
-        language: settings.get().language,
+        language,
         keptInside: (documentId) =>
           mayRecheckIn(mind.id, documentId) ? null : (walledFolderName(documentId) ?? documentId),
         documents: scheduleDocuments,
@@ -4049,30 +4087,10 @@ export function createCore(adapters: CoreAdapters): Core {
   ): string => {
     const mind = minds.get(mindId);
     const { language } = settings.get();
-    // Someone's changes from a Word file read as changes, as the assistant reads them (#734).
-    const { blocks, titled } = content.peek(mind.id, (fragment) => {
-      // A Note's first tab starts at its first Block (#3414): the heading after it opens it.
-      const [start, next] = fragment.toArray();
-      const first =
-        start instanceof Y.XmlElement && start.nodeName === NOTE_TAB_NODE ? next : start;
-      return {
-        blocks: readBlocks(fragment, {
-          includeQuestions: true,
-          footnote,
-          trimBeforeCitation: true,
-          ...(fragment.doc && wordFileOf(fragment.doc)
-            ? { review: theirChangesReading(fragment.doc) }
-            : {}),
-        }),
-        titled: first instanceof Y.XmlElement && first.nodeName === "heading",
-      };
-    });
-    // A heading that opens the Note is its title already: it is read once (#3371).
-    const title = titled ? "" : mind.title || mind.autoTitle;
     const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
       translate(language, key, params);
-    const safeBlocks = hasWallOutside(mind.id)
-      ? withholdWalledTextFigures(blocks, {
+    const wallWriting = hasWallOutside(mind.id)
+      ? {
           gate: createWallGate({
             documents: documents.names(),
             keptInside: (documentId) =>
@@ -4081,8 +4099,41 @@ export function createCore(adapters: CoreAdapters): Core {
           }),
           withheldLabel: (folder: string) => withheldDocumentLabel(folder, t),
           partsSeparator: t("export.parts.separator"),
-        })
-      : blocks;
+        }
+      : null;
+    // Someone's changes from a Word file read as changes, as the assistant reads them (#734).
+    const { blocks, title } = content.peek(mind.id, (fragment) => {
+      // A Note's first tab starts at its first Block (#3414): the heading after it opens it.
+      const [start, next] = fragment.toArray();
+      const first =
+        start instanceof Y.XmlElement && start.nodeName === NOTE_TAB_NODE ? next : start;
+      const isTitled = first instanceof Y.XmlElement && first.nodeName === "heading";
+      const resolvedTitle = isTitled
+        ? ""
+        : mind.title ||
+          (wallWriting
+            ? mind.autoTitle !== ""
+              ? firstLineOf(fragment, {
+                  figureText: (element) => gatedFigureText(element, wallWriting),
+                })
+              : ""
+            : mind.autoTitle);
+      return {
+        blocks: readBlocks(fragment, {
+          includeQuestions: true,
+          footnote,
+          ...(wallWriting && {
+            withheldFootnote: (element) => withheldFootnoteText(element, wallWriting),
+          }),
+          trimBeforeCitation: true,
+          ...(fragment.doc && wordFileOf(fragment.doc)
+            ? { review: theirChangesReading(fragment.doc) }
+            : {}),
+        }),
+        title: resolvedTitle,
+      };
+    });
+    const safeBlocks = wallWriting ? withholdWalledTextFigures(blocks, wallWriting) : blocks;
     // Each tab starts as the agent writes one (#3414), and the title is in the first tab.
     const parts = withTabFences(safeBlocks, (n) =>
       translate(language, "noteTabs.defaultTitle", { n }),
@@ -7531,7 +7582,14 @@ export function createCore(adapters: CoreAdapters): Core {
       citedFiles: () => documents.citedFiles(),
       notCited: (passageId) => documents.citationSource(passageId)?.notCited ?? false,
       recheck: (input) => recheckCitation(documents, input),
-      minds: () => listedMinds().filter((mind) => isKnownKind(mind.kind)),
+      minds: () =>
+        listedMinds()
+          .filter((mind) => isKnownKind(mind.kind))
+          .map((mind) =>
+            mind.title === "" && mind.autoTitle !== ""
+              ? { ...mind, autoTitle: gatedAutoTitle(mind) }
+              : mind,
+          ),
       exampleNotes: () => examples.made().mindIds,
       exampleDocuments: (mindId) => examples.documentsOf(mindId),
       duplicatedFrom: (mindId) => minds.duplicatedFrom(mindId),

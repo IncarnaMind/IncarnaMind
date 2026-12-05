@@ -284,25 +284,6 @@ export const WALLED_CITATION_DOM_ATTRIBUTES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Per-attribute DOM allowlist for an open Citation `<span>` when a wall is active (#4059):
- * keeps only the open Document's identity, numeric page/location, and badge flags, stripping
- * every free-text / check-detail attribute (`data-quote`, `data-check-reason`, `data-verdict`,
- * `data-verdict-documents`, `data-unsure`, `data-quoted-words`, `data-kept-over`, `data-your-note-at`,
- * `data-citation-id`, `data-proposal`, etc.).
- */
-export const OPEN_UNDER_WALL_CITATION_DOM_ATTRIBUTES: ReadonlySet<string> = new Set([
-  "data-type",
-  "data-document-id",
-  "data-document-name",
-  "data-page-from",
-  "data-page-to",
-  "data-location",
-  "data-check",
-  "data-page-checked",
-  "data-found-by-check",
-]);
-
-/**
  * Strips non-allowlisted attributes from copied Citation HTML using the shared wall gate (#4059),
  * so clipboard HTML never carries check output, source text, or source identity drawn from a
  * kept-inside Folder. With no kept-inside Folder, every attribute stays as it was.
@@ -313,21 +294,23 @@ export function gateCopiedCitations(
   gate: WallGate,
   language: Language = "en",
   walledFolderNames?: ReadonlySet<string>,
-): void {
+): boolean {
   const citations: Cited[] = [];
   fragment.descendants((node) => {
     if (node.type.name === CITATION_NODE) citations.push(node.attrs as Cited);
     return true;
   });
   const spans = [...root.querySelectorAll<HTMLElement>(`span[data-type="${CITATION_NODE}"]`)];
-  if (spans.length === 0) return;
+  if (spans.length === 0) return false;
   const aligned = spans.length === citations.length;
   const t: Translate = (key, params) => translate(language, key, params);
   const validLabels = validWithheldLabelSet(walledFolderNames, t);
+  let modified = false;
   spans.forEach((span, index) => {
     const attrs = aligned ? (citations[index] ?? {}) : citationAttrsFromSpan(span);
     const gated = gateCitation(attrs, gate);
     if (gated.ownBlocked) {
+      modified = true;
       for (const attr of [...span.attributes]) {
         if (!WALLED_CITATION_DOM_ATTRIBUTES.has(attr.name)) span.removeAttribute(attr.name);
       }
@@ -335,19 +318,15 @@ export function gateCopiedCitations(
       span.textContent = `[${label}]`;
       return;
     }
-    if (!gate.seesAllDocuments) {
-      for (const attr of [...span.attributes]) {
-        if (!OPEN_UNDER_WALL_CITATION_DOM_ATTRIBUTES.has(attr.name)) {
-          span.removeAttribute(attr.name);
-        }
-      }
-      return;
-    }
     if (gated.verdict === null) {
+      if (span.hasAttribute("data-verdict") || span.hasAttribute("data-verdict-documents")) {
+        modified = true;
+      }
       span.removeAttribute("data-verdict");
       span.removeAttribute("data-verdict-documents");
     }
   });
+  return modified;
 }
 
 /**
@@ -483,7 +462,20 @@ export function copiedText(
     },
     ...(gate && !gate.seesAllDocuments
       ? {
-          [FOOTNOTE_NODE]: ({ node }) => {
+          [FOOTNOTE_NODE]: (props) => {
+            const { node } = props;
+            let hasBlocked = false;
+            node.descendants((child) => {
+              if (
+                child.type.name === CITATION_NODE &&
+                gateCitation(child.attrs as Cited, gate).ownBlocked
+              ) {
+                hasBlocked = true;
+                return false;
+              }
+              return true;
+            });
+            if (!hasBlocked) return baseSerializers[FOOTNOTE_NODE]?.(props) ?? "";
             const inner = getTextBetween(
               node,
               { from: 0, to: node.content.size },

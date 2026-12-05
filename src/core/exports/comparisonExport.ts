@@ -22,6 +22,7 @@ import { safeFileName } from "../fileNames";
 import { type Footnote, type ReadOptions, readComparisonTable, reviewReading } from "../mindText";
 import { withholdWalledTextFigures } from "./citations";
 import { comparisonBook, comparisonCsv } from "./comparisonSheet";
+import { withheldFootnoteText } from "./figures";
 import { type ExportsDependencies, footnoteOf } from "./index";
 import type { SheetBook } from "./sheets";
 import { writeXlsx } from "./xlsx";
@@ -78,6 +79,11 @@ export function createComparisonExport(deps: ComparisonExportDependencies) {
         : null,
       ...(deps.hasWall !== undefined && { hasWall: deps.hasWall(mind.id) }),
     });
+    const figureWriting = {
+      gate,
+      withheldLabel: (folder: string) => withheldDocumentLabel(folder, t),
+      partsSeparator: t("export.parts.separator"),
+    };
     const live = new Set(documents.map((document) => document.id));
     const versions = new Map(documents.map((document) => [document.id, document.contentHash]));
     const attributesOf = new Map<Footnote, Partial<CitationAttributes>>();
@@ -98,6 +104,9 @@ export function createComparisonExport(deps: ComparisonExportDependencies) {
           attributesOf.set(note, attributes);
           return note;
         },
+        ...(!gate.seesAllDocuments && {
+          withheldFootnote: (element) => withheldFootnoteText(element, figureWriting),
+        }),
         trimBeforeCitation: true,
         trimBeforeFootnote: true,
         comparisonText: t,
@@ -125,11 +134,6 @@ export function createComparisonExport(deps: ComparisonExportDependencies) {
     });
     if (!reading) throw new NotFoundError({ key: "error.comparison.notFound" });
     const keep = keepDocumentIds ? new Set(keepDocumentIds) : null;
-    const figureWriting = {
-      gate,
-      withheldLabel: (folder: string) => withheldDocumentLabel(folder, t),
-      partsSeparator: t("export.parts.separator"),
-    };
     const filtered = keep ? reading.rows.filter((row) => keep.has(row.documentId)) : reading.rows;
     const rows = gate.seesAllDocuments
       ? filtered

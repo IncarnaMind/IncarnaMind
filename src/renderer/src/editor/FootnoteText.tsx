@@ -18,6 +18,7 @@ import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { type Ref, useContext, useEffect, useImperativeHandle, useMemo, useRef } from "react";
+import { BLOCK_ID_ATTRIBUTE, FOOTNOTE_NODE } from "../../../core/api";
 import { withheldDocumentLabel } from "../../../core/checkRecord/wallGate";
 import { translate } from "../../../shared/i18n";
 import type { Translate } from "../../../shared/locations";
@@ -109,6 +110,7 @@ interface WallCopyOptions {
 
 const FootnoteTextWallCopy = Extension.create<WallCopyOptions>({
   name: "footnoteTextWallCopy",
+  priority: 1000,
 
   addOptions() {
     return { mind: null, footnoteId: "", mindId: "" };
@@ -145,24 +147,52 @@ const FootnoteTextWallCopy = Extension.create<WallCopyOptions>({
       };
     };
 
+    const footnoteNodeById = (id: string): ProseMirrorNode | null => {
+      if (!mind || mind.isDestroyed) return null;
+      const fromNumbers = footnoteIn(mind, id)?.node;
+      if (fromNumbers) return fromNumbers;
+      if (!id) return null;
+      let found: ProseMirrorNode | null = null;
+      mind.state.doc.descendants((node) => {
+        if (found) return false;
+        if (node.type.name === FOOTNOTE_NODE && node.attrs[BLOCK_ID_ATTRIBUTE] === id) {
+          found = node;
+          return false;
+        }
+        return !node.isLeaf;
+      });
+      return found;
+    };
+
     const withheldFootnoteFragment = (schema: Schema): Fragment | null => {
       const state = wallState(schema);
       if (!state.restricted) return null;
-      const fullFootnote = mind && !mind.isDestroyed ? footnoteIn(mind, footnoteId)?.node : null;
-      if (!fullFootnote) {
+      const candidates: ProseMirrorNode[] = [];
+      const fullFootnote = footnoteNodeById(footnoteId);
+      if (fullFootnote) candidates.push(fullFootnote);
+      if (!this.editor.isDestroyed) candidates.push(this.editor.state.doc);
+      if (candidates.length === 0) {
         return Fragment.from(schema.text(`[${withheldDocumentLabel("", state.t)}]`));
       }
-      const wall = inspectFootnoteWall(
-        fullFootnote,
-        state.gate,
-        state.libraryLoaded,
-        state.validWithheldLabels,
-        state.t,
-      );
-      if (!wall.walled) return null;
+      let walled = false;
+      const labels = new Set<string>();
+      for (const candidate of candidates) {
+        const wall = inspectFootnoteWall(
+          candidate,
+          state.gate,
+          state.libraryLoaded,
+          state.validWithheldLabels,
+          state.t,
+        );
+        if (wall.walled) {
+          walled = true;
+          for (const label of wall.labels) labels.add(label);
+        }
+      }
+      if (!walled) return null;
       const labelText =
-        wall.labels.size > 0
-          ? [...wall.labels].join(state.t("export.parts.separator"))
+        labels.size > 0
+          ? [...labels].join(state.t("export.parts.separator"))
           : withheldDocumentLabel("", state.t);
       return Fragment.from(schema.text(`[${labelText}]`));
     };
@@ -256,7 +286,7 @@ const FootnoteTextWallCopy = Extension.create<WallCopyOptions>({
  * same node and mark types as in the Mind, so its content moves between the
  * two as it is.
  */
-function footnoteTextExtensions(
+export function footnoteTextExtensions(
   citationView: NodeViewRenderer | null,
   keys: KeyOptions,
   wallCopy: WallCopyOptions,
