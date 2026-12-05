@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import { meetingSummaryModelRoute } from "../../../../shared/meetingSummary";
+import { useDisconnectedAgentNames } from "../../agentNote";
 import { useAgentsToAskRead, useReadAgentsToAsk } from "../../askYourAi";
 import { useT } from "../../i18n";
 import { useModelNames } from "../../modelNames";
@@ -44,6 +45,7 @@ export function MeetingSummarySetting() {
 
   useReadAgentsToAsk(null);
   const agents = useAgentsToAskRead(null);
+  const disconnectedNames = useDisconnectedAgentNames();
   const capableAgents =
     agents?.filter((agent) => agent.client === "codex" || agent.client === "claude-code") ?? [];
 
@@ -75,6 +77,10 @@ export function MeetingSummarySetting() {
         : (options.find((opt) => opt.kind === "builtin" && opt.route === selected) ?? null);
 
   const unavailable = selected !== "" && activeOption === null && agents !== null;
+  const unavailableName = selected !== "" ? disconnectedNames[selected] : undefined;
+  const unavailableLine = unavailableName
+    ? t("meetings.summary.agentDisconnected", { ai: unavailableName })
+    : t("meetings.summary.agentUnavailable");
   const pending = pendingRoute ? (options.find((opt) => opt.route === pendingRoute) ?? null) : null;
   const noAi = selected === "" && options.length === 0;
   const showSelect = !noAi && !(unavailable && options.length === 0);
@@ -114,7 +120,7 @@ export function MeetingSummarySetting() {
           <>
             <p>{t("meetings.summary.body")}</p>
             <p data-testid="meeting-summary-unavailable" className="mt-0.5 text-ink-secondary">
-              {t("meetings.summary.agentUnavailable")}
+              {unavailableLine}
               {options.length > 0 && (
                 <>
                   {" · "}
@@ -185,7 +191,9 @@ export function MeetingSummarySetting() {
             <option value="">{t("meetings.summary.off")}</option>
             {unavailable && (
               <option value={selected} disabled>
-                {t("meetings.summary.agentUnavailable")}
+                {unavailableName
+                  ? t("meetings.notesAgent.disconnectedNamed", { ai: unavailableName })
+                  : t("meetings.summary.agentUnavailable")}
               </option>
             )}
             {options.map((option) => (

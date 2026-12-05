@@ -26,7 +26,7 @@ async function shot(window: Page, name: string): Promise<void> {
   if (!SCREENSHOTS) return;
   await mkdir(SCREENSHOTS, { recursive: true });
   await motionSettled(window);
-  await window.screenshot({ path: join(SCREENSHOTS, `${name}.png`) });
+  await window.screenshot({ path: join(SCREENSHOTS, `${name}.png`), animations: "disabled" });
 }
 
 function parseRgb(css: string): { r: number; g: number; b: number } {
@@ -322,6 +322,10 @@ test("settings: Privacy and Meetings rows, summary consent before save, and unav
     await pointAndClick(window, audioSwitch);
     await expect(section).toContainText("Stays on this computer until you delete it.");
     await expect(section).not.toContainText("deleted a day after the meeting ends");
+    await pointAndClick(window, audioSwitch);
+    await expect(section).toContainText(
+      "Stays on this computer; deleted a day after the meeting ends.",
+    );
 
     const help = meetingsCheck.getByTestId("help-settings");
     await help.scrollIntoViewIfNeeded();
@@ -409,11 +413,16 @@ test("settings: Privacy and Meetings rows, summary consent before save, and unav
       )
       .toEqual({ summary: claudeId, notes: claudeId });
 
-    // Disconnecting the chosen AI shows unavailable state with Connect your AI and no disabled picker.
+    // Disconnecting the chosen AI names it in both rows and offers Connect your AI with no disabled picker.
     await window.evaluate(async (id) => {
       await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.disconnectAgent(id);
     }, claudeId);
-    await expect(meetingsConnected.getByTestId("meeting-summary-unavailable")).toBeVisible();
+    await expect(meetingsConnected.getByTestId("meeting-summary-unavailable")).toHaveText(
+      "Claude Code isn’t connected.",
+    );
+    await expect(meetingsConnected.getByLabel("AI for meeting notes")).toContainText(
+      "Claude Code (not connected)",
+    );
     await expect(meetingsConnected.getByTestId("meeting-summary-connect-ai")).toBeVisible();
     await expect(meetingsConnected.getByTestId("meeting-summary-route")).toHaveCount(0);
     await shot(window, "meetings-summary-unavailable-en-light-1300");
@@ -421,6 +430,12 @@ test("settings: Privacy and Meetings rows, summary consent before save, and unav
     await setWindowSize(app, window, 900, 720);
     await setLanguage(window, "zh-CN");
     await setAppearance("dark");
+    await expect(meetingsConnected.getByTestId("meeting-summary-unavailable")).toHaveText(
+      "Claude Code 未连接。",
+    );
+    await expect(meetingsConnected.getByLabel("整理会议笔记的 AI")).toContainText(
+      "Claude Code（未连接）",
+    );
     await shot(window, "meetings-summary-unavailable-zh-dark-900");
   } finally {
     await app.close();

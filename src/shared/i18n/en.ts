@@ -10578,6 +10578,7 @@ export const en = {
     "With your own AI, you open the request after the meeting and send it there.",
   "meetings.notesAgent.default": "IncarnaMind model when available",
   "meetings.notesAgent.disconnected": "Disconnected AI",
+  "meetings.notesAgent.disconnectedNamed": "{ai} (not connected)",
   "meetings.notesAgent.open": "Prepare notes with {agent}",
   "meetings.notesAgent.ready": "Your meeting transcript is ready.",
   "meetings.notesAgent.needsAccess":
@@ -10617,6 +10618,7 @@ export const en = {
   "meetings.summary.off": "Off",
   "meetings.summary.builtin": "{model} via {provider}",
   "meetings.summary.agentUnavailable": "Selected AI unavailable",
+  "meetings.summary.agentDisconnected": "{ai} isn’t connected.",
   "meetings.summary.title": "Quick AI summary",
   "error.meeting.summaryContentChanged": "The summary changed elsewhere. Your draft is still here.",
   "error.meeting.summaryContentUnavailable": "This summary is no longer available to edit.",
