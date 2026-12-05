@@ -13273,8 +13273,10 @@ export function createAgentAccess(
           count: applied ? null : written.waiting,
           ...(written.kinds.length > 0 && {
             changeRequest: request,
-            changeCounts: callCounts,
-            ...(written.emptyNote && { changeFilled: true as const }),
+            ...(applied && {
+              changeCounts: callCounts,
+              ...(written.emptyNote && { changeFilled: true as const }),
+            }),
             ...(blockIds.length > 0 && { blockIds }),
           }),
           documentIds: [

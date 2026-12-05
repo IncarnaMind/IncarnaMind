@@ -3306,11 +3306,14 @@ test("a finished reply that changes the conversation's own Note or other Notes s
     await capture(window, "own-note-card-zh");
 
     await setLanguage(window, "en");
-    // Accepting one held waiting change drops the card live 2 -> 1; rejecting/accepting the second drops 1 -> what changed.
-    await pointAndClick(window, window.getByTestId("change-accept"));
+    // Rejecting one held waiting change drops the card live 2 -> 1; applying the second drops to 0
+    // and shows only the Note's name (never "Changed 2 paragraphs").
+    await pointAndClick(window, window.getByTestId("change-reject"));
     await expect(waitingCard.locator(".note-column-made-kind")).toHaveText("1 change waits");
     await pointAndClick(window, window.getByTestId("applied-apply"));
-    await expect(waitingCard.locator(".note-column-made-kind")).toHaveText("Changed 2 paragraphs");
+    await expect(waitingCard.locator(".note-column-made-title")).toHaveText("Pier inspection");
+    await expect(waitingCard.locator(".note-column-made-kind")).toHaveCount(0);
+    await expect(waitingCard.locator(".note-column-made-open")).toHaveText("Open");
 
     // Paragraph-only removal gets a card with removal wording in EN and zh-CN.
     const beforeRemove = (await outcomesOf(window, pier)).length;
@@ -3326,7 +3329,7 @@ test("a finished reply that changes the conversation's own Note or other Notes s
     await setLanguage(window, "en");
 
     // Turn that creates a Note and proposes a waiting change to another Note: cards survive a full reload,
-    // and accepting the waiting change drops its live count to 0 and shows what changed.
+    // and rejecting the waiting change drops its live count to 0 without claiming a change landed.
     const beforeMake = (await outcomesOf(window, pier)).length;
     await nextRun("make");
     await pointAndClick(window, column.getByTestId("note-ask-input"));
@@ -3341,10 +3344,11 @@ test("a finished reply that changes the conversation's own Note or other Notes s
     await expect(window.getByTestId("note-column")).toBeVisible();
     const reloadedColumn = window.getByTestId("note-column");
     const reloadedTurns = reloadedColumn.getByTestId("note-column-turn");
-    // Earlier resolved waiting turn on Pier keeps "Changed 2 paragraphs" after reload (never inherits another turn's waiting proposals).
-    await expect(
-      reloadedTurns.nth(1).getByTestId("note-column-made").locator(".note-column-made-kind"),
-    ).toHaveText("Changed 2 paragraphs");
+    // Earlier resolved waiting turn on Pier keeps only the Note's name after reload (never claims
+    // "Changed 2 paragraphs" and never inherits another turn's waiting proposals).
+    const reloadedPierCard = reloadedTurns.nth(1).getByTestId("note-column-made");
+    await expect(reloadedPierCard.locator(".note-column-made-title")).toHaveText("Pier inspection");
+    await expect(reloadedPierCard.locator(".note-column-made-kind")).toHaveCount(0);
     await expect(
       reloadedTurns.nth(2).getByTestId("note-column-made").locator(".note-column-made-kind"),
     ).toHaveText("Removed 1 paragraph");
@@ -3358,12 +3362,14 @@ test("a finished reply that changes the conversation's own Note or other Notes s
     const timetableCard = makeCards.nth(1);
     await expect(timetableCard.locator(".note-column-made-title")).toHaveText("Ferry timetable");
     await expect(timetableCard.locator(".note-column-made-kind")).toHaveText("1 change waits");
-    // Open Ferry timetable via its card and accept the waiting change -> count drops live to "Changed 1 paragraph".
+    // Open Ferry timetable via its card and reject the waiting change -> count drops live to 0
+    // and shows only the Note's name (never "Changed 1 paragraph").
     await capture(window, "own-note-card-reloaded-en");
     await pointAndClick(window, timetableCard);
     await expect(frontMind(window)).toHaveAttribute("data-mind-id", timetable);
-    await pointAndClick(window, window.getByTestId("proposals-accept-all"));
-    await expect(timetableCard.locator(".note-column-made-kind")).toHaveText("Changed 1 paragraph");
+    await pointAndClick(window, window.getByTestId("proposals-reject-all"));
+    await expect(timetableCard.locator(".note-column-made-title")).toHaveText("Ferry timetable");
+    await expect(timetableCard.locator(".note-column-made-kind")).toHaveCount(0);
 
     // Deleted Note: card becomes disabled and hides Open.
     await open(window, harbour);

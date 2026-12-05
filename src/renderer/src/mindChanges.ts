@@ -213,11 +213,6 @@ const openBeside = (mindId: string) =>
 /** Frames to wait for a Mind just opened to show its changes. */
 const REVEAL_FRAMES = 60;
 
-/**
- * Puts the cursor in the change `pick` takes from those a Mind open in the editor shows, once it
- * shows them: those waiting, and those this window applies at once, drawn as applied until their
- * Answer ends. Not from the Mind's copy, which holds both alike (#1358).
- */
 const insideBlock = (state: EditorState, pos: number): number =>
   TextSelection.near(state.doc.resolve(Math.min(pos + 1, state.doc.content.size)), 1).from;
 
@@ -226,6 +221,11 @@ const topOfDoc = (state: EditorState): number => Selection.atStart(state.doc).fr
 /** Generation counter so opening a new card cancels any in-flight retry chain from an earlier one. */
 let revealToken = 0;
 
+/**
+ * Puts the cursor in the change `pick` takes from those a Mind open in the editor shows, once it
+ * shows them: those waiting, and those this window applies at once, drawn as applied until their
+ * Answer ends. Not from the Mind's copy, which holds both alike (#1358).
+ */
 function revealChange(
   mindId: string,
   pick: (

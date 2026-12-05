@@ -8825,6 +8825,13 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
         });
         return { kind: "finished", reply: "Removed the table." };
       }
+      if (request.prompt.includes("hold all own")) {
+        await rewrite(agent, mindId, [
+          [FERRY, "Completely replaced ferry paragraph."],
+          [FARES, "Completely replaced fares paragraph."],
+        ]);
+        return { kind: "finished", reply: "Proposed rewriting both paragraphs." };
+      }
       return { kind: "finished", reply: "Nothing changed." };
     });
     const paired = await written(run.adapter);
@@ -8886,11 +8893,48 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
     expect(createdCard?.title).toBe("Delay brief");
     expect(proposedOtherCard).toMatchObject({
       mindId: otherId,
-      changed: 1,
+      changed: 0,
+      added: 0,
+      removed: 0,
+      tablesAdded: 0,
+      tablesRemoved: 0,
       waiting: 1,
     });
     expect(proposedOtherCard?.requests).toHaveLength(1);
     expect(proposedOtherCard?.blockIds.length).toBeGreaterThanOrEqual(1);
+
+    // 2b. Held waiting proposal on own Note (>50% rewrite) also keeps 0 landed counts.
+    const convHold = convOf(
+      await core.askInNote({
+        mindId,
+        words: "hold all own",
+        pairingId: claude.pairing.id,
+        conversationId: null,
+      }),
+    );
+    await ended(3);
+    const holdTurn = (await core.noteConversation(convHold))[0];
+    expect(holdTurn?.changedCount).toBe(0);
+    expect(holdTurn?.noteChanges).toHaveLength(1);
+    expect(holdTurn?.noteChanges?.[0]).toMatchObject({
+      mindId,
+      changed: 0,
+      added: 0,
+      removed: 0,
+      tablesAdded: 0,
+      tablesRemoved: 0,
+      waiting: 2,
+    });
+    expect(holdTurn?.noteChanges?.[0]?.requests).toHaveLength(1);
+    expect(holdTurn?.noteChanges?.[0]?.blockIds.length).toBeGreaterThanOrEqual(1);
+
+    // Clear held proposals on mindId before paragraph-removal step.
+    const mainClient = await connectToMind(core, mindId);
+    const { decideProposals } = await import("../../src/shared/proposals");
+    mainClient.doc.transact(() => {
+      decideProposals(mainClient.blocks, () => true, "reject");
+    });
+    await mainClient.settled();
 
     // 3. Paragraph-only removal persists removed count & surviving neighbor Block id.
     const convRemovePara = convOf(
@@ -8901,7 +8945,7 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
         conversationId: null,
       }),
     );
-    await ended(3);
+    await ended(4);
     const removeParaTurn = (await core.noteConversation(convRemovePara))[0];
     expect(removeParaTurn?.noteChanges).toHaveLength(1);
     expect(removeParaTurn?.noteChanges?.[0]).toMatchObject({
@@ -8922,10 +8966,9 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
         pairingId: claude.pairing.id,
       }),
     );
-    await ended(4);
+    await ended(5);
     await tableClient.settled();
     // Accept the added table proposal so the next turn removes a live table.
-    const { decideProposals } = await import("../../src/shared/proposals");
     tableClient.doc.transact(() => {
       decideProposals(tableClient.blocks, () => true, "accept");
     });
@@ -8937,7 +8980,7 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
       pairingId: claude.pairing.id,
       conversationId: convTable,
     });
-    await ended(5);
+    await ended(6);
     const tableTurns = await core.noteConversation(convTable);
     expect(tableTurns[0]?.noteChanges?.[0]).toMatchObject({
       mindId: tableMindId,
@@ -8954,6 +8997,66 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
       tablesRemoved: 1,
     });
     expect(tableTurns[1]?.noteChanges?.[0]?.blockIds).toContain("tbl-intro");
+  });
+
+  // protects=when converse() throws unexpectedly after Note changes already landed, the failed turn still persists noteChanges and changedCount so those cards survive reload; fails_when=the catch handler saves note_changes as '[]' and drops cards for landed edits
+  it("keeps landed noteChanges when converse() throws unexpectedly after changes landed", async () => {
+    let targetMindId = "";
+    const base = runner(async (agent, request) => {
+      if (request.prompt.includes("seed session")) {
+        return { kind: "finished", reply: "Ready." };
+      }
+      await rewrite(agent, targetMindId, [[FARES, "Updated fares before runner crash."]]);
+      await agent.callTool({
+        name: "create_mind",
+        arguments: { title: "Before crash", markdown: "Drafted before the runner threw." },
+      });
+      return { kind: "failed", reason: "lost-conversation" };
+    });
+    let runCalls = 0;
+    const throwingAdapter: OwnAiRunner = {
+      ...base.adapter,
+      run(request) {
+        runCalls += 1;
+        if (runCalls === 3) throw new Error("runner crashed synchronously");
+        return base.adapter.run(request);
+      },
+    };
+    const { core, mindId, claude, ended } = await written(throwingAdapter);
+    targetMindId = mindId;
+
+    const convId = convOf(
+      await core.askInNote({
+        mindId,
+        words: "seed session",
+        pairingId: claude.pairing.id,
+      }),
+    );
+    await ended(1);
+
+    await core.askInNote({
+      mindId,
+      words: "edit then crash",
+      pairingId: claude.pairing.id,
+      conversationId: convId,
+    });
+    await ended(2);
+
+    const turns = await core.noteConversation(convId);
+    const failedTurn = turns[1];
+    expect(failedTurn?.outcome).toBe("failed");
+    expect(failedTurn?.problem).toBe("failed");
+    expect(failedTurn?.changedCount).toBe(1);
+    expect(failedTurn?.noteChanges).toHaveLength(2);
+    expect(failedTurn?.noteChanges?.find((each) => each.mindId === mindId)).toMatchObject({
+      mindId,
+      changed: 1,
+      waiting: 0,
+    });
+    expect(failedTurn?.noteChanges?.find((each) => each.created)).toMatchObject({
+      title: "Before crash",
+      created: true,
+    });
   });
 
   // protects=a database written by main's pre-#3731 schema (migration 167, one conversation per Note) upgrades cleanly with zero data loss: deleted turns stay scrubbed, untitled Notes use auto_title, #3765 new_after/anew boundaries split into separate conversations, every pre-upgrade conversation appears in History with its Note, latestNoteConversation finds it, and continuing across another Note resumes the session (#3731); fails_when=deleted turns regain Note titles, new_after turns stay merged, untitled Notes get empty titles, or continuing across another Note fails

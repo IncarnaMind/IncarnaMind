@@ -848,8 +848,8 @@ function Turn({
 
 const EMPTY_BLOCK_IDS: readonly string[] = [];
 
-/** One line on a Note card saying what happened: live waiting, created, removed, written, changed, or tables. */
-function changedNoteLabel(t: Translate, card: NoteTurnChange, liveWaiting: number): string {
+/** One line on a Note card saying what happened, or null when a waiting-only proposal has settled. */
+function changedNoteLabel(t: Translate, card: NoteTurnChange, liveWaiting: number): string | null {
   if (liveWaiting > 0) {
     return t(liveWaiting === 1 ? "noteColumn.made.waiting.one" : "noteColumn.made.waiting.other", {
       count: liveWaiting,
@@ -917,7 +917,7 @@ function changedNoteLabel(t: Translate, card: NoteTurnChange, liveWaiting: numbe
       count: paragraphs,
     });
   }
-  return t("noteColumn.made.note");
+  return null;
 }
 
 /** Shared card for a Note a reply made or changed: live waiting count for its turn, Open scrolls to its change. */
@@ -954,9 +954,10 @@ function NoteCard({
     [watchOther, mindId, card.requests],
   );
   const otherWaiting = useWaitingChanges(watchRows)[0];
-  const liveWaiting =
-    deleted || card.requests.length === 0
-      ? 0
+  const liveWaiting = deleted
+    ? 0
+    : card.requests.length === 0
+      ? card.waiting
       : isFront
         ? pendingRequests.filter((request) => card.requests.includes(request)).length
         : watchOther
@@ -995,7 +996,7 @@ function NoteCard({
       </span>
       <span className="note-column-made-text">
         <span className="note-column-made-title">{title}</span>
-        <span className="note-column-made-kind">{what}</span>
+        {what && <span className="note-column-made-kind">{what}</span>}
       </span>
       {!disabled && <span className="note-column-made-open">{t("noteColumn.made.open")}</span>}
     </button>

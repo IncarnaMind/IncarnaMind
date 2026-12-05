@@ -1552,6 +1552,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       told: () => undefined,
       unsent: () => false,
       checkDocSaved: () => undefined,
+      landed: () => ({
+        applied: [],
+        waiting: [],
+        made: [],
+        noteChanges: [],
+        waitingRequests: new Set(),
+      }),
       usage: () => ({
         startedAt,
         wroteNote: false,
@@ -1575,10 +1582,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const openId = live.turnId();
       if (openId !== null) {
         const snapshot = live.usage();
+        const landed = live.landed();
         endTurn(
           { conversationId: conversation.id, mindId, pairingId: pairing.id, turnId: openId },
           { state: "failed", problem: "failed" },
-          {},
+          {
+            applied: landed.applied,
+            waiting: landed.waiting,
+            made: landed.made,
+            noteChanges: landed.noteChanges,
+          },
           snapshot.tracked && (options.usageEnabled?.() ?? true)
             ? {
                 program: aiProgramOf(pairing.client),
@@ -1588,6 +1601,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
                 carriedCitations: snapshot.carriedCitations,
               }
             : undefined,
+          landed.waitingRequests,
         );
       } else if (dropped || heldDropped) {
         toldHeld(conversation.id);
@@ -2481,6 +2495,20 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (over || !lastEnd || lastEnd.turnId !== id) return;
       lastEnd = { ...lastEnd, checkDoc: new Uint8Array(bytes) };
     };
+    turn.live.landed = () => {
+      const of = current ?? latest;
+      const liveTitle = (id: string, fallback: string) => options.titleOf(id) || fallback;
+      return {
+        applied: of.applied,
+        waiting: [...of.waiting.values()].map((item) => ({
+          ...item,
+          title: liveTitle(item.mindId, item.title),
+        })),
+        made: of.made.map((item) => ({ ...item, title: liveTitle(item.mindId, item.title) })),
+        noteChanges: noteChangesOf(of, mindId, liveTitle),
+        waitingRequests: of.waitingRequests,
+      };
+    };
     turn.live.usage = () => {
       const of = current ?? latest;
       return {
@@ -2636,7 +2664,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         for (const { scope } of call.effects) {
           if (scope.kind !== "mind") continue;
           if (call.count) {
-            if (call.changeRequest) of.waitingRequests.add(call.changeRequest);
+            if (call.changeRequest) {
+              of.waitingRequests.add(call.changeRequest);
+              if (scope.mindId === mindId && of.own.has(call.changeRequest)) {
+                for (const owned of of.own) of.waitingRequests.add(owned);
+              }
+            }
             const was = of.waiting.get(scope.mindId);
             of.waiting.set(scope.mindId, {
               mindId: scope.mindId,
@@ -2647,14 +2680,19 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               touchNote(conversation.id, scope.mindId, call.summary, options.now());
               options.changed?.(conversation.id);
             }
-          }
-          if (call.count || call.changeCounts) {
             recordNoteChange(of, {
               mindId: scope.mindId,
               title: call.summary,
               ...(call.changeRequest && { request: call.changeRequest }),
-              ...(call.count && { waiting: call.count }),
-              ...(call.changeCounts && { counts: call.changeCounts }),
+              waiting: call.count,
+              ...(call.blockIds && { blockIds: call.blockIds }),
+            });
+          } else if (call.changeCounts) {
+            recordNoteChange(of, {
+              mindId: scope.mindId,
+              title: call.summary,
+              ...(call.changeRequest && { request: call.changeRequest }),
+              counts: call.changeCounts,
               ...(call.changeFilled && { filled: true as const }),
               ...(call.blockIds && { blockIds: call.blockIds }),
             });
@@ -3727,6 +3765,14 @@ interface Live {
   unsent(): boolean;
   /** Updates a settled reply's cached `checkDoc` while the conversation's run is still live. */
   checkDocSaved(turnId: string, bytes: Uint8Array): void;
+  /** Landed Note changes for the active turn, carried when `converse()` throws unexpectedly. */
+  landed(): {
+    applied: NoteChangeApplied[];
+    waiting: { mindId: string; title: string; count: number }[];
+    made: { mindId: string; title: string }[];
+    noteChanges: NoteTurnChange[];
+    waitingRequests: ReadonlySet<string>;
+  };
   /** Usage-tracking state for the currently active turn, used if the run throws unexpectedly. */
   usage(): {
     startedAt: string;
@@ -3757,19 +3803,24 @@ interface Held {
   stays?: boolean;
 }
 
-interface TrackedNoteChange {
-  mindId: string;
-  title: string;
-  created: boolean;
-  filled: boolean;
+interface AppliedChangeSlice {
+  request: string;
   changed: number;
   added: number;
   removed: number;
   tablesAdded: number;
   tablesRemoved: number;
+  filled: boolean;
+}
+
+interface TrackedNoteChange {
+  mindId: string;
+  title: string;
+  created: boolean;
   waiting: number;
   requests: string[];
   blockIds: string[];
+  applied: AppliedChangeSlice[];
   countedRequests: Set<string>;
 }
 
@@ -3869,15 +3920,10 @@ function recordNoteChange(
       mindId: input.mindId,
       title: input.title ?? "",
       created: false,
-      filled: false,
-      changed: 0,
-      added: 0,
-      removed: 0,
-      tablesAdded: 0,
-      tablesRemoved: 0,
       waiting: 0,
       requests: [],
       blockIds: [],
+      applied: [],
       countedRequests: new Set(),
     };
     of.noteChanges.set(input.mindId, entry);
@@ -3896,12 +3942,15 @@ function recordNoteChange(
   if (input.counts) {
     if (!input.request || !entry.countedRequests.has(input.request)) {
       if (input.request) entry.countedRequests.add(input.request);
-      if (input.filled) entry.filled = true;
-      entry.changed += input.counts.changed;
-      entry.added += input.counts.added;
-      entry.removed += input.counts.removed;
-      entry.tablesAdded += input.counts.tables - input.counts.tablesRemoved;
-      entry.tablesRemoved += input.counts.tablesRemoved;
+      entry.applied.push({
+        request: input.request ?? "",
+        changed: input.counts.changed,
+        added: input.counts.added,
+        removed: input.counts.removed,
+        tablesAdded: input.counts.tables - input.counts.tablesRemoved,
+        tablesRemoved: input.counts.tablesRemoved,
+        filled: input.filled === true,
+      });
     }
   }
 }
@@ -3919,11 +3968,26 @@ function noteChangesOf(
   }
   const result: NoteTurnChange[] = [];
   for (const entry of ordered) {
-    const changed = Math.max(0, entry.changed);
-    const added = Math.max(0, entry.added);
-    const removed = Math.min(changed, Math.max(0, entry.removed));
-    const tablesAdded = Math.max(0, entry.tablesAdded);
-    const tablesRemoved = Math.max(0, entry.tablesRemoved);
+    let rawChanged = 0;
+    let rawAdded = 0;
+    let rawRemoved = 0;
+    let rawTablesAdded = 0;
+    let rawTablesRemoved = 0;
+    let filled = false;
+    for (const slice of entry.applied) {
+      if (slice.request !== "" && of.waitingRequests.has(slice.request)) continue;
+      rawChanged += slice.changed;
+      rawAdded += slice.added;
+      rawRemoved += slice.removed;
+      rawTablesAdded += slice.tablesAdded;
+      rawTablesRemoved += slice.tablesRemoved;
+      if (slice.filled) filled = true;
+    }
+    const changed = Math.max(0, rawChanged);
+    const added = Math.max(0, rawAdded);
+    const removed = Math.min(changed, Math.max(0, rawRemoved));
+    const tablesAdded = Math.max(0, rawTablesAdded);
+    const tablesRemoved = Math.max(0, rawTablesRemoved);
     const waiting = Math.max(0, entry.waiting);
     if (
       !entry.created &&
@@ -3939,7 +4003,7 @@ function noteChangesOf(
       mindId: entry.mindId,
       title: liveTitle(entry.mindId, entry.title),
       ...(entry.created && { created: true as const }),
-      ...(entry.filled && { filled: true as const }),
+      ...(filled && { filled: true as const }),
       changed,
       added,
       removed,

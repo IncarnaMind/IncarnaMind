@@ -1732,7 +1732,6 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
         changedCount: 0,
         noteChanges: [
           makeCard(MIND_ID, "Harbour notes", {
-            changed: 2,
             waiting: 2,
             requests: ["req-new"],
             blockIds: ["b-2"],
@@ -1827,7 +1826,6 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
         noteChanges: [
           makeCard("mind-new", "Ferry brief", { created: true }),
           makeCard("mind-other", "Timetable", {
-            changed: 2,
             waiting: 2,
             requests: ["req-other"],
             blockIds: ["other-1", "other-2"],
@@ -1862,15 +1860,57 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
         "1 change waits",
       );
 
-      // Reject second proposal in Timetable -> count hits 0, card switches to what changed!
+      // Reject second proposal in Timetable -> count hits 0; nothing auto-applied, so the card
+      // shows only the Note's name (never "Changed 2 paragraphs" or "Note") while keeping Open.
       await act(async () => {
         otherDoc.transact(() => {
           decideProposals(otherBlocks, (ref) => ref.id === "po-2", "reject");
         });
       });
-      expect(otherCards[1]?.querySelector(".note-column-made-kind")?.textContent).toBe(
-        "Changed 2 paragraphs",
+      expect(otherCards[1]?.querySelector(".note-column-made-title")?.textContent).toBe(
+        "Timetable",
       );
+      expect(otherCards[1]?.querySelector(".note-column-made-kind")).toBeNull();
+      expect(otherCards[1]?.querySelector(".note-column-made-open")?.textContent).toBe("Open");
+
+      // A turn with 1 landed change + 2 waiting proposals on the same Note: once the waiting ones are
+      // rejected, the card drops from "2 changes wait" to what actually landed ("Changed 1 paragraph").
+      const mixedTurn = makeTurn("turn-mixed-waiting", {
+        outcome: "landed",
+        reply: "Updated one paragraph and proposed two more.",
+        changedCount: 1,
+        noteChanges: [
+          makeCard(MIND_ID, "Harbour notes", {
+            changed: 1,
+            waiting: 2,
+            requests: ["req-landed", "req-new"],
+            blockIds: ["b-2"],
+          }),
+        ],
+      });
+      await renderTurns([mixedTurn]);
+      expect(
+        container.querySelector('[data-testid="note-column-made"] .note-column-made-kind')
+          ?.textContent,
+      ).toBe("2 changes wait");
+      const mixedSettledTurn = makeTurn("turn-mixed-settled", {
+        outcome: "landed",
+        reply: "Updated one paragraph and proposed two more.",
+        changedCount: 1,
+        noteChanges: [
+          makeCard(MIND_ID, "Harbour notes", {
+            changed: 1,
+            waiting: 2,
+            requests: ["req-landed", "req-rejected"],
+            blockIds: ["b-2"],
+          }),
+        ],
+      });
+      await renderTurns([mixedSettledTurn]);
+      expect(
+        container.querySelector('[data-testid="note-column-made"] .note-column-made-kind')
+          ?.textContent,
+      ).toBe("Changed 1 paragraph");
 
       // 3. Open keeps FIRST application of a turn (not latest), skips gone Block to nearest
       //    surviving changed Block, and falls back to Note's top (never old cursor).
@@ -2020,5 +2060,58 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       if (readMindHandle.current === handle) readMindHandle.current = null;
       vi.stubGlobal("requestAnimationFrame", () => 0);
     }
+  });
+
+  // protects=turns saved before migration 178 (note_changes '[]') whose step left changes waiting in another Note still show the step's waiting count instead of falling through to "Note"; fails_when=a card with no request ids drops liveWaiting to 0 and renders "Note"
+  test("keeps a pre-migration-178 step's saved waiting count when a card has no request ids", async () => {
+    await act(async () => {
+      useAppStore.setState({
+        minds: [
+          { id: MIND_ID, title: "Harbour notes", autoTitle: "", folderId: "folder-1" },
+          { id: "mind-other", title: "Timetable", autoTitle: "", folderId: "folder-1" },
+        ] as never,
+      });
+      useNoteTrails.setState({
+        byTurn: {
+          "turn-legacy-waiting": {
+            conversationId: "conv-1",
+            mindId: MIND_ID,
+            state: "landed",
+            doing: null,
+            steps: [
+              {
+                kind: "call",
+                tool: "propose_changes",
+                summary: "Timetable",
+                done: true,
+                mindId: "mind-other",
+                waiting: 2,
+              },
+            ],
+            model: null,
+            startedAt: "2026-11-29T10:00:00.000Z",
+            endedAt: "2026-11-29T10:00:05.000Z",
+            fresh: false,
+            renewed: false,
+            documentsFound: 0,
+            mode: null,
+            askingSince: null,
+            waitedMs: 0,
+            changed: 0,
+          },
+        },
+      });
+    });
+    const legacyWaitingTurn = makeTurn("turn-legacy-waiting", {
+      outcome: "landed",
+      reply: "Left two changes waiting in Timetable.",
+      changedCount: 0,
+    });
+    await renderTurns([legacyWaitingTurn]);
+    const legacyCard = container.querySelector(
+      '[data-testid="note-column-made"]',
+    ) as HTMLButtonElement | null;
+    expect(legacyCard?.querySelector(".note-column-made-title")?.textContent).toBe("Timetable");
+    expect(legacyCard?.querySelector(".note-column-made-kind")?.textContent).toBe("2 changes wait");
   });
 });
