@@ -1251,10 +1251,12 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           resetPart = false;
         }
         partText = `${partText}${content.text}`;
-        reply = partText;
-        kept.hold("reply", Buffer.byteLength(partText));
-        if (substantive) helpers.onParentReply();
-        if (partText.trim() !== "") progress?.({ kind: "said", text: partText });
+        if (partText.trim() !== "") {
+          reply = partText;
+          kept.hold("reply", Buffer.byteLength(partText));
+          if (substantive) helpers.onParentReply();
+          progress?.({ kind: "said", text: partText });
+        }
         return;
       }
       if (kind === "agent_thought_chunk") {
@@ -1692,9 +1694,11 @@ export async function runAcpSealedCheck(
           resetPart = false;
         }
         partText = `${partText}${content.text}`;
-        reply = partText;
-        kept.hold("reply", Buffer.byteLength(partText));
-        if (partText.trim() !== "") progress?.({ kind: "said", text: partText });
+        if (partText.trim() !== "") {
+          reply = partText;
+          kept.hold("reply", Buffer.byteLength(partText));
+          progress?.({ kind: "said", text: partText });
+        }
         return undefined;
       }
       if (kind === "agent_thought_chunk") {

@@ -328,6 +328,79 @@ rl.on("line", (line) => {
           stallMs: 10_000,
         }),
       ).rejects.toBeInstanceOf(OutputTooLargeError);
+
+      // Whitespace after a tool_call_update must not erase the last substantive reply (EN and ZH).
+      const tableCases = [
+        {
+          label: "en",
+          table: [
+            "| Row | Facility | Cost |",
+            "| --- | --- | --- |",
+            ...Array.from(
+              { length: 180 },
+              (_, idx) => `| ${idx + 1} | Harborview ${idx + 1} | +21.4% |`,
+            ),
+          ].join("\n"),
+        },
+        {
+          label: "zh",
+          table: [
+            "| 序号 | 冷库 | 变化 |",
+            "| --- | --- | --- |",
+            ...Array.from(
+              { length: 180 },
+              (_, idx) => `| ${idx + 1} | 青湾保税冷库${idx + 1} | +28.7% |`,
+            ),
+          ].join("\n"),
+        },
+      ];
+      for (const { label, table } of tableCases) {
+        const script = join(dir, `acp-ws-after-tool-${label}.mjs`);
+        await writeFile(
+          script,
+          `
+import { createInterface } from "node:readline";
+const table = ${JSON.stringify(table)};
+const mid = Math.floor(table.length / 2);
+const send = (o) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...o }) + "\\n");
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
+  } else if (msg.method === "session/new") {
+    send({ id: msg.id, result: { sessionId: "s-1" } });
+  } else if (msg.method === "session/prompt") {
+    send({ method: "session/update", params: { sessionId: "s-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: table.slice(0, mid) } } } });
+    send({ method: "session/update", params: { sessionId: "s-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: table.slice(mid) } } } });
+    send({ method: "session/update", params: { sessionId: "s-1", update: { sessionUpdate: "tool_call", toolCallId: "t1", title: "incarnamind_note_read_passages", status: "in_progress" } } });
+    send({ method: "session/update", params: { sessionId: "s-1", update: { sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed" } } });
+    send({ method: "session/update", params: { sessionId: "s-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\\n" } } } });
+    send({ id: msg.id, result: { stopReason: "end_turn" } });
+  }
+});
+`,
+        );
+        launch.mockImplementation(spawnScript(script));
+        const steps: OwnAiProgress[] = [];
+        const end = await runAcpConversation(program, {
+          path: "generic-acp",
+          cwd: dir,
+          server: { command: "node", args: ["server.js"], env: {} },
+          instructions: "Answer.",
+          prompt: "Compare.",
+          session: null,
+          kept: async () => {},
+          own: { ask: async () => "deny" },
+          progress: (step) => steps.push(step),
+          signal: new AbortController().signal,
+          maxBytes: 2 * 1024 * 1024,
+          stallMs: 10_000,
+        });
+        expect(end).toEqual({ kind: "finished", reply: table });
+        const said = steps.filter((s) => s.kind === "said").map((s) => s.text);
+        expect(said.at(-1)).toBe(table);
+      }
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
