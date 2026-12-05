@@ -1,0 +1,27 @@
+export const messages = {
+  "comments.add": "Comment",
+  "comments.address": "Address with the assistant",
+  "comments.assistant.instruction":
+    "Revise the text this comment is on so that it answers the comment, using only what the text and its Citations say; never add a figure they don’t state. The comment: “{comment}”. The text: “{quote}”. Change only this text, and keep its Citations.",
+  "comments.assistant.replied": "Answered in the text.",
+  "comments.assistant.working": "Asking the assistant…",
+  "comments.cancel": "Cancel",
+  "comments.card": "Comment",
+  "comments.comment": "Comment",
+  "comments.delete": "Delete",
+  "comments.edit": "Edit",
+  "comments.fold": "Comments ({count})",
+  "comments.keywords": "comment comments annotate remark review",
+  "comments.list": "Comments",
+  "comments.me": "Me",
+  "comments.more": "More",
+  "comments.reopen": "Reopen",
+  "comments.reply": "Reply",
+  "comments.replyPlaceholder": "Reply…",
+  "comments.resolve": "Resolve",
+  "comments.resolved": "Resolved",
+  "comments.save": "Save",
+  // Comments on selected text (#328).
+  "comments.someone": "Someone",
+  "comments.textRemoved": "Text removed",
+} as const satisfies Record<string, string>;
