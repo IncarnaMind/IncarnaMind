@@ -1242,6 +1242,22 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       "qwen-code",
       "kimi-code",
     ]);
+    for (const [name, client] of [
+      ["Gemini CLI", "gemini-cli"],
+      ["Cursor", "cursor"],
+      ["Goose", "other"],
+    ] as const) {
+      const { pairing } = await here.core.connectAgent({
+        name,
+        client,
+        folderIds: [here.harbourId],
+      });
+      expect(
+        await here.core.askInNote({ mindId: here.mindId, pairingId: pairing.id, words: "shorter" }),
+      ).toEqual({ kind: "link" });
+    }
+    expect(run.runs).toHaveLength(0);
+
     const away = await written({ ...run.adapter, installed: async () => false });
     expect(await away.core.ownAiRunsHere()).toEqual([]);
     expect(await away.core.askInNote({ mindId: away.mindId, words: "shorter" })).toEqual({
