@@ -6,7 +6,7 @@ import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OwnAiEnd, OwnAiFailure } from "../core/adapters";
-import { SERVER_KEY } from "../core/agents/clients";
+import { NOTE_CONVERSATION_SERVERS, SERVER_KEY } from "../core/agents/clients";
 import {
   type AcpConversationRun,
   type AcpPreparedRun,
@@ -32,7 +32,7 @@ import {
   writeQwenScratchHome,
 } from "./qwen";
 
-export const QWEN_SERVER = "incarnamind-note";
+export const QWEN_SERVER = NOTE_CONVERSATION_SERVERS["qwen-code"];
 
 const CHECK_FOLDER_PREFIX = "incarnamind-qwen-check-";
 const CHECK_MARK = ".incarnamind-qwen-check";

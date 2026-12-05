@@ -247,6 +247,13 @@ describe("trailingReadRun and liveReadRun (#3940)", () => {
       count: 2,
       summary: "Ferry interview 2",
     });
+    expect(liveReadRun(twoReads, { kind: "thinking", summary: "Writing the summary" })).toBeNull();
+    expect(liveReadRun(twoReads, { kind: "thinking", summary: "Calling read_mind on ¶1" })).toEqual(
+      {
+        count: 2,
+        summary: "Ferry interview 2",
+      },
+    );
     expect(
       liveReadRun([...twoReads, { kind: "said", text: "Here is the summary." }], {
         kind: "thinking",

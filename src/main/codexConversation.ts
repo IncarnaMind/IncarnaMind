@@ -9,8 +9,10 @@ import { realpath } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import type { Writable } from "node:stream";
 import type { OwnAiAsk, OwnAiEnd, OwnAiFailure, OwnAiModel, OwnAiProgress } from "../core/adapters";
-import { SERVER_KEY } from "../core/agents/clients";
+import { NOTE_CONVERSATION_SERVERS, SERVER_KEY } from "../core/agents/clients";
+import { SKILL_NAME } from "../core/agents/skill";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
+import { extractReasoningHeading } from "../shared/reasoningHeading";
 import { MAX_LINE_BYTES, object, processes, readJsonLines, wholeTree } from "./agentCommand";
 import { TOOL_OUTPUT_TOKENS } from "./codex";
 import { APP_SERVER_ARGS, appServerWriter, initializeParams } from "./codexAppServer";
@@ -32,30 +34,31 @@ import {
   opencodeDbOf,
   type Places,
 } from "./ownPlaces";
-import { sayingNow } from "./streamedInput";
 
 /**
  * IncarnaMind's server for the run, by a name no connection writes: Codex merges what the run
  * gives with the User's own table of that name, whose token, if IncarnaMind's connection wrote one,
  * would stand in for the run's grant. The connection's own is turned off for the run.
  */
-const SERVER = "incarnamind_note";
+const SERVER = NOTE_CONVERSATION_SERVERS.codex;
+/**
+ * Disables only IncarnaMind's own skill (already covered by developerInstructions) while keeping
+ * every other skill and skill override the User set up.
+ */
+const DISABLE_OWN_SKILL = `skills.config=[{name='${SKILL_NAME}',enabled=false}]`;
 /** As long as a Tool of IncarnaMind's may take; Codex's own default is a minute. */
 const TOOL_TIMEOUT_SEC = 120;
 /**
- * Codex 0.170.0 calls IncarnaMind's Tools from its `exec` scripts and keeps 10,000 tokens of all one
- * script prints unless the script's first line asks for more: ten Documents read at once reached
- * its model as a seventh (#3948). Called directly, the Tools would go one call at a time, as this
- * Codex asks its model for no parallel calls.
+ * Codex 0.170.0 keeps 10,000 tokens of what one `exec` script prints unless the script's first line
+ * asks for more: ten Documents read at once reached its model as a seventh (#3948).
  */
-const SCRIPT_OUTPUT = `Codex gives you at most 10,000 tokens of what one \`exec\` script prints and cuts the middle out of the rest, and a Tool result a script stores or picks lines from without printing never reaches you. When a script prints IncarnaMind's skill or what its Tools return, such as Documents read with \`read_passages\`, start it with \`// @exec: {"max_output_tokens": ${TOOL_OUTPUT_TOKENS}}\` and print every result whole: every part of every Document you read, before you write.`;
+const SCRIPT_OUTPUT = `IncarnaMind's Tools in this conversation are on the \`${SERVER}\` MCP server. If Codex calls \`${SERVER}\`'s Tools through an \`exec\` script, start the script with \`// @exec: {"max_output_tokens": ${TOOL_OUTPUT_TOKENS}}\` and print every Tool result whole (every part of every Document read with \`read_passages\`), because Codex otherwise cuts \`exec\` output past 10,000 tokens and unprinted results never reach you.`;
 /**
  * How long one of Codex's own steps, or a compaction, keeps the run from counting as stalled when
  * its end never comes: as long as a run's compaction may take (src/main/ownAi.ts).
  */
 const STEP_MS = 10 * 60_000;
 const HEARD_EVERY_MS = 1_000;
-const SAY_EVERY_MS = 1_000;
 const MAX_THOUGHT_CHARS = 4000;
 /** Items whose start IncarnaMind keeps nothing of: a request's echo, its thinking, a compaction. */
 const STARTS_KEPT_NOT = new Set(["userMessage", "reasoning", "contextCompaction"]);
@@ -173,7 +176,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
   };
   const child = await processes.spawn(
     run.path,
-    [...APP_SERVER_ARGS, "-c", "check_for_update_on_startup=false"],
+    [...APP_SERVER_ARGS, "-c", "check_for_update_on_startup=false", "-c", DISABLE_OWN_SKILL],
     { cwd: run.cwd, env: { ...run.server.env }, processGroup: true },
   );
   const closed = new Promise((resolve) => child.once("close", resolve));
@@ -218,17 +221,13 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
   let reply = "";
   // The words of each message as they come, by its item's id, until the message comes whole.
   const written = new Map<string, string>();
+  const commentaryItems = new Set<string>();
   const wordsOf = (id: string) => `words ${id}`;
   let toldHeard = Number.NEGATIVE_INFINITY;
   let thought = "";
   let thoughtTold = "";
-  let thoughtAt = Number.NEGATIVE_INFINITY;
-  let thoughtLater: ReturnType<typeof setTimeout> | null = null;
   const tellThought = (saying: string | null) => {
-    if (thoughtLater !== null) clearTimeout(thoughtLater);
-    thoughtLater = null;
-    if (saying === null || saying === "" || saying === thoughtTold) return;
-    thoughtAt = performance.now();
+    if (saying === null || saying === thoughtTold) return;
     thoughtTold = saying;
     progress?.({ kind: "thinking", text: saying });
   };
@@ -465,13 +464,12 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     }
     if (item.type === "agentMessage") {
       written.set(id, "");
+      if (item.phase === "commentary" && id !== "") commentaryItems.add(id);
       return;
     }
     if (item.type === "reasoning") {
-      tellThought(null);
       thought = "";
       thoughtTold = "";
-      thoughtAt = Number.NEGATIVE_INFINITY;
       progress?.({ kind: "thinking", text: "" });
       return;
     }
@@ -523,16 +521,21 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     if (item.type === "userMessage") return;
     if (item.type === "agentMessage") {
       written.delete(id);
+      const commentary = commentaryItems.delete(id) || item.phase === "commentary";
       kept.hold(wordsOf(id), 0);
       const said = text(item.text);
-      if (said.trim() === "") return;
+      if (said.trim() === "") {
+        if (commentary) progress?.({ kind: "thinking", text: "" });
+        return;
+      }
       reply = said;
       progress?.({ kind: "said", text: said.slice(0, run.maxReplyChars) });
+      if (commentary) progress?.({ kind: "thinking", text: "" });
       return;
     }
     if (item.type === "reasoning") {
-      const summary = Array.isArray(item.summary) ? item.summary.map(text).join("\n") : "";
-      tellThought(summary.trim() || null);
+      const summary = Array.isArray(item.summary) ? item.summary.map(text).join("\n\n") : "";
+      tellThought(extractReasoningHeading(summary));
       return;
     }
     if (item.type === "contextCompaction") {
@@ -716,13 +719,14 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
           written.set(id, said);
           kept.hold(wordsOf(id), Buffer.byteLength(said));
           progress?.({ kind: "said", text: said });
+        } else if (method === "item/reasoning/summaryPartAdded") {
+          if (thought !== "" && !thought.endsWith("\n"))
+            thought = `${thought}\n\n`.slice(-MAX_THOUGHT_CHARS);
         } else if (method === "item/reasoning/summaryTextDelta") {
           const delta = text(params.delta);
           if (delta === "") return undefined;
           thought = `${thought}${delta}`.slice(-MAX_THOUGHT_CHARS);
-          const wait = thoughtAt + SAY_EVERY_MS - performance.now();
-          if (wait <= 0) tellThought(sayingNow(thought));
-          else thoughtLater ??= setTimeout(() => tellThought(sayingNow(thought)), wait);
+          tellThought(extractReasoningHeading(thought));
         } else if (method === "serverRequest/resolved") {
           // Withdrawn: the turn it belonged to ended, as a Stop of Codex's own does.
           const id = params.requestId;
@@ -737,7 +741,6 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
   } finally {
     for (const waiting of questions.values()) waiting.abort();
     questions.clear();
-    if (thoughtLater !== null) clearTimeout(thoughtLater);
   }
 }
 

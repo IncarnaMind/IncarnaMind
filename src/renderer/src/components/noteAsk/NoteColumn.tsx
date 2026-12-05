@@ -5,6 +5,7 @@ import { formatDateTime } from "../../../../shared/dates";
 import type { MessageKey } from "../../../../shared/i18n";
 import { mindName } from "../../../../shared/naming";
 import { countUniqueReads } from "../../../../shared/noteRead";
+import { sanitizeReasoningHeading } from "../../../../shared/reasoningHeading";
 import { useLanguage, useT } from "../../i18n";
 import {
   askAgainInNote,
@@ -1089,7 +1090,11 @@ function LiveSteps({
       return <span className="note-column-live-text">{t("noteAsk.pill.compacting")}</span>;
     }
     if (doing?.kind === "thinking") {
-      return <span className="note-column-live-text">{t("noteAsk.pill.thinking")}</span>;
+      return (
+        <span className="note-column-live-text">
+          {sanitizeReasoningHeading(doing.summary) || t("noteAsk.pill.thinking")}
+        </span>
+      );
     }
     if (last?.kind === "own" && last.going && last.action.kind === "command") {
       return <span className="note-column-live-text">{t("noteAsk.doing.own.command")}</span>;

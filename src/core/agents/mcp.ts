@@ -59,10 +59,10 @@ export const SERVER_INSTRUCTIONS = [
   "Library: `search` first, not memory; `read_passages` for neighbours or asked Documents (name any unread); `check_citations` on external drafts.",
   "`ask` gives IncarnaMind's whole Answer with checked Citations in one call (it can take a minute).",
   "Handoff (“About my note …”, “Check my note …”, open Document, meeting, flagged sentence or search scope): `read_request` first (pass title). Skip in a Note's conversation, whose first line gives the Note's mindId.",
-  "Write/change Note: `read_mind` (`named`), `propose_changes` (`¶0+` if empty). Applies at once unless `status` is `waiting`.",
-  "In a Note you wrote, leave the paragraphs `read_mind` marks as the User's as they are, unless they ask.",
+  "Write/change Note: if empty with prompt `version`, `propose_changes` (`¶0+`); else `read_mind` (`named`), `propose_changes`. Applies unless `status` is `waiting`.",
+  "In a Note you wrote, leave paragraphs `read_mind` marks as the User's unless asked.",
   "Write/summarize (report, meeting summary, draft): `propose_changes` in the Note the conversation is in (or target), or `create_mind` for a new Note/none, not chat; questions in chat. Page: `publish_canvas`; Word: `save_as_word`; file on disk: `hand_over_file`, unasked.",
-  "When the User asks for a check of a Note, or whether one you wrote is right, however they ask, check it: start with `check_mind_yourself`, not `check_mind` or your own search, and hand your results back with `report_check`. Its marks in the Note are the answer the User sees; a verdict only in your reply leaves the Note unchecked. Then tell them what needs a look.",
+  "When asked to check a Note, or whether one you wrote is right, however they ask, start with `check_mind_yourself`, not `check_mind` or your own search, and report with `report_check`. Its marks in the Note are what the User sees; a reply-only verdict leaves it unchecked. Then tell them what needs a look.",
   "A figure no Passage states: `run_analysis` for rows or lists (report its id), else your own working.",
   "`check_mind` is IncarnaMind's own check, on an AI model set up in IncarnaMind: use it only when the User asks for it, never for a check in general.",
 ].join("\n");
@@ -724,10 +724,10 @@ export function createAgentServer(
     tool("propose_changes"),
     {
       title: "Change a Note",
-      description: `Change Note with version from read_mind (named) or last propose_changes. ¶3 rewrites/removes, ¶3+ after, ¶+ after last applied change (or end after a read), ¶0+ top/empty, ¶end+ end. If numbering shifts, you hold names before it, wrote, and outline; read below via read_mind (named, from/to). Send a table whole to its name; rows after a cell join it. Up to ${MAX_CHANGE_CHARS.toLocaleString("en")} chars/call. Cite in one call (skip cite): put each sentence's \`[:…]\` handle from search/read_passages (\`cited: true\`), existing \`[cite:…]\`, or \`[cite:passageId: exact quote]\` after your words; keep claims faithful to each cited sentence's exact figures, dates and conditions. Markdown as create_mind. Applies at once unless waiting; returns version, lastParagraph, wrote, outline.`,
+      description: `Change Note with version from read_mind (named), empty-Note prompt, or last propose_changes. ¶3 rewrites/removes, ¶3+ after, ¶+ after last applied change (or end after read), ¶0+ top/empty, ¶end+ end. If numbering shifts, you hold names before it, wrote, and outline; read below via read_mind (named, from/to). Send tables whole to their name; rows after a cell join it. Up to ${MAX_CHANGE_CHARS.toLocaleString("en")} chars/call. Cite in one call (skip cite): put each sentence's \`[:…]\` handle from search/read_passages (\`cited: true\`), existing \`[cite:…]\`, or \`[cite:passageId: exact quote]\` after your words; keep claims faithful to cited figures, dates and conditions. Markdown as create_mind. Applies at once unless waiting; returns version, lastParagraph, wrote, outline.`,
       inputSchema: z.object({
         mindId: z.string(),
-        version: z.string().describe("From read_mind (named) or propose_changes."),
+        version: z.string().describe("From read_mind (named), prompt, or last propose_changes."),
         changes: z
           .array(
             z.object({

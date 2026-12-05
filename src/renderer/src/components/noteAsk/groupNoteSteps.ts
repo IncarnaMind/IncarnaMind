@@ -1,5 +1,6 @@
 import type { NoteDoing, NoteReadBatch, NoteStep } from "../../../../core/api";
 import { countUniqueReads } from "../../../../shared/noteRead";
+import { sanitizeReasoningHeading } from "../../../../shared/reasoningHeading";
 
 export interface GroupedDocumentRead {
   readonly key: string;
@@ -281,7 +282,10 @@ export function liveReadRun(
     const summary = doing.summary || lastTrailing?.summary || "";
     return { count, summary };
   }
-  if (doing === null || doing.kind === "thinking") {
+  if (
+    doing === null ||
+    (doing.kind === "thinking" && sanitizeReasoningHeading(doing.summary) === "")
+  ) {
     const trailing = trailingReadRun(steps);
     if (trailing.length === 0) return null;
     const count = countUniqueReads(trailing);

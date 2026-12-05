@@ -24,6 +24,7 @@ import {
   type AgentLaunch,
   ANALYSIS_TABLE_ATTRIBUTE,
   ANALYSIS_TABLE_NODE,
+  BLOCK_ID_ATTRIBUTE,
   type ConsentRequest,
   GENERATED_MARK,
   MIND_CONTENT_FIELD,
@@ -38,6 +39,7 @@ import {
   type NoteTurn,
   type NoteTurnEvent,
   PROPOSAL_ATTRIBUTE,
+  QUESTION_BLOCK,
 } from "../../src/core/api";
 import { openDatabase } from "../../src/core/storage";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
@@ -1878,10 +1880,14 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(await ended()).toMatchObject({ state: "failed", problem: "folder" });
   });
 
-  // protects=on each of the three, the AI is told once, in the words about the Note, that a Note changes only through IncarnaMind's Tools and not by IncarnaMind's own files (#3959); fails_when=a client is told nothing of it, or is told it more than once
-  it.each(["claude-code", "codex", "opencode"] as const)(
-    "tells %s once that a Note changes only through the Tools",
-    async (client) => {
+  // protects=on each of the three, the AI is told once, in the words about the Note, that a Note changes only through IncarnaMind's Tools on the server that client registers, and not by IncarnaMind's own files (#3959); fails_when=a client is told nothing of it, told more than once, or given a disabled server name
+  it.each([
+    ["claude-code", "incarnamind"],
+    ["codex", "incarnamind_note"],
+    ["opencode", "incarnamind_note"],
+  ] as const)(
+    "tells %s once that a Note changes only through the Tools on %s",
+    async (client, server) => {
       const run = runner(async () => ({ kind: "finished", reply: "Nothing new." }));
       const { core, mindId, ended } = await written(run.adapter, { client });
       await core.askInNote({ mindId, words: "anything new?" });
@@ -1889,7 +1895,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       const instructions = run.runs[0]?.instructions ?? "";
       expect(instructions.match(/A Note changes only through those Tools/g)).toHaveLength(1);
       expect(instructions).toContain(
-        "Read and change their notes and Documents through IncarnaMind's Tools (its server, incarnamind), never as files. A Note changes only through those Tools: when none does what is needed, tell the User rather than look for IncarnaMind's own files.",
+        `Read and change their notes and Documents through IncarnaMind's Tools (its server, ${server}), never as files. A Note changes only through those Tools: when none does what is needed, tell the User rather than look for IncarnaMind's own files.`,
       );
     },
   );
@@ -5164,6 +5170,202 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     });
     expect(promptsSent).toBe(2);
     expect(consents).toHaveLength(1);
+  });
+
+  // protects=thinking after a short commentary message unpins Writing reply instead of staying stuck on said, and clean Codex reasoning headings appear on doing.summary while internal strings are stripped (#3918); fails_when=commentary pins the live line on said or internal tokens leak through summary
+  it("unpins Writing reply on thinking after commentary and surfaces clean Codex reasoning headings", async () => {
+    const run = runner(async (_agent, request) => {
+      request.progress?.({ kind: "said", text: "Looking through Harbour now." });
+      await pause(250);
+      request.progress?.({ kind: "thinking", text: "" });
+      await pause(250);
+      request.progress?.({ kind: "thinking", text: "Comparing harbour reports" });
+      await pause(250);
+      request.progress?.({
+        kind: "thinking",
+        text: "Calling read_mind on ¶2 with mindId 12345678-1234-1234-1234-1234567890ab",
+      });
+      await pause(250);
+      return { kind: "finished", reply: "Done." };
+    });
+    const { core, mindId, turns, ended } = await written(run.adapter, { client: "codex" });
+    await core.askInNote({ mindId, words: "compare the harbour reports" });
+    expect(await ended()).toMatchObject({ state: "landed", reply: "Done." });
+
+    const doings = turns.filter((each) => each.state === "working").map((each) => each.doing);
+    const saidAt = doings.findIndex((doing) => doing?.kind === "said");
+    expect(saidAt).toBeGreaterThanOrEqual(0);
+    expect(doings[saidAt]).toEqual({ kind: "said", text: "" });
+
+    const afterSaid = doings.slice(saidAt + 1);
+    expect(afterSaid).toContainEqual({ kind: "thinking" });
+    expect(afterSaid).toContainEqual({ kind: "thinking", summary: "Comparing harbour reports" });
+    const headingAt = afterSaid.findIndex(
+      (doing) => doing?.kind === "thinking" && doing.summary === "Comparing harbour reports",
+    );
+    expect(afterSaid.slice(headingAt + 1)).toContainEqual({ kind: "thinking" });
+    for (const doing of doings) {
+      if (doing?.kind === "thinking" && doing.summary !== undefined) {
+        expect(doing.summary).not.toContain("read_mind");
+        expect(doing.summary).not.toContain("¶2");
+      }
+    }
+  });
+
+  // protects=an empty Note's prompt gives its version and capped shared Folders (Document-holding Folders first, excluding unshared Folders) so propose_changes with ¶0+ succeeds without list_minds or read_mind, while non-empty Notes omit the empty-Note line; fails_when=empty version is missing, propose_changes rejects the prompt version, unshared Folders leak, or more than 25 Folders are listed
+  it("gives empty-Note version and capped shared Folders in the prompt to skip list_minds and read_mind", async () => {
+    const calledTools: string[] = [];
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      const version = request.prompt.match(/This note is empty \(version: ([^)]+)\)/)?.[1];
+      const folderId = request.prompt.match(/“Harbour” \(folderId: ([^,)]+)/)?.[1];
+      if (version && folderId) {
+        calledTools.push("read_passages");
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { folderId, part: 1, cited: true },
+        });
+        calledTools.push("propose_changes");
+        const wrote = structured<{ status: string }>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId,
+              version,
+              changes: [{ paragraph: "¶0+", text: "Summary written directly." }],
+            },
+          }),
+        );
+        expect(wrote.status).toBe("applied");
+      }
+      return { kind: "finished", reply: "Summarised." };
+    });
+
+    const {
+      core,
+      harbourId,
+      mindId: nonEmptyId,
+      claude,
+      ended,
+    } = await written(run.adapter, {
+      client: "codex",
+    });
+    // Non-empty Note omits the empty-Note version line; its own Folder is already named by Its Folder.
+    await core.askInNote({ mindId: nonEmptyId, words: "check figures" });
+    expect(await ended(1)).toMatchObject({ state: "landed" });
+    const nonEmptyPrompt = run.runs[0]?.prompt ?? "";
+    expect(nonEmptyPrompt).not.toContain("This note is empty");
+    expect(nonEmptyPrompt).toContain(`Its Folder “Harbour” (folderId: ${harbourId})`);
+    expect(nonEmptyPrompt).not.toContain("Shared Folders");
+
+    // Add an unshared Folder: must NOT appear in the prompt when pairing shares only Harbour + Notes.
+    const unshared = await core.createLibraryGroup({ name: "Secret Vault", description: "" });
+    const notesFolder = await core.createLibraryGroup({ name: "Notes", description: "" });
+    // Create 26 extra shared Folders to prove the 25-Folder cap and Document-holding priority.
+    const extras: string[] = [];
+    for (let i = 1; i <= 26; i += 1) {
+      const name = `Alpha ${String(i).padStart(2, "0")}`;
+      const group = await core.createLibraryGroup({ name, description: "" });
+      extras.push(group.id);
+    }
+    await core.updateAgent(claude.pairing.id, {
+      folderIds: [harbourId, notesFolder.id, ...extras],
+    });
+
+    const emptyNote = await core.createMind({ title: "Harbour brief", folderId: notesFolder.id });
+    const emptyClient = await connectToMind(core, emptyNote.id);
+    await core.askInNote({ mindId: emptyNote.id, words: "Summarize Harbour" });
+    expect(await ended(2)).toMatchObject({ state: "landed", reply: "Summarised." });
+
+    const emptyPrompt = run.runs[1]?.prompt ?? "";
+    expect(emptyPrompt).toMatch(/This note is empty \(version: [^)]+\)/);
+    expect(emptyPrompt).toContain(`“Harbour” (folderId: ${harbourId}, 1 Document)`);
+    expect(emptyPrompt).not.toContain(unshared.name);
+    expect(emptyPrompt).not.toContain(unshared.id);
+    // 28 shared Folders total -> capped at 25 (+3 more), and Harbour (with 1 Document) comes first
+    // even though "Alpha 01" sorts alphabetically earlier.
+    const folderLine = emptyPrompt.split("\n").find((line) => line.startsWith("Shared Folders"));
+    expect(folderLine).toContain("; +3 more (call list_minds for the rest).");
+    const listedFolders = folderLine?.match(/folderId: /g) ?? [];
+    expect(listedFolders).toHaveLength(25);
+    expect(folderLine?.indexOf("“Harbour”")).toBeLessThan(folderLine?.indexOf("“Alpha 01”") ?? 0);
+
+    // Direct write landed with 0 list_minds and 0 read_mind calls.
+    expect(calledTools).toEqual(["read_passages", "propose_changes"]);
+    expect(readMind(emptyClient).textContent).toContain("Summary written directly.");
+  });
+
+  // protects=a Note holding only a Question is not treated as empty (no emptyVersion issued), and inserting a Question after an emptyVersion is issued changes the version so propose_changes with that stale version is refused while preserving the Question; fails_when=emptyVersion is offered for a Question-only Note or a stale write succeeds after a Question is inserted
+  it("never treats a Question-only Note as empty and refuses stale emptyVersion after a Question is inserted", async () => {
+    const staleWriteResults: { isError?: boolean }[] = [];
+    let insertQuestion: (() => Promise<void>) | null = null;
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      const version = request.prompt.match(/This note is empty \(version: ([^)]+)\)/)?.[1];
+      if (version && insertQuestion) {
+        await insertQuestion();
+        staleWriteResults.push(
+          (await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId,
+              version,
+              changes: [{ paragraph: "¶0+", text: "Stale summary that must be refused." }],
+            },
+          })) as { isError?: boolean },
+        );
+      }
+      return { kind: "finished", reply: "Checked." };
+    });
+
+    const { core, harbourId, ended } = await written(run.adapter, { client: "codex" });
+
+    // 1. A Note holding only a Question must NOT be offered an emptyVersion.
+    const questionOnlyNote = await core.createMind({ title: "", folderId: harbourId });
+    const questionOnlyClient = await connectToMind(core, questionOnlyNote.id);
+    questionOnlyClient.doc.transact(() => {
+      const q = new Y.XmlElement(QUESTION_BLOCK);
+      q.setAttribute(BLOCK_ID_ATTRIBUTE, "q-existing");
+      q.insert(0, [new Y.XmlText("What did fares cost in 2025?")]);
+      questionOnlyClient.blocks.insert(0, [q]);
+    });
+    await questionOnlyClient.settled();
+    expect(
+      await core.askInNote({ mindId: questionOnlyNote.id, words: "Summarize Harbour" }),
+    ).toMatchObject({ kind: "started" });
+    expect(await ended(1)).toMatchObject({ state: "landed" });
+    expect(run.runs[0]?.prompt ?? "").not.toContain("This note is empty");
+
+    // 2. Empty Note -> emptyVersion issued -> User inserts a Question -> write with stale version refused and Question preserved.
+    const emptyNote = await core.createMind({ title: "Harbour brief", folderId: harbourId });
+    const emptyClient = await connectToMind(core, emptyNote.id);
+    insertQuestion = async () => {
+      emptyClient.doc.transact(() => {
+        const q = new Y.XmlElement(QUESTION_BLOCK);
+        q.setAttribute(BLOCK_ID_ATTRIBUTE, "q-inserted");
+        q.insert(0, [new Y.XmlText("How many crossings ran late?")]);
+        emptyClient.blocks.push([q]);
+      });
+      await emptyClient.settled();
+    };
+    expect(
+      await core.askInNote({ mindId: emptyNote.id, words: "Summarize Harbour" }),
+    ).toMatchObject({ kind: "started" });
+    expect(await ended(2)).toMatchObject({ state: "landed" });
+    expect(run.runs[1]?.prompt ?? "").toMatch(/This note is empty \(version: [^)]+\)/);
+    expect(staleWriteResults).toEqual([expect.objectContaining({ isError: true })]);
+
+    const reopened = await core.openMind(emptyNote.id);
+    const verifyDoc = new Y.Doc();
+    if (reopened.state?.length) Y.applyUpdate(verifyDoc, reopened.state);
+    const blocks = verifyDoc.getXmlFragment(MIND_CONTENT_FIELD).toArray();
+    const questionBlock = blocks.find(
+      (block): block is Y.XmlElement =>
+        block instanceof Y.XmlElement && block.nodeName === QUESTION_BLOCK,
+    );
+    expect(questionBlock).toBeDefined();
+    expect(questionBlock?.toString()).toContain("How many crossings ran late?");
+    expect(readMind(emptyClient).textContent).not.toContain("Stale summary that must be refused.");
   });
 
   // protects=the AI's own mode is heard and kept with the request, so the conversation can say once that it asks nothing; fails_when=a mode that asks nothing goes unsaid

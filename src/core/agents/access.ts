@@ -68,6 +68,7 @@ import {
   countChanged,
   decideProposals,
   decisionsOn,
+  isEmptyLine,
   NODE_CHARACTER,
   outOfDateProposals,
   pendingProposals,
@@ -515,6 +516,25 @@ export interface AgentNoteFolderParts {
   unread?: string;
   /** Document ids named by `unread`, for conversation read-set tracking (#4050). */
   unreadDocumentIds?: readonly string[];
+}
+
+/**
+ * Maximum shared Folders listed directly in a Note conversation's prompt. 25 entries stay under
+ * ~1.8 KB (~450 tokens) while covering typical Libraries; larger Libraries fall back to `list_minds`.
+ */
+export const MAX_PROMPT_FOLDERS = 25;
+
+export interface AgentPromptFolder {
+  readonly id: string;
+  readonly name: string;
+  readonly path?: string;
+  readonly documents: number;
+}
+
+export interface AgentNotePromptContext {
+  readonly emptyVersion: string | null;
+  readonly folders: readonly AgentPromptFolder[];
+  readonly foldersMore: number;
 }
 
 /** A sentence a phrase search found, with what a Citation of it needs. */
@@ -1218,6 +1238,11 @@ export interface AgentAccess {
    * Documents' whole text is read in, counted now for `cited`; null for a Folder not reached.
    */
   noteFolderParts(mindId: string): AgentNoteFolderParts | null;
+  /**
+   * Empty-Note `version` (when writable and bodyless) and shared Folders (capped at
+   * `MAX_PROMPT_FOLDERS`) so Note conversations can skip `read_mind` and `list_minds`.
+   */
+  notePromptContext(mindId: string): AgentNotePromptContext | null;
   /**
    * Resolves a streamed `propose_changes` call's target Note mode and paragraph anchors (#4046);
    * returns null when the pairing cannot write to `mindId`.
@@ -10529,6 +10554,77 @@ export function createAgentAccess(
       if (plan.plan.length === 1) return { ...said, whole: { parts: 1, tokens } };
       handOver(plan);
       return { ...said, whole: { parts: plan.plan.length, tokens, plan: plan.handle } };
+    },
+
+    notePromptContext(mindId) {
+      const pairing = deps.reachOf(pairingId);
+      const mind = deps.minds().find((each) => each.id === mindId);
+      if (!mind) return null;
+      const reach = new Set(scopeOf(pairing, undefined));
+      let emptyVersion: string | null = null;
+      if (pairing.propose && reaches(pairing, mind)) {
+        const own = wrote(pairing, mind.id);
+        const note = deps.mindBlocks(mind.id, (blocks) => {
+          if (waitingChanges(blocks, () => true) > 0) return null;
+          const named = namedNote(blocks, namedWords(pairing, reach, []), namingOf(own));
+          if (!named.paragraphs.every((p) => p.name === "¶0")) return null;
+          const titleBlockId = named.paragraphs[0]?.blockId;
+          const allEmptyOrTitle = blocks.toArray().every((block) => {
+            if (!(block instanceof Y.XmlElement)) return false;
+            if (isEmptyLine(block)) return true;
+            return (
+              titleBlockId !== undefined &&
+              block.nodeName === "heading" &&
+              block.getAttribute(BLOCK_ID_ATTRIBUTE) === titleBlockId
+            );
+          });
+          return allEmptyOrTitle ? named : null;
+        });
+        if (note) {
+          emptyVersion = note.version;
+        }
+      }
+      const reached = reachedFolders(deps, pairing);
+      const all = deps.folders();
+      const byId = new Map(all.map((folder) => [folder.id, folder]));
+      const pathOf = (folder: (typeof all)[number]): string[] => {
+        const names = [folder.name];
+        const seen = new Set([folder.id]);
+        for (let at = folder.parentId; at !== null && reached.has(at) && !seen.has(at); ) {
+          const above = byId.get(at);
+          if (!above) break;
+          seen.add(at);
+          names.unshift(above.name);
+          at = above.parentId;
+        }
+        return names;
+      };
+      const shared = all
+        .filter((folder) => reached.has(folder.id))
+        .map((folder) => ({
+          folder,
+          path: pathOf(folder),
+          documents: filedIn(folder.id, reach).length,
+        }))
+        .sort(
+          (a, b) =>
+            Number(b.documents > 0) - Number(a.documents > 0) || comparePaths(a.path, b.path),
+        );
+      const folders: AgentPromptFolder[] = shared
+        .slice(0, MAX_PROMPT_FOLDERS)
+        .map(({ folder, path, documents }) => ({
+          id: folder.id,
+          name: clipLabel(folder.name),
+          ...(path.length > 1 && {
+            path: clipLabel(path.map((part) => clipLabel(part, 100)).join(" / "), 400),
+          }),
+          documents,
+        }));
+      return {
+        emptyVersion,
+        folders,
+        foldersMore: Math.max(0, shared.length - folders.length),
+      };
     },
 
     draftTarget(mindId, front, version) {

@@ -8143,6 +8143,7 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     readNamed: (pairingId, ref) => agents.readNamed(pairingId, ref),
     noteFolderParts: (pairingId, mindId) => agents.noteFolderParts(pairingId, mindId),
+    notePromptContext: (pairingId, mindId) => agents.notePromptContext(pairingId, mindId),
     draftTarget: (pairingId, mindId, front, version) =>
       agents.draftTarget(pairingId, mindId, front, version),
     consented: (pairing) => hostedConsent(pairing, HOSTED_FLOW_SENDS),

@@ -81,6 +81,9 @@ import {
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
   type ProposalAttribute,
+  QUESTION_BLOCK,
+  TABLE_OF_CONTENTS_NODE,
+  WORD_BLOCK_NODE,
 } from "../api";
 import {
   escapeNames,
@@ -949,6 +952,7 @@ export function namedNote(
           `${paragraph.blockId}\u0000${paragraph.yours ?? paragraph.held ?? ""}\u0000${paragraph.users ?? ""}\u0000${paragraph.text}\u0000${paragraph.content ?? ""}`,
       ),
       ...tabs.map((tab) => `${NOTE_TAB_NODE}\u0000${tab.at}\u0000${tab.text}`),
+      ...unnamedBlockFingerprints(blocks),
     ].join("\u0001"),
   );
   const labels = [words.waiting, words.busy, options.users?.wrote, options.users?.changed].filter(
@@ -1235,6 +1239,18 @@ function settledIn(
           `${path}/${child.nodeName}:${proposalOf(child)}#${typeof id === "string" ? id : ""}`,
           wholeBlockContent(child),
         );
+      } else if (child.nodeName === QUESTION_BLOCK) {
+        const id = child.getAttribute(BLOCK_ID_ATTRIBUTE);
+        parts.push(
+          `${path}/${child.nodeName}:${proposalOf(child)}#${typeof id === "string" ? id : ""}`,
+          codeTextOf(child),
+        );
+      } else if (UNNAMED_CONTENT_BLOCKS.has(child.nodeName)) {
+        const id = child.getAttribute(BLOCK_ID_ATTRIBUTE);
+        parts.push(
+          `${path}/${child.nodeName}:${proposalOf(child)}#${typeof id === "string" ? id : ""}`,
+          wholeBlockContent(child),
+        );
       } else if (child.nodeName === NOTE_TAB_NODE) {
         const title = child.getAttribute(NOTE_TAB_TITLE_ATTRIBUTE);
         parts.push(
@@ -1408,6 +1424,48 @@ function topOf(element: Y.XmlElement, tops: ReadonlyMap<unknown, number>): numbe
 }
 
 const NON_PROSE_BLOCKS: ReadonlySet<string> = new Set(["codeBlock", "blockMath", "horizontalRule"]);
+const UNNAMED_CONTENT_BLOCKS: ReadonlySet<string> = new Set([
+  TABLE_OF_CONTENTS_NODE,
+  WORD_BLOCK_NODE,
+]);
+
+/**
+ * Fingerprints Blocks that `namedBlocks` does not name (such as Questions), so inserting, editing,
+ * or removing one always changes `namedNote.version`.
+ */
+function unnamedBlockFingerprints(blocks: Y.XmlFragment): string[] {
+  const out: string[] = [];
+  const visit = (node: Y.XmlFragment | Y.XmlElement, path: string) => {
+    for (const child of node.toArray()) {
+      if (!(child instanceof Y.XmlElement)) continue;
+      if (child.nodeName === QUESTION_BLOCK) {
+        const id = child.getAttribute(BLOCK_ID_ATTRIBUTE);
+        out.push(
+          `${path}/${QUESTION_BLOCK}#${typeof id === "string" ? id : ""}\u0000${codeTextOf(child)}`,
+        );
+        continue;
+      }
+      if (UNNAMED_CONTENT_BLOCKS.has(child.nodeName)) {
+        const id = child.getAttribute(BLOCK_ID_ATTRIBUTE);
+        out.push(
+          `${path}/${child.nodeName}#${typeof id === "string" ? id : ""}\u0000${wholeBlockContent(child)}`,
+        );
+        continue;
+      }
+      if (
+        !TEXT_BLOCKS.has(child.nodeName) &&
+        child.nodeName !== PICTURE_NODE &&
+        child.nodeName !== CHART_NODE &&
+        !NON_PROSE_BLOCKS.has(child.nodeName) &&
+        child.nodeName !== NOTE_TAB_NODE
+      ) {
+        visit(child, `${path}/${child.nodeName}`);
+      }
+    }
+  };
+  visit(blocks, "");
+  return out;
+}
 const EMPTY_WRAPPERS: ReadonlySet<string> = new Set([
   "listItem",
   "taskItem",

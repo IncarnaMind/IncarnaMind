@@ -10,6 +10,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OwnAiEnd, OwnAiFailure } from "../core/adapters";
+import { NOTE_CONVERSATION_SERVERS } from "../core/agents/clients";
 import { AGENT_TOKEN_ENV } from "../shared/agentSocket";
 import {
   type AcpConversationRun,
@@ -44,7 +45,7 @@ import {
 } from "./opencodeAsks";
 import { createOpenCodeHelpers } from "./opencodeHelpers";
 
-const SERVER = "incarnamind_note";
+const SERVER = NOTE_CONVERSATION_SERVERS.opencode;
 const RUN_FOLDER_PREFIX = "incarnamind-opencode-";
 const RUN_MARK = ".incarnamind-opencode-run";
 

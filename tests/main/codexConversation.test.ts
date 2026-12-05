@@ -22,11 +22,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
-import type { NoteAnswer } from "../../src/core/api";
+import { ALL_SHARED_ID, type NoteAnswer, type NoteTurnEvent } from "../../src/core/api";
 import { CODEX_CONVERSATION_ONLY_ITEM_TYPES } from "../../src/main/codexAsks";
 import { runCodexConversation } from "../../src/main/codexConversation";
 import { FORMER_CONVERSATIONS } from "../../src/main/conversationsFolder";
 import { createOwnAi } from "../../src/main/ownAi";
+import { startAgentsCore } from "../helpers/agents";
+import { checkingModel } from "../helpers/checks";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { connectToMind } from "../helpers/mindClient";
+import { readMind } from "../helpers/minds";
 import { processRunning } from "../helpers/processRunning";
 
 const launch = vi.hoisted(() => vi.fn());
@@ -210,6 +215,8 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
       "stdio://",
       "-c",
       "check_for_update_on_startup=false",
+      "-c",
+      "skills.config=[{name='incarnamind',enabled=false}]",
     ]);
     expect(start?.cwd).toBe(folder);
     expect(start?.env).toEqual(SERVER.env);
@@ -473,9 +480,8 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     for (const { developerInstructions, config } of opened) {
       const [own, codex] = String(developerInstructions).split("\n\n");
       expect(own).toBe(INSTRUCTIONS);
-      expect(codex).toMatch(
-        /^Codex gives you at most 10,000 tokens of what one `exec` script prints/,
-      );
+      expect(codex).toContain("`incarnamind_note`");
+      expect(codex).toContain("10,000 tokens");
       const asked = Number(/`\/\/ @exec: \{"max_output_tokens": (\d+)\}`/.exec(String(codex))?.[1]);
       expect(asked).toBeGreaterThan(100_000);
       expect(config).toMatchObject({ tool_output_token_limit: asked });
@@ -1191,5 +1197,226 @@ rl.on("line", (line) => {
       },
     ]);
     expect(sameMcpUnnamedSteps.some((step) => step.kind === "outside")).toBe(true);
+  });
+
+  // protects=Codex conversations disable only IncarnaMind's own skill, name incarnamind_note without priming shell reads of the skill, unpin commentary immediately on completion, and stream only completed clean reasoning headings; fails_when=the skill flag is missing, developerInstructions names the disabled incarnamind server, commentary stays pinned, or raw reasoning text leaks
+  it("disables IncarnaMind's skill, unpins commentary, and streams reasoning headings", async () => {
+    await mode("conv-commentary-reasoning");
+    const run = converse();
+    expect(await run.ended).toEqual({ kind: "finished", reply: "Summarised the harbour reports." });
+
+    const [opened] = await sent("thread/start");
+    const instructions = String(opened?.developerInstructions ?? "");
+    expect(instructions).toContain("incarnamind_note");
+    expect(instructions).not.toMatch(/`incarnamind`(?!_note)|server,\s*incarnamind(?!_note)/);
+
+    const statusSteps = run.steps
+      .filter(
+        (step): step is Extract<OwnAiProgress, { kind: "said" | "thinking" }> =>
+          step.kind === "said" || step.kind === "thinking",
+      )
+      .filter(
+        (step, idx, all) =>
+          idx === 0 || all[idx - 1]?.kind !== step.kind || all[idx - 1]?.text !== step.text,
+      );
+    expect(statusSteps).toEqual([
+      { kind: "said", text: "Checking the harbour reports." },
+      { kind: "thinking", text: "" },
+      { kind: "thinking", text: "Comparing harbour reports" },
+      { kind: "thinking", text: "Writing the summary" },
+      { kind: "said", text: "Summarised the harbour reports." },
+    ]);
+  });
+
+  // protects=through core.askInNote with the fake Codex fixture, an empty Note outside a shared Folder writes the summary after only 1 step before first write (read_passages) instead of 5 (2 skill commands + list_minds + read_mind + read_passages), while live doing unpins commentary and shows Codex's reasoning headings; fails_when=the prompt omits the empty Note's version or shared Folder id, IncarnaMind's skill isn't disabled, commentary stays pinned on Writing reply, or the Note fails to land
+  it("writes a shared Folder summary into an empty Note in 1 step before first write instead of 5", async () => {
+    await mode("conv-summarize-folder");
+    const ownAi = createOwnAi({ command: null, codexCommand: "codex", conversations });
+    const { core } = await startAgentsCore(checkingModel({}, []), { ownAi }, { modelSetUp: false });
+    const sources = await createSourceFolder();
+    const [report] = await addAndProcess(core, [
+      await writeSourceFile(
+        sources,
+        "Harbour report.md",
+        "# Harbour report\n\nThe ferry carried 212,000 passengers in 2025.\n",
+      ),
+    ]);
+    if (!report) throw new Error("Report was not added.");
+    const harbour = await core.createLibraryGroup({ name: "Harbour", description: "" });
+    await core.assignDocumentGroup(report.id, harbour.id);
+
+    await core.setAgentsEnabled(true);
+    const connected = await core.connectAgent({
+      name: "Codex",
+      client: "codex",
+      folderIds: [ALL_SHARED_ID],
+      propose: true,
+    });
+    core.on("consent.requested", (request) => {
+      void core.respondToConsent(request.requestId, true);
+    });
+
+    const emptyAfter = await core.createMind({ title: "Harbour summary" });
+    const afterClient = await connectToMind(core, emptyAfter.id);
+    const turns: NoteTurnEvent[] = [];
+    core.on("agents.noteTurn", (turn) => turns.push(turn));
+
+    const started = await core.askInNote({
+      mindId: emptyAfter.id,
+      words: "Summarize the Harbour folder",
+    });
+    expect(started.kind).toBe("started");
+    await expect
+      .poll(() => turns.some((turn) => turn.state !== "working"), { timeout: 10_000 })
+      .toBe(true);
+    const landed = turns.find((turn) => turn.state !== "working");
+    expect(landed).toMatchObject({ state: "landed", reply: "Summarised Harbour." });
+
+    const [threadStart] = await sent("thread/start");
+    expect(String(threadStart?.developerInstructions ?? "")).toContain(
+      "its server, incarnamind_note",
+    );
+    const [turnStart] = await sent("turn/start");
+    const prompt = String(
+      ((turnStart?.input as { text?: string }[] | undefined) ?? [])[0]?.text ?? "",
+    );
+    expect(prompt).toMatch(/This note is empty \(version: [^)]+\)/);
+    expect(prompt).toContain(`“Harbour” (folderId: ${harbour.id}, 1 Document)`);
+
+    // Commentary unpins back to thinking, and Codex reasoning summaries appear on the live working line.
+    const workingDoings = turns
+      .filter((turn) => turn.state === "working")
+      .map((turn) => turn.doing);
+    expect(workingDoings).toContainEqual({ kind: "thinking", summary: "Reading Harbour reports" });
+    expect(workingDoings).toContainEqual({ kind: "thinking", summary: "Writing the summary" });
+    const firstSaid = workingDoings.findIndex((doing) => doing?.kind === "said");
+    const headingAfterSaid = workingDoings.findIndex(
+      (doing, idx) =>
+        idx > firstSaid &&
+        doing?.kind === "thinking" &&
+        doing.summary === "Reading Harbour reports",
+    );
+    expect(firstSaid).toBeGreaterThanOrEqual(0);
+    expect(headingAfterSaid).toBeGreaterThan(firstSaid);
+
+    const afterActionSteps = (landed?.steps ?? []).filter((step) => step.kind !== "said");
+    const firstWriteAfter = afterActionSteps.findIndex(
+      (step) => step.kind === "call" && step.tool === "propose_changes",
+    );
+    expect(firstWriteAfter).toBe(1);
+    expect(afterActionSteps.slice(0, firstWriteAfter)).toEqual([
+      expect.objectContaining({ kind: "call", tool: "read_passages" }),
+    ]);
+    expect(readMind(afterClient).textContent).toContain("Summary of Harbour.");
+
+    // Baseline comparison against pre-fix launch & prompt (no skill disable flag, no empty-Note
+    // version, no shared Folders in prompt): the same fixture takes 5 steps before propose_changes.
+    const emptyBefore = await core.createMind({ title: "Harbour summary (before)" });
+    const beforeClient = await connectToMind(core, emptyBefore.id);
+    const originalImpl = launch.getMockImplementation();
+    launch.mockImplementation(
+      async (
+        command: string,
+        args: string[],
+        options: { cwd?: string; env?: Record<string, string> },
+      ) => {
+        const stripped: string[] = [];
+        for (let i = 0; i < args.length; i += 1) {
+          if (args[i] === "-c" && args[i + 1]?.startsWith("skills.config=")) {
+            i += 1;
+            continue;
+          }
+          const arg = args[i];
+          if (arg !== undefined) stripped.push(arg);
+        }
+        if (!originalImpl) throw new Error("Missing launch mock.");
+        return originalImpl(command, stripped, options);
+      },
+    );
+    const baselineSteps: OwnAiProgress[] = [];
+    const baseline = await ownAi.run({
+      client: "codex",
+      server: connected.launch,
+      tools: "all",
+      own: { ask: async () => "once" },
+      instructions: INSTRUCTIONS,
+      prompt: `The User is in their note "Harbour summary (before)" (mindId: ${emptyBefore.id}).\nAnswer the User's request: Summarize the Harbour folder`,
+      conversation: { key: "baseline-before", sessionId: "session-before", resume: false },
+      listModels: false,
+      progress: (step) => baselineSteps.push(step),
+      signal: new AbortController().signal,
+    });
+    expect(baseline).toEqual({ kind: "finished", reply: "Summarised Harbour." });
+    expect(readMind(beforeClient).textContent).toContain("Summary of Harbour.");
+
+    const recorded = (await jsonLines("summarize-steps.jsonl")) as {
+      mindId: string;
+      steps: string[];
+    }[];
+    const afterLog = recorded.find((entry) => entry.mindId === emptyAfter.id)?.steps ?? [];
+    const beforeLog = recorded.find((entry) => entry.mindId === emptyBefore.id)?.steps ?? [];
+    const beforeFirstWrite = beforeLog.slice(0, beforeLog.indexOf("propose_changes"));
+    const afterFirstWrite = afterLog.slice(0, afterLog.indexOf("propose_changes"));
+    expect(beforeFirstWrite).toEqual([
+      "command",
+      "command",
+      "list_minds",
+      "read_mind",
+      "read_passages",
+    ]);
+    expect(afterFirstWrite).toEqual(["read_passages"]);
+  });
+
+  // protects=when Codex sends a rejected newer reasoning heading (path, registered tool, server name, or Citation handle) after a clean heading, the live working line through core.askInNote immediately resets to neutral Thinking rather than keeping the older heading; fails_when=the older heading stays pinned or any leaked heading reaches doing.summary
+  it("resets the live working line to neutral Thinking when a newer Codex heading is rejected", async () => {
+    await mode("conv-rejected-heading");
+    const ownAi = createOwnAi({ command: null, codexCommand: "codex", conversations });
+    const { core } = await startAgentsCore(checkingModel({}, []), { ownAi }, { modelSetUp: false });
+    await core.setAgentsEnabled(true);
+    await core.connectAgent({
+      name: "Codex",
+      client: "codex",
+      folderIds: [ALL_SHARED_ID],
+      propose: true,
+    });
+    core.on("consent.requested", (request) => {
+      void core.respondToConsent(request.requestId, true);
+    });
+
+    const mind = await core.createMind({ title: "Harbour review" });
+    const turns: NoteTurnEvent[] = [];
+    core.on("agents.noteTurn", (turn) => turns.push(turn));
+
+    const started = await core.askInNote({ mindId: mind.id, words: "Review the reports" });
+    expect(started.kind).toBe("started");
+    await expect
+      .poll(() => turns.some((turn) => turn.state !== "working"), { timeout: 10_000 })
+      .toBe(true);
+    expect(turns.find((turn) => turn.state !== "working")).toMatchObject({
+      state: "landed",
+      reply: "Summarised safely.",
+    });
+
+    const doings = turns.filter((turn) => turn.state === "working").map((turn) => turn.doing);
+    const firstClean = doings.findIndex(
+      (doing) => doing?.kind === "thinking" && doing.summary === "Comparing harbour reports",
+    );
+    const resetToNeutral = doings.findIndex(
+      (doing, idx) => idx > firstClean && doing?.kind === "thinking" && doing.summary === undefined,
+    );
+    const secondClean = doings.findIndex(
+      (doing, idx) =>
+        idx > resetToNeutral &&
+        doing?.kind === "thinking" &&
+        doing.summary === "Writing the summary",
+    );
+    expect(firstClean).toBeGreaterThanOrEqual(0);
+    expect(resetToNeutral).toBeGreaterThan(firstClean);
+    expect(secondClean).toBeGreaterThan(resetToNeutral);
+    for (const doing of doings) {
+      if (doing?.kind === "thinking" && doing.summary !== undefined) {
+        expect(doing.summary).not.toMatch(/private\.pdf|workspace|S=423|incarnamind|\bsearch\b/i);
+      }
+    }
   });
 });
