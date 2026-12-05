@@ -180,6 +180,7 @@ import { reviewItemsIn } from "../editor/theirChanges";
 import { TitleLine } from "../editor/titleLine";
 import { SmartTypography } from "../editor/typography";
 import { UncheckedFigures } from "../editor/uncheckedFigures";
+import { UndoBoundaries } from "../editor/undoBoundaries";
 import type { EditWithAiField } from "../editor/useEditField";
 import { useMenuEditLine } from "../editor/useMenuEditLine";
 import { useVerification } from "../editor/VerifyLine";
@@ -929,6 +930,7 @@ function MindEditorView({
         }),
         Focus.configure({ className: "has-focus", mode: "shallowest" }),
         TitleLine,
+        UndoBoundaries,
         WordPaste,
         SmartTypography,
         SlashMenu.configure({

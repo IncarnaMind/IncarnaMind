@@ -109,7 +109,9 @@ function footnoteTextExtensions(citationView: NodeViewRenderer | null, keys: Key
     Highlight,
     Citation.configure({ view: citationView }),
     WordAtom.configure({ view: wordAtomView }),
-    UndoBoundaries,
+    UndoBoundaries.configure({
+      target: () => (keys.mind && !keys.mind.isDestroyed ? keys.mind.state : null),
+    }),
     FootnoteTextKeys.configure(keys),
   ];
 }

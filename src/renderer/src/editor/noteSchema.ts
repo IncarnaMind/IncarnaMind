@@ -60,7 +60,6 @@ import { Picture } from "./pictureSchema";
 import { ProposalAttributes, ProposalDelete, ProposalInsert } from "./proposalSchema";
 import { Answer, MindDocument, Question, QuestionContextFlag } from "./questionSchema";
 import { TableOfContents } from "./tableOfContents";
-import { UndoBoundaries } from "./undoBoundaries";
 import {
   InlineImage,
   WordAtom,
@@ -290,6 +289,5 @@ export function noteExtensions({
       types: [...BLOCK_TYPES, FOOTNOTE_NODE, CALCULATED_FIGURE_NODE, ANALYSIS_TABLE_NODE],
     }),
     CopiedBlocks.configure({ types: BLOCK_TYPES }),
-    UndoBoundaries,
   ];
 }

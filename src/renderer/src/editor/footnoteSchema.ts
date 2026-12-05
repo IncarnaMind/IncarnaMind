@@ -5,6 +5,7 @@ import {
   mergeAttributes,
   Node,
   type NodeViewRenderer,
+  type Range,
 } from "@tiptap/core";
 import type { Node as ProseMirrorNode, ResolvedPos } from "@tiptap/pm/model";
 import {
@@ -25,6 +26,7 @@ import {
 import { citationReference } from "../../../shared/citations";
 import { noteCopies } from "./noteCopies";
 import { asOwnUndoStep } from "./selectionCommands";
+import { markUndoBoundary } from "./undoBoundaries";
 
 /**
  * What a footnote's text holds: text with its marks, line breaks, Citations,
@@ -197,22 +199,29 @@ function selectedFootnote(state: EditorState): string | null {
  * it to be written; with a footnote selected, opens that one. Returns its ID,
  * or null if there is no place for one here.
  */
-export function insertFootnote(editor: Editor): string | null {
-  const selected = selectedFootnote(editor.state);
-  if (selected) {
-    openFootnote(editor, selected);
-    return selected;
+export function insertFootnote(editor: Editor, replace?: Range): string | null {
+  if (!replace) {
+    const selected = selectedFootnote(editor.state);
+    if (selected) {
+      openFootnote(editor, selected);
+      return selected;
+    }
   }
-  const at = footnotePlace(editor.state);
   const type = editor.schema.nodes[FOOTNOTE_NODE];
-  if (at === null || !type) return null;
+  if (!type) return null;
+  const from = replace ? replace.from : footnotePlace(editor.state);
+  const to = replace ? replace.to : from;
+  if (from === null || to === null) return null;
+  if (replace && !canHoldFootnote(editor.state.doc.resolve(from))) return null;
   const id = crypto.randomUUID();
   const footnote = type.create({ [BLOCK_ID_ATTRIBUTE]: id });
   const inserted = asOwnUndoStep(editor, () =>
     editor.commands.command(({ tr }) => {
-      tr.insert(at, footnote);
+      if (from === to) tr.insert(from, footnote);
+      else tr.replaceWith(from, to, footnote);
       // The cursor goes on after the marker, where the writing goes on once the footnote is written.
-      tr.setSelection(TextSelection.create(tr.doc, at + footnote.nodeSize));
+      tr.setSelection(TextSelection.create(tr.doc, from + footnote.nodeSize));
+      markUndoBoundary(tr);
       return true;
     }),
   );

@@ -4,12 +4,15 @@ import { Editor, type Extensions } from "@tiptap/core";
 import Collaboration from "@tiptap/extension-collaboration";
 import { Selection, TextSelection } from "@tiptap/pm/state";
 import { DOMParser } from "linkedom";
+import { act, createElement as reactElement } from "react";
+import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import * as Y from "yjs";
 import { createElement } from "../../src/core/answers/blocks";
 import {
   ANSWER_BLOCK,
   BLOCK_ID_ATTRIBUTE,
+  FOOTNOTE_NODE,
   MIND_CONTENT_FIELD,
   MIND_FIGURE_RUNS_FIELD,
   PICTURE_NODE,
@@ -20,12 +23,15 @@ import {
   contextFlag,
   setContextFlag,
 } from "../../src/renderer/src/editor/blockCommands";
+import { CitationNumbers } from "../../src/renderer/src/editor/citationNumbers";
 import { CopyCitations } from "../../src/renderer/src/editor/copyCitations";
 import { wordFootnoteHtml } from "../../src/renderer/src/editor/copyNotes";
 import { FigureEvidence } from "../../src/renderer/src/editor/figureEvidence";
+import { findFootnote, footnoteText } from "../../src/renderer/src/editor/footnoteSchema";
 import { insertBlock } from "../../src/renderer/src/editor/insertBlock";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { Pictures } from "../../src/renderer/src/editor/pictures";
+import { noteSlashItems } from "../../src/renderer/src/editor/slashItems";
 import { emptyTable, TableKeys } from "../../src/renderer/src/editor/tableCommands";
 import { TitleLine } from "../../src/renderer/src/editor/titleLine";
 import { UndoBoundaries } from "../../src/renderer/src/editor/undoBoundaries";
@@ -66,6 +72,10 @@ vi.mock("../../src/renderer/src/pictureFile", () => ({
 
 beforeEach(() => {
   installDom();
+  Object.defineProperty(document, "getSelection", {
+    configurable: true,
+    value: () => ({ isCollapsed: true, rangeCount: 0, focusNode: null, anchorNode: null }),
+  });
   vi.stubGlobal("DOMParser", DOMParser);
   preparePictureMock.mockReset();
   preparePictureMock.mockResolvedValue({
@@ -91,6 +101,7 @@ function createNoteEditor(
       Pictures,
       Collaboration.configure({ document: doc, field: MIND_CONTENT_FIELD }),
       TitleLine,
+      UndoBoundaries,
       WordPaste,
       BlockCommands,
       TableKeys,
@@ -190,18 +201,15 @@ describe("paste, drop and image paste stand as their own Undo steps", () => {
       expect(editor.state.doc.firstChild?.type.name).toBe("bulletList");
       expect(editor.getText()).toContain(typed);
 
-      // Paste immediately (within Yjs UndoManager's 500 ms captureTimeout).
       pasteClipboard(editor, { html, text: pastedNeedle });
       expect(editor.getText()).toContain(pastedNeedle);
       expect(editor.getText()).toContain(typed);
 
-      // One Undo removes only the paste; the typed list item remains.
       expect(editor.commands.undo()).toBe(true);
       expect(editor.getText()).not.toContain(pastedNeedle);
       expect(editor.getText()).toContain(typed);
       expect(editor.state.doc.firstChild?.type.name).toBe("bulletList");
 
-      // Redo brings the pasted HTML back.
       expect(editor.commands.redo()).toBe(true);
       expect(editor.getText()).toContain(pastedNeedle);
       expect(editor.getText()).toContain(typed);
@@ -323,7 +331,6 @@ describe("paste, drop and image paste stand as their own Undo steps", () => {
     await vi.waitFor(() => expect(pictureCount(editor)).toBe(1));
     expect(editor.getText()).toContain("Harbour survey notes");
 
-    // Typing immediately after the image lands stays separate from the image step.
     editor.view.dispatch(editor.state.tr.setSelection(Selection.atEnd(editor.state.doc)));
     typeText(editor, "Caption line");
     expect(editor.getText()).toContain("Caption line");
@@ -349,14 +356,12 @@ describe("paste, drop and image paste stand as their own Undo steps", () => {
 
     const png = new File([new Uint8Array([137, 80, 78, 71])], "map.png", { type: "image/png" });
     pasteClipboard(editor, { files: [png] });
-    // Typed synchronously before the image finishes preparing: must stay one typing step.
     typeText(editor, "Early.");
     expect(editor.getText()).toBe("Early.");
 
     pending.resolve({ picture: { src: PIXEL, width: 120, height: 80 } });
     await vi.waitFor(() => expect(pictureCount(editor)).toBe(1));
 
-    // First Undo removes only the picture; second removes all of "Early." in one step.
     expect(editor.commands.undo()).toBe(true);
     expect(pictureCount(editor)).toBe(0);
     expect(editor.getText()).toBe("Early.");
@@ -454,6 +459,7 @@ describe("paste, drop and image paste stand as their own Undo steps", () => {
         ...noteExtensions(),
         Collaboration.configure({ document: targetDoc, field: MIND_CONTENT_FIELD }),
         FigureEvidence.configure({ doc: targetDoc }),
+        UndoBoundaries,
       ],
     });
     target.view.updateState(target.state.reconfigure({ plugins: target.extensionManager.plugins }));
@@ -627,18 +633,15 @@ describe("paste, drop and image paste stand as their own Undo steps", () => {
     expect(editor.getText()).toContain("Crossing");
     expect(editor.getText()).toContain("Riders");
 
-    // 1st Undo removes only "Riders"; "Crossing", table, sentence and title stay.
     expect(editor.commands.undo()).toBe(true);
     expect(editor.getText()).not.toContain("Riders");
     expect(editor.getText()).toContain("Crossing");
     expect(editor.getText()).toContain("The north quay holds 42 boats");
     expect(editor.getText()).toContain("十月渡轮运行简报");
 
-    // Redo restores "Riders".
     expect(editor.commands.redo()).toBe(true);
     expect(editor.getText()).toContain("Riders");
 
-    // Stepping back with Undo: Riders -> Crossing -> table -> earlier text stays intact.
     expect(editor.commands.undo()).toBe(true);
     expect(editor.getText()).not.toContain("Riders");
     expect(editor.getText()).toContain("Crossing");
@@ -690,7 +693,6 @@ describe("paste, drop and image paste stand as their own Undo steps", () => {
       );
     };
 
-    // Walk to the 9th (last) cell of the 3x3 table, type "Last", Tab to add a 4th row, type "New".
     for (let i = 0; i < 8; i++) pressTab();
     typeText(editor, "Last");
     pressTab();
@@ -708,18 +710,15 @@ describe("paste, drop and image paste stand as their own Undo steps", () => {
     expect(editor.getText()).toContain("Last");
     expect(editor.getText()).toContain("New");
 
-    // 1st Undo removes "New", keeping the 4th row and "Last".
     expect(editor.commands.undo()).toBe(true);
     expect(editor.getText()).not.toContain("New");
     expect(rowCount()).toBe(4);
     expect(editor.getText()).toContain("Last");
 
-    // 2nd Undo removes the added 4th row, keeping "Last".
     expect(editor.commands.undo()).toBe(true);
     expect(rowCount()).toBe(3);
     expect(editor.getText()).toContain("Last");
 
-    // 3rd Undo removes "Last".
     expect(editor.commands.undo()).toBe(true);
     expect(editor.getText()).not.toContain("Last");
   });
@@ -732,14 +731,11 @@ describe("paste, drop and image paste stand as their own Undo steps", () => {
     editor.commands.setTextSelection(6);
     typeText(editor, " edit");
 
-    // Moving the selection to the second paragraph ends the first typing step.
     editor.commands.setTextSelection(editor.state.doc.content.size - 1);
     typeText(editor, " edit");
     expect(editor.getText()).toContain("First edit");
     expect(editor.getText()).toContain("Second edit");
 
-    // A block-formatting shortcut (Mod+Alt+2 -> Heading 2) without moving the cursor stands
-    // apart from both the typing right before it and the typing right after it.
     const mac = typeof navigator !== "undefined" && /Mac|iP(hone|[oa]d)/.test(navigator.platform);
     const headingEvent = {
       type: "keydown",
@@ -760,24 +756,228 @@ describe("paste, drop and image paste stand as their own Undo steps", () => {
     typeText(editor, " more");
     expect(editor.getText()).toContain("Second edit more");
 
-    // Undo 1 removes " more"; the heading stays.
     expect(editor.commands.undo()).toBe(true);
     expect(editor.getText()).not.toContain(" more");
     expect(editor.isActive("heading", { level: 2 })).toBe(true);
 
-    // Undo 2 reverts Heading 2 back to a paragraph; "Second edit" stays.
     expect(editor.commands.undo()).toBe(true);
     expect(editor.isActive("heading")).toBe(false);
     expect(editor.getText()).toContain("Second edit");
 
-    // Undo 3 removes " edit" in paragraph 2; "First edit" stays.
     expect(editor.commands.undo()).toBe(true);
     expect(editor.getText()).not.toContain("Second edit");
     expect(editor.getText()).toContain("First edit");
 
-    // Undo 4 removes " edit" in paragraph 1.
     expect(editor.commands.undo()).toBe(true);
     expect(editor.getText()).not.toContain("First edit");
     expect(editor.getText()).toContain("First");
+  });
+
+  test("a pinyin composition paused past 500 ms stays one Undo step from compositionstart to compositionend", async () => {
+    const { editor } = createNoteEditor();
+    editor.commands.setTextSelection(1);
+
+    editor.view.dom.dispatchEvent(new window.Event("compositionstart", { bubbles: true }));
+    editor.view.dispatch(editor.state.tr.insertText("chao", 1, 1).setMeta("composition", 1));
+    expect(editor.getText()).toBe("chao");
+
+    await new Promise((resolve) => setTimeout(resolve, 650));
+
+    editor.view.dispatch(editor.state.tr.insertText("chaoxi", 1, 5).setMeta("composition", 1));
+    editor.view.dispatch(editor.state.tr.insertText("潮汐", 1, 7).setMeta("composition", 1));
+    editor.view.dom.dispatchEvent(new window.Event("compositionend", { bubbles: true }));
+    expect(editor.getText()).toBe("潮汐");
+
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getText()).toBe("");
+
+    expect(editor.commands.redo()).toBe(true);
+    expect(editor.getText()).toBe("潮汐");
+  });
+
+  test("a fast keyboard cut arriving as native deleteByCut without uiEvent undoes only the cut", () => {
+    const { editor } = createNoteEditor();
+    editor.commands.setTextSelection(1);
+
+    typeText(editor, "Draft");
+    expect(editor.getText()).toBe("Draft");
+
+    const beforeInput = new window.Event("beforeinput", { bubbles: true, cancelable: true });
+    Object.defineProperty(beforeInput, "inputType", { value: "deleteByCut" });
+    editor.view.dom.dispatchEvent(beforeInput);
+    // Chromium's native deleteByCut reaches ProseMirror via DOMObserver with no uiEvent.
+    editor.view.dispatch(editor.state.tr.delete(5, 6));
+    expect(editor.getText()).toBe("Draf");
+
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getText()).toBe("Draft");
+
+    expect(editor.commands.redo()).toBe(true);
+    expect(editor.getText()).toBe("Draf");
+  });
+
+  test("toggling bold at a collapsed caret separates the newly styled typing into its own Undo step", () => {
+    const { editor } = createNoteEditor();
+    editor.commands.setTextSelection(1);
+
+    typeText(editor, "Plain ");
+    const mac = typeof navigator !== "undefined" && /Mac|iP(hone|[oa]d)/.test(navigator.platform);
+    const boldEvent = {
+      type: "keydown",
+      key: "b",
+      keyCode: 66,
+      ctrlKey: !mac,
+      metaKey: mac,
+      shiftKey: false,
+      altKey: false,
+      isComposing: false,
+      preventDefault() {},
+      getModifierState: () => false,
+    };
+    editor.state.plugins.some((plugin) =>
+      plugin.props.handleKeyDown?.call(plugin, editor.view, boldEvent as never),
+    );
+    typeText(editor, "bold");
+    expect(editor.getText()).toBe("Plain bold");
+
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getText()).toBe("Plain ");
+
+    expect(editor.commands.redo()).toBe(true);
+    expect(editor.getText()).toBe("Plain bold");
+  });
+
+  test("moving the cursor inside a Footnote editor separates typing into distinct Note Undo steps", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const { FootnoteText } = await import("../../src/renderer/src/editor/FootnoteText");
+    const { editor } = createNoteEditor(
+      [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "Tides" },
+            {
+              type: FOOTNOTE_NODE,
+              attrs: { [BLOCK_ID_ATTRIBUTE]: "fn-1" },
+              content: [{ type: "text", text: "Moon tide" }],
+            },
+          ],
+        },
+      ],
+      [CitationNumbers],
+    );
+    const readFootnote = () => {
+      const found = findFootnote(editor.state.doc, "fn-1");
+      if (!found) throw new Error("Footnote fn-1 missing.");
+      return footnoteText(found.node);
+    };
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    onTestFinished(async () => {
+      await act(async () => {
+        root.unmount();
+      });
+      host.remove();
+    });
+
+    await act(async () => {
+      root.render(
+        reactElement(FootnoteText, {
+          mind: editor,
+          id: "fn-1",
+          label: "Footnote 1",
+          placeholder: "Write footnote",
+          variant: "popover",
+          citationView: null,
+          onLeave: () => undefined,
+        }),
+      );
+    });
+
+    const box = host.querySelector('[data-testid="footnote-text"]') as
+      | (HTMLElement & { editor?: Editor })
+      | null;
+    const fnEditor = box?.editor;
+    if (!fnEditor) throw new Error("FootnoteText editor did not mount.");
+
+    await act(async () => {
+      fnEditor.commands.setTextSelection(fnEditor.state.doc.content.size);
+      typeText(fnEditor, "s");
+    });
+    expect(readFootnote()).toBe("Moon tides");
+
+    await act(async () => {
+      fnEditor.commands.setTextSelection(fnEditor.state.doc.content.size - 1);
+      typeText(fnEditor, "!");
+    });
+    expect(readFootnote()).toBe("Moon tide!s");
+
+    await act(async () => {
+      expect(editor.commands.undo()).toBe(true);
+    });
+    expect(readFootnote()).toBe("Moon tides");
+
+    await act(async () => {
+      expect(editor.commands.undo()).toBe(true);
+    });
+    expect(readFootnote()).toBe("Moon tide");
+
+    await act(async () => {
+      fnEditor.commands.setTextSelection(fnEditor.state.doc.content.size);
+      typeText(fnEditor, "s");
+      const leftEvent = {
+        type: "keydown",
+        key: "ArrowLeft",
+        keyCode: 37,
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey: false,
+        altKey: false,
+        isComposing: false,
+        preventDefault() {},
+        getModifierState: () => false,
+      };
+      fnEditor.state.plugins.some((plugin) =>
+        plugin.props.handleKeyDown?.call(plugin, fnEditor.view, leftEvent as never),
+      );
+      const pos = fnEditor.state.doc.content.size - 1;
+      fnEditor.view.dispatch(fnEditor.state.tr.insertText("!", pos, pos));
+    });
+    expect(readFootnote()).toBe("Moon tide!s");
+
+    await act(async () => {
+      expect(editor.commands.undo()).toBe(true);
+    });
+    expect(readFootnote()).toBe("Moon tides");
+  });
+
+  test("/footnote deletes its query and inserts the footnote marker in one Undo step", () => {
+    const { editor } = createNoteEditor();
+    editor.commands.setTextSelection(1);
+
+    typeText(editor, "Body ");
+    const slashStart = editor.state.selection.from;
+    typeText(editor, "/footnote");
+    const slashEnd = editor.state.selection.to;
+
+    const footnoteItem = noteSlashItems.find((item) => item.id === "footnote");
+    if (!footnoteItem) throw new Error("Missing /footnote slash item.");
+    footnoteItem.run(editor, { from: slashStart, to: slashEnd });
+
+    const countFootnotes = () => {
+      let count = 0;
+      editor.state.doc.descendants((node) => {
+        if (node.type.name === FOOTNOTE_NODE) count++;
+        return true;
+      });
+      return count;
+    };
+    expect(countFootnotes()).toBe(1);
+    expect(editor.getText()).not.toContain("/footnote");
+
+    expect(editor.commands.undo()).toBe(true);
+    expect(countFootnotes()).toBe(0);
+    expect(editor.getText()).toBe("Body /footnote");
   });
 });

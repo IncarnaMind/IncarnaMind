@@ -4,6 +4,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { gradientPng } from "../tests/helpers/png";
 import {
   afterEditorFocus,
+  clickEndOf,
   createDataFolder,
   dismissChatSetup,
   frontMind,
@@ -139,22 +140,18 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.keyboard.type(`- ${copy.item}`);
       await expect(editor.locator("ul > li")).toContainText(copy.item);
 
-      // Paste Word HTML immediately after typing (within Yjs UndoManager's 500 ms capture window).
       await pasteHtml(window, report, "Field Report: Northern Estuary");
       await expect(editor).toContainText(copy.pastedNeedle);
       await expect(editor).toContainText(copy.item);
 
-      // One Undo removes only the pasted Word HTML; the typed bullet item stays.
       await window.keyboard.press("ControlOrMeta+z");
       await expect(editor).not.toContainText(copy.pastedNeedle);
       await expect(editor.locator("ul > li")).toContainText(copy.item);
 
-      // Redo brings the pasted Word HTML back.
       await window.keyboard.press("ControlOrMeta+Shift+z");
       await expect(editor).toContainText(copy.pastedNeedle);
       await expect(editor).toContainText(copy.item);
 
-      // Drop text immediately after typing: Undo removes only the drop; Redo restores it.
       await window.keyboard.press("Enter");
       await window.keyboard.type("Draft: ");
       await dropText(window, copy.dropped);
@@ -165,7 +162,6 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.keyboard.press("ControlOrMeta+Shift+z");
       await expect(editor).toContainText(copy.dropped);
 
-      // Paste a picture immediately after typing: Undo removes only the picture; Redo restores it.
       await stageImageFile(window, pngPath);
       await pointAndClick(window, editor.locator("p").last());
       await window.keyboard.press("End");
@@ -181,6 +177,24 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.keyboard.press("ControlOrMeta+Shift+z");
       await expect(editor.getByTestId("mind-picture")).toHaveCount(1);
       await expect(editor).toContainText(copy.typedBeforePicture);
+
+      await clickEndOf(window, editor.locator("p").last());
+      await window.keyboard.press("Enter");
+      await window.keyboard.type("Draft");
+      await window.keyboard.press("Shift+ArrowLeft");
+      await window.keyboard.press("ControlOrMeta+x");
+      await expect(editor.locator("p").last()).toHaveText("Draf");
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect(editor.locator("p").last()).toHaveText("Draft");
+
+      await clickEndOf(window, editor.locator("p").last());
+      await window.keyboard.press("Enter");
+      await window.keyboard.type("Plain ");
+      await window.keyboard.press("ControlOrMeta+b");
+      await window.keyboard.type("bold");
+      await expect(editor.locator("p").last()).toHaveText("Plain bold");
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect(editor.locator("p").last()).toHaveText("Plain ");
     } finally {
       await app.close();
     }
@@ -224,18 +238,15 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(editor.locator("table")).toContainText("Crossing");
       await expect(editor.locator("table")).toContainText("Riders");
 
-      // One Undo removes only "Riders"; "Crossing", the table, the sentence and the title stay.
       await window.keyboard.press("ControlOrMeta+z");
       await expect(editor.locator("table")).not.toContainText("Riders");
       await expect(editor.locator("table")).toContainText("Crossing");
       await expect(editor).toContainText(copy.lead);
       await expect(editor).toContainText(copy.title);
 
-      // Redo brings "Riders" back.
       await window.keyboard.press("ControlOrMeta+Shift+z");
       await expect(editor.locator("table")).toContainText("Riders");
 
-      // Further Undos step back through Riders -> Crossing -> table, keeping the sentence and title.
       await window.keyboard.press("ControlOrMeta+z");
       await expect(editor.locator("table")).not.toContainText("Riders");
       await expect(editor.locator("table")).toContainText("Crossing");
@@ -250,6 +261,39 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(editor.locator("table")).toHaveCount(0);
       await expect(editor).toContainText(copy.lead);
       await expect(editor).toContainText(copy.title);
+
+      await clickEndOf(window, editor.locator("p").last());
+      await window.keyboard.press("Enter");
+      await window.keyboard.type("Tides ");
+      await window.keyboard.type("/footnote");
+      await expect(window.getByTestId("slash-item-footnote")).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      await window.keyboard.press("Enter");
+      const popover = window.getByTestId("footnote-popover");
+      const footnoteField = popover.getByTestId("footnote-text");
+      await expect(popover).toBeVisible();
+      await window.keyboard.press("Escape");
+      await expect(popover).toHaveCount(0);
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect(editor.getByTestId("footnote-marker")).toHaveCount(0);
+      await expect(editor).toContainText("Tides /footnote");
+      await window.keyboard.press("ControlOrMeta+Shift+z");
+      await expect(editor.getByTestId("footnote-marker")).toHaveCount(1);
+      await editor.getByTestId("footnote-marker").first().click();
+      await expect(footnoteField).toBeFocused();
+      await window.keyboard.type("Moon tide");
+      await window.keyboard.press("Escape");
+      await expect(popover).toHaveCount(0);
+      await editor.getByTestId("footnote-marker").first().click();
+      await expect(footnoteField).toBeFocused();
+      await window.keyboard.type("s");
+      await window.keyboard.press("ArrowLeft");
+      await window.keyboard.type("!");
+      await expect(footnoteField).toHaveText("Moon tide!s");
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect(footnoteField).toHaveText("Moon tides");
     } finally {
       await app.close();
     }

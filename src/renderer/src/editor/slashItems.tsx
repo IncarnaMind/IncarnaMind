@@ -9,6 +9,7 @@ import { showBibliography } from "./bibliographyCommands";
 import { openDocumentPicker } from "./documentPicker";
 import { insertFootnote } from "./footnoteSchema";
 import { insertBlock } from "./insertBlock";
+import type {} from "./MathEditor";
 import { emptyTable } from "./tableCommands";
 
 /**
@@ -196,8 +197,7 @@ export const noteSlashItems: readonly SlashItem[] = [
     icon: "¹",
     run(editor, range) {
       // No focus command: its focus comes a frame later, and would take it from the footnote's text.
-      editor.commands.deleteRange(range);
-      insertFootnote(editor);
+      insertFootnote(editor, range);
     },
   },
   {
