@@ -28,7 +28,6 @@ const STOP_ABBREVIATION =
   /(?:^|\s)(?:mr|mrs|ms|dr|prof|st|sr|jr|vs|etc|fig|no|inc|ltd|co|corp|p|pp|e\.g|i\.e|u\.s)\.$/iu;
 const LIST_NUMBER_STOP = /^\s*\d+\.$/u;
 const NEXT_SENTENCE_NUMBER = /^[([“"'-]?\d/u;
-const CITATION_LIST_COMMA = /^[,，、]$/u;
 const HORIZONTAL_SPACE = /[^\S\r\n]/u;
 /** A space between a Citation and the punctuation after it is not kept (#612). */
 const PUNCTUATION_AFTER_CITATION = /^[.,;:!?)\]。，、；：！？）”’】」』]/u;
@@ -483,67 +482,12 @@ export function citationsBeforeTheStop(
 
     const put: NodeJSON[] = [];
     const gone = new Set<number>();
-    const takeOut = (at: number, isDropped: boolean) => {
+    const takeOut = (at: number) => {
       gone.add(at);
       // The spaces before it go with it, or the stop, or the words after it, would be set apart.
-      const limit = at >= run ? run : span.from;
-      let before = at - 1;
-      for (; before >= limit; before--) {
+      for (let before = at - 1; before >= (at >= run ? run : span.from); before--) {
         if (isNode(units[before]) || !/\s/u.test(text.charAt(before))) break;
         gone.add(before);
-      }
-      // Dropping a repeat from a comma-separated Citation list ("[1], [1], [1]") removes its
-      // separator comma too rather than leaving orphaned commas ("[1],,,.").
-      if (isDropped) {
-        const commaUnit = units[before];
-        if (
-          before >= limit &&
-          commaUnit &&
-          !isNode(commaUnit) &&
-          !commaUnit.code &&
-          CITATION_LIST_COMMA.test(commaUnit.char)
-        ) {
-          let prevNonSpace = before - 1;
-          while (
-            prevNonSpace >= limit &&
-            !isNode(units[prevNonSpace]) &&
-            HORIZONTAL_SPACE.test(text.charAt(prevNonSpace))
-          ) {
-            prevNonSpace--;
-          }
-          if (isCitation(units[prevNonSpace])) {
-            gone.add(before);
-            for (let space = before - 1; space > prevNonSpace; space--) gone.add(space);
-          }
-        } else if (before < limit || !isCitation(units[before])) {
-          let afterComma = at + 1;
-          while (
-            afterComma < span.to &&
-            !isNode(units[afterComma]) &&
-            HORIZONTAL_SPACE.test(text.charAt(afterComma))
-          ) {
-            afterComma++;
-          }
-          const trailingComma = units[afterComma];
-          if (
-            trailingComma &&
-            !isNode(trailingComma) &&
-            !trailingComma.code &&
-            CITATION_LIST_COMMA.test(trailingComma.char)
-          ) {
-            let afterSpace = afterComma + 1;
-            while (
-              afterSpace < span.to &&
-              !isNode(units[afterSpace]) &&
-              HORIZONTAL_SPACE.test(text.charAt(afterSpace))
-            ) {
-              afterSpace++;
-            }
-            if (isCitation(units[afterSpace])) {
-              for (let idx = at + 1; idx <= afterComma; idx++) gone.add(idx);
-            }
-          }
-        }
       }
       // Dropping at the start of the sentence leaves no leading spaces.
       if (at === span.from) {
@@ -578,14 +522,14 @@ export function citationsBeforeTheStop(
       if (!isCitation(unit)) continue;
       if (droppedPositions.has(at)) {
         dropped.push(unit.node);
-        takeOut(at, true);
+        takeOut(at);
         continue;
       }
       if (!moves(unit.node)) continue;
       const afterStop = found !== null && at >= run && !text.slice(run, at).includes("\n");
       if (!afterStop) continue;
       put.push(unit.node);
-      takeOut(at, false);
+      takeOut(at);
     }
 
     if (put.length === 0 && gone.size === 0) continue;

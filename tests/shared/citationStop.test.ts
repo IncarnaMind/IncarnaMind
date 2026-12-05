@@ -856,7 +856,7 @@ describe("Citations after a sentence's stop", () => {
     ).toBe("1. [doc-a] First item.");
   });
 
-  test("dedupes repeated same Citations in one sentence (stacked, multi-clause, and comma-separated) without orphaned commas", () => {
+  test("dedupes repeated same Citations in one sentence (stacked and multi-clause) while leaving clause commas untouched", () => {
     const cite = (quote: string): NodeJSON => ({
       type: CITATION_NODE,
       attrs: {
@@ -901,39 +901,21 @@ describe("Citations after a sentence's stop", () => {
       "Recovery took two hours [q], and leads audited paper logs.",
     );
 
-    // Comma-separated duplicate Citations drop their separator commas cleanly (both orders).
-    const commaStack = placeCitationsInBlocks([
+    // Dropping a covered Citation after a clause comma leaves the clause's own comma untouched.
+    const clauseComma = placeCitationsInBlocks([
       {
         type: "paragraph",
         content: [
-          { type: "text", text: "Fixed in the same week " },
+          { type: "text", text: "The harbour reopened " },
           cite("q"),
           { type: "text", text: ", " },
           cite("q"),
-          { type: "text", text: ", " },
-          cite("q"),
-          { type: "text", text: ", " },
-          cite("q"),
-          { type: "text", text: "." },
+          { type: "text", text: " but the east quay stayed shut." },
         ],
       },
     ]);
-    expect(show(commaStack.blocks[0]?.content ?? [])).toBe("Fixed in the same week [q].");
-
-    const narrowThenWide = placeCitationsInBlocks([
-      {
-        type: "paragraph",
-        content: [
-          { type: "text", text: "Fixed in the same week " },
-          cite("same week"),
-          { type: "text", text: ", " },
-          cite("Fixed in the same week"),
-          { type: "text", text: "." },
-        ],
-      },
-    ]);
-    expect(show(narrowThenWide.blocks[0]?.content ?? [])).toBe(
-      "Fixed in the same week [Fixed in the same week].",
+    expect(show(clauseComma.blocks[0]?.content ?? [])).toBe(
+      "The harbour reopened [q], but the east quay stayed shut.",
     );
   });
 
