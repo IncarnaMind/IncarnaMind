@@ -284,11 +284,16 @@ describe.each(["en", "zh-CN"] as const)("First run Meetings step (%s)", (languag
     expect(updateSettingsCalls).toEqual([]);
   });
 
-  // protects=where audio goes and hourly cost fold behind shared Details button in all cloud states, opening to show CloudLine + cost and updating when service switches (#3893); fails_when=CloudLine or hourly cost shows while closed, Details fails to toggle, or Deepgram's agreement link is missing; no_claim=AI step's Details contents.
-  test("Details fold starts closed, opens to show CloudLine + hourly cost for Soniox and Deepgram, and closes again", async () => {
+  test("Details fold stays hidden until a key is entered, then opens to show CloudLine + hourly cost for Soniox and Deepgram, and closes again", async () => {
     setUp(language);
     const { place } = makePlace();
     await mountStep(place);
+
+    expect(byTestId("setup-transcription-summary")).toBeNull();
+    expect(byTestId("setup-transcription-details")).toBeNull();
+
+    const keyInput = byTestId("setup-transcription-key") as HTMLInputElement;
+    await typeInto(keyInput, "sk-fake-12345");
 
     expect(byTestId("setup-transcription-summary")?.textContent).toBe(copy.sonioxSummary);
     const toggle = byTestId("setup-transcription-details");
@@ -303,15 +308,18 @@ describe.each(["en", "zh-CN"] as const)("First run Meetings step (%s)", (languag
     expect(sends?.textContent).toContain(copy.sonioxFull);
     expect(sends?.textContent).toContain(copy.sonioxPrice);
 
-    // Switching service while open updates both the summary line and the unfolded CloudLine + price.
+    // Switching service resets the key box (so the audio line hides until a key is typed for it).
     await pickSelect(byTestId("setup-transcription-service") as HTMLSelectElement, "deepgram");
+    expect(byTestId("setup-transcription-summary")).toBeNull();
+    await typeInto(byTestId("setup-transcription-key") as HTMLInputElement, "sk-fake-deepgram");
     expect(byTestId("setup-transcription-summary")?.textContent).toBe(copy.deepgramSummary);
+    await click(byTestId("setup-transcription-details"));
     expect(byTestId("setup-transcription-sends")?.textContent).toContain(copy.deepgramUse);
     expect(byTestId("setup-transcription-sends")?.textContent).toContain(copy.agreement);
     expect(byTestId("setup-transcription-sends")?.textContent).toContain(copy.deepgramPrice);
 
-    await click(toggle);
-    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+    await click(byTestId("setup-transcription-details"));
+    expect(byTestId("setup-transcription-details")?.getAttribute("aria-expanded")).toBe("false");
     expect(byTestId("setup-transcription-sends")).toBeNull();
   });
 

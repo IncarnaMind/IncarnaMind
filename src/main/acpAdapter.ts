@@ -408,7 +408,6 @@ export interface AcpConversationRun {
   /** User-initiated Stop signal, distinct from the run's working-time timeout signal. */
   stopSignal?: AbortSignal;
   maxBytes: number;
-  maxReplyChars: number;
   stallMs: number;
   /** How long an open tool call holds off `stallMs` (`STEP_MS` by default). */
   stepMs?: number;
@@ -503,7 +502,6 @@ export interface AcpSealedCheckRun {
   started?(): void;
   signal: AbortSignal;
   maxBytes: number;
-  maxReplyChars: number;
   stallMs: number;
   stepMs?: number;
   processes?: string;
@@ -688,19 +686,16 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       : NOOP_BACKGROUND;
     disposeHelpers = () => helpers.dispose();
     const joinedParts = () => [...replies, reply.trim()].filter(Boolean);
-    const joinReply = (parts: readonly string[]) => {
-      let from = 0;
-      while (from < parts.length - 1 && parts.slice(from).join("\n\n").length > run.maxReplyChars) {
-        from++;
-      }
-      return parts.slice(from).join("\n\n").slice(0, run.maxReplyChars);
-    };
+    const joinReply = (parts: readonly string[]) => parts.join("\n\n");
     const newestPart = (parts: readonly string[]) => {
       const last = parts.at(-1);
-      return parts.length > 1 && last !== undefined
-        ? { newest: last.slice(0, run.maxReplyChars) }
-        : {};
+      return parts.length > 1 && last !== undefined ? { newest: last } : {};
     };
+    const holdReplies = () =>
+      kept.hold(
+        "replies",
+        replies.reduce((sum, each) => sum + Buffer.byteLength(each), 0),
+      );
     let toldHeard = Number.NEGATIVE_INFINITY;
     let thought = "";
     let thoughtTold = "";
@@ -759,6 +754,9 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       replies = [];
       reply = "";
       partText = "";
+      kept.hold("reply", 0);
+      kept.hold("partText", 0);
+      kept.hold("replies", 0);
       resetPart = false;
       for (const callId of [...toolCalls.keys()]) dropCall(callId);
       finished.clear();
@@ -789,7 +787,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
               message.error !== undefined
                 ? { kind: "failed", reason: failureOf(message.error) }
                 : denied
-                  ? { kind: "finished", reply: reply.slice(0, run.maxReplyChars), endedAtAsk: true }
+                  ? { kind: "finished", reply, endedAtAsk: true }
                   : { kind: "failed", reason: "other" };
             denied = false;
             if (!next) return end;
@@ -798,7 +796,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             return undefined;
           }
           if (next) {
-            const end: OwnAiEnd = { kind: "finished", reply: reply.slice(0, run.maxReplyChars) };
+            const end: OwnAiEnd = { kind: "finished", reply };
             denied = false;
             progress?.({ kind: "answered", end });
             sendPrompt(next.prompt, next.id);
@@ -807,12 +805,17 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           const after = helpers.onEndTurn();
           denied = false;
           if (after === "done") {
-            return { kind: "finished", reply: reply.slice(0, run.maxReplyChars) };
+            return { kind: "finished", reply };
           }
           const interim = reply.trim();
-          if (interim !== "") replies.push(interim);
+          if (interim !== "") {
+            replies.push(interim);
+            holdReplies();
+          }
           reply = "";
           partText = "";
+          kept.hold("reply", 0);
+          kept.hold("partText", 0);
           resetPart = false;
           if (after === "background") {
             progress?.({ kind: "background", reply: joinReply(replies) });
@@ -1244,8 +1247,11 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         const newWake = helpers.onParentEvent(msgId);
         if (newWake && reply.trim() !== "") {
           replies.push(reply.trim());
+          holdReplies();
           reply = "";
           partText = "";
+          kept.hold("reply", 0);
+          kept.hold("partText", 0);
           resetPart = false;
         }
       };
@@ -1257,12 +1263,19 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         if (substantive) noteParentWake();
         if (resetPart) {
           partText = "";
+          kept.hold("partText", 0);
           resetPart = false;
         }
-        partText = `${partText}${content.text}`.slice(0, run.maxReplyChars);
-        reply = partText;
-        if (substantive) helpers.onParentReply();
-        if (partText.trim() !== "") progress?.({ kind: "said", text: partText });
+        partText = `${partText}${content.text}`;
+        if (partText.trim() !== "") {
+          reply = partText;
+          kept.hold("reply", Buffer.byteLength(reply));
+          kept.hold("partText", 0);
+          if (substantive) helpers.onParentReply();
+          progress?.({ kind: "said", text: partText });
+        } else {
+          kept.hold("partText", Buffer.byteLength(partText));
+        }
         return;
       }
       if (kind === "agent_thought_chunk") {
@@ -1698,11 +1711,18 @@ export async function runAcpSealedCheck(
         if (content.type !== "text" || typeof content.text !== "string") return undefined;
         if (resetPart) {
           partText = "";
+          kept.hold("partText", 0);
           resetPart = false;
         }
-        partText = `${partText}${content.text}`.slice(0, run.maxReplyChars);
-        reply = partText;
-        if (partText.trim() !== "") progress?.({ kind: "said", text: partText });
+        partText = `${partText}${content.text}`;
+        if (partText.trim() !== "") {
+          reply = partText;
+          kept.hold("reply", Buffer.byteLength(reply));
+          kept.hold("partText", 0);
+          progress?.({ kind: "said", text: partText });
+        } else {
+          kept.hold("partText", Buffer.byteLength(partText));
+        }
         return undefined;
       }
       if (kind === "agent_thought_chunk") {
@@ -1782,7 +1802,7 @@ export async function runAcpSealedCheck(
             }
             const stopReason = text(object(message.result).stopReason);
             if (stopReason === "cancelled") return { kind: "failed", reason: "other" };
-            return { kind: "finished", reply: reply.slice(0, run.maxReplyChars) };
+            return { kind: "finished", reply };
           },
         );
       })();

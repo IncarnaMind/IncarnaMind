@@ -1,5 +1,5 @@
 import { type Editor, Extension, type JSONContent } from "@tiptap/core";
-import type { EditorState, Selection } from "@tiptap/pm/state";
+import { type EditorState, type Selection, TextSelection } from "@tiptap/pm/state";
 import {
   CellSelection,
   cellAround,
@@ -17,6 +17,7 @@ import {
   openAnalysisTableCard,
 } from "./analysisTableCommands";
 import { setTableRoles } from "./figureTableRoles";
+import { insertBlock } from "./insertBlock";
 import { asOwnUndoStep } from "./selectionCommands";
 
 export type TableActionId =
@@ -260,9 +261,30 @@ export function emptyTable(rows = 3, columns = 3): JSONContent {
   };
 }
 
+export function insertEmptyTable(
+  editor: Editor,
+  rows = 3,
+  columns = 3,
+  range: { from: number; to: number } = {
+    from: editor.state.selection.from,
+    to: editor.state.selection.to,
+  },
+): boolean {
+  const pos = asOwnUndoStep(editor, () => insertBlock(editor, range, emptyTable(rows, columns)));
+  if (pos === null) return false;
+  editor
+    .chain()
+    .focus()
+    .setTextSelection(TextSelection.near(editor.state.doc.resolve(pos + 1)).from)
+    .run();
+  return true;
+}
+
 export interface TableKeysStorage {
   /** Opens the table menu (see `TableMenu`, which sets it), on the cell the cursor is in. */
   openMenu: (() => void) | null;
+  /** Opens the Word-style table size grid picker at the cursor (see `TableGridPicker`). */
+  openGridPicker: (() => void) | null;
 }
 
 declare module "@tiptap/core" {
@@ -281,7 +303,7 @@ export const TableKeys = Extension.create<Record<string, never>, TableKeysStorag
   priority: 50,
 
   addStorage() {
-    return { openMenu: null };
+    return { openMenu: null, openGridPicker: null };
   },
 
   addKeyboardShortcuts() {

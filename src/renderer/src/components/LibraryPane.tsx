@@ -101,6 +101,7 @@ export function LibraryPane() {
   const t = useT();
   const language = useLanguage();
   const libraryDocuments = useLibraryDocuments();
+  const ownDocuments = useOwnDocuments();
   const snapshot = useAppStore((state) => state.library);
   const tags = useAppStore((state) => state.tags);
   const linkedFolders = useAppStore((state) => state.linkedFolders);
@@ -211,8 +212,15 @@ export function LibraryPane() {
         : 0,
     [documents, sourceFacetOf, facetFilter.source],
   );
-  const headerCount = facetFilter.source?.length ? sourceCount : libraryDocuments.length;
+  const headerCount = facetFilter.source?.length ? sourceCount : ownDocuments.length;
   const narrowing = words.length > 0 || isFiltering(selection);
+  const filtering =
+    words.length > 0 ||
+    tagFilter.length > 0 ||
+    Object.entries(facetFilter).some(
+      ([key, values]) => key !== "source" && (values?.length ?? 0) > 0,
+    );
+  const shownCount = filtering && headerCount > 0 ? ordered.length : undefined;
   const narrowKey = useMemo(
     () => JSON.stringify([appliedSearch, selection]),
     [appliedSearch, selection],
@@ -315,7 +323,6 @@ export function LibraryPane() {
   // 8 or more loose Documents of the User's own and no Folder yet, and nothing waiting to be
   // confirmed: Organize is the page's one primary action (#1942, #1569). The example's own
   // Documents are not counted: they are never sorted.
-  const ownDocuments = useOwnDocuments();
   const looseOwn = useMemo(
     () => ownDocuments.filter((document) => folderOf(document.id) === null).length,
     [ownDocuments, folderOf],
@@ -457,6 +464,7 @@ export function LibraryPane() {
           <div className="mx-auto w-full max-w-[1084px] pt-5 pr-8 pb-24 pl-11 @max-[680px]/page:pr-4 @max-[680px]/page:pl-9">
             <LibraryHeader
               count={headerCount}
+              shownCount={shownCount}
               sorted={allSorted && waiting === 0 && !apart}
               organizeCount={looseOwn}
               sortIntoFolders={sortIntoFolders}
@@ -514,27 +522,35 @@ export function LibraryPane() {
                     onFoldAll={() => useLibraryFolds.getState().setAll(sectionKeys, allFolded)}
                   />
                 )}
-                <OrganizeLines />
-                {problem && (
-                  <ProblemLine
-                    role="status"
-                    testId="library-problem"
-                    className="mt-1"
-                    action={{
-                      label: t("library.problem.show"),
-                      testId: "library-problem-show",
-                      onClick: () =>
-                        setFacetFilter((current) => ({ ...current, status: problem.statuses })),
-                    }}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="mr-2 mb-px inline-block size-1.5 rounded-full bg-attention align-middle"
+                {!filtering && (
+                  <>
+                    <OrganizeLines />
+                    {problem && (
+                      <ProblemLine
+                        role="status"
+                        testId="library-problem"
+                        className="mt-1"
+                        action={{
+                          label: t("library.problem.show"),
+                          testId: "library-problem-show",
+                          onClick: () =>
+                            setFacetFilter((current) => ({ ...current, status: problem.statuses })),
+                        }}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="mr-2 mb-px inline-block size-1.5 rounded-full bg-attention align-middle"
+                        />
+                        {problemText(problem, t)}
+                      </ProblemLine>
+                    )}
+                    <UnreadFilesLine
+                      files={unreadFormats}
+                      testId="library-unread"
+                      className="mt-1"
                     />
-                    {problemText(problem, t)}
-                  </ProblemLine>
+                  </>
                 )}
-                <UnreadFilesLine files={unreadFormats} testId="library-unread" className="mt-1" />
                 {/* biome-ignore lint/a11y/useSemanticElements: sections of rows laid out as columns, not a table. */}
                 <div
                   ref={grid}

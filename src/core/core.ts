@@ -8178,6 +8178,7 @@ export function createCore(adapters: CoreAdapters): Core {
       ),
     titleOf: hostedOwnTitleOf,
     noteStatus: hostedNoteStatus,
+    mindBlocks: (mindId, look) => content.peek(mindId, look),
     agentName: (pairingId) =>
       agents.settings().pairings.find((each) => each.id === pairingId)?.name ?? "Claude Code",
     agentClient: (pairingId) => {
