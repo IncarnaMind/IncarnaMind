@@ -8,15 +8,12 @@ import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { paragraph, run, wordFile } from "../tests/helpers/word";
 import {
   acceptPlainTextKeys,
-  agentsToConnect,
   boxBottom,
   boxesOverlap,
   boxOf,
   boxRight,
   catchCopies,
   changeOnScreen,
-  closeSettings,
-  copied,
   createDataFolder,
   dismissChatSetup,
   enterContent,
@@ -31,7 +28,6 @@ import {
   newMind,
   noteCheck,
   noteCheckOnLine,
-  openSettings,
   pointAndClick,
   removeDataFolder,
   savedLine,
@@ -93,50 +89,17 @@ test.afterEach(async () => {
   await removeDataFolder(bin);
 });
 
-async function connectMcpAgent(window: Page, folderId: string, name: string) {
-  const page = await openSettings(window, "ai");
-  await (await agentsToConnect(page))
-    .locator('[data-client="other"]')
-    .getByTestId("agent-connect")
-    .click();
-  const dialog = window.getByTestId("connect-agent-dialog");
-  await dialog.getByTestId("connect-agent-name").fill(name);
-  await dialog.getByTestId("agent-share-folders").check();
-  await dialog.getByTestId("agent-folder").check();
-  await dialog.getByTestId("agent-propose").check();
-  await dialog.getByTestId("connect-agent-allow").click();
-  const row = page.locator(`[data-testid="agent-pairing"][data-name="${name}"]`);
-  await expect(row).toBeVisible();
-  const settings = JSON.parse(await copied(window)) as {
-    mcpServers: { incarnamind: { command: string; args: string[]; env: Record<string, string> } };
-  };
-  const server = settings.mcpServers.incarnamind;
-  await closeSettings(window);
-
-  const agent = new Client({ name: "test-agent", version: "1.0.0" });
-  await agent.connect(
-    new StdioClientTransport({
-      command: server.command,
-      args: server.args,
-      env: server.env,
-      stderr: "pipe",
-    }),
-  );
-  return { agent, folderId };
-}
-
-test("waiting changes foot bar, compact change control, out-of-date pill, waiting-only Check card, and Word author changes", async () => {
+test("waiting changes foot bar over Note input, compact change control, out-of-date pill, waiting-only Check card, and Word author changes", async () => {
   test.skip(!SHOW_AGENT_CONNECTION, "Agent connection is hidden.");
+  test.skip(process.platform === "win32", "Stand-in claude binary uses a shell wrapper.");
   test.setTimeout(180_000);
 
   const { app, window } = await launchApp(dataDir, {
     home,
-    fakeChat: true,
-    ...(process.platform !== "win32" ? { ownAi: join(bin, "claude") } : {}),
+    ownAi: join(bin, "claude"),
   });
   try {
     await dismissChatSetup(window);
-    await selectLocalChatModel(window);
     await setWindowSize(app, window, 1440, 900);
     await catchCopies(window);
     await acceptPlainTextKeys(window);
@@ -146,14 +109,21 @@ test("waiting changes foot bar, compact change control, out-of-date pill, waitin
       tides,
       "# Tides\n\nSpring tides happen twice a month, at new moon and full moon.\n",
     );
-    const folderId = await window.evaluate(async (path) => {
+    const { folderId, launch } = await window.evaluate(async (path) => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       const folder = await bridge.createLibraryGroup({
         name: "Harbour",
         description: "Ferry ops.",
       });
       await bridge.addDocuments([path], { groupId: folder.id });
-      return folder.id;
+      await bridge.setAgentsEnabled(true);
+      const claude = await bridge.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      return { folderId: folder.id, launch: claude.launch };
     }, tides);
     await expectReadyDocuments(window, 1);
 
@@ -185,7 +155,15 @@ test("waiting changes foot bar, compact change control, out-of-date pill, waitin
       { mindId, folderId },
     );
 
-    const { agent } = await connectMcpAgent(window, folderId, "Claude Code");
+    const agent = new Client({ name: "test-agent", version: "1.0.0" });
+    await agent.connect(
+      new StdioClientTransport({
+        command: launch.command,
+        args: launch.args,
+        env: launch.env,
+        stderr: "pipe",
+      }),
+    );
     try {
       const read = await agent.callTool({
         name: "read_mind",
@@ -217,42 +195,58 @@ test("waiting changes foot bar, compact change control, out-of-date pill, waitin
     const askBox = window
       .locator('[data-testid="tab-group"][data-focused]')
       .getByTestId("note-ask-box");
+    const headerCheck = noteCheck(window);
 
-    // 5 waiting changes: foot bar is visible, top bar and pill Accept all are absent.
+    // 5 waiting changes: foot bar sits 8px above Note input; no held line, top bar, or pill Accept all.
+    await expect(askBox).toBeVisible();
     await expect(footBar).toBeVisible();
+    await expect(editor.getByTestId("applied-line")).toHaveCount(0);
     await expect(window.getByTestId("proposals-bar")).toHaveCount(0);
     await expect(window.getByTestId("note-ask-accept-all")).toHaveCount(0);
     await expect(footBar.getByTestId("changes-foot-from")).toHaveText("from Claude Code");
+    await expect(headerCheck.locator(".note-check-count")).toHaveCount(0);
 
     // Focus first waiting change and check placement + geometry at 1440 light/dark and 900.
     await pointAndClick(window, editor.locator("ins.proposal-insert").first());
     await expect(footBar.getByTestId("changes-foot-position")).toHaveText("1 of 5");
     await expect(changeBar).toBeVisible();
+    await expect(changeBar.getByTestId("change-bar-held")).toHaveText("Rewrites most of your text");
     await expect(changeBar.getByTestId("change-bar-uncited")).toHaveText("1 with no Citation");
     await expect(changeBar.getByTestId("change-bar-author")).toHaveCount(0);
 
     const checkFootGeometry = async (label: string) => {
-      const [foot, page] = [
+      const [foot, page, input] = [
         await boxOf(footBar),
         await boxOf(window.locator(".mind-tab-page:visible")),
+        await boxOf(askBox),
       ];
-      expect(foot.height, `${label}: foot bar single-line height`).toBeLessThanOrEqual(36);
+      expect(foot.height, `${label}: foot bar single-line height`).toBeLessThanOrEqual(34);
       expect(foot.x, `${label}: left inside page`).toBeGreaterThanOrEqual(page.x);
       expect(boxRight(foot), `${label}: right inside page`).toBeLessThanOrEqual(boxRight(page) + 1);
-      if ((await askBox.count()) > 0) {
-        const input = await boxOf(askBox);
-        expect(foot.width, `${label}: never wider than input`).toBeLessThanOrEqual(input.width + 1);
-        expect(
-          Math.abs(input.y - boxBottom(foot) - 8),
-          `${label}: 8px above Note input`,
-        ).toBeLessThanOrEqual(2);
-      }
+      expect(foot.width, `${label}: never wider than input`).toBeLessThanOrEqual(input.width + 1);
+      expect(
+        Math.abs(input.y - boxBottom(foot) - 8),
+        `${label}: 8px above Note input`,
+      ).toBeLessThanOrEqual(2);
       const clipped = await footBar.evaluate((el) => el.scrollWidth > el.clientWidth + 1);
       expect(clipped, `${label}: foot bar never clipped`).toBe(false);
     };
 
+    const checkChangeBarGeometry = async (label: string, target: ReturnType<Page["locator"]>) => {
+      const [barBox, page] = [
+        await boxOf(changeBar),
+        await boxOf(window.locator(".mind-tab-page:visible")),
+      ];
+      const { change } = await changeOnScreen(editor, target);
+      expect(boxesOverlap(barBox, change), `${label}: never covers its change`).toBe(false);
+      expect(barBox.x, `${label}: left inside page`).toBeGreaterThanOrEqual(page.x);
+      expect(boxRight(barBox), `${label}: right inside page`).toBeLessThanOrEqual(
+        boxRight(page) + 1,
+      );
+    };
+
     await checkFootGeometry("1440 en");
-    await expect(changeBar).toHaveAttribute("data-place", "beside");
+    await checkChangeBarGeometry("1440 en", editor.locator("ins.proposal-insert").first());
     await shot(window, "five-changes-en-light-1440");
 
     await setAppearance(window, "dark");
@@ -263,13 +257,16 @@ test("waiting changes foot bar, compact change control, out-of-date pill, waitin
     await pointAndClick(window, editor.locator("ins.proposal-insert").first());
     await expect(changeBar).toBeVisible();
     await checkFootGeometry("900 en");
+    await checkChangeBarGeometry("900 en", editor.locator("ins.proposal-insert").first());
     await shot(window, "five-changes-en-light-900");
 
     await setLanguage(window, "zh-CN");
     await expect(footBar.getByTestId("changes-foot-position")).toHaveText("第 1 处，共 5 处");
     await expect(footBar.getByTestId("changes-foot-from")).toHaveText("来自 Claude Code");
+    await expect(changeBar.getByTestId("change-bar-held")).toHaveText("会改写大部分内容");
     await expect(changeBar.getByTestId("change-bar-uncited")).toHaveText("1 句无引用");
     await checkFootGeometry("900 zh");
+    await checkChangeBarGeometry("900 zh", editor.locator("ins.proposal-insert").first());
     await setAppearance(window, "dark");
     await shot(window, "five-changes-zh-dark-900");
     await setAppearance(window, "light");
@@ -303,7 +300,6 @@ test("waiting changes foot bar, compact change control, out-of-date pill, waitin
     await expect(editor).toBeFocused();
 
     // Waiting-only Note: Check button has no lying count, and Check card guides to the change.
-    const headerCheck = noteCheck(window);
     await expect(noteCheckOnLine(window)).toHaveCount(0);
     await expect(headerCheck.locator(".note-check-count")).toHaveCount(0);
     await pointAndClick(window, headerCheck);
@@ -330,11 +326,20 @@ test("waiting changes foot bar, compact change control, out-of-date pill, waitin
     await expect(changeBar).toBeVisible();
 
     // Out-of-date change renders as the compact pill matching the control.
+    await pointAndClick(window, editor.getByTestId("change-was").first());
+    await expect(editor.locator("del.proposal-delete").first()).toBeVisible();
     await pointAndClick(window, editor.locator("del.proposal-delete").first());
-    await window.keyboard.type("!");
+    await window.keyboard.type("x");
     const stale = window.getByTestId("change-out-of-date");
     await expect(stale).toBeVisible();
     await shot(window, "out-of-date-en-light-1440");
+    await setLanguage(window, "zh-CN");
+    await setAppearance(window, "dark");
+    await setWindowSize(app, window, 900, 720);
+    await shot(window, "out-of-date-zh-dark-900");
+    await setAppearance(window, "light");
+    await setLanguage(window, "en");
+    await setWindowSize(app, window, 1440, 900);
     await pointAndClick(window, stale.getByTestId("change-reject"));
 
     // Reject 3 more so only 1 waiting change remains: foot bar disappears!
@@ -345,12 +350,14 @@ test("waiting changes foot bar, compact change control, out-of-date pill, waitin
     }
 
     await expect(footBar).toHaveCount(0);
+    await expect(editor.getByTestId("applied-line")).toHaveCount(0);
     await expect(window.getByTestId("proposals-bar")).toHaveCount(0);
     await expect(window.getByTestId("note-ask-accept-all")).toHaveCount(0);
     const lastIns = editor.locator("ins.proposal-insert").first();
     await pointAndClick(window, lastIns);
     await expect(changeBar).toBeVisible();
     await expect(changeBar).toHaveAttribute("data-place", "beside");
+    await checkChangeBarGeometry("one-change 1440 en", lastIns);
     await shot(window, "one-change-margin-en-light-1440");
     await setAppearance(window, "dark");
     await shot(window, "one-change-margin-en-dark-1440");
@@ -359,12 +366,14 @@ test("waiting changes foot bar, compact change control, out-of-date pill, waitin
     await setWindowSize(app, window, 900, 720);
     await pointAndClick(window, lastIns);
     await expect(changeBar).toBeVisible();
-    const { change: lastChangeBox } = await changeOnScreen(editor, lastIns);
-    const barBox = await boxOf(changeBar);
-    expect(boxesOverlap(barBox, lastChangeBox)).toBe(false);
+    await expect(changeBar).toHaveAttribute("data-place", "under");
+    await checkChangeBarGeometry("one-change 900 en", lastIns);
     await shot(window, "one-change-under-en-light-900");
     await setLanguage(window, "zh-CN");
-    await shot(window, "one-change-under-zh-light-900");
+    await setAppearance(window, "dark");
+    await checkChangeBarGeometry("one-change 900 zh", lastIns);
+    await shot(window, "one-change-under-zh-dark-900");
+    await setAppearance(window, "light");
     await setLanguage(window, "en");
     await setWindowSize(app, window, 1440, 900);
 
@@ -396,6 +405,12 @@ test("waiting changes foot bar, compact change control, out-of-date pill, waitin
     await expect(changeBar).toBeVisible();
     await expect(changeBar.getByTestId("change-bar-author")).toContainText("Dana Kim");
     await shot(window, "word-author-change-en-light-1440");
+    await setLanguage(window, "zh-CN");
+    await setAppearance(window, "dark");
+    await setWindowSize(app, window, 900, 720);
+    await pointAndClick(window, theirIns);
+    await expect(changeBar).toBeVisible();
+    await shot(window, "word-author-change-zh-dark-900");
   } finally {
     await app.close();
   }
@@ -483,6 +498,8 @@ test("Check popover single-line heading, single header Check button, applied Und
     await shot(window, "word-export-zh-dark-900");
     await setAppearance(window, "light");
     await setWindowSize(app, window, 1300, 780);
+    await pointAndClick(window, result.getByTestId("export-dismiss"));
+    await expect(result).toHaveCount(0);
 
     // Undo of an applied change clears its inline "Changed 1 paragraph" line; Redo brings it back.
     await pointAndClick(window, editor.locator("p").first());

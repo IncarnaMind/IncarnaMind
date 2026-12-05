@@ -7677,7 +7677,7 @@
     align-items: center;
     gap: 6px;
     max-width: 100%;
-    margin-top: 4px;
+    margin-block: 4px 12px;
     padding: 2px 2px 2px 8px;
     border: 1px solid light-dark(var(--color-rule), var(--color-rule-strong));
     border-radius: 8px;
@@ -7830,7 +7830,7 @@
     z-index: 31;
     display: flex;
     flex-direction: column;
-    max-width: min(420px, calc(100vw - 16px));
+    max-width: min(520px, calc(100vw - 16px));
     padding: 2px;
     border: 1px solid light-dark(var(--color-rule), var(--color-rule-strong));
     border-radius: 8px;
@@ -7953,7 +7953,7 @@
     align-items: center;
     gap: 8px;
     height: 32px;
-    padding: 4px 4px 4px 6px;
+    padding: 3px 3px 3px 6px;
     border: 1px solid light-dark(var(--color-rule), var(--color-rule-strong));
     border-radius: 8px;
     background: var(--color-sheet);

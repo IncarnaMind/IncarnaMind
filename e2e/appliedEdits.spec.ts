@@ -224,8 +224,12 @@ test("an edit that would remove most of what was selected, and can't be mapped o
 
   await selectThree();
   await askToChange(window, "replace it all with a haiku");
-  await expect(line.getByTestId("applied-count")).toHaveText(
-    "Waiting for you: this edit takes text out of your selection",
+  await expect(line).toHaveCount(0);
+  const footBar = window.getByTestId("changes-foot-bar");
+  await expect(footBar).toBeVisible();
+  const changeBar = window.getByTestId("change-bar");
+  await expect(changeBar.getByTestId("change-bar-held")).toHaveText(
+    "Takes text out of your selection",
   );
   // Each paragraph written anew reads whole, its old text one line above it, struck on a click (#1028).
   const was = editor.getByTestId("change-was-line").first();
@@ -237,11 +241,9 @@ test("an edit that would remove most of what was selected, and can't be mapped o
   await motionSettled(window);
   await screenshot(window, "applied-held-en");
   await setLanguage(window, "zh-CN");
-  await expect(line.getByTestId("applied-count")).toHaveText(
-    "等你确认：这次修改会删掉选中的一部分内容",
-  );
-  await expect(line.getByTestId("applied-apply")).toHaveText("接受");
-  await expect(line.getByTestId("applied-discard")).toHaveText("拒绝");
+  await expect(changeBar.getByTestId("change-bar-held")).toHaveText("会删掉选中的一部分内容");
+  await expect(changeBar.getByTestId("change-accept")).toContainText("接受");
+  await expect(changeBar.getByTestId("change-reject")).toContainText("拒绝");
   await setLanguage(window, "en");
 
   // A screen reader hears the change the cursor is in, and no more once the cursor is out of it.
@@ -249,32 +251,34 @@ test("an edit that would remove most of what was selected, and can't be mapped o
   await pointAndClick(window, editor.locator("ins.proposal-insert").first());
   await expect(spoken).toContainText("Suggested change");
 
-  // Typing elsewhere leaves it waiting for its own Apply or Discard, not for Accept all.
+  // Typing elsewhere leaves the waiting changes intact for the foot bar / change control.
   await pointAndClick(window, paragraphs.last());
   await expect(spoken).not.toContainText("Suggested change");
   await window.keyboard.press("End");
   await window.keyboard.type(" tide tables");
   await expect(paragraphs.last()).toHaveText("Notes: tide tables");
-  await expect(line.getByTestId("applied-discard")).toBeVisible();
+  await expect(footBar.getByTestId("proposals-reject-all")).toBeVisible();
   await expect(window.getByTestId("proposals-bar")).toHaveCount(0);
 
-  await pointAndClick(window, line.getByTestId("applied-discard"));
+  await pointAndClick(window, footBar.getByTestId("proposals-reject-all"));
   await expect(paragraphs).toHaveText([FIRST, SECOND, THIRD, "Notes: tide tables"]);
-  await expect(line).toHaveCount(0);
+  await expect(footBar).toHaveCount(0);
 
   await selectThree();
   await askToChange(window, "replace it all with a haiku");
-  await pointAndClick(window, line.getByTestId("applied-apply"));
+  await expect(footBar).toBeVisible();
+  await pointAndClick(window, footBar.getByTestId("proposals-accept-all"));
   await expect(paragraphs).toHaveText([
     "Gulls wheel, crying",
     "salt wind on stone",
     "night falls soft",
     "Notes: tide tables",
   ]);
-  await expect(line.getByTestId("applied-count")).toHaveText(/^Changed \d+ paragraphs?$/);
-  await expect(spoken).toHaveText(/^Changed \d+ paragraphs?$/);
+  await expect(spoken).toHaveText("Accepted 3 changes");
   await editor.focus();
   await window.keyboard.press("ControlOrMeta+z");
+  await expect(footBar).toBeVisible();
+  await pointAndClick(window, footBar.getByTestId("proposals-reject-all"));
   await expect(paragraphs).toHaveText([FIRST, SECOND, THIRD, "Notes: tide tables"]);
 });
 
@@ -292,22 +296,26 @@ test("a typed request that names no removal waits when the reply takes a paragra
 
   await selectThree();
   await askToChange(window, "restructure the notes");
-  await expect(line.getByTestId("applied-count")).toHaveText(
-    "Waiting for you: this edit takes text out of your selection",
+  await expect(line).toHaveCount(0);
+  await expect(window.getByTestId("changes-foot-bar")).toHaveCount(0);
+  const changeBar = window.getByTestId("change-bar");
+  await expect(changeBar.getByTestId("change-bar-held")).toHaveText(
+    "Takes text out of your selection",
   );
-  await expect(line.getByTestId("applied-apply")).toBeVisible();
-  await expect(line.getByTestId("applied-discard")).toBeVisible();
+  await expect(changeBar.getByTestId("change-accept")).toBeVisible();
+  await expect(changeBar.getByTestId("change-reject")).toBeVisible();
   await expect(window.getByTestId("proposals-bar")).toHaveCount(0);
   await motionSettled(window);
   await screenshot(window, "applied-held-asked-nothing-out-en");
 
-  await pointAndClick(window, line.getByTestId("applied-discard"));
+  await pointAndClick(window, changeBar.getByTestId("change-reject"));
   await expect(paragraphs).toHaveText([FIRST, SECOND, THIRD, "Notes:"]);
-  await expect(line).toHaveCount(0);
+  await expect(changeBar).toHaveCount(0);
 
   await selectThree();
   await askToChange(window, "restructure the notes");
-  await pointAndClick(window, line.getByTestId("applied-apply"));
+  await expect(changeBar).toBeVisible();
+  await pointAndClick(window, changeBar.getByTestId("change-accept"));
   await expect(paragraphs).toHaveText([FIRST, SECOND, "Notes:"]);
   await editor.focus();
   await window.keyboard.press("ControlOrMeta+z");
@@ -326,11 +334,14 @@ test("Apply on an edit held back saves a version first, as an edit that applies 
     words: "each week.",
   });
   await askToChange(window, "replace it all with a haiku");
-  await expect(line.getByTestId("applied-count")).toHaveText(
-    "Waiting for you: this edit takes text out of your selection",
+  await expect(line).toHaveCount(0);
+  const footBar = window.getByTestId("changes-foot-bar");
+  await expect(footBar).toBeVisible();
+  await expect(window.getByTestId("change-bar").getByTestId("change-bar-held")).toHaveText(
+    "Takes text out of your selection",
   );
   const held = await checkpointsOfNewestNote(window);
-  await pointAndClick(window, line.getByTestId("applied-apply"));
+  await pointAndClick(window, footBar.getByTestId("proposals-accept-all"));
   await expect(paragraphs.first()).toHaveText("Gulls wheel, crying");
   await expect.poll(() => checkpointsOfNewestNote(window)).toBe(held + 1);
 
@@ -409,7 +420,6 @@ test("on a slow computer, where the core's reply comes before the edit's last pa
   const { window } = await launch();
   await useLocalChatModel(window);
   const { editor, paragraphs } = await mindWith(window, [FIRST, SECOND, THIRD]);
-  const line = lineOf(editor);
   // The window six times slower: its copy of the Mind then takes the core's reply before the
   // edit's last update, as CI's Mac did.
   const devtools = await window.context().newCDPSession(window);
@@ -427,7 +437,7 @@ test("on a slow computer, where the core's reply comes before the edit's last pa
 
   await selectAll(window, editor);
   await askToChange(window, "replace it all with a haiku");
-  await pointAndClick(window, line.getByTestId("applied-apply"));
+  await pointAndClick(window, window.getByTestId("proposals-accept-all"));
   await expect(paragraphs).toHaveText([
     "Gulls wheel, crying",
     "salt wind on stone",
@@ -435,6 +445,8 @@ test("on a slow computer, where the core's reply comes before the edit's last pa
   ]);
   await editor.focus();
   await window.keyboard.press("ControlOrMeta+z");
+  await expect(window.getByTestId("changes-foot-bar")).toBeVisible();
+  await pointAndClick(window, window.getByTestId("proposals-reject-all"));
   await expect(paragraphs).toHaveText([FIRST, SECOND, THIRD]);
 });
 
@@ -466,12 +478,15 @@ test("an edit whose last update never reaches the window waits as changes to rev
   );
   await expect(window.getByTestId("edit-pending")).toHaveCount(0);
   await expect(editor.locator("del.proposal-delete").first()).toBeVisible();
-  await expect(window.getByTestId("changes-foot-bar")).toBeVisible();
+  await expect(window.getByTestId("changes-foot-bar")).toHaveCount(0);
+  await pointAndClick(window, editor.locator("del.proposal-delete").first());
+  const changeBar = window.getByTestId("change-bar");
+  await expect(changeBar).toBeVisible();
   await setLanguage(window, "zh-CN");
   await expect(problem).toContainText("这次修改送达太慢，没有直接应用。请接受或拒绝这些修订。");
   await setLanguage(window, "en");
 
-  await pointAndClick(window, window.getByTestId("proposals-reject-all"));
+  await pointAndClick(window, changeBar.getByTestId("change-reject"));
   await expect(paragraphs).toHaveText([FIRST, SECOND, THIRD]);
   // Nothing waits on it any more: the next edit is asked, not refused.
   await slideSelect(window, paragraphs.first(), "Tides rise");
@@ -511,11 +526,9 @@ test("by the keyboard alone: ⌘J, Undo from ⌘K; Apply from ⌘K for an edit h
   const held = await mindWith(window, [FIRST, SECOND, THIRD]);
   await window.keyboard.press("ControlOrMeta+a");
   await askToChange(window, "replace it all with a haiku");
-  const heldLine = lineOf(held.editor);
-  await expect(heldLine.getByTestId("applied-apply")).toBeVisible();
-  await fromPalette(window, "edit.applyHeld", "Apply the waiting edit");
-  await expect(heldLine.getByTestId("applied-count")).toHaveText(/^Changed \d+ paragraphs?$/);
-  await expect(window.getByTestId("proposal-spoken")).toHaveText(/^Changed \d+ paragraphs?$/);
+  await expect(window.getByTestId("changes-foot-bar")).toBeVisible();
+  await fromPalette(window, "proposal.acceptAll", "Accept all changes");
+  await expect(window.getByTestId("proposal-spoken")).toHaveText("Accepted 3 changes");
   await expect(held.paragraphs).toHaveText([
     "Gulls wheel, crying",
     "salt wind on stone",

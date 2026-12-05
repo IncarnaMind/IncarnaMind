@@ -2116,6 +2116,8 @@ export const zhCN = {
   "proposal.uncited.one": "1 句无引用",
   "proposal.uncited": "{count} 句无引用",
   "proposal.uncited.next": "选中下一句没有引用的句子",
+  "proposal.held.mostText": "会改写大部分内容",
+  "proposal.held.selection": "会删掉选中的一部分内容",
   "proposal.why": "原因：{reason}",
   "edit.applied": "修改了 {count} 个段落",
   "edit.applied.one": "修改了 1 个段落",

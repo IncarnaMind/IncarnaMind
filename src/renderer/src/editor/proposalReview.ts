@@ -783,8 +783,8 @@ function decorationsFor(
           proposal.blockEnd,
           outOfDateLine(proposal, index + 1, proposals.length, t, made(proposal)),
           {
-            key: `stale-${proposal.id}-${index}-${proposals.length}`,
-            side: 1,
+            key: `stale-${proposal.id}-${index}-${proposals.length}-${t("proposal.outOfDate")}`,
+            side: -3,
             ignoreSelection: true,
             stopEvent: () => true,
           },

@@ -2243,6 +2243,8 @@ export const en = {
   "proposal.uncited.one": "1 with no Citation",
   "proposal.uncited": "{count} with no Citation",
   "proposal.uncited.next": "Select the next sentence with no Citation",
+  "proposal.held.mostText": "Rewrites most of your text",
+  "proposal.held.selection": "Takes text out of your selection",
   "proposal.why": "Why: {reason}",
   "edit.applied": "Changed {count} paragraphs",
   "edit.applied.one": "Changed 1 paragraph",

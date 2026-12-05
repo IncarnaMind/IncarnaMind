@@ -3,14 +3,16 @@ import { type Editor, isMacOS } from "@tiptap/core";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { useEditorState } from "@tiptap/react";
 import {
+  Fragment,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
   type RefObject,
   useEffect,
   useLayoutEffect,
   useRef,
 } from "react";
-import { actOnAppliedEdit } from "../appliedEdits";
+import { actOnAppliedEdit, type HeldReason, heldReasonOf } from "../appliedEdits";
 import {
   CheckLineIcon,
   ChevronLeftLineIcon,
@@ -234,6 +236,7 @@ interface Shown {
   dropped: number;
   citations: PendingProposal["citations"];
   made: { author: string | null; date: string | null } | null;
+  held: HeldReason | null;
   uncited: SentenceRange[];
   reason: string | null;
   focused: boolean;
@@ -454,6 +457,7 @@ function ChangeBar({ editor, mindId }: { editor: Editor; mindId: string }) {
         dropped: proposal.droppedCitations,
         citations: proposal.citations,
         made: proposal.theirs ? theirChange(current, proposal) : null,
+        held: proposal.theirs ? null : heldReasonOf(current, proposal, mindId),
         uncited:
           !proposal.theirs && outsideAgentOf(current, proposal) !== null
             ? uncitedSentences(current.state.doc, proposal)
@@ -558,8 +562,77 @@ function ChangeBar({ editor, mindId }: { editor: Editor; mindId: string }) {
     ? { accept: "⌘↵", reject: "⌘⌫" }
     : { accept: "Ctrl+Enter", reject: "Ctrl+Backspace" };
   const why = shown.reason ? t("proposal.why", { reason: shown.reason }) : null;
-  const hasLeading =
-    madeBy !== null || shown.uncited.length > 0 || shown.dropped > 0 || removedSources > 0;
+  const heldNote =
+    shown.held === "most-text"
+      ? t("proposal.held.mostText")
+      : shown.held === "selection"
+        ? t("proposal.held.selection")
+        : null;
+  const notes: { key: string; node: ReactNode }[] = [];
+  if (madeBy) {
+    notes.push({
+      key: "author",
+      node: (
+        <span data-testid="change-bar-author" className="change-bar-note" title={madeBy}>
+          {madeBy}
+        </span>
+      ),
+    });
+  }
+  if (heldNote) {
+    notes.push({
+      key: "held",
+      node: (
+        <span data-testid="change-bar-held" className="change-bar-note" title={heldNote}>
+          {heldNote}
+        </span>
+      ),
+    });
+  }
+  if (shown.uncited.length > 0) {
+    notes.push({
+      key: "uncited",
+      node: (
+        <button
+          type="button"
+          data-testid="change-bar-uncited"
+          title={t("proposal.uncited.next")}
+          onClick={selectNextUncited}
+          className="change-bar-uncited"
+        >
+          {shown.uncited.length === 1
+            ? t("proposal.uncited.one")
+            : t("proposal.uncited", { count: shown.uncited.length })}
+        </button>
+      ),
+    });
+  }
+  if (shown.dropped > 0) {
+    notes.push({
+      key: "drops",
+      node: (
+        <span data-testid="change-bar-drops" className="change-bar-drops">
+          {shown.dropped === 1
+            ? t("proposal.dropsCitations.one")
+            : t("proposal.dropsCitations", { count: shown.dropped })}
+        </span>
+      ),
+    });
+  }
+  if (removedSources > 0) {
+    notes.push({
+      key: "source-removed",
+      node: (
+        <span
+          data-testid="change-bar-source-removed"
+          title={t("proposal.sourceRemoved.why")}
+          className="change-bar-drops"
+        >
+          {t("proposal.sourceRemoved")}
+        </span>
+      ),
+    });
+  }
   return (
     // biome-ignore lint/a11y/useSemanticElements: floating toolbar for one waiting change.
     <div
@@ -594,42 +667,18 @@ function ChangeBar({ editor, mindId }: { editor: Editor; mindId: string }) {
       style={{ visibility: "hidden" }}
     >
       <div className="change-bar-row">
-        {hasLeading && (
+        {notes.length > 0 && (
           <div className="change-bar-notes">
-            {madeBy && (
-              <span data-testid="change-bar-author" className="change-bar-note" title={madeBy}>
-                {madeBy}
-              </span>
-            )}
-            {shown.uncited.length > 0 && (
-              <button
-                type="button"
-                data-testid="change-bar-uncited"
-                title={t("proposal.uncited.next")}
-                onClick={selectNextUncited}
-                className="change-bar-uncited"
-              >
-                {shown.uncited.length === 1
-                  ? t("proposal.uncited.one")
-                  : t("proposal.uncited", { count: shown.uncited.length })}
-              </button>
-            )}
-            {shown.dropped > 0 && (
-              <span data-testid="change-bar-drops" className="change-bar-drops">
-                {shown.dropped === 1
-                  ? t("proposal.dropsCitations.one")
-                  : t("proposal.dropsCitations", { count: shown.dropped })}
-              </span>
-            )}
-            {removedSources > 0 && (
-              <span
-                data-testid="change-bar-source-removed"
-                title={t("proposal.sourceRemoved.why")}
-                className="change-bar-drops"
-              >
-                {t("proposal.sourceRemoved")}
-              </span>
-            )}
+            {notes.map(({ key, node }, index) => (
+              <Fragment key={key}>
+                {index > 0 && (
+                  <span aria-hidden="true" className="proposal-dot">
+                    ·
+                  </span>
+                )}
+                {node}
+              </Fragment>
+            ))}
           </div>
         )}
         <div className="change-bar-actions">

@@ -15,7 +15,7 @@ export const GAP_PX = 8;
 /** Gap between the foot bar and the Note's input box beneath it. */
 export const FOOT_ABOVE_INPUT_PX = 8;
 /** Maximum width of a single change's control bar. */
-const WIDEST_PX = 420;
+const WIDEST_PX = 520;
 
 export type ChangeBarPlace =
   | { kind: "beside"; x: number; y: number; maxWidth: number }

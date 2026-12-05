@@ -166,9 +166,8 @@ test("an agent's picture swap and corrected chart wait in the User's Note, old s
 
     expect(copyId).not.toBe("");
     const editor = window.getByTestId("mind-editor");
-    await expect(editor.getByTestId("applied-line").getByTestId("applied-count")).toHaveText(
-      "Waiting for you: this rewrites most of your text",
-    );
+    await expect(editor.getByTestId("applied-line")).toHaveCount(0);
+    await expect(window.getByTestId("changes-foot-bar")).toBeVisible();
     await expect(window.getByTestId("proposals-bar")).toHaveCount(0);
     const pictures = editor.locator(".mind-picture-block");
     // A change's class lands on the element around a picture's or a chart's own.
@@ -220,7 +219,7 @@ test("an agent's picture swap and corrected chart wait in the User's Note, old s
     await window.emulateMedia({ colorScheme: "light" });
     await setLanguage(window, "en");
 
-    await pointAndClick(window, editor.getByTestId("applied-apply"));
+    await pointAndClick(window, window.getByTestId("proposals-accept-all"));
     await expect(window.getByTestId("proposals-bar")).toHaveCount(0);
     await expect(pictures).toHaveCount(1);
     await expect(charts).toHaveCount(1);

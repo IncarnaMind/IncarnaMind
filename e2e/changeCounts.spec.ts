@@ -128,8 +128,8 @@ test("changes that wait are the same number on the change card, the Answer's lin
   await screenshot(window, "counts-waiting-zh");
   await setLanguage(window, "en");
 
-  await pointAndClick(window, editor.getByTestId("applied-line").getByTestId("applied-apply"));
-  await expect(editor.getByTestId("applied-count")).toHaveText("Changed 2 paragraphs");
+  await pointAndClick(window, window.getByTestId("proposals-accept-all"));
+  await expect(window.getByTestId("proposal-spoken")).toHaveText("Accepted 2 changes");
   await expect(answer.getByTestId("mind-changes-title")).toHaveText(
     "Changed 2 paragraphs in “Harbour notes”",
   );

@@ -237,14 +237,9 @@ test("an agent's small change lands at once with Undo, and a rewrite of most of 
       await agent.close();
     }
 
-    // Rewriting most of the User's text holds with Apply · Discard (no Accept all bar), while each
-    // waiting change's own bar names the agent and counts uncited sentences.
-    const heldLine = editor.getByTestId("applied-line");
-    await expect(heldLine.getByTestId("applied-count")).toHaveText(
-      "Waiting for you: this rewrites most of your text",
-    );
-    await expect(heldLine.getByTestId("applied-apply")).toBeVisible();
-    await expect(heldLine.getByTestId("applied-discard")).toBeVisible();
+    // Rewriting most of the User's text waits as changes with no separate held line; the foot bar
+    // names the agent, and each change's control carries the held reason and uncited count.
+    await expect(editor.getByTestId("applied-line")).toHaveCount(0);
     await expect(window.getByTestId("proposals-bar")).toHaveCount(0);
     const footBar = window.getByTestId("changes-foot-bar");
     await expect(footBar).toBeVisible();
@@ -254,6 +249,7 @@ test("an agent's small change lands at once with Undo, and a rewrite of most of 
     await pointAndClick(window, editor.locator("ins.proposal-insert").first());
     const bar = window.getByTestId("change-bar");
     await expect(bar.getByTestId("change-bar-author")).toHaveCount(0);
+    await expect(bar.getByTestId("change-bar-held")).toHaveText("Rewrites most of your text");
     await expect(bar.getByTestId("change-bar-uncited")).toHaveText("1 with no Citation");
     await shot(window, "agent-proposals-waiting-en");
 
@@ -282,10 +278,8 @@ test("an agent's small change lands at once with Undo, and a rewrite of most of 
     await shot(window, "agent-proposals-uncited-en");
 
     await setLanguage(window, "zh-CN");
-    await expect(heldLine.getByTestId("applied-count")).toHaveText(
-      "等你确认：这会改写你自己写的大部分内容",
-    );
     await cycles("2 句无引用");
+    await expect(bar.getByTestId("change-bar-held")).toHaveText("会改写大部分内容");
     await expect(footBar.getByTestId("changes-foot-from")).toHaveText(
       "来自 Research assistant agent",
     );

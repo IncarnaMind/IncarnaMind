@@ -27,9 +27,8 @@ import {
   MIND_TEXT_ORIGINS_FIELD,
   type ProposalRef,
 } from "../../core/api";
-import { checkpointBeforeAccept, waitsForUser } from "../../shared/askedChanges";
+import { checkpointBeforeAccept, waitsForUser, whyItWaits } from "../../shared/askedChanges";
 import { originMaps } from "../../shared/blockOrigins";
-import { summarizeProposalChanges } from "../../shared/changeSummary";
 import { fingerprintOfMind } from "../../shared/mindState";
 import {
   aiUseOfAccepted,
@@ -86,8 +85,8 @@ import {
   drawApplying,
   editorDoc,
   type PendingProposal,
-  pendingIn,
   proposalsIn,
+  relabelProposals,
   resolveInEditor,
   rewrittenParagraphOf,
 } from "./editor/proposalReview";
@@ -162,16 +161,76 @@ type PendingHidden =
       kind: "applied-line";
       edit: KeptApplying;
       line: AppliedLine;
-    }
-  | {
-      kind: "held";
-      mindId: string;
-      requests: readonly string[];
-      facts: ChangeCounts;
     };
-/** An edit applied or held while its tab had no mounted editor, waiting to draw its line (#3839). */
+/** An edit applied while its tab had no mounted editor, waiting to draw its line (#3839). */
 const pendingHidden = new WeakMap<object, PendingHidden>();
 const historiesFollowed = new WeakSet<object>();
+
+export type HeldReason = "most-text" | "selection";
+
+const heldReasons = new WeakMap<Y.Doc, Map<string, HeldReason>>();
+
+function recordHeldReason(
+  doc: Y.Doc,
+  requests: Iterable<string>,
+  reason: HeldReason,
+  editor?: Editor | null,
+): void {
+  let map = heldReasons.get(doc);
+  if (!map) {
+    map = new Map();
+    heldReasons.set(doc, map);
+  }
+  let changed = false;
+  for (const request of requests) {
+    if (map.get(request) !== reason) {
+      map.set(request, reason);
+      changed = true;
+    }
+  }
+  if (changed && editor && !editor.isDestroyed) relabelProposals(editor.view);
+}
+
+function heldReasonForRequests(
+  doc: Y.Doc,
+  requests: ReadonlySet<string>,
+  mindId: string,
+): HeldReason {
+  const why = whyItWaits(doc, requests, mindId);
+  if (why && why.why !== "most-of-their-text") return "selection";
+  return "most-text";
+}
+
+/**
+ * Why a waiting Proposal was held instead of applying at once, shown as a muted
+ * note on its change control; null for ordinary Proposals.
+ */
+export function heldReasonOf(
+  editor: Editor,
+  proposal: Pick<PendingProposal, "request" | "theirs">,
+  mindId: string,
+): HeldReason | null {
+  if (proposal.theirs) return null;
+  const doc = editorDoc(editor);
+  if (!doc) return null;
+  const recorded = heldReasons.get(doc)?.get(proposal.request);
+  if (recorded) return recorded;
+  const made = proposalRequestOf(doc, proposal.request);
+  if (!made) return null;
+  if (made.source === "outside-agent") {
+    if (made.held === true) return "most-text";
+    if (made.requested === "edit" && waitsForUser(doc, new Set([proposal.request]), mindId)) {
+      return "most-text";
+    }
+    return null;
+  }
+  if (made.source === "edit-with-ai" || made.source === "answer-added") {
+    const why = whyItWaits(doc, new Set([proposal.request]), mindId);
+    if (!why) return null;
+    return why.why === "most-of-their-text" ? "most-text" : "selection";
+  }
+  return null;
+}
 let cachedHiddenSchema: Schema | null = null;
 const hiddenNoteSchema = () => (cachedHiddenSchema ??= getSchema(noteExtensions()));
 
@@ -211,7 +270,7 @@ function followHistory(history: object, editor: Editor | null): void {
       if (pending.kind === "applied-line") {
         pending.edit.editor = next;
         if (pending.edit.followed?.onTop()) setAppliedLine(next, pending.line);
-      } else if (pending.kind === "applied") {
+      } else {
         pending.edit.editor = next;
         if (pending.edit.followed?.onTop()) {
           const changes = appliedChanges(next.state, anchorChanges(next.state, pending.planned));
@@ -226,21 +285,6 @@ function followHistory(history: object, editor: Editor | null): void {
             reason: null,
             kept: null,
             ...(pending.turn && { turn: pending.turn }),
-          });
-        }
-      } else {
-        const requests = new Set(pending.requests);
-        const first = proposalsIn(next.state.doc).find((each) => requests.has(each.request));
-        if (first) {
-          setAppliedLine(next, {
-            kind: "held",
-            blockId: topBlockAt(next.state, first.from),
-            request: first.request,
-            asked: {
-              mindId: pending.mindId,
-              requests: pending.requests,
-              facts: pending.facts,
-            },
           });
         }
       }
@@ -1143,12 +1187,7 @@ export function applyArrived(
   for (const request of requests) drawApplying(editor, request, false);
   const doc = editorDoc(editor);
   if ((application?.held || (holds && doc && waitsForUser(doc, requests, mindId))) && first) {
-    setAppliedLine(editor, {
-      kind: "held",
-      blockId: topBlockAt(editor.state, first.from),
-      request: first.request,
-      asked: { mindId, requests: [...requests], facts },
-    });
+    if (doc) recordHeldReason(doc, requests, heldReasonForRequests(doc, requests, mindId), editor);
     return "held";
   }
   if (application?.held) {
@@ -1302,7 +1341,7 @@ export function applyArrived(
           if (lastApplied.get(owner) === edit) lastApplied.delete(owner);
           if (isOwnLine(lineWhenHidden.get(owner))) lineWhenHidden.delete(owner);
           const pending = pendingHidden.get(owner);
-          if (pending && pending.kind !== "held" && pending.edit === edit) {
+          if (pending && pending.edit === edit) {
             pendingHidden.delete(owner);
           }
           const target = edit.editor;
@@ -1357,12 +1396,7 @@ export function applyArrivedInHistory(
   );
   if (pending.length === 0) return null;
   if (holds && waitsForUser(doc, requests, mindId)) {
-    pendingHidden.set(history, {
-      kind: "held",
-      mindId,
-      requests: [...requests],
-      facts,
-    });
+    recordHeldReason(doc, requests, heldReasonForRequests(doc, requests, mindId));
     followHistory(history, null);
     return "held";
   }
@@ -1459,13 +1493,6 @@ export function applyArrivedInHistory(
   return "applied";
 }
 
-const topBlockAt = (state: EditorState, pos: number): string | null => {
-  const id: unknown = state.doc.maybeChild(state.doc.resolve(pos).index(0))?.attrs[
-    BLOCK_ID_ATTRIBUTE
-  ];
-  return typeof id === "string" ? id : null;
-};
-
 /** Applies the edit once it is back, or leaves it waiting when the core held it back. */
 export async function finishApplying(
   edit: Applying,
@@ -1494,15 +1521,7 @@ export async function finishApplying(
   if (arrival !== "arrived") return null;
   edit.leftOut = result.leftOut ?? [];
   if (result.held) {
-    const first = ofRequest(edit.editor.state, result.request)[0];
-    const index = first ? edit.editor.state.doc.resolve(first.from).index(0) : -1;
-    const id: unknown =
-      index >= 0 ? edit.editor.state.doc.maybeChild(index)?.attrs[BLOCK_ID_ATTRIBUTE] : null;
-    setAppliedLine(edit.editor, {
-      kind: "held",
-      blockId: typeof id === "string" ? id : null,
-      request: result.request,
-    });
+    recordHeldReason(edit.doc, [result.request], "selection", edit.editor);
     return "held";
   }
   return { applied: apply(edit, edit.editor, result.request, result.parts) };
@@ -1763,14 +1782,12 @@ export function showClosedAgentLine(
 }
 
 /**
- * Restores or shows the held `AppliedEditLine` ("Apply · Discard") whenever a Note holds pending
- * outside-agent Proposals that were held because they rewrite most of the User's own text,
- * including after closing and reopening the Note or restarting the app (#3839).
+ * Records held outside-agent Proposals (rewriting most of the User's own text)
+ * so each waiting change's control displays the held note after reopening a Note
+ * or restarting the app (#3839).
  */
 export function syncHeldOutsideProposals(mindId: string, editor: Editor): void {
   if (editor.isDestroyed) return;
-  const current = appliedLineIn(editor.state);
-  if (current !== null && current.kind !== "held") return;
   const doc = editorDoc(editor);
   if (!doc) return;
   const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
@@ -1791,43 +1808,11 @@ export function syncHeldOutsideProposals(mindId: string, editor: Editor): void {
     }
   }
   if (held.length === 0) return;
-  if (current?.kind === "held") {
-    const shown = new Set(current.asked?.requests ?? [current.request]);
-    if (held.every((request) => shown.has(request))) return;
-  }
-  const heldSet = new Set(held);
-  const first = proposalsIn(editor.state.doc).find((each) => heldSet.has(each.request));
-  if (!first) return;
-  const summary = summarizeProposalChanges(blocks, (ref) => heldSet.has(ref.request));
-  const facts: ChangeCounts = {
-    created: false,
-    changed: summary.changed,
-    wrote: summary.added,
-    tables: summary.tables,
-    ...(summary.tablesRemoved && { tablesRemoved: true }),
-    ...(summary.removed && { removed: summary.removed }),
-    ...(summary.named && { named: summary.named }),
-  };
-  setAppliedLine(editor, {
-    kind: "held",
-    blockId: topBlockAt(editor.state, first.from),
-    request: first.request,
-    asked: { mindId, requests: held, facts },
-  });
+  recordHeldReason(doc, held, "most-text", editor);
 }
 
-/** Requests held for their own Apply / Discard review rather than bulk Accept all / Reject all. */
+/** Requests whose only control is a fallback held line (not drawn as changes in the Note). */
 export function heldProposalRequests(editor: Editor): Set<string> {
   const line = appliedLineIn(editor.state);
-  const held = new Set<string>(
-    line?.kind === "held" ? (line.asked?.requests ?? [line.request]) : [],
-  );
-  const doc = editorDoc(editor);
-  if (doc) {
-    for (const each of pendingIn(editor.state)) {
-      const made = proposalRequestOf(doc, each.request);
-      if (made?.source === "outside-agent" && made.held === true) held.add(each.request);
-    }
-  }
-  return held;
+  return new Set<string>(line?.kind === "held" ? (line.asked?.requests ?? [line.request]) : []);
 }
