@@ -708,9 +708,9 @@ export interface AgentReadMindInput {
   offset?: number;
   /** Each paragraph after its name (¶1, ¶2…), each Citation as its token, to propose changes. */
   named?: boolean;
-  /** With `named`: paragraph name to start from (e.g. "¶12") (#4033). */
+  /** With `named`: paragraph name or exact unique Markdown heading to start from. */
   from?: string;
-  /** With `named`: inclusive last paragraph name to read (e.g. "¶30") (#4033). */
+  /** With `named`: inclusive end, as a paragraph name or exact unique Markdown heading. */
   to?: string;
 }
 

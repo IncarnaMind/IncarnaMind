@@ -9760,7 +9760,8 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     });
     await ended(3);
     expect(prompts[1]).not.toContain("This note is empty");
-    expect(prompts[1]).toContain("Their cursor is in the paragraph that begins: “Direct body.”");
+    expect(prompts[1]).toContain("Use the cursor position only if the User's request refers to it");
+    expect(prompts[1]).toContain("paragraph beginning “Direct body.”");
 
     // 3. Note holding only the heading "Q3 Review" -> NOT empty; prompt omits empty-note shortcut and keeps caret.
     const headingOnly = await core.createMind({ folderId, title: "Q3 Review" });
@@ -9776,7 +9777,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     await ended(4);
     expect(prompts[2]).toContain(`In their note “Q3 Review” (mindId: ${headingOnly.id})`);
     expect(prompts[2]).not.toContain("This note is empty");
-    expect(prompts[2]).toContain("Their cursor is in the paragraph that begins: “Q3 Review”");
+    expect(prompts[2]).toContain("paragraph beginning “Q3 Review”");
     expect(seenTools[2]).toEqual([]);
 
     // 4. Title stored apart from the body (metadata title "Q3 Review", body blocks blank) -> NOT empty.
