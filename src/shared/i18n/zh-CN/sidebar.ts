@@ -1,0 +1,31 @@
+import type { messages as english } from "../en/sidebar";
+
+export const messages = {
+  "sidebar.canvases": "页面",
+  "sidebar.documents": "文档",
+  "sidebar.examples": "示例",
+  "sidebar.hidden.announce": "侧边栏已隐藏",
+  "sidebar.hide": "隐藏侧边栏",
+
+  "sidebar.label": "侧边栏",
+  "sidebar.newFolderKeys": "新建文件夹（{keys}）",
+  "sidebar.newMind": "新建笔记",
+  "sidebar.notInFolder.hint": "搜索全部文档",
+  "sidebar.notes": "笔记",
+  "sidebar.plus": "新建或添加",
+  "sidebar.plus.addDocuments": "添加文档…",
+  "sidebar.plus.addWebPage": "添加网页…",
+  "sidebar.plus.findSources": "查找资料…",
+  "sidebar.plus.linkFolder": "关联文件夹…",
+  "sidebar.plus.more": "更多",
+  "sidebar.resize": "调整侧边栏宽度",
+  "sidebar.search": "搜索",
+  "sidebar.section.toggle": "显示或隐藏{name}",
+  "sidebar.selected": "已选 {count} 项 · Esc 取消选择",
+  "sidebar.settings": "设置",
+  "sidebar.show": "显示侧边栏",
+  "sidebar.show.taggingNeedsYou": "显示侧边栏 · 打标签需要你处理",
+  "sidebar.showMore": "再显示 {count} 个文档",
+  "sidebar.showMore.one": "再显示 1 个文档",
+  "sidebar.shown.announce": "侧边栏已显示",
+} satisfies Record<keyof typeof english, string>;

@@ -147,7 +147,7 @@ describe("an error the window shows", () => {
     );
     expect(
       counted,
-      "Give the new error a wording, { key, values }, with its key in src/shared/i18n/en.ts and zh-CN.ts; or, when one got a wording, lower its file's count in SENTENCES_LEFT.",
+      "Give the new error a wording, { key, values }, with its key in the matching area files under src/shared/i18n/en/ and zh-CN/; or, when one got a wording, lower its file's count in SENTENCES_LEFT.",
     ).toEqual(SENTENCES_LEFT);
   });
 });

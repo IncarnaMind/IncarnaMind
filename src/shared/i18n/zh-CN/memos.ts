@@ -1,0 +1,27 @@
+import type { messages as english } from "../en/memos";
+
+export const messages = {
+  "memos.audio.expired": "已恢复“{name}”及其转写稿。音频已在录制 24 小时后删除。",
+  "memos.audio.expiredAlone": "已恢复“{name}”。音频已在录制 24 小时后删除。",
+  "memos.bar.label": "语音备忘录制",
+  "memos.bar.recording": "语音备忘",
+  "memos.fill.again": "重新写入",
+  "memos.fill.asIs": "已按原样写入转写稿：{reason}",
+  "memos.fill.failed": "未能写入语音备忘：{reason}",
+  "memos.fill.failed.provider": "未能写入语音备忘。{problem}",
+  "memos.fill.filled": "已写入语音备忘",
+  "memos.fill.filling": "正在整理语音备忘…",
+  "memos.fill.fillingLocal": "正在这台电脑上整理语音备忘…",
+  "memos.fill.notify": "已写入语音备忘：{memo}",
+  "memos.fill.problem.added": "整理后的笔记里有你没说过的词",
+  "memos.fill.problem.notAllowed": "你还没有允许发送给 {service}",
+  "memos.fill.question": "把我的语音备忘整理成笔记。",
+  "memos.fill.undoName": "写入语音备忘",
+  "memos.fill.undone": "已撤销语音备忘",
+  "memos.fill.waiting": "转写稿保存后写入笔记…",
+  "memos.hint": "说完后停止录制，笔记就会写在这里。",
+  "memos.record": "录一段语音备忘",
+  "memos.record.keywords": "语音 备忘 录音 口述 听写 转写 笔记 yuyin beiwang luyin koushu tingxie",
+  "memos.record.menu": "语音备忘",
+  "memos.title": "语音备忘，{date}",
+} satisfies Record<keyof typeof english, string>;
