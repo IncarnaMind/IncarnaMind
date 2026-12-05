@@ -341,6 +341,25 @@ function parseRgb(css: string): Rgb {
   return { r: Number(match[1]), g: Number(match[2]), b: Number(match[3]) };
 }
 
+async function setAppearance(window: Page, appearance: "light" | "dark"): Promise<void> {
+  await window.evaluate(
+    (value) =>
+      (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
+        device: { appearance: value },
+      }),
+    appearance,
+  );
+  await expect(window.locator("html")).toHaveAttribute("data-theme", appearance);
+  await expect
+    .poll(() =>
+      window.evaluate(
+        (wantDark) => window.matchMedia("(prefers-color-scheme: dark)").matches === wantDark,
+        appearance === "dark",
+      ),
+    )
+    .toBe(true);
+}
+
 test("Canvas pages stay readable (4.5:1) across themes for unstyled, styled, colour-scheme and late-scripted pages while the app header follows the theme", async () => {
   test.setTimeout(180_000);
   const { app, window } = await launchApp(dataDir, { home, sandboxed: true, systemColours: true });
@@ -476,8 +495,12 @@ test("Canvas pages stay readable (4.5:1) across themes for unstyled, styled, col
     };
 
     // Light theme across all cases.
+    await setAppearance(window, "light");
     for (const item of published) {
       const url = await openCase(item);
+      await expect
+        .poll(() => inCanvas(app, url, "matchMedia('(prefers-color-scheme: dark)').matches"))
+        .toBe(false);
       // Poll so the OOPIF `<webview>` has composited its painted frame before asserting contrast.
       await expect
         .poll(
@@ -504,7 +527,7 @@ test("Canvas pages stay readable (4.5:1) across themes for unstyled, styled, col
     }
 
     // Dark theme across all cases.
-    await runCommand(window, "appearance.switch", "Switch to Dark");
+    await setAppearance(window, "dark");
     for (const item of published) {
       const url = await openCase(item);
       await expect
@@ -559,7 +582,7 @@ test("Canvas pages stay readable (4.5:1) across themes for unstyled, styled, col
       await shot(window, "unstyled-zh-dark-900");
       await setWindowSize(app, window, 1300, 780);
       await shot(window, "unstyled-zh-dark-1300");
-      await runCommand(window, "appearance.switch", "切换到浅色");
+      await setAppearance(window, "light");
       await shot(window, "unstyled-zh-light-1300");
       await setWindowSize(app, window, 900, 660);
       await shot(window, "unstyled-zh-light-900");
