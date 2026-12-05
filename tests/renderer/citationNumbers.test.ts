@@ -559,4 +559,86 @@ describe("Side-by-side Citation spacing and hidden joined chips", () => {
       { text: "  ", className: "citation-gap-space" },
     ]);
   });
+
+  test("collapses all intervening spaces between 5 hidden joined same-source Citations directly before a full stop", () => {
+    const plugins = CitationNumbers.configure({}).config.addProseMirrorPlugins?.call({
+      name: "citationNumbers",
+      options: { form: () => "numbered", live: () => ({ documents: null }) },
+      storage: {},
+      editor: {} as never,
+      type: null,
+      parent: undefined,
+    });
+    const samePage = (quote: string): JSONContent => ({
+      type: CITATION_NODE,
+      attrs: {
+        documentId: "tides",
+        documentName: "tides",
+        contentHash: "tides-v1",
+        pageFrom: 1,
+        pageTo: 1,
+        quote,
+        check: "found",
+        checkReason: null,
+      },
+    });
+    const doc = schema.nodeFromJSON({
+      type: "doc",
+      content: [
+        paragraph(
+          "a",
+          text("Demurrage charges "),
+          samePage("Quote one."),
+          text(" "),
+          samePage("Quote two."),
+          text(" "),
+          samePage("Quote three."),
+          text(" "),
+          samePage("Quote four."),
+          text(" "),
+          samePage("Quote five."),
+          text("."),
+        ),
+      ],
+    });
+    const state = EditorState.create({ doc, plugins: plugins ?? [] });
+    const numbers = numberFootnotes(doc);
+    // All 5 share number 1 and join into the first visible chip (shownBy = 0), so chips 2..5 render
+    // as hidden `.citation-marker--joined` markers.
+    expect(
+      numbers.citations.map((each) => ({ number: each.number, shownBy: each.shownBy })),
+    ).toEqual([
+      { number: 1, shownBy: 0 },
+      { number: 1, shownBy: 0 },
+      { number: 1, shownBy: 0 },
+      { number: 1, shownBy: 0 },
+      { number: 1, shownBy: 0 },
+    ]);
+
+    const nodeDecos =
+      (
+        state.plugins[0]?.getState(state) as { decorations: DecorationSet } | undefined
+      )?.decorations.find() ?? [];
+    const attrs = nodeDecos.map(
+      (deco) =>
+        (deco as unknown as { type?: { attrs?: Record<string, string> } }).type?.attrs ?? {},
+    );
+    expect(attrs[0]?.["data-citation-group"]).toBe("a:1 a:2 a:3 a:4 a:5");
+    expect(attrs.slice(1).every((each) => each["data-citation-group"] === "")).toBe(true);
+    expect(attrs.slice(1).every((each) => each.class === "node-citation--side-by-side")).toBe(true);
+
+    const spaceDecos =
+      (state.plugins[1]?.getState(state) as { set: DecorationSet } | undefined)?.set.find() ?? [];
+    const spaceClasses = spaceDecos.map((deco) => ({
+      text: doc.textBetween(deco.from, deco.to),
+      className: (deco as unknown as { type?: { attrs?: { class?: string } } }).type?.attrs?.class,
+    }));
+    expect(spaceClasses).toEqual([
+      { text: " ", className: "citation-lead-space" },
+      { text: " ", className: "citation-gap-space" },
+      { text: " ", className: "citation-gap-space" },
+      { text: " ", className: "citation-gap-space" },
+      { text: " ", className: "citation-gap-space" },
+    ]);
+  });
 });

@@ -751,4 +751,249 @@ describe("Citations after a sentence's stop", () => {
       }
     }
   });
+
+  test("moves after-stop Citations before a sentence starting with a digit, parenthesized number, or percentage while leaving abbreviations alone", () => {
+    const a: NodeJSON = {
+      type: CITATION_NODE,
+      attrs: {
+        documentId: "doc-a",
+        contentHash: "hash-a",
+        pageFrom: 1,
+        pageTo: 1,
+        quote: "Bays lack insulated air-locks.",
+        check: "found",
+      },
+    };
+    const b: NodeJSON = {
+      type: CITATION_NODE,
+      attrs: {
+        documentId: "doc-b",
+        contentHash: "hash-b",
+        pageFrom: 2,
+        pageTo: 2,
+        quote: "Totals reached 2.185 million.",
+        check: "found",
+      },
+    };
+    const show = (nodes: readonly NodeJSON[]) =>
+      nodes
+        .map((node) => (node.type === "text" ? node.text : `[${String(node.attrs?.documentId)}]`))
+        .join("");
+
+    expect(
+      show(
+        placeCitationsInBlocks([
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "Bays lack insulated air-locks. " },
+              a,
+              { type: "text", text: " 46 legacy probes failed." },
+            ],
+          },
+        ]).blocks[0]?.content ?? [],
+      ),
+    ).toBe("Bays lack insulated air-locks[doc-a]. 46 legacy probes failed.");
+
+    expect(
+      show(
+        placeCitationsInBlocks([
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "Totals reached 2.185 million. " },
+              a,
+              { type: "text", text: " " },
+              b,
+              { type: "text", text: " 62 analogue probes failed." },
+            ],
+          },
+        ]).blocks[0]?.content ?? [],
+      ),
+    ).toBe("Totals reached 2.185 million[doc-a][doc-b]. 62 analogue probes failed.");
+
+    expect(
+      show(
+        placeCitationsInBlocks([
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "Buffer zone held. " },
+              a,
+              { type: "text", text: " (14) batches waited. " },
+              b,
+              { type: "text", text: " 94.8% capacity hit." },
+            ],
+          },
+        ]).blocks[0]?.content ?? [],
+      ),
+    ).toBe("Buffer zone held[doc-a]. (14) batches waited[doc-b]. 94.8% capacity hit.");
+
+    // Abbreviations and bare list numbers never falsely move Citations before their dot.
+    expect(
+      show(
+        placeCitationsInBlocks([
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "See p. " },
+              a,
+              { type: "text", text: " 46 for details." },
+            ],
+          },
+        ]).blocks[0]?.content ?? [],
+      ),
+    ).toBe("See p. [doc-a] 46 for details.");
+    expect(
+      show(
+        placeCitationsInBlocks([
+          {
+            type: "paragraph",
+            content: [{ type: "text", text: "1. " }, a, { type: "text", text: " First item." }],
+          },
+        ]).blocks[0]?.content ?? [],
+      ),
+    ).toBe("1. [doc-a] First item.");
+  });
+
+  test("dedupes repeated same Citations in one sentence (stacked, multi-clause, and comma-separated) without orphaned commas", () => {
+    const cite = (quote: string): NodeJSON => ({
+      type: CITATION_NODE,
+      attrs: {
+        documentId: "doc-1",
+        contentHash: "hash-1",
+        pageFrom: 1,
+        pageTo: 1,
+        quote,
+        check: "found",
+      },
+    });
+    const show = (nodes: readonly NodeJSON[]) =>
+      nodes
+        .map((node) => (node.type === "text" ? node.text : `[${String(node.attrs?.quote)}]`))
+        .join("");
+
+    // 32 stacked identical Citations in one sentence collapse to 1.
+    const stacked: NodeJSON[] = [{ type: "text", text: "Loading took longer " }];
+    for (let i = 0; i < 32; i++) {
+      if (i > 0) stacked.push({ type: "text", text: " " });
+      stacked.push(cite("q"));
+    }
+    stacked.push({ type: "text", text: "." });
+    const stackedOut = placeCitationsInBlocks([{ type: "paragraph", content: stacked }]);
+    expect(show(stackedOut.blocks[0]?.content ?? [])).toBe("Loading took longer [q].");
+    expect(stackedOut.dropped).toHaveLength(31);
+
+    // Multi-clause repeat in one sentence keeps the first and keeps the prose comma intact.
+    const multiClause = placeCitationsInBlocks([
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "Recovery took two hours " },
+          cite("q"),
+          { type: "text", text: ", and leads audited paper logs " },
+          cite("q"),
+          { type: "text", text: "." },
+        ],
+      },
+    ]);
+    expect(show(multiClause.blocks[0]?.content ?? [])).toBe(
+      "Recovery took two hours [q], and leads audited paper logs.",
+    );
+
+    // Comma-separated duplicate Citations drop their separator commas cleanly (both orders).
+    const commaStack = placeCitationsInBlocks([
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "Fixed in the same week " },
+          cite("q"),
+          { type: "text", text: ", " },
+          cite("q"),
+          { type: "text", text: ", " },
+          cite("q"),
+          { type: "text", text: ", " },
+          cite("q"),
+          { type: "text", text: "." },
+        ],
+      },
+    ]);
+    expect(show(commaStack.blocks[0]?.content ?? [])).toBe("Fixed in the same week [q].");
+
+    const narrowThenWide = placeCitationsInBlocks([
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "Fixed in the same week " },
+          cite("same week"),
+          { type: "text", text: ", " },
+          cite("Fixed in the same week"),
+          { type: "text", text: "." },
+        ],
+      },
+    ]);
+    expect(show(narrowThenWide.blocks[0]?.content ?? [])).toBe(
+      "Fixed in the same week [Fixed in the same week].",
+    );
+  });
+
+  test("removes spaces between 5 joined same-page distinct-quote Citations and before punctuation, and collapses double spaces before a chip", () => {
+    const quotes = ["q1", "q2", "q3", "q4", "q5"];
+    const chips: NodeJSON[] = quotes.map((quote) => ({
+      type: CITATION_NODE,
+      attrs: {
+        documentId: "doc-1",
+        contentHash: "hash-1",
+        pageFrom: 1,
+        pageTo: 1,
+        quote,
+        check: "found",
+      },
+    }));
+    const show = (nodes: readonly NodeJSON[]) =>
+      nodes
+        .map((node) => (node.type === "text" ? node.text : `[${String(node.attrs?.quote)}]`))
+        .join("");
+
+    const beforeStop = placeCitationsInBlocks([
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "Emergency charges  " },
+          chips[0] as NodeJSON,
+          { type: "text", text: " " },
+          chips[1] as NodeJSON,
+          { type: "text", text: " " },
+          chips[2] as NodeJSON,
+          { type: "text", text: " " },
+          chips[3] as NodeJSON,
+          { type: "text", text: " " },
+          chips[4] as NodeJSON,
+          { type: "text", text: " ." },
+        ],
+      },
+    ]);
+    expect(beforeStop.dropped).toHaveLength(0);
+    expect(show(beforeStop.blocks[0]?.content ?? [])).toBe(
+      "Emergency charges [q1][q2][q3][q4][q5].",
+    );
+
+    const beforeComma = placeCitationsInBlocks([
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "First 26 weeks " },
+          chips[0] as NodeJSON,
+          { type: "text", text: " " },
+          chips[1] as NodeJSON,
+          { type: "text", text: " " },
+          chips[2] as NodeJSON,
+          { type: "text", text: " , plus monthly review." },
+        ],
+      },
+    ]);
+    expect(show(beforeComma.blocks[0]?.content ?? [])).toBe(
+      "First 26 weeks [q1][q2][q3], plus monthly review.",
+    );
+  });
 });

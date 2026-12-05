@@ -24,6 +24,10 @@ const TAIL = new RegExp(
   "u",
 );
 const SENTENCE_STOP = /[.!?。！？…]/u;
+const STOP_ABBREVIATION =
+  /(?:^|\s)(?:mr|mrs|ms|dr|prof|st|sr|jr|vs|etc|fig|no|inc|ltd|co|corp|p|pp|e\.g|i\.e|u\.s)\.$/iu;
+const LIST_NUMBER_STOP = /^\s*\d+\.$/u;
+const CITATION_LIST_COMMA = /^[,，、]$/u;
 const HORIZONTAL_SPACE = /[^\S\r\n]/u;
 /** A space between a Citation and the punctuation after it is not kept (#612). */
 const PUNCTUATION_AFTER_CITATION = /^[.,;:!?)\]。，、；：！？）”’】」』]/u;
@@ -272,6 +276,7 @@ function stopOf(words: string): { stop: number; after: number } | null {
   const tail = TAIL.exec(words)?.[0] ?? "";
   if (!tail.includes(INLINE_NODE)) return null;
   const head = words.slice(0, words.length - tail.length);
+  if (LIST_NUMBER_STOP.test(head)) return null;
   const closing = citationClosingLength(head);
   if (!SENTENCE_STOP.test(head.slice(head.length - closing))) return null;
   return { stop: head.length - closing, after: head.length };
@@ -351,12 +356,81 @@ export function citationsBeforeTheStop(
   const moves = placing.moves ?? (() => true);
   const isOwn = placing.own ?? ((node: NodeJSON) => !moves(node));
   // Include any leading Citations before the first word, and handle Citation-only blocks (e.g. a
-  // table's Source cell) where `sentenceSpans` finds no prose sentences.
+  // table's Source cell) where `sentenceSpans` finds no prose sentences. Also split spans where
+  // `Intl.Segmenter` merges two sentences because the next one starts with a number/symbol
+  // followed by lowercase words ("…air-locks. [1] 46 legacy probes.").
   const rawSpans = sentenceSpans(text);
-  const spans =
+  const baseSpans =
     rawSpans.length === 0
       ? [{ from: 0, to: text.length }]
       : rawSpans.map((span, index) => (index === 0 ? { from: 0, to: span.to } : span));
+  const spans: { from: number; to: number }[] = [];
+  for (const span of baseSpans) {
+    let segmentStart = span.from;
+    for (let at = span.from; at < span.to; at++) {
+      if (isNode(units[at]) || !SENTENCE_STOP.test(text.charAt(at))) continue;
+      const lineStart = Math.max(segmentStart, text.lastIndexOf("\n", at - 1) + 1);
+      const beforeStop = text.slice(lineStart, at + 1);
+      if (
+        !WORD_CHAR.test(beforeStop) ||
+        STOP_ABBREVIATION.test(beforeStop) ||
+        LIST_NUMBER_STOP.test(beforeStop)
+      ) {
+        continue;
+      }
+      let scan = at + 1;
+      while (
+        scan < span.to &&
+        !isNode(units[scan]) &&
+        CLOSING_AFTER_CHIPS.test(text.charAt(scan))
+      ) {
+        scan++;
+      }
+      let lastCiteEnd = -1;
+      let cursor = scan;
+      while (cursor < span.to) {
+        if (isCitation(units[cursor])) {
+          lastCiteEnd = cursor + 1;
+          cursor++;
+          continue;
+        }
+        if (!isNode(units[cursor]) && HORIZONTAL_SPACE.test(text.charAt(cursor))) {
+          cursor++;
+          continue;
+        }
+        break;
+      }
+      if (lastCiteEnd === -1) continue;
+      let endOfRun = lastCiteEnd;
+      while (
+        endOfRun < span.to &&
+        !isNode(units[endOfRun]) &&
+        CLOSING_AFTER_CHIPS.test(text.charAt(endOfRun))
+      ) {
+        endOfRun++;
+      }
+      let nextStart = endOfRun;
+      while (
+        nextStart < span.to &&
+        !isNode(units[nextStart]) &&
+        HORIZONTAL_SPACE.test(text.charAt(nextStart))
+      ) {
+        nextStart++;
+      }
+      if (
+        nextStart === endOfRun ||
+        nextStart >= span.to ||
+        text.charAt(nextStart) === "\n" ||
+        !WORD_CHAR.test(text.slice(nextStart, span.to))
+      ) {
+        continue;
+      }
+      spans.push({ from: segmentStart, to: endOfRun });
+      segmentStart = nextStart;
+      at = nextStart - 1;
+    }
+    if (segmentStart < span.to) spans.push({ from: segmentStart, to: span.to });
+  }
   // The last sentence first, so what is taken out and put in leaves the places of the earlier ones.
   for (const span of spans.reverse()) {
     const found = stopOf(text.slice(span.from, span.to));
@@ -408,12 +482,67 @@ export function citationsBeforeTheStop(
 
     const put: NodeJSON[] = [];
     const gone = new Set<number>();
-    const takeOut = (at: number) => {
+    const takeOut = (at: number, isDropped: boolean) => {
       gone.add(at);
       // The spaces before it go with it, or the stop, or the words after it, would be set apart.
-      for (let before = at - 1; before >= (at >= run ? run : span.from); before--) {
+      const limit = at >= run ? run : span.from;
+      let before = at - 1;
+      for (; before >= limit; before--) {
         if (isNode(units[before]) || !/\s/u.test(text.charAt(before))) break;
         gone.add(before);
+      }
+      // Dropping a repeat from a comma-separated Citation list ("[1], [1], [1]") removes its
+      // separator comma too rather than leaving orphaned commas ("[1],,,.").
+      if (isDropped) {
+        const commaUnit = units[before];
+        if (
+          before >= limit &&
+          commaUnit &&
+          !isNode(commaUnit) &&
+          !commaUnit.code &&
+          CITATION_LIST_COMMA.test(commaUnit.char)
+        ) {
+          let prevNonSpace = before - 1;
+          while (
+            prevNonSpace >= limit &&
+            !isNode(units[prevNonSpace]) &&
+            HORIZONTAL_SPACE.test(text.charAt(prevNonSpace))
+          ) {
+            prevNonSpace--;
+          }
+          if (isCitation(units[prevNonSpace])) {
+            gone.add(before);
+            for (let space = before - 1; space > prevNonSpace; space--) gone.add(space);
+          }
+        } else if (before < limit || !isCitation(units[before])) {
+          let afterComma = at + 1;
+          while (
+            afterComma < span.to &&
+            !isNode(units[afterComma]) &&
+            HORIZONTAL_SPACE.test(text.charAt(afterComma))
+          ) {
+            afterComma++;
+          }
+          const trailingComma = units[afterComma];
+          if (
+            trailingComma &&
+            !isNode(trailingComma) &&
+            !trailingComma.code &&
+            CITATION_LIST_COMMA.test(trailingComma.char)
+          ) {
+            let afterSpace = afterComma + 1;
+            while (
+              afterSpace < span.to &&
+              !isNode(units[afterSpace]) &&
+              HORIZONTAL_SPACE.test(text.charAt(afterSpace))
+            ) {
+              afterSpace++;
+            }
+            if (isCitation(units[afterSpace])) {
+              for (let idx = at + 1; idx <= afterComma; idx++) gone.add(idx);
+            }
+          }
+        }
       }
       // Dropping at the start of the sentence leaves no leading spaces.
       if (at === span.from) {
@@ -448,14 +577,14 @@ export function citationsBeforeTheStop(
       if (!isCitation(unit)) continue;
       if (droppedPositions.has(at)) {
         dropped.push(unit.node);
-        takeOut(at);
+        takeOut(at, true);
         continue;
       }
       if (!moves(unit.node)) continue;
       const afterStop = found !== null && at >= run && !text.slice(run, at).includes("\n");
       if (!afterStop) continue;
       put.push(unit.node);
-      takeOut(at);
+      takeOut(at, false);
     }
 
     if (put.length === 0 && gone.size === 0) continue;
@@ -470,13 +599,14 @@ export function citationsBeforeTheStop(
     units.splice(span.from, units.length - span.from, ...rest);
   }
 
-  // Citations side by side stand together and punctuation touches a movable Citation before it (#612).
+  // Citations side by side stand together, punctuation touches a movable Citation before it
+  // (#612), and repeated spaces right before a movable Citation collapse to one.
   const closed: Unit[] = [];
   for (let at = 0; at < units.length; at++) {
     const unit = units[at];
     if (!unit) continue;
     const prev = closed.at(-1);
-    if (isCitation(prev) && !isNode(unit) && !unit.code && HORIZONTAL_SPACE.test(unit.char)) {
+    if (!isNode(unit) && !unit.code && HORIZONTAL_SPACE.test(unit.char)) {
       let end = at;
       while (end < units.length) {
         const next = units[end];
@@ -484,14 +614,26 @@ export function citationsBeforeTheStop(
         end++;
       }
       const after = units[end];
-      const betweenCitations = isCitation(after) && (moves(prev.node) || moves(after.node));
-      const beforePunctuation =
-        moves(prev.node) &&
-        after !== undefined &&
-        !isNode(after) &&
-        !after.code &&
-        PUNCTUATION_AFTER_CITATION.test(after.char);
-      if (betweenCitations || beforePunctuation) {
+      if (isCitation(prev)) {
+        const betweenCitations = isCitation(after) && (moves(prev.node) || moves(after.node));
+        const beforePunctuation =
+          moves(prev.node) &&
+          after !== undefined &&
+          !isNode(after) &&
+          !after.code &&
+          PUNCTUATION_AFTER_CITATION.test(after.char);
+        if (betweenCitations || beforePunctuation) {
+          at = end - 1;
+          continue;
+        }
+      } else if (
+        end - at > 1 &&
+        prev !== undefined &&
+        (isNode(prev) ? prev.node.type !== "hardBreak" : prev.char !== "\n") &&
+        isCitation(after) &&
+        moves(after.node)
+      ) {
+        closed.push(unit);
         at = end - 1;
         continue;
       }

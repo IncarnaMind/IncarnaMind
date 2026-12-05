@@ -783,4 +783,29 @@ describe("Put it in the Note (#3889)", () => {
     );
     expect(host.querySelector('[data-testid="claim-check-again"]')).toBeNull();
   });
+
+  test("parsed reply places after-stop Citations before digit-starting sentences and leaves zero spaces between joined same-page markers before punctuation", () => {
+    const distinct: NoteCitation[] = ["q1", "q2", "q3", "q4", "q5"].map((token, idx) => {
+      const quote = `Distinct ferry fact ${idx + 1}.`;
+      return {
+        ...FOUND_CITATION,
+        token,
+        quote,
+        citation: {
+          ...FOUND_CITATION.citation,
+          quote,
+        },
+      };
+    });
+    const reply =
+      "Bays lack insulated air-locks. [cite:q1] 46 legacy probes caused charges [cite:q1] [cite:q2] [cite:q3] [cite:q4] [cite:q5] .";
+    const parsed = parseReplyContent(reply, distinct, null);
+    const para = parsed.blocks[0]?.content ?? [];
+    const rendered = para
+      .map((node) => (node.type === "text" ? node.text : `[${String(node.attrs?.quote)}]`))
+      .join("");
+    expect(rendered).toBe(
+      "Bays lack insulated air-locks[Distinct ferry fact 1.]. 46 legacy probes caused charges[Distinct ferry fact 1.][Distinct ferry fact 2.][Distinct ferry fact 3.][Distinct ferry fact 4.][Distinct ferry fact 5.].",
+    );
+  });
 });
