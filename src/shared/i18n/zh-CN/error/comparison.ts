@@ -1,0 +1,27 @@
+import type { messages as english } from "../../en/error/comparison";
+
+export const messages = {
+  "error.comparison.cellIds": "要补全的单元格必须同时给出文档 ID 和问题 ID。",
+  "error.comparison.columnIds": "要补全的列必须以列 ID 列表的形式给出。",
+  "error.comparison.columnRequest": "列改动需要知道是哪一列，以及是哪个窗口发起的。",
+  "error.comparison.documentIds": "要补全的文档必须以文档 ID 列表的形式给出。",
+  "error.comparison.editRequest": "修改列需要问题和标签。",
+  "error.comparison.fillMode": "无法识别对比表的补全方式。",
+  "error.comparison.fillPass": "补全批次的 ID 不能为空。",
+  "error.comparison.hideRequest": "显示或隐藏列需要说明是否隐藏。",
+  "error.comparison.insertRequest": "添加列需要说明加在哪一侧，以及对应的问题。",
+  "error.comparison.instructionTooLong": "“表格还应显示什么”不能超过 {max} 个字符。",
+  "error.comparison.lastColumn": "对比表至少保留一列。",
+  "error.comparison.lastRow": "对比表至少保留一行。",
+  "error.comparison.noDocuments": "没有可以对比的文档。",
+  "error.comparison.noQuestion": "先添加一个要对比的问题。",
+  "error.comparison.notFound": "这个对比表不在此笔记中。",
+  "error.comparison.questionTooLong": "问题不能超过 {max} 个字符。",
+  "error.comparison.resizeRequest": "调整列宽需要提供宽度。",
+  "error.comparison.rowRequest": "行改动需要知道是哪一行，以及是哪个窗口发起的。",
+  "error.comparison.rowsRequest": "添加文档需要提供文档，以及发起它的窗口。",
+  "error.comparison.structureRequest": "撤销列改动需要提供这次的改动和发起它的窗口。",
+  "error.comparison.tooManyDocuments": "对比表最多可以有 {max} 个文档。",
+  "error.comparison.tooManyQuestions": "对比表最多可以有 {max} 个问题。",
+  "error.comparison.watchRequest": "跟随笔记需要提供笔记和窗口。",
+} satisfies Record<keyof typeof english, string>;

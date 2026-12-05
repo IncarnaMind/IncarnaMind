@@ -219,7 +219,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     });
   };
 
-  // protects=while working, ten Documents including a multi-part long Document show as one line ("Reading 10 Documents"), closed by default, opening on press to one grouped "Read 10 Documents" row that expands to ten distinct names with no percentages, and closing on second press; fails_when=steps render open while working, duplicate a long Document, or show percentages
+  // protects=the live timeline starts open and groups ten Documents into one expandable row; fails_when=steps start closed, duplicate a long Document, or show percentages
   test("shows one working line that opens and closes grouped steps in EN and zh-CN", async () => {
     const turn = makeTurn("turn-1");
     const steps = tenReadSteps();
@@ -249,16 +249,10 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
 
     const toggle = container.querySelector('[data-testid="note-column-live-toggle"]');
     expect(toggle?.textContent).toContain("Reading 10 Documents");
-    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
-    expect(container.querySelector('[data-testid="note-column-steps-list"]')).toBeNull();
+    expect(toggle?.getAttribute("aria-expanded")).toBe("true");
     expect(container.textContent).not.toContain("%");
     expect(container.textContent).not.toContain("it is long");
 
-    // Press opens the steps so far: one "Read 10 Documents" row.
-    await act(async () => {
-      (toggle as HTMLButtonElement | null)?.click();
-    });
-    expect(toggle?.getAttribute("aria-expanded")).toBe("true");
     const readsToggle = container.querySelector('[data-testid="note-column-reads-toggle"]');
     expect(readsToggle?.textContent).toContain("Read 10 Documents");
     expect(container.querySelectorAll('[data-testid="note-column-read-doc"]')).toHaveLength(0);
@@ -275,7 +269,6 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     expect(docs.filter((name) => name === "Long harbour report")).toHaveLength(1);
     expect(container.textContent).not.toContain("%");
 
-    // Second press on the live line closes the steps.
     await act(async () => {
       (toggle as HTMLButtonElement | null)?.click();
     });
@@ -301,8 +294,8 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     ).toContain("读了 10 个文档");
   });
 
-  // protects=every new request starts with its steps closed even when the previous turn was opened, and after a reply lands it shows "Worked for Ns" opening to the same grouped steps; fails_when=a new turn inherits open state or a landed turn shows "only in part"
-  test("starts every new request closed and collapses landed turns to Worked for Ns", async () => {
+  // protects=live steps start open and landed steps start collapsed; fails_when=either turn inherits the other's visibility
+  test("starts new requests open and collapses landed turns to Worked for Ns", async () => {
     const startedAt = "2026-11-29T10:00:00.000Z";
     const endedAt = "2026-11-29T10:00:45.000Z";
     const turn1 = makeTurn("turn-1", { outcome: "landed", reply: "Here is the comparison." });
@@ -351,8 +344,8 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     const landedToggle = container.querySelector('[data-testid="note-column-steps-toggle"]');
     expect(landedToggle?.textContent).toBe("Worked for 45s");
     expect(landedToggle?.textContent).not.toContain("only in part");
+    expect(landedToggle?.getAttribute("aria-expanded")).toBe("false");
 
-    // Open turn 1's landed steps; turn 2 stays closed.
     await act(async () => {
       (landedToggle as HTMLButtonElement | null)?.click();
     });
@@ -360,7 +353,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       container.querySelector('[data-testid="note-column-reads-toggle"]')?.textContent,
     ).toContain("Read 10 Documents");
     const liveToggle = container.querySelector('[data-testid="note-column-live-toggle"]');
-    expect(liveToggle?.getAttribute("aria-expanded")).toBe("false");
+    expect(liveToggle?.getAttribute("aria-expanded")).toBe("true");
     expect(liveToggle?.textContent).toContain("Reading “New file”");
   });
 
@@ -554,7 +547,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     expect(list?.textContent).not.toContain("由 ");
   });
 
-  // protects=a question the AI asks still shows its card by itself alongside the waiting line, and pressing the waiting line opens prior steps; fails_when=the question card disappears or prior steps cannot be opened
+  // protects=the question card stays visible when prior steps are open or closed; fails_when=toggling prior steps also hides the question
   test("shows a waiting question card by itself while keeping prior steps toggleable", async () => {
     const question: NoteQuestion = {
       id: "q-1",
@@ -625,15 +618,17 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     expect(container.querySelector('[data-testid="own-ask-card"]')).not.toBeNull();
     const waiting = container.querySelector('[data-testid="own-waiting"]');
     expect(waiting?.textContent).toContain("Waiting for you");
-    expect(waiting?.getAttribute("aria-expanded")).toBe("false");
-
-    await act(async () => {
-      (waiting as HTMLButtonElement | null)?.click();
-    });
     expect(waiting?.getAttribute("aria-expanded")).toBe("true");
     expect(
       container.querySelector('[data-testid="note-column-reads-toggle"]')?.textContent,
     ).toContain("Read 2 Documents");
+
+    await act(async () => {
+      (waiting as HTMLButtonElement | null)?.click();
+    });
+    expect(waiting?.getAttribute("aria-expanded")).toBe("false");
+    expect(container.querySelector('[data-testid="note-column-steps-list"]')).toBeNull();
+    expect(container.querySelector('[data-testid="own-ask-card"]')).not.toBeNull();
   });
 
   // protects=command rows display AI-supplied purposes (plain text via visible(), collapsing line breaks, showing direction-changing marks, never rendering markdown/links), put state first when denied or failed, fall back to "Ran a command" when purpose is empty, and keep the "· by" suffix in a non-shrinking span; fails_when=a purpose renders raw markdown, hides control characters, loses its state prefix, or merges the by suffix into the truncating label

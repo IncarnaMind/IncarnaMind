@@ -1,0 +1,61 @@
+export const messages = {
+  "chatgpt.account.expired": "Your ChatGPT sign-in ended. Sign in again to use your plan.",
+  "chatgpt.account.signedIn": "Signed in as {account}.",
+  "chatgpt.account.signedOut": "Not signed in.",
+  "chatgpt.account.unknown": "your ChatGPT account",
+  "chatgpt.account.unreadable": "This computer’s saved ChatGPT sign-in can’t be read.",
+  "chatgpt.anotherAccount": "Use another account",
+  "chatgpt.cancel": "Cancel",
+  "chatgpt.consent.note": "Goes to OpenAI under your ChatGPT account; counts toward its limits.",
+  "chatgpt.continue": "Continue with ChatGPT",
+  "chatgpt.description": "No key needed. Counts toward your plan’s limits.",
+  "chatgpt.details": "Details",
+  "chatgpt.inUse": "Using ChatGPT plan",
+  "chatgpt.late": "Didn’t finish? Open the sign-in page again.",
+  "chatgpt.manageUsage": "Manage usage",
+  "chatgpt.menu.hint": "Use your Plus or Pro plan",
+  "chatgpt.nothingExtra": "OpenAI may ask you to allow IncarnaMind.",
+  "chatgpt.page.failure.body": "Close this tab and try again in IncarnaMind.",
+  "chatgpt.page.failure.title": "The ChatGPT sign-in didn’t work",
+  "chatgpt.page.success.body": "You can close this tab and go back to IncarnaMind.",
+  "chatgpt.page.success.title": "Signed in with ChatGPT",
+  "chatgpt.paste.continue": "Continue",
+  "chatgpt.paste.open": "Paste the address the browser shows",
+  "chatgpt.paste.problem.finished": "This sign-in has already finished.",
+  "chatgpt.paste.problem.not-sign-in-address": "That isn’t the sign-in address.",
+  "chatgpt.paste.problem.other-sign-in":
+    "Earlier sign-in. Sign in on the new page, then paste its address.",
+  "chatgpt.paste.question": "Didn’t come back?",
+  "chatgpt.readiness.sign-in-required": "You’re signed out of ChatGPT.",
+  "chatgpt.reopen": "Open the sign-in page again",
+  "chatgpt.signIn.error.cancelled": "The sign-in was canceled.",
+  "chatgpt.signIn.error.denied": "The sign-in wasn’t completed. Try again.",
+  "chatgpt.signIn.error.failed": "The sign-in didn’t work. Try again.",
+  "chatgpt.signIn.error.other-account":
+    "That’s not the ChatGPT account used here before. Sign in with that one.",
+  "chatgpt.signIn.error.plan-not-allowed":
+    "Allow IncarnaMind to use your ChatGPT plan: sign in again.",
+  "chatgpt.signIn.error.record-unreadable":
+    "This computer’s saved ChatGPT sign-in can’t be read. Sign in again to replace it.",
+  "chatgpt.signIn.error.secret-storage":
+    "No keyring: IncarnaMind can’t store the sign-in securely here.",
+  "chatgpt.signIn.error.store-unreadable":
+    "The file that keeps saved sign-ins on this computer is damaged, so the ChatGPT sign-in can’t be read. Signing in again won’t fix it.",
+  "chatgpt.signIn.error.timed-out": "The sign-in took too long. Try again.",
+  "chatgpt.signInAgain": "Sign in again",
+  "chatgpt.signOut": "Sign out",
+  "chatgpt.signedOut.unconfirmed":
+    "Signed out here, but OpenAI didn’t confirm. Disconnect IncarnaMind in ChatGPT.",
+  "chatgpt.signingIn": "Finish signing in in your browser…",
+  "chatgpt.test.blocked": "OpenAI didn’t let IncarnaMind use your plan. Choose another model.",
+  "chatgpt.test.not-signed-in":
+    "You’re not signed in to ChatGPT. Continue with ChatGPT, then try again.",
+  "chatgpt.test.plan-limit": "Your plan’s limit, or your IncarnaMind limit, is reached.",
+
+  "chatgpt.title": "ChatGPT plan",
+  "chatgpt.trouble": "Trouble signing in?",
+  "chatgpt.use": "Use for Questions",
+  "chatgpt.welcome.body": "Questions with ChatGPT models now use your ChatGPT plan.",
+  "chatgpt.welcome.ok": "Got it",
+  "chatgpt.welcome.title": "You’re using your ChatGPT plan",
+} as const satisfies Record<string, string>;

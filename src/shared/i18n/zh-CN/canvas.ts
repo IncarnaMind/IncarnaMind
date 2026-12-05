@@ -1,0 +1,17 @@
+import type { messages as english } from "../en/canvas";
+
+export const messages = {
+  "canvas.cite.label": "引用 {n}：{document}，{location}",
+  "canvas.cite.notFound": "未找到引用",
+  "canvas.deleted": "这个页面已删除。",
+  "canvas.frame": "{agent} 写的页面“{title}”",
+  "canvas.link": "这个页面链接到 {site}。",
+  "canvas.link.dismiss": "关闭",
+  "canvas.link.open": "在浏览器中打开",
+  "canvas.more": "“{title}”的更多操作",
+  "canvas.stopped.again": "重新显示",
+  "canvas.stopped.crashed": "这个页面已停止运行。",
+  "canvas.stopped.memory": "这个页面已停止：占用的内存超过了页面的上限。",
+  "canvas.unchecked": "由 {agent} 编写，未对照你的文件核对。",
+  "canvas.untitled": "页面",
+} satisfies Record<keyof typeof english, string>;

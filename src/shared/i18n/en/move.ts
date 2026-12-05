@@ -1,0 +1,26 @@
+export const messages = {
+  "move.dismiss": "Dismiss",
+  "move.done": "Moved “{name}” to {folder}",
+  "move.done.conversations": "Moved {count} conversations to {folder}",
+  "move.done.documents": "Moved {count} Documents to {folder}",
+  "move.done.items": "Moved {count} items to {folder}",
+  "move.done.minds": "Moved {count} notes to {folder}",
+  "move.here": "Here now",
+  "move.inFolder": "in {path}",
+  "move.intoWall": "Now kept inside “{folder}”.",
+  "move.items": "{count} items",
+  "move.newFolder": "New Folder “{name}”",
+  "move.none": "No Folder matches",
+  "move.outOfWall": "No longer kept inside “{folder}”.",
+  "move.outOfWall.many": "No longer kept inside “{folder}” and {n} other Folders.",
+  "move.outOfWall.many.one": "No longer kept inside “{folder}” and 1 other Folder.",
+  "move.search": "Find a Folder",
+  "move.title": "Move “{name}” to",
+  "move.undo": "Undo",
+  "move.undoLabel": "Undo: {message}",
+  "move.wallToWall": "Now kept inside “{into}”, no longer inside “{from}”.",
+  "move.wallToWall.many":
+    "Now kept inside “{into}”, no longer inside “{from}” and {n} other Folders.",
+  "move.wallToWall.many.one":
+    "Now kept inside “{into}”, no longer inside “{from}” and 1 other Folder.",
+} as const satisfies Record<string, string>;

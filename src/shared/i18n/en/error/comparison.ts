@@ -1,0 +1,27 @@
+export const messages = {
+  "error.comparison.cellIds": "The cells to fill must be given as Document and Question ids.",
+  "error.comparison.columnIds": "The columns to fill must be given as a list of their ids.",
+  "error.comparison.columnRequest": "A column change needs the column and the window that made it.",
+  "error.comparison.documentIds": "The Documents to fill must be given as a list of their ids.",
+  "error.comparison.editRequest": "Changing a column needs its Question and a label.",
+  "error.comparison.fillMode": "The comparison fill mode is not recognized.",
+  "error.comparison.fillPass": "The comparison pass id must not be empty.",
+  "error.comparison.hideRequest": "Showing or hiding a column needs whether to hide it.",
+  "error.comparison.insertRequest": "Adding a column needs which side and its Question.",
+  "error.comparison.instructionTooLong":
+    "What else the table should show can’t be longer than {max} characters.",
+  "error.comparison.lastColumn": "A comparison table keeps at least one column.",
+  "error.comparison.lastRow": "A comparison table keeps at least one row.",
+  "error.comparison.noDocuments": "There are no Documents to compare.",
+  "error.comparison.noQuestion": "Add a Question to compare by.",
+  "error.comparison.notFound": "That comparison table isn’t in this note.",
+  "error.comparison.questionTooLong": "A Question can’t be longer than {max} characters.",
+  "error.comparison.resizeRequest": "Resizing a column needs its width.",
+  "error.comparison.rowRequest": "A row change needs its Document and the window that made it.",
+  "error.comparison.rowsRequest": "Adding Documents needs the Documents and the window that asked.",
+  "error.comparison.structureRequest":
+    "Taking back a column change needs the change and the window that made it.",
+  "error.comparison.tooManyDocuments": "A comparison table has at most {max} Documents.",
+  "error.comparison.tooManyQuestions": "A comparison table has at most {max} Questions.",
+  "error.comparison.watchRequest": "Following a note needs the note and the window.",
+} as const satisfies Record<string, string>;
