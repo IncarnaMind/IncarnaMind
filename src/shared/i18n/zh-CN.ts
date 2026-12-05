@@ -9018,7 +9018,8 @@ export const zhCN = {
   "agents.mind.namedChoice": "named 必须是 true 或 false。",
   "agents.mind.rangeNeedsNamed": "from 和 to 用来指定段落名称，请与 named: true 一起使用。",
   "agents.mind.fromOrOffset": "from 和 offset 不能同时传入，请只用其中一个。",
-  "agents.mind.paragraphName": "{field} 必须是段落名称，例如 ¶12。",
+  "agents.mind.paragraphName":
+    "{field} 必须是段落名称（如 ¶12）或一字不差且在笔记中唯一的 Markdown 标题。",
   "agents.mind.emptyRange": "这篇笔记是空的，没有可供从 {from} 开始读取的段落。",
   "agents.mind.fromOutOfRange": "{from} 不在这篇笔记中：段落范围为 {first} 至 {last}。",
   "agents.mind.rangeOrder":

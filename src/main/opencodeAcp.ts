@@ -6,7 +6,8 @@
  * `codemode: false` (its token in a `0o600` file via `{file:...}`), empty ACP `mcpServers`,
  * OpenCode's error classification, compiled permission inspection, and child-session updates.
  */
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OwnAiEnd, OwnAiFailure } from "../core/adapters";
@@ -57,6 +58,7 @@ import { createOpenCodeHelpers } from "./opencodeHelpers";
 const SERVER = "incarnamind_note";
 const RUN_FOLDER_PREFIX = "incarnamind-opencode-";
 const RUN_MARK = ".incarnamind-opencode-run";
+const INSTRUCTIONS_FILE = ".incarnamind-opencode-instructions.md";
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
@@ -134,6 +136,12 @@ async function prepareOpenCodeRun(
     return { kind: "failed", reason: "bad-config" };
   }
   const inspectConfigContent = precheck.content;
+  // OpenCode adds a system update to its prompt on resume when the instructions' path changes.
+  const instructionsFile = join(run.cwd, INSTRUCTIONS_FILE);
+  if (hasOpenCodeSubstitution(instructionsFile)) {
+    console.warn("OpenCode run stopped: its instructions' path holds an OpenCode substitution.");
+    return { kind: "failed", reason: "unusable-path" };
+  }
 
   const scratch = await mkdtemp(
     join(run.scratchRoot ?? tmpdir(), `${RUN_FOLDER_PREFIX}${process.pid}-`),
@@ -145,12 +153,12 @@ async function prepareOpenCodeRun(
 
   try {
     await writeFile(join(scratch, RUN_MARK), "", { mode: 0o600 });
-    const instructionsFile = join(scratch, "instructions.md");
-    await writeFile(instructionsFile, run.instructions, { mode: 0o600 });
-    if (hasOpenCodeSubstitution(instructionsFile)) {
-      console.warn("OpenCode run stopped: its instructions' path holds an OpenCode substitution.");
-      await cleanup();
-      return { kind: "failed", reason: "unusable-path" };
+    const draft = join(run.cwd, `${INSTRUCTIONS_FILE}.${randomUUID()}`);
+    try {
+      await writeFile(draft, run.instructions, { mode: 0o600, flag: "wx" });
+      await rename(draft, instructionsFile);
+    } finally {
+      await rm(draft, { force: true });
     }
     const token = run.server.env[AGENT_TOKEN_ENV];
     const tokenFile = join(scratch, "token");
