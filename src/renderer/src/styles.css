@@ -791,8 +791,7 @@
   }
   /*
    * The Note's conversation as the window's one column, the tab area's full height left of every
-   * tab group (#3759), as the sidebar is the window's: its own top row at the strips' height, its
-   * rule level with their foot.
+   * tab group (#3759).
    */
   .note-column-place {
     display: flex;
@@ -802,10 +801,11 @@
     &:empty {
       display: none;
     }
-    .note-column-head {
-      height: 36px;
-      border-bottom: 1px solid var(--color-rule);
-    }
+  }
+  .tab-strip,
+  .note-column-head {
+    height: 36px;
+    background: var(--color-tab-strip);
   }
 
   /*
@@ -820,10 +820,8 @@
     display: flex;
     flex-shrink: 0;
     align-items: flex-end;
-    height: 36px;
     /* At the card's right end: clear of Windows' window buttons (see "The title bar"). */
     padding-right: max(4px, var(--window-buttons-right));
-    background: var(--color-tab-strip);
   }
   /* Only the last group reaches the window's buttons. */
   .tab-group:not(:last-of-type) {
@@ -3626,8 +3624,7 @@
     flex: none;
     align-items: center;
     gap: 2px;
-    height: 44px;
-    padding: 0 8px 0 16px;
+    padding: 0 16px;
   }
   /* The conversation's name, which opens its menu: its words in line with the turns' start. */
   .note-conversation-name {
