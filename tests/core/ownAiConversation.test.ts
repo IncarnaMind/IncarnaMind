@@ -9489,11 +9489,13 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
 
   it("gives a Simplified Chinese Note conversation localized editing and calculation guidance", async () => {
     const run = runner(async (agent, request) => {
-      expect(request.prompt).toContain("from 和 to 都用 ¶ 段落名称");
+      expect(request.prompt).toContain("两端都用 ¶ 段落名称");
       expect(request.prompt).toContain("并引用每个计算输入的出处");
       expect(request.prompt).toContain("只在用户的要求提到光标位置时才参考它");
       const { tools } = await agent.listTools();
-      expect(tools.find(({ name }) => name === "read_mind")?.description).toContain("只读所需范围");
+      expect(tools.find(({ name }) => name === "read_mind")?.description).toContain(
+        "from/to 指定所读范围的两端",
+      );
       expect(tools.find(({ name }) => name === "propose_changes")?.description).toContain(
         "用大纲找到位置，需要时只读该范围",
       );
