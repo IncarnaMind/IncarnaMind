@@ -9453,7 +9453,10 @@ export const en = {
   "agents.propose.text": "Give the text for {name}.",
   "agents.propose.textTooLong":
     "The text in this call is longer than {max} characters. Send at most {max} characters a call, and the rest in another propose_changes call on the version this one returns.",
-  "agents.propose.version": "Give the version read_mind returned with named.",
+  "agents.propose.version":
+    "Give the version read_mind (named: true) or your last propose_changes returned. You can omit version only for a first add (¶0+) into an empty note.",
+  "agents.propose.versionNotEmpty":
+    "This note is not empty, so a version is required. Read it with read_mind (named: true) and pass its version.",
   "agents.propose.citationNotFound":
     "Not attached: this quote wasn’t found word for word in that passage. Copy the exact words from the passage below and update the note:",
   "agents.propose.citationNotFoundShort":

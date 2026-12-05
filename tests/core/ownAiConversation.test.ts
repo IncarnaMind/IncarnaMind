@@ -9594,6 +9594,183 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(citations).toEqual([expect.objectContaining({ check: "found" })]);
   });
 
+  // protects=an untitled empty Note tells the AI in the prompt that it is empty so the first write lands via propose_changes ¶0+ with zero read_mind calls, while a Note with a filled heading, a title stored apart from the body, a queued follow-up after a write, or a User heading typed right before write does not skip read_mind (#4033); fails_when=empty Notes still prompt a read first or a filled title skips the required read
+  it("tells the AI an untitled empty Note is empty, treats a filled title as content, and recovers on a heading write race (#4033)", async () => {
+    const prompts: string[] = [];
+    const seenTools: string[][] = [];
+    let beforeWriteHook: (() => Promise<void>) | null = null;
+    let queuedPrompt: string | null = null;
+    let onWrittenHook: (() => Promise<void>) | null = null;
+    const run = runner(async (agent, req) => {
+      prompts.push(req.prompt);
+      const targetId = mindIdOf(req);
+      const used: string[] = [];
+      seenTools.push(used);
+      if (req.prompt.includes("Write race test")) {
+        await beforeWriteHook?.();
+        used.push("propose_changes:no-version");
+        const denied = await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: targetId,
+            changes: [{ paragraph: "¶0+", text: "Raced draft." }],
+          },
+        });
+        expect((denied as { isError?: boolean }).isError).toBe(true);
+        const message = (denied as { content?: { text?: string }[] }).content?.[0]?.text ?? "";
+        expect(message).toContain("not empty");
+        used.push("read_mind");
+        const read = structured<{ version: string }>(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId: targetId, named: true },
+          }),
+        );
+        used.push("propose_changes:with-version");
+        const landed = structured<{ status: string }>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: targetId,
+              version: read.version,
+              changes: [{ paragraph: "¶end+", text: "Recovered draft." }],
+            },
+          }),
+        );
+        expect(landed.status).toBe("applied");
+        return { kind: "finished", reply: "Recovered and added the draft." };
+      }
+      if (req.prompt.includes("This note is empty")) {
+        const queued = meanwhileOf(req);
+        used.push("propose_changes");
+        const landed = structured<{ status: string; version: string }>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: targetId,
+              changes: [{ paragraph: "¶0+", text: "# Fresh Note\n\nDirect body." }],
+            },
+          }),
+        );
+        expect(landed.status).toBe("applied");
+        expect(landed.version).toBeTruthy();
+        if (onWrittenHook) {
+          const hook = onWrittenHook;
+          onWrittenHook = null;
+          await hook();
+          queuedPrompt = queued[0]?.prompt ?? null;
+          if (queued[0]) {
+            req.progress?.({ kind: "answered", end: { kind: "finished", reply: "Wrote draft." } });
+            req.progress?.({ kind: "taken", id: queued[0].id });
+            return { kind: "finished", reply: "Handled follow-up." };
+          }
+        }
+        return { kind: "finished", reply: "Wrote into the note directly." };
+      }
+      return { kind: "finished", reply: "Noted." };
+    });
+
+    const { core, mindId, ended } = await written(run.adapter);
+    const folderId = (await core.listMinds()).find((mind) => mind.id === mindId)?.folderId ?? null;
+
+    // 1. Untitled empty Note -> empty prompt line, direct ¶0+ write with zero read_mind calls;
+    //    queued follow-up sent right after the write (turn.live.send) does NOT claim the Note is empty.
+    const untitled = await core.createMind({ folderId });
+    const untitledClient = await connectToMind(core, untitled.id);
+    writeMind(untitledClient, [heading(1, ""), note("")]);
+    await untitledClient.settled();
+
+    let convId = "";
+    onWrittenHook = async () => {
+      const followUp = idOf(
+        await core.askInNote({ mindId: untitled.id, words: "Tighten the opening" }),
+      );
+      await core.sendNowInNote(convId, followUp);
+    };
+    const firstStart = await core.askInNote({ mindId: untitled.id, words: "Write a fresh brief" });
+    convId = convOf(firstStart);
+    const firstEnd = await ended(1);
+    const queuedEnd = await ended(2);
+    expect(firstEnd).toMatchObject({ state: "landed", made: [] });
+    expect(firstEnd?.applied).toHaveLength(1);
+    expect(queuedEnd).toMatchObject({ state: "landed" });
+    expect(prompts[0]).toContain(`In their untitled note (mindId: ${untitled.id})`);
+    expect(prompts[0]).toContain(
+      "This note is empty (if writing into it, call propose_changes with ¶0+ directly — no read_mind or version needed).",
+    );
+    expect(queuedPrompt).toContain("Tighten the opening");
+    expect(queuedPrompt).not.toContain("This note is empty");
+    expect(seenTools[0]).toEqual(["propose_changes"]);
+    expect(run.runs[0]?.instructions.length).toBeLessThanOrEqual(5_350);
+
+    await core.applyAskedChanges({
+      answerId: firstEnd?.turnId ?? "",
+      mindId: untitled.id,
+      requests: (firstEnd?.applied ?? []).map((each) => each.request),
+    });
+    await untitledClient.settled();
+
+    // 2. Follow-up turn on the now non-empty Note -> no empty-note line; caret works normally.
+    await core.askInNote({
+      mindId: untitled.id,
+      words: "Check the second sentence",
+      caret: "Direct body.",
+    });
+    await ended(3);
+    expect(prompts[1]).not.toContain("This note is empty");
+    expect(prompts[1]).toContain("Their cursor is in the paragraph that begins: “Direct body.”");
+
+    // 3. Note holding only the heading "Q3 Review" -> NOT empty; prompt omits empty-note shortcut and keeps caret.
+    const headingOnly = await core.createMind({ folderId, title: "Q3 Review" });
+    const headingOnlyClient = await connectToMind(core, headingOnly.id);
+    writeMind(headingOnlyClient, [heading(1, "Q3 Review"), note("")]);
+    await headingOnlyClient.settled();
+
+    await core.askInNote({
+      mindId: headingOnly.id,
+      words: "Draft the summary here",
+      caret: "Q3 Review",
+    });
+    await ended(4);
+    expect(prompts[2]).toContain(`In their note “Q3 Review” (mindId: ${headingOnly.id})`);
+    expect(prompts[2]).not.toContain("This note is empty");
+    expect(prompts[2]).toContain("Their cursor is in the paragraph that begins: “Q3 Review”");
+    expect(seenTools[2]).toEqual([]);
+
+    // 4. Title stored apart from the body (metadata title "Q3 Review", body blocks blank) -> NOT empty.
+    const storedTitle = await core.createMind({ folderId, title: "Q3 Review" });
+    const storedTitleClient = await connectToMind(core, storedTitle.id);
+    writeMind(storedTitleClient, [note("")]);
+    await storedTitleClient.settled();
+    await core.askInNote({
+      mindId: storedTitle.id,
+      words: "Draft the summary here",
+    });
+    await ended(5);
+    expect(prompts[3]).toContain(`In their note “Q3 Review” (mindId: ${storedTitle.id})`);
+    expect(prompts[3]).not.toContain("This note is empty");
+    expect(seenTools[3]).toEqual([]);
+
+    // 5. Race: prompt says empty, User types heading "Q3 Review" before propose_changes runs -> refused, AI reads and recovers.
+    const raced = await core.createMind({ folderId });
+    const racedClient = await connectToMind(core, raced.id);
+    writeMind(racedClient, [note("")]);
+    await racedClient.settled();
+    beforeWriteHook = async () => {
+      writeMind(racedClient, [heading(1, "Q3 Review"), note("")]);
+      await racedClient.settled();
+    };
+    await core.askInNote({ mindId: raced.id, words: "Write race test" });
+    const racedEnd = await ended(6);
+    expect(racedEnd).toMatchObject({ state: "landed" });
+    expect(prompts[4]).toContain("This note is empty (");
+    expect(seenTools[4]).toEqual([
+      "propose_changes:no-version",
+      "read_mind",
+      "propose_changes:with-version",
+    ]);
+  });
+
   // protects=a Note-input translation request on an AI-written (own) Note where the User added >50% User text still sets requested:"edit" and instruction so translationRequested exempts it from holding, while a non-translation >50% rewrite holds (#3839); fails_when=translation on an own Note with User text holds with waiting
   it("exempts a Note-input whole-Note translation on an AI-written Note with >50% User text while holding non-translations", async () => {
     const userLine1 =

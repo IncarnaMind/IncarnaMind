@@ -264,6 +264,7 @@ import {
   type CitedToken,
   HANDLE,
   HeldParagraph,
+  isEmptyNoteForFirstWrite,
   type NamedChange,
   type NamedNote,
   type NamedOptions,
@@ -745,8 +746,8 @@ export interface AgentChange {
 
 export interface AgentProposeInput {
   mindId: string;
-  /** `version` from `read_mind` with `named`. */
-  version: string;
+  /** `version` from `read_mind` with `named` or the last `propose_changes`; omit only for a first add into an empty Note. */
+  version?: string;
   changes: AgentChange[];
 }
 
@@ -2451,6 +2452,13 @@ function countedBy(blocks: Y.XmlFragment, requests: Iterable<string>): ChangeCou
   }
   return total;
 }
+
+/** Whether every change is an add that can land in an empty Note without a prior read (#4033). */
+const isFirstWriteAddOnly = (changes: readonly AskedChange[]): boolean =>
+  changes.every(
+    (change) =>
+      change.kind === "add" && (change.end === true || change.n === null || change.n === 0),
+  );
 
 /** The changes, each for the named paragraph it is for, by its place in `note`. */
 function placeChanges(asked: readonly AskedChange[], note: NamedNote, t: Say): NamedChange[] {
@@ -10850,10 +10858,10 @@ export function createAgentAccess(
       const own = wrote(pairing, mind.id);
       const frontForNote = !own && front.mindId === mind.id ? front : null;
       const inScope = new Set(scopeOf(pairing, undefined));
-      const note = deps.mindBlocks(mind.id, (blocks) =>
-        namedNote(blocks, namedWords(pairing, inScope, []), namingOf(own)),
-      );
-      const emptyNote = note.paragraphs.every((p) => p.name === "¶0");
+      const { note, emptyNote } = deps.mindBlocks(mind.id, (blocks) => ({
+        note: namedNote(blocks, namedWords(pairing, inScope, []), namingOf(own)),
+        emptyNote: isEmptyNoteForFirstWrite(blocks, mindName(mind)),
+      }));
       const indexByBlockId = new Map<string, number>();
       const currentBlockIds = new Set<string>();
       const currentByNumber = new Map<number, string>();
@@ -12539,8 +12547,12 @@ export function createAgentAccess(
           throw new AgentRefusedError("read-only", t("agents.problem.read-only"));
         }
         const mind = mindInScope(admitted, text(input?.mindId, "mindId", 200));
-        const version = typeof input?.version === "string" ? input.version.trim() : "";
-        if (version === "" || version.length > 100) {
+        const rawVersion = input?.version;
+        if (rawVersion !== undefined && typeof rawVersion !== "string") {
+          throw new AgentRefusedError("invalid", t("agents.propose.version"));
+        }
+        const version = typeof rawVersion === "string" ? rawVersion.trim() : "";
+        if (version.length > 100) {
           throw new AgentRefusedError("invalid", t("agents.propose.version"));
         }
         const asked = parseChanges(input?.changes, t, () =>
@@ -12554,6 +12566,9 @@ export function createAgentAccess(
               ).paragraphs.at(-1)?.name ?? null,
           ),
         );
+        if (version === "" && !isFirstWriteAddOnly(asked)) {
+          throw new AgentRefusedError("invalid", t("agents.propose.version"));
+        }
         // The request this call was made for, as it is now: the AI may take one sent meanwhile
         // while the pictures are read, which moves the run on to that request's words (#3765).
         const madeFor =
@@ -12685,6 +12700,24 @@ export function createAgentAccess(
           placedAtEndFromRead: boolean;
           placedAfterAccepted: string | null;
         } => {
+          if (version === "") {
+            if (!isFirstWriteAddOnly(resolvedAsked)) {
+              throw new AgentRefusedError("invalid", t("agents.propose.version"));
+            }
+            const current = deps.minds().find((each) => each.id === mind.id);
+            const currentTitle = current ? mindName(current) : "";
+            if (!isEmptyNoteForFirstWrite(blocks, currentTitle)) {
+              throw new AgentRefusedError("changed", t("agents.propose.versionNotEmpty"));
+            }
+            return {
+              changes: resolvedAsked,
+              read: note.paragraphs.map(({ name, blockId }) => ({ name, blockId })),
+              prevKnown: new Set<number>(),
+              prevMovedFrom: null,
+              placedAtEndFromRead: false,
+              placedAfterAccepted: null,
+            };
+          }
           const kept = deps.versions.get(key);
           const then = kept?.told.find((each) => each.version === version);
           const firstAsked = resolvedAsked[0];
