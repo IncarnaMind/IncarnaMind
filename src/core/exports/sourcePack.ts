@@ -51,13 +51,29 @@ export function numberCitations(
         if (own && form !== "in-text") {
           number = numbering.footnote();
         } else if (form === "numbered") {
-          number = numbering.citation({
-            documentId: attributes.documentId ?? null,
-            contentHash: attributes.contentHash ?? null,
-            location: citationLocation(attributes),
-            unverified: item.footnote.unverified,
-            link: item.footnote.link ?? null,
-          }).number;
+          const withheldWork =
+            item.work.documentId === null &&
+            item.work.contentHash === null &&
+            item.work.location === null &&
+            Boolean(item.work.documentName);
+          number = numbering.citation(
+            withheldWork
+              ? {
+                  documentId: null,
+                  documentName: item.work.documentName ?? null,
+                  contentHash: null,
+                  location: null,
+                  unverified: item.footnote.unverified,
+                  link: item.footnote.link ?? null,
+                }
+              : {
+                  documentId: attributes.documentId ?? null,
+                  contentHash: attributes.contentHash ?? null,
+                  location: citationLocation(attributes),
+                  unverified: item.footnote.unverified,
+                  link: item.footnote.link ?? null,
+                },
+          ).number;
         } else if (form === "in-text") {
           cited += 1;
           number = cited;
@@ -135,10 +151,13 @@ export const isUnverified = ({ citation, boxes }: PackEntry) =>
 export async function packPages(
   citations: readonly PackCitation[],
   image: (attributes: Partial<CitationAttributes>) => Promise<DrawnPage | null>,
+  withheld?: (attributes: Partial<CitationAttributes>) => boolean,
 ): Promise<PackPage[]> {
   const byLocation = new Map<string, PackCitation[]>();
   for (const citation of citations) {
-    const key = citedPageKey(citation.attributes) ?? `source:${citation.footnote.source}`;
+    const key = withheld?.(citation.attributes)
+      ? `source:${citation.footnote.source}`
+      : (citedPageKey(citation.attributes) ?? `source:${citation.footnote.source}`);
     const group = byLocation.get(key);
     if (group) group.push(citation);
     else byLocation.set(key, [citation]);

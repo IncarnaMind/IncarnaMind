@@ -15,6 +15,7 @@
 
 import type * as Y from "yjs";
 import { clockTime } from "../../shared/clock";
+import { fixRequestWords } from "../../shared/fixRequest";
 import { translate } from "../../shared/i18n";
 import { isLibraryDocumentId } from "../../shared/libraryFacts";
 import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
@@ -28,6 +29,7 @@ import type {
   OwnAiFailure,
   OwnAiModel,
   OwnAiProgress,
+  OwnAiPrompt,
   OwnAiRunner,
   OwnAiStatus,
 } from "../adapters";
@@ -50,7 +52,10 @@ import {
   type AgentLaunch,
   type AgentPairing,
   type AgentToolName,
+  ASK_VERDICTS,
+  type AskedSentence,
   type Citation,
+  MAX_ASKED_SENTENCES,
   NOTE_MODES,
   type NoteAction,
   type NoteAnswer,
@@ -62,6 +67,7 @@ import {
   type NoteDoing,
   type NoteDraftEvent,
   type NoteDraftSnapshot,
+  type NoteFixRequest,
   type NoteHeldEdit,
   type NoteQuestion,
   type NoteReadBatch,
@@ -79,7 +85,7 @@ import {
   type SearchScope,
 } from "../api";
 import { errorCodeOf, InvalidInputError, isRecord, TranslatableError } from "../errors";
-import { LANGUAGE_NAMES } from "../language";
+import { LANGUAGE_NAMES, type Language } from "../language";
 import {
   type CheckVerdictTracker,
   checkRunFields,
@@ -250,6 +256,8 @@ export interface OwnAiConversationsOptions {
   db: Database;
   /** The agents the User can ask about this Note now (or about any Note when null), newest first. */
   askable(mindId: string | null): AgentPairing[];
+  /** Whether a fix request's quote may be sent to `pairingId` for `mindId` under walls and reach (#4059). */
+  allowFixQuote?(pairingId: string, mindId: string, sentence: AskedSentence): boolean;
   /** Whether a pairing's hosted Note switch is currently on (full hosted-agents consent accepted). */
   isHostedEnabled?(pairing: AgentPairing): boolean;
   /** Whether a pairing's hosted-agents consent was explicitly revoked/declined. */
@@ -1785,14 +1793,63 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     }
   }
 
+  const parseFixRequest = (value: unknown): NoteFixRequest | null => {
+    if (value === undefined) return null;
+    if (!isRecord(value)) throw new InvalidInputError({ key: "error.agent.askRequest" });
+    const language: Language | null =
+      value.language === "en" || value.language === "zh-CN" ? value.language : null;
+    if (!language || !Array.isArray(value.sentences) || value.sentences.length === 0) {
+      throw new InvalidInputError({ key: "error.agent.askRequest" });
+    }
+    if (value.sentences.length > MAX_ASKED_SENTENCES) {
+      throw new InvalidInputError({ key: "error.agent.askRequest" });
+    }
+    const sentences: AskedSentence[] = value.sentences.map((each) => {
+      if (!isRecord(each)) throw new InvalidInputError({ key: "error.agent.askRequest" });
+      const verdict = ASK_VERDICTS.find((candidate) => candidate === each.verdict);
+      const sentence = words(each.sentence, MAX_WORDS);
+      if (!verdict || sentence === "") {
+        throw new InvalidInputError({ key: "error.agent.askRequest" });
+      }
+      const checkId =
+        typeof each.checkId === "string" && each.checkId !== "" ? each.checkId : undefined;
+      const quote =
+        typeof each.quote === "string" && each.quote.trim() !== ""
+          ? each.quote.trim().slice(0, MAX_QUOTE)
+          : undefined;
+      return {
+        sentence,
+        verdict,
+        ...(checkId !== undefined && { checkId }),
+        ...(quote !== undefined && { quote }),
+      };
+    });
+    return { sentences, language };
+  };
+
+  const fixWordsFor = (pairingId: string, targetMindId: string, fix: NoteFixRequest): string => {
+    const gated = fix.sentences.map((each) => {
+      if (!each.quote) return each;
+      if (options.allowFixQuote?.(pairingId, targetMindId, each) === true) return each;
+      const { quote: _, ...withoutQuote } = each;
+      return withoutQuote;
+    });
+    return words(fixRequestWords(gated, fix.language), MAX_WORDS);
+  };
+
   async function askNow(
     input: NoteRequestInput,
     mindId: string,
     askedIn: () => string | null,
   ): Promise<NoteRequestStart> {
     if (options.lifetime.aborted) return { kind: "link" };
+    const fixInput = parseFixRequest(input.fix);
     const request = words(input.words, MAX_WORDS);
-    if (request === "") throw new InvalidInputError({ key: "error.agent.askRequest" });
+    if (request === "" && fixInput === null) {
+      throw new InvalidInputError({ key: "error.agent.askRequest" });
+    }
+    const requestFor = (pairing: AgentPairing, targetMindId: string): string =>
+      fixInput ? fixWordsFor(pairing.id, targetMindId, fixInput) : request;
     const quote = input.quote === undefined ? "" : words(input.quote, MAX_QUOTE);
     const caret = input.caret === undefined ? "" : words(input.caret, MAX_CARET);
     const selection = selectionOf(input.selection);
@@ -1843,12 +1900,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const turnId = options.newId();
       const at = options.now();
       const noteTitle = options.titleOf(targetMindId);
+      const turnRequest = requestFor(pairing, targetMindId);
       db.transaction(() => {
         db.run(
           `INSERT INTO own_ai_turns
              (id, conversation_id, mind_id, mind_title, request, selection, outcome, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, '', 'waiting', ?, ?)`,
-          [turnId, conversationId, targetMindId, noteTitle, request, at, at],
+          [turnId, conversationId, targetMindId, noteTitle, turnRequest, at, at],
         );
         touchNote(conversationId, targetMindId, noteTitle, at);
       });
@@ -1858,11 +1916,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           turnId,
           conversationId,
           mindId: targetMindId,
-          words: request,
+          words: turnRequest,
           pairing,
           model: queuedModel,
           ...(scope && { scope }),
           ...(fixAsk && { fixAsk: true as const }),
+          ...(fixInput !== null && { fix: fixInput }),
           editors: new Set(),
         },
       ]);
@@ -2148,12 +2207,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const turnId = options.newId();
     const at = options.now();
     const noteTitle = options.titleOf(mindId);
+    const turnRequest = requestFor(pairing, mindId);
     db.transaction(() => {
       db.run(
         `INSERT INTO own_ai_turns
            (id, conversation_id, mind_id, mind_title, request, selection, outcome, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, 'working', ?, ?)`,
-        [turnId, conversation.id, mindId, noteTitle, request, quote, at, at],
+        [turnId, conversation.id, mindId, noteTitle, turnRequest, quote, at, at],
       );
       touchNote(conversation.id, mindId, noteTitle, at);
     });
@@ -2471,13 +2531,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         pairing,
         turnId,
         conversation,
-        request,
+        request: turnRequest,
         quote,
         caret,
         selection,
         model: effectiveModel,
         ...(scope && { scope }),
         ...(fixAsk && { fixAsk: true as const }),
+        ...(fixInput !== null && { fix: fixInput }),
       });
       if (stopped.signal.aborted) run.stop.abort();
       options.changed?.(conversation.id);
@@ -2512,6 +2573,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     model: string | undefined;
     scope?: SearchScope;
     fixAsk?: true;
+    fix?: NoteFixRequest;
     aborted?: true;
   }): Running {
     const { mindId, pairing, conversation } = first;
@@ -2617,10 +2679,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       toldHeld(conversationId);
       return true;
     }
+    const wordsNow = message.fix
+      ? fixWordsFor(message.pairing.id, message.mindId, message.fix)
+      : message.words;
+    message.words = wordsNow;
     try {
       db.run(
-        "UPDATE own_ai_turns SET outcome = 'working', updated_at = ? WHERE id = ? AND outcome = 'waiting'",
-        [options.now(), message.turnId],
+        "UPDATE own_ai_turns SET request = ?, outcome = 'working', updated_at = ? WHERE id = ? AND outcome = 'waiting'",
+        [wordsNow, options.now(), message.turnId],
       );
     } catch (error) {
       options.log.warn("agents.ownAiConversation.heldNotStarted", {
@@ -2636,13 +2702,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       pairing: message.pairing,
       turnId: message.turnId,
       conversation,
-      request: message.words,
+      request: wordsNow,
       quote: "",
       caret: "",
       selection: null,
       model: message.model,
       ...(message.scope && { scope: message.scope }),
       ...(message.fixAsk && { fixAsk: true as const }),
+      ...(message.fix !== undefined && { fix: message.fix }),
     });
     return true;
   }
@@ -2671,6 +2738,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     model: string | undefined;
     scope?: SearchScope;
     fixAsk?: true;
+    fix?: NoteFixRequest;
     stop: AbortController;
     live: Live;
   }): Promise<void> {
@@ -2695,16 +2763,48 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const initial = turn.live.usage();
     let latest = taking(turnId, initial.startedAt, initial.tracked, newTurnChecks(), turn.scope);
     let current = latest as Taken | null;
-    // Sent meanwhile and not yet taken, oldest first, and how the run sends one to its AI; the end
-    // of the last request ended, told again while those wait for the next to be taken.
+    // Sent meanwhile and not yet taken, oldest first, and how the run sends one to its AI; fix
+    // requests store their structured `fix` and format strictly at delivery (#4059).
     const sent: {
       turnId: string;
-      prompt: string;
       words: string;
       scope?: SearchScope;
       fixAsk?: true;
+      fix?: NoteFixRequest;
     }[] = [];
-    let send: ((id: string, prompt: string) => void) | null = null;
+    let send: ((id: string, prompt: OwnAiPrompt) => void) | null = null;
+    const formatSentAtDelivery = (entry: (typeof sent)[number]): string => {
+      const wordsNow = entry.fix ? fixWordsFor(pairing.id, mindId, entry.fix) : entry.words;
+      if (entry.fix && wordsNow !== entry.words) {
+        entry.words = wordsNow;
+        try {
+          db.run("UPDATE own_ai_turns SET request = ?, updated_at = ? WHERE id = ?", [
+            wordsNow,
+            options.now(),
+            entry.turnId,
+          ]);
+        } catch {
+          // Delivery still uses the freshly gated request text.
+        }
+      }
+      // About the whole Note, as the record keeps it: the selection was the first request's.
+      const meeting = options.liveMeeting?.(mindId) ?? null;
+      notePromptDisclosures(conversation.id, meeting);
+      return promptOf(
+        options.titleOf(mindId),
+        mindId,
+        wordsNow,
+        "",
+        "",
+        meeting,
+        options.language?.() ?? null,
+        options.checksWritten?.() ?? false,
+        null,
+        options.noteEmpty?.(mindId) ?? false,
+      );
+    };
+    const promptForSent = (entry: (typeof sent)[number]): OwnAiPrompt =>
+      entry.fix ? () => formatSentAtDelivery(entry) : formatSentAtDelivery(entry);
     // What a change in the Note is held to and named by, as the grant reads it at each call: the
     // request its AI works on, which `take` moves on to one sent meanwhile, about the whole Note.
     const front: ConversationRun["front"] = {
@@ -3302,29 +3402,42 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return;
       }
       const going = running.get(conversation.id);
-      const carrying =
-        going ??
-        (() => {
-          db.run(
-            "UPDATE own_ai_turns SET outcome = 'working', updated_at = ? WHERE id = ? AND outcome = 'waiting'",
-            [options.now(), first.turnId],
-          );
-          return begin({
-            mindId,
-            pairing,
+      let carrying = going;
+      if (!carrying) {
+        let firstWords: string;
+        try {
+          firstWords = first.fix ? fixWordsFor(pairing.id, mindId, first.fix) : first.words;
+        } catch (error) {
+          options.log.warn("agents.ownAiConversation.carriedFormatFailed", {
             turnId: first.turnId,
-            conversation: conversationById(conversation.id) ?? conversation,
-            request: first.words,
-            quote: "",
-            caret: "",
-            selection: null,
-            model: turn.model,
-            ...(first.scope && { scope: first.scope }),
-            ...(first.fixAsk && { fixAsk: true as const }),
+            error: error instanceof Error ? error.name : "unknown",
           });
-        })();
+          sent.unshift(...next);
+          unsent();
+          nextHeld(conversation.id);
+          return;
+        }
+        db.run(
+          "UPDATE own_ai_turns SET request = ?, outcome = 'working', updated_at = ? WHERE id = ? AND outcome = 'waiting'",
+          [firstWords, options.now(), first.turnId],
+        );
+        carrying = begin({
+          mindId,
+          pairing,
+          turnId: first.turnId,
+          conversation: conversationById(conversation.id) ?? conversation,
+          request: firstWords,
+          quote: "",
+          caret: "",
+          selection: null,
+          model: turn.model,
+          ...(first.scope && { scope: first.scope }),
+          ...(first.fixAsk && { fixAsk: true as const }),
+          ...(first.fix !== undefined && { fix: first.fix }),
+        });
+      }
       for (const each of going ? next : rest)
-        carrying.live.send(each.turnId, each.words, each.fixAsk, each.scope);
+        carrying.live.send(each.turnId, each.words, each.fixAsk, each.scope, each.fix);
     };
     const progress = (step: OwnAiProgress) => {
       if (!isAllowedProgressStep(step)) sessions.markUnknown(conversation.id);
@@ -3715,30 +3828,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return;
       waiting.give(answer);
     };
-    turn.live.send = (id, words, fixAsk, scope) => {
-      // About the whole Note, as the record keeps it: the selection was the first request's.
-      const meeting = options.liveMeeting?.(mindId) ?? null;
-      notePromptDisclosures(conversation.id, meeting);
-      const prompt = promptOf(
-        options.titleOf(mindId),
-        mindId,
-        words,
-        "",
-        "",
-        meeting,
-        options.language?.() ?? null,
-        options.checksWritten?.() ?? false,
-        null,
-        options.noteEmpty?.(mindId) ?? false,
-      );
-      sent.push({
+    turn.live.send = (id, sentWords, fixAsk, scope, fix) => {
+      const entry: (typeof sent)[number] = {
         turnId: id,
-        prompt,
-        words,
+        words: sentWords,
         ...(scope && { scope }),
         ...(fixAsk && { fixAsk: true as const }),
-      });
-      send?.(id, prompt);
+        ...(fix !== undefined && { fix }),
+      };
+      sent.push(entry);
+      if (send) send(id, promptForSent(entry));
       turn.live.told();
     };
     // Every window hears at once of a message sent or held, while the request before still runs
@@ -4223,9 +4322,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (lost) stop.abort();
     });
     // Each run is given what waits to be taken: a run begun anew after a lost conversation too.
-    const meanwhile = (write: (id: string, prompt: string) => void) => {
+    const meanwhile = (write: (id: string, prompt: OwnAiPrompt) => void) => {
       send = write;
-      for (const each of sent) write(each.turnId, each.prompt);
+      for (const each of sent) write(each.turnId, promptForSent(each));
     };
     // The mode a run starts in, the one the input shows, and how it hears one chosen as it runs.
     const modesFor = (start: string | undefined) => {
@@ -4254,6 +4353,19 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       };
     };
     const promptForTurn = () => {
+      const wordsNow = turn.fix ? fixWordsFor(pairing.id, mindId, turn.fix) : turn.request;
+      if (turn.fix && wordsNow !== turn.request) {
+        turn.request = wordsNow;
+        try {
+          db.run("UPDATE own_ai_turns SET request = ?, updated_at = ? WHERE id = ?", [
+            wordsNow,
+            options.now(),
+            turnId,
+          ]);
+        } catch {
+          // Delivery still uses the freshly gated request text.
+        }
+      }
       const meeting = options.liveMeeting?.(mindId) ?? null;
       const folderParts =
         options.noteFolderParts?.(pairing.id, mindId, grant.programVersion?.()) ?? null;
@@ -4261,7 +4373,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       return promptOf(
         options.titleOf(mindId),
         mindId,
-        turn.request,
+        wordsNow,
         turn.quote,
         turn.caret,
         meeting,
@@ -4287,6 +4399,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               instructions: INSTRUCTIONS,
               prompt: promptForTurn(),
               buildPrompt: promptForTurn,
+              ...(turn.fix !== undefined && { deliverPrompt: promptForTurn }),
               onProgramVersion: (reported) =>
                 grant.setProgramVersion?.(fallbackPartBound.has(conversation.id) ? null : reported),
               onOutputTruncated: () => {
@@ -4945,8 +5058,22 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         throw new TranslatableError({ key: "error.noteAsk.heldEditing" });
       const run = running.get(conversationId);
       if (run) {
+        const wordsNow = message.fix
+          ? fixWordsFor(message.pairing.id, message.mindId, message.fix)
+          : message.words;
+        message.words = wordsNow;
+        if (message.fix) {
+          try {
+            db.run(
+              "UPDATE own_ai_turns SET request = ?, updated_at = ? WHERE id = ? AND outcome = 'waiting'",
+              [wordsNow, options.now(), turnId],
+            );
+          } catch {
+            // Delivery still uses the re-gated request text.
+          }
+        }
         unhold(conversationId, turnId);
-        run.live.send(message.turnId, message.words, message.fixAsk, message.scope);
+        run.live.send(message.turnId, wordsNow, message.fixAsk, message.scope, message.fix);
       } else if (!startHeld(conversationId, message))
         throw new TranslatableError({ key: "error.noteAsk.heldNotSent" });
     },
@@ -4987,6 +5114,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           throw new TranslatableError({ key: "error.noteAsk.heldNotSaved" });
         }
         message.words = changed;
+        delete message.fix;
       }
       message.editors.delete(clientId);
       toldHeld(conversationId);
@@ -5640,7 +5768,13 @@ interface Live {
   questions(): NoteQuestion[];
   answer(questionId: string, answer: NoteAnswer): void;
   now(): NoteTurnEvent | null;
-  send(turnId: string, words: string, fixAsk?: true, scope?: SearchScope): void;
+  send(
+    turnId: string,
+    words: string,
+    fixAsk?: true,
+    scope?: SearchScope,
+    fix?: NoteFixRequest,
+  ): void;
   /** Tells every window again of the request now, as the messages sent or held meanwhile change. */
   told(): void;
   /** Keeps each request sent meanwhile that its AI hadn't taken as never sent. */
@@ -5683,6 +5817,7 @@ interface Held {
   model: string | undefined;
   scope?: SearchScope;
   fixAsk?: true;
+  fix?: NoteFixRequest;
   /** The windows its editor is open in, by their own id: it isn't sent until each closes. */
   editors: Set<string>;
   /** It couldn't be kept as never sent: it goes only when the User sends it. */

@@ -438,21 +438,28 @@ function inSentence(
   const parts = layout(sentence.element);
   const spans = sentenceSpansIn(sentence.element);
   // Where each sentence writes the name of a Document it cites: its number is no figure (#3093).
-  const named = spans.flatMap((span, index) => {
+  // Both `spans` and `parts` are in offset order, so one cursor avoids O(spans * parts) scans.
+  const named: { from: number; to: number }[] = [];
+  let partAt = 0;
+  for (let index = 0; index < spans.length; index++) {
+    const span = spans[index];
+    if (!span) continue;
     const next = spans[index + 1]?.from ?? raw.length;
-    const names = parts.flatMap(({ node, start }) =>
-      node instanceof Y.XmlElement &&
-      node.nodeName === CITATION_NODE &&
-      start >= span.from &&
-      start < next
-        ? [node.getAttribute("documentName")]
-        : [],
-    );
-    return citedNameStretches(raw.slice(span.from, span.to), names).map((stretch) => ({
-      from: stretch.from + span.from,
-      to: stretch.to + span.from,
-    }));
-  });
+    while (partAt < parts.length && (parts[partAt]?.start ?? 0) < span.from) partAt++;
+    const names: unknown[] = [];
+    while (partAt < parts.length && (parts[partAt]?.start ?? 0) < next) {
+      const node = parts[partAt]?.node;
+      if (node instanceof Y.XmlElement && node.nodeName === CITATION_NODE) {
+        names.push(node.getAttribute("documentName"));
+      }
+      partAt++;
+    }
+    if (names.length === 0) continue;
+    for (const stretch of citedNameStretches(raw.slice(span.from, span.to), names)) {
+      named.push({ from: stretch.from + span.from, to: stretch.to + span.from });
+    }
+  }
+  named.sort((a, b) => a.from - b.from);
   const whole = { from: 0, to: raw.length };
   // The spans come in order and don't overlap, so the one a figure is in is found by its start.
   const spanOf = (start: number, end: number) => {
@@ -509,6 +516,16 @@ function inSentence(
     const citation = citations[citationAt];
     return citation !== undefined && citation.from < end;
   };
+  let nameAt = 0;
+  const inNamed = (reading: Parameters<typeof isNameNumber>[0]): boolean => {
+    while (nameAt < named.length && (named[nameAt]?.to ?? 0) <= reading.start) nameAt++;
+    for (let k = nameAt; k < named.length; k++) {
+      const stretch = named[k];
+      if (!stretch || stretch.from > reading.start) break;
+      if (reading.end <= stretch.to && isNameNumber(reading, [stretch])) return true;
+    }
+    return false;
+  };
   const found: FigureOccurrence[] = readFigures(raw, {
     ...note,
     header: table?.header ?? null,
@@ -516,7 +533,7 @@ function inSentence(
   })
     .filter((reading) => reading.start >= sentence.from && reading.end <= sentence.to)
     .filter((reading) => !inCitation(reading.start, reading.end))
-    .filter((reading) => !isNameNumber(reading, named))
+    .filter((reading) => !inNamed(reading))
     .map((reading) => {
       const { span, key, context, stretch } = around(reading.start, reading.end);
       return {

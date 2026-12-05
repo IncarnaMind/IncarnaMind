@@ -1,3 +1,4 @@
+import { writeClipboardText } from "../clipboard";
 import { files } from "../core";
 import { useAppStore } from "../store";
 import { useWebPages } from "../webPages";
@@ -51,7 +52,7 @@ export const webPageCommands: readonly Command[] = [
     reversible: true,
     run: (ctx) => {
       const addresses = webPagesOf(ctx).flatMap((each) => (each.web ? [each.web.address] : []));
-      navigator.clipboard.writeText(addresses.join("\n")).catch(reportError);
+      writeClipboardText(addresses.join("\n")).catch(reportError);
     },
   },
 ];

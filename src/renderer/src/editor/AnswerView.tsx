@@ -26,6 +26,7 @@ import { RUN_SCRIPT, SEARCH } from "../answerSteps";
 import { documentReadText } from "../answerStepWords";
 import { useAnswers } from "../answers";
 import { useApprovals, waitingFor } from "../approvals";
+import { copyEditorNode } from "../clipboard";
 import { AskCall } from "../components/assistant/AskCall";
 import { CommandCall } from "../components/assistant/CommandCall";
 import { FoundPassages } from "../components/assistant/FoundPassages";
@@ -166,7 +167,7 @@ export function AnswerView({ node, editor, getPos }: ReactNodeViewProps) {
   const objectMenu = useObjectMenu({ kind: "answer", id: answerId ?? "" });
   const here = {
     "answer.copy": () => {
-      navigator.clipboard.writeText(node.textContent).catch(useAppStore.getState().reportError);
+      void copyEditorNode(editor, node).catch(useAppStore.getState().reportError);
     },
     ...(!streaming && questionId && { "answer.regenerate": () => writeAgain() }),
     "block.delete": () => {

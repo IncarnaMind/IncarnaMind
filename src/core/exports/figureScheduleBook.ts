@@ -21,6 +21,12 @@ import {
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
 import type { ChatModelChoice, Citation, FigureSchedule, FigureScheduleRow } from "../api";
 import { personCheck } from "../checkRecord/labels";
+import {
+  gateFigureScheduleRow,
+  isWallBlocked,
+  type RecordFigureRow,
+  type WallGate,
+} from "../checkRecord/wallGate";
 import type { Language } from "../language";
 import { figureCell } from "./figureCells";
 import type { SheetBook, SheetCell, SheetRow } from "./sheets";
@@ -30,6 +36,7 @@ export interface FigureScheduleBookOptions {
   modelName(model: ChatModelChoice): string;
   /** The live Documents, so a Citation of a Transcript names its Speaker as now (#138). */
   documents?: readonly LiveDocument[];
+  gate?: WallGate;
 }
 
 const CHECK_WORDS: Readonly<Record<Citation["check"], MessageKey>> = {
@@ -134,9 +141,14 @@ export function figureScheduleBook(
     });
     return id;
   };
-  const rows: SheetRow[] = schedule.rows.flatMap((row) => {
+  const rows: SheetRow[] = schedule.rows.flatMap((rawRow) => {
+    const row: RecordFigureRow = options.gate
+      ? gateFigureScheduleRow(rawRow, options.gate, null, t)
+      : rawRow;
+    const withheld = "withheldDocument" in row;
     const unchecked = row.shown.state === "not-checked" || row.shown.state === "checking";
-    const citation = unchecked ? null : (row.sourceInput?.citation ?? row.source ?? null);
+    const hideSource = unchecked || withheld;
+    const citation = hideSource ? null : (row.sourceInput?.citation ?? row.source ?? null);
     const sourceId = citation ? cite(row.reading.chars, row.id, citation) : null;
     const figureRow: SheetRow = {
       id: row.id,
@@ -144,14 +156,18 @@ export function figureScheduleBook(
         text("number", String(row.number)),
         text(
           "figure",
-          row.calculated?.figure.workbook?.changes.length
+          !withheld && row.calculated?.figure.workbook?.changes.length
             ? `= ${row.reading.chars} · ${workbookFormulaText(row.calculated.figure, language)}`
             : `${row.calculated ? "= " : ""}${row.reading.chars}`,
         ),
         text("where", figurePlaceText(row, language), true),
-        amount("sourceValue", unchecked ? null : sourceValueText(row)),
+        amount("sourceValue", hideSource ? null : sourceValueText(row)),
         {
-          ...text("document", citation?.documentName ?? "", true),
+          ...text(
+            "document",
+            withheld ? (row.withheldDocument ?? "") : (citation?.documentName ?? ""),
+            true,
+          ),
           ...(sourceId && { link: { sheet: SOURCES, row: sourceId, column: "document" } }),
         },
         text(
@@ -159,23 +175,30 @@ export function figureScheduleBook(
           citation ? (citedLocation(citation, t, options.documents ?? null) ?? "") : "",
         ),
         text("quote", citation?.quote ?? "", true),
-        text("difference", unchecked ? "" : (differenceText(row, language) ?? "")),
+        text("difference", hideSource ? "" : (differenceText(row, language) ?? "")),
         text("status", t(statusWord(row))),
-        text("reason", unchecked ? "" : figureReason(row, language), true),
+        text("reason", hideSource ? "" : figureReason(row, language), true),
         text("person", personCheck(row.signOff, time, t) ?? ""),
       ],
     };
     // What it is worked out from, a formula's inputs or the ranges and figures its Analysis read.
     // An Analysis's figure is its run's, Not checked or not: what it read is still where it came from.
     const inputs =
-      unchecked && !row.calculated?.figure.analysis
+      withheld || (unchecked && !row.calculated?.figure.analysis)
         ? []
         : childrenOf(row, schedule).filter((line) => line.input !== undefined || line.range);
     return [
       figureRow,
       ...inputs.map((line): SheetRow => {
         const shows = lineShows(line, language);
-        const cited = shows.citation;
+        const gate = options.gate;
+        const lineWalled =
+          gate?.hasWall === true &&
+          ((shows.citation !== null && isWallBlocked(gate.checkCitation(shows.citation))) ||
+            (line.input?.unitStatement?.citation !== undefined &&
+              isWallBlocked(gate.checkCitation(line.input.unitStatement.citation))) ||
+            (line.range !== undefined && isWallBlocked(gate.checkCitation(line.range.citation))));
+        const cited = lineWalled ? null : shows.citation;
         const sourceRow = cited
           ? cite(`${row.reading.chars} · ${shows.name}`, line.id, cited)
           : null;
@@ -183,7 +206,7 @@ export function figureScheduleBook(
           id: line.id,
           cells: [
             text("figure", shows.name),
-            amount("sourceValue", shows.value),
+            amount("sourceValue", lineWalled ? null : shows.value),
             {
               ...text("document", cited?.documentName ?? "", true),
               ...(sourceRow && { link: { sheet: SOURCES, row: sourceRow, column: "document" } }),

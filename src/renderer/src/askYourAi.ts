@@ -12,6 +12,7 @@ import { create } from "zustand";
 import type { AgentAsk, AgentPairing, AgentRequest, SearchScope } from "../../core/api";
 import { TranslatableError } from "../../core/errors";
 import { type AskedFor, checkInBackground, rememberAsked } from "./askedAgent";
+import { writeClipboardText } from "./clipboard";
 import { core } from "./core";
 import { documentsOnScreen } from "./documentsOnScreen";
 import { noModelSetUp } from "./noModelSetUp";
@@ -445,7 +446,7 @@ export async function askAgent(
       }),
       ...(openChat && { openChat: true }),
     });
-    if (result.kind === "copy") await navigator.clipboard.writeText(result.text);
+    if (result.kind === "copy") await writeClipboardText(result.text);
     // Only once it is copied: the app can take the focus the copy needs.
     const fronted = openChat && (await core.frontAgent(agent.id));
     const about: AskedFor | null =
