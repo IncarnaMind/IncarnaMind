@@ -20,6 +20,7 @@ Issues are GitHub Issues on `IncarnaMind/IncarnaMind`, through the `gh` CLI ([`d
    - `src/main` is the Electron shell, and the renderer reaches the core only through the bridge (`src/shared/bridge.ts`).
    - The core stays portable to other hosts and ready for sync. Read [`docs/agents/portability.md`](docs/agents/portability.md) before `src/core` gains a Node built-in, a storage feature, a model call, a sign-in or a change to its API.
 4. **Keep files focused.** Put a new feature in its own component, hook or core module rather than growing `App.tsx` or another long file.
+   - `npm run lint` caps files under `src/` at 300 counted lines for `.ts` and 400 for `.tsx`, with ceilings for existing longer files in the baseline.
 5. **Fix types; don't silence them.** No `any`, no `@ts-ignore`, and no `!` assertion just to quiet the compiler.
 6. **Never swallow an error.** A failure the User can act on becomes a problem in plain words, where it happened (`DESIGN.md`, Problems). Log the rest with enough context to find it.
 7. **Data changes are migrations** (`src/core/storage/migrations.ts`).

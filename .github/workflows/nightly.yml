@@ -24,6 +24,10 @@ concurrency:
 jobs:
   ci:
     uses: ./.github/workflows/ci.yml
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
 
   # Engine failures appear only in the package, while every test passes on the fakes: each engine
   # module loads the way the app runs it (#1239), scans are read with the real OCR (#1819) and a
