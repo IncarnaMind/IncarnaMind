@@ -793,20 +793,18 @@ export function opencodeAsksNothing(permissions: readonly OpenCodePermissionRule
 }
 
 /**
- * Inspects OpenCode's compiled effective permissions through `opencode debug agents --standalone`
- * without touching any model, port 49374, or `~/.config/opencode` directly. Distinguishes
- * confirmed asking (`null`) from unreadable/failed inspection (`undefined`) so callers never clear
- * a shown unasked-mode warning when inspection fails.
+ * Inspects all primary/`all` agents' compiled effective permissions through
+ * `opencode debug agents --standalone` once, returning a map from agent id to `OPENCODE_UNASKED_MODE`
+ * or `null` (confirmed asking), or `undefined` when inspection fails.
  */
-export async function readOpenCodePermissions(
+export async function readAllOpenCodePermissions(
   path: string,
   cwd: string,
-  activeAgentId: string,
   version: string,
   signal?: AbortSignal,
   timeoutMs?: number,
   configContent?: string,
-): Promise<typeof OPENCODE_UNASKED_MODE | null | undefined> {
+): Promise<Map<string, typeof OPENCODE_UNASKED_MODE | null> | undefined> {
   const warn = (reason: string) => {
     console.warn(
       `Could not read OpenCode (${version || "unknown"}) compiled permissions (${reason}).`,
@@ -829,12 +827,47 @@ export async function readOpenCodePermissions(
   if (result.code !== 0) return warn(`exit code ${result.code ?? "unknown"}`);
   const agents = parseOpenCodeAgents(result.stdout);
   if (!agents) return warn("unrecognized JSON shape");
-  const target = activeAgentId || "build";
-  const agent = agents.find(
-    (each) => each.id === target && (each.mode === "primary" || each.mode === "all"),
+  const byId = new Map<string, typeof OPENCODE_UNASKED_MODE | null>();
+  for (const agent of agents) {
+    if (agent.mode === "primary" || agent.mode === "all") {
+      byId.set(agent.id, opencodeAsksNothing(agent.permissions) ? OPENCODE_UNASKED_MODE : null);
+    }
+  }
+  return byId;
+}
+
+/**
+ * Inspects OpenCode's compiled effective permissions through `opencode debug agents --standalone`
+ * without touching any model, port 49374, or `~/.config/opencode` directly. Distinguishes
+ * confirmed asking (`null`) from unreadable/failed inspection (`undefined`) so callers never clear
+ * a shown unasked-mode warning when inspection fails.
+ */
+export async function readOpenCodePermissions(
+  path: string,
+  cwd: string,
+  activeAgentId: string,
+  version: string,
+  signal?: AbortSignal,
+  timeoutMs?: number,
+  configContent?: string,
+): Promise<typeof OPENCODE_UNASKED_MODE | null | undefined> {
+  const all = await readAllOpenCodePermissions(
+    path,
+    cwd,
+    version,
+    signal,
+    timeoutMs,
+    configContent,
   );
-  if (!agent) return warn(`agent "${text(target)}" not found`);
-  return opencodeAsksNothing(agent.permissions) ? OPENCODE_UNASKED_MODE : null;
+  if (!all) return undefined;
+  const target = activeAgentId || "build";
+  if (!all.has(target)) {
+    console.warn(
+      `Could not read OpenCode (${version || "unknown"}) compiled permissions (agent "${text(target)}" not found).`,
+    );
+    return undefined;
+  }
+  return all.get(target);
 }
 
 /**

@@ -9202,6 +9202,9 @@ export const en = {
   "agents.check.tooMany":
     "This agent has started {max} checks in the last hour, which is the most it may. Try again later.",
   "agents.check.stopped.user": "It was stopped in IncarnaMind before it finished.",
+  "agents.check.conversationOnly": "This check starts from the note’s conversation.",
+  "agents.check.conversationUnavailable":
+    "None of your connected AIs can run this check in the background.",
   "agents.check.stopped.cost-cap": "It stopped at the monthly spending cap set in IncarnaMind.",
   "agents.check.stopped.plan-limit": "It stopped at the limit of the AI model’s plan.",
   // An outside agent checks a note it wrote with its own model (#3342).
@@ -9805,6 +9808,7 @@ export const en = {
   "agents.activity.changed": "Changed the note “{text}”",
   "agents.activity.create_mind": "Wrote the note “{text}”",
   "agents.activity.check_mind": "Had the note “{text}” checked",
+  "agents.activity.check_this_note": "Requested the check status for the note “{text}”",
   "agents.activity.check_mind_yourself": "Read the note “{text}” to check it",
   "agents.activity.report_check": "Checked the note “{text}” itself",
   "agents.activity.calculate": "Worked out “{text}”",
@@ -10589,6 +10593,7 @@ export const en = {
   "noteAsk.did.propose_sorting": "Organized your Library",
   "noteAsk.did.ask": "Searched your Documents",
   "noteAsk.did.check_mind": "Checked the note",
+  "noteAsk.did.check_this_note": "Read the check status",
   "noteAsk.did.report_check": "Saved check results",
   "noteAsk.did.read_canvas": "Read a page",
   "noteAsk.did.read_request": "Read your request",

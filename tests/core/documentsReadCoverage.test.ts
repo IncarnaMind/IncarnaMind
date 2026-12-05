@@ -224,7 +224,7 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
       {
         docs: [
           { name: "alpha.md", content: "Alpha berth depth is 11.4 metres at low water." },
-          { name: "beta.md", content: longParagraphs("Beta report", 30) },
+          { name: "beta.md", content: longParagraphs("Beta report", 160) },
           { name: "gamma.md", content: "Gamma signal lantern amber beacon operates from dusk." },
           { name: "delta.md", content: "Delta customs office closes at 17:30." },
         ],

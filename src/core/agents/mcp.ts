@@ -56,6 +56,11 @@ import { assertToolDeclared } from "./toolDisclosure";
 /** How the server names itself to agents. */
 export const SERVER_NAME = "incarnamind";
 
+const CHECK_INSTRUCTIONS =
+  "When the User asks for a check of a Note, or whether one you wrote is right, however they ask, check it: start with `check_mind_yourself`, not `check_mind` or your own search, and hand your results back with `report_check`. Its marks in the Note are the answer the User sees; a verdict only in your reply leaves the Note unchecked. Then tell them what needs a look.";
+const HANDOFF_INSTRUCTIONS =
+  "Handoff (“About my note …”, “Check my note …”, open Document, meeting, flagged sentence or search scope): `read_request` first (pass title). Skip in a Note's conversation, whose first line gives the Note's mindId.";
+
 /** What every agent is told about using IncarnaMind (MCP's server instructions, under 2,048 characters). */
 export const SERVER_INSTRUCTIONS = [
   "IncarnaMind holds the User's Documents and Notes, in the Folders they shared with you.",
@@ -63,11 +68,11 @@ export const SERVER_INSTRUCTIONS = [
   "Notes & Note replies from Documents: pass `cited: true` to `search`/`read_passages` and put `[:…]` after each claim in `propose_changes`/`create_mind`/reply (skip `cite`/`check_citations`). Else `cite`. Never invent handles/tokens; quotes check wording, not claims. External chat: Document + Location.",
   "Library: `search` first, not memory; `read_passages` for neighbours or asked Documents (name any unread); `check_citations` on external drafts.",
   "`ask` gives IncarnaMind's whole Answer with checked Citations in one call (it can take a minute).",
-  "Handoff (“About my note …”, “Check my note …”, open Document, meeting, flagged sentence or search scope): `read_request` first (pass title). Skip in a Note's conversation, whose first line gives the Note's mindId.",
+  HANDOFF_INSTRUCTIONS,
   "Write/change Note: `read_mind` (`named`), `propose_changes` (empty: `¶0+`, no read). Applies unless `status` is `waiting`.",
   "In a Note you wrote, leave the paragraphs `read_mind` marks as the User's as they are, unless they ask.",
   "Write/summarize (report, meeting summary, draft): `propose_changes` in this/target Note or `create_mind` (new Note/none), not chat; questions and comparisons in chat unless the request asks for them in a Note. Page: `publish_canvas`; Word: `save_as_word`; disk file: `hand_over_file`, unasked.",
-  "When the User asks for a check of a Note, or whether one you wrote is right, however they ask, check it: start with `check_mind_yourself`, not `check_mind` or your own search, and hand your results back with `report_check`. Its marks in the Note are the answer the User sees; a verdict only in your reply leaves the Note unchecked. Then tell them what needs a look.",
+  CHECK_INSTRUCTIONS,
   "A figure no Passage states: `run_analysis` for rows or lists (report its id), else your own working.",
   "`check_mind` is IncarnaMind's own check (its in-app model): use only when asked, never for a check in general.",
 ].join("\n");
@@ -193,6 +198,8 @@ const claimResult = z.enum([
   "needs-recheck",
   "changed",
 ]);
+
+const lookSentences = z.array(z.object({ n: z.number(), words: z.string(), result: claimResult }));
 
 const checkedNote = checkCounts.extend({
   models: z.array(z.string()),
@@ -334,11 +341,23 @@ export function createAgentServer(
   modelReady: boolean,
   oversized: OversizedResult = () => undefined,
 ): AgentServer {
+  const allowed = access.allowedTools ? new Set(access.allowedTools) : null;
+  const wholeNoteCheck = allowed?.has("check_this_note") === true;
   const server = new McpServer(
     { name: SERVER_NAME, title: "IncarnaMind", version },
-    { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS },
+    {
+      capabilities: { tools: {} },
+      instructions: wholeNoteCheck
+        ? SERVER_INSTRUCTIONS.replace(
+            HANDOFF_INSTRUCTIONS,
+            "The first line gives the Note's mindId. For a check of the whole current Note, call `check_this_note` first.",
+          ).replace(
+            CHECK_INSTRUCTIONS,
+            `For other checks, or if \`check_this_note\` is unavailable, use these rules. ${CHECK_INSTRUCTIONS}`,
+          )
+        : SERVER_INSTRUCTIONS,
+    },
   );
-  const allowed = access.allowedTools ? new Set(access.allowedTools) : null;
   const registerTool = <
     OutputArgs extends StandardSchemaWithJSON,
     InputArgs extends StandardSchemaWithJSON,
@@ -920,6 +939,33 @@ export function createAgentServer(
     (input) => answer("check_mind", () => access.checkMind(input)),
   );
 
+  if (wholeNoteCheck) {
+    registerTool(
+      "check_this_note",
+      {
+        title: "Check this Note",
+        description:
+          "Start or join the Check when the User asks you to check the whole current Note.",
+        inputSchema: z.object({}).strict(),
+        outputSchema: z.object({
+          status: z
+            .enum(["running", "unavailable", "checked", "stopped", "failed"])
+            .describe(
+              "If running, wait by calling check_this_note again. If unavailable, check in the conversation. For any other status, report the final result.",
+            ),
+          progress: z.object({ done: z.number(), total: z.number() }).optional(),
+          counts: checkCounts.omit({ canBeCited: true }).optional(),
+          toLook: lookSentences.optional(),
+          toLookMore: z.number().optional(),
+          message: z.string().optional(),
+        }),
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+        _meta: ALWAYS_LOAD,
+      },
+      (_input, ctx) => answer("check_this_note", () => access.checkThisNote(ctx.mcpReq.signal)),
+    );
+  }
+
   registerTool(
     "check_mind_yourself",
     {
@@ -1095,8 +1141,7 @@ export function createAgentServer(
         counts: checkCounts
           .optional()
           .describe("When this report ends the check, the Note's results as its page counts them."),
-        toLook: z
-          .array(z.object({ n: z.number(), words: z.string(), result: claimResult }))
+        toLook: lookSentences
           .optional()
           .describe(
             "With counts, the sentences that need a look, in Note order: n is the place among its checked sentences, words their start.",

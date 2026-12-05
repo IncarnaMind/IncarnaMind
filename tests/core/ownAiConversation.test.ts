@@ -1576,8 +1576,9 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const outside = await connectLegacyAgent(claude.launch);
     const outsideTools = (await outside.listTools()).tools.map((tool) => tool.name);
     expect(outsideTools).toContain("read_request");
+    expect(outsideTools).not.toContain("check_this_note");
     expect([...conversationTools].sort()).toEqual(
-      outsideTools.filter((name) => name !== "read_request").sort(),
+      [...outsideTools.filter((name) => name !== "read_request"), "check_this_note"].sort(),
     );
     const handed = structured<{ mindId?: string | null; request?: string }>(
       await outside.callTool({ name: "read_request", arguments: {} }),

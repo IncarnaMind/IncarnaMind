@@ -20,6 +20,7 @@ import {
   type RunGrant,
 } from "../../src/core/agents/askedChecks";
 import type { AgentCitation } from "../../src/core/agents/citations";
+import type { OwnAiNoteCheckEnd } from "../../src/core/agents/ownRun";
 import { createPassageCiteRegistry } from "../../src/core/agents/passageCites";
 import { MAX_PARTED_CHARS } from "../../src/core/agents/readParts";
 import type { KeptRequest } from "../../src/core/agents/requests";
@@ -108,6 +109,7 @@ function accessChecking(
   checkNote: AgentAccessDeps["checkNote"],
   clock: () => number = () => 0,
   overrides: Partial<AgentAccessDeps> = {},
+  grant?: RunGrant,
 ) {
   const doc = new Y.Doc();
   recordNoteWriter(doc, {
@@ -151,8 +153,54 @@ function accessChecking(
       clock,
       ...overrides,
     },
+    grant,
   );
 }
+
+describe("check_this_note (#4036)", () => {
+  it.each([
+    ["stopped", "stopped"],
+    ["link", "unavailable"],
+  ] as const)("gives progress, then reports a %s run as %s", async (kind, status) => {
+    const run = Promise.withResolvers<OwnAiNoteCheckEnd>();
+    const check = {
+      startedBy: "conversation" as const,
+      result: run.promise,
+      progress: () => ({ done: 120, total: 500 }),
+      watch: () => () => undefined,
+      stop: () => undefined,
+    };
+    const access = accessChecking(
+      vi.fn(),
+      () => 0,
+      {},
+      {
+        kind: "conversation",
+        tools: CONVERSATION_TOOLS,
+        front: { mindId: "note", selection: null, words: "Check this Note.", folder: null },
+        calling: () => ({
+          own: new Set(),
+          asked: () => undefined,
+          called: () => undefined,
+          stopped: () => false,
+          ended: () => undefined,
+          checkThisNote: () => check,
+        }),
+      },
+    );
+    await expect(access.checkThisNote()).resolves.toEqual({
+      status: "running",
+      progress: { done: 120, total: 500 },
+    });
+    run.resolve({ kind });
+    await expect(access.checkThisNote()).resolves.toMatchObject({ status });
+  });
+
+  it("refuses the conversation tool on a standing connection", async () => {
+    const access = accessChecking(vi.fn());
+    await expect(access.checkThisNote()).rejects.toMatchObject({ problem: "invalid" });
+  });
+});
 
 const CHECKED: OutsideCheck = {
   asked: true,
