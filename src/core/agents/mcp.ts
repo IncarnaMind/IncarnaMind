@@ -42,7 +42,6 @@ import {
   MAX_AROUND,
   MAX_CHANGE_CHARS,
   MAX_DRAFT_CHARS,
-  READ_PART_TOKENS,
 } from "./access";
 import { OWN_VERDICT_WORDS } from "./ownCheck";
 import {
@@ -473,7 +472,7 @@ export function createAgentServer(
     "read_passages",
     {
       title: "Read Passages",
-      description: `Read a Document: whole up to ~${READ_PART_TOKENS.toLocaleString("en")} tokens, longer in parts (pass \`next\` as \`from\`), each read in full: summaries/quotes need full \`text\`. Pass \`cited: true\` for Notes/replies for \`[:…]\` handles (skip \`cite\`). Or read a Passage with up to ${MAX_AROUND} before/after. Many Documents' whole text: \`folderId\`/\`documentIds\`, every \`part\` at once with the \`plan\` list_minds or part 1 gives, in its \`cited\`. \`documentId\`/\`documentIds\` also accept exact Document names (no list_minds first).`,
+      description: `Read a Document: whole when it fits, longer in parts (pass \`next\` as \`from\`), each read in full: summaries/quotes need full \`text\`. Pass \`cited: true\` for Notes/replies for \`[:…]\` handles (skip \`cite\`). Or read a Passage with up to ${MAX_AROUND} before/after. Many Documents' whole text: \`folderId\`/\`documentIds\`, every \`part\` at once with the \`plan\` list_minds or part 1 gives, in its \`cited\`. \`documentId\`/\`documentIds\` also accept exact Document names (no list_minds first).`,
       inputSchema: z.object({
         documentId: z.string().optional(),
         folderId: z.string().optional(),
@@ -529,6 +528,14 @@ export function createAgentServer(
           .optional()
           .describe("Documents that changed before this part after earlier parts were read."),
         rereadIds: z.array(z.string()).optional(),
+        more: z
+          .string()
+          .optional()
+          .describe(
+            "Present when remaining Documents of a stored part didn't fit the current bound.",
+          ),
+        morePlan: z.string().optional(),
+        moreParts: z.number().optional(),
       }),
       annotations: READ_ONLY,
       ...(declaredPartBound.declaredChars !== undefined && {
@@ -541,7 +548,11 @@ export function createAgentServer(
       input.plan !== undefined ||
       (input.documentId !== undefined && input.part !== undefined)
         ? answer("read_passages", () => access.readParts(input), access.partBound ?? bound)
-        : answer("read_passages", () => access.readPassages(input)),
+        : answer(
+            "read_passages",
+            () => access.readPassages(input),
+            input.passageId === undefined ? (access.partBound ?? bound) : bound,
+          ),
   );
 
   registerTool(

@@ -2086,8 +2086,12 @@ export interface OwnAiRunner {
     buildPrompt?(): string;
     /** Called once `initialize` reports the program's version when the run configured its output limit (#4043). */
     onProgramVersion?(version: string | null): void;
-    /** Called if the program truncates one of IncarnaMind's own Tool results despite raised limits (#4043). */
-    onOutputTruncated?(): void;
+    /** Reports whether the active tool-call delivery path is verified to carry a larger part without cutting it (#3948). */
+    onPartDelivery?(verified: boolean): void;
+    /** Called once all open Codex tool calls and yielded cells settle cleanly without truncation (#3948). */
+    onDeliverySettled?(): void;
+    /** Called if the program truncates one of IncarnaMind's own Tool results despite raised limits (#4043, #3948). */
+    onOutputTruncated?(keptFraction?: number): void;
     conversation?: { key: string; sessionId: string; resume: boolean };
     /** One of the values a run's "models" step gave; absent: the agent's own default. */
     model?: string;

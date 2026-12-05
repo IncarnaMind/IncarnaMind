@@ -8446,8 +8446,8 @@ export function createCore(adapters: CoreAdapters): Core {
       }
       return { readable, unreadable };
     },
-    noteFolderParts: (pairingId, mindId, startedVersion) =>
-      agents.noteFolderParts(pairingId, mindId, startedVersion),
+    noteFolderParts: (pairingId, mindId, startedVersion, deliveryVerified) =>
+      agents.noteFolderParts(pairingId, mindId, startedVersion, deliveryVerified),
     draftTarget: (pairingId, mindId, front, version) =>
       agents.draftTarget(pairingId, mindId, front, version),
     consented: (pairing) => hostedConsent(pairing, HOSTED_FLOW_SENDS),

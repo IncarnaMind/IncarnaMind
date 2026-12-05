@@ -217,6 +217,7 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     const [opened] = await sent("thread/start");
     expect(opened).toEqual({
       cwd: folder,
+      experimentalRawEvents: true,
       developerInstructions: expect.stringMatching(
         /^You are asked from a Note in IncarnaMind\.\n\n/,
       ),
@@ -1503,5 +1504,131 @@ rl.on("line", (line) => {
       },
     ]);
     expect(sameMcpUnnamedSteps.some((step) => step.kind === "outside")).toBe(true);
+  });
+
+  // protects=runCodexConversation passes experimentalRawEvents on thread/start, ignores subagent rawResponseItem notifications, drops part delivery when exec yields to wait, and triggers onOutputTruncated when wait truncates output (#3948); fails_when=subagent raw events unlock parent delivery, yielded wait stays verified, or truncation goes unreported
+  it("tracks exec, yielded wait, and truncation through rawResponseItem/completed on this thread only", async () => {
+    const script = join(bin, "scripted-codex-delivery.mjs");
+    await writeFile(
+      script,
+      `
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") { send({ id: msg.id, result: {} }); return; }
+  if (msg.method === "model/list") { send({ id: msg.id, result: { data: [] } }); return; }
+  if (msg.method === "thread/memoryMode/set") { send({ id: msg.id, result: {} }); return; }
+  if (msg.method === "thread/start") {
+    send({ id: msg.id, result: { thread: { id: "th-parent", cwd: process.cwd() }, approvalPolicy: "on-request" } });
+    return;
+  }
+  if (msg.method === "turn/start") {
+    send({ id: msg.id, result: { turn: { id: "turn-1" } } });
+    // Subagent rawResponseItem on another thread must not unlock parent delivery.
+    send({
+      method: "rawResponseItem/completed",
+      params: {
+        threadId: "th-subagent",
+        turnId: "turn-sub",
+        item: { type: "custom_tool_call", call_id: "sub_1", name: "exec", input: '// @exec: {"max_output_tokens": 200000}\\ntext("sub");' },
+      },
+    });
+    // Parent exec with covering budget -> verified true, then yields -> verified false.
+    send({
+      method: "rawResponseItem/completed",
+      params: {
+        threadId: "th-parent",
+        turnId: "turn-1",
+        item: { type: "custom_tool_call", call_id: "call_1", name: "exec", input: '// @exec: {"max_output_tokens": 200000}\\ntext("read");' },
+      },
+    });
+    send({
+      method: "rawResponseItem/completed",
+      params: {
+        threadId: "th-parent",
+        turnId: "turn-1",
+        item: { type: "custom_tool_call_output", call_id: "call_1", output: "Script running with cell ID 1\\nWall time 30.0 seconds\\nOutput:\\n" },
+      },
+    });
+    // Default wait truncates output -> onOutputTruncated fires.
+    send({
+      method: "rawResponseItem/completed",
+      params: {
+        threadId: "th-parent",
+        turnId: "turn-1",
+        item: { type: "function_call", call_id: "call_2", name: "wait", arguments: JSON.stringify({ cell_id: "1" }) },
+      },
+    });
+    send({
+      method: "rawResponseItem/completed",
+      params: {
+        threadId: "th-parent",
+        turnId: "turn-1",
+        item: {
+          type: "function_call_output",
+          call_id: "call_2",
+          output: [
+            { type: "input_text", text: "Script completed\\nWall time 0.2 seconds\\nOutput:\\n" },
+            { type: "input_text", text: "Warning: truncated output (original token count: 36500, limit: 10000)" },
+          ],
+        },
+      },
+    });
+    send({ method: "item/completed", params: { threadId: "th-parent", turnId: "turn-1", item: { type: "agentMessage", id: "msg-1", text: "Done." } } });
+    send({ method: "turn/completed", params: { threadId: "th-parent", turn: { id: "turn-1", status: "completed" } } });
+  }
+});
+`,
+    );
+    launch.mockImplementationOnce(
+      async (
+        _command: string,
+        _args: string[],
+        options: { cwd?: string; env?: Record<string, string> },
+      ) => {
+        const child = spawnNode(process.execPath, [script], {
+          cwd: options.cwd,
+          env: { ...process.env, ...options.env },
+          detached: process.platform !== "win32",
+          stdio: "pipe",
+        });
+        await new Promise<void>((resolve, reject) => {
+          child.once("spawn", resolve);
+          child.once("error", reject);
+        });
+        return child;
+      },
+    );
+
+    const deliveryStates: boolean[] = [];
+    let settled = 0;
+    const truncatedFractions: (number | undefined)[] = [];
+    const end = await runCodexConversation({
+      path: join(bin, "codex"),
+      cwd: bin,
+      server: { command: "node", args: ["server.js"], env: { INCARNAMIND_TOKEN: TOKEN } },
+      tools: "all",
+      instructions: "Use tools.",
+      prompt: "go",
+      thread: null,
+      kept: async () => {},
+      own: { ask: async () => "deny" },
+      onPartDelivery: (verified) => deliveryStates.push(verified),
+      onDeliverySettled: () => {
+        settled++;
+      },
+      onOutputTruncated: (keptFraction) => {
+        truncatedFractions.push(keptFraction);
+      },
+      signal: new AbortController().signal,
+      maxBytes: 1_000_000,
+      stallMs: 10_000,
+    });
+    expect(end).toEqual({ kind: "finished", reply: "Done." });
+    expect(deliveryStates).toEqual([true, false]);
+    expect(settled).toBe(0);
+    expect(truncatedFractions).toEqual([10_000 / 36_500]);
   });
 });

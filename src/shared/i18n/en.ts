@@ -9057,6 +9057,10 @@ export const en = {
     "read every part again from part 1 without plan, which counts them all.",
   "agents.read.reread":
     "Changed before this part after their earlier parts were read: {names}. read_passages with documentIds set to rereadIds, from part 1, reads them again.",
+  "agents.read.morePart.one":
+    "{count} more Document from this part didn’t fit: call read_passages with plan {plan} for {parts}.",
+  "agents.read.morePart.other":
+    "{count} more Documents from this part didn’t fit: call read_passages with plan {plan} for {parts}.",
   "agents.read.planGone":
     "There’s no plan for part {part} of these Documents: it wasn’t given, or isn’t kept any more. Read part 1 again without plan, then each later part with the plan it gives.",
   "agents.read.handles.with":

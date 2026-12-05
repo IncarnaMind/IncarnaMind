@@ -14452,6 +14452,8 @@ export type NoteStep =
       documentIds?: readonly string[];
       /** How much of that Document it has read by now, in percent, when it isn't all of it. */
       part?: number;
+      /** Continuation cursor (`read_passages` `from`) when a read stopped early or its output was cut (#3948). */
+      next?: string;
       /** The Note it wrote or changed, other than the one in front. */
       mindId?: string;
       /** How many changes it left waiting there. */

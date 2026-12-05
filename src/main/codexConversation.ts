@@ -37,6 +37,7 @@ import {
   questionOf,
   refusalOf,
 } from "./codexAsks";
+import { createCodexDeliveryTracker } from "./codexDelivery";
 import { keptBytes, told } from "./keptBytes";
 import { extractOwnAiLimit, mergeOwnAiLimit } from "./ownAiLimit";
 import {
@@ -65,7 +66,7 @@ const TOOL_TIMEOUT_SEC = 120;
  * its model as a seventh (#3948). Called directly, the Tools would go one call at a time, as this
  * Codex asks its model for no parallel calls.
  */
-const SCRIPT_OUTPUT = `Codex gives you at most 10,000 tokens of what one \`exec\` script prints and cuts the middle out of the rest, and a Tool result a script stores or picks lines from without printing never reaches you. When a script prints IncarnaMind's skill or what its Tools return, such as Documents read with \`read_passages\`, start it with \`// @exec: {"max_output_tokens": ${TOOL_OUTPUT_TOKENS}}\` and print every result whole: every part of every Document you read, before you write.`;
+const SCRIPT_OUTPUT = `Codex gives you at most 10,000 tokens of what one \`exec\` script prints and cuts the middle out of the rest, and a Tool result a script stores or picks lines from without printing never reaches you. When a script prints IncarnaMind's skill or what its Tools return, such as Documents read with \`read_passages\`, start it with \`// @exec: {"max_output_tokens": ${TOOL_OUTPUT_TOKENS}}\` and print every result whole: every part of every Document you read, before you write. If a script yields and you call \`wait\`, pass \`max_tokens: ${TOOL_OUTPUT_TOKENS}\` as well.`;
 /**
  * How long one of Codex's own steps, or a compaction, keeps the run from counting as stalled when
  * its end never comes: as long as a run's compaction may take (src/main/ownAi.ts).
@@ -152,6 +153,12 @@ export interface CodexConversation {
   model?: string;
   listModels?: boolean;
   progress?(step: OwnAiProgress): void;
+  /** Reports whether the active Codex call path is verified to carry a larger part whole (#3948). */
+  onPartDelivery?(verified: boolean): void;
+  /** Called once all open Codex tool calls and yielded cells settle cleanly without truncation (#3948). */
+  onDeliverySettled?(): void;
+  /** Called if Codex truncates an `exec`, `wait`, or direct Tool output (#3948). */
+  onOutputTruncated?(keptFraction?: number): void;
   /** Resets the per-request working-time budget at most once per user-sent message id (#3815). */
   resetTime?(id: string): void;
   started?(): void;
@@ -191,6 +198,17 @@ export async function runCodexConversation(
   const { own } = run;
   const kept = keptBytes(run.maxBytes);
   const progress = run.progress && told(kept, run.progress);
+  const delivery = createCodexDeliveryTracker({
+    server: SERVER,
+    onVerified: (verified) => run.onPartDelivery?.(verified),
+    onSettled: () => run.onDeliverySettled?.(),
+    onTruncated: (keptFraction) => {
+      console.warn(
+        "Codex truncated an exec, wait, or Tool output; dropping this conversation to 32,000-byte parts.",
+      );
+      run.onOutputTruncated?.(keptFraction);
+    },
+  });
   const environment = await processes.environment();
   const places: Places = {
     folders: [run.cwd, await realpath(run.cwd).catch(() => run.cwd)],
@@ -413,7 +431,7 @@ export async function runCodexConversation(
     };
     const thread = run.thread;
     if (thread === null) {
-      writer.request("thread/start", params, opened);
+      writer.request("thread/start", { ...params, experimentalRawEvents: true }, opened);
       return;
     }
     const alreadyOpen = warm?.openThreads.get(thread);
@@ -673,6 +691,7 @@ export async function runCodexConversation(
 
   const turnEnded = (turn: Record<string, unknown>): OwnAiEnd | undefined => {
     if (turnId !== null && turn.id !== turnId) return undefined;
+    delivery.onTurnReset();
     turning = false;
     turnId = null;
     const hadBackground = openSubagents.size > 0 || openCommands.size > 0;
@@ -800,13 +819,16 @@ export async function runCodexConversation(
       // request's, whose turn they would otherwise end or be steered into.
       const from = params.threadId;
       if (
-        (method.startsWith("turn/") || method.startsWith("item/")) &&
+        (method.startsWith("turn/") ||
+          method.startsWith("item/") ||
+          method === "rawResponseItem/completed") &&
         typeof from === "string" &&
         from !== threadId
       ) {
         return undefined;
       }
       if (method === "turn/started") {
+        delivery.onTurnReset();
         const turn = object(params.turn);
         if (typeof turn.id === "string") turnId = turn.id;
         turning = true;
@@ -814,6 +836,10 @@ export async function runCodexConversation(
         return undefined;
       }
       if (method === "turn/completed") return turnEnded(object(params.turn));
+      if (method === "rawResponseItem/completed") {
+        delivery.onRawResponseItem(object(params.item));
+        return undefined;
+      }
       if (method === "item/started") itemStarted(object(params.item));
       else if (method === "item/completed") itemCompleted(object(params.item));
       else if (method === "item/agentMessage/delta") {
