@@ -541,11 +541,12 @@ test("unseen other-Note notices across Claude Code and Codex survive reload and 
 
     await openNoteInFolder(running.window, "Codex Folder", noteB);
     await pointAndClick(running.window, input());
-    await running.window.keyboard.type("slow:3500");
+    await running.window.keyboard.type("Check pier capacity");
     await running.window.keyboard.press("Enter");
     const consent = running.window.getByTestId("consent-dialog");
     await expect(consent).toBeVisible({ timeout: 20_000 });
     await pointAndClick(running.window, consent.getByTestId("consent-allow"));
+    await expect(group().getByTestId("note-ask-stop")).toBeVisible({ timeout: 20_000 });
 
     await openNoteInFolder(running.window, "Claude Folder", noteC);
     await stepTo(1);
@@ -597,7 +598,9 @@ test("unseen other-Note notices across Claude Code and Codex survive reload and 
     });
     const codexPanel = group().getByTestId("note-ask-panel");
     await expect(codexPanel).toBeVisible({ timeout: 20_000 });
-    await expect(codexPanel.getByTestId("note-conversation-body")).toContainText("slow:3500");
+    await expect(codexPanel.getByTestId("note-conversation-body")).toContainText(
+      "Check pier capacity",
+    );
 
     await running.app.close();
     running = await launch();
