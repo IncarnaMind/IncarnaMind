@@ -19,6 +19,7 @@ import * as Y from "yjs";
 import { type Core, DATABASE_FILE } from "../../src/core";
 import type { OwnAiAsk, OwnAiRunner, OwnAiStatus, Pictures } from "../../src/core/adapters";
 import { agentSocketPath } from "../../src/core/agents";
+import { countLines, OPENCODE_TOOL_OUTPUT } from "../../src/core/agents/resultBound";
 import { estimateTokens } from "../../src/core/answers/context";
 import {
   type AgentLaunch,
@@ -609,6 +610,206 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(first.parts).toBe(11);
   });
 
+  // protects=on OpenCode, a verified initialize version (>= 2.4.2) with tool_output gives ten long reports in 2 parts (<= 288,000 B, strictly under OPENCODE_TOOL_OUTPUT.max_bytes and 1 line <= max_lines), while an older/absent initialize version or outside terminal keeps 11 parts at 48,000 B (#4043); fails_when=OpenCode stays on 11 parts on verified versions, exceeds OPENCODE_TOOL_OUTPUT, or raises the bound on unverified/absent/outside runs
+  it("gives OpenCode 2 parts on a verified initialize version and keeps 11 parts when older, absent or outside", async () => {
+    let nextVersion: string | null = "2.4.2";
+    const runsOut: { parts: number; texts: string[]; documents: number }[] = [];
+    const run = runner(async (agent, request) => {
+      request.onProgramVersion?.(nextVersion);
+      const effectivePrompt = request.buildPrompt ? request.buildPrompt() : request.prompt;
+      const folderId = effectivePrompt.match(/Its Folder “Harbour” \(folderId: ([^)]+)\)/)?.[1];
+      const [, parts, plan] = effectivePrompt.match(/in (\d+) parts with plan ([a-z0-9]+):/) ?? [];
+      const count = Number(parts ?? 0);
+      const answers = await Promise.all(
+        Array.from({ length: count }, (_, at) =>
+          agent.callTool({ name: "read_passages", arguments: { folderId, part: at + 1, plan } }),
+        ),
+      );
+      const texts = answers.map(
+        (each) => (each as { content: { text: string }[] }).content[0]?.text ?? "",
+      );
+      const docs = new Set(
+        answers.flatMap((each) =>
+          structured<{ documents: { documentId: string }[] }>(each).documents.map(
+            (doc) => doc.documentId,
+          ),
+        ),
+      );
+      runsOut.push({ parts: count, texts, documents: docs.size });
+      return { kind: "finished", reply: "Read every report." };
+    });
+    const {
+      core,
+      mindId,
+      harbourId: folderId,
+      sources,
+      ended,
+      claude: opencode,
+    } = await written(run.adapter, { client: "opencode" });
+    const rand = random(3970);
+    const reports = await addAndProcess(
+      core,
+      await Promise.all(
+        Array.from({ length: 10 }, (_, at) =>
+          writeSourceFile(sources, `Terminal report ${at + 1}.md`, terminalReport(at, rand)),
+        ),
+      ),
+    );
+    for (const each of reports) await core.assignDocumentGroup(each.id, folderId);
+
+    // 1. Verified version (2.4.2): 2 parts, each <= 288,000 B (< OPENCODE_TOOL_OUTPUT.max_bytes) and 1 line.
+    nextVersion = "2.4.2";
+    await core.askInNote({ mindId, words: "summarise every report" });
+    await ended();
+    expect(runsOut[0]?.parts).toBe(2);
+    expect(runsOut[0]?.documents).toBe(11);
+    for (const text of runsOut[0]?.texts ?? []) {
+      const bytes = Buffer.byteLength(text, "utf8");
+      expect(bytes).toBeLessThanOrEqual(288_000);
+      expect(bytes).toBeLessThan(OPENCODE_TOOL_OUTPUT.max_bytes);
+      expect(countLines(text)).toBe(1);
+      expect(countLines(text)).toBeLessThanOrEqual(OPENCODE_TOOL_OUTPUT.max_lines);
+    }
+
+    // 2. Older version (2.4.1): stays on 11 parts, each <= 48,000 B.
+    nextVersion = "2.4.1";
+    await core.askInNote({ mindId, words: "summarise again" });
+    await ended(2);
+    expect(runsOut[1]?.parts).toBeGreaterThanOrEqual(10);
+    expect(runsOut[1]?.documents).toBe(11);
+    for (const text of runsOut[1]?.texts ?? []) {
+      expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(48_000);
+    }
+
+    // 3. No version / tool_output absent (null): stays on 11 parts, each <= 48,000 B.
+    nextVersion = null;
+    await core.askInNote({ mindId, words: "summarise a third time" });
+    await ended(3);
+    expect(runsOut[2]?.parts).toBe(runsOut[1]?.parts);
+    expect(runsOut[2]?.documents).toBe(11);
+    for (const text of runsOut[2]?.texts ?? []) {
+      expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(48_000);
+    }
+
+    // 4. Outside terminal connection keeps the 48,000 B part count.
+    const terminal = await connectLegacyAgent(opencode.launch);
+    const first = structured<{ parts: number }>(
+      await terminal.callTool({
+        name: "read_passages",
+        arguments: { folderId, part: 1, cited: true },
+      }),
+    );
+    expect(first.parts).toBe(runsOut[1]?.parts);
+    await terminal.close();
+  });
+
+  // protects=when OpenCode triggers onOutputTruncated on a conversation, remaining calls in that turn and later turns in that conversation drop back to 48,000-byte parts even if initialize still reports 2.4.2, while another conversation keeps 288,000-byte parts (#4043); fails_when=a truncated conversation stays on 288,000 or poisons other conversations
+  it("drops a conversation back to 48,000-byte parts after onOutputTruncated while keeping other conversations at 288,000", async () => {
+    let truncateTurn1 = true;
+    const seen: { turnParts: number; afterTruncateParts?: number }[] = [];
+    const run = runner(async (agent, request) => {
+      request.onProgramVersion?.("2.4.2");
+      const effectivePrompt = request.buildPrompt ? request.buildPrompt() : request.prompt;
+      const folderId = effectivePrompt.match(/Its Folder “Harbour” \(folderId: ([^)]+)\)/)?.[1];
+      const [, parts] = effectivePrompt.match(/in (\d+) parts with plan ([a-z0-9]+):/) ?? [];
+      const entry: { turnParts: number; afterTruncateParts?: number } = {
+        turnParts: Number(parts ?? 0),
+      };
+      if (truncateTurn1) {
+        truncateTurn1 = false;
+        request.onOutputTruncated?.();
+        const next = structured<{ parts: number }>(
+          await agent.callTool({
+            name: "read_passages",
+            arguments: { folderId, part: 1, cited: true },
+          }),
+        );
+        entry.afterTruncateParts = next.parts;
+      }
+      seen.push(entry);
+      return { kind: "finished", reply: "Done." };
+    });
+    const {
+      core,
+      mindId,
+      harbourId: folderId,
+      sources,
+      ended,
+    } = await written(run.adapter, { client: "opencode" });
+    const otherNote = await core.createMind({ title: "Second note", folderId });
+    const rand = random(3970);
+    const reports = await addAndProcess(
+      core,
+      await Promise.all(
+        Array.from({ length: 10 }, (_, at) =>
+          writeSourceFile(sources, `Terminal report ${at + 1}.md`, terminalReport(at, rand)),
+        ),
+      ),
+    );
+    for (const each of reports) await core.assignDocumentGroup(each.id, folderId);
+
+    // Turn 1 starts at 2 parts, triggers onOutputTruncated -> immediate read_passages drops to 11 parts.
+    await core.askInNote({ mindId, words: "summarise every report" });
+    await ended();
+    expect(seen[0]?.turnParts).toBe(2);
+    expect(seen[0]?.afterTruncateParts).toBeGreaterThanOrEqual(10);
+
+    // Turn 2 in the same conversation stays on 11 parts even though initialize still reports 2.4.2.
+    await core.askInNote({ mindId, words: "summarise again" });
+    await ended(2);
+    expect(seen[1]?.turnParts).toBe(seen[0]?.afterTruncateParts);
+
+    // A separate conversation on another Note still gets 2 parts.
+    await core.askInNote({ mindId: otherNote.id, words: "summarise every report" });
+    await ended(3);
+    expect(seen[2]?.turnParts).toBe(2);
+  });
+
+  // protects=a Note conversation omits read_request from tools/list and refuses calls to it without consuming a waiting external handoff on the same pairing, while an outside connection on that pairing still lists and reads read_request (#4043); fails_when=read_request appears in a Note conversation or steals a queued external handoff
+  it("omits read_request from Note conversations without affecting outside handoffs on the same pairing", async () => {
+    let conversationTools: string[] = [];
+    let readRequestBlocked = false;
+    const run = runner(async (agent) => {
+      const listed = await agent.listTools();
+      conversationTools = listed.tools.map((tool) => tool.name);
+      try {
+        const res = await agent.callTool({ name: "read_request", arguments: {} });
+        readRequestBlocked = Boolean((res as { isError?: boolean }).isError);
+      } catch {
+        readRequestBlocked = true;
+      }
+      return { kind: "finished", reply: "Done." };
+    });
+    const { core, mindId, ended, claude } = await written(run.adapter);
+
+    // Queue a waiting external handoff on the same pairing before starting the Note conversation.
+    await core.askAgent({
+      pairingId: claude.pairing.id,
+      mindId,
+      ask: { kind: "note" },
+      openChat: true,
+    });
+
+    await core.askInNote({ mindId, words: "what does this note say?" });
+    await ended();
+    expect(conversationTools).not.toContain("read_request");
+    expect(readRequestBlocked).toBe(true);
+
+    // An outside connection on the same pairing still lists read_request and receives the intact handoff.
+    const outside = await connectLegacyAgent(claude.launch);
+    const outsideTools = (await outside.listTools()).tools.map((tool) => tool.name);
+    expect(outsideTools).toContain("read_request");
+    expect([...conversationTools].sort()).toEqual(
+      outsideTools.filter((name) => name !== "read_request").sort(),
+    );
+    const handed = structured<{ mindId?: string | null; request?: string }>(
+      await outside.callTool({ name: "read_request", arguments: {} }),
+    );
+    expect(handed.mindId).toBe(mindId);
+    expect(handed.request).toBeTruthy();
+    await outside.close();
+  });
+
   // protects=a Folder whose whole text is small says only that reading it whole is fine, whatever the request, with how large it is as a part counts it (#3970); fails_when=a small Folder's line sends a lookup to search first, or names no size
   it("says a small Folder is fine to read whole", async () => {
     const { lines, folderId } = await folderLinesFor([
@@ -1135,7 +1336,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       "call read_passages (by folderId or documentIds) in one turn for every part the request or list_minds counts, with its plan",
     );
     expect(request?.instructions).toContain("name which ones were left out");
-    expect(request?.instructions.length).toBeLessThanOrEqual(4_762);
+    expect(request?.instructions.length).toBeLessThanOrEqual(5_350);
 
     const working = turns.filter((turn) => turn.state === "working");
     const doings = working.map((turn) => turn.doing);
@@ -8480,7 +8681,9 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(request?.instructions).toContain("the Note the conversation is in");
     expect(request?.instructions).not.toContain("the note this message names");
     expect(request?.instructions).toContain("¶0+");
-    expect(request?.instructions).toMatch(/plain question[\s\S]*without changing any Note/i);
+    expect(request?.instructions).toMatch(
+      /Write into or change a Note only[\s\S]*however it is phrased\. Answer every other request in the conversation and change no Note/i,
+    );
     expect(request?.prompt).toContain(`(mindId: ${empty.id}), the User's request: Summarise`);
     expect(request?.prompt).not.toContain("the User asks:");
 

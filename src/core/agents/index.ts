@@ -783,8 +783,8 @@ export function createAgents(options: AgentsOptions) {
     return Number(row?.done ?? 0);
   };
 
-  const partBoundOf = (pairingId: string, started: boolean) =>
-    partBoundFor(findPairing(pairingId)?.client, started);
+  const partBoundOf = (pairingId: string, started: boolean, startedVersion?: string | null) =>
+    partBoundFor(findPairing(pairingId)?.client, started, startedVersion);
   /** One access per connection for its replies' Citations, which keeps what it read (#3677). */
   const replyCitations = new Map<string, ReturnType<typeof createAgentAccess>>();
   const accessDeps: AgentAccessDeps = {
@@ -1666,14 +1666,25 @@ export function createAgents(options: AgentsOptions) {
     ): {
       launch: AgentLaunch;
       waitForToolsListed(signal: AbortSignal): Promise<void>;
+      setProgramVersion(version: string | null): void;
+      programVersion(): string | null;
       end(): Promise<void>;
     } {
-      return grantFor(pairingId, {
+      let version: string | null = null;
+      const issued = grantFor(pairingId, {
         kind: "conversation",
         tools: CONVERSATION_TOOLS,
+        programVersion: () => version,
         front,
         ...hears,
       });
+      return {
+        ...issued,
+        setProgramVersion: (reported) => {
+          version = reported;
+        },
+        programVersion: () => version,
+      };
     },
 
     /**
@@ -1756,9 +1767,16 @@ export function createAgents(options: AgentsOptions) {
      * The Folder a Note is in, with the parts its Documents' whole text is read in, for the request
      * the Note's conversation hands the connection's AI; null for one it doesn't reach (#3970).
      */
-    noteFolderParts(pairingId: string, mindId: string): AgentNoteFolderParts | null {
+    noteFolderParts(
+      pairingId: string,
+      mindId: string,
+      startedVersion?: string | null,
+    ): AgentNoteFolderParts | null {
       // Counted as the run IncarnaMind starts with this request reads them.
-      const started = { ...hostedAccessDeps, partBound: (id: string) => partBoundOf(id, true) };
+      const started = {
+        ...hostedAccessDeps,
+        partBound: (id: string) => partBoundOf(id, true, startedVersion),
+      };
       try {
         return createAgentAccess(started, pairingId).noteFolderParts(mindId);
       } catch (error) {
