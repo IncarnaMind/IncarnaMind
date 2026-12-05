@@ -207,11 +207,13 @@ async function prepareOpenCodeRun(
         run.onProgramVersion?.(raisedToolOutput && reported !== "" ? reported : null);
       },
       onOurToolCompleted: (merged, reportedVersion) => {
-        if (!raisedToolOutput || droppedToDefault || !isOpenCodeResultTruncated(merged)) return;
-        droppedToDefault = true;
-        console.warn(
-          `OpenCode ${reportedAtInit || reportedVersion || "unknown"} truncated an IncarnaMind tool result despite tool_output settings; dropping this conversation to 48,000-byte parts.`,
-        );
+        if (!isOpenCodeResultTruncated(merged)) return;
+        if (raisedToolOutput && !droppedToDefault) {
+          droppedToDefault = true;
+          console.warn(
+            `OpenCode ${reportedAtInit || reportedVersion || "unknown"} truncated an IncarnaMind tool result despite tool_output settings; dropping this conversation to 48,000-byte parts.`,
+          );
+        }
         run.onOutputTruncated?.();
       },
       inspectMode: (activeAgent, reportedVersion, signal) =>

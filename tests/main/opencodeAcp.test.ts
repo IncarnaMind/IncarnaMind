@@ -1946,8 +1946,8 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect("tool_output" in (JSON.parse(absentEnv ?? "{}") as Record<string, unknown>)).toBe(false);
   });
 
-  // protects=when OpenCode truncates one of our own incarnamind_note tool results despite raised tool_output (via rawOutput.metadata.truncated or its trailing [showing ...] notice), the adapter fires onOutputTruncated once and logs one warning naming the version with zero payload text, while ignoring OpenCode's own tools (#4043); fails_when=silent truncation goes unnoticed, payload text leaks into logs, or unrelated bash/read truncation trips the fallback
-  it("detects OpenCode truncation on our own tool results once without logging payload text", async () => {
+  // protects=when OpenCode truncates one of our own incarnamind_note tool results (via rawOutput.metadata.truncated or its trailing [showing ...] notice), the adapter fires onOutputTruncated on every truncated result while logging one warning naming the version with zero payload text, and ignores OpenCode's own tools (#4043, #3977); fails_when=silent or repeated truncation goes unnoticed, payload text leaks into logs, or unrelated bash/read truncation trips the fallback
+  it("detects OpenCode truncation on every truncated result of our tools while warning once without logging payload text", async () => {
     expect(isOpenCodeResultTruncated({ rawOutput: { metadata: { truncated: false } } })).toBe(
       false,
     );
@@ -1992,7 +1992,7 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       }),
     ).toBe(false);
 
-    // 1. Metadata flag + marker across two of our calls: fires once, warns once with version and zero payload text.
+    // 1. Metadata flag + marker across two of our calls: notifies on every truncated result, warns once with version and zero payload text.
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const truncWarns = () =>
       warn.mock.calls
@@ -2007,7 +2007,7 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
         },
       }).ended,
     ).toMatchObject({ kind: "finished" });
-    expect(fired).toBe(1);
+    expect(fired).toBe(2);
     expect(truncWarns()).toHaveLength(1);
     const logged = truncWarns()[0] ?? "";
     expect(logged).toContain("2.4.2");

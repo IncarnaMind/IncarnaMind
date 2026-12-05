@@ -570,6 +570,7 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
     const privateWriteBody = "SECRET_WRITE_BODY_9941_PRIVATE";
     const privateDiff = "- old balance\n+ SECRET_DIFF_LINE_4412";
     const privateCommand = "cat /Users/private/secrets/id_rsa";
+    const privateCommandDescription = "Check totals in /Users/private/secrets/payroll-q4.csv";
     const privateFolder = "/Users/private/secrets";
     const privateReason = "SECRET_COMMAND_REASON_1182";
     const privateToolName = "secret_internal_tool";
@@ -608,7 +609,7 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
           action: {
             kind: "command",
             value: privateCommand,
-            description: "Check totals",
+            description: privateCommandDescription,
             folder: privateFolder,
             reason: privateReason,
           },
@@ -640,6 +641,11 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
     });
     const ended = await waitTurnEnded(ctx.core, start, ctx.events);
     expect(ended.state).toBe("landed");
+    const liveCmd = ended.steps.find(
+      (step): step is Extract<typeof step, { kind: "own" }> =>
+        step.kind === "own" && step.action.kind === "command",
+    );
+    expect(liveCmd?.action.description).toBe(privateCommandDescription);
     if (start.kind !== "started") throw new Error("Expected started");
     const convId = start.conversationId;
     await ctx.core.close();
@@ -658,6 +664,8 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
       privateWriteBody,
       privateDiff,
       privateCommand,
+      privateCommandDescription,
+      "payroll-q4.csv",
       privateFolder,
       privateReason,
       privateToolName,
@@ -683,7 +691,6 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
       expect(cmdStep?.action).toEqual({
         kind: "command",
         value: "",
-        description: "Check totals",
       });
       const writeStep = steps.find(
         (step): step is Extract<typeof step, { kind: "own" }> =>
@@ -824,17 +831,26 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
     let longPassageId = "";
     const ctx = await setupFolder(
       async (agent, request) => {
-        if (request.prompt.includes("runner cuts output")) {
-          const read = structured<{ next: string | null; passages: { passageId: string }[] }>(
+        if (request.prompt.includes("runner cuts output twice")) {
+          const read1 = structured<{ next: string | null; passages: { passageId: string }[] }>(
             await agent.callTool({
               name: "read_passages",
               arguments: { documentId: ctx.docIds[0] ?? "" },
             }),
           );
-          expect(read.next).toBeNull();
-          longPassageId = read.passages[0]?.passageId ?? "";
+          expect(read1.next).toBeNull();
+          longPassageId = read1.passages[0]?.passageId ?? "";
           request.onOutputTruncated?.();
-          return { kind: "finished", reply: "Attempted read." };
+          // A second read in the same turn whose result is also truncated by the runner must also downgrade to partial.
+          const read2 = structured<{ next: string | null }>(
+            await agent.callTool({
+              name: "read_passages",
+              arguments: { documentId: ctx.docIds[1] ?? "" },
+            }),
+          );
+          expect(read2.next).toBeNull();
+          request.onOutputTruncated?.();
+          return { kind: "finished", reply: "Attempted both reads." };
         }
         if (request.prompt.includes("read second cleanly")) {
           await readWholeDocument(agent, ctx.docIds[1] ?? "");
@@ -866,7 +882,7 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
     try {
       const s1 = await ctx.core.askInNote({
         mindId: ctx.mind.id,
-        words: "runner cuts output",
+        words: "runner cuts output twice",
         pairingId: ctx.pairing.id,
       });
       const e1 = await waitTurnEnded(ctx.core, s1, ctx.events);
@@ -874,10 +890,11 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
         kind: "scope",
         total: 2,
         read: 0,
-        partial: 1,
-        untouched: 1,
+        partial: 2,
+        untouched: 0,
       });
       expect(e1.reading?.documents.find((d) => d.name === "harbour")?.state).toBe("partial");
+      expect(e1.reading?.documents.find((d) => d.name === "berths")?.state).toBe("partial");
       expect(hasUnreadDocuments(e1.reading)).toBe(true);
 
       if (s1.kind !== "started") throw new Error("Expected started");

@@ -674,7 +674,7 @@ function parseHandedFile(raw: unknown): AgentHandedFileInfo | undefined {
 
 /**
  * Reduces steps to an explicit display-field allowlist before persisting `own_ai_turns.steps`:
- * drops transient `said` text, file paths, write bodies, raw Tool inputs, and command values.
+ * drops transient `said` text, file paths, write bodies, command values/descriptions, and raw Tool inputs.
  */
 export function persistedStepsOf(steps: readonly NoteStep[]): NoteStep[] {
   const out: NoteStep[] = [];
@@ -682,19 +682,12 @@ export function persistedStepsOf(steps: readonly NoteStep[]): NoteStep[] {
     if (step.kind === "said") continue;
     if (step.kind === "own") {
       const size = parseActionSize(step.action.size);
-      const description =
-        step.action.kind === "command" &&
-        typeof step.action.description === "string" &&
-        step.action.description !== ""
-          ? step.action.description
-          : undefined;
       const by = step.by !== undefined && OWN_ANSWERED.has(step.by) ? step.by : undefined;
       out.push({
         kind: "own",
         action: {
           kind: step.action.kind,
           value: "",
-          ...(description !== undefined && { description }),
           ...(size !== undefined && { size }),
         },
         ...(by !== undefined && { by }),
@@ -741,12 +734,6 @@ export function parseTurnSteps(raw: string | null | undefined): NoteStep[] {
         ACTION_KINDS.has(each.action.kind)
       ) {
         const actionKind = each.action.kind as NoteAction["kind"];
-        const description =
-          actionKind === "command" &&
-          typeof each.action.description === "string" &&
-          each.action.description !== ""
-            ? each.action.description
-            : undefined;
         const size = parseActionSize(each.action.size);
         const by =
           typeof each.by === "string" && OWN_ANSWERED.has(each.by)
@@ -757,7 +744,6 @@ export function parseTurnSteps(raw: string | null | undefined): NoteStep[] {
           action: {
             kind: actionKind,
             value: "",
-            ...(description !== undefined && { description }),
             ...(size !== undefined && { size }),
           },
           ...(by !== undefined && { by }),

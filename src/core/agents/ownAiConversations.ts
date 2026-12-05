@@ -3174,8 +3174,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               onProgramVersion: (reported) =>
                 grant.setProgramVersion?.(fallbackPartBound.has(conversation.id) ? null : reported),
               onOutputTruncated: () => {
-                fallbackPartBound.add(conversation.id);
-                grant.setProgramVersion?.(null);
+                if (!fallbackPartBound.has(conversation.id)) {
+                  fallbackPartBound.add(conversation.id);
+                  grant.setProgramVersion?.(null);
+                }
                 current?.tracker.markOutputTruncated();
               },
               conversation: { key: conversation.id, sessionId: sid, resume },
