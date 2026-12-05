@@ -7676,6 +7676,7 @@ export function createCore(adapters: CoreAdapters): Core {
             id: doc.id,
             name: doc.name,
             kind: doc.kind,
+            contentHash: doc.contentHash,
             currentFolderIds: folder ? [folder] : [],
             handed: handed ? { pairingId: handed.pairingId } : null,
           };
@@ -8213,6 +8214,89 @@ export function createCore(adapters: CoreAdapters): Core {
       for (const turnId of turnIds) retention.release("check-result", replyTargetId(turnId));
     },
     readNamed: (pairingId, ref) => agents.readNamed(pairingId, ref),
+    askScope: (pairingId, mindId, explicitScope) => {
+      const heldTranscripts = noteTranscripts(db);
+      const otherTranscriptIds = new Set(
+        heldTranscripts.filter((each) => each.mindId !== mindId).map((each) => each.documentId),
+      );
+      const excludeOtherTranscripts = (
+        ids: readonly string[],
+        explicitDocIds?: readonly string[],
+      ) => {
+        const explicitlyNamed = explicitDocIds ? new Set(explicitDocIds) : null;
+        return ids.filter((id) => !otherTranscriptIds.has(id) || explicitlyNamed?.has(id) === true);
+      };
+      if (explicitScope && hasSearchScope(explicitScope)) {
+        return {
+          documentIds: excludeOtherTranscripts(
+            resolveScope(explicitScope, mindId) ?? [],
+            explicitScope.documentIds,
+          ),
+          explicit: true,
+        };
+      }
+      const chosen = content.readSettings(mindId, mindScopeIn);
+      if (chosen !== null) {
+        return hasSearchScope(chosen)
+          ? {
+              documentIds: excludeOtherTranscripts(
+                resolveScope(chosen, mindId) ?? [],
+                chosen.documentIds,
+              ),
+              explicit: true,
+            }
+          : null;
+      }
+      const exampleDocs = examples.documentsOf(mindId);
+      if (exampleDocs && exampleDocs.length > 0) {
+        return { documentIds: exampleDocs, explicit: false };
+      }
+      const mind = minds.list().find((each) => each.id === mindId);
+      if (mind && mind.folderId !== null) {
+        const inFolder = excludeOtherTranscripts(
+          agents.folderDocuments(pairingId, [mind.folderId], mindId),
+        );
+        if (inFolder.length > 0) return { documentIds: inFolder, explicit: false };
+      }
+      const ownTranscript = heldTranscripts.find((each) => each.mindId === mindId)?.documentId;
+      if (ownTranscript) return { documentIds: [ownTranscript], explicit: false };
+      return null;
+    },
+    folderDocumentIds: (pairingId, mindId, folderIds) => {
+      const transcriptIds = new Set(noteTranscripts(db).map((each) => each.documentId));
+      return agents
+        .folderDocuments(pairingId, folderIds, mindId)
+        .filter((id) => !transcriptIds.has(id));
+    },
+    liveDocuments: (pairingId, mindId, documentIds) => {
+      const readable = new Map<string, { id: string; name: string; contentHash: string }>();
+      const unreadable = new Map<
+        string,
+        { documentId: string; name: string; reason: "processing" | "failed" | "no-text" }
+      >();
+      if (documentIds.length === 0) return { readable, unreadable };
+      const reachable = agents.reads(pairingId, { folderIds: [], documentIds }, mindId).documentIds;
+      if (reachable.length === 0) return { readable, unreadable };
+      for (const doc of documents.getMany(reachable)) {
+        const isReadable =
+          doc.fileStatus !== "missing" &&
+          (doc.status === "ready" ||
+            doc.status === "embedding" ||
+            doc.status === "waiting-for-model");
+        if (isReadable) {
+          readable.set(doc.id, { id: doc.id, name: doc.name, contentHash: doc.contentHash });
+        } else {
+          const reason =
+            doc.status === "no-text"
+              ? "no-text"
+              : doc.status === "queued" || doc.status === "extracting"
+                ? "processing"
+                : "failed";
+          unreadable.set(doc.id, { documentId: doc.id, name: doc.name, reason });
+        }
+      }
+      return { readable, unreadable };
+    },
     noteFolderParts: (pairingId, mindId, startedVersion) =>
       agents.noteFolderParts(pairingId, mindId, startedVersion),
     draftTarget: (pairingId, mindId, front, version) =>

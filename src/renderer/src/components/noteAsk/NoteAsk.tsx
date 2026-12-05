@@ -15,6 +15,7 @@ import type { NoteTurn } from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
 import { mindName } from "../../../../shared/naming";
 import { MAX_NOTE_ASK_CHARS } from "../../../../shared/noteAsk";
+import { hasUnreadDocuments } from "../../../../shared/readingCoverage";
 import { askFirstAgent, useReadAgentsToAsk } from "../../askYourAi";
 import { clearFieldUndoPending, hasFieldUndoPending } from "../../commands/edit";
 import { pressesKeys, pressesShortcut } from "../../commands/keymap";
@@ -151,6 +152,57 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
     open,
     `${ask?.turnId ?? ""}:${ask?.state ?? ""}:${ask?.checkDoc?.byteLength ?? 0}:${ask?.queued.join(",") ?? ""}:${ask?.held.join(",") ?? ""}:${changed}`,
   );
+  const [persistedUnread, setPersistedUnread] = useState<{
+    turnId: string;
+    read: number;
+    total: number;
+  } | null>(null);
+  useEffect(() => {
+    void changed;
+    if (open || ask !== undefined) {
+      setPersistedUnread(null);
+      return;
+    }
+    let alive = true;
+    void core
+      .noteTurnsForMind(mindId)
+      .then((list) => {
+        if (!alive) return;
+        const latestWrite = [...list]
+          .reverse()
+          .find(
+            (turn) =>
+              turn.outcome === "landed" &&
+              (turn.changedCount > 0 ||
+                (turn.steps ?? []).some(
+                  (step) =>
+                    step.kind === "call" &&
+                    step.done !== false &&
+                    (step.tool === "propose_changes" || step.tool === "create_mind"),
+                )),
+          );
+        if (
+          latestWrite &&
+          hasUnreadDocuments(latestWrite.reading) &&
+          latestWrite.reading &&
+          latestWrite.reading.total !== null
+        ) {
+          setPersistedUnread({
+            turnId: latestWrite.id,
+            read: latestWrite.reading.read,
+            total: latestWrite.reading.total,
+          });
+        } else {
+          setPersistedUnread(null);
+        }
+      })
+      .catch(() => {
+        if (alive) setPersistedUnread(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [mindId, open, ask, changed]);
   // Upward, it opens once its turns are read, whole in one step: an empty box growing a moment
   // later would cover what the User had scrolled into view, and a change's bar docked above it.
   const shownOpen = open && (!upward || turns !== null);
@@ -499,7 +551,18 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
         shownOpen ? (
           shownLine
         ) : kept || effectiveAsk ? (
-          <ConversationHandle line={otherNoteNews ? null : line} onOpen={toggle} />
+          <ConversationHandle
+            line={otherNoteNews ? null : line}
+            unread={otherNoteNews ? null : persistedUnread}
+            onOpen={() => {
+              if (!otherNoteNews && !line && persistedUnread && !upward) {
+                focusNoteAsk(mindId);
+                openColumnAt(persistedUnread.turnId);
+              } else {
+                toggle();
+              }
+            }}
+          />
         ) : null
       }
       queued={
@@ -615,7 +678,15 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
  * The folded box's top row: the AI's line, or "Show conversation" when there is none, and at its
  * end the chevron that opens the conversation.
  */
-function ConversationHandle({ line, onOpen }: { line: ReactNode; onOpen(): void }) {
+function ConversationHandle({
+  line,
+  unread,
+  onOpen,
+}: {
+  line: ReactNode;
+  unread?: { read: number; total: number } | null;
+  onOpen(): void;
+}) {
   const t = useT();
   return (
     <div data-testid="note-ask-handle" className="note-ask-handle">
@@ -626,7 +697,12 @@ function ConversationHandle({ line, onOpen }: { line: ReactNode; onOpen(): void 
           onClick={onOpen}
           className="note-ask-pill note-ask-pill-text"
         >
-          {t("noteAsk.showConversation")}
+          <span>{t("noteAsk.showConversation")}</span>
+          {unread && (
+            <span data-testid="note-ask-unread-foot" className="note-ask-unread">
+              {t("noteAsk.unreadFoot", unread)}
+            </span>
+          )}
         </button>
       )}
       <button
