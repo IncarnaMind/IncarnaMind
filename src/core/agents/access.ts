@@ -491,6 +491,12 @@ export interface AgentPartResult {
   reread?: string;
   /** Their ids, to read them again by `documentIds` from part 1. */
   rereadIds?: string[];
+  /** Remaining Documents of this part that didn't fit the current bound, and how to read them (#3948). */
+  more?: string;
+  /** Continuation plan handle holding the remaining Documents of this part (#3948). */
+  morePlan?: string;
+  /** How many parts `morePlan` takes at the current bound (#3948). */
+  moreParts?: number;
 }
 
 /** A Note's Folder, as the request from the Note's conversation names it (#3970). */
@@ -2537,6 +2543,10 @@ export interface PartPlan {
   ends: ReadonlyMap<string, { position: number; chars: number }>;
   /** The split Documents a part has named as changed before it: each once a plan. */
   reread: Set<string>;
+  /** Outer plan's `later` target for Documents whose passages after `segment.to` live in later outer parts (#3948). */
+  continued?: ReadonlyMap<string, LaterParts | undefined>;
+  /** Outer plan's target when this plan continues an overflowing stored part (#3948). */
+  parentAsked?: PartsAsked;
   /** Its whole text's size by the estimate: from `ONE_READ_TOKENS` its parts are read a few at a time. */
   tokens: number;
 }
@@ -4914,7 +4924,8 @@ export function createAgentAccess(
       (kept !== undefined &&
         narrowTo === undefined &&
         given !== undefined &&
-        askedKey(given) !== askedKey(kept.asked))
+        askedKey(given) !== askedKey(kept.asked) &&
+        (kept.parentAsked === undefined || askedKey(given) !== askedKey(kept.parentAsked)))
     ) {
       throw new AgentRefusedError("invalid", t("agents.read.planGone", { part: askedPart }));
     }
@@ -5021,7 +5032,7 @@ export function createAgentAccess(
     const read = segments.flatMap((segment) => {
       if (!asking.has(segment.documentId)) return [];
       const span = spans.get(segment.documentId) ?? { from: part, to: part };
-      const last = span.to === part;
+      const last = span.to === part && !using.continued?.has(segment.documentId);
       const counted = deps.passagesBetween(
         segment.documentId,
         Math.max(0, segment.from - 1),
@@ -5065,7 +5076,11 @@ export function createAgentAccess(
           document: first.documentName,
           beyond,
           until: last ? undefined : segment.to,
-          later: laterIn(past ? { from: part + 1, to: span.to } : undefined),
+          later: !past
+            ? undefined
+            : part < span.to
+              ? laterIn({ from: part + 1, to: span.to })
+              : using.continued?.get(segment.documentId),
           earlier: span.from < part ? { from: span.from, to: part - 1 } : undefined,
           planned,
           grown,
@@ -5099,7 +5114,27 @@ export function createAgentAccess(
     };
     const total = read.reduce((sum, each) => sum + each.planned.length + each.grown.length, 0);
     const standIn = cited ? passageCites.standInNumber(pairing.id, total) : 0;
-    const build = (count: number, measuring: boolean): AgentPartResult => {
+    type ReadSlice = (typeof read)[number];
+    type MoreContinuation = Pick<AgentPartResult, "more" | "morePlan" | "moreParts">;
+    const moreFields = (
+      remaining: number,
+      handle: string,
+      moreParts: number,
+    ): MoreContinuation => ({
+      more: t(remaining === 1 ? "agents.read.morePart.one" : "agents.read.morePart.other", {
+        count: remaining,
+        plan: handle,
+        parts: partsSaid({ from: 1, to: moreParts }),
+      }),
+      morePlan: handle,
+      moreParts,
+    });
+    const build = (
+      keptRead: readonly ReadSlice[],
+      count: number,
+      measuring: boolean,
+      extraMore?: MoreContinuation,
+    ): AgentPartResult => {
       // Every planned segment before any grown text: what the plan counted fits the part, so only
       // a Passage longer than weighed, or lines beside it, can cut one, never text written since.
       let room = count;
@@ -5108,11 +5143,11 @@ export function createAgentAccess(
         room -= taken;
         return taken;
       };
-      const plannedTaken = read.map((each) => takes(each.planned));
-      const grownTaken = read.map((each, at) =>
+      const plannedTaken = keptRead.map((each) => takes(each.planned));
+      const grownTaken = keptRead.map((each, at) =>
         (plannedTaken[at] ?? 0) < each.planned.length ? 0 : takes(each.grown),
       );
-      const documents = read.map((each, at) => {
+      const documents = keptRead.map((each, at) => {
         const plannedKept = plannedTaken[at] ?? 0;
         const grownKept = grownTaken[at] ?? 0;
         const entries = joinedWindows([
@@ -5176,9 +5211,182 @@ export function createAgentAccess(
         ...(handles !== undefined && { handles }),
         ...(notRead !== null && { notRead }),
         ...unreadField,
+        ...extraMore,
       };
     };
-    const { count } = fitWhileBound(total, (taken) => build(taken, true), currentPartBound());
+    const planRest = (rest: readonly ReadSlice[], limit: ResultBound): PartPlan => {
+      const restIds = rest.map((each) => each.documentId);
+      const restPassages = rest.reduce((sum, each) => sum + each.planned.length, 0);
+      const restStandIn = cited ? passageCites.standInNumber(pairing.id, restPassages) : 0;
+      const settled = jsonSize({
+        state: widestSaid(
+          { kind: "whole" },
+          {
+            kind: "later",
+            parts: { from: WIDEST, to: WIDEST, plan: SOME_PLAN, beyondOneRead: true },
+          },
+          { kind: "endAfter", parts: { from: WIDEST, to: WIDEST } },
+        ),
+      });
+      const moreSize = jsonSize({ state: widestSaid({ kind: "next", count: 0, total: 0 }) });
+      const names = new Map<string, string>();
+      const ends = new Map<string, { position: number; chars: number }>();
+      const counted = new Map<string, CountedDocument>();
+      const continued = new Map<string, LaterParts | undefined>();
+      const weighed: PartDocument[] = [];
+      for (const each of rest) {
+        const entries = each.planned.length > 0 ? each.planned : each.grown;
+        if (entries.length === 0) continue;
+        const firstEntry = entries[0];
+        const lastEntry = entries.at(-1) ?? firstEntry;
+        if (!firstEntry || !lastEntry) continue;
+        names.set(each.documentId, each.document);
+        if (each.until === undefined) {
+          ends.set(
+            each.documentId,
+            using.ends.get(each.documentId) ?? {
+              position: lastEntry.passage.position,
+              chars: lastEntry.passage.text.length,
+            },
+          );
+        } else {
+          continued.set(each.documentId, each.later);
+        }
+        const existingSplit = using.split.get(each.documentId);
+        if (existingSplit) {
+          counted.set(each.documentId, existingSplit);
+        } else {
+          counted.set(each.documentId, {
+            version: firstEntry.passage.contentHash,
+            passages: entries.map(({ passage }) => ({
+              position: passage.position,
+              words: wordsPrint(passage.text),
+            })),
+          });
+        }
+        const opening = jsonSize({
+          documentId: each.documentId,
+          document: each.document,
+          ...(cited ? { text: "" } : { passages: [] }),
+        });
+        const longest = (measure: (entry: PartEntry) => number) =>
+          Math.max(...entries.map(measure));
+        const nextSample = `${"0".repeat(longest((entry) => entry.passage.passageId.length))}${PIECE}${longest((entry) => entry.passage.text.length)}`;
+        weighed.push({
+          documentId: each.documentId,
+          size: sizesAdded([opening, settled]),
+          ending: sizesAdded([moreSize, jsonSize({ next: nextSample })]),
+          passages: entries.map(({ passage, window }) => ({
+            passageId: passage.passageId,
+            position: passage.position,
+            size: servedSize(pairing, passage, window, cited, restStandIn),
+          })),
+        });
+      }
+      const frame = jsonSize({
+        part: WIDEST,
+        parts: WIDEST,
+        plan: SOME_PLAN,
+        documents: [],
+        handles: handlesSaid(cited),
+        ...(unreadSaid !== null && { unread: unreadSaid }),
+      });
+      const framed = sizesAdded([frame, notReadRoom(partialFor(restIds))]);
+      const splitPlan = planParts(weighed, framed, limit);
+      const segCounts = new Map<string, number>();
+      for (const seg of splitPlan.flat()) {
+        segCounts.set(seg.documentId, (segCounts.get(seg.documentId) ?? 0) + 1);
+      }
+      const split = new Map(
+        [...counted].filter(
+          ([documentId]) => (segCounts.get(documentId) ?? 0) > 1 || using.split.has(documentId),
+        ),
+      );
+      return {
+        handle: planHandle(),
+        asked: { documentIds: restIds },
+        cited,
+        listed: false,
+        ids: restIds,
+        names,
+        plan: splitPlan,
+        split,
+        ends,
+        ...(continued.size > 0 && { continued }),
+        parentAsked: using.parentAsked ?? using.asked,
+        reread: new Set(),
+        tokens: using.tokens,
+      };
+    };
+    const limit = currentPartBound();
+    const docsCovered = (taken: number): number => {
+      let left = taken;
+      let covered = 0;
+      for (const each of read) {
+        if (each.planned.length === 0) {
+          covered++;
+          continue;
+        }
+        if (left <= 0) break;
+        covered++;
+        left -= each.planned.length;
+      }
+      return covered;
+    };
+    const allHeadersFit = resultFitsBound(build(read, 0, true), limit);
+    let result: AgentPartResult;
+    let count: number;
+    if (allHeadersFit && resultFitsBound(build(read, total, true), limit)) {
+      count = total;
+      result = build(read, total, false);
+    } else if (read.length <= 1) {
+      count = fitWhileBound(total, (taken) => build(read, taken, true), limit).count;
+      result = build(read, count, false);
+    } else {
+      const full = allHeadersFit
+        ? fitWhileBound(total, (taken) => build(read, taken, true), limit)
+        : null;
+      if (full !== null && docsCovered(full.count) === read.length) {
+        count = full.count;
+        result = build(read, count, false);
+      } else {
+        // Stored part no longer fits the current bound: keep the Documents that fit and store a
+        // continuation plan for the rest at `limit` so the generic fitter never drops entries (#3948).
+        const measuringMore = moreFields(read.length - 1, SOME_PLAN, WIDEST);
+        const maxPlanned = read.slice(0, -1).reduce((sum, each) => sum + each.planned.length, 0);
+        const plannedFit = fitWhileBound(
+          maxPlanned,
+          (taken) =>
+            build(
+              read.slice(0, Math.max(1, Math.min(read.length - 1, docsCovered(taken)))),
+              taken,
+              true,
+              measuringMore,
+            ),
+          limit,
+        ).count;
+        const keptCount = Math.max(1, Math.min(read.length - 1, docsCovered(plannedFit)));
+        const keptRead = read.slice(0, keptCount);
+        const rest = read.slice(keptCount);
+        const keptTotal = keptRead.reduce(
+          (sum, each) => sum + each.planned.length + each.grown.length,
+          0,
+        );
+        count = fitWhileBound(
+          keptTotal,
+          (taken) => build(keptRead, taken, true, measuringMore),
+          limit,
+        ).count;
+        const restPlan = planRest(rest, limit);
+        keepPlan(restPlan);
+        result = build(
+          keptRead,
+          count,
+          false,
+          moreFields(rest.length, restPlan.handle, restPlan.plan.length),
+        );
+      }
+    }
     const folder =
       "folderId" in asked
         ? {
@@ -5186,7 +5394,7 @@ export function createAgentAccess(
             name: (deps.folders().find((each) => each.id === asked.folderId)?.name ?? "").trim(),
           }
         : null;
-    return { result: build(count, false), passages: count, folder, disclosedDocumentIds };
+    return { result, passages: count, folder, disclosedDocumentIds };
   };
 
   /**

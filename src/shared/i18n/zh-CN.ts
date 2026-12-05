@@ -8477,6 +8477,10 @@ export const zhCN = {
     "请不带 plan 从第 1 部分起重新读取每一部分，第 1 部分会把它们都算进去。",
   "agents.read.reread":
     "这些文档在前面的部分读取之后、本部分之前有了改动：{names}。用 read_passages 并把 documentIds 设为 rereadIds，从第 1 部分起重新读取它们。",
+  "agents.read.morePart.one":
+    "本部分还有 {count} 篇文档放不下：请用 plan {plan} 调用 read_passages 读取{parts}。",
+  "agents.read.morePart.other":
+    "本部分还有 {count} 篇文档放不下：请用 plan {plan} 调用 read_passages 读取{parts}。",
   "agents.read.planGone":
     "这些文档的第 {part} 部分没有可用的 plan：未提供，或已不再保留。请不带 plan 重新读取第 1 部分，再用它给出的 plan 读取之后的每一部分。",
   "agents.read.handles.with":

@@ -1173,6 +1173,134 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(resumedReads[0]?.next).not.toBeNull();
   });
 
+  // protects=when a stored Folder plan counted at the 288,000 B bound is read after fallback to the 32,000 B bound, read_passages keeps the Documents that fit and returns a continuation plan for the rest so the generic result fitter never drops Document entries, and reading every part and continuation reads every Document once (#3948); fails_when=fallback trims the documents array and drops Documents, repeats any Document, or exceeds 32,000 B
+  it("preserves every Document without loss when a 288,000 B stored plan is read after fallback to 32,000 B", async () => {
+    const docCount = 120;
+    const textOf = (res: unknown) =>
+      (res as { content: { text: string }[] }).content[0]?.text ?? "";
+    type PartOut = {
+      part: number;
+      parts: number;
+      plan: string;
+      documents: { documentId: string; text?: string; next?: string }[];
+      more?: string;
+      morePlan?: string;
+      moreParts?: number;
+      left?: string;
+    };
+
+    const seenByDoc = new Map<string, number>();
+    const seenTextByDoc = new Map<string, string>();
+    const responseBytes: number[] = [];
+    let morePlansFollowed = 0;
+    let genericLeftCut = 0;
+    let plannedAtLargeBound = 0;
+    let storedPlanHandle: string | undefined;
+
+    const run = runner(async (agent, request) => {
+      const folderId = request.prompt.match(/Its Folder “Harbour” \(folderId: ([^)]+)\)/)?.[1];
+      const matchMany = request.prompt.match(/in (\d+) parts with plan ([a-z0-9]+):/);
+      const initialParts = Number(matchMany?.[1] ?? 0);
+      const initialPlan = matchMany?.[2];
+      plannedAtLargeBound = initialParts;
+      storedPlanHandle = initialPlan;
+
+      // Fallback to 32,000 B default bound before reading the stored 288,000 B plan.
+      request.onOutputTruncated?.();
+
+      const readPlanParts = async (planHandle: string | undefined, totalParts: number) => {
+        for (let p = 1; p <= totalParts; p++) {
+          const res = await agent.callTool({
+            name: "read_passages",
+            arguments: {
+              ...(folderId !== undefined && { folderId }),
+              ...(planHandle !== undefined && { plan: planHandle }),
+              part: p,
+              cited: true,
+            },
+          });
+          const raw = textOf(res);
+          responseBytes.push(Buffer.byteLength(raw, "utf8"));
+          const out = structured<PartOut>(res);
+          if (out.left !== undefined) genericLeftCut++;
+          for (const doc of out.documents) {
+            seenByDoc.set(doc.documentId, (seenByDoc.get(doc.documentId) ?? 0) + 1);
+            let collected = doc.text ?? "";
+            let from = doc.next ?? null;
+            while (from !== null) {
+              const cont = await agent.callTool({
+                name: "read_passages",
+                arguments: { from, cited: true },
+              });
+              responseBytes.push(Buffer.byteLength(textOf(cont), "utf8"));
+              const contOut = structured<{
+                passages: { text: string }[];
+                next: string | null;
+              }>(cont);
+              collected += `\n${contOut.passages.map((each) => each.text).join("\n")}`;
+              from = contOut.next;
+            }
+            seenTextByDoc.set(
+              doc.documentId,
+              `${seenTextByDoc.get(doc.documentId) ?? ""}${collected}`,
+            );
+          }
+          if (out.morePlan !== undefined && out.moreParts !== undefined) {
+            morePlansFollowed++;
+            await readPlanParts(out.morePlan, out.moreParts);
+          }
+        }
+      };
+
+      await readPlanParts(initialPlan, initialParts);
+      return { kind: "finished", reply: "Read all." };
+    });
+
+    const env = await written(run.adapter, { client: "codex" });
+    const docs = await addAndProcess(
+      env.core,
+      await Promise.all(
+        Array.from({ length: docCount }, (_, at) => {
+          const code = `MARKER-${String(at + 1).padStart(3, "0")}`;
+          const body = `# Harbour Log ${at + 1}\n\n${code}: ${"Berth readings, tide gauges and vessel movements recorded for the seasonal audit. ".repeat(26)}`;
+          return writeSourceFile(
+            env.sources,
+            `Harbour log ${String(at + 1).padStart(3, "0")}.md`,
+            body,
+          );
+        }),
+      ),
+    );
+    for (const doc of docs) await env.core.assignDocumentGroup(doc.id, env.harbourId);
+
+    await env.core.askInNote({
+      mindId: env.mindId,
+      words: "Read every Harbour log in this Folder",
+    });
+    await env.ended();
+
+    expect(storedPlanHandle).toBeTruthy();
+    expect(plannedAtLargeBound).toBeGreaterThanOrEqual(2);
+    expect(plannedAtLargeBound).toBeLessThanOrEqual(3);
+    expect(morePlansFollowed).toBeGreaterThanOrEqual(1);
+    expect(genericLeftCut).toBe(0);
+    expect(responseBytes.length).toBeGreaterThanOrEqual(5);
+    for (const bytes of responseBytes) {
+      expect(bytes).toBeLessThanOrEqual(32_000);
+    }
+
+    const expectedIds = [env.reportId, ...docs.map((doc) => doc.id)];
+    expect(seenByDoc.size).toBe(expectedIds.length);
+    for (const id of expectedIds) {
+      expect(seenByDoc.get(id), `read count for ${id}`).toBe(1);
+    }
+    for (let at = 0; at < docs.length; at++) {
+      const doc = docs[at];
+      const code = `MARKER-${String(at + 1).padStart(3, "0")}`;
+      expect(seenTextByDoc.get(doc?.id ?? "") ?? "").toContain(code);
+    }
+  });
+
   // protects=when OpenCode triggers onOutputTruncated on a conversation, remaining calls in that turn and later turns in that conversation drop back to 48,000-byte parts even if initialize still reports 2.4.2, while another conversation keeps 288,000-byte parts (#4043); fails_when=a truncated conversation stays on 288,000 or poisons other conversations
   it("drops a conversation back to 48,000-byte parts after onOutputTruncated while keeping other conversations at 288,000", async () => {
     let truncateTurn1 = true;

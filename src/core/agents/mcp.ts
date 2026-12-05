@@ -509,6 +509,14 @@ export function createAgentServer(
           .optional()
           .describe("Documents that changed before this part after earlier parts were read."),
         rereadIds: z.array(z.string()).optional(),
+        more: z
+          .string()
+          .optional()
+          .describe(
+            "Present when remaining Documents of a stored part didn't fit the current bound.",
+          ),
+        morePlan: z.string().optional(),
+        moreParts: z.number().optional(),
       }),
       annotations: READ_ONLY,
       ...(declaredPartBound.declaredChars !== undefined && {
