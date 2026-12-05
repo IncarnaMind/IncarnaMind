@@ -267,6 +267,9 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
 
     // Back to wide window: measure box height before reading 9 more Documents.
     await setWindowSize(app, window, 1440, 900);
+    await window.mouse.move(10, 10);
+    await expect(panel).not.toHaveAttribute("data-held", "");
+    await expect(liveToggle).toHaveAttribute("aria-expanded", "false");
     await motionSettled(window);
     const boxHeightBefore = Math.round((await panel.boundingBox())?.height ?? 0);
 
@@ -277,6 +280,7 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
     await stepTo(3);
     await expect.poll(() => heldAgentCalls(app), { timeout: 20_000 }).toBe(1);
     await expect(liveToggle).toContainText("Reading 10 Documents", { timeout: 20_000 });
+    await expect(liveToggle).toHaveAttribute("aria-expanded", "false");
     await assertSingleNonWrappingLine(liveToggle);
     await motionSettled(window);
     const boxHeightAfter = Math.round((await panel.boundingBox())?.height ?? 0);

@@ -5,6 +5,7 @@
  * that may only read is let to propose changes in place, and the active conversation follows the
  * User across Notes.
  */
+import { isDeepStrictEqual } from "node:util";
 import { Editor, getSchema } from "@tiptap/core";
 import Collaboration from "@tiptap/extension-collaboration";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
@@ -22,6 +23,7 @@ import {
   type NoteTurnEvent,
   PROPOSAL_ATTRIBUTE,
 } from "../../src/core/api";
+import { noteTurnPacket } from "../../src/shared/noteTurnStream";
 import { NODE_CHARACTER, recordProposalRequest } from "../../src/shared/proposals";
 
 const page = new DOMParser().parseFromString("<html><body></body></html>", "text/html");
@@ -126,6 +128,7 @@ const {
   useNoteAsks,
   useNoteColumns,
   useNoteConversations,
+  useNoteTrails,
   withGivenBack,
   withoutCitations,
   writingAsAsked,
@@ -208,6 +211,21 @@ beforeEach(() => {
 });
 
 describe("the input at a Note's foot (#3627)", () => {
+  test("retains live steps without sending completed reasoning again", () => {
+    const turnId = "streamed-steps";
+    const earlier = { kind: "reasoning", id: "first", text: "Read the report." } as const;
+    const preview = { kind: "call", tool: "hand_over_file", summary: "", going: true } as const;
+    const initial = event({ turnId, steps: [earlier, preview] });
+    tell(initial);
+
+    const finished = event({ turnId, state: "stopped", steps: [earlier] });
+    const packet = noteTurnPacket(finished, initial.steps, isDeepStrictEqual);
+    expect(packet.steps).toEqual([]);
+    tell(packet);
+
+    expect(useNoteTrails.getState().byTurn[turnId]?.steps).toEqual([earlier]);
+  });
+
   // protects=the label follows the request: working, what the agent is doing, then what it did; the changes it made in the Note asked from are applied once, through the assistant's own path, with what the line counts; fails_when=the label doesn't follow, the changes aren't applied, or they are applied twice
   test("follows a request, and applies its changes once in the window that asked", async () => {
     expect(await askInNote("m1", { words: "shorter", quote: "", selection: null })).toBe("started");

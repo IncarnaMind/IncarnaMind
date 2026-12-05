@@ -1,12 +1,7 @@
 import { useState } from "react";
-import type { AgentToolName, NoteReadBatch, NoteStep } from "../../../../core/api";
+import type { AgentToolName, NoteStep } from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
-import {
-  countUniqueReads,
-  type NoteReadKind,
-  noteReadSegments,
-  noteReadText,
-} from "../../../../shared/noteRead";
+import { countUniqueReads, noteReadText } from "../../../../shared/noteRead";
 import { useT } from "../../i18n";
 import { visible } from "../../visibleText";
 import {
@@ -20,6 +15,7 @@ import { ProblemMark } from "../ProblemLine";
 import { type GroupedDocumentRead, type GroupedStepRow, isFailedStep } from "./groupNoteSteps";
 import { NativeChatReasoningRow } from "./NativeChatReasoningRow";
 import { NativeChatToolOutput, NativeChatToolRun } from "./NativeChatToolRun";
+import { ReadLabel } from "./NoteReadLabel";
 import { OwnStepText } from "./OwnAsk";
 import {
   AGENT_DOING,
@@ -165,38 +161,6 @@ export function commandStepLabel(
 ): string {
   const parts = commandStepParts(step, going, t);
   return parts.suffix ? `${parts.label}${parts.suffix}` : parts.label;
-}
-
-/** Renders a bounded read label so Document and Folder names shorten with an ellipsis while counts stay visible. */
-export function ReadLabel({
-  batch,
-  kind,
-  className,
-  testId,
-}: {
-  batch: NoteReadBatch;
-  kind: NoteReadKind;
-  className?: string;
-  testId?: string;
-}) {
-  const t = useT();
-  const segments = noteReadSegments(batch, kind, t);
-  return (
-    <span
-      data-testid={testId}
-      className={className ? `${className} note-read-parts` : "note-read-parts"}
-    >
-      {segments.map((segment, index) => (
-        <span
-          // biome-ignore lint/suspicious/noArrayIndexKey: static segments of one label
-          key={index}
-          className={segment.clip ? "note-read-name" : "note-read-fixed"}
-        >
-          {segment.text}
-        </span>
-      ))}
-    </span>
-  );
 }
 
 /** Plain localized text for a non-command step row. */

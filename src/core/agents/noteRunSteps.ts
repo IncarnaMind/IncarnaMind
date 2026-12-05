@@ -110,7 +110,11 @@ export function createNoteRunSteps() {
       return steps.some((step) => step.kind === "call" && step.tool === tool && recorded.has(step));
     },
     settle(steps: NoteStep[]) {
-      for (const step of steps) {
+      for (const step of [...steps]) {
+        if (step.kind === "call" && step.tool === "hand_over_file" && !recorded.has(step)) {
+          discardCall(steps, step);
+          continue;
+        }
         if (step.kind === "reasoning" && step.going) {
           step.completedAt = Date.now();
           delete step.going;

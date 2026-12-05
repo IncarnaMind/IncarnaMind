@@ -15,7 +15,6 @@ import {
   type CallWatcher,
   type ChatModelFactory,
   type Core,
-  coreApiMethods,
   createCore,
   resolveLanguage,
   type Settings,
@@ -27,7 +26,7 @@ import type { Language } from "../core/language";
 import { defaultOllamaUrl } from "../core/providers/kinds";
 import { installedOllamaModels } from "../core/providers/ollama";
 import { APP_LINK_SCHEME, appLinkIn } from "../shared/appLinks";
-import { channelFor, EVENT_CHANNEL, FILES_CHANNELS, SERVED_CHANNEL } from "../shared/bridge";
+import { EVENT_CHANNEL, FILES_CHANNELS, SERVED_CHANNEL } from "../shared/bridge";
 import { translate } from "../shared/i18n";
 import { ANALYSIS_SCHEME_PRIVILEGES } from "./analysis";
 import { crashReloads, logAppEnd, unexpectedEnds } from "./appEnd";
@@ -56,7 +55,7 @@ import {
   updateAccess,
   updateRecoveryId,
 } from "./instanceUpdate";
-import { handle } from "./ipc";
+import { handle, serveCoreMethods } from "./ipc";
 import { startLogging } from "./logging";
 import {
   createFileLoginItem,
@@ -69,6 +68,7 @@ import { isGuideWindow, servePermissionGuide } from "./meetings/guide";
 import { isPanelWindow, serveMeetingPanel } from "./meetings/panel";
 import { watchSummaryClosing } from "./meetings/summaryClosing";
 import { forgetMenuWindow, installAppMenu, setFocusedMenuWindow } from "./menu";
+import { serveNoteTurnStream } from "./noteTurnStream";
 import { createSystemNotifications } from "./notifications";
 import { createOpenNoteEditor } from "./openNoteEditor";
 import { whenPageLoaded } from "./pageLoaded";
@@ -520,14 +520,11 @@ function isFromOurRenderer(event: IpcMainInvokeEvent | IpcMainEvent): boolean {
  * and every core event pushed to every window on one event channel.
  */
 function exposeCore(core: Core): void {
-  for (const method of coreApiMethods) {
-    handle(channelFor(method), (event, ...args) => {
-      if (!isFromOurRenderer(event)) throw new Error("Refused a call from an unknown page.");
-      core.windowCalled(event.sender.id, method, args[0]);
-      return Reflect.apply(core[method], core, args) as Promise<unknown>;
-    });
-  }
+  serveCoreMethods(core, isFromOurRenderer);
+  const tellNoteTurn = serveNoteTurnStream(isFromOurRenderer);
+  core.on("agents.noteTurn", (turn) => tellNoteTurn(listeningWindows(), turn));
   core.onAnyEvent((name, payload) => {
+    if (name === "agents.noteTurn") return;
     // An outside agent asked to show a Citation (#351), or made something or opened a link (#3534):
     // route only to the window used last (or reopen the last layout window if none is open, #3937).
     if (name === "agents.citationShown" || name === "agents.opened") {

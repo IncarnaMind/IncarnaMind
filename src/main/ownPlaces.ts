@@ -58,7 +58,7 @@ export function realOf(path: string): string | null {
 }
 
 // Paths compared as the disk compares them: macOS's and Windows's in any case.
-const asCompared = (path: string) => (process.platform === "linux" ? path : path.toLowerCase());
+export const pathKey = (path: string) => (process.platform === "linux" ? path : path.toLowerCase());
 
 // A path, or a place a walk reaches, longer than this asks: the hook walks in the main process.
 export const LONGEST_PATH = 4096;
@@ -163,7 +163,7 @@ export function placeOf(
   const root = home === "" ? "" : resolve(home);
   const outside = (where: string) => {
     const fromHome =
-      root !== "" && asCompared(where.slice(0, root.length)) === asCompared(root)
+      root !== "" && pathKey(where.slice(0, root.length)) === pathKey(root)
         ? where.slice(root.length)
         : null;
     if (fromHome === "") return { value: "~", inFolder: false };
@@ -178,51 +178,6 @@ export function placeOf(
     return really ? { value: from, inFolder: true } : outside(real);
   }
   return outside(whole);
-}
-
-export function shortenPlaces(places: Places): (text: string) => string {
-  let shorten: ((text: string) => string) | undefined;
-  return (text) => {
-    if (text === "") return text;
-    shorten ??= pathShortener(places);
-    return shorten(text);
-  };
-}
-
-function pathShortener({ folders, home }: Places): (text: string) => string {
-  const roots = new Map<string, string>();
-  const add = (root: string, label: string) => {
-    if (!isAbsolute(root) || root === parse(root).root) return;
-    const spellings = [root];
-    if (process.platform === "win32") {
-      spellings.push(root.replaceAll("\\", "/"), root.replaceAll("\\", "\\\\"));
-    }
-    for (const spelling of spellings) roots.set(asCompared(spelling), label);
-  };
-  for (const path of new Set([home, homedir()])) {
-    if (path === "") continue;
-    add(resolve(path), "~");
-    if (elsewhereOnWindows(path)) continue;
-    const real = realOf(path);
-    if (real !== null) add(real, "~");
-  }
-  for (const folder of folders) add(folder, ".");
-
-  const alternatives = [...roots.keys()]
-    .sort((a, b) => b.length - a.length)
-    .map((root) => root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  if (alternatives.length === 0) return (text) => text;
-  const separator = process.platform === "win32" ? String.raw`\\\\|[\\/]` : "/";
-  const paths = new RegExp(
-    String.raw`(${alternatives.join("|")})(?:(${separator})|(?![\p{L}\p{N}_.~-]))`,
-    process.platform === "linux" ? "gu" : "giu",
-  );
-  return (text) =>
-    text.replace(paths, (match: string, root: string, slash?: string) => {
-      const label = roots.get(asCompared(root));
-      if (label === ".") return slash ? "" : ".";
-      return label === "~" ? `~${slash ?? ""}` : match;
-    });
 }
 
 /**
@@ -537,10 +492,10 @@ export function steeringOf(names: SteeringNames) {
     const readings = [...new Set([given, folded])].flatMap(readingsOf);
     if (readings.some((real) => real === null)) return "unknown";
     const found = places(cwd);
-    const compared = found.map(asCompared);
+    const compared = found.map(pathKey);
     const reached = readings.some((real) => {
       if (real === null || asNamed(real)) return true;
-      const at = asCompared(real);
+      const at = pathKey(real);
       return compared.some((place) => at === place || at.startsWith(`${place}${sep}`));
     });
     if (reached) return "known";

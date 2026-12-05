@@ -22,6 +22,9 @@ export const isFailedStep = (step: NoteStep): boolean =>
   (step.kind === "call" && step.done === false) ||
   (step.kind === "own" && step.failed === true && !(step.by && NOT_RUN.has(step.by)));
 
+export const showInStepList = (step: NoteStep): boolean =>
+  step.kind !== "said" && (step.kind !== "reasoning" || !!step.going || step.text.trim() !== "");
+
 const isSuccessfulRead = (step: NoteStep): step is CallStep =>
   step.kind === "call" &&
   step.tool === "read_passages" &&
@@ -123,11 +126,7 @@ export function groupNoteSteps(steps: readonly NoteStep[]): GroupedStepRow[] {
   const rows: GroupedStepRow[] = [];
   let activeReads: GroupedDocumentRead[] | null = null;
   for (const [index, step] of steps.entries()) {
-    if (
-      step.kind === "said" ||
-      (step.kind === "reasoning" && !step.going && step.text.trim() === "")
-    )
-      continue;
+    if (!showInStepList(step)) continue;
     if (isSuccessfulRead(step)) {
       if (activeReads === null) {
         activeReads = [];

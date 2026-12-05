@@ -19,6 +19,7 @@ import {
   resolveOwnAiPrompt,
 } from "../core/adapters";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
+import { acpWriter } from "./acpWriter";
 import {
   MAX_LINE_BYTES,
   object,
@@ -39,10 +40,9 @@ import {
   opencodeDataOf,
   opencodeDbOf,
   type Places,
-  shortenPlaces,
 } from "./ownPlaces";
 import { createStreamedThinking } from "./streamedThinking";
-import { toolOutput, withShortenedToolPaths } from "./toolOutput";
+import { shortenPlaces, toolOutput, withShortenedToolPaths } from "./toolOutput";
 
 const PROBE_MS = 15_000;
 const TOOLS_READY_MS = 10_000;
@@ -144,43 +144,6 @@ function waitSettle(ms: number, signal: AbortSignal): Promise<void> {
     timer.unref?.();
     signal.addEventListener("abort", finish, { once: true });
   });
-}
-
-/** Strict JSON-RPC 2.0 writer for ACP over newline-delimited stdio. */
-export function acpWriter<T>(stdin: Writable) {
-  let last = 0;
-  const waiting = new Map<number, (message: Record<string, unknown>) => T | undefined>();
-  const write = (message: Record<string, unknown>) => {
-    if (stdin.writable) stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
-  };
-  return {
-    request(
-      method: string,
-      params: Record<string, unknown>,
-      then: (message: Record<string, unknown>) => T | undefined,
-    ): number {
-      const id = ++last;
-      waiting.set(id, then);
-      write({ id, method, params });
-      return id;
-    },
-    notify(method: string, params?: Record<string, unknown>): void {
-      write({ method, ...(params && { params }) });
-    },
-    respond(id: unknown, result: Record<string, unknown>): void {
-      write({ id, result });
-    },
-    unsupported(id: unknown, method: string): void {
-      write({ id, error: { code: -32601, message: `IncarnaMind doesn't take ${method}.` } });
-    },
-    answered(message: Record<string, unknown>): { value: T | undefined } | null {
-      if ("method" in message || typeof message.id !== "number") return null;
-      const then = waiting.get(message.id);
-      if (!then) return null;
-      waiting.delete(message.id);
-      return { value: then(message) };
-    },
-  };
 }
 
 /** Default ACP JSON-RPC error classification into IncarnaMind's failure categories. */

@@ -1,6 +1,9 @@
 // Adapted from Orca, copyright 2026 Lovecast Inc., MIT. See NOTICE.
+import { homedir } from "node:os";
+import { isAbsolute, parse, resolve } from "node:path";
 import type { OwnAiProgress } from "../core/adapters";
 import { object } from "./agentCommand";
+import { elsewhereOnWindows, type Places, pathKey, realOf } from "./ownPlaces";
 
 const MAX_OUTPUT_CHARS = 8_000;
 
@@ -74,4 +77,49 @@ export function toolOutput(value: unknown): string {
     if (output.length >= MAX_OUTPUT_CHARS) break;
   }
   return output;
+}
+
+export function shortenPlaces(places: Places): (text: string) => string {
+  let shorten: ((text: string) => string) | undefined;
+  return (text) => {
+    if (text === "") return text;
+    shorten ??= pathShortener(places);
+    return shorten(text);
+  };
+}
+
+function pathShortener({ folders, home }: Places): (text: string) => string {
+  const roots = new Map<string, string>();
+  const add = (root: string, label: string) => {
+    if (!isAbsolute(root) || root === parse(root).root) return;
+    const spellings = [root];
+    if (process.platform === "win32") {
+      spellings.push(root.replaceAll("\\", "/"), root.replaceAll("\\", "\\\\"));
+    }
+    for (const spelling of spellings) roots.set(pathKey(spelling), label);
+  };
+  for (const path of new Set([home, homedir()])) {
+    if (path === "") continue;
+    add(resolve(path), "~");
+    if (elsewhereOnWindows(path)) continue;
+    const real = realOf(path);
+    if (real !== null) add(real, "~");
+  }
+  for (const folder of folders) add(folder, ".");
+
+  const alternatives = [...roots.keys()]
+    .sort((a, b) => b.length - a.length)
+    .map((root) => root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (alternatives.length === 0) return (text) => text;
+  const separator = process.platform === "win32" ? String.raw`\\\\|[\\/]` : "/";
+  const paths = new RegExp(
+    String.raw`(${alternatives.join("|")})(?:(${separator})|(?![\p{L}\p{N}_.~-]))`,
+    process.platform === "linux" ? "gu" : "giu",
+  );
+  return (text) =>
+    text.replace(paths, (match: string, root: string, slash?: string) => {
+      const label = roots.get(pathKey(root));
+      if (label === ".") return slash ? "" : ".";
+      return label === "~" ? `~${slash ?? ""}` : match;
+    });
 }

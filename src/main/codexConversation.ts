@@ -29,7 +29,13 @@ import {
   wholeTree,
 } from "./agentCommand";
 import { TOOL_OUTPUT_TOKENS } from "./codex";
-import { APP_SERVER_ARGS, appServerWriter, initializeParams } from "./codexAppServer";
+import {
+  APP_SERVER_ARGS,
+  appServerWriter,
+  codexModelsOf,
+  codexModeOf,
+  initializeParams,
+} from "./codexAppServer";
 import {
   type Asking,
   CODEX_CONVERSATION_ONLY_ITEM_TYPES,
@@ -38,6 +44,7 @@ import {
   refusalOf,
 } from "./codexAsks";
 import { createCodexDeliveryTracker } from "./codexDelivery";
+import { createCodexStepPreviews } from "./codexStepPreviews";
 import { keptBytes, told } from "./keptBytes";
 import { extractOwnAiLimit, mergeOwnAiLimit } from "./ownAiLimit";
 import {
@@ -49,10 +56,8 @@ import {
   opencodeDataOf,
   opencodeDbOf,
   type Places,
-  shortenPlaces,
 } from "./ownPlaces";
-import { createStreamedThinking } from "./streamedThinking";
-import { toolOutput, withShortenedToolPaths } from "./toolOutput";
+import { shortenPlaces, withShortenedToolPaths } from "./toolOutput";
 
 /**
  * IncarnaMind's server for the run, by a name no connection writes: Codex merges what the run
@@ -87,47 +92,6 @@ function failureOf(error: unknown): OwnAiFailure | null {
   if (info === "usageLimitExceeded" || info === "sessionBudgetExceeded") return "plan-limit";
   if (info === "contextWindowExceeded") return "too-long";
   return null;
-}
-
-/**
- * Codex's approval policy as a mode: its name, "granular" for one set rule by rule; on its own
- * request, with no sandbox, "dangerFullAccess", since then nothing it does needs asking for.
- */
-function modeOf(result: Record<string, unknown>): string | null {
-  const policy = result.approvalPolicy;
-  if (
-    object(result.sandbox).type === "dangerFullAccess" &&
-    (policy === "on-request" || policy === "on-failure")
-  ) {
-    return "dangerFullAccess";
-  }
-  // A reviewer of Codex's own decides in the User's place: nothing reaches them.
-  if (
-    policy !== "never" &&
-    text(result.approvalsReviewer) !== "" &&
-    result.approvalsReviewer !== "user"
-  ) {
-    return text(result.approvalsReviewer);
-  }
-  if (typeof policy === "string") return policy;
-  return policy !== null && typeof policy === "object" ? (Object.keys(policy)[0] ?? null) : null;
-}
-
-/** The models Codex offers, as `model/list` gives them; its hidden ones aren't. */
-function modelsOf(result: Record<string, unknown>): OwnAiModel[] {
-  const data = Array.isArray(result.data) ? result.data.map(object) : [];
-  return data.flatMap((each) => {
-    const model = text(each.model);
-    if (model === "" || each.hidden === true) return [];
-    return [
-      {
-        value: model,
-        resolvedModel: model,
-        displayName: text(each.displayName) || model,
-        description: text(each.description),
-      },
-    ];
-  });
 }
 
 export interface CodexConversation {
@@ -292,10 +256,7 @@ export async function runCodexConversation(
   const ourTools = new Map<string, string>();
   const wordsOf = (id: string) => `words ${id}`;
   let toldHeard = Number.NEGATIVE_INFINITY;
-  const thinking = createStreamedThinking(progress);
-  const rawThought = createStreamedThinking(progress);
-  const rawReasoning = new Set<string>();
-  const commandOutputs = new Map<string, string>();
+  const previews = createCodexStepPreviews(progress);
 
   const config = {
     mcp_servers: {
@@ -398,7 +359,7 @@ export async function runCodexConversation(
     threadId = id;
     const sandbox = object(result.sandbox).type;
     asking.sandboxed = sandbox === "readOnly" || sandbox === "workspaceWrite";
-    const mode = modeOf(result);
+    const mode = codexModeOf(result);
     if (mode) progress?.({ kind: "mode", mode });
     const model = text(result.model);
     if (model !== "") progress?.({ kind: "model", model });
@@ -573,25 +534,22 @@ export async function runCodexConversation(
       return;
     }
     if (item.type === "agentMessage") {
-      thinking.finishOpen();
-      rawThought.finishOpen();
+      previews.finishThinking();
       written.set(id, "");
       return;
     }
     if (item.type === "reasoning") {
-      if (id !== "") thinking.start(id);
+      previews.startThinking(id);
       return;
     }
     if (item.type === "contextCompaction") {
-      thinking.finishOpen();
-      rawThought.finishOpen();
+      previews.finishThinking();
       compacting = performance.now();
       progress?.({ kind: "compacting" });
       return;
     }
     if (item.type === "mcpToolCall" && item.server === SERVER) {
-      thinking.finishOpen();
-      rawThought.finishOpen();
+      previews.finishThinking();
       if (key !== "") startedItems.add(key);
       going.set(id, performance.now());
       const name = text(item.tool);
@@ -622,8 +580,7 @@ export async function runCodexConversation(
       }
       return;
     }
-    thinking.finishOpen();
-    rawThought.finishOpen();
+    previews.finishThinking();
     ownSteps.set(id, action);
     going.set(id, performance.now());
     progress?.({ kind: "own", id, action, state: "going" });
@@ -644,10 +601,7 @@ export async function runCodexConversation(
       return;
     }
     if (item.type === "reasoning") {
-      const summary = Array.isArray(item.summary) ? item.summary.map(text).join("\n") : "";
-      const content = Array.isArray(item.content) ? item.content.map(text).join("\n") : "";
-      if (rawReasoning.delete(id)) rawThought.finish(id, content || summary);
-      else thinking.finish(id, content || summary);
+      previews.finishReasoning(id, item);
       return;
     }
     if (item.type === "contextCompaction") {
@@ -693,17 +647,7 @@ export async function runCodexConversation(
       (item.type === "commandExecution" &&
         typeof item.exitCode === "number" &&
         item.exitCode !== 0);
-    const output = toolOutput(
-      item.aggregatedOutput ??
-        object(item.error).message ??
-        object(item.result).content ??
-        item.contentItems ??
-        commandOutputs.get(id) ??
-        (Array.isArray(item.changes)
-          ? item.changes.map((change) => ({ text: object(change).diff }))
-          : undefined),
-    );
-    commandOutputs.delete(id);
+    const output = previews.takeOutput(id, item);
     const existing = ownSteps.get(id);
     if (existing) {
       ownSteps.delete(id);
@@ -792,10 +736,7 @@ export async function runCodexConversation(
 
   const turnEnded = (turn: Record<string, unknown>): OwnAiEnd | undefined => {
     if (turnId !== null && turn.id !== turnId) return undefined;
-    thinking.finishOpen();
-    rawThought.finishOpen();
-    rawReasoning.clear();
-    commandOutputs.clear();
+    previews.reset();
     delivery.onTurnReset();
     turning = false;
     turnId = null;
@@ -895,7 +836,7 @@ export async function runCodexConversation(
           return;
         }
         writer.request("model/list", { includeHidden: false }, (models) => {
-          const listed = modelsOf(object(models.result));
+          const listed = codexModelsOf(object(models.result));
           if (warm && listed.length > 0) warm.cachedModels = listed;
           if (listed.length > 0) progress?.({ kind: "models", models: listed });
           openThread();
@@ -964,25 +905,16 @@ export async function runCodexConversation(
         method === "item/reasoning/textDelta" ||
         method === "item/reasoning/summaryTextDelta"
       ) {
-        const id = text(params.itemId);
-        if (id === "") return undefined;
-        if (method === "item/reasoning/textDelta") {
-          if (!rawReasoning.has(id)) {
-            rawReasoning.add(id);
-            thinking.forget(id);
-          }
-          rawThought.append(id, text(params.delta));
-        } else if (!rawReasoning.has(id)) {
-          thinking.append(id, text(params.delta));
-        }
+        previews.appendReasoning(
+          text(params.itemId),
+          method === "item/reasoning/textDelta",
+          text(params.delta),
+        );
       } else if (
         method === "item/commandExecution/outputDelta" ||
         method === "item/fileChange/outputDelta"
       ) {
-        const id = text(params.itemId);
-        if (id !== "") {
-          commandOutputs.set(id, toolOutput((commandOutputs.get(id) ?? "") + text(params.delta)));
-        }
+        previews.appendOutput(text(params.itemId), text(params.delta));
       } else if (method === "serverRequest/resolved") {
         // Withdrawn: the turn it belonged to ended, as a Stop of Codex's own does.
         const id = params.requestId;
@@ -1016,8 +948,7 @@ export async function runCodexConversation(
     if (warm) run.signal.removeEventListener("abort", onRunAbort);
     for (const waiting of questions.values()) waiting.abort();
     questions.clear();
-    thinking.finishOpen();
-    rawThought.finishOpen();
+    previews.finishThinking();
   }
 }
 

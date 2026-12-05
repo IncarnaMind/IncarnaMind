@@ -11,7 +11,6 @@ import { formatDateTime } from "../../../../shared/dates";
 import type { MessageKey } from "../../../../shared/i18n";
 import { shortModel } from "../../../../shared/modelName";
 import { mindName } from "../../../../shared/naming";
-import { countUniqueReads } from "../../../../shared/noteRead";
 import { decisionsOn } from "../../../../shared/proposals";
 import { useAiOutputsSubscription } from "../../aiOutputsStore";
 import { writeClipboardText } from "../../clipboard";
@@ -46,16 +45,18 @@ import {
 import { SidebarToggle } from "../SidebarToggle";
 import { ConversationMenu } from "./ConversationMenu";
 import { CopyRequest } from "./CopyRequest";
-import { failedStepsOf, groupNoteSteps, liveReadRun } from "./groupNoteSteps";
+import { failedStepsOf, groupNoteSteps, liveReadRun, showInStepList } from "./groupNoteSteps";
 import { HeldMessage } from "./HeldMessage";
 import { madeStepsOf } from "./madeSteps";
 import { EndAction, FailureLine, failureProblemText, keptLine } from "./NoteAskPill";
+import { ReadLabel } from "./NoteReadLabel";
+import { readOf, stoppedOf } from "./noteStepSummary";
 import { ASKS_NOTHING, OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
 import { AGENT_DOING, AGENT_STARTED, backgroundWords, doingOf } from "./ownAskWords";
 import { ReadingLine } from "./ReadingLine";
 import { Reply } from "./Reply";
 import { ReplyCheckButton } from "./ReplyCheckButton";
-import { FailedStepsList, GroupedStepsList, ReadLabel, StepLine } from "./StepRows";
+import { FailedStepsList, GroupedStepsList, StepLine } from "./StepRows";
 import { TurnArtifactCards, useTurnArtifactCards } from "./TurnArtifactCards";
 
 type Translate = ReturnType<typeof useT>;
@@ -86,48 +87,6 @@ const foldedOf = (seconds: number, t: Translate): string => t("noteColumn.worked
 
 /** Whether a step is one the AI took with a tool of its own and didn't ask about. */
 export const unasked = (step: NoteStep) => step.kind === "own" && step.by === undefined;
-
-/** What a stopped run had done: what it read, as one line. */
-function stoppedOf(steps: readonly NoteStep[], t: Translate): string {
-  const what = readOf(steps, t);
-  return what ? t("noteColumn.stopped", { what }) : t("noteColumn.stopped.nothing");
-}
-
-/** What a run read, in words: the Note and the Documents; null when it read none. */
-function readOf(steps: readonly NoteStep[], t: Translate): string | null {
-  const mind = steps.find(
-    (step) =>
-      step.kind === "call" &&
-      step.tool === "read_mind" &&
-      !step.going &&
-      !step.stopped &&
-      step.done !== false,
-  );
-  const reads = steps.filter(
-    (step): step is Extract<NoteStep, { kind: "call" }> =>
-      step.kind === "call" &&
-      step.tool === "read_passages" &&
-      !step.going &&
-      !step.stopped &&
-      step.done !== false,
-  );
-  const count = countUniqueReads(reads);
-  const only =
-    count === 1
-      ? (reads
-          .map((step) => (step.readBatch ? (step.readBatch.names[0] ?? "") : step.summary.trim()))
-          .find((name) => name !== "") ?? null)
-      : null;
-  const named = mind?.kind === "call" && mind.summary.trim() !== "" ? mind.summary : null;
-  if (named && count > 1) return t("noteColumn.what.mindAnd", { mind: named, count });
-  if (named && only) return t("noteColumn.what.mindAndOne", { mind: named, document: only });
-  if (named && count === 1) return t("noteColumn.what.mindAndOneDoc", { mind: named });
-  if (named) return t("noteColumn.what.mind", { mind: named });
-  if (count > 1) return t("noteColumn.what.docs", { count });
-  if (only) return t("noteColumn.what.doc", { document: only });
-  if (count === 1) return t("noteColumn.what.oneDoc");
-  return null;
-}
 
 /**
  * The Note's conversation, opened as the window's column beside the tab groups (#3677, #3759):
@@ -546,7 +505,7 @@ function Turn({
   const hasPersistedSteps = steps.length > 0;
   // In-between AI messages are not steps in the finished step list (#3918).
   const finishedSteps = steps.filter((step) => step.kind !== "said");
-  const groupedFinished = groupNoteSteps(steps);
+  const groupedFinished = useMemo(() => (finished ? groupNoteSteps(steps) : []), [finished, steps]);
   const failedSteps = failedStepsOf(finishedSteps);
   const failedCallSteps = failedSteps.filter((step) => step.kind === "call");
   const made = madeStepsOf(finishedSteps);
@@ -1054,7 +1013,7 @@ function NotSent({
 
 /**
  * While the AI works, one non-wrapping line of the step under way, the time so far, and a chevron
- * (#3940); pressing the line opens the grouped steps so far, closed at the start of every request.
+ * (#3940); pressing the line folds or opens the grouped steps so far.
  * While the AI's question waits, the waiting line takes its place (#3653).
  */
 function LiveSteps({
@@ -1083,10 +1042,10 @@ function LiveSteps({
   }, []);
   const last = steps.at(-1) ?? null;
   // A step of its own that waits on the question is listed only once it is answered.
-  const shown =
-    question && last?.kind === "own" && last.by === undefined ? steps.slice(0, -1) : steps;
-  const grouped = groupNoteSteps(shown);
-  const canOpen = grouped.length > 0;
+  const hidesQuestion = question !== undefined && last?.kind === "own" && last.by === undefined;
+  const shown = useMemo(() => (hidesQuestion ? steps.slice(0, -1) : steps), [hidesQuestion, steps]);
+  const grouped = useMemo(() => (open ? groupNoteSteps(shown) : []), [open, shown]);
+  const canOpen = open ? grouped.length > 0 : shown.some(showInStepList);
   const seconds = secondsOf(trail);
   const timeText = seconds >= 3 ? t("noteAsk.seconds", { count: seconds }) : null;
   const liveRead = liveReadRun(

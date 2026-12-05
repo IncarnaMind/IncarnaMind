@@ -33,9 +33,9 @@ import { useAppStore } from "../../store";
 import { CloseLineIcon, MindLineIcon } from "../icons";
 import { type ProblemAction, ProblemLine } from "../ProblemLine";
 import { useTabPlace } from "../tabs/tabItems";
+import { ReadLabel } from "./NoteReadLabel";
 import { useAnnounce, WaitingLine } from "./OwnAsk";
 import { doingOf } from "./ownAskWords";
-import { ReadLabel } from "./StepRows";
 import { sendsAgain } from "./sendsAgain";
 
 /** The seconds appear once a request has run this long, as the User's AI app shows them. */
