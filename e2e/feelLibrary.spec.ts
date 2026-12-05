@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { openFromAll } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -88,7 +89,7 @@ test("scrolling the Library with 2,000 Documents", async () => {
 
   const library = window.getByTestId("library");
   await feel.step("open the Library", async () => {
-    await pointAndClick(window, window.getByTestId("open-library"));
+    await pointAndClick(window, window.getByTestId("sidebar-all"));
     await expect(library.getByTestId("library-document").first()).toBeVisible();
   });
   await feel.step("show all 2,000", async () => {
@@ -125,10 +126,7 @@ test("Export as Word", async () => {
     { heading: "Arrivals" },
     { note: "Three ships came in on Monday, and two left on Tuesday." },
   ]);
-  await pointAndClick(
-    window,
-    window.getByTestId("mind-list-item").filter({ hasText: "Harbour log" }),
-  );
+  await openFromAll(window, "Harbour log", false);
   await expect(window.locator('[data-testid="mind-editor"]:visible')).toContainText("Three ships");
 
   await feel.step("export as Word", async () => {

@@ -69,7 +69,7 @@ test("films the empty states and their ways in", async () => {
     hand.caption("No Documents yet");
     await hand.moveTo(window.getByTestId("documents-empty"));
     await hand.hold(1200);
-    await hand.click(window.getByTestId("open-library"));
+    await hand.click(window.getByTestId("sidebar-all"));
     const empty = window.getByTestId("library-empty");
     await expect(empty).toBeVisible();
     await hand.moveTo(empty.getByTestId("library-empty-add-files"));

@@ -237,7 +237,7 @@ for (const language of ["en", "zh-CN"] as const) {
     const { app, window } = await start(1600, 900, language, [cedarFinal, cedarNotes]);
     try {
       await writeMind(window, "Tide notes", "Check the Cedar evidence before asking again.");
-      await pointAndClick(window, window.getByTestId("open-library"));
+      await pointAndClick(window, window.getByTestId("sidebar-all"));
       const library = window.getByTestId("library");
       const finalRow = library.getByTestId("library-document").filter({ hasText: "Cedar final" });
       const notesRow = library.getByTestId("library-document").filter({ hasText: "Cedar notes" });
@@ -290,7 +290,7 @@ for (const language of ["en", "zh-CN"] as const) {
       );
       expect(await storedScopes(window)).toEqual([restricted, restricted]);
 
-      await pointAndClick(window, window.getByTestId("open-library"));
+      await pointAndClick(window, window.getByTestId("sidebar-all"));
       await expect(composer.getByTestId("composer-scope-all")).toHaveText(
         language === "en" ? "All Documents" : "全部文档",
       );
@@ -303,7 +303,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await ask(window, "When do spring tides happen, anywhere?");
       expect(await storedScopes(window)).toEqual([restricted, restricted, everywhere, everywhere]);
 
-      await pointAndClick(window, window.getByTestId("open-library"));
+      await pointAndClick(window, window.getByTestId("sidebar-all"));
       await pointAndClick(
         window,
         library.locator(`[data-document-id="${citedId}"] [data-row-main]`),
@@ -459,7 +459,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
 test("with the Library in front and no Mind open, a Question is answered from All Documents, and Add to note → New note makes a Mind beside the Library", async () => {
   const { app, window } = await start(1440, 900);
-  await pointAndClick(window, window.getByTestId("open-library"));
+  await pointAndClick(window, window.getByTestId("sidebar-all"));
   await expect(window.getByTestId("library-tab")).toHaveAttribute("aria-selected", "true");
   await expect(window.getByTestId("mind-tab")).toHaveCount(0);
 
@@ -496,7 +496,7 @@ test("with the Library in front and no Mind open, a Question is answered from Al
 
 test("in Chinese: the composer stays in the Library, and the line says what it searches", async () => {
   const { app, window } = await start(1440, 900, "zh-CN");
-  await pointAndClick(window, window.getByTestId("open-library"));
+  await pointAndClick(window, window.getByTestId("sidebar-all"));
   await expect(window.getByTestId("assistant-reads")).toHaveText("搜索全部文档");
   await expect(window.getByTestId("composer")).toBeVisible();
   await expect(window.getByTestId("composer-scope-all")).toBeVisible();

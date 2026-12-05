@@ -1493,7 +1493,7 @@ test("a stopped Transcript has no row of its own: from its Note, Get info names 
   );
 
   // The Library has no row for it: the meeting is its Note, where its Transcript is reached.
-  await pointAndClick(window, window.getByTestId("open-library"));
+  await pointAndClick(window, window.getByTestId("sidebar-all"));
   const library = window.getByTestId("library");
   await expect(library).toBeVisible();
   await expect(library.getByTestId("library-document")).toHaveCount(0);

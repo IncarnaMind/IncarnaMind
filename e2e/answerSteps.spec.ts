@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openFromAll } from "./all";
 import {
   type AnswerWaitForm,
   acceptPlainTextKeys,
@@ -110,7 +111,7 @@ const core = (window: Page) => ({
         await pointAndClick(window, row.getByTestId("folder-row"));
       }
     }
-    await pointAndClick(window, window.getByTestId("mind-list-item").filter({ hasText: title }));
+    await openFromAll(window, title, false);
     await expect(frontMindName(window)).toHaveText(title);
   },
   /** A Folder holding every Document so far. */
@@ -642,10 +643,7 @@ test("the folded line opens by click, Enter and Space, at once, to the reasoning
   if (await window.getByTestId("sidebar-panel").getAttribute("data-hidden")) {
     await window.getByTestId("sidebar-toggle").click();
   }
-  await pointAndClick(
-    window,
-    window.getByTestId("mind-list-item").filter({ hasText: "Moon notes" }),
-  );
+  await openFromAll(window, "Moon notes", false);
   await expect(frontMindName(window)).toHaveText("Moon notes");
   await pointAndClick(window, timeline.getByTestId("answer-step-read"));
   await expect(frontMindName(window)).toHaveText("Lit review: tides");
@@ -1044,12 +1042,12 @@ test("an empty conversation says once what it reads and searches, following focu
   await expect(window.getByTestId("assistant-empty")).toHaveCSS("font-size", "14px");
   await core(window).mind("Beta");
   await expect(reads).toHaveText("Reads “Beta” and All Documents");
-  await pointAndClick(window, window.getByTestId("open-library"));
+  await pointAndClick(window, window.getByTestId("sidebar-all"));
   await expect(reads).toHaveText("Searches All Documents");
   await screenshot(window, "steps-empty-en");
 
   // Asked: the line goes; under the Answer, Write as a note, Add to note (naming the empty Mind) and Copy.
-  await pointAndClick(window, window.getByTestId("mind-list-item").filter({ hasText: "Beta" }));
+  await openFromAll(window, "Beta", false);
   const answer = await ask(window, "When do spring tides happen?");
   await expect(reads).toHaveCount(0);
   await window.mouse.move(10, 10);
@@ -1173,7 +1171,7 @@ test("past twelve Documents, Claude Haiku 5.5 answers a Question asked again in 
   // writes Notes is offered there.
   const askAgainIn = async (title: string, question: string) => {
     await mindWrittenBefore(window, title, [{ question, answer: "Not yet." }]);
-    await pointAndClick(window, window.getByTestId("mind-list-item").filter({ hasText: title }));
+    await openFromAll(window, title, false);
     const editor = window.getByTestId("mind-editor");
     await pointAndClick(window, editor.getByTestId("question").locator(".question-text"));
     await window.keyboard.press("End");

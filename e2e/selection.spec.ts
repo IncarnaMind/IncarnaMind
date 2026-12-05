@@ -113,7 +113,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await dismissChatSetup(window);
         await addFiveDocuments(window);
         await setLanguage(window, language);
-        if (place.name === "library") await window.getByTestId("open-library").click();
+        if (place.name === "library") await window.getByTestId("sidebar-all").click();
         const rows = place.rows(window);
         await expect(rows).toHaveCount(NAMES.length);
         const tabs = window.getByTestId("tab-title");
@@ -188,7 +188,7 @@ test("a selection is one per place: moving to the other clears it", async () => 
     await pointAndClick(window, sidebar.target(inSidebar.nth(2)), withKey);
     await expectSelected(inSidebar, [0, 2]);
 
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     const inLibrary = library.rows(window);
     await expect(inLibrary).toHaveCount(NAMES.length);
     // What the sidebar selected isn't the Library's.
@@ -217,7 +217,7 @@ test("Esc in the Library clears what the sidebar holds, its footer with its rows
     const footer = window.getByTestId("sidebar-selection");
     await expect(footer).toHaveText("3 selected · Esc clears");
 
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     const inLibrary = library.rows(window);
     await expect(inLibrary).toHaveCount(NAMES.length);
     await library.main(inLibrary.nth(1)).focus();
@@ -365,7 +365,7 @@ test("the right-click menu and the Library's bar offer the same commands for the
     await setWindowSize(app, window, 1400, 800);
     await dismissChatSetup(window);
     await addFiveDocuments(window);
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     const [, library] = PLACES;
     if (!library) throw new Error("The Library is missing.");
     const rows = library.rows(window);
@@ -441,7 +441,7 @@ test("Esc clears rows selected by their checkboxes, with the checkbox holding th
     await setWindowSize(app, window, 1280, 800);
     await dismissChatSetup(window);
     await addFiveDocuments(window);
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     const library = window.getByTestId("library");
     const rows = library.getByTestId("library-document");
     await expect(rows).toHaveCount(5);
@@ -522,7 +522,7 @@ for (const place of PLACES) {
       await setWindowSize(app, window, 1400, 800);
       await dismissChatSetup(window);
       await addFiveDocuments(window);
-      if (place.name === "library") await window.getByTestId("open-library").click();
+      if (place.name === "library") await window.getByTestId("sidebar-all").click();
       const rows = place.rows(window);
       await expect(rows).toHaveCount(NAMES.length);
       const field = rows.locator("input:not([type=checkbox])");

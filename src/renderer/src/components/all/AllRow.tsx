@@ -7,7 +7,8 @@ import { InlineName } from "../InlineName";
 import { ObjectMenu } from "../ObjectMenu";
 import { draggedRowClass } from "../sidebarRows";
 import type { ItemShown } from "./AllCard";
-import { AllKindIcon, CheckChip, DocumentState } from "./AllParts";
+import { AllCiteAs } from "./AllCiteAs";
+import { AllKindIcon, CheckChip, DocumentState, RecordingDot } from "./AllParts";
 import { useAllRow } from "./useAllRow";
 
 /** The list's columns, the header's and every row's alike. */
@@ -28,76 +29,82 @@ export const AllRow = memo(function AllRow({
   const row = useAllRow(item, () => element.current);
   const name = item.name || t("mind.untitled");
   return (
-    // biome-ignore lint/a11y/useSemanticElements: a row of a list that selects as the sidebar does, not a table row.
-    // biome-ignore lint/a11y/useFocusableInteractive: its name's button takes the focus.
-    <div
-      ref={element}
-      role="row"
-      data-testid="all-row"
-      data-item={item.key}
-      data-kind={item.kind}
-      data-dragging={row.dragged || undefined}
-      data-example={row.example || undefined}
-      {...row.select.rowProps}
-      {...(row.rename.renaming ? {} : row.objectMenu.rowProps)}
-      {...(row.rename.renaming ? {} : row.dragSource)}
-      className={`group relative h-10 border-b border-rule px-1.5 text-ui ${LIST_COLUMNS} ${
-        row.select.selected
-          ? "bg-accent-wash"
-          : row.dragged
-            ? ""
-            : "hover:bg-row-hover has-[:focus-visible]:bg-row-hover"
-      } ${row.dragged ? draggedRowClass : ""}`}
-    >
-      <AllKindIcon kind={item.kind} aria-hidden="true" className="shrink-0 text-ink-meta" />
-      {row.rename.renaming ? (
-        <InlineName
-          value={item.name}
-          label={t("mind.renameLabel", { title: name })}
-          {...row.rename.field(row.commitName)}
-        />
-      ) : (
-        <button
-          type="button"
-          ref={row.rename.nameProps.ref}
-          data-row-main
-          data-all-open
-          data-testid="all-open"
-          title={name}
-          onClick={row.select.onClick}
-          {...onMiddleClick(() => openItem(item.ref))}
-          onKeyDown={row.rename.nameProps.onKeyDown}
-          className="min-w-0 truncate rounded-sm text-left text-ink after:absolute after:inset-0 after:content-['']"
-        >
-          {name}
-        </button>
-      )}
-      <span
-        data-testid="all-folder"
-        className="min-w-0 truncate text-small text-ink-meta @max-[640px]/all:hidden"
+    <>
+      {/* biome-ignore lint/a11y/useSemanticElements: a row of a list that selects as the sidebar does, not a table row. */}
+      {/* biome-ignore lint/a11y/useFocusableInteractive: its name's button takes the focus. */}
+      <div
+        ref={element}
+        role="row"
+        data-testid="all-row"
+        data-item={item.key}
+        data-kind={item.kind}
+        data-dragging={row.dragged || undefined}
+        data-example={row.example || undefined}
+        {...row.select.rowProps}
+        {...(row.rename.renaming ? {} : row.objectMenu.rowProps)}
+        {...(row.rename.renaming ? {} : row.dragSource)}
+        className={`group relative h-10 border-b border-rule px-1.5 text-ui ${LIST_COLUMNS} ${
+          row.select.selected
+            ? "bg-accent-wash"
+            : row.dragged
+              ? ""
+              : "hover:bg-row-hover has-[:focus-visible]:bg-row-hover"
+        } ${row.dragged ? draggedRowClass : ""}`}
       >
-        {folder}
-      </span>
-      <span className="flex min-w-0 items-center gap-1.5 @max-[640px]/all:hidden">
-        <CheckChip item={item} check={check} />
-        <DocumentState item={item} />
-      </span>
-      <span
-        data-testid="all-opened"
-        className="text-right text-small whitespace-nowrap text-ink-meta"
-      >
-        {timeAgo(new Date(at), now, language, t)}
-      </span>
-      <span className="relative flex justify-center opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:opacity-100">
-        {!row.rename.renaming && (
-          <ObjectMenu
-            target={row.object}
-            label={t("all.more", { name })}
-            tabIndex={-1}
-            here={row.here}
+        <AllKindIcon kind={item.kind} aria-hidden="true" className="shrink-0 text-ink-meta" />
+        {row.rename.renaming ? (
+          <InlineName
+            value={item.name}
+            label={t("mind.renameLabel", { title: name })}
+            {...row.rename.field(row.commitName)}
           />
+        ) : (
+          <button
+            type="button"
+            ref={row.rename.nameProps.ref}
+            data-row-main
+            data-all-open
+            data-testid="all-open"
+            title={name}
+            onClick={row.select.onClick}
+            {...onMiddleClick(() => openItem(item.ref))}
+            onKeyDown={row.rename.nameProps.onKeyDown}
+            className="min-w-0 truncate rounded-sm text-left text-ink after:absolute after:inset-0 after:content-['']"
+          >
+            {name}
+          </button>
         )}
-      </span>
-    </div>
+        <span
+          data-testid="all-folder"
+          className="min-w-0 truncate text-small text-ink-meta @max-[640px]/all:hidden"
+        >
+          {folder}
+        </span>
+        <span className="flex min-w-0 items-center gap-1.5 @max-[640px]/all:hidden">
+          <CheckChip item={item} check={check} />
+          <DocumentState item={item} />
+          <RecordingDot item={item} />
+        </span>
+        <span
+          data-testid="all-opened"
+          className="text-right text-small whitespace-nowrap text-ink-meta"
+        >
+          {timeAgo(new Date(at), now, language, t)}
+        </span>
+        <span className="relative flex justify-center opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:opacity-100">
+          {!row.rename.renaming && (
+            <ObjectMenu
+              target={row.object}
+              label={t("all.more", { name })}
+              tabIndex={-1}
+              here={row.here}
+            />
+          )}
+        </span>
+      </div>
+      {row.citing && item.ref.kind === "document" && (
+        <AllCiteAs documentId={item.ref.id} anchor={element.current} onClose={row.closeCiting} />
+      )}
+    </>
   );
 });

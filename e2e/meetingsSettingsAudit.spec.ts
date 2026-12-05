@@ -74,7 +74,7 @@ test("meetings: clean meeting start shows no error, error notices clear recordin
     await expect(window.getByTestId("error-notice")).toHaveCount(0);
     await shot(window, "meeting-live-zh-dark-900");
 
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     const row = window.getByTestId("library-document").first();
     await row.locator("[data-row-main]").focus();
     await window.keyboard.press("F2");

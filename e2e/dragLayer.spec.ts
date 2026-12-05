@@ -222,7 +222,7 @@ for (const [language, width] of [
 
       // Two Library rows selected and dragged onto a Folder in the sidebar: the picture says how many,
       // the Folder what the drop does; both move, the selection is done with, and ⌘Z puts them back.
-      await window.getByTestId("open-library").click();
+      await window.getByTestId("sidebar-all").click();
       const library = window.getByTestId("library");
       await expect(libraryRow(library, "Ledger")).toBeVisible();
       await window.keyboard.down("ControlOrMeta");
@@ -456,7 +456,7 @@ for (const [language, width] of [
       expect((await where(window)).documents.Budget).toBeNull();
 
       // The Library's rows the same.
-      await window.getByTestId("open-library").click();
+      await window.getByTestId("sidebar-all").click();
       const library = window.getByTestId("library");
       const libraryBudget = libraryRow(library, "Budget");
       const financeHead = library
@@ -632,7 +632,7 @@ for (const [system, platform] of [
       await expect(window.getByTestId("mind-row").filter({ hasText: "Plan" })).toBeVisible();
       const before = await where(window);
 
-      await window.getByTestId("open-library").click();
+      await window.getByTestId("sidebar-all").click();
       const library = window.getByTestId("library");
       await expect(libraryRow(library, "Budget")).toBeVisible();
       const archiveHead = library

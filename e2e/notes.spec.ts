@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openFirstNote } from "./all";
 import {
   coreOf,
   createDataFolder,
@@ -75,7 +76,7 @@ test("a heading and a formula inserted from the slash menu are still there, rend
 
   // After a restart: the same heading Block, and the formula rendered by KaTeX.
   const second = await launchApp(dataDir);
-  await second.window.getByTestId("mind-list-item").click();
+  await openFirstNote(second.window);
   const reopened = second.window.getByTestId("mind-editor");
   await expect(reopened.locator("h1")).toHaveText("Results");
   await expect(reopened.locator("h1")).toHaveAttribute("data-id", `${headingId}`);
@@ -106,7 +107,7 @@ test("a Block dragged above another stays there after reopening the app", async 
   await first.app.close();
 
   const second = await launchApp(dataDir);
-  await second.window.getByTestId("mind-list-item").click();
+  await openFirstNote(second.window);
   await expect(second.window.getByTestId("mind-editor").locator("p")).toHaveText([
     "Third",
     "First",
@@ -397,7 +398,7 @@ test("text highlighted with the keyboard stays highlighted after reopening the a
   await first.app.close();
 
   const second = await launchApp(dataDir);
-  await second.window.getByTestId("mind-list-item").click();
+  await openFirstNote(second.window);
   const reopened = second.window.getByTestId("mind-editor");
   await expect(reopened.locator("p")).toHaveText([
     "“Neap” tides — the weakest",

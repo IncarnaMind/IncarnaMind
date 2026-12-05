@@ -4,6 +4,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import { SHOW_ALL_PX } from "../src/renderer/src/components/tabs/useTabStripFit";
 import { TYPE_AHEAD_MS } from "../src/renderer/src/components/usePopoverMenu";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openFromAll } from "./all";
 import {
   addDocuments,
   useLocalChatModel as connectLocalChatModel,
@@ -1293,7 +1294,7 @@ for (const language of LANGUAGES) {
     });
     expect(hidden).toBeGreaterThanOrEqual(0);
     const hiddenName = mindTitles[hidden] ?? "";
-    await window.getByTestId("mind-list-item").filter({ hasText: hiddenName }).first().click();
+    await openFromAll(window, hiddenName, false);
     await expect(shownTab(window).getByTestId("tab-title")).toHaveText(hiddenName);
     await expectResting(window, "a Mind opened from the sidebar");
 

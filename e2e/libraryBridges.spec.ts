@@ -2,6 +2,7 @@ import { realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { expectNoteCount } from "./all";
 import {
   assistantAnswers,
   useLocalChatModel as connectLocalChatModel,
@@ -83,7 +84,7 @@ async function libraryWithFolder(app: Parameters<typeof linkFolderFromSidebar>[0
       .map((doc) => doc.id);
     await core.moveToFolder({ documentIds, folderId: folder.id });
   }, FOLDER);
-  await window.getByTestId("open-library").click();
+  await window.getByTestId("sidebar-all").click();
   const library = window.getByTestId("library");
   await expect(library.getByTestId("library-section")).toHaveCount(2);
   return library;
@@ -254,7 +255,7 @@ test("filters by year, format, status and Folder with counts, and asks about the
     await screenshot(window, "library-ask-documents");
 
     // The Folder's own ⋯ asks about the Folder, in the same Mind, after the first.
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     const head = library
       .getByTestId("library-section")
       .filter({ hasText: FOLDER })
@@ -273,7 +274,7 @@ test("filters by year, format, status and Folder with counts, and asks about the
     await window.keyboard.type(" Which harbour?");
     await expect(input).toHaveValue("What was observed in 2023? Which harbour?");
     // Only the one Mind: nothing new was made.
-    await expect(window.getByTestId("mind-list-item")).toHaveCount(1);
+    await expectNoteCount(window, 1);
   } finally {
     await app.close();
   }
@@ -353,7 +354,7 @@ test("with no Mind yet, asking about many Documents chosen makes one, and their 
     await sizeAssistant(window, 600);
     await linkFolderFromSidebar(app, window, sources);
     await expectReadyDocuments(window, 15);
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     const library = window.getByTestId("library");
     const menu = await addFilter(window, library, "year");
     await menu.getByRole("menuitemcheckbox", { name: "2020, 10 Documents" }).click();
@@ -383,7 +384,7 @@ test("with no Mind yet, asking about many Documents chosen makes one, and their 
     await expect(input).toBeFocused();
     await window.keyboard.type("How high were the tides?");
     await expect(input).toHaveValue("How high were the tides?");
-    await expect(window.getByTestId("mind-list-item")).toHaveCount(1);
+    await expectNoteCount(window, 1);
   } finally {
     await app.close();
   }

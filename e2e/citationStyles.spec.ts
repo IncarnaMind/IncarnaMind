@@ -7,6 +7,7 @@ import { readPackIndex } from "../src/core/citationStyles/pack";
 import type { TestHooks } from "../src/shared/testHooks";
 import { paragraphsOf, part, unzip } from "../tests/helpers/docx";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openFromAll } from "./all";
 import {
   addDocuments,
   addToNote,
@@ -399,7 +400,7 @@ test("in Chinese, a thesis Mind: 引用信息 read from the PDFs waits to be che
   );
 
   // The thesis's 引用信息 came from its cover, and waits in the Library to be checked.
-  await window.getByTestId("open-library").click();
+  await window.getByTestId("sidebar-all").click();
   const thesisRow = window.getByTestId("library-document").filter({ hasText: "林小雨学位论文" });
   const toggle = thesisRow.getByTestId("cite-as-toggle");
   await expect(toggle).toHaveText("需要核对");
@@ -545,7 +546,7 @@ test("in Chinese, a Mind that takes GB/T 7714 by default says so once on the und
     await session.app.close();
     session = await launchApp(dataDir, { fakeChat: true });
     window = session.window;
-    await pointAndClick(window, window.getByTestId("mind-list-item").filter({ hasText: "第一章" }));
+    await openFromAll(window, "第一章", false);
     await expect(window.getByTestId("references")).toHaveAttribute(
       "data-style",
       "gb-t-7714-2015-numeric",

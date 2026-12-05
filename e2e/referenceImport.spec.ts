@@ -68,7 +68,7 @@ test("Import references: matched to Documents, the rest kept, Add the PDF, and U
   try {
     await dismissChatSetup(window);
     await addDocuments(window, [bowler, halpern]);
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     await setWindowSize(app, window, 1000, 700);
 
     // The Library's More menu, then the file picker (answered with the export).
@@ -150,7 +150,7 @@ test("Import references speaks Chinese, and says why a file can't be imported", 
     await dismissChatSetup(window);
     await addDocuments(window, [bowler, halpern]);
     await setLanguage(window, "zh-CN");
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     await setWindowSize(app, window, 900, 700);
 
     await window.getByTestId("library-add-documents").click();

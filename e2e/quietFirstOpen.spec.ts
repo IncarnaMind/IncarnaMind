@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { expectNoteCount } from "./all";
 import {
   acceptPlainTextKeys,
   assistantAnswers,
@@ -44,12 +45,12 @@ test("a first open shows Home with no assistant and a slim sidebar, and the exam
   await expect(window.getByRole("tab")).toHaveCount(1);
   await expect(window.getByTestId("assistant")).toBeHidden();
 
-  await expect(sidebar.getByTestId("open-library")).toBeVisible();
+  await expect(sidebar.getByTestId("sidebar-all")).toBeVisible();
   await expect(sidebar.getByTestId("library-row-count")).toHaveText("0");
   await expect(sidebar.getByTestId("folders-section")).toHaveCount(0);
   await expect(sidebar.getByTestId("sidebar-tags")).toHaveCount(0);
   await expect(sidebar.getByTestId("not-in-a-folder-title")).toHaveText("Examples");
-  await expect(sidebar.getByTestId("mind-list-item")).toHaveCount(1);
+  await expectNoteCount(sidebar, 1);
   // The Examples hold the Note, then its two Documents, and nothing else is listed.
   const exampleRows = sidebar
     .getByTestId("not-in-a-folder-section")
@@ -109,7 +110,7 @@ test("the first file of the User's own ends the quiet first open (#3791)", async
   await openExample(window);
   await setWindowSize(app, window, 1440, 900);
   await expect(window.getByTestId("claim-mark")).toHaveCount(1, { timeout: 30_000 });
-  const library = window.getByTestId("sidebar").getByTestId("open-library");
+  const library = window.getByTestId("sidebar").getByTestId("sidebar-all");
   await expect(library).toBeVisible();
   await expect(window.getByTestId("sidebar").getByTestId("library-row-count")).toHaveText("0");
   await window
@@ -132,17 +133,17 @@ test("the tab strip shows its one tab from the start, and the Library comes with
 
   // A Note of the User's own brings the Library too, even while the steps still show.
   const sidebar = window.getByTestId("sidebar");
-  await expect(sidebar.getByTestId("open-library")).toBeVisible();
+  await expect(sidebar.getByTestId("sidebar-all")).toBeVisible();
   await writeFile(join(sources, "Harbour notes.md"), "# Harbour notes\n\nTide tables.\n");
   await window
     .getByTestId("add-documents-input")
     .setInputFiles([join(sources, "Harbour notes.md")]);
   // On day one the list stays one flat list called Documents (#1942), and the Library stays there.
   await expect(sidebar.getByTestId("not-in-a-folder-title")).toContainText("Documents");
-  await expect(sidebar.getByTestId("open-library")).toBeVisible();
+  await expect(sidebar.getByTestId("sidebar-all")).toBeVisible();
   // It stays once the first open's steps are put away.
   await leaveFirstOpen(window);
-  await expect(sidebar.getByTestId("open-library")).toBeVisible();
+  await expect(sidebar.getByTestId("sidebar-all")).toBeVisible();
   await app.close();
 });
 
@@ -325,7 +326,7 @@ test("a Mind of one's own made on the first open is listed under Notes, never un
   const sidebar = window.getByTestId("sidebar");
   await expect(sidebar.getByTestId("not-in-a-folder-title")).toHaveText("Examples");
   await newMind(window);
-  await expect(window.getByTestId("mind-list-item")).toHaveCount(2);
+  await expectNoteCount(window, 2);
   // The User's Note is counted under its own heading, and the example keeps the Examples one (#1942).
   await expect(sidebar.getByTestId("notes-title")).toContainText("Notes");
   await expect(

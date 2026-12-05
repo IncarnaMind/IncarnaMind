@@ -568,7 +568,7 @@ test("A3 a working session: a Linked folder, Answers with Citations, the viewer,
     });
 
     await step(T, "the Library (document sheet)", ["documents settle"], async () => {
-      await click(window, window.getByTestId("open-library"));
+      await click(window, window.getByTestId("sidebar-all"));
       await expect(window.getByTestId("library")).toBeVisible();
       await window.waitForTimeout(800);
       await shot(window, "A36-library");
@@ -704,7 +704,7 @@ test("A3 a working session: a Linked folder, Answers with Citations, the viewer,
         record(`walk.overflow.zh-settings-${page}`, await overflowProbe(window));
       }
       await window.keyboard.press("Escape");
-      await click(window, window.getByTestId("open-library"));
+      await click(window, window.getByTestId("sidebar-all"));
       await window.waitForTimeout(800);
       await shot(window, "A46-zh-library");
       record("walk.overflow.zh-library", await overflowProbe(window));

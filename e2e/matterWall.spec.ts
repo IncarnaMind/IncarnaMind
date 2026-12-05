@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import { openFromAllByKey } from "./all";
 import {
   addDocuments,
   askInAssistant,
@@ -439,13 +440,7 @@ for (const language of ["en", "zh-CN"] as const) {
         path: join(sources, `${w.inner} lease.txt`),
       },
     );
-    const open = async (folders: string[], mindId: string) => {
-      for (const name of folders) {
-        const row = sidebarFolder(window, name).getByTestId("folder-row");
-        if ((await row.getAttribute("aria-expanded")) !== "true") await row.click();
-      }
-      await window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first().click();
-    };
+    const open = (_folders: string[], mindId: string) => openFromAllByKey(window, `mind:${mindId}`);
     const line = window.getByTestId("assistant-reads");
     const chip = window.getByTestId("composer-scope").getByTestId("scope-chip");
 

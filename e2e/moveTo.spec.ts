@@ -180,7 +180,7 @@ for (const [language, width] of [
       expect(await folderOfMind(window, "Plan")).toBeNull();
 
       // The Library's selection: pinyin again, then a name none has makes one Folder for both.
-      await pointAndClick(window, window.getByTestId("open-library"));
+      await pointAndClick(window, window.getByTestId("sidebar-all"));
       const library = window.getByTestId("library");
       const libraryRow = (name: string) =>
         library.getByTestId("library-document").filter({

@@ -109,7 +109,7 @@ for (const language of ["en", "zh-CN"] as const) {
         "data-status",
         "failed",
       );
-      await pointAndClick(window, window.getByTestId("open-library"));
+      await pointAndClick(window, window.getByTestId("sidebar-all"));
       const fix = window.getByTestId("library-fix");
       const open = fix.getByTestId("library-fix-open");
       const print = fix.getByTestId("library-fix-print");
@@ -142,7 +142,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await dismissChatSetup(window);
       await setLanguage(window, language);
       await addDocuments(window, [path]);
-      await pointAndClick(window, window.getByTestId("open-library"));
+      await pointAndClick(window, window.getByTestId("sidebar-all"));
       await window.evaluate(() =>
         (
           globalThis as { incarnamindTestHooks?: TestHooks }

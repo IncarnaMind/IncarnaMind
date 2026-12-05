@@ -167,7 +167,7 @@ test("folders, tags, search, edits and removal update the index while originals 
       { name: "Client work", description: "Reports for my clients" },
       { name: "Research", description: "Papers" },
     ]);
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     const library = window.getByTestId("library");
     const folders = window.getByTestId("library-folders");
     await expect(folders.getByTestId("library-folder")).toHaveCount(2);
@@ -246,7 +246,7 @@ test("Organize proposes a Folder that Confirm files, keeps the User's correction
     const path = join(sources, "Research notes.txt");
     await writeFile(path, "Research report about membrane separation and water filtration.");
     await addDocuments(window, [path]);
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     const library = window.getByTestId("library");
     await pointAndClick(window, organize(library));
 
@@ -297,7 +297,7 @@ test("Organize proposes a Folder that Confirm files, keeps the User's correction
   }
   const reopened = await launchApp(dataDir, { fakeChat: true });
   try {
-    await reopened.window.getByTestId("open-library").click();
+    await reopened.window.getByTestId("sidebar-all").click();
     const library = reopened.window.getByTestId("library");
     const row = rowOf(section(library, "Not in a Folder"), "Research notes");
     await expect(row.getByTestId("document-tags")).toContainText("Invoice");
@@ -325,7 +325,7 @@ test("⌘Z takes Organize's Confirm back and ⇧⌘Z files them again in one ste
       paths.push(path);
     }
     await addDocuments(window, paths);
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     const library = window.getByTestId("library");
     await pointAndClick(window, organize(library));
 
@@ -421,7 +421,7 @@ test("turning embeddings on files nothing: a Document added before the first Fol
     await expect.poll(async () => (await statuses()).at(-1)).toBe("ready");
 
     // Its vectors were made again, and nothing was filed or proposed: nothing waits to confirm.
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     const library = window.getByTestId("library");
     await expect(rowOf(library, "Membrane notes")).toHaveCount(1);
     await expect(library.getByTestId("organize-waiting")).toHaveCount(0);
@@ -462,7 +462,7 @@ test("Undo of a Confirm after an Organize that began with no model leaves the Do
     await makeFolders(window, [{ name: "Research", description: "Research papers and reports" }]);
     await addDocuments(window, paths);
     await connectLocalChatModel(window, "main-chat");
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     const library = window.getByTestId("library");
     await pointAndClick(window, organize(library));
 
@@ -496,7 +496,7 @@ test("Undo of a Confirm after an Organize that began with no model leaves the Do
   }
   const reopened = await launchApp(dataDir, { fakeChat: true });
   try {
-    await reopened.window.getByTestId("open-library").click();
+    await reopened.window.getByTestId("sidebar-all").click();
     const library = reopened.window.getByTestId("library");
     await expect(section(library, "Not in a Folder").getByTestId("library-document")).toHaveCount(
       3,
@@ -522,7 +522,7 @@ test("Organize's Review and Confirm's line say what they do, in English and Chin
     await makeFolders(window, [{ name: "Research", description: "Research papers and reports" }]);
     await addDocuments(window, paths);
     await connectLocalChatModel(window, "main-chat");
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     const library = window.getByTestId("library");
     const review = reviewOf(window);
     const line = window.getByTestId("undo-line-here").getByTestId("undo-message");
@@ -620,7 +620,7 @@ test("a Document waiting for Ollama says why in the interface language, in its i
     const path = join(sources, "Tides.txt");
     await writeFile(path, "Spring tides happen at new moon and at full moon.");
     await addDocuments(window, [path]);
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     const info = await infoOf(window, rowOf(window.getByTestId("library"), "Tides"));
     const organized = info.getByTestId("info-organize");
     await expect(organized).toContainText("启动 Ollama 后，才能使用本地自动分类。");
@@ -702,7 +702,7 @@ test("Auto routes text and scans with tags, reports failures, retries and preser
       const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       await core.addLibraryStarterGroups(["research", "reports"]);
     });
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     const library = window.getByTestId("library");
     await sortWith(window, {
       kind: "auto",
@@ -822,7 +822,7 @@ test("organized folders remain separate from source locations and follow changes
       const linked = await core.addLinkedFolder(sources);
       if (linked.bound) await core.unbindFolder(linked.bound.folder.id, linked.bound.filed);
     }, sources);
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     const library = window.getByTestId("library");
     await expect(library.getByTestId("library-document")).toHaveCount(6);
     await expect
@@ -956,7 +956,7 @@ test("a bulk Organize's Confirm leaves the Library's sections, filters and sideb
       }
     });
 
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     const library = window.getByTestId("library");
     await expect(library.getByTestId("library-count")).toHaveText("200");
     const loose = section(library, "Not in a Folder");
@@ -1135,7 +1135,7 @@ test("a scan with no text waits for its page images to be allowed with a cloud m
     const scan = join(sources, "Scanned receipt.pdf");
     await writeFile(scan, buildPdf([{ image: true }]));
     await window.getByTestId("add-documents-input").setInputFiles([scan]);
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     const library = window.getByTestId("library");
     const info = await infoOf(window, rowOf(library, "Scanned receipt"));
     const organize = info.getByTestId("info-organize");

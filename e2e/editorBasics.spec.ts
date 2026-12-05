@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
+import { openFirstNote } from "./all";
 import {
   addDocuments,
   afterEditorFocus,
@@ -641,7 +642,7 @@ test('"@" in a Note puts in a Document chip that opens the viewer, by mouse or k
     // After a restart the chips are there, and still open.
     await first.app.close();
     const second = await launchApp(dataDir);
-    await second.window.getByTestId("mind-list-item").click();
+    await openFirstNote(second.window);
     const reopened = second.window.getByTestId("mind-editor").getByTestId("document-chip");
     await expect(reopened).toHaveText(["Tides", "Moons"]);
     await reopened.nth(1).hover();

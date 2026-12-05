@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openFromAll } from "./all";
 import {
   addDocuments,
   createDataFolder,
@@ -308,7 +309,7 @@ test("tabs split off and move by dragging with the mouse, by the tab's menu and 
 
   // With three groups, a group's edge moves rather than splits, and says so. Delta's strip rests
   // on the tab it shows, so Delta is shown from the sidebar first.
-  await window.getByTestId("mind-list-item").filter({ hasText: "Delta" }).click();
+  await openFromAll(window, "Delta", false);
   await expect(groupAt(window, 1).getByRole("tab", { selected: true })).toHaveText("Delta");
   const firstBody = await boxOf(first.locator("[data-group-body]"));
   await dragTabTo(
@@ -720,7 +721,7 @@ test("a tab moves a place earlier or later in its group from its menu, its keys 
   await expect(window.getByRole("tab")).toHaveCount(14);
   const list = window.getByTestId("tab-list");
   expect(await list.evaluate((each) => each.scrollWidth > each.clientWidth)).toBe(true);
-  await pointAndClick(window, window.getByTestId("mind-list-item").filter({ hasText: "Alpha" }));
+  await openFromAll(window, "Alpha", false);
   await expect(window.getByRole("tab", { selected: true })).toContainText("Alpha");
   const alphaId = await tabNamed(window, "Alpha").getAttribute("data-tab-id");
   const shown = window.getByRole("tab", { selected: true });

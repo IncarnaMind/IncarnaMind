@@ -142,7 +142,7 @@ for (const language of LANGUAGES) {
     await expect(frontMindName(window)).toHaveText("Tide tables");
 
     // Recently deleted is at the foot of the Library, so the User goes there to restore it.
-    await pointAndClick(window, window.getByTestId("open-library"));
+    await pointAndClick(window, window.getByTestId("sidebar-all"));
     const head = window.getByTestId("deleted-section-head");
     if ((await head.getAttribute("data-open")) === "false") {
       await pointAndClick(window, head.getByTestId("deleted-heading"));

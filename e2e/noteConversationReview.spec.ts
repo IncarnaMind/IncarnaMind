@@ -4,6 +4,7 @@ import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { translate } from "../src/shared/i18n";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   createDataFolder,
@@ -16,7 +17,6 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   urlsOpened,
   writeNote,
 } from "./app";
@@ -54,14 +54,7 @@ const nextMode = (mode: string) => writeFile(join(bin, "mode"), mode);
 const stepTo = (n: number) => writeFile(join(bin, "mode.step"), String(n));
 
 async function openNoteInFolder(window: Page, folderName: string, mindId: string): Promise<void> {
-  const folderRow = sidebarFolder(window, folderName).getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-    await pointAndClick(window, folderRow);
-  }
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
+  await openFromAllByKey(window, `mind:${mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
 

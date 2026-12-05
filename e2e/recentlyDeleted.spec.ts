@@ -92,7 +92,7 @@ const row = (window: Page, name: string) =>
 
 /** Recently deleted, at the foot of the Library page: its section, opened if it was folded. */
 async function openDeleted(window: Page): Promise<Locator> {
-  await pointAndClick(window, window.getByTestId("open-library"));
+  await pointAndClick(window, window.getByTestId("sidebar-all"));
   const head = window.getByTestId("deleted-section-head");
   if ((await head.getAttribute("data-open")) === "false") {
     await pointAndClick(window, head.getByTestId("deleted-heading"));
@@ -452,7 +452,7 @@ test("a Document restored from Recently deleted comes back with no Organize mark
 
   // The Library read again, as a restart or another change reads it, so the row shows the assignment the core holds.
   await window.reload();
-  await pointAndClick(window, window.getByTestId("open-library"));
+  await pointAndClick(window, window.getByTestId("sidebar-all"));
   const library = window.getByTestId("library");
   const item = library
     .getByTestId("library-document")

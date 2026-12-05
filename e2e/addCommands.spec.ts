@@ -163,7 +163,7 @@ test("⌘O opens the picker from the sidebar, a Mind and the Library, and does n
     expect(await takesKeys(window)).toBe(true);
     await expect.poll(() => pickersAsked(app)).toBe(2);
 
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     await expect(window.getByTestId("library-search")).toBeVisible();
     await window.getByTestId("library-search").click();
     await expect(window.getByTestId("library-search")).toBeFocused();
@@ -213,7 +213,7 @@ for (const { width, language } of [
       await setLanguage(window, language);
       await addDocuments(window, [await writeSource("Seed.txt")]);
       await interceptOpenDialog(app, await writeSource("Tides.txt"));
-      await window.getByTestId("open-library").click();
+      await window.getByTestId("sidebar-all").click();
 
       const add = window.getByTestId("library-add-documents");
       await pointAndClick(window, add);
@@ -269,7 +269,7 @@ test("the File menu has Add Documents… on ⌘O and Link a folder…, no other 
     });
     await expect(documentItems(window, "Tides")).toHaveCount(1);
 
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     await window.getByTestId("library-search").click();
     await expect(window.getByTestId("library-search")).toBeFocused();
     await interceptOpenDialog(app, await writeFolder("Carriers"));

@@ -190,7 +190,7 @@ for (const language of ["en", "zh-CN"] as const) {
         expect([...first]).toHaveLength(70);
         await writeFile(join(sources, `${first}.txt`), `${first} notes.\n`);
         await addDocuments(window, [join(sources, `${first}.txt`)]);
-        await window.getByTestId("open-library").click();
+        await window.getByTestId("sidebar-all").click();
         const row = window.getByTestId("library-document");
         const label = `${language}-${width}`;
 
@@ -259,7 +259,7 @@ test("a language switch while the undo line shows says the line in the new langu
         );
         await writeFile(join(sources, `${name}.txt`), `${name} notes.\n`);
         await addDocuments(window, [join(sources, `${name}.txt`)]);
-        await window.getByTestId("open-library").click();
+        await window.getByTestId("sidebar-all").click();
         const inFolder = window
           .getByTestId("library-section")
           .filter({ hasText: folder })

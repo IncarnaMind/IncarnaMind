@@ -104,7 +104,7 @@ async function fileIn(window: Page, documentId: string, folderId: string): Promi
 }
 
 async function openLibrary(window: Page): Promise<void> {
-  await pointAndClick(window, window.getByTestId("open-library"));
+  await pointAndClick(window, window.getByTestId("sidebar-all"));
   await expect(window.getByTestId("library")).toBeVisible();
 }
 
@@ -303,7 +303,7 @@ for (const [language, width] of [
       await expect(
         window.getByTestId("library-subfolder-name").filter({ hasText: chapter }),
       ).toBeFocused();
-      await pointAndClick(window, window.getByTestId("open-library"));
+      await pointAndClick(window, window.getByTestId("sidebar-all"));
 
       // A Folder opened from the sidebar opens its section and brings its row into view.
       await sidebarFolder(window, chapter).hover();
@@ -316,7 +316,7 @@ for (const [language, width] of [
       await expect(
         window.getByTestId("library-subfolder-name").filter({ hasText: chapter }),
       ).toBeFocused();
-      await pointAndClick(window, window.getByTestId("open-library"));
+      await pointAndClick(window, window.getByTestId("sidebar-all"));
 
       // The Folder's section counts what its sub-Folders hold, and a Mind in it searches there.
       const thesisId = await folderIds(thesis);

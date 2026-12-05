@@ -45,7 +45,7 @@ async function libraryWithADocument(window: Page): Promise<Locator> {
   const path = join(sources, "Tides.txt");
   await writeFile(path, "Spring tides happen at new moon and at full moon.\n");
   await addDocuments(window, [path]);
-  await window.getByTestId("open-library").click();
+  await window.getByTestId("sidebar-all").click();
   return window.getByTestId("library-document");
 }
 

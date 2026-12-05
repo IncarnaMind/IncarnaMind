@@ -237,7 +237,7 @@ for (const language of LANGUAGES) {
 
   test(`with no Mind open, Add to note is not named and asks which Mind (${language})`, async () => {
     const { app, window } = await start(language);
-    await pointAndClick(window, window.getByTestId("open-library"));
+    await pointAndClick(window, window.getByTestId("sidebar-all"));
     await expect(window.getByTestId("mind-tab")).toHaveCount(0);
     const answer = await askInAssistant(window, w.long);
     await pointAt(window, answer.getByTestId("assistant-answer-text"));

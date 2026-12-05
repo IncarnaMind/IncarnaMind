@@ -91,7 +91,7 @@ test("Add Documents ▾ → Find sources… asks each provider once, then adds a
     await interceptOpenExternal(app);
     await newFolder(window, "Thesis");
     await listADocument(window);
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
 
     // The Library's Add Documents is a menu of the ways in, Find sources among them; with no
     // model set up it offers no Connect an app… (#3537).
@@ -332,7 +332,7 @@ test("choosing openFDA finds a drug label and shows its disclaimer; an openFDA k
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1280, 800);
     await listADocument(window);
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     const add = window.getByTestId("library-add-documents");
     await add.hover();
     await add.click();
@@ -392,7 +392,7 @@ test("choosing the eCFR finds a regulation marked as an unofficial compilation; 
     // Linux runners have no keyring: the key is kept in plain text, as the User would accept.
     await acceptPlainTextKeys(window);
     await listADocument(window);
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     const add = window.getByTestId("library-add-documents");
     await add.hover();
     await add.click();

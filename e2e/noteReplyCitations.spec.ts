@@ -16,6 +16,7 @@ import { chmod, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   capture,
@@ -30,7 +31,6 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   writeNote,
 } from "./app";
 
@@ -111,14 +111,7 @@ async function connectDocs(
 }
 
 async function openMind(window: Page, folderName: string, mindId: string) {
-  const folderRow = sidebarFolder(window, folderName).getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-    await pointAndClick(window, folderRow);
-  }
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
+  await openFromAllByKey(window, `mind:${mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
 

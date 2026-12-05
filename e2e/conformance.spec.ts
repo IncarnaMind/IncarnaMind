@@ -1024,7 +1024,7 @@ const STAGES: Record<Staged, Stage> = {
         return (await core.listDeleted())[0]?.id ?? "";
       }),
     async show({ window }, key) {
-      await pointAndClick(window, window.getByTestId("open-library"));
+      await pointAndClick(window, window.getByTestId("sidebar-all"));
       // Recently deleted is a folded section at the foot of the Library's page.
       const heading = window.getByTestId("deleted-heading");
       await expect(heading).toBeVisible();

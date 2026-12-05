@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
+import { openFromAll } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
@@ -91,7 +92,7 @@ const bridge = (window: Page) => ({
         }),
       title,
     );
-    await pointAndClick(window, window.getByTestId("mind-list-item").filter({ hasText: title }));
+    await openFromAll(window, title, false);
     await expect(frontMindName(window)).toHaveText(title);
   },
 });

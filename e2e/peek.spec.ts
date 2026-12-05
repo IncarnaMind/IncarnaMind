@@ -176,7 +176,7 @@ const sidebar: Place = {
 
 const library: Place = {
   name: "library",
-  show: (window) => window.getByTestId("open-library").click(),
+  show: (window) => window.getByTestId("sidebar-all").click(),
   row: (window, name) =>
     window
       .getByTestId("library")

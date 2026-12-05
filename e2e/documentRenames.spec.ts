@@ -47,7 +47,7 @@ test("renaming 20 Documents in a row: each lands, and they keep their names", as
   await setWindowSize(first.app, first.window, 1440, 900);
   await dismissChatSetup(first.window);
   await addDocuments(first.window, paths);
-  await pointAndClick(first.window, first.window.getByTestId("open-library"));
+  await pointAndClick(first.window, first.window.getByTestId("sidebar-all"));
   const library = first.window.getByTestId("library");
   await pointAndClick(first.window, library.getByTestId("library-show-all"));
   await expect(library.getByTestId("library-document")).toHaveCount(COUNT);
@@ -68,7 +68,7 @@ test("renaming 20 Documents in a row: each lands, and they keep their names", as
   const again = await launchApp(dataDir);
   try {
     await setWindowSize(again.app, again.window, 1440, 900);
-    await pointAndClick(again.window, again.window.getByTestId("open-library"));
+    await pointAndClick(again.window, again.window.getByTestId("sidebar-all"));
     const reopened = again.window.getByTestId("library");
     await pointAndClick(again.window, reopened.getByTestId("library-show-all"));
     const names = reopened.getByTestId("library-document-name");

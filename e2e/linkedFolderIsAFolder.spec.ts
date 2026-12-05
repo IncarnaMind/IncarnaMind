@@ -146,7 +146,7 @@ for (const language of ["en", "zh-CN"] as const) {
       ).toHaveCount(0);
       await expect(folder.getByTestId("browse-count").first()).toHaveText("6");
       await shot(window, `s1-wide-${language}`);
-      await window.getByTestId("open-library").click();
+      await window.getByTestId("sidebar-all").click();
       await expect(window.getByTestId("library").getByTestId("folder-bound")).toBeVisible();
       await shot(window, `s1-library-wide-${language}`);
 
@@ -250,7 +250,7 @@ for (const language of ["en", "zh-CN"] as const) {
       );
       await rest(window);
       await shot(window, `s2-wide-${language}`);
-      await window.getByTestId("open-library").click();
+      await window.getByTestId("sidebar-all").click();
       await shot(window, `s2-library-wide-${language}`);
       await core.evaluate(async (each) => {
         const field = (await each.listLinkedFolders()).find((one) =>

@@ -4,6 +4,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
 import { contractFile } from "../tests/helpers/wordLookFiles";
+import { openFromAll } from "./all";
 import {
   addDocuments,
   addToNote,
@@ -466,7 +467,7 @@ test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document,
   await expect(tab).toBeFocused();
 
   // An Answer, in its Mind: Copy, Regenerate; then Delete.
-  await window.getByTestId("mind-list-item").filter({ hasText: "Tide questions" }).click();
+  await openFromAll(window, "Tide questions", false);
   const written = window.getByTestId("mind-editor").getByTestId("answer");
   await expect(written).toBeVisible();
   const answerMenu = written.getByTestId("answer-actions");
@@ -480,7 +481,7 @@ test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document,
   await window.keyboard.press("Escape");
 
   // A Citation: Open, Checked by me (a toggle, #1933), then Remove; its card's ⋯ opens the same.
-  await window.getByTestId("mind-list-item").filter({ hasText: "Cited notes" }).click();
+  await openFromAll(window, "Cited notes", false);
   const citation = window.getByTestId("mind-editor").getByTestId("citation");
   const citationMenu = citation.getByTestId("citation-actions");
   await rightClick(window, citation.getByTestId("citation-chip"));
@@ -755,7 +756,7 @@ test("the context-menu key opens a Library row's and a tab's menu beside it, wit
   await window.keyboard.press("Escape");
   await expect(tab).toBeFocused();
 
-  await window.getByTestId("open-library").click();
+  await window.getByTestId("sidebar-all").click();
   const library = window.getByTestId("library");
   const row = library.locator("[data-document-id]").first();
   const main = row.locator("[data-row-main]");
@@ -843,7 +844,7 @@ test("at the default window height and the smallest, the context-menu key opens 
     await expectBesideRow(window, row, main, sidebarMenu, BAND);
   }
 
-  await window.getByTestId("open-library").click();
+  await window.getByTestId("sidebar-all").click();
   const libraryRow = window.getByTestId("library").locator("[data-document-id]").first();
   const libraryMain = libraryRow.locator("[data-row-main]");
   const libraryMenu = window.getByTestId("document-file-actions").filter({ visible: true });

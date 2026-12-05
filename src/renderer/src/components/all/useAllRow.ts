@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { CommandId } from "../../../../shared/commands";
 import type { AllItem } from "../../allItems";
 import { useDraggedRef, useDragSource } from "../../dragDrop";
@@ -24,12 +25,26 @@ export function useAllRow(item: AllItem, element: () => HTMLElement | null) {
       object.kind === "mind" &&
       [state.examples, ...state.otherExamples].some((each) => each?.mindId === object.id),
   );
+  const cites = useAppStore(
+    (state) =>
+      object.kind === "document" &&
+      state.documents.some((each) => each.id === object.id && each.reference !== null),
+  );
+  const [citing, setCiting] = useState(false);
+  const closeCiting = () => {
+    setCiting(false);
+    element()?.querySelector<HTMLElement>("[data-all-open]")?.focus();
+  };
   const moveTo = () => moveFromMenu(element(), object, "library");
   const here: Partial<Record<CommandId, () => void>> =
     object.kind === "mind"
       ? { "mind.rename": rename.start, "mind.moveTo": moveTo }
       : object.kind === "document"
-        ? { "document.rename": rename.start, "document.moveTo": moveTo }
+        ? {
+            "document.rename": rename.start,
+            "document.moveTo": moveTo,
+            ...(cites && { "document.citeAs": () => setCiting(true) }),
+          }
         : {};
   const commitName = (name: string) => {
     const store = useAppStore.getState();
@@ -39,5 +54,17 @@ export function useAllRow(item: AllItem, element: () => HTMLElement | null) {
         ? store.renameDocument(object.id, name)
         : undefined;
   };
-  return { object, objectMenu, rename, select, dragSource, dragged, example, here, commitName };
+  return {
+    object,
+    objectMenu,
+    rename,
+    select,
+    dragSource,
+    dragged,
+    example,
+    here,
+    commitName,
+    citing,
+    closeCiting,
+  };
 }

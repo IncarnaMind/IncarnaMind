@@ -129,7 +129,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
     // The Library comes with the User's first Document, even while the steps show (#2376); nothing
     // else new: no Linked folders, no Tags.
-    await expect(window.getByTestId("open-library")).toBeVisible();
+    await expect(window.getByTestId("sidebar-all")).toBeVisible();
     await expect(window.getByTestId("library-row-count")).toHaveText("3");
     await expect(window.locator("[data-linked-folder-id]")).toHaveCount(0);
     await expect(window.getByTestId("sidebar-tags")).toHaveCount(0);
@@ -190,7 +190,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(exampleRow).toHaveCount(1);
     await expect(exampleRow.getByTestId("row-text")).toHaveText(words.exampleNote);
     await expect(documents.getByTestId("mind-row")).toHaveCount(0);
-    await expect(window.getByTestId("open-library")).toBeVisible();
+    await expect(window.getByTestId("sidebar-all")).toBeVisible();
     await expect(window.getByTestId("library-row-count")).toHaveText("1");
     await shot(window, `day-one-note-${language}-900`);
 
@@ -257,18 +257,18 @@ test("Undo takes the add on day one back", async () => {
   await setLanguage(window, "en");
   await addFiles(window, paths);
   await expect(window.getByTestId("not-in-a-folder-section")).toBeVisible();
-  await expect(window.getByTestId("open-library")).toBeVisible();
+  await expect(window.getByTestId("sidebar-all")).toBeVisible();
 
   await window.keyboard.press("ControlOrMeta+z");
   await expect.poll(() => countPdfs(window)).toBe(0);
   // With nothing of the User's left, the Library stays in the sidebar at 0.
-  await expect(window.getByTestId("open-library")).toBeVisible();
+  await expect(window.getByTestId("sidebar-all")).toBeVisible();
   await expect(window.getByTestId("library-row-count")).toHaveText("0");
 
   // Added again, it counts once each time: the list stays one flat list, and the Library returns.
   await addFiles(window, paths);
   await expect(window.getByTestId("sidebar-section-count")).toHaveText("3");
-  await expect(window.getByTestId("open-library")).toBeVisible();
+  await expect(window.getByTestId("sidebar-all")).toBeVisible();
 });
 
 test("a Folder is offered at the eighth loose Document, by pointer and by the tree's keys (#1942)", async () => {
@@ -282,7 +282,7 @@ test("a Folder is offered at the eighth loose Document, by pointer and by the tr
   await window.getByTestId("add-documents-input").setInputFiles(files);
   await expect.poll(() => countOwn(window), { timeout: 30_000 }).toBe(8);
   // Still day one: one flat list, and the Library for the User's own Documents (#2376).
-  await expect(window.getByTestId("open-library")).toBeVisible();
+  await expect(window.getByTestId("sidebar-all")).toBeVisible();
   await expect(window.getByTestId("not-in-a-folder-title")).toContainText("Documents");
 
   // The offer sits in the tree's keys: ↓ reaches it from the last row, Enter makes a Folder.
@@ -302,11 +302,11 @@ test("a Folder is offered at the eighth loose Document, by pointer and by the tr
   await window.keyboard.press("Enter");
   await expect(window.getByTestId("folder-row").filter({ hasText: "Tides" })).toHaveCount(1);
   // A Folder of the User's own is one of the three ways day one ends.
-  await expect(window.getByTestId("open-library")).toBeVisible();
+  await expect(window.getByTestId("sidebar-all")).toBeVisible();
   // And ⌘Z puts it back as it was: no Folder, and the Library stays for the Documents.
   await window.keyboard.press("ControlOrMeta+z");
   await expect(window.getByTestId("folder-row").filter({ hasText: "Tides" })).toHaveCount(0);
-  await expect(window.getByTestId("open-library")).toBeVisible();
+  await expect(window.getByTestId("sidebar-all")).toBeVisible();
 });
 
 test("a Linked folder of the User's own shows its Folder only, never the example's, and brings the Library with its first Document (#1942, #2376, #3613)", async () => {
@@ -327,11 +327,11 @@ test("a Linked folder of the User's own shows its Folder only, never the example
   ]);
   await expect(section.getByText("Examples")).toHaveCount(0);
   // A Linked folder's file is a Document of the User's own: the Library is there for it (#2376).
-  await expect(window.getByTestId("open-library")).toBeVisible();
+  await expect(window.getByTestId("sidebar-all")).toBeVisible();
 
   // The steps put away, the rest of the shell comes as it did.
   await leaveFirstOpen(window);
-  await expect(window.getByTestId("open-library")).toBeVisible();
+  await expect(window.getByTestId("sidebar-all")).toBeVisible();
 });
 
 /** The footer's line for a status, by its label, in the interface's language. */

@@ -62,7 +62,7 @@ test("⌘-click and Shift-click anywhere on a row, its Needs details chip includ
     await setWindowSize(app, window, 1400, 800);
     await dismissChatSetup(window);
     await addDocuments(window, await writeSources());
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     const paper = row(window, "s41586-020-2649-2");
     const contract = row(window, "Aldermoor MSA");
     const chip = paper.getByTestId("cite-as-toggle");
@@ -106,7 +106,7 @@ test("Needs details opens Cite as at the first missing field, and each field is 
     let { window } = session;
     await dismissChatSetup(window);
     await addDocuments(window, await writeSources());
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
 
     // The paper needs details; the contract, which says nothing of itself, doesn't.
     const paper = row(window, "s41586-020-2649-2");
@@ -178,7 +178,7 @@ test("Needs details opens Cite as at the first missing field, and each field is 
     await session.app.close();
     session = await launchApp(dataDir);
     window = session.window;
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     await row(window, "s41586-020-2649-2").getByTestId("cite-as-toggle").click();
     await expect(
       row(window, "s41586-020-2649-2").getByTestId("cite-as").getByTestId("reference-title"),
@@ -201,7 +201,7 @@ test("Look up asks once, sends only the DOI, and fills the empty fields; in Chin
       ).incarnamind.updateSettings({ user: { language: "zh-CN" } }),
     );
     await setWindowSize(app, window, 900, 660);
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
 
     const paper = row(window, "s41586-020-2649-2");
     await paper.getByTestId("cite-as-toggle").click();

@@ -281,7 +281,7 @@ test("a Canvas says it is not checked against the User's files, follows the wind
     );
     await expect(tab).toHaveCount(0);
     await expect(row).toHaveCount(0);
-    await pointAndClick(window, window.getByTestId("open-library"));
+    await pointAndClick(window, window.getByTestId("sidebar-all"));
     const head = window.getByTestId("deleted-section-head");
     if ((await head.getAttribute("data-open")) === "false") {
       await pointAndClick(window, head.getByTestId("deleted-heading"));

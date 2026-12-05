@@ -197,7 +197,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await capture(window, `after-source-${language}-1440`);
 
       // The Library row carries "Your note", and the snapshot has the Mind's words.
-      await pointAndClick(window, window.getByTestId("open-library"));
+      await pointAndClick(window, window.getByTestId("sidebar-all"));
       const library = window.getByTestId("library");
       await expect(library).toBeVisible();
       const row = library.getByTestId("library-document").filter({ hasText: "Field visit" });

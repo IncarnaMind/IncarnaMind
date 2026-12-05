@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { formatDate } from "../src/shared/dates";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openFromAll } from "./all";
 import {
   addDocuments,
   addToNote,
@@ -223,10 +224,7 @@ for (const { language, width, via } of CASES) {
     await expect(tabs(window).nth(0)).toContainText("Thesis");
     await expect(window.getByTestId("undo-action")).toHaveText(text.undo);
     await pointAndClick(window, window.getByTestId("undo-action"));
-    await pointAndClick(
-      window,
-      window.getByTestId("mind-list-item").filter({ hasText: text.title }),
-    );
+    await openFromAll(window, text.title, false);
     await expect(tabs(window)).toHaveCount(2);
     await expect(tabs(window).nth(1)).toContainText(text.title);
     await expect(statement.getByRole("heading")).toHaveText(text.sections);

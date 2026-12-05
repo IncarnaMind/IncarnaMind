@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { expectNoteCount } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -66,7 +67,7 @@ test("the example's Documents stay reachable when its Mind is deleted after the 
     });
     expect(exampleDocuments).toHaveLength(2);
     const left = window.getByTestId("example-section");
-    await expect(left.getByTestId("mind-list-item")).toHaveCount(0);
+    await expectNoteCount(left, 0);
     await expect
       .poll(async () =>
         (
@@ -145,17 +146,17 @@ test("the Examples row's ⋯ offers the other examples and removing them, which 
   const groups = menu.getByTestId("example-more-link");
   await expect(groups).toHaveCount(4);
   await pointAndClick(window, groups.first());
-  await expect(window.getByTestId("mind-list-item")).toHaveCount(2);
+  await expectNoteCount(window, 2);
 
   await row.hover();
   await pointAndClick(window, row.getByTestId("examples-menu"));
   await pointAndClick(window, menu.getByTestId("examples-remove"));
-  await expect(window.getByTestId("mind-list-item")).toHaveCount(0);
+  await expectNoteCount(window, 0);
   await expect(window.getByTestId("undo-line").getByTestId("undo-message")).toHaveText(
     "Removed the examples",
   );
   await window.keyboard.press("ControlOrMeta+z");
-  await expect(window.getByTestId("mind-list-item")).toHaveCount(2);
+  await expectNoteCount(window, 2);
   await app.close();
 });
 

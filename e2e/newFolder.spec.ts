@@ -232,7 +232,7 @@ test("New Folder with these puts the Documents selected in the Library in the ne
     await setWindowSize(app, window, 1100, 700);
     await dismissChatSetup(window);
     await addDocuments(window, await writeTexts("Chen 2019", "Taha 1997", "Leeds July", "Other"));
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     const library = window.getByTestId("library");
     const row = (name: string) => library.getByTestId("library-document").filter({ hasText: name });
     for (const name of ["Chen 2019", "Taha 1997", "Leeds July"]) {
@@ -292,7 +292,7 @@ test("a Document another window filed in the new Folder since keeps it when its 
     await setWindowSize(app, window, 1100, 700);
     await dismissChatSetup(window);
     await addDocuments(window, await writeTexts("Chen 2019", "Taha 1997"));
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     const library = window.getByTestId("library");
     const row = (name: string) => library.getByTestId("library-document").filter({ hasText: name });
     const field = nameField(window);
@@ -388,7 +388,7 @@ test("⌃⌘N on a selected row does the same for the whole selection, in the si
     await expect(undoMessage(window)).toHaveText("Made “Pair” with 2 Documents");
 
     // The Library's rows are selected the same way.
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     const library = window.getByTestId("library");
     const row = (name: string) => library.getByTestId("library-document").filter({ hasText: name });
     await pointAndClick(window, row("Gamma").getByTestId("library-document-name"));
@@ -535,7 +535,7 @@ test("in Chinese: “未命名文件夹”, a name typed through an input method
 
     // With the Documents selected in the Library, in Chinese too.
     await addDocuments(window, await writeTexts("甲", "乙"));
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     const library = window.getByTestId("library");
     for (const name of ["甲", "乙"]) {
       await pointAndClick(
@@ -665,7 +665,7 @@ for (const { width, language } of [
       await expect(field).toHaveCount(0);
       await expect.poll(() => folderNames(window)).toEqual([]);
 
-      await window.getByTestId("open-library").click();
+      await window.getByTestId("sidebar-all").click();
       const library = window.getByTestId("library");
       for (const name of ["Alpha", "Beta"]) {
         await pointAndClick(

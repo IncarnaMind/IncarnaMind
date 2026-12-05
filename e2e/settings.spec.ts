@@ -219,7 +219,7 @@ test("Organize in the Library, with no AI yet, says it needs your AI; Dismiss pu
         description: "",
       }),
     );
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     const library = window.getByTestId("library");
     await library.getByTestId("library-organize").click();
     // No model is chosen in IncarnaMind (#3767): the way on is connecting the User's AI.

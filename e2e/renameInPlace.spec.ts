@@ -62,7 +62,7 @@ test("a Document renames in its Library row and in the viewer's header, by doubl
     await setWindowSize(app, window, 1100, 700);
     await dismissChatSetup(window);
     await addDocuments(window, await writeTexts("Tides"));
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
 
     // The Library's row: F2 (a click opens the Document, so a double-click can't stay here).
     const row = window.getByTestId("library-document");

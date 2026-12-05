@@ -95,7 +95,7 @@ async function organize(take: Take): Promise<void> {
   await hand.cut(async () => {
     await window.keyboard.press("Escape");
     if ((await window.getByTestId("claim-card").count()) > 0) await leaveText(window);
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     await expect(library).toBeVisible();
     // Every Document is read, whichever few the page lists first.
     await expect

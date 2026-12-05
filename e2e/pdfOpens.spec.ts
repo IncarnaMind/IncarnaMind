@@ -71,7 +71,7 @@ for (const [language, name, folder] of [
         [documentId, folder] as const,
       );
 
-      await pointAndClick(window, window.getByTestId("open-library"));
+      await pointAndClick(window, window.getByTestId("sidebar-all"));
       const section = window.getByTestId("library-section").filter({
         has: window.getByTestId("library-section-name").getByText(folder, { exact: true }),
       });

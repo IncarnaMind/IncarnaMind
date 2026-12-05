@@ -50,7 +50,7 @@ async function openSeededLibrary(
     await core.addDocuments(input);
     return archive.id;
   }, paths);
-  await pointAndClick(window, window.getByTestId("open-library"));
+  await pointAndClick(window, window.getByTestId("sidebar-all"));
   const library = window.getByTestId("library");
   await expect(library.getByTestId("library-document")).toHaveCount(NAMES.length);
   return { library, archiveId };

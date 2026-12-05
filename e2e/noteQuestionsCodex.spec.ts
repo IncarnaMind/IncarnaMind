@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { processRunning } from "../tests/helpers/processRunning";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   conversationsOf,
@@ -17,7 +18,6 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   writeNote,
 } from "./app";
 import { cardWidth, detailsPressedTwice, foldedRoomTo, pushNoteTop } from "./ownAskDetails";
@@ -75,14 +75,7 @@ async function harbourNotes(window: Page): Promise<string> {
     [{ text: "The early ferry crossing runs late most weekdays." }],
     { folderId },
   );
-  const folderRow = sidebarFolder(window, "Kestrel Bay").getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-    await pointAndClick(window, folderRow);
-  }
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
+  await openFromAllByKey(window, `mind:${mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
   return mindId;
 }

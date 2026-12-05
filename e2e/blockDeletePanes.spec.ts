@@ -1,5 +1,6 @@
 import { expect, type Locator, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
+import { openFromAll } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -36,10 +37,7 @@ test("⇧⌘⌫ deletes the Block the cursor is in, in the pane the key was pres
     { note: "Charlie" },
     { note: "Delta" },
   ]);
-  await pointAndClick(
-    window,
-    window.getByTestId("mind-list-item").filter({ hasText: "Pane notes" }),
-  );
+  await openFromAll(window, "Pane notes", false);
   await expect(window.getByTestId("mind-editor").locator("p")).toHaveCount(4);
   await splitFromTabMenu(window);
   const groups = window.getByTestId("tab-group");

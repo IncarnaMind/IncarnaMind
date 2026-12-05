@@ -5,6 +5,7 @@ import type { Editor } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
 import { wordFile } from "../tests/helpers/word";
+import { openFromAll } from "./all";
 import {
   addDocuments,
   checkNote,
@@ -461,7 +462,7 @@ for (const language of ["en", "zh-CN"] as const) {
       { note: "Spring tides follow the Moon." },
       { question: "When do spring tides happen?", answer: "At new moon and at full moon." },
     ]);
-    await window.getByTestId("mind-list-item").filter({ hasText: "Tides" }).click();
+    await openFromAll(window, "Tides", false);
     const editor = window.getByTestId("mind-editor");
     await expect(editor.getByTestId("answer")).toHaveAttribute("data-status", "done");
     const question = editor.getByTestId("question");
@@ -677,7 +678,7 @@ for (const language of ["en", "zh-CN"] as const) {
         answer: "At new moon and at full moon.",
       },
     ]);
-    await window.getByTestId("mind-list-item").filter({ hasText: "Tides" }).click();
+    await openFromAll(window, "Tides", false);
     const editor = window.getByTestId("mind-editor");
     await expect(editor.getByTestId("answer")).toHaveAttribute("data-status", "done");
     await editor.evaluate(

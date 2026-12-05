@@ -147,7 +147,7 @@ for (const route of ["menu", "keyboard"] as const) {
       const paths = ["Tides", "Currents", "Waves"].map((name) => join(sources, `${name}.txt`));
       for (const path of paths) await writeFile(path, "The sea.\n");
       await addDocuments(window, paths);
-      await window.getByTestId("open-library").click();
+      await window.getByTestId("sidebar-all").click();
       const library = window.getByTestId("library");
       const rows = library.getByTestId("library-document");
       const bar = library.getByTestId("library-selection");

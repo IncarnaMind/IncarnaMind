@@ -289,7 +289,7 @@ for (const language of LANGUAGES) {
     await expect(input).toBeVisible();
 
     // The first open keeps the shell quiet until the User does something of their own.
-    const library = window.getByTestId("sidebar").getByTestId("open-library");
+    const library = window.getByTestId("sidebar").getByTestId("sidebar-all");
     await expect(library).toHaveCount(0);
 
     // A line typed there and Enter: the User's AI reads the example and writes in it, here.

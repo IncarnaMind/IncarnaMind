@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { processRunning } from "../tests/helpers/processRunning";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   agentsToConnect,
@@ -20,7 +21,6 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   writeNote,
 } from "./app";
 
@@ -80,14 +80,7 @@ async function harbourNotes(window: Page): Promise<string> {
     [{ text: "The early ferry crossing runs late most weekdays." }],
     { folderId },
   );
-  const folderRow = sidebarFolder(window, "Kestrel Bay").getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-    await pointAndClick(window, folderRow);
-  }
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
+  await openFromAllByKey(window, `mind:${mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
   return mindId;
 }
@@ -326,10 +319,7 @@ test("on the User's own OpenCode: first-request consent in OpenCode's words; Den
     await expect(ocRow).not.toContainText("Claude Code");
 
     // Return to the Note in zh-CN: verify Chinese asks-nothing banner and Chinese card answers/steering.
-    await pointAndClick(
-      window,
-      window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-    );
+    await openFromAllByKey(window, `mind:${mindId}`);
     await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
     await expect(group(window).getByTestId("note-ask-panel").getByTestId("own-mode")).toHaveText(
       "OpenCode 设为从不询问，所以在这里它不问你就会操作。",

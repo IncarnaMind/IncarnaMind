@@ -6,6 +6,7 @@ import { expect, type Page, test } from "@playwright/test";
 import * as Y from "yjs";
 import type { CoreBridge } from "../src/core/api";
 import { gradientPng } from "../tests/helpers/png";
+import { openFromAll } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -104,7 +105,7 @@ async function seedNote(window: Page, title: string): Promise<void> {
     },
     { name: title, update: Array.from(Y.encodeStateAsUpdate(doc)) },
   );
-  await pointAndClick(window, window.getByTestId("mind-list-item").filter({ hasText: title }));
+  await openFromAll(window, title, false);
   await expect(frontMindName(window)).toHaveText(title);
   await expect(window.getByTestId("mind-picture")).toHaveCount(4);
 }

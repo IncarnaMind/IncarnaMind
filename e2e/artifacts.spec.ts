@@ -7,6 +7,7 @@ import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { CANVAS_PARTITION } from "../src/shared/canvases";
 import { plainDeck } from "../tests/helpers/pptx";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   createDataFolder,
@@ -21,7 +22,6 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   writeNote,
 } from "./app";
 import { callTool, inCanvas } from "./canvases";
@@ -156,14 +156,7 @@ test("Made by AI groups versions into one row per item, supports version switchi
       { folderId },
     );
 
-    const folderRow = sidebarFolder(window, "Harbour").getByTestId("folder-row");
-    if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-      await pointAndClick(window, folderRow);
-    }
-    await pointAndClick(
-      window,
-      window.locator(`[data-testid="mind-row"][data-mind-id="${briefMindId}"]`).first(),
-    );
+    await openFromAllByKey(window, `mind:${briefMindId}`);
     await expect(frontMind(window)).toHaveAttribute("data-mind-id", briefMindId);
 
     const waitTurns = async (count: number) => {
@@ -580,10 +573,7 @@ test("Made by AI groups versions into one row per item, supports version switchi
     }
 
     // 16. Open conversation on Harbour brief in left column and read its reply cards.
-    await pointAndClick(
-      window,
-      window.locator(`[data-testid="mind-row"][data-mind-id="${briefMindId}"]`).first(),
-    );
+    await openFromAllByKey(window, `mind:${briefMindId}`);
     await expect(frontMind(window)).toHaveAttribute("data-mind-id", briefMindId);
     // Open the conversation panel and move it to the left column.
     if ((await window.getByTestId("note-column").count()) === 0) {

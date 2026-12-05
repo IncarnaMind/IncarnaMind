@@ -61,6 +61,7 @@ registerMenu("document", [
   "document.dontCite",
   "document.citeAgain",
   "document.rename",
+  "document.citeAs",
   "document.openExternally",
   "document.showInFolder",
   "file.copyPath",

@@ -6,6 +6,7 @@ import type { CoreBridge } from "../src/core";
 import { openPackage, writeZip } from "../src/core/documents/formats/zip";
 import type { Language } from "../src/core/language";
 import { EMU_PER_PIXEL, MARGIN, PAPER } from "../src/core/pageDefaults";
+import { openFromAllByKey } from "./all";
 import {
   afterEditorFocus,
   coreOf,
@@ -341,7 +342,7 @@ for (const language of ["en", "zh-CN"] as const) {
         if (!imported.ok) throw new Error(`Import refused: ${imported.refusal}`);
         return imported.mind.id;
       }, docxPath);
-      await window.locator(`[data-testid="mind-list-item"][data-mind-id="${importedId}"]`).click();
+      await openFromAllByKey(window, `mind:${importedId}`);
       const importedImg = window.getByTestId("mind-editor").locator("img.mind-image").first();
       await expect(importedImg).toBeVisible();
       const roundTripped = await pictureAttrs(importedImg);
@@ -373,9 +374,7 @@ for (const language of ["en", "zh-CN"] as const) {
       try {
         await dismissChatSetup(reopened.window);
         await setWindowSize(reopened.app, reopened.window, 1300, 780);
-        await reopened.window
-          .locator(`[data-testid="mind-list-item"][data-mind-id="${mindId}"]`)
-          .click();
+        await openFromAllByKey(reopened.window, `mind:${mindId}`);
         const reopenedEditor = reopened.window.getByTestId("mind-editor");
         const reopenedTable = reopenedEditor.locator("table").first();
         await expect(reopenedTable.locator("tr")).toHaveCount(2);
@@ -470,7 +469,7 @@ test("corner drags follow the drawn size at 900 px and 1300 px for oversized, or
       if (!imported.ok) throw new Error(`Import refused: ${imported.refusal}`);
       return imported.mind.id;
     }, docxPath);
-    await window.locator(`[data-testid="mind-list-item"][data-mind-id="${importedId}"]`).click();
+    await openFromAllByKey(window, `mind:${importedId}`);
 
     const images = editor.locator("img.mind-image");
     await expect(images).toHaveCount(3);

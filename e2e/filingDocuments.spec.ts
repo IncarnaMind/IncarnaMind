@@ -197,7 +197,7 @@ const mindCount = async (window: Page, folderId: string): Promise<number> =>
   );
 
 async function openLibrary(window: Page): Promise<Locator> {
-  await pointAndClick(window, window.getByTestId("open-library"));
+  await pointAndClick(window, window.getByTestId("sidebar-all"));
   const library = window.getByTestId("library");
   await expect(library).toBeVisible();
   return library;

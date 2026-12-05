@@ -269,7 +269,7 @@ test("sidebar rows share one text edge, in Not in a Folder and in the Linked fol
 
   // "Library", Settings and the Documents label share the columns (no Folder here).
   const sidebarLeft = (await boxOf(sidebar)).x;
-  const allDocuments = window.getByTestId("open-library");
+  const allDocuments = window.getByTestId("sidebar-all");
   expect((await boxOf(allDocuments.locator("svg"))).x - sidebarLeft).toBeCloseTo(16, 0);
   expect((await textLeft(allDocuments.locator("span").first())) - sidebarLeft).toBeCloseTo(40, 0);
   const settings = window.getByTestId("sidebar-footer").getByRole("button", { name: "Settings" });
@@ -446,7 +446,7 @@ test("the status footer doesn't move the tree when tagging starts or stops", asy
   const footer = window.getByTestId("sidebar-footer");
   const status = window.getByTestId("sidebar-status");
   const watched = [
-    window.getByTestId("open-library"),
+    window.getByTestId("sidebar-all"),
     window.getByTestId("notes-title"),
     window.getByTestId("mind-list-item"),
   ];

@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useEffect, useMemo, useState } from "react";
+import { type ClipboardEvent, type KeyboardEvent, useEffect, useMemo, useState } from "react";
 import {
   type AllKind,
   filterFolders,
@@ -13,6 +13,7 @@ import { useLanguage, useT } from "../../i18n";
 import { useOpened } from "../../openedItems";
 import { useAppStore } from "../../store";
 import { useAllItems } from "../../useAllItems";
+import { linksIn, useWebPages } from "../../webPages";
 import { FindSourcesPanel } from "../FindSourcesPanel";
 import { ReferenceImportPanel } from "../ReferenceImportPanel";
 import { buttonStyle } from "../ui";
@@ -41,6 +42,16 @@ function askSearch(event: KeyboardEvent<HTMLElement>) {
   if (target?.isContentEditable || target?.closest("input, textarea")) return;
   event.preventDefault();
   useAllView.setState((state) => ({ searchAsked: state.searchAsked + 1 }));
+}
+
+/** Links pasted on All are saved as web pages, in the Folder All shows if it shows one. */
+function pasteLinks(event: ClipboardEvent<HTMLElement>, folderId: string | null) {
+  const target = event.target instanceof HTMLElement ? event.target : null;
+  if (target?.isContentEditable || target?.closest("input, textarea")) return;
+  const addresses = linksIn(event.clipboardData);
+  if (addresses.length === 0) return;
+  event.preventDefault();
+  void useWebPages.getState().add(addresses, folderId);
 }
 
 /**
@@ -93,6 +104,7 @@ export function AllPage() {
       data-testid="all-page"
       data-surface="library"
       onKeyDown={askSearch}
+      onPaste={(event) => pasteLinks(event, folder?.id ?? null)}
       className="@container/all flex min-h-0 min-w-0 flex-1 flex-col bg-sheet"
     >
       <AllHeader folders={folders} kinds={kinds} />

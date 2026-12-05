@@ -2,6 +2,7 @@ import { access, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { expectNoteCount } from "./all";
 import {
   acceptPlainTextKeys,
   assistantAnswers,
@@ -201,7 +202,7 @@ test("removing the examples deletes the example Mind, its Documents and the copi
   await leaveFirstOpen(window);
 
   await pointAndClick(window, (await examplesMenu(window)).getByTestId("examples-remove"));
-  await expect(window.getByTestId("mind-list-item")).toHaveCount(0);
+  await expectNoteCount(window, 0);
   await expect(window.getByTestId("document-list-item")).toHaveCount(0);
   await expect(linkedFolderRow(window, "Examples")).toHaveCount(0);
   await expectHomeInFront(window);
@@ -219,12 +220,12 @@ test("removing the examples deletes the example Mind, its Documents and the copi
 
   const again = await launchApp(dataDir, { examples: true });
   await expect(again.window.getByTestId("home")).toBeVisible();
-  await expect(again.window.getByTestId("mind-list-item")).toHaveCount(0);
+  await expectNoteCount(again.window, 0);
   await again.window.evaluate(async () => {
     const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
     await bridge.createExamples();
   });
-  await expect(again.window.getByTestId("mind-list-item")).toHaveCount(1);
+  await expectNoteCount(again.window, 1);
   await again.app.close();
 });
 
@@ -376,7 +377,7 @@ test("Remove the examples or a deleted example ends the first open, after a rest
     second.window,
     (await examplesMenu(second.window)).getByTestId("examples-remove"),
   );
-  await expect(second.window.getByTestId("mind-list-item")).toHaveCount(0);
+  await expectNoteCount(second.window, 0);
   await dismissChatSetup(second.window);
   await shellIsBack(second.window);
   await second.app.close();
@@ -558,14 +559,14 @@ test("the Examples row's ⋯ offers the other examples in an order picked once p
   await choose("contracts");
   await expect(tabs).toHaveCount(2);
   await expect(tabs.first()).toHaveText("Draft: credit committee paper");
-  await expect(window.getByTestId("mind-list-item")).toHaveCount(2);
+  await expectNoteCount(window, 2);
   expect(await groupsShown()).toEqual(order);
   await window.keyboard.press("Escape");
 
   // From the first example again, Contracts shows the one made, not a second.
   await pointAndClick(window, tabs.first());
   await choose("contracts");
-  await expect(window.getByTestId("mind-list-item")).toHaveCount(2);
+  await expectNoteCount(window, 2);
   await expect(tabs).toHaveCount(2);
   await app.close();
 
@@ -587,14 +588,14 @@ test("Remove the examples removes every example Mind made, and Undo brings them 
   await openExample(window);
   const menu = await examplesMenu(window);
   await pointAndClick(window, menu.locator('[data-group="papers"]'));
-  await expect(window.getByTestId("mind-list-item")).toHaveCount(2);
+  await expectNoteCount(window, 2);
 
   await pointAndClick(window, (await examplesMenu(window)).getByTestId("examples-remove"));
-  await expect(window.getByTestId("mind-list-item")).toHaveCount(0);
+  await expectNoteCount(window, 0);
   await dismissChatSetup(window);
   await leaveText(window);
   await window.keyboard.press("ControlOrMeta+z");
-  await expect(window.getByTestId("mind-list-item")).toHaveCount(2);
+  await expectNoteCount(window, 2);
   await app.close();
 });
 
@@ -603,7 +604,7 @@ test("Undo after Remove the examples brings back the same Minds and Documents, a
   await openExample(window);
   const menu = await examplesMenu(window);
   await pointAndClick(window, menu.locator('[data-group="papers"]'));
-  await expect(window.getByTestId("mind-list-item")).toHaveCount(2);
+  await expectNoteCount(window, 2);
   await expectReadyDocuments(window, 5);
 
   const held = () =>
@@ -627,14 +628,14 @@ test("Undo after Remove the examples brings back the same Minds and Documents, a
   expect(before.documents).toHaveLength(5);
 
   await pointAndClick(window, (await examplesMenu(window)).getByTestId("examples-remove"));
-  await expect(window.getByTestId("mind-list-item")).toHaveCount(0);
+  await expectNoteCount(window, 0);
   // What Undo has to take back: the Minds wait in Recently deleted, until it does.
   expect((await held()).deleted).toHaveLength(2);
 
   await dismissChatSetup(window);
   await leaveText(window);
   await window.keyboard.press("ControlOrMeta+z");
-  await expect(window.getByTestId("mind-list-item")).toHaveCount(2);
+  await expectNoteCount(window, 2);
   // Settled first: an embedding or a scan still running after Undo could change what is held.
   await expectReadyDocuments(window, 5);
   await expect.poll(held).toEqual({ ...before, deleted: [] });
@@ -673,20 +674,20 @@ test("the Examples row's ⋯ removes the examples with Undo, and the commands sh
   await expect.poll(() => helpItem(app)).toMatchObject({ visible: false });
 
   await pointAndClick(window, (await examplesMenu(window)).getByTestId("examples-remove"));
-  await expect(window.getByTestId("mind-list-item")).toHaveCount(0);
+  await expectNoteCount(window, 0);
   await expect(window.getByTestId("undo-line").getByTestId("undo-message")).toHaveText(
     "Removed the examples",
   );
   await dismissChatSetup(window);
   await leaveText(window);
   await window.keyboard.press("ControlOrMeta+z");
-  await expect(window.getByTestId("mind-list-item")).toHaveCount(1);
+  await expectNoteCount(window, 1);
 
   await window.keyboard.press("ControlOrMeta+k");
   await window.keyboard.press("Escape");
   await askPalette(window, "Remove the examples");
   await paletteItems(window).first().click();
-  await expect(window.getByTestId("mind-list-item")).toHaveCount(0);
+  await expectNoteCount(window, 0);
 
   await expect
     .poll(() => helpItem(app))
@@ -705,13 +706,13 @@ test("the Examples row's ⋯ removes the examples with Undo, and the commands sh
       .find((each) => each.id === "examples.show")
       ?.click();
   });
-  await expect(window.getByTestId("mind-list-item")).toHaveCount(1);
+  await expectNoteCount(window, 1);
   await expect(window.getByTestId("undo-line").getByTestId("undo-message")).toHaveText(
     "Showed the examples",
   );
   await expect.poll(() => helpItem(app)).toMatchObject({ visible: false });
   await leaveText(window);
   await window.keyboard.press("ControlOrMeta+z");
-  await expect(window.getByTestId("mind-list-item")).toHaveCount(0);
+  await expectNoteCount(window, 0);
   await app.close();
 });

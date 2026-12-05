@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { openFromAll } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -27,7 +28,7 @@ const tabNamed = (window: Page, title: string) =>
   window.locator(`[data-testid="mind-tab"][title=${JSON.stringify(title)}]`);
 
 async function openMind(window: Page, title: string) {
-  await pointAndClick(window, window.getByTestId("mind-list-item").filter({ hasText: title }));
+  await openFromAll(window, title, false);
   await expect(tabNamed(window, title)).toHaveAttribute("aria-selected", "true");
 }
 

@@ -1,5 +1,6 @@
 import type { AllItem, AllKind } from "../../allItems";
 import { useT } from "../../i18n";
+import { useMeetings } from "../../meetings";
 import { useAppStore } from "../../store";
 import { DocumentStatusLabel } from "../DocumentLabels";
 import { ArtifactKindIcon, DocumentLineIcon, type IconProps, MicLineIcon } from "../icons";
@@ -62,4 +63,24 @@ export function DocumentState({ item }: { item: AllItem }) {
       : undefined,
   );
   return document ? <DocumentStatusLabel item={document} /> : null;
+}
+
+/** A meeting that records now, as its Note's row showed it, in any window. */
+export function RecordingDot({ item }: { item: AllItem }) {
+  const t = useT();
+  const recording = useMeetings((state) =>
+    state.meetings.some(
+      (meeting) => meeting.mindId === item.ref.id && meeting.status === "recording",
+    ),
+  );
+  if (item.kind !== "meeting" || !recording) return null;
+  return (
+    <span
+      role="img"
+      data-testid="all-recording"
+      aria-label={t("meetings.bar.recording")}
+      title={t("meetings.bar.recording")}
+      className="recording-dot size-1.5 shrink-0"
+    />
+  );
 }

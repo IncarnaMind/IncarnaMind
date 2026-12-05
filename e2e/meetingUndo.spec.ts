@@ -216,7 +216,7 @@ for (const language of ["en", "zh-CN"] as const) {
     expect(await meetings(window)).toEqual([]);
     expect(partsOf(meeting.id).length).toBeGreaterThan(0);
 
-    await pointAndClick(window, window.getByTestId("open-library"));
+    await pointAndClick(window, window.getByTestId("sidebar-all"));
     const head = window.getByTestId("deleted-section-head");
     if ((await head.getAttribute("data-open")) === "false") {
       await pointAndClick(window, head.getByTestId("deleted-heading"));

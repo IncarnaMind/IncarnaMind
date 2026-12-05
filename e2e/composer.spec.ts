@@ -5,6 +5,7 @@ import type { Editor } from "@tiptap/core";
 import * as Y from "yjs";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openFromAll } from "./all";
 import {
   addDocuments,
   askInAssistant,
@@ -775,10 +776,7 @@ test("a Mind written before opens with its Questions and Answers in the new styl
     }, mindId);
   const beforeState = new Uint8Array(await stored());
 
-  await pointAndClick(
-    window,
-    window.getByTestId("mind-list-item").filter({ hasText: "From before" }),
-  );
+  await openFromAll(window, "From before", false);
   const editor = window.getByTestId("mind-editor");
   const question = editor.getByTestId("question");
   await expect(question.locator(".question-text")).toHaveText("What did the tide tables say?");

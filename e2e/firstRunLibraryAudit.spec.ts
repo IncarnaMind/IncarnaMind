@@ -128,10 +128,10 @@ for (const { language, appearance, width, height } of MATRIX) {
 
       // 1.1: Library stays in the sidebar from the first start, with 0 own Documents.
       const sidebar = window.getByTestId("sidebar");
-      await expect(sidebar.getByTestId("open-library")).toBeVisible();
+      await expect(sidebar.getByTestId("sidebar-all")).toBeVisible();
       await expect(sidebar.getByTestId("library-row-count")).toHaveText("0");
 
-      await sidebar.getByTestId("open-library").click();
+      await sidebar.getByTestId("sidebar-all").click();
       const library = window.getByTestId("library");
       await expect(library).toBeVisible();
       await expect(library.getByTestId("library-count")).toHaveText("0");

@@ -4,6 +4,7 @@ import { type ElectronApplication, expect, type Locator, type Page, test } from 
 import { ALL_SHARED_ID, type CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
@@ -27,7 +28,6 @@ import {
   saveProviderUnasked,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   slideSelect,
   tokenColor,
   writeNote,
@@ -562,14 +562,7 @@ test.describe("with the User's own AI", () => {
           [{ heading: "Ferry notes", level: 1 }],
           { folderId },
         );
-        const folderRow = sidebarFolder(window, "Kestrel Bay").getByTestId("folder-row");
-        if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-          await pointAndClick(window, folderRow);
-        }
-        await pointAndClick(
-          window,
-          window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-        );
+        await openFromAllByKey(window, `mind:${mindId}`);
         await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
         // Nothing to check yet: no button.
         await expect(noteCheck(window)).toHaveCount(0);

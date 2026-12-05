@@ -865,7 +865,7 @@ test("the Documents selected in the Library are offered as the scope, and start 
   await useLocalChatModel(window);
   await addLibrary(window, 8);
 
-  await window.getByTestId("open-library").click();
+  await window.getByTestId("sidebar-all").click();
   const library = window.getByTestId("library");
   const selectBoxes = library.getByTestId("library-select");
   for (const index of [1, 3, 4]) await pointAndClick(window, selectBoxes.nth(index));

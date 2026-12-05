@@ -325,7 +325,7 @@ export async function openFullLibrary(window: Page, sources: string): Promise<Lo
       if (doc) await api.deleteDocument(doc.id);
     }
   }, DELETED);
-  await window.getByTestId("open-library").click();
+  await window.getByTestId("sidebar-all").click();
   const library = window.getByTestId("library");
   await expect(library.getByTestId("library-count")).toHaveText(
     String(FIXTURE_COUNT - DELETED.length),

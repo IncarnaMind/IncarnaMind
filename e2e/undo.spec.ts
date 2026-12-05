@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { expectNoteCount } from "./all";
 import {
   addDocuments,
   clickEditItem,
@@ -228,7 +229,7 @@ test("Documents: renamed, moved, tagged and deleted, each back with ⌘Z and aga
   await expect.poll(names).toEqual(["Ferries", "Tide tables"]);
 
   // Moved into a Folder with Move to…, from its row's ⋯ in the Library.
-  await pointAndClick(window, window.getByTestId("open-library"));
+  await pointAndClick(window, window.getByTestId("sidebar-all"));
   const library = window.getByTestId("library");
   const tideRow = library
     .getByTestId("library-document")
@@ -416,10 +417,10 @@ test("Remove the examples: made again by ⌘Z, removed again by ⇧⌘Z", async 
   await leaveText(window);
   await undo(window);
   await expect.poll(exampleMind).not.toBeNull();
-  await expect(window.getByTestId("mind-list-item")).toHaveCount(1);
+  await expectNoteCount(window, 1);
   await redo(window);
   await expect.poll(exampleMind).toBeNull();
-  await expect(window.getByTestId("mind-list-item")).toHaveCount(0);
+  await expectNoteCount(window, 0);
 });
 
 test("⌘Z goes to the note's own undo in the note, to a field's in a field, and to the last change elsewhere; the Edit menu too, naming it", async () => {

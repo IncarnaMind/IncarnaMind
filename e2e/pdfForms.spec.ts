@@ -117,7 +117,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.getByTestId("add-documents-input").setInputFiles(path);
       const item = window.getByTestId("document-list-item");
       await expect(item).toHaveAttribute("data-status", "failed");
-      await pointAndClick(window, window.getByTestId("open-library"));
+      await pointAndClick(window, window.getByTestId("sidebar-all"));
       await expect(window.getByTestId("library-fix-reason")).toContainText(
         language === "zh-CN" ? "有些表单字段未能读取" : "Some form fields couldn’t be read",
       );

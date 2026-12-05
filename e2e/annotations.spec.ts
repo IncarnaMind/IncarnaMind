@@ -204,7 +204,7 @@ test("by the mouse: a highlight is drawn in the page, noted, recoloured, listed 
   await window.keyboard.press("Escape");
 
   // The Library's row says it has one.
-  await pointAndClick(window, window.getByTestId("open-library"));
+  await pointAndClick(window, window.getByTestId("sidebar-all"));
   await expect(window.getByTestId("library-annotation-count").first()).toHaveText("1");
 
   // Delete, with Undo that puts it back: back in the Document's tab.

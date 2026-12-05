@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openFromAll } from "./all";
 import {
   addDocuments,
   createDataFolder,
@@ -78,7 +79,7 @@ test("a Contradicted result keeps its mark and card after a change of language a
   // Relaunched: the same.
   const again = await launchApp(dataDir, { fakeChat: true, home: sources });
   await setWindowSize(again.app, again.window, 1440, 900);
-  await again.window.getByTestId("mind-list-item").filter({ hasText: "Memo" }).click();
+  await openFromAll(again.window, "Memo", false);
   const markAgain = again.window.getByTestId("claim-mark");
   await expect(markAgain).toHaveAttribute("data-check", "contradicted");
   await pointAndClick(again.window, markAgain);

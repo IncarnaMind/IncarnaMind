@@ -105,7 +105,7 @@ test("a meeting's Transcript has no row; a ⌘K hit inside it is the Note's and 
   const rows = window.getByTestId("document-list-item");
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText("tide-tables");
-  await pointAndClick(window, window.getByTestId("open-library"));
+  await pointAndClick(window, window.getByTestId("sidebar-all"));
   const library = window.getByTestId("library");
   await expect(library.getByTestId("library-document")).toHaveCount(1);
   await expect(library.getByTestId("library-document").first()).toContainText("tide-tables");
@@ -238,7 +238,7 @@ test("a meeting's Transcript has no row; a ⌘K hit inside it is the Note's and 
   await window.keyboard.press("Escape");
   await window.keyboard.press("ControlOrMeta+a");
   await window.keyboard.press("Backspace");
-  await pointAndClick(window, window.getByTestId("open-library"));
+  await pointAndClick(window, window.getByTestId("sidebar-all"));
   await librarySearch.fill("eighteenth");
   await expect(meetingsFound.getByRole("heading")).toHaveText("笔记");
   await expect(meetingsFound.getByTestId("library-meeting-hit")).toContainText(
@@ -637,7 +637,7 @@ test("a meeting two walls keep apart from its Transcript stays where it is, and 
     documentId,
   );
   // It takes a Tag as any Document does, from its row in the Library, in English and in Chinese.
-  await pointAndClick(window, window.getByTestId("open-library"));
+  await pointAndClick(window, window.getByTestId("sidebar-all"));
   const apartRow = window
     .getByTestId("library")
     .getByTestId("library-document")

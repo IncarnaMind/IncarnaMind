@@ -7,6 +7,7 @@ import {
   test,
 } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { expectNoteCount } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -486,7 +487,7 @@ test("the application menu makes a new Mind, opens Settings, and closes, reopens
   await dismissChatSetup(window);
 
   await chooseMenuItem(app, "New note");
-  await expect(window.getByTestId("mind-list-item")).toHaveCount(1);
+  await expectNoteCount(window, 1);
   await enterContent(window);
   await chooseMenuItem(app, "Settings…");
   await expect(window.getByTestId("settings")).toBeVisible();
@@ -513,7 +514,7 @@ test("the application menu makes a new Mind, opens Settings, and closes, reopens
   expect(fileLabels).toContain("关闭全部");
   expect(fileLabels.filter((label) => !/\p{Script=Han}/u.test(label))).toEqual([]);
   await chooseMenuItem(app, "新建笔记");
-  await expect(window.getByTestId("mind-list-item")).toHaveCount(2);
+  await expectNoteCount(window, 2);
   await chooseMenuItem(app, "向右拆分");
   await expect(window.getByTestId("tab-group")).toHaveCount(2);
   await expect(window.getByRole("tablist", { name: "第 2 栏" })).toBeVisible();

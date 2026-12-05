@@ -94,7 +94,7 @@ for (const [language, width, count] of [
         )
         .toBe(count);
 
-      await window.getByTestId("open-library").click();
+      await window.getByTestId("sidebar-all").click();
       const library = window.getByTestId("library");
       const total = library.getByTestId("library-count");
       await expect(total).toHaveText(shown);

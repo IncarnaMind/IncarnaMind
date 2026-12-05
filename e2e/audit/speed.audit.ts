@@ -891,7 +891,7 @@ test("B3 2,000 Documents: linking, the sidebar, the Library, Organize, and a war
           await window.keyboard.press("Escape");
           await expect(window.getByTestId("settings")).toBeHidden();
           done = await armUntil(window, "selectorShown", '[data-testid="library"]');
-          await click(window, window.getByTestId("open-library"));
+          await click(window, window.getByTestId("sidebar-all"));
           actionsWhileIndexing.library?.push(await done());
           done = await armUntil(window, "selectorShown", '[data-testid="mind-editor"]');
           await click(window, window.getByTestId("library-tab").getByTestId("tab-close"));
@@ -996,7 +996,7 @@ test("B3 2,000 Documents: linking, the sidebar, the Library, Organize, and a war
 
     // The Library: open it, scroll it, search it.
     const lib = await armUntil(window, "libraryShown");
-    await click(window, window.getByTestId("open-library"));
+    await click(window, window.getByTestId("sidebar-all"));
     const libraryOpenMs = await lib();
     await window.waitForTimeout(800);
     await shot(window, "B23-library-2000");

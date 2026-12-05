@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { translate } from "../src/shared/i18n";
+import { openFromAllByKey } from "./all";
 import {
   checkCard,
   createDataFolder,
@@ -16,7 +17,6 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   slideSelect,
   useLocalChatModel,
   writeNote,
@@ -158,12 +158,7 @@ async function kestrelBay(window: Page, folder: string) {
 }
 
 async function openNote(window: Page, folder: string, mindId: string) {
-  const row = sidebarFolder(window, folder).getByTestId("folder-row");
-  if ((await row.getAttribute("aria-expanded")) !== "true") await pointAndClick(window, row);
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
+  await openFromAllByKey(window, `mind:${mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
 

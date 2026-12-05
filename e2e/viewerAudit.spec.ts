@@ -242,7 +242,7 @@ for (const cfg of MATRIX) {
 
       // 4.1 from Library: open Library, focus a Document row, press Enter -> viewer focuses,
       // press ⌘W -> viewer closes and focus returns to that Library row.
-      await pointAndClick(window, window.getByTestId("open-library"));
+      await pointAndClick(window, window.getByTestId("sidebar-all"));
       const library = window.getByTestId("library");
       await expect(library).toBeVisible();
       const shortRow = library

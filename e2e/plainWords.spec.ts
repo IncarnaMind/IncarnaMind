@@ -91,7 +91,7 @@ for (const [language, width] of [
       await screenshot(window, `sidebar-empty-${language}-${width}`);
 
       const library = window.getByTestId("library-empty");
-      await pointAndClick(window, window.getByTestId("open-library"));
+      await pointAndClick(window, window.getByTestId("sidebar-all"));
       await expect(library.getByText(none, { exact: true })).toBeVisible();
       await fits(
         library,
@@ -198,7 +198,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(window.getByTestId("documents-empty")).toBeVisible();
 
       // The Library's two: the same doors, where the Library is empty too.
-      await pointAndClick(window, window.getByTestId("open-library"));
+      await pointAndClick(window, window.getByTestId("sidebar-all"));
       const library = window.getByTestId("library-empty");
       await expect(library.getByText(none, { exact: true })).toBeVisible();
       await answer({ canceled: false, filePaths: [folder] });
@@ -265,7 +265,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(row).toHaveCount(0);
 
       // The Library's empty state: both ways in, and its Add files adds the file it answers.
-      await pointAndClick(window, window.getByTestId("open-library"));
+      await pointAndClick(window, window.getByTestId("sidebar-all"));
       const library = window.getByTestId("library-empty");
       await expect(library.getByTestId("library-empty-add-files")).toHaveText(
         addFilesLabel(language),

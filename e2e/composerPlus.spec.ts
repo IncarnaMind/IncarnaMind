@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openFromAllByKey } from "./all";
 import {
   ANTHROPIC_KEY,
   acceptPlainTextKeys,
@@ -23,7 +24,6 @@ import {
   runCommand,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   sizeAssistant,
   useLocalChatModel,
 } from "./app";
@@ -373,9 +373,7 @@ test("behind a Folder wall, Add files… files the new Documents in that Folder,
     const mind = await core.createMind({ title: "Matter note", folderId: folder.id });
     return { folderId: folder.id, mindId: mind.id };
   });
-  const folderRow = sidebarFolder(window, "Matter A").getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") await folderRow.click();
-  await window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first().click();
+  await openFromAllByKey(window, `mind:${mindId}`);
   const { composer, plus, menu } = parts(window);
   await expect(composer.getByTestId("scope-chip")).toHaveAttribute("data-walled", "true");
 
@@ -421,9 +419,7 @@ for (const language of ["en", "zh-CN"] as const) {
         { name: expect.stringContaining("Charter"), groupId: null },
         { name: expect.stringContaining("Lease"), groupId: null },
       ]);
-    const folderRow = sidebarFolder(window, "Matter A").getByTestId("folder-row");
-    if ((await folderRow.getAttribute("aria-expanded")) !== "true") await folderRow.click();
-    await window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first().click();
+    await openFromAllByKey(window, `mind:${mindId}`);
     const { composer, plus, menu } = parts(window);
     await expect(composer.getByTestId("scope-chip")).toHaveAttribute("data-walled", "true");
 
@@ -475,12 +471,7 @@ async function lineIsUp(app: ElectronApplication, window: Page) {
     },
     [lease, charter],
   );
-  for (const name of ["Matter A", "Matter B"]) {
-    const row = sidebarFolder(window, name).getByTestId("folder-row");
-    if ((await row.getAttribute("aria-expanded")) !== "true") await row.click();
-  }
-  const open = (id: string) =>
-    window.locator(`[data-testid="mind-row"][data-mind-id="${id}"]`).first().click();
+  const open = (id: string) => openFromAllByKey(window, `mind:${id}`);
   await open(notes.first);
   const { composer, plus, menu } = parts(window);
   await expect(composer.getByTestId("scope-chip")).toHaveAttribute("data-walled", "true");
@@ -584,9 +575,7 @@ test("with no Note open, the walled Folder the Library shows is the Folder Add f
     const note = await core.createMind({ title: "Matter note", folderId: a });
     return { b, note: note.id };
   });
-  const folderRow = sidebarFolder(window, "Matter A").getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") await folderRow.click();
-  await window.locator(`[data-testid="mind-row"][data-mind-id="${ids.note}"]`).first().click();
+  await openFromAllByKey(window, `mind:${ids.note}`);
   await askInAssistant(window, "What is the notice?");
   // The Note closes; the conversation, filed in Matter A, stays open in the assistant.
   await window.getByTestId("mind-editor").first().click();
@@ -759,9 +748,7 @@ for (const language of ["en", "zh-CN"] as const) {
       },
       { folder: folderName, path: join(sources, "Tides.txt") },
     );
-    const folderRow = sidebarFolder(window, folderName).getByTestId("folder-row");
-    if ((await folderRow.getAttribute("aria-expanded")) !== "true") await folderRow.click();
-    await window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first().click();
+    await openFromAllByKey(window, `mind:${mindId}`);
     await sizeAssistant(window, 400);
     const chip = composer.getByTestId("scope-chip");
     await expect(chip).toHaveCount(1);
@@ -920,9 +907,7 @@ for (const language of ["en", "zh-CN"] as const) {
       },
       { folder: lockedName, path: join(sources, "Tides.txt") },
     );
-    const folderRow = sidebarFolder(window, lockedName).getByTestId("folder-row");
-    if ((await folderRow.getAttribute("aria-expanded")) !== "true") await folderRow.click();
-    await window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first().click();
+    await openFromAllByKey(window, `mind:${mindId}`);
     const { composer } = parts(window);
     await expect(composer.getByTestId("scope-chip")).toHaveAttribute("data-walled", "true");
     // A room narrower than the narrowest panel gives, as a wider system font leaves: a locked
@@ -999,9 +984,7 @@ for (const language of ["en", "zh-CN"] as const) {
       });
       return (await core.createMind({ title: "Matter note", folderId: folder.id })).id;
     });
-    const folderRow = sidebarFolder(window, "Matter A").getByTestId("folder-row");
-    if ((await folderRow.getAttribute("aria-expanded")) !== "true") await folderRow.click();
-    await window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first().click();
+    await openFromAllByKey(window, `mind:${mindId}`);
     const { composer } = parts(window);
     await expect(composer.getByTestId("scope-chip")).toHaveAttribute("data-walled", "true");
     let withHint = 0;

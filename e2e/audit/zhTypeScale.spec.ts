@@ -524,7 +524,7 @@ test("Chinese typography and scrolling panes on Note, Library, Settings, Convers
         {
           label: "Sidebar Library button",
           scaleToken: "ui",
-          locator: window.getByTestId("open-library"),
+          locator: window.getByTestId("sidebar-all"),
         },
         {
           label: "Sidebar folder row",
@@ -747,7 +747,7 @@ test("Chinese typography and scrolling panes on Note, Library, Settings, Convers
       await pointAndClick(window, sheet.getByTestId("meeting-sheet-hide"));
 
       // Screen 2 & 7: Library list scrolling (many Documents).
-      await pointAndClick(window, window.getByTestId("open-library"));
+      await pointAndClick(window, window.getByTestId("sidebar-all"));
       await expect(window.getByTestId("library-heading")).toBeVisible();
       await waitForFonts(window);
       await window.screenshot({ path: join(OUT_DIR, "02-library.png") });

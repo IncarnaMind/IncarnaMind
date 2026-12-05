@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
+import type { CoreBridge } from "../src/core/api";
 
 /*
  * All (#4169): every Document, Note, meeting and page in one list. These are the ways a spec
@@ -95,4 +96,39 @@ export async function showAllAs(window: Page, shown: "grid" | "list"): Promise<v
   const toggle = window.getByTestId("all-view-toggle");
   if ((await toggle.getAttribute("data-shown")) !== shown) await toggle.click();
   await expect(items).toHaveAttribute("data-shown", shown);
+}
+
+/** Opens an item from All by its id (`mind:…`, `document:…`, `canvas:…`), as a click on it does. */
+export async function openFromAllByKey(window: Page, key: string): Promise<void> {
+  await openAll(window);
+  const item = allItemByKey(window, key);
+  await expect(item).toBeVisible();
+  await item.getByTestId("all-open").click();
+}
+
+/** The Notes and meetings All shows now, once All is in front. */
+export async function notesInAll(window: Page): Promise<Locator> {
+  await openAll(window);
+  return allPage(window).locator(
+    '[data-testid="all-card"][data-kind="note"], [data-testid="all-card"][data-kind="meeting"], [data-testid="all-row"][data-kind="note"], [data-testid="all-row"][data-kind="meeting"]',
+  );
+}
+
+/** Opens the Note All lists first (the one last opened or changed), as a click on it does. */
+export async function openFirstNote(window: Page): Promise<void> {
+  const notes = await notesInAll(window);
+  await notes.first().getByTestId("all-open").click();
+}
+
+/** Waits until the app has this many Notes, without changing what the window shows. */
+export async function expectNoteCount(window: Page, count: number): Promise<void> {
+  await expect
+    .poll(() =>
+      window.evaluate(
+        async () =>
+          (await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listMinds())
+            .length,
+      ),
+    )
+    .toBe(count);
 }

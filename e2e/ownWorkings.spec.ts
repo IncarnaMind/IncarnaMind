@@ -130,7 +130,7 @@ test("In the Library and in Chinese: the same menu item and label, one Undo for 
   await addReportAndWorkings(window);
   await setLanguage(window, "zh-CN");
   await setWindowSize(app, window, 900, 720);
-  await window.getByTestId("open-library").click();
+  await window.getByTestId("sidebar-all").click();
   const workings = libraryRow(window, "Workings");
   const notes = libraryRow(window, "Field notes");
   await expect(workings).toBeVisible();
@@ -190,7 +190,7 @@ test("In the Library and in Chinese: the same menu item and label, one Undo for 
 test("In the Library, marking the first Document moves no column", async () => {
   const { window } = await launchApp(dataDir);
   await addReportAndWorkings(window);
-  await window.getByTestId("open-library").click();
+  await window.getByTestId("sidebar-all").click();
   const workings = libraryRow(window, "Workings");
   const report = libraryRow(window, "Annual report");
   await expect(workings).toBeVisible();
@@ -228,7 +228,7 @@ test("A long name gives way before the label, with an ellipsis, in the sidebar a
   await openDocumentMenu(sidebar);
   await pointAndClick(window, sidebar.getByTestId("document.dontCite"));
   await window.mouse.move(700, 600);
-  await window.getByTestId("open-library").click();
+  await window.getByTestId("sidebar-all").click();
   const listed = libraryRow(window, long);
   await expect(listed).toBeVisible();
 
