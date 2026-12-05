@@ -2878,7 +2878,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const watched = { check, pending: true };
       of.wholeCheck = watched;
       const unwatch = check.watch(() => {
-        if (current === of) {
+        if (current === of && of.wholeCheck === watched) {
           heard();
           tellWorking();
         }
@@ -2892,7 +2892,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         watched.pending = false;
         unwatch();
         signal.removeEventListener("abort", onAbort);
-        if (current === of) tellWorking();
+        if (current === of && of.wholeCheck === watched) tellWorking();
       });
       return check;
     };
@@ -3849,7 +3849,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               ...(call.blockIds && { blockIds: call.blockIds }),
             });
           } else if (call.changeCounts) {
-            if (scope.mindId !== mindId) {
+            if (scope.mindId === mindId) {
+              delete of.checkAtSend;
+              delete of.wholeCheck;
+            } else {
               touchNote(conversation.id, scope.mindId, call.summary, options.now());
               options.changed?.(conversation.id);
             }
