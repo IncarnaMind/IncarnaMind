@@ -8153,8 +8153,8 @@ export function createCore(adapters: CoreAdapters): Core {
       for (const turnId of turnIds) retention.release("check-result", replyTargetId(turnId));
     },
     readNamed: (pairingId, ref) => agents.readNamed(pairingId, ref),
-    noteFolderParts: (pairingId, mindId, startedVersion) =>
-      agents.noteFolderParts(pairingId, mindId, startedVersion),
+    noteFolderParts: (pairingId, mindId, startedVersion, deliveryVerified) =>
+      agents.noteFolderParts(pairingId, mindId, startedVersion, deliveryVerified),
     draftTarget: (pairingId, mindId, front, version) =>
       agents.draftTarget(pairingId, mindId, front, version),
     consented: (pairing) => hostedConsent(pairing, HOSTED_FLOW_SENDS),

@@ -708,6 +708,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const sent: string[] = [];
     const reads: { plan: string; documents: { documentId: string }[] }[] = [];
     const run = runner(async (agent, request) => {
+      request.onPartDelivery?.(true);
       const folderId = request.prompt.match(/Its Folder “Harbour” \(folderId: ([^)]+)\)/)?.[1];
       const [, parts, plan] = request.prompt.match(/in (\d+) parts with plan ([a-z0-9]+):/) ?? [];
       const count = Number(parts ?? 0);
@@ -779,6 +780,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       let aroundBytes = 0;
       const run = runner(async (agent, request) => {
         if (client === "opencode") request.onProgramVersion?.("2.4.2");
+        if (client === "codex") request.onPartDelivery?.(true);
         const whole = await agent.callTool({
           name: "read_passages",
           arguments: { documentId: "Large review", cited: true },
@@ -860,6 +862,150 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(ocParts.length).toBeGreaterThanOrEqual(2);
     expect(Math.max(...ocParts)).toBeGreaterThan(32_000);
     expect(Math.max(...ocParts)).toBeLessThanOrEqual(48_000);
+  });
+
+  // protects=on started Codex, an unverified default exec or a yielded wait path caps single-Document read_passages to DEFAULT_RESULT_BOUND (32,000 B) with a non-null next continuation and partial reading-step coverage, and onOutputTruncated latches 32,000-byte parts even if a later call reports verified delivery (#3948); fails_when=a default exec or yielded wait sends > 32,000 B with next null or records a complete reading step, or a truncated Codex conversation returns to 288,000 B
+  it("caps unverified Codex exec and yielded wait single-Document reads to 32,000 bytes with continuation and partial coverage", async () => {
+    const bigBody = Array.from(
+      { length: 220 },
+      (_, i) =>
+        `## Section ${i + 1}\n\n${"The harbour audit recorded every crossing, berth depth, tidal delay and maintenance notice across the season. ".repeat(5)}`,
+    ).join("\n\n");
+    const textOf = (res: unknown) =>
+      (res as { content: { text: string }[] }).content[0]?.text ?? "";
+
+    // 1. Yielded exec -> wait case: delivery starts verified, drops to false when exec yields to wait before read_passages runs.
+    const waitParts: { bytes: number; next: string | null }[] = [];
+    const waitRun = runner(async (agent, request) => {
+      request.onPartDelivery?.(true);
+      // Script yields to wait before the read finishes: delivery is no longer verified.
+      request.onPartDelivery?.(false);
+      const first = await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: "Large review", cited: true },
+      });
+      const firstParsed = structured<{ next: string | null }>(first);
+      waitParts.push({
+        bytes: Buffer.byteLength(textOf(first), "utf8"),
+        next: firstParsed.next,
+      });
+      // Follow continuation to verify the rest of the Document can still be read cleanly.
+      let from = firstParsed.next;
+      while (from !== null) {
+        const nextRes = await agent.callTool({
+          name: "read_passages",
+          arguments: { from, cited: true },
+        });
+        const parsed = structured<{ next: string | null }>(nextRes);
+        waitParts.push({
+          bytes: Buffer.byteLength(textOf(nextRes), "utf8"),
+          next: parsed.next,
+        });
+        from = parsed.next;
+      }
+      return { kind: "finished", reply: "Done." };
+    });
+
+    const waitEnv = await written(waitRun.adapter, { client: "codex" });
+    const [bigDoc] = await addAndProcess(waitEnv.core, [
+      await writeSourceFile(waitEnv.sources, "Large review.md", bigBody),
+    ]);
+    if (!bigDoc) throw new Error("Large review was not added.");
+    await waitEnv.core.assignDocumentGroup(bigDoc.id, waitEnv.harbourId);
+
+    const askedWait = await waitEnv.core.askInNote({
+      mindId: waitEnv.mindId,
+      words: "Read Large review",
+    });
+    if (askedWait.kind !== "started") throw new Error("Expected wait turn to start.");
+    await waitEnv.ended();
+    expect(waitParts.length).toBeGreaterThanOrEqual(2);
+    expect(waitParts[0]?.bytes ?? 0).toBeLessThanOrEqual(32_000);
+    expect(waitParts[0]?.next).not.toBeNull();
+    expect(Math.max(...waitParts.map((part) => part.bytes))).toBeLessThanOrEqual(32_000);
+    expect(waitParts.at(-1)?.next).toBeNull();
+
+    // First reading step recorded partial coverage (not complete) before the continuations finished it.
+    const waitEvent = waitEnv.turns
+      .filter((event) => event.conversationId === askedWait.conversationId && event.steps)
+      .at(-1);
+    const readSteps = (waitEvent?.steps ?? []).filter(
+      (step) =>
+        step.kind === "call" && step.tool === "read_passages" && step.documentId === bigDoc.id,
+    );
+    expect(readSteps.length).toBe(waitParts.length);
+    const firstStep = readSteps[0];
+    const lastStep = readSteps.at(-1);
+    expect(firstStep?.kind === "call" ? firstStep.part : undefined).toBeGreaterThan(0);
+    expect(firstStep?.kind === "call" ? firstStep.part : undefined).toBeLessThan(100);
+    expect(lastStep?.kind === "call" ? lastStep.part : undefined).toBeUndefined();
+
+    // 2. Default exec (never verified) and post-truncation latch (wait truncated -> stays 32,000 B even if later call sets verified).
+    const seenAfterTruncate: { bytes: number; next: string | null }[] = [];
+    let turnIndex = 0;
+    const truncRun = runner(async (agent, request) => {
+      turnIndex++;
+      if (turnIndex === 1) {
+        // Unverified default exec: read stays <= 32,000 B with continuation, then wait truncation fires.
+        const first = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: "Large review", cited: true },
+        });
+        seenAfterTruncate.push({
+          bytes: Buffer.byteLength(textOf(first), "utf8"),
+          next: structured<{ next: string | null }>(first).next,
+        });
+        request.onOutputTruncated?.();
+        // Later in the same turn, even a verified exec stays latched to 32,000 B.
+        request.onPartDelivery?.(true);
+        const after = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: "Large review", cited: true },
+        });
+        seenAfterTruncate.push({
+          bytes: Buffer.byteLength(textOf(after), "utf8"),
+          next: structured<{ next: string | null }>(after).next,
+        });
+      } else {
+        // Next turn in the same conversation also stays latched to 32,000 B.
+        request.onPartDelivery?.(true);
+        const nextTurn = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: "Large review", cited: true },
+        });
+        seenAfterTruncate.push({
+          bytes: Buffer.byteLength(textOf(nextTurn), "utf8"),
+          next: structured<{ next: string | null }>(nextTurn).next,
+        });
+      }
+      return { kind: "finished", reply: "Done." };
+    });
+
+    const truncEnv = await written(truncRun.adapter, { client: "codex" });
+    const [truncDoc] = await addAndProcess(truncEnv.core, [
+      await writeSourceFile(truncEnv.sources, "Large review.md", bigBody),
+    ]);
+    if (!truncDoc) throw new Error("Large review was not added.");
+    await truncEnv.core.assignDocumentGroup(truncDoc.id, truncEnv.harbourId);
+
+    const t1 = await truncEnv.core.askInNote({
+      mindId: truncEnv.mindId,
+      words: "Read Large review",
+    });
+    if (t1.kind !== "started") throw new Error("Expected truncation turn 1 to start.");
+    await truncEnv.ended();
+    await truncEnv.core.askInNote({
+      mindId: truncEnv.mindId,
+      conversationId: t1.conversationId,
+      words: "Read it again",
+    });
+    await truncEnv.ended(2);
+
+    expect(seenAfterTruncate).toHaveLength(3);
+    for (const read of seenAfterTruncate) {
+      expect(read.bytes).toBeLessThanOrEqual(32_000);
+      expect(read.next).not.toBeNull();
+    }
   });
 
   // protects=when OpenCode triggers onOutputTruncated on a conversation, remaining calls in that turn and later turns in that conversation drop back to 48,000-byte parts even if initialize still reports 2.4.2, while another conversation keeps 288,000-byte parts (#4043); fails_when=a truncated conversation stays on 288,000 or poisons other conversations

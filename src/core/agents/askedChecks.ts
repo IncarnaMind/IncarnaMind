@@ -118,6 +118,8 @@ export interface ConversationRun extends ConversationHears {
   tools: readonly AgentToolName[];
   /** Version reported at `initialize` when the run also set the program's output limit (#4043). */
   programVersion?(): string | null;
+  /** Whether the active delivery path is verified to carry a larger part without cutting it (#3948). */
+  partDeliveryVerified?(): boolean;
   /**
    * The Note asked from, the words selected in it, and what the User typed; and the real path of
    * the conversation's own folder, the only place a file by its path is taken from (null: none is).

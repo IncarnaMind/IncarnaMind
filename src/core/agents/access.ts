@@ -1821,10 +1821,15 @@ export interface AgentAccessDeps {
   /** The connected AI program's result-size bound (#3941); defaults to `DEFAULT_RESULT_BOUND`. */
   resultBound?(pairingId: string): ResultBound;
   /**
-   * The connected AI program's bound of a part of many Documents (#3970), else `resultBound`'s;
+   * The connected AI program's bound of a part of Documents (#3970), else `resultBound`'s;
    * `started`: IncarnaMind started the program for a Note's conversation.
    */
-  partBound?(pairingId: string, started: boolean, startedVersion?: string | null): ResultBound;
+  partBound?(
+    pairingId: string,
+    started: boolean,
+    startedVersion?: string | null,
+    deliveryVerified?: boolean,
+  ): ResultBound;
   /**
    * By pairing and handle, the plans counted for the requests the app hands over from a Note, which
    * the run's own connection reads with (#3970).
@@ -3028,6 +3033,7 @@ export function createAgentAccess(
       pairingId,
       grant?.kind === "conversation",
       grant?.kind === "conversation" ? grant.programVersion?.() : undefined,
+      grant?.kind === "conversation" ? grant.partDeliveryVerified?.() : undefined,
     ) ?? bound;
   const resultFits = (value: object) => resultFitsBound(value, bound);
   const fitWhile = <R extends object>(total: number, build: (count: number) => R) =>

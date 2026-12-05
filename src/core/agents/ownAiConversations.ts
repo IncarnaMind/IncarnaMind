@@ -246,6 +246,7 @@ export interface OwnAiConversationsOptions {
     pairingId: string,
     mindId: string,
     startedVersion?: string | null,
+    deliveryVerified?: boolean,
   ): AgentNoteFolderParts | null;
   /** Resolves a streamed `propose_changes` call's target mode and paragraph anchors (#4046). */
   draftTarget?(
@@ -264,6 +265,7 @@ export interface OwnAiConversationsOptions {
     waitForToolsListed?(signal: AbortSignal): Promise<void>;
     setProgramVersion?(version: string | null): void;
     programVersion?(): string | null;
+    setPartDelivery?(verified: boolean): void;
     end(): Promise<void>;
   };
   /** Waits until IncarnaMind's local agent socket is listening, or rejects if it can't open. */
@@ -2916,10 +2918,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         },
       };
     };
-    const promptForTurn = () => {
+    const promptForTurn = (resume: boolean) => {
       const meeting = options.liveMeeting?.(mindId) ?? null;
       const folderParts =
-        options.noteFolderParts?.(pairing.id, mindId, grant.programVersion?.()) ?? null;
+        options.noteFolderParts?.(
+          pairing.id,
+          mindId,
+          grant.programVersion?.(),
+          !resume && !fallbackPartBound.has(conversation.id),
+        ) ?? null;
       notePromptDisclosures(conversation.id, meeting, folderParts);
       return promptOf(
         options.titleOf(mindId),
@@ -2943,13 +2950,18 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               tools: "all",
               own: { ask, meanwhile },
               instructions: INSTRUCTIONS,
-              prompt: promptForTurn(),
-              buildPrompt: promptForTurn,
+              prompt: promptForTurn(resume),
+              buildPrompt: () => promptForTurn(resume),
               onProgramVersion: (reported) =>
                 grant.setProgramVersion?.(fallbackPartBound.has(conversation.id) ? null : reported),
+              onPartDelivery: (verified) =>
+                grant.setPartDelivery?.(!fallbackPartBound.has(conversation.id) && verified),
               onOutputTruncated: () => {
                 fallbackPartBound.add(conversation.id);
                 grant.setProgramVersion?.(null);
+                grant.setPartDelivery?.(false);
+                sessions.markUnknown(conversation.id);
+                (current ?? latest)?.readOf.clear();
               },
               conversation: { key: conversation.id, sessionId: sid, resume },
               ...(turn.model !== undefined && { model: turn.model }),

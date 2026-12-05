@@ -2032,6 +2032,8 @@ export interface OwnAiRunner {
     buildPrompt?(): string;
     /** Called once `initialize` reports the program's version when the run configured its output limit (#4043). */
     onProgramVersion?(version: string | null): void;
+    /** Reports whether the active tool-call delivery path is verified to carry a larger part without cutting it (#3948). */
+    onPartDelivery?(verified: boolean): void;
     /** Called if the program truncates one of IncarnaMind's own Tool results despite raised limits (#4043). */
     onOutputTruncated?(): void;
     conversation?: { key: string; sessionId: string; resume: boolean };

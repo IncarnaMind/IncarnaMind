@@ -732,6 +732,8 @@ export function createOwnAi({
         ...(request.model && { model: request.model }),
         ...(request.listModels && { listModels: true }),
         ...(request.progress && { progress: request.progress }),
+        ...(request.onPartDelivery && { onPartDelivery: request.onPartDelivery }),
+        ...(request.onOutputTruncated && { onOutputTruncated: request.onOutputTruncated }),
         resetTime: resetTimeFor,
         ...(request.started && { started: request.started }),
         signal,

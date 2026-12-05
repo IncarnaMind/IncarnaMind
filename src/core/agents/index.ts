@@ -714,8 +714,12 @@ export function createAgents(options: AgentsOptions) {
     return Number(row?.done ?? 0);
   };
 
-  const partBoundOf = (pairingId: string, started: boolean, startedVersion?: string | null) =>
-    partBoundFor(findPairing(pairingId)?.client, started, startedVersion);
+  const partBoundOf = (
+    pairingId: string,
+    started: boolean,
+    startedVersion?: string | null,
+    deliveryVerified = false,
+  ) => partBoundFor(findPairing(pairingId)?.client, started, startedVersion, deliveryVerified);
   /** One access per connection for its replies' Citations, which keeps what it read (#3677). */
   const replyCitations = new Map<string, ReturnType<typeof createAgentAccess>>();
   const accessDeps: AgentAccessDeps = {
@@ -1467,13 +1471,16 @@ export function createAgents(options: AgentsOptions) {
       waitForToolsListed(signal: AbortSignal): Promise<void>;
       setProgramVersion(version: string | null): void;
       programVersion(): string | null;
+      setPartDelivery(verified: boolean): void;
       end(): Promise<void>;
     } {
       let version: string | null = null;
+      let partDelivery = false;
       const issued = grantFor(pairingId, {
         kind: "conversation",
         tools: CONVERSATION_TOOLS,
         programVersion: () => version,
+        partDeliveryVerified: () => partDelivery,
         front,
         ...hears,
       });
@@ -1483,6 +1490,9 @@ export function createAgents(options: AgentsOptions) {
           version = reported;
         },
         programVersion: () => version,
+        setPartDelivery: (verified) => {
+          partDelivery = verified;
+        },
       };
     },
 
@@ -1566,11 +1576,12 @@ export function createAgents(options: AgentsOptions) {
       pairingId: string,
       mindId: string,
       startedVersion?: string | null,
+      deliveryVerified = false,
     ): AgentNoteFolderParts | null {
       // Counted as the run IncarnaMind starts with this request reads them.
       const started = {
         ...accessDeps,
-        partBound: (id: string) => partBoundOf(id, true, startedVersion),
+        partBound: (id: string) => partBoundOf(id, true, startedVersion, deliveryVerified),
       };
       try {
         return createAgentAccess(started, pairingId).noteFolderParts(mindId);
