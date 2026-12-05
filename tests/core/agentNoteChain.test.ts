@@ -4394,7 +4394,11 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
       ) ?? "aa";
     const dist2Bigram = (target: string) =>
       SHORT_CITE_BIGRAMS.find(
-        (b) => !takenChecks.has(b) && b[0] !== target[0] && b[1] !== target[1],
+        (b) =>
+          !takenChecks.has(b) &&
+          b[0] !== target[0] &&
+          b[1] !== target[1] &&
+          !(b[0] === target[1] && b[1] === target[0]),
       ) ?? "zz";
 
     const harbour2SubCheck = subBigram(harbour2Check);
@@ -4409,7 +4413,8 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     const typoTokenTranspose = `[cite:${transposeEnd(mintedToken)}]`;
     const typoTokenDel = `[cite:${mintedToken.slice(0, -1)}]`;
     const typoTokenIns = `[cite:${mintedToken}z]`;
-    const typoTokenDist2 = `[cite:${flipChar(mintedToken[0] ?? "a")}${flipChar(mintedToken[1] ?? "a")}${mintedToken.slice(2)}]`;
+    // Flip non-adjacent positions (0 and 2) so "ab"/"ba" prefixes cannot become a distance-1 transposition.
+    const typoTokenDist2 = `[cite:${flipChar(mintedToken[0] ?? "a")}${mintedToken[1] ?? "a"}${flipChar(mintedToken[2] ?? "a")}${mintedToken.slice(3)}]`;
     const otherPairingNearHandle = `[:9${secretNum}.1${subBigram(secret1Check)}]`;
     const otherPairingNearToken = `[cite:${subOne(secretToken)}]`;
     const outOfRangeMulti = `[:${harbourNum}.7${harbour2Dist2Check}]`;
