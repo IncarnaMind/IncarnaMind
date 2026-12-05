@@ -364,19 +364,21 @@ for (const language of ["en", "zh-CN"] as const) {
         return state.doc.textBetween(state.selection.$head.start(), state.selection.head);
       });
     await window.keyboard.press("ArrowLeft");
-    expect(await beforeCaret()).toBe(words.pair.slice(0, -1));
+    await expect.poll(beforeCaret).toBe(words.pair.slice(0, -1));
     await editor.evaluate(
       (dom, end) => (dom as unknown as { editor: Editor }).editor.commands.setTextSelection(end),
       pairEnd,
     );
     await window.keyboard.press("Backspace");
-    expect(await beforeCaret()).toBe(words.pair.slice(0, -1));
+    await expect.poll(beforeCaret).toBe(words.pair.slice(0, -1));
     await window.keyboard.type(words.pair.slice(-1));
-    expect(
-      await editor.evaluate(
-        (dom) => (dom as unknown as { editor: Editor }).editor.state.doc.child(7).textContent,
-      ),
-    ).toBe(`${words.pair} `);
+    await expect
+      .poll(() =>
+        editor.evaluate(
+          (dom) => (dom as unknown as { editor: Editor }).editor.state.doc.child(7).textContent,
+        ),
+      )
+      .toBe(`${words.pair} `);
 
     // Backspace after a hidden chip takes the full stop before it, never the Citation unseen.
     await editor.evaluate((dom, wanted) => {
