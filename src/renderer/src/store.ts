@@ -987,14 +987,10 @@ export const useAppStore = create<AppState>()((set, get) => {
     return change;
   };
 
-  /** Closes a tab, then says so with Reopen. */
   const closeTabWith = async (tab: LayoutTab) => {
     const returnFocus = returnFocusAfterTabClose(tab.id, get().layout);
     const next = await get().changeLayout({ type: "close", tabId: tab.id });
-    if (next) {
-      returnFocus(next);
-      get().showTabNotice({ kind: "closed", item: tab.item, count: 1 });
-    }
+    if (next) returnFocus(next);
   };
 
   /**
@@ -1807,18 +1803,12 @@ export const useAppStore = create<AppState>()((set, get) => {
 
     reopenTab() {
       if (!get().layout?.reopenable) return;
-      const line = useUndo.getState().line;
-      if (line?.told?.action?.testId === "tab-notice-reopen") useUndo.getState().dismiss();
       void get().changeLayout({ type: "reopen" });
     },
 
     showTabNotice(notice) {
       const says: WordsInLine = (t) => {
         switch (notice.kind) {
-          case "closed":
-            return notice.count > 1
-              ? t("tabs.notice.closedMany", { count: notice.count })
-              : t("tabs.notice.closed", { title: tabTitle(get(), notice.item, t) });
           case "pinned":
             return t("tabs.notice.pinned", { title: tabTitle(get(), notice.item, t) });
           case "noGroup":
@@ -1831,17 +1821,7 @@ export const useAppStore = create<AppState>()((set, get) => {
             return t("assistant.narrow");
         }
       };
-      useUndo.getState().tell({
-        says,
-        ...(notice.kind === "closed" && {
-          action: {
-            label: (t) => t("tabs.notice.reopen"),
-            shortcut: "tab.reopen",
-            testId: "tab-notice-reopen",
-            run: () => get().reopenTab(),
-          },
-        }),
-      });
+      useUndo.getState().tell({ says });
     },
 
     // The list follows the core's "minds.changed" event, which arrives before these calls return.

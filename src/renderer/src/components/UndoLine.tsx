@@ -241,16 +241,26 @@ function ActionButton({ action }: { action: LineAction }) {
   );
 }
 
+let expiry: { lineId: number; timer: ReturnType<typeof setTimeout> } | null = null;
+
 /**
  * A change's line goes after a few seconds, unless a newer line took its place; ⌘Z still reaches
  * it. `held`: the pointer or the focus rests on the line, so its clock doesn't run.
  */
 export function useGoesBy(lineId: number | null, held = false): void {
   useEffect(() => {
-    if (lineId === null || held) return;
+    if (lineId === null || useUndo.getState().line?.id !== lineId) return;
+    // The foot and the pill can trade places without giving the same line another ten seconds.
+    if (expiry?.lineId === lineId && !held) return;
+    if (expiry) {
+      clearTimeout(expiry.timer);
+      expiry = null;
+    }
+    if (held) return;
     const timer = setTimeout(() => {
+      expiry = null;
       if (useUndo.getState().line?.id === lineId) useUndo.getState().dismiss();
     }, UNDO_SHOWN_MS);
-    return () => clearTimeout(timer);
+    expiry = { lineId, timer };
   }, [lineId, held]);
 }
