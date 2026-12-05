@@ -2040,8 +2040,9 @@ describe("what Claude Code asks in a Note's conversation, and does with its own 
       ]);
       expect(warn).toHaveBeenCalledWith(
         expect.stringContaining("couldn't wait on the User"),
-        "The database is closing.",
+        "Error",
       );
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("The database is closing.");
     } finally {
       warn.mockRestore();
     }

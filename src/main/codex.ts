@@ -16,6 +16,7 @@ import { access, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OwnAiFailure, OwnAiProgress, OwnAiStatus } from "../core/adapters";
+import { traceError } from "../core/agents/requestTrace";
 import type { AgentLaunch } from "../core/api";
 import {
   findOnPath,
@@ -32,6 +33,7 @@ import {
 } from "./agentCommand";
 import { APP_SERVER_ARGS, appServerWriter, initializeParams } from "./codexAppServer";
 import { keptBytes, told } from "./keptBytes";
+import { traceProgram } from "./requestProgramTrace";
 
 /**
  * The only Codex the run was proven on: its catalog fields, the refusals before dispatch, nothing
@@ -785,6 +787,7 @@ export interface CodexRun {
   tools: readonly string[];
   instructions: string;
   prompt: string;
+  trace?: import("../core/agents/requestTrace").RequestTraceChannel;
   signal: AbortSignal;
   maxBytes: number;
   stallMs: number;
@@ -913,20 +916,13 @@ async function execute(
       return null;
     });
   if (child === null) return { kind: "failed", reason: "unsupported" };
+  const program = traceProgram("codex-exec", run.trace);
+  const stopStderr = program?.stderr(child);
+  program?.instructions(run.instructions);
   let begun = false;
   let reply = "";
   let notice = "";
   let toldHeard = 0;
-  // Its error stream until its turn starts, whole, so the grant can be taken out before anything is
-  // cut. Only its last line, Codex's own error, reaches the log: with RUST_LOG set in the User's
-  // shell, the rest is Codex's debug output.
-  let errors: string | undefined = "";
-  child.stderr?.setEncoding("utf8");
-  child.stderr?.on("data", (chunk: string) => {
-    if (begun || errors === undefined) return;
-    errors += chunk;
-    if (errors.length > STDERR_KEPT) errors = undefined;
-  });
   // The calls of IncarnaMind's Tools under way: the run waits on them silently.
   const calls = new Set<string>();
   const kept = keptBytes(run.maxBytes);
@@ -941,6 +937,7 @@ async function execute(
       signal: run.signal,
       kept,
       lineMaxBytes: MAX_LINE_BYTES,
+      ...(program && { unreadable: program.unreadable }),
       // What IncarnaMind keeps of a check's events (#3955): a call as it starts, and a whole
       // message's words. The rest is read and let go: what a call returned, its thinking, and the
       // turn's notices, of which only a few hundred characters stay.
@@ -950,9 +947,11 @@ async function execute(
       stallMs: run.stallMs,
       busy: () => calls.size > 0,
       begin(stdin) {
+        program?.send({ prompt: run.prompt });
         stdin.end(run.prompt);
       },
       onMessage(message) {
+        program?.receive(message);
         if (performance.now() - toldHeard >= 1_000) {
           toldHeard = performance.now();
           progress?.({ kind: "heard" });
@@ -1031,37 +1030,27 @@ async function execute(
       },
     });
   } catch (error) {
+    run.trace?.current()?.record("error", traceError(error));
     // Ended before its turn started (settings this Codex didn't take, a server that didn't start,
     // something it printed that no turn of a check shows): nothing reached the model, so the check
     // goes by its link.
     if (!begun && !run.signal.aborted && !(error instanceof StalledError)) {
       console.info(
         "Codex ended before its turn started; the check goes by its link.",
-        error instanceof Error ? error.message : "",
-        lastLine(redacted(errors ?? "", childEnv)).slice(0, MAX_LOGGED_STDERR),
+        error instanceof Error ? error.name : "unknown",
       );
       return { kind: "failed", reason: "unsupported" };
     }
     if (error instanceof OutsideError) {
-      console.warn(error.message);
+      console.warn("A sealed Codex Check showed an unexpected event.", error.reason);
       return { kind: "failed", reason: error.reason };
     }
     if (error instanceof UnreadableLineError) return { kind: "failed", reason: "unreadable" };
     throw error;
+  } finally {
+    stopStderr?.();
   }
 }
-
-/** As much of Codex's last error line as the log keeps. */
-const MAX_LOGGED_STDERR = 300;
-/** Past this much before its turn, nothing of Codex's error stream is logged. */
-const STDERR_KEPT = 1_000_000;
-
-const lastLine = (text: string) =>
-  text
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .at(-1) ?? "";
 
 /**
  * A resource operation as Codex 0.170.0 shows it: one naming a server comes under that server's
@@ -1101,9 +1090,3 @@ function listed(item: Record<string, unknown>): "ours" | "elsewhere" | "unreadab
   }
   return "ours";
 }
-
-/** `text` with every value of the server's variables, the grant among them, taken out. */
-const redacted = (text: string, env: Record<string, string>) =>
-  Object.values(env)
-    .filter((value) => value.length >= 8)
-    .reduce((kept, value) => kept.split(value).join("[hidden]"), text);

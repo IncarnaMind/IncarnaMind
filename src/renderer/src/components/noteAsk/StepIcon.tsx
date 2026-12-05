@@ -5,7 +5,6 @@ import {
   PencilLineIcon,
   ScriptIcon,
   SparkLineIcon,
-  StopLineIcon,
 } from "../icons";
 import { ProblemMark } from "../ProblemLine";
 
@@ -45,7 +44,7 @@ export function StepIcon({ kind }: { kind: StepIconKind }) {
       {kind === "failed" ? (
         <ProblemMark className="" />
       ) : kind === "stopped" ? (
-        <StopLineIcon aria-hidden="true" />
+        <span aria-hidden="true" className="note-column-step-stop" />
       ) : (
         <span aria-hidden="true" className="note-ask-dots">
           <span />

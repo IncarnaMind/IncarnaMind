@@ -6,7 +6,6 @@
  * it started. Codex keeps the conversation as a thread of its own, by the id `kept` is told.
  */
 import { realpath } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
 import type { Writable } from "node:stream";
 import {
   type OwnAiAsk,
@@ -45,6 +44,7 @@ import {
 } from "./codexAsks";
 import { createCodexDeliveryTracker } from "./codexDelivery";
 import { createCodexStepPreviews } from "./codexStepPreviews";
+import { missingThread, ownFolder } from "./codexThreads";
 import { keptBytes, told } from "./keptBytes";
 import { extractOwnAiLimit, mergeOwnAiLimit } from "./ownAiLimit";
 import {
@@ -57,6 +57,7 @@ import {
   opencodeDbOf,
   type Places,
 } from "./ownPlaces";
+import { traceProgram } from "./requestProgramTrace";
 import { shortenPlaces, withShortenedToolPaths } from "./toolOutput";
 
 /**
@@ -105,6 +106,7 @@ export interface CodexConversation {
   tools: readonly string[] | "all";
   instructions: string;
   prompt: string;
+  trace?: import("../core/agents/requestTrace").RequestTraceChannel;
   deliverPrompt?: () => string;
   /** The thread Codex keeps the conversation as, to continue; null for a new one. */
   thread: string | null;
@@ -168,6 +170,8 @@ export async function runCodexConversation(
   warm?: CodexWarmServerHandle,
 ): Promise<OwnAiEnd> {
   const { own } = run;
+  const program = traceProgram("codex", run.trace);
+  program?.instructions(run.instructions);
   const kept = keptBytes(run.maxBytes);
   const delivery = createCodexDeliveryTracker({
     server: SERVER,
@@ -212,6 +216,8 @@ export async function runCodexConversation(
     tree = wholeTree(child, closed, run.processes);
   }
 
+  const process = warm?.proc.child ?? child;
+  const stopStderr = process && program?.stderr(process);
   if (warm) warm.lastTurnGracefulStop = false;
   let rpc: ReturnType<typeof appServerWriter<OwnAiEnd>> | null = warm?.rpc ?? null;
   let threadId: string | null = null;
@@ -345,7 +351,7 @@ export async function runCodexConversation(
   /** A thread Codex couldn't resume or read: lost where Codex no longer has it. */
   const unopened = (error: unknown): OwnAiEnd => {
     if (missingThread(error, run.thread)) return { kind: "failed", reason: "lost-conversation" };
-    console.warn("Codex couldn't open a conversation's thread:", text(object(error).message));
+    run.trace?.current()?.record("error", error);
     return { kind: "failed", reason: "service" };
   };
 
@@ -499,7 +505,7 @@ export async function runCodexConversation(
           if (questions.get(id) !== waiting || waiting.signal.aborted) return;
           console.warn(
             "A question of Codex's couldn't wait on the User, so it was refused:",
-            error instanceof Error ? error.message : String(error),
+            error instanceof Error ? error.name : "unknown",
           );
           finishRefusedOurTool();
           const refused = answer("deny");
@@ -790,6 +796,7 @@ export async function runCodexConversation(
     signal: warm ? hardStop.signal : run.signal,
     kept,
     lineMaxBytes: MAX_LINE_BYTES,
+    ...(program && { unreadable: program.unreadable }),
     // What IncarnaMind keeps whole of Codex's messages (#3955): a question of Codex's while it
     // waits, a step, a call or a file's change as it starts, and a whole message's words. The
     // words as they come count where they are kept, until their message comes whole. The rest is
@@ -825,6 +832,7 @@ export async function runCodexConversation(
     begin(stdin: Writable) {
       rpc = warm ? warm.rpc : appServerWriter<OwnAiEnd>(stdin);
       const writer = rpc;
+      writer.observe(program?.send);
       const afterInit = () => {
         if (!run.listModels) {
           openThread();
@@ -857,6 +865,8 @@ export async function runCodexConversation(
       own.meanwhile?.(send);
     },
     onMessage(message: Record<string, unknown>): OwnAiEnd | undefined {
+      const clientId = text(object(object(message.params).item).clientId);
+      program?.receive(message, knownSent.has(clientId) ? clientId : undefined);
       if (performance.now() - toldHeard >= HEARD_EVERY_MS) {
         toldHeard = performance.now();
         progress?.({ kind: "heard" });
@@ -944,93 +954,12 @@ export async function runCodexConversation(
       ...turnHandlers,
     });
   } finally {
+    rpc?.observe();
+    stopStderr?.();
     clearStopGrace();
     if (warm) run.signal.removeEventListener("abort", onRunAbort);
     for (const waiting of questions.values()) waiting.abort();
     questions.clear();
     previews.finishThinking();
   }
-}
-
-/**
- * Whether Codex answered that it has no thread `id`, as Codex 0.170 words it: "no rollout found"
- * to `thread/resume` and `thread/delete`, "thread not loaded" to `thread/read`. Any other error,
- * an unknown method's (-32601) among them, says nothing of the thread.
- */
-export function missingThread(error: unknown, id: string | null): boolean {
-  const { code, message } = object(error);
-  return (
-    id !== null &&
-    code === -32600 &&
-    (message === `no rollout found for thread id ${id}` || message === `thread not loaded: ${id}`)
-  );
-}
-
-/** Whether a thread's folder, as Codex keeps it, is the conversation's own. */
-const ownFolder = (cwd: string, folders: readonly string[]) =>
-  cwd !== "" && folders.some((folder) => resolve(folder) === resolve(cwd));
-
-/**
- * Deletes the threads Codex keeps a conversation as, by their ids, through its app-server: true
- * when Codex deleted each, or had none of them. A thread Codex keeps of another folder than the
- * conversation's `folders` is never deleted: it isn't the conversation's.
- */
-export async function deleteCodexThreads(
-  path: string,
-  threads: readonly string[],
-  folders: readonly string[],
-  signal: AbortSignal,
-): Promise<boolean> {
-  if (threads.length === 0) return true;
-  const child = await processes.spawn(
-    path,
-    [...APP_SERVER_ARGS, "-c", "check_for_update_on_startup=false"],
-    { cwd: dirname(folders[0] ?? ""), processGroup: true },
-  );
-  let rpc: ReturnType<typeof appServerWriter<boolean>> | null = null;
-  let left = threads.length;
-  let all = true;
-  const settled = (deleted: boolean) => {
-    if (!deleted) all = false;
-    left--;
-    return left === 0 ? all : undefined;
-  };
-  return readJsonLines<boolean>(child, {
-    agent: "Codex",
-    signal,
-    kept: keptBytes(1024 * 1024),
-    lineMaxBytes: 8 * 1024 * 1024,
-    begin(stdin) {
-      rpc = appServerWriter<boolean>(stdin);
-      const writer = rpc;
-      writer.request("initialize", initializeParams("incarnamind"), (message) => {
-        if (message.error !== undefined) throw new Error("Codex didn't take the handshake.");
-        writer.notify("initialized");
-        for (const threadId of threads) {
-          writer.request("thread/read", { threadId }, (read) => {
-            if (read.error !== undefined) return settled(missingThread(read.error, threadId));
-            const cwd = text(object(object(read.result).thread).cwd);
-            if (!ownFolder(cwd, folders)) {
-              console.warn(
-                "A conversation's thread in Codex was of another folder, so it was kept.",
-              );
-              return settled(true);
-            }
-            writer.request("thread/delete", { threadId }, (deleted) =>
-              settled(deleted.error === undefined || missingThread(deleted.error, threadId)),
-            );
-            return undefined;
-          });
-        }
-        return undefined;
-      });
-    },
-    onMessage(message) {
-      if ("method" in message && "id" in message) {
-        rpc?.unsupported(message.id, text(message.method));
-        return undefined;
-      }
-      return rpc?.answered(message)?.value;
-    },
-  });
 }

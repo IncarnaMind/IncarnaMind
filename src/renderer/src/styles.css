@@ -4065,9 +4065,12 @@
       width: auto;
       height: 12px;
     }
-    &[data-step-icon="stopped"] > svg {
-      width: 11px;
-      height: 11px;
+    /* Drawn, as the dots are: the icon set's filled square at its 16px outweighs the words. */
+    > .note-column-step-stop {
+      width: 8px;
+      height: 8px;
+      border-radius: 1.5px;
+      background: currentColor;
     }
     /* Three dots in the icon's width. */
     > .note-ask-dots {

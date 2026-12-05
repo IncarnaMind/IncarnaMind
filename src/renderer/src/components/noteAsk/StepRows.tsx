@@ -95,8 +95,7 @@ export function commandStepParts(
   going: boolean,
   t: Translate,
 ): CommandStepParts {
-  // One cut off while it ran keeps the words it ran under: nothing says it did or didn't finish.
-  if (going || step.going || step.stopped) return { label: t("noteAsk.doing.own.command") };
+  if (going || step.going) return { label: t("noteAsk.doing.own.command") };
   const purpose = commandPurpose(step.action.description);
   if (step.by === "deny") {
     return {
@@ -126,6 +125,12 @@ export function commandStepParts(
         : t("noteColumn.command.refused"),
     };
   }
+  const marked = (label: string): CommandStepParts =>
+    step.by === undefined
+      ? { label }
+      : { label, suffix: ` · ${t(`ownAsk.by.${step.by}` as MessageKey)}` };
+  // Cut off while it ran: its mark says so, and nothing says whether it finished.
+  if (step.stopped) return marked(purpose || t("noteAsk.doing.own.command"));
   if (isFailedStep(step)) {
     return {
       label: purpose
@@ -133,11 +138,7 @@ export function commandStepParts(
         : t("noteColumn.command.failed"),
     };
   }
-  const label = purpose || t("noteColumn.command.ran");
-  if (step.by !== undefined) {
-    return { label, suffix: ` · ${t(`ownAsk.by.${step.by}` as MessageKey)}` };
-  }
-  return { label };
+  return marked(purpose || t("noteColumn.command.ran"));
 }
 
 /** Full plain localized label for a command step row (#3940). */
@@ -194,7 +195,7 @@ function CommandStepRow({
   const parts = commandStepParts(step, going, t);
   const fullLabel = parts.suffix ? `${parts.label}${parts.suffix}` : parts.label;
   const command = visible(step.action.value);
-  const preview = step.going || step.stopped ? commandPurpose(step.action.description) : "";
+  const preview = step.going ? commandPurpose(step.action.description) : "";
   const iconKind: StepIconKind = status ?? "command";
   if (command === "") {
     return (

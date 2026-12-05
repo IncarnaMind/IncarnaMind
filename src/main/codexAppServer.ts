@@ -23,12 +23,18 @@ export const appServerLine = (message: Record<string, unknown>) => `${JSON.strin
  * message that answers each; answers to its own requests; notifications.
  */
 export function appServerWriter<T>(stdin: Writable) {
+  let observe: ((message: Record<string, unknown>) => void) | undefined;
   let last = 0;
   const waiting = new Map<number, (message: Record<string, unknown>) => T | undefined>();
   const write = (message: Record<string, unknown>) => {
-    if (stdin.writable) stdin.write(appServerLine(message));
+    if (!stdin.writable) return;
+    observe?.(message);
+    stdin.write(appServerLine(message));
   };
   return {
+    observe(listener?: typeof observe) {
+      observe = listener;
+    },
     request(
       method: string,
       params: Record<string, unknown>,

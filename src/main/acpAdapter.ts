@@ -19,6 +19,7 @@ import {
   resolveOwnAiPrompt,
 } from "../core/adapters";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
+import { acpToolOutput, createAcpTitlePreviews } from "./acpStepPreviews";
 import { acpWriter } from "./acpWriter";
 import {
   MAX_LINE_BYTES,
@@ -41,8 +42,11 @@ import {
   opencodeDbOf,
   type Places,
 } from "./ownPlaces";
+import { traceProgram } from "./requestProgramTrace";
 import { createStreamedThinking } from "./streamedThinking";
-import { shortenPlaces, toolOutput, withShortenedToolPaths } from "./toolOutput";
+import { shortenPlaces, withShortenedToolPaths } from "./toolOutput";
+
+export { acpWriter } from "./acpWriter";
 
 const PROBE_MS = 15_000;
 const TOOLS_READY_MS = 10_000;
@@ -360,6 +364,7 @@ export interface AcpConversationRun {
   scratchRoot?: string;
   instructions: string;
   prompt: string;
+  trace?: import("../core/agents/requestTrace").RequestTraceChannel;
   deliverPrompt?: () => string;
   /** Optional deferred prompt builder invoked after `initialize` reports the program's version (#4043). */
   buildPrompt?(): string;
@@ -471,6 +476,7 @@ export interface AcpSealedCheckRun {
   tools: readonly string[];
   instructions: string;
   prompt: string;
+  trace?: import("../core/agents/requestTrace").RequestTraceChannel;
   /** Parent folder for any per-run scratch directory (`tmpdir()` by default). */
   scratchRoot?: string;
   /** Optional wait for our grant server's initial `tools/list`. */
@@ -566,6 +572,10 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
   warm?: AcpWarmServerHandle,
 ): Promise<OwnAiEnd> {
   const { agent, asks, serverName } = program;
+  const recording = traceProgram("acp", run.trace);
+  recording?.instructions(run.instructions);
+  let stopStderr: (() => void) | undefined;
+  let clearRpcTrace: (() => void) | undefined;
   if (warm) warm.lastTurnGracefulStop = false;
   const failureOf = program.classifyError ?? defaultAcpFailure;
   const isMissing = program.isMissingSession ?? missingAcpSession;
@@ -700,6 +710,8 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       tree = wholeTree(child, closed, run.processes);
     }
 
+    const process = warm?.proc.child ?? child;
+    if (process) stopStderr = recording?.stderr(process);
     let rpc: ReturnType<typeof acpWriter<OwnAiEnd>> | null = warm?.rpc ?? null;
     let loadingSession = false;
     let version = warm?.agentVersion || run.version || "";
@@ -738,7 +750,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     const toldDirectStart = new Set<string>();
     const toldDirectInput = new Set<string>();
     const announcedDirect = new Map<string, string>();
-    const previewed = new Map<string, NoteAction>();
+    const previews = createAcpTitlePreviews(publish);
     const helpers = program.background
       ? program.background.create({
           ...(run.settleMs !== undefined && { settleMs: run.settleMs }),
@@ -826,7 +838,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       toldDirectStart.clear();
       toldDirectInput.clear();
       announcedDirect.clear();
-      previewed.clear();
+      previews.clear();
       finishThought();
       if (takenId !== null) progress?.({ kind: "taken", id: takenId });
       rpc.request(
@@ -1089,7 +1101,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           : { sessionId: openedId, configId: modelConfigId ?? "model", value: wanted };
         rpc.request(setMethod, setParams, (changed) => {
           if (changed.error !== undefined) {
-            console.warn(`${agent} refused model selection:`, text(object(changed.error).message));
+            console.warn(`${agent} refused model selection.`);
             return { kind: "failed", reason: failureOf(changed.error) };
           }
           const changedResult = object(changed.result);
@@ -1120,7 +1132,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         if (run.session !== null && isMissing(message.error)) {
           return { kind: "failed", reason: "lost-conversation" };
         }
-        console.warn(`${agent} couldn't open a session:`, text(object(message.error).message));
+        console.warn(`${agent} couldn't open a session.`);
         return { kind: "failed", reason: failureOf(message.error) };
       }
       const result = object(message.result);
@@ -1271,15 +1283,9 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         if (!isChild) finishThought();
         const startedDirect = announcedDirect.get(callId) ?? null;
         const directTool = asks.directOurTool(merged, serverName) ?? startedDirect;
-        const preview = previewed.get(callId);
-        previewed.delete(callId);
+        const finishPreview = previews.ended(callId);
         const onlyOurServer = directTool !== null || asks.isOnlyOurServer(merged, serverName);
-        const rawOutput = object(merged.rawOutput);
-        const output = onlyOurServer
-          ? ""
-          : toolOutput(merged.content) ||
-            toolOutput(merged.rawOutput) ||
-            toolOutput([{ text: rawOutput.stdout }, { text: rawOutput.stderr }]);
+        const output = onlyOurServer ? "" : acpToolOutput(merged);
         const reportDone = (name: string) => {
           progress?.({
             kind: "tool",
@@ -1332,16 +1338,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
               ...(conversationOnly && { conversationOnly: true as const }),
             });
           } else {
-            if (preview) {
-              publish?.({
-                kind: "own",
-                id: callId,
-                action: preview,
-                state: status === "completed" ? "done" : "failed",
-                preview: true,
-                ...(output && { output }),
-              });
-            }
+            finishPreview(status === "completed" ? "done" : "failed", output);
             progress?.({ kind: "outside" });
           }
         }
@@ -1383,12 +1380,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       if (asks.isOnlyOurServer(merged, serverName)) return;
       if (ownSteps.has(callId)) return;
       if (!hasDetails) {
-        const title = text(merged.title);
-        if (title !== "" && !previewed.has(callId)) {
-          const action = { kind: "other" as const, value: title };
-          previewed.set(callId, action);
-          publish?.({ kind: "own", id: callId, action, state: "going", preview: true });
-        }
+        previews.started(callId, text(merged.title));
         return;
       }
       const action = asks.actionOfTool(merged, places, steering, serverName);
@@ -1624,7 +1616,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             };
         writer.request(setMethod, setParams, (changed) => {
           if (changed.error !== undefined) {
-            console.warn(`${agent} refused model selection:`, text(object(changed.error).message));
+            console.warn(`${agent} refused model selection.`);
             return { kind: "failed", reason: failureOf(changed.error) };
           }
           const changedResult = object(changed.result);
@@ -1727,6 +1719,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       signal: turnSignal,
       kept,
       lineMaxBytes: MAX_LINE_BYTES,
+      ...(recording && { unreadable: recording.unreadable }),
       // IncarnaMind keeps none of the agent's messages whole (#3955). A question counts while it
       // waits on the User (`asking`), each call's record while it is kept (`keepCall`), a helper's
       // call too, each call of IncarnaMind's server as its step, each helper's id, and the steps and
@@ -1743,6 +1736,8 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       },
       begin(stdin: Writable) {
         rpc = warm ? warm.rpc : acpWriter<OwnAiEnd>(stdin);
+        rpc.observe(recording?.send);
+        clearRpcTrace = rpc.observe;
         const writer = rpc;
         if (warm?.initialized) {
           startSessionOnServer(writer);
@@ -1809,6 +1804,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         own.meanwhile?.(send);
       },
       onMessage(message: Record<string, unknown>): OwnAiEnd | undefined {
+        recording?.receive(message);
         if (performance.now() - toldHeard >= HEARD_EVERY_MS) {
           toldHeard = performance.now();
           progress?.({ kind: "heard" });
@@ -1909,6 +1905,8 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       throw error;
     });
   } finally {
+    clearRpcTrace?.();
+    stopStderr?.();
     disposeHelpers?.();
     lifecycle.abort();
     for (const waiting of questions.values()) waiting.abort();
@@ -1992,6 +1990,9 @@ export async function runAcpSealedCheck(
   run: AcpSealedCheckRun,
 ): Promise<OwnAiEnd> {
   const { agent, asks, serverName } = program;
+  const recording = traceProgram("acp", run.trace);
+  recording?.instructions(run.instructions);
+  let stopStderr: (() => void) | undefined;
   const failureOf = program.classifyError ?? defaultAcpFailure;
   const isMissing = program.isMissingSession ?? missingAcpSession;
   const kept = keptBytes(run.maxBytes);
@@ -2024,6 +2025,7 @@ export async function runAcpSealedCheck(
       replaceEnv: prepared.replaceEnv ?? true,
       processGroup: true,
     });
+    stopStderr = recording?.stderr(child);
     const closed = new Promise((resolve) =>
       child.once("close", (code, sig) => {
         childGone.abort();
@@ -2242,6 +2244,7 @@ export async function runAcpSealedCheck(
       end: cancelAndEnd,
       kept,
       lineMaxBytes: MAX_LINE_BYTES,
+      ...(recording && { unreadable: recording.unreadable }),
       counted: () => false,
       stallMs: run.stallMs,
       busy: () => {
@@ -2251,6 +2254,7 @@ export async function runAcpSealedCheck(
       },
       begin(stdin: Writable) {
         rpc = acpWriter<OwnAiEnd>(stdin);
+        rpc.observe(recording?.send);
         const writer = rpc;
         writer.request(
           "initialize",
@@ -2293,6 +2297,7 @@ export async function runAcpSealedCheck(
         );
       },
       onMessage(message) {
+        recording?.receive(message);
         if (performance.now() - toldHeard >= HEARD_EVERY_MS) {
           toldHeard = performance.now();
           progress?.({ kind: "heard" });
@@ -2314,6 +2319,7 @@ export async function runAcpSealedCheck(
       throw error;
     });
   } finally {
+    stopStderr?.();
     if (deleteTimer !== null) clearTimeout(deleteTimer);
     lifecycle.abort();
     if (

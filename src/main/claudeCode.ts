@@ -12,9 +12,11 @@ import { join } from "node:path";
 import type { Writable } from "node:stream";
 import { type OwnAiPrompt, resolveOwnAiPrompt } from "../core/adapters";
 import { MAX_LINE_BYTES, object, processes, readJsonLines, wholeTree } from "./agentCommand";
+import { backgroundWork } from "./claudeBackgroundWork";
 import { STEERING_HOOK, STEERING_HOOKS, steeringAnswer } from "./claudeCodeAsks";
-import { entryBytes, type KeptBytes } from "./keptBytes";
+import type { KeptBytes } from "./keptBytes";
 import type { Places } from "./ownPlaces";
+import { claudeWriter, traceProgram } from "./requestProgramTrace";
 
 export interface ClaudeCodeTurn {
   /** The command: `claude`, unless a test build gives another. */
@@ -25,6 +27,7 @@ export interface ClaudeCodeTurn {
   scratch: string;
   systemPrompt: string;
   prompt: string;
+  trace?: import("../core/agents/requestTrace").RequestTraceChannel;
   deliverPrompt?: () => string;
   signal: AbortSignal;
   /** What IncarnaMind keeps of the turn (`keptOfClaudeCode`, and the pieces counted where kept); past its most, it is stopped. */
@@ -212,7 +215,16 @@ export async function runClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<Record<st
     env: claudeCodeEnvOf(turn),
     processGroup: true,
   });
-  return turn.own ? readOwnTurn(child, turn, turn.own) : readTurn(child, turn);
+  const program = traceProgram("claude", turn.trace);
+  const stopStderr = program?.stderr(child);
+  program?.instructions(turn.systemPrompt);
+  try {
+    return await (turn.own
+      ? readOwnTurn(child, turn, turn.own, program)
+      : readTurn(child, turn, program));
+  } finally {
+    stopStderr?.();
+  }
 }
 
 /**
@@ -239,7 +251,12 @@ export const keptOfClaudeCode = (message: Record<string, unknown>): boolean => {
   );
 };
 
-function readTurn(child: ChildProcess, turn: ClaudeCodeTurn) {
+function readTurn(
+  child: ChildProcess,
+  turn: ClaudeCodeTurn,
+  program: ReturnType<typeof traceProgram>,
+) {
+  const write = claudeWriter(program);
   const { signal } = turn;
   let sent = false;
   let models: Record<string, unknown> | null = null;
@@ -253,21 +270,26 @@ function readTurn(child: ChildProcess, turn: ClaudeCodeTurn) {
     signal,
     kept: turn.kept,
     lineMaxBytes: turn.partial ? MAX_LINE_BYTES : turn.kept.max,
+    ...(program && { unreadable: program.unreadable }),
     counted: keptOfClaudeCode,
     ...(turn.stallMs !== undefined && { stallMs: turn.stallMs }),
     ...(turn.progressed && { progressed: turn.progressed }),
     ...(turn.busy && { busy: turn.busy }),
     begin(stdin) {
-      stdin.write(
-        `${JSON.stringify({ type: "control_request", request_id: "settings", request: { subtype: "get_settings" } })}\n`,
-      );
-      if (turn.onModels) {
-        stdin.write(
-          `${JSON.stringify({ type: "control_request", request_id: "models", request: { subtype: "initialize" } })}\n`,
-        );
-      }
+      write(stdin, {
+        type: "control_request",
+        request_id: "settings",
+        request: { subtype: "get_settings" },
+      });
+      if (turn.onModels)
+        write(stdin, {
+          type: "control_request",
+          request_id: "models",
+          request: { subtype: "initialize" },
+        });
     },
     onMessage(msg, stdin) {
+      program?.receive(msg);
       if (msg.type === "control_response" && object(msg.response).request_id === "models") {
         models = object(object(msg.response).response);
         hearModels();
@@ -292,9 +314,8 @@ function readTurn(child: ChildProcess, turn: ClaudeCodeTurn) {
           throw new ClaudeCodeIsolationError();
         signal.throwIfAborted();
         sent = true;
-        stdin.end(
-          `${JSON.stringify({ type: "user", message: { role: "user", content: turn.prompt } })}\n`,
-        );
+        write(stdin, { type: "user", message: { role: "user", content: turn.prompt } });
+        stdin.end();
         hearModels();
         return undefined;
       }
@@ -307,10 +328,6 @@ function readTurn(child: ChildProcess, turn: ClaudeCodeTurn) {
     },
   });
 }
-
-const write = (stdin: Writable, message: Record<string, unknown>) => {
-  if (stdin.writable) stdin.write(`${JSON.stringify(message)}\n`);
-};
 
 /** Claude Code didn't take the `initialize` that registers IncarnaMind's hook: nothing was sent. */
 export class ClaudeCodeHookError extends Error {
@@ -343,78 +360,6 @@ export const claudeUserMessage = (content: string) => ({
 });
 
 /**
- * What Claude Code 2.1.332 says of the work it puts in the background (#3897): `task_started` with
- * `is_backgrounded` for a helper agent or a command it started so, `background_tasks_changed` with
- * every task running now, and `task_notification` once one has ended. It answers an ended task's
- * result in a turn of its own in the same process, begun by `system/init`, or in the turn going,
- * where it comes in as a replayed message; either way with that task's run as the `origin`. A task
- * it stopped itself is never answered. Two tasks that end together are both told before it takes
- * either up: it answers the first with an empty result, then both in one turn, named for the second.
- */
-export function backgroundWork(kept: KeptBytes) {
-  const running = new Set<string>();
-  const started = new Set<string>();
-  // Each ended task's run not yet answered, and those brought into the turn going.
-  const unanswered = new Set<string>();
-  let replayed = new Set<string>();
-  // Kept from messages that don't count whole: each id counts as it is kept (#3955).
-  const keep = (into: Set<string>, id: string) => {
-    if (into.has(id)) return;
-    into.add(id);
-    kept.add(id);
-  };
-  const runOf = (origin: Record<string, unknown>) =>
-    origin.kind === "task-notification" && typeof origin.runId === "string" ? origin.runId : null;
-  return {
-    hear(msg: Record<string, unknown>) {
-      if (msg.type !== "system") return;
-      if (msg.subtype === "background_tasks_changed" && Array.isArray(msg.tasks)) {
-        running.clear();
-        let bytes = 0;
-        for (const task of msg.tasks.map(object)) {
-          if (typeof task.task_id !== "string" || running.has(task.task_id)) continue;
-          running.add(task.task_id);
-          bytes += entryBytes(task.task_id);
-        }
-        kept.hold("background tasks", bytes);
-      } else if (
-        msg.subtype === "task_started" &&
-        msg.is_backgrounded === true &&
-        msg.owned_by_subagent !== true &&
-        typeof msg.task_id === "string"
-      ) {
-        keep(started, msg.task_id);
-      } else if (
-        msg.subtype === "task_notification" &&
-        typeof msg.task_id === "string" &&
-        started.has(msg.task_id) &&
-        typeof msg.run_id === "string" &&
-        msg.status !== "stopped"
-      ) {
-        keep(unanswered, msg.run_id);
-      } else if (msg.subtype === "init") {
-        replayed = new Set();
-      }
-    },
-    /** A replayed message that brings an ended task's result into the turn going. */
-    taken(origin: Record<string, unknown>) {
-      const run = runOf(origin);
-      if (run !== null) keep(replayed, run);
-    },
-    /** A result answers the run it names, and those brought into its turn. */
-    answered(origin: Record<string, unknown>) {
-      const run = runOf(origin);
-      if (run !== null) unanswered.delete(run);
-      for (const each of replayed) unanswered.delete(each);
-      replayed = new Set();
-    },
-    running: () => running.size > 0,
-    /** Whether a result is still to come for what it started: one runs, or one ended unanswered. */
-    goesOn: () => running.size > 0 || unanswered.size > 0,
-  };
-}
-
-/**
  * A turn with Claude Code's own abilities (#3653): its `initialize`, which registers IncarnaMind's
  * hook, goes first, and the prompt only once Claude Code has taken it; the input stays open until
  * the result, since each permission question is answered there. A question of another kind than a
@@ -428,7 +373,9 @@ function readOwnTurn(
   child: ChildProcess,
   turn: ClaudeCodeTurn,
   own: NonNullable<ClaudeCodeTurn["own"]>,
+  program: ReturnType<typeof traceProgram>,
 ) {
+  const write = claudeWriter(program);
   const closed = new Promise((resolve) => child.once("close", resolve));
   const tree = wholeTree(child, closed, own.processes);
   let prompted = false;
@@ -443,7 +390,7 @@ function readOwnTurn(
       held.push({ id, prompt });
       return;
     }
-    write(input, claudeUserMessage(resolveOwnAiPrompt(prompt)));
+    write(input, claudeUserMessage(resolveOwnAiPrompt(prompt)), id);
     untaken.push(id);
   };
   // Nothing goes before Claude Code takes the hook, so a wait on it ends well before the stall.
@@ -487,6 +434,7 @@ function readOwnTurn(
     end: tree.end,
     kept: turn.kept,
     lineMaxBytes: turn.partial ? MAX_LINE_BYTES : turn.kept.max,
+    ...(program && { unreadable: program.unreadable }),
     counted: keptOfClaudeCode,
     startsRequest: (msg) =>
       msg.type === "user" &&
@@ -508,6 +456,15 @@ function readOwnTurn(
       own.meanwhile?.(send);
     },
     onMessage(msg, stdin) {
+      program?.receive(
+        msg,
+        msg.type === "user" &&
+          msg.isReplay === true &&
+          promptTaken &&
+          object(msg.origin).kind !== "task-notification"
+          ? untaken[0]
+          : undefined,
+      );
       if (msg.type === "control_response") {
         const control = object(msg.response);
         if (control.request_id === "models" && !prompted) {

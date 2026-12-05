@@ -641,6 +641,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       {
         kind: "own",
         action: { kind: "command", value: "sleep 60 && ./count.sh", description: "Count them" },
+        by: "once",
         stopped: true,
       },
       { kind: "own", action: { kind: "command", value: "rm late.md" }, by: "stopped" },
@@ -689,7 +690,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       { mark: "read", said: null, words: `Read ${path}`, opens: false },
       { mark: "read", said: null, words: "Read ~/tides.txt", opens: true },
       { mark: "stopped", said: "Stopped", words: "Reading ~/ferry.txt", opens: false },
-      { mark: "stopped", said: "Stopped", words: "Running a commandCount them", opens: true },
+      { mark: "stopped", said: "Stopped", words: "Count them · allowed once", opens: true },
       {
         mark: "stopped",
         said: "Stopped",

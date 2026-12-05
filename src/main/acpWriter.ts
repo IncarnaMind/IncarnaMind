@@ -2,12 +2,18 @@ import type { Writable } from "node:stream";
 
 /** Strict JSON-RPC 2.0 writer for ACP over newline-delimited stdio. */
 export function acpWriter<T>(stdin: Writable) {
+  let observe: ((message: Record<string, unknown>) => void) | undefined;
   let last = 0;
   const waiting = new Map<number, (message: Record<string, unknown>) => T | undefined>();
   const write = (message: Record<string, unknown>) => {
-    if (stdin.writable) stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+    if (!stdin.writable) return;
+    observe?.(message);
+    stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
   };
   return {
+    observe(listener?: typeof observe) {
+      observe = listener;
+    },
     request(
       method: string,
       params: Record<string, unknown>,
