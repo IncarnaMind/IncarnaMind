@@ -468,7 +468,7 @@ test("the words and Send have a row of their own in the Note's input, the Note, 
   }
 });
 
-test("when only built-in examples are in the Library, sidebar keeps its count and the AI receives examplesNote without lending them, in English and Chinese (#3918)", async () => {
+test("with only built-in examples, the sidebar count is 0 and the AI receives examplesNote with zero visible Documents and Passages in English and Chinese (#3918)", async () => {
   test.setTimeout(90_000);
   const { app, window } = await launchApp(dataDir, {
     home,
@@ -502,9 +502,7 @@ test("when only built-in examples are in the Library, sidebar keeps its count an
         window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
       );
       await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
-      await expect(window.getByTestId("library-row-count")).toHaveText(/[1-9]/, {
-        timeout: 15_000,
-      });
+      await expect(window.getByTestId("library-row-count")).toHaveText("0");
       const group = window.locator('[data-testid="tab-group"][data-focused]');
       await nextRun("examples-check");
       await pointAndClick(window, group.getByTestId("note-ask-input"));
