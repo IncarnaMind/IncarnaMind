@@ -263,7 +263,6 @@ export async function readCodexUserProvider(
             const providers = object(config.model_providers);
             const key = modelProvider ?? "openai";
             const provider = parseProviderSpec(providers[key]);
-            if (model === null && modelProvider === null && provider === null) return null;
             return { model, modelProvider, provider };
           });
           return undefined;
@@ -741,6 +740,10 @@ export async function runCodex(run: CodexRun): Promise<CodexEnd> {
       processes.environment(),
     ]);
     run.signal.throwIfAborted();
+    if (userProvider === null) {
+      console.info("Could not read Codex provider configuration; the check goes by its link.");
+      return { kind: "failed", reason: "unsupported" };
+    }
     const customProvider = isCustomProviderConfigured(userProvider, environment);
     const providerOverrides = providerOverridesOf(userProvider);
     const defaults = await writeCatalog(models, folder, userProvider, customProvider);

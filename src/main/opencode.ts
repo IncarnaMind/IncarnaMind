@@ -274,10 +274,10 @@ export function parseOpenCodeConfigServers(stdout: string): string[] | null {
   if (!Array.isArray(parsed)) return null;
   const names = new Set<string>();
   for (const raw of parsed) {
-    if (!isPlainObject(raw)) return null;
-    if (isPlainObject(raw.info)) {
-      for (const name of mcpServerNamesFrom(raw.info.mcp)) names.add(name);
-    }
+    if (!isPlainObject(raw) || typeof raw.type !== "string") return null;
+    if (raw.type === "directory") continue;
+    if (raw.type !== "document" || !isPlainObject(raw.info)) return null;
+    for (const name of mcpServerNamesFrom(raw.info.mcp)) names.add(name);
   }
   return [...names];
 }
@@ -548,7 +548,7 @@ export async function opencodeStatus(
     console.info(
       `OpenCode ${version.found ?? "(no version)"} runs no conversation here (needs ${LOWEST_OPENCODE} or later).`,
     );
-    if (version.found !== undefined) {
+    if (version.found !== undefined && older(version.found, LOWEST_OPENCODE)) {
       return { status: { kind: "too-old", found: version.found, lowest: LOWEST_OPENCODE } };
     }
     return { status: { kind: "unsupported" } };

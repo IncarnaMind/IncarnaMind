@@ -507,6 +507,8 @@ export interface AcpSealedCheckRun {
   stallMs: number;
   stepMs?: number;
   processes?: string;
+  /** Called if an ephemeral check session could not be deleted so the host can retry later. */
+  onUndeletedSession?(sessionId: string): Promise<void>;
 }
 
 export type AcpPreparedSealedCheck =
@@ -535,6 +537,7 @@ export interface AcpSealedCheckProgram {
     "mergeToolCall" | "directOurTool" | "isDirectOurServer" | "allowOnce" | "refusal"
   >;
   classifyError?(error: unknown): OwnAiFailure;
+  isMissingSession?(error: unknown): boolean;
   prepareCheck(
     run: AcpSealedCheckRun,
     environment: Readonly<Record<string, string | undefined>>,
@@ -1601,6 +1604,7 @@ export async function runAcpSealedCheck(
 ): Promise<OwnAiEnd> {
   const { agent, asks, serverName } = program;
   const failureOf = program.classifyError ?? defaultAcpFailure;
+  const isMissing = program.isMissingSession ?? missingAcpSession;
   const kept = keptBytes(run.maxBytes);
   const progress = run.progress && told(kept, run.progress);
   const environment = await processes.environment();
@@ -1821,9 +1825,9 @@ export async function runAcpSealedCheck(
               if (deletingSession) failAsync(result);
             }, DELETE_ON_FAIL_MS);
             deleteTimer.unref?.();
-            rpc.request("session/delete", { sessionId: openedId }, () => {
+            rpc.request("session/delete", { sessionId: openedId }, (del) => {
               deletingSession = false;
-              sessionDeleted = true;
+              if (del.error === undefined || isMissing(del.error)) sessionDeleted = true;
               if (deleteTimer !== null) {
                 clearTimeout(deleteTimer);
                 deleteTimer = null;
@@ -1922,7 +1926,7 @@ export async function runAcpSealedCheck(
       !sessionDeleted &&
       program.deleteSessions
     ) {
-      await program
+      const deleted = await program
         .deleteSessions(
           run.path,
           [sessionId],
@@ -1930,7 +1934,12 @@ export async function runAcpSealedCheck(
           AbortSignal.timeout(DELETE_ON_FAIL_MS),
           run.processes,
         )
-        .catch(() => undefined);
+        .catch(() => false);
+      if (!deleted) {
+        await run.onUndeletedSession?.(sessionId).catch((error: unknown) => {
+          console.warn(`Could not keep undeleted ${agent} check session for later sweep:`, error);
+        });
+      }
     }
     await prepared.cleanup?.();
   }

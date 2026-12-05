@@ -1162,6 +1162,10 @@ export function createOwnAi({
         stallMs,
         ...(acpStepMs !== undefined && { stepMs: acpStepMs }),
         ...(noted && { processes: noted }),
+        ...(agent === "OpenCode" &&
+          keptIn !== undefined && {
+            onUndeletedSession: (id: string) => keepOpenCodeSession(randomUUID(), id),
+          }),
       });
     } catch (error) {
       if (request.signal.aborted) throw error;

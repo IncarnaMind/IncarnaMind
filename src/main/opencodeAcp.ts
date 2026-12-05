@@ -461,6 +461,7 @@ export const OPENCODE_SEALED_CHECK_PROGRAM: AcpSealedCheckProgram = {
   serverName: SERVER,
   asks: OPENCODE_ACP_PROGRAM.asks,
   classifyError: classifyOpenCodeError,
+  isMissingSession: isMissingOpenCodeSession,
   prepareCheck: prepareOpenCodeSealedCheck,
   deleteSessions: deleteOpenCodeSessions,
 };

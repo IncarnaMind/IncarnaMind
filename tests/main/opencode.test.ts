@@ -689,6 +689,8 @@ describe("OpenCode version and ACP capability guard", () => {
     ).toEqual(["github", "slack"]);
     expect(parseOpenCodeConfigServers("not json")).toBeNull();
     expect(parseOpenCodeConfigServers("{}")).toBeNull();
+    expect(parseOpenCodeConfigServers(JSON.stringify([{ unknown: true }]))).toBeNull();
+    expect(parseOpenCodeConfigServers(JSON.stringify([{ type: "document" }]))).toBeNull();
 
     const checkTools = ["check_mind_yourself", "report_check", "search"];
     const merged = mergeOpenCodeSealedCheckConfig(
