@@ -6,6 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vi
 import type { Document, Meeting, Mind, NoteTurn, WindowLayout } from "../../src/core/api";
 import type { AppState } from "../../src/renderer/src/store";
 import { translate } from "../../src/shared/i18n";
+import type { PermissionGuideState } from "../../src/shared/permissionGuide";
 
 const actions = vi.hoisted(() => ({
   changeLayout: vi.fn(),
@@ -20,6 +21,8 @@ const actions = vi.hoisted(() => ({
   language: "en" as "en" | "zh-CN",
   /** The core's answers a test sets, by method; any other method answers an empty list. */
   core: {} as Record<string, (...args: unknown[]) => unknown>,
+  /** The permission guide's state the main process tells the window, if any. */
+  guide: null as PermissionGuideState | null,
 }));
 
 vi.mock("../../src/renderer/src/store", async () => {
@@ -87,7 +90,18 @@ vi.mock("../../src/renderer/src/core", () => ({
         name === "on" ? () => () => undefined : (actions.core[String(name)] ?? (async () => [])),
     },
   ),
-  files: new Proxy({}, { get: () => () => () => undefined }),
+  files: new Proxy(
+    {},
+    {
+      get: (_target, name) =>
+        name === "onPermissionGuide"
+          ? (listener: (state: PermissionGuideState | null) => void) => {
+              listener(actions.guide);
+              return () => undefined;
+            }
+          : () => () => undefined,
+    },
+  ),
 }));
 vi.mock("../../src/renderer/src/i18n", () => ({
   useT: () => translate.bind(null, actions.language),
@@ -310,6 +324,7 @@ beforeAll(async () => {
 beforeEach(() => {
   vi.clearAllMocks();
   actions.language = "en";
+  actions.guide = null;
   response = "ready";
   served = FIRST_LINE;
   requests.length = 0;
@@ -1126,36 +1141,122 @@ describe("the meeting's control and sheet after #3762's review", () => {
   });
 
   test.each([
-    [
-      "en",
-      "soniox",
-      "Transcribing with Soniox. The Transcript opens here. Tell everyone you’re recording.",
-    ],
-    ["zh-CN", "soniox", "正在用 Soniox 转写。转写稿在这里打开。告诉所有人你正在录音。"],
-    ["zh-CN", "qwen", "正在用通义千问转写。转写稿在这里打开。告诉所有人你正在录音。"],
-    [
-      "en",
-      null,
-      "Transcribing on this computer. The Transcript opens here. Tell everyone you’re recording.",
-    ],
+    ["en", 2_000, "recording", "Tell everyone you’re recording."],
+    ["en", 60_000, "recording", "Microphone and computer sound"],
+    ["en", 60_000, "denied", null],
+    ["en", 60_000, "off", "Microphone only"],
+    ["zh-CN", 2_000, "recording", "告诉所有人你正在录音。"],
+    ["zh-CN", 60_000, "recording", "麦克风和电脑声音"],
+    ["zh-CN", 60_000, "off", "仅麦克风"],
   ] as const)(
-    "the first tip names the way it transcribes and says to tell everyone (%s, %s)",
-    async (language, cloud, said) => {
+    "while it records, one quiet line says to tell everyone, then what it captures (%s, %d ms, computer sound %s)",
+    async (language, recordedMs, system, said) => {
       actions.language = language;
       useMeetings.setState({
         meetings: [
           meetingOf({
-            id: `tip-${language}-${cloud}`,
+            id: `capture-${language}-${recordedMs}-${system}`,
             status: "recording",
-            transcript: { documentId: "transcript", lines: 1, state: "live", partials: [], cloud },
+            recordedMs,
+            recordingSince: null,
+            sources: { microphone: "recording", system },
+            transcript: { documentId: "transcript", lines: 1, state: "live", partials: [] },
           } as unknown as Partial<Meeting>),
         ],
       });
       await show();
-      expect(find("meeting-foot-tip").textContent).toBe(said);
-      await click("meeting-foot-tip-close");
+      const over = document.querySelector(".meeting-foot-over");
+      const lines = over?.querySelectorAll('[role="status"], [role="alert"]') ?? [];
+      if (said === null) {
+        // The computer's sound denied: its own line stands over the control, and no other.
+        expect(document.querySelector('[data-testid="meeting-capture-line"]')).toBeNull();
+        expect(find("meeting-line-system").textContent).toContain(
+          translate(language, "meetings.line.systemDenied"),
+        );
+      } else {
+        expect(find("meeting-capture-line").textContent).toBe(said);
+      }
+      expect(lines).toHaveLength(1);
+      expect(document.querySelector('[data-testid="meeting-foot-tip"]')).toBeNull();
     },
   );
+
+  const recording = (overrides: Partial<Meeting>) =>
+    useMeetings.setState({
+      meetings: [
+        meetingOf({
+          status: "recording",
+          recordingSince: null,
+          transcript: { documentId: "transcript", lines: 1, state: "live", partials: [] },
+          ...overrides,
+        } as Partial<Meeting>),
+      ],
+    });
+  const over = () => document.querySelector(".meeting-foot-over") as HTMLElement;
+
+  test.each([
+    ["microphone", "denied", "recording", "waiting"],
+    ["system", "recording", "denied", "granted"],
+  ] as const)(
+    "after Open System Settings for the %s, the guide's steps stay over the control beside its problem",
+    async (source, microphone, system, status) => {
+      actions.guide = { source, placement: "inline", status };
+      recording({ sources: { microphone, system } });
+      await show();
+      const guide = find("meeting-line-guide", over());
+      expect(guide.textContent).toContain(
+        status === "granted"
+          ? translate("en", `meetings.guide.done.${source}`)
+          : translate("en", "meetings.guide.inline", {
+              where: translate("en", `meetings.guide.where.${source}`),
+            }),
+      );
+      if (source === "microphone") {
+        expect(find("meeting-foot-problem", over()).textContent).toContain(
+          translate("en", "meetings.foot.micDenied"),
+        );
+      } else {
+        expect(find("meeting-line-system", over()).textContent).toContain(
+          translate("en", "meetings.line.systemDenied"),
+        );
+        expect(find("meeting-line-guide-restart", guide).textContent).toBe(
+          translate("en", "meetings.guide.restart"),
+        );
+      }
+      expect(over().querySelector('[data-testid="meeting-capture-line"]')).toBeNull();
+    },
+  );
+
+  test("with the microphone denied, a full disk, a failed Stop and the speech model's failed download each keep their line over the control", async () => {
+    useMeetings.setState({ problems: { meeting: "Couldn't stop the recording." } });
+    recording({
+      sources: { microphone: "denied", system: "recording" },
+      saveError: "full",
+      transcript: {
+        documentId: "transcript",
+        lines: 1,
+        state: "live",
+        partials: [],
+        problem: { kind: "download", message: "offline" },
+      },
+    } as unknown as Partial<Meeting>);
+    try {
+      await show();
+      expect(find("meeting-foot-problem", over()).textContent).toContain(
+        translate("en", "meetings.foot.micDenied"),
+      );
+      expect(find("meeting-line-save", over()).textContent).toContain(
+        translate("en", "meetings.line.saveFailed.full"),
+      );
+      expect(find("meeting-line-problem", over()).textContent).toContain(
+        "Couldn't stop the recording.",
+      );
+      expect(find("meeting-transcript-line", over()).getAttribute("role")).toBe("alert");
+      expect(over().querySelectorAll('[role="status"]')).toHaveLength(0);
+    } finally {
+      useMeetings.setState({ problems: {} });
+    }
+  });
 
   test.each(["en", "zh-CN"] as const)(
     "after its audio was deleted and the call resumed, only the lines said since play (%s)",

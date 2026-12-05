@@ -681,6 +681,30 @@ const wasAllowed = (result) => {
 };
 
 async function runPrompt(promptMode, promptText) {
+  if (promptMode === "request-trace") {
+    process.stderr.write(`Scripted diagnostic ${process.env.INCARNAMIND_TEST_TRACE_VALUE}\n`);
+    sendUpdate({
+      sessionUpdate: "agent_thought_chunk",
+      content: { type: "text", text: "Scripted reasoning" },
+    });
+    sendUpdate({ sessionUpdate: "usage_update", used: 10, size: 1000, messageId: "trace-model-1" });
+    await callMcpTool("read_passages", { documentId: process.env.INCARNAMIND_TEST_TRACE_DOCUMENT });
+    const call = { toolCallId: "scripted-shell", name: "shell", kind: "execute" };
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      ...call,
+      status: "in_progress",
+      rawInput: { command: "echo scripted" },
+    });
+    sendUpdate({
+      sessionUpdate: "tool_call_update",
+      ...call,
+      status: "completed",
+      rawOutput: "scripted output",
+    });
+    sendText("Scripted reply.");
+    return { stopReason: "end_turn" };
+  }
   if (promptMode === "check-outside-tool") {
     sendUpdate({
       sessionUpdate: "tool_call",
@@ -3038,7 +3062,8 @@ lines.on("line", async (line) => {
 
   if (message.method === "session/prompt") {
     const promptText = Array.isArray(params.prompt) ? (params.prompt[0]?.text ?? "") : "";
-    const promptMode = promptText.includes("follow-up") ? "" : liveMode;
+    const promptMode =
+      promptText.includes("follow-up") && liveMode !== "request-trace" ? "" : liveMode;
     try {
       const result = await runPrompt(promptMode, promptText);
       answer(result);

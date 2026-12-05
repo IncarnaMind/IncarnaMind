@@ -34,7 +34,9 @@ import {
   createOwnAiPreflightCache,
   shouldRecheckOwnAiPreflight,
 } from "../core/agents/ownAiPreflight";
+import { traceError } from "../core/agents/requestTrace";
 import type { OwnAiDraftChangeDelta } from "../core/api";
+import { AGENT_TOKEN_ENV } from "../shared/agentSocket";
 import { createAcpSharedServerPool } from "./acpSharedServerPool";
 import {
   endLeftRuns,
@@ -61,9 +63,11 @@ import {
   questionOf,
   REFUSED,
 } from "./claudeCodeAsks";
+import { writeClaudeMcpConfig } from "./claudeMcpConfig";
 import { codexAuthState, codexStatus, findCodex, runCodex, sweepCodexRuns } from "./codex";
-import { deleteCodexThreads, runCodexConversation } from "./codexConversation";
+import { runCodexConversation } from "./codexConversation";
 import { createCodexSharedServerPool } from "./codexSharedServerPool";
+import { deleteCodexThreads } from "./codexThreads";
 import {
   CODEX_THREADS,
   CONVERSATION_KEY,
@@ -98,6 +102,7 @@ import {
 } from "./opencodeAcp";
 import { extractOwnAiLimit, mergeOwnAiLimit } from "./ownAiLimit";
 import { modelsIn } from "./ownAiModels";
+import { workingTime } from "./ownAiWorkingTime";
 import {
   codexHomeOf,
   expandHome,
@@ -175,37 +180,6 @@ function waitOf(name: string, given: unknown): number {
   if ((name !== "Bash" && name !== "PowerShell") || input.run_in_background === true) return 0;
   const asked = typeof input.timeout === "number" && input.timeout > 0 ? input.timeout : COMMAND_MS;
   return Math.min(asked, COMMAND_MAX_MS);
-}
-
-/**
- * Aborts once a request has worked for `ms`, left out the time `waiting` says it waits on the User,
- * on a clock that stands still while the computer sleeps; `reset` starts a fresh budget for the
- * next request (#3815).
- */
-function workingTime(ms: number, waiting: () => boolean) {
-  const over = new AbortController();
-  let left = ms;
-  let at = performance.now();
-  const watch = setInterval(
-    () => {
-      const now = performance.now();
-      if (!waiting()) left -= now - at;
-      at = now;
-      if (left > 0) return;
-      clearInterval(watch);
-      over.abort();
-    },
-    Math.min(1_000, ms / 4),
-  );
-  watch.unref?.();
-  return {
-    signal: over.signal,
-    reset: () => {
-      left = ms;
-      at = performance.now();
-    },
-    end: () => clearInterval(watch),
-  };
 }
 
 /**
@@ -799,6 +773,7 @@ export function createOwnAi({
         tools: request.tools,
         instructions: request.instructions,
         prompt: request.prompt,
+        ...(request.trace && { trace: request.trace }),
         ...(request.deliverPrompt && { deliverPrompt: request.deliverPrompt }),
         thread,
         kept: (id: string) => keepThread(conversation.key, id),
@@ -855,9 +830,10 @@ export function createOwnAi({
       if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
       if (signal.aborted) return { kind: "failed", reason: "timeout" };
       if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
+      request.trace?.current()?.record("error", traceError(error));
       console.warn(
         "A request of a Note's conversation on Codex failed:",
-        error instanceof Error ? error.message : "unknown",
+        error instanceof Error ? error.name : "unknown",
       );
       return { kind: "failed", reason: "other" };
     } finally {
@@ -886,6 +862,7 @@ export function createOwnAi({
         tools: request.tools,
         instructions: request.instructions,
         prompt: request.prompt,
+        ...(request.trace && { trace: request.trace }),
         signal,
         maxBytes: maxRunBytes,
         stallMs: codexStallMs,
@@ -895,16 +872,17 @@ export function createOwnAi({
       if (end.kind === "finished") {
         return { kind: "finished", reply: end.reply };
       }
-      if (end.cause) console.warn("A check run on Codex ended with:", end.cause);
+      if (end.cause) request.trace?.current()?.record("error", end.cause);
       return { kind: "failed", reason: end.reason };
     } catch (error) {
       if (request.signal.aborted) throw error;
       if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
       if (signal.aborted) return { kind: "failed", reason: "timeout" };
       if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
+      request.trace?.current()?.record("error", traceError(error));
       console.warn(
         "A run of the User's own Codex failed:",
-        error instanceof Error ? error.message : "unknown",
+        error instanceof Error ? error.name : "unknown",
       );
       return { kind: "failed", reason: "other" };
     }
@@ -1073,6 +1051,7 @@ export function createOwnAi({
         ...(acpScratchRoot !== undefined && { scratchRoot: acpScratchRoot }),
         instructions: request.instructions,
         prompt: request.prompt,
+        ...(request.trace && { trace: request.trace }),
         ...(request.deliverPrompt && { deliverPrompt: request.deliverPrompt }),
         ...(request.buildPrompt && { buildPrompt: request.buildPrompt }),
         ...(request.onProgramVersion && { onProgramVersion: request.onProgramVersion }),
@@ -1150,9 +1129,10 @@ export function createOwnAi({
       if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
       if (signal.aborted) return { kind: "failed", reason: "timeout" };
       if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
+      request.trace?.current()?.record("error", traceError(error));
       console.warn(
         "A request of a Note's conversation on OpenCode failed:",
-        error instanceof Error ? error.message : "unknown",
+        error instanceof Error ? error.name : "unknown",
       );
       return { kind: "failed", reason: "other" };
     } finally {
@@ -1259,9 +1239,10 @@ export function createOwnAi({
       if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
       if (signal.aborted) return { kind: "failed", reason: "timeout" };
       if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
+      request.trace?.current()?.record("error", traceError(error));
       console.warn(
         `A request of a Note's conversation on ${agent} failed:`,
-        error instanceof Error ? error.message : "unknown",
+        error instanceof Error ? error.name : "unknown",
       );
       return { kind: "failed", reason: "other" };
     } finally {
@@ -1284,6 +1265,7 @@ export function createOwnAi({
         tools: request.tools,
         instructions: request.instructions,
         prompt: request.prompt,
+        ...(request.trace && { trace: request.trace }),
         ...(acpScratchRoot !== undefined && { scratchRoot: acpScratchRoot }),
         ...(request.waitForToolsListed && { waitForToolsListed: request.waitForToolsListed }),
         ...(acpToolsReadyMs !== undefined && { toolsReadyMs: acpToolsReadyMs }),
@@ -1305,9 +1287,10 @@ export function createOwnAi({
       if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
       if (signal.aborted) return { kind: "failed", reason: "timeout" };
       if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
+      request.trace?.current()?.record("error", traceError(error));
       console.warn(
         `A check run on ${agent} failed:`,
-        error instanceof Error ? error.message : "unknown",
+        error instanceof Error ? error.name : "unknown",
       );
       return { kind: "failed", reason: "other" };
     }
@@ -1877,6 +1860,8 @@ export function createOwnAi({
     },
 
     async run(request) {
+      const token = request.server.env[AGENT_TOKEN_ENV];
+      if (token) request.trace?.protect(token);
       if (request.client === "codex") return runOnCodex(request);
       if (request.client === "opencode") return runOnOpenCode(request);
       if (request.client === "qwen-code") return runOnQwen(request);
@@ -1969,7 +1954,7 @@ export function createOwnAi({
               if (asking.get(id) !== waiting || waiting.signal.aborted) return;
               console.warn(
                 "A question of Claude Code's couldn't wait on the User, so it was refused:",
-                error instanceof Error ? error.message : String(error),
+                error instanceof Error ? error.name : "unknown",
               );
               reply(REFUSED);
             },
@@ -2347,31 +2332,17 @@ export function createOwnAi({
         let configFile = "";
         if (!useWarmClaude && scratch !== null) {
           configFile = join(scratch, "mcp.json");
-          const { command: server, args, env } = request.server;
           // A Note's conversation has its Tools in its first turn: deferred, they cost each request a
           // tool search with no content first (#3753). Only this run pays for their definitions in
           // each call; a sealed check has no tool search, and the agents the User runs keep their own.
-          await writeFile(
-            configFile,
-            JSON.stringify({
-              mcpServers: {
-                [SERVER]: {
-                  type: "stdio",
-                  command: server,
-                  args,
-                  env,
-                  ...(own && { alwaysLoad: true }),
-                },
-              },
-            }),
-            { mode: 0o600 },
-          );
+          await writeClaudeMcpConfig(configFile, SERVER, request.server, own !== undefined);
         }
         const sharedTurn = {
           command: executable,
           cwd,
           systemPrompt: request.instructions,
           prompt: request.prompt,
+          ...(request.trace && { trace: request.trace }),
           ...(request.deliverPrompt && { deliverPrompt: request.deliverPrompt }),
           signal,
           kept,
@@ -2619,9 +2590,10 @@ export function createOwnAi({
         const limited = limitOf(error);
         if (limited !== null) return failedEnd(limited);
         if (errorCode(error) === "ENOENT") return { kind: "failed", reason: "missing" };
+        request.trace?.current()?.record("error", traceError(error));
         console.warn(
           "A run of the User's own AI failed:",
-          error instanceof Error ? error.message : "unknown",
+          error instanceof Error ? error.name : "unknown",
         );
         return failedEnd(failure ?? "other");
       } finally {

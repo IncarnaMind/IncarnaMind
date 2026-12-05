@@ -22,7 +22,6 @@ import {
   type Keychain,
   type Logger,
   type OllamaApp,
-  type ScreenCapture,
   type Transcriber,
   type UsageDataSender,
 } from "../core";
@@ -83,6 +82,7 @@ import { decodePictureToPng } from "./pictureDecode";
 import { createElectronPictures } from "./pictures";
 import { createElectronPrinter } from "./printPdf";
 import { createLoginShellProcesses } from "./processes";
+import { createRequestTraceStore } from "./requestTraceStore";
 import { createUtilityProcessCrossEncoder } from "./reranker";
 import { createCodeHost } from "./runCode/host";
 import { readPythonManifest, runtimePlatform } from "./runCode/manifest";
@@ -1038,12 +1038,11 @@ function audioCapture(log: Logger, windows: CaptureWindows): AudioCapture | unde
  * build shares only the test page INCARNAMIND_TEST_SHARED_WINDOW names, and
  * without one reads none, so no test ever captures a real window.
  */
-function screenCapture(log: Logger, windows: CaptureWindows): ScreenCapture | undefined {
-  if (import.meta.env.MODE === "test") {
-    const testPage = process.env.INCARNAMIND_TEST_SHARED_WINDOW;
-    return testPage ? createElectronScreenCapture({ windows, log, testPage }) : undefined;
-  }
-  return createElectronScreenCapture({ windows, log });
+function screenCapture(log: Logger, windows: CaptureWindows): Pick<CoreAdapters, "screenCapture"> {
+  if (import.meta.env.MODE !== "test")
+    return { screenCapture: createElectronScreenCapture({ windows, log }) };
+  const testPage = process.env.INCARNAMIND_TEST_SHARED_WINDOW;
+  return testPage ? { screenCapture: createElectronScreenCapture({ windows, log, testPage }) } : {};
 }
 
 /**
@@ -1154,7 +1153,6 @@ export async function createElectronAdapters(
     log,
     rendererUrl: process.env.ELECTRON_RENDERER_URL,
   });
-  const sharedScreen = screenCapture(log, captureWindows);
   const scriptedOllama =
     import.meta.env.MODE === "test" &&
     process.env.INCARNAMIND_FAKE_CHAT === "1" &&
@@ -1170,6 +1168,7 @@ export async function createElectronAdapters(
       home: app.getPath("home"),
     });
   return {
+    requestTraces: createRequestTraceStore(dataDir, log),
     ...(connectorDirectory !== undefined && { connectorDirectory }),
     ...(connectorRegistryUrl && { connectorRegistryUrl }),
     ...(chatGptStore && { chatGptStore }),
@@ -1211,7 +1210,7 @@ export async function createElectronAdapters(
     }),
     log,
     audioCapture: audioCapture(log, captureWindows),
-    ...(sharedScreen && { screenCapture: sharedScreen }),
+    ...screenCapture(log, captureWindows),
     calendarServices: calendarServices(),
     ...calendarAdapters(log),
     capturePage: createCitedPageCapture({ rendererUrl: process.env.ELECTRON_RENDERER_URL, log }),

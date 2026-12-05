@@ -23,8 +23,8 @@ import {
   processes,
   wholeTree,
 } from "./agentCommand";
+import { backgroundWork } from "./claudeBackgroundWork";
 import {
-  backgroundWork,
   buildClaudeCodeArgs,
   ClaudeCodeHookError,
   ClaudeCodeReadOnError,
@@ -36,14 +36,14 @@ import {
   SYSTEM_PROMPT_FILE,
 } from "./claudeCode";
 import { STEERING_HOOK, STEERING_HOOKS, steeringAnswer } from "./claudeCodeAsks";
+import { writeClaudeMcpConfig } from "./claudeMcpConfig";
+import { claudeWriter, traceProgram } from "./requestProgramTrace";
 
 export const WARM_CLAUDE_IDLE_MS = 60_000;
 export const WARM_CLAUDE_STOP_GRACE_MS = 3_000;
 const INTERRUPT_CANCEL_QUEUED_CAPABILITY = "interrupt_cancel_queued_v1";
 
-const writeLine = (stdin: Writable, message: Record<string, unknown>) => {
-  if (stdin.writable) stdin.write(`${JSON.stringify(message)}\n`);
-};
+const writeLine = claudeWriter(undefined);
 
 export interface WarmClaudeTurnRequest extends Omit<ClaudeCodeTurn, "scratch" | "server" | "own"> {
   conversationKey: string;
@@ -171,23 +171,8 @@ export function createWarmClaudePool(
         return null;
       }
       const configFile = join(scratch, "mcp.json");
-      const { command: server, args, env } = request.serverLaunch;
       await Promise.all([
-        writeFile(
-          configFile,
-          JSON.stringify({
-            mcpServers: {
-              [request.serverName]: {
-                type: "stdio",
-                command: server,
-                args,
-                env,
-                alwaysLoad: true,
-              },
-            },
-          }),
-          { mode: 0o600 },
-        ),
+        writeClaudeMcpConfig(configFile, request.serverName, request.serverLaunch, true),
         writeFile(join(scratch, SYSTEM_PROMPT_FILE), request.systemPrompt, { mode: 0o600 }),
       ]);
       if (pending.cancelled || request.signal.aborted) {
@@ -273,6 +258,10 @@ export function createWarmClaudePool(
     isWarmReuse: boolean,
   ): Promise<Record<string, unknown>> => {
     const { own } = request;
+    const program = traceProgram("claude", request.trace);
+    const writeLine = claudeWriter(program);
+    const stopStderr = program?.stderr(entry.proc.child);
+    program?.instructions(request.systemPrompt);
     let prompted = isWarmReuse;
     let initDone = isWarmReuse;
     let settingsDone = isWarmReuse;
@@ -291,7 +280,7 @@ export function createWarmClaudePool(
         return;
       }
       promptsWritten += 1;
-      writeLine(input, claudeUserMessage(resolveOwnAiPrompt(prompt)));
+      writeLine(input, claudeUserMessage(resolveOwnAiPrompt(prompt)), id);
       untaken.push(id);
     };
 
@@ -449,6 +438,7 @@ export function createWarmClaudePool(
         signal: AbortSignal.any([hardStop.signal, unanswered.signal, settled.signal]),
         kept: request.kept,
         lineMaxBytes: request.partial ? MAX_LINE_BYTES : request.kept.max,
+        ...(program && { unreadable: program.unreadable }),
         counted: keptOfClaudeCode,
         startsRequest: (msg) =>
           msg.type === "user" &&
@@ -494,6 +484,15 @@ export function createWarmClaudePool(
           own.meanwhile?.(send);
         },
         onMessage(msg, stdin) {
+          program?.receive(
+            msg,
+            msg.type === "user" &&
+              msg.isReplay === true &&
+              promptTaken &&
+              object(msg.origin).kind !== "task-notification"
+              ? untaken[0]
+              : undefined,
+          );
           if (msg.type === "control_response") {
             const control = object(msg.response);
             if (
@@ -817,6 +816,7 @@ export function createWarmClaudePool(
       }
       throw error;
     } finally {
+      stopStderr?.();
       clearStopGrace();
       request.signal.removeEventListener("abort", onRequestAbort);
       if (waiting !== undefined) clearTimeout(waiting);

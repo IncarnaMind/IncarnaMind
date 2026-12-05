@@ -374,6 +374,11 @@ export interface LaunchOptions {
    * nothing (`pathsOpened`, `urlsOpened`, `pathsShown`).
    */
   realOpen?: boolean;
+  /**
+   * Citations show their numbers, as every spec written before they hid by default expects
+   * (#4155). False leaves the User's default: numbers hidden, a Citation's words open its card.
+   */
+  citationNumbers?: boolean;
 }
 
 /**
@@ -462,6 +467,7 @@ export async function launchApp(
     systemColours = false,
     agentApps = [],
     realOpen = false,
+    citationNumbers = true,
   }: LaunchOptions = {},
 ): Promise<RunningApp> {
   assertInTemporaryFolder("data folder", dataDir);
@@ -571,6 +577,13 @@ export async function launchApp(
     .first()
     .waitFor();
   await waitUntilLive(app, window);
+  if (citationNumbers) {
+    await window.evaluate(() =>
+      (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
+        user: { citationNumbers: true },
+      }),
+    );
+  }
   if (!keepWindow) {
     await resizeContent(app, window, WINDOW_SIZE.width, WINDOW_SIZE.height, {
       waitForHeight: true,
@@ -1727,17 +1740,24 @@ export async function closeSettings(window: Page): Promise<void> {
 }
 
 /**
- * The + menu's "Record a meeting": a new Note recording at once, the first time too (#3762). The
- * meeting's control at the Note's foot.
+ * The + menu's "Record a meeting", with Start recording on the first device sheet.
  */
 export async function recordMeeting(window: Page): Promise<Locator> {
   const plus = window.getByTestId("plus-menu");
   await plus.hover();
   await plus.click();
   await window.getByTestId("plus-record-meeting").click();
+  await confirmFirstRecording(window);
   const control = window.getByTestId("meeting-foot");
   await expect(control).toHaveAttribute("data-status", "recording");
   return control;
+}
+
+export async function confirmFirstRecording(window: Page): Promise<void> {
+  const start = window.getByTestId("first-recording-start");
+  const recording = window.locator('[data-testid="meeting-foot"][data-status="recording"]');
+  await expect(start.or(recording).first()).toBeVisible();
+  if (await start.isVisible()) await pointAndClick(window, start);
 }
 
 /** The meeting's Transcript sheet, raised from its control's chevron (#3762). */

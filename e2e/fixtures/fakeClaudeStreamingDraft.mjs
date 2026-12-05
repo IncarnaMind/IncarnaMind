@@ -149,12 +149,40 @@ async function runTurn(message) {
     }
   }
 
+  // {{H1}} is the Document's first sentence handle; {{H1.start}} and {{H1.rest}} are it in two halves.
+  const handles = {};
+  if (scenario.handleDocId) {
+    const read = (
+      await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: scenario.handleDocId, cited: true },
+      })
+    ).structuredContent;
+    const all = (read?.passages ?? []).flatMap(
+      (each) => each.text.match(/\[:\d+\.\d+[a-z]{2}\]/g) ?? [],
+    );
+    all.forEach((handle, at) => {
+      handles[`H${at + 1}`] = handle;
+    });
+    const [, second, third] = all;
+    if (second && third) handles.LIST = `${second.slice(0, -1)}, .${third.split(".")[1]}`;
+    for (const [name, whole] of Object.entries(handles)) {
+      const cut = whole.indexOf(".") + 1;
+      handles[`${name}.start`] = whole.slice(0, cut);
+      handles[`${name}.rest`] = whole.slice(cut);
+    }
+  }
+
   const expand = (raw) =>
     raw
       .replaceAll("{{MIND_ID}}", mindId)
       .replaceAll("{{VERSION}}", version)
       .replaceAll("{{PARAGRAPH}}", matchedParagraph)
-      .replaceAll("{{CITE}}", citeToken);
+      .replaceAll("{{CITE}}", citeToken)
+      .replace(
+        /\{\{((?:H\d+|LIST)(?:\.start|\.rest)?)\}\}/g,
+        (kept, name) => handles[name] ?? kept,
+      );
 
   const expandChanges = (list) =>
     list.map((each) => ({

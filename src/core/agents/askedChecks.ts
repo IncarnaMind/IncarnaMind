@@ -65,6 +65,7 @@ export const replyTurnIdOf = (targetId: string): string | null =>
  */
 export interface CheckRun {
   kind: "check";
+  requestTrace?(): import("./requestTrace").RequestTrace | undefined;
   mindId: string;
   /** Present when checking a Note-input reply turn rather than a Note (#3889). */
   reply?: { turnId: string; scopeMindId: string };
@@ -145,6 +146,7 @@ export interface CallStarting {
 
 /** What a conversation's run hears of its own calls, and only its own (#3627). */
 export interface ConversationHears {
+  requestTrace?(): import("./requestTrace").RequestTrace | undefined;
   /**
    * Each call of the run as IncarnaMind starts it, once it is let in. What it returns hears the
    * rest of that call, for the request the run was on as it started: the AI may take a request
