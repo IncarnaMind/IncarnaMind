@@ -145,19 +145,27 @@ export const WordBlock = Node.create<WordBlockOptions>({
   },
 });
 
+export interface InlineImageOptions {
+  view: NodeViewRenderer | null;
+}
+
 /**
  * A picture in the text, as Tiptap names it (`IMAGE_NODE`): an imported Word
  * file's inline pictures (#104), kept as `data:` URLs (the app's
  * Content-Security-Policy allows no other kind), with the size Word drew them
- * at and where the original is in the package. It can be moved and deleted.
+ * at and where the original is in the package. It can be resized, moved and deleted.
  */
-export const InlineImage = Node.create({
+export const InlineImage = Node.create<InlineImageOptions>({
   name: IMAGE_NODE,
   group: "inline",
   inline: true,
   atom: true,
   selectable: true,
   draggable: true,
+
+  addOptions() {
+    return { view: null };
+  },
 
   addAttributes() {
     const number = (name: string) => ({
@@ -186,6 +194,10 @@ export const InlineImage = Node.create({
 
   renderText({ node }) {
     return typeof node.attrs.alt === "string" ? node.attrs.alt : "";
+  },
+
+  addNodeView() {
+    return this.options.view;
   },
 });
 
