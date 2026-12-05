@@ -187,3 +187,7 @@ test("Check against Documents with no AI model set up leaves the line that says 
   });
   expect(checks.useChecks.getState().running["mind-1"]).toBeUndefined();
 });
+
+test("checks exposes no acceptAndCheck path: waiting changes are decided in the Note first", () => {
+  expect("acceptAndCheck" in checks).toBe(false);
+});

@@ -86,6 +86,8 @@ export function connectNoteAskState(bridge: NoteAskBridge): void {
 export const useNoteColumns = create<{
   open: boolean;
   activeByPairing: Readonly<Record<string, string | null>>;
+  /** Pairing explicitly selected for a Note (e.g. when opening an other-Note notice). */
+  selectedPairingByMind: Readonly<Record<string, string>>;
   /** Pairings whose first-open-after-upgrade conversation has been chosen in this window. */
   seeded: Readonly<Record<string, true>>;
   /**
@@ -93,8 +95,6 @@ export const useNoteColumns = create<{
    * first conversation started in another window, never after an explicit New conversation (#3937).
    */
   adoptFirstByPairing: Readonly<Record<string, true>>;
-  /** Chosen model per conversationId (or "" for a blank new conversation). */
-  model: Readonly<Record<string, string>>;
   /** Unsent words in each Note's input, keyed by mindId (#3919). */
   draftByMind: Readonly<Record<string, string>>;
   /** The reply turnId the conversation opens scrolled to, from clicking the foot line. */
@@ -109,9 +109,9 @@ export const useNoteColumns = create<{
 }>(() => ({
   open: false,
   activeByPairing: {},
+  selectedPairingByMind: {},
   seeded: {},
   adoptFirstByPairing: {},
-  model: {},
   draftByMind: {},
   at: null,
   place: savedPlace(),
@@ -191,6 +191,16 @@ export function selectConversation(pairingId: string, conversationId: string | n
   setActiveConversation(pairingId, conversationId, false);
 }
 
+/** Prefers `pairingId` when rendering `mindId`'s conversation (e.g. from an other-Note notice). */
+export function setSelectedPairingForMind(mindId: string, pairingId: string): void {
+  if (!mindId || !pairingId) return;
+  useNoteColumns.setState((state) =>
+    state.selectedPairingByMind[mindId] === pairingId
+      ? state
+      : { selectedPairingByMind: { ...state.selectedPairingByMind, [mindId]: pairingId } },
+  );
+}
+
 /** Starts a fresh empty conversation for `pairingId`; the earlier one stays in History (#3731). */
 export function startNewConversation(pairingId: string): void {
   selectConversation(pairingId, null);
@@ -227,10 +237,8 @@ export async function deleteNoteConversation(conversationId: string): Promise<vo
       }
     }
     if (changed) persistActive(activeByPairing);
-    const { [conversationId]: _m, ...model } = state.model;
     return {
       activeByPairing,
-      model,
       turnsCache: state.turnsCache?.conversationId === conversationId ? null : state.turnsCache,
       changed: state.changed + 1,
     };

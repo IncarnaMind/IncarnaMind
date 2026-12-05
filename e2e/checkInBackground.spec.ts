@@ -20,6 +20,7 @@ import {
   frontMind,
   launchApp,
   noteCheck,
+  openAgentConnectDialog,
   openSettings,
   pointAndClick,
   removeDataFolder,
@@ -311,10 +312,7 @@ test("with no model, one press checks a Note the User wrote on their own Claude 
       await bridge.disconnectAgent(id);
     }, pairingId);
     const settings = await openSettings(window, "ai");
-    await (await agentsToConnect(settings))
-      .locator('[data-client="claude-code"]')
-      .getByTestId("agent-connect")
-      .click();
+    await openAgentConnectDialog(settings, "claude-code");
     const sheet = window.getByTestId("connect-agent-dialog");
     await expect(sheet.getByTestId("connect-agent-background")).toHaveText(
       "Checks and note requests run Claude Code in the background on your Claude plan or API key.",

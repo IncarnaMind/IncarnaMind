@@ -8,7 +8,14 @@
 import { realpath } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import type { Writable } from "node:stream";
-import type { OwnAiAsk, OwnAiEnd, OwnAiFailure, OwnAiModel, OwnAiProgress } from "../core/adapters";
+import type {
+  OwnAiAsk,
+  OwnAiEnd,
+  OwnAiFailure,
+  OwnAiLimit,
+  OwnAiModel,
+  OwnAiProgress,
+} from "../core/adapters";
 import { SERVER_KEY } from "../core/agents/clients";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
 import { MAX_LINE_BYTES, object, processes, readJsonLines, wholeTree } from "./agentCommand";
@@ -22,6 +29,7 @@ import {
   refusalOf,
 } from "./codexAsks";
 import { keptBytes, told } from "./keptBytes";
+import { extractOwnAiLimit, mergeOwnAiLimit } from "./ownAiLimit";
 import {
   agentSteering,
   codexHomeOf,
@@ -214,6 +222,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
   // The User said no where Codex offers only "cancel", which ends its turn: the request is over.
   let cancelled = false;
   let failure: OwnAiFailure | null = null;
+  let limitInfo: OwnAiLimit | undefined;
   let reply = "";
   // The words of each message as they come, by its item's id, until the message comes whole.
   const written = new Map<string, string>();
@@ -616,6 +625,12 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     openSubagents.clear();
     openCommands.clear();
     ourTools.clear();
+    const failedReason =
+      failureOf(turn.error) ?? failure ?? (turn.status === "failed" ? "service" : "other");
+    const failedLimit =
+      failedReason === "plan-limit"
+        ? mergeOwnAiLimit(limitInfo, extractOwnAiLimit([turn.error]))
+        : undefined;
     const end: OwnAiEnd =
       turn.status === "completed"
         ? {
@@ -627,12 +642,11 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
           ? { kind: "finished", reply, endedAtAsk: true }
           : {
               kind: "failed",
-              reason:
-                failureOf(turn.error) ??
-                failure ??
-                (turn.status === "failed" ? "service" : "other"),
+              reason: failedReason,
+              ...(failedLimit && { limit: failedLimit }),
             };
     failure = null;
+    limitInfo = undefined;
     cancelled = false;
     // Steered in as the turn ended, and never taken: it goes as the next turn.
     for (const [id, prompt] of steered) queued.push({ id, prompt });
@@ -757,7 +771,11 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
           questions.get(id)?.abort();
           questions.delete(id);
         } else if (method === "error") {
-          failure = failureOf(params.error) ?? failure;
+          const nextFailure = failureOf(params.error);
+          failure = nextFailure ?? failure;
+          if (nextFailure === "plan-limit" || failure === "plan-limit") {
+            limitInfo = mergeOwnAiLimit(limitInfo, extractOwnAiLimit([params.error, params]));
+          }
         }
         return undefined;
       },

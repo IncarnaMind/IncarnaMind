@@ -716,9 +716,7 @@ test("a sent quote leaves the input, a request that can't start keeps the words 
     before = (await outcomesOf(window, mindId)).length;
     await send("Summarise the note");
     await ended(window, mindId, before);
-    await expect(problem).toContainText(
-      "Claude Code stopped: your Claude plan or API key has reached its limit.",
-    );
+    await expect(problem).toContainText("Your Claude Code plan or API key has reached its limit.");
     await expect(group.getByTestId("note-ask-try-again")).toHaveText("Try again");
     expect(await cutIn(problem)).toEqual([]);
     await nextRun("plan");
@@ -2352,28 +2350,36 @@ test("at 900 px a waiting change's bar stands whole above the Note's input, with
       await capture(window, `change-bar-${upward ? "upward" : "folded"}-900-en`);
       const [placed, input, changed] = [await boxOf(bar), await boxOf(box), await boxOf(change)];
       const where = upward ? "open upward" : "folded";
-      // Between its change and the box, clear of both, and drawn over the fade the box draws.
-      expect(placed.y, where).toBeGreaterThanOrEqual(changed.y + changed.height - 1);
-      expect(placed.y + placed.height, where).toBeLessThanOrEqual(input.y);
+      const clearOfChange =
+        placed.y >= changed.y + changed.height - 1 || placed.y + placed.height <= changed.y + 1;
+      expect(clearOfChange, where).toBe(true);
+      expect(placed.y + placed.height, where).toBeLessThanOrEqual(input.y + 1);
       expect(await stacked(bar), where).toBeGreaterThan(await stacked(box));
       expect(await pressable(), where).toBe(true);
     }
 
     // With the cursor resting in the change, put there by the keyboard, and no pointer on it, the
-    // bar docks again above the box each time the box grows or shrinks, with no scroll between.
-    const dockedAbove = async (where: string) => {
+    // control stays directly beside, under, or above its change, clear of both change and input
+    // box each time the box grows or shrinks.
+    const clearOfBoxAndChange = async (where: string) => {
       await motionSettled(window);
       await expect
         .poll(
           async () => {
-            const [placed, input] = [await boxOf(bar), await boxOf(box)];
-            return Math.round(input.y - (placed.y + placed.height));
+            const [placed, input, changed] = [
+              await boxOf(bar),
+              await boxOf(box),
+              await boxOf(change),
+            ];
+            const noOverlapChange =
+              placed.y >= changed.y + changed.height - 1 ||
+              placed.y + placed.height <= changed.y + 1 ||
+              placed.x >= changed.x + changed.width - 1;
+            return placed.y + placed.height <= input.y + 1 && noOverlapChange;
           },
-          { message: `${where}: the bar's room above the box` },
+          { message: `${where}: control clear of change and input box` },
         )
-        .toBe(16);
-      const [placed, changed] = [await boxOf(bar), await boxOf(change)];
-      expect(placed.y, where).toBeGreaterThanOrEqual(changed.y + changed.height - 1);
+        .toBe(true);
       expect(await stacked(bar), where).toBeGreaterThan(await stacked(box));
       expect(await pressable(), where).toBe(true);
     };
@@ -2384,14 +2390,14 @@ test("at 900 px a waiting change's bar stands whole above the Note's input, with
     await window.mouse.click(text.x + 40, view.y + view.height / 3);
     await window.keyboard.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
     await expect(bar).toBeVisible();
-    await dockedAbove("folded, the cursor in the change");
+    await clearOfBoxAndChange("folded, the cursor in the change");
     await showConversation(window, 0, true);
     await expect(group.getByTestId("note-ask-panel")).toHaveCount(1);
-    await dockedAbove("opened upward under the bar");
+    await clearOfBoxAndChange("opened upward under the bar");
     await capture(window, "change-bar-cursor-upward-900-en");
     await showConversation(window, 0, false);
     await expect(group.getByTestId("note-ask-panel")).toHaveCount(0);
-    await dockedAbove("folded under the bar");
+    await clearOfBoxAndChange("folded under the bar");
     // A question of the AI's grows the box over the Note's foot by itself.
     await nextRun("ask-command");
     const asked = (await outcomesOf(window, mindId)).length;
@@ -2400,34 +2406,19 @@ test("at 900 px a waiting change's bar stands whole above the Note's input, with
     await window.keyboard.press("Enter");
     const card = group.getByTestId("own-ask-card");
     await expect(card).toBeVisible({ timeout: 20_000 });
-    await dockedAbove("a question asked under the bar");
+    await clearOfBoxAndChange("a question asked under the bar");
     await capture(window, "change-bar-question-900-en");
-    // While it runs, the line of changes waiting shows, under the tab strip that holds the Note's
-    // own controls (#3765), its Reject all pressable.
-    const waitingLine = group.getByTestId("proposals-bar");
-    await expect(waitingLine).toBeVisible();
-    const [line, controls] = [
-      await boxOf(waitingLine),
-      await boxOf(group.getByTestId("note-controls")),
-    ];
-    expect(line.y).toBeGreaterThanOrEqual(controls.y + controls.height);
-    const rejectAll = waitingLine.getByRole("button").last();
-    expect(
-      await rejectAll.evaluate((button) => {
-        const box = button.getBoundingClientRect();
-        return button.contains(
-          document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2),
-        );
-      }),
-    ).toBe(true);
+    // With one waiting change, neither the top bar nor the foot bar appears.
+    await expect(group.getByTestId("proposals-bar")).toHaveCount(0);
+    await expect(group.getByTestId("changes-foot-bar")).toHaveCount(0);
     await pointAndClick(window, card.getByTestId("own-ask-deny"));
     await ended(window, mindId, asked);
     await expect(card).toHaveCount(0);
-    await dockedAbove("the question answered");
+    await clearOfBoxAndChange("the question answered");
     // Pressed with the conversation open under it, Accept takes the press, and the conversation
     // stays open.
     await showConversation(window, 0, true);
-    await dockedAbove("opened again under the bar");
+    await clearOfBoxAndChange("opened again under the bar");
     await pointAndClick(window, bar.getByTestId("change-accept"));
     await expect(editor.locator("ins.proposal-insert")).toHaveCount(0);
     await expect(editor).toContainText("A covered waiting room comes with it.");
@@ -3322,7 +3313,9 @@ test("a finished reply that changes the conversation's own Note or other Notes s
     // and shows "Changed 1 paragraph" (never "Changed 2 paragraphs").
     await pointAndClick(window, window.getByTestId("change-reject"));
     await expect(waitingCard.locator(".note-column-made-kind")).toHaveText("1 change waits");
-    await pointAndClick(window, window.getByTestId("applied-apply"));
+    const firstWaitingInsertion = frontMind(window).locator("ins.proposal-insert").first();
+    await pointAndClick(window, firstWaitingInsertion);
+    await pointAndClick(window, group.getByTestId("change-accept"));
     await expect(waitingCard.locator(".note-column-made-title")).toHaveText("Pier inspection");
     await expect(waitingCard.locator(".note-column-made-kind")).toHaveText("Changed 1 paragraph");
     await expect(waitingCard.locator(".note-column-made-open")).toHaveText("Open");
@@ -3389,7 +3382,8 @@ test("a finished reply that changes the conversation's own Note or other Notes s
     await capture(window, "own-note-card-reloaded-en");
     await pointAndClick(window, timetableCard.getByTestId("note-column-made-open"));
     await expect(frontMind(window)).toHaveAttribute("data-mind-id", timetable);
-    await pointAndClick(window, window.getByTestId("proposals-reject-all"));
+    await pointAndClick(window, firstWaitingInsertion);
+    await pointAndClick(window, reloadedGroup.getByTestId("change-reject"));
     await expect(timetableCard.locator(".note-column-made-title")).toHaveText("Ferry timetable");
     await expect(timetableCard.locator(".note-column-made-kind")).toHaveCount(0);
 

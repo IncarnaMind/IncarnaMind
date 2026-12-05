@@ -115,6 +115,8 @@ export interface AgentSetupOptions {
     watch(events: PairingEvents): void;
     /** Every pairing this database has held, disconnected ones too. */
     held(): string[];
+    isTickedOnly?(pairingId: string): boolean;
+    markTickedOnly?(pairingId: string, value: boolean): void;
   };
   /** The Skill's copies, as IncarnaMind wrote them (see ./skillFiles). */
   skills: SkillFiles;
@@ -299,7 +301,10 @@ export function createAgentSetup(options: AgentSetupOptions) {
    */
   const madeHere = new Set<string>();
   /** What the last set-up replaced, by pairing, where that set-up was a second press on it, while its Undo stands. */
-  const madeAgain = new Map<string, ConnectedBefore>();
+  const madeAgain = new Map<
+    string,
+    { before: ConnectedBefore; wasTickedOnly: boolean; addedSkill: boolean }
+  >();
   /** Of an app's connections, the one used last, else the newest: the one its settings likely hold. */
   const latestOf = (pairings: readonly AgentPairing[]) =>
     pairings.toSorted(
@@ -739,7 +744,11 @@ export function createAgentSetup(options: AgentSetupOptions) {
    * they held then has a key that works nowhere. Its records go last, so an Undo that failed half
    * way can be pressed again and finish, rather than find no second press and disconnect.
    */
-  const undoAgain = async (pairingId: string, before: ConnectedBefore) => {
+  const undoAgain = async (
+    pairingId: string,
+    entry: { before: ConnectedBefore; wasTickedOnly: boolean; addedSkill: boolean },
+  ) => {
+    const { before, wasTickedOnly, addedSkill } = entry;
     const files = before.renewed ? [] : (written.get(pairingId) ?? []);
     for (const file of files) {
       const now = await readText(file.path);
@@ -750,15 +759,31 @@ export function createAgentSetup(options: AgentSetupOptions) {
         });
       }
     }
+    const pairing = options.agents.settings().pairings.find((each) => each.id === pairingId);
+    const token =
+      (await options.agents.launch(pairingId).catch(() => null))?.env[AGENT_TOKEN_ENV] ?? "";
+    const made = options.agents.created(pairingId);
     options.agents.putBack(pairingId, before);
     for (const file of files) {
       await exclusive(file.path, async () => {
         // Put back already, or rewritten since by the agent that keeps its own state there: the
         // entry in it works, and stays.
-        if ((await readText(file.path)) !== file.after) return;
-        if (file.before === null) await unlink(file.path);
-        else await replaceFile(file.path, file.before);
+        if ((await readText(file.path)) === file.after) {
+          if (file.before === null) await unlink(file.path);
+          else await replaceFile(file.path, file.before);
+        } else if (wasTickedOnly) {
+          await takeOut(file.file, token, made.includes(file.path));
+        }
+        if (wasTickedOnly) await dropCopy(file.file, pairingId, pairing?.client);
       });
+    }
+    if (wasTickedOnly) {
+      if (addedSkill) {
+        await removeSkill(pairing?.client ?? null, pairingId).catch(options.reportError);
+      }
+      await removeCreatedFolders(options.agents.created(pairingId));
+      options.agents.markTickedOnly?.(pairingId, true);
+      options.agents.announce();
     }
     written.delete(pairingId);
     madeAgain.delete(pairingId);
@@ -841,15 +866,21 @@ export function createAgentSetup(options: AgentSetupOptions) {
                 options.agents.settings().pairings.filter((each) => each.client === client.id),
               );
         if (connected) {
+          const wasTickedOnly = options.agents.isTickedOnly?.(connected.id) ?? false;
           // The connection was there before this press and stays if what follows fails; the Skill added now is its own.
           if (addedSkill) options.agents.recordCreated(connected.id, skillFolders);
           const again = await options.agents.connectAgain(connected.id, chosen);
           try {
             const result = await install(client, again.pairing.id, again.launch);
+            options.agents.markTickedOnly?.(again.pairing.id, false);
+            options.agents.announce();
             madeHere.delete(again.pairing.id);
-            madeAgain.set(again.pairing.id, again.before);
+            madeAgain.set(again.pairing.id, { before: again.before, wasTickedOnly, addedSkill });
             return { pairing: again.pairing, result };
           } catch (error) {
+            if (wasTickedOnly && addedSkill) {
+              await removeSkill(client.id, connected.id).catch(options.reportError);
+            }
             try {
               options.agents.putBack(again.pairing.id, again.before);
             } catch (putting) {

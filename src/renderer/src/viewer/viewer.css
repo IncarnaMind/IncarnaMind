@@ -12,6 +12,12 @@
     outline: 2px solid var(--color-accent);
     outline-offset: -2px;
   }
+  .pdf-find-bar {
+    position: absolute;
+    top: 8px;
+    right: 16px;
+    z-index: 30;
+  }
   .viewer-area-drawing {
     position: absolute;
     z-index: 20;
@@ -153,6 +159,15 @@
    * and never goes; the arrows, zoom, Select area, Open externally and ⋯ always stay.
    */
   @container viewer (width < 700px) {
+    .viewer-header {
+      @apply gap-px;
+    }
+    .viewer-divider {
+      @apply mx-0.5;
+    }
+    .viewer-keep {
+      @apply mx-0.5 px-1.5;
+    }
     .viewer-zoom-level {
       @apply sr-only;
       min-width: 0;
@@ -178,11 +193,6 @@
   @container viewer (width < 630px) {
     .viewer-name-area {
       @apply min-w-18;
-    }
-  }
-  @container viewer (width < 540px) {
-    .viewer-header {
-      @apply gap-px;
     }
   }
 
@@ -254,13 +264,16 @@
       outline-offset: -1.5px;
     }
   }
-  /* A Document's page is paper in both themes, with its own ink (#1262). */
+  /* A Document's page is paper in both themes, with its own ink (#1262).
+   * A Transcript is native sheet UI, so its rows and highlights follow the theme. */
   .viewer-page {
     @apply bg-sheet;
-    color-scheme: light;
     box-shadow:
       0 0 0 1px var(--color-rule),
       0 1px 2px var(--color-shadow-soft);
+  }
+  .viewer-page:not(.transcript-page) {
+    color-scheme: light;
   }
 
   /* A TXT or Markdown Document: one page, the Mind's serif at a readable measure. */
@@ -978,6 +991,20 @@
     }
   }
 
+  .pdf-find-match {
+    position: initial;
+    margin: -1px;
+    padding: 1px;
+    border-radius: 2px;
+    background-color: var(--color-find);
+    mix-blend-mode: multiply;
+  }
+
+  .pdf-find-match--current {
+    background-color: var(--color-find-current);
+    box-shadow: 0 0 0 1px var(--color-warning);
+  }
+
   ::selection {
     background: color-mix(in srgb, AccentColor, transparent 50%);
     color: transparent;
@@ -1119,23 +1146,23 @@
   }
   .annotation-highlight--yellow,
   .annotation-area--yellow {
-    --annotation-wash: #ffe066;
+    --annotation-wash: light-dark(#ffe066, rgb(180 138 20 / 0.38));
   }
   .annotation-highlight--green,
   .annotation-area--green {
-    --annotation-wash: #d4f0cc;
+    --annotation-wash: light-dark(#d4f0cc, rgb(56 142 60 / 0.34));
   }
   .annotation-highlight--blue,
   .annotation-area--blue {
-    --annotation-wash: #d6e8ff;
+    --annotation-wash: light-dark(#d6e8ff, rgb(59 130 246 / 0.32));
   }
   .annotation-highlight--pink,
   .annotation-area--pink {
-    --annotation-wash: #ffc2da;
+    --annotation-wash: light-dark(#ffc2da, rgb(219 39 119 / 0.34));
   }
   .annotation-highlight--purple,
   .annotation-area--purple {
-    --annotation-wash: #d6bdff;
+    --annotation-wash: light-dark(#d6bdff, rgb(139 92 246 / 0.36));
   }
 
   /* A region the User highlighted (#327, #118): its wash over the picture, under the words' ink. */

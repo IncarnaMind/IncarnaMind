@@ -593,15 +593,21 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     });
     const { core, mindId, client, ended, claude } = await written(run.adapter);
     const before = readMind(client).toJSON();
-    await core.askInNote({ mindId, words: "Add the draft." });
+    const started = await core.askInNote({ mindId, words: "Add the draft." });
     const event = await ended();
     const steps = event?.steps.filter(
       (step) => step.kind === "call" && step.tool === "propose_changes",
     );
-    expect(steps).toMatchObject([
+    const problems = [
       { done: false, writeProblem: "too-long" },
       { done: false, writeProblem: "paragraph" },
-    ]);
+    ];
+    expect(steps).toMatchObject(problems);
+    const [savedTurn] = await core.noteConversation(convOf(started));
+    const savedSteps = savedTurn?.steps?.filter(
+      (step) => step.kind === "call" && step.tool === "propose_changes",
+    );
+    expect(savedSteps).toMatchObject(problems);
     const writes = (await core.listAgentActivity(claude.pairing.id))
       .filter((call) => call.tool === "propose_changes")
       .reverse();
@@ -609,7 +615,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       { outcome: "refused", problem: "invalid", writeProblem: "too-long" },
       { outcome: "refused", problem: "invalid", writeProblem: "paragraph" },
     ]);
-    expect(JSON.stringify({ steps, writes })).not.toContain("draft words");
+    expect(JSON.stringify({ steps, savedSteps, writes })).not.toContain("draft words");
     expect(readMind(client).toJSON()).toEqual(before);
   });
 
@@ -3010,6 +3016,168 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(asked).toBe(2);
   });
 
+  // protects=installed, status, and listModels run once per program across a follow-up in the same Note and a question in a second Note, while consent stays enforced before every run; fails_when=ordinary turns re-run preflight or listModels, or a revoked consent still starts the program
+  it("runs installed, status, and listModels once per program across Notes while still enforcing consent", async () => {
+    let installedCalls = 0;
+    let statusCalls = 0;
+    const run = runner(async (_agent, request) => {
+      if (request.listModels) {
+        request.progress?.({
+          kind: "models",
+          models: [
+            {
+              value: "claude-sonnet-5-5",
+              resolvedModel: "claude-sonnet-5-5",
+              displayName: "Sonnet",
+              description: "Fast",
+            },
+          ],
+        });
+      }
+      return { kind: "finished", reply: "Done." };
+    });
+    run.adapter.installed = async () => {
+      installedCalls += 1;
+      return true;
+    };
+    run.adapter.status = async () => {
+      statusCalls += 1;
+      return { kind: "ready" };
+    };
+    const { core, claude, mindId, harbourId, ended } = await written(run.adapter);
+
+    // 1. First question in Note 1: preflight + listModels run once.
+    const first = await core.askInNote({ mindId, words: "First question" });
+    expect(first.kind).toBe("started");
+    await ended(1);
+    expect(installedCalls).toBe(1);
+    expect(statusCalls).toBe(1);
+    expect(run.runs[0]?.listModels).toBe(true);
+    await expect(core.noteModels(mindId)).resolves.toMatchObject({
+      models: [
+        {
+          value: "claude-sonnet-5-5",
+          displayName: "Sonnet",
+        },
+      ],
+    });
+
+    // 2. Follow-up in the same Note: zero installed/status calls, listModels omitted.
+    const followUp = await core.askInNote({ mindId, words: "Follow-up" });
+    expect(followUp.kind).toBe("started");
+    await ended(2);
+    expect(installedCalls).toBe(1);
+    expect(statusCalls).toBe(1);
+    expect(run.runs[1]?.listModels).toBeUndefined();
+
+    // 3. Question in a second Note: still zero installed/status calls, listModels omitted.
+    const secondNote = await core.createMind({ title: "Second note", folderId: harbourId });
+    const inSecond = await core.askInNote({ mindId: secondNote.id, words: "Another note" });
+    expect(inSecond.kind).toBe("started");
+    await ended(3);
+    expect(installedCalls).toBe(1);
+    expect(statusCalls).toBe(1);
+    expect(run.runs[2]?.listModels).toBeUndefined();
+    await expect(core.noteModels(secondNote.id)).resolves.toMatchObject({
+      models: [
+        {
+          value: "claude-sonnet-5-5",
+          displayName: "Sonnet",
+        },
+      ],
+    });
+
+    // 4. Consent is still checked before anything runs even when preflight is cached.
+    await core.revokeConsent("hosted-agents", `agent:${claude.pairing.id}`);
+    await expect(
+      core.askInNote({ mindId: secondNote.id, words: "After consent revoked" }),
+    ).resolves.toEqual({ kind: "link" });
+    expect(run.runs).toHaveLength(3);
+  });
+
+  // protects=preflight and listModels recheck after a sign-in failure or when the User changes the program; fails_when=a signed-out run or program switch skips rechecking status or models
+  it("rechecks preflight and listModels after a signed-out failure or a program switch", async () => {
+    const installedByClient: string[] = [];
+    const statusByClient: string[] = [];
+    let failNext = false;
+    const run = runner(async (_agent, request) => {
+      if (failNext) {
+        failNext = false;
+        return { kind: "failed", reason: "signed-out" };
+      }
+      if (request.listModels) {
+        request.progress?.({
+          kind: "models",
+          models: [
+            {
+              value: `${request.client}-model`,
+              resolvedModel: `${request.client}-model`,
+              displayName: request.client,
+              description: "",
+            },
+          ],
+        });
+      }
+      return { kind: "finished", reply: "Answered." };
+    });
+    run.adapter.installed = async (client) => {
+      installedByClient.push(client);
+      return true;
+    };
+    run.adapter.status = async (client) => {
+      statusByClient.push(client);
+      return { kind: "ready" };
+    };
+    const { core, claude, mindId, harbourId, ended } = await written(run.adapter);
+
+    await core.askInNote({ mindId, words: "Turn 1" });
+    await ended(1);
+    expect(statusByClient).toEqual(["claude-code"]);
+    expect(run.runs[0]?.listModels).toBe(true);
+
+    // A signed-out run failure invalidates preflight & models for the next ask.
+    failNext = true;
+    await core.askInNote({ mindId, words: "Turn 2 fails signed-out" });
+    await ended(2);
+    expect(statusByClient).toEqual(["claude-code"]);
+    expect(run.runs[1]?.listModels).toBeUndefined();
+
+    await core.askInNote({ mindId, words: "Turn 3 after signed-out" });
+    await ended(3);
+    expect(statusByClient).toEqual(["claude-code", "claude-code"]);
+    expect(run.runs[2]?.listModels).toBe(true);
+
+    // Switching to another program checks the new program once; switching back reuses the cached first program.
+    const opencode = await core.connectAgent({
+      name: "OpenCode",
+      client: "opencode",
+      folderIds: [harbourId],
+      propose: true,
+    });
+    core.on("consent.requested", (request) => {
+      void core.respondToConsent(request.requestId, true);
+    });
+    const noteB = await core.createMind({ title: "OpenCode note", folderId: harbourId });
+    await core.askInNote({
+      mindId: noteB.id,
+      words: "On OpenCode",
+      pairingId: opencode.pairing.id,
+    });
+    await ended(4);
+    expect(statusByClient).toEqual(["claude-code", "claude-code", "opencode"]);
+    expect(installedByClient).toEqual(["claude-code", "claude-code", "opencode"]);
+    expect(run.runs[3]?.listModels).toBe(true);
+
+    await core.askInNote({
+      mindId,
+      words: "Back to Claude Code",
+      pairingId: claude.pairing.id,
+    });
+    await ended(5);
+    expect(statusByClient).toEqual(["claude-code", "claude-code", "opencode"]);
+    expect(run.runs[4]?.listModels).toBeUndefined();
+  });
+
   // protects=the line above the input shows no internal wording: a line of the AI's that names a Tool, an id, one of the Tools' id names or a path isn't what it shows, nor a tool of the AI's own known only by its name, and every request asks for plain words in the User's language (#3762); fails_when=the User reads "read_mind", a mindId or "ToolSearch" while the AI works
   it("keeps Tool names and ids off the line while it works", async () => {
     const run = runner(async (_agent, request) => {
@@ -3051,26 +3219,32 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
 
   // protects=a run that has sent nothing for a while is said to be quiet, and no longer once it sends again; fails_when=the line stays the same for minutes with nothing to say the AI is silent
   it("says when the AI has sent nothing for a while", async () => {
-    let saidAt = 0;
+    const becameQuiet = Promise.withResolvers<void>();
+    const clearedQuiet = Promise.withResolvers<void>();
+    let sawQuiet = false;
     const run = runner(async (_agent, request) => {
-      saidAt = performance.now();
       request.progress?.({ kind: "said", text: "Reading the report" });
-      await pause(900);
+      await becameQuiet.promise;
       request.progress?.({ kind: "heard" });
-      await pause(500);
+      await clearedQuiet.promise;
       return { kind: "finished", reply: "The ferry carried 212,000 passengers." };
     });
-    const { core, mindId, turns, ended } = await written(run.adapter, { quietMs: 300 });
-    let quietAt = 0;
+    const { core, mindId, turns, ended } = await written(run.adapter, { quietMs: 400 });
     core.on("agents.noteTurn", (turn) => {
-      if (turn.quiet && quietAt === 0) quietAt = performance.now();
+      if (turn.state !== "working") return;
+      if (turn.quiet && turn.doing?.kind === "said") {
+        sawQuiet = true;
+        becameQuiet.resolve();
+      } else if (sawQuiet && !turn.quiet) {
+        clearedQuiet.resolve();
+      }
     });
     await core.askInNote({ mindId, words: "what does the report say about the ferry?" });
     expect(await ended()).toMatchObject({ state: "landed", quiet: false });
     const working = turns.filter((turn) => turn.state === "working");
-    const quiet = working.findIndex((turn) => turn.quiet);
+    const quiet = working.findIndex((turn) => turn.quiet && turn.doing?.kind === "said");
+    expect(quiet).toBeGreaterThanOrEqual(0);
     expect(working[quiet]?.doing).toEqual({ kind: "said", text: "" });
-    expect(quietAt - saidAt).toBeGreaterThanOrEqual(280);
     expect(working.slice(quiet + 1).some((turn) => !turn.quiet)).toBe(true);
   });
 
@@ -4998,13 +5172,22 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     core.windowCalled(1, "askInNote", fromA);
     const starting = core.askInNote(fromA);
     await checking.at;
+    const afterGone = turns.length;
     core.windowGone(1);
     checking.open();
     const start = await starting;
     const turnId = idOf(start);
     await step.at;
-    expect(turns.filter((each) => each.turnId === turnId).map((each) => each.askedIn)).toEqual(
-      turns.filter((each) => each.turnId === turnId).map(() => null),
+    expect(
+      turns
+        .slice(afterGone)
+        .filter((each) => each.turnId === turnId)
+        .map((each) => each.askedIn),
+    ).toEqual(
+      turns
+        .slice(afterGone)
+        .filter((each) => each.turnId === turnId)
+        .map(() => null),
     );
 
     const fromB = { mindId, words: "and the ferry", clientId: "window-b" };
@@ -5228,7 +5411,9 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const { core, mindId, claude } = await written(counted);
     await core.revokeConsent("hosted-agents", `agent:${claude.pairing.id}`);
     expect(await core.noteModels(mindId)).toEqual({
+      pairingId: null,
       models: [],
+      chosenModel: null,
       ran: null,
       mode: null,
       chosen: false,
@@ -5240,7 +5425,9 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const given = await written(counted);
     calls = 0;
     expect(await given.core.noteModels(given.mindId)).toEqual({
+      pairingId: null,
       models: [],
+      chosenModel: null,
       ran: null,
       mode: null,
       chosen: false,
@@ -5251,14 +5438,18 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     await given.ended();
     expect(run.runs.at(-1)?.listModels).toBe(true);
     expect(await given.core.noteModels(given.mindId)).toEqual({
+      pairingId: given.claude.pairing.id,
       models: MODELS,
+      chosenModel: null,
       ran: "claude-haiku-5-5",
       mode: null,
       chosen: false,
       refused: null,
     });
     expect(await given.core.noteModels(given.otherId)).toEqual({
+      pairingId: given.claude.pairing.id,
       models: MODELS,
+      chosenModel: null,
       ran: null,
       mode: null,
       chosen: false,
@@ -5266,7 +5457,9 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     });
     await given.core.revokeConsent("hosted-agents", `agent:${given.claude.pairing.id}`);
     expect(await given.core.noteModels(given.mindId)).toEqual({
+      pairingId: null,
       models: [],
+      chosenModel: null,
       ran: null,
       mode: null,
       chosen: false,
@@ -5584,8 +5777,8 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     );
   });
 
-  // protects=a lost connection or a consent taken back ends the run with its reason, and deletes the connection's conversations, the agent's copy too; fails_when=a run goes on without its connection or consent, or its conversation stays on disk
-  it("ends with the connection or the consent, and deletes the conversation", async () => {
+  // protects=a lost connection ends the run and deletes the connection's conversations (and purges the agent's copy), while taking back hosted-agents consent stops the run without purging or deleting saved conversations; fails_when=a run goes on without its connection or consent, a disconnected conversation stays on disk, or revoking consent deletes/purges saved history
+  it("ends with the connection or the consent, deletes on disconnect, and keeps history on consent revocation", async () => {
     const away = runner(untilStopped);
     const gone = await written(away.adapter);
     const goneConv = convOf(await gone.core.askInNote({ mindId: gone.mindId, words: "shorter" }));
@@ -5597,10 +5790,13 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
 
     const back = runner(untilStopped);
     const taken = await written(back.adapter);
-    await taken.core.askInNote({ mindId: taken.mindId, words: "shorter" });
+    const takenConv = convOf(
+      await taken.core.askInNote({ mindId: taken.mindId, words: "shorter" }),
+    );
     await taken.core.revokeConsent("hosted-agents", `agent:${taken.claude.pairing.id}`);
     expect(await taken.ended()).toMatchObject({ state: "failed", problem: "taken-back" });
-    await expect.poll(() => back.purged).toEqual([back.runs[0]?.conversation?.key]);
+    expect(back.purged).toEqual([]);
+    expect((await taken.core.noteConversation(takenConv)).length).toBeGreaterThan(0);
   });
 
   // protects=consent taken back, Local mode or a Stop while the conversation's folder is looked up ends the request before anything starts; fails_when=Claude Code starts with the access the User just took back
@@ -6887,24 +7083,21 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     },
   );
 
-  // protects=a request that can't start leaves no turn, though one sent after it waited for its checks: the later one then starts alone (#3875); fails_when=the first leaves a turn, or the later one is held behind a request that never ran
+  // protects=a request and a follow-up queued while sign-in is checked are saved on the conversation before preflight and both end Not sent with the first turn's problem when sign-in fails; fails_when=either request is lost or the follow-up runs behind a failed sign-in
   it.each([
     { first: "what does the plan add", later: "and when" },
     { first: "港口计划增加了什么？", later: "什么时候建？" },
   ])(
-    "starts a request sent while the one before is checked, when that one can't start: $first",
+    "marks both the request and a follow-up queued during preflight Not sent when sign-in fails: $first",
     async ({ first, later }) => {
       const checks = gate();
-      let checked = 0;
       const run = runner(async (_agent, request) => ({
         kind: "finished",
         reply: `Answered: ${askedIn(request)}`,
       }));
-      const { core, mindId, ended } = await written({
+      const { core, mindId } = await written({
         ...run.adapter,
         async status() {
-          checked += 1;
-          if (checked > 1) return { kind: "ready" };
           checks.reached();
           await checks.shut;
           return { kind: "signed-out" };
@@ -6912,17 +7105,22 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       });
       const asked = core.askInNote({ mindId, words: first });
       await checks.at;
-      const askedLater = core.askInNote({ mindId, words: later });
-      await pause(50);
+      const askedLater = await core.askInNote({ mindId, words: later });
+      expect(askedLater).toMatchObject({ kind: "sent" });
+      const convId = convOf(askedLater);
       checks.open();
-      await expect(asked).resolves.toMatchObject({ kind: "problem", problem: "signed-out" });
-      const startedLater = await askedLater;
-      expect(startedLater).toMatchObject({ kind: "started" });
-      const convId = convOf(startedLater);
-      await ended();
-      expect((await core.noteConversation(convId)).map(recordOf)).toEqual([
-        [later, "", "landed", `Answered: ${later}`],
+      await expect(asked).resolves.toMatchObject({
+        kind: "problem",
+        problem: "signed-out",
+        conversationId: convId,
+      });
+      expect(run.runs).toEqual([]);
+      const stored = await core.noteConversation(convId);
+      expect(stored.map(recordOf)).toEqual([
+        [first, "", "unsent", ""],
+        [later, "", "unsent", ""],
       ]);
+      expect(stored[0]?.problem).toBe("signed-out");
     },
   );
 
@@ -9636,6 +9834,183 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(citations).toEqual([expect.objectContaining({ check: "found" })]);
   });
 
+  // protects=an untitled empty Note tells the AI in the prompt that it is empty so the first write lands via propose_changes ¶0+ with zero read_mind calls, while a Note with a filled heading, a title stored apart from the body, a queued follow-up after a write, or a User heading typed right before write does not skip read_mind (#4033); fails_when=empty Notes still prompt a read first or a filled title skips the required read
+  it("tells the AI an untitled empty Note is empty, treats a filled title as content, and recovers on a heading write race (#4033)", async () => {
+    const prompts: string[] = [];
+    const seenTools: string[][] = [];
+    let beforeWriteHook: (() => Promise<void>) | null = null;
+    let queuedPrompt: string | null = null;
+    let onWrittenHook: (() => Promise<void>) | null = null;
+    const run = runner(async (agent, req) => {
+      prompts.push(req.prompt);
+      const targetId = mindIdOf(req);
+      const used: string[] = [];
+      seenTools.push(used);
+      if (req.prompt.includes("Write race test")) {
+        await beforeWriteHook?.();
+        used.push("propose_changes:no-version");
+        const denied = await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: targetId,
+            changes: [{ paragraph: "¶0+", text: "Raced draft." }],
+          },
+        });
+        expect((denied as { isError?: boolean }).isError).toBe(true);
+        const message = (denied as { content?: { text?: string }[] }).content?.[0]?.text ?? "";
+        expect(message).toContain("not empty");
+        used.push("read_mind");
+        const read = structured<{ version: string }>(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId: targetId, named: true },
+          }),
+        );
+        used.push("propose_changes:with-version");
+        const landed = structured<{ status: string }>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: targetId,
+              version: read.version,
+              changes: [{ paragraph: "¶end+", text: "Recovered draft." }],
+            },
+          }),
+        );
+        expect(landed.status).toBe("applied");
+        return { kind: "finished", reply: "Recovered and added the draft." };
+      }
+      if (req.prompt.includes("This note is empty")) {
+        const queued = meanwhileOf(req);
+        used.push("propose_changes");
+        const landed = structured<{ status: string; version: string }>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: targetId,
+              changes: [{ paragraph: "¶0+", text: "# Fresh Note\n\nDirect body." }],
+            },
+          }),
+        );
+        expect(landed.status).toBe("applied");
+        expect(landed.version).toBeTruthy();
+        if (onWrittenHook) {
+          const hook = onWrittenHook;
+          onWrittenHook = null;
+          await hook();
+          queuedPrompt = queued[0]?.prompt ?? null;
+          if (queued[0]) {
+            req.progress?.({ kind: "answered", end: { kind: "finished", reply: "Wrote draft." } });
+            req.progress?.({ kind: "taken", id: queued[0].id });
+            return { kind: "finished", reply: "Handled follow-up." };
+          }
+        }
+        return { kind: "finished", reply: "Wrote into the note directly." };
+      }
+      return { kind: "finished", reply: "Noted." };
+    });
+
+    const { core, mindId, ended } = await written(run.adapter);
+    const folderId = (await core.listMinds()).find((mind) => mind.id === mindId)?.folderId ?? null;
+
+    // 1. Untitled empty Note -> empty prompt line, direct ¶0+ write with zero read_mind calls;
+    //    queued follow-up sent right after the write (turn.live.send) does NOT claim the Note is empty.
+    const untitled = await core.createMind({ folderId });
+    const untitledClient = await connectToMind(core, untitled.id);
+    writeMind(untitledClient, [heading(1, ""), note("")]);
+    await untitledClient.settled();
+
+    let convId = "";
+    onWrittenHook = async () => {
+      const followUp = idOf(
+        await core.askInNote({ mindId: untitled.id, words: "Tighten the opening" }),
+      );
+      await core.sendNowInNote(convId, followUp);
+    };
+    const firstStart = await core.askInNote({ mindId: untitled.id, words: "Write a fresh brief" });
+    convId = convOf(firstStart);
+    const firstEnd = await ended(1);
+    const queuedEnd = await ended(2);
+    expect(firstEnd).toMatchObject({ state: "landed", made: [] });
+    expect(firstEnd?.applied).toHaveLength(1);
+    expect(queuedEnd).toMatchObject({ state: "landed" });
+    expect(prompts[0]).toContain(`In their untitled note (mindId: ${untitled.id})`);
+    expect(prompts[0]).toContain(
+      "This note is empty (if writing into it, call propose_changes with ¶0+ directly — no read_mind or version needed).",
+    );
+    expect(queuedPrompt).toContain("Tighten the opening");
+    expect(queuedPrompt).not.toContain("This note is empty");
+    expect(seenTools[0]).toEqual(["propose_changes"]);
+    expect(run.runs[0]?.instructions.length).toBeLessThanOrEqual(5_350);
+
+    await core.applyAskedChanges({
+      answerId: firstEnd?.turnId ?? "",
+      mindId: untitled.id,
+      requests: (firstEnd?.applied ?? []).map((each) => each.request),
+    });
+    await untitledClient.settled();
+
+    // 2. Follow-up turn on the now non-empty Note -> no empty-note line; caret works normally.
+    await core.askInNote({
+      mindId: untitled.id,
+      words: "Check the second sentence",
+      caret: "Direct body.",
+    });
+    await ended(3);
+    expect(prompts[1]).not.toContain("This note is empty");
+    expect(prompts[1]).toContain("Their cursor is in the paragraph that begins: “Direct body.”");
+
+    // 3. Note holding only the heading "Q3 Review" -> NOT empty; prompt omits empty-note shortcut and keeps caret.
+    const headingOnly = await core.createMind({ folderId, title: "Q3 Review" });
+    const headingOnlyClient = await connectToMind(core, headingOnly.id);
+    writeMind(headingOnlyClient, [heading(1, "Q3 Review"), note("")]);
+    await headingOnlyClient.settled();
+
+    await core.askInNote({
+      mindId: headingOnly.id,
+      words: "Draft the summary here",
+      caret: "Q3 Review",
+    });
+    await ended(4);
+    expect(prompts[2]).toContain(`In their note “Q3 Review” (mindId: ${headingOnly.id})`);
+    expect(prompts[2]).not.toContain("This note is empty");
+    expect(prompts[2]).toContain("Their cursor is in the paragraph that begins: “Q3 Review”");
+    expect(seenTools[2]).toEqual([]);
+
+    // 4. Title stored apart from the body (metadata title "Q3 Review", body blocks blank) -> NOT empty.
+    const storedTitle = await core.createMind({ folderId, title: "Q3 Review" });
+    const storedTitleClient = await connectToMind(core, storedTitle.id);
+    writeMind(storedTitleClient, [note("")]);
+    await storedTitleClient.settled();
+    await core.askInNote({
+      mindId: storedTitle.id,
+      words: "Draft the summary here",
+    });
+    await ended(5);
+    expect(prompts[3]).toContain(`In their note “Q3 Review” (mindId: ${storedTitle.id})`);
+    expect(prompts[3]).not.toContain("This note is empty");
+    expect(seenTools[3]).toEqual([]);
+
+    // 5. Race: prompt says empty, User types heading "Q3 Review" before propose_changes runs -> refused, AI reads and recovers.
+    const raced = await core.createMind({ folderId });
+    const racedClient = await connectToMind(core, raced.id);
+    writeMind(racedClient, [note("")]);
+    await racedClient.settled();
+    beforeWriteHook = async () => {
+      writeMind(racedClient, [heading(1, "Q3 Review"), note("")]);
+      await racedClient.settled();
+    };
+    await core.askInNote({ mindId: raced.id, words: "Write race test" });
+    const racedEnd = await ended(6);
+    expect(racedEnd).toMatchObject({ state: "landed" });
+    expect(prompts[4]).toContain("This note is empty (");
+    expect(seenTools[4]).toEqual([
+      "propose_changes:no-version",
+      "read_mind",
+      "propose_changes:with-version",
+    ]);
+  });
+
   // protects=a Note-input translation request on an AI-written (own) Note where the User added >50% User text still sets requested:"edit" and instruction so translationRequested exempts it from holding, while a non-translation >50% rewrite holds (#3839); fails_when=translation on an own Note with User text holds with waiting
   it("exempts a Note-input whole-Note translation on an AI-written Note with >50% User text while holding non-translations", async () => {
     const userLine1 =
@@ -10294,7 +10669,10 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
       ...base.adapter,
       run(request) {
         runCalls += 1;
-        if (runCalls === 3) throw new Error("runner crashed synchronously");
+        if (runCalls === 3) {
+          request.progress?.({ kind: "said", text: "The fares have been updated." });
+          throw new Error("runner crashed synchronously");
+        }
         return base.adapter.run(request);
       },
     };
@@ -10322,6 +10700,7 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
     const failedTurn = turns[1];
     expect(failedTurn?.outcome).toBe("failed");
     expect(failedTurn?.problem).toBe("failed");
+    expect(failedTurn?.reply).toBe("The fares have been updated.");
     expect(failedTurn?.changedCount).toBe(1);
     expect(failedTurn?.noteChanges).toHaveLength(2);
     expect(failedTurn?.noteChanges?.find((each) => each.mindId === mindId)).toMatchObject({

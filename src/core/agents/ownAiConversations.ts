@@ -50,6 +50,7 @@ import {
   type AgentLaunch,
   type AgentPairing,
   type AgentToolName,
+  type Citation,
   NOTE_MODES,
   type NoteAction,
   type NoteAnswer,
@@ -70,8 +71,12 @@ import {
   type NoteTurn,
   type NoteTurnChange,
   type NoteTurnEvent,
+  type NoteTurnLimit,
   type NoteTurnProblem,
+  type NoteTurnReading,
+  type NoteUnseenTurn,
   type RestoreDiscardedResult,
+  type SearchScope,
 } from "../api";
 import { errorCodeOf, InvalidInputError, isRecord, TranslatableError } from "../errors";
 import { LANGUAGE_NAMES } from "../language";
@@ -81,14 +86,32 @@ import {
   conversationRequestOutcome,
   createCheckVerdictTracker,
 } from "../ownAiUsage";
+import { parseSearchScope } from "../scope";
 import type { Database } from "../storage";
 import { type AiProgram, aiProgramOf, durationBand, type UsageEventFields } from "../usageEvents";
 import type { AgentNoteFolderParts, AgentReadNamed, AgentReadNamedRef } from "./access";
 import type { ConversationHears, ConversationRun, RunCall, SelectedInBlock } from "./askedChecks";
 import { isNoteConversationClient } from "./clients";
 import { handedTitleOf } from "./handedFiles";
-import { extractCitationTokens } from "./inlineCitations";
+import {
+  extractCitationTokens,
+  rewriteInlineQuoteTags,
+  trimIncompleteCitationTail,
+} from "./inlineCitations";
 import { CHECKING_TOOLS, createTurnChecks, type NoteCheckShareLease } from "./noteCheckShares";
+import { shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
+import {
+  createRunReadTracker,
+  type EarlierReadingState,
+  earlierReadingFrom,
+  type LiveDocumentLookup,
+  parseReadVersions,
+  parseTurnReading,
+  parseTurnSteps,
+  persistedStepsOf,
+  type ReadVersion,
+  type RunReadTracker,
+} from "./readCoverage";
 import { ONE_READ_TOKENS } from "./readParts";
 import { createConversationSessions } from "./sessionState";
 import { createStreamedDrafts, type DraftTargetResolver } from "./streamedDrafts";
@@ -108,9 +131,9 @@ const INSTRUCTIONS = [
   "Read and change their notes and Documents through IncarnaMind's Tools (its server, incarnamind), never as files. A Note changes only through those Tools: when none does what is needed, tell the User rather than look for IncarnaMind's own files.",
   "The Note the conversation is in and the selection are the request's context, not its limit: use the User's other Notes and Documents when the request needs them or names them.",
   "Write into or change a Note only when the request asks for text to be written or changed there (a summary, draft, report, brief, outline, rewrite, or edit), however it is phrased. Answer every other request in the conversation and change no Note: a question, a lookup or a comparison too, however long the answer and even when it needs a table.",
-  "When writing into a Note from Documents, pass cited: true to search/read_passages, put each sentence's [:…] handle directly after its claim in propose_changes/create_mind (skip cite), and state only what cited sentences say — keep exact figures, dates, qualifiers, and conditions, with no uncited takeaways. When rewriting or editing Note text without asking for Document facts, edit it directly with read_mind and propose_changes, keeping any existing Citations without searching Documents or adding unasked facts or Citations. If the User asks for a new Note, create it with create_mind; if the request asks to write into another Note by name (a different title from the first line's), find its mindId with list_minds, read it with read_mind (named: true) and write there with propose_changes (in a Note you wrote, changes apply at once; in any other, they wait for the User); in either case, never change the note whose mindId the first line gives. A write that names no other Note goes into the note whose mindId the first line gives (the Note the conversation is in) with read_mind (named: true) and propose_changes (your changes in the Note the conversation is in apply at once).",
+  "When writing into a Note from Documents, pass cited: true to search/read_passages, put each sentence's [:…] handle directly after its claim in propose_changes/create_mind (skip cite), and state only what cited sentences say — keep exact figures, dates, qualifiers, and conditions, with no uncited takeaways. When rewriting or editing Note text without asking for Document facts, edit it directly with read_mind and propose_changes, keeping any existing Citations without searching Documents or adding unasked facts or Citations. If the User asks for a new Note, create it with create_mind; if the request asks to write into another Note by name (a different title from the first line's), find its mindId with list_minds, read it with read_mind (named: true) and write there with propose_changes (in a Note you wrote, changes apply at once; in any other, they wait for the User); in either case, never change the note whose mindId the first line gives. A write that names no other Note goes into the note whose mindId the first line gives (the Note the conversation is in) with propose_changes (skip read_mind if empty, else read_mind (named) first; applies at once).",
   "Cover every Document asked about: when the request names the Documents it is about, read those first, in one call (read_passages, documentIds with their names, cited: true), with no search or list_minds before it; then read more only when the request needs it: the next parts read_passages plans for a long Document, or the other Documents the request describes (“compare it with the other reports”); for the same few facts from many Documents, call search once with phrases (the words those sentences use) rather than searching or reading each; the whole Folder is for a request about the Folder — call read_passages (by folderId or documentIds) in one turn for every part the request or list_minds counts, with its plan. If any asked Document is left unread, name which ones were left out instead of claiming you covered them all.",
-  "Where to write in a Note: with words selected, change those words and nothing else, unless the User asks for more; in an empty Note, write with ¶0+; otherwise where the User's cursor is, if the request says, else at the end.",
+  "Where to write in a Note: with words selected, change those words and nothing else, unless the User asks for more; in an empty Note, use ¶0+ directly (no read_mind/version); otherwise where the User's cursor is, if the request says, else at the end.",
   "When answering from the User's Documents, pass cited: true to search or read_passages so each source sentence comes with its [:…] handle, put those exact [:…] handles directly after each fact in your reply (IncarnaMind turns them into clickable Citation chips — never replace them with plain Document names or '(Source: …)', and skip cite/check_citations), and state only what the cited sentences say — keep exact figures, dates, qualifiers, and conditions, and omit uncited takeaways or editorializing.",
   "When the request needs them, you may also use your own tools: commands, files, the web, and the skills and servers the User set up for you. Work in your current folder, which is this conversation's own. Your own settings decide what you may do; the User answers your questions in IncarnaMind.",
   "For a Word file of a note or of your own text, call save_as_word: IncarnaMind writes it. Never build one yourself.",
@@ -124,6 +147,8 @@ const INSTRUCTIONS = [
 const MAX_WORDS = MAX_NOTE_ASK_CHARS;
 /** How often the windows hear what a run is doing at most, as its words come a few at a time. */
 const TELL_EVERY_MS = 200;
+/** Faster coalescing cadence for live streamed chat reply text, with immediate leading-edge flush. */
+const STREAM_TELL_EVERY_MS = 50;
 /**
  * How long a run may send nothing, no call of it running here, before the line says it is still
  * waiting for the AI: a line that doesn't change for longer reads as stuck (#3677).
@@ -158,6 +183,7 @@ const PROBLEM_OF: Record<Exclude<OwnAiFailure, "lost-conversation">, NoteTurnPro
   unmoved: "unmoved",
   "tools-unavailable": "tools-unavailable",
   "unusable-path": "unusable-path",
+  missing: "missing",
   other: "failed",
   "too-much": "too-much",
   "too-long": "too-long",
@@ -222,8 +248,14 @@ const isAllowedProgressStep = (step: OwnAiProgress): boolean => {
 export interface OwnAiConversationsOptions {
   runner: OwnAiRunner | undefined;
   db: Database;
-  /** The agents the User can ask about this Note now, the one connected or used last first. */
-  askable(mindId: string): AgentPairing[];
+  /** The agents the User can ask about this Note now (or about any Note when null), newest first. */
+  askable(mindId: string | null): AgentPairing[];
+  /** Whether a pairing's hosted Note switch is currently on (full hosted-agents consent accepted). */
+  isHostedEnabled?(pairing: AgentPairing): boolean;
+  /** Whether a pairing's hosted-agents consent was explicitly revoked/declined. */
+  isHostedTakenBack?(pairing: AgentPairing): boolean;
+  /** Whether a pairing exists only from the Settings › AI tick (no external link setup). */
+  isTickedOnly?(pairing: AgentPairing): boolean;
   /** Of `tokens`, the Citations IncarnaMind gave this connection or stored on the reply, checked now. */
   citationsOf(
     pairingId: string,
@@ -237,11 +269,36 @@ export interface OwnAiConversationsOptions {
     reply: string,
     mindId?: string,
   ): { reply: string; citations: NoteCitation[] };
+  /** Read-only Citation preview for a streaming reply: trims partial handles and verifies complete ones. */
+  previewReplyCitations?(
+    pairingId: string,
+    reply: string,
+    mindId?: string,
+    cache?: Map<string, Citation | null>,
+  ): { reply: string; citations: NoteCitation[] };
   /** Stops running reply checks for deleted turns before/after conversation deletion (#3889). */
   stopReplyChecks?(turnIds: readonly string[]): void;
   /** Releases retained check evidence for deleted reply turns inside the deletion transaction (#3889). */
   releaseReplyRetention?(turnIds: readonly string[]): void;
   readNamed?(pairingId: string, ref: AgentReadNamedRef): AgentReadNamed | null;
+  /** App-known Document set asked about for `(pairingId, mindId, explicitScope)`, or null when unscoped (#3977). */
+  askScope?(
+    pairingId: string,
+    mindId: string,
+    explicitScope?: SearchScope,
+  ): { documentIds: readonly string[]; explicit: boolean } | null;
+  /** Live readable and unreadable Document ids in Tool-declared Folders within `pairingId`'s reach (#3977). */
+  folderDocumentIds?(
+    pairingId: string,
+    mindId: string,
+    folderIds: readonly string[],
+  ): readonly string[];
+  /** Splits currently live, reachable Documents for `documentIds` into readable and unreadable (#3977). */
+  liveDocuments?(
+    pairingId: string,
+    mindId: string,
+    documentIds: readonly string[],
+  ): LiveDocumentLookup;
   /** The Folder a Note is in and the parts its Documents' whole text is read in; else null. */
   noteFolderParts?(
     pairingId: string,
@@ -283,9 +340,13 @@ export interface OwnAiConversationsOptions {
   drafted?(event: NoteDraftEvent): void;
   /** The mode the input shows for a conversation may have changed: every window reads it again. */
   moded(conversationId: string | null, mindId: string): void;
+  /** The chosen model for a conversation or blank Note may have changed: windows read it again. */
+  modeled?(conversationId: string | null, mindId: string | null): void;
   /** The list or titles of own-AI conversations changed: every window refreshes History. */
   changed?(conversationId?: string): void;
   titleOf(mindId: string): string;
+  /** Whether the Note holds no body content and no waiting changes, for a direct first write (#4033). */
+  noteEmpty?(mindId: string): boolean;
   /** Builds a per-call lookup of live Note titles so History and turns never scan all Notes per row. */
   noteStatus(): (mindId: string, fallback: string) => { title: string; deleted: boolean };
   /** Reads a Note's stored/live Blocks synchronously to hydrate waiting and accepted proposal counts. */
@@ -355,10 +416,16 @@ interface TurnRow {
   check_doc: Uint8Array | null;
   outcome: NoteTurn["outcome"];
   problem: string | null;
+  problem_detail: string | null;
+  result_meta: string | null;
+  seen_at: string | null;
   mode: string | null;
   changed_count: number;
   note_changes: string;
   ended_at_ask: number;
+  steps: string;
+  worked_ms: number | null;
+  reading: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -410,6 +477,97 @@ function parseNoteChanges(raw: string, log?: Logger): NoteTurnChange[] {
     });
     return [];
   }
+}
+
+interface StoredProblemDetail {
+  agent?: string;
+  client?: AgentClientId;
+  limit?: NoteTurnLimit;
+  versions?: { found: string; lowest: string };
+}
+
+interface StoredResultMeta {
+  made?: { mindId: string; title: string }[];
+  waiting?: { mindId: string; title: string; count: number }[];
+  newest?: string;
+}
+
+function parseProblemDetail(raw: string | null, log?: Logger): StoredProblemDetail {
+  if (!raw) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed)) return {};
+    const detail: StoredProblemDetail = {};
+    if (typeof parsed.agent === "string" && parsed.agent !== "") detail.agent = parsed.agent;
+    if (typeof parsed.client === "string" && parsed.client !== "") {
+      detail.client = parsed.client as AgentClientId;
+    }
+    if (isRecord(parsed.limit)) {
+      const limit: NoteTurnLimit = {};
+      if (parsed.limit.kind === "plan" || parsed.limit.kind === "key")
+        limit.kind = parsed.limit.kind;
+      if (typeof parsed.limit.resetsAt === "string" && parsed.limit.resetsAt !== "") {
+        limit.resetsAt = parsed.limit.resetsAt;
+      }
+      if (limit.kind !== undefined || limit.resetsAt !== undefined) detail.limit = limit;
+    }
+    if (
+      isRecord(parsed.versions) &&
+      typeof parsed.versions.found === "string" &&
+      typeof parsed.versions.lowest === "string"
+    ) {
+      detail.versions = { found: parsed.versions.found, lowest: parsed.versions.lowest };
+    }
+    return detail;
+  } catch (error) {
+    log?.warn("agents.ownAiConversation.problemDetailMalformed", {
+      error: error instanceof Error ? error.name : "unknown",
+    });
+    return {};
+  }
+}
+
+function parseResultMeta(raw: string | null, log?: Logger): StoredResultMeta {
+  if (!raw) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed)) return {};
+    const meta: StoredResultMeta = {};
+    if (Array.isArray(parsed.made)) {
+      meta.made = parsed.made.filter(
+        (each): each is { mindId: string; title: string } =>
+          isRecord(each) && typeof each.mindId === "string" && typeof each.title === "string",
+      );
+    }
+    if (Array.isArray(parsed.waiting)) {
+      meta.waiting = parsed.waiting.filter(
+        (each): each is { mindId: string; title: string; count: number } =>
+          isRecord(each) &&
+          typeof each.mindId === "string" &&
+          typeof each.title === "string" &&
+          typeof each.count === "number",
+      );
+    }
+    if (typeof parsed.newest === "string" && parsed.newest !== "") meta.newest = parsed.newest;
+    return meta;
+  } catch (error) {
+    log?.warn("agents.ownAiConversation.resultMetaMalformed", {
+      error: error instanceof Error ? error.name : "unknown",
+    });
+    return {};
+  }
+}
+
+function serializeProblemDetail(detail: StoredProblemDetail | null): string | null {
+  if (!detail) return null;
+  if (!detail.agent && !detail.client && !detail.limit && !detail.versions) return null;
+  return JSON.stringify(detail);
+}
+
+function serializeResultMeta(meta: StoredResultMeta | null): string | null {
+  if (!meta) return null;
+  if (!meta.made?.length && !meta.waiting?.length && !meta.newest) return null;
+  return JSON.stringify(meta);
 }
 
 function parseReplyCitations(raw: string, log?: Logger): NoteCitation[] {
@@ -696,6 +854,7 @@ function promptOf(
   language: string | null,
   checkAsItLands: boolean,
   folder: AgentNoteFolderParts | null = null,
+  empty = false,
 ): string {
   const where =
     title === ""
@@ -704,9 +863,13 @@ function promptOf(
   return [
     `${where}, the User's request: ${request}`,
     ...(quote === "" ? [] : [`The words they selected in it: “${quote}”`]),
-    ...(quote === "" && caret !== ""
-      ? [`Their cursor is in the paragraph that begins: “${caret}”`]
-      : []),
+    ...(quote === "" && empty && title.trim() === ""
+      ? [
+          "This note is empty (if writing into it, call propose_changes with ¶0+ directly — no read_mind or version needed).",
+        ]
+      : quote === "" && caret !== ""
+        ? [`Their cursor is in the paragraph that begins: “${caret}”`]
+        : []),
     ...meetingLines(meeting),
     ...folderLines(folder),
     ...(checkAsItLands
@@ -721,13 +884,109 @@ function promptOf(
 export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   /** The models each agent offers, as its last run here answered; held in memory only. */
   const listed = new Map<OwnAiClient, readonly OwnAiModel[]>();
+  /** Models genuinely offered earlier in this session, so a stale selection falls back to default. */
+  const previouslyOffered = new Map<OwnAiClient, Set<string>>();
+  /** Programs whose installed/status preflight and model listing already succeeded once. */
+  const preflightReady = new Set<OwnAiClient>();
+  /** Programs that were warmed at least once in this session, even if removed before the next ask. */
+  const everWarm = new Set<OwnAiClient>();
+  const modelsChecked = new Set<OwnAiClient>();
+  // The model each conversation's last run named: the User's own setting may name another than the
+  // list's first, which is the agent's general default.
+  const ranOn = new Map<string, string>();
+  /** Chosen model per existing conversation, bound to the pairing it was chosen for. */
+  const chosenModels = new Map<string, { pairingId: string; client: OwnAiClient; model: string }>();
+  /** Chosen model per blank Note, keyed by mindId -> pairingId. */
+  const pendingModels = new Map<string, Map<string, { client: OwnAiClient; model: string }>>();
+  const storedModelFor = (
+    mindId: string,
+    conversationId: string | null,
+    pairingId: string,
+  ): string | null => {
+    if (conversationId !== null) {
+      const chosen = chosenModels.get(conversationId);
+      return chosen && chosen.pairingId === pairingId ? chosen.model : null;
+    }
+    return pendingModels.get(mindId)?.get(pairingId)?.model ?? null;
+  };
+  const dropStoredModelsForClient = (client?: OwnAiClient, keep?: ReadonlySet<string>) => {
+    let changed = false;
+    for (const [conversationId, entry] of [...chosenModels.entries()]) {
+      if (client !== undefined && entry.client !== client) continue;
+      if (keep?.has(entry.model)) continue;
+      chosenModels.delete(conversationId);
+      changed = true;
+    }
+    for (const [mindId, byPairing] of [...pendingModels.entries()]) {
+      for (const [pairingId, entry] of [...byPairing.entries()]) {
+        if (client !== undefined && entry.client !== client) continue;
+        if (keep?.has(entry.model)) continue;
+        byPairing.delete(pairingId);
+        changed = true;
+      }
+      if (byPairing.size === 0) pendingModels.delete(mindId);
+    }
+    if (changed) options.modeled?.(null, null);
+  };
+  const dropClientState = (client?: OwnAiClient, opts?: { replaced?: boolean }) => {
+    if (client !== undefined) {
+      preflightReady.delete(client);
+      modelsChecked.delete(client);
+      listed.delete(client);
+      for (const conversationId of [...ranOn.keys()]) {
+        const row = conversationById(conversationId);
+        if (row && options.agentClient?.(row.pairing_id) === client) {
+          ranOn.delete(conversationId);
+        }
+      }
+    } else {
+      preflightReady.clear();
+      modelsChecked.clear();
+      listed.clear();
+      ranOn.clear();
+    }
+    if (opts?.replaced) dropStoredModelsForClient(client);
+  };
+  const invalidatePreflight = (client?: OwnAiClient) => {
+    dropClientState(client);
+    options.runner?.invalidatePreflight?.(client);
+  };
   const offers = (client: OwnAiClient | null, model: string) =>
     (client === null ? [...listed.values()].flat() : (listed.get(client) ?? [])).some(
       (each) => each.value === model,
     );
-  // The model each conversation's last run named: the User's own setting may name another than the
-  // list's first, which is the agent's general default.
-  const ranOn = new Map<string, string>();
+  const wasOffered = (client: OwnAiClient, model: string) =>
+    previouslyOffered.get(client)?.has(model) === true;
+  const resolveExplicitModel = (
+    client: OwnAiClient,
+    requested: string | undefined,
+  ): string | undefined => {
+    if (requested === undefined) return undefined;
+    if (offers(client, requested)) return requested;
+    if (wasOffered(client, requested)) return undefined;
+    throw new InvalidInputError({ key: "error.agent.askRequest" });
+  };
+  const resolveStoredModel = (
+    mindId: string,
+    conversationId: string | null,
+    pairingId: string,
+    client: OwnAiClient,
+  ): string | undefined => {
+    const stored = storedModelFor(mindId, conversationId, pairingId);
+    if (stored === null) return undefined;
+    const currentList = listed.get(client);
+    if (
+      currentList &&
+      currentList.length > 0 &&
+      !currentList.some((each) => each.value === stored)
+    ) {
+      if (conversationId !== null) chosenModels.delete(conversationId);
+      else pendingModels.get(mindId)?.delete(pairingId);
+      options.modeled?.(conversationId, mindId);
+      return undefined;
+    }
+    return stored;
+  };
   /**
    * The permission mode the User chose by the input, by conversation: it holds for that
    * conversation only and is written nowhere, the agent's settings least (#3765, #3731).
@@ -755,6 +1014,39 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   const { db } = options;
   /** Active runs, keyed by conversationId: at most one run per conversation at a time. */
   const running = new Map<string, Running>();
+  /** Turns saved in storage whose preflight checks (install, consent, sign-in) are still pending. */
+  const preflighting = new Map<string, Preflighting>();
+  /** Multi-candidate default-pairing discovery in flight per Note, keeping follow-ups in FIFO order. */
+  const discoveringByMind = new Map<string, Promise<void>>();
+  const preflightEvent = (p: Preflighting, rest: Partial<NoteTurnEvent> = {}): NoteTurnEvent => ({
+    conversationId: p.conversationId,
+    mindId: p.mindId,
+    turnId: p.turnId,
+    pairingId: p.pairing.id,
+    state: "working",
+    doing: null,
+    problem: null,
+    reply: "",
+    citations: [],
+    checkDoc: null,
+    startedAt: p.startedAt,
+    applied: [],
+    waiting: [],
+    made: [],
+    fresh: false,
+    renewed: false,
+    quiet: false,
+    model: null,
+    steps: [],
+    documentsFound: 0,
+    questions: [],
+    mode: null,
+    modeNew: false,
+    queued: [],
+    held: heldIds(p.conversationId),
+    askedIn: askers.get(p.turnId) ?? null,
+    ...rest,
+  });
   /** Per-conversation live session state shared across reads and checks (#4050). */
   const sessions = createConversationSessions();
   const notePromptDisclosures = (
@@ -799,6 +1091,92 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     return numbering;
   };
   let checkRunSeq = 0;
+  const hostedCandidates = (askable: readonly AgentPairing[]): AgentPairing[] => {
+    const eligible = askable.filter((each) => canRun(each));
+    const enabledList = options.isHostedEnabled
+      ? eligible.filter((each) => options.isHostedEnabled?.(each) === true)
+      : [];
+    const enabledIds = new Set(enabledList.map((each) => each.id));
+    const rest = eligible.filter(
+      (each) =>
+        !enabledIds.has(each.id) &&
+        options.isHostedTakenBack?.(each) !== true &&
+        options.isTickedOnly?.(each) !== true,
+    );
+    return [...enabledList, ...rest];
+  };
+  const isCandidateInstalled = async (
+    client: OwnAiClient,
+    alwaysCheckInstalled = false,
+  ): Promise<{ installed: boolean; fresh: boolean }> => {
+    const runner = options.runner;
+    if (!runner) return { installed: false, fresh: false };
+    if (preflightReady.has(client) && !alwaysCheckInstalled) {
+      if (runner.preflightFresh) {
+        const fresh = await runner.preflightFresh(client);
+        if (fresh) return { installed: true, fresh: true };
+        const stillInstalled = await runner.installed(client);
+        dropClientState(client, { replaced: stillInstalled });
+        return { installed: stillInstalled, fresh: false };
+      }
+      return { installed: true, fresh: true };
+    }
+    const present = await runner.installed(client);
+    if (!present && preflightReady.has(client)) {
+      dropClientState(client, { replaced: false });
+    }
+    return { installed: present, fresh: false };
+  };
+  const availableHostedCandidates = async (
+    askable: readonly AgentPairing[],
+    alwaysCheckInstalled = true,
+  ): Promise<AgentPairing[]> => {
+    const candidates = hostedCandidates(askable);
+    if (!options.runner || candidates.length === 0) return [];
+    const clients = new Set<OwnAiClient>();
+    for (const pairing of candidates) {
+      const client = clientOf(pairing);
+      if (client) clients.add(client);
+    }
+    const entries = await Promise.all(
+      [...clients].map(async (client) => {
+        const { installed } = await isCandidateInstalled(client, alwaysCheckInstalled);
+        return [client, installed] as const;
+      }),
+    );
+    const installed = new Map<OwnAiClient, boolean>(entries);
+    return candidates.filter((pairing) => {
+      const client = clientOf(pairing);
+      return client !== null && installed.get(client) === true;
+    });
+  };
+  const pickDefaultPairing = async (
+    askable: readonly AgentPairing[],
+  ): Promise<{
+    pairing: AgentPairing;
+    verifiedInstalled: boolean;
+    verifiedFresh: boolean;
+  } | null> => {
+    const candidates = hostedCandidates(askable);
+    if (!options.runner || candidates.length === 0) return null;
+    const checked = new Map<OwnAiClient, { installed: boolean; fresh: boolean }>();
+    for (const pairing of candidates) {
+      const client = clientOf(pairing);
+      if (!client) continue;
+      let result = checked.get(client);
+      if (!result) {
+        result = await isCandidateInstalled(client, false);
+        checked.set(client, result);
+      }
+      if (result.installed) {
+        return { pairing, verifiedInstalled: true, verifiedFresh: result.fresh };
+      }
+    }
+    return null;
+  };
+  const defaultPairing = async (
+    askable: readonly AgentPairing[],
+  ): Promise<AgentPairing | undefined> => (await pickDefaultPairing(askable))?.pairing;
   /** By conversation, oldest first: the messages sent while one of its requests ran (#3765). */
   const held = new Map<string, Held[]>();
   /** By turn, until it ends: the window that asked, while it is open (#3901). */
@@ -866,6 +1244,19 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const run = running.get(conversationId);
     if (run) {
       run.live.told();
+      return;
+    }
+    const preflight = preflighting.get(conversationId);
+    if (preflight) {
+      if (!options.lifetime.aborted) {
+        try {
+          options.turned(preflightEvent(preflight));
+        } catch (error) {
+          options.log.warn("agents.ownAiConversation.eventFailed", {
+            error: error instanceof Error ? error.name : "unknown",
+          });
+        }
+      }
       return;
     }
     const last = lastEnded.get(conversationId);
@@ -955,6 +1346,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     drafts.clearConversation(key);
     const run = running.get(key);
     if (run) run.stop.abort();
+    const preflight = preflighting.get(key);
+    if (preflight) preflight.stop.abort();
+    for (const each of preflighting.values()) {
+      if (each.mindId === key) each.stop.abort();
+    }
     for (const each of checking.get(key) ?? []) each.abort();
   };
 
@@ -979,6 +1375,33 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     return row;
   };
 
+  const earlierReadingOf = (
+    conversationId: string,
+    beforeTurnId: string,
+    fromTurnId: string | null,
+  ): EarlierReadingState => {
+    const rows = db.all<{ id: string; read_versions: string; compacted: number }>(
+      `SELECT id, read_versions, compacted
+       FROM own_ai_turns
+       WHERE conversation_id = ? AND deleted_at IS NULL
+       ORDER BY created_at, rowid`,
+      [conversationId],
+    );
+    let active = fromTurnId === null;
+    const versionsByTurn: ReadVersion[][] = [];
+    for (const row of rows) {
+      if (row.id === beforeTurnId) break;
+      if (!active) {
+        if (row.id === fromTurnId) active = true;
+        else continue;
+      }
+      if (row.compacted === 1) versionsByTurn.length = 0;
+      const versions = parseReadVersions(row.read_versions);
+      if (versions.length > 0) versionsByTurn.push(versions);
+    }
+    return earlierReadingFrom(versionsByTurn);
+  };
+
   const finishTurn = (
     turnId: string,
     outcome: NoteTurn["outcome"],
@@ -989,21 +1412,41 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     changedCount: number,
     noteChanges: readonly NoteTurnChange[],
     endedAtAsk = false,
+    runRecord?: TurnRunRecord,
+    problemDetail: StoredProblemDetail | null = null,
+    resultMeta: StoredResultMeta | null = null,
+    seenAt: string | null = null,
   ) => {
+    const stepsJson = runRecord ? JSON.stringify(persistedStepsOf(runRecord.steps)) : "[]";
+    const workedMs = runRecord ? Math.max(0, Math.round(runRecord.workedMs)) : null;
+    const readingJson =
+      runRecord && runRecord.reading !== null ? JSON.stringify(runRecord.reading) : null;
+    const versionsJson = runRecord ? JSON.stringify(runRecord.readVersions) : "[]";
+    const compacted = runRecord?.compacted ? 1 : 0;
     db.run(
       `UPDATE own_ai_turns
-       SET outcome = ?, problem = ?, reply = ?, reply_citations = ?, mode = ?, changed_count = ?,
-           note_changes = ?, ended_at_ask = ?, updated_at = ?
+       SET outcome = ?, problem = ?, problem_detail = ?, result_meta = ?,
+           seen_at = COALESCE(seen_at, ?), reply = ?, reply_citations = ?, mode = ?,
+           changed_count = ?, note_changes = ?, ended_at_ask = ?, steps = ?, worked_ms = ?,
+           reading = ?, read_versions = ?, compacted = ?, updated_at = ?
        WHERE id = ?`,
       [
         outcome,
         problem,
+        serializeProblemDetail(problemDetail),
+        serializeResultMeta(resultMeta),
+        seenAt,
         reply,
         JSON.stringify(replyCitations),
         mode,
         changedCount,
         JSON.stringify(noteChanges),
         endedAtAsk ? 1 : 0,
+        stepsJson,
+        workedMs,
+        readingJson,
+        versionsJson,
+        compacted,
         options.now(),
         turnId,
       ],
@@ -1025,13 +1468,18 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       madeNote: boolean;
       carriedCitations: boolean;
     },
+    runRecord?: TurnRunRecord,
     waitingRequests?: ReadonlySet<string>,
+    recordLastEnded = true,
   ): NoteTurnEvent | null => {
     if (options.lifetime.aborted) return null;
     const persisted =
       rest.reply && options.persistReplyCitations
         ? options.persistReplyCitations(turn.pairingId, rest.reply, turn.mindId)
-        : { reply: rest.reply ?? "", citations: [] as NoteCitation[] };
+        : {
+            reply: rest.reply ? trimIncompleteCitationTail(rest.reply) : "",
+            citations: [] as NoteCitation[],
+          };
     const { reply, citations: storedCitations } = persisted;
     const tokens = tokensOfReply(reply);
     const storedMap =
@@ -1055,6 +1503,33 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       appliedHere.reduce((sum, each) => sum + each.changed + each.added, 0),
     );
     const noteChanges = rest.noteChanges ?? [];
+    const pairingClient = options.agentClient?.(turn.pairingId) ?? undefined;
+    const problemDetail: StoredProblemDetail | null =
+      outcome.problem !== null
+        ? {
+            agent: options.agentName(turn.pairingId),
+            ...(pairingClient && { client: pairingClient }),
+            ...(rest.limit && { limit: rest.limit }),
+            ...(rest.versions && { versions: rest.versions }),
+          }
+        : null;
+    const madeList = rest.made ?? [];
+    const waitingList = rest.waiting ?? [];
+    const resultMeta: StoredResultMeta | null =
+      madeList.length > 0 || waitingList.length > 0 || rest.newest !== undefined
+        ? {
+            ...(madeList.length > 0 && { made: madeList }),
+            ...(waitingList.length > 0 && { waiting: waitingList }),
+            ...(rest.newest !== undefined && { newest: rest.newest }),
+          }
+        : null;
+    const autoSeen =
+      outcome.state === "stopped" &&
+      changedCount === 0 &&
+      madeList.length === 0 &&
+      waitingList.length === 0
+        ? options.now()
+        : null;
     try {
       finishTurn(
         turn.turnId,
@@ -1066,6 +1541,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         changedCount,
         noteChanges,
         rest.endedAtAsk === true,
+        runRecord,
+        problemDetail,
+        resultMeta,
+        autoSeen,
       );
       if (options.outputs) {
         const turnModel = rest.model ?? ranOn.get(turn.conversationId) ?? null;
@@ -1109,6 +1588,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         queued: [],
         held: heldIds(turn.conversationId),
         askedIn: askers.get(turn.turnId) ?? null,
+        ...(runRecord && {
+          workedMs: Math.max(0, Math.round(runRecord.workedMs)),
+          reading: runRecord.reading,
+        }),
         ...rest,
         ...outcome,
         reply,
@@ -1117,7 +1600,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       };
       askers.delete(turn.turnId);
       windowless.delete(turn.turnId);
-      lastEnded.set(turn.conversationId, told);
+      if (recordLastEnded) lastEnded.set(turn.conversationId, told);
       options.turned(told);
       options.changed?.(turn.conversationId);
       if (usage) {
@@ -1201,9 +1684,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         for (const id of idSet) held.delete(id);
       }
       const runsOn = () => [...running.values()].filter((each) => idSet.has(each.conversationId));
+      const preflightsOn = () =>
+        [...preflighting.values()].filter((each) => idSet.has(each.conversationId));
       // Until none runs: one begun as the others ended would write after the files are removed
       // (#3985). With `recheck`, one begun meanwhile is a live Note's, which keeps it (#3731).
-      for (let going = runsOn(); going.length > 0; going = recheck ? [] : runsOn()) {
+      for (
+        let going = [...runsOn(), ...preflightsOn()];
+        going.length > 0;
+        going = recheck ? [] : [...runsOn(), ...preflightsOn()]
+      ) {
         for (const each of going) each.stop.abort();
         await Promise.all(going.map((each) => each.ended));
       }
@@ -1240,7 +1729,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           db.run(
             `UPDATE own_ai_turns
              SET request = '', selection = '', reply = '', reply_citations = '[]',
-                 check_doc = NULL, mind_title = '', note_changes = '[]',
+                 check_doc = NULL, problem_detail = NULL, result_meta = NULL,
+                 mind_title = '', note_changes = '[]', steps = '[]', worked_ms = NULL,
+                 reading = NULL, read_versions = '[]', compacted = 0,
                  deleted_at = ?, updated_at = ?
              WHERE conversation_id = ? AND deleted_at IS NULL`,
             [at, at, id],
@@ -1255,6 +1746,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       for (const id of deletedIds) {
         for (const kept of [
           chosenModes,
+          chosenModels,
           ownModes,
           modeBefore,
           refusedModes,
@@ -1280,30 +1772,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     }
   }
 
-  /** By Note, the request being asked now, until its run is under way or it didn't go. */
-  const asking = new Map<string, Promise<unknown>>();
-
-  /**
-   * Each Note's requests are asked one at a time, in the order sent (#3765): one sent while the
-   * one before is still checked would otherwise start a run of its own first, and the one before
-   * would be held behind it.
-   */
   async function ask(input: NoteRequestInput): Promise<NoteRequestStart> {
     if (!isRecord(input)) throw new InvalidInputError({ key: "error.agent.askRequest" });
     const mindId = words(input.mindId, 200);
     const clientId = input.clientId === undefined ? "" : words(input.clientId, 200);
     const from = clientId === "" ? null : { clientId, gone: false };
     if (from) askingFrom.add(from);
-    const asked = (asking.get(mindId) ?? Promise.resolve()).then(() =>
-      askNow(input, mindId, () => (from && !from.gone ? from.clientId : null)),
-    );
-    const settled = asked.catch(() => undefined);
-    asking.set(mindId, settled);
-    void settled.then(() => {
+    try {
+      return await askNow(input, mindId, () => (from && !from.gone ? from.clientId : null));
+    } finally {
       if (from) askingFrom.delete(from);
-      if (asking.get(mindId) === settled) asking.delete(mindId);
-    });
-    return asked;
+    }
   }
 
   async function askNow(
@@ -1311,13 +1790,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     mindId: string,
     askedIn: () => string | null,
   ): Promise<NoteRequestStart> {
-    // Asked after the one before, IncarnaMind may be quitting by now, its database closed.
     if (options.lifetime.aborted) return { kind: "link" };
     const request = words(input.words, MAX_WORDS);
     if (request === "") throw new InvalidInputError({ key: "error.agent.askRequest" });
     const quote = input.quote === undefined ? "" : words(input.quote, MAX_QUOTE);
     const caret = input.caret === undefined ? "" : words(input.caret, MAX_CARET);
     const selection = selectionOf(input.selection);
+    const scope =
+      input.scope === undefined ? undefined : (parseSearchScope(input.scope) ?? undefined);
     const pairingId = input.pairingId === undefined ? undefined : words(input.pairingId, 200);
     const model = input.model === undefined ? undefined : words(input.model, 100);
     const requestedConversation =
@@ -1338,15 +1818,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       throw new InvalidInputError({ key: "error.agent.askRequest" });
     }
     const requestedMode = input.mode;
-    // Only a model the agent itself offered goes to it as `--model`, and never one with a control
-    // character, which the agent's own list can't bring either.
     if (model !== undefined && CONTROL.test(model)) {
       throw new InvalidInputError({ key: "error.agent.askRequest" });
     }
 
-    // A request typed while one runs is held, about the whole Note, until that reply ends (#3765),
-    // staying on the Note the run started on (#3731); so is one typed while others are held, behind
-    // them. One about words selected isn't: the selection may be gone by then, so it waits for Stop.
     const into = (
       pairing: AgentPairing,
       conversationId: string,
@@ -1355,10 +1830,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (options.lifetime.aborted || options.heldBack(pairing, targetMindId))
         return { kind: "link" };
       const targetClient = clientOf(pairing);
-      if (model !== undefined && (!targetClient || !offers(targetClient, model))) {
+      if (model !== undefined && !targetClient) {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       }
-      if (quote !== "" || selection !== null) return { kind: "busy", pairing };
+      const queuedModel = targetClient
+        ? model !== undefined
+          ? resolveExplicitModel(targetClient, model)
+          : resolveStoredModel(targetMindId, conversationId, pairing.id, targetClient)
+        : undefined;
+      if (isDeleting(conversationId) || quote !== "" || selection !== null)
+        return { kind: "busy", pairing };
       const turnId = options.newId();
       const at = options.now();
       const noteTitle = options.titleOf(targetMindId);
@@ -1379,7 +1860,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           mindId: targetMindId,
           words: request,
           pairing,
-          model,
+          model: queuedModel,
+          ...(scope && { scope }),
           ...(fixAsk && { fixAsk: true as const }),
           editors: new Set(),
         },
@@ -1388,7 +1870,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (asker !== null) askers.set(turnId, asker);
       toldHeld(conversationId);
       options.changed?.(conversationId);
-      return { kind: "sent", pairing, conversationId, turnId };
+      return { kind: "sent", pairing, conversationId, turnId, model: queuedModel ?? null };
     };
     const runOnMind = (id: string): Running | undefined => {
       for (const each of running.values()) {
@@ -1411,148 +1893,258 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (pairingId !== undefined && pairing.id !== pairingId) {
         return { kind: "busy", pairing };
       }
-      // Only join a run locked to another Note when the caller explicitly targets it; callers like
-      // Write notes or selection actions never hijack another Note's run (#3731).
       if (targetMindId !== mindId && !intoRunning) {
         return { kind: "busy", pairing };
       }
       return into(pairing, conversationId, targetMindId);
     };
-    /** Held behind the request running, or the messages held before it, if there are. */
+    const livePreflight = (entry: Preflighting | undefined): Preflighting | undefined =>
+      entry && (!entry.stop.signal.aborted || isDeleting(entry.conversationId)) ? entry : undefined;
+    const preflightOnMind = (id: string): Preflighting | undefined => {
+      for (const each of preflighting.values()) {
+        if (each.mindId === id && livePreflight(each)) return each;
+      }
+      return undefined;
+    };
     const behind = (): NoteRequestStart | null => {
       if (typeof requestedConversation === "string") {
-        const onConv = running.get(requestedConversation);
+        const onConv =
+          running.get(requestedConversation) ??
+          livePreflight(preflighting.get(requestedConversation));
         if (onConv) return joinOrBusy(onConv.pairing, onConv.conversationId, onConv.mindId);
         const aheadConv = held.get(requestedConversation)?.[0];
         if (aheadConv)
           return joinOrBusy(aheadConv.pairing, requestedConversation, aheadConv.mindId);
-        const onMind = runOnMind(mindId);
+        const onMind = runOnMind(mindId) ?? preflightOnMind(mindId);
         if (onMind) return { kind: "busy", pairing: onMind.pairing };
         const aheadMind = heldOnMind(mindId);
         if (aheadMind) return { kind: "busy", pairing: aheadMind.pairing };
         return null;
       }
       if (requestedConversation === null) {
-        // Explicit New conversation never silently joins an existing run, and ADR-0034 keeps at
-        // most one run per Note.
-        const onMind = runOnMind(mindId);
-        if (onMind) return { kind: "busy", pairing: onMind.pairing };
+        const onMind = runOnMind(mindId) ?? preflightOnMind(mindId);
+        if (onMind) {
+          return intoRunning
+            ? joinOrBusy(onMind.pairing, onMind.conversationId, onMind.mindId)
+            : { kind: "busy", pairing: onMind.pairing };
+        }
         const aheadMind = heldOnMind(mindId);
-        if (aheadMind) return { kind: "busy", pairing: aheadMind.pairing };
+        if (aheadMind) {
+          return intoRunning
+            ? joinOrBusy(aheadMind.pairing, aheadMind.conversationId, aheadMind.mindId)
+            : { kind: "busy", pairing: aheadMind.pairing };
+        }
         return null;
       }
-      const onMind = runOnMind(mindId);
+      const onMind = runOnMind(mindId) ?? preflightOnMind(mindId);
       if (onMind) return joinOrBusy(onMind.pairing, onMind.conversationId, onMind.mindId);
       const aheadMind = heldOnMind(mindId);
       if (aheadMind)
         return joinOrBusy(aheadMind.pairing, aheadMind.conversationId, aheadMind.mindId);
       return null;
     };
-    const already = behind();
-    if (already) return already;
-
     const { runner } = options;
+    if (!runner) return { kind: "link" };
     const existing =
       typeof requestedConversation === "string" ? conversationById(requestedConversation) : null;
     const askable = options.askable(mindId);
-    const pairing = existing
-      ? askable.find(
-          (each) =>
-            each.id === existing.pairing_id &&
-            (pairingId === undefined || each.id === pairingId) &&
-            canRun(each),
-        )
-      : askable.find((each) => (pairingId === undefined || each.id === pairingId) && canRun(each));
-    const client = pairing && clientOf(pairing);
-    if (!runner || !pairing || !client) return { kind: "link" };
-    if (model !== undefined && !offers(client, model)) {
-      throw new InvalidInputError({ key: "error.agent.askRequest" });
-    }
-
-    const checkKeys =
-      existing?.id && existing.id !== mindId ? [existing.id, mindId] : [existing?.id ?? mindId];
+    const checkKeys = new Set<string>(
+      existing?.id && existing.id !== mindId ? [existing.id, mindId] : [existing?.id ?? mindId],
+    );
     const stopped = new AbortController();
-    for (const key of checkKeys) {
+    const registerCheckKey = (key: string) => {
+      checkKeys.add(key);
       const set = checking.get(key) ?? new Set<AbortController>();
       checking.set(key, set.add(stopped));
-    }
-    let status: OwnAiStatus;
-    let reachable = true;
-    try {
-      if (!(await runner.installed(client))) return { kind: "link" };
-      // Nothing of the User's agent is started, its `--version` included, before the consent.
-      if (!(await options.consented(pairing))) return { kind: "link" };
-      status = await runner.status(client);
-      if (status.kind === "ready" && options.ensureReachable) {
-        try {
-          await options.ensureReachable();
-        } catch (error) {
-          if (!options.lifetime.aborted) {
-            options.log.warn("agents.ownAiConversation.socketUnreachable", {
-              path: "note",
-              problem:
-                error instanceof TranslatableError ? (error.wording?.key ?? "unknown") : "unknown",
-              error: error instanceof Error ? error.name : "unknown",
-            });
-          }
-          reachable = false;
-        }
-      }
-    } finally {
+    };
+    const releaseCheckKeys = () => {
       for (const key of checkKeys) {
         const set = checking.get(key);
         set?.delete(stopped);
         if (set?.size === 0) checking.delete(key);
       }
-    }
-    if (status.kind === "missing" || status.kind === "unsupported") return { kind: "link" };
-    if (status.kind === "signed-out") return { kind: "problem", pairing, problem: "signed-out" };
-    if (status.kind === "unknown") return { kind: "problem", pairing, problem: "no-answer" };
-    if (status.kind === "too-old") {
+    };
+    const startStoppedTurn = (resolvedPairing: AgentPairing | undefined): NoteRequestStart => {
+      const targetPairing =
+        resolvedPairing ??
+        (existing ? askable.find((each) => each.id === existing.pairing_id) : undefined) ??
+        hostedCandidates(askable)[0] ??
+        askable[0];
+      if (!targetPairing || options.lifetime.aborted) return { kind: "link" };
+      let conversation: ConversationRow;
+      if (requestedConversation === null) {
+        conversation = createConversation(mindId, targetPairing.id);
+      } else if (typeof requestedConversation === "string") {
+        conversation =
+          conversationById(requestedConversation) ?? createConversation(mindId, targetPairing.id);
+      } else {
+        const latestId = latestConversationId(mindId, targetPairing.id);
+        conversation =
+          (latestId && conversationById(latestId)) || createConversation(mindId, targetPairing.id);
+      }
+      const turnId = options.newId();
+      const at = options.now();
+      const noteTitle = options.titleOf(mindId);
+      db.transaction(() => {
+        db.run(
+          `INSERT INTO own_ai_turns
+             (id, conversation_id, mind_id, mind_title, request, selection, outcome, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, 'working', ?, ?)`,
+          [turnId, conversation.id, mindId, noteTitle, request, quote, at, at],
+        );
+        touchNote(conversation.id, mindId, noteTitle, at);
+      });
+      const asker = askedIn();
+      if (asker !== null) askers.set(turnId, asker);
+      endTurn(
+        { conversationId: conversation.id, mindId, pairingId: targetPairing.id, turnId },
+        { state: "stopped", problem: null },
+        {},
+        (options.usageEnabled?.() ?? true)
+          ? {
+              program: aiProgramOf(targetPairing.client),
+              startedAt: at,
+              wroteNote: false,
+              madeNote: false,
+              carriedCitations: false,
+            }
+          : undefined,
+        undefined,
+        undefined,
+        !running.has(conversation.id),
+      );
       return {
-        kind: "problem",
-        pairing,
-        problem: "too-old",
-        versions: { found: status.found, lowest: status.lowest },
+        kind: "started",
+        pairing: targetPairing,
+        conversationId: conversation.id,
+        turnId,
+        model: null,
       };
-    }
-    if (!reachable) return { kind: "link" };
-    const meanwhile = behind();
-    if (meanwhile) return meanwhile;
-    // The consent can wait as long as the User does: what it found may no longer hold.
-    if (options.lifetime.aborted || options.heldBack(pairing, mindId)) return { kind: "link" };
+    };
 
+    for (const key of checkKeys) registerCheckKey(key);
+    while (discoveringByMind.has(mindId)) {
+      await discoveringByMind.get(mindId);
+      if (stopped.signal.aborted) {
+        releaseCheckKeys();
+        return startStoppedTurn(undefined);
+      }
+    }
+    const already = behind();
+    if (already) {
+      releaseCheckKeys();
+      return already;
+    }
+
+    let verifiedInstalled: boolean | null = null;
+    let verifiedFresh = false;
+    let pairing: AgentPairing | undefined;
+    let discoveryDone: PromiseWithResolvers<void> | null = null;
+    const finishDiscovery = () => {
+      if (!discoveryDone) return;
+      const done = discoveryDone;
+      discoveryDone = null;
+      if (discoveringByMind.get(mindId) === done.promise) discoveringByMind.delete(mindId);
+      done.resolve();
+    };
+    try {
+      if (existing) {
+        pairing = askable.find(
+          (each) =>
+            each.id === existing.pairing_id &&
+            (pairingId === undefined || each.id === pairingId) &&
+            canRun(each),
+        );
+      } else if (pairingId !== undefined) {
+        pairing = askable.find((each) => each.id === pairingId && canRun(each));
+      } else {
+        const candidates = hostedCandidates(askable);
+        if (candidates.length <= 1) {
+          pairing = candidates[0];
+        } else {
+          discoveryDone = Promise.withResolvers<void>();
+          discoveringByMind.set(mindId, discoveryDone.promise);
+          const picked = await pickDefaultPairing(askable);
+          if (picked) {
+            pairing = picked.pairing;
+            verifiedInstalled = true;
+            verifiedFresh = picked.verifiedFresh;
+          } else {
+            pairing = candidates[0];
+            if (pairing) verifiedInstalled = false;
+          }
+        }
+      }
+    } catch (error) {
+      finishDiscovery();
+      releaseCheckKeys();
+      if (stopped.signal.aborted) return startStoppedTurn(pairing);
+      throw error;
+    }
+    if (stopped.signal.aborted) {
+      finishDiscovery();
+      releaseCheckKeys();
+      return startStoppedTurn(pairing);
+    }
+    const client = pairing ? clientOf(pairing) : null;
+    if (!pairing || !client) {
+      finishDiscovery();
+      releaseCheckKeys();
+      return { kind: "link" };
+    }
+    if (model !== undefined && !offers(client, model) && !wasOffered(client, model)) {
+      finishDiscovery();
+      releaseCheckKeys();
+      throw new InvalidInputError({ key: "error.agent.askRequest" });
+    }
+
+    // Resolve or create the conversation and persist the turn synchronously before any preflight,
+    // so queued follow-ups and reloads during preflight attach to the real stored conversation.
     let conversation: ConversationRow;
     if (requestedConversation === null) {
       conversation = createConversation(mindId, pairing.id);
     } else if (typeof requestedConversation === "string") {
-      conversation =
-        conversationById(requestedConversation) ?? createConversation(mindId, pairing.id);
+      conversation = existing ?? createConversation(mindId, pairing.id);
     } else {
       const latestId = latestConversationId(mindId, pairing.id);
       conversation =
         (latestId && conversationById(latestId)) || createConversation(mindId, pairing.id);
     }
-    // ADR-0034: never resume one conversation in two Claude Code processes, and never run two
-    // requests on one Note at once. Re-check after resolving `conversation` (e.g. an unseeded
-    // second window whose Note's latest conversation is already running on another Note).
-    const activeOnConv = running.get(conversation.id);
+    const activeOnConv =
+      running.get(conversation.id) ?? livePreflight(preflighting.get(conversation.id));
     if (activeOnConv) {
+      finishDiscovery();
+      releaseCheckKeys();
       return joinOrBusy(activeOnConv.pairing, activeOnConv.conversationId, activeOnConv.mindId);
     }
     const heldOnConv = held.get(conversation.id)?.[0];
-    if (heldOnConv) return joinOrBusy(heldOnConv.pairing, conversation.id, heldOnConv.mindId);
-    const activeOnMind = runOnMind(mindId);
-    if (activeOnMind) return { kind: "busy", pairing: activeOnMind.pairing };
+    if (heldOnConv) {
+      finishDiscovery();
+      releaseCheckKeys();
+      return joinOrBusy(heldOnConv.pairing, conversation.id, heldOnConv.mindId);
+    }
+    const activeOnMind = runOnMind(mindId) ?? preflightOnMind(mindId);
+    if (activeOnMind) {
+      finishDiscovery();
+      releaseCheckKeys();
+      return { kind: "busy", pairing: activeOnMind.pairing };
+    }
     const waitingOnMind = heldOnMind(mindId);
-    if (waitingOnMind) return { kind: "busy", pairing: waitingOnMind.pairing };
+    if (waitingOnMind) {
+      finishDiscovery();
+      releaseCheckKeys();
+      return { kind: "busy", pairing: waitingOnMind.pairing };
+    }
+
+    const blank = requestedConversation === null || !hasEarlierTurns(conversation.id, "");
     const pending = requestedMode ?? pendingModes.get(pairing.id);
-    if (requestedConversation === null || !hasEarlierTurns(conversation.id, "")) {
+    if (blank) {
       if (pending !== undefined && !chosenModes.has(conversation.id)) {
         chosenModes.set(conversation.id, pending);
       }
       pendingModes.delete(pairing.id);
     }
+
     const turnId = options.newId();
     const at = options.now();
     const noteTitle = options.titleOf(mindId);
@@ -1565,23 +2157,346 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       );
       touchNote(conversation.id, mindId, noteTitle, at);
     });
-    const asker = askedIn();
-    if (asker !== null) askers.set(turnId, asker);
-    const run = begin({
-      mindId,
+    const initialAsker = askedIn();
+    if (initialAsker !== null) askers.set(turnId, initialAsker);
+    if (!checkKeys.has(conversation.id)) registerCheckKey(conversation.id);
+
+    const done = Promise.withResolvers<void>();
+    const preflight: Preflighting = {
       pairing,
+      conversationId: conversation.id,
+      mindId,
       turnId,
-      conversation,
-      request,
-      quote,
-      caret,
-      selection,
-      model,
-      ...(fixAsk && { fixAsk: true as const }),
-    });
-    if (stopped.signal.aborted) run.stop.abort();
-    options.changed?.(conversation.id);
-    return { kind: "started", pairing, conversationId: conversation.id, turnId };
+      startedAt: at,
+      stop: stopped,
+      ended: done.promise,
+    };
+    preflighting.set(conversation.id, preflight);
+    finishDiscovery();
+    if (!options.lifetime.aborted) {
+      try {
+        options.turned(preflightEvent(preflight));
+      } catch (error) {
+        options.log.warn("agents.ownAiConversation.eventFailed", {
+          error: error instanceof Error ? error.name : "unknown",
+        });
+      }
+      options.changed?.(conversation.id);
+    }
+
+    let preflightSettled = false;
+    const failPreflight = (
+      problem: NoteTurnProblem | null,
+      versions?: { found: string; lowest: string },
+    ): boolean => {
+      if (preflightSettled) return false;
+      preflightSettled = true;
+      if (preflighting.get(conversation.id) === preflight) preflighting.delete(conversation.id);
+      if (options.lifetime.aborted) {
+        held.delete(conversation.id);
+        askers.delete(turnId);
+        windowless.delete(turnId);
+        return false;
+      }
+      const askedBy = askedIn();
+      askers.delete(turnId);
+      windowless.delete(turnId);
+      let hadQueued = false;
+      try {
+        hadQueued = heldUnsent(conversation.id);
+        const pairingClient = options.agentClient?.(pairing.id) ?? client;
+        const problemDetail: StoredProblemDetail | null =
+          problem !== null
+            ? {
+                agent: options.agentName(pairing.id),
+                client: pairingClient,
+                ...(versions && { versions }),
+              }
+            : null;
+        const now = options.now();
+        db.run(
+          `UPDATE own_ai_turns
+           SET outcome = 'unsent', problem = ?, problem_detail = ?,
+               seen_at = COALESCE(seen_at, ?), updated_at = ?
+           WHERE id = ? AND deleted_at IS NULL`,
+          [
+            problem,
+            serializeProblemDetail(problemDetail),
+            problem === null ? now : null,
+            now,
+            turnId,
+          ],
+        );
+      } finally {
+        tellEndAgain(
+          preflightEvent(preflight, {
+            state: problem !== null ? "failed" : "stopped",
+            problem,
+            ...(versions && { versions }),
+            held: heldIds(conversation.id),
+            askedIn: askedBy,
+          }),
+        );
+        options.changed?.(conversation.id);
+      }
+      return hadQueued;
+    };
+
+    const stopPreflight = (): NoteRequestStart => {
+      if (options.lifetime.aborted) {
+        failPreflight(null);
+        return { kind: "link" };
+      }
+      preflightSettled = true;
+      if (preflighting.get(conversation.id) === preflight) preflighting.delete(conversation.id);
+      if (askedIn() === null) askers.delete(turnId);
+      endTurn(
+        { conversationId: conversation.id, mindId, pairingId: pairing.id, turnId },
+        { state: "stopped", problem: null },
+        { startedAt: at },
+        (options.usageEnabled?.() ?? true)
+          ? {
+              program: aiProgramOf(pairing.client),
+              startedAt: at,
+              wroteNote: false,
+              madeNote: false,
+              carriedCitations: false,
+            }
+          : undefined,
+        undefined,
+        undefined,
+        !running.has(conversation.id),
+      );
+      if (!running.has(conversation.id)) nextHeld(conversation.id);
+      return { kind: "started", pairing, conversationId: conversation.id, turnId, model: null };
+    };
+
+    let explicitModel: string | undefined;
+    let status: OwnAiStatus = { kind: "ready" };
+    let reachable = true;
+    let wasWarm = false;
+    try {
+      // Nothing of the User's agent is started, its `--version` included, before the consent.
+      if (!preflightReady.has(client)) {
+        if (
+          verifiedInstalled === false ||
+          (verifiedInstalled === null && !(await runner.installed(client)))
+        ) {
+          if (stopped.signal.aborted) return stopPreflight();
+          if (everWarm.has(client) || options.isTickedOnly?.(pairing)) {
+            const hadQueued = failPreflight("missing");
+            return {
+              kind: "problem",
+              pairing,
+              problem: "missing",
+              conversationId: conversation.id,
+              turnId,
+              ...(hadQueued && { hadQueued: true }),
+            };
+          }
+          failPreflight(null);
+          return { kind: "link" };
+        }
+        if (stopped.signal.aborted) return stopPreflight();
+        explicitModel = resolveExplicitModel(client, model);
+        if (!(await options.consented(pairing))) {
+          if (stopped.signal.aborted) return stopPreflight();
+          failPreflight(null);
+          return { kind: "link" };
+        }
+        if (stopped.signal.aborted) return stopPreflight();
+        status = await runner.status(client);
+        if (stopped.signal.aborted) return stopPreflight();
+        if (status.kind === "ready") {
+          preflightReady.add(client);
+          everWarm.add(client);
+        }
+      } else {
+        wasWarm = true;
+        if (runner.preflightFresh && !verifiedFresh) {
+          const fresh = await runner.preflightFresh(client);
+          if (stopped.signal.aborted) return stopPreflight();
+          if (!fresh) {
+            const stillInstalled = await runner.installed(client);
+            dropClientState(client, { replaced: stillInstalled });
+            if (stopped.signal.aborted) return stopPreflight();
+            if (!stillInstalled) {
+              const hadQueued = failPreflight("missing");
+              return {
+                kind: "problem",
+                pairing,
+                problem: "missing",
+                conversationId: conversation.id,
+                turnId,
+                ...(hadQueued && { hadQueued: true }),
+              };
+            }
+            explicitModel = resolveExplicitModel(client, model);
+            if (!(await options.consented(pairing))) {
+              if (stopped.signal.aborted) return stopPreflight();
+              failPreflight(null);
+              return { kind: "link" };
+            }
+            if (stopped.signal.aborted) return stopPreflight();
+            status = await runner.status(client);
+            if (stopped.signal.aborted) return stopPreflight();
+            if (status.kind === "ready") {
+              preflightReady.add(client);
+              everWarm.add(client);
+            }
+          } else {
+            explicitModel = resolveExplicitModel(client, model);
+            if (!(await options.consented(pairing))) {
+              if (stopped.signal.aborted) return stopPreflight();
+              failPreflight(null);
+              return { kind: "link" };
+            }
+            if (stopped.signal.aborted) return stopPreflight();
+            status = { kind: "ready" };
+          }
+        } else {
+          explicitModel = resolveExplicitModel(client, model);
+          if (!(await options.consented(pairing))) {
+            if (stopped.signal.aborted) return stopPreflight();
+            failPreflight(null);
+            return { kind: "link" };
+          }
+          if (stopped.signal.aborted) return stopPreflight();
+          status = { kind: "ready" };
+        }
+      }
+      if (status.kind === "ready" && options.ensureReachable) {
+        try {
+          await options.ensureReachable();
+        } catch (error) {
+          if (!options.lifetime.aborted && !stopped.signal.aborted) {
+            options.log.warn("agents.ownAiConversation.socketUnreachable", {
+              path: "note",
+              problem:
+                error instanceof TranslatableError ? (error.wording?.key ?? "unknown") : "unknown",
+              error: error instanceof Error ? error.name : "unknown",
+            });
+          }
+          reachable = false;
+        }
+        if (stopped.signal.aborted) return stopPreflight();
+      }
+      if (status.kind === "missing") {
+        if (everWarm.has(client) || wasWarm || options.isTickedOnly?.(pairing)) {
+          const hadQueued = failPreflight("missing");
+          return {
+            kind: "problem",
+            pairing,
+            problem: "missing",
+            conversationId: conversation.id,
+            turnId,
+            ...(hadQueued && { hadQueued: true }),
+          };
+        }
+        failPreflight(null);
+        return { kind: "link" };
+      }
+      if (
+        options.lifetime.aborted ||
+        status.kind === "unsupported" ||
+        !reachable ||
+        options.heldBack(pairing, mindId)
+      ) {
+        failPreflight(null);
+        return { kind: "link" };
+      }
+      if (status.kind === "signed-out") {
+        const hadQueued = failPreflight("signed-out");
+        return {
+          kind: "problem",
+          pairing,
+          problem: "signed-out",
+          conversationId: conversation.id,
+          turnId,
+          ...(hadQueued && { hadQueued: true }),
+        };
+      }
+      if (status.kind === "unknown") {
+        const hadQueued = failPreflight("no-answer");
+        return {
+          kind: "problem",
+          pairing,
+          problem: "no-answer",
+          conversationId: conversation.id,
+          turnId,
+          ...(hadQueued && { hadQueued: true }),
+        };
+      }
+      if (status.kind === "too-old") {
+        const versions = { found: status.found, lowest: status.lowest };
+        const hadQueued = failPreflight("too-old", versions);
+        return {
+          kind: "problem",
+          pairing,
+          problem: "too-old",
+          conversationId: conversation.id,
+          turnId,
+          ...(hadQueued && { hadQueued: true }),
+          versions,
+        };
+      }
+      if (preflighting.get(conversation.id) === preflight) preflighting.delete(conversation.id);
+      if (stopped.signal.aborted) return stopPreflight();
+      if (askedIn() === null) askers.delete(turnId);
+      const effectiveModel =
+        model !== undefined
+          ? explicitModel
+          : resolveStoredModel(
+              mindId,
+              blank && !chosenModels.has(conversation.id) ? null : conversation.id,
+              pairing.id,
+              client,
+            );
+      if (blank) {
+        const byPairing = pendingModels.get(mindId);
+        if (byPairing?.has(pairing.id)) {
+          byPairing.delete(pairing.id);
+          if (byPairing.size === 0) pendingModels.delete(mindId);
+        }
+        if (effectiveModel !== undefined && !chosenModels.has(conversation.id)) {
+          chosenModels.set(conversation.id, {
+            pairingId: pairing.id,
+            client,
+            model: effectiveModel,
+          });
+        }
+      }
+      const run = begin({
+        mindId,
+        pairing,
+        turnId,
+        conversation,
+        request,
+        quote,
+        caret,
+        selection,
+        model: effectiveModel,
+        ...(scope && { scope }),
+        ...(fixAsk && { fixAsk: true as const }),
+      });
+      if (stopped.signal.aborted) run.stop.abort();
+      options.changed?.(conversation.id);
+      return {
+        kind: "started",
+        pairing,
+        conversationId: conversation.id,
+        turnId,
+        model: effectiveModel ?? null,
+      };
+    } catch (error) {
+      if (stopped.signal.aborted) return stopPreflight();
+      failPreflight("failed");
+      throw error;
+    } finally {
+      if (preflighting.get(conversation.id) === preflight) preflighting.delete(conversation.id);
+      releaseCheckKeys();
+      done.resolve();
+    }
   }
 
   /** Runs the conversation for a request recorded as working. */
@@ -1595,10 +2510,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     caret: string;
     selection: SelectedInBlock[] | null;
     model: string | undefined;
+    scope?: SearchScope;
     fixAsk?: true;
+    aborted?: true;
   }): Running {
     const { mindId, pairing, conversation } = first;
     const stop = new AbortController();
+    if (first.aborted) stop.abort();
     const startedAt = options.now();
     let initialTracked = options.usageEnabled?.() ?? true;
     const live: Live = {
@@ -1610,7 +2528,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       told: () => undefined,
       unsent: () => false,
       checkDocSaved: () => undefined,
+      runRecord: () => undefined,
       landed: () => ({
+        reply: "",
         applied: [],
         waiting: [],
         made: [],
@@ -1640,15 +2560,24 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const openId = live.turnId();
       if (openId !== null) {
         const snapshot = live.usage();
+        const record = live.runRecord();
         const landed = live.landed();
         endTurn(
           { conversationId: conversation.id, mindId, pairingId: pairing.id, turnId: openId },
           { state: "failed", problem: "failed" },
           {
+            reply: landed.reply,
             applied: landed.applied,
             waiting: landed.waiting,
             made: landed.made,
             noteChanges: landed.noteChanges,
+            ...(record
+              ? {
+                  steps: record.steps.map((step) => ({ ...step })),
+                  workedMs: Math.max(0, Math.round(record.workedMs)),
+                  reading: record.reading,
+                }
+              : {}),
           },
           snapshot.tracked && (options.usageEnabled?.() ?? true)
             ? {
@@ -1659,6 +2588,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
                 carriedCitations: snapshot.carriedCitations,
               }
             : undefined,
+          record,
           landed.waitingRequests,
         );
       } else if (dropped || heldDropped) {
@@ -1711,6 +2641,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       caret: "",
       selection: null,
       model: message.model,
+      ...(message.scope && { scope: message.scope }),
       ...(message.fixAsk && { fixAsk: true as const }),
     });
     return true;
@@ -1738,6 +2669,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     caret: string;
     selection: SelectedInBlock[] | null;
     model: string | undefined;
+    scope?: SearchScope;
     fixAsk?: true;
     stop: AbortController;
     live: Live;
@@ -1761,11 +2693,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // between a request's end and the taking of the next (#3765). Widened with `as`, as this and
     // `lastEnd` change in the callbacks below, which the compiler's narrowing doesn't follow.
     const initial = turn.live.usage();
-    let latest = taking(turnId, initial.startedAt, initial.tracked, newTurnChecks());
+    let latest = taking(turnId, initial.startedAt, initial.tracked, newTurnChecks(), turn.scope);
     let current = latest as Taken | null;
     // Sent meanwhile and not yet taken, oldest first, and how the run sends one to its AI; the end
     // of the last request ended, told again while those wait for the next to be taken.
-    const sent: { turnId: string; prompt: string; words: string; fixAsk?: true }[] = [];
+    const sent: {
+      turnId: string;
+      prompt: string;
+      words: string;
+      scope?: SearchScope;
+      fixAsk?: true;
+    }[] = [];
     let send: ((id: string, prompt: string) => void) | null = null;
     // What a change in the Note is held to and named by, as the grant reads it at each call: the
     // request its AI works on, which `take` moves on to one sent meanwhile, about the whole Note.
@@ -1835,44 +2773,137 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
     };
     let fresh = false;
+    let sessionStartTurnId: string | null = unbegun ? turnId : null;
+    const finalizeReading = (
+      of: Taken,
+      writingNow = false,
+    ): { reading: NoteTurnReading | null; readVersions: ReadVersion[] } => {
+      if (!options.liveDocuments) return { reading: null, readVersions: [] };
+      const scoped = options.askScope ? options.askScope(pairing.id, mindId, of.scope) : null;
+      const earlier = of.compacted
+        ? undefined
+        : earlierReadingOf(conversation.id, of.turnId, sessionStartTurnId);
+      const wroteNote =
+        writingNow ||
+        of.wroteNote ||
+        of.applied.length > 0 ||
+        of.waiting.size > 0 ||
+        of.made.length > 0;
+      return of.tracker.finalize({
+        appScope: scoped ? scoped.documentIds : null,
+        explicitAppScope: scoped?.explicit === true,
+        resolveFolderDocuments: (folderIds) =>
+          options.folderDocumentIds?.(pairing.id, mindId, folderIds) ?? [],
+        liveDocuments: (documentIds) =>
+          options.liveDocuments?.(pairing.id, mindId, documentIds) ?? {
+            readable: new Map(),
+            unreadable: new Map(),
+          },
+        earlier,
+        wroteNote,
+      });
+    };
+    const safeFinalizeReading = (
+      of: Taken,
+      writingNow = false,
+    ): { reading: NoteTurnReading | null; readVersions: ReadVersion[] } => {
+      try {
+        return finalizeReading(of, writingNow);
+      } catch (error) {
+        options.log.warn("agents.ownAiConversation.readingFailed", {
+          turnId: of.turnId,
+          error: error instanceof Error ? error.name : "unknown",
+        });
+        return { reading: null, readVersions: [] };
+      }
+    };
+    const workedMsOf = (of: Taken): number => {
+      const nowMs = Date.parse(options.now());
+      const openWait = of.askingSince !== null ? Math.max(0, nowMs - of.askingSince) : 0;
+      const elapsed = Math.max(0, nowMs - Date.parse(of.startedAt));
+      return Math.max(0, elapsed - of.waitedMs - openWait);
+    };
+    const runRecordOf = (of: Taken): TurnRunRecord => {
+      const { reading, readVersions } = safeFinalizeReading(of);
+      return {
+        steps: of.steps,
+        workedMs: workedMsOf(of),
+        reading,
+        readVersions,
+        compacted: of.compacted || (renewed && of.turnId === turnId),
+      };
+    };
+    const coverageStatusOf = (of: Taken): { read: number; total: number } | null => {
+      const { reading } = safeFinalizeReading(of, true);
+      if (!reading || reading.kind === "open" || reading.total === null || reading.total <= 0) {
+        return null;
+      }
+      return { read: reading.read, total: reading.total };
+    };
     const passagesIn = (documentId: string) =>
       db.get<{ count: number }>(
         "SELECT COUNT(*) AS count FROM passages WHERE document_id = ? AND deleted_at IS NULL",
         [documentId],
       )?.count ?? 0;
+    const previewOf = (of: Taken): { reply: string; citations: NoteCitation[] } => {
+      if (of.written === of.previewInput) return of.previewResult;
+      const raw = of.written;
+      let result: { reply: string; citations: NoteCitation[] };
+      if (raw.trim() === "") {
+        result = { reply: "", citations: [] };
+      } else if (options.previewReplyCitations) {
+        result = options.previewReplyCitations(pairing.id, raw, mindId, of.previewCache);
+      } else {
+        const safe = trimIncompleteCitationTail(raw);
+        const reply =
+          safe.includes("[cite:") || safe.includes("[:")
+            ? (rewriteInlineQuoteTags([safe], () => null)[0] ?? safe)
+            : safe;
+        const tokens = tokensOfReply(reply);
+        const citations =
+          tokens.length > 0 ? options.citationsOf(pairing.id, tokens, undefined, mindId) : [];
+        result = { reply, citations };
+      }
+      of.previewInput = raw;
+      of.previewResult = result;
+      return result;
+    };
     const event = (
       of: Taken,
       rest: Partial<NoteTurnEvent> & Pick<NoteTurnEvent, "state">,
-    ): NoteTurnEvent => ({
-      conversationId: conversation.id,
-      mindId,
-      turnId: of.turnId,
-      pairingId: pairing.id,
-      doing: of.doing,
-      problem: null,
-      reply: of.written,
-      citations: [],
-      checkDoc: null,
-      startedAt: of.startedAt,
-      applied: of.applied,
-      waiting: [...of.waiting.values()],
-      made: of.made,
-      noteChanges: noteChangesOf(of, mindId, (id, fallback) => options.titleOf(id) || fallback),
-      fresh: false,
-      // Said once, at the run's first request: the later ones continue the conversation it began.
-      renewed: renewed && of.turnId === turnId,
-      quiet,
-      model: answeredOn,
-      steps: of.steps.map((step) => ({ ...step })),
-      documentsFound: of.found.size,
-      questions: [...waitingOn.values()].map(questionOf),
-      mode,
-      modeNew,
-      queued: sent.map((each) => each.turnId),
-      held: heldIds(conversation.id),
-      askedIn: askers.get(of.turnId) ?? null,
-      ...rest,
-    });
+    ): NoteTurnEvent => {
+      const live = rest.state === "working" ? previewOf(of) : null;
+      return {
+        conversationId: conversation.id,
+        mindId,
+        turnId: of.turnId,
+        pairingId: pairing.id,
+        doing: of.doing,
+        problem: null,
+        reply: live ? live.reply : of.written,
+        citations: live ? live.citations : [],
+        checkDoc: null,
+        startedAt: of.startedAt,
+        applied: of.applied,
+        waiting: [...of.waiting.values()],
+        made: of.made,
+        noteChanges: noteChangesOf(of, mindId, (id, fallback) => options.titleOf(id) || fallback),
+        fresh: false,
+        // Said once, at the run's first request: the later ones continue the conversation it began.
+        renewed: renewed && of.turnId === turnId,
+        quiet,
+        model: answeredOn,
+        steps: of.steps.map((step) => ({ ...step })),
+        documentsFound: of.found.size,
+        questions: [...waitingOn.values()].map(questionOf),
+        mode,
+        modeNew,
+        queued: sent.map((each) => each.turnId),
+        held: heldIds(conversation.id),
+        askedIn: askers.get(of.turnId) ?? null,
+        ...rest,
+      };
+    };
     const tell = (each: NoteTurnEvent) => {
       try {
         options.turned(each);
@@ -1883,16 +2914,35 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
     };
     let pending: ReturnType<typeof setTimeout> | null = null;
+    let pendingAt = Number.POSITIVE_INFINITY;
+    let lastToldAt = Number.NEGATIVE_INFINITY;
     // Once the run has ended, a call of it that finishes late, or a word, tells no window anything:
     // the turn's end is the last they hear of it.
     let over = false;
     const tellEveryMs = options.tellMs ?? TELL_EVERY_MS;
-    const tellWorking = () => {
-      if (pending !== null || signal.aborted || over) return;
-      pending = setTimeout(() => {
+    const flushWorking = () => {
+      if (pending !== null) {
+        clearTimeout(pending);
         pending = null;
-        if (!signal.aborted && !over && current) tell(event(current, { state: "working" }));
-      }, tellEveryMs);
+      }
+      pendingAt = Number.POSITIVE_INFINITY;
+      if (!signal.aborted && !over && current) {
+        lastToldAt = performance.now();
+        tell(event(current, { state: "working" }));
+      }
+    };
+    const tellWorking = (delayMs?: number) => {
+      if (signal.aborted || over) return;
+      if (delayMs === 0) {
+        flushWorking();
+        return;
+      }
+      const delay = delayMs ?? tellEveryMs;
+      const targetAt = performance.now() + delay;
+      if (pending !== null && pendingAt <= targetAt) return;
+      if (pending !== null) clearTimeout(pending);
+      pendingAt = targetAt;
+      pending = setTimeout(flushWorking, delay);
     };
     // A clock that stands still while the computer sleeps: a sleep isn't the AI gone quiet.
     let heardAt = performance.now();
@@ -2028,12 +3078,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ...(readBatch && { readBatch }),
       };
     };
-    const outcomeOf = (of: Taken, end: OwnAiEnd): Pick<NoteTurnEvent, "state" | "problem"> =>
+    const outcomeOf = (
+      of: Taken,
+      end: OwnAiEnd,
+    ): Pick<NoteTurnEvent, "state" | "problem" | "limit"> =>
       end.kind === "failed"
         ? {
             // What it made or changed stays: the request is told as landed, with why it stopped (#3955).
             state: landedIn(of) ? "landed" : "failed",
             problem: end.reason === "lost-conversation" ? "failed" : PROBLEM_OF[end.reason],
+            ...(end.reason === "plan-limit" && end.limit && { limit: end.limit }),
           }
         : of.readOnly && of.applied.length === 0 && of.waiting.size === 0 && of.made.length === 0
           ? { state: "failed", problem: "read-only" }
@@ -2042,14 +3096,18 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
      * How a request its AI answered itself ended: as `outcomeOf` has it, unless the AI wrote no
      * words and changed nothing, which the User is told rather than shown an empty reply (#3897).
      */
-    const answeredOf = (of: Taken, end: OwnAiEnd): Pick<NoteTurnEvent, "state" | "problem"> => {
+    const answeredOf = (
+      of: Taken,
+      end: OwnAiEnd,
+    ): Pick<NoteTurnEvent, "state" | "problem" | "limit"> => {
       // Ended early after its words (#3955): what it changed lands with why, and with nothing
       // changed it failed, its words kept, so that sending it again never writes twice.
       if (end.kind === "finished" && end.endedBy !== undefined) {
         const problem = end.endedBy === "lost-conversation" ? "failed" : PROBLEM_OF[end.endedBy];
+        const limit = end.endedBy === "plan-limit" ? end.endedLimit : undefined;
         return changedNothing(of) && end.endedAtAsk !== true
-          ? { state: "failed", problem }
-          : { state: "landed", problem };
+          ? { state: "failed", problem, ...(limit && { limit }) }
+          : { state: "landed", problem, ...(limit && { limit }) };
       }
       const outcome = outcomeOf(of, end);
       if (outcome.state === "landed" && end.kind === "finished" && end.stoppedAnswering) {
@@ -2082,7 +3140,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     /** Ends a request of the run: its record, and every window told. */
     const close = (
       of: Taken,
-      outcome: Pick<NoteTurnEvent, "state" | "problem">,
+      outcome: Pick<NoteTurnEvent, "state" | "problem" | "limit">,
       reply: string,
       endedAtAsk = false,
       newest?: string,
@@ -2099,6 +3157,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       for (const [id, item] of of.waiting) {
         of.waiting.set(id, { ...item, title: liveTitle(id, item.title) });
       }
+      const runRecord = runRecordOf(of);
       const told = event(of, {
         ...outcome,
         reply,
@@ -2106,6 +3165,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         fresh: fresh && of.turnId === turnId,
         quiet: false,
         questions: [],
+        workedMs: Math.max(0, Math.round(runRecord.workedMs)),
+        reading: runRecord.reading,
         ...(endedAtAsk && outcome.state === "landed" && { endedAtAsk: true }),
         ...(newest !== undefined && reply !== "" && { newest: newest.trim() }),
       });
@@ -2123,6 +3184,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               carriedCitations: of.wroteCitations,
             }
           : undefined,
+        runRecord,
         of.waitingRequests,
       );
       if (of.checks.size > 0 && sendUsage && !options.lifetime.aborted) {
@@ -2182,7 +3244,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (taken.fixAsk) front.fixAsk = true;
         else delete front.fixAsk;
       }
-      latest = taking(id, options.now(), options.usageEnabled?.() ?? true, newTurnChecks());
+      latest = taking(
+        id,
+        options.now(),
+        options.usageEnabled?.() ?? true,
+        newTurnChecks(),
+        taken?.scope,
+      );
       current = latest;
       try {
         db.run(
@@ -2251,11 +3319,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             caret: "",
             selection: null,
             model: turn.model,
+            ...(first.scope && { scope: first.scope }),
             ...(first.fixAsk && { fixAsk: true as const }),
           });
         })();
       for (const each of going ? next : rest)
-        carrying.live.send(each.turnId, each.words, each.fixAsk);
+        carrying.live.send(each.turnId, each.words, each.fixAsk, each.scope);
     };
     const progress = (step: OwnAiProgress) => {
       if (!isAllowedProgressStep(step)) sessions.markUnknown(conversation.id);
@@ -2268,6 +3337,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return;
       }
       if (step.kind === "answered") {
+        if (shouldRecheckOwnAiPreflight(step.end)) invalidatePreflight(client);
         if (current)
           close(
             current,
@@ -2281,14 +3351,28 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (step.kind === "compacting" || step.kind === "compacted") {
         compacting = step.kind === "compacting";
         if (current) {
+          if (step.kind === "compacted") {
+            current.compacted = true;
+            current.tracker.resetOnCompaction();
+          }
           current.doing = compacting ? { kind: "compacting" } : remainingDoing(current);
         }
         tellWorking();
         return;
       }
       if (step.kind === "models") {
+        modelsChecked.add(client);
         const offered = step.models.filter((each) => !CONTROL.test(each.value));
-        if (offered.length > 0) listed.set(client, offered);
+        if (offered.length > 0) {
+          listed.set(client, offered);
+          let seen = previouslyOffered.get(client);
+          if (!seen) {
+            seen = new Set<string>();
+            previouslyOffered.set(client, seen);
+          }
+          for (const each of offered) seen.add(each.value);
+          dropStoredModelsForClient(client, new Set(offered.map((each) => each.value)));
+        }
         return;
       }
       if (step.kind === "modeRefused") {
@@ -2383,13 +3467,20 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return;
       }
       if (step.kind === "said") {
+        if (step.text.trim() === "") return;
         // The words of one line grow as they come; a line that doesn't start as the last did is new.
         const last = now.steps.at(-1);
         if (last?.kind === "said" && step.text.startsWith(last.text)) last.text = step.text;
         else now.steps.push({ kind: "said", text: step.text });
+        const wait =
+          now.doing?.kind === "said"
+            ? Math.max(0, lastToldAt + STREAM_TELL_EVERY_MS - performance.now())
+            : 0;
         now.written = step.text;
         now.doing = { kind: "said", text: "" };
         now.calledSince = false;
+        tellWorking(wait);
+        return;
       } else if (step.kind === "tool") {
         // Stream tool starts and inputs preview the call before IncarnaMind's server runs it
         // (without mutating `readDocIds`, `named` or `activeCalls`); once a server call is active,
@@ -2572,6 +3663,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         }
         const gone = () => {
           if (!waitingOn.delete(id)) return;
+          if (waitingOn.size === 0 && of.askingSince !== null) {
+            of.waitedMs += Math.max(0, Date.parse(options.now()) - of.askingSince);
+            of.askingSince = null;
+          }
           // Closing IncarnaMind leaves it open, for its next start to say it didn't run; the run
           // that waits on it still ends.
           if (!options.lifetime.aborted) {
@@ -2584,6 +3679,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           reject(new Error("The question was taken back."));
         };
         withdrawn.addEventListener("abort", gone, { once: true });
+        if (of.askingSince === null) of.askingSince = Date.parse(options.now());
         waitingOn.set(id, {
           id,
           asked,
@@ -2591,6 +3687,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           give(answer) {
             withdrawn.removeEventListener("abort", gone);
             waitingOn.delete(id);
+            if (waitingOn.size === 0 && of.askingSince !== null) {
+              of.waitedMs += Math.max(0, Date.parse(options.now()) - of.askingSince);
+              of.askingSince = null;
+            }
             step.by = answer;
             if (answer === "deny") {
               delete step.going;
@@ -2615,7 +3715,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return;
       waiting.give(answer);
     };
-    turn.live.send = (id, words, fixAsk) => {
+    turn.live.send = (id, words, fixAsk, scope) => {
       // About the whole Note, as the record keeps it: the selection was the first request's.
       const meeting = options.liveMeeting?.(mindId) ?? null;
       notePromptDisclosures(conversation.id, meeting);
@@ -2628,8 +3728,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         meeting,
         options.language?.() ?? null,
         options.checksWritten?.() ?? false,
+        null,
+        options.noteEmpty?.(mindId) ?? false,
       );
-      sent.push({ turnId: id, prompt, words, ...(fixAsk && { fixAsk: true as const }) });
+      sent.push({
+        turnId: id,
+        prompt,
+        words,
+        ...(scope && { scope }),
+        ...(fixAsk && { fixAsk: true as const }),
+      });
       send?.(id, prompt);
       turn.live.told();
     };
@@ -2652,10 +3760,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (over || !lastEnd || lastEnd.turnId !== id) return;
       lastEnd = { ...lastEnd, checkDoc: new Uint8Array(bytes) };
     };
+    turn.live.runRecord = () => {
+      const of = current ?? latest;
+      return runRecordOf(of);
+    };
     turn.live.landed = () => {
       const of = current ?? latest;
       const liveTitle = (id: string, fallback: string) => options.titleOf(id) || fallback;
       return {
+        reply: of.written.trim(),
         applied: of.applied,
         waiting: [...of.waiting.values()].map((item) => ({
           ...item,
@@ -2703,7 +3816,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     if (lost || signal.aborted) {
       over = true;
       callStop.abort();
-      running.delete(conversation.id);
+      if (running.get(conversation.id)?.live === turn.live) running.delete(conversation.id);
       const next = carried(lost === null);
       unsent();
       endTurn(
@@ -2923,6 +4036,39 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           : undefined;
       const mind = call.effects.find(({ scope }) => scope.kind === "mind")?.scope;
       const other = mind?.kind === "mind" && mind.mindId !== mindId ? mind.mindId : undefined;
+      if (call.outcome === "done") {
+        if (call.reads && call.reads.length > 0) {
+          for (const readItem of call.reads) of.tracker.recordRead(readItem);
+        }
+        if (call.declared) of.tracker.recordDeclared(call.declared);
+        if (call.tool === "search") {
+          of.tracker.recordSearchCall(uniqueIds);
+        } else if (call.tool === "list_minds") {
+          if (call.touchedDocuments) of.tracker.recordListedDocuments();
+        } else if (
+          call.tool === "read_passages" ||
+          call.tool === "read_deck" ||
+          call.tool === "cite" ||
+          call.tool === "check_citations" ||
+          call.tool === "show_citation" ||
+          (call.tool === "run_analysis" && call.touchedDocuments)
+        ) {
+          of.tracker.recordDocumentTool();
+        } else if (
+          call.tool === "read_mind" ||
+          call.tool === "propose_changes" ||
+          call.tool === "create_mind" ||
+          call.tool === "check_mind" ||
+          call.tool === "check_mind_yourself" ||
+          call.tool === "report_check" ||
+          call.tool === "publish_canvas" ||
+          call.tool === "update_canvas"
+        ) {
+          of.tracker.recordNoteTool(
+            other !== undefined || call.tool === "publish_canvas" || call.tool === "update_canvas",
+          );
+        }
+      }
       if (read) {
         const sofar = (of.readOf.get(read) ?? 0) + (call.count ?? 0);
         of.readOf.set(read, sofar);
@@ -3048,6 +4194,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           clearDraft: (targetMindId, callId) => {
             drafts.clearForCall(conversation.id, targetMindId, callId);
           },
+          coverageStatus: () => coverageStatusOf(of),
           called: (call) => heardCall(of, call),
           ended: () => {
             calls -= 1;
@@ -3122,9 +4269,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.language?.() ?? null,
         options.checksWritten?.() ?? false,
         folderParts,
+        options.noteEmpty?.(mindId) ?? false,
       );
     };
     const runOnce = (resume: boolean, sid: string) => {
+      if (signal.aborted) {
+        return Promise.resolve({ kind: "failed" as const, reason: "other" as const });
+      }
+      const wantModels = !modelsChecked.has(client);
       return options.runner
         ? options.runner
             .run({
@@ -3139,20 +4291,33 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               onProgramVersion: (reported) =>
                 grant.setProgramVersion?.(fallbackPartBound.has(conversation.id) ? null : reported),
               onOutputTruncated: () => {
-                fallbackPartBound.add(conversation.id);
-                grant.setProgramVersion?.(null);
+                if (!fallbackPartBound.has(conversation.id)) {
+                  fallbackPartBound.add(conversation.id);
+                  grant.setProgramVersion?.(null);
+                }
+                current?.tracker.markOutputTruncated();
               },
               conversation: { key: conversation.id, sessionId: sid, resume },
               ...(turn.model !== undefined && { model: turn.model }),
               ...(options.runner?.choosesModes(client) && {
                 modes: modesFor(chosenModes.get(conversation.id)),
               }),
-              listModels: true,
+              ...(wantModels && { listModels: true }),
               progress,
               signal,
             })
+            .then((result) => {
+              if (result.kind === "finished" && wantModels) {
+                modelsChecked.add(client);
+              }
+              if (!signal.aborted && shouldRecheckOwnAiPreflight(result)) {
+                invalidatePreflight(client);
+              }
+              return result;
+            })
             .catch((error: unknown) => {
               if (!signal.aborted) {
+                invalidatePreflight(client);
                 options.log.warn("agents.ownAiConversation.runFailed", {
                   error: error instanceof Error ? error.name : "unknown",
                 });
@@ -3175,6 +4340,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         // Claude Code's own sweep, or the User, removed it: a new one starts, under a new id.
         drafts.clearConversation(conversation.id);
         fresh = true;
+        sessionStartTurnId = turnId;
+        if (current) {
+          current.compacted = true;
+          current.tracker.resetOnCompaction();
+        }
         sessions.restart(conversation.id);
         renewId();
         end = await runOnce(false, sessionId);
@@ -3206,15 +4376,21 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // conversation again on that.
     const neverTaken = unsent();
     if (current) {
-      // Kept as the AI wrote it: the conversation shows its Markdown, the line its first words.
+      const outcome = lost
+        ? ({ state: "failed", problem: lost } as const)
+        : signal.aborted && !(end.kind === "finished" && end.backgroundStopped)
+          ? ({ state: "stopped", problem: null } as const)
+          : answeredOf(current, end);
+      const reply =
+        end.kind === "finished"
+          ? end.reply.trim() || (outcome.state !== "landed" ? current.written.trim() : "")
+          : outcome.problem === "read-only"
+            ? ""
+            : current.written.trim();
       close(
         current,
-        lost
-          ? { state: "failed", problem: lost }
-          : signal.aborted && !(end.kind === "finished" && end.backgroundStopped)
-            ? { state: "stopped", problem: null }
-            : answeredOf(current, end),
-        end.kind === "finished" ? end.reply.trim() : "",
+        outcome,
+        reply,
         !lost && !signal.aborted && end.kind === "finished" && end.endedAtAsk === true,
         end.kind === "finished" ? end.newest : undefined,
       );
@@ -3409,6 +4585,48 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const found = foundByScope.get(scopeKey(pairingId, row.mind_id));
       const now = running.get(row.conversation_id);
       const note = statusOf(row.mind_id, row.mind_title);
+      const steps = parseTurnSteps(row.steps);
+      let reading = parseTurnReading(row.reading);
+      if (reading && options.liveDocuments && pairingId !== "") {
+        const refreshIds = [
+          ...new Set([
+            ...reading.documents.map((doc) => doc.documentId),
+            ...(reading.alsoRead ?? []).map((doc) => doc.documentId),
+            ...(reading.unreadable ?? []).map((doc) => doc.documentId),
+          ]),
+        ];
+        if (refreshIds.length > 0) {
+          const lookup = options.liveDocuments(pairingId, row.mind_id, refreshIds);
+          const nameOf = (documentId: string): string | null =>
+            lookup.readable.get(documentId)?.name ??
+            lookup.unreadable.get(documentId)?.name ??
+            null;
+          if (lookup.readable.size > 0 || lookup.unreadable.size > 0) {
+            reading = {
+              ...reading,
+              documents: reading.documents.map((doc) => {
+                const name = nameOf(doc.documentId);
+                return name !== null ? { ...doc, name } : doc;
+              }),
+              ...(reading.alsoRead && {
+                alsoRead: reading.alsoRead.map((doc) => {
+                  const name = nameOf(doc.documentId);
+                  return name !== null ? { ...doc, name } : doc;
+                }),
+              }),
+              ...(reading.unreadable && {
+                unreadable: reading.unreadable.map((doc) => {
+                  const name = nameOf(doc.documentId);
+                  return name !== null ? { ...doc, name } : doc;
+                }),
+              }),
+            };
+          }
+        }
+      }
+      const detail = parseProblemDetail(row.problem_detail, options.log);
+      const client = detail.client ?? options.agentClient?.(pairingId) ?? undefined;
+      const agent = detail.agent ?? (pairingId ? options.agentName(pairingId) : undefined);
       return {
         id: row.id,
         mindId: row.mind_id,
@@ -3430,6 +4648,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         closed: closed.get(row.id) ?? [],
         mode: row.mode,
         changedCount: row.changed_count,
+        ...(steps.length > 0 && { steps }),
+        ...(row.worked_ms !== null && { workedMs: row.worked_ms }),
+        ...(reading !== null && { reading }),
         ...(() => {
           const parsed = parsedByTurn.get(row.id) ?? [];
           if (parsed.length > 0) {
@@ -3460,6 +4681,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           return { noteChanges: cards };
         })(),
         ...(row.ended_at_ask === 1 && { endedAtAsk: true }),
+        ...(pairingId && { pairingId }),
+        ...(client && { client }),
+        ...(agent && { agent }),
+        ...(detail.limit && { limit: detail.limit }),
+        ...(detail.versions && { versions: detail.versions }),
+        seenAt: row.seen_at,
       };
     });
   };
@@ -3468,16 +4695,21 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     ask,
 
     /**
+     * The installed hosted Note candidates for `mindId` (or any Note when null), ordered
+     * identically to `askInNote` so the Note composer and its controls match the core's selection.
+     */
+    hostedCandidates(mindId: string | null): Promise<AgentPairing[]> {
+      return availableHostedCandidates(options.askable(mindId));
+    },
+
+    /**
      * The connection a request from this Note would run on in the background, as its input runs
      * one, starting nothing (#3762): set up for Claude Code or Codex, reading the Note, its
      * command on this computer. Null for none. The consent is asked, where it must be, by the
      * request itself.
      */
     async runsOn(mindId: string): Promise<AgentPairing | null> {
-      const pairing = options.askable(mindId).find(canRun);
-      const client = pairing && clientOf(pairing);
-      if (!pairing || !client || !options.runner) return null;
-      return (await options.runner.installed(client)) ? pairing : null;
+      return (await availableHostedCandidates(options.askable(mindId), true))[0] ?? null;
     },
 
     stop(conversationId: string): void {
@@ -3486,7 +4718,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
 
     /** The conversation's running request as it is now, for a window opened while it runs; null for none. */
     now(conversationId: string): NoteTurnEvent | null {
-      return running.get(conversationId)?.live.now() ?? null;
+      const active = running.get(conversationId)?.live.now();
+      if (active) return active;
+      const preflight = preflighting.get(conversationId);
+      return preflight ? preflightEvent(preflight) : null;
     },
 
     /** Every request currently running in any own-AI conversation, for a window opening mid-run (#3731). */
@@ -3496,7 +4731,120 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         const current = run.live.now();
         if (current) active.push(current);
       }
+      for (const preflight of preflighting.values()) {
+        if (!running.has(preflight.conversationId)) active.push(preflightEvent(preflight));
+      }
       return active;
+    },
+
+    unseenTurns(): NoteUnseenTurn[] {
+      const rows = db.all<TurnRow & { pairing_id: string }>(
+        `SELECT t.id, t.conversation_id, t.mind_id, t.mind_title, t.request, t.selection, t.reply,
+                t.reply_citations, t.check_doc, t.outcome, t.problem, t.problem_detail,
+                t.result_meta, t.seen_at, t.mode, t.changed_count, t.ended_at_ask, t.created_at,
+                c.pairing_id
+         FROM own_ai_turns t
+         JOIN own_ai_conversations c ON c.id = t.conversation_id AND c.deleted_at IS NULL
+         WHERE t.deleted_at IS NULL
+           AND t.seen_at IS NULL
+           AND t.mind_id != ''
+           AND (
+             t.outcome IN ('landed', 'failed')
+             OR (t.outcome = 'stopped' AND t.changed_count > 0)
+             OR (t.outcome = 'unsent' AND t.problem IS NOT NULL)
+           )
+         ORDER BY t.updated_at DESC, t.rowid DESC`,
+      );
+      if (rows.length === 0) return [];
+      const statusOf = options.noteStatus();
+      const seenMinds = new Set<string>();
+      const out: NoteUnseenTurn[] = [];
+      for (const row of rows) {
+        if (seenMinds.has(row.mind_id)) continue;
+        const note = statusOf(row.mind_id, row.mind_title);
+        if (note.deleted) continue;
+        seenMinds.add(row.mind_id);
+        const detail = parseProblemDetail(row.problem_detail, options.log);
+        const meta = parseResultMeta(row.result_meta, options.log);
+        const client = detail.client ?? options.agentClient?.(row.pairing_id) ?? undefined;
+        const agent = detail.agent ?? options.agentName(row.pairing_id);
+        const made = (meta.made ?? []).map((each) => ({
+          mindId: each.mindId,
+          title: statusOf(each.mindId, each.title).title || each.title,
+        }));
+        const waiting = (meta.waiting ?? []).map((each) => ({
+          mindId: each.mindId,
+          title: statusOf(each.mindId, each.title).title || each.title,
+          count: each.count,
+        }));
+        const state: NoteUnseenTurn["state"] =
+          row.outcome === "landed" ? "landed" : row.outcome === "stopped" ? "stopped" : "failed";
+        out.push({
+          conversationId: row.conversation_id,
+          turnId: row.id,
+          mindId: row.mind_id,
+          mindTitle: note.title,
+          pairingId: row.pairing_id,
+          agent,
+          ...(client && { client }),
+          state,
+          request: row.request,
+          quote: row.selection,
+          reply: row.reply,
+          ...(meta.newest !== undefined && { newest: meta.newest }),
+          problem: (row.problem as NoteTurnProblem | null) ?? null,
+          ...(detail.limit && { limit: detail.limit }),
+          ...(detail.versions && { versions: detail.versions }),
+          changed: row.changed_count,
+          waiting,
+          made,
+          ...(row.ended_at_ask === 1 && { endedAtAsk: true }),
+          at: row.created_at,
+        });
+      }
+      return out;
+    },
+
+    markSeen(target: { mindId?: string; turnId?: string }): void {
+      if (options.lifetime.aborted) return;
+      const at = options.now();
+      let found = false;
+      if (target.turnId) {
+        found =
+          db.get<{ found: number }>(
+            `SELECT 1 AS found FROM own_ai_turns
+             WHERE id = ? AND deleted_at IS NULL AND seen_at IS NULL
+               AND outcome IN ('landed', 'stopped', 'failed', 'unsent')
+             LIMIT 1`,
+            [target.turnId],
+          ) !== undefined;
+        if (found) {
+          db.run(
+            `UPDATE own_ai_turns SET seen_at = ?, updated_at = ?
+             WHERE id = ? AND deleted_at IS NULL AND seen_at IS NULL
+               AND outcome IN ('landed', 'stopped', 'failed', 'unsent')`,
+            [at, at, target.turnId],
+          );
+        }
+      } else if (target.mindId) {
+        found =
+          db.get<{ found: number }>(
+            `SELECT 1 AS found FROM own_ai_turns
+             WHERE mind_id = ? AND deleted_at IS NULL AND seen_at IS NULL
+               AND outcome IN ('landed', 'stopped', 'failed', 'unsent')
+             LIMIT 1`,
+            [target.mindId],
+          ) !== undefined;
+        if (found) {
+          db.run(
+            `UPDATE own_ai_turns SET seen_at = ?, updated_at = ?
+             WHERE mind_id = ? AND deleted_at IS NULL AND seen_at IS NULL
+               AND outcome IN ('landed', 'stopped', 'failed', 'unsent')`,
+            [at, at, target.mindId],
+          );
+        }
+      }
+      if (found) options.changed?.();
     },
 
     /** Every active streamed Note draft right now, for a window or Note opened mid-write (#4046). */
@@ -3520,7 +4868,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         db.run(
           `UPDATE own_ai_turns
            SET request = '', selection = '', reply = '', reply_citations = '[]',
-               check_doc = NULL, mind_title = '', deleted_at = ?, updated_at = ?
+               check_doc = NULL, problem_detail = NULL, result_meta = NULL,
+               mind_title = '', steps = '[]', worked_ms = NULL,
+               reading = NULL, read_versions = '[]', compacted = 0,
+               deleted_at = ?, updated_at = ?
            WHERE id = ? AND conversation_id = ? AND outcome IN ('unsent', ?) AND deleted_at IS NULL`,
           [at, at, turnId, conversationId, wasHeld ? "waiting" : "unsent"],
         );
@@ -3596,7 +4947,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const run = running.get(conversationId);
       if (run) {
         unhold(conversationId, turnId);
-        run.live.send(message.turnId, message.words, message.fixAsk);
+        run.live.send(message.turnId, message.words, message.fixAsk, message.scope);
       } else if (!startHeld(conversationId, message))
         throw new TranslatableError({ key: "error.noteAsk.heldNotSent" });
     },
@@ -3667,6 +5018,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         const activeId = run.live.turnId();
         if (activeId !== null && left.has(activeId)) run.live.told();
       }
+      for (const preflight of preflighting.values()) {
+        if (!left.has(preflight.turnId) || options.lifetime.aborted) continue;
+        try {
+          options.turned(preflightEvent(preflight));
+        } catch (error) {
+          options.log.warn("agents.ownAiConversation.eventFailed", {
+            error: error instanceof Error ? error.name : "unknown",
+          });
+        }
+      }
       for (const [conversationId, list] of [...held]) {
         if (list.filter((each) => each.editors.delete(clientId)).length === 0) continue;
         toldHeld(conversationId);
@@ -3680,8 +5041,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (!conversation) return [];
       const rows = db.all<TurnRow>(
         `SELECT id, conversation_id, mind_id, mind_title, request, selection, reply,
-                reply_citations, check_doc, outcome, problem, mode, changed_count,
-                note_changes, ended_at_ask, created_at, updated_at
+                reply_citations, check_doc, outcome, problem, problem_detail, result_meta,
+                seen_at, mode, changed_count, note_changes, ended_at_ask, steps, worked_ms,
+                reading, created_at, updated_at
          FROM own_ai_turns WHERE conversation_id = ? AND deleted_at IS NULL
          ORDER BY created_at, rowid`,
         [conversation.id],
@@ -3693,8 +5055,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     turnsForMind(mindId: string): NoteTurn[] {
       const rows = db.all<TurnRow & { pairing_id: string }>(
         `SELECT t.id, t.conversation_id, t.mind_id, t.mind_title, t.request, t.selection, t.reply,
-                t.reply_citations, t.check_doc, t.outcome, t.problem, t.mode, t.changed_count,
-                t.note_changes, t.ended_at_ask, t.created_at, t.updated_at, c.pairing_id
+                t.reply_citations, t.check_doc, t.outcome, t.problem, t.problem_detail,
+                t.result_meta, t.seen_at, t.mode, t.changed_count, t.note_changes,
+                t.ended_at_ask, t.steps, t.worked_ms, t.reading, t.created_at, t.updated_at,
+                c.pairing_id
          FROM own_ai_turns t
          JOIN own_ai_conversations c ON c.id = t.conversation_id AND c.deleted_at IS NULL
          WHERE t.mind_id = ? AND t.deleted_at IS NULL
@@ -3854,7 +5218,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           firstRequest: row.first_request ?? "",
           notes: notesByConversation.get(row.id) ?? [],
           updatedAt: row.last_at,
-          running: running.has(row.id),
+          running: running.has(row.id) || preflighting.has(row.id),
         };
       });
     },
@@ -3887,16 +5251,29 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
      * The models the agent offers for a request from this Note, and the model and mode of
      * `conversationId` (or the agent's default for a blank new conversation): asking starts nothing.
      */
-    models(
+    async models(
       mindId: string,
       conversationId?: string | null,
-    ): {
+    ): Promise<{
+      pairingId: string | null;
       models: readonly OwnAiModel[];
+      chosenModel: string | null;
       ran: string | null;
       mode: string | null;
       chosen: boolean;
       refused: string | null;
-    } {
+    }> {
+      if (listed.size === 0 && chosenModels.size === 0 && pendingModels.size === 0) {
+        return {
+          pairingId: null,
+          models: [],
+          chosenModel: null,
+          ran: null,
+          mode: null,
+          chosen: false,
+          refused: null,
+        };
+      }
       const existing = typeof conversationId === "string" ? conversationById(conversationId) : null;
       const run = typeof conversationId === "string" ? running.get(conversationId) : undefined;
       const askable = options.askable(mindId);
@@ -3905,26 +5282,57 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         (existing
           ? askable.find((each) => each.id === existing.pairing_id && canRun(each))
           : undefined) ??
-        askable.find(canRun);
+        (await defaultPairing(askable));
       const client = pairing && clientOf(pairing);
-      const models = client ? listed.get(client) : undefined;
-      if (!models || !pairing || !client || options.heldBack(pairing, mindId))
-        return { models: [], ran: null, mode: null, chosen: false, refused: null };
+      if (client && preflightReady.has(client) && options.runner?.preflightFresh) {
+        const fresh = await options.runner.preflightFresh(client);
+        if (!fresh) {
+          const stillInstalled = await options.runner.installed(client);
+          dropClientState(client, { replaced: stillInstalled });
+        }
+      }
+      if (!pairing || !client || options.heldBack(pairing, mindId))
+        return {
+          pairingId: null,
+          models: [],
+          chosenModel: null,
+          ran: null,
+          mode: null,
+          chosen: false,
+          refused: null,
+        };
+      const models = listed.get(client) ?? [];
+      const targetId =
+        existing?.id ??
+        (conversationId === undefined ? latestConversationId(mindId, pairing.id) : null);
+      const stored = storedModelFor(mindId, conversationId === null ? null : targetId, pairing.id);
+      if (models.length === 0) {
+        return {
+          pairingId: pairing.id,
+          models: [],
+          chosenModel: stored,
+          ran: null,
+          mode: null,
+          chosen: false,
+          refused: null,
+        };
+      }
+      const chosenModel =
+        stored !== null && models.some((each) => each.value === stored) ? stored : null;
       // An agent whose modes the input doesn't choose (#3765) has a picker of models alone.
       const picks = options.runner?.choosesModes(client) === true;
       if (conversationId === null) {
         const pending = picks ? pendingModes.get(pairing.id) : undefined;
         return {
+          pairingId: pairing.id,
           models,
+          chosenModel,
           ran: null,
           mode: picks ? (pending ?? lastOwnMode.get(pairing.id) ?? null) : null,
           chosen: picks && pending !== undefined,
           refused: null,
         };
       }
-      const targetId =
-        existing?.id ??
-        (conversationId === undefined ? latestConversationId(mindId, pairing.id) : null);
       const chosen = picks && targetId ? chosenModes.get(targetId) : undefined;
       const liveRun = targetId ? running.get(targetId) : undefined;
       // What the next request starts in, and the running one is in: the choice, else the User's
@@ -3934,12 +5342,62 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         (targetId ? ownModes.get(targetId) : undefined) ??
         lastOwnMode.get(pairing.id);
       return {
+        pairingId: pairing.id,
         models,
+        chosenModel,
         ran: (targetId && ranOn.get(targetId)) ?? null,
         mode: picks ? (chosen ?? own ?? null) : null,
         chosen: picks && chosen !== undefined,
         refused: picks ? ((targetId && refusedModes.get(targetId)) ?? null) : null,
       };
+    },
+
+    async chooseModel(
+      mindId: string,
+      conversationId: string | null,
+      model: string | null,
+    ): Promise<void> {
+      const cleaned = model === null ? null : words(model, 100);
+      if (cleaned !== null && (cleaned === "" || CONTROL.test(cleaned))) {
+        throw new InvalidInputError({ key: "error.agent.askRequest" });
+      }
+      const askable = options.askable(mindId);
+      let pairing: AgentPairing | undefined;
+      if (conversationId === null) {
+        pairing = await defaultPairing(askable);
+      } else {
+        const conversation = conversationById(conversationId);
+        if (!conversation) return;
+        pairing =
+          running.get(conversation.id)?.pairing ??
+          askable.find((each) => each.id === conversation.pairing_id && canRun(each));
+      }
+      const client = pairing && clientOf(pairing);
+      if (!pairing || !client) return;
+      if (cleaned !== null && !offers(client, cleaned)) {
+        throw new InvalidInputError({ key: "error.agent.askRequest" });
+      }
+      if (conversationId === null) {
+        if (cleaned === null) {
+          const byPairing = pendingModels.get(mindId);
+          if (byPairing) {
+            byPairing.delete(pairing.id);
+            if (byPairing.size === 0) pendingModels.delete(mindId);
+          }
+        } else {
+          let byPairing = pendingModels.get(mindId);
+          if (!byPairing) {
+            byPairing = new Map();
+            pendingModels.set(mindId, byPairing);
+          }
+          byPairing.set(pairing.id, { client, model: cleaned });
+        }
+      } else if (cleaned === null) {
+        chosenModels.delete(conversationId);
+      } else {
+        chosenModels.set(conversationId, { pairingId: pairing.id, client, model: cleaned });
+      }
+      options.modeled?.(conversationId, mindId);
     },
 
     /**
@@ -3954,7 +5412,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     ): Promise<void> {
       const askable = options.askable(mindId);
       if (conversationId === null) {
-        const pairing = askable.find(canRun);
+        const pairing = await defaultPairing(askable);
         const client = pairing && clientOf(pairing);
         if (!pairing || !client || !options.runner?.choosesModes(client)) return;
         if (mode === null) pendingModes.delete(pairing.id);
@@ -4060,13 +5518,63 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (deleted.length > 0) options.changed?.();
     },
 
+    /**
+     * Stops active and queued turns for a pairing whose Note switch was turned off or consent
+     * revoked, keeping every saved conversation, reply, and Citation with zero purge calls.
+     */
+    async stopPairing(pairingId: string): Promise<void> {
+      for (const [conversationId, queued] of [...held.entries()]) {
+        const removed = queued.filter((each) => each.pairing.id === pairingId);
+        if (removed.length === 0) continue;
+        const remaining = queued.filter((each) => each.pairing.id !== pairingId);
+        const ids = removed.map((each) => each.turnId);
+        if (!options.lifetime.aborted) {
+          try {
+            db.run(
+              `UPDATE own_ai_turns SET outcome = 'unsent', updated_at = ?
+               WHERE outcome = 'waiting' AND id IN (${ids.map(() => "?").join(", ")})`,
+              [options.now(), ...ids],
+            );
+          } catch (error) {
+            options.log.warn("agents.ownAiConversation.unsentNotKept", {
+              turnIds: ids.join(","),
+              error: error instanceof Error ? error.name : "unknown",
+              message: error instanceof Error ? error.message : String(error),
+            });
+            for (const each of removed) each.stays = true;
+            continue;
+          }
+        }
+        if (remaining.length === 0) held.delete(conversationId);
+        else held.set(conversationId, remaining);
+        for (const id of ids) {
+          askers.delete(id);
+          windowless.delete(id);
+        }
+        toldHeld(conversationId);
+      }
+      const active = [...running.values()].filter((each) => each.pairing.id === pairingId);
+      for (const each of active) each.stop.abort();
+      await Promise.all(active.map((each) => each.ended));
+    },
+
     /** Deletes a connection's conversations: it was removed, or its consent taken back. */
     async forgetPairing(pairingId: string): Promise<void> {
       for (const [conversationId, run] of running) {
         if (run.pairing.id === pairingId) stop(conversationId);
       }
+      for (const [conversationId, preflight] of preflighting) {
+        if (preflight.pairing.id === pairingId) stop(conversationId);
+      }
       lastOwnMode.delete(pairingId);
       pendingModes.delete(pairingId);
+      for (const [conversationId, entry] of [...chosenModels.entries()]) {
+        if (entry.pairingId === pairingId) chosenModels.delete(conversationId);
+      }
+      for (const [mindId, byPairing] of [...pendingModels.entries()]) {
+        byPairing.delete(pairingId);
+        if (byPairing.size === 0) pendingModels.delete(mindId);
+      }
       await forget(
         db.all<{ id: string }>(
           "SELECT id FROM own_ai_conversations WHERE pairing_id = ? AND deleted_at IS NULL",
@@ -4088,6 +5596,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     clearUsage(): void {
       for (const run of running.values()) run.live.clearUsage();
     },
+
+    invalidatePreflight,
   };
 }
 
@@ -4104,24 +5614,45 @@ interface Running {
   live: Live;
 }
 
+interface Preflighting {
+  pairing: AgentPairing;
+  conversationId: string;
+  mindId: string;
+  turnId: string;
+  startedAt: string;
+  stop: AbortController;
+  ended: Promise<void>;
+}
+
 /**
  * What a running request lets the windows reach: the request its AI works on, its waiting
  * questions and their answers, and the requests sent into it meanwhile (#3765).
  */
+interface TurnRunRecord {
+  steps: readonly NoteStep[];
+  workedMs: number;
+  reading: NoteTurnReading | null;
+  readVersions: readonly ReadVersion[];
+  compacted: boolean;
+}
+
 interface Live {
   turnId(): string | null;
   questions(): NoteQuestion[];
   answer(questionId: string, answer: NoteAnswer): void;
   now(): NoteTurnEvent | null;
-  send(turnId: string, words: string, fixAsk?: true): void;
+  send(turnId: string, words: string, fixAsk?: true, scope?: SearchScope): void;
   /** Tells every window again of the request now, as the messages sent or held meanwhile change. */
   told(): void;
   /** Keeps each request sent meanwhile that its AI hadn't taken as never sent. */
   unsent(): boolean;
   /** Updates a settled reply's cached `checkDoc` while the conversation's run is still live. */
   checkDocSaved(turnId: string, bytes: Uint8Array): void;
+  /** Finalized steps, active duration, and reading coverage for the active turn if the run throws. */
+  runRecord(): TurnRunRecord | undefined;
   /** Landed Note changes for the active turn, carried when `converse()` throws unexpectedly. */
   landed(): {
+    reply: string;
     applied: NoteChangeApplied[];
     waiting: { mindId: string; title: string; count: number }[];
     made: { mindId: string; title: string }[];
@@ -4151,6 +5682,7 @@ interface Held {
   words: string;
   pairing: AgentPairing;
   model: string | undefined;
+  scope?: SearchScope;
   fixAsk?: true;
   /** The windows its editor is open in, by their own id: it isn't sent until each closes. */
   editors: Set<string>;
@@ -4190,8 +5722,16 @@ interface TrackedNoteChange {
 interface Taken {
   turnId: string;
   startedAt: string;
+  scope?: SearchScope;
+  tracker: RunReadTracker;
+  waitedMs: number;
+  askingSince: number | null;
+  compacted: boolean;
   doing: NoteDoing | null;
   written: string;
+  previewCache: Map<string, Citation | null>;
+  previewInput: string;
+  previewResult: { reply: string; citations: NoteCitation[] };
   named: Map<string, Set<string>>;
   readDocIds: Set<string>;
   applied: NoteChangeApplied[];
@@ -4229,11 +5769,20 @@ const taking = (
   startedAt: string,
   usageTracked: boolean,
   turnChecks: ReturnType<typeof createTurnChecks>,
+  scope?: SearchScope,
 ): Taken => ({
   turnId,
   startedAt,
+  ...(scope && { scope }),
+  tracker: createRunReadTracker(),
+  waitedMs: 0,
+  askingSince: null,
+  compacted: false,
   doing: null,
   written: "",
+  previewCache: new Map(),
+  previewInput: "",
+  previewResult: { reply: "", citations: [] },
   named: new Map(),
   readDocIds: new Set(),
   applied: [],

@@ -185,6 +185,8 @@ describe("Output location", () => {
 const TAKE_TURNS = new Set([
   "meeting.previousView table.columnLeft",
   "meeting.nextView table.columnRight",
+  // A Mind's find while a Note tab is focused, else a PDF viewer's while its tab is focused.
+  "mind.find viewer.find",
   // A find's matches while its bar is open, else the quotes of a chip (#3654).
   "mind.findNext citation.nextQuote",
   "mind.findPrevious citation.previousQuote",

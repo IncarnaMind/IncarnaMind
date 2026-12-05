@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
 import { access, stat } from "node:fs/promises";
-import { delimiter, isAbsolute, join } from "node:path";
+import { isAbsolute, join } from "node:path";
+import { splitSearchPath, windowsPathExts } from "./cliPresence";
 
 export async function isRunnableFile(path: string, platform: NodeJS.Platform): Promise<boolean> {
   const info = await stat(path).catch(() => null);
@@ -23,6 +24,25 @@ export function localClaudeBinaryPath(home: string, platform: NodeJS.Platform): 
   return join(home, ".local", "bin", platform === "win32" ? "claude.exe" : "claude");
 }
 
+export async function resolveCommandInFolders(
+  command: string,
+  folders: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+  pathExt?: string,
+): Promise<string | null> {
+  if (isAbsolute(command)) return (await isRunnableFile(command, platform)) ? command : null;
+  const names =
+    platform === "win32" ? windowsPathExts(pathExt).map((ext) => `${command}${ext}`) : [command];
+  for (const folder of folders) {
+    if (!isAbsolute(folder)) continue;
+    for (const name of names) {
+      const candidate = join(folder, name);
+      if (await isRunnableFile(candidate, platform)) return candidate;
+    }
+  }
+  return null;
+}
+
 /**
  * Resolves `command` using the login shell's PATH first (so an existing Homebrew/npm/system
  * installation is always found and preferred), falling back to Anthropic's default user-folder
@@ -40,20 +60,13 @@ export async function resolveCommandOnPath(
   if (isAbsolute(command)) return (await isRunnableFile(command, platform)) ? command : null;
 
   const env = await options.environment();
-  const names =
-    platform === "win32"
-      ? (envValue(env, "PATHEXT") || ".COM;.EXE;.BAT;.CMD")
-          .split(";")
-          .filter(Boolean)
-          .map((ext) => `${command}${ext}`)
-      : [command];
-  for (const folder of envValue(env, "PATH").split(delimiter).filter(Boolean)) {
-    if (!isAbsolute(folder)) continue;
-    for (const name of names) {
-      const candidate = join(folder, name);
-      if (await isRunnableFile(candidate, platform)) return candidate;
-    }
-  }
+  const found = await resolveCommandInFolders(
+    command,
+    splitSearchPath(envValue(env, "PATH"), platform),
+    platform,
+    envValue(env, "PATHEXT"),
+  );
+  if (found !== null) return found;
 
   if (command === "claude") {
     const local = localClaudeBinaryPath(options.home, platform);

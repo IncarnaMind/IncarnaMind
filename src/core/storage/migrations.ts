@@ -3868,6 +3868,38 @@ export const migrations: readonly Migration[] = [
     `,
   },
   {
+    version: 183,
+    description:
+      "Persist failed/unsent turn problem details, result metadata, and seen timestamps on own_ai_turns",
+    sql: `
+      ALTER TABLE own_ai_turns ADD COLUMN problem_detail TEXT;
+      ALTER TABLE own_ai_turns ADD COLUMN result_meta TEXT;
+      ALTER TABLE own_ai_turns ADD COLUMN seen_at TEXT;
+      UPDATE own_ai_turns
+        SET seen_at = updated_at
+        WHERE outcome IN ('landed', 'stopped', 'failed', 'unsent') AND seen_at IS NULL;
+      CREATE INDEX own_ai_turns_unseen
+        ON own_ai_turns (mind_id, updated_at)
+        WHERE deleted_at IS NULL
+          AND seen_at IS NULL
+          AND outcome IN ('landed', 'stopped', 'failed', 'unsent');
+    `,
+  },
+  {
+    version: 184,
+    description:
+      "Store Note-conversation run steps, active duration, and Document read coverage (#3977)",
+    sql: `
+      -- Persisted run steps, active duration (excluding question wait), true Document reading
+      -- coverage, and read Document versions for resumed-session awareness on own_ai_turns (#3977).
+      ALTER TABLE own_ai_turns ADD COLUMN steps TEXT NOT NULL DEFAULT '[]';
+      ALTER TABLE own_ai_turns ADD COLUMN worked_ms INTEGER;
+      ALTER TABLE own_ai_turns ADD COLUMN reading TEXT;
+      ALTER TABLE own_ai_turns ADD COLUMN read_versions TEXT NOT NULL DEFAULT '[]';
+      ALTER TABLE own_ai_turns ADD COLUMN compacted INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
     version: 185,
     description: "Keep the recoverable cause of a refused Note write (#3970)",
     sql: `
