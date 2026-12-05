@@ -4334,10 +4334,14 @@ export function createAgentAccess(
         : position === 0 && from === 0
           ? { kind: "whole" }
           : { kind: "end" };
-      totalParts = !later && lastPosition >= 0 ? lastPosition + 1 : passagesFrom(documentId, 0);
+      totalParts = later
+        ? Math.max(lastPosition + 2, (until ?? lastPosition) + 2)
+        : lastPosition >= 0
+          ? lastPosition + 1
+          : 0;
     } else if (until !== undefined && later) {
       state = { kind: "nextLater", count: until - nextAt + 1, parts: later };
-      totalParts = passagesFrom(documentId, 0);
+      totalParts = Math.max(lastPosition + 2, until + 2);
     } else {
       const rest = passagesFrom(documentId, nextAt);
       state = { kind: "next", count: rest, total: nextAt + rest };
@@ -5264,9 +5268,11 @@ export function createAgentAccess(
         if (!measuring && entries.length > 0) {
           const lastEntry = entries.at(-1);
           const totalParts =
-            next === undefined && !each.later && lastEntry
-              ? lastEntry.passage.position + 1
-              : passagesFrom(each.documentId, 0);
+            state.kind === "next"
+              ? state.total
+              : next === undefined && !each.later && lastEntry
+                ? lastEntry.passage.position + 1
+                : Math.max((lastEntry?.passage.position ?? 0) + 2, (each.until ?? 0) + 2);
           reads.push({
             documentId: each.documentId,
             contentHash: entries[0]?.passage.contentHash ?? "",
