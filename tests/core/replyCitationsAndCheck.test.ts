@@ -219,7 +219,7 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
       );
       const passage = search.passages[0];
       expect(passage).toBeDefined();
-      const handleMatch = passage?.text.match(/(\[cite:[a-z0-9]{6}\.\d+\])\s*[^\n]*212,000/);
+      const handleMatch = passage?.text.match(/(\[:\d+\.\d+[a-z]{2}\])\s*[^\n]*212,000/);
       const firstHandle = handleMatch?.[1] ?? "";
       expect(firstHandle).not.toBe("");
       return {
@@ -369,8 +369,8 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
         }),
       );
       const text = search.passages[0]?.text ?? "";
-      const s1 = text.match(/(\[cite:[a-z0-9]{6}\.\d+\])\s*[^\n]*212,000/)?.[1] ?? "";
-      const s2 = text.match(/(\[cite:[a-z0-9]{6}\.\d+\])\s*[^\n]*2027/)?.[1] ?? "";
+      const s1 = text.match(/(\[:\d+\.\d+[a-z]{2}\])\s*[^\n]*212,000/)?.[1] ?? "";
+      const s2 = text.match(/(\[:\d+\.\d+[a-z]{2}\])\s*[^\n]*2027/)?.[1] ?? "";
       return {
         kind: "finished",
         reply: `The ferry carried 212,000 passengers in 2025. ${s1} The second ramp opens in 2029. ${s2}`,
@@ -478,8 +478,8 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
         }),
       );
       const text = search.passages[0]?.text ?? "";
-      const s1 = text.match(/(\[cite:[a-z0-9]{6}\.\d+\])\s*[^\n]*212,000/)?.[1] ?? "";
-      const s2 = text.match(/(\[cite:[a-z0-9]{6}\.\d+\])\s*[^\n]*2027/)?.[1] ?? "";
+      const s1 = text.match(/(\[:\d+\.\d+[a-z]{2}\])\s*[^\n]*212,000/)?.[1] ?? "";
+      const s2 = text.match(/(\[:\d+\.\d+[a-z]{2}\])\s*[^\n]*2027/)?.[1] ?? "";
       return {
         kind: "finished",
         reply: `The ferry carried 212,000 passengers in 2025. ${s1} The second ramp opens in 2027. ${s2}`,
@@ -530,7 +530,7 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
           arguments: { query: "ferry passengers", cited: true },
         }),
       );
-      const s1 = search.passages[0]?.text.match(/\[cite:[a-z0-9]{6}\.\d+\]/)?.[0] ?? "";
+      const s1 = search.passages[0]?.text.match(/\[:\d+\.\d+[a-z]{2}\]/)?.[0] ?? "";
       return { kind: "finished", reply: `${FERRY} ${s1}` };
     });
 
@@ -573,7 +573,7 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
             arguments: { query: "ferry passengers", cited: true },
           }),
         );
-        const s1 = search.passages[0]?.text.match(/\[cite:[a-z0-9]{6}\.\d+\]/)?.[0] ?? "";
+        const s1 = search.passages[0]?.text.match(/\[:\d+\.\d+[a-z]{2}\]/)?.[0] ?? "";
         readyToStop.reached();
         await new Promise<void>((resolve) => {
           if (request.signal.aborted) resolve();
@@ -610,7 +610,7 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
           arguments: { query: "ferry passengers", cited: true },
         }),
       );
-      const s1 = search.passages[0]?.text.match(/\[cite:[a-z0-9]{6}\.\d+\]/)?.[0] ?? "";
+      const s1 = search.passages[0]?.text.match(/\[:\d+\.\d+[a-z]{2}\]/)?.[0] ?? "";
       return { kind: "finished", reply: `${FERRY} ${s1}` };
     });
 
@@ -651,7 +651,7 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
           arguments: { query: "ferry passengers", cited: true },
         }),
       );
-      const s1 = search.passages[0]?.text.match(/\[cite:[a-z0-9]{6}\.\d+\]/)?.[0] ?? "";
+      const s1 = search.passages[0]?.text.match(/\[:\d+\.\d+[a-z]{2}\]/)?.[0] ?? "";
       return { kind: "finished", reply: `${FERRY} ${s1}` };
     });
 
@@ -785,7 +785,7 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
           arguments: { query: "ferry passengers", cited: true },
         }),
       );
-      const s1 = search.passages[0]?.text.match(/\[cite:[a-z0-9]{6}\.\d+\]/)?.[0] ?? "";
+      const s1 = search.passages[0]?.text.match(/\[:\d+\.\d+[a-z]{2}\]/)?.[0] ?? "";
       return { kind: "finished", reply: `${FERRY} ${s1}` };
     });
 
