@@ -215,13 +215,7 @@ test("English: Document reply carries Citations (including not-found), checks on
     );
     await window.keyboard.press("Enter");
     await waitTurnEnded(window, mindId, before);
-    const pillCheck = group
-      .getByTestId("note-ask-pill")
-      .getByTestId("reply-check")
-      .getByTestId("note-check");
-    await expect(pillCheck).toBeVisible();
-    await expect(pillCheck).toHaveAttribute("data-state", "check");
-    await expect(pillCheck.locator(".note-check-count")).toHaveText("2");
+    await expect(group.getByTestId("note-ask-pill").getByTestId("reply-check")).toHaveCount(0);
     await motionSettled(window);
     await capture(window, "3889-foot-line-check-en-1440");
 
@@ -275,21 +269,16 @@ test("English: Document reply carries Citations (including not-found), checks on
     await expect(editor).not.toContainText("07:40 crossing leaves late most weeks");
     await expect(editor.locator('[data-testid="citation-chip"]')).toHaveCount(0);
 
-    // 5. Press "Check 2" on the foot line -> runs through User's own AI (NO built-in model set up!)
+    // 5. Open the reply and press "Check 2" -> runs through User's own AI (NO built-in model set up!)
     //    -> lands "1 needs a look" with inline ClaimMarks and read-only ClaimCard.
     await nextRun("check-reply-mixed");
-    await pointAndClick(window, pillCheck);
-    await expect(pillCheck).toHaveAttribute("data-state", "look", { timeout: 20_000 });
-    await expect(pillCheck).toContainText("1 needs a look");
-
-    // Open reply: shows "1 needs a look", inline ClaimMark on contradicted sentence, and read-only ClaimCard.
     await pointAndClick(window, handle);
     await expect(panel).toBeVisible();
     const checkedTurn = panel.getByTestId("note-column-turn").last();
-    await expect(checkedTurn.getByTestId("reply-check").getByTestId("note-check")).toHaveAttribute(
-      "data-state",
-      "look",
-    );
+    const openedCheck = checkedTurn.getByTestId("reply-check").getByTestId("note-check");
+    await pointAndClick(window, openedCheck);
+    await expect(openedCheck).toHaveAttribute("data-state", "look", { timeout: 20_000 });
+    await expect(openedCheck).toContainText("1 needs a look");
     const mark = checkedTurn.locator('[data-testid="claim-mark"][data-check="contradicted"]');
     await expect(mark).toBeVisible({ timeout: 10_000 });
     await pointAndClick(window, mark);
@@ -372,15 +361,7 @@ test("Simplified Chinese (zh-CN): cited reply, on-press Check, read-only ClaimCa
     await window.keyboard.type("早班渡轮为何晚点，第二座坡道何时完工？");
     await window.keyboard.press("Enter");
     await waitTurnEnded(window, mindId, before);
-
-    const pillCheck = group
-      .getByTestId("note-ask-pill")
-      .getByTestId("reply-check")
-      .getByTestId("note-check");
-    await expect(pillCheck).toBeVisible();
-    await expect(pillCheck).toHaveAttribute("data-state", "check");
-    await expect(pillCheck).toContainText("核对");
-    await expect(pillCheck.locator(".note-check-count")).toHaveText("2");
+    await expect(group.getByTestId("note-ask-pill").getByTestId("reply-check")).toHaveCount(0);
 
     await pointAndClick(window, handle);
     await expect(panel).toBeVisible();
@@ -476,13 +457,12 @@ test("a reply kept when the run's time ran out with a server still running in th
     await window.keyboard.press("Enter");
     await expect(group.getByTestId("note-ask-stop")).toBeVisible();
     await waitTurnEnded(window, mindId, before);
-    const pillCheck = group
-      .getByTestId("note-ask-pill")
-      .getByTestId("reply-check")
-      .getByTestId("note-check");
-    await expect(pillCheck.locator(".note-check-count")).toHaveText("2");
+    await expect(group.getByTestId("note-ask-pill").getByTestId("reply-check")).toHaveCount(0);
     await pointAndClick(window, handle);
     const kept = panel.getByTestId("note-column-turn").last();
+    await expect(
+      kept.getByTestId("reply-check").getByTestId("note-check").locator(".note-check-count"),
+    ).toHaveText("2");
     await expect(kept.getByTestId("note-column-reply")).toContainText(
       "The 07:40 crossing leaves late most weeks",
     );

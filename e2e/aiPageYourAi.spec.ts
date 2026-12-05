@@ -116,12 +116,18 @@ test("nothing set up: Your AI and the agents to connect, then only the jobs that
   const window = await launch();
   const settings = await openSettings(window, "ai");
   expect(await nav(settings)).toEqual(["general", "ai", "meetings", "privacy"]);
-  // Every agent and Other agent, none left out because another was found (#3767).
-  const listed = await settings
-    .getByTestId("agents-list")
-    .getByTestId("agent-client")
+  // Every agent and Other agent, none left out because another was found (#3767):
+  // found CLI programs appear under "On this computer", missing CLI programs under
+  // "Available to install", and desktop/other agents unfold from "Connect another agent…".
+  const foundPrograms = await settings
+    .getByTestId("agents-programs-found")
+    .getByTestId("agent-program")
     .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-client")));
-  expect([...listed].sort()).toEqual(AGENT_CLIENT_DEFINITIONS.map((each) => each.id).sort());
+  const missingPrograms = await settings
+    .getByTestId("agents-programs-missing")
+    .getByTestId("agent-program-missing")
+    .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-client")));
+  expect(foundPrograms).toEqual(["claude-code"]);
   expect(await order(settings, PARTS)).toEqual([
     "ai-lede",
     "agents-connected",
@@ -129,7 +135,15 @@ test("nothing set up: Your AI and the agents to connect, then only the jobs that
     "ai-limits",
   ]);
   await expect(settings.getByTestId("agents-enabled")).toHaveCount(0);
-  await expect(settings.getByTestId("agents-connect-another")).toHaveCount(0);
+  await expect(settings.getByTestId("agents-connect-another")).toBeVisible();
+  await settings.getByTestId("agents-connect-another").click();
+  const listed = await settings
+    .getByTestId("agents-list")
+    .getByTestId("agent-client")
+    .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-client")));
+  expect([...foundPrograms, ...missingPrograms, ...listed].sort()).toEqual(
+    AGENT_CLIENT_DEFINITIONS.map((each) => each.id).sort(),
+  );
   await expect(settings.getByTestId("ai-use-model")).toHaveCount(0);
   for (const row of MODEL_ROWS) await expect(settings.getByTestId(row), row).toHaveCount(0);
   await expect(settings.getByTestId("check-writes-settings")).toContainText(
@@ -288,12 +302,14 @@ test("a model only: Your AI is one line and Connect an agent…", async () => {
     "ai-limits",
   ]);
   await expect(settings.getByTestId("agents-list")).toHaveCount(0);
+  await expect(settings.getByTestId("agents-programs")).toHaveCount(0);
   const connect = settings.getByTestId("agents-connect-another");
   await expect(connect).toHaveText("Connect an agent…");
   await connect.click();
   await expect(
-    settings.getByTestId("agents-list").locator('[data-client="claude-code"]'),
+    settings.getByTestId("agents-programs-found").locator('[data-client="claude-code"]'),
   ).toBeVisible();
+  await expect(settings.getByTestId("agents-list")).toBeVisible();
   await shot(window, "ai-model-en-1440");
 });
 
