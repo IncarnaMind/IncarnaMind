@@ -3955,6 +3955,8 @@ export const zhCN = {
   "privacy.skills.title": "技能脚本",
   "privacy.skills.body":
     "技能脚本在这台电脑上运行，可发送它读取的内容。每个脚本运行前都会询问，除非你设为“始终允许”。",
+  "privacy.meetings.words":
+    "每场会议的转写会用到你的名字、要识别的词、会议所在文件夹的名称，以及会议笔记、日历事件和该文件夹文档里的名字和首字母大写的词。用云服务转写时，这些词会随音频一起发送给该服务。",
   "privacy.screen.title": "共享屏幕",
   "privacy.screen.sendsText": "你提问时，屏幕文字可能发给所选模型。",
   "privacy.screen.sendsPicture": "问题需要看图时，还可能发送一张画面。",
@@ -4247,7 +4249,6 @@ export const zhCN = {
   "ai.limits.read.one": "已允许 1 个服务",
   "ai.limits.read.other": "已允许 {count} 个服务",
   "ai.limits.read.review": "在“隐私”中查看 ›",
-  "ai.moved": "已移到“设置 › {page}”",
   "ai.add.title": "添加密钥",
   "ai.add.search": "搜索 {count} 个服务",
   "ai.add.foot": "每项都会打开自己的页面，说明会发送什么。",
@@ -6856,6 +6857,7 @@ export const zhCN = {
   "approvals.tools.always": "始终允许",
   "approvals.tools.off": "关闭",
   "approvals.settings.title": "批准",
+  "approvals.settings.none": "尚未更改",
   "approvals.settings.body": "你改过默认设置的工具和技能。",
   "approvals.settings.revoke": "恢复默认",
   "approvals.settings.revokeLabel": "将 {name} 恢复默认",
@@ -7322,10 +7324,7 @@ export const zhCN = {
   "meetings.settings.screenBody": "每次开会时，选择要读取的窗口。",
   "meetings.settings.keepAudio": "保留会议音频",
   "meetings.words.title": "要识别的词",
-  "meetings.words.body":
-    "转写会按你的写法写出这些人名、公司名、产品名等。每场会议的转写会用到你的名字、要识别的词、会议所在文件夹的名称，以及会议笔记、日历事件和该文件夹文档里的名字和首字母大写的词。用云服务转写时，这些词会随音频一起发送给该服务。",
-  "meetings.words.bodyHere":
-    "转写会按你的写法写出这些人名、公司名、产品名等。每场会议的转写会用到你的名字、要识别的词、会议所在文件夹的名称，以及会议笔记、日历事件和该文件夹文档里的名字和首字母大写的词。",
+  "meetings.words.body": "希望转写稿按你的写法写出的人名和术语。",
   "meetings.words.waiting":
     "{provider}目前只收到音频，没有收到这些词：你在开始发送这些词之前就选择了它。发送后，每场会议它还会收到你的名字、要识别的词、会议所在文件夹的名称，以及会议笔记、日历事件和该文件夹文档里的名字和首字母大写的词。",
   "meetings.words.send": "发送给{provider}",
@@ -9890,11 +9889,11 @@ export const zhCN = {
   "meetings.help.agent.openTranscript": "在转写中打开",
   "meetings.help.agent.original": "原话 {number} · {location}",
   "meetings.summary.setting": "自动生成会议摘要",
+  "meetings.summary.body": "会议进行时由你的 AI 持续更新摘要。",
   "meetings.summary.disclosure":
     "录音期间大约每分钟以及结束录音后，所选 AI 会收到新确认的转写内容，以及上一版概览、决定和待办事项。云端请求计入所选服务的用量。",
   "meetings.summary.off": "关闭",
   "meetings.summary.builtin": "{model}（{provider}）",
-  "meetings.summary.setup": "选择 Claude Code 或 Codex 来整理会议笔记。",
   "meetings.summary.agentUnavailable": "所选 AI 暂不可用",
   "meetings.summary.title": "AI 快速摘要",
   "error.meeting.summaryContentChanged": "摘要已在别处修改，你的草稿仍在这里。",

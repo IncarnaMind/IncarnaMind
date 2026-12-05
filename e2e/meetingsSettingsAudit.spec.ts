@@ -52,7 +52,7 @@ test.afterEach(async () => {
   await removeDataFolder(sources);
 });
 
-test("meetings: error notices clear the recording footer, transcript follows theme, and missing-AI fill offers Connect your AI until an AI is set up", async () => {
+test("meetings: clean meeting start shows no error, error notices clear the recording footer, transcript follows theme, and missing-AI fill offers Connect your AI until an AI is set up", async () => {
   test.setTimeout(120_000);
   const { app, window } = await launchApp(dataDir, {
     systemColours: true,
@@ -63,10 +63,20 @@ test("meetings: error notices clear the recording footer, transcript follows the
     await setLanguage(window, "zh-CN");
     await runCommand(window, "appearance.switch", "切换到深色");
 
-    // Trigger a persistent core error notice (a too-long Document rename), then leave it open.
+    // Add a sample document before recording (indexing pauses during recording) so we can later
+    // trigger a deterministic error notice for 10.1 after verifying clean meeting start.
     const sample = join(sources, "Harbour.txt");
     await writeFile(sample, "Morning crossing departs at 07:40.\n");
     await addDocuments(window, [sample]);
+
+    // Start a meeting cleanly first and verify no error notice appears.
+    const foot = await recordMeeting(window);
+    await expect(foot).toBeVisible();
+    await expect(window.getByTestId("error-notice")).toHaveCount(0);
+    await shot(window, "meeting-live-zh-dark-900");
+
+    // Trigger an unrelated core error notice (too-long Document rename in Library) while the meeting runs,
+    // then return to the meeting tab so we can verify 10.1 (notice sits clear of recording controls).
     await window.getByTestId("open-library").click();
     const row = window.getByTestId("library-document").first();
     await row.locator("[data-row-main]").focus();
@@ -75,9 +85,8 @@ test("meetings: error notices clear the recording footer, transcript follows the
     await window.keyboard.press("Enter");
     const notice = window.getByTestId("error-notice");
     await expect(notice).toBeVisible();
-
-    // Start a meeting with the error notice still visible.
-    const foot = await recordMeeting(window);
+    // Close the Library tab to return to the active meeting tab.
+    await window.keyboard.press("ControlOrMeta+w");
     await expect(foot).toBeVisible();
     await shot(window, "meeting-notice-zh-dark-900");
 
@@ -180,14 +189,14 @@ test("meetings: error notices clear the recording footer, transcript follows the
   }
 });
 
-test("settings: Privacy distinguishes no allowed services from local-only state, audio retention has one live line, and Call Help shows Connect your AI when no AI is set up", async () => {
-  test.setTimeout(90_000);
+test("settings: Privacy distinguishes no allowed services from local-only state, Approvals and Meetings disclosures are clear, audio retention has one live line, and Meetings AI rows offer Connect your AI when no AI is set up", async () => {
+  test.setTimeout(120_000);
   const { app, window } = await launchApp(dataDir, { systemColours: true });
   try {
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1300, 780);
 
-    // 11.1 Privacy: EN Light 1300 & ZH Dark 900.
+    // Privacy: EN Light 1300 (top + lower sections) & EN Dark 900.
     const privacy = await openSettings(window, "privacy");
     const noneRow = privacy.getByTestId("data-flows-none");
     await expect(noneRow).toBeVisible();
@@ -195,7 +204,16 @@ test("settings: Privacy distinguishes no allowed services from local-only state,
     const noneTextEn = (await noneRow.textContent()) ?? "";
     const localMovedRow = privacy.getByTestId("local-mode-moved");
     const localValEnOff = await localMovedRow.getByTestId("local-mode-moved-value").count();
+    await expect(localMovedRow).not.toContainText("Moved to Settings");
+    const approvalsEn = privacy.getByTestId("approvals-settings");
+    await expect(approvalsEn.getByTestId("approvals-none")).toHaveText("None changed");
+    const meetingsPrivacyEn = privacy.getByTestId("meetings-privacy-note");
+    await meetingsPrivacyEn.scrollIntoViewIfNeeded();
+    await expect(meetingsPrivacyEn).toContainText("newly confirmed transcript lines");
+    await expect(meetingsPrivacyEn).toContainText("Each meeting’s transcriber is told");
+    await shot(window, "privacy-lower-en-light-1300");
 
+    // ZH Dark 900 (top + lower sections) & ZH Light 1300.
     await window.keyboard.press("Escape");
     await setWindowSize(app, window, 900, 720);
     await setLanguage(window, "zh-CN");
@@ -203,25 +221,55 @@ test("settings: Privacy distinguishes no allowed services from local-only state,
     await window.keyboard.press("ControlOrMeta+,");
     const privacyZh = await showSettingsPage(window, "privacy");
     await expect(privacyZh.getByTestId("data-flows-none")).toBeVisible();
+    await expect(privacyZh.getByTestId("local-mode-moved")).not.toContainText("已移到");
+    await expect(privacyZh.getByTestId("approvals-none")).toHaveText("尚未更改");
     await shot(window, "privacy-zh-dark-900");
     const noneTextZh = (await privacyZh.getByTestId("data-flows-none").textContent()) ?? "";
+    const meetingsPrivacyZh = privacyZh.getByTestId("meetings-privacy-note");
+    await meetingsPrivacyZh.scrollIntoViewIfNeeded();
+    await expect(meetingsPrivacyZh).toContainText("新确认的转写内容");
+    await expect(meetingsPrivacyZh).toContainText("每场会议的转写会用到你的名字");
+    await shot(window, "privacy-lower-zh-dark-900");
 
-    // 11.2 & 11.3 Meetings settings: ZH Dark 900 & EN Light 1300.
+    // Meetings settings: ZH Dark 900 (recording + words + help).
     const meetingsZh = await showSettingsPage(window, "meetings");
     await expect(meetingsZh.getByTestId("meetings-settings")).toBeVisible();
+    await expect(meetingsZh.getByTestId("meeting-summary-off")).toHaveText("关闭");
+    await expect(meetingsZh.getByTestId("meeting-summary-connect-ai")).toHaveText("连接你的 AI");
+    await expect(meetingsZh.getByTestId("meetings-settings")).toContainText(
+      "会议进行时由你的 AI 持续更新摘要。",
+    );
+    await expect(meetingsZh.getByTestId("meetings-settings")).not.toContainText("选择 Claude Code");
     await shot(window, "meetings-settings-zh-dark-900");
+    const wordsZh = meetingsZh.getByTestId("meeting-words");
+    await wordsZh.scrollIntoViewIfNeeded();
+    await expect(wordsZh).toContainText("希望转写稿按你的写法写出的人名和术语。");
+    await expect(wordsZh).not.toContainText("每场会议的转写会用到你的名字");
+    await shot(window, "meetings-words-zh-dark-900");
     const helpSectionZh = meetingsZh.getByTestId("help-settings");
     await helpSectionZh.scrollIntoViewIfNeeded();
     await shot(window, "meetings-help-zh-dark-900");
 
+    // Meetings settings: EN Dark 900 -> EN Light 1300.
+    await window.keyboard.press("Escape");
+    await setLanguage(window, "en");
+    await window.keyboard.press("ControlOrMeta+,");
+    const meetingsEnDark = await showSettingsPage(window, "meetings");
+    await expect(meetingsEnDark.getByTestId("meetings-settings")).toBeVisible();
+    await shot(window, "meetings-settings-en-dark-900");
+
     await window.keyboard.press("Escape");
     await setWindowSize(app, window, 1300, 780);
-    await setLanguage(window, "en");
     await runCommand(window, "appearance.switch", "Switch to Light");
     const meetingsEn = await openSettings(window, "meetings");
     const recordingSection = meetingsEn.getByTestId("meetings-settings");
     await expect(recordingSection).toBeVisible();
     await shot(window, "meetings-settings-en-light-1300");
+    const wordsEn = meetingsEn.getByTestId("meeting-words");
+    await wordsEn.scrollIntoViewIfNeeded();
+    await expect(wordsEn).toContainText("Names and terms your transcripts should spell your way.");
+    await expect(wordsEn).not.toContainText("Each meeting’s transcriber is told");
+    await shot(window, "meetings-words-en-light-1300");
     const helpSectionEn = meetingsEn.getByTestId("help-settings");
     await helpSectionEn.scrollIntoViewIfNeeded();
     await shot(window, "meetings-help-en-light-1300");
@@ -242,10 +290,21 @@ test("settings: Privacy distinguishes no allowed services from local-only state,
     });
     await expect(privacyCheck.getByTestId("local-mode-moved-value")).toHaveText("Off");
 
-    // Assert 11.2: one retention line on the audio row that follows the switch.
+    // Assert Automatic meeting summary (no AI -> Off + Connect your AI) & 11.2 audio retention line.
     await window.keyboard.press("Escape");
     const meetingsCheck = await openSettings(window, "meetings");
     const section = meetingsCheck.getByTestId("meetings-settings");
+    await expect(section.getByTestId("meeting-summary-route")).toHaveCount(0);
+    await expect(section.getByTestId("meeting-summary-off")).toHaveText("Off");
+    await expect(section).toContainText(
+      "A summary of the meeting that updates as it goes, written by your AI.",
+    );
+    await expect(section).not.toContainText("Choose Claude Code or Codex");
+    await expect(section).not.toContainText("newly confirmed transcript lines");
+    await pointAndClick(window, section.getByTestId("meeting-summary-connect-ai"));
+    await expect(window.getByTestId("settings-page-ai")).toBeVisible();
+    await showSettingsPage(window, "meetings");
+
     const offText = (await section.textContent()) ?? "";
     expect(offText).toContain("Audio stays on this computer; deleted within a day.");
     expect(offText).not.toContain("A meeting’s audio is deleted a day after it ends.");

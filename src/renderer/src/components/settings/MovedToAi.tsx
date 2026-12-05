@@ -1,6 +1,6 @@
 import type { MessageKey } from "../../../../shared/i18n";
 import { useT } from "../../i18n";
-import { type SettingsTarget, settingsPageLabels } from "../../settingsPages";
+import type { SettingsTarget } from "../../settingsPages";
 import { useAppStore } from "../../store";
 import { ChevronRightLineIcon } from "../icons";
 import { SettingsGroup, SettingsRowAction, SettingsSection } from "./SettingsGroup";
@@ -25,7 +25,6 @@ export function MovedToAi({
         <SettingsRowAction
           testId={`${testId}-link`}
           label={t(title)}
-          detail={t("ai.moved", { page: t(settingsPageLabels.ai) })}
           trailing={
             value !== undefined ? (
               <span className="flex shrink-0 items-center gap-1.5">

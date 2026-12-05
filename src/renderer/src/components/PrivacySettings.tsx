@@ -198,6 +198,15 @@ export function PrivacySettings() {
         </SettingsSection>
       </div>
 
+      <div data-testid="meetings-privacy-note" role="note">
+        <SettingsSection title={t("settings.pages.meetings")}>
+          <SettingsHelp className="flex flex-col gap-1.5">
+            <p>{t("meetings.summary.disclosure")}</p>
+            <p>{t("privacy.meetings.words")}</p>
+          </SettingsHelp>
+        </SettingsSection>
+      </div>
+
       {/* What a Meeting reads from a shared window, and where it goes (ADR-0031). */}
       <div data-testid="shared-screen-note" role="note">
         <SettingsSection title={t("privacy.screen.title")}>

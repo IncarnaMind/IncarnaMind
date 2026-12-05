@@ -4183,6 +4183,8 @@ export const en = {
   "privacy.skills.title": "Skill scripts",
   "privacy.skills.body":
     "Skill scripts run here and can send what they read. Each asks before it runs, unless you set it to Always allow.",
+  "privacy.meetings.words":
+    "Each meeting’s transcriber is told your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents. A cloud service you transcribe with gets them with the audio.",
   "privacy.screen.title": "Shared screen",
   "privacy.screen.sendsText": "Questions can send screen text to your selected model.",
   "privacy.screen.sendsPicture": "A visual question can also send one picture.",
@@ -4486,7 +4488,6 @@ export const en = {
   "ai.limits.read.one": "1 service allowed",
   "ai.limits.read.other": "{count} services allowed",
   "ai.limits.read.review": "Review in Privacy ›",
-  "ai.moved": "Moved to Settings › {page}",
   "ai.add.title": "Add a key",
   "ai.add.search": "Search {count} services",
   "ai.add.foot": "Each opens its own page, with what it sends.",
@@ -7307,6 +7308,7 @@ export const en = {
   "approvals.tools.always": "Always allow",
   "approvals.tools.off": "Off",
   "approvals.settings.title": "Approvals",
+  "approvals.settings.none": "None changed",
   "approvals.settings.body": "Tools and Skills you changed from the default.",
   "approvals.settings.revoke": "Reset",
   "approvals.settings.revokeLabel": "Reset {name} to its default",
@@ -7821,10 +7823,7 @@ export const en = {
   "meetings.settings.screenBody": "Choose a window to read during each meeting.",
   "meetings.settings.keepAudio": "Keep a meeting’s audio",
   "meetings.words.title": "Words to know",
-  "meetings.words.body":
-    "Names and terms that transcription writes as you do: people, companies, products. Each meeting’s transcriber is told your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents. A cloud service you transcribe with gets them with the audio.",
-  "meetings.words.bodyHere":
-    "Names and terms that transcription writes as you do: people, companies, products. Each meeting’s transcriber is told your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
+  "meetings.words.body": "Names and terms your transcripts should spell your way.",
   "meetings.words.waiting":
     "{provider} gets the audio but not these words: you chose it before they were sent. Send them, and with each meeting it also gets your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
   "meetings.words.send": "Send to {provider}",
@@ -10604,11 +10603,11 @@ export const en = {
   "meetings.help.agent.openTranscript": "Open in transcript",
   "meetings.help.agent.original": "Source {number} · {location}",
   "meetings.summary.setting": "Automatic meeting summary",
+  "meetings.summary.body": "A summary of the meeting that updates as it goes, written by your AI.",
   "meetings.summary.disclosure":
     "The selected AI receives newly confirmed transcript lines, the previous overview, and its decisions and action items about once a minute and after you stop. Cloud requests count toward your AI’s usage.",
   "meetings.summary.off": "Off",
   "meetings.summary.builtin": "{model} via {provider}",
-  "meetings.summary.setup": "Choose Claude Code or Codex for meeting notes.",
   "meetings.summary.agentUnavailable": "Selected AI unavailable",
   "meetings.summary.title": "Quick AI summary",
   "error.meeting.summaryContentChanged": "The summary changed elsewhere. Your draft is still here.",

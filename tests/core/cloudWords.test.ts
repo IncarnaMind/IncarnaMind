@@ -1132,8 +1132,7 @@ const LINES = [
   "meetings.route.waysNote",
   "meetings.route.cloudLine",
   "meetings.route.consent",
-  "meetings.words.body",
-  "meetings.words.bodyHere",
+  "privacy.meetings.words",
   "meetings.words.waiting",
 ] as const;
 

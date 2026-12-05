@@ -6,6 +6,7 @@ import { useModelNames } from "../../modelNames";
 import { useAppStore } from "../../store";
 import { PopUpSelect } from "../settings/PopUpButton";
 import { SettingsRow } from "../settings/SettingsGroup";
+import { buttonStyle } from "../ui";
 
 export function MeetingSummarySetting() {
   const id = useId();
@@ -14,6 +15,7 @@ export function MeetingSummarySetting() {
   const selected = useAppStore((state) => state.settings?.device.meetingSummaryRoute) ?? "";
   const notesAgentId = useAppStore((state) => state.settings?.device.meetingNotesAgentId);
   const update = useAppStore((state) => state.updateSettings);
+  const openSettings = useAppStore((state) => state.openSettings);
   const readiness = useAppStore((state) => state.chatReadiness);
   const nameOf = useModelNames();
   const builtIn =
@@ -32,7 +34,10 @@ export function MeetingSummarySetting() {
         }
       : null;
   useReadAgentsToAsk(null);
-  const agent = useAgentsToAskRead(null)?.find(
+  const agents = useAgentsToAskRead(null);
+  const hasCapableAgent =
+    agents?.some((agent) => agent.client === "codex" || agent.client === "claude-code") ?? false;
+  const agent = agents?.find(
     (agent) =>
       agent.id === notesAgentId && (agent.client === "codex" || agent.client === "claude-code"),
   );
@@ -40,37 +45,53 @@ export function MeetingSummarySetting() {
     ? { route: builtIn.route, label: t("meetings.summary.builtin", builtIn) }
     : agent && { route: agent.id, label: agent.name };
   const unavailable = selected && option?.route !== selected;
+  const noAi = !selected && !option && !hasCapableAgent;
 
   return (
     <SettingsRow
       label={t("meetings.summary.setting")}
-      detail={
-        <>
-          {t("meetings.summary.disclosure")}
-          {!option && <p>{t("meetings.summary.setup")}</p>}
-        </>
-      }
+      detail={t("meetings.summary.body")}
       detailId={detailId}
-      htmlFor={id}
+      htmlFor={noAi ? undefined : id}
       control={
-        <PopUpSelect
-          id={id}
-          aria-describedby={detailId}
-          data-testid="meeting-summary-route"
-          value={selected}
-          disabled={!selected && !option}
-          onChange={(event) =>
-            void update({ device: { meetingSummaryRoute: event.target.value || null } })
-          }
-        >
-          <option value="">{t("meetings.summary.off")}</option>
-          {unavailable && (
-            <option value={selected} disabled>
-              {t("meetings.summary.agentUnavailable")}
-            </option>
-          )}
-          {option && <option value={option.route}>{option.label}</option>}
-        </PopUpSelect>
+        noAi ? (
+          agents === null ? (
+            <span className="text-ui text-ink-meta">{t("meetings.summary.off")}</span>
+          ) : (
+            <>
+              <span data-testid="meeting-summary-off" className="text-ui text-ink-meta">
+                {t("meetings.summary.off")}
+              </span>
+              <button
+                type="button"
+                data-testid="meeting-summary-connect-ai"
+                onClick={() => openSettings("ai")}
+                className={buttonStyle("secondary", "sm")}
+              >
+                {t("agents.install.connectYourAi")}
+              </button>
+            </>
+          )
+        ) : (
+          <PopUpSelect
+            id={id}
+            aria-describedby={detailId}
+            data-testid="meeting-summary-route"
+            value={selected}
+            disabled={!selected && !option}
+            onChange={(event) =>
+              void update({ device: { meetingSummaryRoute: event.target.value || null } })
+            }
+          >
+            <option value="">{t("meetings.summary.off")}</option>
+            {unavailable && (
+              <option value={selected} disabled>
+                {t("meetings.summary.agentUnavailable")}
+              </option>
+            )}
+            {option && <option value={option.route}>{option.label}</option>}
+          </PopUpSelect>
+        )
       }
     />
   );
