@@ -646,6 +646,28 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(JSON.parse(await readFile(join(bin, "sessions.json"), "utf8"))).toEqual([]);
   });
 
+  it("resumes with the same instructions path and a fresh grant", async () => {
+    await mode("");
+    expect(await converse({}).ended).toMatchObject({ kind: "finished" });
+    expect(await converse({ resume: true }).ended).toMatchObject({ kind: "finished" });
+    const [first, resumed] = starts
+      .filter(({ args }) => args[0] === "acp")
+      .map(
+        ({ env }) =>
+          JSON.parse(env.OPENCODE_CONFIG_CONTENT ?? "{}") as {
+            instructions: string[];
+            mcp: { servers: { incarnamind_note: { environment: Record<string, string> } } };
+          },
+      );
+    const instructionsPath = first?.instructions[0];
+    if (!first || !resumed || !instructionsPath) throw new Error("Missing OpenCode instructions.");
+    expect(resumed.instructions).toEqual(first.instructions);
+    expect(await readFile(instructionsPath, "utf8")).toBe(INSTRUCTIONS);
+    const grantOf = (config: typeof first) =>
+      config.mcp.servers.incarnamind_note.environment.INCARNAMIND_AGENT_TOKEN;
+    expect(grantOf(resumed)).not.toBe(grantOf(first));
+  });
+
   // protects=Stop while waiting on a card or running a step sends session/cancel, withdraws the question, and ends the whole process tree; fails_when=Stop hangs or leaves child processes running
   it.skipIf(process.platform === "win32")(
     "stops via session/cancel and tears down the whole process tree while asking and while running",

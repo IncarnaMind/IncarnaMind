@@ -96,7 +96,7 @@ const TIMETABLE = "On Tuesday the ferry runs at 07:10 and 18:40.";
 /** What the tests call of the command line's connection, on either protocol. */
 interface Agent {
   callTool(params: { name: string; arguments: Record<string, unknown> }): Promise<unknown>;
-  listTools(): Promise<{ tools: { name: string; outputSchema?: unknown }[] }>;
+  listTools(): Promise<{ tools: { name: string; description?: string; outputSchema?: unknown }[] }>;
 }
 type RunRequest = Parameters<OwnAiRunner["run"]>[0];
 type RunEnd = Awaited<ReturnType<OwnAiRunner["run"]>>;
@@ -10432,6 +10432,52 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     },
   );
 
+  it("keeps the existing instructions and Tools in a Simplified Chinese Note conversation", async () => {
+    const run = runner(async (agent, request) => {
+      expect(request.instructions).toContain(
+        "skip read_mind if empty, else read_mind (named) first",
+      );
+      expect(request.prompt).toContain(`Their cursor is in the paragraph that begins: “${FARES}”`);
+      expect(request.prompt).not.toContain("For a local Note edit");
+      expect(request.prompt).not.toContain("write the total, rate or other calculation");
+      const { tools } = await agent.listTools();
+      expect(tools.find(({ name }) => name === "read_mind")?.description).toContain(
+        "Pass `from`/`to` (¶ names)",
+      );
+      expect(tools.find(({ name }) => name === "propose_changes")?.description).toContain(
+        "Change Note with version from read_mind (named) or last propose_changes",
+      );
+      expect(tools.find(({ name }) => name === "create_mind")?.description).toContain(
+        "keep claims faithful to each cited sentence's exact figures, dates and conditions",
+      );
+      const mindId = mindIdOf(request);
+      const { version } = structured<{ version: string }>(
+        await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId, named: true, from: "¶1", to: "¶1" },
+        }),
+      );
+      const edited = structured<{ status: string }>(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId,
+            version,
+            changes: [{ paragraph: "¶1", text: "2025 年渡轮运送了 212,000 名乘客。" }],
+          },
+        }),
+      );
+      expect(edited.status).toBe("applied");
+      return { kind: "finished", reply: "已精简第一段。" };
+    });
+    const { core, mindId, client, ended } = await written(run.adapter);
+    await core.updateSettings({ user: { language: "zh-CN" } });
+    await core.askInNote({ mindId, words: "把第一段改得更简洁。", caret: FARES });
+    expect(await ended()).toMatchObject({ state: "landed" });
+    await client.settled();
+    expect(readMind(client).textContent).toContain("2025 年渡轮运送了 212,000 名乘客。");
+  });
+
   // protects=a Note conversation's instructions tell the AI to write summaries and drafts into that Note with read_mind, cite and propose_changes (¶0+ when empty), never read_request, while answering plain questions in the conversation, and the prompt frames the message as a request rather than a question (#3847); fails_when=the instructions contradict create_mind/read_request or promptOf labels writing requests as questions
   it("instructs writing requests into the Note without read_request, and keeps plain questions in the conversation (#3847)", async () => {
     const run = runner(async (agent, request) => {
@@ -10483,14 +10529,24 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(request?.instructions).toContain("asks to write into another Note by name");
     expect(request?.instructions).not.toContain("if the request names a different existing Note");
     expect(request?.instructions).toMatch(/summary[\s\S]*propose_changes/i);
-    expect(request?.instructions).toContain("the note whose mindId the first line gives");
+    expect(request?.instructions).toContain("in any other, they wait for the User");
+    expect(request?.instructions).toContain(
+      "in either case, never change the note whose mindId the first line gives",
+    );
     expect(request?.instructions).toContain("the Note the conversation is in");
     expect(request?.instructions).not.toContain("the note this message names");
     expect(request?.instructions).toContain("¶0+");
     expect(request?.instructions).toMatch(
       /Write into or change a Note only[\s\S]*however it is phrased\. Answer every other request in the conversation and change no Note/i,
     );
+    expect(request?.instructions).toContain(
+      "never replace them with plain Document names or '(Source: …)'",
+    );
+    expect(request?.instructions).toContain("state only what the cited sentences say");
+    expect(request?.instructions).toContain("omit uncited takeaways");
     expect(request?.prompt).toContain(`(mindId: ${empty.id}), the User's request: Summarise`);
+    expect(request?.prompt).toContain("bound both ends of the affected range with ¶ names");
+    expect(request?.prompt).toContain("write the total, rate or other calculation");
     expect(request?.prompt).not.toContain("the User asks:");
 
     // An untitled Note (empty title & autoTitle) never passes a synthetic "Untitled" name to the AI,
@@ -10663,7 +10719,8 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     });
     await ended(3);
     expect(prompts[1]).not.toContain("This note is empty");
-    expect(prompts[1]).toContain("Their cursor is in the paragraph that begins: “Direct body.”");
+    expect(prompts[1]).toContain("Use the cursor position only if the User's request refers to it");
+    expect(prompts[1]).toContain("paragraph beginning “Direct body.”");
 
     // 3. Note holding only the heading "Q3 Review" -> NOT empty; prompt omits empty-note shortcut and keeps caret.
     const headingOnly = await core.createMind({ folderId, title: "Q3 Review" });
@@ -10679,7 +10736,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     await ended(4);
     expect(prompts[2]).toContain(`In their note “Q3 Review” (mindId: ${headingOnly.id})`);
     expect(prompts[2]).not.toContain("This note is empty");
-    expect(prompts[2]).toContain("Their cursor is in the paragraph that begins: “Q3 Review”");
+    expect(prompts[2]).toContain("paragraph beginning “Q3 Review”");
     expect(seenTools[2]).toEqual([]);
 
     // 4. Title stored apart from the body (metadata title "Q3 Review", body blocks blank) -> NOT empty.

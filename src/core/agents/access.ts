@@ -211,8 +211,8 @@ import {
   namedNumbersIn,
   nextKnownNames,
   nextWriteSeq,
-  parseParagraphName,
   resolveChangeEnd,
+  resolveReadBoundary,
   safeInlineBreak,
   TOP_ENDED_AT,
   type ToldVersionsState,
@@ -722,9 +722,9 @@ export interface AgentReadMindInput {
   offset?: number;
   /** Each paragraph after its name (¶1, ¶2…), each Citation as its token, to propose changes. */
   named?: boolean;
-  /** With `named`: paragraph name to start from (e.g. "¶12") (#4033). */
+  /** With `named`: paragraph name or exact unique Markdown heading to start from. */
   from?: string;
-  /** With `named`: inclusive last paragraph name to read (e.g. "¶30") (#4033). */
+  /** With `named`: inclusive end, as a paragraph name or exact unique Markdown heading. */
   to?: string;
 }
 
@@ -12904,9 +12904,6 @@ export function createAgentAccess(
         if (input?.from !== undefined && input?.offset !== undefined && offset > 0) {
           throw new AgentRefusedError("invalid", t("agents.mind.fromOrOffset"));
         }
-        const from =
-          input?.from !== undefined ? parseParagraphName(input.from, "from", t) : undefined;
-        const to = input?.to !== undefined ? parseParagraphName(input.to, "to", t) : undefined;
         const mind = mindInScope(pairing, id);
         const inScope = new Set(scopeOf(pairing, undefined));
         const live = deps.liveDocuments();
@@ -12914,7 +12911,7 @@ export function createAgentAccess(
         const own = wrote(pairing, mind.id);
         // Read in a later chat, its words alone don't say that none of them is checked (#3432).
         const left =
-          offset === 0 && from === undefined && own && isKnownKind(mind.kind)
+          offset === 0 && input?.from === undefined && own && isKnownKind(mind.kind)
             ? deps.checkTask(mind.id, inScope, false, libraryVersionOf(pairing, mind.id))
             : null;
         const unchecked = left?.ok ? left.value.sentences.length : 0;
@@ -12930,6 +12927,8 @@ export function createAgentAccess(
             note: namedNote(blocks, namedWords(pairing, inScope, cited, live), naming),
             settled: settledOf(blocks, pairing.id, reachesIn(inScope, live)),
           }));
+          const from = resolveReadBoundary(note, input.from, "from", t);
+          const to = resolveReadBoundary(note, input.to, "to", t);
           const folder = deps.folders().find((each) => each.id === mind.folderId);
           const result = fittedNamedPage(
             namedPagingHost,
