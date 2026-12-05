@@ -3828,7 +3828,7 @@ export const migrations: readonly Migration[] = [
     `,
   },
   {
-    version: 179,
+    version: 182,
     description:
       "Record AI-made Notes, Canvases, Word files and handed files with per-version provenance",
     sql: `
