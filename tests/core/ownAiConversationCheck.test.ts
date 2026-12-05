@@ -13,7 +13,10 @@ import type {
   UsageDataSender,
   UsageEventMessage,
 } from "../../src/core/adapters";
-import { CONVERSATION_CHECK_PAGE_SENTENCES } from "../../src/core/agents/access";
+import {
+  type AgentThisNoteCheck,
+  CONVERSATION_CHECK_PAGE_SENTENCES,
+} from "../../src/core/agents/access";
 import {
   AGENT_CLIENT_DEFINITIONS,
   isSealedCheckClient,
@@ -3586,4 +3589,308 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
       cleanup();
     }
   }, 30_000);
+});
+
+describe("Whole-Note Check from the conversation (#4036)", () => {
+  beforeAll(buildAgentShim);
+
+  it.each(["conversation", "button"] as const)(
+    "shares one Check started by the %s",
+    async (first) => {
+      const held = gate();
+      const results: unknown[] = [];
+      const { adapter, runs } = runner(async (agent, request) => {
+        if (request.conversation) {
+          const firstRequest = results.length === 0;
+          results.push(await agent.callTool({ name: "check_this_note", arguments: {} }));
+          if (firstRequest)
+            results.push(await agent.callTool({ name: "check_this_note", arguments: {} }));
+          return { kind: "finished", reply: "8 sentences checked. None needs a look." };
+        }
+        const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
+        const initial = structured<DrawnTaskResult>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+        );
+        expect(initial.passages?.length).toBeGreaterThan(0);
+        let report = await reportBatch(
+          agent,
+          mindId,
+          initial.task,
+          initial.sentences,
+          initial.passages,
+        );
+        held.reached();
+        await held.shut;
+        while (report.task && report.sentences?.length) {
+          report = await reportBatch(agent, mindId, report.task, report.sentences, report.passages);
+        }
+        return { kind: "finished", reply: "Checked." };
+      });
+      const { core, mindId, turns, checkEnds, ended, cleanup, usageEvents } = await setupNote(
+        adapter,
+        {
+          sentenceCount: 8,
+          client: "claude-code",
+          captureUsage: true,
+        },
+      );
+      const buttonProgress: OwnAiCheckProgress[] = [];
+      core.on("agents.ownCheckProgress", (progress) => buttonProgress.push(progress));
+      try {
+        if (first === "button") {
+          expect(await core.checkWithOwnAi(mindId)).toMatchObject({ kind: "started" });
+          await held.at;
+        }
+        const start = await core.askInNote({
+          mindId,
+          words: "Can you make sure everything here is right?",
+        });
+        expect(start.kind).toBe("started");
+        await held.at;
+        await expect
+          .poll(() => turns.at(-1)?.doing)
+          .toMatchObject({
+            kind: "checking",
+            done: buttonProgress.at(-1)?.done,
+            total: 8,
+          });
+        expect(await core.checkWithOwnAi(mindId)).toMatchObject({ kind: "started" });
+        expect(runs).toHaveLength(2);
+        expect((await core.listRunningChecks()).ownAi).toHaveLength(1);
+        expect(
+          await core.askInNote({
+            mindId,
+            conversationId: convOf(start),
+            words: "Check it again.",
+          }),
+        ).toMatchObject({ kind: "sent" });
+        held.open();
+        const final = await ended();
+        const repeated = await ended(2);
+        const result = structured<AgentThisNoteCheck>(results[0]);
+        expect(result).toMatchObject({
+          status: "checked",
+          counts: { supported: 8, notChecked: 0, needLook: 0 },
+        });
+        expect(structured<AgentThisNoteCheck>(results[1])).toEqual(result);
+        expect(structured<AgentThisNoteCheck>(results[2])).toEqual(result);
+        expect(repeated?.reply).toBe(final?.reply);
+        expect(final?.reply).toBe("8 sentences checked. None needs a look.");
+        expect(
+          final?.steps.filter((step) => step.kind === "call" && step.tool === "check_this_note"),
+        ).toHaveLength(1);
+        expect(runs).toHaveLength(3);
+        expect(checkEnds).toMatchObject([{ mindId, outcome: "landed" }]);
+        expect(
+          usageEvents
+            .filter((event) => event.event === "check_run")
+            .map((event) => event.properties),
+        ).toEqual([expect.objectContaining({ started_by: first, outcome: "done" })]);
+      } finally {
+        held.open();
+        cleanup();
+      }
+    },
+  );
+
+  it.each([
+    ["starts a new Check after each edit in the queued request", 2],
+    ["reuses the finished Check for an unchanged queued request", 0],
+  ] as const)("%s", async (_name, additions) => {
+    const firstCheck = gate();
+    const checked: AgentThisNoteCheck[] = [];
+    let requests = 0;
+    let sealedRuns = 0;
+    const { adapter } = runner(async (agent, request) => {
+      if (request.conversation) {
+        if (++requests === 1 || additions === 0) {
+          checked.push(
+            structured<AgentThisNoteCheck>(
+              await agent.callTool({ name: "check_this_note", arguments: {} }),
+            ),
+          );
+        } else {
+          for (let n = 8; n < 8 + additions; n++) {
+            const read = structured<{ version: string }>(
+              await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+            );
+            const proposal = structured<{ status: string }>(
+              await agent.callTool({
+                name: "propose_changes",
+                arguments: {
+                  mindId,
+                  version: read.version,
+                  changes: [{ paragraph: `¶${n}+`, text: sentenceFor(n + 1) }],
+                },
+              }),
+            );
+            expect(proposal.status).toBe("applied");
+            const appliedTurn = () => turns.findLast((turn) => turn.applied.length === n - 7);
+            await expect.poll(appliedTurn).toBeDefined();
+            const turn = appliedTurn();
+            if (!turn) throw new Error("The edit did not reach the Note.");
+            await core.applyAskedChanges({
+              answerId: turn.turnId,
+              mindId,
+              requests: turn.applied.map((change) => change.request),
+            });
+            checked.push(
+              structured<AgentThisNoteCheck>(
+                await agent.callTool({ name: "check_this_note", arguments: {} }),
+              ),
+            );
+          }
+        }
+        return { kind: "finished", reply: "Checked the Note." };
+      }
+      const drawn = structured<DrawnTaskResult>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      if (++sealedRuns === 1) {
+        firstCheck.reached();
+        await firstCheck.shut;
+      }
+      let report = await reportBatch(agent, mindId, drawn.task, drawn.sentences, drawn.passages);
+      while (report.task && report.sentences?.length) {
+        report = await reportBatch(agent, mindId, report.task, report.sentences, report.passages);
+      }
+      return { kind: "finished", reply: "Checked." };
+    });
+    const { core, mindId, turns, ended, counts, cleanup } = await setupNote(adapter, {
+      sentenceCount: 8,
+      client: "claude-code",
+      extraReportLines: [sentenceFor(9), sentenceFor(10)],
+    });
+    try {
+      const first = await core.askInNote({ mindId, words: "Check this Note." });
+      await firstCheck.at;
+      expect(
+        await core.askInNote({
+          mindId,
+          conversationId: convOf(first),
+          words: additions
+            ? "Add the remaining crossings and check the whole Note."
+            : "Check it again.",
+        }),
+      ).toMatchObject({ kind: "sent" });
+      firstCheck.open();
+      expect((await ended(2))?.state).toBe("landed");
+      expect(checked).toMatchObject(
+        (additions ? [8, 9, 10] : [8, 8]).map((supported) => ({
+          status: "checked",
+          counts: { supported, notChecked: 0, needLook: 0 },
+        })),
+      );
+      expect(sealedRuns).toBe(1 + additions);
+      expect(await counts()).toEqual({ supported: 8 + additions, notChecked: 0 });
+    } finally {
+      firstCheck.open();
+      cleanup();
+    }
+  });
+
+  it("stops the shared Check from the conversation and keeps the marks that landed", async () => {
+    const held = gate();
+    const { adapter } = runner(async (agent, request) => {
+      if (request.conversation) {
+        await agent.callTool({ name: "check_this_note", arguments: {} });
+        return { kind: "finished", reply: "" };
+      }
+      const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
+      const initial = structured<DrawnTaskResult>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      await reportBatch(agent, mindId, initial.task, initial.sentences, initial.passages);
+      held.reached();
+      await new Promise<void>((resolve) =>
+        request.signal.addEventListener("abort", () => resolve(), { once: true }),
+      );
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, checkEnds, ended, counts, cleanup } = await setupNote(adapter, {
+      sentenceCount: 8,
+      client: "claude-code",
+    });
+    try {
+      const start = await core.askInNote({ mindId, words: "Check this Note." });
+      await held.at;
+      await core.stopInNote(convOf(start));
+      expect((await ended())?.state).toBe("stopped");
+      await expect.poll(() => checkEnds).toMatchObject([{ mindId, outcome: "stopped" }]);
+      expect(await counts()).toEqual({ supported: 3, notChecked: 5 });
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("keeps a button Check running when a conversation that joined it closes", async () => {
+    const held = gate();
+    const { adapter, runs } = runner(async (agent, request) => {
+      if (request.conversation) {
+        await agent.callTool({ name: "check_this_note", arguments: {} });
+        return { kind: "finished", reply: "" };
+      }
+      const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
+      const initial = structured<DrawnTaskResult>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      await reportBatch(agent, mindId, initial.task, initial.sentences, initial.passages);
+      held.reached();
+      await Promise.race([
+        held.shut,
+        new Promise<void>((resolve) => {
+          if (request.signal.aborted) resolve();
+          else request.signal.addEventListener("abort", () => resolve(), { once: true });
+        }),
+      ]);
+      return { kind: "finished", reply: "" };
+    });
+    const { core, folderId, mindId, turns, checkEnds, counts, cleanup } = await setupNote(adapter, {
+      sentenceCount: 8,
+      client: "claude-code",
+    });
+    const join = async (pairingId: string) => {
+      const start = await core.askInNote({
+        mindId,
+        pairingId,
+        conversationId: null,
+        words: "Check this Note.",
+      });
+      expect(start.kind).toBe("started");
+      const conversationId = convOf(start);
+      await expect
+        .poll(() => turns.findLast((turn) => turn.conversationId === conversationId)?.doing)
+        .toMatchObject({ kind: "checking", done: 3, total: 8 });
+      return conversationId;
+    };
+    try {
+      const button = await core.checkWithOwnAi(mindId);
+      if (button.kind !== "started") throw new Error("The button Check did not start.");
+      await held.at;
+      const other = await core.connectAgent({
+        name: "Codex",
+        client: "codex",
+        folderIds: [folderId],
+        propose: true,
+      });
+      const deleted = await join(other.pairing.id);
+      await core.deleteNoteConversation(deleted);
+      expect((await core.listRunningChecks()).ownAi).toMatchObject([{ mindId }]);
+      const disconnected = await join(other.pairing.id);
+      await core.disconnectAgent(other.pairing.id);
+      await expect
+        .poll(() => turns.findLast((turn) => turn.conversationId === disconnected))
+        .toMatchObject({ state: "failed", problem: "access" });
+      expect((await core.listRunningChecks()).ownAi).toMatchObject([{ mindId }]);
+      expect(checkEnds).toEqual([]);
+      const stopped = await join(button.pairing.id);
+      await core.stopInNote(stopped);
+      await expect.poll(() => checkEnds).toMatchObject([{ mindId, outcome: "stopped" }]);
+      expect(await counts()).toEqual({ supported: 3, notChecked: 5 });
+      expect(runs.filter((run) => !run.conversation)).toHaveLength(1);
+    } finally {
+      held.open();
+      cleanup();
+    }
+  });
 });

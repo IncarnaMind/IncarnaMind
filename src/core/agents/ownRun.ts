@@ -181,6 +181,51 @@ type CheckTarget =
       scopeMindId: string;
     };
 
+export type OwnAiNoteCheckEnd =
+  | { kind: "complete"; end: OwnAiCheckEnd; pairing: AgentPairing }
+  | Exclude<OwnAiCheckStart, { kind: "started" }>;
+
+export interface OwnAiNoteCheck {
+  readonly startedBy: "button" | "conversation";
+  result: Promise<OwnAiNoteCheckEnd>;
+  progress(): ProgressFloor | undefined;
+  watch(listener: (progress: ProgressFloor) => void): () => void;
+  stop(): void;
+}
+
+function observeCheck(startedBy: OwnAiNoteCheck["startedBy"]) {
+  const cancel = new AbortController();
+  const listeners = new Set<(progress: ProgressFloor) => void>();
+  let latest: ProgressFloor | undefined;
+  const { promise: result, resolve: settle } = Promise.withResolvers<OwnAiNoteCheckEnd>();
+  const note: OwnAiNoteCheck = {
+    startedBy,
+    result,
+    progress: () => latest,
+    watch(listener) {
+      listeners.add(listener);
+      if (latest) listener(latest);
+      return () => listeners.delete(listener);
+    },
+    stop: () => cancel.abort(),
+  };
+  return {
+    note,
+    signal: cancel.signal,
+    publish(progress: ProgressFloor) {
+      latest = progress;
+      for (const listener of listeners) listener(progress);
+    },
+    settle,
+  };
+}
+
+type CheckObservation = ReturnType<typeof observeCheck>;
+type CheckAttempt = {
+  started: Promise<OwnAiCheckStart>;
+  observation: CheckObservation;
+};
+
 /** The command line a pairing's agent runs on, if IncarnaMind can start it for a sealed check. */
 export const ownAiClientOf = (pairing: AgentPairing): OwnAiClient | null =>
   isSealedCheckClient(pairing.client) ? pairing.client : null;
@@ -190,7 +235,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     string,
     {
       pairing: AgentPairing;
-      stop: AbortController;
+      observation: CheckObservation;
       kind: CheckTarget["kind"];
       mindId: string;
       at: string;
@@ -200,10 +245,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     }
   >();
   /** A press still deciding how the check goes, by Note: a second press waits for its answer. */
-  const pressing = new Map<
-    string,
-    { promise: Promise<OwnAiCheckStart>; cancel: AbortController }
-  >();
+  const pressing = new Map<string, CheckAttempt>();
   const activeUsage = new Set<() => void>();
   let launched = 0;
 
@@ -211,9 +253,9 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     const queued = pressing.get(targetId);
     if (queued) {
       pressing.delete(targetId);
-      queued.cancel.abort();
+      queued.observation.note.stop();
     }
-    running.get(targetId)?.stop.abort();
+    running.get(targetId)?.observation.note.stop();
   }
 
   /**
@@ -259,33 +301,55 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     return { kind: "link" };
   }
 
-  async function startTarget(target: CheckTarget, pairingId?: string): Promise<OwnAiCheckStart> {
+  function startTarget(
+    target: CheckTarget,
+    pairingId?: string,
+    startedBy: OwnAiNoteCheck["startedBy"] = "button",
+  ): CheckAttempt {
     // Another press is still deciding: this one goes as it goes, so no line waits for an end
     // that never comes.
     const deciding = pressing.get(target.targetId);
-    if (deciding) return deciding.promise;
+    if (deciding && !deciding.observation.signal.aborted) return deciding;
     const already = running.get(target.targetId);
-    if (already && !already.stopping()) return { kind: "started", pairing: already.pairing };
-    const cancel = new AbortController();
-    const promise = (async () => {
-      if (already) await already.ended;
-      if (cancel.signal.aborted) return { kind: "stopped" as const };
-      return decide(target, pairingId, cancel.signal);
-    })();
-    const entry = { promise, cancel };
-    pressing.set(target.targetId, entry);
-    try {
-      return await promise;
-    } finally {
-      if (pressing.get(target.targetId) === entry) pressing.delete(target.targetId);
+    if (already && !already.stopping()) {
+      return {
+        started: Promise.resolve({ kind: "started", pairing: already.pairing }),
+        observation: already.observation,
+      };
     }
+    const observation = observeCheck(startedBy);
+    const started = (async () => {
+      if (already) await already.ended;
+      if (observation.signal.aborted) return { kind: "stopped" as const };
+      return decide(target, pairingId, observation);
+    })();
+    const entry = { started, observation };
+    pressing.set(target.targetId, entry);
+    const decided = () => {
+      if (pressing.get(target.targetId) === entry) pressing.delete(target.targetId);
+    };
+    void started.then(
+      (start) => {
+        if (start.kind !== "started") observation.settle(start);
+        decided();
+      },
+      (error: unknown) => {
+        options.log.warn("agents.ownCheckStartFailed", {
+          error: error instanceof Error ? error.name : "unknown",
+        });
+        observation.settle({ kind: "link" });
+        decided();
+      },
+    );
+    return entry;
   }
 
   async function decide(
     target: CheckTarget,
     pairingId: string | undefined,
-    canceled: AbortSignal,
+    observation: CheckObservation,
   ): Promise<OwnAiCheckStart> {
+    const canceled = observation.signal;
     const { runner } = options;
     if (!runner) return { kind: "link" };
     if (target.kind === "reply" && !options.replyCheckGrant) return { kind: "link" };
@@ -334,7 +398,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       // The consent can wait as long as the User does: what it found may no longer hold.
       if (options.lifetime.aborted || options.heldBack(pairing, target.scopeMindId))
         return { kind: "link" };
-      const start = await launch(runner, target, pairing, client, canceled);
+      const start = await launch(runner, target, pairing, client, observation);
       if (
         start.kind === "problem" &&
         (start.problem === "check-unsupported" || start.problem === "managed-settings") &&
@@ -372,12 +436,14 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     target: CheckTarget,
     pairing: AgentPairing,
     client: OwnAiClient,
-    canceled: AbortSignal,
+    observation: CheckObservation,
   ): Promise<OwnAiCheckStart> {
+    const { startedBy } = observation.note;
+    const canceled = observation.signal;
     if (canceled.aborted) return Promise.resolve({ kind: "stopped" });
     const stop = new AbortController();
     const deadline = AbortSignal.timeout(options.checkMs ?? CHECK_MS);
-    const signal = AbortSignal.any([options.lifetime, stop.signal, deadline]);
+    const signal = AbortSignal.any([options.lifetime, stop.signal, canceled, deadline]);
     const clock = options.clock ?? Date.now;
     const startedAtMs = clock();
     const verdicts = createCheckVerdictTracker();
@@ -395,7 +461,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     const at = new Date().toISOString();
     const active = {
       pairing,
-      stop,
+      observation,
       kind: target.kind,
       mindId: target.scopeMindId,
       at,
@@ -483,6 +549,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
             done: progressFloor.done,
             total: progressFloor.total,
           });
+          observation.publish(progressFloor);
           if (share.left > 0) runsFor(now.total);
         }
       }
@@ -522,7 +589,8 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       return now !== null && now.total > 0 && now.done === now.total;
     };
     /** The check's own clock ran out, not the User's Stop or the app's quitting. */
-    const outOfTime = () => deadline.aborted && !stop.signal.aborted && !options.lifetime.aborted;
+    const outOfTime = () =>
+      deadline.aborted && !stop.signal.aborted && !canceled.aborted && !options.lifetime.aborted;
     const stoppedFor = () =>
       lost === "access" || lost === "beyond-reach"
         ? ("unshared" as const)
@@ -533,6 +601,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     async function finish(): Promise<void> {
       over = true;
       activeUsage.delete(dropUsage);
+      let result: OwnAiCheckEnd | undefined;
       try {
         offReach();
         await Promise.all([...runGrants].map(endGrant));
@@ -600,7 +669,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
             if (trackUsage && !options.lifetime.aborted && (options.usageEnabled?.() ?? true)) {
               options.onCheckRun?.(
                 checkRunFields({
-                  startedBy: "button",
+                  startedBy,
                   program: aiProgramOf(pairing.client),
                   outcome: "failed",
                   durationMs: clock() - startedAtMs,
@@ -615,7 +684,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         if (trackUsage && !options.lifetime.aborted && (options.usageEnabled?.() ?? true)) {
           options.onCheckRun?.(
             checkRunFields({
-              startedBy: "button",
+              startedBy,
               program: aiProgramOf(pairing.client),
               outcome: outcome.outcome === "landed" ? "done" : outcome.outcome,
               durationMs: clock() - startedAtMs,
@@ -638,12 +707,14 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
             ...outcome,
           });
         } else {
-          options.ended({ mindId: target.scopeMindId, pairingId: pairing.id, ...outcome });
+          result = { mindId: target.scopeMindId, pairingId: pairing.id, ...outcome };
+          options.ended(result);
         }
       } finally {
         if (running.get(target.targetId) === active) running.delete(target.targetId);
         shareLease?.end();
         markEnded();
+        if (result) observation.settle({ kind: "complete", end: result, pairing });
       }
     }
 
@@ -751,6 +822,20 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
                 mindId: target.scopeMindId,
                 error: error instanceof Error ? error.name : "unknown",
               });
+              if (begun) {
+                observation.settle({
+                  kind: "complete",
+                  pairing,
+                  end: {
+                    mindId: target.scopeMindId,
+                    pairingId: pairing.id,
+                    outcome: "failed",
+                    problem: "failed",
+                  },
+                });
+              } else {
+                told({ kind: "problem", pairing, problem: "failed" });
+              }
             });
           }
         });
@@ -762,7 +847,21 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
 
   return {
     check(mindId: string, pairingId?: string): Promise<OwnAiCheckStart> {
-      return startTarget({ kind: "note", targetId: mindId, scopeMindId: mindId }, pairingId);
+      return startTarget({ kind: "note", targetId: mindId, scopeMindId: mindId }, pairingId)
+        .started;
+    },
+    checkFromConversation(mindId: string): OwnAiNoteCheck {
+      return startTarget(
+        { kind: "note", targetId: mindId, scopeMindId: mindId },
+        undefined,
+        "conversation",
+      ).observation.note;
+    },
+    checkInProgress(mindId: string): OwnAiNoteCheck | undefined {
+      const attempt = pressing.get(mindId);
+      if (attempt && !attempt.observation.signal.aborted) return attempt.observation.note;
+      const active = running.get(mindId);
+      if (active && !active.stopping()) return active.observation.note;
     },
     stop(mindId: string): void {
       stopTarget(mindId);
@@ -789,7 +888,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           scopeMindId: target.mindId,
         },
         pairingId,
-      );
+      ).started;
     },
     stopReply(turnId: string): void {
       stopTarget(replyTargetId(turnId));

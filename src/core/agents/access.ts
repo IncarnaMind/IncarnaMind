@@ -1075,6 +1075,16 @@ interface CheckEnd {
   toLookMore?: number;
 }
 
+interface NoteCheckSummary extends Omit<CheckEnd, "counts"> {
+  counts: Omit<AgentCheckCounts, "canBeCited">;
+}
+
+export type AgentThisNoteCheck =
+  | { status: "running"; progress?: { done: number; total: number } }
+  | { status: "unavailable"; message: string }
+  | ({ status: "checked" } & NoteCheckSummary)
+  | ({ status: "failed" | "stopped"; message: string } & Partial<NoteCheckSummary>);
+
 /** Sentences drawn from a shared check, with the workbook sheets this connection is still to be given (#3974). */
 interface DrawnTask {
   task: string;
@@ -1286,6 +1296,7 @@ export interface AgentAccess {
   createMind(input: AgentCreateInput): Promise<AgentCreated>;
   /** Has a Note the agent wrote checked claim by claim against its Folder's Documents (#3317). */
   checkMind(input: AgentCheckMindInput): Promise<AgentMindCheck>;
+  checkThisNote(signal?: AbortSignal): Promise<AgentThisNoteCheck>;
   /** The sentences of a Note the agent wrote, for it to judge with its own model (#3342). */
   checkMindYourself(input: AgentCheckYourselfInput): Promise<AgentCheckTask>;
   /** Marks the Note with the agent's results, each on the Citations IncarnaMind can confirm. */
@@ -1451,7 +1462,7 @@ const DIRECT_CHECKS_BEFORE = 16;
 /** The most claims `check_mind` lists as needing a look. */
 export const MAX_CHECKED_CLAIMS = 60;
 /**
- * How long `check_mind` waits for the check before it answers "running": under the shortest Tool
+ * How long a Note check Tool waits before it answers "running": under the shortest Tool
  * time limit of the agents there are (a minute).
  */
 export const CHECK_WAIT_MS = 45_000;
@@ -2011,16 +2022,21 @@ export const createCheckRuns = (): CheckRuns => ({
 // ---------------------------------------------------------------------------
 // Helpers
 
-/** What `run` gives, or null once `ms` have passed with it still going. */
-async function within<T>(run: Promise<T>, ms: number): Promise<T | null> {
+/** What `run` gives before the time limit or cancellation, otherwise null. */
+async function within<T>(run: Promise<T>, ms: number, signal?: AbortSignal): Promise<T | null> {
+  if (signal?.aborted) return null;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let cancel = () => {};
   const late = new Promise<null>((resolve) => {
-    timer = setTimeout(() => resolve(null), ms);
+    cancel = () => resolve(null);
+    timer = setTimeout(cancel, ms);
+    signal?.addEventListener("abort", cancel, { once: true });
   });
   try {
     return await Promise.race([run, late]);
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", cancel);
   }
 }
 
@@ -14037,6 +14053,67 @@ export function createAgentAccess(
           documentIds: read,
           ...(readsUnknown && { readsUnknown: true }),
         };
+      });
+    },
+
+    checkThisNote(requestSignal) {
+      const front = grant?.kind === "conversation" ? grant.front : null;
+      const effects: Effect[] = front
+        ? [{ action: "read", scope: { kind: "mind", mindId: front.mindId } }]
+        : [];
+      return call<AgentThisNoteCheck>("check_this_note", "", effects, async (pairing, hears) => {
+        notStopped(hears);
+        if (!front || !hears?.checkThisNote)
+          throw new AgentRefusedError("invalid", t("agents.check.conversationOnly"));
+        const mind = mindInScope(pairing, front.mindId);
+        const signal =
+          requestSignal && hears.signal
+            ? AbortSignal.any([requestSignal, hears.signal])
+            : (requestSignal ?? hears.signal);
+        if (signal?.aborted) throw stoppedCall(hears);
+        const check = hears.checkThisNote();
+        const settled = await within(check.result, deps.checkWaitMs ?? CHECK_WAIT_MS, signal);
+        notStopped(hears);
+        if (signal?.aborted) throw stoppedCall(hears);
+
+        const done = (result: AgentThisNoteCheck): Done<AgentThisNoteCheck> => ({
+          result,
+          count: null,
+          documentIds: [],
+          summary: mindName(mind),
+        });
+        if (!settled) {
+          const progress = check.progress();
+          return done({ status: "running", ...(progress && { progress }) });
+        }
+        if (
+          settled.kind === "link" ||
+          (settled.kind === "problem" &&
+            (settled.problem === "check-unsupported" || settled.problem === "managed-settings"))
+        ) {
+          return done({
+            status: "unavailable",
+            message: t("agents.check.conversationUnavailable"),
+          });
+        }
+        if (settled.kind === "stopped")
+          return done({ status: "stopped", message: t("agents.check.stopped.user") });
+        const agent = settled.pairing.name;
+        const problem = settled.kind === "problem" ? settled.problem : settled.end.problem;
+        const message = problem
+          ? t(`agents.ownCheck.problem.${problem}`, {
+              agent,
+              ...(settled.kind === "problem" && settled.versions),
+            })
+          : t("agents.check.stopped.user");
+        if (settled.kind === "problem") return done({ status: "failed", message });
+        const { record } = await reachedRecord(mind.id);
+        notStopped(hears);
+        const { counts, ...results } = checkEnd(record);
+        const { canBeCited, supported, ...otherCounts } = counts;
+        const end = { ...results, counts: { ...otherCounts, supported: supported + canBeCited } };
+        if (settled.end.outcome === "landed") return done({ status: "checked", ...end });
+        return done({ status: settled.end.outcome, message, ...end });
       });
     },
 
