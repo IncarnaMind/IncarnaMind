@@ -101,8 +101,8 @@ test("Add Documents ▾ → Find sources… asks each provider once, then adds a
     await expect(
       window.getByTestId("library-add-documents-items").getByRole("menuitem"),
     ).toHaveText([
-      /Files…/,
-      /A folder on this computer…/,
+      /Add Documents…/,
+      /Link a folder…/,
       /A web page…/,
       /Find sources…/,
       /Import references…/,
