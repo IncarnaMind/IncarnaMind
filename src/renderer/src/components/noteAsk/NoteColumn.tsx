@@ -620,10 +620,18 @@ function Turn({
       checkDoc={turn.checkDoc}
     />
   );
+  const cardChangedNote = (card: NoteTurnChange) =>
+    Boolean(card.created) ||
+    card.changed > 0 ||
+    card.added > 0 ||
+    card.removed > 0 ||
+    card.tablesAdded > 0 ||
+    card.tablesRemoved > 0 ||
+    card.waiting > 0;
   const canCheckReply =
     turn.citations.length > 0 &&
     changedInTurn === 0 &&
-    shownNoteCards.length === 0 &&
+    !shownNoteCards.some(cardChangedNote) &&
     fileCards.length === 0;
   const replyCheckButton = canCheckReply ? (
     <ReplyCheckButton

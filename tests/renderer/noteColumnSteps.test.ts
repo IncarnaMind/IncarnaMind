@@ -2419,4 +2419,110 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     expect(card?.querySelector(".note-column-made-kind")).toBeNull();
     expect(card?.querySelector(".note-column-made-open")?.textContent).toBe("Open");
   });
+
+  // protects=Check and Put it in the note stay visible on a cited reply when its Note card has zero landed and zero waiting count (restored draft or migration-177 name-and-Open card), and hide only when a card changed or left changes waiting in a Note; fails_when=canCheckReply hides Check and Put it in the note whenever any Note card is shown
+  test("keeps Check and Put it in the note on a cited reply with a zero-change or migration-177 card", async () => {
+    const cited: NoteTurn["citations"] = [
+      {
+        token: "tok-fares",
+        documentName: "Harbour report",
+        quote: "Fares rose by eight percent.",
+        citation: {
+          documentId: "doc-harbour",
+          documentName: "Harbour report",
+          contentHash: "hash-1",
+          passageId: "p-1",
+          quote: "Fares rose by eight percent.",
+          location: { kind: "page", from: 1, to: 1 },
+          pageFrom: 1,
+          pageTo: 1,
+          check: "found",
+          checkReason: null,
+        },
+      },
+    ];
+
+    // 1. Restored draft (zero net change, zero waiting) with a cited reply: Check and Put it in the note stay visible.
+    const restoredCited = makeTurn("turn-restored-cited", {
+      outcome: "landed",
+      reply: "Fares rose by eight percent. [cite:tok-fares]",
+      citations: cited,
+      changedCount: 0,
+      noteChanges: [
+        {
+          mindId: MIND_ID,
+          title: "Harbour notes",
+          changed: 0,
+          added: 0,
+          removed: 0,
+          tablesAdded: 0,
+          tablesRemoved: 0,
+          waiting: 0,
+          requests: ["req-1", "req-2"],
+          waitingRequests: [],
+          blockIds: ["b-1"],
+        },
+      ],
+    });
+    await renderTurns([restoredCited]);
+    expect(container.querySelector('[data-testid="note-column-made"]')).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="note-column-made"] .note-column-made-kind'),
+    ).toBeNull();
+    expect(container.querySelector('[data-testid="reply-check"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="note-column-put-in-note"]')).not.toBeNull();
+
+    // 2. Migration-177 name-and-Open card (no count, no requests) with a cited reply: Check and Put it in the note stay visible.
+    const legacyCited = makeTurn("turn-legacy-cited", {
+      outcome: "landed",
+      reply: "Fares rose by eight percent. [cite:tok-fares]",
+      citations: cited,
+      changedCount: 0,
+      noteChanges: [
+        {
+          mindId: "mind-other",
+          title: "Ferry timetable",
+          changed: 0,
+          added: 0,
+          removed: 0,
+          tablesAdded: 0,
+          tablesRemoved: 0,
+          waiting: 0,
+          requests: [],
+          blockIds: [],
+        },
+      ],
+    });
+    await renderTurns([legacyCited]);
+    expect(container.querySelector('[data-testid="note-column-made"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="reply-check"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="note-column-put-in-note"]')).not.toBeNull();
+
+    // 3. A card that changed a Note (landed or waiting > 0) still hides Check and Put it in the note.
+    const waitingCited = makeTurn("turn-waiting-cited", {
+      outcome: "landed",
+      reply: "Fares rose by eight percent. [cite:tok-fares]",
+      citations: cited,
+      changedCount: 0,
+      noteChanges: [
+        {
+          mindId: "mind-other",
+          title: "Ferry timetable",
+          changed: 0,
+          added: 0,
+          removed: 0,
+          tablesAdded: 0,
+          tablesRemoved: 0,
+          waiting: 1,
+          requests: ["req-w"],
+          waitingRequests: ["req-w"],
+          blockIds: ["b-w"],
+        },
+      ],
+    });
+    await renderTurns([waitingCited]);
+    expect(container.querySelector('[data-testid="note-column-made"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="reply-check"]')).toBeNull();
+    expect(container.querySelector('[data-testid="note-column-put-in-note"]')).toBeNull();
+  });
 });
