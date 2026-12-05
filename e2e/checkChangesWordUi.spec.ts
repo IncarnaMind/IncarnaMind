@@ -35,6 +35,7 @@ import {
   useOutputLocation as selectOutputLocation,
   setLanguage,
   setWindowSize,
+  slideSelect,
 } from "./app";
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
@@ -327,9 +328,10 @@ test("waiting changes foot bar over Note input, compact change control, out-of-d
 
     // Out-of-date change renders as the compact pill matching the control.
     await pointAndClick(window, editor.getByTestId("change-was").first());
-    await expect(editor.locator("del.proposal-delete").first()).toBeVisible();
-    await pointAndClick(window, editor.locator("del.proposal-delete").first());
-    await window.keyboard.type("x");
+    const firstDel = editor.locator("del.proposal-delete").first();
+    await expect(firstDel).toBeVisible();
+    await slideSelect(window, firstDel, "forty");
+    await window.keyboard.type("thirty");
     const stale = window.getByTestId("change-out-of-date");
     await expect(stale).toBeVisible();
     await shot(window, "out-of-date-en-light-1440");
