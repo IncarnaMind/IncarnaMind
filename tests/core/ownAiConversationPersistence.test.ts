@@ -479,4 +479,65 @@ describe("own-AI note conversation state lives in the core", () => {
       { request: "Check the quay", outcome: "stopped", problem: null },
     ]);
   });
+
+  it("rejects follow-ups with busy while deleteNoteConversation awaits preflight, while accepting follow-ups during a normal preflight", async () => {
+    const statusGate = gate();
+    const run = makeRunner(
+      async () => ({ kind: "finished", reply: "Unused" }),
+      async () => {
+        statusGate.reached();
+        await statusGate.shut;
+        return { kind: "ready" };
+      },
+    );
+    const { core, claude, noteA, events } = await setup(run.adapter);
+
+    const firstAsk = core.askInNote({
+      mindId: noteA.id,
+      pairingId: claude.id,
+      conversationId: null,
+      words: "First request",
+    });
+    await statusGate.at;
+    const convId = events[0]?.conversationId ?? "";
+    expect(convId).not.toBe("");
+
+    // Before deletion starts, a follow-up during preflight is accepted as held.
+    const normalFollowUp = await core.askInNote({
+      mindId: noteA.id,
+      pairingId: claude.id,
+      conversationId: convId,
+      intoRunning: true,
+      words: "Normal follow-up during preflight",
+    });
+    expect(normalFollowUp).toMatchObject({ kind: "sent", conversationId: convId });
+    expect((await core.noteConversation(convId)).map((t) => t.request)).toEqual([
+      "First request",
+      "Normal follow-up during preflight",
+    ]);
+
+    // Once deletion starts (isDeleting set, preflight aborted and awaited), a follow-up from
+    // another window is refused with busy so the caller keeps the User's draft and no held turn is inserted.
+    const deleting = core.deleteNoteConversation(convId);
+    const duringDelete = await core.askInNote({
+      mindId: noteA.id,
+      pairingId: claude.id,
+      conversationId: convId,
+      intoRunning: true,
+      words: "Follow-up from another window during delete",
+    });
+    expect(duringDelete).toMatchObject({ kind: "busy", pairing: { id: claude.id } });
+    expect((await core.noteConversation(convId)).map((t) => t.request)).toEqual([
+      "First request",
+      "Normal follow-up during preflight",
+    ]);
+
+    statusGate.open();
+    await firstAsk;
+    await deleting;
+
+    expect(run.runs).toEqual([]);
+    expect(await core.noteConversations()).toEqual([]);
+    expect(await core.noteConversation(convId)).toEqual([]);
+  });
 });

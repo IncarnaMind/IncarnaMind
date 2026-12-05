@@ -1557,7 +1557,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (model !== undefined && (!targetClient || !offers(targetClient, model))) {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       }
-      if (quote !== "" || selection !== null) return { kind: "busy", pairing };
+      if (isDeleting(conversationId) || quote !== "" || selection !== null)
+        return { kind: "busy", pairing };
       const turnId = options.newId();
       const at = options.now();
       const noteTitle = options.titleOf(targetMindId);
