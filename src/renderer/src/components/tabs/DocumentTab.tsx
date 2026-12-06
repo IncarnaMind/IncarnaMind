@@ -310,6 +310,11 @@ export function DocumentTab({ tab }: { tab: LayoutTab }) {
       ? viewing
       : null;
 
+  const showingCited =
+    citedVersion !== null &&
+    document !== undefined &&
+    document.contentHash !== citedVersion &&
+    !editedHere;
   return (
     <section
       ref={setSection}
@@ -330,7 +335,7 @@ export function DocumentTab({ tab }: { tab: LayoutTab }) {
                     inPlace ? "h-9 flex-1 shrink-0 overflow-hidden" : "flex-1"
                   }`}
                 >
-                  <DocumentToolbar key={documentId}>
+                  <DocumentToolbar key={documentId} showingCited={showingCited}>
                     {!document ? (
                       <DocumentRemoved quote={target.quote} unlinked={unlinked} />
                     ) : viewingVersion ? (
@@ -348,7 +353,7 @@ export function DocumentTab({ tab }: { tab: LayoutTab }) {
                     ) : (
                       <Suspense key={fileKey} fallback={null}>
                         <SelectionReaderContext.Provider value={lendReader}>
-                          {citedVersion && document.contentHash !== citedVersion && !editedHere ? (
+                          {showingCited ? (
                             <CitedVersionView document={document} target={target} />
                           ) : (
                             <DocumentView document={document} target={target} />

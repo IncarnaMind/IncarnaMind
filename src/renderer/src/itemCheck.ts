@@ -33,7 +33,7 @@ export const itemKey = (item: CheckItem): string => {
   if (item.kind === "note") return item.mindId;
   if (item.kind === "reply") return `reply:${item.turnId}`;
   if (item.kind === "canvas") return `canvas:${item.canvasId}:${item.version}`;
-  return `doc:${item.documentId}`;
+  return item.contentHash ? `doc:${item.documentId}:${item.contentHash}` : `doc:${item.documentId}`;
 };
 
 export const useItemChecks = create<{

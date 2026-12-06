@@ -87,15 +87,20 @@ interface ViewerHeaderProps {
   placeGone?: boolean;
 }
 
-const HeaderControls = createContext<((props: ViewerHeaderProps) => void) | null>(null);
-const noControls: ViewerHeaderProps = {};
+const HeaderControls = createContext<((props: ViewerHeaderProps | null) => void) | null>(null);
 
 /** The tab owns its toolbar while the file and its format-specific controls load or reload. */
-export function DocumentToolbar({ children }: { children: ReactNode }) {
-  const [controls, setControls] = useState(noControls);
+export function DocumentToolbar({
+  showingCited = false,
+  children,
+}: {
+  showingCited?: boolean;
+  children: ReactNode;
+}) {
+  const [controls, setControls] = useState<ViewerHeaderProps | null>(null);
   return (
     <HeaderControls.Provider value={setControls}>
-      <Toolbar {...controls} />
+      <Toolbar {...(controls ?? { showingCited })} />
       {children}
     </HeaderControls.Provider>
   );
@@ -106,7 +111,7 @@ export function ViewerHeader(props: ViewerHeaderProps) {
   useLayoutEffect(() => {
     if (!setControls) return;
     setControls(props);
-    return () => setControls(noControls);
+    return () => setControls(null);
   }, [setControls, props]);
   return setControls ? null : <Toolbar {...props} />;
 }
