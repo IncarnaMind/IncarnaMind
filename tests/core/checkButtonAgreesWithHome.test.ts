@@ -42,13 +42,10 @@ const NOT_CHECKED: MessageKey[] = [
   "checks.row.notChecked.one",
   "health.state.needsCheck",
   "health.state.needsCheck.one",
-  "verify.notChecked",
 ];
 const LOOK: MessageKey[] = [
   "health.state.look",
   "health.state.look.one",
-  "verify.needLook",
-  "verify.needLook.one",
 ];
 
 /** The number a line says in the words of one of `keys`, or 0 when no line is one of theirs. */

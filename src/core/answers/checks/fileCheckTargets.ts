@@ -5,8 +5,8 @@
  */
 import type * as Y from "yjs";
 import { displayName } from "../../../shared/documentNames";
-import { DEFAULT_MIND_KIND, type Document, type LayoutChange, type Mind } from "../../api";
 import { replyTurnIdOf } from "../../agents/askedChecks";
+import { DEFAULT_MIND_KIND, type Document, type LayoutChange, type Mind } from "../../api";
 import { type FileChecks, fileCheckIdOf } from "./fileChecks";
 
 export interface FileCheckTargetsOptions {

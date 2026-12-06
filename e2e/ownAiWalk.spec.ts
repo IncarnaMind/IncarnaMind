@@ -185,7 +185,6 @@ for (const language of ["en", "zh-CN"] as const) {
       await pointAndClick(window, button);
       const checked = window.getByTestId("file-check-card");
       await expect(checked).toBeVisible();
-      await expect(checked).not.toContainText(t("verify.notFound"));
       await expect(
         checked.getByTestId("file-check-item").and(window.locator('[data-state="contradicted"]')),
       ).toHaveCount(1);

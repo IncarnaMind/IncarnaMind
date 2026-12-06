@@ -71,8 +71,6 @@ export const messages = {
   "checks.row.look.one": "1 句需要留意",
   "checks.row.notChecked": "{count} 句未核对",
   "checks.row.notChecked.one": "1 句未核对",
-  "checks.row.notYetCited": "{count} 句有依据，尚未引用",
-  "checks.row.notYetCited.one": "1 句有依据，尚未引用",
   "checks.row.ownNotes": "{count} 句仅以你的笔记为依据",
   "checks.row.ownNotes.one": "1 句仅以你的笔记为依据",
   "checks.row.ownViews": "{count} 句作者的判断",

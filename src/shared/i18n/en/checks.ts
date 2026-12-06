@@ -78,8 +78,6 @@ export const messages = {
   "checks.row.look.one": "1 needs a look",
   "checks.row.notChecked": "{count} not checked yet",
   "checks.row.notChecked.one": "1 not checked yet",
-  "checks.row.notYetCited": "{count} supported, not yet cited",
-  "checks.row.notYetCited.one": "1 supported, not yet cited",
   "checks.row.ownNotes": "{count} only by your own notes",
   "checks.row.ownNotes.one": "1 only by your own note",
   "checks.row.ownViews": "{count} writer’s own views",
