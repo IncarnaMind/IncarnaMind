@@ -343,7 +343,7 @@ test("on the User's own OpenCode: first-request consent in OpenCode's words; Den
     );
     await expect(card.getByTestId("own-ask-show")).toHaveText("显示详情");
     await expect(card).toContainText("这个文件会改变 OpenCode 以后的行为。");
-    expect(await answersOf(card)).toEqual(["拒绝", "允许一次"]);
+    await expect.poll(() => answersOf(card)).toEqual(["拒绝", "允许一次"]);
     await pointAndClick(window, card.getByTestId("own-ask-deny"));
     await ended(window, mindId, before);
   } finally {

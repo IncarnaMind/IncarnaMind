@@ -235,15 +235,16 @@ test("All's Made by AI shows one item per thing however many versions, updates l
     };
     expect(turn1Out.canvasId).toBeTruthy();
 
-    // 4. Open All's Made by AI now (5 items) and keep it open while Turn 2, Turn 3 and Codex update live.
+    // 4. Open All's Made by AI now (4 items: Ferry timetable was created by the User so it stays
+    //    Added by you) and keep it open while Turn 2, Turn 3 and Codex update live.
     await openAll(window);
     await showMadeByAi(window);
     await showAllAs(window, "list");
     const rows = allItems(window);
-    await expect(rows).toHaveCount(5);
+    await expect(rows).toHaveCount(4);
 
     // 5. Turn 2 while All stays open: edits Ferry timetable (v2), updates Canvas (v2), updates deck (v2).
-    //    Still 5 items: one per thing, not one per version.
+    //    Still 4 items: one per thing, not one per version.
     await writeFile(
       join(bin, "mode.plan.json"),
       JSON.stringify({
@@ -283,7 +284,7 @@ test("All's Made by AI shows one item per thing however many versions, updates l
       });
     }, briefMindId);
     await waitTurns(2);
-    await expect(rows).toHaveCount(5);
+    await expect(rows).toHaveCount(4);
 
     // 6. Turn 3 while All stays open: edits Ferry timetable (v3) and updates Canvas (v3).
     await writeFile(
@@ -324,7 +325,7 @@ test("All's Made by AI shows one item per thing however many versions, updates l
       });
     }, briefMindId);
     await waitTurns(3);
-    await expect(rows).toHaveCount(5);
+    await expect(rows).toHaveCount(4);
 
     // 7. Codex publishes a Canvas (v1) and updates it (v2) while All stays open: one more item.
     codexClient = new Client({ name: "codex-test", version: "1.0.0" });
@@ -348,14 +349,11 @@ test("All's Made by AI shows one item per thing however many versions, updates l
         ["20:40", "High", "4.0 m"],
       ]),
     });
-    await expect(rows).toHaveCount(6);
+    await expect(rows).toHaveCount(5);
 
-    // 8. Each card's line says what it is and which program made it.
+    // 8. Each card's line says what it is and which program made it; Ferry timetable stays under Added by you.
     await openAll(window);
     await showAllAs(window, "grid");
-    await expect(allItem(window, "Ferry timetable").getByTestId("all-meta")).toContainText(
-      "Claude Code",
-    );
     await expect(
       allItem(window, "Ferry delays: what the interviews say").getByTestId("all-meta"),
     ).toContainText("Claude Code");
@@ -376,7 +374,7 @@ test("All's Made by AI shows one item per thing however many versions, updates l
     await searchAll(window, "nonexistent xyz");
     await expect(window.getByTestId("all-no-matches")).toBeVisible();
     await searchAll(window, "");
-    await expect(rows).toHaveCount(6);
+    await expect(rows).toHaveCount(5);
 
     // 10. Filter by format: the two pages.
     await pointAndClick(window, window.getByTestId("all-filter-button"));
@@ -389,7 +387,7 @@ test("All's Made by AI shows one item per thing however many versions, updates l
     await pointAndClick(window, window.getByTestId("all-filter-button"));
     await pointAndClick(window, window.getByTestId("all-filter-clear"));
     await window.keyboard.press("Escape");
-    await expect(rows).toHaveCount(6);
+    await expect(rows).toHaveCount(5);
 
     // 11. Deleting the Note the AI made takes it out of All, into Recently deleted.
     const delaysMindId = turn1Out.createdMindId;
@@ -398,9 +396,14 @@ test("All's Made by AI shows one item per thing however many versions, updates l
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       await bridge.deleteMind(id);
     }, delaysMindId);
-    await expect(rows).toHaveCount(5);
+    await expect(rows).toHaveCount(4);
     await expect(allItem(window, "Ferry delays: what the interviews say")).toHaveCount(0);
     await expect(window.getByTestId("deleted-heading")).toBeVisible();
+
+    // User-created Note edited later by AI stays in Added by you.
+    await pointAndClick(window, window.locator('[data-testid="all-filter"][data-value="added"]'));
+    await expect(allItem(window, "Ferry timetable")).toBeVisible();
+    await showMadeByAi(window);
 
     if (stillsDir) {
       await setTheme(window, "light");

@@ -171,7 +171,7 @@ test("with Claude Code on this computer, a Note is asked from its own input alon
     await shot(window, "one-way-palette-en");
     await window.keyboard.press("Escape");
 
-    // Its Tag waits for a model to tag by itself, and the sidebar's foot says nothing of it.
+    // Background tagging is frozen while Tags are frozen, and the sidebar's foot says nothing of it.
     await expect
       .poll(() =>
         window.evaluate(async () =>
@@ -180,7 +180,7 @@ test("with Claude Code on this computer, a Note is asked from its own input alon
           ).map((each) => each.tagging),
         ),
       )
-      .toEqual(["waiting-for-provider"]);
+      .toEqual(["off"]);
     await expect(window.getByTestId("sidebar-footer").getByTestId("tagging-waiting")).toHaveCount(
       0,
     );

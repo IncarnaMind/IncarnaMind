@@ -442,7 +442,10 @@ for (const [language, width] of [
       expect(homeOrder).toHaveLength(2);
       await openAll(window);
       await window.getByTestId("all-filter-button").click();
-      await expect(window.getByTestId("all-filter-folder")).toHaveText(homeOrder);
+      await expect(window.getByTestId("all-filter-folder")).toHaveText([
+        ...homeOrder,
+        t("library.unsorted"),
+      ]);
       await window.keyboard.press("Escape");
     } finally {
       await app.close();
