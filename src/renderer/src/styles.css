@@ -3513,16 +3513,24 @@
     }
   }
   .note-ask-round {
+    position: relative;
     display: flex;
     flex: none;
     align-items: center;
     justify-content: center;
-    width: 32px;
-    height: 32px;
-    border-radius: 16px;
+    width: 28px;
+    height: 28px;
+    margin-bottom: 2px;
+    border-radius: 14px;
     background: var(--color-ink);
     color: var(--color-on-primary);
     transition: background-color 80ms ease-out;
+    &::after {
+      content: "";
+      position: absolute;
+      inset: -2px;
+      border-radius: 16px;
+    }
     &:hover:not(:disabled) {
       background: var(--color-ink-strong);
     }
@@ -5072,6 +5080,8 @@
       & .note-ask-round {
         width: 24px;
         height: 24px;
+        margin-bottom: 0;
+        border-radius: 12px;
       }
       & .note-ask-input-text {
         min-height: 24px;
@@ -16678,9 +16688,10 @@ svg.app-icon.answer-steps-chevron {
   width: 12px;
   height: 12px;
 }
-/* A Document's row in the sidebar ends with a small, faint page, as a chat app marks a chat that holds a file. */
+/* A Document's row in the sidebar ends with a small, faint page, as a chat app marks a chat that holds a file; Send and Stop sit in a 28px disk. */
 svg.app-icon.row-file-mark,
-svg.app-icon.note-column-saved-check-icon {
+svg.app-icon.note-column-saved-check-icon,
+.note-ask-round > svg.app-icon {
   width: 14px;
   height: 14px;
 }

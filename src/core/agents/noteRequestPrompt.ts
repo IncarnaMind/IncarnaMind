@@ -174,9 +174,11 @@ export function promptOf(
     `${where}, the User's request: ${request}`,
     "For a request to check the whole Note they are in, call check_this_note before reading the Note or Documents for the check. Follow the order the User asks for if the request also includes edits. If it returns running, call it again before replying. If it returns unavailable, check in the conversation with check_mind_yourself and report_check. Otherwise, report the problem or the final counts from its result. After a background Check, read more only for a follow-up the User also requested.",
     ...(quote === "" ? [] : [`The words they selected in it: “${quote}”`]),
-    ...(quote === "" && empty && title.trim() === ""
+    ...(quote === "" && empty
       ? [
-          "This note is empty (if writing into it, call propose_changes with ¶0+ directly — no read_mind or version needed).",
+          title.trim() === ""
+            ? "This note is empty (if writing into it, call propose_changes with ¶0+ directly — no read_mind or version needed)."
+            : "This note is empty except for its title (if writing into it, call propose_changes with ¶0+ directly — no read_mind or version needed).",
         ]
       : quote === "" && caret !== ""
         ? [
