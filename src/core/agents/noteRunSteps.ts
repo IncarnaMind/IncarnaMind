@@ -151,7 +151,14 @@ export function createNoteRunSteps() {
         }
         if (step.kind === "own" && step.going) {
           if (as === "failed") {
-            if (step.by === undefined) step.failed = true;
+            if (
+              step.by !== "deny" &&
+              step.by !== "refused" &&
+              step.by !== "stopped" &&
+              step.by !== "closed"
+            ) {
+              step.failed = true;
+            }
           } else {
             step.stopped = true;
           }

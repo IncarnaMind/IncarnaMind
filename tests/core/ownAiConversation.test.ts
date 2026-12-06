@@ -2369,6 +2369,35 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       { kind: "call", tool: "propose_changes", summary: "", done: false },
       { kind: "own", action: { kind: "command", value: "" }, failed: true },
     ]);
+
+    // An approved ("once") running step also settles as failed if the run fails before completion.
+    const approved = runner(async (_agent, request) => {
+      const answer = await request.own?.ask(
+        {
+          step: "approved-cmd",
+          action: { kind: "command", value: "python3 run.py" },
+          suggested: [],
+        },
+        request.signal,
+      );
+      expect(answer).toBe("once");
+      return { kind: "failed", reason: "other" };
+    });
+    const env = await written(approved.adapter);
+    const ask2 = await env.core.askInNote({ mindId: env.mindId, words: "Run after approval" });
+    await expect.poll(() => env.turns.at(-1)?.questions.length ?? 0).toBe(1);
+    const qId = env.turns.at(-1)?.questions[0]?.id ?? "";
+    await env.core.answerInNote(convOf(ask2), qId, "once");
+    const failedAfterApproval = await env.ended();
+    expect(failedAfterApproval?.state).toBe("failed");
+    expect(failedAfterApproval?.steps).toEqual([
+      {
+        kind: "own",
+        action: { kind: "command", value: "python3 run.py" },
+        by: "once",
+        failed: true,
+      },
+    ]);
   });
 
   // protects=a dropped ACP title preview is removed instead of sitting beside IncarnaMind's own Tool step, while a completed kind-less preview settles as done (#4179); fails_when=a promoted preview lingers beside the Tool row or a completed kind-less preview stays going or disappears

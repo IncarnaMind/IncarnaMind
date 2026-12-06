@@ -127,4 +127,33 @@ describe("what a run counts of the steps a Note's conversation keeps (#3955)", (
       }),
     ).toBe(0);
   });
+
+  // protects=a classified action replaces its earlier title preview's byte count, a dropped preview releases its action and output charges, and a whole message covering an own step isn't double-counted when the step finishes (#4179); fails_when=preview classification hides larger action bytes, dropped previews leak bytes, or done double-counts a whole-message action
+  it("replaces preview action bytes on classification, releases them on drop, and avoids double-counting whole messages", () => {
+    const preview = { kind: "other", value: "Bash" } as const;
+    const classified = { kind: "command", value: "python3 ".padEnd(200, "x") } as const;
+    const classifiedBytes = `a${JSON.stringify(classified)}`.length + ENTRY;
+    expect(
+      count((kept) => {
+        kept.told({ kind: "own", id: "a", action: preview, state: "going", preview: true });
+        kept.told({ kind: "own", id: "a", action: classified, state: "going" });
+        kept.told({ kind: "own", id: "a", action: classified, state: "going" });
+      }),
+    ).toBe(classifiedBytes);
+    expect(
+      count((kept) => {
+        kept.told({ kind: "own", id: "a", action: preview, state: "going", preview: true });
+        kept.told({ kind: "own", id: "a", action: preview, state: "dropped", preview: true });
+      }),
+    ).toBe(0);
+    expect(
+      count((kept) => {
+        kept.told({ kind: "own", id: "a", action: preview, state: "going", preview: true });
+        kept.read(500, () => {
+          kept.told({ kind: "own", id: "a", action: classified, state: "going" });
+        });
+        kept.told({ kind: "own", id: "a", action: classified, state: "done", output: "ok" });
+      }),
+    ).toBe(502);
+  });
 });

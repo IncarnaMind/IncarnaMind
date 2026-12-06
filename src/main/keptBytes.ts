@@ -47,7 +47,7 @@ export function keptBytes(max: number): KeptBytes {
   // The words of the last step, while it is one of words, and what their pieces counted.
   let words: string | null = null;
   let wordsCounted = 0;
-  const steps = new Set<string>();
+  const wholeSteps = new Set<string>();
   const keyed = new Map<string, number>();
   const draftBytes = new Map<string, number>();
   const add = (piece: string) => {
@@ -105,12 +105,16 @@ export function keptBytes(max: number): KeptBytes {
         case "own":
           words = null;
           if (step.state === "dropped") {
+            wholeSteps.delete(step.id);
+            replace(`step ${step.id}`, "");
             replace(`output ${step.id}`, "");
             return;
           }
-          if (!steps.has(step.id)) {
-            steps.add(step.id);
-            add(`${step.id}${JSON.stringify(step.action)}`);
+          if (whole) {
+            wholeSteps.add(step.id);
+            replace(`step ${step.id}`, "");
+          } else if (!wholeSteps.has(step.id)) {
+            replace(`step ${step.id}`, `${step.id}${JSON.stringify(step.action)}`, ENTRY_BYTES);
           }
           if (step.output !== undefined) replace(`output ${step.id}`, step.output);
           return;
@@ -159,7 +163,7 @@ export function keptBytes(max: number): KeptBytes {
     },
     reset() {
       bytes = [...held.values()].reduce((sum, each) => sum + each, 0);
-      steps.clear();
+      wholeSteps.clear();
       keyed.clear();
       words = null;
       wordsCounted = 0;
