@@ -324,7 +324,7 @@ async function act(mode, prompt) {
   } else if (mode === "conv-steer-slow") {
     item(true, { type: "agentMessage", id: "msg-first", text: "", phase: "commentary" });
     item(false, { type: "agentMessage", id: "msg-first", text: "Counting.", phase: "commentary" });
-    await new Promise((resolve) => setTimeout(resolve, 700));
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
     if (steered.length === 0)
       await new Promise((resolve) => {
         steeredNow = resolve;
@@ -336,11 +336,11 @@ async function act(mode, prompt) {
       clientId: next.id,
       content: [{ type: "text", text: next.text }],
     });
-    const waitMs = next.text === "too-long" ? 1_600 : 700;
+    const waitMs = next.text === "too-long" ? 5_000 : 1_500;
     await new Promise((resolve) => setTimeout(resolve, waitMs));
     reply(`Answered: ${next.text}`);
   } else if (mode === "conv-next-slow") {
-    await new Promise((resolve) => setTimeout(resolve, 700));
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
     reply("First slow.");
   } else if (mode === "conv-progress-bytes" || mode === "conv-kept-bytes") {
     // What only says Codex is working, and what is read and let go (#3955): thinking as it comes,
@@ -617,7 +617,7 @@ async function act(mode, prompt) {
     });
     reply("Started command in the background.");
   } else if (mode === "conv-untaken-slow") {
-    await new Promise((resolve) => setTimeout(resolve, 1_600));
+    await new Promise((resolve) => setTimeout(resolve, 5_000));
     reply("Too late.");
   } else if (mode === "conv-limit") {
     ended("failed", {
