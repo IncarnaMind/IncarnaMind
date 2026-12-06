@@ -411,6 +411,82 @@ describe("an agent reading a Document", () => {
     }
   });
 
+  // protects=read_passages takes a list of Passage ids (within one Document or across Documents, bounded and scope-checked) and handles text starts or invalid from/empty calls in plain words rather than raw validation or misleading "No such passage" errors (#3989); fails_when=passageIds is refused with "passageId or documentId must be text", a start given as text returns "No such passage", or an unshared Passage id leaks its existence
+  it("reads a list of Passage ids and handles text starts with plain guidance (#3989)", async () => {
+    const { core, read, short, long, own, kept } = await library();
+    const shortWhole = await read({ documentId: short.id });
+    const longPart = await read({ documentId: long.id });
+    const s0 = shortWhole.read.passages[0]?.passageId ?? "";
+    const s2 = shortWhole.read.passages[2]?.passageId ?? "";
+    const l5 = longPart.read.passages[5]?.passageId ?? "";
+
+    // 1. Multiple Passage ids from one Document: returns them in order, with cited handles when asked.
+    const sameDoc = await read({ passageIds: [s2, s0, s2], cited: true });
+    expect(sameDoc.result.isError ?? false).toBe(false);
+    expect(sameDoc.read.documentId).toBe(short.id);
+    expect(sameDoc.read.passages.map((each) => each.passageId)).toEqual([s0, s2]);
+    expect(sameDoc.read.passages[0]?.text).toMatch(/\[:\d+\.1[a-z]{2}\]/);
+
+    // 2. Multiple Passage ids spanning two Documents: returns grouped documents shape.
+    const across = await read({ passageIds: [s0, l5] });
+    expect(across.result.isError ?? false).toBe(false);
+    const multi = across.result.structuredContent as {
+      documents: {
+        documentId: string;
+        document: string;
+        passages: { passageId: string; text: string }[];
+      }[];
+    };
+    expect(multi.documents.map((doc) => doc.documentId)).toEqual([short.id, long.id]);
+    expect(multi.documents[0]?.passages.map((p) => p.passageId)).toEqual([s0]);
+    expect(multi.documents[1]?.passages.map((p) => p.passageId)).toEqual([l5]);
+
+    // 3. Unshared Passage id inside passageIds: refused without leaking Private.
+    const other = await connectLegacyAgent(
+      (await core.connectAgent({ name: "Codex", folderIds: [kept.id] })).launch,
+    );
+    const ownPassage = (
+      (await other.callTool({ name: "read_passages", arguments: { documentId: own.id } }))
+        .structuredContent as Read
+    ).passages[0]?.passageId;
+    const leaked = await read({ passageIds: [s0, ownPassage] });
+    expect(leaked.result.isError).toBe(true);
+    expect(leaked.text).toMatch(/No such passage, Document, note or Citation/);
+    expect(leaked.text).not.toContain("Private");
+    await other.close();
+
+    // 4. Empty passageIds or empty call: plain guidance, never "passageId or documentId must be text".
+    const emptyList = await read({ passageIds: [] });
+    expect(emptyList.result.isError).toBe(true);
+    expect(emptyList.text).not.toContain("must be text");
+    expect(emptyList.text).toContain("passageIds");
+
+    const emptyCall = await read({});
+    expect(emptyCall.result.isError).toBe(true);
+    expect(emptyCall.text).not.toContain("must be text");
+    expect(emptyCall.text).toContain("documentId");
+
+    // 5. Text start with documentId ("0" / "start"): reads from start cleanly!
+    for (const start of ["0", "start", "beginning"]) {
+      const fromStart = await read({ documentId: short.id, from: start });
+      expect(fromStart.result.isError ?? false, start).toBe(false);
+      expect(fromStart.read).toEqual(shortWhole.read);
+    }
+
+    // 6. Text start that isn't a valid next cursor: plain actionable guidance, NOT "No such passage".
+    for (const args of [
+      { from: "0" },
+      { from: "start" },
+      { from: "Chapter 2" },
+      { documentId: short.id, from: "Section 3" },
+    ]) {
+      const bad = await read(args);
+      expect(bad.result.isError).toBe(true);
+      expect(bad.text).not.toMatch(/No such passage/);
+      expect(bad.text).toContain("next");
+    }
+  });
+
   // protects=read_passages resolves exact Document names (display name or unrenamed filename) on documentId and documentIds without list_minds on both claude-code and opencode clients, treats UUID-shaped strings strictly as ids even if a Document is named like a UUID, refuses ambiguous names with readable candidates only, refuses unknown and walled names with byte-identical messages leaking nothing about walled Documents, and preserves case and surrounding spaces (#4043); fails_when=a named read needs list_minds, guesses a closest match, leaks a walled Document, or resolves a UUID string as a name
   it("resolves exact Document names in read_passages without leaking walled Documents or guessing (#4043)", async () => {
     const { core } = await startAgentsCore(replyingModel());
@@ -510,6 +586,29 @@ describe("an agent reading a Document", () => {
         });
         expect(byFile.isError).toBeFalsy();
         expect((byFile.structuredContent as Read).documentId).toBe(harbour.id);
+
+        // 1b. Exact Document name with from: "start" / "0" reads from start instead of fromInvalid,
+        // and walled/unknown names with from: "start" still return byte-identical not-found refusals.
+        for (const args of [
+          { documentId: "Harbour report", from: "start" },
+          { documentId: "Harbour report.md", from: "0" },
+        ]) {
+          const namedStart = await agent.callTool({ name: "read_passages", arguments: args });
+          expect(namedStart.isError).toBeFalsy();
+          expect((namedStart.structuredContent as Read).documentId).toBe(harbour.id);
+        }
+        const walledStart = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: "Secret Budget", from: "start" },
+        });
+        const unknownStart = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: "Does Not Exist", from: "start" },
+        });
+        expect(walledStart.isError).toBe(true);
+        expect(unknownStart.isError).toBe(true);
+        expect(resultText(walledStart)).toBe(resultText(unknownStart));
+        expect(resultText(walledStart)).not.toContain("Secret Budget");
 
         // 2. Two named Documents in one call via documentIds (display name + unrenamed filename).
         const pair = await agent.callTool({

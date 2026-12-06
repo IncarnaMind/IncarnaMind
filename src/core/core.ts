@@ -7540,30 +7540,41 @@ export function createCore(adapters: CoreAdapters): Core {
       foldersInside: (folderId) => library.treeFolderIds(folderId),
       documentsIn: (folderIds) => {
         const folders = folderIds.filter((id) => id !== NOT_IN_A_FOLDER_ID);
-        const filed = folders.flatMap((id) => library.documentIds(id));
+        const includeUnfiled = folderIds.includes(NOT_IN_A_FOLDER_ID);
+        const filed = library.documentIdsIn(folders);
         // A file written from a walled Note stays behind its wall wherever it is indexed (#1934).
         const behind = folders.some((id) => walledFolderId(id) !== null);
-        const walled = new Set(behind ? [] : walledDocuments());
-        const outside = filed.filter((id) => !walled.has(id));
+        const walled = new Set(!behind || includeUnfiled ? walledDocuments() : []);
+        const outside = behind ? filed : filed.filter((id) => !walled.has(id));
         // The app's own examples are not the User's Documents, in no Folder or out of one (#3364).
-        const leftOut = new Set([...walledDocuments(), ...examples.made().documentIds]);
-        const unfiled = folderIds.includes(NOT_IN_A_FOLDER_ID)
+        const leftOut = new Set([...walled, ...examples.made().documentIds]);
+        const unfiled = includeUnfiled
           ? library.unfiledDocumentIds().filter((id) => !leftOut.has(id))
           : [];
         const reached = [...new Set([...outside, ...unfiled])];
+        if (reached.length === 0) return [];
         // A file an agent handed over is no source for any agent until the User cites it (#3492).
-        const sources = new Set(documents.ids({ ids: reached, sources: true }));
-        return reached.filter((id) => sources.has(id));
+        const nonSources = new Set(documents.nonSourceIds());
+        return reached.filter((id) => !nonSources.has(id));
       },
+      reachVersion: () => db.get<{ n: number }>("SELECT total_changes() AS n")?.n ?? 0,
       noteTranscripts: () => noteTranscripts(db),
       refreshLiveTranscripts: (documentIds) => {
         if (!transcripts) return;
-        const checks = [...liveMeetings].flatMap(([meetingId, documentId]) =>
-          documentId && documentIds.includes(documentId)
-            ? [transcripts.refresh(meetingId, { waitForPassages: true })]
-            : [],
+        const live = [...liveMeetings].flatMap(([meetingId, documentId]) =>
+          documentId && documentIds.includes(documentId) ? [{ meetingId, documentId }] : [],
         );
-        if (checks.length) return Promise.all(checks).then(() => undefined);
+        if (live.length === 0) return;
+        const ids = live.map((each) => each.documentId);
+        const before = new Map(documents.getMany(ids).map((doc) => [doc.id, doc.contentHash]));
+        return Promise.all(
+          live.map(({ meetingId }) => transcripts.refresh(meetingId, { waitForPassages: true })),
+        ).then(() =>
+          documents
+            .getMany(ids)
+            .filter((doc) => before.get(doc.id) !== doc.contentHash)
+            .map((doc) => doc.id),
+        );
       },
       // Without the reranker: it costs about a second a search (ADR-0009), and an agent's
       // search must answer in well under 100 ms.
@@ -7619,6 +7630,7 @@ export function createCore(adapters: CoreAdapters): Core {
             id: document.id,
             name: document.name,
             kind: document.kind,
+            contentHash: document.contentHash,
             ...(notRead !== null && { notRead }),
           };
         });
