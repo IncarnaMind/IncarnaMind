@@ -12,6 +12,7 @@ import type { MessageKey } from "../../../../shared/i18n";
 import { shortModel } from "../../../../shared/modelName";
 import { mindName } from "../../../../shared/naming";
 import { decisionsOn } from "../../../../shared/proposals";
+import { shouldShowReadingLine } from "../../../../shared/readingCoverage";
 import { useAiOutputsSubscription } from "../../aiOutputsStore";
 import { writeClipboardText } from "../../clipboard";
 import { pendingIn } from "../../editor/proposalReview";
@@ -656,38 +657,40 @@ function Turn({
           agent={agent}
         />
       ) : (state === "landed" || state === "stopped") &&
-        (workedSeconds !== null || groupedFinished.length > 0) ? (
+        (workedSeconds !== null || groupedFinished.length > 0 || shouldShowReadingLine(reading)) ? (
         <div className="note-column-steps">
-          {groupedFinished.length > 0 ? (
-            <>
-              <button
-                type="button"
-                data-testid="note-column-steps-toggle"
-                aria-expanded={open}
-                onClick={() => setOpen((was) => !was)}
-                className="answer-steps-line note-column-fold"
-              >
+          {(workedSeconds !== null || groupedFinished.length > 0) &&
+            (groupedFinished.length > 0 ? (
+              <>
+                <button
+                  type="button"
+                  data-testid="note-column-steps-toggle"
+                  aria-expanded={open}
+                  onClick={() => setOpen((was) => !was)}
+                  className="answer-steps-line note-column-fold"
+                >
+                  <span className="answer-steps-text">
+                    {foldedOf(workedSeconds ?? 1, state === "stopped", t)}
+                  </span>
+                  <ChevronRightLineIcon
+                    className={`answer-steps-icon ${open ? "rotate-90" : ""}`}
+                    aria-hidden="true"
+                  />
+                </button>
+                {open ? (
+                  <GroupedStepsList rows={groupedFinished} showOwnNotice={first} agent={agent} />
+                ) : (
+                  <FailedStepsList steps={failedSteps} />
+                )}
+              </>
+            ) : (
+              <span className="answer-steps-line note-column-fold">
                 <span className="answer-steps-text">
                   {foldedOf(workedSeconds ?? 1, state === "stopped", t)}
                 </span>
-                <ChevronRightLineIcon
-                  className={`answer-steps-icon ${open ? "rotate-90" : ""}`}
-                  aria-hidden="true"
-                />
-              </button>
-              {open ? (
-                <GroupedStepsList rows={groupedFinished} showOwnNotice={first} agent={agent} />
-              ) : (
-                <FailedStepsList steps={failedSteps} />
-              )}
-            </>
-          ) : (
-            <span className="answer-steps-line note-column-fold">
-              <span className="answer-steps-text">
-                {foldedOf(workedSeconds ?? 1, state === "stopped", t)}
               </span>
-            </span>
-          )}
+            ))}
+          <ReadingLine reading={reading} />
         </div>
       ) : null}
       {state === "failed" &&
@@ -707,6 +710,7 @@ function Turn({
       {state === "failed" && (trail || hasPersistedSteps) && failedCallSteps.length > 0 && (
         <FailedStepsList steps={failedCallSteps} />
       )}
+      {state === "failed" && <ReadingLine reading={reading} />}
       {(state === "stopped" || state === "failed") && !showReply && cardsNode}
       {showReply && (
         <div
@@ -723,7 +727,6 @@ function Turn({
             streaming={isStreamingReply}
           />
           {finished && cardsNode}
-          {finished && <ReadingLine reading={reading} />}
           {state === "working" && (
             <div
               aria-hidden="true"
@@ -797,7 +800,6 @@ function Turn({
           conversationId={conversationId}
         />
       )}
-      {state === "stopped" && !showReply && <ReadingLine reading={reading} />}
       {state === "stopped" &&
         (turn.closed.length > 0 && !trail && !hasPersistedSteps ? (
           <ol data-testid="note-column-interrupted" className="note-column-list own-closed">
@@ -847,14 +849,8 @@ function Turn({
             )}
           </p>
         ))}
-      {state === "failed" && !showReply && <ReadingLine reading={reading} />}
       {/* What it made or changed, under the reply's words, or under its steps when it wrote none. */}
-      {state === "landed" && !showReply && (
-        <>
-          {cardsNode}
-          <ReadingLine reading={reading} />
-        </>
-      )}
+      {state === "landed" && !showReply && cardsNode}
       {state === "landed" && (problem === "background-stopped" || problem === "stalled") && (
         <p
           data-testid={
