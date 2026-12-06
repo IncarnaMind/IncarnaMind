@@ -487,6 +487,37 @@ const citationsIn = (block: ProseMirrorNode | null) => {
   return count;
 };
 
+const isNumberedNode = (node: ProseMirrorNode) => {
+  const name = node.type.name;
+  return (
+    name === CITATION_NODE ||
+    name === FOOTNOTE_NODE ||
+    name === CALCULATED_FIGURE_NODE ||
+    name === ANALYSIS_TABLE_NODE ||
+    keptNote(node) !== null
+  );
+};
+
+function changedRangesHaveNumbered(tr: Transaction): boolean {
+  const hasIn = (doc: ProseMirrorNode, from: number, to: number) => {
+    let found = false;
+    doc.nodesBetween(from, to, (node) => {
+      if (isNumberedNode(node)) {
+        found = true;
+        return false;
+      }
+      return !found;
+    });
+    return found;
+  };
+  for (const { oldRange, newRange } of getChangedRanges(tr)) {
+    if (hasIn(tr.before, oldRange.from, oldRange.to) || hasIn(tr.doc, newRange.from, newRange.to)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 const isCitationForm = (value: unknown): value is CitationForm =>
   value === "numbered" || value === "note" || value === "in-text";
 
@@ -512,8 +543,11 @@ export function citationNumbersPlugin(
           return numbersOf(tr.doc, numbers.generation + 1, numbers.form, live());
         if (!tr.docChanged) return numbers;
         const typedIn = textBlockEdited(tr);
-        // Typing between two Citations can join or part their chip, or a note style's note.
-        if (typedIn === null || citationsIn(tr.doc.nodeAt(typedIn)) > 1) {
+        const keepNumbers =
+          typedIn !== null
+            ? citationsIn(tr.doc.nodeAt(typedIn)) <= 1
+            : !changedRangesHaveNumbered(tr);
+        if (!keepNumbers) {
           return numbersOf(tr.doc, numbers.generation, numbers.form, live(), numbers);
         }
         // Typing: the Citations and footnotes move along, numbered as they were.
