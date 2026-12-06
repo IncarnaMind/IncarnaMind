@@ -23,6 +23,18 @@ import type { RunCallRead } from "./readCoverage";
 import { AgentRefusedError, NotReachedError, whole } from "./refusals";
 import { type ResultBound, resultFits as resultFitsBound } from "./resultBound";
 
+/** Specific Passages read across more than one Document (`read_passages` with `passageIds`, #3989). */
+export interface AgentReadManyPassagesResult {
+  documents: {
+    documentId: string;
+    document: string;
+    passages: { passageId: string; location: string | null; text: string; timedText?: string }[];
+    state: string;
+  }[];
+  left?: string;
+  notRead?: string;
+}
+
 export interface PassageReadTools {
   deps: Pick<AgentAccessDeps, "documentsNamed" | "notCited" | "passagesBetween">;
   t: (key: MessageKey, params?: MessageParams) => string;
@@ -45,6 +57,12 @@ export interface PassageReadTools {
   partialFor: (documentIds: readonly string[]) => { id: string; name: string; notRead: string }[];
   passagesFrom: (documentId: string, from: number) => number;
   stateSaid: (state: DocumentState) => string;
+  readCall: <T>(
+    input: AgentReadInput,
+    run: (pairing: AdmittedPairing) => Done<T> | Promise<Done<T>>,
+    failedSummary?: () => string,
+  ) => Promise<T>;
+  currentPartBound: () => ResultBound;
   readOn: (
     pairing: AdmittedPairing,
     reach: ReadonlySet<string>,
@@ -81,6 +99,8 @@ export function createReadOnePassage(tools: PassageReadTools) {
     passageCites,
     clip,
     scopeOf,
+    readCall,
+    currentPartBound,
     readOn,
     readStart,
     passageInScope,
@@ -269,5 +289,18 @@ export function createReadOnePassage(tools: PassageReadTools) {
     );
   };
 
-  return { formatReadPassage, readSinglePassage, readRun };
+  const readPassages = (input: AgentReadInput): Promise<AgentReadResult> => {
+    const limit = currentPartBound();
+    let failedSummary = "";
+    return readCall(
+      input,
+      (pairing) =>
+        readRun(pairing, input, limit, (name) => {
+          failedSummary = name;
+        }),
+      () => failedSummary,
+    );
+  };
+
+  return { formatReadPassage, readSinglePassage, readPassages };
 }

@@ -5,14 +5,12 @@
 
 import { notReadSummary } from "../documents/notRead";
 import type { WindowedPassage } from "../documents/search";
+import type { AdmittedPairing, AgentReadInput, AgentReadResult, Done } from "./access";
 import type {
-  AdmittedPairing,
-  AgentReadInput,
   AgentReadManyPassagesResult,
-  AgentReadResult,
-  Done,
-} from "./access";
-import type { createReadOnePassage, PassageReadTools } from "./readOnePassage";
+  createReadOnePassage,
+  PassageReadTools,
+} from "./readOnePassage";
 import { AgentRefusedError, text, whole } from "./refusals";
 import { fitWhile as fitWhileBound } from "./resultBound";
 
@@ -20,7 +18,7 @@ export function createReadManyPassages(
   tools: PassageReadTools,
   one: ReturnType<typeof createReadOnePassage>,
 ) {
-  const { deps, t, bound, maxAround: MAX_AROUND, clip, scopeOf } = tools;
+  const { deps, t, bound, maxAround: MAX_AROUND, clip, scopeOf, readCall } = tools;
   const { passageInScope, partialFor, partOf } = tools;
   const fitWhile = <R extends object>(total: number, build: (count: number) => R) =>
     fitWhileBound(total, build, bound);
@@ -234,5 +232,6 @@ export function createReadManyPassages(
     };
   };
 
-  return readMany;
+  return (input: AgentReadInput): Promise<AgentReadResult | AgentReadManyPassagesResult> =>
+    readCall(input, (pairing) => readMany(pairing, input));
 }
