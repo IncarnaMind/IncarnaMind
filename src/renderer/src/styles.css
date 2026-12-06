@@ -4203,7 +4203,6 @@
     flex-direction: column;
     align-items: flex-start;
     gap: 4px;
-    margin-top: 4px;
     width: 100%;
   }
   .note-column-reading-toggle {

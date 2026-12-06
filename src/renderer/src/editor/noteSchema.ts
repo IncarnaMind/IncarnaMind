@@ -1,4 +1,4 @@
-import type { Extensions, NodeViewRenderer } from "@tiptap/core";
+import { Extension, type Extensions, type NodeViewRenderer } from "@tiptap/core";
 import Code from "@tiptap/extension-code";
 import CodeBlockLowlight from "@tiptap/extension-code-block-lowlight";
 import Highlight from "@tiptap/extension-highlight";
@@ -116,6 +116,10 @@ const InlineCode = Code.extend({
 /** The node types that hold a formula, written in LaTeX. */
 export const MATH_TYPES: readonly string[] = ["blockMath", "inlineMath"];
 
+const ReadOnlyTable = ResizableTable.extend({
+  addProseMirrorPlugins: () => [],
+});
+
 export interface NoteSchemaOptions {
   checklistLabel?: (text: string) => string;
   /** Called with a formula's position when it is clicked, to edit it. */
@@ -161,6 +165,8 @@ export interface NoteSchemaOptions {
   pictureView?: NodeViewRenderer;
   /** Draws an inline picture imported from Word, with corner resize handles when selected. */
   inlineImageView?: NodeViewRenderer;
+  /** Assign random UUIDs on every transaction; set false for read-only renderers such as Reply. */
+  uniqueIds?: boolean;
 }
 
 /**
@@ -208,6 +214,7 @@ export function noteExtensions({
   tableOfContentsView,
   pictureView,
   inlineImageView,
+  uniqueIds = true,
 }: NoteSchemaOptions = {}): Extensions {
   const onClick = onEditMath && ((_node: unknown, pos: number) => onEditMath(pos));
   const CodeBlock = CodeBlockLowlight.extend({
@@ -245,7 +252,10 @@ export function noteExtensions({
     // A checklist: its items hold a box and Blocks, as list items do.
     TaskList,
     checklistItem(checklistLabel),
-    ResizableTable.configure({ resizable: false, View: ResizableTableView }),
+    (uniqueIds ? ResizableTable : ReadOnlyTable).configure({
+      resizable: false,
+      View: ResizableTableView,
+    }),
     ResizableTableRow,
     ResizableTableHeader,
     ResizableTableCell,
@@ -289,10 +299,22 @@ export function noteExtensions({
     ClaimCheck,
     // The anchor of a comment on the text (#328), stored only in the Mind.
     Comment,
-    UniqueID.configure({
-      attributeName: BLOCK_ID_ATTRIBUTE,
-      types: [...BLOCK_TYPES, FOOTNOTE_NODE, CALCULATED_FIGURE_NODE, ANALYSIS_TABLE_NODE],
-    }),
+    uniqueIds
+      ? UniqueID.configure({
+          attributeName: BLOCK_ID_ATTRIBUTE,
+          types: [...BLOCK_TYPES, FOOTNOTE_NODE, CALCULATED_FIGURE_NODE, ANALYSIS_TABLE_NODE],
+        })
+      : Extension.create({
+          name: "readOnlyBlockId",
+          addGlobalAttributes: () => [
+            {
+              types: [...BLOCK_TYPES, FOOTNOTE_NODE, CALCULATED_FIGURE_NODE, ANALYSIS_TABLE_NODE],
+              attributes: {
+                [BLOCK_ID_ATTRIBUTE]: { default: null },
+              },
+            },
+          ],
+        }),
     CopiedBlocks.configure({ types: BLOCK_TYPES }),
   ];
 }
