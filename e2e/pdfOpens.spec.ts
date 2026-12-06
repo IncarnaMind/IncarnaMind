@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
+import { allItemByKey, openFolderInAll } from "./all";
 import {
   addDocuments,
   createDataFolder,
@@ -71,15 +72,10 @@ for (const [language, name, folder] of [
         [documentId, folder] as const,
       );
 
-      await pointAndClick(window, window.getByTestId("sidebar-all"));
-      const section = window.getByTestId("library-section").filter({
-        has: window.getByTestId("library-section-name").getByText(folder, { exact: true }),
-      });
-      const row = section.locator(
-        `[data-testid="library-document"][data-document-id="${documentId}"]`,
-      );
+      await openFolderInAll(window, folder);
+      const row = allItemByKey(window, `document:${documentId}`);
       await expect(row).toBeVisible();
-      await pointAndClick(window, row.locator("[data-row-main]"));
+      await pointAndClick(window, row.getByTestId("all-open"));
       await expect(window.getByTestId("viewer-title")).toHaveText(name);
       await expectPages(window, 1, "Board summary");
       await window.getByTestId("document-tab").getByTestId("tab-close").click();

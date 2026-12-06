@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
-import { openFromAllByKey } from "./all";
+import { openFolderInAll, openFromAll, openFromAllByKey } from "./all";
 import {
   addDocuments,
   askInAssistant,
@@ -19,7 +19,6 @@ import {
   setLanguage,
   setSidebarShown,
   setWindowSize,
-  sidebarFolder,
   useLocalChatModel,
 } from "./app";
 
@@ -183,15 +182,14 @@ for (const language of ["en", "zh-CN"] as const) {
       await core.moveToFolder({ mindIds: [moved.id], folderId: moved.folderId });
     }, mindId);
 
-    const folder = sidebarFolder(window, folderName);
+    const folder = await openFolderInAll(window, folderName);
     await motionSettled(window);
     if (SCREENSHOTS)
       await window.screenshot({
         path: join(SCREENSHOTS, `matter-wall-before-${language}-900.png`),
       });
-    await folder.getByTestId("folder-row").hover();
     await folder.getByTestId("folder-menu").click();
-    const toggle = folder.getByTestId("folder.keepInside");
+    const toggle = window.getByTestId("folder.keepInside");
     await expect(toggle).toHaveAttribute(
       "title",
       language === "en"
@@ -212,6 +210,8 @@ for (const language of ["en", "zh-CN"] as const) {
       "title",
       language === "en" ? "This Folder keeps its work inside it" : "只在本文件夹内工作",
     );
+    // Back in the Note, its scope is the walled Folder.
+    await openFromAll(window, noteName);
     const chip = window.getByTestId("composer-scope").getByTestId("scope-chip");
     await expect(chip).toHaveAttribute("data-walled", "true");
     await expect(chip).toContainText(folderName);
@@ -230,8 +230,8 @@ for (const language of ["en", "zh-CN"] as const) {
     }
 
     await window.keyboard.press("Escape");
-    await folder.getByTestId("folder-row").click({ modifiers: ["ControlOrMeta"] });
-    await folder.getByTestId("folder-row").focus();
+    await openFolderInAll(window, folderName);
+    await folder.getByTestId("folder-menu").focus();
     expect(
       await paletteOffers(
         window,
@@ -239,10 +239,9 @@ for (const language of ["en", "zh-CN"] as const) {
         language === "en" ? "Keep this Folder" : "只在本文件夹",
       ),
     ).toBe(1);
-    await folder.getByTestId("folder-row").hover();
     await folder.getByTestId("folder-menu").click();
-    await expect(folder.getByTestId("folder.keepInside")).toHaveAttribute("aria-checked", "true");
-    await folder.getByTestId("folder.keepInside").click();
+    await expect(window.getByTestId("folder.keepInside")).toHaveAttribute("aria-checked", "true");
+    await window.getByTestId("folder.keepInside").click();
     await expect(folder.getByTestId("folder-wall")).toHaveCount(0);
     await window.keyboard.press("ControlOrMeta+z");
     await expect(folder.getByTestId("folder-wall")).toBeVisible();
@@ -360,13 +359,10 @@ for (const language of ["en", "zh-CN"] as const) {
     expect(await walled()).toBe(true);
     await expect(line.getByTestId("command-yours-open")).toHaveText(w.open);
     await line.getByTestId("command-yours-open").click();
-    await expect(window.getByTestId("sidebar-toggle").first()).toHaveAttribute(
-      "aria-expanded",
-      "true",
-    );
-    const folder = sidebarFolder(window, w.folder);
-    await expect(folder.getByTestId("folder.keepInside")).toBeVisible();
-    await expect(folder.getByTestId("folder.keepInside")).toHaveAttribute("aria-checked", "true");
+    // All shows the Folder, its ⋯ open at the switch.
+    await expect(window.getByTestId("all-folder-line")).toContainText(w.folder);
+    await expect(window.getByTestId("folder.keepInside")).toBeVisible();
+    await expect(window.getByTestId("folder.keepInside")).toHaveAttribute("aria-checked", "true");
     await motionSettled(window);
     if (SCREENSHOTS)
       await window.screenshot({ path: join(SCREENSHOTS, `wall-refusal-menu-${language}-900.png`) });

@@ -6,6 +6,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
 import { formatDate } from "../src/shared/dates";
+import { documentInAll, expectDocumentStatus, openAll } from "./all";
 import {
   addToNote,
   askInAssistant,
@@ -483,8 +484,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await dialog.getByTestId("add-web-page-addresses").fill(`http://127.0.0.1:${port}/notice`);
       await dialog.getByTestId("add-web-page-confirm").click();
       await expect(dialog).toBeHidden();
-      const row = window.getByTestId("document-list-item").filter({ hasText: "Amendment" });
-      await expect(row).toHaveAttribute("data-status", "ready");
+      await expectDocumentStatus(window, "Amendment");
 
       await newMind(window);
       const editor = window.getByTestId("mind-editor");
@@ -495,8 +495,12 @@ for (const language of ["en", "zh-CN"] as const) {
       const chip = editor.getByTestId("citation-chip");
 
       body = page(NEW);
+      // Fetched again from its ⋯ in All, then back to the Note.
+      await openAll(window);
+      const row = documentInAll(window, "Amendment");
       await openDocumentMenu(row);
-      await pointAndClick(window, window.getByTestId("document.fetchAgain"));
+      await pointAndClick(window, row.getByTestId("document.fetchAgain"));
+      await pointAndClick(window, window.getByTestId("mind-tab").first());
       await expect(chip).toHaveAttribute("data-recheck", "true");
 
       const card = await showCitationCard(window, chip);

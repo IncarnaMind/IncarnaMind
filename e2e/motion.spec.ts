@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { expectNoteCount } from "./all";
 import {
   clickNow,
   closeSettings,
@@ -108,8 +109,10 @@ for (const language of ["en", "zh-CN"] as const) {
 test("a click on an item while its menu is still opening acts on it", async () => {
   const { window } = await start();
   await setMotionSpeed(window, 0.1);
-  const minds = window.getByTestId("mind-list-item");
-  const before = await minds.count();
+  const before = await window.evaluate(
+    async () =>
+      (await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listMinds()).length,
+  );
 
   await window.getByTestId("plus-menu").click();
   await window.evaluate(() => {
@@ -130,7 +133,7 @@ test("a click on an item while its menu is still opening acts on it", async () =
   const pressedAt = await window.evaluate(() => (globalThis as { pressedAt?: number }).pressedAt);
   expect(pressedAt).toBeGreaterThanOrEqual(0);
   expect(pressedAt).toBeLessThan(1);
-  await expect(minds).toHaveCount(before + 1);
+  await expectNoteCount(window, before + 1);
   await expect(window.getByTestId("plus-menu-items")).toBeHidden();
 });
 

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import { type MessageKey, type MessageParams, translate } from "../src/shared/i18n";
+import { openDocumentFromAll } from "./all";
 import {
   addDocuments,
   capture,
@@ -345,13 +346,7 @@ test("closing the Document's tab ends the wait: opened again, it offers no Use a
     window.getByRole("tab").filter({ hasText: "Harbour times" }).getByTestId("tab-close"),
   );
   await expect(line).toHaveCount(0);
-  await pointAndClick(
-    window,
-    window
-      .getByTestId("document-list-item")
-      .filter({ hasText: "Harbour times" })
-      .getByTestId("open-document"),
-  );
+  await openDocumentFromAll(window, "Harbour times");
   await expect(window.getByTestId("viewer-text").filter({ visible: true })).toContainText(
     "12 months",
   );

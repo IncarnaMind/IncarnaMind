@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { expectDocumentCount } from "./all";
 import {
   addFilesLabel,
   confirmLink,
@@ -287,7 +288,7 @@ test("the + menu in the sidebar header offers New note, Add Documents…, New Fo
   await expect(items.first()).toBeFocused();
   await window.keyboard.press("ArrowDown");
   await window.keyboard.press("Enter");
-  await expect(window.getByTestId("document-list-item")).toHaveCount(1);
+  await expectDocumentCount(window, 1);
 
   // A folder picked there instead is offered to be read where it is, then linked.
   const folder = join(sources, "Library");

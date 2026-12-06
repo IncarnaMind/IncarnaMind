@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { documentsInAll, fromAllItemMenu, openAll, showAllAs } from "./all";
 import {
   addDocuments,
   coreOf,
@@ -87,13 +88,8 @@ function outsideSidebar(line: Locator): Promise<string[]> {
 }
 
 async function chooseFromRow(window: Page, command: string): Promise<void> {
-  const row = window.getByTestId("library-document");
-  await row.hover();
-  await pointAndClick(window, row.getByTestId("document-file-menu"));
-  await pointAndClick(
-    window,
-    window.getByTestId("document-file-actions").filter({ visible: true }).getByTestId(command),
-  );
+  await openAll(window);
+  await fromAllItemMenu(window, documentsInAll(window).first(), command);
 }
 
 async function moveRowTo(window: Page, folder: string): Promise<void> {
@@ -190,8 +186,8 @@ for (const language of ["en", "zh-CN"] as const) {
         expect([...first]).toHaveLength(70);
         await writeFile(join(sources, `${first}.txt`), `${first} notes.\n`);
         await addDocuments(window, [join(sources, `${first}.txt`)]);
-        await window.getByTestId("sidebar-all").click();
-        const row = window.getByTestId("library-document");
+        await openAll(window);
+        const row = documentsInAll(window);
         const label = `${language}-${width}`;
 
         await moveRowTo(window, words.folder);
@@ -200,7 +196,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await expectWholeLine(window, [first, words.folder], words.moved);
 
         await chooseFromRow(window, "document.rename");
-        const field = row.getByRole("textbox");
+        const field = window.getByTestId("all-rename");
         await expect(field).toBeFocused();
         await field.fill(second);
         await window.keyboard.press("Enter");
@@ -259,11 +255,11 @@ test("a language switch while the undo line shows says the line in the new langu
         );
         await writeFile(join(sources, `${name}.txt`), `${name} notes.\n`);
         await addDocuments(window, [join(sources, `${name}.txt`)]);
-        await window.getByTestId("sidebar-all").click();
-        const inFolder = window
-          .getByTestId("library-section")
-          .filter({ hasText: folder })
-          .getByTestId("library-document");
+        await openAll(window);
+        await showAllAs(window, "list");
+        const inFolder = documentsInAll(window).filter({
+          has: window.getByTestId("all-folder").getByText(folder, { exact: true }),
+        });
 
         await moveRowTo(window, folder);
         await expect(inFolder).toHaveCount(1);
@@ -281,7 +277,7 @@ test("a language switch while the undo line shows says the line in the new langu
         expect(await message.textContent()).toBe(switched);
 
         await chooseFromRow(window, "document.delete");
-        await expect(window.getByTestId("library-document")).toHaveCount(0);
+        await expect(documentsInAll(window)).toHaveCount(0);
       }
     }
   } finally {

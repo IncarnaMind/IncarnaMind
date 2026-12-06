@@ -203,10 +203,6 @@ test("by the mouse: a highlight is drawn in the page, noted, recoloured, listed 
   await expect(window.getByTestId("annotation.collect")).toContainText("Collect into a note");
   await window.keyboard.press("Escape");
 
-  // The Library's row says it has one.
-  await pointAndClick(window, window.getByTestId("sidebar-all"));
-  await expect(window.getByTestId("library-annotation-count").first()).toHaveText("1");
-
   // Delete, with Undo that puts it back: back in the Document's tab.
   await openDocumentAt(window, { documentId: await documentIdOf(window) });
   await openPanel(window, window.getByTestId("viewer"));

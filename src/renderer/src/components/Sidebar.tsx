@@ -13,6 +13,7 @@ import { NewMenu } from "./NewMenu";
 import { NudgeSlot } from "./NudgeSlot";
 import { SidebarAll } from "./SidebarAll";
 import { SidebarConversations } from "./SidebarConversations";
+import { SidebarFolders } from "./SidebarFolders";
 import { SidebarHeader } from "./SidebarHeader";
 import { SidebarHome } from "./SidebarHome";
 import { SidebarMoveTo } from "./SidebarMoveTo";
@@ -26,7 +27,7 @@ import { UndoLine } from "./UndoLine";
  * The sidebar, on the frame: a 44px header like every pane's (the window's
  * title bar starts there, with the app's mark or macOS's traffic lights) with
  * the one "+" menu, then three 28px rows, Home, Search and All (#4169), then the
- * Conversations, which scroll, and a footer with the processing status above
+ * Folders and the Conversations, each scrolling on its own, and a footer with the processing status above
  * Settings. Every row puts its icon at x 16 and its text at x 40. The undo line,
  * "Moved … · Undo", sits above the footer (see `UndoLine`).
  */
@@ -60,6 +61,7 @@ export function Sidebar({ width, onOpenSettings }: { width: number; onOpenSettin
         <SidebarHome />
         <SidebarSearch />
         <SidebarAll />
+        <SidebarFolders />
         <SidebarConversations />
       </div>
       <AddFilesInput />

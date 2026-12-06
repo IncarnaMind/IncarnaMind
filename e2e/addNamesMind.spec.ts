@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { cutTitleShown } from "../src/shared/naming";
 import { buildPdf } from "../tests/helpers/pdf";
+import { allItem, openAll } from "./all";
 import {
   addDocuments,
   askInAssistant,
@@ -367,7 +368,8 @@ for (const language of LANGUAGES) {
     await expect(answer.getByTestId("answer-added-undo")).toBeVisible();
     const name = cutTitleShown(question);
     expect(name.endsWith("…")).toBe(true);
-    await expect(window.getByTestId("mind-row").getByTestId("row-text")).toHaveText(name);
+    await openAll(window);
+    await expect(allItem(window, name)).toBeVisible();
     await app.close();
   });
 }

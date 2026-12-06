@@ -5,6 +5,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import type { FakeScanScript } from "../src/core/documents/scan/fake";
 import { buildPdf } from "../tests/helpers/pdf";
+import { documentsInAll, expectDocumentStatus, openAll } from "./all";
 import {
   acceptPlainTextKeys,
   addToNote,
@@ -137,7 +138,8 @@ for (const language of ["en", "zh-CN"] as const) {
 
     // Its status says its scanned pages are being read, then it is ready.
     await window.getByTestId("add-documents-input").setInputFiles([file]);
-    const row = window.getByTestId("document-list-item");
+    await openAll(window);
+    const row = documentsInAll(window);
     await expect(row.getByTestId("document-status")).toContainText(chosen.reading);
     await expect(row).toHaveAttribute("data-status", "ready", { timeout: 20_000 });
 
@@ -243,7 +245,7 @@ for (const language of ["en", "zh-CN"] as const) {
       });
     });
     await window.getByTestId("add-documents-input").setInputFiles([file]);
-    await expect(window.getByTestId("document-list-item")).toHaveAttribute("data-status", "ready", {
+    await expectDocumentStatus(window, undefined, "ready", {
       timeout: 20_000,
     });
 
@@ -325,7 +327,8 @@ for (const language of ["en", "zh-CN"] as const) {
     await useLocalChatModel(window);
 
     await window.getByTestId("add-documents-input").setInputFiles([...files, text]);
-    const rows = window.getByTestId("document-list-item");
+    await openAll(window);
+    const rows = documentsInAll(window);
     const status = window.getByTestId("processing-status");
     await expect(status).toHaveAttribute("title", LANE[language].line, { timeout: 30_000 });
     const minutes = rows.filter({ hasText: "Board minutes" });

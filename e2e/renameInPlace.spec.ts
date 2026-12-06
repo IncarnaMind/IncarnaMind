@@ -2,6 +2,14 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
+  allItem,
+  allItemByKey,
+  fromAllItemMenu,
+  fromFolderMenu,
+  openAll,
+  openFolderInAll,
+} from "./all";
+import {
   addDocuments,
   coreOf,
   createDataFolder,
@@ -9,18 +17,16 @@ import {
   launchApp,
   nameMind,
   newMind,
+  pointAndClick,
   removeDataFolder,
   setWindowSize,
-  sidebarFolder,
-  tagDocument,
 } from "./app";
 
 /*
  * Every name renames where it is shown (docs/agents/interaction.md, rule 1):
- * a Document in the viewer's header and the Library's row, a Folder in the
- * Library's heading, a Tag in the sidebar, a Mind in its tab. No dialog opens,
- * and the core holds the new name. A double-click renames the row the first
- * click hit, even when the list moved under the pointer between the clicks.
+ * a Document in the viewer's header and its item in All, a Folder on its line
+ * in All, a Mind in its tab and its item. No dialog opens, and the core holds
+ * the new name.
  */
 
 let dataDir: string;
@@ -56,22 +62,24 @@ async function cancels(window: Page, field: Locator, shown: Locator, name: strin
   await expect(shown).toHaveText(name);
 }
 
-test("a Document renames in its Library row and in the viewer's header, by double-click, F2 and the menu, with no dialog", async () => {
+test("a Document renames in its item in All and in the viewer's header, by double-click, F2 and the menu, with no dialog", async () => {
   const { app, window } = await launchApp(dataDir);
   try {
     await setWindowSize(app, window, 1100, 700);
     await dismissChatSetup(window);
     await addDocuments(window, await writeTexts("Tides"));
-    await window.getByTestId("sidebar-all").click();
+    await openAll(window);
 
-    // The Library's row: F2 (a click opens the Document, so a double-click can't stay here).
-    const row = window.getByTestId("library-document");
-    const name = row.getByTestId("library-document-name");
-    await row.locator("[data-row-main]").focus();
+    // Its item in All: F2 (a click opens the Document, so a double-click can't stay here).
+    const key = await allItem(window, "Tides").getAttribute("data-item");
+    if (!key) throw new Error("Tides isn't in All.");
+    const row = allItemByKey(window, key);
+    const name = row.getByTestId("all-open");
+    await name.focus();
     await window.keyboard.press("F2");
     const field = row.getByRole("textbox");
     await cancels(window, field, name, "Tides");
-    await expect(row.locator("[data-row-main]")).toBeFocused();
+    await expect(name).toBeFocused();
     await window.keyboard.press("F2");
     await field.fill("Tide tables");
     await window.keyboard.press("Enter");
@@ -80,16 +88,14 @@ test("a Document renames in its Library row and in the viewer's header, by doubl
     await expect(window.getByRole("dialog")).toHaveCount(0);
 
     // Its menu's Rename.
-    await row.hover();
-    await row.getByTestId("document-file-menu").click();
-    await row.getByTestId("document.rename").click();
+    await fromAllItemMenu(window, row, "document.rename");
     await expect(field).toBeFocused();
     await field.fill("Tide notes");
     await window.keyboard.press("Enter");
     await expect(name).toHaveText("Tide notes");
 
     // The viewer's header: open it, then double-click its name, or press F2 on it.
-    await name.click();
+    await pointAndClick(window, name);
     const title = window.getByTestId("viewer-header").getByTestId("viewer-title");
     await expect(title).toHaveText("Tide notes");
     await title.dblclick();
@@ -109,141 +115,39 @@ test("a Document renames in its Library row and in the viewer's header, by doubl
   }
 });
 
-test("a Folder renames in its section of the Library, and a Tag in the sidebar: a name another has merges them, a blank one changes nothing", async () => {
+test("a Folder renames on its line in All from its menu: Esc keeps the name, a blank one changes nothing", async () => {
   const { app, window } = await launchApp(dataDir);
   try {
     await setWindowSize(app, window, 1100, 700);
     await dismissChatSetup(window);
     await (await coreOf(window)).evaluate(async (core) => {
       await core.createLibraryGroup({ name: "Finance", description: "Invoices" });
-      await core.createTag({ name: "Tides" });
-      await core.createTag({ name: "Moons" });
     });
-    await addDocuments(window, await writeTexts("Tides", "Waves"));
-    await tagDocument(window, "Tides", "Tides");
-    await tagDocument(window, "Tides", "Moons");
-    await tagDocument(window, "Waves", "Tides");
+    const line = await openFolderInAll(window, "Finance");
+    const field = line.getByRole("textbox");
+    await fromFolderMenu(window, "folder.rename");
+    await cancels(window, field, line.getByTestId("all-folder-name"), "Finance");
 
-    // The Folder's section in the Library: its name, by double-click and by F2.
-    await sidebarFolder(window, "Finance").getByTestId("folder-row").click({ button: "right" });
-    await window.getByTestId("folder.open").click();
-    const head = window.getByTestId("library").getByTestId("library-section-head").first();
-    const name = head.getByTestId("library-section-name");
-    await expect(name).toHaveText("Finance");
-    await name.dblclick();
-    const field = window.getByTestId("library-section-rename");
-    await cancels(window, field, name, "Finance");
-    // The double-click left the section as it was: open.
-    await expect(head).toHaveAttribute("data-open", "true");
-    await name.focus();
-    await window.keyboard.press("F2");
-    await field.fill("Accounts");
+    await fromFolderMenu(window, "folder.rename");
+    await field.fill("   ");
     await window.keyboard.press("Enter");
-    await expect(name).toHaveText("Accounts");
-    await expect(name).toBeFocused();
-    await expect(sidebarFolder(window, "Accounts")).toHaveCount(1);
-    await expect(window.getByRole("dialog")).toHaveCount(0);
-
-    // A Tag, by F2 and by double-click.
-    const tags = window.getByTestId("sidebar-tag");
-    const tides = tags.filter({ hasText: "Tides" });
-    await tides.getByRole("treeitem").first().focus();
-    await window.keyboard.press("F2");
-    const tagField = tags.getByRole("textbox");
-    await cancels(window, tagField, tides.getByTestId("row-text"), "Tides");
-    await expect(tides.getByRole("treeitem").first()).toBeFocused();
-
-    // A blank name, and the same name, change nothing.
-    await window.keyboard.press("F2");
-    await tagField.fill("   ");
-    await window.keyboard.press("Enter");
-    await expect(tides.getByTestId("row-text")).toHaveText("Tides");
+    await expect(field).toHaveCount(0);
+    await expect(line).toContainText("Finance");
     await expect(window.getByRole("alert")).toHaveCount(0);
 
-    // A name another Tag has merges the two, as Bear and Apple Notes do: its Documents follow, and
-    // one Undo brings it back, with its Documents' links.
-    const moons = tags.filter({ hasText: "Moons" });
-    await expect(tides.getByRole("treeitem").first()).toBeFocused();
-    await window.keyboard.press("F2");
-    await tagField.fill("Moons");
+    await fromFolderMenu(window, "folder.rename");
+    await field.fill("Accounts");
     await window.keyboard.press("Enter");
-    await expect(tides).toHaveCount(0);
-    await expect(moons.getByTestId("browse-count")).toHaveText("2");
-    // The row the User acted on went, so the focus lands on the Tag it merged into.
-    await expect(moons.getByRole("treeitem")).toBeFocused();
-    await expect(window.getByTestId("undo-message")).toHaveText("Merged into “Moons”");
-    const merged = await (await coreOf(window)).evaluate(async (core) =>
-      (await core.listTags()).map((tag) => tag.name).sort(),
-    );
-    expect(merged).toContain("Moons");
-    expect(merged).not.toContain("Tides");
-    await window.getByTestId("undo-line").getByTestId("undo-action").click();
-    await expect(tides).toHaveCount(1);
-    await expect(moons.getByTestId("browse-count")).toHaveText("1");
-
-    await tides.getByTestId("row-text").dblclick();
-    await tagField.fill("Spring tides");
-    await window.keyboard.press("Enter");
-    await expect(tags.getByTestId("row-text").filter({ hasText: "Spring tides" })).toHaveCount(1);
-    await expect(window.getByTestId("tags-dialog")).toBeHidden();
+    await expect(line).toContainText("Accounts");
+    await expect(window.getByRole("dialog")).toHaveCount(0);
     const names = await (await coreOf(window)).evaluate(async (core) =>
-      (await core.listTags()).map((tag) => tag.name).sort(),
+      (await core.getLibrary()).groups.map((group) => group.name),
     );
-    expect(names).toContain("Spring tides");
-    expect(names).toContain("Moons");
-    expect(names).not.toContain("Tides");
+    expect(names).toEqual(["Accounts"]);
 
-    // Each rename is one step of Undo.
+    // One step of Undo.
     await window.getByTestId("undo-line").getByTestId("undo-action").click();
-    await expect(tags.getByTestId("row-text").filter({ hasText: /^Tides$/ })).toHaveCount(1);
-
-    // Its menu's Rename.
-    await moons.getByTestId("row-text").click({ button: "right" });
-    await moons.getByTestId("tag.rename").click();
-    await expect(tagField).toBeFocused();
-    await window.keyboard.press("Escape");
-  } finally {
-    await app.close();
-  }
-});
-
-test("a double-click renames the row the first click hit, even when the list moved under the pointer", async () => {
-  const { app, window } = await launchApp(dataDir);
-  try {
-    await setWindowSize(app, window, 1100, 700);
-    await dismissChatSetup(window);
-    await addDocuments(window, await writeTexts("Alpha", "Beta"));
-    const rows = window.getByTestId("document-list-item");
-    const alpha = rows.filter({ has: window.getByTestId("row-text").filter({ hasText: "Alpha" }) });
-    const point = await alpha.getByTestId("row-text").boundingBox();
-    if (!point) throw new Error("Alpha isn't laid out.");
-    const x = point.x + 10;
-    const y = point.y + point.height / 2;
-
-    // The first click moves the list up one row, as opening something can: Beta is under the pointer.
-    await rows
-      .first()
-      .locator("xpath=..")
-      .evaluate((list) => {
-        document.addEventListener(
-          "click",
-          () => {
-            (list as HTMLElement).style.transform = "translateY(-28px)";
-          },
-          { once: true },
-        );
-      });
-    await window.mouse.move(x, y);
-    await window.mouse.click(x, y);
-    // A few frames on, as a person's second click is.
-    await window.evaluate(async () => {
-      for (let frame = 0; frame < 4; frame++) {
-        await new Promise((done) => requestAnimationFrame(done));
-      }
-    });
-    await window.mouse.click(x, y);
-    const field = rows.getByRole("textbox");
-    await expect(field).toHaveValue("Alpha");
+    await expect(line).toContainText("Finance");
   } finally {
     await app.close();
   }
@@ -270,7 +174,7 @@ test("a Mind renames in its tab by double-click and F2, and Enter that confirms 
   }
 });
 
-test("a Mind renamed in the sidebar keeps the focus on it when its new name moves it up, even when frames come late", async () => {
+test("a Note renamed in All keeps the focus on it, even when frames come late", async () => {
   const { app, window } = await launchApp(dataDir);
   try {
     await setWindowSize(app, window, 1100, 700);
@@ -278,10 +182,11 @@ test("a Mind renamed in the sidebar keeps the focus on it when its new name move
     await (await coreOf(window)).evaluate(async (core) => {
       for (const title of ["Alpha", "Bravo", "Charlie"]) await core.createMind({ title });
     });
-    const rows = window.getByTestId("mind-row");
-    const item = (title: string) => rows.filter({ hasText: title }).getByTestId("mind-list-item");
-    await expect(rows).toHaveText([/Charlie/, /Bravo/, /Alpha/]);
-    await item("Bravo").focus();
+    await openAll(window);
+    const key = await allItem(window, "Bravo").getAttribute("data-item");
+    if (!key) throw new Error("Bravo isn't in All.");
+    const bravo = allItemByKey(window, key);
+    await bravo.getByTestId("all-open").focus();
 
     // Frames come only when the test lets them, as on a slow computer: the list has moved before the next one.
     type Frames = { one(): void; rest(): void };
@@ -307,16 +212,15 @@ test("a Mind renamed in the sidebar keeps the focus on it when its new name move
       );
 
     await window.keyboard.press("F2");
-    const field = window.getByTestId("mind-rename");
+    const field = bravo.getByRole("textbox");
     await expect(field).toBeFocused();
     await frames("one");
     await field.fill("Budget");
     await window.keyboard.press("Enter");
-    await expect(rows).toHaveText([/Budget/, /Charlie/, /Alpha/]);
     await frames("rest");
 
-    await expect(item("Budget")).toBeFocused();
-    await expect(item("Charlie")).not.toBeFocused();
+    await expect(bravo.getByTestId("all-open")).toHaveText("Budget");
+    await expect(bravo.getByTestId("all-open")).toBeFocused();
   } finally {
     await app.close();
   }

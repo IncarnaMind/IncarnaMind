@@ -44,7 +44,14 @@ import { defaultHelpKeys, HELP_SHORTCUTS, type HelpKeys } from "../src/shared/me
 import type { TestHooks } from "../src/shared/testHooks";
 import { type FakeOpenAIServer, signInAt } from "../tests/helpers/fakeOpenAI";
 import { APP_ARGS, assertInTemporaryFolder, homeEnv, KEYCHAIN_ARGS } from "../tests/helpers/home";
-import { allItemByKey, allPage, fromFolderMenu, openAll, openFolderInAll } from "./all";
+import {
+  allItemByKey,
+  allPage,
+  fromFolderMenu,
+  openAll,
+  openFolderInAll,
+  sidebarFolder,
+} from "./all";
 import { type Engine, launchEnvironment, standIns } from "./launchEnvironment";
 import { assertPackagedMain, mainExecutable } from "./lifecycle";
 import { assertTestBuild } from "./testBuild";
@@ -1246,18 +1253,6 @@ export async function tagDocument(window: Page, documentName: string, tagName: s
 }
 
 /**
- * Confirms everything waiting in the Library's Review, from its waiting line, as the User would:
- * the Tags tagging proposes are on a Document only then (#2339).
- */
-export async function confirmSuggestions(window: Page): Promise<void> {
-  await runCommand(window, "library.open", "Open the Library");
-  await pointAndClick(window, window.getByTestId("organize-waiting-review"));
-  const review = window.getByTestId("organize-review");
-  await pointAndClick(window, review.getByTestId("organize-review-confirm"));
-  await expect(review).toBeHidden();
-}
-
-/**
  * Makes a Tag and puts it on a Document of the User's own (the first one, or one by name): the
  * footer names Tags only once one exists (#1942).
  */
@@ -1965,12 +1960,10 @@ export async function savedPath(window: Page, name: string): Promise<string> {
   return (await done.getAttribute("title")) ?? "";
 }
 
+/** The example Note's own ⋯, which holds the other examples and Remove examples. */
 export async function examplesMenu(window: Page): Promise<Locator> {
-  const row = window.getByTestId("not-in-a-folder");
-  await pointAndClick(window, row.getByTestId("examples-menu"));
-  const menu = row.getByTestId("examples-actions");
-  await expect(menu).toBeVisible();
-  return menu;
+  await openExample(window);
+  return openPageMenu(window);
 }
 
 /**
@@ -2256,30 +2249,20 @@ export async function linkFolderFromSidebar(
 export const linkedFolderRow = (window: Page, name: string) =>
   window.getByTestId("all-folder-line").filter({ hasText: name });
 
-/** Shows a linked folder's Folder in All, by its folder's name on disk (#4169). */
+/** Shows a linked folder's Folder in All from its row in the sidebar's Folders, by its folder's name on disk (#4169). */
 export async function openLinkedFolder(window: Page, name: string): Promise<void> {
-  await expect
-    .poll(
-      async () => {
-        await openAll(window);
-        await window.getByTestId("all-filter-button").click();
-        const found = await window
-          .getByTestId("all-filter-folder")
-          .filter({ hasText: name })
-          .count();
-        await window.keyboard.press("Escape");
-        return found;
-      },
-      { timeout: 15_000 },
-    )
-    .toBeGreaterThan(0);
+  await openAll(window);
+  await expect(sidebarFolder(window, name)).toBeVisible({ timeout: 15_000 });
   await openFolderInAll(window, name);
 }
 
 /** Opens the ⋯ menu of the Folder All is filtered to, a Linked folder's included. Returns the menu. */
 export async function openLinkedFolderMenu(line: Locator): Promise<Locator> {
   await line.getByTestId("folder-menu").click();
-  const menu = line.page().getByTestId("folder-actions");
+  const menu = line
+    .page()
+    .locator('[data-testid="folder-actions"], [data-testid="linked-folder-actions"]')
+    .filter({ visible: true });
   await expect(menu).toBeVisible();
   return menu;
 }
@@ -3833,7 +3816,14 @@ export async function expectExampleInFront(window: Page): Promise<void> {
 /** Opens the example Note from All, as a User does who looks for it there. */
 export async function openExample(window: Page): Promise<void> {
   await openAll(window);
-  await pointAndClick(window, exampleRow(window).first().getByTestId("all-open"));
+  // The first example made, the credit paper: All lists the last opened first.
+  const mindId = await window.evaluate(
+    async () =>
+      (await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.getExamples())
+        .mindId,
+  );
+  const row = mindId ? allItemByKey(window, `mind:${mindId}`) : exampleRow(window).first();
+  await pointAndClick(window, row.getByTestId("all-open"));
   await expect(frontMind(window)).toBeVisible();
 }
 
@@ -4839,9 +4829,9 @@ export async function menuCommands(menu: Locator): Promise<string[]> {
   );
 }
 
-/** Clicks the empty top padding of the sidebar's tree, so the focus isn't in text and ⌘Z goes to the app's changes. */
+/** Clicks the empty top padding of the sidebar's rows, so the focus isn't in text and ⌘Z goes to the app's changes. */
 export async function leaveText(window: Page): Promise<void> {
-  const box = await window.getByTestId("sidebar-tree").boundingBox();
+  const box = await window.getByTestId("sidebar-rows").boundingBox();
   if (!box) throw new Error("The sidebar isn't showing.");
   // The top padding: the foot moves as the footer's lines come and go, and a click meant to
   // leave the text must never land on a row or the undo line.

@@ -20,6 +20,7 @@ import {
   expectReadyDocuments,
   exportFromMenu,
   frontMind,
+  frontMindName,
   importWordFromMenu,
   interceptOpenDialog,
   launchApp,
@@ -718,9 +719,7 @@ test("Check popover single-line heading, single header Check button, applied Und
     const dupDialog = await importWordFromMenu(window);
     await dupDialog.getByTestId("word-import-confirm").click();
     await expect(dupDialog).toBeHidden();
-    await expect(
-      window.getByTestId("mind-row").filter({ hasText: "October ferry brief 2" }),
-    ).toBeVisible({ timeout: 15_000 });
+    await expect(frontMindName(window)).toHaveText("October ferry brief 2", { timeout: 15_000 });
     await expect(frontMind(window).getByTestId("mind-editor")).toBeFocused();
     await shot(window, "word-import-duplicate-en-light-1300");
   } finally {

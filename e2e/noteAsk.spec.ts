@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
-import { openFromAllByKey } from "./all";
+import { expectDocumentCount, openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   catchCopies,
@@ -492,7 +492,7 @@ test("with only built-in examples, the sidebar count is 0 and the AI receives ex
       });
       await openFromAllByKey(window, `mind:${mindId}`);
       await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
-      await expect(window.getByTestId("library-row-count")).toHaveText("0");
+      await expectDocumentCount(window, 0);
       const group = window.locator('[data-testid="tab-group"][data-focused]');
       await nextRun("examples-check");
       await pointAndClick(window, group.getByTestId("note-ask-input"));

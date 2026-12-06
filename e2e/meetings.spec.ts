@@ -7,6 +7,7 @@ import type { CoreBridge } from "../src/core/api";
 import { readVtt } from "../src/core/documents/formats/vtt";
 import type { FakeCapture } from "../src/core/meetings/fakeCapture";
 import type { TestHooks } from "../src/shared/testHooks";
+import { documentsInAll, expectDocumentStatus, openAll } from "./all";
 import {
   askInAssistant,
   boxBottom,
@@ -204,8 +205,7 @@ test("a meeting records from the + menu, after one sheet the first time, turning
     if (!hooks) throw new Error("Test hooks are off.");
     await hooks.addPaths([path]);
   }, file);
-  const agenda = window.getByTestId("document-list-item").filter({ hasText: "Agenda" });
-  await expect(agenda).toHaveAttribute("data-status", "queued");
+  await expectDocumentStatus(window, "Agenda", "queued");
   await expect(window.getByTestId("reading-paused")).toBeVisible();
 
   // ⌘⇧P (Ctrl+Shift+P) is the "Pause recording" command, bound in the window's one keymap:
@@ -257,9 +257,7 @@ test("a meeting records from the + menu, after one sheet the first time, turning
   const audio = details.getByTestId("meeting-audio");
   await expect(audio).toContainText(/^Recorded 0:\d\d · Audio kept until /);
   // Stopped, the Document is read.
-  await expect(
-    window.getByTestId("document-list-item").filter({ hasText: "Agenda" }),
-  ).toHaveAttribute("data-status", "ready");
+  await expectDocumentStatus(window, "Agenda", "ready");
   await shot(window, "meeting-stopped-en");
 
   // It can't be undone, so the line asks first; Esc keeps it, and only the question closes.
@@ -1492,11 +1490,9 @@ test("a stopped Transcript has no row of its own: from its Note, Get info names 
     /vtt|Documents › IncarnaMind|Change folder/i,
   );
 
-  // The Library has no row for it: the meeting is its Note, where its Transcript is reached.
-  await pointAndClick(window, window.getByTestId("sidebar-all"));
-  const library = window.getByTestId("library");
-  await expect(library).toBeVisible();
-  await expect(library.getByTestId("library-document")).toHaveCount(0);
+  // All has no Document for it: the meeting is its Note, where its Transcript is reached.
+  await openAll(window);
+  await expect(documentsInAll(window)).toHaveCount(0);
   await pointAndClick(window, window.getByTestId("mind-tab").first());
   // It opens over its Note, in its own tab, with no file of the User's to act on: its file is
   // IncarnaMind's.

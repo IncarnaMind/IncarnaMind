@@ -1,4 +1,4 @@
-import type { LibraryGroup } from "../../../../core/api";
+import type { Folder, LibraryGroup } from "../../../../core/api";
 import type { Language } from "../../../../core/language";
 import type { MessageKey, MessageParams } from "../../../../shared/i18n";
 import type { AllItem, AllKind } from "../../allItems";
@@ -16,6 +16,13 @@ export function kindWords(kind: AllKind, madeByAi: boolean, t: Say): string {
   if (madeByAi && kind === "pptx") return t("all.kind.deck");
   if (madeByAi && kind === "xlsx") return t("all.kind.workbook");
   return t(KIND_LABELS[kind]);
+}
+
+/** The rename field's name: a Document has a name, a Note or page a title. */
+export function renameLabel(item: AllItem, name: string, t: Say): string {
+  return item.ref.kind === "document"
+    ? t("documents.renameLabel", { name })
+    : t("mind.renameLabel", { title: name });
 }
 
 /** A meeting's length: "42 min", or "under a minute". */
@@ -55,6 +62,34 @@ export function folderWords(
   const group = folderId === null ? undefined : groups.find((each) => each.id === folderId);
   if (!group) return t("library.unsorted");
   return group.boundFolderId ? t("all.linked", { folder: group.name }) : group.name;
+}
+
+/**
+ * Where an item is, as All's list says it: its Folder, and for a file in a Linked folder's
+ * subfolder, the way down to it: "Interviews · linked › 2025 Spring".
+ */
+export function placeWords(
+  item: { folderId: string | null; placeId: string | null },
+  groups: readonly Pick<LibraryGroup, "id" | "name" | "boundFolderId">[],
+  disk: ReadonlyMap<string, Pick<Folder, "id" | "name" | "parentId">>,
+  t: Say,
+): string {
+  const group =
+    item.folderId === null ? undefined : groups.find((each) => each.id === item.folderId);
+  const place = item.placeId === null ? undefined : disk.get(item.placeId);
+  const stop = group ? group.boundFolderId : null;
+  if (!place || (group && stop === null)) return folderWords(item.folderId, groups, t);
+  const names: string[] = [];
+  let at: typeof place | undefined = place;
+  let root = place;
+  while (at && at.id !== stop) {
+    root = at;
+    if (at.parentId === null) break;
+    names.unshift(at.name);
+    at = disk.get(at.parentId);
+  }
+  const head = t("all.linked", { folder: group ? group.name : root.name });
+  return [head, ...names].join(" › ");
 }
 
 export type CheckWords = { tone: "checked" | "look" | "none"; text: string };

@@ -1,4 +1,5 @@
 import type { AllRef } from "./allItems";
+import { useComposer } from "./composer";
 import { useAppStore } from "./store";
 
 /**
@@ -11,6 +12,8 @@ export function openItem(ref: AllRef): void {
     store.openMind(ref.id);
     return;
   }
+  // Opened directly, not from a Citation, so the composer no longer searches the Citation's scope.
+  useComposer.setState({ citedSource: null });
   const item =
     ref.kind === "document"
       ? ({ kind: "document", documentId: ref.id } as const)

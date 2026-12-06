@@ -4,6 +4,14 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
+  allItem,
+  allItemByKey,
+  fromAllItemMenu,
+  fromFolderMenu,
+  openAll,
+  openFolderInAll,
+} from "./all";
+import {
   addDocuments,
   askInAssistant,
   assistantAnswers,
@@ -19,7 +27,6 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   tabMenu,
 } from "./app";
 
@@ -237,28 +244,24 @@ for (const language of ["en", "zh-CN"] as const) {
     const { app, window } = await start(1600, 900, language, [cedarFinal, cedarNotes]);
     try {
       await writeMind(window, "Tide notes", "Check the Cedar evidence before asking again.");
-      await pointAndClick(window, window.getByTestId("sidebar-all"));
-      const library = window.getByTestId("library");
-      const finalRow = library.getByTestId("library-document").filter({ hasText: "Cedar final" });
-      const notesRow = library.getByTestId("library-document").filter({ hasText: "Cedar notes" });
-      await pointAndClick(window, finalRow.locator("[data-row-main]"), {
+      await openAll(window);
+      const finalRow = allItem(window, "Cedar final");
+      const notesRow = allItem(window, "Cedar notes");
+      await pointAndClick(window, finalRow.getByTestId("all-open"), {
         modifiers: ["ControlOrMeta"],
       });
-      await pointAndClick(window, notesRow.locator("[data-row-main]"), {
+      await pointAndClick(window, notesRow.getByTestId("all-open"), {
         modifiers: ["ControlOrMeta"],
       });
-      await expect(library.getByTestId("library-selection")).toBeVisible();
+      await expect(window.getByTestId("all-selection")).toBeVisible();
       const expectedIds = [
-        await finalRow.getAttribute("data-document-id"),
-        await notesRow.getAttribute("data-document-id"),
+        await finalRow.getAttribute("data-item"),
+        await notesRow.getAttribute("data-item"),
       ]
-        .filter((id): id is string => id !== null)
+        .flatMap((key) => (key?.startsWith("document:") ? [key.slice("document:".length)] : []))
         .sort();
       expect(expectedIds).toHaveLength(2);
-      await pointAndClick(
-        window,
-        library.getByTestId("library-selection").locator('[data-command="document.ask"]'),
-      );
+      await fromAllItemMenu(window, notesRow, "document.ask");
       const composer = window.getByTestId("composer");
       await expect.poll(() => itemsInScope(composer)).toBe(2);
       const restricted = { folderIds: [], tagIds: [], documentIds: expectedIds };
@@ -306,7 +309,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await pointAndClick(window, window.getByTestId("sidebar-all"));
       await pointAndClick(
         window,
-        library.locator(`[data-document-id="${citedId}"] [data-row-main]`),
+        allItemByKey(window, `document:${citedId}`).getByTestId("all-open"),
       );
       await expect(window.getByTestId("viewer")).toBeVisible();
       await expect(composer.getByTestId("composer-scope-all")).toHaveText(
@@ -406,9 +409,8 @@ for (const language of ["en", "zh-CN"] as const) {
         await bridge.assignDocumentGroup(document.id, folder.id);
         return folder.id;
       });
-      const folder = sidebarFolder(window, "Cedar review");
-      await folder.getByTestId("folder-row").click({ button: "right" });
-      await folder.getByTestId("folder.newMind").click();
+      await openFolderInAll(window, "Cedar review");
+      await fromFolderMenu(window, "folder.newMind");
       const composer = window.getByTestId("composer");
       const chips = composer.getByTestId("scope-chip");
       await expect(chips).toHaveAttribute("data-id", folderId);
@@ -435,9 +437,8 @@ for (const language of ["en", "zh-CN"] as const) {
         return folder.id;
       });
       expect(emptyFolderId).not.toBe("");
-      const emptyFolder = sidebarFolder(window, "Empty review");
-      await emptyFolder.getByTestId("folder-row").click({ button: "right" });
-      await emptyFolder.getByTestId("folder.newMind").click();
+      await openFolderInAll(window, "Empty review");
+      await fromFolderMenu(window, "folder.newMind");
       await expect(composer.getByTestId("composer-scope-all")).toHaveText(
         language === "en" ? "All Documents" : "全部文档",
       );

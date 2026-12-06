@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { formatShortDate } from "../src/shared/dates";
+import { documentInAll, openAll } from "./all";
 import {
   addDocuments,
   capture,
@@ -196,11 +197,9 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.keyboard.press("Escape");
       await capture(window, `after-source-${language}-1440`);
 
-      // The Library row carries "Your note", and the snapshot has the Mind's words.
-      await pointAndClick(window, window.getByTestId("sidebar-all"));
-      const library = window.getByTestId("library");
-      await expect(library).toBeVisible();
-      const row = library.getByTestId("library-document").filter({ hasText: "Field visit" });
+      // Its item in All carries "Your note", and the snapshot has the Mind's words.
+      const library = await openAll(window);
+      const row = documentInAll(window, "Field visit");
       await expect(row.getByTestId("document-your-note")).toHaveText(words.yourNote);
       await capture(window, `library-${language}-1440`);
       await window.keyboard.press("ControlOrMeta+w");

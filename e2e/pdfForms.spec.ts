@@ -4,6 +4,7 @@ import { expect, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import { buildPdf, pdfAppearance } from "../tests/helpers/pdf";
 import { inspectionPage, inspectionPdf } from "../tests/helpers/pdfForms";
+import { documentsInAll, expectDocumentStatus, openAll } from "./all";
 import {
   coreOf,
   createDataFolder,
@@ -31,8 +32,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await dismissChatSetup(window);
       await setLanguage(window, language);
       await window.getByTestId("add-documents-input").setInputFiles(path);
-      const item = window.getByTestId("document-list-item");
-      await expect(item).toHaveAttribute("data-status", "ready");
+      await expectDocumentStatus(window);
       const bridge = await coreOf(window);
       const [document] = await bridge.evaluate((core) => core.listDocuments());
       if (!document) throw new Error("The PDF was not added.");
@@ -115,28 +115,16 @@ for (const language of ["en", "zh-CN"] as const) {
       await dismissChatSetup(window);
       await setLanguage(window, language);
       await window.getByTestId("add-documents-input").setInputFiles(path);
-      const item = window.getByTestId("document-list-item");
+      // All marks it as not read; opening it says why, and offers the way to a readable copy.
+      await openAll(window);
+      const item = documentsInAll(window);
       await expect(item).toHaveAttribute("data-status", "failed");
-      await pointAndClick(window, window.getByTestId("sidebar-all"));
-      await expect(window.getByTestId("library-fix-reason")).toContainText(
-        language === "zh-CN" ? "有些表单字段未能读取" : "Some form fields couldn’t be read",
-      );
-      await expect(window.getByTestId("library-fix-reason")).toContainText(
-        language === "zh-CN" ? "再添加该副本" : "then add that copy",
-      );
-      await expect(window.getByTestId("library-fix-open")).toBeVisible();
-      const libraryPrint = window.getByTestId("library-fix-print");
-      await expect(libraryPrint).toHaveText(
-        language === "zh-CN" ? "打开以打印为 PDF…" : "Open to print to PDF…",
-      );
-      await interceptOpenPath(app);
-      await pointAndClick(window, libraryPrint);
-      await expect.poll(() => pathsOpened(app)).toEqual([await realpath(path)]);
+      await expect(item.getByTestId("document-status")).toBeVisible();
       if (process.env.INCARNAMIND_SCREENSHOTS)
         await window.screenshot({
           path: join(process.env.INCARNAMIND_SCREENSHOTS, `pdf-forms-partial-${language}.png`),
         });
-      await pointAndClick(window, item.getByTestId("open-document"));
+      await pointAndClick(window, item.getByTestId("all-open"));
       const warning = window.getByTestId("viewer").getByTestId("forms-unread");
       await expect(warning).toContainText(
         language === "zh-CN"
@@ -147,9 +135,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(print).toHaveText(
         language === "zh-CN" ? "打开以打印为 PDF…" : "Open to print to PDF…",
       );
-      await app.evaluate(() => {
-        (globalThis as { pathsOpened?: string[] }).pathsOpened?.splice(0);
-      });
+      await interceptOpenPath(app);
       await pointAndClick(window, print);
       await expect.poll(() => pathsOpened(app)).toEqual([await realpath(path)]);
       if (process.env.INCARNAMIND_SCREENSHOTS)

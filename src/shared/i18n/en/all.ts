@@ -10,7 +10,7 @@ export const messages = {
   "all.column.name": "Name",
   "all.column.opened": "Last opened",
   "all.deleted": "Recently deleted · {count}",
-  "all.empty": "Nothing here yet. Add files, or write a note.",
+  "all.empty": "Nothing here yet",
   "all.filter.ai": "Made by AI",
   "all.filter.all": "All",
   "all.filter.documents": "Documents",

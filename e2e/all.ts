@@ -11,7 +11,15 @@ export const allPage = (window: Page): Locator => window.getByTestId("all-page")
 /** Opens All from the sidebar's row, or shows it where it is open. */
 export async function openAll(window: Page): Promise<Locator> {
   const page = allPage(window);
-  if (!(await page.isVisible())) await window.getByTestId("sidebar-all").click();
+  if (await page.isVisible()) return page;
+  const row = window.getByTestId("sidebar-all");
+  // The quiet first open hides the sidebar: show it, as the User would to reach All.
+  const hidden = window.locator('[data-testid="sidebar-panel"][data-hidden="true"]');
+  if ((await hidden.count()) > 0) {
+    await window.getByTestId("sidebar-toggle").click();
+    await expect(hidden).toHaveCount(0);
+  }
+  await row.click();
   await expect(page).toBeVisible();
   return page;
 }
@@ -62,24 +70,42 @@ export async function fromAllItemMenu(window: Page, item: Locator, command: stri
   await menu.getByTestId(command).click();
 }
 
-/** Shows All filtered to one Folder, by its name, from Filter and sort. */
+/** A Folder's row in the sidebar's Folders, by its name: an own Folder or a Linked folder. */
+export const sidebarFolder = (window: Page, name: string | RegExp): Locator =>
+  window.getByTestId("sidebar-folder").filter({
+    has: window
+      .getByTestId("sidebar-folder-open")
+      .getByText(name, { exact: typeof name === "string" }),
+  });
+
+/**
+ * Shows All filtered to one Folder or Linked folder, by its name, and returns its line: from its
+ * row in the sidebar's Folders, or, for a Folder inside another, from Filter and sort.
+ */
 export async function openFolderInAll(window: Page, name: string): Promise<Locator> {
   await openAll(window);
+  const shown = window.locator('[data-testid="all-folder-line"], [data-testid="all-linked-line"]');
+  const row = sidebarFolder(window, name);
+  if ((await row.count()) > 0) {
+    await row.getByTestId("sidebar-folder-open").click();
+    await expect(shown).toContainText(name);
+    return shown;
+  }
+  if (await shown.isVisible()) await shown.getByTestId("all-folder-clear").click();
   await window.getByTestId("all-filter-button").click();
   const menu = window.getByTestId("all-filter-menu");
   await expect(menu).toBeVisible();
   await menu.getByTestId("all-filter-folder").filter({ hasText: name }).first().click();
   await window.keyboard.press("Escape");
-  const line = window.getByTestId("all-folder-line");
-  await expect(line).toContainText(name);
-  return line;
+  await expect(shown).toContainText(name);
+  return shown;
 }
 
 /** Runs a command from the ⋯ of the Folder All is filtered to. */
 export async function fromFolderMenu(window: Page, command: string): Promise<void> {
   const line = window.getByTestId("all-folder-line");
   await line.getByTestId("folder-menu").click();
-  await window.getByTestId("folder-actions").getByTestId(command).click();
+  await window.getByTestId("folder-actions").filter({ visible: true }).getByTestId(command).click();
 }
 
 /** Searches All by name, from its Search; `""` clears it. */
@@ -102,6 +128,10 @@ export async function showAllAs(window: Page, shown: "grid" | "list"): Promise<v
 export async function openFromAllByKey(window: Page, key: string): Promise<void> {
   await openAll(window);
   const item = allItemByKey(window, key);
+  const line = window.locator('[data-testid="all-folder-line"], [data-testid="all-linked-line"]');
+  if ((await item.count()) === 0 && (await line.isVisible())) {
+    await line.getByTestId("all-folder-clear").click();
+  }
   await expect(item).toBeVisible();
   await item.getByTestId("all-open").click();
 }
@@ -131,4 +161,139 @@ export async function expectNoteCount(window: Page, count: number): Promise<void
       ),
     )
     .toBe(count);
+}
+
+const DOCUMENT_ITEMS =
+  '[data-testid="all-card"][data-item^="document:"], [data-testid="all-row"][data-item^="document:"]';
+
+/** The Documents All shows now, once All is in front; each item's `data-status` is its reading. */
+export const documentsInAll = (window: Page): Locator => allPage(window).locator(DOCUMENT_ITEMS);
+
+/** A Document in All by a part of its name, once All is in front. */
+export const documentInAll = (window: Page, name: string | RegExp): Locator =>
+  documentsInAll(window).filter({ has: window.getByTestId("all-open").getByText(name) });
+
+/** Opens a Document from All by a part of its name, as a click on it does: in its tab. */
+export async function openDocumentFromAll(window: Page, name: string | RegExp): Promise<void> {
+  await openAll(window);
+  const item = documentInAll(window, name).first();
+  await expect(item).toBeVisible();
+  await item.getByTestId("all-open").click();
+}
+
+/** Opens the check of a file the AI handed in, from its Check chip on the file's item in All. */
+export async function openHandedCheck(window: Page, name: string | RegExp): Promise<void> {
+  await openAll(window);
+  await documentInAll(window, name).first().getByTestId("all-check").click();
+}
+
+interface DocumentRead {
+  name: string;
+  title?: string | null;
+  status: string;
+  tagging?: string | null;
+  notCited?: boolean;
+  fileStatus?: string | null;
+  meetingMindId?: string | null;
+}
+
+async function listedDocuments(window: Page): Promise<DocumentRead[]> {
+  const documents = await window.evaluate(() =>
+    (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments(),
+  );
+  // A meeting's Transcript is its Note's, never an item of its own (#2528).
+  return documents.filter((each) => (each.meetingMindId ?? null) === null);
+}
+
+async function expectEachDocument(
+  window: Page,
+  name: string | undefined,
+  holds: (document: DocumentRead) => boolean,
+  options: { timeout?: number },
+): Promise<void> {
+  await expect
+    .poll(async () => {
+      const found = (await listedDocuments(window)).filter(
+        (each) => name === undefined || `${each.name} ${each.title ?? ""}`.includes(name),
+      );
+      return found.length > 0 && found.every(holds);
+    }, options)
+    .toBe(true);
+}
+
+/**
+ * Waits, without changing what the window shows, until each Document whose name or title holds
+ * `name` (every Document, with none) has this reading status, and there is at least one.
+ */
+export async function expectDocumentStatus(
+  window: Page,
+  name?: string,
+  status = "ready",
+  options: { timeout?: number } = {},
+): Promise<void> {
+  await expectEachDocument(window, name, (each) => each.status === status, options);
+}
+
+/** Waits, without changing what the window shows, until a Document whose name or title holds `name` is added. */
+export async function expectDocumentAdded(
+  window: Page,
+  name: string,
+  options: { timeout?: number } = {},
+): Promise<void> {
+  await expectEachDocument(window, name, () => true, options);
+}
+
+/** As `expectDocumentStatus`, for where its file is (`available`, `missing`…). */
+export async function expectDocumentFileStatus(
+  window: Page,
+  name: string,
+  fileStatus: string,
+  options: { timeout?: number } = {},
+): Promise<void> {
+  await expectEachDocument(window, name, (each) => each.fileStatus === fileStatus, options);
+}
+
+/** As `expectDocumentStatus`, for where the Documents' tagging is (`tagged`, `failed`…). */
+export async function expectDocumentTagging(
+  window: Page,
+  name: string,
+  tagging: string,
+  options: { timeout?: number } = {},
+): Promise<void> {
+  await expectEachDocument(window, name, (each) => each.tagging === tagging, options);
+}
+
+/** Waits, without changing what the window shows, until the Documents named so are left out of Citations. */
+export async function expectNotCited(window: Page, name: string): Promise<void> {
+  await expectEachDocument(window, name, (each) => each.notCited === true, {});
+}
+
+/** Waits, without changing what the window shows, until no Document's name or title holds `name`. */
+export async function expectNoDocument(window: Page, name: string): Promise<void> {
+  await expect
+    .poll(async () =>
+      (await listedDocuments(window)).some((each) =>
+        `${each.name} ${each.title ?? ""}`.includes(name),
+      ),
+    )
+    .toBe(false);
+}
+
+/** Waits, without changing what the window shows, until the app lists this many Documents. */
+export async function expectDocumentCount(
+  window: Page,
+  count: number,
+  options: { timeout?: number } = {},
+): Promise<void> {
+  await expect.poll(async () => (await listedDocuments(window)).length, options).toBe(count);
+}
+
+/** Opens Recently deleted at All's foot, unfolded; returns its section. */
+export async function openRecentlyDeleted(window: Page): Promise<Locator> {
+  await openAll(window);
+  const heading = window.getByTestId("deleted-heading");
+  await expect(heading).toBeVisible();
+  if ((await heading.getAttribute("aria-expanded")) !== "true") await heading.click();
+  await expect(heading).toHaveAttribute("aria-expanded", "true");
+  return window.getByTestId("recently-deleted");
 }

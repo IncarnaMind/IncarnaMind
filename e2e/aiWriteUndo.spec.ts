@@ -8,6 +8,7 @@ import type { CitationAttributes, CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { translate } from "../src/shared/i18n";
 import { paragraphStart } from "../src/shared/sentenceChanges";
+import { allItemByKey, fromAllItemMenu, openAll } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
@@ -25,7 +26,6 @@ import {
   openPageMenu,
   paletteOffers,
   pointAndClick,
-  pointAt,
   removeDataFolder,
   secondWindow,
   setLanguage,
@@ -107,10 +107,8 @@ async function acceptCheckpointsOf(window: Page, mindId: string): Promise<number
 }
 
 async function openHistoryFor(window: Page, mindId: string) {
-  const row = window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first();
-  await pointAt(window, row);
-  await pointAndClick(window, row.getByTestId("mind-menu"));
-  await pointAndClick(window, row.getByTestId("mind-actions").getByTestId("mind.history"));
+  await openAll(window);
+  await fromAllItemMenu(window, allItemByKey(window, `mind:${mindId}`), "mind.history");
   const history = window.getByTestId("history");
   await expect(history).toBeVisible();
   return history;

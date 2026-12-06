@@ -1,32 +1,26 @@
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge, LinkedFolder } from "../src/core/api";
 import { offeredSettingsPages } from "../src/renderer/src/settingsPages";
+import { expectDocumentTagging, openAll, sidebarFolder } from "./all";
 import {
-  addDocuments,
-  confirmLink,
   useLocalChatModel as connectLocalChatModel,
   coreOf,
   createDataFolder,
   dismissChatSetup,
   launchApp,
-  linkedFolderRow,
   nameMind,
   newMind,
-  openLinkedFolderMenu,
-  previewLink,
   removeDataFolder,
   showSourceLocations,
   taggingWaitsForAModel,
-  turnOnEmbeddings,
 } from "./app";
 
 /*
  * The app's chrome lines up (DESIGN.md, Layout): every sidebar row puts its
- * icon at x 16 and its text at x 40, a Folder's children are one 24px step
- * deeper, section labels share the icon column, and every pane header is
- * 44px. Set INCARNAMIND_SCREENSHOTS to a folder to also save screenshots of
+ * icon at x 16 and its text at x 40, section labels share the icon column,
+ * and every pane header is 44px. Set INCARNAMIND_SCREENSHOTS to a folder to also save screenshots of
  * the sidebar, first run and each Settings page there.
  */
 
@@ -72,62 +66,6 @@ async function boxOf(locator: Locator) {
 }
 
 /**
- * Each row's icon before its text (null when it has none, as a Note's or a
- * Document's row), its text, from the sidebar's left edge, its depth, and
- * whether it ends with a Document's page mark: all read at one moment, as
- * rows come in while a folder is indexed, and a row read a piece at a time
- * could be another row by its next piece.
- */
-async function rowEdges(sidebar: Locator, rows: Locator) {
-  const left = (await boxOf(sidebar)).x;
-  return rows.evaluateAll(
-    (elements, from) =>
-      elements.map((row) => {
-        const text = row.querySelector('[data-testid="row-text"]');
-        const range = document.createRange();
-        if (text) range.selectNodeContents(text);
-        const first = text ? range.getClientRects()[0] : undefined;
-        if (!first) throw new Error("A row has no text.");
-        // The row's own line: a Folder's row holds its children's rows below it.
-        const onLine = (element: Element) => {
-          const box = element.getBoundingClientRect();
-          return box.bottom > first.top && box.top < first.bottom;
-        };
-        const icon = [...row.querySelectorAll("svg")].find(
-          (each) => onLine(each) && each.getBoundingClientRect().right <= first.left,
-        );
-        const mark = [...row.querySelectorAll('[data-testid="row-file-mark"]')].find(onLine);
-        return {
-          icon: icon ? icon.getBoundingClientRect().x - from : null,
-          text: first.left - from,
-          depth: Number(row.getAttribute("data-depth") ?? "0"),
-          kind: row.getAttribute("data-testid") ?? "",
-          fileMark: mark ? mark.getBoundingClientRect().left - first.left : null,
-        };
-      }),
-    left,
-  );
-}
-
-/**
- * A Folder's row puts its icon at x 16 and its text at x 40; a Note's or a Document's row is its
- * name alone, at x 16, so one in a Folder sits under the Folder's name (#3766). Each level is
- * 24px deeper. A Document's row ends with its page mark, after its name.
- */
-function expectEdges(edge: Awaited<ReturnType<typeof rowEdges>>[number]): void {
-  const indent = edge.depth * 24;
-  if (edge.kind === "mind-list-item" || edge.kind === "document-list-item") {
-    expect(edge.icon, edge.kind).toBeNull();
-    expect(edge.text).toBeCloseTo(16 + indent, 0);
-  } else {
-    expect(edge.icon, edge.kind).toBeCloseTo(16 + indent, 0);
-    expect(edge.text).toBeCloseTo(40 + indent, 0);
-  }
-  if (edge.kind === "document-list-item") expect(edge.fileMark).toBeGreaterThan(0);
-  else expect(edge.fileMark, edge.kind).toBeNull();
-}
-
-/**
  * Links a folder through the core's bridge, as "Add folder…" does once the User picked it, its
  * filing as one Folder turned off (#3613): its row stays a Linked folder's, its files loose.
  */
@@ -147,64 +85,8 @@ async function writeTree(root: string, files: string[]): Promise<void> {
   }
 }
 
-/** Long enough for a few dozen Passages, so "Embedding…" stays on screen for a moment. */
-const LONG_TEXT = Array.from(
-  { length: 4000 },
-  (_, index) => `Line ${index}: test loss falls as a power law in model size and data.`,
-).join("\n");
-
-/** The sidebar's Folder, group and Document rows. */
-const treeRows = (window: Page) =>
-  window
-    .getByTestId("sidebar-tree")
-    .locator(
-      '[data-testid="folder-item"], [data-testid="other-documents"], [data-testid="document-list-item"]',
-    );
-
-/**
- * Every Folder, group and Document row is 28px, on the edges `expectEdges`
- * says, and keeps its name, its status
- * at the end and a Linked folder's bar on its one line. Returns how many rows.
- * Each row is read with its parts in one pass, as `rowEdges` reads its edges:
- * while a folder is indexed, a status or bar found first could be gone by the
- * time it was measured.
- */
-async function expectRowsAligned(window: Page): Promise<number> {
-  const rows = treeRows(window);
-  for (const edge of await rowEdges(window.getByTestId("sidebar"), rows)) expectEdges(edge);
-  const measured = await rows.evaluateAll((elements) =>
-    elements.map((row) => {
-      const box = row.getBoundingClientRect();
-      const text = row.querySelector('[data-testid="row-text"]');
-      if (!text) throw new Error("A row has no text.");
-      const ends = row.querySelectorAll(
-        ':scope > button [data-testid$="-status"], :scope > div [data-testid$="-status"], [data-testid="folder-progress"]',
-      );
-      return {
-        top: box.top,
-        height: box.height,
-        textHeight: text.getBoundingClientRect().height,
-        ends: [...ends].map((end) => {
-          const part = end.getBoundingClientRect();
-          return { top: part.top, bottom: part.bottom };
-        }),
-      };
-    }),
-  );
-  for (const row of measured) {
-    expect(row.height).toBeCloseTo(28, 0);
-    // One line of text, never wrapped.
-    expect(row.textHeight).toBeLessThanOrEqual(20.5);
-    for (const part of row.ends) {
-      expect(part.top).toBeGreaterThanOrEqual(row.top - 0.5);
-      expect(part.bottom).toBeLessThanOrEqual(row.top + row.height + 0.5);
-    }
-  }
-  return measured.length;
-}
-
-test("sidebar rows share one text edge, in Not in a Folder and in the Linked folders filed as no Folder, and pane headers are 44px", async () => {
-  // Two Linked folders, one with a folder inside, and a file added on its own.
+test("sidebar rows share one text edge, Home, Search, All, each Folder, New Folder and Settings, and pane headers are 44px", async () => {
+  // An own Folder, a Linked folder's Folder and a Linked folder filed as none (#4169).
   const papersPath = join(sources, "Papers");
   const reportsPath = join(sources, "Reports");
   await writeTree(papersPath, [
@@ -212,82 +94,44 @@ test("sidebar rows share one text edge, in Not in a Folder and in the Linked fol
     "2026/Attention Is All You Need.txt",
   ]);
   await writeTree(reportsPath, ["Quarterly report.txt"]);
-  await writeTree(sources, ["Supervisor meeting notes.txt"]);
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
-  // On, so a Document shows its embedding progress (they are off by default).
-  await turnOnEmbeddings(window);
-
-  for (const title of [
-    "Methods: evaluation design",
-    "Literature review, chapter 2",
-    "Reading notes: LM scaling",
-  ]) {
-    await newMind(window);
-    await nameMind(window, title);
-    await expect(window.getByTestId("mind-list-item").first()).toHaveText(title);
-  }
-  await addDocuments(window, [join(sources, "Supervisor meeting notes.txt")]);
-  await linkFolder(window, papersPath);
-  const reports = await linkFolder(window, reportsPath);
-  const tree = window.getByTestId("sidebar-tree");
-  const folderRow = (folderId: string) =>
-    tree.locator(`[data-folder-id="${folderId}"][data-testid="folder-item"]`);
-  const documents = window.getByTestId("document-list-item");
+  await newMind(window);
+  await nameMind(window, "Reading notes: LM scaling");
+  await (await coreOf(window)).evaluate(async (core, path) => {
+    await core.createLibraryGroup({ name: "Thesis", description: "" });
+    await core.addLinkedFolder(path);
+  }, papersPath);
+  await linkFolder(window, reportsPath);
+  await showSourceLocations(window);
 
   const sidebar = window.getByTestId("sidebar");
-  // Not in a Folder: the Minds, then the Documents, their names at x 16, each Document's with its
-  // page mark.
-  const projectRows = window
-    .getByTestId("not-in-a-folder")
-    .locator('[data-testid="mind-list-item"], [data-testid="document-list-item"]');
-  await expect(projectRows).toHaveCount(3 + 4);
-  const projectEdges = await rowEdges(sidebar, projectRows);
-  expect(projectEdges.map((edge) => edge.kind)).toEqual([
-    ...Array<string>(3).fill("mind-list-item"),
-    ...Array<string>(4).fill("document-list-item"),
-  ]);
-  for (const edge of projectEdges) {
-    expect(edge.depth).toBe(0);
-    expectEdges(edge);
-  }
-  for (const row of await projectRows.all()) {
+  const sidebarLeft = (await boxOf(sidebar)).x;
+  const folderRows = window.getByTestId("sidebar-folder");
+  await expect(folderRows).toHaveCount(3);
+  const rows = [
+    window.getByTestId("sidebar-home"),
+    window.getByTestId("sidebar-search"),
+    window.getByTestId("sidebar-all"),
+    ...(await folderRows.getByTestId("sidebar-folder-open").all()),
+    window.getByTestId("sidebar-folder-new"),
+    window.getByTestId("sidebar-footer").getByRole("button", { name: "Settings" }),
+  ];
+  for (const row of rows) {
+    expect((await boxOf(row.locator("svg").first())).x - sidebarLeft).toBeCloseTo(16, 0);
+    expect((await textLeft(row.locator("span").first())) - sidebarLeft).toBeCloseTo(40, 0);
     expect((await boxOf(row)).height).toBeCloseTo(28, 0);
   }
-
-  // The Linked folders filed as no Folder: a row each in Folders, which doesn't unfold, at x 16 / 40.
-  await showSourceLocations(window);
-  const linked = window.getByTestId("linked-folder-rows");
-  const rows = linked.getByTestId("folder-item");
-  await expect(rows).toHaveCount(2);
-  await expect(linked.getByTestId("document-list-item")).toHaveCount(0);
-  for (const edge of await rowEdges(sidebar, rows)) {
-    expect(edge.depth).toBe(0);
-    expect(edge.icon).toBeCloseTo(16, 0);
-    expect(edge.text).toBeCloseTo(40, 0);
-  }
-
-  // "Library", Settings and the Documents label share the columns (no Folder here).
-  const sidebarLeft = (await boxOf(sidebar)).x;
-  const allDocuments = window.getByTestId("sidebar-all");
-  expect((await boxOf(allDocuments.locator("svg"))).x - sidebarLeft).toBeCloseTo(16, 0);
-  expect((await textLeft(allDocuments.locator("span").first())) - sidebarLeft).toBeCloseTo(40, 0);
-  const settings = window.getByTestId("sidebar-footer").getByRole("button", { name: "Settings" });
-  expect((await boxOf(settings.locator("svg"))).x - sidebarLeft).toBeCloseTo(16, 0);
-  expect((await textLeft(settings.locator("span"))) - sidebarLeft).toBeCloseTo(40, 0);
-  for (const heading of ["not-in-a-folder-title", "folders-section-heading"]) {
-    expect((await textLeft(window.getByTestId(heading))) - sidebarLeft).toBeCloseTo(16, 0);
+  // Section labels share the icon column.
+  for (const section of ["sidebar-folders", "sidebar-conversations"]) {
+    const heading = window.getByTestId(section).getByRole("heading");
+    expect((await textLeft(heading)) - sidebarLeft).toBeCloseTo(16, 0);
   }
   // The header starts the window's title bar: macOS's traffic lights there (e2e/titleBar.spec.ts),
   // or else the app's mark, on the icon column.
   const header = window.getByTestId("sidebar-header");
   if (process.platform !== "darwin") {
     expect((await boxOf(header.getByTestId("app-mark"))).x - sidebarLeft).toBeCloseTo(16, 0);
-  }
-
-  // Rows are 28px.
-  for (const row of [allDocuments, ...(await rows.all())]) {
-    expect((await boxOf(row)).height).toBeCloseTo(28, 0);
   }
 
   // The sidebar's header is 44px; the card's band of tabs is 36px, 8px down, so its bottom
@@ -302,133 +146,19 @@ test("sidebar rows share one text edge, in Not in a Folder and in the Linked fol
     mindHeader.locator('[role="tab"][aria-selected="true"]').getByTestId("tab-title"),
   ).toHaveText("Reading notes: LM scaling");
 
-  const reportsRow = folderRow(reports.folderId);
-
-  // A processing Document shows its progress at the row's end, on one line.
-  await writeFile(join(sources, "Scaling Laws for Neural Language Models.txt"), LONG_TEXT);
-  await window
-    .getByTestId("add-documents-input")
-    .setInputFiles([join(sources, "Scaling Laws for Neural Language Models.txt")]);
-  const processing = documents.filter({ hasText: "Scaling Laws" });
-  await expect(processing).toHaveAttribute("data-status", "embedding");
-  await expect(processing.getByTestId("document-status")).toContainText("Embedding…");
-  await expect(processing).toHaveAttribute("data-depth", "0");
-  expect((await boxOf(processing)).height).toBeCloseTo(28, 0);
   // A row pointed at keeps no highlight once the pointer moves on.
-  await reportsRow.hover();
+  const thesis = folderRows.filter({ hasText: "Thesis" });
+  await thesis.hover();
   await window.mouse.move(800, 400);
   await expect
-    .poll(() => reportsRow.evaluate((element) => getComputedStyle(element).backgroundColor))
+    .poll(() => thesis.evaluate((element) => getComputedStyle(element).backgroundColor))
     .toBe("rgba(0, 0, 0, 0)");
-  if (SCREENSHOTS) {
-    // For the picture, a moment past 0%; no matter if it's done first.
-    await processing
-      .getByTestId("document-status")
-      .filter({ hasText: /Embedding… [1-9]/ })
-      .waitFor({ timeout: 5_000 })
-      .catch(() => undefined);
-  }
   await screenshot(window, "sidebar");
   await screenshot(window, "sidebar-only", sidebar);
-  await expect(processing).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
   await app.close();
 });
 
-test("Linked folder and Document rows stay 28px, on the shared text edge, through every state", async () => {
-  // Indexing and waiting for the long files takes a while with the test's embedding model.
-  test.setTimeout(180_000);
-  // Papers: long files, one in a folder, and two online-only files (iCloud Drive's stubs).
-  // Drive: two small files, one deleted later, and the whole folder unplugged after a restart.
-  // Projects: empty. And a file added on its own.
-  const papersPath = join(sources, "Papers");
-  const drivePath = join(sources, "Drive");
-  const projectsPath = join(sources, "Projects");
-  for (const name of ["Scaling laws.txt", "Chinchilla.txt", "2026/Attention.txt"]) {
-    await mkdir(dirname(join(papersPath, name)), { recursive: true });
-    await writeFile(join(papersPath, name), LONG_TEXT);
-  }
-  await writeFile(join(papersPath, ".Remote paper.pdf.icloud"), "plist");
-  await writeFile(join(papersPath, "2026", ".Remote notes.md.icloud"), "plist");
-  await writeTree(drivePath, ["Field notes.txt", "Survey with a very long name about tides.txt"]);
-  await mkdir(projectsPath);
-  await writeTree(sources, ["Supervisor meeting notes.txt"]);
-
-  let running = await launchApp(dataDir);
-  let { window } = running;
-  await dismissChatSetup(window);
-  await addDocuments(window, [join(sources, "Supervisor meeting notes.txt")]);
-  await linkFolder(window, drivePath);
-  await linkFolder(window, projectsPath);
-  await showSourceLocations(window);
-  const drive = linkedFolderRow(window, "Drive");
-  const projects = linkedFolderRow(window, "Projects");
-  await expect(drive).toHaveAttribute("data-state", "idle");
-  await expect(projects).toHaveAttribute("data-state", "empty");
-  const sidebar = () => window.getByTestId("sidebar");
-
-  // Indexing: "Indexing 1 of 3" and a thin bar, on the folder's one line.
-  const dialog = await previewLink(running.app, window, papersPath);
-  await screenshot(window, "linked-folders-link-dialog");
-  await confirmLink(dialog);
-  const papers = linkedFolderRow(window, "Papers");
-  await expect(papers).toHaveAttribute("data-state", "indexing");
-  await showSourceLocations(window);
-  // Its files' rows come in, in Not in a Folder, as they are found and read: measured once its
-  // first five are listed there, beside the three Linked folders' rows.
-  await expect.poll(() => treeRows(window).count()).toBeGreaterThanOrEqual(8);
-  await expectRowsAligned(window);
-  await screenshot(window, "linked-folders-indexing", sidebar());
-
-  // Paused, here with the bar held where it stopped; in a narrow sidebar too.
-  await (await openLinkedFolderMenu(papers)).getByTestId("linkedFolder.pause").click();
-  await expect(papers).toHaveAttribute("data-state", "paused");
-  await expectRowsAligned(window);
-  await screenshot(window, "linked-folders-paused", sidebar());
-  const setSidebarWidth = (width: number) =>
-    window.evaluate(async (sidebarWidth) => {
-      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      const windowId = new URLSearchParams(globalThis.location.search).get("window") ?? "main";
-      await bridge.changeLayout(windowId, { type: "sidebar", width: sidebarWidth });
-    }, width);
-  await setSidebarWidth(165);
-  await expect.poll(async () => (await boxOf(sidebar())).width).toBeCloseTo(165, 0);
-  await expectRowsAligned(window);
-  await screenshot(window, "linked-folders-paused-narrow", sidebar());
-  await setSidebarWidth(248);
-  await expect.poll(async () => (await boxOf(sidebar())).width).toBeCloseTo(248, 0);
-
-  // Done: "2 online-only" at the end, no bar.
-  await (await openLinkedFolderMenu(papers)).getByTestId("linkedFolder.pause").click();
-  await expect(papers).toHaveAttribute("data-state", "online-only", { timeout: 120_000 });
-  await expectRowsAligned(window);
-  await screenshot(window, "linked-folders-online-only", sidebar());
-
-  // A file deleted on disk: "Missing" at its row's end.
-  await rm(join(drivePath, "Field notes.txt"));
-  const missing = window
-    .getByTestId("not-in-a-folder")
-    .getByTestId("document-list-item")
-    .filter({ hasText: "Field notes" });
-  await expect(missing).toHaveAttribute("data-file-status", "missing", { timeout: 15_000 });
-  await expectRowsAligned(window);
-  await screenshot(window, "linked-folders-missing", sidebar());
-
-  await running.app.close();
-
-  // Drive unplugged while the app was closed: it and its Documents are unavailable.
-  await rename(drivePath, join(sources, "Drive (unplugged)"));
-  running = await launchApp(dataDir);
-  window = running.window;
-  await showSourceLocations(window);
-  await expect(linkedFolderRow(window, "Drive")).toHaveAttribute("data-state", "unavailable", {
-    timeout: 15_000,
-  });
-  await expectRowsAligned(window);
-  await screenshot(window, "linked-folders-unavailable", sidebar());
-  await running.app.close();
-});
-
-test("the status footer doesn't move the tree when tagging starts or stops", async () => {
+test("the status footer doesn't move the sidebar's rows when tagging starts or stops", async () => {
   const paper = join(sources, "Report on attention.txt");
   await writeFile(paper, "A report on attention in language models.\n");
   const { app, window } = await launchApp(dataDir, { fakeChat: true });
@@ -439,20 +169,21 @@ test("the status footer doesn't move the tree when tagging starts or stops", asy
   // An empty Linked folder: its own Folder is listed, with nothing in it to tag.
   await mkdir(join(sources, "Projects"));
   await linkFolder(window, join(sources, "Projects"));
-  await expect(linkedFolderRow(window, "Projects")).toHaveAttribute("data-state", "empty");
-  await expect(window.getByTestId("linked-folder-nothing-to-read")).toBeVisible();
+  await openAll(window);
+  await expect(sidebarFolder(window, "Projects")).toBeVisible();
 
-  const tree = window.getByTestId("sidebar-tree");
+  const rowsArea = window.getByTestId("sidebar-rows");
   const footer = window.getByTestId("sidebar-footer");
   const status = window.getByTestId("sidebar-status");
   const watched = [
     window.getByTestId("sidebar-all"),
-    window.getByTestId("notes-title"),
-    window.getByTestId("mind-list-item"),
+    window.getByTestId("sidebar-folders").getByRole("heading"),
+    sidebarFolder(window, "Projects"),
+    window.getByTestId("sidebar-conversations").getByRole("heading"),
   ];
   const layout = async () => ({
     rows: await Promise.all(watched.map(async (each) => (await boxOf(each)).y)),
-    tree: await boxOf(tree),
+    tree: await boxOf(rowsArea),
     footer: await boxOf(footer),
     status: await boxOf(status),
   });
@@ -463,8 +194,7 @@ test("the status footer doesn't move the tree when tagging starts or stops", asy
   // says so.
   // Added by the core, not through the picker, whose step puts an undo line in the footer.
   await (await coreOf(window)).evaluate(async (core, file) => core.addDocuments([file]), paper);
-  const item = window.getByTestId("document-list-item");
-  await expect(item).toHaveAttribute("data-tagging", "waiting-for-provider");
+  await expectDocumentTagging(window, "Report", "waiting-for-provider");
   // Tags are named only once a Tag exists (#1942), so the User gives this one one first.
   await (await coreOf(window)).evaluate(async (core) => {
     const [document] = (await core.listDocuments()).filter((each) =>
@@ -480,7 +210,7 @@ test("the status footer doesn't move the tree when tagging starts or stops", asy
 
   // A model on this computer: tagging starts, then stops. Nothing above the footer moves.
   await connectLocalChatModel(window);
-  await expect(item).toHaveAttribute("data-tagging", "tagged");
+  await expectDocumentTagging(window, "Report", "tagged");
   await expect(status.locator("[role]")).toHaveCount(0);
   expect(await layout()).toEqual(before);
   await app.close();

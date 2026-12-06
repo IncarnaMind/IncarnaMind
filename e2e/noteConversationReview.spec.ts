@@ -53,7 +53,7 @@ test.afterEach(async () => {
 const nextMode = (mode: string) => writeFile(join(bin, "mode"), mode);
 const stepTo = (n: number) => writeFile(join(bin, "mode.step"), String(n));
 
-async function openNoteInFolder(window: Page, folderName: string, mindId: string): Promise<void> {
+async function openNoteById(window: Page, mindId: string): Promise<void> {
   await openFromAllByKey(window, `mind:${mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
@@ -106,7 +106,7 @@ test("blank conversation sign-in failure keeps both sent turns Not sent and type
       [{ text: "North quay has 42 boats." }],
       { folderId },
     );
-    await openNoteInFolder(running.window, "Kestrel Bay", noteId);
+    await openNoteById(running.window, noteId);
 
     const first = "First request while signed out";
     const second = "Second queued while sign-in pending";
@@ -192,7 +192,7 @@ test("blank conversation sign-in failure keeps both sent turns Not sent and type
 
     await running.app.close();
     running = await launch();
-    await openNoteInFolder(running.window, "Kestrel Bay", noteId);
+    await openNoteById(running.window, noteId);
     await checkNotSent("en");
     await checkNotSent("zh-CN");
   } finally {
@@ -238,7 +238,7 @@ test("blank conversation B's sign-in failure never leaks into stored conversatio
       [{ text: "North quay has 42 boats." }],
       { folderId },
     );
-    await openNoteInFolder(running.window, "Kestrel Bay", noteId);
+    await openNoteById(running.window, noteId);
     const group = () => running.window.locator('[data-testid="tab-group"][data-focused]');
     const box = () => group().getByTestId("note-ask-box");
     const input = () => box().getByTestId("note-ask-input");
@@ -324,7 +324,7 @@ test("blank conversation B's sign-in failure never leaks into stored conversatio
 
     await running.app.close();
     running = await launch();
-    await openNoteInFolder(running.window, "Kestrel Bay", noteId);
+    await openNoteById(running.window, noteId);
     await pickFromHistory("Question in A");
     await verifyCleanA();
     await pickFromHistory("Follow-up in B");
@@ -378,7 +378,7 @@ test("usage limit with a queued follow-up shows Not sent on the first row and ke
       [{ text: "The north quay holds 42 boats." }],
       { folderId },
     );
-    await openNoteInFolder(running.window, "Kestrel Bay", noteId);
+    await openNoteById(running.window, noteId);
     const group = () => running.window.locator('[data-testid="tab-group"][data-focused]');
     const box = () => group().getByTestId("note-ask-box");
     const input = () => box().getByTestId("note-ask-input");
@@ -450,7 +450,7 @@ test("usage limit with a queued follow-up shows Not sent on the first row and ke
 
     await running.app.close();
     running = await launch();
-    await openNoteInFolder(running.window, "Kestrel Bay", noteId);
+    await openNoteById(running.window, noteId);
     await checkLimitState("en");
     await checkLimitState("zh-CN");
   } finally {
@@ -526,13 +526,13 @@ test("unseen other-Note notices across Claude Code and Codex survive reload and 
 
     await stepTo(0);
     await nextMode("explain-gated");
-    await openNoteInFolder(running.window, "Claude Folder", noteA);
+    await openNoteById(running.window, noteA);
     await pointAndClick(running.window, input());
     await running.window.keyboard.type("Explain harbour crossing");
     await running.window.keyboard.press("Enter");
     await expect(group().getByTestId("note-ask-stop")).toBeVisible();
 
-    await openNoteInFolder(running.window, "Codex Folder", noteB);
+    await openNoteById(running.window, noteB);
     await pointAndClick(running.window, input());
     await running.window.keyboard.type("Check pier capacity");
     await running.window.keyboard.press("Enter");
@@ -541,7 +541,7 @@ test("unseen other-Note notices across Claude Code and Codex survive reload and 
     await pointAndClick(running.window, consent.getByTestId("consent-allow"));
     await expect(group().getByTestId("note-ask-stop")).toBeVisible({ timeout: 20_000 });
 
-    await openNoteInFolder(running.window, "Claude Folder", noteC);
+    await openNoteById(running.window, noteC);
     await stepTo(1);
 
     const expectBothNotices = async () => {
@@ -567,11 +567,11 @@ test("unseen other-Note notices across Claude Code and Codex survive reload and 
 
     await running.app.close();
     running = await launch();
-    await openNoteInFolder(running.window, "Claude Folder", noteC);
+    await openNoteById(running.window, noteC);
     await expectBothNotices();
 
-    await openNoteInFolder(running.window, "Claude Folder", noteA);
-    await openNoteInFolder(running.window, "Claude Folder", noteC);
+    await openNoteById(running.window, noteA);
+    await openNoteById(running.window, noteC);
     await expect(otherRows()).toHaveCount(1, { timeout: 20_000 });
     await expect(otherRows().first()).toContainText("Pier report");
 
@@ -597,7 +597,7 @@ test("unseen other-Note notices across Claude Code and Codex survive reload and 
 
     await running.app.close();
     running = await launch();
-    await openNoteInFolder(running.window, "Claude Folder", noteC);
+    await openNoteById(running.window, noteC);
     await expect(otherRows()).toHaveCount(0);
   } finally {
     await running.app.close();
@@ -643,7 +643,7 @@ test("unavailable program at preflight clears Working, shows Not sent in the con
       [{ text: "Morning ferry notes." }],
       { folderId },
     );
-    await openNoteInFolder(running.window, "Kestrel Bay", noteId);
+    await openNoteById(running.window, noteId);
     const group = () => running.window.locator('[data-testid="tab-group"][data-focused]');
     const input = () => group().getByTestId("note-ask-input");
     await expect(input()).toBeVisible({ timeout: 20_000 });

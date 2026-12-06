@@ -21,6 +21,7 @@ import {
   type WindowLayout,
 } from "./api";
 import { InvalidInputError, isRecord, NotFoundError } from "./errors";
+import { pruneTabs } from "./layoutPrune";
 
 /*
  * Each window's tabs and groups (VS Code's editor groups): kept here, saved
@@ -1066,16 +1067,8 @@ export function createLayouts(deps: LayoutDependencies) {
     };
   };
 
-  /** Leaves out the tabs of what isn't there any more; says whether any went. */
-  const prune = (layout: Layout, keep: (item: TabItem) => boolean): boolean => {
-    let removed = false;
-    for (const group of layout.groups) {
-      const kept = group.tabs.filter((tab) => keep(tab.item));
-      removed ||= kept.length !== group.tabs.length;
-      group.tabs = kept;
-    }
-    return removed;
-  };
+  const prune = (layout: Layout, keep: (item: TabItem) => boolean): boolean =>
+    pruneTabs(layout.groups, keep);
 
   /** By Mind or Canvas, the tabs its delete closed in each window, until a restore puts them back. */
   const gone = new Map<string, GoneTab[]>();

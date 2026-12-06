@@ -138,7 +138,7 @@ async function setupFolderAndAgent(
   return made;
 }
 
-async function openNote(window: Page, folderName: string, mindId: string): Promise<void> {
+async function openNote(window: Page, mindId: string): Promise<void> {
   await openFromAllByKey(window, `mind:${mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
@@ -224,7 +224,7 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       return (await bridge.createMind({ title: "Winter ferry brief", folderId: fid })).id;
     }, folderId);
-    await openNote(window, "Harbour study", emptyId);
+    await openNote(window, emptyId);
 
     const draftBodyPart1 =
       "# Winter crossings\n\nNorth Harbor ferries carried 212,000 passengers {{CITE}} across winter sailings [cite:pending";
@@ -297,7 +297,7 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
       [{ text: "Summary of winter harbour crossings:" }],
       { folderId },
     );
-    await openNote(window, "Harbour study", tableId);
+    await openNote(window, tableId);
 
     const tableHeader = "| Terminal | Winter sailings | On-time rate |\n| --- | --- | --- |\n";
     const tableRowsComplete =
@@ -353,7 +353,7 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
       [{ text: oldFirstParagraph }, { text: secondParagraph }],
       { folderId },
     );
-    await openNote(window, "Harbour study", rewriteId);
+    await openNote(window, rewriteId);
 
     const p1Before = frontMind(window).locator(".mind-editor > p").nth(0);
     const p2Locator = frontMind(window).locator(".mind-editor > p", { hasText: secondParagraph });
@@ -536,12 +536,12 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
       { folderId },
     );
     // Open Note B in a split beside Note A so Note B is visible while asking from Note A.
-    await openNote(window, "Harbour study", otherId);
+    await openNote(window, otherId);
     await splitFromTabMenu(window);
     // Focus left pane and open Note A (rewriteId) to ask from Note A into Note B (otherId).
     const leftGroup = window.getByTestId("tab-group").first();
     await pointAndClick(window, leftGroup);
-    await openNote(window, "Harbour study", rewriteId);
+    await openNote(window, rewriteId);
 
     const waitingText1 = "Ramp maintenance budget stands at $165,000 after adding weekend overtime";
     const waitingText2 = " for the winter berth inspection crew.";
@@ -590,7 +590,7 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
     );
 
     // Refusal restores the hidden straight-in replaced paragraph intact (stale version).
-    await openNote(window, "Harbour study", rewriteId);
+    await openNote(window, rewriteId);
     const leftMind = frontMind(window);
     await setScenario({
       readFirst: false,
@@ -669,7 +669,7 @@ test("never shows a raw sentence handle while a Note with a list and a table is 
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       return (await bridge.createMind({ title: "Crossings by terminal", folderId: fid })).id;
     }, folderId);
-    await openNote(window, "Harbour study", noteId);
+    await openNote(window, noteId);
 
     // The text as written, cut where the draft is looked at: inside a handle list, then a row.
     const opening =
@@ -766,7 +766,7 @@ test("meets real-window <50 ms frame bar on 200-row table and 100K-char write + 
     const tblNoteId = await writeNote(window, "Two hundred ports", [{ text: "Port log:" }], {
       folderId,
     });
-    await openNote(window, "Harbour study", tblNoteId);
+    await openNote(window, tblNoteId);
 
     const header = "| Port | Crossings | Status |\n| --- | --- | --- |\n";
     const full200 = [
@@ -819,7 +819,7 @@ test("meets real-window <50 ms frame bar on 200-row table and 100K-char write + 
       })),
       { folderId },
     );
-    await openNote(window, "Harbour study", bigNoteId);
+    await openNote(window, bigNoteId);
 
     const unit =
       "North Harbor seasonal operations maintained steady throughput across winter crossings, berth inspections, crew rotations, and coastal weather advisories without interruption. ";

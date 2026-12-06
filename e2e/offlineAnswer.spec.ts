@@ -359,10 +359,6 @@ test("offline, a Note inside a wall reads the work kept inside it, and not the o
       const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       await core.createMind({ title: "Inside work", folderId });
     }, groupId);
-    // A Folder made through the core starts folded: unfold it to reach the Note inside.
-    const folder = window.getByTestId("library-folder").filter({ hasText: "Client work" });
-    await folder.click();
-    await expect(folder).toHaveAttribute("data-expanded", "true");
     await openFromAll(window, "Inside work", false);
     await expect(window.getByTestId("mind-editor")).toBeVisible();
     await window.getByTestId("mind-editor").focus();

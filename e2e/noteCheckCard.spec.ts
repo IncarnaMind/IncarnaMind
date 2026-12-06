@@ -157,7 +157,7 @@ async function kestrelBay(window: Page, folder: string) {
   return { memo, crossings };
 }
 
-async function openNote(window: Page, folder: string, mindId: string) {
+async function openNote(window: Page, mindId: string) {
   await openFromAllByKey(window, `mind:${mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
@@ -208,7 +208,7 @@ for (const [language, width, height] of [
     await setLanguage(window, language);
     await setWindowSize(app, window, width, height);
     const { memo, crossings } = await kestrelBay(window, words.folder);
-    await openNote(window, words.folder, memo);
+    await openNote(window, memo);
     const button = noteCheck(window);
     const stop = window.getByTestId("note-check-place").getByTestId("note-check-stop");
 
@@ -359,7 +359,7 @@ for (const [language, width, height] of [
 
     // All supported: the other Note, checked and its sentences cited, says All supported and
     // when, how many against what on its line, with no row saying the same count again.
-    await openNote(window, words.folder, crossings);
+    await openNote(window, crossings);
     await pointAndClick(window, button);
     await expect(stop).toHaveCount(0, { timeout: 60_000 });
     await expect(button).toHaveAttribute("data-state", "checked");

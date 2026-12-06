@@ -3,6 +3,7 @@ import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { FakeCapture } from "../src/core/meetings/fakeCapture";
+import { allItem, fromAllItemMenu, openAll, openFromAll, openRecentlyDeleted } from "./all";
 import {
   coreOf,
   createDataFolder,
@@ -88,10 +89,7 @@ function partsOf(meetingId: string): string[] {
 
 const undoMessage = (window: Page) => window.getByTestId("undo-line").getByTestId("undo-message");
 
-const noteRow = (window: Page, name: string): Locator =>
-  window
-    .getByTestId("mind-row")
-    .filter({ has: window.getByTestId("mind-list-item").filter({ hasText: name }) });
+const noteRow = (window: Page, name: string): Locator => allItem(window, name);
 
 /** A Meeting recording from its first press, with a few lines in its Transcript. */
 async function recording(window: Page, language: keyof typeof WORDS) {
@@ -207,20 +205,14 @@ for (const language of ["en", "zh-CN"] as const) {
     const { name, meeting } = await recording(window, language);
     expect((await fakeAudio(app)).running).toBe(true);
 
-    const row = noteRow(window, name);
-    await row.hover();
-    await pointAndClick(window, row.getByTestId("mind-menu"));
-    await pointAndClick(window, row.getByTestId("mind-actions").getByTestId("mind.delete"));
+    await openAll(window);
+    await fromAllItemMenu(window, noteRow(window, name), "mind.delete");
     await expect(undoMessage(window)).toHaveText(WORDS[language].deleted(name));
     await expect.poll(async () => (await fakeAudio(app)).running).toBe(false);
     expect(await meetings(window)).toEqual([]);
     expect(partsOf(meeting.id).length).toBeGreaterThan(0);
 
-    await pointAndClick(window, window.getByTestId("sidebar-all"));
-    const head = window.getByTestId("deleted-section-head");
-    if ((await head.getAttribute("data-open")) === "false") {
-      await pointAndClick(window, head.getByTestId("deleted-heading"));
-    }
+    await openRecentlyDeleted(window);
     // The Note waits there alone: its Transcript waits with it, not beside it.
     const rows = window.getByTestId("deleted-item");
     await expect(rows.getByTestId("deleted-name")).toHaveText([name]);
@@ -238,7 +230,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await pointAndClick(window, rows.getByTestId("deleted-restore"));
     await expect(undoMessage(window)).toHaveText(WORDS[language].restored(name));
 
-    await pointAndClick(window, noteRow(window, name).getByTestId("mind-list-item"));
+    await openFromAll(window, name);
     await expect(frontMindName(window)).toHaveText(name);
     await screenshot(window, `meeting-restore-restored-${language}`);
     await stoppedControl(window, language);

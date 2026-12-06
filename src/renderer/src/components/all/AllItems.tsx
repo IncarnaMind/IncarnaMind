@@ -1,4 +1,4 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import { type AllItem, openedOrChanged } from "../../allItems";
 import type { HomeNoteReading } from "../../homeNoteStates";
 import { useT } from "../../i18n";
@@ -6,7 +6,7 @@ import { useSelectionOrder } from "../../selection";
 import { useAppStore } from "../../store";
 import { AllCard } from "./AllCard";
 import { AllRow, LIST_COLUMNS } from "./AllRow";
-import { checkWords, folderWords } from "./itemWords";
+import { checkWords, placeWords } from "./itemWords";
 import { useAllKeys } from "./useAllKeys";
 import { useWindowed } from "./useWindowed";
 
@@ -40,6 +40,8 @@ export function AllItems({
   const t = useT();
   const body = useRef<HTMLDivElement>(null);
   const groups = useAppStore((state) => state.library?.groups) ?? [];
+  const folders = useAppStore((state) => state.folders);
+  const disk = useMemo(() => new Map(folders.map((each) => [each.id, each])), [folders]);
   const lineHeight = grid ? CARD_HEIGHT + GRID_GAP : ROW_HEIGHT;
   const count = shown.length;
   const lines = useCallback((columns: number) => Math.ceil(count / columns), [count]);
@@ -110,17 +112,13 @@ export function AllItems({
             <span />
             <span>{t("all.column.name")}</span>
             <span className="@max-[640px]/all:hidden">{t("all.column.folder")}</span>
-            <span className="@max-[640px]/all:hidden">{t("all.column.check")}</span>
+            <span>{t("all.column.check")}</span>
             <span className="text-right">{t("all.column.opened")}</span>
             <span />
           </div>
           <div style={{ height: above }} />
           {drawn.map((item) => (
-            <AllRow
-              key={item.key}
-              {...props(item)}
-              folder={folderWords(item.folderId, groups, t)}
-            />
+            <AllRow key={item.key} {...props(item)} folder={placeWords(item, groups, disk, t)} />
           ))}
           <div style={{ height: below }} />
         </div>

@@ -4,7 +4,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import { SHOW_ALL_PX } from "../src/renderer/src/components/tabs/useTabStripFit";
 import { TYPE_AHEAD_MS } from "../src/renderer/src/components/usePopoverMenu";
 import { buildPdf } from "../tests/helpers/pdf";
-import { openFromAll } from "./all";
+import { openDocumentFromAll, openFromAll } from "./all";
 import {
   addDocuments,
   useLocalChatModel as connectLocalChatModel,
@@ -1315,8 +1315,8 @@ for (const language of LANGUAGES) {
     await expect.poll(() => scrollOf(list)).toBeGreaterThan(0);
     await expectResting(window, "scrolled a little", { shownInView: false });
 
-    // A Document opened from the sidebar beside the Minds, its tab hidden or not, is in view too.
-    await window.getByTestId("document-list-item").filter({ hasText: REPORT[language] }).click();
+    // A Document opened from All beside the Minds, its tab hidden or not, is in view too.
+    await openDocumentFromAll(window, REPORT[language]);
     await expect(window.getByTestId("document-tab")).toHaveCount(1);
     await expectResting(window, "a Document opened");
     await openDocumentAt(window, { documentId: report, ...OPENS_PDF });

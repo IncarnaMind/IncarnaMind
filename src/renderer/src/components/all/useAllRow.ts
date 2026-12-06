@@ -3,6 +3,7 @@ import type { CommandId } from "../../../../shared/commands";
 import type { AllItem } from "../../allItems";
 import { useDraggedRef, useDragSource } from "../../dragDrop";
 import { openItem } from "../../openItem";
+import { peekRowProps } from "../../peek";
 import { useSelectable } from "../../selection";
 import { moveFromMenu, rowDrag } from "../../sidebarMoves";
 import { useAppStore } from "../../store";
@@ -11,7 +12,8 @@ import { useObjectMenu } from "../ObjectMenu";
 
 /**
  * What a card and a list row share: pressing opens the item in its tab, ⌘-click and Shift-click
- * select, F2 and the ⋯ menu rename, the menu moves it, and it drags onto a Folder or the composer.
+ * select, F2 and the ⋯ menu rename, the menu moves it, Space peeks at a Document, and it drags
+ * onto a Folder or the composer.
  */
 export function useAllRow(item: AllItem, element: () => HTMLElement | null) {
   const object = item.ref;
@@ -54,9 +56,11 @@ export function useAllRow(item: AllItem, element: () => HTMLElement | null) {
         ? store.renameDocument(object.id, name)
         : undefined;
   };
+  const peek = object.kind === "document" ? peekRowProps(object.id, "library") : undefined;
   return {
     object,
     objectMenu,
+    peek,
     rename,
     select,
     dragSource,

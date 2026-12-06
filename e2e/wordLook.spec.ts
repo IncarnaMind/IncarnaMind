@@ -3,6 +3,7 @@ import { expect, type Locator, test } from "@playwright/test";
 import { longContract } from "../tests/helpers/longContract";
 import { paragraph, run, wordFile } from "../tests/helpers/word";
 import { contractFile, resumeFile } from "../tests/helpers/wordLookFiles";
+import { documentInAll, openAll } from "./all";
 import {
   askToChange,
   chooseLook,
@@ -157,8 +158,9 @@ test("a font this computer lacks is drawn with the nearest of its kind, and the 
   await window.keyboard.press("Escape");
   await expect(menu).toBeHidden();
 
-  const row = window.getByTestId("document-list-item").filter({ hasText: "Board memo" });
-  await row.getByTestId("open-document").focus();
+  await openAll(window);
+  const row = documentInAll(window, "Board memo");
+  await row.getByTestId("all-open").focus();
   await window.keyboard.press("ControlOrMeta+i");
   const panel = window.getByTestId("info-panel");
   await expect(panel.getByTestId("info-fonts")).toContainText(
@@ -182,7 +184,8 @@ test("a font this computer lacks is drawn with the nearest of its kind, and the 
     await window.screenshot({ path: join(SCREENSHOTS, "word-look-fonts-menu-zh.png") });
   }
   await window.keyboard.press("Escape");
-  await row.getByTestId("open-document").focus();
+  await openAll(window);
+  await row.getByTestId("all-open").focus();
   await window.keyboard.press("ControlOrMeta+i");
   await expect(panel.getByTestId("info-fonts")).toContainText("字体");
   await app.close();

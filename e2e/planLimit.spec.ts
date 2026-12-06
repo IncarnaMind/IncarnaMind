@@ -8,6 +8,7 @@ import {
   createFakeOpenAI,
   type FakeOpenAIServer,
 } from "../tests/helpers/fakeOpenAI";
+import { expectDocumentTagging } from "./all";
 import {
   addDocuments,
   assistantAnswers,
@@ -233,9 +234,6 @@ test("a used-up plan model offers the next one in one click, which answers in pl
   }
 });
 
-const listed = (window: Page, name: string) =>
-  window.getByTestId("document-list-item").filter({ hasText: name });
-
 async function invoices(sources: string, names: readonly string[]): Promise<string[]> {
   const paths = names.map((name) => join(sources, `${name}.txt`));
   for (const path of paths) await writeFile(path, "An invoice for the harbour works.\n");
@@ -268,14 +266,8 @@ test("tagging that meets the plan's limit waits: one line says until when, with 
     await addDocuments(window, await invoices(sources, ["Invoice 71", "Invoice 72"]));
     // A Tag of the User's own: only then does the footer name Tags (#1942).
     await makeTagOnDocument(window, "Invoice 71");
-    await expect(listed(window, "Invoice 71")).toHaveAttribute(
-      "data-tagging",
-      "waiting-for-provider",
-    );
-    await expect(listed(window, "Invoice 72")).toHaveAttribute(
-      "data-tagging",
-      "waiting-for-provider",
-    );
+    await expectDocumentTagging(window, "Invoice 71", "waiting-for-provider");
+    await expectDocumentTagging(window, "Invoice 72", "waiting-for-provider");
     const footer = window.getByTestId("sidebar-status");
     const paused = footer.getByTestId("tagging-paused");
     await expect(paused.getByTestId("status-label")).toHaveText(
@@ -307,10 +299,10 @@ test("tagging that meets the plan's limit waits: one line says until when, with 
     const sent = () => openai.responses().filter((request) => request.body.model === LUNA);
     expect(sent()).toHaveLength(1);
     delete openai.replyFor[LUNA];
-    await expect(listed(window, "Invoice 71")).toHaveAttribute("data-tagging", "tagged", {
+    await expectDocumentTagging(window, "Invoice 71", "tagged", {
       timeout: 60_000,
     });
-    await expect(listed(window, "Invoice 72")).toHaveAttribute("data-tagging", "tagged");
+    await expectDocumentTagging(window, "Invoice 72", "tagged");
     await expect(paused).toHaveCount(0);
     expect(sent()).toHaveLength(3);
   } finally {
@@ -348,10 +340,7 @@ test("while Organize files new Documents on the plan, its limit has the same one
     const resets = usedUp(openai, LUNA, 15 / 3600);
     await addDocuments(window, await invoices(sources, ["Invoice 81"]));
     await makeTagOnDocument(window, "Invoice 81");
-    await expect(listed(window, "Invoice 81")).toHaveAttribute(
-      "data-tagging",
-      "waiting-for-provider",
-    );
+    await expectDocumentTagging(window, "Invoice 81", "waiting-for-provider");
     const footer = window.getByTestId("sidebar-status");
     const paused = footer.getByTestId("tagging-paused");
     await setLanguage(window, "zh-CN");
@@ -362,7 +351,7 @@ test("while Organize files new Documents on the plan, its limit has the same one
     await expect(footer.getByTestId("status-more")).toHaveCount(0);
 
     delete openai.replyFor[LUNA];
-    await expect(listed(window, "Invoice 81")).toHaveAttribute("data-tagging", "tagged", {
+    await expectDocumentTagging(window, "Invoice 81", "tagged", {
       timeout: 60_000,
     });
     await expect(paused).toHaveCount(0);
@@ -401,7 +390,6 @@ test("with no Tag yet, an Organize on the plan still says when its limit resets 
     const resets = usedUp(openai, LUNA, 15 / 3600);
     await addDocuments(window, await invoices(sources, ["Invoice 87"]));
     // No Tag of the User's own yet: the footer names none...
-    await expect(window.getByTestId("sidebar-tags")).toHaveCount(0);
     // ...while Organize's own limit is still the User's to act on.
     const paused = window.getByTestId("sidebar-status").getByTestId("tagging-paused");
     await expect(paused.getByTestId("status-label")).toHaveText(
@@ -442,7 +430,6 @@ test("with no Tag and no Folder, a Tagging that meets the plan's limit still say
     const resets = usedUp(openai, LUNA, 15 / 3600);
     await addDocuments(window, await invoices(sources, ["Invoice 97"]));
     // No Tag of the User's own, and no Organize: the limit is still the User's to act on.
-    await expect(window.getByTestId("sidebar-tags")).toHaveCount(0);
     const label = window
       .getByTestId("sidebar-status")
       .getByTestId("tagging-paused")
@@ -496,16 +483,12 @@ test("an Organize the User runs on the plan, while Automatic tagging goes to ano
     }, LUNA);
     await addDocuments(window, await invoices(sources, ["Invoice 91"]));
     await makeTagOnDocument(window, "Invoice 91");
-    await expect(listed(window, "Invoice 91")).toBeVisible();
 
     const resets = usedUp(openai, LUNA, 1);
     await window.evaluate(() =>
       (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.classifyDocuments(),
     );
-    await expect(listed(window, "Invoice 91")).toHaveAttribute(
-      "data-tagging",
-      "waiting-for-provider",
-    );
+    await expectDocumentTagging(window, "Invoice 91", "waiting-for-provider");
     const label = window
       .getByTestId("sidebar-status")
       .getByTestId("tagging-paused")

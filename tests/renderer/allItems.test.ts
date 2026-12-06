@@ -10,11 +10,13 @@ import {
   shownItems,
   sortedItems,
 } from "../../src/renderer/src/allItems";
+import { withSubfolders } from "../../src/renderer/src/allPlaces";
 import {
   checkWords,
   folderWords,
   kindWords,
   metaLine,
+  placeWords,
 } from "../../src/renderer/src/components/all/itemWords";
 import type { HomeNoteReading } from "../../src/renderer/src/homeNoteStates";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
@@ -77,6 +79,7 @@ const sources = (over: Partial<AllSources>): AllSources => ({
   aiOutputs: [],
   meetings: [],
   writers: new Map(),
+  documentFolders: new Map(),
   ...over,
 });
 
@@ -198,7 +201,7 @@ describe("All's filters and sort", () => {
   const items = allItemsOf(
     sources({
       documents: [
-        documentOf("a", { name: "Annual report", folderId: "f" }),
+        documentOf("a", { name: "Annual report" }),
         documentOf("h", { name: "Handed deck", kind: "pptx", handedBy: "Claude Code" }),
         documentOf("t", { kind: "transcript", meetingMindId: "m" }),
       ],
@@ -206,6 +209,7 @@ describe("All's filters and sort", () => {
       meetings: [{ mindId: "m", recordedMs: 60_000 }],
       canvases: [canvasOf("p", { title: "Roadmap" })],
       aiOutputs: [handed("h", "pptx")],
+      documentFolders: new Map([["a", "f"]]),
     }),
   );
   const keys = (shown: AllItem[]) => shown.map((item) => item.key).sort();
@@ -226,6 +230,20 @@ describe("All's filters and sort", () => {
     expect(keys(shownItems(items, { ...query, folderIds: within }))).toEqual([
       "document:a",
       "mind:n",
+    ]);
+  });
+
+  test("a Linked folder filed as no Folder shows the Documents in it", () => {
+    const linked = allItemsOf(
+      sources({
+        documents: [
+          documentOf("l", { name: "Interview plan", linkedFolderId: "disk" }),
+          documentOf("o", { name: "Other" }),
+        ],
+      }),
+    );
+    expect(keys(shownItems(linked, { ...query, folderIds: new Set(["disk"]) }))).toEqual([
+      "document:l",
     ]);
   });
 
@@ -268,6 +286,48 @@ describe("the Folders All offers", () => {
     expect(folderWords("l", groups, en)).toBe("Downloads · linked");
     expect(folderWords("l", groups, zh)).toBe("Downloads · 已关联");
     expect(folderWords(null, groups, en)).toBe(translate("en", "library.unsorted"));
+  });
+
+  // A Linked folder's subfolders aren't the sidebar's Folders: All names them as the place (#4169).
+  const disk = [
+    { id: "root", name: "Interviews", parentId: null },
+    { id: "spring", name: "2025 Spring", parentId: "root" },
+    { id: "debrief", name: "Debrief", parentId: "spring" },
+    { id: "empty", name: "Drafts", parentId: "root" },
+    { id: "loose", name: "Loose", parentId: null },
+  ];
+  const byId = new Map(disk.map((each) => [each.id, each]));
+  const groups = [
+    { id: "o", name: "Clients", boundFolderId: null },
+    { id: "g", name: "Interviews", boundFolderId: "root" },
+  ];
+
+  test("a file in a Linked folder's subfolder says the way down to it; in its own Folder, its Folder", () => {
+    expect(placeWords({ folderId: "g", placeId: "debrief" }, groups, byId, en)).toBe(
+      "Interviews · linked › 2025 Spring › Debrief",
+    );
+    expect(placeWords({ folderId: "g", placeId: "root" }, groups, byId, en)).toBe(
+      "Interviews · linked",
+    );
+    // Filed in an own Folder, it is that Folder's, wherever its file is.
+    expect(placeWords({ folderId: "o", placeId: "spring" }, groups, byId, en)).toBe("Clients");
+    // A Linked folder filed as none: its name, marked, then the way down.
+    expect(placeWords({ folderId: null, placeId: "spring" }, groups, byId, zh)).toBe(
+      "Interviews · 已关联 › 2025 Spring",
+    );
+    expect(placeWords({ folderId: null, placeId: null }, groups, byId, en)).toBe(
+      translate("en", "library.unsorted"),
+    );
+  });
+
+  test("Filter and sort offers a Linked folder's subfolders under it, only those that hold something", () => {
+    const rows = withSubfolders(groups, disk, new Set(["debrief"]), "en");
+    expect(rows.map((row) => [row.name, row.depth])).toEqual([
+      ["Clients", 0],
+      ["Interviews", 0],
+      ["2025 Spring", 1],
+      ["Debrief", 2],
+    ]);
   });
 });
 

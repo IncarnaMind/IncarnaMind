@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { allItem, allPage, fromAllItemMenu, openAll, openAllItemMenu } from "./all";
 import {
   addDocuments,
   coreOf,
@@ -16,13 +17,12 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
 } from "./app";
 
 /*
- * New Folder (⇧⌘N, Ctrl+Shift+N) makes "Untitled Folder" in the sidebar's tree
- * with its name field open in its row: Enter keeps what is typed, Esc keeps
- * "Untitled Folder", ⌘Z takes it all back. New Folder with these makes the
+ * New Folder (⇧⌘N, Ctrl+Shift+N) makes "Untitled Folder" and shows it in All
+ * with its name field open in the Folder's line: Enter keeps what is typed, Esc
+ * keeps "Untitled Folder", ⌘Z takes it all back. New Folder with these makes the
  * Folder with the chosen Documents (and Minds) in it, in one step to undo;
  * a Folder something was filed in since is kept, and the line says so.
  * Each is checked in the core, through the bridge. Set INCARNAMIND_SCREENSHOTS
@@ -46,7 +46,7 @@ async function screenshot(window: Page, name: string): Promise<void> {
   if (SCREENSHOTS) await window.screenshot({ path: join(SCREENSHOTS, `${name}.png`) });
 }
 
-const nameField = (window: Page) => window.getByTestId("folder-rename-field");
+const nameField = (window: Page) => window.getByTestId("all-folder-line").locator("input");
 const undoMessage = (window: Page) => window.getByTestId("undo-line").getByTestId("undo-message");
 
 const folderNames = async (window: Page) =>
@@ -61,6 +61,38 @@ const folderPlaces = async (window: Page): Promise<Record<string, string | null>
     const nameOf = (id: string | null) => groups.find((each) => each.id === id)?.name ?? null;
     return Object.fromEntries(groups.map((group) => [group.name, nameOf(group.parentId)]));
   });
+
+/** How many Documents a Folder holds, by its name, as the core has it. */
+const documentsIn = async (window: Page, name: string): Promise<number> =>
+  (await coreOf(window)).evaluate(async (core, folderName) => {
+    const library = await core.getLibrary();
+    const folder = library.groups.find((group) => group.name === folderName);
+    return library.assignments.filter((each) => each.groupId === folder?.id).length;
+  }, name);
+
+/** How many Notes a Folder holds, by its name, as the core has it. */
+const mindsIn = async (window: Page, name: string): Promise<number> =>
+  (await coreOf(window)).evaluate(async (core, folderName) => {
+    const folder = (await core.getLibrary()).groups.find((group) => group.name === folderName);
+    return (await core.listMinds()).filter((mind) => mind.folderId === folder?.id).length;
+  }, name);
+
+/** All with every item in sight: no Folder chosen in it. */
+async function showEverything(window: Page): Promise<void> {
+  await openAll(window);
+  const line = window.getByTestId("all-folder-line");
+  if (await line.isVisible()) await line.getByTestId("all-folder-clear").click();
+}
+
+/** ⌘-clicks items in All, by name, adding each to the selection. */
+async function selectInAll(window: Page, ...names: string[]): Promise<void> {
+  await showEverything(window);
+  for (const name of names) {
+    await pointAndClick(window, allItem(window, name).getByTestId("all-open"), {
+      modifiers: ["ControlOrMeta"],
+    });
+  }
+}
 
 /** The Folder each Document is filed in, by name (null: Not in a Folder), as the core has it. */
 async function filedIn(window: Page, names: string[]): Promise<(string | null)[]> {
@@ -103,7 +135,7 @@ async function typeWithInputMethod(window: Page, field: Locator, name: string): 
   await window.keyboard.press("Enter");
 }
 
-test("⇧⌘N makes “Untitled Folder” with its name open in the tree: Enter keeps a typed name, Esc keeps “Untitled Folder”, ⌘Z removes it", async () => {
+test("⇧⌘N makes “Untitled Folder” with its name open in All: Enter keeps a typed name, Esc keeps “Untitled Folder”, ⌘Z removes it", async () => {
   const { app, window } = await launchApp(dataDir);
   try {
     await setWindowSize(app, window, 1100, 700);
@@ -117,17 +149,17 @@ test("⇧⌘N makes “Untitled Folder” with its name open in the tree: Enter 
     await window.keyboard.type("Finance");
     await window.keyboard.press("Enter");
     await expect(field).toHaveCount(0);
-    await expect(sidebarFolder(window, "Finance")).toHaveCount(1);
+    await expect.poll(() => folderNames(window)).toContain("Finance");
     await expect.poll(() => folderNames(window)).toEqual(["Finance"]);
     await expect(undoMessage(window)).toHaveText("Made “Finance”");
     await expect(window.getByRole("dialog")).toHaveCount(0);
 
     // ⌘Z removes it, naming and all; ⇧⌘Z brings it back with its name.
     await window.keyboard.press("ControlOrMeta+z");
-    await expect(sidebarFolder(window, "Finance")).toHaveCount(0);
+    await expect.poll(() => folderNames(window)).not.toContain("Finance");
     await expect.poll(() => folderNames(window)).toEqual([]);
     await window.keyboard.press("ControlOrMeta+Shift+z");
-    await expect(sidebarFolder(window, "Finance")).toHaveCount(1);
+    await expect.poll(() => folderNames(window)).toContain("Finance");
     await expect.poll(() => folderNames(window)).toEqual(["Finance"]);
 
     // Esc keeps the name it was made with, and what was typed is dropped.
@@ -137,13 +169,13 @@ test("⇧⌘N makes “Untitled Folder” with its name open in the tree: Enter 
     await window.keyboard.type("Not kept");
     await window.keyboard.press("Escape");
     await expect(field).toHaveCount(0);
-    await expect(sidebarFolder(window, "Untitled Folder")).toHaveCount(1);
+    await expect.poll(() => folderNames(window)).toContain("Untitled Folder");
     await expect.poll(() => folderNames(window)).toEqual(["Finance", "Untitled Folder"]);
     await expect(undoMessage(window)).toHaveText("Made “Untitled Folder”");
 
     // ⌘Z removes that one, and Finance stays.
     await window.keyboard.press("ControlOrMeta+z");
-    await expect(sidebarFolder(window, "Untitled Folder")).toHaveCount(0);
+    await expect.poll(() => folderNames(window)).not.toContain("Untitled Folder");
     await expect.poll(() => folderNames(window)).toEqual(["Finance"]);
   } finally {
     await app.close();
@@ -166,13 +198,12 @@ test("the + menu makes a Folder at the top level, and a Folder's ⋯ makes one i
     await expect(field).toHaveValue("Untitled Folder");
     await window.keyboard.type("Reading");
     await window.keyboard.press("Enter");
-    await expect(sidebarFolder(window, "Reading")).toHaveCount(1);
+    await expect.poll(() => folderNames(window)).toContain("Reading");
 
     // The Folder's ⋯ has "New Folder inside": one item, making a Folder inside Reading, not
     // beside it.
-    const reading = sidebarFolder(window, "Reading");
-    await reading.getByTestId("folder-row").hover();
-    await pointAndClick(window, reading.getByTestId("folder-menu"));
+    await expect(window.getByTestId("all-folder-line")).toContainText("Reading");
+    await window.getByTestId("all-folder-line").getByTestId("folder-menu").click();
     const entry = window.getByTestId("folder.newInside");
     await expect(entry).toContainText("New Folder inside");
     await pointAndClick(window, entry);
@@ -186,7 +217,6 @@ test("the + menu makes a Folder at the top level, and a Folder's ⋯ makes one i
         Reading: null,
         Studies: "Reading",
       });
-    await expect(sidebarFolder(window, "Studies")).toHaveAttribute("data-depth", "1");
   } finally {
     await app.close();
   }
@@ -207,17 +237,18 @@ test("a blank name changes nothing, a name another Folder has is said in a line,
     await window.keyboard.type("   ");
     await window.keyboard.press("Enter");
     await expect(field).toHaveCount(0);
-    await expect(sidebarFolder(window, "Untitled Folder")).toHaveCount(1);
+    await expect.poll(() => folderNames(window)).toContain("Untitled Folder");
 
     // Finance is taken beside it, whatever its case: the Folder keeps the name it has. A name is
     // taken only among a Folder's siblings (#2425), and ⇧⌘N would make this one inside the
-    // Untitled Folder the keyboard is still on (#246), so the Folders heading's + makes it.
-    await pointAndClick(window, window.getByTestId("folders-add"));
+    // Untitled Folder the keyboard is still on (#246), so the + menu makes it.
+    await pointAndClick(window, window.getByTestId("plus-menu"));
+    await pointAndClick(window, window.getByTestId("plus-new-folder"));
     await expect(field).toHaveValue("Untitled Folder 2");
     await window.keyboard.type("finance");
     await window.keyboard.press("Enter");
     await expect(window.getByRole("alert")).toContainText("already exists");
-    await expect(sidebarFolder(window, "Untitled Folder 2")).toHaveCount(1);
+    await expect.poll(() => folderNames(window)).toContain("Untitled Folder 2");
     await expect
       .poll(() => folderPlaces(window))
       .toEqual({ Finance: null, "Untitled Folder": null, "Untitled Folder 2": null });
@@ -226,41 +257,29 @@ test("a blank name changes nothing, a name another Folder has is said in a line,
   }
 });
 
-test("New Folder with these puts the Documents selected in the Library in the new Folder, named in place; one ⌘Z puts them back and removes it", async () => {
+test("New Folder with these puts the Documents selected in All in the new Folder, named in place; one ⌘Z puts them back and removes it", async () => {
   const { app, window } = await launchApp(dataDir);
   try {
     await setWindowSize(app, window, 1100, 700);
     await dismissChatSetup(window);
     await addDocuments(window, await writeTexts("Chen 2019", "Taha 1997", "Leeds July", "Other"));
-    await window.getByTestId("sidebar-all").click();
-    const library = window.getByTestId("library");
-    const row = (name: string) => library.getByTestId("library-document").filter({ hasText: name });
-    for (const name of ["Chen 2019", "Taha 1997", "Leeds July"]) {
-      await pointAndClick(window, row(name).getByTestId("library-select"));
-    }
-    const bar = library.getByTestId("library-selection");
+    await selectInAll(window, "Chen 2019", "Taha 1997", "Leeds July");
+    const bar = window.getByTestId("all-selection");
     await expect(bar).toContainText("3 selected");
 
-    // A checked row's ⋯ offers it for all three.
-    await row("Chen 2019").hover();
-    await pointAndClick(window, row("Chen 2019").getByTestId("document-file-menu"));
-    await expect(window.getByTestId("folder.newWith")).toHaveText(/New Folder with 3 Documents/);
-    await window.keyboard.press("Escape");
-
-    // The selection bar's ⋯ is the selection's menu.
-    await pointAndClick(window, bar.getByTestId("document-file-menu"));
-    await expect(window.getByTestId("folder.newWith")).toHaveText(/New Folder with 3 Documents/);
-    await pointAndClick(window, window.getByTestId("folder.newWith"));
+    // A selected item's ⋯ offers it for all three.
+    const menu = await openAllItemMenu(window, allItem(window, "Chen 2019"));
+    await expect(menu.getByTestId("folder.newWith")).toHaveText(/New Folder with 3 Documents/);
+    await pointAndClick(window, menu.getByTestId("folder.newWith"));
     const field = nameField(window);
     await expect(field).toBeFocused();
     await expect(field).toHaveValue("Untitled Folder");
     // The three are in it already, as the name is typed; the selection is spent.
-    const folder = window.getByTestId("library-folder").filter({ has: field });
-    await expect(folder).toHaveAttribute("data-count", "3");
+    await expect.poll(() => documentsIn(window, "Untitled Folder")).toBe(3);
     await expect(bar).toHaveCount(0);
     await window.keyboard.type("Chapter 2 sources");
     await window.keyboard.press("Enter");
-    await expect(sidebarFolder(window, "Chapter 2 sources")).toHaveAttribute("data-count", "3");
+    await expect.poll(() => documentsIn(window, "Chapter 2 sources")).toBe(3);
     expect(await filedIn(window, ["Chen 2019", "Taha 1997", "Leeds July", "Other"])).toEqual([
       "Chapter 2 sources",
       "Chapter 2 sources",
@@ -271,7 +290,7 @@ test("New Folder with these puts the Documents selected in the Library in the ne
 
     // One ⌘Z: the three are back where they were, and the Folder is gone.
     await window.keyboard.press("ControlOrMeta+z");
-    await expect(sidebarFolder(window, "Chapter 2 sources")).toHaveCount(0);
+    await expect.poll(() => folderNames(window)).not.toContain("Chapter 2 sources");
     expect(await filedIn(window, ["Chen 2019", "Taha 1997", "Leeds July", "Other"])).toEqual([
       null,
       null,
@@ -280,7 +299,7 @@ test("New Folder with these puts the Documents selected in the Library in the ne
     ]);
     await expect.poll(() => folderNames(window)).toEqual([]);
     await window.keyboard.press("ControlOrMeta+Shift+z");
-    await expect(sidebarFolder(window, "Chapter 2 sources")).toHaveAttribute("data-count", "3");
+    await expect.poll(() => documentsIn(window, "Chapter 2 sources")).toBe(3);
   } finally {
     await app.close();
   }
@@ -292,23 +311,18 @@ test("a Document another window filed in the new Folder since keeps it when its 
     await setWindowSize(app, window, 1100, 700);
     await dismissChatSetup(window);
     await addDocuments(window, await writeTexts("Chen 2019", "Taha 1997"));
-    await window.getByTestId("sidebar-all").click();
-    const library = window.getByTestId("library");
-    const row = (name: string) => library.getByTestId("library-document").filter({ hasText: name });
     const field = nameField(window);
 
-    // The Folder is made with the first Document in it, from its own row's menu: the selection
-    // bar is for two or more selected.
+    // The Folder is made with the first Document in it, from its own item's ⋯.
     const newFolderWith = async (name: string) => {
-      await row(name).hover();
-      await pointAndClick(window, row(name).getByTestId("document-file-menu"));
-      await pointAndClick(window, window.getByTestId("folder.newWith"));
+      await showEverything(window);
+      await fromAllItemMenu(window, allItem(window, name), "folder.newWith");
     };
     await newFolderWith("Chen 2019");
     await expect(field).toBeFocused();
     await window.keyboard.type("Chapter 2 sources");
     await window.keyboard.press("Enter");
-    await expect(sidebarFolder(window, "Chapter 2 sources")).toHaveAttribute("data-count", "1");
+    await expect.poll(() => documentsIn(window, "Chapter 2 sources")).toBe(1);
 
     // Another window files the second in it after it was made: that work is not this step's to take back.
     const taha = await documentIdOf(window, "Taha 1997");
@@ -325,11 +339,11 @@ test("a Document another window filed in the new Folder since keeps it when its 
         ),
       );
     await fileIn("Chapter 2 sources", taha);
-    await expect(sidebarFolder(window, "Chapter 2 sources")).toHaveAttribute("data-count", "2");
+    await expect.poll(() => documentsIn(window, "Chapter 2 sources")).toBe(2);
 
     // ⌘Z: the Folder stays with what was filed in it since, and the Document it was made with goes back.
     await window.keyboard.press("ControlOrMeta+z");
-    await expect(sidebarFolder(window, "Chapter 2 sources")).toHaveAttribute("data-count", "1");
+    await expect.poll(() => documentsIn(window, "Chapter 2 sources")).toBe(1);
     expect(await filedIn(window, ["Chen 2019", "Taha 1997"])).toEqual([null, "Chapter 2 sources"]);
     await expect(window.getByTestId("undo-note")).toHaveText(
       "Kept the Folder “Chapter 2 sources”: you’ve filed things in it since.",
@@ -340,11 +354,11 @@ test("a Document another window filed in the new Folder since keeps it when its 
     await newFolderWith("Chen 2019");
     await expect(field).toBeFocused();
     await typeWithInputMethod(window, field, "第二章资料");
-    await expect(sidebarFolder(window, "第二章资料")).toHaveAttribute("data-count", "1");
+    await expect.poll(() => documentsIn(window, "第二章资料")).toBe(1);
     await fileIn("第二章资料", taha);
-    await expect(sidebarFolder(window, "第二章资料")).toHaveAttribute("data-count", "2");
+    await expect.poll(() => documentsIn(window, "第二章资料")).toBe(2);
     await window.keyboard.press("ControlOrMeta+z");
-    await expect(sidebarFolder(window, "第二章资料")).toHaveAttribute("data-count", "1");
+    await expect.poll(() => documentsIn(window, "第二章资料")).toBe(1);
     await expect(window.getByTestId("undo-note")).toHaveText(
       "保留了文件夹“第二章资料”：之后你在里面放了其他内容。",
     );
@@ -353,7 +367,7 @@ test("a Document another window filed in the new Folder since keeps it when its 
   }
 });
 
-test("⌃⌘N on a selected row does the same for the whole selection, in the sidebar and in the Library, and does nothing off a row", async () => {
+test("⌃⌘N on a selected item in All does the same for the whole selection, and does nothing off an item", async () => {
   test.skip(process.platform !== "darwin", "⌃⌘N is Finder's chord, and macOS only has it");
   const { app, window } = await launchApp(dataDir);
   try {
@@ -365,20 +379,14 @@ test("⌃⌘N on a selected row does the same for the whole selection, in the si
     await window.keyboard.press("Control+Meta+n");
     await expect.poll(() => folderNames(window)).toEqual([]);
 
-    // The sidebar's selection: a click selects and opens, ⌘-click adds.
-    const sidebarRow = (name: string) =>
-      window
-        .getByTestId("sidebar")
-        .getByTestId("document-list-item")
-        .filter({ hasText: name })
-        .getByTestId("open-document");
-    await pointAndClick(window, sidebarRow("Alpha"));
-    await pointAndClick(window, sidebarRow("Beta"), { modifiers: ["ControlOrMeta"] });
+    // All's selection: ⌘-click adds an item; the chord acts from the focused one.
+    await selectInAll(window, "Alpha", "Beta");
+    await allItem(window, "Beta").getByTestId("all-open").focus();
     await window.keyboard.press("Control+Meta+n");
     await expect(nameField(window)).toBeFocused();
     await window.keyboard.type("Pair");
     await window.keyboard.press("Enter");
-    await expect(sidebarFolder(window, "Pair")).toHaveAttribute("data-count", "2");
+    await expect.poll(() => documentsIn(window, "Pair")).toBe(2);
     expect(await filedIn(window, ["Alpha", "Beta", "Gamma", "Delta"])).toEqual([
       "Pair",
       "Pair",
@@ -387,16 +395,10 @@ test("⌃⌘N on a selected row does the same for the whole selection, in the si
     ]);
     await expect(undoMessage(window)).toHaveText("Made “Pair” with 2 Documents");
 
-    // The Library's rows are selected the same way.
-    await window.getByTestId("sidebar-all").click();
-    const library = window.getByTestId("library");
-    const row = (name: string) => library.getByTestId("library-document").filter({ hasText: name });
-    await pointAndClick(window, row("Gamma").getByTestId("library-document-name"));
-    await pointAndClick(window, row("Delta").getByTestId("library-document-name"), {
-      modifiers: ["ControlOrMeta"],
-    });
-    await expect(library.getByTestId("library-selection")).toContainText("2 selected");
-    await row("Delta").locator("[data-row-main]").focus();
+    // Again, for two more.
+    await selectInAll(window, "Gamma", "Delta");
+    await expect(window.getByTestId("all-selection")).toContainText("2 selected");
+    await allItem(window, "Delta").getByTestId("all-open").focus();
     await window.keyboard.press("Control+Meta+n");
     await expect(nameField(window)).toBeFocused();
     await window.keyboard.press("Enter");
@@ -411,7 +413,7 @@ test("⌃⌘N on a selected row does the same for the whole selection, in the si
   }
 });
 
-test("a sidebar selection of Documents makes one Folder with all of them by the right-click menu, one ⌘Z puts each back; with a Mind in it, the menu is Move to… and Delete", async () => {
+test("a selection of Documents in All makes one Folder with all of them by the right-click menu, one ⌘Z puts each back; with a Mind in it, the menu is Move to… and Delete", async () => {
   const { app, window } = await launchApp(dataDir);
   try {
     await setWindowSize(app, window, 1100, 700);
@@ -419,34 +421,28 @@ test("a sidebar selection of Documents makes one Folder with all of them by the 
     await addDocuments(window, await writeTexts("Alpha", "Beta", "Gamma"));
     await newMind(window);
     await nameMind(window, "Plan");
-    const sidebar = window.getByTestId("sidebar");
-    const documentRow = (name: string) =>
-      sidebar
-        .getByTestId("document-list-item")
-        .filter({ hasText: name })
-        .getByTestId("open-document");
-    const mind = sidebar.getByTestId("mind-row").filter({ hasText: "Plan" });
-    await pointAndClick(window, documentRow("Alpha"));
-    await pointAndClick(window, documentRow("Beta"), { modifiers: ["ControlOrMeta"] });
-    await expect(window.getByTestId("sidebar-selection")).toContainText("2 selected");
+    const opener = (name: string) => allItem(window, name).getByTestId("all-open");
+    const shownMenu = window.locator('[role="menu"][data-testid$="-actions"]:visible');
+    await selectInAll(window, "Alpha", "Beta");
+    await expect(window.getByTestId("all-selection")).toContainText("2 selected");
 
-    // A selected row's menu is for the selection.
-    await pointAndClick(window, documentRow("Beta"), { button: "right" });
+    // A selected item's menu is for the selection.
+    await pointAndClick(window, opener("Beta"), { button: "right" });
     const entry = window.getByTestId("folder.newWith");
     await expect(entry).toHaveText(/New Folder with 2 Documents/);
     await pointAndClick(window, entry);
     await expect(nameField(window)).toBeFocused();
     await window.keyboard.type("Pair");
     await window.keyboard.press("Enter");
-    await expect(sidebarFolder(window, "Pair")).toHaveAttribute("data-count", "2");
-    await expect(sidebarFolder(window, "Pair")).toHaveAttribute("data-minds", "0");
+    await expect.poll(() => documentsIn(window, "Pair")).toBe(2);
+    await expect.poll(() => mindsIn(window, "Pair")).toBe(0);
     expect(await filedIn(window, ["Alpha", "Beta", "Gamma"])).toEqual(["Pair", "Pair", null]);
     await expect(undoMessage(window)).toHaveText("Made “Pair” with 2 Documents");
     // The selection is spent once its items are in the Folder.
-    await expect(window.getByTestId("sidebar-selection")).toHaveText("");
+    await expect(window.getByTestId("all-selection")).toHaveCount(0);
 
     await window.keyboard.press("ControlOrMeta+z");
-    await expect(sidebarFolder(window, "Pair")).toHaveCount(0);
+    await expect.poll(() => folderNames(window)).not.toContain("Pair");
     expect(await filedIn(window, ["Alpha", "Beta", "Gamma"])).toEqual([null, null, null]);
     const mindFolders = await (await coreOf(window)).evaluate(async (core) =>
       (await core.listMinds()).map((each) => each.folderId),
@@ -454,25 +450,18 @@ test("a sidebar selection of Documents makes one Folder with all of them by the 
     expect(mindFolders).toEqual([null]);
 
     // With a Mind in the selection too, its kinds mixed, the menu holds Move to… and Delete only.
-    await pointAndClick(window, documentRow("Alpha"));
-    await pointAndClick(window, documentRow("Beta"), { modifiers: ["ControlOrMeta"] });
-    await pointAndClick(window, mind.getByTestId("mind-list-item"), {
-      modifiers: ["ControlOrMeta"],
-    });
-    await expect(window.getByTestId("sidebar-selection")).toContainText("3 selected");
-    await pointAndClick(window, documentRow("Beta"), { button: "right" });
-    await expect(
-      sidebar
-        .getByTestId("document-list-item")
-        .filter({ hasText: "Beta" })
-        .getByTestId("document-file-actions")
-        .getByRole("menuitem"),
-    ).toHaveText([/^Move 3 items to…/, /^Delete 3 items/]);
+    await selectInAll(window, "Alpha", "Beta", "Plan");
+    await expect(window.getByTestId("all-selection")).toContainText("3 selected");
+    await pointAndClick(window, opener("Beta"), { button: "right" });
+    await expect(shownMenu.getByRole("menuitem")).toHaveText([
+      /^Move 3 items to…/,
+      /^Delete 3 items/,
+    ]);
     await window.keyboard.press("Escape");
     await window.keyboard.press("Escape");
 
-    // An unselected row's menu is for that row alone.
-    await pointAndClick(window, documentRow("Gamma"), { button: "right" });
+    // An unselected item's menu is for that item alone.
+    await pointAndClick(window, opener("Gamma"), { button: "right" });
     await expect(window.getByTestId("folder.newWith")).toHaveText(/New Folder with this Document/);
     await window.keyboard.press("Escape");
   } finally {
@@ -487,26 +476,22 @@ test("a Mind's ⋯ makes a Folder with that Mind in it, and ⌘Z puts it back", 
     await dismissChatSetup(window);
     await newMind(window);
     await nameMind(window, "Plan");
-    const mind = window.getByTestId("mind-row").filter({ hasText: "Plan" });
-    await mind.hover();
-    await pointAndClick(window, mind.getByTestId("mind-menu"));
-    const entry = (await openMoreMenu(window, mind.getByTestId("mind-actions"))).getByTestId(
-      "folder.newWith",
-    );
+    await openAll(window);
+    const actions = await openAllItemMenu(window, allItem(window, "Plan"));
+    const entry = (await openMoreMenu(window, actions)).getByTestId("folder.newWith");
     await expect(entry).toHaveText(/New Folder with this note/);
     await pointAndClick(window, entry);
     const field = nameField(window);
     await expect(field).toBeFocused();
     await window.keyboard.type("Projects");
     await window.keyboard.press("Enter");
-    const folder = sidebarFolder(window, "Projects");
-    await expect(folder).toHaveAttribute("data-minds", "1");
+    await expect.poll(() => mindsIn(window, "Projects")).toBe(1);
     const folderOfMind = async () =>
       (await (await coreOf(window)).evaluate((core) => core.listMinds()))[0]?.folderId ?? null;
     expect(await folderOfMind()).not.toBeNull();
     await expect(undoMessage(window)).toHaveText("Made “Projects” with “Plan”");
     await window.keyboard.press("ControlOrMeta+z");
-    await expect(sidebarFolder(window, "Projects")).toHaveCount(0);
+    await expect.poll(() => folderNames(window)).not.toContain("Projects");
     expect(await folderOfMind()).toBeNull();
   } finally {
     await app.close();
@@ -525,7 +510,7 @@ test("in Chinese: “未命名文件夹”, a name typed through an input method
     await expect(field).toHaveValue("未命名文件夹");
     await typeWithInputMethod(window, field, "第二章资料");
     await expect(field).toHaveCount(0);
-    await expect(sidebarFolder(window, "第二章资料")).toHaveCount(1);
+    await expect.poll(() => folderNames(window)).toContain("第二章资料");
     await expect.poll(() => folderNames(window)).toEqual(["第二章资料"]);
     await expect(undoMessage(window)).toHaveText("已新建文件夹“第二章资料”");
 
@@ -535,23 +520,12 @@ test("in Chinese: “未命名文件夹”, a name typed through an input method
 
     // With the Documents selected in the Library, in Chinese too.
     await addDocuments(window, await writeTexts("甲", "乙"));
-    await window.getByTestId("sidebar-all").click();
-    const library = window.getByTestId("library");
-    for (const name of ["甲", "乙"]) {
-      await pointAndClick(
-        window,
-        library
-          .getByTestId("library-document")
-          .filter({ hasText: name })
-          .getByTestId("library-select"),
-      );
-    }
-    const bar = library.getByTestId("library-selection");
-    await pointAndClick(window, bar.getByTestId("document-file-menu"));
-    await expect(window.getByTestId("folder.newWith")).toHaveText(
+    await selectInAll(window, "甲", "乙");
+    const menu = await openAllItemMenu(window, allItem(window, "乙"));
+    await expect(menu.getByTestId("folder.newWith")).toHaveText(
       /^新建文件夹并放入 2 个文档(⌃⌘N)?$/,
     );
-    await pointAndClick(window, window.getByTestId("folder.newWith"));
+    await pointAndClick(window, menu.getByTestId("folder.newWith"));
     await expect(field).toBeFocused();
     await expect(field).toHaveValue("未命名文件夹");
     await window.keyboard.press("Enter");
@@ -561,7 +535,7 @@ test("in Chinese: “未命名文件夹”, a name typed through an input method
   }
 });
 
-test("with the sidebar hidden, the name is still typed in the Folder's row", async () => {
+test("with the sidebar hidden, the name is still typed in All's Folder line", async () => {
   const { app, window } = await launchApp(dataDir);
   try {
     await setWindowSize(app, window, 1100, 700);
@@ -578,9 +552,9 @@ test("with the sidebar hidden, the name is still typed in the Folder's row", asy
     await expect(field).toBeFocused();
     await window.keyboard.type("Reading");
     await window.keyboard.press("Enter");
-    await expect(sidebarFolder(window, "Reading")).toHaveCount(1);
+    await expect.poll(() => folderNames(window)).toContain("Reading");
 
-    // With the sidebar hidden, it slides out to take the name.
+    // With the sidebar hidden, All still shows the new Folder with its name to type.
     await window.keyboard.press("ControlOrMeta+\\");
     await expect(window.getByTestId("sidebar-announcement")).toHaveText("Sidebar hidden");
     await window.keyboard.press("ControlOrMeta+Shift+n");
@@ -647,7 +621,7 @@ for (const { width, language } of [
       await dismissChatSetup(window);
       await setLanguage(window, language);
       await addDocuments(window, await writeTexts("Alpha", "Beta"));
-      const sidebar = window.getByTestId("sidebar");
+      const page = allPage(window);
       const field = nameField(window);
       const inside = async (inner: Locator, outer: Locator) => {
         const [innerBox, outerBox] = await Promise.all([inner.boundingBox(), outer.boundingBox()]);
@@ -658,27 +632,16 @@ for (const { width, language } of [
 
       await window.keyboard.press("ControlOrMeta+Shift+n");
       await expect(field).toBeFocused();
-      await inside(field, sidebar);
+      await inside(field, page);
       await screenshot(window, `new-folder-field-${language}-${width}`);
       await window.keyboard.press("Escape");
       await window.keyboard.press("ControlOrMeta+z");
       await expect(field).toHaveCount(0);
       await expect.poll(() => folderNames(window)).toEqual([]);
 
-      await window.getByTestId("sidebar-all").click();
-      const library = window.getByTestId("library");
-      for (const name of ["Alpha", "Beta"]) {
-        await pointAndClick(
-          window,
-          library
-            .getByTestId("library-document")
-            .filter({ hasText: name })
-            .getByTestId("library-select"),
-        );
-      }
-      const bar = library.getByTestId("library-selection");
-      await pointAndClick(window, bar.getByTestId("document-file-menu"));
-      const entry = window.getByTestId("folder.newWith");
+      await selectInAll(window, "Alpha", "Beta");
+      const menu = await openAllItemMenu(window, allItem(window, "Beta"));
+      const entry = menu.getByTestId("folder.newWith");
       await expect(entry).toHaveText(
         language === "en"
           ? /^New Folder with 2 Documents(⌃⌘N)?$/
@@ -690,7 +653,7 @@ for (const { width, language } of [
       await screenshot(window, `new-folder-selection-menu-${language}-${width}`);
       await pointAndClick(window, entry);
       await expect(field).toBeFocused();
-      await inside(field, sidebar);
+      await inside(field, page);
       await screenshot(window, `new-folder-with-these-${language}-${width}`);
       await window.keyboard.press("Escape");
       await window.keyboard.press("ControlOrMeta+z");

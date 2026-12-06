@@ -5,6 +5,7 @@ import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { buildPdf } from "../tests/helpers/pdf";
 import { plainDeck } from "../tests/helpers/pptx";
+import { documentInAll, openAll, openHandedCheck } from "./all";
 import {
   checkAssistantWrites,
   checkCard,
@@ -126,13 +127,7 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(first).toMatchObject({ version: 1, needLook: 1 });
       // The User reads version 1's check, which opened in a tab (#3534); version 2's check then
       // takes that tab, so the file stays one tab (#3493).
-      await pointAndClick(
-        window,
-        window
-          .locator(`[data-testid="mind-row"][data-mind-id="${first.mindId}"]`)
-          .locator("button")
-          .first(),
-      );
+      await openHandedCheck(window, "Harbour review");
       await expect(frontMindName(window)).toHaveText(words.name);
       await expect((await checkCard(window)).getByTestId("verify-handed")).toContainText(
         words.alone,
@@ -152,11 +147,11 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(frontMind(window)).toHaveAttribute("data-mind-id", second.mindId);
       await expect(window.getByTestId("mind-tab")).toHaveCount(1);
 
-      // The file is one Note in the sidebar, its newest version's check; the first version's opens
-      // from the card.
-      await expect(window.getByTestId("mind-row")).toHaveCount(1);
-      const row = window.locator(`[data-testid="mind-row"][data-mind-id="${second.mindId}"]`);
-      await pointAndClick(window, row.locator("button").first());
+      // The file is one item in All, whose Check opens its newest version's check; the first
+      // version's opens from the card.
+      await openAll(window);
+      await expect(documentInAll(window, "Harbour review")).toHaveCount(1);
+      await openHandedCheck(window, "Harbour review");
       await expect(frontMindName(window)).toHaveText(words.name);
       const card = await checkCard(window);
       const handed = card.getByTestId("verify-handed");
@@ -177,7 +172,6 @@ for (const language of ["en", "zh-CN"] as const) {
       await pointAndClick(window, other);
       await expect(frontMindName(window)).toHaveText(words.firstName);
       await expect(window.getByTestId("mind-tab")).toHaveCount(tabs);
-      await expect(window.getByTestId("mind-row")).toHaveCount(1);
       const firstCard = await checkCard(window);
       await expect(firstCard.getByTestId("verify-handed")).toContainText(words.first);
       await expect(firstCard.getByTestId("verify-handed-version")).toHaveText([

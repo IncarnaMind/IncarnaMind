@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
+import { expectDocumentAdded } from "./all";
 import {
   addFilesLabel,
   createDataFolder,
@@ -101,10 +102,10 @@ test("the + menu offers one way in, and a folder picked there is read where it i
     await dialog.getByTestId("link-folder-confirm").click();
     await expect(dialog).toBeHidden();
 
-    // Linking made a Folder bound to it, with the mark, and no read-only label (#3613).
+    // Linking made a Folder bound to it, named as linked, and no read-only label (#3613).
     const row = linkedFolderRow(window, "Contracts");
     await expect(row).toBeVisible();
-    await expect(row.getByTestId("folder-bound")).toBeVisible();
+    await expect(row.getByTestId("all-folder-name")).toHaveText("Contracts · linked");
     await expect(row).not.toContainText(READ_ONLY);
     await expect
       .poll(() =>
@@ -150,7 +151,7 @@ test("a folder linked outside the one sheet is read where it is, where that shee
     }, folder);
     const row = linkedFolderRow(window, "Contracts");
     await expect(row).toBeVisible();
-    await expect(row.getByTestId("folder-bound")).toBeVisible();
+    await expect(row.getByTestId("all-folder-name")).toHaveText("Contracts · linked");
     await expect(row).not.toContainText(READ_ONLY);
   } finally {
     await app.close();
@@ -185,9 +186,7 @@ test("⌘K finds the one way in, and running it opens the one sheet, at 1,600 px
       await expect(dialog).toBeHidden();
     } else {
       // A file: it is read as a Document, and no folder is offered.
-      await expect(
-        window.getByTestId("document-list-item").filter({ hasText: "Rates" }),
-      ).toHaveCount(1, { timeout: 20_000 });
+      await expectDocumentAdded(window, "Rates", { timeout: 20_000 });
       await expect(window.getByTestId("link-folder-dialog")).toHaveCount(0);
     }
   } finally {

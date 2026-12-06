@@ -9,11 +9,12 @@ import { draggedRowClass } from "../sidebarRows";
 import type { ItemShown } from "./AllCard";
 import { AllCiteAs } from "./AllCiteAs";
 import { AllKindIcon, CheckChip, DocumentState, RecordingDot } from "./AllParts";
+import { renameLabel } from "./itemWords";
 import { useAllRow } from "./useAllRow";
 
 /** The list's columns, the header's and every row's alike. */
 export const LIST_COLUMNS =
-  "grid grid-cols-[20px_minmax(0,1fr)_minmax(0,160px)_minmax(0,120px)_96px_28px] items-center gap-2.5 @max-[640px]/all:grid-cols-[20px_minmax(0,1fr)_96px_28px]";
+  "grid grid-cols-[20px_minmax(0,1fr)_minmax(0,160px)_minmax(0,120px)_96px_28px] items-center gap-2.5 @max-[640px]/all:grid-cols-[20px_minmax(0,1fr)_minmax(0,120px)_96px_28px]";
 
 /** One item of the list: its kind and name, its Folder, its Check state, when it was opened, and ⋯. */
 export const AllRow = memo(function AllRow({
@@ -38,9 +39,11 @@ export const AllRow = memo(function AllRow({
         data-testid="all-row"
         data-item={item.key}
         data-kind={item.kind}
+        data-status={item.status ?? undefined}
         data-dragging={row.dragged || undefined}
         data-example={row.example || undefined}
         {...row.select.rowProps}
+        {...(row.rename.renaming ? {} : row.peek)}
         {...(row.rename.renaming ? {} : row.objectMenu.rowProps)}
         {...(row.rename.renaming ? {} : row.dragSource)}
         className={`group relative h-10 border-b border-rule px-1.5 text-ui ${LIST_COLUMNS} ${
@@ -55,7 +58,8 @@ export const AllRow = memo(function AllRow({
         {row.rename.renaming ? (
           <InlineName
             value={item.name}
-            label={t("mind.renameLabel", { title: name })}
+            label={renameLabel(item, name, t)}
+            testId="all-rename"
             {...row.rename.field(row.commitName)}
           />
         ) : (
@@ -74,13 +78,16 @@ export const AllRow = memo(function AllRow({
             {name}
           </button>
         )}
+        {/* Cut from its start, so a subfolder at the end, which tells two files apart, stays (#1507). */}
         <span
           data-testid="all-folder"
-          className="min-w-0 truncate text-small text-ink-meta @max-[640px]/all:hidden"
+          dir="rtl"
+          title={folder}
+          className="min-w-0 truncate text-left text-small text-ink-meta @max-[640px]/all:hidden"
         >
-          {folder}
+          <bdi dir="ltr">{folder}</bdi>
         </span>
-        <span className="flex min-w-0 items-center gap-1.5 @max-[640px]/all:hidden">
+        <span className="flex min-w-0 items-center gap-1.5">
           <CheckChip item={item} check={check} />
           <DocumentState item={item} />
           <RecordingDot item={item} />

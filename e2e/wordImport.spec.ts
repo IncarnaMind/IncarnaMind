@@ -15,6 +15,7 @@ import {
   tracked,
   wordFile,
 } from "../tests/helpers/word";
+import { documentInAll, openAll } from "./all";
 import {
   askInAssistant,
   closeSettings,
@@ -687,9 +688,10 @@ test("the original is also a Document: an Answer beside the Mind cites its claus
   await motionSettled(window);
   await screenshot(window, "word-original-cited");
 
-  // In the sidebar: Get info names its Mind, and its menu opens it.
-  const row = window.getByTestId("document-list-item").filter({ hasText: "Supply agreement" });
-  await row.getByTestId("open-document").focus();
+  // In All: Get info names its Mind, and its menu opens it.
+  await openAll(window);
+  const row = documentInAll(window, "Supply agreement");
+  await row.getByTestId("all-open").focus();
   await window.keyboard.press("ControlOrMeta+i");
   const panel = window.getByTestId("info-panel");
   await expect(panel.getByTestId("info-imported-as")).toContainText("Imported as a note");

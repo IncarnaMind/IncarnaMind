@@ -4,6 +4,7 @@ import { type ElectronApplication, expect, type Locator, type Page, test } from 
 import type { Editor } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
+import { allItem, openAll } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
@@ -199,7 +200,8 @@ test("a delete the assistant starts asks first, naming what goes, and Don't dele
   await expect(answer.getByTestId("command-changes-unrun")).toHaveText(
     "Not allowed, so nothing changed",
   );
-  await expect(window.getByTestId("mind-row").filter({ hasText: "Deal notes" })).toBeVisible();
+  await openAll(window);
+  await expect(allItem(window, "Deal notes")).toBeVisible();
   await app.close();
 });
 
@@ -726,16 +728,6 @@ test("put the documents about rent together proposes them for Rent, the reply's 
   expect(await proposedOf(window)).toEqual({ Rent: ["Harbour Street", "Scan 0042"] });
   expect(await foldersOf(window)).toEqual({});
   await screenshot(window, "commands-organized-en");
-
-  await pointAndClick(window, changes.getByTestId("command-changes-review"));
-  const review = window.getByTestId("organize-review");
-  await expect(review).toBeVisible();
-  const rent = review.getByTestId("organize-review-card").filter({
-    has: window.getByTestId("organize-review-card-name").filter({ hasText: /(^|› )Rent$/ }),
-  });
-  await expect
-    .poll(async () => (await rent.getByTestId("organize-review-name").allTextContents()).sort())
-    .toEqual(["Harbour Street", "Scan 0042"]);
 
   await pointAndClick(window, changes.getByTestId("command-changes-undo"));
   await expect(changes.getByTestId("command-changes-undone")).toBeVisible();

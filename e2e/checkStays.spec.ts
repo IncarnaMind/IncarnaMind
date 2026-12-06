@@ -2,7 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { buildPdf } from "../tests/helpers/pdf";
-import { openFromAll } from "./all";
+import { expectDocumentCount, expectDocumentStatus, openFromAll } from "./all";
 import {
   addDocuments,
   createDataFolder,
@@ -103,7 +103,7 @@ test("an example's Documents a check relies on stay when the language changes, a
   });
   await setWindowSize(app, window, 1440, 900);
   await leaveFirstOpen(window);
-  await expect(window.getByTestId("document-list-item")).toHaveCount(2);
+  await expectDocumentCount(window, 2);
   await useLocalChatModel(window);
   await newMind(window);
   const editor = window.getByTestId("mind-editor");
@@ -137,11 +137,10 @@ test("with the examples kept and All Documents searched, a Contradicted result o
   });
   await setWindowSize(app, window, 1440, 900);
   await leaveFirstOpen(window);
-  await expect(window.getByTestId("document-list-item")).toHaveCount(2);
+  await expectDocumentCount(window, 2);
   await useLocalChatModel(window);
   await window.getByTestId("add-documents-input").setInputFiles([join(sources, "Tides.pdf")]);
-  const tides = window.getByTestId("document-list-item").filter({ hasText: "Tides" });
-  await expect(tides).toHaveAttribute("data-status", "ready");
+  await expectDocumentStatus(window, "Tides");
   await newMind(window);
   const editor = window.getByTestId("mind-editor");
   await editor.click();
@@ -156,7 +155,6 @@ test("with the examples kept and All Documents searched, a Contradicted result o
   await expect(mark).toHaveAttribute("data-check", "contradicted");
 
   await setLanguage(window, "zh-CN");
-  await expect(window.getByTestId("document-list-item").first()).toBeVisible();
   await expect(mark).toHaveAttribute("data-check", "contradicted");
   await pointAndClick(window, mark);
   const card = window.getByTestId("claim-card");

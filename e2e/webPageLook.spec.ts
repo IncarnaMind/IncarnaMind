@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
+import { expectDocumentStatus, openDocumentFromAll } from "./all";
 import {
   closeSettings,
   createDataFolder,
@@ -126,9 +127,8 @@ async function add(window: Page, path: string, title: string, keepLook: boolean)
   await dialog.getByTestId("add-web-page-keep-look").setChecked(keepLook);
   await dialog.getByTestId("add-web-page-confirm").click();
   await expect(dialog).toBeHidden({ timeout: 30_000 });
-  const row = window.getByTestId("document-list-item").filter({ hasText: title });
-  await expect(row).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
-  await row.getByTestId("open-document").click();
+  await expectDocumentStatus(window, title, "ready", { timeout: 30_000 });
+  await openDocumentFromAll(window, title);
 }
 
 /** The app's windows, and every window, the hidden ones included. */

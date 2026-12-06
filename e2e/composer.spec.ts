@@ -700,10 +700,9 @@ test("the model chip chooses the model for one Mind, which remembers it after a 
     // After a restart: each Mind still asks with its own.
     const second = await launchApp(dataDir, { fakeChat: true });
     window = second.window;
-    const minds = window.getByTestId("mind-list-item");
-    await pointAndClick(window, minds.filter({ hasText: "Other model" }));
+    await openFromAll(window, "Other model");
     await expect(window.getByTestId("composer-model")).toHaveText("other-model");
-    await pointAndClick(window, minds.filter({ hasText: "Default model" }));
+    await openFromAll(window, "Default model");
     await expect(window.getByTestId("composer-model")).toHaveText("fake-model");
     // The conversation it showed came back (#258); wait for it before counting Answers here.
     await expect(window.getByTestId("assistant").getByTestId("assistant-question")).toContainText(

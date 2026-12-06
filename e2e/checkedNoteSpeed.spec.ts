@@ -5,7 +5,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import type { AgentLaunch, CoreBridge } from "../src/core/api";
-import { openFromAllByKey } from "./all";
+import { allItemByKey, openAll } from "./all";
 import {
   acceptPlainTextKeys,
   createDataFolder,
@@ -18,7 +18,6 @@ import {
   pointAndClick,
   removeDataFolder,
   setWindowSize,
-  sidebarFolder,
   takeKeyLatency,
 } from "./app";
 import { INPUT_CEILING_MS } from "./feel";
@@ -223,16 +222,16 @@ function resultsFor(
   });
 }
 
-/** Opens the Note from the sidebar, timed from the press to its last bullet and mark drawn. */
-async function openFromSidebar(
+/** Opens the Note from its item in All, timed from the press to its last bullet and mark drawn. */
+async function openTimed(
   window: Page,
   mindId: string,
   bullets: number,
   marks: number,
 ): Promise<number> {
-  const folderRow = sidebarFolder(window, "Pilot interviews").getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true")
-    await pointAndClick(window, folderRow);
+  await openAll(window);
+  const item = allItemByKey(window, `mind:${mindId}`);
+  await expect(item).toBeVisible();
   await window.evaluate(
     ({ id, wanted, marked }) => {
       const w = window as unknown as { __opened?: number | null };
@@ -258,7 +257,7 @@ async function openFromSidebar(
     },
     { id: mindId, wanted: bullets, marked: marks },
   );
-  await openFromAllByKey(window, `mind:${mindId}`);
+  await item.getByTestId("all-open").click();
   await expect
     .poll(
       () => window.evaluate(() => (window as unknown as { __opened: number | null }).__opened),
@@ -551,7 +550,7 @@ for (const size of [30, 110, 200])
               );
             }, elsewhere);
             await expect(frontMind(window)).toHaveAttribute("data-mind-id", elsewhere);
-            opens.push(await openFromSidebar(window, mindId, size, marks));
+            opens.push(await openTimed(window, mindId, size, marks));
           }
           const opened = middleOf(opens);
           const bullets = await frontMind(window).locator(".ProseMirror li").count();
@@ -795,7 +794,7 @@ test("a realistic Note with paragraphs, bullets and checked tables types, pastes
             })
           ).id,
       );
-      await openFromSidebar(window, mindId, 1, 0);
+      await openTimed(window, mindId, 1, 0);
       const bulletCount = await frontMind(window).locator(".ProseMirror li").count();
       const fallbackCite = cite.get("0:0") ?? "";
 
@@ -946,7 +945,7 @@ test("a realistic Note with paragraphs, bullets and checked tables types, pastes
             );
           }, elsewhere);
           await expect(frontMind(window)).toHaveAttribute("data-mind-id", elsewhere);
-          opens.push(await openFromSidebar(window, mindId, bulletCount, marks));
+          opens.push(await openTimed(window, mindId, bulletCount, marks));
         }
         return middleOf(opens);
       };

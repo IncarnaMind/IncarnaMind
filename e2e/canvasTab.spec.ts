@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import { allItemByKey, openFromAllByKey, openRecentlyDeleted } from "./all";
 import {
   useLocalChatModel as connectLocalChatModel,
   createDataFolder,
@@ -245,8 +246,7 @@ test("a Canvas says it is not checked against the User's files, follows the wind
       html: report(cite, "Shorter."),
     });
 
-    const row = window.locator(`[data-testid="canvas-row"][data-canvas-id="${canvasId}"]`);
-    await pointAndClick(window, row.getByTestId("canvas-list-item"));
+    await openFromAllByKey(window, `canvas:${canvasId}`);
     const url = await showCanvasTab(window, canvasId);
     await expect
       .poll(() => inCanvas(app, url, "document.getElementById('summary')?.textContent ?? null"))
@@ -280,12 +280,8 @@ test("a Canvas says it is not checked against the User's files, follows the wind
       window.getByTestId("tab-actions").filter({ visible: true }).getByTestId("canvas.delete"),
     );
     await expect(tab).toHaveCount(0);
-    await expect(row).toHaveCount(0);
-    await pointAndClick(window, window.getByTestId("sidebar-all"));
-    const head = window.getByTestId("deleted-section-head");
-    if ((await head.getAttribute("data-open")) === "false") {
-      await pointAndClick(window, head.getByTestId("deleted-heading"));
-    }
+    await openRecentlyDeleted(window);
+    await expect(allItemByKey(window, `canvas:${canvasId}`)).toHaveCount(0);
     const deleted = window
       .getByTestId("recently-deleted")
       .getByTestId("deleted-item")
@@ -482,8 +478,7 @@ test("Canvas pages stay readable (4.5:1) across themes for unstyled, styled, col
     };
 
     const openCase = async (item: (typeof published)[number]) => {
-      const row = window.locator(`[data-testid="canvas-row"][data-canvas-id="${item.id}"]`);
-      await pointAndClick(window, row.getByTestId("canvas-list-item"));
+      await openFromAllByKey(window, `canvas:${item.id}`);
       const url = await showCanvasTab(window, item.id);
       await expect
         .poll(() => inCanvas(app, url, "document.querySelector('h1')?.textContent ?? null"))

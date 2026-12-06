@@ -4,6 +4,7 @@ import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { translate } from "../src/shared/i18n";
 import type { MessageKey, MessageParams } from "../src/shared/i18n/types";
+import { allItem, openAll, openFromAll } from "./all";
 import {
   addDocuments,
   coreOf,
@@ -16,7 +17,6 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   typeWithInputMethod,
 } from "./app";
 
@@ -25,8 +25,8 @@ import {
  * pinyin ("caiwu") and the pinyin's initials ("cw"), as ⌘K does; a name no
  * Folder has is its last row, "New Folder “name”", and Enter makes that Folder
  * and moves the objects into it as one step that one ⌘Z takes back; a name a
- * Folder has never offers one. From a Mind by ⇧⌘M, a Mind's page, a Document's
- * Peek and the Library's selection, in English and Chinese.
+ * Folder has never offers one. From an item in All by ⇧⌘M, a Mind's page, a
+ * Document's Peek and All's selection, in English and Chinese.
  */
 
 let dataDir: string;
@@ -44,13 +44,11 @@ const picker = (window: Page) => window.getByTestId("move-to-picker");
 const options = (window: Page) => picker(window).getByTestId("move-to-option");
 const field = (window: Page) => picker(window).getByTestId("move-to-search");
 const undoMessage = (window: Page) => window.getByTestId("undo-message");
-const mindRow = (window: Page, title: string) =>
-  window.getByTestId("mind-row").filter({ hasText: title });
-const documentRow = (window: Page, name: string) =>
-  window
-    .getByTestId("sidebar")
-    .getByTestId("document-list-item")
-    .filter({ has: window.getByTestId("row-text").getByText(name, { exact: true }) });
+/** Puts the focus on an item in All, as a User's arrow keys do. */
+async function focusItem(window: Page, name: string): Promise<void> {
+  await openAll(window);
+  await allItem(window, name).getByTestId("all-open").focus();
+}
 
 const folderNames = (window: Page) =>
   window.evaluate(async () => {
@@ -62,6 +60,15 @@ const folderOfMind = (window: Page, title: string): Promise<string | null> =>
   window.evaluate(async (name) => {
     const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
     return (await bridge.listMinds()).find((mind) => mind.title === name)?.folderId ?? null;
+  }, title);
+
+/** The name of the Folder a Mind is in, or null. */
+const folderNameOfMind = (window: Page, title: string): Promise<string | null> =>
+  window.evaluate(async (name) => {
+    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    const folderId = (await bridge.listMinds()).find((mind) => mind.title === name)?.folderId;
+    const { groups } = await bridge.getLibrary();
+    return groups.find((group) => group.id === folderId)?.name ?? null;
   }, title);
 
 const folderOfDocument = (window: Page, name: string): Promise<string | null> =>
@@ -99,10 +106,15 @@ for (const [language, width] of [
       );
 
       // A Mind, by ⇧⌘M: the pinyin and the initials find 财务, and a new Folder is the last row.
-      await mindRow(window, "Plan").getByTestId("mind-list-item").focus();
+      await focusItem(window, "Plan");
       await window.keyboard.press("ControlOrMeta+Shift+KeyM");
       await expect(field(window)).toBeFocused();
-      await expect(options(window)).toHaveText([t("library.unsorted"), "Finance", "财务"]);
+      await expect(options(window)).toHaveText([
+        t("library.unsorted"),
+        "Finance",
+        "财务",
+        t("menu.newFolder"),
+      ]);
       await window.keyboard.type("caiwu");
       await expect(options(window)).toHaveText(["财务", t("move.newFolder", { name: "caiwu" })]);
       await field(window).fill("cw");
@@ -119,24 +131,22 @@ for (const [language, width] of [
       await field(window).fill("");
       await typeWithInputMethod(window, field(window), "年报");
       await expect(picker(window)).toBeHidden();
-      const yearReport = sidebarFolder(window, "年报");
-      await expect(yearReport.getByTestId("mind-list-item")).toHaveText("Plan");
+      await expect.poll(() => folderNameOfMind(window, "Plan")).toBe("年报");
       await expect(undoMessage(window)).toHaveText(
         t("folder.made.one", { name: "年报", item: "Plan" }),
       );
       await leaveText(window);
       await window.keyboard.press("ControlOrMeta+z");
-      await expect(yearReport).toHaveCount(0);
+      await expect.poll(async () => (await folderNames(window)).includes("年报")).toBe(false);
       // A name none has: the only row, last; Enter makes it and moves the Mind in.
-      await mindRow(window, "Plan").getByTestId("mind-list-item").focus();
+      await focusItem(window, "Plan");
       await window.keyboard.press("ControlOrMeta+Shift+KeyM");
       await expect(field(window)).toBeFocused();
       await field(window).fill("Harbour");
       await expect(options(window)).toHaveText([t("move.newFolder", { name: "Harbour" })]);
       await window.keyboard.press("Enter");
       await expect(picker(window)).toBeHidden();
-      const harbour = sidebarFolder(window, "Harbour");
-      await expect(harbour.getByTestId("mind-list-item")).toHaveText("Plan");
+      await expect.poll(() => folderNameOfMind(window, "Plan")).toBe("Harbour");
       await expect(undoMessage(window)).toHaveText(
         t("folder.made.one", { name: "Harbour", item: "Plan" }),
       );
@@ -146,22 +156,19 @@ for (const [language, width] of [
       // One ⌘Z takes both back: the move, and the Folder.
       await leaveText(window);
       await window.keyboard.press("ControlOrMeta+z");
-      await expect(harbour).toHaveCount(0);
-      expect(await folderNames(window)).not.toContain("Harbour");
+      await expect.poll(async () => (await folderNames(window)).includes("Harbour")).toBe(false);
       expect(await folderOfMind(window, "Plan")).toBeNull();
       // ⇧⌘Z does both again, and one ⌘Z takes them again.
       await window.keyboard.press("ControlOrMeta+Shift+z");
-      await expect(sidebarFolder(window, "Harbour").getByTestId("mind-list-item")).toHaveText(
-        "Plan",
-      );
+      await expect.poll(() => folderNameOfMind(window, "Plan")).toBe("Harbour");
       expect(await folderOfMind(window, "Plan")).not.toBeNull();
       await leaveText(window);
       await window.keyboard.press("ControlOrMeta+z");
-      await expect(sidebarFolder(window, "Harbour")).toHaveCount(0);
+      await expect.poll(async () => (await folderNames(window)).includes("Harbour")).toBe(false);
       expect(await folderOfMind(window, "Plan")).toBeNull();
 
       // A Mind's page, from its ⋮: the same picker, and its create row makes the Folder with the Mind.
-      await mindRow(window, "Plan").getByTestId("mind-list-item").click();
+      await openFromAll(window, "Plan");
       const pageMenu = await openPageMenu(window);
       await pointAndClick(window, pageMenu.getByTestId("mind.moveTo"));
       await expect(field(window)).toBeFocused();
@@ -176,24 +183,21 @@ for (const [language, width] of [
       expect(await folderOfMind(window, "Plan")).not.toBeNull();
       await leaveText(window);
       await window.keyboard.press("ControlOrMeta+z");
-      await expect(sidebarFolder(window, "Boardpack")).toHaveCount(0);
+      await expect.poll(async () => (await folderNames(window)).includes("Boardpack")).toBe(false);
       expect(await folderOfMind(window, "Plan")).toBeNull();
 
-      // The Library's selection: pinyin again, then a name none has makes one Folder for both.
-      await pointAndClick(window, window.getByTestId("sidebar-all"));
-      const library = window.getByTestId("library");
-      const libraryRow = (name: string) =>
-        library.getByTestId("library-document").filter({
-          has: window.getByTestId("library-document-name").getByText(name, { exact: true }),
-        });
+      // All's selection: pinyin again, then a name none has makes one Folder for both. Plan,
+      // opened from All, is still selected there until Escape.
+      await focusItem(window, "Budget");
+      await window.keyboard.press("Escape");
       for (const name of ["Budget", "Ledger"]) {
-        await pointAndClick(window, libraryRow(name).getByTestId("library-document-name"), {
+        await pointAndClick(window, allItem(window, name).getByTestId("all-open"), {
           modifiers: ["ControlOrMeta"],
         });
       }
-      const bar = library.getByTestId("library-selection");
-      await expect(bar.getByRole("status")).toHaveText(t("library.selected", { count: 2 }));
-      await pointAndClick(window, bar.locator('[data-command="document.moveTo"]'));
+      const bar = window.getByTestId("all-selection");
+      await expect(bar.getByRole("status")).toHaveText(t("all.selected", { count: "2" }));
+      await pointAndClick(window, bar.getByTestId("all-selection-move"));
       await expect(field(window)).toBeFocused();
       await window.keyboard.type("caiwu");
       await expect(options(window)).toHaveText(["财务", t("move.newFolder", { name: "caiwu" })]);
@@ -213,8 +217,8 @@ for (const [language, width] of [
       expect(await folderOfDocument(window, "Ledger")).toBeNull();
 
       // A Document's Peek: the picker there offers the create row too, and one ⌘Z takes it back.
-      const budget = documentRow(window, "Budget");
-      await budget.getByTestId("open-document").focus();
+      await window.keyboard.press("Escape");
+      await focusItem(window, "Budget");
       await window.keyboard.press("Space");
       const peek = window.getByTestId("peek");
       await expect(peek).toBeVisible();
@@ -258,7 +262,7 @@ for (const [language, width] of [
         await core.createMind({ title: "Plan" });
       });
 
-      await mindRow(window, "Plan").getByTestId("mind-list-item").focus();
+      await focusItem(window, "Plan");
       await window.keyboard.press("ControlOrMeta+Shift+KeyM");
       await expect(field(window)).toBeFocused();
       for (const typed of ["chongming", "chongmingming", "cmm", "zhongming"]) {

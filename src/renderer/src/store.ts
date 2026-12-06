@@ -2689,7 +2689,23 @@ useRequests.subscribe((requests) => {
   const linkedId = requests.showLinked;
   if (linkedId === null) return;
   useRequests.getState().clear("showLinked");
-  const linked = useAppStore.getState().linkedFolders.find((each) => each.id === linkedId);
-  if (linked) showAllOf(linked.folderId);
-  useAppStore.getState().openLibrary();
+  void showJustLinked(linkedId).catch((error) => useAppStore.getState().reportError(error));
 });
+
+// A Linked folder's `folderId` is its folder on disk; All filters by the Folder bound to it, or
+// by the Linked folder itself when it is filed as none.
+async function showJustLinked(linkedId: string): Promise<void> {
+  const isIt = (each: LinkedFolder) => each.id === linkedId;
+  // Asked as the link lands, before the store has heard of it.
+  const linked =
+    useAppStore.getState().linkedFolders.find(isIt) ?? (await core.listLinkedFolders()).find(isIt);
+  if (linked) {
+    const isBound = (each: LibraryGroup) => each.boundFolderId === linked.folderId;
+    // The core has its Folder before the store does.
+    const bound =
+      useAppStore.getState().library?.groups.find(isBound) ??
+      (await core.getLibrary()).groups.find(isBound);
+    showAllOf(bound?.id ?? linked.id);
+  }
+  useAppStore.getState().openLibrary();
+}

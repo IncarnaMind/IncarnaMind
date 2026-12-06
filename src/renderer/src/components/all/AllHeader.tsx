@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import type { LibraryGroup } from "../../../../core/api";
 import { ALL_FILTERS, type AllFilter, type AllKind } from "../../allItems";
+import type { FilterFolder } from "../../allPlaces";
 import { useAllView } from "../../allView";
 import { useT } from "../../i18n";
 import { CloseLineIcon, GridLineIcon, ListLineIcon, SearchLineIcon } from "../icons";
@@ -100,7 +100,7 @@ export function AllHeader({
   folders,
   kinds,
 }: {
-  folders: readonly Pick<LibraryGroup, "id" | "name" | "boundFolderId">[];
+  folders: readonly FilterFolder[];
   kinds: readonly AllKind[];
 }) {
   const t = useT();

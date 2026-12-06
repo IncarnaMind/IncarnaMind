@@ -5,6 +5,7 @@ import type { Editor } from "@tiptap/core";
 import type { CoreBridge, RecordCiteResult } from "../src/core/api";
 import { type MessageKey, type MessageParams, translate } from "../src/shared/i18n";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openFromAllByKey } from "./all";
 import {
   addDocuments,
   createDataFolder,
@@ -338,11 +339,8 @@ test("every record cite stays visible in raw order, opens its physical passage, 
 
   const again = await launchApp(dataDir, { fakeChat: true });
   await setWindowSize(again.app, again.window, 1440, 900);
-  // On Linux the relaunched window doesn't bring the Note's tab back; the sidebar lists it on every system.
-  await pointAndClick(
-    again.window,
-    again.window.locator(`[data-testid="mind-list-item"][data-mind-id="${mindId}"]`),
-  );
+  // On Linux the relaunched window doesn't bring the Note's tab back; All lists it on every system.
+  await openFromAllByKey(again.window, `mind:${mindId}`);
   await expect(again.window.getByTestId("mind-pane")).toHaveAttribute("data-mind-id", mindId);
   const reopened = await openCard(again.window);
   const persisted = reopened.getByTestId("record-cite").nth(2);

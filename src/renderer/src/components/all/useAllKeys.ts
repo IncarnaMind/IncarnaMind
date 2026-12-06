@@ -1,19 +1,25 @@
 import type { KeyboardEvent } from "react";
 import type { AllItem } from "../../allItems";
-import { selectedOn } from "../../selection";
+import { selectedOn, useSelection } from "../../selection";
 import { refKey } from "../../selectionModel";
 import { moveFromMenu } from "../../sidebarMoves";
 import { useAppStore } from "../../store";
 import { isDeleteKey, isMoveToKey } from "../../treeKeys";
 import { typesText } from "../../undo";
+import { openerOf } from "./useFocusKept";
 
-const openerOf = (root: ParentNode | null, key: string) =>
-  root?.querySelector<HTMLElement>(`[data-item="${CSS.escape(key)}"] [data-all-open]`) ?? null;
+/** Shift with an arrow: from the item in focus, the anchor when nothing is selected yet, to the next. */
+function extendFrom(from: AllItem, to: AllItem): void {
+  const { surface, anchor, choose, extendTo } = useSelection.getState();
+  if (surface !== "library" || !anchor) choose("library", from.ref);
+  extendTo("library", to.ref);
+}
 
 /**
- * The keys of All's grid and list (docs/agents/interaction.md, rules 1, 2 and 7): the arrows move
- * between items (by a line in the grid with ↑ and ↓), Home and End to the first and last, Enter
- * opens, F2 renames, ⇧⌘M moves and ⌘⌫ deletes, the selection when the item is in it.
+ * The keys of All's grid and list (docs/agents/interaction.md, rules 1, 2, 6 and 7): the arrows
+ * move between items (by a line in the grid with ↑ and ↓) and with Shift extend the selection,
+ * Home and End go to the first and last, Enter opens, F2 renames, ⇧⌘M moves and ⌘⌫ deletes, the
+ * selection when the item is in it.
  */
 export function useAllKeys(
   shown: readonly AllItem[],
@@ -25,8 +31,15 @@ export function useAllKeys(
     const item = shown[index];
     if (!item) return;
     reveal(index);
-    // Once its line is drawn: an item scrolled into view is made on the next frame.
-    requestAnimationFrame(() => openerOf(scroller, item.key)?.focus());
+    // Once its line is drawn: an item scrolled far into view is made a few frames later, after
+    // the scroll event has reached the list.
+    let frames = 0;
+    const focus = () => {
+      const opener = openerOf(scroller, item.key);
+      if (opener) opener.focus();
+      else if (++frames < 20) requestAnimationFrame(focus);
+    };
+    requestAnimationFrame(focus);
   };
 
   return (event: KeyboardEvent<HTMLElement>) => {
@@ -42,20 +55,7 @@ export function useAllKeys(
       if (event.repeat) return;
       const chosen = selectedOn("library");
       const held = chosen.some((each) => refKey(each) === key);
-      const refs = held ? chosen : [item.ref];
-      const gone = new Set(refs.map(refKey));
-      const next =
-        shown.slice(at + 1).find((each) => !gone.has(each.key)) ??
-        shown
-          .slice(0, at)
-          .reverse()
-          .find((each) => !gone.has(each.key));
-      void useAppStore
-        .getState()
-        .deleteSelection(refs)
-        .then(() => {
-          if (next) requestAnimationFrame(() => openerOf(scroller, next.key)?.focus());
-        });
+      void useAppStore.getState().deleteSelection(held ? chosen : [item.ref]);
       return;
     }
     if (isMoveToKey(event)) {
@@ -63,7 +63,7 @@ export function useAllKeys(
       moveFromMenu(target.closest<HTMLElement>("[data-item]"), item.ref, "library");
       return;
     }
-    if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    if (event.altKey || event.metaKey || event.ctrlKey) return;
     const step: Record<string, number> = {
       ArrowRight: 1,
       ArrowLeft: -1,
@@ -79,7 +79,11 @@ export function useAllKeys(
             ? null
             : at + (step[event.key] ?? 0);
     if (to === null) return;
+    if (event.shiftKey && !event.key.startsWith("Arrow")) return;
     event.preventDefault();
-    if (to >= 0 && to < shown.length) focusAt(to);
+    const next = shown[to];
+    if (!next) return;
+    if (event.shiftKey) extendFrom(item, next);
+    focusAt(to);
   };
 }

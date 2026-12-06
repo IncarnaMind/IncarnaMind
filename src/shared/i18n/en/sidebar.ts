@@ -4,7 +4,7 @@ export const messages = {
   "sidebar.conversation.more": "More for {name}",
   "sidebar.conversation.renameLabel": "New name for {name}",
   "sidebar.conversations.empty": "No conversations yet.",
-  "sidebar.examples": "Examples",
+  "sidebar.folders": "Folders",
   "sidebar.hidden.announce": "Sidebar hidden",
   "sidebar.hide": "Hide sidebar",
 

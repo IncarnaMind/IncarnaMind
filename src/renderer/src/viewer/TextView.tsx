@@ -180,7 +180,6 @@ export function TextView({ document, target }: { document: Document; target: Vie
       ) : loaded.kind === "failed" ? (
         <DocumentFix
           document={document}
-          view
           message={loaded.message}
           reload={reload}
           fallback={

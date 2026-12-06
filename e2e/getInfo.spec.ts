@@ -5,6 +5,13 @@ import type { CoreBridge, Document } from "../src/core/api";
 import { formatDate } from "../src/shared/dates";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
+  documentInAll,
+  expectDocumentCount,
+  expectDocumentFileStatus,
+  expectDocumentStatus,
+  openAll,
+} from "./all";
+import {
   addDocuments,
   createDataFolder,
   dismissChatSetup,
@@ -14,6 +21,7 @@ import {
   linkFolderFromSidebar,
   newMind,
   openDocumentMenu,
+  openLinkedFolder,
   openLinkedFolderMenu,
   pathsShown,
   pointAndClick,
@@ -108,7 +116,7 @@ test("Get info shows what is known of a PDF, a Word file, a spreadsheet, a deck 
   );
   const documents = await documentsOf(window);
   const panel = window.getByTestId("info-panel");
-  const items = window.getByTestId("document-list-item");
+  await openAll(window);
 
   const expected = [
     { name: "Report", kind: "PDF", count: /2 pages/ },
@@ -121,10 +129,10 @@ test("Get info shows what is known of a PDF, a Word file, a spreadsheet, a deck 
   for (const { name, kind, count } of expected) {
     const document = documents.find((each) => each.name === name);
     if (!document) throw new Error(`No Document called ${name}.`);
-    const row = items.filter({ hasText: name });
+    const row = documentInAll(window, name);
 
     // ⌘I with the keyboard in the list.
-    await row.getByTestId("open-document").focus();
+    await row.getByTestId("all-open").focus();
     await window.keyboard.press(`${PRIMARY}+i`);
     await expect(panel).toBeVisible();
     await expect(panel.getByTestId("info-name")).toHaveText(name);
@@ -168,11 +176,11 @@ test("Get info shows what is known of a PDF, a Word file, a spreadsheet, a deck 
     // Esc closes it, and the focus is back on the row.
     await window.keyboard.press("Escape");
     await expect(panel).toBeHidden();
-    await expect(row.getByTestId("open-document")).toBeFocused();
+    await expect(row.getByTestId("all-open")).toBeFocused();
   }
 
   // The same panel from the menu, opened with the mouse.
-  const report = items.filter({ hasText: "Report" });
+  const report = documentInAll(window, "Report");
   await openDocumentMenu(report);
   const menu = report.getByTestId("document-file-actions");
   await expect(menu.getByTestId("file.info")).toHaveText(/^Get info(⌘I|Ctrl\+I)$/);
@@ -219,7 +227,8 @@ test("Copy path puts a Document's full path, and a Linked folder's, on the clipb
   const copiedLine = window.getByTestId("copied-line");
 
   // A Document, from its menu: the file group puts it after Open in default app and Show in folder.
-  const alone = window.getByTestId("document-list-item").filter({ hasText: "Alone" });
+  await openAll(window);
+  const alone = documentInAll(window, "Alone");
   await expect(alone).toBeVisible();
   await openDocumentMenu(alone);
   const actions = alone.getByTestId("document-file-actions");
@@ -239,11 +248,12 @@ test("Copy path puts a Document's full path, and a Linked folder's, on the clipb
   await expect(copiedLine).toHaveText("", { timeout: 10_000 });
 
   // By its key, from the list.
-  await alone.getByTestId("open-document").focus();
+  await alone.getByTestId("all-open").focus();
   await window.keyboard.press(`${PRIMARY}+Alt+c`);
   await expect(copiedLine).toHaveText("Copied");
 
-  // A Linked folder.
+  // A Linked folder, as the line of its Folder in All.
+  await openLinkedFolder(window, "Library");
   const row = linkedFolderRow(window, "Library");
   const menu = await openLinkedFolderMenu(row);
   const entries = await menu
@@ -257,7 +267,7 @@ test("Copy path puts a Document's full path, and a Linked folder's, on the clipb
   // Its info: path, files, size and state, with Copy path and Show in Finder in the panel.
   const panel = window.getByTestId("info-panel");
   await window.keyboard.press("Escape");
-  await row.getByTestId("row-text").focus();
+  await row.getByTestId("folder-menu").focus();
   await window.keyboard.press(`${PRIMARY}+i`);
   await expect(panel).toBeVisible();
   await expect(panel.getByTestId("info-path")).toHaveText(library);
@@ -273,8 +283,8 @@ test("Copy path puts a Document's full path, and a Linked folder's, on the clipb
   // A Linked folder that can't be reached says so, and has nothing to show.
   await window.keyboard.press("Escape");
   await rename(library, `${library}-away`);
-  await expect(row).toHaveAttribute("data-state", "unavailable", { timeout: 15_000 });
-  await row.getByTestId("row-text").focus();
+  await expect(row).toHaveAttribute("data-status", "unavailable", { timeout: 15_000 });
+  await row.getByTestId("folder-menu").focus();
   await window.keyboard.press(`${PRIMARY}+i`);
   await expect(panel.getByTestId("info-status")).toContainText("Can’t reach this folder");
   await expect(panel.getByTestId("info-show")).toHaveCount(0);
@@ -295,16 +305,15 @@ test("Get info on a file that is missing says so, and a long path and Chinese na
   await setWindowSize(app, window, 900, 700);
   await linkFolderFromSidebar(app, window, sources);
   await showSourceLocations(window);
-  const items = window.getByTestId("library-folders").getByTestId("document-list-item");
-  await expect(items).toHaveCount(2);
-  await expect(items.first()).toHaveAttribute("data-status", "ready");
-  await expect(items.nth(1)).toHaveAttribute("data-status", "ready");
+  await expectDocumentCount(window, 2);
+  await expectDocumentStatus(window);
   await rm(join(deep, "Gone.pdf"));
-  const gone = items.filter({ hasText: "Gone" });
-  await expect(gone).toHaveAttribute("data-file-status", "missing", { timeout: 15_000 });
+  await expectDocumentFileStatus(window, "Gone", "missing", { timeout: 15_000 });
+  await openAll(window);
+  const gone = documentInAll(window, "Gone");
 
   const panel = window.getByTestId("info-panel");
-  await gone.getByTestId("open-document").focus();
+  await gone.getByTestId("all-open").focus();
   await window.keyboard.press(`${PRIMARY}+i`);
   await expect(panel.getByTestId("info-status")).toContainText(
     "File missing: Citations keep its text; searches skip it.",
@@ -313,13 +322,13 @@ test("Get info on a file that is missing says so, and a long path and Chinese na
   await expect(panel.getByTestId("info-copy-path")).toBeVisible();
   await window.keyboard.press("Escape");
 
-  const chinese = items.filter({ hasText: "季度报告" });
+  const chinese = documentInAll(window, "季度报告");
   for (const language of ["en", "zh-CN"] as const) {
     await window.evaluate(async (chosen) => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       await bridge.updateSettings({ user: { language: chosen } });
     }, language);
-    await chinese.getByTestId("open-document").focus();
+    await chinese.getByTestId("all-open").focus();
     await window.keyboard.press(`${PRIMARY}+i`);
     await expect(panel.getByTestId("info-name")).toHaveText("季度报告");
     await expect(panel.getByTestId("info-path")).toHaveText(join(deep, "季度报告.pdf"));

@@ -1,12 +1,12 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, type Locator, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
+import { allPage, documentsInAll, openAll } from "./all";
 import {
   addDocuments,
   createDataFolder,
   dismissChatSetup,
   launchApp,
-  pointAndClick,
   removeDataFolder,
   setWindowSize,
 } from "./app";
@@ -29,9 +29,9 @@ test.afterEach(async () => {
 
 const COUNT = 20;
 
-const rowNamed = (library: Locator, name: string) =>
-  library.getByTestId("library-document").filter({
-    has: library.page().getByTestId("library-document-name").getByText(name, { exact: true }),
+const rowNamed = (window: Page, name: string) =>
+  documentsInAll(window).filter({
+    has: window.getByTestId("all-open").getByText(name, { exact: true }),
   });
 
 test("renaming 20 Documents in a row: each lands, and they keep their names", async () => {
@@ -47,20 +47,18 @@ test("renaming 20 Documents in a row: each lands, and they keep their names", as
   await setWindowSize(first.app, first.window, 1440, 900);
   await dismissChatSetup(first.window);
   await addDocuments(first.window, paths);
-  await pointAndClick(first.window, first.window.getByTestId("sidebar-all"));
-  const library = first.window.getByTestId("library");
-  await pointAndClick(first.window, library.getByTestId("library-show-all"));
-  await expect(library.getByTestId("library-document")).toHaveCount(COUNT);
+  await openAll(first.window);
+  await expect(documentsInAll(first.window)).toHaveCount(COUNT);
 
   for (let index = 1; index <= COUNT; index++) {
-    const row = rowNamed(library, `report-${index}`);
-    await row.locator("[data-row-main]").focus();
+    const row = rowNamed(first.window, `report-${index}`);
+    await row.getByTestId("all-open").focus();
     await first.window.keyboard.press("F2");
-    await library
+    await allPage(first.window)
       .getByRole("textbox", { name: `New name for report-${index}`, exact: true })
       .fill(`Harbour report ${index}`);
     await first.window.keyboard.press("Enter");
-    await expect(rowNamed(library, `Harbour report ${index}`)).toHaveCount(1);
+    await expect(rowNamed(first.window, `Harbour report ${index}`)).toHaveCount(1);
   }
   await expect(first.window.getByTestId("error-notice")).toHaveCount(0);
   await first.app.close();
@@ -68,10 +66,8 @@ test("renaming 20 Documents in a row: each lands, and they keep their names", as
   const again = await launchApp(dataDir);
   try {
     await setWindowSize(again.app, again.window, 1440, 900);
-    await pointAndClick(again.window, again.window.getByTestId("sidebar-all"));
-    const reopened = again.window.getByTestId("library");
-    await pointAndClick(again.window, reopened.getByTestId("library-show-all"));
-    const names = reopened.getByTestId("library-document-name");
+    await openAll(again.window);
+    const names = documentsInAll(again.window).getByTestId("all-open");
     await expect(names).toHaveCount(COUNT);
     expect((await names.allInnerTexts()).sort()).toEqual(
       Array.from({ length: COUNT }, (_, index) => `Harbour report ${index + 1}`).sort(),

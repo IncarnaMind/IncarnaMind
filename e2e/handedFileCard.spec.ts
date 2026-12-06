@@ -8,6 +8,7 @@ import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { WorkbookBuilder } from "../tests/helpers/financeWorkbooks";
 import { buildPdf } from "../tests/helpers/pdf";
 import { plainDeck } from "../tests/helpers/pptx";
+import { documentInAll, openAll, openHandedCheck } from "./all";
 import {
   acceptPlainTextKeys,
   checkAssistantWrites,
@@ -188,8 +189,7 @@ for (const language of ["en", "zh-CN"] as const) {
         path: deck,
       });
       expect(handed.needLook).toBe(2);
-      const row = window.locator(`[data-testid="mind-row"][data-mind-id="${handed.mindId}"]`);
-      await pointAndClick(window, row.locator("button").first());
+      await openHandedCheck(window, "Harbour review");
 
       // Where each slide starts, drawn above its first line.
       await expect(frontMind(window).getByTestId("slide-break")).toHaveText(words.slides);
@@ -218,7 +218,8 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.keyboard.press("Escape");
 
       // The file's row says what it is, and offers to cite it.
-      const file = window.getByTestId("document-list-item").filter({ hasText: "Harbour review" });
+      await openAll(window);
+      const file = documentInAll(window, "Harbour review");
       await expect(file.getByTestId("document-not-cited")).toHaveAttribute(
         "title",
         words.handedHint,
@@ -230,15 +231,9 @@ for (const language of ["en", "zh-CN"] as const) {
       // A workbook: its differing formula is named by its row and column, and counted alike.
       const book = join(sources, "Budget.xlsx");
       await writeFile(book, budget());
-      const sheet = await callTool<{ mindId: string }>(agent, "hand_over_file", { path: book });
+      await callTool<{ mindId: string }>(agent, "hand_over_file", { path: book });
       await agent.close();
-      await pointAndClick(
-        window,
-        window
-          .locator(`[data-testid="mind-row"][data-mind-id="${sheet.mindId}"]`)
-          .locator("button")
-          .first(),
-      );
+      await openHandedCheck(window, "Budget");
       const bookCard = await checkCard(window);
       await expect(bookCard.getByTestId("verify-formula-differs")).toContainText(words.differs);
       await expect(bookCard.getByTestId("verify-done")).toContainText(words.needLook);

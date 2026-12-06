@@ -3,6 +3,7 @@ import { arch, platform, release } from "node:os";
 import { join } from "node:path";
 import { type CDPSession, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../../src/core/api";
+import { openAll, showAllAs } from "../all";
 import {
   addDocuments,
   askInAssistant,
@@ -491,9 +492,9 @@ test("Chinese typography and scrolling panes on Note, Library, Settings, Convers
 
       scrollProbes.push(
         await probeScroller(
-          window.getByTestId("sidebar-tree"),
+          window.getByTestId("sidebar-conversations"),
           "01-note-headings-body",
-          "Sidebar tree",
+          "Sidebar conversations",
           80,
         ),
       );
@@ -522,19 +523,14 @@ test("Chinese typography and scrolling panes on Note, Library, Settings, Convers
           locator: editor.locator("li p").first(),
         },
         {
-          label: "Sidebar Library button",
+          label: "Sidebar All button",
           scaleToken: "ui",
           locator: window.getByTestId("sidebar-all"),
         },
         {
-          label: "Sidebar folder row",
+          label: "Sidebar conversation row",
           scaleToken: "ui",
-          locator: window.getByTestId("library-folder").first(),
-        },
-        {
-          label: "Sidebar section heading",
-          scaleToken: "small",
-          locator: window.getByTestId("library-folders").locator("h2, span, button").first(),
+          locator: window.getByTestId("sidebar-conversation-open").first(),
         },
       ] satisfies ProbeSpec[]) {
         probes.push(await probeElement(cdp, "01-note-headings-body", spec));
@@ -689,36 +685,6 @@ test("Chinese typography and scrolling panes on Note, Library, Settings, Convers
       );
       await window.screenshot({ path: join(OUT_DIR, "08-conversation-scrolled.png") });
 
-      // Screen 11b & 10b: Tags popover (tag-picker-list) and Manage Tags dialog (tags-dialog).
-      const sidebarScroll = window.getByTestId("sidebar-tree");
-      await sidebarScroll.evaluate((el) => {
-        el.scrollTop = 0;
-      });
-      const firstDocRow = window.getByTestId("document-list-item").first();
-      await firstDocRow.scrollIntoViewIfNeeded();
-      await firstDocRow.hover();
-      await pointAndClick(window, firstDocRow.getByTestId("document-tags-menu"));
-      const tagPickerList = window.getByTestId("tag-picker-list");
-      await expect(tagPickerList).toBeVisible();
-      await waitForFonts(window);
-      scrollProbes.push(
-        await probeScroller(tagPickerList, "11b-popover-tags-scrolled", "Tags popover list", 80),
-      );
-      await window.screenshot({ path: join(OUT_DIR, "11b-popover-tags-scrolled.png") });
-
-      await pointAndClick(window, window.getByTestId("open-tags-dialog"));
-      const tagsDialog = window.getByTestId("tags-dialog");
-      await expect(tagsDialog).toBeVisible();
-      await setWindowSize(app, window, 1440, 620);
-      await waitForFonts(window);
-      scrollProbes.push(
-        await probeScroller(tagsDialog, "10b-dialog-tags-scrolled", "Manage Tags dialog", 160),
-      );
-      await window.screenshot({ path: join(OUT_DIR, "10b-dialog-tags-scrolled.png") });
-      await window.keyboard.press("Escape");
-      await expect(tagsDialog).toBeHidden();
-      await setWindowSize(app, window, 1440, 900);
-
       // Screen 9: Long Meeting Transcript sheet scrolling (meeting-sheet).
       await recordMeeting(window);
       await expect
@@ -746,40 +712,35 @@ test("Chinese typography and scrolling panes on Note, Library, Settings, Convers
       await window.screenshot({ path: join(OUT_DIR, "09-transcript-sheet-scrolled.png") });
       await pointAndClick(window, sheet.getByTestId("meeting-sheet-hide"));
 
-      // Screen 2 & 7: Library list scrolling (many Documents).
-      await pointAndClick(window, window.getByTestId("sidebar-all"));
-      await expect(window.getByTestId("library-heading")).toBeVisible();
+      // Screen 2 & 7: All, listed, scrolling (many Documents).
+      await openAll(window);
+      await showAllAs(window, "list");
       await waitForFonts(window);
       await window.screenshot({ path: join(OUT_DIR, "02-library.png") });
       for (const spec of [
         {
-          label: "Library heading",
+          label: "All heading",
           scaleToken: "heading",
-          locator: window.getByTestId("library-heading").locator("span").first(),
+          locator: window.getByTestId("all-heading"),
         },
         {
-          label: "Library folder section name",
+          label: "All item name",
           scaleToken: "ui",
-          locator: window.getByTestId("library-section-name").first(),
+          locator: window.getByTestId("all-open").first(),
         },
         {
-          label: "Library document name",
-          scaleToken: "ui",
-          locator: window.getByTestId("library-document-name").first(),
-        },
-        {
-          label: "Library tag chip",
+          label: "All item's Folder",
           scaleToken: "small",
-          locator: window.getByTestId("tag-chip").first(),
+          locator: window.getByTestId("all-folder").first(),
         },
       ] satisfies ProbeSpec[]) {
         probes.push(await probeElement(cdp, "02-library", spec));
       }
       scrollProbes.push(
         await probeScroller(
-          window.getByTestId("library").locator(":scope > .overflow-y-auto").first(),
+          window.getByTestId("all-scroller"),
           "07-library-scrolled",
-          "Library document list",
+          "All's list",
           220,
         ),
       );

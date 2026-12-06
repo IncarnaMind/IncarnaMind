@@ -38,6 +38,10 @@ export interface AllItem {
   name: string;
   kind: AllKind;
   folderId: string | null;
+  /** A Document's Linked folder, which the filter can show when it is filed as no Folder. */
+  linkedFolderId: string | null;
+  /** The folder on disk a Linked folder's file is in, which the filter can show (#4169). */
+  placeId: string | null;
   /** The program or agent that made it (empty when unknown); null for what the User added or wrote. */
   madeBy: string | null;
   /** A Document the User added: it is evidence, never checked itself, so it shows no Check state. */
@@ -51,6 +55,8 @@ export interface AllItem {
   changedAt: string;
   /** A meeting's recorded length, in ms. */
   meetingMs: number | null;
+  /** A Document's reading: queued, being read, ready or failed; null for the rest. */
+  status: Document["status"] | null;
 }
 
 export interface AllSources {
@@ -61,6 +67,8 @@ export interface AllSources {
   meetings: readonly Pick<Meeting, "mindId" | "recordedMs">[];
   /** The outside agent that wrote each Note whole, as its own record says (#3306). */
   writers: ReadonlyMap<string, string>;
+  /** Each Document's Folder, as the Library files it; a Document's own `folderId` is on disk. */
+  documentFolders: ReadonlyMap<string, string | null>;
 }
 
 const later = (a: string, b: string) => (a > b ? a : b);
@@ -95,6 +103,8 @@ export function allItemsOf(sources: AllSources): AllItem[] {
       name: mindName(mind),
       kind: meeting === undefined ? "note" : "meeting",
       folderId: mind.folderId,
+      linkedFolderId: null,
+      placeId: null,
       madeBy: output ? output.program : (sources.writers.get(mind.id) ?? null),
       added: false,
       checkMindId: mind.id,
@@ -102,6 +112,7 @@ export function allItemsOf(sources: AllSources): AllItem[] {
       addedAt: mind.createdAt,
       changedAt: mind.updatedAt,
       meetingMs: meeting ?? null,
+      status: null,
     });
   }
 
@@ -114,7 +125,9 @@ export function allItemsOf(sources: AllSources): AllItem[] {
       ref: { kind: "document", id: document.id },
       name: displayName(document),
       kind: document.kind,
-      folderId: document.folderId,
+      folderId: sources.documentFolders.get(document.id) ?? null,
+      linkedFolderId: document.linkedFolderId,
+      placeId: document.folderId,
       madeBy,
       added: madeBy === null,
       checkMindId: output?.file?.mindId ?? null,
@@ -122,6 +135,7 @@ export function allItemsOf(sources: AllSources): AllItem[] {
       addedAt: document.createdAt,
       changedAt: later(document.updatedAt, document.modifiedAt ?? ""),
       meetingMs: null,
+      status: document.status,
     });
   }
 
@@ -132,6 +146,8 @@ export function allItemsOf(sources: AllSources): AllItem[] {
       name: canvas.title,
       kind: "page",
       folderId: canvas.folderId,
+      linkedFolderId: null,
+      placeId: null,
       madeBy: canvas.agent,
       added: false,
       checkMindId: null,
@@ -139,6 +155,7 @@ export function allItemsOf(sources: AllSources): AllItem[] {
       addedAt: canvas.createdAt,
       changedAt: canvas.updatedAt,
       meetingMs: null,
+      status: null,
     });
   }
   return items;
@@ -153,7 +170,10 @@ export function inFilter(item: AllItem, filter: AllFilter): boolean {
 
 export interface AllQuery {
   filter: AllFilter;
-  /** The Folders to show, each with the Folders inside it; empty: every Folder and none. */
+  /**
+   * The Folders to show, each with the Folders inside it, and Linked folders filed as no Folder;
+   * empty: every Folder and none.
+   */
   folderIds: ReadonlySet<string>;
   kinds: ReadonlySet<AllKind>;
   search: string;
@@ -185,7 +205,9 @@ export function shownItems(items: readonly AllItem[], query: AllQuery): AllItem[
     (item) =>
       inFilter(item, query.filter) &&
       (query.folderIds.size === 0 ||
-        (item.folderId !== null && query.folderIds.has(item.folderId))) &&
+        (item.folderId !== null && query.folderIds.has(item.folderId)) ||
+        (item.linkedFolderId !== null && query.folderIds.has(item.linkedFolderId)) ||
+        (item.placeId !== null && query.folderIds.has(item.placeId))) &&
       (query.kinds.size === 0 || query.kinds.has(item.kind)) &&
       (words.length === 0 || matchName(words, item.name) !== null),
   );

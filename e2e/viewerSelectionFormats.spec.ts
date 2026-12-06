@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import { type CoreBridge, MIND_TEXT_ORIGINS_FIELD } from "../src/core/api";
+import { openDocumentFromAll } from "./all";
 import {
   addDocuments,
   createDataFolder,
@@ -60,10 +61,7 @@ async function openBesideMind(files: string[], name: string, { web = "" } = {}) 
   await expectReadyDocuments(window, files.length + (web ? 1 : 0));
   await newMind(window);
   await window.keyboard.type("Notes");
-  await pointAndClick(
-    window,
-    window.getByTestId("document-list-item").filter({ hasText: name }).getByTestId("open-document"),
-  );
+  await openDocumentFromAll(window, name);
   return window;
 }
 

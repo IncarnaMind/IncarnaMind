@@ -1,19 +1,24 @@
 import { useEffect, useRef, useState } from "react";
 import type { LibraryGroup } from "../../../../core/api";
 import { useAllView } from "../../allView";
+import { useDropTarget } from "../../dragDrop";
+import { folderTarget } from "../../folderDrag";
 import { useT } from "../../i18n";
 import { useRequests } from "../../requests";
 import { useSidebarMove } from "../../sidebarMoves";
 import { useAppStore } from "../../store";
 import { useRename } from "../../useRename";
 import { InlineName } from "../InlineName";
-import { CloseLineIcon, FolderLineIcon } from "../icons";
+import { CloseLineIcon, FolderLineIcon, LockLineIcon } from "../icons";
 import { ObjectMenu, useObjectMenu } from "../ObjectMenu";
+import { dropIntoClass } from "../sidebarRows";
 import { FolderForm } from "./FolderForm";
+import { LinkedFolderState } from "./LinkedFolderState";
 
 /**
- * Shown while All is filtered to one Folder: its name, a Linked folder's marked, and its ⋯ with
- * everything a Folder's row had (rename, move, ask about it, Unlink…), and × to show every Folder.
+ * Shown while All is filtered to one Folder: its name, a Linked folder's marked with its state, and its ⋯ with
+ * everything a Folder's row had (rename, move, ask about it, Unlink…), its wall's lock when it
+ * keeps its work inside, and × to show every Folder. A link or an item dropped on it goes in.
  * A Folder just made opens here with its name to type; Edit Description… opens its form below.
  */
 export function AllFolderLine({ folder }: { folder: LibraryGroup }) {
@@ -21,9 +26,15 @@ export function AllFolderLine({ folder }: { folder: LibraryGroup }) {
   const line = useRef<HTMLDivElement>(null);
   const object = { kind: "folder", id: folder.id } as const;
   const objectMenu = useObjectMenu(object);
-  const rename = useRename<HTMLSpanElement>(`all-folder:${folder.id}`);
+  const rename = useRename<HTMLButtonElement>(`all-folder:${folder.id}`);
+  const drop = useDropTarget(`all-folder:${folder.id}`, folderTarget(folder.id));
   const name = folder.boundFolderId ? t("all.linked", { folder: folder.name }) : folder.name;
   const [first, setFirst] = useState(false);
+  const linked = useAppStore((state) =>
+    folder.boundFolderId
+      ? state.linkedFolders.find((each) => each.folderId === folder.boundFolderId)
+      : undefined,
+  );
   const toName = useRequests((state) => state.nameFolder === folder.id);
   const toEdit = useRequests((state) => state.editFolder === folder.id);
   const [editing, setEditing] = useState(false);
@@ -50,19 +61,41 @@ export function AllFolderLine({ folder }: { folder: LibraryGroup }) {
         ref={line}
         data-testid="all-folder-line"
         data-folder-id={folder.id}
+        data-status={linked?.status}
+        data-drop-target={drop.over ? "true" : undefined}
         {...objectMenu.rowProps}
-        className="mb-3 flex h-8 items-center gap-2 text-ui text-ink"
+        {...drop.props}
+        className={`mb-3 flex h-8 items-center gap-2 rounded-sm text-ui text-ink ${drop.over ? dropIntoClass : ""}`}
       >
         <FolderLineIcon aria-hidden="true" className="shrink-0 text-ink-meta" />
         {rename.renaming ? (
           <InlineName
             value={folder.name}
             label={t("folder.renameLabel", { name: folder.name })}
+            testId="folder-rename-field"
             {...rename.field(commit)}
           />
         ) : (
-          <span ref={rename.nameProps.ref} className="min-w-0 truncate">
+          <button
+            type="button"
+            {...rename.nameProps}
+            data-row-main
+            data-testid="all-folder-name"
+            className="min-w-0 truncate rounded-sm text-left"
+          >
             {name}
+          </button>
+        )}
+        {linked && <LinkedFolderState linked={linked} />}
+        {folder.keepInside === true && (
+          <span
+            data-testid="folder-wall"
+            role="img"
+            aria-label={t("folder.wall.title")}
+            title={t("folder.wall.title")}
+            className="flex shrink-0"
+          >
+            <LockLineIcon className="text-ink-meta" />
           </span>
         )}
         <ObjectMenu

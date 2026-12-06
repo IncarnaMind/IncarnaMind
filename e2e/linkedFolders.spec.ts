@@ -5,6 +5,16 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge, LinkedFolder } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
+  documentInAll,
+  documentsInAll,
+  expectDocumentCount,
+  expectDocumentFileStatus,
+  openAll,
+  openFromAllByKey,
+  showAllAs,
+  sidebarFolder,
+} from "./all";
+import {
   addToNote,
   askInAssistant,
   clickNow,
@@ -19,6 +29,7 @@ import {
   linkFolderFromSidebar,
   newMind,
   openDocumentMenu,
+  openLinkedFolder,
   openLinkedFolderMenu,
   pathsOpened,
   pathsShown,
@@ -26,18 +37,19 @@ import {
   previewLink,
   removeDataFolder,
   setLanguage,
+  setSidebarShown,
   setWindowSize,
   showSourceLocations,
   useLocalChatModel,
 } from "./app";
 
 /*
- * Linked folders in the sidebar (ADR-0010): "Add folder…" previews what
- * linking takes before anything is read; linking makes the folder's Folder
- * (#3613), whose row says how the folder is (indexing, paused, unavailable,
- * online-only files, nothing in it), whose menu pauses, shows and unlinks it
- * (its Citations still check), and whose Documents say when their file is
- * missing or can't be reached. Set INCARNAMIND_SCREENSHOTS
+ * Linked folders (ADR-0010): "Add folder…" previews what linking takes before
+ * anything is read; linking makes the folder's Folder (#3613), listed in the
+ * sidebar's Folders and shown in All (#4169), whose line there says how the
+ * folder is (indexing, paused, unavailable, online-only files, nothing in it),
+ * whose menu pauses, shows and unlinks it (its Citations still check), and
+ * whose Documents say when their file is missing or can't be reached. Set INCARNAMIND_SCREENSHOTS
  * to a folder to also save screenshots of each there.
  */
 
@@ -55,20 +67,41 @@ test.afterEach(async () => {
   await removeDataFolder(sources);
 });
 
-/** The Document rows of the sidebar's Folders: a Linked folder's are in its Folder (#3613). */
-const linkedRows = (window: Page) =>
-  window.getByTestId("library-folders").getByTestId("document-list-item");
+/** The Documents All shows, filtered to a Linked folder's Folder as linking it leaves All (#4169). */
+const linkedRows = documentsInAll;
 
-/** Opens the Library on a Linked folder's Folder, from its menu. Returns its section there. */
-async function openInLibrary(window: Page, row: Locator) {
-  const folderId = await row
-    .locator("xpath=ancestor::*[@data-testid='library-folder'][1]")
-    .getAttribute("data-folder-id");
-  await (await openLinkedFolderMenu(row)).getByTestId("folder.open").click();
-  return window
-    .getByTestId("library")
-    .locator(`[data-testid="library-section"][data-section="${folderId}"]`);
+/**
+ * A Linked folder's state on its line in All: `idle` when the line says nothing, otherwise the
+ * state its words are for (`indexing`, `paused`, `unavailable`, `online-only`, `empty`…).
+ */
+async function expectLinkedState(
+  line: Locator,
+  state: string,
+  options: { timeout?: number } = {},
+): Promise<void> {
+  await expect(line).toBeVisible();
+  const status = line.getByTestId("folder-status");
+  if (state === "idle") await expect(status).toHaveCount(0, options);
+  else await expect(status).toHaveAttribute("data-state", state, options);
 }
+
+/** Whether each place's last four characters show inside its cell, however it is cut. */
+const endsShown = (places: Locator) =>
+  places.evaluateAll((all) =>
+    all.map((place) => {
+      const text = place.querySelector("bdi")?.firstChild;
+      if (!text?.textContent) return false;
+      const range = document.createRange();
+      range.setStart(text, text.textContent.length - 4);
+      range.setEnd(text, text.textContent.length);
+      const end = range.getBoundingClientRect();
+      const box = place.getBoundingClientRect();
+      return end.left >= box.left - 0.5 && end.right <= box.right + 0.5;
+    }),
+  );
+
+/** A Document's item in All with its file's state: `missing` or `unavailable`, or none while it is there. */
+const fileState = (item: Locator) => item.getByTestId("document-status");
 
 async function screenshot(target: Page | Locator, name: string): Promise<void> {
   if (!SCREENSHOTS) return;
@@ -151,13 +184,14 @@ test("a linked folder's files become Documents, and follow edits and deletions o
 
   const items = linkedRows(window);
   await expect(items).toHaveCount(2);
-  const notesItem = items.filter({ hasText: "Reading notes" });
-  const reportItem = items.filter({ hasText: "Report" });
+  const notesItem = documentInAll(window, "Reading notes");
+  const reportItem = documentInAll(window, "Report");
   await expect(notesItem).toHaveAttribute("data-status", "ready");
   await expect(reportItem).toHaveAttribute("data-status", "ready");
-  await expect(notesItem).toHaveAttribute("data-file-status", "available");
+  await expectDocumentFileStatus(window, "Reading notes", "available");
   // The Linked folder is one Folder of its own.
   await expect(linkedFolderRow(window, "Library")).toHaveCount(1);
+  await expect(sidebarFolder(window, "Library")).toHaveCount(1);
 
   // Edited on disk: indexed again, as a new version, while the app runs.
   const before = await contentHashOf(window, notes);
@@ -178,13 +212,15 @@ test("a linked folder's files become Documents, and follow edits and deletions o
 
   // Deleted on disk: still listed, as missing.
   await rm(report);
-  await expect(reportItem).toHaveAttribute("data-file-status", "missing", { timeout: 15_000 });
+  await expect(fileState(reportItem)).toHaveAttribute("data-file-status", "missing", {
+    timeout: 15_000,
+  });
   await expect(items).toHaveCount(2);
-  await expect(notesItem).toHaveAttribute("data-file-status", "available");
+  await expectDocumentFileStatus(window, "Reading notes", "available");
   await app.close();
 });
 
-test("Add folder… shows what linking would take, then the folder's row shows indexing until it's done", async () => {
+test("Add folder… shows what linking would take, then the folder's line in All shows indexing until it's done", async () => {
   const library = join(sources, "Library");
   await writeTree(
     library,
@@ -216,18 +252,15 @@ test("Add folder… shows what linking would take, then the folder's row shows i
   await confirmLink(dialog);
   await showSourceLocations(window);
 
-  // Indexing: its count and a thin bar on the folder's one 28px row.
+  // Indexing: its count on its line in All.
   const row = linkedFolderRow(window, "Library");
-  await expect(row).toHaveAttribute("data-state", "indexing");
+  await expectLinkedState(row, "indexing");
   await expect(row.getByTestId("folder-status")).toContainText(/Indexing \d of 4/);
-  await expect(row.getByTestId("folder-progress")).toBeVisible();
-  expect((await row.boundingBox())?.height).toBeCloseTo(28, 0);
-  await screenshot(window.getByTestId("sidebar"), "row-indexing");
+  await screenshot(window, "row-indexing");
 
-  // Done: the bar goes, and the row says what it skipped.
-  await expect(row).toHaveAttribute("data-state", "online-only", { timeout: 60_000 });
+  // Done: the line says what it skipped.
+  await expectLinkedState(row, "online-only", { timeout: 60_000 });
   await expect(row.getByTestId("folder-status")).toContainText("2 online-only");
-  await expect(row.getByTestId("folder-progress")).toHaveCount(0);
   await expect(linkedRows(window)).toHaveCount(4);
 
   // Text files have been read here now, so linking another folder of them says how long it takes.
@@ -268,32 +301,30 @@ test("pausing a Linked folder holds its indexing until it is resumed", async () 
   await linkFolderFromSidebar(app, window, library);
   await showSourceLocations(window);
   const row = linkedFolderRow(window, "Big library");
-  await expect(row).toHaveAttribute("data-state", "indexing");
+  await expectLinkedState(row, "indexing");
 
   let menu = await openLinkedFolderMenu(row);
   // At once, while the menu still grows in: indexing goes on meanwhile.
   await clickNow(window, menu.getByTestId("linkedFolder.pause"));
-  await expect(row).toHaveAttribute("data-state", "paused");
+  await expectLinkedState(row, "paused");
   await expect(row.getByTestId("folder-status")).toHaveText(/^Paused/);
   const paused = await linkedAt(window, library);
   expect(paused?.status).toBe("paused");
   expect(paused?.progress.indexed).toBeLessThan(paused?.progress.files ?? 0);
-  // The bar stays where it stopped, greyed, and the footer doesn't count its files as processing.
-  await expect(row.getByTestId("folder-progress")).toBeVisible();
+  // The footer doesn't count its files as processing.
   await expect(window.getByTestId("sidebar-status")).not.toContainText("Processing");
-  await screenshot(window.getByTestId("sidebar"), "row-paused");
+  await screenshot(window, "row-paused");
 
   menu = await openLinkedFolderMenu(row);
   await expect(menu.getByTestId("linkedFolder.pause")).toHaveText("Resume reading");
   await menu.getByTestId("linkedFolder.pause").click();
-  await expect(row).not.toHaveAttribute("data-state", "paused");
-  await expect(row).toHaveAttribute("data-state", "idle", { timeout: 120_000 });
-  await expect(row.getByTestId("folder-status")).toHaveCount(0);
+  await expect(row.getByTestId("folder-status")).not.toHaveAttribute("data-state", "paused");
+  await expectLinkedState(row, "idle", { timeout: 120_000 });
   expect((await linkedAt(window, library))?.progress).toEqual({ files: 5, indexed: 5 });
   await app.close();
 });
 
-test("a Linked folder of one-file folders is a flat list, each row naming its folder", async () => {
+test("a Linked folder of one-file folders is a flat list, in its one Folder", async () => {
   // Zotero's storage: a folder per item, one file in each. Twenty or more link as a flat list.
   const storage = join(sources, "storage");
   await writeTree(
@@ -306,22 +337,22 @@ test("a Linked folder of one-file folders is a flat list, each row naming its fo
   await confirmLink(dialog);
   await showSourceLocations(window);
 
-  const documents = linkedRows(window);
-  // All 20 in its Folder, flat, which lists the first five, then "Show 15 more"; each names its folder.
-  const folder = window
-    .getByTestId("library-folder")
-    .filter({ has: linkedFolderRow(window, "storage") });
-  await expect(folder).toHaveAttribute("data-count", "20");
-  await expect(documents.first()).toHaveAttribute("data-depth", "1");
-  await expect(documents.first().getByTestId("row-place")).toHaveText(/^KEY10\d\d$/);
-  await screenshot(window.getByTestId("sidebar"), "row-flat");
+  // All 20 in its one Folder, none of the one-file folders a Folder; each names its folder.
+  await expectDocumentCount(window, 20);
+  await expect(sidebarFolder(window, "storage")).toBeVisible();
+  await expect(window.getByTestId("sidebar-folder")).toHaveCount(1);
+  await showAllAs(window, "list");
+  await expect(linkedRows(window).first().getByTestId("all-folder")).toHaveText(
+    /^storage · linked › KEY10\d\d$/,
+  );
+  await screenshot(window, "row-flat");
   const menu = await openLinkedFolderMenu(linkedFolderRow(window, "storage"));
   await expect(menu.getByTestId("linkedFolder.layout")).toHaveCount(0);
   await app.close();
 });
 
-// protects=two Documents with one name show which folder each is in, in the sidebar, the Library and ⌘K, and a Linked folder's row opens the Library on its own Documents (#1507); fails_when=the rows read the same, or the row only focuses; no_claim=the folders as on disk, which are Source locations' (#1250).
-test("two files with one name show where each is, and a Linked folder's row opens the Library on its Documents", async () => {
+// protects=two Documents with one name show which folder each is in, in All's list and ⌘K, and a Linked folder's row in the sidebar shows All on its own Documents (#1507, #4169); fails_when=the items read the same, or the row shows other Documents; no_claim=the folders as on disk, which are Source locations' (#1250).
+test("two files with one name show where each is, and a Linked folder's row shows All on its Documents", async () => {
   const awkward = join(sources, "awkward");
   await writeTree(awkward, [
     "same-name/2025/Annual-Report.md",
@@ -336,42 +367,26 @@ test("two files with one name show where each is, and a Linked folder's row open
   await linkFolderFromSidebar(app, window, awkward);
   await linkFolderFromSidebar(app, window, other);
   await showSourceLocations(window);
-  await expect(linkedRows(window)).toHaveCount(5, { timeout: 30_000 });
+  await expectDocumentCount(window, 5, { timeout: 30_000 });
 
-  const reports = linkedRows(window).filter({ hasText: "Annual-Report" });
-  await expect(reports).toHaveCount(2);
-  await expect
-    .poll(async () => (await reports.getByTestId("row-place").allInnerTexts()).sort())
-    .toEqual(["2025", "2026"]);
-  await expect(
-    linkedRows(window).filter({ hasText: "Budget" }).getByTestId("row-place"),
-  ).toHaveCount(0);
-  await screenshot(window.getByTestId("sidebar"), "same-name-rows");
-
-  const section = await openInLibrary(window, linkedFolderRow(window, "awkward"));
-  const library = section.getByTestId("library-document");
-  await expect(library).toHaveCount(4);
-  await expect(library.filter({ hasText: "Budget" })).toHaveCount(0);
-  await expect
-    .poll(async () =>
-      (
-        await library
-          .filter({ hasText: "notes" })
-          .getByTestId("library-document-place")
-          .allInnerTexts()
-      ).sort(),
-    )
-    .toEqual(["2025", "2026"]);
+  await openLinkedFolder(window, "awkward");
+  await showAllAs(window, "list");
+  await expect(linkedRows(window)).toHaveCount(4);
+  await expect(documentInAll(window, "Budget")).toHaveCount(0);
+  const places = (name: string) =>
+    documentInAll(window, name).getByTestId("all-folder").allInnerTexts();
+  for (const name of ["Annual-Report", "notes"]) {
+    await expect
+      .poll(async () => (await places(name)).sort())
+      .toEqual([expect.stringMatching(/2025/), expect.stringMatching(/2026/)]);
+  }
   for (const language of ["en", "zh-CN"] as const) {
     await setLanguage(window, language);
     for (const width of [900, 1600]) {
       await setWindowSize(app, window, width, 760);
+      // Cut from its start if at all: the year at its end shows.
       await expect
-        .poll(() =>
-          library
-            .getByTestId("library-document-place")
-            .evaluateAll((places) => places.map((place) => place.scrollWidth <= place.clientWidth)),
-        )
+        .poll(() => endsShown(linkedRows(window).getByTestId("all-folder")))
         .toEqual([true, true, true, true]);
     }
   }
@@ -389,12 +404,7 @@ test("two files with one name show where each is, and a Linked folder's row open
     };
   });
 
-  await pointAndClick(
-    window,
-    window.locator(
-      `[data-testid="library-document"][data-document-id="${twins.report2026}"] [data-row-main]`,
-    ),
-  );
+  await openFromAllByKey(window, `document:${twins.report2026}`);
   await expect(
     window.locator(`[data-testid="document-tab"][data-document-id="${twins.report2026}"]`),
   ).toHaveCount(1);
@@ -414,8 +424,8 @@ test("two files with one name show where each is, and a Linked folder's row open
   await app.close();
 });
 
-// protects=at 900, 1,100 and 1,600 px a short name in a folder with a long name stays whole, in the sidebar and the Library, and the place is cut instead, with the place in the Library row's tooltip (#1507); fails_when=the name shows "会…" while its place keeps the room, or the tooltip leaves the place out; no_claim=names longer than the row, which are cut as before.
-test("a long place gives way before the name, in the sidebar and the Library", async () => {
+// protects=at 900, 1,100 and 1,600 px a short name in a folder with a long name stays whole in All's list, and the place is cut instead, its tooltip saying it whole (#1507, #4169); fails_when=the name shows "会…" while its place keeps the room; no_claim=names longer than the row, which are cut as before.
+test("a long place gives way before the name in All's list", async () => {
   const minutes = join(sources, "纪要");
   await writeTree(minutes, [
     "二〇二五年第三季度董事会与审计委员会联席会议资料汇编/会议纪要.md",
@@ -426,31 +436,27 @@ test("a long place gives way before the name, in the sidebar and the Library", a
   await setWindowSize(app, window, 1100, 760);
   await linkFolderFromSidebar(app, window, minutes);
   await showSourceLocations(window);
+  await openLinkedFolder(window, "纪要");
+  await showAllAs(window, "list");
   const rows = linkedRows(window);
   await expect(rows).toHaveCount(2, { timeout: 30_000 });
   const whole = (name: Locator) =>
     name.evaluateAll((all) => all.map((each) => each.scrollWidth <= each.clientWidth));
-  const cut = (place: Locator) =>
-    place.evaluateAll((all) => all.map((each) => each.scrollWidth > each.clientWidth));
-  for (const width of [900, 1100, 1600]) {
-    await setWindowSize(app, window, width, 760);
-    expect(await whole(rows.getByTestId("row-text"))).toEqual([true, true]);
-    expect(await cut(rows.getByTestId("row-place"))).toEqual([true, true]);
-  }
-  await setWindowSize(app, window, 1100, 760);
-  await screenshot(window.getByTestId("sidebar"), "long-place-rows");
-
-  const section = await openInLibrary(window, linkedFolderRow(window, "纪要"));
-  const library = section.getByTestId("library-document");
-  await expect(library).toHaveCount(2);
-  for (const width of [900, 1100, 1600]) {
-    await setWindowSize(app, window, width, 760);
-    expect(await whole(library.getByTestId("library-document-name"))).toEqual([true, true]);
-    await expect(library.first().locator("[data-row-main]")).toHaveAttribute(
-      "title",
-      /^会议纪要 · 二〇二\S+汇编\n/,
+  const cutWhereShown = (place: Locator) =>
+    place.evaluateAll((all) =>
+      all
+        .filter((each) => (each as HTMLElement).offsetParent !== null)
+        .every((each) => each.scrollWidth > each.clientWidth),
     );
+  for (const width of [900, 1100, 1600]) {
+    await setWindowSize(app, window, width, 760);
+    await expect.poll(() => whole(rows.getByTestId("all-open"))).toEqual([true, true]);
+    expect(await cutWhereShown(rows.getByTestId("all-folder"))).toBe(true);
   }
+  await expect(rows.first().getByTestId("all-folder")).toHaveAttribute(
+    "title",
+    /^纪要 · linked › 二〇二\S+汇编$/,
+  );
   await setWindowSize(app, window, 1100, 760);
   await screenshot(window, "long-place-library");
   await app.close();
@@ -474,10 +480,16 @@ test("a small library of one-file folders keeps its folders", async () => {
       ),
     )
     .toBe(3);
-  // Each row names its folder too, until Source locations show the folders as on disk (#1250).
+  // In All's list each names its folder (#1250, #4169).
+  await openLinkedFolder(window, "Reading");
+  await showAllAs(window, "list");
   await expect
-    .poll(async () => (await linkedRows(window).getByTestId("row-place").allTextContents()).sort())
-    .toEqual(["Week 1", "Week 2", "Week 3"]);
+    .poll(async () => (await linkedRows(window).getByTestId("all-folder").allTextContents()).sort())
+    .toEqual([
+      "Reading · linked › Week 1",
+      "Reading · linked › Week 2",
+      "Reading · linked › Week 3",
+    ]);
   await app.close();
 });
 
@@ -491,29 +503,28 @@ test("a file deleted on disk shows as missing, still opens, and can be removed f
   await linkFolderFromSidebar(app, window, library);
   await showSourceLocations(window);
   const row = linkedFolderRow(window, "Library");
-  await expect(row).toHaveAttribute("data-state", "idle");
+  await expectLinkedState(row, "idle");
   const items = linkedRows(window);
-  const doomed = items.filter({ hasText: "Deleted later" });
+  const doomed = documentInAll(window, "Deleted later");
   await expect(doomed).toHaveAttribute("data-status", "ready");
 
   await rm(join(library, "Deleted later.txt"));
-  await expect(doomed).toHaveAttribute("data-file-status", "missing", { timeout: 15_000 });
-  // Muted, with "Missing" at its end, on its one 28px line.
-  const status = doomed.getByTestId("document-status");
+  // "Missing" on its item in All.
+  const status = fileState(doomed);
+  await expect(status).toHaveAttribute("data-file-status", "missing", { timeout: 15_000 });
   await expect(status).toHaveText(/^Missing/);
   await expect(status).toHaveAttribute("title", /File missing/);
-  await expect(doomed).toHaveCSS("color", "rgb(101, 107, 116)");
-  expect((await doomed.boundingBox())?.height).toBeCloseTo(28, 0);
-  await screenshot(window.getByTestId("sidebar"), "document-missing");
+  await screenshot(window, "document-missing");
 
   // Opening it still opens the viewer, as for any Document, which says its file is missing.
-  await doomed.getByTestId("open-document").click();
+  await doomed.getByTestId("all-open").click();
   await expect(window.getByTestId("viewer")).toBeVisible();
   await expect(window.getByTestId("viewer-removed")).toContainText("is missing from its folder");
 
   // Its file can't be opened or shown: the items say why, and do nothing.
+  await openAll(window);
   await openDocumentMenu(doomed);
-  const actions = doomed.getByTestId("document-file-actions");
+  const actions = window.getByTestId("document-file-actions").filter({ visible: true });
   for (const id of ["document.openExternally", "document.showInFolder"]) {
     const item = actions.getByTestId(id);
     await expect(item).toHaveAttribute("aria-disabled", "true");
@@ -542,7 +553,7 @@ test("unlinking asks first, and leaves the folder on disk exactly as it was", as
   await linkFolderFromSidebar(app, window, library);
   await showSourceLocations(window);
   const row = linkedFolderRow(window, "Library");
-  await expect(row).toHaveAttribute("data-state", "idle");
+  await expectLinkedState(row, "idle");
   const items = linkedRows(window);
   await expect(items).toHaveCount(3);
 
@@ -566,7 +577,7 @@ test("unlinking asks first, and leaves the folder on disk exactly as it was", as
   expect(await linkedAt(window, library)).toBeUndefined();
   // Nothing linked: its Folder, which held only its files, is gone with it (#3613).
   await expect(window.locator("[data-linked-folder-id]")).toHaveCount(0);
-  await expect(window.getByTestId("library-folder")).toHaveCount(0);
+  await expect(sidebarFolder(window, "Library")).toHaveCount(0);
   // Byte for byte, time for time, as it was.
   expect(await snapshot(library)).toEqual(before);
   await app.close();
@@ -582,7 +593,7 @@ test("after unlinking, a Citation of a Document in the folder still says its quo
   await linkFolderFromSidebar(app, window, library);
   await showSourceLocations(window);
   const row = linkedFolderRow(window, "Library");
-  await expect(row).toHaveAttribute("data-state", "idle");
+  await expectLinkedState(row, "idle");
 
   await newMind(window);
   await window.getByTestId("mind-editor").click();
@@ -590,11 +601,13 @@ test("after unlinking, a Citation of a Document in the folder still says its quo
   const citation = answer.getByTestId("citation");
   await expect(citation).toHaveAttribute("data-check", "found");
 
+  await openLinkedFolder(window, "Library");
   const menu = await openLinkedFolderMenu(row);
   await menu.getByTestId("linkedFolder.unlink").click();
   await window.getByTestId("confirm-unlink-folder").click();
   await expect(row).toHaveCount(0);
   await expect(linkedRows(window)).toHaveCount(0);
+  await window.getByTestId("mind-tab").first().click();
 
   // The page it quotes is kept, so its check stands.
   await expect(citation).toHaveAttribute("data-check", "found");
@@ -613,10 +626,13 @@ test("after unlinking, a Citation of a Document in the folder still says its quo
   await expect(window.getByTestId("citation-card")).toBeHidden();
 
   // Linked again, the file is found again by its content: the Citation opens it at its page.
+  // The viewer beside the Note and its conversation leaves no room for the sidebar.
+  await setSidebarShown(window, true);
   await linkFolderFromSidebar(app, window, library);
   await showSourceLocations(window);
-  await expect(linkedFolderRow(window, "Library")).toHaveAttribute("data-state", "idle");
+  await expectLinkedState(linkedFolderRow(window, "Library"), "idle");
   await expect(linkedRows(window)).toHaveCount(1);
+  await window.getByTestId("mind-tab").first().click();
   await citation.getByTestId("citation-chip").click();
   await expect(window.getByTestId("citation-badge")).toHaveText("Quote found on p. 2");
   await expect(window.getByTestId("viewer-title")).toHaveText("Tides");
@@ -631,7 +647,7 @@ test("a Linked folder that can't be reached shows as unavailable, and so do its 
   await dismissChatSetup(running.window);
   await linkFolderFromSidebar(running.app, running.window, drive);
   await showSourceLocations(running.window);
-  await expect(linkedFolderRow(running.window, "Drive")).toHaveAttribute("data-state", "idle");
+  await expectLinkedState(linkedFolderRow(running.window, "Drive"), "idle");
   await running.app.close();
 
   // The drive is unplugged while the app is closed.
@@ -639,17 +655,17 @@ test("a Linked folder that can't be reached shows as unavailable, and so do its 
   running = await launchApp(dataDir);
   const { window } = running;
   await showSourceLocations(window);
+  await openLinkedFolder(window, "Drive");
   const row = linkedFolderRow(window, "Drive");
-  await expect(row).toHaveAttribute("data-state", "unavailable", { timeout: 15_000 });
+  await expectLinkedState(row, "unavailable", { timeout: 15_000 });
   await expect(row.getByTestId("folder-status")).toHaveText(/^Unavailable/);
-  await expect(row).toHaveCSS("color", "rgb(101, 107, 116)");
   const items = linkedRows(window);
   await expect(items).toHaveCount(2);
   for (const item of await items.all()) {
-    await expect(item).toHaveAttribute("data-file-status", "unavailable");
-    await expect(item.getByTestId("document-status")).toHaveText(/^Unavailable/);
+    await expect(fileState(item)).toHaveAttribute("data-file-status", "unavailable");
+    await expect(fileState(item)).toHaveText(/^Unavailable/);
   }
-  await screenshot(window.getByTestId("sidebar"), "row-unavailable");
+  await screenshot(window, "row-unavailable");
 
   const menu = await openLinkedFolderMenu(row);
   await expect(menu.getByTestId("linkedFolder.reveal")).toHaveAttribute("aria-disabled", "true");
@@ -660,11 +676,14 @@ test("a Linked folder that can't be reached shows as unavailable, and so do its 
   await window.keyboard.press("Escape");
   await openDocumentMenu(items.first());
   await expect(
-    items.first().getByTestId("document-file-actions").getByTestId("document.openExternally"),
+    window
+      .getByTestId("document-file-actions")
+      .filter({ visible: true })
+      .getByTestId("document.openExternally"),
   ).toHaveAttribute("title", "The file can’t be reached right now.");
   await window.keyboard.press("Escape");
   // The viewer says so too, rather than that the Document was deleted.
-  await items.first().getByTestId("open-document").click();
+  await items.first().getByTestId("all-open").click();
   await expect(window.getByTestId("viewer-removed")).toContainText("right now (drive unplugged?)");
   await expect(window.getByTestId("viewer-removed")).not.toContainText("deleted");
   await running.app.close();
@@ -679,7 +698,7 @@ test("a Linked folder that moved is located from its menu, and its Document and 
   await useLocalChatModel(first.window);
   await linkFolderFromSidebar(first.app, first.window, library);
   await showSourceLocations(first.window);
-  await expect(linkedFolderRow(first.window, "Library")).toHaveAttribute("data-state", "idle");
+  await expectLinkedState(linkedFolderRow(first.window, "Library"), "idle");
   await newMind(first.window);
   await first.window.getByTestId("mind-editor").click();
   const answer = await askInAssistant(first.window, "When do spring tides happen?");
@@ -701,8 +720,9 @@ test("a Linked folder that moved is located from its menu, and its Document and 
   await rename(library, moved);
   const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await showSourceLocations(window);
+  await openLinkedFolder(window, "Library");
   const row = linkedFolderRow(window, "Library");
-  await expect(row).toHaveAttribute("data-state", "unavailable", { timeout: 15_000 });
+  await expectLinkedState(row, "unavailable", { timeout: 15_000 });
   await expect(row.getByTestId("folder-status")).toHaveAttribute(
     "title",
     /If it moved, use Locate folder…$/,
@@ -711,16 +731,16 @@ test("a Linked folder that moved is located from its menu, and its Document and 
   await interceptOpenDialog(app, moved);
   const menu = await openLinkedFolderMenu(row);
   await menu.getByTestId("linkedFolder.locate").click();
-  // Its Folder keeps its name; its mark says where the folder is now.
+  // Its Folder keeps its name; its mark in the sidebar says where the folder is now.
   const located = linkedFolderRow(window, "Library");
-  await expect(located).toHaveAttribute("data-state", "idle", { timeout: 15_000 });
-  await expect(located.getByTestId("folder-bound")).toHaveAttribute(
+  await expectLinkedState(located, "idle", { timeout: 15_000 });
+  await expect(sidebarFolder(window, "Library").getByTestId("folder-bound")).toHaveAttribute(
     "title",
     new RegExp(`${moved.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`),
   );
   const item = linkedRows(window);
   await expect(item).toHaveCount(1);
-  await expect(item).toHaveAttribute("data-file-status", "available");
+  await expectDocumentFileStatus(window, "Tides", "available");
   // The same Document and version, not a new one.
   expect(
     await window.evaluate(async () => {
@@ -740,12 +760,13 @@ test("a Linked folder that moved is located from its menu, and its Document and 
 
   // A folder that doesn't hold its files is refused, in plain words, and nothing changes.
   await interceptOpenDialog(app, sources);
+  await openLinkedFolder(window, "Library");
   await (await openLinkedFolderMenu(located)).getByTestId("linkedFolder.locate").click();
   await expect(window.getByRole("alert")).toHaveText(
     /^That didn’t work: That folder doesn’t hold “Library 2026”’s files\. Choose the folder that does\./,
   );
-  await expect(located).toHaveAttribute("data-state", "idle");
-  await expect(item).toHaveAttribute("data-file-status", "available");
+  await expectLinkedState(located, "idle");
+  await expectDocumentFileStatus(window, "Tides", "available");
   await app.close();
 });
 
@@ -761,7 +782,7 @@ test("in Chinese a folder that doesn't hold the Linked folder's files is refused
     await linkFolderFromSidebar(app, window, library);
     await showSourceLocations(window);
     const row = linkedFolderRow(window, "Library");
-    await expect(row).toHaveAttribute("data-state", "idle");
+    await expectLinkedState(row, "idle");
     await window.evaluate(async () => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       await bridge.updateSettings({ user: { language: "zh-CN" } });
@@ -783,7 +804,7 @@ test("in Chinese a folder that doesn't hold the Linked folder's files is refused
     await setWindowSize(app, window, 1600, 900);
     await expect(notice).toBeVisible();
     await screenshot(window, "locate-refused-zh-1600");
-    await expect(row).toHaveAttribute("data-state", "idle");
+    await expectLinkedState(row, "idle");
     expect((await linkedAt(window, library))?.path).toBe(library);
   } finally {
     await app.close();
@@ -796,11 +817,10 @@ test("an empty Linked folder says so, in its Folder, which comes with it", async
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
 
-  // An empty sidebar: no section waits for its first item, and it says what to do next (#763).
-  await expect(window.locator("[data-linked-folder-id]")).toHaveCount(0);
-  await expect(
-    window.getByTestId("documents-empty").getByText("No Documents yet", { exact: true }),
-  ).toBeVisible();
+  // Nothing yet: All says what to do next, and the sidebar lists no Folder (#763, #4169).
+  await openAll(window);
+  await expect(window.getByTestId("sidebar-folder")).toHaveCount(0);
+  await expect(window.getByTestId("all-empty-link-folder")).toBeVisible();
 
   // The + menu's More › Link a folder….
   const dialog = await previewLink(app, window, empty);
@@ -811,9 +831,10 @@ test("an empty Linked folder says so, in its Folder, which comes with it", async
   await confirmLink(dialog);
 
   const row = linkedFolderRow(window, "Projects");
-  await expect(row).toHaveAttribute("data-state", "empty");
+  await expectLinkedState(row, "empty");
   await expect(row.getByTestId("folder-status")).toHaveText(/^Nothing to read yet/);
-  await screenshot(window.getByTestId("sidebar"), "row-empty");
+  await expect(sidebarFolder(window, "Projects")).toBeVisible();
+  await screenshot(window, "row-empty");
   await app.close();
 });
 
@@ -829,7 +850,7 @@ test("linking a folder that overlaps a Linked folder says what happens: they mer
   await dismissChatSetup(window);
   await linkFolderFromSidebar(app, window, join(papers, "2026"));
   await showSourceLocations(window);
-  await expect(linkedFolderRow(window, "2026")).toHaveAttribute("data-state", "idle");
+  await expectLinkedState(linkedFolderRow(window, "2026"), "idle");
 
   // A folder inside it is linked already: the dialog says so, and only closes.
   await interceptOpenDialog(app, join(papers, "2026", "Drafts"));
@@ -852,8 +873,8 @@ test("linking a folder that overlaps a Linked folder says what happens: they mer
   await screenshot(window, "link-dialog-merge");
   await confirmLink(around);
   await showSourceLocations(window);
-  await expect(linkedFolderRow(window, "Papers")).toHaveAttribute("data-state", "idle");
-  await expect(linkedFolderRow(window, "2026")).toHaveCount(0);
+  await expectLinkedState(linkedFolderRow(window, "Papers"), "idle");
+  await expect(sidebarFolder(window, "2026")).toHaveCount(0);
   await expect(linkedRows(window)).toHaveCount(4);
   await app.close();
 });

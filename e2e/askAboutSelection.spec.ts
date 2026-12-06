@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openDocumentFromAll } from "./all";
 import {
   addDocuments,
   assistantAnswers,
@@ -61,10 +62,7 @@ async function paperBesideMind({ model = true, name = "Rate cuts", width = 1440 
   await expectReadyDocuments(window, 1);
   await newMind(window);
   await window.keyboard.type("Margins");
-  await pointAndClick(
-    window,
-    window.getByTestId("document-list-item").getByTestId("open-document"),
-  );
+  await openDocumentFromAll(window, /./);
   const layer = (page: number) =>
     window.getByTestId("viewer").locator(`[data-page-number="${page}"] .textLayer`);
   await expect(layer(2)).toContainText(REPEATED);

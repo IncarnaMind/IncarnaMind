@@ -4,6 +4,14 @@ import { expect, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
+  allItem,
+  allPage,
+  documentInAll,
+  documentsInAll,
+  expectDocumentTagging,
+  openAll,
+} from "./all";
+import {
   acceptPlainTextKeys,
   askInAssistant,
   createDataFolder,
@@ -11,7 +19,6 @@ import {
   launchApp,
   leaveFirstOpen,
   linkFolderFromSidebar,
-  pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
@@ -19,12 +26,9 @@ import {
 } from "./app";
 
 /**
- * Day one (#1942): a newcomer's sidebar is one flat list called Documents,
- * with the example's row beside it and Folders, Linked folders and Tags named
- * only once one helps. The Library is there as soon as the User has a Document
- * or a Note of their own, even while the first open's steps show (#2376).
- * Tags become a Library filter once one exists, and the example's Documents
- * stay out of the User's Library.
+ * Day one (#1942): a newcomer's Documents are listed in All beside the example,
+ * with Linked folders and Tags named only once one helps. All is in the sidebar
+ * from the first open, even while the first open's steps show (#2376, #4169).
  */
 const SHOTS = process.env.DAY_ONE_SHOTS;
 
@@ -93,13 +97,6 @@ async function addFiles(window: Window, paths: string[]): Promise<void> {
   await expect.poll(() => countPdfs(window, "ready"), { timeout: 60_000 }).toBe(paths.length);
 }
 
-/** How many of the User's own Documents the core holds: the ones this spec added. */
-const countOwn = (window: Window, start = "Note ") =>
-  window.evaluate(async (prefix: string) => {
-    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    return (await core.listDocuments()).filter((each) => each.name.startsWith(prefix)).length;
-  }, start);
-
 async function shot(window: Window, name: string): Promise<void> {
   if (!SHOTS) return;
   await mkdir(SHOTS, { recursive: true });
@@ -107,7 +104,7 @@ async function shot(window: Window, name: string): Promise<void> {
 }
 
 for (const language of ["en", "zh-CN"] as const) {
-  test(`day one is one flat list called Documents, with nothing new but the example (${language})`, async () => {
+  test(`day one, All lists the User's Documents and nothing new but the example (${language})`, async () => {
     test.setTimeout(180_000);
     const words = WORDS[language];
     const paths = await threePdfs();
@@ -117,22 +114,17 @@ for (const language of ["en", "zh-CN"] as const) {
     await setLanguage(window, language);
     await addFiles(window, paths);
 
-    // One flat list, counted, where Not in a Folder would be once Folders exist.
-    const list = window.getByTestId("not-in-a-folder-section");
-    await expect(list.getByTestId("not-in-a-folder-title")).toContainText(words.documents);
-    await expect(list.getByTestId("sidebar-section-count")).toHaveText("3");
+    // All lists the three, under its Documents filter, and nothing else new: no Linked folders,
+    // no Tags.
+    await openAll(window);
+    await expect(
+      window.locator('[data-testid="all-filter"][data-value="documents"]'),
+    ).toContainText(words.documents);
     for (const name of PDFS) {
-      await expect(
-        window.getByTestId("document-list-item").filter({ hasText: name.replace(".pdf", "") }),
-      ).toHaveCount(1);
+      await expect(documentInAll(window, name.replace(".pdf", ""))).toHaveCount(1);
     }
-
-    // The Library comes with the User's first Document, even while the steps show (#2376); nothing
-    // else new: no Linked folders, no Tags.
     await expect(window.getByTestId("sidebar-all")).toBeVisible();
-    await expect(window.getByTestId("library-row-count")).toHaveText("3");
     await expect(window.locator("[data-linked-folder-id]")).toHaveCount(0);
-    await expect(window.getByTestId("sidebar-tags")).toHaveCount(0);
     // And nothing asks for a model for Tags, or names them at all.
     for (const id of ["tagging-waiting", "tagging-stopped", "tagging-failed"]) {
       await expect(window.getByTestId(id)).toHaveCount(0);
@@ -141,13 +133,13 @@ for (const language of ["en", "zh-CN"] as const) {
     await shot(window, `day-one-${language}-900`);
 
     await setWindowSize(app, window, 1600, 1000);
-    await expect(list.getByTestId("sidebar-section-count")).toHaveText("3");
+    await expect(documentsInAll(window)).toHaveCount(PDFS.length);
     await shot(window, `day-one-${language}-1600`);
   });
 }
 
 for (const language of ["en", "zh-CN"] as const) {
-  test(`a Note from an Answer is counted under Notes, apart from Documents (${language})`, async () => {
+  test(`a Note from an Answer is a Note in All, apart from its Documents (${language})`, async () => {
     test.setTimeout(180_000);
     const words = WORDS[language];
     const path = join(sources, "Tides.pdf");
@@ -170,38 +162,24 @@ for (const language of ["en", "zh-CN"] as const) {
     const answer = await askInAssistant(window, "How do tides rise?");
     await answer.getByTestId("answer-write-note").click();
     await expect(answer.getByTestId("answer-added-undo")).toBeVisible();
-    await expect(window.getByTestId("notes-section").getByTestId("mind-row")).toHaveCount(1);
+    const noteTitle = "Your Documents answer this";
 
-    // Each heading counts the rows under it: the Note is not counted as a Document.
-    const notes = window.getByTestId("notes-section");
-    await expect(notes.getByTestId("notes-title")).toContainText(words.notes);
-    await expect(notes.getByTestId("sidebar-section-count")).toHaveText("1");
-    await expect(notes.getByTestId("mind-row")).toHaveCount(1);
-    const documents = window.getByTestId("not-in-a-folder-section");
-    await expect(documents.getByTestId("not-in-a-folder-title")).toContainText(words.documents);
-    await expect(documents.getByTestId("sidebar-section-count")).toHaveText("1");
-    await expect(documents.getByTestId("document-list-item")).toHaveCount(1);
-    await expect(documents.getByTestId("mind-row")).toHaveCount(0);
-    // Still day one: the example has folded to its Note's own name under its own heading, and the
-    // Library is there for the Document and the Note the User has of their own (#2376).
-    const example = window.getByTestId("example-section");
-    await expect(example.getByTestId("example-title")).toContainText(words.examples);
-    const exampleRow = example.getByTestId("mind-row");
-    await expect(exampleRow).toHaveCount(1);
-    await expect(exampleRow.getByTestId("row-text")).toHaveText(words.exampleNote);
-    await expect(documents.getByTestId("mind-row")).toHaveCount(0);
-    await expect(window.getByTestId("sidebar-all")).toBeVisible();
-    await expect(window.getByTestId("library-row-count")).toHaveText("1");
+    // Under Documents, All shows the one Document and no Note; under All, the Note and the example.
+    await openAll(window);
+    await window.locator('[data-testid="all-filter"][data-value="documents"]').click();
+    await expect(documentsInAll(window)).toHaveCount(1);
+    await expect(allPage(window).locator('[data-kind="note"]')).toHaveCount(0);
+    await window.locator('[data-testid="all-filter"][data-value="all"]').click();
+    await expect(allItem(window, noteTitle)).toHaveCount(1);
+    await expect(allItem(window, words.exampleNote)).toHaveCount(1);
     await shot(window, `day-one-note-${language}-900`);
 
-    // The counts hold at 1,600 px, and the Note is in ⌘K.
+    // At 1,600 px too, and the Note is in ⌘K.
     await setWindowSize(app, window, 1600, 1000);
-    await expect(notes.getByTestId("sidebar-section-count")).toHaveText("1");
-    await expect(documents.getByTestId("sidebar-section-count")).toHaveText("1");
+    await expect(allItem(window, noteTitle)).toHaveCount(1);
     await shot(window, `day-one-note-${language}-1600`);
     await window.keyboard.press("ControlOrMeta+k");
     await expect(window.getByTestId("palette-search")).toBeFocused();
-    const noteTitle = "Your Documents answer this";
     await window.keyboard.type(noteTitle);
     await expect(
       window
@@ -215,39 +193,6 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 }
 
-test("Tags are never named until one exists, then they are a Library filter", async () => {
-  test.setTimeout(180_000);
-  const paths = await threePdfs();
-  const { app, window } = await launchApp(dataDir, { examples: true, home: sources });
-  await setWindowSize(app, window, 900, 900);
-  await dismissChatSetup(window);
-  await setLanguage(window, "en");
-  await addFiles(window, paths);
-  await expect(window.getByTestId("sidebar-tags")).toHaveCount(0);
-
-  // The Library holds the User's own Documents only: the example's stay out.
-  await window.evaluate(async () => {
-    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    await core.changeLayout("main", { type: "open", item: { kind: "library" } });
-  });
-  const page = window.getByTestId("library");
-  await expect(page.getByTestId("library-document")).toHaveCount(3);
-  await expect(page).not.toContainText("Northwind Retail");
-
-  // A Tag on one of them: the sidebar's Tags and the Library's Tags filter come.
-  await window.evaluate(async () => {
-    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    const [document] = await core.listDocuments();
-    const tag = await core.createTag({ name: "Contracts", description: "" });
-    if (document) await core.addTagToDocuments([document.id], tag.id);
-  });
-  await expect(window.getByTestId("sidebar-tags")).toBeVisible();
-  await window.getByTestId("library-add-filter").click();
-  await expect(
-    window.locator('[data-testid="library-filter-kind"][data-facet="tag"]'),
-  ).toBeVisible();
-});
-
 test("Undo takes the add on day one back", async () => {
   test.setTimeout(180_000);
   const paths = await threePdfs();
@@ -256,60 +201,25 @@ test("Undo takes the add on day one back", async () => {
   await dismissChatSetup(window);
   await setLanguage(window, "en");
   await addFiles(window, paths);
-  await expect(window.getByTestId("not-in-a-folder-section")).toBeVisible();
-  await expect(window.getByTestId("sidebar-all")).toBeVisible();
+  await openAll(window);
+  await expect(documentsInAll(window)).toHaveCount(PDFS.length);
 
   await window.keyboard.press("ControlOrMeta+z");
   await expect.poll(() => countPdfs(window)).toBe(0);
-  // With nothing of the User's left, the Library stays in the sidebar at 0.
+  // With nothing of the User's left, All stays in the sidebar, with the example alone.
   await expect(window.getByTestId("sidebar-all")).toBeVisible();
-  await expect(window.getByTestId("library-row-count")).toHaveText("0");
+  for (const name of PDFS) {
+    await expect(documentInAll(window, name.replace(".pdf", ""))).toHaveCount(0);
+  }
 
-  // Added again, it counts once each time: the list stays one flat list, and the Library returns.
+  // Added again, each is listed once.
   await addFiles(window, paths);
-  await expect(window.getByTestId("sidebar-section-count")).toHaveText("3");
-  await expect(window.getByTestId("sidebar-all")).toBeVisible();
+  for (const name of PDFS) {
+    await expect(documentInAll(window, name.replace(".pdf", ""))).toHaveCount(1);
+  }
 });
 
-test("a Folder is offered at the eighth loose Document, by pointer and by the tree's keys (#1942)", async () => {
-  test.setTimeout(180_000);
-  const files = Array.from({ length: 8 }, (_, index) => join(sources, `Note ${index + 1}.txt`));
-  for (const [index, file] of files.entries())
-    await writeFile(file, `Note ${index + 1}. The tide tables, again.`);
-  const { window } = await launchApp(dataDir, { examples: true, home: sources });
-  await dismissChatSetup(window);
-  await setLanguage(window, "en");
-  await window.getByTestId("add-documents-input").setInputFiles(files);
-  await expect.poll(() => countOwn(window), { timeout: 30_000 }).toBe(8);
-  // Still day one: one flat list, and the Library for the User's own Documents (#2376).
-  await expect(window.getByTestId("sidebar-all")).toBeVisible();
-  await expect(window.getByTestId("not-in-a-folder-title")).toContainText("Documents");
-
-  // The offer sits in the tree's keys: ↓ reaches it from the last row, Enter makes a Folder.
-  const offer = window.getByTestId("offer-folder");
-  await expect(offer).toBeVisible();
-  await window.getByTestId("show-more-documents").click();
-  // The User's eight: the example's own Documents have folded to one Example row (#1944).
-  await expect(window.getByTestId("document-list-item")).toHaveCount(8);
-  await expect(window.getByTestId("example-section").getByTestId("mind-row")).toHaveCount(1);
-  const last = window.getByTestId("document-list-item").last();
-  await last.getByTestId("open-document").focus();
-  await window.keyboard.press("ArrowDown");
-  await expect(offer).toBeFocused();
-  await window.keyboard.press("Enter");
-  await expect(window.getByTestId("folder-rename-field")).toBeVisible();
-  await window.keyboard.type("Tides");
-  await window.keyboard.press("Enter");
-  await expect(window.getByTestId("folder-row").filter({ hasText: "Tides" })).toHaveCount(1);
-  // A Folder of the User's own is one of the three ways day one ends.
-  await expect(window.getByTestId("sidebar-all")).toBeVisible();
-  // And ⌘Z puts it back as it was: no Folder, and the Library stays for the Documents.
-  await window.keyboard.press("ControlOrMeta+z");
-  await expect(window.getByTestId("folder-row").filter({ hasText: "Tides" })).toHaveCount(0);
-  await expect(window.getByTestId("sidebar-all")).toBeVisible();
-});
-
-test("a Linked folder of the User's own shows its Folder only, never the example's, and brings the Library with its first Document (#1942, #2376, #3613)", async () => {
+test("a Linked folder of the User's own is its Folder only, never the example's, and its Document is in All (#1942, #2376, #3613)", async () => {
   test.setTimeout(180_000);
   const folder = join(sources, "Contracts");
   await mkdir(folder);
@@ -319,15 +229,13 @@ test("a Linked folder of the User's own shows its Folder only, never the example
   await setLanguage(window, "en");
   await linkFolderFromSidebar(app, window, folder);
 
-  // Its Folder, made by linking, is the one row in Folders, never the example's (#3613).
-  const section = window.getByTestId("folders-section");
-  await expect(section).toBeVisible();
-  await expect(section.locator("[data-linked-folder-id]").getByTestId("row-text")).toHaveText([
-    "Contracts",
-  ]);
-  await expect(section.getByText("Examples")).toHaveCount(0);
-  // A Linked folder's file is a Document of the User's own: the Library is there for it (#2376).
-  await expect(window.getByTestId("sidebar-all")).toBeVisible();
+  // Its Folder, made by linking, is the one Folder All filters by, never the example's (#3613).
+  await openAll(window);
+  await window.getByTestId("all-filter-button").click();
+  await expect(window.getByTestId("all-filter-folder")).toHaveText(["Contracts"]);
+  await window.keyboard.press("Escape");
+  // A Linked folder's file is a Document of the User's own, in All (#2376).
+  await expect(documentInAll(window, "Lease")).toHaveCount(1);
 
   // The steps put away, the rest of the shell comes as it did.
   await leaveFirstOpen(window);
@@ -371,10 +279,8 @@ test("with no Tag, a failed tagging still reaches the footer, in English and Chi
     await setLanguage(window, "en");
     await tagAutomatically(window, "sk-test");
     await window.getByTestId("add-documents-input").setInputFiles([file]);
-    const item = window.getByTestId("document-list-item").filter({ hasText: "Invoice 51" });
-    await expect(item).toHaveAttribute("data-tagging", "failed", { timeout: 60_000 });
+    await expectDocumentTagging(window, "Invoice 51", "failed", { timeout: 60_000 });
     // No Tag of the User's own anywhere: the failure is still the User's to act on.
-    await expect(window.getByTestId("sidebar-tags")).toHaveCount(0);
     await expect(statusLabel(window, "tagging-failed")).toHaveText("1 Document couldn’t be tagged");
     await setLanguage(window, "zh-CN");
     await expect(statusLabel(window, "tagging-failed")).toHaveText("1 个文档未能打标签");
@@ -397,11 +303,7 @@ test("with no Tag, a rate limit still reaches the footer, in English and Chinese
     await setLanguage(window, "en");
     await tagAutomatically(window, "sk-test");
     await window.getByTestId("add-documents-input").setInputFiles([file]);
-    const item = window.getByTestId("document-list-item").filter({ hasText: "Invoice 61" });
-    await expect(item).toHaveAttribute("data-tagging", "waiting-for-provider", {
-      timeout: 60_000,
-    });
-    await expect(window.getByTestId("sidebar-tags")).toHaveCount(0);
+    await expectDocumentTagging(window, "Invoice 61", "waiting-for-provider", { timeout: 60_000 });
     await expect(statusLabel(window, "tagging-rate-limited")).toHaveText(/^Rate limit reached/);
     await setLanguage(window, "zh-CN");
     await expect(statusLabel(window, "tagging-rate-limited")).toHaveText(/^已达到速率上限/);
@@ -425,11 +327,7 @@ test("with no Tag, a refused key still reaches the footer, in English and Chines
     // A key the provider doesn't know is refused as a wrong key is (401).
     await tagAutomatically(window, "sk-refused-a-wrong-key");
     await window.getByTestId("add-documents-input").setInputFiles([file]);
-    const item = window.getByTestId("document-list-item").filter({ hasText: "Invoice 71" });
-    await expect(item).toHaveAttribute("data-tagging", "waiting-for-provider", {
-      timeout: 60_000,
-    });
-    await expect(window.getByTestId("sidebar-tags")).toHaveCount(0);
+    await expectDocumentTagging(window, "Invoice 71", "waiting-for-provider", { timeout: 60_000 });
     await expect(statusLabel(window, "tagging-key-refused")).toHaveText("The key was refused");
     await setLanguage(window, "zh-CN");
     await expect(statusLabel(window, "tagging-key-refused")).toHaveText("密钥被拒绝了");
@@ -456,9 +354,7 @@ test("with no Tag, the question before the first Document goes still reaches the
       await core.saveChatProvider({ kind: "openai", apiKey: "sk-test", modelId: "gpt-6-luna" });
     });
     await window.getByTestId("add-documents-input").setInputFiles([file]);
-    const item = window.getByTestId("document-list-item").filter({ hasText: "Invoice 81" });
-    await expect(item).toHaveAttribute("data-tagging", "off", { timeout: 60_000 });
-    await expect(window.getByTestId("sidebar-tags")).toHaveCount(0);
+    await expectDocumentTagging(window, "Invoice 81", "off", { timeout: 60_000 });
     await expect(statusLabel(window, "sort-consent")).toHaveText("1 to tag");
     await setLanguage(window, "zh-CN");
     await expect(statusLabel(window, "sort-consent")).toHaveText("1 个待打标签");
@@ -565,37 +461,4 @@ test("an example's stored Organize assignment owes no progress on restart (#1942
   } finally {
     await first.app.close().catch(() => undefined);
   }
-});
-
-test("opening an example Document lists the examples' Documents under the example Note, and they stay after its tab closes (#1944)", async () => {
-  test.setTimeout(120_000);
-  const own = join(sources, "Tides.pdf");
-  await writeFile(own, buildPdf([{ lines: ["The Moon raises two bulges of water."] }]));
-  const { app, window } = await launchApp(dataDir, { examples: true, home: sources });
-  await setWindowSize(app, window, 1280, 800);
-  await window.getByTestId("add-documents-input").setInputFiles([own]);
-  const example = window.getByTestId("example-section");
-  await expect(example.getByTestId("mind-row")).toHaveCount(1);
-  await expect(example.getByTestId("document-list-item")).toHaveCount(0);
-
-  await pointAndClick(window, example.getByTestId("mind-list-item"));
-  const citations = window
-    .getByTestId("mind-pane")
-    .getByTestId("mind-editor")
-    .getByTestId("citation-chip");
-  await expect(citations.nth(0)).toHaveAttribute("data-check", "found", { timeout: 20_000 });
-  await pointAndClick(window, citations.nth(0));
-  await expect(window.getByTestId("viewer-title")).toHaveText("Northwind Retail · Q3 2026 results");
-  await expect(example.getByTestId("document-list-item")).toHaveCount(2);
-
-  // The row is the selected one once the User is in the Document's pane (#1098).
-  await pointAndClick(window, window.getByTestId("viewer"));
-  const selected = example.getByRole("treeitem", { selected: true });
-  await expect(selected).toHaveCount(1);
-  await expect(selected.getByTestId("row-text")).toHaveText("Northwind Retail · Q3 2026 results");
-
-  await window.keyboard.press("ControlOrMeta+w");
-  await expect(window.getByTestId("viewer-title")).toHaveCount(0);
-  await expect(example.getByTestId("document-list-item")).toHaveCount(2);
-  await app.close();
 });

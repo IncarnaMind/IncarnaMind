@@ -1,10 +1,9 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { createFakeOpenAI } from "../tests/helpers/fakeOpenAI";
 import {
-  addDocuments,
   useLocalChatModel as connectLocalChatModel,
   createDataFolder,
   dismissChatSetup,
@@ -196,61 +195,6 @@ test("the list of pages works by keyboard, with a focus ring", async () => {
     await expect(settings.getByTestId("settings-nav-meetings")).toBeFocused();
     await window.keyboard.press("Space");
     await expect(settings).toHaveAttribute("data-page", "meetings");
-  } finally {
-    await app.close();
-  }
-});
-
-test("Organize in the Library, with no AI yet, says it needs your AI; Dismiss puts the row away, and Connect your AI opens Settings › AI", async () => {
-  const { app, window } = await launchApp(dataDir);
-  try {
-    await dismissChatSetup(window);
-    const sources = await createDataFolder();
-    try {
-      const path = join(sources, "Harbour notes.txt");
-      await writeFile(path, "Notes on the harbour.\n");
-      await addDocuments(window, [path]);
-    } finally {
-      await removeDataFolder(sources);
-    }
-    await window.evaluate(() =>
-      (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.createLibraryGroup({
-        name: "Harbour",
-        description: "",
-      }),
-    );
-    await window.getByTestId("sidebar-all").click();
-    const library = window.getByTestId("library");
-    await library.getByTestId("library-organize").click();
-    // No model is chosen in IncarnaMind (#3767): the way on is connecting the User's AI.
-    const needs = library.getByTestId("library-organize-needs-ai");
-    await expect(needs).toContainText("Organizing needs your AI");
-    const connect = needs.getByTestId("library-organize-connect-ai");
-    await expect(connect).toBeVisible();
-    await expect(library.getByTestId("library-organize-needs-model")).toHaveCount(0);
-    await expect(library.getByTestId("library-organize-set-up")).toHaveCount(0);
-    const settings = window.getByTestId("settings");
-    await expect(settings).toBeHidden();
-    await window.evaluate(async () =>
-      (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
-        user: { language: "zh-CN" },
-      }),
-    );
-    await expect(needs).toContainText("整理需要你的 AI");
-    await window.evaluate(async () =>
-      (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
-        user: { language: "en" },
-      }),
-    );
-    await needs.getByTestId("library-organize-dismiss").click();
-    await expect(needs).toHaveCount(0);
-    await expect(settings).toBeHidden();
-
-    // Asked again, Connect your AI puts the row away and opens Settings › AI.
-    await library.getByTestId("library-organize").click();
-    await connect.click();
-    await expect(needs).toHaveCount(0);
-    await expect(settings).toHaveAttribute("data-page", "ai");
   } finally {
     await app.close();
   }

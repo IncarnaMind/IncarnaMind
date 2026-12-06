@@ -2,7 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
-import { openFromAll } from "./all";
+import { allPage, documentInAll, documentsInAll, openFromAll } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -87,22 +87,18 @@ test("scrolling the Library with 2,000 Documents", async () => {
       .toBe(COUNT);
   });
 
-  const library = window.getByTestId("library");
-  await feel.step("open the Library", async () => {
+  const library = allPage(window);
+  await feel.step("open All", async () => {
     await pointAndClick(window, window.getByTestId("sidebar-all"));
-    await expect(library.getByTestId("library-document").first()).toBeVisible();
-  });
-  await feel.step("show all 2,000", async () => {
-    await pointAndClick(window, library.getByTestId("library-show-all"));
-    await expect(library.getByTestId("library-document").nth(8)).toBeVisible();
+    await expect(documentsInAll(window).first()).toBeVisible();
   });
   const firstName =
-    (await library.getByTestId("library-document-name").first().textContent()) ?? "";
-  const firstRow = library.getByTestId("library-document").filter({ hasText: firstName }).first();
+    (await documentsInAll(window).first().getByTestId("all-open").textContent()) ?? "";
+  const firstRow = documentInAll(window, firstName).first();
   await profileScroll(window, () =>
     feel.step("scroll down", async () => {
       const box = await library.boundingBox();
-      if (!box) throw new Error("The Library isn't showing.");
+      if (!box) throw new Error("All isn't showing.");
       await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
       for (let turn = 0; turn < 30; turn++) await window.mouse.wheel(0, 1200);
       await expect(firstRow).not.toBeInViewport();

@@ -21,6 +21,11 @@ export function useAllItems(): AllItems {
   const canvases = useCanvases((state) => state.canvases);
   const aiOutputs = useAiOutputsStore((state) => state.items);
   const meetings = useMeetings((state) => state.meetings);
+  const assignments = useAppStore((state) => state.library?.assignments);
+  const documentFolders = useMemo(
+    () => new Map(assignments?.map((each) => [each.documentId, each.groupId])),
+    [assignments],
+  );
   const readings = useMindNoteStates(minds);
   const writers = useMemo(() => {
     const found = new Map<string, string>();
@@ -30,8 +35,8 @@ export function useAllItems(): AllItems {
     return found;
   }, [readings]);
   const items = useMemo(
-    () => allItemsOf({ documents, minds, canvases, aiOutputs, meetings, writers }),
-    [documents, minds, canvases, aiOutputs, meetings, writers],
+    () => allItemsOf({ documents, minds, canvases, aiOutputs, meetings, writers, documentFolders }),
+    [documents, minds, canvases, aiOutputs, meetings, writers, documentFolders],
   );
   return { items, readings };
 }

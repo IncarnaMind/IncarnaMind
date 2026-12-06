@@ -10,7 +10,7 @@ import { AllCiteAs } from "./AllCiteAs";
 import { CheckChip, DocumentState, RecordingDot } from "./AllParts";
 import { AllPreview } from "./AllPreview";
 import type { CheckWords } from "./itemWords";
-import { metaLine } from "./itemWords";
+import { metaLine, renameLabel } from "./itemWords";
 import { useAllRow } from "./useAllRow";
 
 export interface ItemShown {
@@ -39,9 +39,11 @@ export const AllCard = memo(function AllCard({ item, check, at, now, snippet }: 
         data-testid="all-card"
         data-item={item.key}
         data-kind={item.kind}
+        data-status={item.status ?? undefined}
         data-dragging={row.dragged || undefined}
         data-example={row.example || undefined}
         {...row.select.rowProps}
+        {...(row.rename.renaming ? {} : row.peek)}
         {...(row.rename.renaming ? {} : row.objectMenu.rowProps)}
         {...(row.rename.renaming ? {} : row.dragSource)}
         className={`group relative flex h-[152px] min-w-0 flex-col overflow-hidden rounded-lg border ${
@@ -56,7 +58,8 @@ export const AllCard = memo(function AllCard({ item, check, at, now, snippet }: 
             {row.rename.renaming ? (
               <InlineName
                 value={item.name}
-                label={t("mind.renameLabel", { title: name })}
+                label={renameLabel(item, name, t)}
+                testId="all-rename"
                 {...row.rename.field(row.commitName)}
               />
             ) : (

@@ -12,7 +12,7 @@ export const messages = {
   "all.column.name": "名称",
   "all.column.opened": "上次打开",
   "all.deleted": "最近删除 · {count}",
-  "all.empty": "还没有内容。添加文件，或新建笔记。",
+  "all.empty": "还没有内容",
   "all.filter.ai": "AI 生成的",
   "all.filter.all": "全部",
   "all.filter.documents": "文档",

@@ -6,6 +6,7 @@ import { type CommandContext, commands, labelOf, offered } from "../commands/reg
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
 import {
+  BookLineIcon,
   ChevronDownLineIcon,
   ChevronRightLineIcon,
   DocumentLineIcon,
@@ -70,6 +71,7 @@ const MORE_ITEMS: readonly NewItem[] = [
     icon: FindSourcesLineIcon,
     label: "sidebar.plus.findSources",
   },
+  { id: "references.import", testId: "plus-import-references", icon: BookLineIcon },
 ];
 
 const WINDOW: CommandContext = { selection: [], focus: null, surface: "sidebar" };

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { FakeScanScript } from "../src/core/documents/scan/fake";
 import { buildPdf, type PdfPage } from "../tests/helpers/pdf";
+import { openDocumentFromAll } from "./all";
 import {
   addDocuments,
   createDataFolder,
@@ -88,13 +89,7 @@ async function paperBesideMind({ mind = true, model = false } = {}) {
     await window.keyboard.press("Enter");
     await window.keyboard.type("Recovery");
   }
-  await pointAndClick(
-    window,
-    window
-      .getByTestId("document-list-item")
-      .filter({ hasText: "Rate cuts" })
-      .getByTestId("open-document"),
-  );
+  await openDocumentFromAll(window, "Rate cuts");
   const viewer = window.getByTestId("viewer");
   const layer = (page: number) => viewer.locator(`[data-page-number="${page}"] .textLayer`);
   await expect(layer(1)).toContainText("Grocers studied");
@@ -364,10 +359,7 @@ test("on a scanned page, the text read from its picture is selected across lines
   await expectReadyDocuments(window, 1);
   await newMind(window);
   await window.keyboard.type("Terms");
-  await pointAndClick(
-    window,
-    window.getByTestId("document-list-item").getByTestId("open-document"),
-  );
+  await openDocumentFromAll(window, /./);
   const layer = (page: number) =>
     window.getByTestId("viewer").locator(`[data-page-number="${page}"] .textLayer`);
 
@@ -423,10 +415,7 @@ test("a scanned selection that covers a word its reading may have misread is add
   await expectReadyDocuments(window, 1);
   await newMind(window);
   await window.keyboard.type("Terms");
-  await pointAndClick(
-    window,
-    window.getByTestId("document-list-item").getByTestId("open-document"),
-  );
+  await openDocumentFromAll(window, /./);
   const layer = window.getByTestId("viewer").locator('[data-page-number="1"] .textLayer');
   await dragOver(window, layer, "each undisputed invoice", {
     layer,

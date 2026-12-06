@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { type ElectronApplication, expect, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { openFromAllByKey } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -55,10 +56,7 @@ test("reopening a stopped Meeting resumes its unwritten notes and Stop cancels t
       const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       return (await core.listMeetings())[0]?.mindId;
     });
-    const note = resumed.window
-      .locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`)
-      .first();
-    await pointAndClick(resumed.window, note);
+    await openFromAllByKey(resumed.window, `mind:${mindId}`);
     await pointAndClick(resumed.window, resumed.window.getByTestId("meeting-fill-stop"));
     await expect(resumed.window.getByTestId("meeting-fill-again")).toBeVisible();
     await expect(resumed.window.getByTestId("meeting-fill-stop")).toHaveCount(0);

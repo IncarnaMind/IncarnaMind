@@ -4,6 +4,7 @@ import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { xlsxOf } from "../tests/helpers/office";
 import { buildPdf } from "../tests/helpers/pdf";
+import { expectDocumentStatus } from "./all";
 import {
   addDocuments,
   askInAssistant,
@@ -336,7 +337,7 @@ test("in Chinese, a Citation of a Chinese sheet's row has no space between Chine
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await addDocuments(window, [join(sources, "年报.xlsx")]);
-  await expect(window.getByTestId("document-list-item")).toHaveAttribute("data-status", "ready", {
+  await expectDocumentStatus(window, undefined, "ready", {
     timeout: 30_000,
   });
 

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import type { LibraryGroup } from "../../../../core/api";
 import { ALL_SORTS, type AllKind, type AllSort } from "../../allItems";
+import type { FilterFolder } from "../../allPlaces";
 import { useAllView } from "../../allView";
 import { useT } from "../../i18n";
 import { CheckLineIcon, FilterLineIcon } from "../icons";
@@ -20,6 +20,7 @@ function Choice({
   role,
   testId,
   value,
+  depth = 0,
   onChoose,
   children,
 }: {
@@ -27,6 +28,8 @@ function Choice({
   role: "menuitemcheckbox" | "menuitemradio";
   testId: string;
   value: string;
+  /** A Linked folder's subfolder, one step in for each level below it. */
+  depth?: number;
   onChoose(): void;
   children: ReactNode;
 }) {
@@ -35,7 +38,8 @@ function Choice({
     "data-testid": testId,
     "data-value": value,
     onClick: onChoose,
-    className: `${menuItemClass} pl-2`,
+    style: { paddingLeft: 8 + depth * 16 },
+    className: menuItemClass,
   } as const;
   const inside = (
     <>
@@ -63,7 +67,7 @@ export function AllFilterMenu({
   folders,
   kinds,
 }: {
-  folders: readonly Pick<LibraryGroup, "id" | "name" | "boundFolderId">[];
+  folders: readonly FilterFolder[];
   kinds: readonly AllKind[];
 }) {
   const t = useT();
@@ -121,6 +125,7 @@ export function AllFilterMenu({
                     role="menuitemcheckbox"
                     testId="all-filter-folder"
                     value={folder.id}
+                    depth={folder.depth}
                     checked={view.folderIds.has(folder.id)}
                     onChoose={() => view.toggleFolder(folder.id)}
                   >

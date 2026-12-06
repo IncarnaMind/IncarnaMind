@@ -671,6 +671,21 @@ describe("Tabs and groups", () => {
     expect(await core.listDeleted()).toEqual([]);
   });
 
+  test("a deleted Mind shown between two tabs gives the screen to its neighbour, as a close does (#4169)", async () => {
+    const { core, mind, change, shown } = await setUp();
+    const beta = await mind("Beta");
+    const alpha = await mind("Alpha");
+    await change({ type: "open", item: { kind: "library" } });
+    await change({ type: "open", item: beta });
+    await change({ type: "open", item: alpha });
+    await change({ type: "show", tabId: tabOf(await core.getLayout(WINDOW), beta).tab.id });
+    expect(shown(await core.getLayout(WINDOW))).toEqual(["Library *Beta Alpha"]);
+
+    if (beta.kind !== "mind") throw new Error("A Mind.");
+    await core.deleteMind(beta.mindId);
+    expect(shown(await core.getLayout(WINDOW))).toEqual(["Library *Alpha"]);
+  });
+
   test("every tab a Mind's delete closed comes back, in its group, shown as it was", async () => {
     const { core, mind, change, shown } = await setUp();
     const notes = await mind("Notes");

@@ -5,6 +5,7 @@ import type { CoreApi, CoreBridge } from "../src/core/api";
 import { docxOf, xlsxOf } from "../tests/helpers/office";
 import { buildPdf, type PdfPage } from "../tests/helpers/pdf";
 import { para, pptxOf, sp, xfrm } from "../tests/helpers/pptx";
+import { openDocumentFromAll } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
@@ -197,13 +198,12 @@ async function setUp({
   return { app, window };
 }
 
-/** Opens the Document from the sidebar list, beside the Mind. */
+/** Opens the Document from All, in its tab. */
 async function openDocument(window: Page, name: RegExp | string): Promise<void> {
   if ((await window.getByTestId("sidebar-toggle").getAttribute("aria-expanded")) === "false") {
     await setSidebarShown(window, true);
   }
-  const item = window.getByTestId("document-list-item").filter({ hasText: name });
-  await pointAndClick(window, item.getByTestId("open-document"));
+  await openDocumentFromAll(window, name);
 }
 
 const cell = (window: Page, reference: string) =>

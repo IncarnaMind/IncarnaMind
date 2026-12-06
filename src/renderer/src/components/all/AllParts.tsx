@@ -2,7 +2,7 @@ import type { AllItem, AllKind } from "../../allItems";
 import { useT } from "../../i18n";
 import { useMeetings } from "../../meetings";
 import { useAppStore } from "../../store";
-import { DocumentStatusLabel } from "../DocumentLabels";
+import { DocumentStatusLabel, NotCitedLabel } from "../DocumentLabels";
 import { ArtifactKindIcon, DocumentLineIcon, type IconProps, MicLineIcon } from "../icons";
 import type { CheckWords } from "./itemWords";
 
@@ -55,14 +55,20 @@ export function AllKindIcon({ kind, ...props }: IconProps & { kind: AllKind }) {
   return <DocumentLineIcon kind={kind} {...props} />;
 }
 
-/** A Document's state while it is read, or why it can't be ("Couldn't read", "File missing"). */
+/** A Document's state while it is read, or why it can't be ("Couldn't read", "File missing"), and Not cited. */
 export function DocumentState({ item }: { item: AllItem }) {
   const document = useAppStore((state) =>
     item.ref.kind === "document"
       ? state.documents.find((each) => each.id === item.ref.id)
       : undefined,
   );
-  return document ? <DocumentStatusLabel item={document} /> : null;
+  if (!document) return null;
+  return (
+    <>
+      <NotCitedLabel item={document} />
+      <DocumentStatusLabel item={document} />
+    </>
+  );
 }
 
 /** A meeting that records now, as its Note's row showed it, in any window. */

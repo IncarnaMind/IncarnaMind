@@ -4,6 +4,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { textOf, unzip } from "../tests/helpers/docx";
 import { buildPdf } from "../tests/helpers/pdf";
 import { commented, paragraph, run, tracked, wordFile } from "../tests/helpers/word";
+import { expectDocumentStatus, expectNotCited } from "./all";
 import {
   addDocuments,
   checkCard,
@@ -151,12 +152,7 @@ test("Verify a PDF: its Mind opens beside it, its claims are checked, and the co
   // A model on this computer costs nothing: no estimate.
   await expect(ask.getByTestId("verify-estimate")).toHaveCount(0);
   await screenshot(window, "verify-start-en");
-  await expect(
-    window
-      .getByTestId("document-list-item")
-      .filter({ hasText: "Harbour report" })
-      .getByTestId("document-not-cited"),
-  ).toHaveText("Not cited");
+  await expectNotCited(window, "Harbour report");
 
   await pointAndClick(window, check);
 
@@ -286,12 +282,7 @@ test("Verify a Word file: its Note opens beside the file with their change waiti
   // The Word file is open beside the Note.
   const viewer = window.getByTestId("viewer");
   await expect(viewer).toBeVisible();
-  await expect(
-    window
-      .getByTestId("document-list-item")
-      .filter({ hasText: "Harbour report" })
-      .getByTestId("document-not-cited"),
-  ).toHaveText("Not cited");
+  await expectNotCited(window, "Harbour report");
   await screenshot(window, "verify-word-start-en");
 
   await pointAndClick(window, ask.getByTestId("verify-check"));
@@ -571,8 +562,7 @@ test("Empty states: nothing to check against, then no claims found", async () =>
   await writeFile(join(sources, "Thanks.pdf"), thanks);
   // The report is listed already: the Tides PDF joins it.
   await window.getByTestId("add-documents-input").setInputFiles([join(sources, "Tides.pdf")]);
-  const tides = window.getByTestId("document-list-item").filter({ hasText: "Tides" });
-  await expect(tides).toHaveAttribute("data-status", "ready");
+  await expectDocumentStatus(window, "Tides");
   await interceptOpenDialog(app, join(sources, "Thanks.pdf"));
   await verifyFromPlusMenu(window, "Check someone else’s file…");
   // The first Mind's tab stays open behind it.

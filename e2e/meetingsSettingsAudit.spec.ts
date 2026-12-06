@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { documentsInAll, openAll } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
@@ -74,11 +75,11 @@ test("meetings: clean meeting start shows no error, error notices clear recordin
     await expect(window.getByTestId("error-notice")).toHaveCount(0);
     await shot(window, "meeting-live-zh-dark-900");
 
-    await window.getByTestId("sidebar-all").click();
-    const row = window.getByTestId("library-document").first();
-    await row.locator("[data-row-main]").focus();
+    await openAll(window);
+    const row = documentsInAll(window).first();
+    await row.getByTestId("all-open").focus();
     await window.keyboard.press("F2");
-    await row.getByRole("textbox").fill("x".repeat(501));
+    await row.getByTestId("all-rename").fill("x".repeat(501));
     await window.keyboard.press("Enter");
     const notice = window.getByTestId("error-notice");
     await expect(notice).toBeVisible();

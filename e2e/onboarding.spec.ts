@@ -2,7 +2,14 @@ import { access, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
-import { expectNoteCount } from "./all";
+import {
+  documentsInAll,
+  expectDocumentCount,
+  expectDocumentStatus,
+  expectDocumentTagging,
+  expectNoteCount,
+  openAll,
+} from "./all";
 import {
   acceptPlainTextKeys,
   assistantAnswers,
@@ -107,8 +114,6 @@ test("a first run's example, opened from its row, is the credit paper with no mo
   await expect(window.getByTestId("example-line")).toContainText(
     "An example with one figure that doesn’t match its source.",
   );
-  await expect(exampleRow(window)).toHaveCount(1);
-  await expect(exampleRow(window).getByTestId("example-chip")).toHaveCount(0);
   await expectReadyDocuments(window, 2);
   // No model needed: no setup over it, and no "set up a chat model" notice in it.
   await expect(window.getByTestId("chat-setup")).toBeHidden();
@@ -155,17 +160,6 @@ test("a first run's example, opened from its row, is the credit paper with no mo
     .toContain("Net debt to EBITDA was 3.1 times");
   await window.keyboard.press("Escape");
 
-  // The Document in front has its row, under the example's Note, on the first open. Its row is the
-  // selected one once the User is in its pane, as for every open item (#1098).
-  const sidebar = window.getByTestId("sidebar");
-  const examples = sidebar.getByTestId("not-in-a-folder-section");
-  await expect(examples.getByTestId("not-in-a-folder-title")).toHaveText("Examples");
-  await expect(examples.getByTestId("document-list-item")).toHaveCount(2);
-  await pointAndClick(window, window.getByTestId("viewer"));
-  const selected = examples.getByRole("treeitem", { selected: true });
-  await expect(selected).toHaveCount(1);
-  await expect(selected.getByTestId("row-text")).toHaveText("Northwind Retail · Q3 2026 results");
-
   // The example's line offers the User's own files, in place.
   const addOwn = window.getByTestId("example-line").getByTestId("example-add-own");
   await expect(addOwn).toHaveText("Add your own files");
@@ -186,7 +180,10 @@ test("a first run's example, opened from its row, is the credit paper with no mo
   await window.keyboard.press("Escape");
 
   await setLanguage(window, "en");
-  await expect(window.getByTestId("document-list-item")).toHaveText([
+  await openAll(window);
+  await expect(exampleRow(window)).toHaveCount(1);
+  await expect(exampleRow(window).getByTestId("example-chip")).toHaveCount(0);
+  await expect(documentsInAll(window).getByTestId("all-open")).toHaveText([
     /Northwind Retail · (Q3 2026 results|Senior facilities agreement \(excerpt\))/,
     /Northwind Retail · (Q3 2026 results|Senior facilities agreement \(excerpt\))/,
   ]);
@@ -203,8 +200,9 @@ test("removing the examples deletes the example Mind, its Documents and the copi
 
   await pointAndClick(window, (await examplesMenu(window)).getByTestId("examples-remove"));
   await expectNoteCount(window, 0);
-  await expect(window.getByTestId("document-list-item")).toHaveCount(0);
+  await expectDocumentCount(window, 0);
   await expect(linkedFolderRow(window, "Examples")).toHaveCount(0);
+  await pointAndClick(window, window.getByTestId("sidebar-home"));
   await expectHomeInFront(window);
   // Moving on from the example: the empty Home says asking needs the User's AI (#3767).
   await expect(window.getByTestId("home-ask-no-ai")).toBeVisible();
@@ -235,22 +233,17 @@ test("with no model and no AI connected, the footer never asks for a model to ta
   const { app, window } = await launchApp(dataDir, { examples: true });
   await openExample(window);
   await leaveFirstOpen(window);
-  const items = window.getByTestId("document-list-item");
   const notice = window.getByTestId("sidebar-footer").getByTestId("tagging-waiting");
 
   // The examples are ready and their tagging waits for a model, but they need none: no notice.
-  await expect(items).toHaveCount(2);
-  for (const item of await items.all()) {
-    await expect(item).toHaveAttribute("data-tagging", "waiting-for-provider", {
-      timeout: 30_000,
-    });
-  }
+  await expectDocumentTagging(window, "Northwind Retail", "waiting-for-provider", {
+    timeout: 30_000,
+  });
   await expect(notice).toHaveCount(0);
 
   // A Document of one's own with no model, and no Tag anywhere: nothing names Tags yet.
   await window.getByTestId("add-documents-input").setInputFiles([own]);
-  const added = items.filter({ hasText: "Harbour notes" });
-  await expect(added).toHaveAttribute("data-tagging", "waiting-for-provider");
+  await expectDocumentTagging(window, "Harbour notes", "waiting-for-provider");
   await expect(notice).toHaveCount(0);
 
   // A Tag of the User's own: the notice comes.
@@ -360,6 +353,7 @@ test("the first screens and the example's line speak plainly, and an empty note 
 test("Remove the examples or a deleted example ends the first open, after a restart too (#123)", async () => {
   // With no model and no AI connected, the shell has no assistant: one line says how to ask (#3767).
   const shellIsBack = async (window: Page) => {
+    await pointAndClick(window, window.getByTestId("sidebar-home"));
     await expect(
       window
         .locator(
@@ -426,11 +420,7 @@ test("with a model set up, a first checked Citation from the User's own file tak
     await step("drop the file", () =>
       window.getByTestId("add-documents-input").setInputFiles([notes]),
     );
-    await expect(
-      window.locator('[data-testid="document-list-item"][data-status="ready"]').filter({
-        hasText: "Harbour notes",
-      }),
-    ).toHaveCount(1);
+    await expectDocumentStatus(window, "Harbour notes");
     // ⇧⌘O opens the assistant, which asks the model set up in IncarnaMind.
     await step("⇧⌘O", () => window.keyboard.press("Shift+ControlOrMeta+o"));
     await expect(window.getByTestId("composer-input")).toBeFocused();
@@ -463,12 +453,11 @@ test("on the quiet first open the question before the first Document goes still 
   });
   await expect(window.getByTestId("assistant")).toBeHidden();
   await window.getByTestId("add-documents-input").setInputFiles([invoice]);
-  const item = window.getByTestId("document-list-item").filter({ hasText: "Invoice 41" });
-  await expect(item).toHaveAttribute("data-tagging", "off");
+  await expectDocumentTagging(window, "Invoice 41", "off");
   const question = window.getByTestId("sidebar").getByTestId("sort-consent");
   await expect(question).toContainText("1 to tag");
   await question.getByTestId("sort-consent-allow").click();
-  await expect(item).toHaveAttribute("data-tagging", "tagged", { timeout: 15_000 });
+  await expectDocumentTagging(window, "Invoice 41", "tagged", { timeout: 15_000 });
   await app.close();
 });
 
