@@ -179,6 +179,19 @@ describe("Streamed Note drafts through Core (#4046 Part 2)", () => {
     );
     const fullTable = complete.find((b) => b.type === "table");
     expect(fullTable?.content).toHaveLength(3);
+
+    const partialFullWidth = markdownToBlocks(
+      "｜ 港口 ｜ 班次 ｜\n｜ --- ｜ --- ｜\n｜ 北港 ｜ 900 ｜\n｜ 南港 ｜",
+      { streaming: true, completeTableRows: true },
+    );
+    const fwTable = partialFullWidth.find((b) => b.type === "table");
+    expect(fwTable?.content).toHaveLength(2);
+
+    const completeFullWidth = markdownToBlocks(
+      "｜ 港口 ｜ 班次 ｜\n｜ --- ｜ --- ｜\n｜ 北港 ｜ 900 ｜\n｜ 南港 ｜ 800 ｜\n",
+      { streaming: true, completeTableRows: true },
+    );
+    expect(completeFullWidth.find((b) => b.type === "table")?.content).toHaveLength(3);
   });
 
   // protects=Stop mid-write clears the live draft immediately and leaves Yjs, SQLite, and Word (.docx) export free of streamed text (#4046); fails_when=streamed text leaks into Word export mid-write or survives Stop
@@ -1977,5 +1990,149 @@ rl.on("line", (line) => {
     codeRelease.open();
     await ended(4);
     expect(drafts.some((e) => e.mindId === codeOnly.id)).toBe(false);
+  });
+
+  // protects=a streamed Claude Code call cut off mid-word, mid-escape (\\, \\u00, lone high surrogate), or mid-table (ASCII | and full-width ｜) through core.askInNote decodes only complete characters, leaks nothing to Word/Markdown export, and clears cleanly on core.stopInNote (#4046); fails_when=partial escapes/surrogates leak, exports include draft text, or Stop leaves a draft behind
+  it("handles streamed calls cut off mid-word, mid-escape, and mid-table through core.askInNote (#4046)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "own-ai-cutoff-core-"));
+    onTestFinished(() => rm(dir, { recursive: true, force: true }));
+    const bin = join(dir, "bin");
+    const conversations = join(dir, "conv");
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(bin, { recursive: true });
+    mkdirSync(conversations, { recursive: true });
+
+    const scriptPath = join(bin, "fake-claude-cutoff.mjs");
+    await writeFile(
+      scriptPath,
+      `import { createInterface } from "node:readline";
+const args = process.argv.slice(2);
+if (args[0] === "--version") { console.log("2.1.330 (Claude Code)"); process.exit(0); }
+if (args[0] === "auth" || args[0] === "purge") process.exit(0);
+const say = (v) => process.stdout.write(JSON.stringify(v) + "\\n");
+const part = (event) => say({ type: "stream_event", event });
+const CUTOFFS = {
+  "cut-mid-word": ['"text":"North Harbor winter ', 'cross'],
+  "cut-mid-escape": ['"text":"Line 1 \\\\"ok\\\\"\\\\nLine 2 \\\\u00e9 ', '\\\\', 'u00'],
+  "cut-mid-surrogate": ['"text":"Ferry ', '\\\\uD83D'],
+  "cut-mid-table-ascii": ['"text":"| Port | Trips |\\\\n| --- | --- |\\\\n| North | 900 |\\\\n| South |'],
+  "cut-mid-table-fw": ['"text":"｜ 港口 ｜ 班次 ｜\\\\n｜ --- ｜ --- ｜\\\\n｜ 北港 ｜ 900 ｜\\\\n｜ 南港 ｜'],
+};
+const rl = createInterface({ input: process.stdin });
+rl.on("close", () => process.exit(0));
+rl.on("line", (line) => {
+  const v = JSON.parse(line);
+  if (v.type === "control_request") {
+    if (v.request?.subtype === "interrupt") { process.exit(0); }
+    say({ type: "control_response", response: { subtype: "success", request_id: v.request_id, response: { models: [], current_permission_mode: "default", hooks_applied: true, hook_on_failure_supported: true } } });
+    return;
+  }
+  if (v.type !== "user") return;
+  say({ ...v, isReplay: true });
+  const rawContent = v.message?.content;
+  const text = typeof rawContent === "string"
+    ? rawContent
+    : Array.isArray(rawContent)
+      ? rawContent.map((b) => (typeof b?.text === "string" ? b.text : "")).join("\\n")
+      : "";
+  const mindId = text.match(/mindId: ([^)]+)\\)/)?.[1] ?? "";
+  const key = Object.keys(CUTOFFS).find((k) => text.includes(k)) ?? "cut-mid-word";
+  say({ type: "system", subtype: "init", session_id: "sess-" + key, tools: ["mcp__incarnamind__propose_changes"], mcp_servers: [{ name: "incarnamind", status: "connected" }], model: "claude-sonnet-5-5" });
+  part({ type: "message_start", message: {} });
+  part({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_" + key, name: "mcp__incarnamind__propose_changes", input: {} } });
+  const pieces = ['{"mindId":"' + mindId + '","changes":[{"paragraph":"¶end+",', ...CUTOFFS[key]];
+  for (const piece of pieces) {
+    part({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: piece } });
+  }
+  // Hold open until core.stopInNote aborts the child process (call cut off mid-stream).
+});
+`,
+    );
+
+    const command = process.platform === "win32" ? join(bin, "claude.cmd") : join(bin, "claude");
+    if (process.platform === "win32") {
+      await writeFile(command, `@echo off\r\n"${process.execPath}" "${scriptPath}" %*\r\n`);
+    } else {
+      await writeFile(command, `#!/bin/sh\nexec "${process.execPath}" "${scriptPath}" "$@"\n`);
+      await chmod(command, 0o755);
+    }
+
+    const ownAi = createOwnAi({ conversations, command });
+    const { core, mindId, mindClient, drafts, ended } = await setupEnv(ownAi);
+
+    const cases: {
+      tag: string;
+      expectedDraft: string;
+      leakNeedle: string;
+      tableRows?: number;
+    }[] = [
+      {
+        tag: "cut-mid-word",
+        expectedDraft: "North Harbor winter cross",
+        leakNeedle: "North Harbor winter cross",
+      },
+      {
+        tag: "cut-mid-escape",
+        expectedDraft: 'Line 1 "ok"\nLine 2 é ',
+        leakNeedle: "Line 1",
+      },
+      {
+        tag: "cut-mid-surrogate",
+        expectedDraft: "Ferry ",
+        leakNeedle: "Ferry",
+      },
+      {
+        tag: "cut-mid-table-ascii",
+        expectedDraft: "| Port | Trips |\n| --- | --- |\n| North | 900 |\n| South |",
+        leakNeedle: "South",
+        tableRows: 2,
+      },
+      {
+        tag: "cut-mid-table-fw",
+        expectedDraft: "｜ 港口 ｜ 班次 ｜\n｜ --- ｜ --- ｜\n｜ 北港 ｜ 900 ｜\n｜ 南港 ｜",
+        leakNeedle: "南港",
+        tableRows: 2,
+      },
+    ];
+
+    for (let i = 0; i < cases.length; i += 1) {
+      const c = cases[i];
+      if (!c) continue;
+      const beforeDraftEvents = drafts.length;
+      const start = await core.askInNote({ mindId, words: `stream ${c.tag}` });
+      await expect
+        .poll(async () => (await core.noteDrafts())[0]?.parts[0]?.text ?? "")
+        .toBe(c.expectedDraft);
+
+      const snap = (await core.noteDrafts())[0];
+      expect(snap?.mindId).toBe(mindId);
+      expect(snap?.parts[0]?.text).not.toMatch(/\\u00|\uD83D/);
+      if (c.tableRows !== undefined) {
+        const blocks = markdownToBlocks(snap?.parts[0]?.text ?? "", {
+          streaming: true,
+          completeTableRows: true,
+        });
+        expect(blocks.find((b) => b.type === "table")?.content).toHaveLength(c.tableRows);
+      }
+
+      // Neither Markdown nor Word (.docx) export leaks any cut-off draft text.
+      const md = new TextDecoder().decode(
+        (await core.exportMind(mindId, { format: "markdown" })).data,
+      );
+      const docx = new TextDecoder().decode(
+        (await core.exportMind(mindId, { format: "docx" })).data,
+      );
+      expect(md).not.toContain(c.leakNeedle);
+      expect(docx).not.toContain(c.leakNeedle);
+
+      await core.stopInNote(convOf(start));
+      await ended(i + 1);
+
+      expect(await core.noteDrafts()).toEqual([]);
+      expect(drafts.slice(beforeDraftEvents).some((e) => e.kind === "clear")).toBe(true);
+      expect(readMind(mindClient).textContent).not.toContain(c.leakNeedle);
+      const turns = await core.noteConversation(convOf(start));
+      expect(turns.at(-1)).toMatchObject({ outcome: "stopped", changedCount: 0 });
+    }
   });
 });
