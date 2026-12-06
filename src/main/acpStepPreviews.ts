@@ -23,20 +23,33 @@ export function createAcpTitlePreviews(publish: ((step: OwnAiProgress) => void) 
       titles.set(id, action);
       publish?.({ kind: "own", id, action, state: "going", preview: true });
     },
-    /** Lets the call's title go, and gives the way to finish its row where no other step does. */
+    /** Drops a preview whose call turned out to be one of IncarnaMind's own Tools. */
+    drop(id: string) {
+      const action = titles.get(id);
+      if (!action) return;
+      titles.delete(id);
+      publish?.({ kind: "own", id, action, state: "dropped", preview: true });
+    },
+    /** Lets the call's title go, and gives ways to drop or finish its row where no other step does. */
     ended(id: string) {
       const action = titles.get(id);
       titles.delete(id);
-      return (state: "done" | "failed", output: string) => {
-        if (!action) return;
-        publish?.({
-          kind: "own",
-          id,
-          action,
-          state,
-          preview: true,
-          ...(output && { output }),
-        });
+      return {
+        drop: () => {
+          if (!action) return;
+          publish?.({ kind: "own", id, action, state: "dropped", preview: true });
+        },
+        finish: (state: "done" | "failed", output: string) => {
+          if (!action) return;
+          publish?.({
+            kind: "own",
+            id,
+            action,
+            state,
+            preview: true,
+            ...(output && { output }),
+          });
+        },
       };
     },
     clear: () => titles.clear(),
