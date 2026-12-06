@@ -6658,6 +6658,9 @@
       border: 1px solid var(--color-rule);
       border-radius: 8px;
     }
+    .mind-editor-frame--word & {
+      --table-px: calc(var(--word-pt) * 0.75);
+    }
     table[data-col-widths="true"] {
       max-width: none;
       table-layout: fixed;
