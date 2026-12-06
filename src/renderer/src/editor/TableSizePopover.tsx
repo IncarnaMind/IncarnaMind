@@ -1,5 +1,6 @@
+import { flip, offset, shift, type VirtualElement } from "@floating-ui/dom";
 import type { Editor } from "@tiptap/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   formatLength,
   formatLengthValue,
@@ -9,6 +10,7 @@ import {
 } from "../../../shared/lengthUnits";
 import { buttonStyle, fieldClass } from "../components/ui";
 import { useT } from "../i18n";
+import { clearOfBadge, clearOfNoteAsk, noteCardPadding } from "./claimCardPlace";
 import { Popover } from "./Popover";
 import { clampRowHeight, setColumnWidthExact, setTableWidthExact } from "./tableResizeCalc";
 import { activeTableTarget, commitTableDimensions } from "./tableResizeCommit";
@@ -23,6 +25,7 @@ import {
 
 interface TableSnapshot {
   tablePos: number;
+  tableEl: HTMLTableElement;
   widths: number[];
   minColW: number;
   maxTableW: number;
@@ -30,6 +33,31 @@ interface TableSnapshot {
   rowIndex: number;
   rowHeight: number | null;
   unit: LengthUnit;
+}
+
+function tablePopoverAnchor(tableEl: HTMLTableElement, rowIndex: number): VirtualElement {
+  return {
+    contextElement: tableEl,
+    getBoundingClientRect() {
+      const tableBox = tableEl.getBoundingClientRect();
+      const area = tableEl.closest<HTMLElement>(".mind-scroller")?.getBoundingClientRect();
+      const left = area ? Math.max(tableBox.left, area.left) : tableBox.left;
+      const right = area ? Math.min(tableBox.right, area.right) : tableBox.right;
+      const width = Math.max(0, right - left);
+      if (area) {
+        const roomBelow = area.bottom - tableBox.bottom;
+        const roomAbove = tableBox.top - area.top;
+        const roomBeside = Math.max(area.right - tableBox.right, tableBox.left - area.left);
+        if (roomBelow < 220 && roomAbove < 220 && roomBeside < 264) {
+          const rowBox = tableEl.rows[rowIndex]?.getBoundingClientRect();
+          if (rowBox) {
+            return DOMRect.fromRect({ x: left, y: rowBox.top, width, height: rowBox.height });
+          }
+        }
+      }
+      return DOMRect.fromRect({ x: left, y: tableBox.top, width, height: tableBox.height });
+    },
+  };
 }
 
 function readSnapshot(editor: Editor): { snapshot: TableSnapshot; colIndex: number } | null {
@@ -48,6 +76,7 @@ function readSnapshot(editor: Editor): { snapshot: TableSnapshot; colIndex: numb
     colIndex: target.colIndex,
     snapshot: {
       tablePos: target.tablePos,
+      tableEl: target.tableEl,
       widths,
       minColW,
       maxTableW,
@@ -65,11 +94,9 @@ function readSnapshot(editor: Editor): { snapshot: TableSnapshot; colIndex: numb
  */
 export function TableSizePopover({
   editor,
-  anchor,
   onClose,
 }: {
   editor: Editor;
-  anchor: HTMLElement;
   onClose(refocus: boolean): void;
 }) {
   const t = useT();
@@ -95,12 +122,16 @@ export function TableSizePopover({
   );
   const [error, setError] = useState<string | null>(null);
   const colField = useRef<HTMLInputElement>(null);
+  const popoverAnchor = useMemo(
+    () => (snapshot ? tablePopoverAnchor(snapshot.tableEl, snapshot.rowIndex) : null),
+    [snapshot],
+  );
 
   useEffect(() => {
     if (!snapshot) onClose(false);
   }, [snapshot, onClose]);
 
-  if (!snapshot) return null;
+  if (!snapshot || !popoverAnchor) return null;
 
   const { unit, minColW, maxTableW, minRowH } = snapshot;
   const colCount = draftWidths.length;
@@ -179,8 +210,23 @@ export function TableSizePopover({
 
   return (
     <Popover
-      anchor={anchor}
-      placement="bottom-end"
+      anchor={popoverAnchor}
+      placement="bottom-start"
+      middleware={() => {
+        const boundary = snapshot.tableEl.closest<HTMLElement>(".mind-scroller") ?? undefined;
+        const pad = noteCardPadding(popoverAnchor);
+        return [
+          offset(8),
+          flip({
+            boundary,
+            padding: pad,
+            fallbackPlacements: ["right-start", "top-start", "left-start"],
+          }),
+          shift({ boundary, padding: 8 }),
+          clearOfBadge(popoverAnchor),
+          clearOfNoteAsk(popoverAnchor),
+        ];
+      }}
       initialFocus={colField}
       aria-label={t("editor.table.sizeTitle")}
       data-testid="table-size-popover"

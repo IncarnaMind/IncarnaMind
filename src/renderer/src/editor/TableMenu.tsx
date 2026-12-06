@@ -59,7 +59,7 @@ export function TableMenu({ editor }: { editor: Editor }) {
   /** The menu was asked for (⌘/) and opens once its button is there. */
   const [asked, setAsked] = useState(false);
   const [sizing, setSizing] = useState(false);
-  const shown = spot !== null && block !== null && (focused || open || asked || sizing);
+  const shown = spot !== null && block !== null && (focused || open || asked);
   const anchor = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -130,10 +130,9 @@ export function TableMenu({ editor }: { editor: Editor }) {
         focused={focused}
         menuOpen={open || sizing}
       />
-      {sizing && anchor.current && (
+      {sizing && (
         <TableSizePopover
           editor={editor}
-          anchor={anchor.current}
           onClose={(refocus) => {
             setSizing(false);
             if (refocus && !editor.isDestroyed) editor.commands.focus();

@@ -412,11 +412,34 @@ for (const language of ["en", "zh-CN"] as const) {
     const fittedTotal = (await tableBoxOf(table)).width;
     expect(fittedTotal).toBeLessThan(maxAllowed - 20);
 
-    // Exact size typing via keyboard in Table size… popover.
+    // Exact size typing via keyboard in Table size… popover:
+    // never covers the column or row it edits and stays inside the page area at 1,100 px and 900 px.
+    await setWindowSize(app, window, 1100, 820);
     await openTableMenu();
     await pointAndClick(window, menu.getByTestId("table.size"));
     const tablePopover = window.getByTestId("table-size-popover");
     await expect(tablePopover).toBeVisible();
+    const checkPopoverClearOfTable = async () => {
+      await expect
+        .poll(async () =>
+          tablePopover.evaluate((pop) => {
+            const p = pop.getBoundingClientRect();
+            const tbl = document.querySelector('[data-testid="mind-editor"] table');
+            const page = tbl?.closest(".mind-scroller");
+            if (!tbl || !page) return { clear: false, insidePage: false };
+            const t = tbl.getBoundingClientRect();
+            const a = page.getBoundingClientRect();
+            const clear =
+              p.top >= t.bottom - 1 ||
+              p.bottom <= t.top + 1 ||
+              p.left >= t.right - 1 ||
+              p.right <= t.left + 1;
+            const insidePage = p.left >= a.left - 1 && p.right <= a.right + 1;
+            return { clear, insidePage };
+          }),
+        )
+        .toEqual({ clear: true, insidePage: true });
+    };
     const unit = await window
       .locator(".mind-editor-frame")
       .first()
@@ -427,7 +450,12 @@ for (const language of ["en", "zh-CN"] as const) {
     const expectedRowPx = unit === "in" ? 0.7 * 96 : (1.8 * 96) / 2.54;
     await tablePopover.getByTestId("table-size-col-width").fill(targetColInput);
     await tablePopover.getByTestId("table-size-row-height").fill(targetRowInput);
+    await checkPopoverClearOfTable();
     await captureLightDark(window, "table-size-popover", language);
+    await setWindowSize(app, window, 900, 760);
+    await checkPopoverClearOfTable();
+    await captureLightDark(window, "table-size-popover-900", language);
+    await setWindowSize(app, window, 1320, 820);
     await tablePopover.getByTestId("table-size-row-height").press("Enter");
     await expect(tablePopover).toBeHidden();
     await expect
