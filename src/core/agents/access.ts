@@ -1726,6 +1726,13 @@ export interface AgentAccessDeps {
   opened(opened: AgentOpened): void;
   /** The Minds there are. */
   minds(): Mind[];
+  /**
+   * A file version's check (`file:<id>`, #4170) as a check reaches it: the file's Folder and name;
+   * undefined for any other id. Never a Note: no Tool but a check's reads or writes it.
+   */
+  fileCheckTarget?(targetId: string): Mind | undefined;
+  /** The pairing that handed over the file a file's check (`file:<id>`) is of; null for any other. */
+  handedPairing?(targetId: string): string | null;
   /** The examples' Minds: never the User's, so no share of everything reaches one in no Folder. */
   exampleNotes(): readonly string[];
   /** The Documents of the example whose Mind this is; null for a Mind that is no example's. */
@@ -2795,6 +2802,7 @@ type ReachDeps = Pick<
   | "duplicatedFrom"
   | "exampleNotes"
   | "lent"
+  | "handedPairing"
 >;
 
 /** The examples a connection reads because the User asked it in them (#3791). */
@@ -2906,6 +2914,8 @@ function grantedFolders(deps: ReachDeps, pairing: AdmittedPairing): string[] {
  * copied into another (#3364).
  */
 function pairingWrote(deps: ReachDeps, pairing: AdmittedPairing, mindId: string): boolean {
+  const handed = deps.handedPairing?.(mindId);
+  if (handed !== undefined && handed !== null) return handed === pairing.id;
   const writer = deps.mindBlocks(mindId, (blocks) =>
     blocks.doc ? noteWriterOf(blocks.doc) : null,
   );
@@ -8978,7 +8988,7 @@ export function createAgentAccess(
     if (!pairing.propose) {
       throw new AgentRefusedError("read-only", t("agents.problem.read-only"));
     }
-    const mind = mindInScope(pairing, text(mindId, "mindId", 200));
+    const mind = checkTargetInScope(pairing, text(mindId, "mindId", 200));
     if (!wrote(pairing, mind.id)) {
       throw new AgentRefusedError("invalid", t("agents.check.notYours"));
     }
@@ -8989,6 +8999,12 @@ export function createAgentAccess(
    * The Note (or reply check target, #3889) a check by the agent's own model takes: one it wrote,
    * the Note its conversation is in (#3967), or one the User asked it to check.
    */
+  const checkTargetInScope = (pairing: AdmittedPairing, mindId: string): Mind => {
+    const file = deps.fileCheckTarget?.(mindId);
+    if (!file) return mindInScope(pairing, mindId);
+    if (!reaches(pairing, file)) throw new NotReachedError(t("agents.problem.not-found"));
+    return file;
+  };
   const noteToCheck = (pairing: AdmittedPairing, mindId: unknown): Mind => {
     if (grant?.kind === "check") {
       if (mindId !== grant.mindId) {
@@ -8998,13 +9014,13 @@ export function createAgentAccess(
         const scopeMind = mindInScope(pairing, grant.reply.scopeMindId);
         return { ...scopeMind, id: grant.mindId };
       }
-      return mindInScope(pairing, grant.mindId);
+      return checkTargetInScope(pairing, grant.mindId);
     }
     if (grant?.kind === "conversation" && mindId === grant.front.mindId) {
       return mindInScope(pairing, grant.front.mindId);
     }
     return typeof mindId === "string" && deps.askedChecks.holds(pairing.id, mindId)
-      ? mindInScope(pairing, text(mindId, "mindId", 200))
+      ? checkTargetInScope(pairing, text(mindId, "mindId", 200))
       : ownNote(pairing, mindId);
   };
 
@@ -9586,7 +9602,8 @@ export function createAgentAccess(
     again: () => deps.admit(pairingId),
     documentsIn: (pairing) => new Set(scopeOf(pairing, undefined)),
     noteReached: (pairing, mindId) => {
-      const mind = deps.minds().find((each) => each.id === mindId);
+      const mind =
+        deps.minds().find((each) => each.id === mindId) ?? deps.fileCheckTarget?.(mindId);
       return mind !== undefined && reaches(pairing, mind);
     },
     placeToWriteIn,
@@ -9849,7 +9866,7 @@ export function createAgentAccess(
   };
 
   /**
-   * Shows a Note, the Note of a handed-over file's newest version, or a Canvas in front, as a
+   * Shows a Note, the check of a handed-over file's newest version, or a Canvas in front, as a
    * Citation is shown: it changes nothing, and an id the pairing doesn't reach is not found.
    */
   const showItem = ({ kind, id }: { kind: "note" | "file" | "canvas"; id: unknown }) =>
@@ -9864,7 +9881,10 @@ export function createAgentAccess(
           documentIds: [],
         };
       }
-      const mind = mindInScope(pairing, kind === "file" ? (deps.handedNote(given) ?? "") : given);
+      const mind =
+        kind === "file"
+          ? checkTargetInScope(pairing, deps.handedNote(given) ?? "")
+          : mindInScope(pairing, given);
       deps.opened({ item: { kind: "mind", mindId: mind.id }, front: true });
       return {
         result: { shown: true as const, document: mindName(mind), location: null },
@@ -9952,13 +9972,13 @@ export function createAgentAccess(
     // read: a result resting on a Document the agent doesn't reach doesn't stand for it, so the
     // record is read again with what it reaches once it is read, and nothing told goes beyond.
     let granted = deps.admit(pairingId);
-    mindInScope(granted, mindId);
+    checkTargetInScope(granted, mindId);
     let inScope = checkReach(granted);
     let libVersion = libraryVersionOf(granted, mindId);
     let record = await deps.checkRecord(mindId, inScope, libVersion);
     for (let reads = 1; ; reads++) {
       granted = deps.admit(pairingId);
-      mindInScope(granted, mindId);
+      checkTargetInScope(granted, mindId);
       const now = checkReach(granted);
       const nowLib = libraryVersionOf(granted, mindId);
       if (
@@ -11466,7 +11486,7 @@ export function createAgentAccess(
       const inScope = new Set(scopeOf(pairing, undefined));
       const { note, emptyNote } = deps.mindBlocks(mind.id, (blocks) => ({
         note: namedNote(blocks, namedWords(pairing, inScope, []), namingOf(own)),
-        emptyNote: isEmptyNoteForFirstWrite(blocks, mindName(mind)),
+        emptyNote: isEmptyNoteForFirstWrite(blocks),
       }));
       const indexByBlockId = new Map<string, number>();
       const currentBlockIds = new Set<string>();
@@ -12936,7 +12956,7 @@ export function createAgentAccess(
         if (input?.from !== undefined && input?.offset !== undefined && offset > 0) {
           throw new AgentRefusedError("invalid", t("agents.mind.fromOrOffset"));
         }
-        const mind = mindInScope(pairing, id);
+        const mind = checkTargetInScope(pairing, id);
         const inScope = new Set(scopeOf(pairing, undefined));
         const live = deps.liveDocuments();
         const cited: string[] = [];
@@ -13308,9 +13328,7 @@ export function createAgentAccess(
             if (!isFirstWriteAddOnly(resolvedAsked)) {
               throw invalidNoteWrite(t, "reread", "agents.propose.version");
             }
-            const current = deps.minds().find((each) => each.id === mind.id);
-            const currentTitle = current ? mindName(current) : "";
-            if (!isEmptyNoteForFirstWrite(blocks, currentTitle)) {
+            if (!isEmptyNoteForFirstWrite(blocks)) {
               throw new AgentRefusedError("changed", t("agents.propose.versionNotEmpty"));
             }
             return {
@@ -16012,7 +16030,10 @@ export function createAgentAccess(
       const hasContinuation = input?.requestId !== undefined || input?.from !== undefined;
       const requestIdArg = typeof input?.requestId === "string" ? input.requestId.trim() : "";
       const fromArg = input?.from;
-      const minds = new Map(deps.minds().map((mind) => [mind.id, mind]));
+      const listed = new Map(deps.minds().map((mind) => [mind.id, mind]));
+      const minds = {
+        get: (mindId: string) => listed.get(mindId) ?? deps.fileCheckTarget?.(mindId),
+      };
       const titleOf = (mindId: string) => {
         const mind = minds.get(mindId);
         return mind ? mindName(mind) || t("mind.untitled") : "";

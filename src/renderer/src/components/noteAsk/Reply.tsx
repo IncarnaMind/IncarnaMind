@@ -25,7 +25,8 @@ import { endOfSentence, INLINE_GAP } from "../../editor/MarginChecks";
 import { MARK_HEIGHT } from "../../editor/marginMarks";
 import { InReplyContext, MindIdContext, ReplyCitationOpensContext } from "../../editor/mindContext";
 import { noteExtensions } from "../../editor/noteSchema";
-import { useReplyEveryResult } from "../../replyCheck";
+import { useEveryCheckResult } from "../../editor/useEveryCheckResult";
+import { itemKey } from "../../itemCheck";
 import { parseReplyContent } from "../../replyDoc";
 import { useAppStore } from "../../store";
 import { useKeptInsideOf } from "../../turnWall";
@@ -123,7 +124,7 @@ export function Reply({
     mindId ? (state.minds.find((each) => each.id === mindId)?.folderId ?? null) : null,
   );
   const keptInside = useKeptInsideOf();
-  const everyResult = useReplyEveryResult(turnId);
+  const everyResult = useEveryCheckResult(itemKey({ kind: "reply", turnId: turnId ?? "" }));
   const frameRef = useRef<HTMLDivElement>(null);
   const [marks, setMarks] = useState<InlineMark[]>([]);
 

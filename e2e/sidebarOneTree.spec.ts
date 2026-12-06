@@ -612,7 +612,6 @@ const NEW_MENU_ROWS: readonly MessageKey[] = [
 /** What is under More with no model in IncarnaMind: Compare Documents… is offered only with one (#3767). */
 const MORE_ROWS: readonly MessageKey[] = [
   "wordImport.command",
-  "verify.command",
   "folder.fromStarters",
   "sidebar.plus.addWebPage",
   "sidebar.plus.findSources",
@@ -625,7 +624,6 @@ const IN_PALETTE: readonly MessageKey[] = [
   "wordImport.command",
   "meetings.record",
   "memos.record",
-  "verify.command",
   "library.chooseStarters",
   "sidebar.plus.addWebPage",
   "command.sources.find",

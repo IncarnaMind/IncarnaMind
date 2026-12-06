@@ -62,7 +62,7 @@ import {
 import { missingNumberWords } from "../shared/missingNumbers";
 import { sameName } from "../shared/names";
 import { mindName, numberedName } from "../shared/naming";
-import { noteWriterOf, recordNoteWriter } from "../shared/noteWriter";
+import { noteWriterOf } from "../shared/noteWriter";
 import { paperFor } from "../shared/printDocument";
 import {
   cleanStagedProposals,
@@ -85,6 +85,7 @@ import { wordFontsOf, wordLookOf } from "../shared/wordLook";
 import { logActivity, silentLogger } from "./activityLog";
 import type { CoreAdapters } from "./adapters";
 import { createAgentFiles, type StoredHandedFile } from "./agentFiles";
+import { checkNoteOfVersion } from "./agentFiles/earlierCheckNotes";
 import { createHandOver, type HandedMarks, handedCopyAt } from "./agentFiles/handOver";
 import { dropTakenBackCopies } from "./agentFiles/kept";
 import {
@@ -126,7 +127,16 @@ import { createAnnotations } from "./annotations";
 import { createAiSdkAnswerEngine, createAnswers } from "./answers";
 import { createAskedChanges } from "./answers/applyAsked";
 import { createChecks } from "./answers/checks";
+import { createCheckItems } from "./answers/checks/checkItems";
 import { createDecisionChoice } from "./answers/checks/decisionChoice";
+import {
+  checkedVersionOf,
+  createFileChecks,
+  fileCheckIdOf,
+  withFileChecks,
+} from "./answers/checks/fileChecks";
+import { createFileCheckTargets, exportCheckCommentsOf } from "./answers/checks/fileCheckTargets";
+import { createFileShapes } from "./answers/checks/fileShapes";
 import { createReplyContent } from "./answers/checks/replyContent";
 import { CLAIM_TIME_LIMIT_MS } from "./answers/checks/runCheck";
 import { checkedSentences, everySentence, keepsAView } from "./answers/checks/sentences";
@@ -287,11 +297,10 @@ import {
   parseListOptions,
 } from "./documents";
 import { createEvidence, parseCheckedDocument, passageResult } from "./documents/evidence";
-import { pdfIsLocked, pdfOpensWith, pdfTablePages } from "./documents/extract";
+import { pdfIsLocked, pdfOpensWith } from "./documents/extract";
 import { hashBytes, isGone, kindOf, statIdentity } from "./documents/files";
 import { openWordPackage } from "./documents/formats/docxPackage";
 import { readPageSetup } from "./documents/formats/docxPages";
-import { extractPptx } from "./documents/formats/pptx";
 import { contentKindOf } from "./documents/formats/sniff";
 import { readVtt } from "./documents/formats/vtt";
 import { openPackage } from "./documents/formats/zip";
@@ -356,7 +365,7 @@ import { createFirstRun } from "./firstRun";
 import { turnOnAtFirstStart } from "./firstStart";
 import { createFolders, folderIdFor } from "./folders";
 import { LANGUAGE_NAMES, LANGUAGES, systemRegion } from "./language";
-import { createLayouts } from "./layout";
+import { createLayouts, parseLayoutChange } from "./layout";
 import { CLASSIFICATION_FLOW_SENDS, createLibrary, SCAN_IMAGES_FLOW_SENDS } from "./library";
 import { automaticGroupClassifier } from "./library/automatic";
 import { createBatches } from "./library/batches";
@@ -1027,7 +1036,9 @@ export function createCore(adapters: CoreAdapters): Core {
       return canvases.get(linked.id) ? { kind: "canvas", canvasId: linked.id } : null;
     }
     const mindId = linked?.kind === "file" ? newestHandedNote(linked.id) : linked?.id;
-    return mindId && mindExists(mindId) ? { kind: "mind", mindId } : null;
+    return mindId && (mindExists(mindId) || checkTargets.exists(mindId))
+      ? { kind: "mind", mindId }
+      : null;
   };
   /** A Mind's name while the User can read it now; null once it is deleted or newer than this version. */
   const readableMindName = (mindId: string): string | null => {
@@ -1101,6 +1112,24 @@ export function createCore(adapters: CoreAdapters): Core {
     changed: (state) => events.emit("minds.unsaved", state),
   });
   let retainCheckEvidence: ((mindId: string) => void) | null = null;
+  const fileChecks = createFileChecks({
+    db,
+    now,
+    newId: () => crypto.randomUUID(),
+    changed: (check) =>
+      events.emit("checkDoc.changed", { targetId: check.targetId, of: checkedVersionOf(check) }),
+  });
+  const checkTargets = createFileCheckTargets({
+    fileChecks,
+    document: (documentId) => documents.getMany([documentId])[0] ?? null,
+    filePath: (documentId) => documents.filePath(documentId),
+    noteWordPackage: (mindId) => wordImports.packageOf(mindId),
+    folderOf: (documentId) => library.folderOfDocument(documentId),
+    peekNote: (mindId, look) => content.peek(mindId, look),
+    peekReply: (targetId, look) => replyContent.read(targetId, look),
+    noteTitle: (mindId) => mindName(minds.get(mindId)),
+    canvas: (canvasId) => canvases.get(canvasId),
+  });
   const content = createMindContent(
     db,
     now,
@@ -1199,7 +1228,9 @@ export function createCore(adapters: CoreAdapters): Core {
     db,
     now,
     content,
-    requireMind: (mindId) => void minds.get(mindId),
+    requireMind: (mindId) => {
+      if (fileCheckIdOf(mindId) === null) minds.get(mindId);
+    },
     changed: (status) => events.emit("aiUse.changed", status),
     reportError: (error) => console.error(error),
   });
@@ -2122,8 +2153,12 @@ export function createCore(adapters: CoreAdapters): Core {
   };
   // The fingerprints of the files IncarnaMind writes (#80).
   const ownFiles = createOwnFiles(db, now);
-  const folderOfNote = (mindId: string | null): string | null =>
-    mindId !== null && mindExists(mindId) ? minds.get(mindId).folderId : null;
+  const folderOfNote = (mindId: string | null): string | null => {
+    if (mindId === null) return null;
+    // A file's check reads from the file's own Folder (#4170).
+    if (fileCheckIdOf(mindId) !== null) return checkTargets.folderOf(mindId);
+    return mindExists(mindId) ? minds.get(mindId).folderId : null;
+  };
   /** The Folder of a Question's place, as the web tools take it; null once the place is deleted. */
   const folderOfPlace = (place: AnswerPlace): string | null => {
     try {
@@ -2166,7 +2201,7 @@ export function createCore(adapters: CoreAdapters): Core {
       return [...new Set([...own, ...(examples.documentsOf(mindId) ?? [])])];
     }
     if (own.length === 0) return null;
-    if (mindId === null || exampleNote) return own;
+    if (mindId === null || exampleNote || fileCheckIdOf(mindId) !== null) return own;
     // A Note the User wrote against an example is their own work, so what it cites stays in its
     // reach, for its checks, Answers and assistant alike (#3083).
     const cited: CitedUnits[] = [];
@@ -3609,82 +3644,24 @@ export function createCore(adapters: CoreAdapters): Core {
           ]),
       ),
     content,
+    fileTarget: { content: fileChecks.content },
     requireMind: (mindId) => {
-      writableMind(mindId);
+      if (fileCheckIdOf(mindId) === null) writableMind(mindId);
+      else if (!checkTargets.exists(mindId))
+        throw new NotFoundError({ key: "error.check.notFound" });
     },
-    requireFolder: (folderId) => void library.folder(folderId),
-    async addFile(path, folderId) {
-      const fresh = new Set<string>();
-      const added = await addDocuments(
-        [path],
-        folderId === null ? {} : { groupId: folderId },
-        (documentId) => fresh.add(documentId),
-      );
-      const [document] = added.documents;
-      // Someone else's file, checked: not proof of its own claims. One the Library already had keeps the User's choice.
-      return document && fresh.has(document.id)
-        ? documents.setNotCited(document.id, true)
-        : (document ?? null);
-    },
-    filePath: (documentId) => documents.filePath(documentId),
+    createCheck: (documentId, contentHash) => fileChecks.create(documentId, contentHash).targetId,
     document: (documentId) => documents.get(documentId),
     onStatus: (listener) => events.on("document.status", listener),
     readText: (documentId) => documents.readText(documentId),
     readUnits: (documentId) => documents.readUnits(documentId),
     readScanned: (documentId) => documents.readScannedText(documentId),
-    async readTables(documentId) {
-      if (documents.get(documentId).kind !== "pdf") return new Map();
-      try {
-        const bytes = await readFile(await documents.filePath(documentId));
-        return await pdfTablePages(bytes, await pdfPasswords.of(documentId));
-      } catch (error) {
-        // Its text, as read for the Library, still makes the Mind: only the tables' layout is lost.
-        (adapters.log ?? silentLogger).warn("verify.tables_unread", {
-          documentId,
-          message: error instanceof Error ? error.message : String(error),
-        });
-        return new Map();
-      }
-    },
-    async readSlides(documentId) {
-      if (documents.get(documentId).kind !== "pptx") return null;
-      try {
-        const bytes = await readFile(await documents.filePath(documentId));
-        return (await extractPptx(bytes)).slides;
-      } catch (error) {
-        // Its text, as read for the Library, still makes the Mind: only the slides' shape is lost.
-        (adapters.log ?? silentLogger).warn("verify.slides_unread", {
-          documentId,
-          message: error instanceof Error ? error.message : String(error),
-        });
-        return null;
-      }
-    },
-    // Named so it doesn't share its Document's name in ⌘K and the sidebar.
-    createMind: (title, folderId) =>
-      makeMind({
-        title: translate(settings.get().language, "verify.mindTitle", { name: title }),
-        kind: DEFAULT_MIND_KIND,
-        folderId,
-      }),
-    wordRefusal: async (path) => (await wordImports.check(path)).refusal,
-    async importWord({ path, folderId, documentId, name }) {
-      const imported = await wordImports.import(
-        { path, origin: "someone-else", folderId },
-        {
-          documentId,
-          title: translate(settings.get().language, "verify.mindTitle", { name }),
-        },
-      );
-      return imported.ok ? { ok: true, mind: imported.mind } : imported;
-    },
-    wordWritten: (mindId) => wordImports.written(mindId),
-    async discardWordMind(mindId) {
-      if (wordImports.isClosed() || minds.locate(mindId)?.deletedAt !== null) return;
-      removeMind(mindId);
-      recentlyDeleted.deletePermanently([{ kind: "mind", id: mindId }]);
-      await wordImports.dropPurged();
-    },
+    ...createFileShapes({
+      document: (documentId) => documents.get(documentId),
+      filePath: (documentId) => documents.filePath(documentId),
+      pdfPassword: (documentId) => pdfPasswords.of(documentId),
+      log: adapters.log ?? silentLogger,
+    }),
     watch: {
       minds: () => minds.list().map((mind) => ({ id: mind.id, folderId: mind.folderId })),
       documentVersions,
@@ -3698,21 +3675,15 @@ export function createCore(adapters: CoreAdapters): Core {
     ...(adapters.contradictionWatch?.sortTimeLimit && {
       sortTimeLimit: adapters.contradictionWatch.sortTimeLimit,
     }),
-    mindFolder: (mindId) => minds.get(mindId).folderId,
-    mindTitle: (mindId) => mindName(minds.get(mindId)),
+    mindFolder: (mindId) =>
+      fileCheckIdOf(mindId) === null ? minds.get(mindId).folderId : folderOfNote(mindId),
+    mindTitle: checkTargets.title,
     walledFolder,
     walledDocument,
     walledFolderName,
     searchedScope,
-    originalOf: (mindId) => {
-      const original = wordImports.originalOf(mindId);
-      const duplicated = minds.duplicatedFrom(mindId);
-      if (duplicated === null) return original;
-      return {
-        ...original,
-        ownNoteMindIds: [duplicated, ...(original?.ownNoteMindIds ?? [])],
-      };
-    },
+    originalOf: (mindId) =>
+      checkTargets.originalOf(mindId, wordImports.originalOf(mindId), minds.duplicatedFrom(mindId)),
     defaultModel: () => settings.get().user.chatModel,
     modelInUse: (own) => chat.modelInUse(own),
     recordAiUse: (inputs) => recordAllAiUse(inputs),
@@ -3964,12 +3935,13 @@ export function createCore(adapters: CoreAdapters): Core {
     log: adapters.log ?? silentLogger,
     now,
   });
-  const exportDependencies = exportDependenciesOf(storedNotes);
+  const exportDependencies = exportDependenciesOf(checkTargets.exportNotes(storedNotes));
   const mindExports = createExports(exportDependencies);
   const comparisonExport = createComparisonExport(exportDependencies);
   const checkRecord = createCheckRecord({
-    mind: (mindId) => minds.get(mindId),
-    read: (mindId, look) => content.peek(mindId, look),
+    mind: (mindId) =>
+      (typeof mindId === "string" && checkTargets.mind(mindId)) || minds.get(mindId),
+    read: (mindId, look) => checkTargets.peek(mindId, look),
     providers: () => chat.list(),
     documents: () => documents.list(),
     libraryVersion: userLibraryVersion,
@@ -3990,7 +3962,7 @@ export function createCore(adapters: CoreAdapters): Core {
     printer: adapters.printer ?? null,
     paper: systemPaper,
     now,
-    figures: (mindId) => readFigureSchedule(mindId).rows,
+    figures: (mindId) => (fileCheckIdOf(mindId) === null ? readFigureSchedule(mindId).rows : []),
     personId: () => settings.get().user.personId,
     keptInside: (mindId, documentId) =>
       mayRecheckIn(mindId, documentId) ? null : (walledFolderName(documentId) ?? ""),
@@ -4116,7 +4088,7 @@ export function createCore(adapters: CoreAdapters): Core {
     mindId: string,
     footnote: (attributes: Record<string, unknown>) => Footnote,
   ): string => {
-    const mind = minds.get(mindId);
+    const mind = checkTargets.mind(mindId) ?? minds.get(mindId);
     const { language } = settings.get();
     const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
       translate(language, key, params);
@@ -4133,7 +4105,7 @@ export function createCore(adapters: CoreAdapters): Core {
         }
       : null;
     // Someone's changes from a Word file read as changes, as the assistant reads them (#734).
-    const { blocks, title } = content.peek(mind.id, (fragment) => {
+    const { blocks, title } = checkTargets.peek(mind.id, (fragment) => {
       // A Note's first tab starts at its first Block (#3414): the heading after it opens it.
       const [start, next] = fragment.toArray();
       const first =
@@ -5073,7 +5045,7 @@ export function createCore(adapters: CoreAdapters): Core {
     localOnly: () => embedding.localOnly(),
     http: createSourceHttp(pace, paceTimers),
     urls: adapters.referenceLookup,
-    content,
+    content: withFileChecks(content, fileChecks.content),
     db,
     now,
     progress: (event) => events.emit("referenceCheck.progress", event),
@@ -7065,10 +7037,13 @@ export function createCore(adapters: CoreAdapters): Core {
       const liveDocuments = documentIds.filter((id) => liveDocument(id) !== undefined);
       if (liveDocuments.length > 0) documents.delete(liveDocuments, at);
       const liveMinds = new Set(minds.list().map((mind) => mind.id));
-      for (const mindId of mindIds) if (liveMinds.has(mindId)) removeMind(mindId, at);
+      for (const mindId of mindIds) {
+        if (fileCheckIdOf(mindId) !== null) fileChecks.discard(mindId);
+        else if (liveMinds.has(mindId)) removeMind(mindId, at);
+      }
       const refs = [
         ...documentIds.map((id) => ({ kind: "document", id })),
-        ...mindIds.map((id) => ({ kind: "mind", id })),
+        ...mindIds.filter((id) => fileCheckIdOf(id) === null).map((id) => ({ kind: "mind", id })),
       ];
       if (refs.length > 0) recentlyDeleted.deletePermanently(refs);
       // A Word file's check Note keeps the package it was read from, as an imported Note does.
@@ -7093,10 +7068,16 @@ export function createCore(adapters: CoreAdapters): Core {
     announceDocument: (documentId) => documents.announce(documentId),
     rename: (documentId, name) => void documents.rename(documentId, name),
     assign: (documentId, folderId) => void library.assign(documentId, folderId),
-    verify: (input) => inFlow("verify", () => checks.verifyLibraryDocument(input)),
+    makeCheck: (input) => inFlow("verify", () => checks.makeCheck(input)),
     checkUnasked: (mindId, options) => inFlow("verify", () => checks.checkUnasked(mindId, options)),
-    mindTitle: (mindId) => minds.get(mindId).title,
+    mindTitle: (mindId) => (fileCheckIdOf(mindId) === null ? minds.get(mindId).title : ""),
     noteAt: (mindId) => {
+      // A version's check kept with the file has no name, Folder or words of its own to change.
+      if (fileCheckIdOf(mindId) !== null) {
+        return fileChecks.ofTarget(mindId)
+          ? { title: "", folderId: null, content: "", kept: false }
+          : null;
+      }
       const note = minds.list().find((each) => each.id === mindId);
       if (!note) return null;
       return {
@@ -7108,17 +7089,6 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     nameMind: (mindId, title) => minds.rename(mindId, title),
     notesChanged: () => mindsChanged(),
-    recordWriter: (mindId, writer) =>
-      content.edit(mindId, (blocks) => {
-        if (blocks.doc) {
-          recordNoteWriter(blocks.doc, {
-            source: "outside-agent",
-            ...writer,
-            createdAt: now(),
-            mindId,
-          });
-        }
-      }),
     marks: (mindId, reach) => {
       const { needLook, ...marks } = handedMarks(mindId, reach);
       return { ...marks, needLook: needLook.map(({ checkId: _, ...claim }) => claim) };
@@ -7402,7 +7372,7 @@ export function createCore(adapters: CoreAdapters): Core {
   fileHasUncheckedText = (mindId: string): boolean => {
     if (lifetime.signal.aborted) return false;
     try {
-      return content.peek(mindId, (fragment) => {
+      return checkTargets.peek(mindId, (fragment) => {
         const sentences = everySentence(fragment);
         if (sentences.length === 0) return false;
         const run = fragment.doc ? mindCheckOf(fragment.doc) : null;
@@ -7435,7 +7405,7 @@ export function createCore(adapters: CoreAdapters): Core {
     const say = (key: MessageKey, params?: MessageParams) =>
       translate(settings.get().language, key, params);
     const kind = handedFiles.ofMind(mindId)?.file.kind;
-    return content.peek(mindId, (fragment) => {
+    return checkTargets.peek(mindId, (fragment) => {
       const verification = fragment.doc ? verificationOf(fragment.doc) : null;
       const pages = verification?.pages ?? {};
       // A workbook's tables each come under their sheet's name.
@@ -7453,10 +7423,10 @@ export function createCore(adapters: CoreAdapters): Core {
       }
       const reading = readingOf(fragment, {
         versions: reach === null ? versionsFor(mindId) : documentVersions(),
-        folderId: minds.get(mindId).folderId,
+        folderId: folderOfNote(mindId),
         scope: fragment.doc ? mindScopeOf(fragment.doc) : null,
         reach,
-        title: mindName(minds.get(mindId)),
+        title: checkTargets.title(mindId),
       });
       const liveDocs = documents.list();
       const allLiveInReach = reach === null || liveDocs.every((doc) => reach.has(doc.id));
@@ -7676,6 +7646,7 @@ export function createCore(adapters: CoreAdapters): Core {
               ? { ...mind, autoTitle: gatedAutoTitle(mind) }
               : mind,
           ),
+      fileCheckTarget: checkTargets.mind,
       exampleNotes: () => examples.made().mindIds,
       exampleDocuments: (mindId) => examples.documentsOf(mindId),
       duplicatedFrom: (mindId) => minds.duplicatedFrom(mindId),
@@ -7707,7 +7678,7 @@ export function createCore(adapters: CoreAdapters): Core {
       unreadPartial: (documentIds) => documents.unreadPartial(documentIds),
       withoutPassages: (documentIds) => documents.withoutPassages(documentIds),
       liveDocuments: () => documents.names(),
-      mindBlocks: (mindId, look) => content.peek(mindId, look),
+      mindBlocks: checkTargets.peek,
       editMind: (mindId, change) => content.edit(mindId, change),
       editOwnMind: (mindId, change) => agentChanges.write(mindId, change),
       checkpoint: (mindId) => {
@@ -7770,6 +7741,10 @@ export function createCore(adapters: CoreAdapters): Core {
       handedAt: (pairingId, path) => handedFiles.atPath(pairingId, path),
       handedNote: newestHandedNote,
       handedFileOfMind: (mindId) => handedFiles.ofMind(mindId)?.file.id ?? null,
+      handedPairing: (targetId) =>
+        fileCheckIdOf(targetId) === null
+          ? null
+          : (handedFiles.ofMind(targetId)?.file.pairingId ?? null),
       handOver: (input) => handOver.handOver(input),
       handedCheck: (mindId, waitMs, reach, signal) =>
         handOver.handedCheck(mindId, waitMs, reach, signal),
@@ -8204,6 +8179,7 @@ export function createCore(adapters: CoreAdapters): Core {
     };
   };
   const hostedTitleOf = (mindId: string) => {
+    if (fileCheckIdOf(mindId) !== null) return checkTargets.title(mindId);
     const mind = minds.list().find((each) => each.id === mindId);
     return (mind && mindName(mind)) || translate(settings.get().language, "mind.untitled");
   };
@@ -8277,6 +8253,62 @@ export function createCore(adapters: CoreAdapters): Core {
   });
   onUsageDisabled.push(() => checks.clearUsage());
   onUsageDisabled.push(() => ownAiChecks.clearUsage());
+  const checkItems = createCheckItems({
+    fileChecks,
+    document: (documentId) => documents.get(documentId),
+    makeCheck: (input) => checks.makeCheck(input),
+    canvas: (canvasId) => canvases.get(canvasId),
+    checkTarget: (request, signal) =>
+      withWholeTableRelease(() => checks.checkTarget(request, { signal })),
+    noModelSetUp: async () => {
+      const readiness = await chat.readiness(undefined, "checks");
+      return !readiness.ready && readiness.reason === "no-provider";
+    },
+    cancel: (requestId) => checks.cancel(requestId),
+    runningBuiltIn: () => checks.runningChecks(),
+    ownAi: {
+      check: (targetId, pairingId) => ownAiChecks.check(targetId, pairingId),
+      checkReply: async (turnId, pairingId) => {
+        const turn = ownAiConversations.turnForCheck(turnId);
+        if (!turn || turn.citations.length === 0) {
+          throw new InvalidInputError({ key: "error.agent.askRequest" });
+        }
+        return ownAiChecks.checkReply(turn, pairingId);
+      },
+      stop: (targetId) => ownAiChecks.stop(targetId),
+      stopReply: (turnId) => ownAiChecks.stopReply(turnId),
+      running: () => ownAiChecks.runningChecks(),
+    },
+    marksOf: (targetId) => {
+      try {
+        const marks = handedMarks(targetId, null);
+        const at = checkTargets.peek(targetId, (fragment) =>
+          checkedSentences(fragment).reduce<string | null>(
+            (newest, { check }) =>
+              check.state !== "checking" && (newest === null || check.checkedAt > newest)
+                ? check.checkedAt
+                : newest,
+            null,
+          ),
+        );
+        return { checking: marks.checking, judged: marks.judged, look: marks.needLook.length, at };
+      } catch (error) {
+        if (error instanceof NotFoundError) return null;
+        throw error;
+      }
+    },
+    noteOfVersion: (documentId, contentHash) => {
+      const mindId = checkNoteOfVersion(db, documentId, contentHash);
+      return mindId !== null && mindExists(mindId) ? mindId : null;
+    },
+    noteState: (mindId) => content.state(mindId),
+    checksFile: (mindId) =>
+      mindExists(mindId) &&
+      content.peek(
+        mindId,
+        (fragment) => fragment.doc !== null && verificationOf(fragment.doc) !== null,
+      ),
+  });
   const allowFixQuote = (
     pairingId: string,
     mindId: string,
@@ -8297,7 +8329,7 @@ export function createCore(adapters: CoreAdapters): Core {
     });
     if (gate.seesAllDocuments) return true;
     if (!sentence.checkId) return false;
-    return content.peek(mindId, (fragment) => {
+    return checkTargets.peek(mindId, (fragment) => {
       const marked = checkedSentences(fragment).find((each) => each.check.id === sentence.checkId);
       if (!marked) return false;
       const markWall = evaluateSentenceMarkWall(fragment.doc, marked.check, gate);
@@ -8459,11 +8491,9 @@ export function createCore(adapters: CoreAdapters): Core {
         conversationId === undefined ? {} : { conversationId },
       ),
     titleOf: hostedOwnTitleOf,
-    noteEmpty: (mindId) => {
-      const mind = minds.list().find((each) => each.id === mindId);
-      if (!mind) return false;
-      return content.peek(mindId, (blocks) => isEmptyNoteForFirstWrite(blocks, mindName(mind)));
-    },
+    noteEmpty: (mindId) =>
+      minds.list().some((each) => each.id === mindId) &&
+      content.peek(mindId, isEmptyNoteForFirstWrite),
     noteStatus: hostedNoteStatus,
     mindBlocks: (mindId, look) => content.peek(mindId, look),
     agentName: (pairingId) =>
@@ -8632,7 +8662,7 @@ export function createCore(adapters: CoreAdapters): Core {
       };
     },
     allowFixQuote,
-    minds: () => minds.list(),
+    mind: (mindId) => minds.list().find((each) => each.id === mindId) ?? checkTargets.mind(mindId),
     keepRequest: (request) => agents.keepRequest(request),
     askedToCheck: (pairingId, mindId) => agents.askedToCheck(pairingId, mindId),
     openLink: adapters.agents?.openLink ?? null,
@@ -9066,7 +9096,8 @@ export function createCore(adapters: CoreAdapters): Core {
     listNoteConversations: async () => noteConversations.list(),
     getSettings: async () => settings.get(),
     getLayout: async (windowId) => layouts.get(windowId),
-    changeLayout: async (windowId, change) => layouts.change(windowId, change),
+    changeLayout: async (windowId, change) =>
+      layouts.change(windowId, checkTargets.tabOf(parseLayoutChange(change))),
     updateSettings: async (patch) => {
       // Each chat model chosen (default, quick tasks, images) must be on a saved provider.
       const user = isRecord(patch) && isRecord(patch.user) ? patch.user : {};
@@ -9780,15 +9811,17 @@ export function createCore(adapters: CoreAdapters): Core {
       editAsks.get(input.requestId)?.(input.accept === true);
     },
     checkSentences: (input) => inFlow(input.action, () => checks.checkSentences(input)),
-    cancelCheck: async (requestId) => checks.cancel(requestId),
+    cancelCheck: async (requestId) => {
+      checkItems.cancel(requestId);
+      checks.cancel(requestId);
+    },
     checkClaim: (input) => inFlow("check-claim", () => checks.checkClaim(input)),
     chooseRecordCiteSource: (input) =>
       inFlow("check-claim", () => checks.chooseRecordCiteSource(input)),
-    verifyDocument: (input) =>
-      inFlow("verify", () => withWholeTableRelease(() => checks.verifyDocument(input))),
-    findClaims: (input) => inFlow("verify", () => checks.findClaims(input)),
-    verifyClaims: (input) =>
-      inFlow("verify", () => withWholeTableRelease(() => checks.verifyClaims(input))),
+    checkItem: (input) => inFlow("verify", () => checkItems.checkItem(input)),
+    stopItemCheck: async (item) => checkItems.stopItemCheck(item),
+    checkStates: async (items) => checkItems.checkStates(items),
+    readCheckDoc: async (item) => checkItems.readCheckDoc(item),
     planContradictionCheck: (mindId) => checks.planContradictionCheck(mindId),
     checkContradictions: (input) =>
       inFlow("contradictions", () =>
@@ -9816,11 +9849,11 @@ export function createCore(adapters: CoreAdapters): Core {
     getFigureSchedule: async (mindId) => readFigureSchedule(mindId),
     getFigureScheduleChange: async (mindId, since) => figureScheduleChangeFor(mindId, since),
     judgedWithNow: async (mindId) => {
-      const mind = minds.get(mindId);
-      return content.peek(mind.id, (fragment) => ({
-        mindId: mind.id,
+      const title = checkTargets.title(mindId);
+      return checkTargets.peek(mindId, (fragment) => ({
+        mindId,
         basis: fingerprintOfBlocks(fragment),
-        lines: Object.fromEntries(judgedNow(fragment, mindName(mind))),
+        lines: Object.fromEntries(judgedNow(fragment, title)),
       }));
     },
     documentsAddedSinceChecks: async (mindId) => checks.documentsAddedSinceChecks(mindId),
@@ -10511,7 +10544,7 @@ export function createCore(adapters: CoreAdapters): Core {
     printMind: async (mindId) =>
       mindExports.print(mindId, optionsFor("pdf", settings.get().user.exportOptions)),
     exportMind: async (mindId, options) => {
-      const exported = await mindExports.export(mindId, options);
+      const exported = await mindExports.export(mindId, options, exportCheckCommentsOf(options));
       // The host saves these bytes as a file: IncarnaMind's, wherever it goes. Noting so is
       // never needed for the file itself: a copy saved while storage refuses every write (#1119)
       // still goes out.
@@ -10575,7 +10608,7 @@ export function createCore(adapters: CoreAdapters): Core {
     saveMindExport: async (mindId, options) => {
       // The export reads the Note before its first await, so this is the text the file holds,
       // whatever the User writes while it is made.
-      const read = typeof mindId === "string" ? content.storedState(mindId) : null;
+      const read = checkTargets.noteStateOf(mindId, content.storedState);
       const {
         fileName,
         fromWord: _,
@@ -10584,7 +10617,7 @@ export function createCore(adapters: CoreAdapters): Core {
         word,
         files,
         ...counts
-      } = await mindExports.export(mindId, options);
+      } = await mindExports.export(mindId, options, exportCheckCommentsOf(options));
       const saved = await saveExport(
         fileName,
         data,
@@ -11507,6 +11540,7 @@ export function createCore(adapters: CoreAdapters): Core {
     close: () => {
       if (lifetime.signal.aborted) return;
       lifetime.abort();
+      checkItems.close();
       candidateReviews.close();
       // What a Meeting has captured is saved before anything else stops, a line left unsent too.
       for (const meetingId of [...quickNoteDrafts.keys()]) keepUnsentLine(meetingId);

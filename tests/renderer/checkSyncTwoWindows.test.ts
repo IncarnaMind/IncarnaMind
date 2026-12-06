@@ -1,10 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentPairing, CoreEventListener, CoreEventName } from "../../src/core/api";
 
-const { listeners, cancelCheck, stopOwnAiCheck, listRunningChecks } = vi.hoisted(() => ({
+const {
+  listeners,
+  cancelCheck,
+  stopItemCheck: coreStop,
+  listRunningChecks,
+} = vi.hoisted(() => ({
   listeners: new Map<string, Set<(payload: unknown) => void>>(),
   cancelCheck: vi.fn(async () => undefined),
-  stopOwnAiCheck: vi.fn(async () => undefined),
+  stopItemCheck: vi.fn(async () => undefined),
   listRunningChecks: vi.fn(async () => ({ builtIn: [], ownAi: [] })),
 }));
 
@@ -21,7 +26,7 @@ vi.mock("../../src/renderer/src/core", () => ({
       return () => set.delete(listener as (payload: unknown) => void);
     },
     cancelCheck,
-    stopOwnAiCheck,
+    stopItemCheck: coreStop,
     listRunningChecks,
   },
   files: {},
@@ -41,7 +46,6 @@ import {
   heardOwnCheckStarted,
   hydrateOwnAiChecks,
   installAskedAgent,
-  stopBackgroundCheck,
   useAgentAsked,
 } from "../../src/renderer/src/askedAgent";
 import {
@@ -58,6 +62,7 @@ import {
   stopCheck,
   useChecks,
 } from "../../src/renderer/src/checks";
+import { stopItemCheck } from "../../src/renderer/src/itemCheck";
 
 describe("running check sync across windows (#3937)", () => {
   afterEach(() => {
@@ -65,7 +70,7 @@ describe("running check sync across windows (#3937)", () => {
     useChecks.setState({ running: {}, background: {}, problems: {} });
     useAgentAsked.setState({ byKey: {} });
     cancelCheck.mockClear();
-    stopOwnAiCheck.mockClear();
+    coreStop.mockClear();
   });
 
   // protects=a built-in Check running in Window 1 shows in Window 2 with Stop, Stop cancels once and clears both, and Window 1's own reading->checkMind transition is never clobbered (#3937); fails_when=Window 2 misses running state, Stop fails to cancel, or reading end clears Window 1's local hold
@@ -219,9 +224,9 @@ describe("running check sync across windows (#3937)", () => {
       background: true,
     });
 
-    await stopBackgroundCheck("mind-1");
-    expect(stopOwnAiCheck).toHaveBeenCalledTimes(1);
-    expect(stopOwnAiCheck).toHaveBeenCalledWith("mind-1");
+    await stopItemCheck({ kind: "note", mindId: "mind-1" });
+    expect(coreStop).toHaveBeenCalledTimes(1);
+    expect(coreStop).toHaveBeenCalledWith({ kind: "note", mindId: "mind-1" });
 
     emit("agents.ownCheck", {
       mindId: "mind-1",

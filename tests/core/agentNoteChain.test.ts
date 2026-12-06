@@ -5908,8 +5908,8 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     expect(edgeTail.markdown).toBe("¶3 Tail.");
   }, 120_000);
 
-  // protects=writing into an untitled empty Note lands directly with ¶0+ without read_mind or version and chains into follow-up calls; fails_when=first write into an untitled empty Note still requires a prior read_mind or breaks chaining
-  it("writes directly into an untitled empty Note without reading first and chains cleanly", async () => {
+  // protects=writing into an untitled or titled empty Note lands directly with ¶0+ without read_mind or version and chains into follow-up calls; fails_when=first write into an empty Note still requires a prior read_mind or breaks chaining
+  it("writes directly into untitled and titled empty Notes without reading first and chains cleanly", async () => {
     const { core, folder, agent } = await setup();
 
     // 1. Untitled empty Note ([heading(""), note("")]): omit version, land with ¶0+, then chain with ¶+ and rewrite ¶0.
@@ -6009,66 +6009,84 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     expect(lines(readMind(emptyHeadingClient).toJSON() as JSONContent)).toEqual([
       "Added into empty heading note.",
     ]);
-  }, 120_000);
 
-  // protects=versionless propose_changes refuses Notes whose title is filled (heading-only, title stored apart from body, or User typing a heading right before write stages), non-empty bodies, non-prose blocks, waiting proposals, and non-add changes (#4033); fails_when=a filled title skips the required read or mutates existing blocks
-  it("refuses versionless propose_changes on titled or non-empty Notes, waiting proposals, non-add changes, and write-time races", async () => {
-    const { core, folder, agent } = await setup();
+    // 4. Titled empty Note ([heading("Q3 Review"), note("")]): preserve title ¶0, insert body at ¶1,
+    //    chain ¶+ at ¶2, and still refuse rewriting unread User title ¶0 without reading first (#4161).
+    const titled = await core.createMind({ folderId: folder.id, title: "Q3 Review" });
+    const titledClient = await connectToMind(core, titled.id);
+    writeMind(titledClient, [heading(1, "Q3 Review"), note("")]);
+    await titledClient.settled();
 
-    // 1. Filled title heading only ("Q3 Review") -> NOT empty; must require read_mind + version.
-    const headingOnly = await core.createMind({ folderId: folder.id });
-    const headingOnlyClient = await connectToMind(core, headingOnly.id);
-    writeMind(headingOnlyClient, [heading(1, "Q3 Review"), note("")]);
-    await headingOnlyClient.settled();
-
-    expect(
-      refusal(
-        await agent.callTool({
-          name: "propose_changes",
-          arguments: {
-            mindId: headingOnly.id,
-            changes: [{ paragraph: "¶0+", text: "Should not land without read." }],
-          },
-        }),
-      ),
-    ).toBe(translate("en", "agents.propose.versionNotEmpty"));
-
-    const headingRead = await readNamed(agent, headingOnly.id);
-    const headingAfterRead = structured<Proposed>(
+    const titledFirst = structured<Proposed>(
       await agent.callTool({
         name: "propose_changes",
         arguments: {
-          mindId: headingOnly.id,
-          version: headingRead.version,
-          changes: [{ paragraph: "¶0+", text: "Added after reading title." }],
+          mindId: titled.id,
+          changes: [{ paragraph: "¶0+", text: "First body paragraph." }],
         },
       }),
     );
-    expect(headingAfterRead.status).toBe("applied");
-    await headingOnlyClient.settled();
-    expect(
-      lines(readMind(headingOnlyClient).toJSON() as JSONContent).filter((line) => line !== ""),
-    ).toEqual(["Q3 Review", "Added after reading title."]);
+    expect(titledFirst.status).toBe("applied");
+    expect(titledFirst.wrote).toBe("¶1");
+    expect(titledFirst.lastParagraph).toBe("¶1");
 
-    // 2. Title stored apart from the body (metadata title "Q3 Review", body blocks blank) -> NOT empty.
+    const titledSecond = structured<Proposed>(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: titled.id,
+          version: titledFirst.version,
+          changes: [{ paragraph: "¶+", text: "Second body paragraph." }],
+        },
+      }),
+    );
+    expect(titledSecond.status).toBe("applied");
+    expect(titledSecond.wrote).toBe("¶2");
+
+    const unreadTitleRefusal = refusal(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: titled.id,
+          version: titledSecond.version,
+          changes: [{ paragraph: "¶0", text: "# Overwritten Title" }],
+        },
+      }),
+    );
+    expect(unreadTitleRefusal).toContain("¶0");
+
+    await titledClient.settled();
+    expect(
+      lines(readMind(titledClient).toJSON() as JSONContent).filter((line) => line !== ""),
+    ).toEqual(["Q3 Review", "First body paragraph.", "Second body paragraph."]);
+
+    // 5. Title stored apart from the body (metadata title "Q3 Review", body blocks blank) -> lands on first try.
     const storedTitle = await core.createMind({ folderId: folder.id, title: "Q3 Review" });
     const storedTitleClient = await connectToMind(core, storedTitle.id);
     writeMind(storedTitleClient, [note("")]);
     await storedTitleClient.settled();
 
-    expect(
-      refusal(
-        await agent.callTool({
-          name: "propose_changes",
-          arguments: {
-            mindId: storedTitle.id,
-            changes: [{ paragraph: "¶0+", text: "Should not bypass stored title." }],
-          },
-        }),
-      ),
-    ).toBe(translate("en", "agents.propose.versionNotEmpty"));
+    const storedFirst = structured<Proposed>(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: storedTitle.id,
+          changes: [{ paragraph: "¶0+", text: "Body under stored title." }],
+        },
+      }),
+    );
+    expect(storedFirst.status).toBe("applied");
+    await storedTitleClient.settled();
+    expect(lines(readMind(storedTitleClient).toJSON() as JSONContent)).toEqual([
+      "Body under stored title.",
+    ]);
+  }, 120_000);
 
-    // 3. Body text present -> refused with versionNotEmpty (EN and zh-CN).
+  // protects=versionless propose_changes refuses Notes with real content (body text, a second heading, non-prose blocks), waiting proposals, non-add changes (including rewriting ¶0 on a titled empty Note), stale versions, and write-time races (#4033, #4161); fails_when=a Note with content skips version protection or a versionless call rewrites ¶0
+  it("refuses versionless propose_changes on non-empty Notes, waiting proposals, non-add changes, stale versions, and write-time races", async () => {
+    const { core, folder, agent } = await setup();
+
+    // 1. Body text present -> refused with versionNotEmpty (EN and zh-CN), and stale version refused.
     const withBody = await core.createMind({ folderId: folder.id, title: "Q3 Review" });
     const bodyClient = await connectToMind(core, withBody.id);
     writeMind(bodyClient, [heading(1, "Q3 Review"), note("Existing paragraph.")]);
@@ -6085,6 +6103,18 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     );
     expect(enRefusal).toBe(translate("en", "agents.propose.versionNotEmpty"));
 
+    const staleRefusal = refusal(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: withBody.id,
+          version: "stale-version",
+          changes: [{ paragraph: "¶end+", text: "Should not land with stale version." }],
+        },
+      }),
+    );
+    expect(staleRefusal).toBe(translate("en", "agents.problem.versionOutOfDate"));
+
     await core.updateSettings({ user: { language: "zh-CN" } });
     const zhRefusal = refusal(
       await agent.callTool({
@@ -6098,7 +6128,25 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     expect(zhRefusal).toBe(translate("zh-CN", "agents.propose.versionNotEmpty"));
     await core.updateSettings({ user: { language: "en" } });
 
-    // 4. Non-prose block only (codeBlock, horizontalRule) -> NOT empty, refused.
+    // 2. Second heading present ([heading("Q3 Review"), heading("Section 1")]) -> NOT empty, refused.
+    const twoHeadings = await core.createMind({ folderId: folder.id, title: "Q3 Review" });
+    const twoHeadingsClient = await connectToMind(core, twoHeadings.id);
+    writeMind(twoHeadingsClient, [heading(1, "Q3 Review"), heading(2, "Section 1")]);
+    await twoHeadingsClient.settled();
+
+    expect(
+      refusal(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: twoHeadings.id,
+            changes: [{ paragraph: "¶0+", text: "Must not bypass second heading." }],
+          },
+        }),
+      ),
+    ).toBe(translate("en", "agents.propose.versionNotEmpty"));
+
+    // 3. Non-prose block only (codeBlock, horizontalRule) -> NOT empty, refused.
     const withCode = await core.createMind({ folderId: folder.id });
     const codeClient = await connectToMind(core, withCode.id);
     writeMind(codeClient, [
@@ -6137,33 +6185,41 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
       ),
     ).toBe(translate("en", "agents.propose.versionNotEmpty"));
 
-    // 5. Non-add changes or named anchors (¶0, ¶1, remove, ¶1+) without version -> refused with agents.propose.version.
+    // 4. Non-add changes or named anchors (¶0, ¶1, remove, ¶1+) without version -> refused with agents.propose.version
+    //    on both untitled and titled empty Notes.
     const empty = await core.createMind({ folderId: folder.id });
     const emptyClient = await connectToMind(core, empty.id);
     writeMind(emptyClient, [heading(1, ""), note("")]);
     await emptyClient.settled();
 
-    for (const badChanges of [
-      [{ paragraph: "¶0", text: "# Renamed" }],
-      [{ paragraph: "¶1", text: "Rewrite" }],
-      [{ paragraph: "¶0", remove: true }],
-      [{ paragraph: "¶1+", text: "After ¶1" }],
-      [
-        { paragraph: "¶0+", text: "Add" },
-        { paragraph: "¶0", text: "# Renamed" },
-      ],
-    ]) {
-      expect(
-        refusal(
-          await agent.callTool({
-            name: "propose_changes",
-            arguments: { mindId: empty.id, changes: badChanges },
-          }),
-        ),
-      ).toBe(translate("en", "agents.propose.version"));
+    const titledGuard = await core.createMind({ folderId: folder.id, title: "Q3 Review" });
+    const titledGuardClient = await connectToMind(core, titledGuard.id);
+    writeMind(titledGuardClient, [heading(1, "Q3 Review"), note("")]);
+    await titledGuardClient.settled();
+
+    for (const targetId of [empty.id, titledGuard.id]) {
+      for (const badChanges of [
+        [{ paragraph: "¶0", text: "# Renamed" }],
+        [{ paragraph: "¶1", text: "Rewrite" }],
+        [{ paragraph: "¶0", remove: true }],
+        [{ paragraph: "¶1+", text: "After ¶1" }],
+        [
+          { paragraph: "¶0+", text: "Add" },
+          { paragraph: "¶0", text: "# Renamed" },
+        ],
+      ]) {
+        expect(
+          refusal(
+            await agent.callTool({
+              name: "propose_changes",
+              arguments: { mindId: targetId, changes: badChanges },
+            }),
+          ),
+        ).toBe(translate("en", "agents.propose.version"));
+      }
     }
 
-    // 6. Second write omitting version after first write succeeded -> refused as non-empty.
+    // 5. Second write omitting version after first write succeeded -> refused as non-empty.
     const first = structured<Proposed>(
       await agent.callTool({
         name: "propose_changes",
@@ -6186,7 +6242,7 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
       ),
     ).toBe(translate("en", "agents.propose.versionNotEmpty"));
 
-    // 7. Waiting proposal in an otherwise empty Note -> refused as non-empty.
+    // 6. Waiting proposal in an otherwise empty Note -> refused as non-empty.
     const doc = new Y.Doc();
     const fragment = doc.getXmlFragment(MIND_CONTENT_FIELD);
     const versions = new Map<string, ToldVersionsState>();
@@ -6246,54 +6302,7 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     ).rejects.toThrow(translate("en", "agents.propose.versionNotEmpty"));
     doc.destroy();
 
-    // 8. Write-time race (heading typed right before write stages): Note starts untitled and empty,
-    //    User types the opening heading "Q3 Review" during prepareWrite -> refused, heading intact.
-    const headingRaceDoc = new Y.Doc();
-    const headingRaceFragment = headingRaceDoc.getXmlFragment(MIND_CONTENT_FIELD);
-    const headingRaceEmpty = new Y.XmlElement("paragraph");
-    headingRaceEmpty.setAttribute(BLOCK_ID_ATTRIBUTE, "heading-race-empty");
-    headingRaceFragment.push([headingRaceEmpty]);
-    const headingRaceAgent = accessAnswering(
-      { asked: false, reason: "not-ready" },
-      {
-        ...sharedDeps,
-        mindBlocks: (_id, look) => look(headingRaceFragment),
-        editMind: (_id, change) => change(headingRaceFragment),
-        editOwnMind: (_id, change) => ({ value: change(headingRaceFragment), step: nextId() }),
-        versions: new Map(),
-        openNoteEditor: {
-          prepareWrite: async () => {
-            headingRaceDoc.transact(() => {
-              const userHeading = new Y.XmlElement("heading");
-              userHeading.setAttribute("level", 1 as unknown as string);
-              userHeading.setAttribute(BLOCK_ID_ATTRIBUTE, "user-race-heading");
-              userHeading.insert(0, [new Y.XmlText("Q3 Review")]);
-              headingRaceFragment.insert(0, [userHeading]);
-            });
-            return { open: true, busy: false, token: "heading-race-tok" };
-          },
-          acceptInEditor: async () => "applied",
-        },
-      },
-    );
-    await expect(
-      headingRaceAgent.proposeChanges({
-        mindId: mind.id,
-        changes: [{ paragraph: "¶0+", text: "Must not land over raced heading." }],
-      }),
-    ).rejects.toMatchObject({
-      problem: "changed",
-      message: translate("en", "agents.propose.versionNotEmpty"),
-    });
-    const afterHeadingRace = headingRaceFragment
-      .toArray()
-      .map((child) => (child instanceof Y.XmlElement ? child.toString() : ""))
-      .join("\n");
-    expect(afterHeadingRace).toContain("Q3 Review");
-    expect(afterHeadingRace).not.toContain("Must not land over raced heading.");
-    headingRaceDoc.destroy();
-
-    // 9. Write-time race (prose typed right before write stages): refused and leaves User text intact.
+    // 7. Write-time race (prose typed right before write stages): refused and leaves User text intact.
     const raceDoc = new Y.Doc();
     const raceFragment = raceDoc.getXmlFragment(MIND_CONTENT_FIELD);
     const raceEmpty = new Y.XmlElement("paragraph");

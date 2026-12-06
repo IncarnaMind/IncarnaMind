@@ -1,9 +1,9 @@
-import type { Migration } from "./migrateRunner";
+import type { Migration } from "./migrations";
 
 /** Migrations added for unified item version provenance (#4171). */
 export const versionMigrations: readonly Migration[] = [
   {
-    version: 186,
+    version: 187,
     description: "Record who made each Note, handed-file and deck version (#4171)",
     sql: `
       ALTER TABLE mind_checkpoints ADD COLUMN actor_kind TEXT;

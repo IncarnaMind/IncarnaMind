@@ -1,6 +1,9 @@
 import type { messages as english } from "../en/canvas";
 
 export const messages = {
+  "canvas.written": "由 {agent} 编写。",
+  "canvas.check.charts": "图表里的数字暂不核对。",
+  "canvas.check.unread": "这个页面没有给出文字。请重新显示后再核对。",
   "canvas.cite.label": "引用 {n}：{document}，{location}",
   "canvas.cite.notFound": "未找到引用",
   "canvas.deleted": "这个页面已删除。",

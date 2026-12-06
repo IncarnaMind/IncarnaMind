@@ -56,6 +56,9 @@ export function mountViewerDom(
         if (name === "listApprovalRequests" || name === "listUserQuestions") {
           return () => Promise.resolve([]);
         }
+        // A file never checked: no check kept with it (#4170).
+        if (name === "readCheckDoc") return () => Promise.resolve(null);
+        if (name === "checkStates") return () => Promise.resolve([]);
         return () => Promise.resolve(undefined);
       },
     },

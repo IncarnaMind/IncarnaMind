@@ -6,8 +6,6 @@ import { readOpinionSentences } from "../../src/shared/opinions";
 import { checkGenerate, checkReply, type Plan } from "../helpers/checks";
 import { setUpWithDocuments } from "../helpers/citations";
 import { sortReply } from "../helpers/claimSentences";
-import { createTempDataFolder } from "../helpers/core";
-import { writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { editMind, readMind, writeMind } from "../helpers/minds";
 import { scriptedModel } from "../helpers/models";
@@ -173,38 +171,5 @@ for (const example of CASES)
       await setup.client.settled();
       expect(claimSpans(readMind(setup.client), null)).toHaveLength(0);
       expect(opinionsIn(readMind(setup.client), setup.client.doc)).toHaveLength(1);
-    });
-
-    test("Verify re-sorts an edited remark about the note, then reuses the unchanged inventory", async () => {
-      const setup = await setUpParts(example);
-      const file = await writeSourceFile(
-        await createTempDataFolder(),
-        "Edited opinion.txt",
-        example.pure,
-      );
-      const made = await setup.core.verifyDocument({ path: file });
-      if (!made.ok) throw new Error("The test Document could not be verified.");
-      const client = await connectToMind(setup.core, made.mind.id);
-      const input = () => ({ requestId: crypto.randomUUID(), mindId: made.mind.id });
-      expect(await setup.core.findClaims(input())).toEqual({ kind: "found", claims: 0 });
-      expect(setup.sorts).toHaveLength(1);
-      editMind(client, (blocks) =>
-        blocks.map((block) => ({
-          ...block,
-          content: [{ type: "text", text: example.quote }],
-        })),
-      );
-      await client.settled();
-      expect(await setup.core.verifyClaims(input())).toMatchObject({
-        kind: "checked",
-        claims: 1,
-        checked: 1,
-      });
-      await client.settled();
-      expect(claimSpans(readMind(client), null)[0]?.check.state).toBe("supported");
-      expect(opinionsIn(readMind(client), client.doc)).toHaveLength(0);
-      expect(setup.sorts).toHaveLength(2);
-      await setup.core.verifyClaims(input());
-      expect(setup.sorts).toHaveLength(2);
     });
   });

@@ -11,7 +11,7 @@ import { useEffect } from "react";
 import { create } from "zustand";
 import type { AgentAsk, AgentPairing, AgentRequest, SearchScope } from "../../core/api";
 import { TranslatableError } from "../../core/errors";
-import { type AskedFor, checkInBackground, rememberAsked } from "./askedAgent";
+import { type AskedFor, rememberAsked } from "./askedAgent";
 import { writeClipboardText } from "./clipboard";
 import { core } from "./core";
 import { documentsOnScreen } from "./documentsOnScreen";
@@ -499,20 +499,6 @@ export async function askFirstAgent(
     useAppStore.getState().reportError(error);
     return "failed";
   }
-}
-
-/**
- * A Check with no model set up goes to the User's own AI at once (#3587): in the background where
- * their command-line AI can run it (#3606), else by the link. Whether it went.
- */
-export async function askToCheck(mindId: string): Promise<boolean> {
-  try {
-    if (await checkInBackground(mindId)) return true;
-  } catch (error) {
-    useAppStore.getState().reportError(error);
-    return false;
-  }
-  return (await askFirstAgent(mindId, { kind: "check" })) === "asked";
 }
 
 /**

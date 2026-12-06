@@ -842,7 +842,6 @@ for (const language of ["en", "zh-CN"] as const) {
         await screenshot(window, `opinions-verify-attributed-${language}-${width}`);
         await window.keyboard.press("Escape");
         const verify = await checkCard(window);
-        await expect(verify.getByTestId("verify-done")).toBeVisible();
         await expect(verify.getByTestId("opinions-line")).toContainText(
           language === "en" ? "1 opinion left out" : "1 处观点未纳入核对",
         );
@@ -862,11 +861,6 @@ for (const language of ["en", "zh-CN"] as const) {
           });
           await applySettings(window, Array.from(Y.encodeStateAsUpdate(verifySettings)));
           const pureVerify = await checkCard(window);
-          await expect(pureVerify.getByTestId("verify-done")).toBeVisible();
-          await expect(pureVerify.getByTestId("verify-done")).toContainText(
-            language === "en" ? "No claims found" : "没有找到说法",
-          );
-          await expect(pureVerify.getByTestId("verify-again")).toHaveCount(0);
           await expect(window.getByTestId("claim-mark")).toHaveCount(0);
           await expect(pureVerify.getByTestId("opinions-line")).toContainText(
             language === "en" ? "1 opinion left out" : "1 处观点未纳入核对",

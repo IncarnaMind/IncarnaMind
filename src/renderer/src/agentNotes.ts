@@ -10,6 +10,7 @@ import type { AgentChangeStep, AgentNoteChange } from "../../core/api";
 import { showClosedAgentLine } from "./appliedEdits";
 import { core } from "./core";
 import { bindCapturedAgentStep } from "./editor/agentOwnUndo";
+import { forNote } from "./editor/noteUndoOwners";
 import { mindEditor } from "./editor/openEditors";
 import { groupsMerged, isShown } from "./layoutSlice";
 import type { WordsInLine } from "./lineNames";
@@ -105,11 +106,11 @@ function offerUndo(change: AgentNoteChange, step: string): Undoable {
   for (const each of before) {
     if (useUndo.getState().undone.includes(each)) useUndo.getState().withdraw(each);
   }
-  const undoable: Undoable = {
+  const undoable = forNote(change.mindId, {
     said: (t, cut) => agentNoteWords(change, nameOf(change.mindId))(t, cut),
     undo: () => stepOf(change, "undo", () => core.undoAgentChange(step)),
     redo: () => stepOf(change, "redo", () => core.redoAgentChange(step)),
-  };
+  });
   offered.set(change.mindId, [
     ...before.filter((each) => {
       const { done, undone } = useUndo.getState();

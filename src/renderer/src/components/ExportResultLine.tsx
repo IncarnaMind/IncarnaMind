@@ -483,7 +483,7 @@ function SavedSentence({ result, withFile }: { result: SavedResult; withFile: Sa
     ...(fromFile ? [{ testId: "export-file-comments", text: fromFile }] : []),
   ];
   const canChange =
-    canChangeExport(result.format) &&
+    canChangeExport(result.format, result.mindId) &&
     (result.format === "docx" ||
       result.markAiText !== null ||
       result.citationPlace !== null ||

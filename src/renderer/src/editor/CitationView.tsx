@@ -317,6 +317,7 @@ export function CitationView({
       setInCard(false);
       setRun(null);
       enteredBySpace.current = false;
+      openedFromWords.current = false;
     }
   }, [cardShown]);
   const marker = useRef<HTMLButtonElement>(null);
@@ -492,6 +493,7 @@ export function CitationView({
     if (!element) return;
     return onPressCitation(element, (press) => {
       if (!press) return dismiss();
+      openedFromWords.current = true;
       setRun(press.run);
       setPinned(true);
     });
@@ -626,6 +628,8 @@ export function CitationView({
   const enterWhenDrawn = useRef(false);
   /** Space went in: Esc goes back to the marker. A card the User clicked into closes on Esc, as it did. */
   const enteredBySpace = useRef(false);
+  /** Opened by pressing cited words in the Note: Esc puts the focus back in the Note (#4166). */
+  const openedFromWords = useRef(false);
   const enterCardFromMarker = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
     if (!isSpaceKey(event)) return;
     // Not the click Space makes on a button, and not a space typed into the Note.
@@ -975,9 +979,11 @@ export function CitationView({
             anchor={marker.current}
             placement="top"
             onDismiss={(how) => {
-              // Cards of pressed words came from the Note, whose caret Esc goes back to, wherever a
-              // step through the run left the focus.
-              if (how === "escape" && run && !enteredBySpace.current) editor.view.focus();
+              // Cards of pressed words came from the Note, whose caret Esc goes back to, even if
+              // clicking the card or stepping through a run moved focus off the editor (#4155, #4166).
+              if (how === "escape" && openedFromWords.current && !enteredBySpace.current) {
+                editor.view.focus();
+              }
               dismiss();
             }}
             initialFocus={cardEntry}

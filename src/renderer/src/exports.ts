@@ -17,14 +17,13 @@ import {
 import {
   type CitedCount,
   DEFAULT_CITATION_PLACE,
-  optionsFor,
   withCitationPlace,
   withMarking,
 } from "../../shared/exportOptions";
 import type { MessageKey } from "../../shared/i18n";
 import { core, files } from "./core";
 import { describeError, errorMessage } from "./errors";
-import { rewrittenLine } from "./exportChecks";
+import * as exportChecks from "./exportChecks";
 import { ownMindsOf } from "./home";
 import { translateNow } from "./i18n";
 import { folderName } from "./linkedFolders";
@@ -218,8 +217,8 @@ function changed(
  * opens them from what the file itself says, with no work done until one is picked.
  */
 /** Whether Change has a choice to open for `format`: only Word and PDF place Citations and mark AI text. */
-export const canChangeExport = (format: ExportKind): format is "docx" | "pdf" =>
-  format === "docx" || format === "pdf";
+export const canChangeExport = (format: ExportKind, mindId?: string): format is "docx" | "pdf" =>
+  !exportChecks.isCheckedWordExport(mindId) && (format === "docx" || format === "pdf");
 
 export function changeExportChoices(mindId: string): void {
   const { result } = useExports.getState();
@@ -269,19 +268,6 @@ export async function answerMarkAiText(
   );
 }
 
-/**
- * What a Word export of this Note asks for: its own comments choice when it made one (#328),
- * so a rewrite can't leave the comments it had in the file out.
- */
-function wordOptions(mindId: string, preferences = exportPreferences()): ExportMindOptions {
-  const mine =
-    preferences.docx.myCommentsFile === mindId ? preferences.docx.includeMyComments : undefined;
-  return {
-    ...optionsFor("docx", preferences),
-    ...(mine !== undefined && { includeMyComments: mine }),
-  };
-}
-
 /** A refusal Undo can try again once the file is back or free; any other never can (#110). */
 const RETRIED_UNDO: readonly MessageKey[] = [
   "error.export.rewrite.gone",
@@ -301,7 +287,8 @@ export async function answerCheckComments(mindId: string, answer: boolean): Prom
   const previous: ExportResult = { ...result, changing: undefined };
   // The core keeps the choice once the file holds it; a file the User changed gets one beside it.
   const write = async () => {
-    const saved = await core.rewriteMindExport(mindId, wordOptions(mindId), result.path, answer);
+    const opts = exportChecks.wordOptionsFor(mindId, exportPreferences());
+    const saved = await core.rewriteMindExport(mindId, opts, result.path, answer);
     useExports.setState({ result: savedResult(mindId, "docx", saved) });
     return saved.status === "saved" ? saved : null;
   };
@@ -311,7 +298,7 @@ export async function answerCheckComments(mindId: string, answer: boolean): Prom
     let written = first;
     useUndo.getState().push({
       said: (t) =>
-        rewrittenLine(
+        exportChecks.rewrittenLine(
           t,
           answer,
           written.sentenceChecks.comments,
@@ -361,7 +348,8 @@ export async function includeMyComments(mindId: string): Promise<void> {
   if (result?.mindId !== mindId || result.state !== "saved" || result.format !== "docx") return;
   if (result.myCommentsShown || result.myComments === 0) return;
   const previous: ExportResult = { ...result, changing: undefined };
-  const options: ExportMindOptions = { ...wordOptions(mindId), includeMyComments: true };
+  const base = exportChecks.wordOptionsFor(mindId, exportPreferences());
+  const options: ExportMindOptions = { ...base, includeMyComments: true };
   const write = async () => {
     const saved = await core.rewriteMindExport(mindId, options, result.path);
     useExports.setState({ result: savedResult(mindId, "docx", saved) });
@@ -495,15 +483,14 @@ export async function exportMind(
   mindId: string,
   format?: ExportFormat,
   first?: () => Promise<boolean>,
+  checkedWord = false,
 ): Promise<void> {
   const preferences = exportPreferences();
   const chosen = format ?? preferences.format;
-  // "Include my comments" is one Note's choice: another Note's export never takes it (#328).
-  const options: ExportMindOptions =
-    chosen === "docx" ? wordOptions(mindId, preferences) : optionsFor(chosen, preferences);
+  exportChecks.markCheckedWordExport(mindId, checkedWord);
+  const options = exportChecks.exportOptionsFor(mindId, chosen, preferences, checkedWord);
   const settle = begin(mindId, chosen);
-  // The Share sheet saves a web page without making it the format Export options offers (#1258).
-  if (chosen !== preferences.format && chosen !== "share-page") {
+  if (exportChecks.savesExportFormat(mindId, chosen, preferences.format, checkedWord)) {
     void useAppStore
       .getState()
       .updateSettings({ user: { exportOptions: { ...preferences, format: chosen } } });
@@ -652,7 +639,8 @@ export function exportAgain(
     return exportComparisonCsv(mindId, result.tableId ?? "", undefined, first);
   if (kind === COMPARISON_EXCEL) return exportComparison(mindId, result.tableId ?? "", first);
   if (kind === FIGURE_SCHEDULE_EXCEL) return exportFigureSchedule(mindId, first);
-  if (!isCheckRecord(kind)) return exportMind(mindId, kind, first);
+  if (!isCheckRecord(kind))
+    return exportMind(mindId, kind, first, exportChecks.isCheckedWordExport(mindId));
   return exportCheckRecord(mindId, first);
 }
 

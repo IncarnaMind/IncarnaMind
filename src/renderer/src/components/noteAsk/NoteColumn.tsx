@@ -791,6 +791,7 @@ function Turn({
           conversationId={conversationId}
         />
       )}
+      {state === "stopped" && !showReply && <ReadingLine reading={reading} />}
       {state === "stopped" &&
         (turn.closed.length > 0 && !trail && !hasPersistedSteps ? (
           <ol data-testid="note-column-interrupted" className="note-column-list own-closed">
@@ -822,7 +823,6 @@ function Turn({
             {t("noteAsk.stopped")}
           </p>
         ))}
-      {state === "stopped" && !showReply && <ReadingLine reading={reading} />}
       {state === "failed" &&
         turn.problem &&
         (failed ? (

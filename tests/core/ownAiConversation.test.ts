@@ -2322,6 +2322,149 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(record?.steps).not.toContain(output);
   });
 
+  // protects=when converse() throws unexpectedly, still-going steps settle as failed (never left spinning) and title-only previews are dropped, both live and reopened (#4179); fails_when=a thrown run leaves steps with going:true or omits failed marks on reopen
+  it("settles going steps as failed when a conversation run throws", async () => {
+    const base = runner(async () => ({ kind: "finished", reply: "" }));
+    // Throw synchronously from adapter.run() after emitting progress so converse() itself rejects
+    // and lands in its .catch() recovery path (live.runRecord).
+    const throwing: typeof base.adapter = {
+      ...base.adapter,
+      run(request) {
+        request.progress?.({ kind: "thinking", id: "thought-1", startedAt: 1000, text: "Working" });
+        request.progress?.({ kind: "tool", id: "call-1", name: "propose_changes" });
+        request.progress?.({
+          kind: "own",
+          id: "cmd-1",
+          action: { kind: "command", value: "python3 check.py" },
+          state: "going",
+        });
+        request.progress?.({
+          kind: "own",
+          id: "title-1",
+          action: { kind: "other", value: "Bash" },
+          state: "going",
+          preview: true,
+        });
+        throw new Error("unexpected adapter crash");
+      },
+    };
+    const { core, mindId, ended } = await written(throwing);
+    const started = await core.askInNote({ mindId, words: "Run the check" });
+    const failed = await ended();
+    expect(failed?.state).toBe("failed");
+    expect(failed?.problem).toBe("failed");
+    expect(failed?.steps).toEqual([
+      {
+        kind: "reasoning",
+        id: "thought-1",
+        text: "Working",
+        startedAt: 1000,
+        completedAt: expect.any(Number),
+      },
+      { kind: "call", id: "call-1", tool: "propose_changes", summary: "", done: false },
+      { kind: "own", action: { kind: "command", value: "python3 check.py" }, failed: true },
+    ]);
+    const [saved] = await core.noteConversation(convOf(started));
+    expect(saved?.steps).toEqual([
+      { kind: "call", tool: "propose_changes", summary: "", done: false },
+      { kind: "own", action: { kind: "command", value: "" }, failed: true },
+    ]);
+
+    // An approved ("once") running step also settles as failed if the run fails before completion.
+    const approved = runner(async (_agent, request) => {
+      const answer = await request.own?.ask(
+        {
+          step: "approved-cmd",
+          action: { kind: "command", value: "python3 run.py" },
+          suggested: [],
+        },
+        request.signal,
+      );
+      expect(answer).toBe("once");
+      return { kind: "failed", reason: "other" };
+    });
+    const env = await written(approved.adapter);
+    const ask2 = await env.core.askInNote({ mindId: env.mindId, words: "Run after approval" });
+    await expect.poll(() => env.turns.at(-1)?.questions.length ?? 0).toBe(1);
+    const qId = env.turns.at(-1)?.questions[0]?.id ?? "";
+    await env.core.answerInNote(convOf(ask2), qId, "once");
+    const failedAfterApproval = await env.ended();
+    expect(failedAfterApproval?.state).toBe("failed");
+    expect(failedAfterApproval?.steps).toEqual([
+      {
+        kind: "own",
+        action: { kind: "command", value: "python3 run.py" },
+        by: "once",
+        failed: true,
+      },
+    ]);
+  });
+
+  // protects=a dropped ACP title preview is removed instead of sitting beside IncarnaMind's own Tool step, while a completed kind-less preview settles as done (#4179); fails_when=a promoted preview lingers beside the Tool row or a completed kind-less preview stays going or disappears
+  it("drops a preview promoted to our Tool and settles a completed kind-less preview as done", async () => {
+    const afterPreview = Promise.withResolvers<void>();
+    const afterDrop = Promise.withResolvers<void>();
+    const run = runner(async (agent, request) => {
+      request.progress?.({
+        kind: "own",
+        id: "promoted-1",
+        action: { kind: "other", value: "read_mind" },
+        state: "going",
+        preview: true,
+      });
+      await afterPreview.promise;
+      request.progress?.({
+        kind: "own",
+        id: "promoted-1",
+        action: { kind: "other", value: "read_mind" },
+        state: "dropped",
+        preview: true,
+      });
+      request.progress?.({ kind: "tool", id: "promoted-1", name: "read_mind" });
+      await afterDrop.promise;
+      await agent.callTool({ name: "read_mind", arguments: { mindId: mindIdOf(request) } });
+      request.progress?.({ kind: "tool", id: "promoted-1", name: "read_mind", done: true });
+
+      request.progress?.({
+        kind: "own",
+        id: "kindless-1",
+        action: { kind: "other", value: "read" },
+        state: "going",
+        preview: true,
+      });
+      request.progress?.({
+        kind: "own",
+        id: "kindless-1",
+        action: { kind: "other", value: "read" },
+        state: "done",
+        preview: true,
+        output: "ok",
+      });
+      return { kind: "finished", reply: "Done." };
+    });
+    const { core, mindId, turns, ended } = await written(run.adapter);
+    const started = await core.askInNote({ mindId, words: "Inspect the Note" });
+    await expect
+      .poll(() => turns.at(-1)?.steps)
+      .toEqual([{ kind: "own", action: { kind: "other", value: "read_mind" }, going: true }]);
+    afterPreview.resolve();
+    await expect
+      .poll(() => turns.at(-1)?.steps)
+      .toEqual([{ kind: "call", id: "promoted-1", tool: "read_mind", summary: "", going: true }]);
+    afterDrop.resolve();
+    const landed = await ended();
+    expect(landed?.state).toBe("landed");
+    expect(landed?.steps).toEqual([
+      expect.objectContaining({ kind: "call", id: "promoted-1", tool: "read_mind", done: true }),
+      { kind: "own", action: { kind: "other", value: "read" }, output: "ok" },
+    ]);
+    const [saved] = await core.noteConversation(convOf(started));
+    expect(saved?.steps).toEqual([
+      expect.objectContaining({ kind: "call", tool: "read_mind", done: true }),
+      { kind: "own", action: { kind: "other", value: "" } },
+    ]);
+  });
+
   // protects=multi-Document read_passages calls name the Folder or Documents in live doing (never leaking unshared Folders or Documents), count every read Document in documentsFound, and never attach a single documentId/part to a multi-Document step (#3977); fails_when=doing is blank for folderId/documentIds, only the first Document is counted, or multi-Document steps claim one documentId
   it("names folderId and documentIds reads live and counts every read Document", async () => {
     const holds = holdCalls();
@@ -10839,8 +10982,8 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(citations).toEqual([expect.objectContaining({ check: "found" })]);
   });
 
-  // protects=an untitled empty Note tells the AI in the prompt that it is empty so the first write lands via propose_changes ¶0+ with zero read_mind calls, while a Note with a filled heading, a title stored apart from the body, a queued follow-up after a write, or a User heading typed right before write does not skip read_mind (#4033); fails_when=empty Notes still prompt a read first or a filled title skips the required read
-  it("tells the AI an untitled empty Note is empty, treats a filled title as content, and recovers on a heading write race (#4033)", async () => {
+  // protects=an untitled or titled empty Note tells the AI in the prompt that it is empty so the first write lands via propose_changes ¶0+ with zero read_mind calls, while a non-empty Note, a queued follow-up after a write, or User body text typed right before write still requires read_mind and version (#4033, #4161); fails_when=empty Notes still require a read first or body content skips version protection
+  it("tells the AI an empty Note is empty (untitled or titled) and recovers on a body write race (#4033, #4161)", async () => {
     const prompts: string[] = [];
     const seenTools: string[][] = [];
     let beforeWriteHook: (() => Promise<void>) | null = null;
@@ -10966,7 +11109,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(prompts[1]).toContain("Use the cursor position only if the User's request refers to it");
     expect(prompts[1]).toContain("paragraph beginning “Direct body.”");
 
-    // 3. Note holding only the heading "Q3 Review" -> NOT empty; prompt omits empty-note shortcut and keeps caret.
+    // 3. Note holding only the heading "Q3 Review" -> empty except for its title; lands ¶0+ without read_mind or version.
     const headingOnly = await core.createMind({ folderId, title: "Q3 Review" });
     const headingOnlyClient = await connectToMind(core, headingOnly.id);
     writeMind(headingOnlyClient, [heading(1, "Q3 Review"), note("")]);
@@ -10977,13 +11120,15 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       words: "Draft the summary here",
       caret: "Q3 Review",
     });
-    await ended(4);
+    const headingEnd = await ended(4);
+    expect(headingEnd).toMatchObject({ state: "landed", made: [] });
     expect(prompts[2]).toContain(`In their note “Q3 Review” (mindId: ${headingOnly.id})`);
-    expect(prompts[2]).not.toContain("This note is empty");
-    expect(prompts[2]).toContain("paragraph beginning “Q3 Review”");
-    expect(seenTools[2]).toEqual([]);
+    expect(prompts[2]).toContain(
+      "This note is empty except for its title (if writing into it, call propose_changes with ¶0+ directly — no read_mind or version needed).",
+    );
+    expect(seenTools[2]).toEqual(["propose_changes"]);
 
-    // 4. Title stored apart from the body (metadata title "Q3 Review", body blocks blank) -> NOT empty.
+    // 4. Title stored apart from the body (metadata title "Q3 Review", body blocks blank) -> empty except for its title.
     const storedTitle = await core.createMind({ folderId, title: "Q3 Review" });
     const storedTitleClient = await connectToMind(core, storedTitle.id);
     writeMind(storedTitleClient, [note("")]);
@@ -10992,18 +11137,21 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       mindId: storedTitle.id,
       words: "Draft the summary here",
     });
-    await ended(5);
+    const storedEnd = await ended(5);
+    expect(storedEnd).toMatchObject({ state: "landed", made: [] });
     expect(prompts[3]).toContain(`In their note “Q3 Review” (mindId: ${storedTitle.id})`);
-    expect(prompts[3]).not.toContain("This note is empty");
-    expect(seenTools[3]).toEqual([]);
+    expect(prompts[3]).toContain(
+      "This note is empty except for its title (if writing into it, call propose_changes with ¶0+ directly — no read_mind or version needed).",
+    );
+    expect(seenTools[3]).toEqual(["propose_changes"]);
 
-    // 5. Race: prompt says empty, User types heading "Q3 Review" before propose_changes runs -> refused, AI reads and recovers.
+    // 5. Race: prompt says empty, User types body text before propose_changes runs -> refused, AI reads and recovers.
     const raced = await core.createMind({ folderId });
     const racedClient = await connectToMind(core, raced.id);
     writeMind(racedClient, [note("")]);
     await racedClient.settled();
     beforeWriteHook = async () => {
-      writeMind(racedClient, [heading(1, "Q3 Review"), note("")]);
+      writeMind(racedClient, [note("User started writing first.")]);
       await racedClient.settled();
     };
     await core.askInNote({ mindId: raced.id, words: "Write race test" });
@@ -11015,6 +11163,173 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       "read_mind",
       "propose_changes:with-version",
     ]);
+  });
+
+  // protects=a folder-summary run into a titled empty Note lands its versionless first propose_changes write on the first try (1 write, 0 read_mind calls), while a Note with content still refuses missing or stale versions and an untitled empty Note behaves as before (#4161); fails_when=a titled empty Note refuses the versionless first write so the summary is sent twice, or a Note with content accepts a missing/stale version
+  it("lands a folder-summary first write without version on a titled or untitled empty Note while keeping version protection on non-empty Notes (#4161)", async () => {
+    const writesByTurn: number[] = [];
+    const readsByTurn: number[] = [];
+    const staleRefused: boolean[] = [];
+    const run = runner(async (agent, req) => {
+      const targetId = mindIdOf(req);
+      const folderMatch = req.prompt.match(/folderId: ([^)]+)\)/);
+      const folderId = folderMatch?.[1] ?? "";
+      let writes = 0;
+      let reads = 0;
+
+      const part = structured<{
+        documents?: { document: string; text?: string }[];
+      }>(
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { folderId, part: 1, cited: true },
+        }),
+      );
+      const handles = (part.documents ?? [])
+        .map((doc) => doc.text?.match(/\[(?:cite)?:[^\]]+\]/)?.[0] ?? "")
+        .filter((handle) => handle !== "");
+      expect(handles.length).toBeGreaterThanOrEqual(2);
+      const summary = `Interview 1 noted ferry delays ${handles[0]} Interview 2 noted dock repairs ${handles[1]}`;
+
+      if (req.prompt.includes("stale version check")) {
+        const stale = (await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: targetId,
+            version: "stale-version",
+            changes: [{ paragraph: "¶end+", text: summary }],
+          },
+        })) as { isError?: boolean };
+        staleRefused.push(stale.isError === true);
+      }
+
+      writes += 1;
+      const first = (await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: targetId,
+          changes: [{ paragraph: "¶0+", text: summary }],
+        },
+      })) as { isError?: boolean; structuredContent?: { status?: string } };
+
+      if (first.isError) {
+        reads += 1;
+        const read = structured<{ version: string }>(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId: targetId, named: true },
+          }),
+        );
+        writes += 1;
+        const retry = structured<{ status: string }>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: targetId,
+              version: read.version,
+              changes: [{ paragraph: "¶end+", text: summary }],
+            },
+          }),
+        );
+        expect(retry.status).toBe("applied");
+      } else {
+        expect(first.structuredContent?.status).toBe("applied");
+      }
+
+      writesByTurn.push(writes);
+      readsByTurn.push(reads);
+      return { kind: "finished", reply: "Wrote the folder summary." };
+    });
+
+    const { core, mindId, ended } = await written(run.adapter);
+    const folderId = (await core.listMinds()).find((mind) => mind.id === mindId)?.folderId ?? null;
+    if (!folderId) throw new Error("Expected folderId");
+
+    const sources = await createSourceFolder();
+    const interviews = await addAndProcess(core, [
+      await writeSourceFile(
+        sources,
+        "Interview 1.md",
+        "# Interview 1\n\nMorning ferry departures ran twelve minutes late in winter.\n",
+      ),
+      await writeSourceFile(
+        sources,
+        "Interview 2.md",
+        "# Interview 2\n\nSouth dock repairs closed berth two for three weeks.\n",
+      ),
+    ]);
+    for (const doc of interviews) await core.assignDocumentGroup(doc.id, folderId);
+
+    // 1. Titled empty Note (opening title heading + empty body): lands on first try (1 write, 0 reads).
+    const titled = await core.createMind({ folderId, title: "Interview summary" });
+    const titledClient = await connectToMind(core, titled.id);
+    writeMind(titledClient, [heading(1, "Interview summary"), note("")]);
+    await titledClient.settled();
+
+    await core.askInNote({ mindId: titled.id, words: "Summarise this folder's interviews." });
+    const titledEnd = await ended(1);
+    expect(titledEnd).toMatchObject({ state: "landed" });
+    await core.applyAskedChanges({
+      answerId: titledEnd?.turnId ?? "",
+      mindId: titled.id,
+      requests: (titledEnd?.applied ?? []).map((each) => each.request),
+    });
+    await titledClient.settled();
+    expect(writesByTurn[0]).toBe(1);
+    expect(readsByTurn[0]).toBe(0);
+    const titledLines = readMind(titledClient)
+      .textBetween(0, readMind(titledClient).content.size, "\n")
+      .split("\n")
+      .filter((line) => line.trim() !== "");
+    expect(titledLines[0]).toBe("Interview summary");
+    expect(titledLines[1]).toContain("Interview 1 noted ferry delays");
+
+    // 2. Titled empty Note with metadata title only (blank body blocks): also lands on first try.
+    const storedTitled = await core.createMind({ folderId, title: "Stored summary title" });
+    const storedClient = await connectToMind(core, storedTitled.id);
+    writeMind(storedClient, [note("")]);
+    await storedClient.settled();
+
+    await core.askInNote({ mindId: storedTitled.id, words: "Summarise this folder's interviews." });
+    const storedEnd = await ended(2);
+    expect(storedEnd).toMatchObject({ state: "landed" });
+    expect(writesByTurn[1]).toBe(1);
+    expect(readsByTurn[1]).toBe(0);
+
+    // 3. Note with content: refuses both stale version and missing version, requiring read_mind + version (2 writes, 1 read).
+    const withContent = await core.createMind({ folderId, title: "Existing notes" });
+    const contentClient = await connectToMind(core, withContent.id);
+    writeMind(contentClient, [heading(1, "Existing notes"), note("Keep this existing paragraph.")]);
+    await contentClient.settled();
+
+    await core.askInNote({
+      mindId: withContent.id,
+      words: "Summarise this folder's interviews (stale version check).",
+    });
+    const contentEnd = await ended(3);
+    expect(contentEnd).toMatchObject({ state: "landed" });
+    await core.applyAskedChanges({
+      answerId: contentEnd?.turnId ?? "",
+      mindId: withContent.id,
+      requests: (contentEnd?.applied ?? []).map((each) => each.request),
+    });
+    await contentClient.settled();
+    expect(staleRefused).toEqual([true]);
+    expect(writesByTurn[2]).toBe(2);
+    expect(readsByTurn[2]).toBe(1);
+    expect(readMind(contentClient).textContent).toContain("Keep this existing paragraph.");
+
+    // 4. Untitled empty Note: behaves the same as before (1 write, 0 reads).
+    const untitled = await core.createMind({ folderId });
+    const untitledClient = await connectToMind(core, untitled.id);
+    writeMind(untitledClient, [heading(1, ""), note("")]);
+    await untitledClient.settled();
+
+    await core.askInNote({ mindId: untitled.id, words: "Summarise this folder's interviews." });
+    const untitledEnd = await ended(4);
+    expect(untitledEnd).toMatchObject({ state: "landed" });
+    expect(writesByTurn[3]).toBe(1);
+    expect(readsByTurn[3]).toBe(0);
   });
 
   // protects=a Note-input translation request on an AI-written (own) Note where the User added >50% User text still sets requested:"edit" and instruction so translationRequested exempts it from holding, while a non-translation >50% rewrite holds (#3839); fails_when=translation on an own Note with User text holds with waiting
@@ -11901,7 +12216,8 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
 
   // protects=upgrading a migration-177 database never matches proposals by connection, time, or order: two single-turn conversations on the same AI connection touching the same other Note each show name and Open with no count (whether pending, accepted, or rejected), and a multi-turn v177 conversation shows no derived other-Note card at all; fails_when=two conversations cross-claim proposals and show wrong waiting counts, accepted v177 proposals lose their card on restart, or a multi-turn v177 conversation guesses a turn
   it("upgrades a migration-177 database without cross-claiming proposals, losing accepted cards, or guessing turns", async () => {
-    const { migrations, migrate } = await import("../../src/core/storage/migrations");
+    const { migrations } = await import("../../src/core/storage/migrations");
+    const { migrate } = await import("../../src/core/storage/migrate");
     const { ensureWorkspace } = await import("../../src/core/workspace");
     const { AGENT_FLOW_SENDS, HOSTED_FLOW_SENDS } = await import("../../src/core/agents");
     const { recordProposalRequest, decideProposals } = await import("../../src/shared/proposals");
@@ -12271,7 +12587,8 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
 
   // protects=a database written by main's pre-#3731 schema (migration 167, one conversation per Note) upgrades cleanly with zero data loss: deleted turns stay scrubbed, untitled Notes use auto_title, #3765 new_after/anew boundaries split into separate conversations, every pre-upgrade conversation appears in History with its Note, latestNoteConversation finds it, and continuing across another Note resumes the session (#3731); fails_when=deleted turns regain Note titles, new_after turns stay merged, untitled Notes get empty titles, or continuing across another Note fails
   it("upgrades a pre-#3731 per-Note database with zero data loss and splits new_after conversations", async () => {
-    const { migrations, migrate } = await import("../../src/core/storage/migrations");
+    const { migrations } = await import("../../src/core/storage/migrations");
+    const { migrate } = await import("../../src/core/storage/migrate");
     const { ensureWorkspace } = await import("../../src/core/workspace");
     const { AGENT_FLOW_SENDS, HOSTED_FLOW_SENDS } = await import("../../src/core/agents");
     const dataDir = await createTempDataFolder();
@@ -12523,7 +12840,8 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
   // protects=migration 170 gives every split legacy segment a new id with anew=1, purges the shared legacy folder once at start-up (retrying on failure and never repeating once done), keeps unsplit legacy conversations on their original id and session, and isolates per-folder deletion on disk in both deletion orders (#3731); fails_when=the shared legacy folder stays on disk, the one-time purge repeats or skips retries, an unsplit conversation loses its id, or deleting one split entry removes the other's folder
   it("purges the shared legacy folder once on split, retries on failure, and isolates split deletion on disk in both orders", async () => {
     const { existsSync, mkdirSync, rmSync, writeFileSync } = await import("node:fs");
-    const { migrations, migrate } = await import("../../src/core/storage/migrations");
+    const { migrations } = await import("../../src/core/storage/migrations");
+    const { migrate } = await import("../../src/core/storage/migrate");
     const { ensureWorkspace } = await import("../../src/core/workspace");
     const { AGENT_FLOW_SENDS, HOSTED_FLOW_SENDS } = await import("../../src/core/agents");
 

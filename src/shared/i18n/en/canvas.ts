@@ -1,4 +1,7 @@
 export const messages = {
+  "canvas.written": "Written by {agent}.",
+  "canvas.check.charts": "Figures inside its charts aren’t checked yet.",
+  "canvas.check.unread": "This page didn’t give its text. Show it again, then check it.",
   "canvas.cite.label": "Citation {n}: {document}, {location}",
   "canvas.cite.notFound": "citation not found",
   "canvas.deleted": "This Canvas was deleted.",

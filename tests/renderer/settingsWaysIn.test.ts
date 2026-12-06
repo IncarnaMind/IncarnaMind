@@ -166,6 +166,8 @@ describe("every place that opens Settings › AI with no spot named", () => {
       "editor/CheckNotReady.tsx",
       // A refused key: the page then opens that provider's own page.
       "keyRefusals.ts",
+      // A file's, a Canvas's or a reply's Check with no connected AI reachable: Settings › AI (#4170).
+      "viewer/ItemCheckButton.tsx",
     ]);
   });
 

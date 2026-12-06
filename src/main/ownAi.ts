@@ -1869,10 +1869,12 @@ export function createOwnAi({
       const signal = AbortSignal.any([request.signal, worked.signal, compactionOver.signal]);
       const kept = keptBytes(maxRunBytes);
       let shorten = (text: string) => text;
-      const publish =
+      const progress =
         request.progress &&
-        withShortenedToolPaths(request.progress, (text) => shorten(text), kept.max);
-      const progress = publish && told(kept, publish);
+        told(
+          kept,
+          withShortenedToolPaths(request.progress, (text) => shorten(text), kept.max),
+        );
       const useWarmClaude =
         request.leaseKey !== undefined && conversation !== undefined && request.own !== undefined;
       const scratch = useWarmClaude ? null : await mkdtemp(join(tmpdir(), "incarnamind-check-"));
@@ -2403,7 +2405,7 @@ export function createOwnAi({
                     typeof block.id === "string"
                   ) {
                     const name = String(block.name ?? "");
-                    publish?.({
+                    progress?.({
                       kind: "own",
                       id: block.id,
                       action: { kind: "other", value: name },
@@ -2496,7 +2498,7 @@ export function createOwnAi({
                 if (ours(part.name) && typeof part.id === "string" && part.id !== "") {
                   const name = String(part.name).slice(`mcp__${SERVER}__`.length);
                   if (!ourTools.has(part.id)) {
-                    publish?.({ kind: "tool", name, id: part.id, input: object(part.input) });
+                    progress?.({ kind: "tool", name, id: part.id, input: object(part.input) });
                   }
                   ourTools.set(part.id, name);
                 }

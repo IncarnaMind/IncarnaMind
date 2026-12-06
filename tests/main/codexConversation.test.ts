@@ -786,17 +786,17 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     expect(await over.ended).toEqual({ kind: "failed", reason: "too-much" });
   }, 20_000);
 
-  // protects=what only says Codex is working, and what is read and let go (thinking as it comes, a command's output, a call's result with a picture, the turn's notices), never counts towards what a request may keep, however much of it comes, while words it keeps past the cap stop it with its own reason (#3955); fails_when=a long honest Codex run is cut off as "stopped before it finished", or a runaway goes on
+  // protects=what only says Codex is working, and what is read and let go (streaming deltas replaced by the final text, command output past its clip, a call's result with a picture, the turn's notices), never counts towards what a request may keep, however much of it comes, while kept steps and words past the cap stop it with its own reason (#3955, #4179); fails_when=a long honest Codex run is cut off as "stopped before it finished", or a runaway goes on
   it("counts only what it keeps of a request towards the cap", async () => {
-    // Some 2 MB of progress and results let go, and four commands' starts, under 2 kB, kept.
+    // Some 2 MB of progress and results on the wire; ~435 kB kept after clipping and replacement.
     await mode("conv-progress-bytes");
-    expect(await converse({ maxRunBytes: 16_000 }).ended).toEqual({
+    expect(await converse({ maxRunBytes: 500_000 }).ended).toEqual({
       kind: "finished",
       reply: "Read them all.",
     });
 
     await mode("conv-kept-bytes");
-    expect(await converse({ maxRunBytes: 16_000 }).ended).toEqual({
+    expect(await converse({ maxRunBytes: 500_000 }).ended).toEqual({
       kind: "failed",
       reason: "too-much",
     });
@@ -1520,6 +1520,77 @@ rl.on("line", (line) => {
           step.action.value === "read_file",
       ),
     ).toBe(true);
+
+    // Empty aggregatedOutput ("") falls back to streamed command output or error.message rather than hiding output as missing (#4179).
+    const emptyAggregatedSteps = await runScriptedCodex([
+      {
+        method: "item/started",
+        params: {
+          item: {
+            type: "commandExecution",
+            id: "cmd-streamed",
+            command: "echo streamed",
+          },
+        },
+      },
+      {
+        method: "item/commandExecution/outputDelta",
+        params: { itemId: "cmd-streamed", delta: "streamed line\n" },
+      },
+      {
+        method: "item/completed",
+        params: {
+          item: {
+            type: "commandExecution",
+            id: "cmd-streamed",
+            command: "echo streamed",
+            status: "completed",
+            exitCode: 0,
+            aggregatedOutput: "",
+          },
+        },
+      },
+      {
+        method: "item/started",
+        params: {
+          item: {
+            type: "commandExecution",
+            id: "cmd-err",
+            command: "false",
+          },
+        },
+      },
+      {
+        method: "item/completed",
+        params: {
+          item: {
+            type: "commandExecution",
+            id: "cmd-err",
+            command: "false",
+            status: "failed",
+            exitCode: 1,
+            aggregatedOutput: "",
+            error: { message: "command failed" },
+          },
+        },
+      },
+    ]);
+    expect(emptyAggregatedSteps).toContainEqual(
+      expect.objectContaining({
+        kind: "own",
+        id: "cmd-streamed",
+        state: "done",
+        output: "streamed line\n",
+      }),
+    );
+    expect(emptyAggregatedSteps).toContainEqual(
+      expect.objectContaining({
+        kind: "own",
+        id: "cmd-err",
+        state: "failed",
+        output: "command failed",
+      }),
+    );
 
     const sameMcpUnnamedSteps = await runScriptedCodex([
       {

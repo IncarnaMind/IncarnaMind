@@ -42,18 +42,20 @@ export function createCodexStepPreviews(progress: ((step: OwnAiProgress) => void
       if (id !== "") commandOutputs.set(id, toolOutput((commandOutputs.get(id) ?? "") + delta));
     },
     takeOutput(id: string, item: Record<string, unknown>) {
-      const output = toolOutput(
-        item.aggregatedOutput ??
-          object(item.error).message ??
-          object(item.result).content ??
-          item.contentItems ??
-          commandOutputs.get(id) ??
-          (Array.isArray(item.changes)
-            ? item.changes.map((change) => ({ text: object(change).diff }))
-            : undefined),
-      );
+      const streamed = commandOutputs.get(id);
       commandOutputs.delete(id);
-      return output;
+      return (
+        toolOutput(item.aggregatedOutput) ||
+        toolOutput(object(item.error).message) ||
+        toolOutput(object(item.result).content) ||
+        toolOutput(item.contentItems) ||
+        toolOutput(streamed) ||
+        toolOutput(
+          Array.isArray(item.changes)
+            ? item.changes.map((change) => ({ text: object(change).diff }))
+            : undefined,
+        )
+      );
     },
     reset() {
       finishThinking();

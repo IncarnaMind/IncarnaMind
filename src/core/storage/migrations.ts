@@ -1,8 +1,21 @@
-import type { Database } from "./database";
-import { type Migration, runMigrations } from "./migrateRunner";
 import { versionMigrations } from "./versionMigrations";
 
-export type { Migration };
+/**
+ * Schema migrations. The `schema_migrations` table records each one applied, so
+ * a migration with a lower number that lands after a higher one (tickets built
+ * in parallel reserve numbers up front) still runs. Never edit a migration that
+ * has shipped; add a new one.
+ *
+ * Sync-ready rules (ADR-0003), for every table:
+ * - `id` is a random UUID generated on the device;
+ * - `created_at` and `updated_at` are ISO 8601 UTC timestamps;
+ * - `deleted_at` marks a soft delete, and queries ignore rows where it is set.
+ */
+export interface Migration {
+  version: number;
+  description: string;
+  sql: string;
+}
 
 /** A random UUID v4, made in SQL, for rows a migration adds. */
 const UUID_V4_SQL = `lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4'
@@ -3892,13 +3905,27 @@ export const migrations: readonly Migration[] = [
       ALTER TABLE agent_activity ADD COLUMN write_problem TEXT;
     `,
   },
+  {
+    version: 186,
+    description: "Keep a file's or a Canvas's check with it and its version, not in a Note (#4170)",
+    sql: `
+      -- One check a version of a Document or a Canvas: a Yjs document holding its lines with their
+      -- check marks and the check's settings, as a Note's holds them. A version checked before
+      -- this kept its results in a Note of its own, which stays where it is. A Document's version
+      -- is its content hash, a Canvas's its version number.
+      CREATE TABLE file_checks (
+        id TEXT PRIMARY KEY NOT NULL,
+        item_kind TEXT NOT NULL CHECK (item_kind IN ('document', 'canvas')),
+        item_id TEXT NOT NULL,
+        version TEXT NOT NULL,
+        doc BLOB NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT
+      ) STRICT;
+      CREATE UNIQUE INDEX file_checks_version
+        ON file_checks (item_kind, item_id, version) WHERE deleted_at IS NULL;
+    `,
+  },
   ...versionMigrations,
 ];
-
-export function migrate(
-  db: Database,
-  list: readonly Migration[] = migrations,
-  ran?: (version: number) => void,
-): void {
-  runMigrations(db, list, ran);
-}
