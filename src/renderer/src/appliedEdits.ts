@@ -81,6 +81,7 @@ import {
 } from "./editor/editorUndo";
 import { historyEditor, keptHistory, onHistoryEnd, onHistoryShown } from "./editor/keptHistories";
 import { noteExtensions } from "./editor/noteSchema";
+import { forNote } from "./editor/noteUndoOwners";
 import {
   drawApplying,
   editorDoc,
@@ -1099,22 +1100,20 @@ function offerCoreUndo(edit: Applying, followed: FollowedSteps, facts: ChangeCou
       state === "gone" ||
       (state === "done" && !followed.onTop()) ||
       (state === "undone" && followed.canRedo && !followed.canRedo())
-    ) {
+    )
       forget();
-    }
   });
   const stopGlobal = useUndo.subscribe((state) => {
     if (
       !state.done.includes(change) &&
       !state.undone.includes(change) &&
       state.running?.change !== change
-    ) {
+    )
       forget();
-    }
   });
   const stopGone = onceGone(edit, forget);
   coreUndoRegistrations.set(followed, { change, forget });
-  useUndo.getState().push(change);
+  useUndo.getState().push(forNote(edit.mindId, change));
   sight.recheck();
 }
 
