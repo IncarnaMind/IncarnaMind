@@ -12,6 +12,8 @@ export const messages = {
     "本页还有 1 条结果放不下：请把 from 设为 {from} 再次调用 search，或缩小搜索范围、调用 read_passages 读取文档。",
   "agents.search.left.other":
     "本页还有 {count} 条结果放不下：请把 from 设为 {from} 再次调用 search，或缩小搜索范围、调用 read_passages 读取文档。",
+  "agents.search.otherLanguages":
+    "搜索范围内的文档包含 {languages}。搜索最适合使用文档本身的语言，请改用对应语言再搜一次。",
   "agents.search.pastEnd": "第 {page} 页已超出搜索结果的最后一页（第 {last} 页）。",
   "agents.search.phraseInPart":
     "第 {phrase} 个短语只搜索了前 {sentences} 句：一次调用最多搜索 {sentences} 句。请在另一次调用中搜索其余的句子。",

@@ -108,6 +108,7 @@ import {
 import { isHeifPicture } from "./formats/images";
 import { isPackageKind, packageSizeError } from "./formats/zip";
 import { keywordText } from "./keywords";
+import { createLanguageScanner } from "./languageScan";
 import { createLibrary, type LibraryHooks } from "./library";
 import { joinCjkLineWraps, onlyCjkLineWrapChange } from "./lineWrap";
 import { notReadLineOfPages, notReadLineOfParts, withNoText } from "./notRead";
@@ -171,7 +172,7 @@ import {
 } from "./searchTool";
 import { isSource, nonSourceIds as nonSourceIdsOf } from "./sources";
 import { createTextCopies, type FillTurn } from "./textCopies";
-import { detectLanguage, languageList, type TextLanguage } from "./textLanguage";
+import type { TextLanguage } from "./textLanguage";
 import { findUnreadDocuments } from "./unread";
 import { unreadMessage } from "./unreadMessage";
 import { createVectorIndex } from "./vectors";
@@ -183,9 +184,6 @@ import { currentLookHash, lookName, showsPicture, webPageInfo } from "./web/stor
 const DEFAULT_SEARCH_LIMIT = 20;
 const MAX_SEARCH_LIMIT = 200;
 
-/** A Document's language is told from the start of its first few Passages: a few thousand characters. */
-const LANGUAGE_SAMPLE_PASSAGES = 4;
-const LANGUAGE_SAMPLE_CHARACTERS = 1000;
 export const MAX_NAME_LENGTH = MAX_DOCUMENT_NAME_LENGTH;
 const SEARCH_MODES: readonly SearchMode[] = ["hybrid", "keyword", "vector"];
 
@@ -2832,24 +2830,7 @@ export function createDocuments(options: DocumentsOptions) {
     };
   }
 
-  /** Each Document's language, by its version: told once from its first Passages (see ./textLanguage). */
-  const languages = new Map<string, { contentHash: string; language: TextLanguage | null }>();
-
-  function documentLanguage(id: string, contentHash: string): TextLanguage | null {
-    const known = languages.get(id);
-    if (known?.contentHash === contentHash) return known.language;
-    const sample = db
-      .all<{ text: string }>(
-        `SELECT substr(text, 1, ?) AS text FROM passages
-         WHERE document_id = ? AND deleted_at IS NULL ORDER BY position LIMIT ?`,
-        [BigInt(LANGUAGE_SAMPLE_CHARACTERS), id, BigInt(LANGUAGE_SAMPLE_PASSAGES)],
-      )
-      .map((row) => row.text)
-      .join("\n");
-    const language = detectLanguage(sample);
-    languages.set(id, { contentHash, language });
-    return language;
-  }
+  const languageScanner = createLanguageScanner(db);
 
   function searchableCount(documentIds?: readonly string[]): number {
     const { where, params } = searchable(documentIds);
@@ -3291,12 +3272,7 @@ export function createDocuments(options: DocumentsOptions) {
         `SELECT d.id, d.content_hash FROM documents d WHERE ${where}`,
         params,
       );
-      if (!documentIds) {
-        // Every searchable Document is here: forget the others.
-        const live = new Set(rows.map((row) => row.id));
-        for (const id of languages.keys()) if (!live.has(id)) languages.delete(id);
-      }
-      return languageList(rows.map((row) => documentLanguage(row.id, row.content_hash)));
+      return languageScanner.searchableLanguages(rows, !documentIds);
     },
 
     /**

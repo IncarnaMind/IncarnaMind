@@ -10,6 +10,8 @@ export const messages = {
     "1 more result on this page didn’t fit: call search with from {from}, or narrow the query / read the Document with read_passages.",
   "agents.search.left.other":
     "{count} more results on this page didn’t fit: call search with from {from}, or narrow the query / read the Document with read_passages.",
+  "agents.search.otherLanguages":
+    "Documents in scope are in {languages}. Search matches best in a Document’s own language — search again translated into their language.",
   "agents.search.pastEnd": "Page {page} is past the last page of results, page {last}.",
   "agents.search.phraseInPart":
     "Only the first {sentences} sentences of phrase {phrase} were searched: one call searches {sentences} sentences in all. Search the rest of it in another call.",

@@ -7645,6 +7645,7 @@ export function createCore(adapters: CoreAdapters): Core {
       },
       unreadPartial: (documentIds) => documents.unreadPartial(documentIds),
       withoutPassages: (documentIds) => documents.withoutPassages(documentIds),
+      searchableLanguages: (documentIds) => documents.searchableLanguages(documentIds),
       liveDocuments: () => documents.names(),
       mindBlocks: checkTargets.peek,
       editMind: (mindId, change) => content.edit(mindId, change),

@@ -331,6 +331,7 @@ import {
   safeSlice,
   sizesAdded,
 } from "./resultBound";
+import { scopeLanguageHint } from "./searchLanguages";
 import {
   addCoveredRange,
   buildSheetFramingPlan,
@@ -419,6 +420,8 @@ export interface AgentSearchResult {
   matched?: { passages: number; documents: number };
   /** The words of the search that no Document searched holds (#3989). */
   unmatched?: string[];
+  /** Languages of the Documents searched when scope includes another language than the query's (#3989). */
+  languages?: string;
   /** In plain words: nothing to search, or a page past the last one (#3989). */
   note?: string;
   /** Present when the User has more than the agent reaches (`holdsMore`): one line, naming nothing. */
@@ -1777,6 +1780,8 @@ export interface AgentAccessDeps {
   withoutPassages?(
     documentIds: readonly string[],
   ): { id: string; name: string; status: DocumentStatus }[];
+  /** The languages of these searchable Documents, most common first (#3989). */
+  searchableLanguages?(documentIds?: readonly string[]): { language: string; documents: number }[];
   /** The live Documents' names: what a Citation is shown with, when its Document was renamed since. */
   liveDocuments(): readonly LiveDocument[];
   /** Reads a Mind's Blocks, leaving it unloaded if it was. */
@@ -10819,20 +10824,18 @@ export function createAgentAccess(
         const unread = unreadOf(searchedNow);
         const unreadSaid = unreadLine(unread, searchedNow.length);
         const hasMorePages = searched.results > start + SEARCH_PAGE_SIZE;
-        const past =
-          start === 0 || start < searched.results
-            ? null
-            : input?.from !== undefined
-              ? t(
-                  searched.results === 1
-                    ? "agents.search.fromPastEnd.one"
-                    : "agents.search.fromPastEnd.other",
-                  { from: start, count: searched.results },
-                )
-              : t("agents.search.pastEnd", {
-                  page,
-                  last: Math.max(1, Math.ceil(searched.results / SEARCH_PAGE_SIZE)),
-                });
+        const { languages: scopeLanguages, note } = scopeLanguageHint({
+          query: words,
+          scopeLanguages: deps.searchableLanguages?.(searchedNow) ?? [],
+          matchedDocuments: searched.matchedDocuments,
+          unmatchedCount: searched.unmatched.length,
+          start,
+          results: searched.results,
+          page,
+          pageSize: SEARCH_PAGE_SIZE,
+          from: input?.from,
+          t,
+        });
         const buildSearch = (
           kept: AgentPassage[],
           keptResults: number,
@@ -10844,13 +10847,14 @@ export function createAgentAccess(
               ? start + keptResults
               : undefined;
           return {
+            ...(note !== null && { note }),
             passages: kept,
             page,
             more: hasMorePages || omitted > 0,
             ...(nextFrom !== undefined && { nextFrom }),
             matched: { passages: searched.matchedPassages, documents: searched.matchedDocuments },
             ...(searched.unmatched.length > 0 && { unmatched: searched.unmatched }),
-            ...(past !== null && { note: past }),
+            ...(scopeLanguages !== undefined && { languages: scopeLanguages }),
             ...(line !== null && { notShared: line }),
             ...(partial !== null && { notRead: partial }),
             ...(unreadSaid !== null && { unread: unreadSaid }),
