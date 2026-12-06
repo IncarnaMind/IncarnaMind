@@ -409,7 +409,7 @@ export const FLOWS: readonly Flow[] = [
   },
   {
     id: "verify-document",
-    label: "Verify a short document someone else wrote: read it, find its claims, check them",
+    label: "Check a short document someone else wrote: read it, find its claims, check them",
     async run({ core, language }) {
       const folder = await mkdtemp(join(tmpdir(), "incarnamind-speed-verify-"));
       const path = join(folder, `${inLanguage(language, BRIEFING)} ${randomUUID().slice(0, 8)}.md`);
@@ -417,23 +417,17 @@ export const FLOWS: readonly Flow[] = [
       let documentId: string | null = null;
       try {
         return await timed(core, null, async () => {
-          const verified = await core.verifyDocument({ path });
-          if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
-          documentId = verified.documentId;
-          const mindId = verified.mind.id;
-          const found = await core.findClaims({
-            requestId: randomUUID(),
-            mindId,
+          const { documents } = await core.addDocuments([path]);
+          const added = documents[0];
+          if (!added) throw new Error("Not added.");
+          documentId = added.id;
+          const start = await core.checkItem({
+            item: { kind: "file", documentId: added.id },
             allDocuments: true,
           });
-          if (found.kind !== "found") throw new Error(`No claims found: ${JSON.stringify(found)}`);
-          const checked = await core.verifyClaims({
-            requestId: randomUUID(),
-            mindId,
-            allDocuments: true,
-          });
-          if (checked.kind !== "checked" || checked.checked === 0) {
-            throw new Error(`No claim was checked: ${JSON.stringify(checked)}`);
+          const result = start.kind === "app" ? start.result : null;
+          if (result?.kind !== "checked" || result.checked === 0) {
+            throw new Error(`No claim was checked: ${JSON.stringify(start)}`);
           }
         });
       } finally {

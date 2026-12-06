@@ -5,18 +5,15 @@ import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { buildPdf } from "../tests/helpers/pdf";
 import { plainDeck } from "../tests/helpers/pptx";
-import { documentInAll, openAll, openHandedCheck } from "./all";
+import { documentInAll, openAll } from "./all";
 import {
   checkAssistantWrites,
-  checkCard,
   createDataFolder,
   dismissChatSetup,
   expectReadyDocuments,
-  frontMind,
-  frontMindName,
   launchApp,
   motionSettled,
-  pointAndClick,
+  openDocumentAt,
   removeDataFolder,
   setLanguage,
   setWindowSize,
@@ -27,9 +24,8 @@ import { callTool, connectCanvasAgent } from "./canvases";
 test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
 
 /*
- * A deck an agent made and handed over (#3412): each version's check is a Note of its own, and its
- * card says which agent handed it over and which version it is, how many claims kept the version
- * before's result, with a press to check every claim again, and opens the other versions. The
+ * A deck an agent made and handed over (#3412): each version's check is kept with that version of
+ * the file (#4170), no Note made, and the file's own Check says how it went. The
  * scripted model (src/main/fakeChat/) finds a claim contradicted when it shares three words with a
  * Document's line and has a number the line doesn't. Set INCARNAMIND_SCREENSHOTS to a folder to also
  * save stills there.
@@ -71,30 +67,7 @@ const RIGHT = "Harbours publish the times of high water every 12 months.";
 const SPRING = "Spring tides happen at new moon and at full moon.";
 
 for (const language of ["en", "zh-CN"] as const) {
-  const words =
-    language === "en"
-      ? {
-          name: "Checking: Harbour review",
-          firstName: "Checking version 1: Harbour review",
-          alone: "From Claude Code · version 1 of 1",
-          second: "From Claude Code · version 2 of 2",
-          first: "From Claude Code · version 1 of 2",
-          kept: "1 claim kept its result from version 1",
-          checkAll: "Check every claim again",
-          open: ["Version 1", "Version 2"],
-        }
-      : {
-          name: "核对：Harbour review",
-          firstName: "核对第 1 版：Harbour review",
-          alone: "来自 Claude Code · 第 1 版，共 1 版",
-          second: "来自 Claude Code · 第 2 版，共 2 版",
-          first: "来自 Claude Code · 第 1 版，共 2 版",
-          kept: "1 条说法沿用第 1 版的结果",
-          checkAll: "重新核对全部说法",
-          open: ["第 1 版", "第 2 版"],
-        };
-
-  test(`a deck an agent handed over twice (${language}): each version's check names the agent and its version, and opens the other`, async () => {
+  test(`a deck an agent handed over twice (${language}): each version's check is kept with the file, and its Check says how it went`, async () => {
     test.setTimeout(120_000);
     const { app, window } = await launchApp(dataDir, { home, fakeChat: true });
     await dismissChatSetup(window);
@@ -125,14 +98,27 @@ for (const language of ["en", "zh-CN"] as const) {
         { path: deck },
       );
       expect(first).toMatchObject({ version: 1, needLook: 1 });
-      // The User reads version 1's check, which opened in a tab (#3534); version 2's check then
-      // takes that tab, so the file stays one tab (#3493).
-      await openHandedCheck(window, "Harbour review");
-      await expect(frontMindName(window)).toHaveText(words.name);
-      await expect((await checkCard(window)).getByTestId("verify-handed")).toContainText(
-        words.alone,
-      );
-      await window.keyboard.press("Escape");
+      // The check is kept with the file's version, not in a Note: the deck opens as itself, and its
+      // Check says what needs a look.
+      expect(first.mindId.startsWith("file:")).toBe(true);
+      await expect
+        .poll(() =>
+          window.evaluate(async () => {
+            const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            return (await bridge.listMinds()).length;
+          }),
+        )
+        .toBe(0);
+      const documentId = await window.evaluate(async () => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        const listed = await bridge.listDocuments();
+        return listed.find((each) => each.name.startsWith("Harbour review"))?.id ?? "";
+      });
+      expect(documentId).not.toBe("");
+      await openDocumentAt(window, { documentId });
+      const check = window.getByTestId("file-check").getByTestId("note-check");
+      await expect(check).toHaveAttribute("data-state", "look");
+      await shot(window, `handed-version-1-${language}`);
       await writeFile(
         deck,
         plainDeck([{ title: "Harbour review" }, { lines: [RIGHT] }, { lines: [SPRING] }]),
@@ -144,43 +130,21 @@ for (const language of ["en", "zh-CN"] as const) {
       );
       expect(second).toMatchObject({ version: 2, needLook: 0 });
       await agent.close();
-      await expect(frontMind(window)).toHaveAttribute("data-mind-id", second.mindId);
-      await expect(window.getByTestId("mind-tab")).toHaveCount(1);
-
-      // The file is one item in All, whose Check opens its newest version's check; the first
-      // version's opens from the card.
+      // Version 2 has a check of its own; still no Note, and the file is one item in All and one tab.
+      expect(second.mindId).not.toBe(first.mindId);
+      await expect
+        .poll(() =>
+          window.evaluate(async () => {
+            const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            return (await bridge.listMinds()).length;
+          }),
+        )
+        .toBe(0);
+      await expect(window.getByTestId("document-tab")).toHaveCount(1);
+      await expect(check).not.toHaveAttribute("data-state", "look");
+      await shot(window, `handed-version-2-${language}`);
       await openAll(window);
       await expect(documentInAll(window, "Harbour review")).toHaveCount(1);
-      await openHandedCheck(window, "Harbour review");
-      await expect(frontMindName(window)).toHaveText(words.name);
-      const card = await checkCard(window);
-      const handed = card.getByTestId("verify-handed");
-      await expect(handed).toContainText(words.second);
-      // The spring tides line's slide stood as it was: it kept version 1's result.
-      await expect(handed).toContainText(words.kept);
-      await shot(window, `handed-version-2-${language}`);
-      const checkAll = handed.getByTestId("verify-handed-check-all");
-      await expect(checkAll).toHaveText(words.checkAll);
-      await pointAndClick(window, checkAll);
-      await expect(handed).not.toContainText(words.kept);
-      await expect(checkAll).toHaveCount(0);
-
-      const other = handed.getByTestId("verify-handed-version");
-      await expect(other).toHaveText([words.open[0] ?? ""]);
-      // Another version opens in this one's place, as a version history does: no tab piles up (#3493).
-      const tabs = await window.getByTestId("mind-tab").count();
-      await pointAndClick(window, other);
-      await expect(frontMindName(window)).toHaveText(words.firstName);
-      await expect(window.getByTestId("mind-tab")).toHaveCount(tabs);
-      const firstCard = await checkCard(window);
-      await expect(firstCard.getByTestId("verify-handed")).toContainText(words.first);
-      await expect(firstCard.getByTestId("verify-handed-version")).toHaveText([
-        words.open[1] ?? "",
-      ]);
-      await shot(window, `handed-version-1-${language}`);
-      await pointAndClick(window, firstCard.getByTestId("verify-handed-version"));
-      await expect(frontMindName(window)).toHaveText(words.name);
-      await expect(window.getByTestId("mind-tab")).toHaveCount(tabs);
     } finally {
       await app.close();
     }

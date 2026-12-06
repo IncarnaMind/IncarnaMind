@@ -1,6 +1,7 @@
 /**
- * A batch of a file's lines whose sort reply can't be read leaves those lines not checked without
- * losing the rest of the check (#3506).
+ * A batch of a file's lines whose sort reply can't be read is sorted once more in the same press
+ * (#4170); if it still can't be read, those lines are left not checked without losing the rest of
+ * the check (#3506).
  */
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -10,6 +11,8 @@ import { claimCheckShown } from "../../src/shared/claimChecks";
 import { buildAgentShim, connectLegacyAgent } from "../helpers/agents";
 import { checkGenerate, checkReply, isCheckRun, sentenceOf } from "../helpers/checks";
 import { sortReply } from "../helpers/claimSentences";
+import { addAndProcess } from "../helpers/documents";
+import { checkFile } from "../helpers/fileChecks";
 import {
   type Handed,
   handOver,
@@ -91,9 +94,9 @@ describe("a batch of lines the sort can't read (#3506)", () => {
 
     const first = structured<Handed>(await handOver(agent, { path, folderId: coast.id }));
     expect(first).toMatchObject({ status: "checked", supported: 1 });
-    const mindId = first.mindId ?? "";
     expect(new Set(calls.filter(isCheckRun).map(sentenceOf))).toEqual(new Set([NORTH]));
     expect(warnings.join("\n")).toMatch(/couldn't be read, twice.*I'm sorry, I can't sort these/);
+    const mindId = first.mindId ?? "";
     const marks = await shown(core, mindId);
     expect(marks.map(([text, check]) => [text, (check as { state: string }).state])).toEqual([
       [NORTH, "supported"],
@@ -102,10 +105,62 @@ describe("a batch of lines the sort can't read (#3506)", () => {
     expect(JSON.stringify(marks[1])).toContain("malformed");
 
     readable = true;
-    const again = await core.verifyClaims({ requestId: crypto.randomUUID(), mindId });
-    expect(again).toMatchObject({ kind: "checked" });
+    const documentId = (await core.handedFileOf(mindId))?.file.documentId ?? "";
+    const { start } = await checkFile(core, documentId);
+    expect(start).toMatchObject({ kind: "app", result: { kind: "checked" } });
     const later = await shown(core, mindId);
     expect(later.map(([text, check]) => [text, (check as { state: string }).state])).toEqual([
+      [NORTH, "supported"],
+      [OFFICE, "supported"],
+    ]);
+  });
+
+  // protects=one press sorts a batch again when its reply couldn't be read, as finding and checking pressed apart did before #4170, so a reply the model garbles once loses no claim; fails_when=the press leaves the batch's lines not checked after one unreadable sort
+  it("one press sorts a batch again when its first sort can't be read, and checks every line", async () => {
+    const warnings: string[] = [];
+    vi.spyOn(console, "warn").mockImplementation((...said: unknown[]) => {
+      warnings.push(said.map(String).join(" "));
+    });
+    const calls: ModelCall[] = [];
+    const { core, files } = await started(calls, {
+      model: model((call) => {
+        // Unreadable until one sort has given up on the batch.
+        const unread = !warnings.some((each) => each.includes("couldn't be read, twice"));
+        if (unread && call.prompt.includes(OFFICE)) return "I'm sorry, I can't sort these.";
+        return sortedAsPlanned(call);
+      }, calls),
+    });
+    const path = join(files, "Harbour review.pptx");
+    await writeFile(
+      path,
+      plainDeck([{ title: "Harbour review", lines: [NORTH, ...FILLERS] }, { lines: [OFFICE] }]),
+    );
+    const [deck] = await addAndProcess(core, [path]);
+    const { start, client } = await checkFile(core, deck?.id ?? "");
+
+    expect(start).toMatchObject({
+      kind: "app",
+      result: { kind: "checked", claims: 2, checked: 2 },
+    });
+    expect(warnings.filter((each) => each.includes("couldn't be read, twice"))).toHaveLength(1);
+    expect(new Set(calls.filter(isCheckRun).map(sentenceOf))).toEqual(new Set([NORTH, OFFICE]));
+    await client?.settled();
+    const versions = new Map(
+      (await core.listDocuments()).map((each) => [each.id, each.contentHash]),
+    );
+    const states = client
+      ? claimSpans(readMind(client), null).map((span) => [
+          span.sentence.text,
+          claimCheckShown(span.check, {
+            footing: "not-yet-known",
+            text: span.sentence.text,
+            versions,
+            folderId: null,
+            scope: null,
+          }).state,
+        ])
+      : [];
+    expect(states).toEqual([
       [NORTH, "supported"],
       [OFFICE, "supported"],
     ]);

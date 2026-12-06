@@ -7,11 +7,10 @@ import { type CoreBridge, NOT_IN_A_FOLDER_ID } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { translate } from "../src/shared/i18n";
 import { WorkbookBuilder } from "../tests/helpers/financeWorkbooks";
-import { openFromAllByKey, openHandedCheck } from "./all";
+import { openDocumentFromAll, openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   boxOf,
-  checkCard,
   checkNote,
   createDataFolder,
   dismissChatSetup,
@@ -19,7 +18,6 @@ import {
   frontMind,
   launchApp,
   motionSettled,
-  noteCheck,
   pointAndClick,
   removeDataFolder,
   setLanguage,
@@ -33,8 +31,8 @@ test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION
 
 /*
  * Walking the app with only the User's own AI connected and no AI model set up (#3536):
- * 1. A workbook Claude Code handed over: Home, the Note's Check button and the check card agree before
- *    Claude Code checks it (offering Check, not Find claims) and after its marks land.
+ * 1. A workbook Claude Code handed over: Home and the file's Check agree before Claude Code checks
+ *    it, one press asks Claude Code, and after its results land (#4170).
  * 2. A Note outside the Folders Claude Code reads: no top model line, its foot and check card
  *    say Claude Code can't read this note and offer Move to… and Settings › AI, ⌘J focuses Move
  *    to…, and moving it into a shared Folder brings up asking at once.
@@ -78,7 +76,7 @@ function budget(): Buffer {
 }
 
 for (const language of ["en", "zh-CN"] as const) {
-  // protects=with only the User's own AI and no model in IncarnaMind, a handed-over file's Check button and card agree with Home before its check (offering Check, not Find claims) and show the marks Claude Code left after it (#3536); fails_when=the card says its claims haven't been found or offers Find claims while Home counts sentences to check, or the card ignores the agent's marks
+  // protects=with only the User's own AI and no model in IncarnaMind, a handed-over file's Check agrees with Home before its check, one press asks Claude Code, and its card shows the results Claude Code left (#3536, #4170); fails_when=the press shows a problem instead of asking Claude Code, or the card ignores the agent's results
   test(`a workbook handed over with no model (${language}): Home, the Check button and the card agree before and after Claude Code checks it`, async () => {
     test.setTimeout(180_000);
     const t = (key: Parameters<typeof translate>[1], values?: Parameters<typeof translate>[2]) =>
@@ -124,28 +122,18 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.getByTestId("sidebar-home").click();
       const next = window.getByTestId("home-next-step");
       await expect(next).toHaveAttribute("data-step", "check");
-      const toCheck = t("health.toCheck", { count: 2 });
-      await expect(next).toContainText(toCheck);
+      await expect(next).toHaveText(t("home.next.checkFile", { mind: "Budget" }));
 
-      await openHandedCheck(window, "Budget");
-      await expect(frontMind(window)).toHaveAttribute("data-mind-id", handed.mindId);
-      const button = noteCheck(window);
+      // The check is kept with the file (#4170): the workbook opens as itself, with one Check.
+      await openDocumentFromAll(window, "Budget");
+      const button = window.getByTestId("file-check").getByTestId("note-check");
       await expect(button).toHaveAttribute("data-state", "check");
-      await expect(button.locator(".note-check-count")).toHaveText("2");
-      await expect(button).toHaveAttribute("title", t("verify.check", { count: 2 }));
-
-      const card = await checkCard(window);
-      await expect(card.getByTestId("verify-to-check")).toHaveText(toCheck);
-      await expect(card.getByTestId("verify-find")).toHaveCount(0);
-      const checkBtn = card.getByTestId("verify-check-own-ai");
-      await expect(checkBtn).toHaveText(t("mindCheck.command"));
       await shot(window, `handed-before-${language}`);
 
       // Pressing Check asks Claude Code directly instead of failing for a missing model.
-      await pointAndClick(window, checkBtn);
+      await pointAndClick(window, button);
       await expect.poll(() => urlsOpened(app)).toHaveLength(1);
-      await expect(card.getByTestId("checks-asked")).toBeVisible();
-      await expect(card.getByTestId("verify-problem")).toHaveCount(0);
+      await expect(window.getByTestId("file-check-problem")).toHaveCount(0);
 
       const given = await callTool<{
         task: string;
@@ -190,13 +178,14 @@ for (const language of ["en", "zh-CN"] as const) {
       });
       await agent.close();
 
-      const checked = await checkCard(window);
-      await expect(checked.getByTestId("verify-done")).toContainText(t("verify.needLook.one"));
-      await expect(checked.getByTestId("verify-to-check")).toHaveCount(0);
-      await expect(checked).not.toContainText(t("verify.notFound"));
-      await expect(checked.getByTestId("verify-contradicted")).toBeVisible();
       await expect(button).toHaveAttribute("data-state", "look");
-      await expect(button.locator(".note-check-words")).toHaveText(t("verify.needLook.one"));
+      await expect(button.locator(".note-check-words")).toHaveText(t("health.state.look.one"));
+      await pointAndClick(window, button);
+      const checked = window.getByTestId("file-check-card");
+      await expect(checked).toBeVisible();
+      await expect(
+        checked.getByTestId("file-check-item").and(window.locator('[data-state="contradicted"]')),
+      ).toHaveCount(1);
       await shot(window, `handed-after-${language}`);
       await window.keyboard.press("Escape");
 

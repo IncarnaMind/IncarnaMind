@@ -16,6 +16,7 @@ export function CanvasTab({ canvasId }: { canvasId: string }) {
       groupId={place?.groupId}
       bottomPaddingClass={quiet && !hiddenForOwnAi ? "pb-[68px]" : ""}
       trackDrawn
+      checks
     />
   );
 }

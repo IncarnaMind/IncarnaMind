@@ -191,3 +191,16 @@ export function unmarkQuote(root: Element): void {
     parent.normalize();
   }
 }
+
+// A footnote's number, set as a superscript in the text, isn't in the text a quote is checked against.
+export function withoutFootnoteNumbers<T>(body: HTMLElement, read: () => T): T {
+  const numbers = [...body.querySelectorAll<HTMLElement>("sup")].filter((sup) =>
+    /^\s*\d{1,3}\s*$/.test(sup.textContent ?? ""),
+  );
+  for (const sup of numbers) sup.dataset.quoteSkip = "";
+  try {
+    return read();
+  } finally {
+    for (const sup of numbers) delete sup.dataset.quoteSkip;
+  }
+}

@@ -260,18 +260,18 @@ describe("⌘K's actions", () => {
     const itemOf = (key: string, language: "en" | "zh-CN") =>
       palette
         .actionGroup(
-          palette.readQuery("verify").words,
+          palette.readQuery("output location").words,
           { selection: [], focus: null, surface: "palette" },
           language,
           found.names,
         )[0]
         ?.items.find((item) => item.key === key);
 
-    expect(itemOf("command:verify.document", "en")).toMatchObject({
-      purpose: "Check the claims in a file someone else wrote",
+    expect(itemOf("command:settings.outputLocation", "en")).toMatchObject({
+      purpose: "Output location",
     });
-    expect(itemOf("command:verify.document", "zh-CN")).toMatchObject({
-      purpose: "核对别人所写文件中的说法",
+    expect(itemOf("command:settings.outputLocation", "zh-CN")).toMatchObject({
+      purpose: "保存位置",
     });
     const [list] = palette.actionGroup(
       [],

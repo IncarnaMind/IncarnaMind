@@ -1,11 +1,6 @@
-import type { Editor } from "@tiptap/core";
-import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { TextSelection } from "@tiptap/pm/state";
-import { useEditorState } from "@tiptap/react";
 import { useState } from "react";
 import type { ReferenceCheckReason } from "../../../core/api";
 import { formatDateTime } from "../../../shared/dates";
-import { checkableReferences, type ListBlock } from "../../../shared/referenceList";
 import { ProblemLine } from "../components/ProblemLine";
 import { buttonStyle } from "../components/ui";
 import { useLanguage, useT } from "../i18n";
@@ -14,20 +9,6 @@ import { checkReferences, stopReferenceCheck, useReferenceChecks } from "../refe
 import { useAppStore } from "../store";
 import { NEEDS_A_LOOK, ReferenceCheckList, SERVICE_NAMES } from "./ReferenceCheckList";
 
-/** The Mind's text Blocks, as the reference list is read from them. */
-function blocksOf(doc: ProseMirrorNode): ListBlock[] {
-  const blocks: ListBlock[] = [];
-  doc.descendants((node) => {
-    if (!node.isTextblock) return true;
-    const id: unknown = node.attrs.id;
-    if (typeof id === "string") {
-      blocks.push({ id, heading: node.type.name === "heading", text: node.textContent });
-    }
-    return false;
-  });
-  return blocks;
-}
-
 /** A part of the line with the dot before it, so a wrapped line never ends on a dot. */
 const AFTER_DOT = "inline-flex items-center gap-2";
 
@@ -35,20 +16,24 @@ const AFTER_DOT = "inline-flex items-center gap-2";
 const STOPPED: ReadonlySet<ReferenceCheckReason | null> = new Set(["unreachable", "rate-limited"]);
 
 /**
- * The line under a verified document's claims when its Mind has a
- * reference list: what looking its references up sends, by the button that
- * does it, so clicking it is the consent (ADR-0022); how far a check is,
- * with Stop; then what it found, its references listed below
- * (ReferenceCheckList), or, offline or slowed down, one problem with Try
- * again. In local mode it says why it can't run, with the way out.
+ * The line in a file's check card when the file has a reference list (`count` entries a service
+ * can look up): what looking its references up sends, by the button that does it, so clicking it
+ * is the consent (ADR-0022); how far a check is, with Stop; then what it found, its references
+ * listed below (ReferenceCheckList), each going to its place in the file (`onShow`), or, offline or
+ * slowed down, one problem with Try again. In local mode it says why it can't run, with the way out.
  */
-export function ReferencesLine({ editor, mindId }: { editor: Editor; mindId: string }) {
+export function ReferencesLine({
+  mindId,
+  count,
+  onShow,
+}: {
+  /** The check's target, whose reference list is looked up. */
+  mindId: string;
+  count: number;
+  onShow(blockId: string): void;
+}) {
   const t = useT();
   const language = useLanguage();
-  const count = useEditorState({
-    editor,
-    selector: ({ editor: current }) => checkableReferences(blocksOf(current.state.doc)).length,
-  });
   const state = useReferenceChecks((current) => current.byMind[mindId]);
   const localOnly = useAppStore((current) => current.embedding?.localOnly ?? false);
   const [shown, setShown] = useState<boolean | null>(null);
@@ -59,21 +44,6 @@ export function ReferencesLine({ editor, mindId }: { editor: Editor; mindId: str
       ·
     </span>
   );
-
-  /** Moves to the Block a reference is in, as Verify's "need a look" moves to a claim. */
-  const show = (blockId: string) => {
-    if (editor.isDestroyed) return;
-    let at: number | null = null;
-    editor.state.doc.descendants((node, pos) => {
-      if (at !== null) return false;
-      if (node.attrs.id === blockId) at = pos + 1;
-      return at === null;
-    });
-    if (at === null) return;
-    const place = editor.state.doc.resolve(at);
-    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.near(place)).scrollIntoView());
-    editor.view.focus();
-  };
 
   if (state?.kind === "checking") {
     return (
@@ -191,7 +161,7 @@ export function ReferencesLine({ editor, mindId }: { editor: Editor; mindId: str
           </span>
         </div>
         {stopped}
-        {open && <ReferenceCheckList references={looked} onShow={show} />}
+        {open && <ReferenceCheckList references={looked} onShow={onShow} />}
       </>
     );
   }

@@ -18,7 +18,6 @@ import { forgetNewMindKeys, holdNewMindKeys } from "../newMindKeys";
 import { useHeldOutlines, useNoteOutlines } from "../noteOutline";
 import { useReferenceImport } from "../referenceImport";
 import { useAppStore } from "../store";
-import { verifyDocument } from "../verify";
 import { useWordImport } from "../wordImport";
 import { addDocumentCommands } from "./addDocuments";
 import { analysisCommands } from "./analysis";
@@ -164,18 +163,7 @@ const appCommands: readonly Command[] = [
     reversible: true,
     run: () => useWordImport.getState().pick(),
   },
-  {
-    id: "verify.document",
-    // It waits for the User's choice in a file picker.
-    assistant: false,
-    label: "verify.command",
-    purpose: "verify.command.purpose",
-    keywords: ["verify.command.keywords"],
-    group: "main",
-    // It adds the PDF and makes a Mind of it, each deleted as any other is.
-    reversible: true,
-    run: () => verifyDocument(),
-  },
+
   ...addDocumentCommands,
   ...editCommands,
   ...selectionCommands,

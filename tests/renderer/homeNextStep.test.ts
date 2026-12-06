@@ -3,6 +3,7 @@ import type { ConversationAnswer, ConversationQuestion } from "../../src/core/ap
 import type { NoteHealth } from "../../src/renderer/src/editor/healthCounts";
 import {
   chooseHomeNextStep,
+  type HomeFile,
   type HomeNote,
   ownAnswer,
   shownAnswer,
@@ -354,5 +355,54 @@ describe("The Answer Home offers to write", () => {
     expect(shownAnswer([...asking, followUp], shown)?.id).toBe("follow-up");
     expect(translate("en", "home.next.write")).toBe("Write the Answer as a note");
     expect(translate("zh-CN", "home.next.write")).toBe("把回答写成笔记");
+  });
+});
+
+describe("A file the User's AI handed over (#4170)", () => {
+  const handed = (
+    state: Partial<HomeFile["state"]>,
+    at = "2026-10-20T09:30:00.000Z",
+  ): HomeFile => ({
+    documentId: "budget",
+    name: "Budget",
+    at,
+    state: {
+      item: { kind: "file", documentId: "budget" },
+      targetId: "file:budget",
+      kind: "not-checked",
+      done: 0,
+      total: 0,
+      look: 0,
+      checkedAt: null,
+      ...state,
+    },
+  });
+  const choose = (file: HomeFile, mine: HomeNote | null = note({ toCheck: [] })) =>
+    chooseHomeNextStep({
+      hasDocuments: true,
+      answers: [],
+      note: mine,
+      file,
+      exported: false,
+      saved: null,
+    });
+
+  test("handed over after the newest note: Home offers to check it, then to look at what its check found", () => {
+    expect(choose(handed({}))).toMatchObject({ kind: "check", file: { name: "Budget" } });
+    expect(choose(handed({}), null)).toMatchObject({ kind: "check", file: { name: "Budget" } });
+    expect(choose(handed({ kind: "checked", total: 2, done: 2, look: 1 }))).toMatchObject({
+      kind: "look",
+      count: 1,
+    });
+    expect(translate("en", "home.next.checkFile", { mind: "Budget" })).toBe("Check “Budget”");
+    expect(translate("zh-CN", "home.next.checkFile", { mind: "预算" })).toBe("核对“预算”");
+  });
+
+  const aboutFile = (step: ReturnType<typeof choose>) => step !== null && "file" in step;
+
+  test("while it is checked, all of it fine, or older than the newest note, Home speaks of the note", () => {
+    expect(aboutFile(choose(handed({ kind: "checking", total: 2, done: 1 })))).toBe(false);
+    expect(aboutFile(choose(handed({ kind: "checked", total: 2, done: 2 })))).toBe(false);
+    expect(aboutFile(choose(handed({}, "2026-10-20T09:00:00.000Z")))).toBe(false);
   });
 });

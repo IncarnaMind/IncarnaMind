@@ -44,6 +44,7 @@ import { serveBackground } from "./backgroundHost";
 import { createFakeCallWatcher, type FakeCalls } from "./calls/fakeWatcher";
 import { callWatcherPath } from "./calls/helper";
 import { createCallWatcher } from "./calls/watcher";
+import { serveCanvasAsks } from "./canvasAsks";
 import { allowCanvases, CANVAS_SCHEME_PRIVILEGES, serveCanvases } from "./canvases";
 import { DOCUMENT_SCHEME_PRIVILEGES, serveDocumentFiles } from "./documentProtocol";
 import { CHECK_ENGINES_SWITCH, engineCheckDataFolder, runEngineCheck } from "./engineCheck";
@@ -868,6 +869,7 @@ app.whenReady().then(async () => {
   started.resolve(core);
   exposeCore(core);
   await serveCanvases(core, { log: logger, trusted: isFromOurRenderer, ...testCanvasMemory() });
+  serveCanvasAsks(core, { log: logger, trusted: isFromOurRenderer });
   followAppearance(core, app.getPath("userData"), logger);
   const settleQuit = guardQuit(
     core,

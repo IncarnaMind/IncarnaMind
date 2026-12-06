@@ -89,6 +89,28 @@ export type {
 export type { DecisionHost } from "./providers/catalog/decisions";
 export type { TagKind } from "./tags/kinds";
 
+import type {
+  CheckDoc,
+  CheckDocChanged,
+  CheckItem,
+  CheckItemInput,
+  CheckItemStart,
+  CheckItemState,
+} from "./answers/checks/itemTypes";
+
+export type {
+  CanvasPageText,
+  CheckDoc,
+  CheckDocChanged,
+  CheckedItemVersion,
+  CheckItem,
+  CheckItemInput,
+  CheckItemStart,
+  CheckItemState,
+  FileCheckMade,
+  FileCheckResult,
+} from "./answers/checks/itemTypes";
+
 /**
  * The core's public interface: the only API the UI uses.
  *
@@ -9131,29 +9153,6 @@ export interface MindCheckRun {
   uncheckedBlocks?: string[];
 }
 
-/**
- * A document someone else wrote, to verify claim by claim (#97): the window offers PDFs and Word
- * files (#110).
- */
-export interface VerifyDocumentInput {
-  /** The file's absolute path: a PDF, a Word file, a deck, or any other file the Library reads. */
-  path: string;
-  /** The Folder the Mind goes in, and the file too if it is new to the Library; none, or null, for none. */
-  folderId?: string | null;
-  /**
-   * A workbook's sheet to check, by its name (#3278); without it, or `allSheets`, the sheets are
-   * listed (`choose-sheet`).
-   */
-  sheet?: string;
-  /** A range of that sheet, "B2:M40"; the whole sheet when left out. */
-  range?: string;
-  /**
-   * Every sheet of a workbook in one Note (#3412), in place of `sheet` and `range`. The most
-   * typed-in numbers one check reads counts every sheet's together (`too-many`).
-   */
-  allSheets?: boolean;
-}
-
 /** What a workbook's sheet holds, for choosing what to check (#3278). */
 export interface WorkbookSheetChoice {
   name: string;
@@ -9165,35 +9164,6 @@ export interface WorkbookSheetChoice {
   formulas: number;
   /** Rows of text (with no typed-in numbers or formulas) readable as table claims (#3575). */
   textRows?: number;
-}
-
-/** What `verifyDocument` did. */
-export type VerifyDocumentResult =
-  /** The Mind holds the document's text, a paragraph to a Block: its claims can be found. */
-  | { ok: true; mind: Mind; documentId: string }
-  /** A workbook: its sheets, to choose one (and a range) to check (#3278); nothing was made. */
-  | { ok: false; reason: "choose-sheet"; documentId: string; sheets: WorkbookSheetChoice[] }
-  /** A workbook's sheet or range holds more typed-in numbers or checkable items than one check takes (#3278, #3920). */
-  | { ok: false; reason: "too-many"; typed: number; most: number; kind?: "items" }
-  /** The range isn't one ("B2:M40"), or the sheet isn't in the workbook (#3278). */
-  | { ok: false; reason: "range" }
-  /**
-   * No Mind was made: the file can't be read, needs a password, or holds no text (a scan nothing
-   * could read, a deck of pictures).
-   */
-  | { ok: false; reason: "unreadable" | "password-protected" | "no-text" }
-  /** No Mind was made: a Word file that can't be imported, for the reason Word import gives. */
-  | { ok: false; reason: "word"; refusal: WordRefusalReason };
-
-/** Finding, or checking, the claims of a Mind made by `verifyDocument`. */
-export interface VerifyClaimsInput {
-  /** Chosen by the caller, so it can stop the request (`cancelCheck`). */
-  requestId: string;
-  mindId: string;
-  /** Check against every Document, not the Mind's Folder. */
-  allDocuments?: boolean;
-  /** The model to use: the Mind's own; none, or null, the default chat model. */
-  model?: ChatModelChoice | null;
 }
 
 export interface WaitingSentences {
@@ -12143,6 +12113,12 @@ export interface ExportMindOptions {
    * else's file keeps its own choice instead (`setCheckComments`).
    */
   commentFailedChecks?: boolean;
+  /**
+   * Word only: for a checked Word file (a file check or an earlier check Note), write check
+   * comments on sentences that need a look regardless of the Note's own `setCheckComments` flag
+   * (#4170).
+   */
+  checkComments?: boolean;
   /**
    * Word only (#328): whether the User's own comments and replies go into the file. The file's
    * own imported comments always do. Absent: on in the User's own Note, off in someone else's.
@@ -16212,29 +16188,19 @@ export interface CoreApi {
   checkClaim(input: CheckClaimInput): Promise<ClaimCheckResult>;
   chooseRecordCiteSource(input: ChooseRecordCiteSourceInput): Promise<ChooseRecordCiteSourceResult>;
   /**
-   * Verify (#97): adds a document someone else wrote (a PDF) to the Library,
-   * or finds it there, waits until its text is read, and makes a Mind of that
-   * text, a paragraph to a Block, each Block's page recorded. A Word file
-   * (#110) is imported as a Mind instead, as `importWordFile` imports
-   * someone else's, kept to export back into, and resolves once every Block
-   * is in it. Its text is the document being checked: third-party (#78), and
-   * never its own evidence.
+   * The one Check (#4170), for a Note, a file's version or a reply: decides who checks it and where
+   * its result is kept. IncarnaMind's own model when one is set up (a file's check runs here, one
+   * press, finding its claims and checking them; a Note's and a reply's are the window's to start),
+   * else the User's own AI in the background, else the window asks the connected AI. A file's
+   * result is kept with its version, never in a Note, and a file is never evidence in its own check.
    */
-  verifyDocument(input: VerifyDocumentInput): Promise<VerifyDocumentResult>;
-  /**
-   * Has the model name the sentences of a `verifyDocument` Mind that make
-   * claims, and records them in the Mind. Sends the document's sentences on
-   * the "checks" flow, as `checkSentences` does. One verify run at a time.
-   */
-  findClaims(input: VerifyClaimsInput): Promise<FindClaimsResult>;
-  /**
-   * Checks the claims `findClaims` found, as Check against Documents does,
-   * against the Mind's Folder (or every Document), the PDF, its earlier
-   * versions and its copies left out. A cloud model checks a few at once.
-   * Each gets its mark at once, then its result; the monthly cap or a plan's
-   * limit stops the run. `cancelCheck` stops it. One verify run at a time.
-   */
-  verifyClaims(input: VerifyClaimsInput): Promise<VerifyClaimsResult>;
+  checkItem(input: CheckItemInput): Promise<CheckItemStart>;
+  /** Stops the check running on the item, whoever runs it: what is done stays. */
+  stopItemCheck(item: CheckItem): Promise<void>;
+  /** Where each item's check stands, the one count every list shows (#4170). */
+  checkStates(items: readonly CheckItem[]): Promise<CheckItemState[]>;
+  /** A file's or a Canvas's version's check document, a file's current one when no hash is given; null when it has none. */
+  readCheckDoc(item: Extract<CheckItem, { kind: "file" | "canvas" }>): Promise<CheckDoc | null>;
   /**
    * What "Check for contradictions" would check in a Mind (#112): its cited
    * sentences, or why there is nothing to check. Sends nothing.
@@ -17846,6 +17812,8 @@ export interface CoreEvents {
   "agents.askedCheckEnded": AskedCheckEnd;
   /** A check of a Note-input reply on the User's own AI ended (see `checkReplyWithOwnAi`, #3889). */
   "agents.replyCheck": ReplyCheckEnd;
+  /** A file version's check changed (#4170). */
+  "checkDoc.changed": CheckDocChanged;
   /** A request at a Note's foot is working, or ended (see `askInNote`). */
   "agents.noteTurn": NoteTurnEvent;
   /** Live streamed text of a `propose_changes` call filling a Note as it is written (#4046). */
@@ -18088,9 +18056,10 @@ const methods: Record<CoreApiMethod, true> = {
   cancelCheck: true,
   checkClaim: true,
   chooseRecordCiteSource: true,
-  verifyDocument: true,
-  findClaims: true,
-  verifyClaims: true,
+  checkItem: true,
+  stopItemCheck: true,
+  checkStates: true,
+  readCheckDoc: true,
   planContradictionCheck: true,
   checkContradictions: true,
   planMindCheck: true,

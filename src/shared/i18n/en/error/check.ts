@@ -6,7 +6,9 @@ export const messages = {
   "error.check.declined":
     "You declined sending the claim to the model’s service, so nothing was sent.",
   "error.check.failed": "The check couldn’t be completed. Check again in a moment.",
+  "error.check.item": "Choose a note, a file, a Canvas or a reply to check.",
   "error.check.localMode": "Not checked: “Keep everything on this computer” is on.",
+  "error.check.notFound": "That check no longer exists. Check the file again.",
   "error.check.partChanged": "Those words have changed. Check the sentence again.",
   "error.check.partChecking": "This sentence is being checked. Wait for it to finish.",
 } as const satisfies Record<string, string>;

@@ -17,12 +17,14 @@ import { checkingModel, type Plan } from "../helpers/checks";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import { parseCsv } from "../helpers/csv";
 import {
+  addAndProcess,
   createSourceFolder,
   linkAndProcess,
   waitForProcessing,
   writeSourceFile,
 } from "../helpers/documents";
 import { unzip } from "../helpers/docx";
+import { checkFile } from "../helpers/fileChecks";
 import { lockedPdf } from "../helpers/lockedPdf";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { editMind, readMind, writeMind } from "../helpers/minds";
@@ -148,7 +150,9 @@ async function mindOf(core: Core, folderId: string | null, sentences: readonly s
   return { mind, client, check };
 }
 
-async function unreadOfChecks(client: MindClient): Promise<UnreadFile[]> {
+async function unreadOfChecks(
+  client: Pick<MindClient, "doc" | "blocks" | "settled">,
+): Promise<UnreadFile[]> {
   await client.settled();
   const requests = claimSpans(readMind(client), null).map((span) => span.check.request);
   return checkUnreadOf(client.doc, requests);
@@ -208,7 +212,7 @@ describe("What a check couldn't read", () => {
     expect([...kept.keys()]).not.toEqual(first);
   });
 
-  test("Verify over the Folder names the same three", async () => {
+  test("a file's check in the Folder names the same three", async () => {
     const { core, folderId } = await withUnreadFiles();
     const outside = await createTempDataFolder();
     const report = await writeSourceFile(
@@ -216,18 +220,15 @@ describe("What a check couldn't read", () => {
       "Harbour report.pdf",
       buildPdf([{ lines: ["Harbour report", SUPPORTED, UNSUPPORTED] }]),
     );
-    const verified = await core.verifyDocument({ path: report, folderId });
-    if (!verified.ok) throw new Error(`The report wasn't verified: ${verified.reason}`);
-    const client = await connectToMind(core, verified.mind.id);
-    await client.settled();
-    expect(await core.findClaims({ requestId: randomUUID(), mindId: verified.mind.id })).toEqual({
-      kind: "found",
-      claims: 2,
+    const [document] = await addAndProcess(core, [report]);
+    if (!document) throw new Error("The report wasn't added.");
+    await core.assignDocumentGroup(document.id, folderId);
+    const { start, client } = await checkFile(core, document.id);
+    if (!client) throw new Error("The report's check wasn't made.");
+    expect(start).toMatchObject({
+      kind: "app",
+      result: { kind: "checked", claims: 2, checked: 2 },
     });
-
-    expect(
-      await core.verifyClaims({ requestId: randomUUID(), mindId: verified.mind.id }),
-    ).toMatchObject({ kind: "checked", claims: 2, checked: 2 });
 
     expect(named(await unreadOfChecks(client))).toEqual(UNREAD);
   });

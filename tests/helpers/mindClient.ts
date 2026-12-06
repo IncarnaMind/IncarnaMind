@@ -1,6 +1,7 @@
 import { onTestFinished } from "vitest";
 import * as Y from "yjs";
 import { type CoreBridge, MIND_CONTENT_FIELD } from "../../src/core";
+import { connectToHandedCheck } from "./fileChecks";
 
 /**
  * Marks changes that came from the core, so the client doesn't send them back; a test's Undo of a
@@ -25,6 +26,11 @@ export interface MindClient {
  * the editor does: open the Mind, send local changes, apply the core's pushes.
  */
 export async function connectToMind(core: CoreBridge, mindId: string): Promise<MindClient> {
+  // A handed-over file's check is kept with the file (#4170), read as the file's tab reads it.
+  if (mindId.startsWith("file:")) {
+    const check = await connectToHandedCheck(core, mindId);
+    return { ...check, goOffline: () => undefined, goOnline: check.settled };
+  }
   const doc = new Y.Doc();
   const sent: Promise<void>[] = [];
   let offline: { outgoing: Uint8Array[]; incoming: Uint8Array[] } | null = null;

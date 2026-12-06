@@ -13,6 +13,7 @@ export const messages = {
   "home.next.add": "Add the files you want to ask about",
   "home.next.ask": "Ask about your files",
   "home.next.check": "Check “{mind}” · {count}",
+  "home.next.checkFile": "Check “{mind}”",
   "home.next.command": "Do the next step on Home",
   "home.next.export": "Ready to send “{mind}” · Export to Word",
   "home.next.exported": "Sent as Word {time} · Open",

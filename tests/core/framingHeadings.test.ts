@@ -62,15 +62,24 @@ beforeAll(async () => {
   await buildAgentShim();
 }, 60_000);
 
-/** A Word file of `body` the agent handed over with no model set up, and its check by the agent. */
+/**
+ * A Word file of `body` the agent handed over with no model set up, its check kept as a Note, and
+ * the agent's check of that Note once the User asks it.
+ */
 async function handedFile(body: readonly string[]) {
   const { core, coast, writer, files } = await started();
   for (const provider of await core.listChatProviders()) await core.deleteChatProvider(provider.id);
   const agent = await connectLegacyAgent(writer.launch);
   const path = join(files, "Harbour review.docx");
   await writeFile(path, wordFile({ body: body.join("") }));
-  const { mindId } = structured<Handed>(await handOver(agent, { path, folderId: coast.id }));
-  if (!mindId) throw new Error("The handed file has no Note.");
+  const handed = structured<Handed>(await handOver(agent, { path, folderId: coast.id }));
+  if (!handed.mindId) throw new Error("The handed file wasn't checked.");
+  // A check Note made before a file's check was kept with the file (#4170), as the User still has.
+  const made = await connectToMind(core, handed.mindId);
+  await made.settled();
+  const note = await core.createMind({ title: "Harbour review", folderId: coast.id });
+  await core.applyMindUpdate(note.id, Y.encodeStateAsUpdate(made.doc));
+  const mindId = note.id;
   const client = await connectToMind(core, mindId);
   await client.settled();
   const { passages } = structured<{ passages: { passageId: string; document: string }[] }>(
@@ -95,6 +104,7 @@ async function handedFile(body: readonly string[]) {
     const checked: string[] = [];
     const frames = new Map<string, Frame | undefined>();
     for (;;) {
+      await core.askAgent({ pairingId: writer.pairing.id, mindId, ask: { kind: "check" } });
       const given = structured<Given>(
         await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
       );

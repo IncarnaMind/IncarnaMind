@@ -12,7 +12,8 @@ import {
   MIND_SETTINGS_FIELD,
 } from "../../src/core";
 import { openDatabase } from "../../src/core/storage";
-import { migrate, migrations } from "../../src/core/storage/migrations";
+import { migrate } from "../../src/core/storage/migrate";
+import { migrations } from "../../src/core/storage/migrations";
 import { citationState } from "../../src/shared/citations";
 import { askAndFinish, citingModel, onlyCitation, setUpWithDocuments } from "../helpers/citations";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";

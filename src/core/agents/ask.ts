@@ -49,7 +49,8 @@ export interface AgentAskOptions {
   reads(pairingId: string, ids: Ids, mindId?: string | null): Ids;
   /** A Folder's or a Document's name now; null when it is gone. */
   nameOf(kind: "folder" | "document", id: string): string | null;
-  minds(): Mind[];
+  /** A Note, or a file's check (`file:<id>`, #4170) named as one; undefined for none. */
+  mind(mindId: string): Mind | undefined;
   meetingTranscript(meetingId: string, mindId: string): string | null;
   meetingWriteup?(meetingId: string, mindId: string): Promise<string | null>;
   /** Keeps what the line doesn't say, for the pairing to read (`createAgents().keepRequest`). */
@@ -808,7 +809,7 @@ export function createAgentAsk(options: AgentAskOptions) {
                 ? "error.agent.cantAskDocument"
                 : "error.agent.cantAsk",
         });
-      const mind = options.minds().find((each) => each.id === mindId);
+      const mind = mindId === null ? undefined : options.mind(mindId);
       const note = mind
         ? { title: mindName(mind) || options.say("mind.untitled"), mindId: mind.id }
         : null;

@@ -284,6 +284,17 @@ test("English: Document reply carries Citations (including not-found), checks on
     await expect(claimCard.getByTestId("sign-off-toggle")).toHaveCount(0);
     await motionSettled(window);
     await capture(window, "3889-checked-claim-card-en-1440");
+    // The reply's own card, the same card every item's Check opens (#4170).
+    await window.keyboard.press("Escape");
+    await pointAndClick(window, openedCheck);
+    const replyCard = window.getByTestId("reply-check-card");
+    await expect(replyCard).toBeVisible();
+    await motionSettled(window);
+    await capture(window, "4170-reply-card-en-1440");
+    await window.keyboard.press("Escape");
+    await expect(replyCard).toHaveCount(0);
+    await pointAndClick(window, mark);
+    await expect(claimCard).toBeVisible();
 
     // Narrow viewport (900x760) check for visual layout inspection.
     await setWindowSize(app, window, 900, 760);
@@ -384,6 +395,16 @@ test("Simplified Chinese (zh-CN): cited reply, on-press Check, read-only ClaimCa
     await expect(claimCard).toContainText("2027 年建成");
     await motionSettled(window);
     await capture(window, "3889-checked-claim-card-zh-1440");
+    await window.keyboard.press("Escape");
+    await pointAndClick(window, replyCheckBtn);
+    const replyCard = window.getByTestId("reply-check-card");
+    await expect(replyCard).toBeVisible();
+    await motionSettled(window);
+    await capture(window, "4170-reply-card-zh-1440");
+    await window.keyboard.press("Escape");
+    await expect(replyCard).toHaveCount(0);
+    await pointAndClick(window, mark);
+    await expect(claimCard).toBeVisible();
 
     await setWindowSize(app, window, 900, 760);
     await motionSettled(window);
