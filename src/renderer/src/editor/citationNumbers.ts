@@ -546,7 +546,7 @@ export function citationNumbersPlugin(
         const keepNumbers =
           typedIn !== null
             ? citationsIn(tr.doc.nodeAt(typedIn)) <= 1
-            : !changedRangesHaveNumbered(tr);
+            : Boolean(tr.getMeta("noClaims")) && !changedRangesHaveNumbered(tr);
         if (!keepNumbers) {
           return numbersOf(tr.doc, numbers.generation, numbers.form, live(), numbers);
         }

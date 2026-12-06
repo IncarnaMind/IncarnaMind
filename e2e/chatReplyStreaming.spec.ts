@@ -219,45 +219,80 @@ test("streams chat replies in English and Chinese with verified-only Citation ch
     await shot(window, "pr2-streaming-en-dark");
     await setTheme(window, "light");
 
-    // Collapse live steps (open by default since #4123) before measuring vertical jump on landing.
+    // Measure landing with live steps open (the default since #4123).
     const liveToggleEn = turnEn.getByTestId("note-column-live-toggle");
-    if ((await liveToggleEn.getAttribute("aria-expanded")) === "true") {
-      await pointAndClick(window, liveToggleEn);
-    }
-    // Measure exact layout positions right before the turn ends.
-    const beforeLandEn = await replyEn.evaluate((el) => {
-      const box = el.getBoundingClientRect();
-      const firstP = el.querySelector("p")?.getBoundingClientRect();
-      const firstChip = el.querySelector('[data-testid="citation-chip"]')?.getBoundingClientRect();
-      return {
-        replyTop: box.top,
-        pTop: firstP?.top ?? null,
-        chipTop: firstChip?.top ?? null,
-      };
+    await expect(liveToggleEn).toHaveAttribute("aria-expanded", "true");
+    const measureEn = () =>
+      turnEn.evaluate((turnEl) => {
+        const stepsBox = turnEl.querySelector(".note-column-steps")?.getBoundingClientRect();
+        const replyEl = turnEl.querySelector('[data-testid="note-column-reply"]');
+        const box = replyEl?.getBoundingClientRect();
+        const frameBox = replyEl?.querySelector(".note-ask-reply-frame")?.getBoundingClientRect();
+        const footBox = replyEl?.querySelector(".note-column-reply-foot")?.getBoundingClientRect();
+        const firstP = replyEl?.querySelector("p");
+        const firstPBox = firstP?.getBoundingClientRect();
+        const firstChipBox = replyEl
+          ?.querySelector('[data-testid="citation-chip"]')
+          ?.getBoundingClientRect();
+        return {
+          turnTop: turnEl.getBoundingClientRect().top,
+          stepsHeight: stepsBox?.height ?? 0,
+          replyTop: box?.top ?? 0,
+          replyHeight: box?.height ?? 0,
+          frameHeight: frameBox?.height ?? 0,
+          footHeight: footBox?.height ?? 0,
+          pTop: firstPBox?.top ?? null,
+          chipTop: firstChipBox?.top ?? null,
+          sameReply: replyEl?.getAttribute("data-preserved-reply") ?? null,
+          sameP: firstP?.getAttribute("data-preserved-p") ?? null,
+        };
+      });
+    await replyEn.evaluate((el) => {
+      el.setAttribute("data-preserved-reply", "yes");
+      el.querySelector("p")?.setAttribute("data-preserved-p", "yes");
     });
+    const beforeLandEn = await measureEn();
 
-    // Stage 2: finish the turn and assert zero vertical jump.
+    // Stage 2: finish the turn; live steps auto-collapse (#4123) and the reading line may appear
+    // below the reply, while the reply frame and footer themselves must not jump or remount.
     await stepTo(2);
     await expect(turnEn.getByTestId("note-column-copy")).toBeVisible({ timeout: 15_000 });
     await expect(replyEn).not.toHaveAttribute("data-streaming", "");
+    await expect(turnEn.getByTestId("note-column-steps-toggle")).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
 
-    const afterLandEn = await replyEn.evaluate((el) => {
-      const box = el.getBoundingClientRect();
-      const firstP = el.querySelector("p")?.getBoundingClientRect();
-      const firstChip = el.querySelector('[data-testid="citation-chip"]')?.getBoundingClientRect();
-      return {
-        replyTop: box.top,
-        pTop: firstP?.top ?? null,
-        chipTop: firstChip?.top ?? null,
-      };
-    });
+    const afterLandEn = await measureEn();
+    const stepsCollapsedBy = beforeLandEn.stepsHeight - afterLandEn.stepsHeight;
+    const replyDeltaInTurn =
+      beforeLandEn.replyTop - beforeLandEn.turnTop - (afterLandEn.replyTop - afterLandEn.turnTop);
+    const belowReplyAdded = afterLandEn.replyHeight - beforeLandEn.replyHeight;
 
-    expect(Math.abs(afterLandEn.replyTop - beforeLandEn.replyTop)).toBeLessThanOrEqual(1);
+    expect(afterLandEn.sameReply).toBe("yes");
+    expect(afterLandEn.sameP).toBe("yes");
+    expect(stepsCollapsedBy).toBeGreaterThan(0);
+    expect(Math.abs(replyDeltaInTurn - stepsCollapsedBy)).toBeLessThanOrEqual(1);
+    expect(
+      Math.abs(beforeLandEn.replyTop - afterLandEn.replyTop - belowReplyAdded),
+    ).toBeLessThanOrEqual(1);
+    expect(Math.abs(afterLandEn.frameHeight - beforeLandEn.frameHeight)).toBeLessThanOrEqual(1);
+    expect(Math.abs(afterLandEn.footHeight - beforeLandEn.footHeight)).toBeLessThanOrEqual(1);
     if (beforeLandEn.pTop !== null && afterLandEn.pTop !== null) {
-      expect(Math.abs(afterLandEn.pTop - beforeLandEn.pTop)).toBeLessThanOrEqual(1);
+      expect(
+        Math.abs(
+          afterLandEn.pTop - afterLandEn.replyTop - (beforeLandEn.pTop - beforeLandEn.replyTop),
+        ),
+      ).toBeLessThanOrEqual(1);
     }
     if (beforeLandEn.chipTop !== null && afterLandEn.chipTop !== null) {
-      expect(Math.abs(afterLandEn.chipTop - beforeLandEn.chipTop)).toBeLessThanOrEqual(1);
+      expect(
+        Math.abs(
+          afterLandEn.chipTop -
+            afterLandEn.replyTop -
+            (beforeLandEn.chipTop - beforeLandEn.replyTop),
+        ),
+      ).toBeLessThanOrEqual(1);
     }
 
     // --- Simplified Chinese streaming turn (fresh conversation so its title and height belong to it) ---
@@ -447,6 +482,8 @@ test("streams a 30,000-character reply with a 500-row table smoothly and keeps l
       };
     });
 
+    expect(stats.count).toBeGreaterThan(0);
+    expect(stats.p95).toBeLessThan(50);
     expect(stats.firstRowStillSame).toBe("yes");
     expect(stats.textLen).toBeGreaterThan(25_000);
 

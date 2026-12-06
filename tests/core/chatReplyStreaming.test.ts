@@ -8,10 +8,12 @@
  * - Final `landed` reply + Citations produce identical ProseMirror blocks to the streamed preview
  *   (zero jump), in both English and Simplified Chinese.
  */
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import { trimIncompleteCitationTail } from "../../src/core/agents/inlineCitations";
-import type { NoteTurnEvent } from "../../src/core/api";
+import { createOwnAiConversations } from "../../src/core/agents/ownAiConversations";
+import type { AgentPairing, NoteTurnEvent } from "../../src/core/api";
+import { migrate, openDatabase } from "../../src/core/storage";
 import { replyBlocks } from "../../src/shared/replyBlocks";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
@@ -723,4 +725,87 @@ describe("Note conversation chat reply streaming through core", () => {
       }
     }
   }, 60_000);
+
+  it("still runs cleanup and logs a warning if final preview throws in finally", async () => {
+    const db = openDatabase(":memory:");
+    migrate(db);
+    const lifetime = new AbortController();
+    const pairing: AgentPairing = {
+      id: "pairing-1",
+      name: "Claude Code",
+      folderIds: [],
+      client: "claude-code",
+      propose: true,
+      lastUsedAt: null,
+      createdAt: "2026-11-30T00:00:00.000Z",
+    };
+    const grantEnd = vi.fn(async () => undefined);
+    const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const events: NoteTurnEvent[] = [];
+    let ids = 0;
+    let seq = 0;
+    let failPreview = false;
+
+    const runner: OwnAiRunner = {
+      installed: async () => true,
+      choosesModes: () => true,
+      status: async () => ({ kind: "ready" }),
+      purge: async () => true,
+      run: async (request) => {
+        request.started?.();
+        request.progress?.({ kind: "said", text: "Quick reply" });
+        failPreview = true;
+        return { kind: "finished", reply: "Quick reply" };
+      },
+    };
+
+    const conversations = createOwnAiConversations({
+      db,
+      runner,
+      askable: () => [pairing],
+      citationsOf: () => [],
+      previewReplyCitations: () => {
+        if (failPreview) throw new RangeError("preview failed");
+        return { reply: "", citations: [] };
+      },
+      conversationGrant: () => ({
+        launch: { command: "incarnamind", args: [], env: {} },
+        end: grantEnd,
+      }),
+      consented: async () => true,
+      heldBack: () => null,
+      titleOf: () => "Note",
+      noteStatus: () => () => ({ title: "Note", deleted: false }),
+      agentName: () => "Claude Code",
+      onReachChange: () => () => undefined,
+      turned: (event) => events.push(event),
+      moded: () => undefined,
+      now: () => new Date(Date.UTC(2026, 11, 3, 0, 0, ++seq)).toISOString(),
+      newId: () => `id-${++ids}`,
+      lifetime: lifetime.signal,
+      log,
+    });
+
+    try {
+      const started = await conversations.ask({ mindId: "mind-1", words: "Check" });
+      expect(started.kind).toBe("started");
+      if (started.kind !== "started") return;
+
+      await expect
+        .poll(() => events.find((e) => e.turnId === started.turnId && e.state === "landed"))
+        .toBeDefined();
+      expect(grantEnd).toHaveBeenCalledTimes(1);
+      expect(log.warn).toHaveBeenCalledWith(
+        "agents.ownAiConversation.finalPreviewFailed",
+        expect.objectContaining({
+          conversationId: started.conversationId,
+          turnId: started.turnId,
+          error: "RangeError",
+        }),
+      );
+    } finally {
+      lifetime.abort();
+      db.close();
+    }
+  });
 });

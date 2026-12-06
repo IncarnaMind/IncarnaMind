@@ -13,6 +13,7 @@ import { applyReplyCitations } from "./replyBlocks";
 const TOKEN = /\[cite:([a-z0-9]{1,32})\]/g;
 const START_LEVEL = /^<!-- start-level: ([1-8]) -->$/;
 const FENCE = /^( {0,3})(`{3,}|~{3,})[ \t]*([^\s`]*)[^`]*$/;
+const FENCE_LINE = /^[ \t]*(?:`{3,}|~{3,})/;
 const MATH_BLOCK = /^ {0,3}(\$\$|\\\[)(.*)$/;
 const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
 const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
@@ -22,6 +23,11 @@ const LIST_ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])(?:([ \t]+)(.*))?$/;
 const PARTIAL_MARKER = /^[ \t]*(?:[-*+_]{1,2}|\d{1,9}[.)]?|#{1,6}|>|[`~]{1,2}|\$|\\)$/;
 
 const isBlank = (line: string) => line.trim() === "";
+const hasFenceLine = (line: string): boolean => {
+  if (FENCE_LINE.test(line)) return true;
+  const item = LIST_ITEM.exec(line);
+  return item !== null && FENCE_LINE.test(item[4] ?? "");
+};
 const startsBlock = (line: string) =>
   FENCE.test(line) ||
   MATH_BLOCK.test(line) ||
@@ -80,9 +86,10 @@ function settledBlockSpan(
   }
   if (START_LEVEL.test(span.text.trim()) || MATH_BLOCK.test(span.text)) return null;
   if (LIST_ITEM.test(span.text)) {
+    if (hasFenceLine(span.text)) return null;
     for (let end = i + 1; end < lines.length; end++) {
       const cand = lines[end] as LineSpan;
-      if (!done(cand)) return null;
+      if (!done(cand) || hasFenceLine(cand.text)) return null;
       if (!isBlank(cand.text)) continue;
       let next = end + 1;
       while (next < lines.length && isBlank((lines[next] as LineSpan).text)) {
@@ -97,27 +104,20 @@ function settledBlockSpan(
       ) {
         return { chunkEnd: cand.start, nextOffset: cand.end, nextIdx: end + 1 };
       }
-      end = next;
+      end = next - 1;
     }
     return null;
   }
-  if (QUOTE.test(span.text)) {
-    for (let end = i + 1; end < lines.length; end++) {
-      const cand = lines[end] as LineSpan;
-      if (!done(cand)) return null;
-      if (isBlank(cand.text)) {
-        return { chunkEnd: cand.start, nextOffset: cand.end, nextIdx: end + 1 };
-      }
-    }
-    return null;
-  }
-  if (PIPE_ROW.test(span.text) && !done(lines[i + 1])) return null;
+  const isQuote = QUOTE.test(span.text);
+  if (!isQuote && PIPE_ROW.test(span.text) && !done(lines[i + 1])) return null;
   for (let end = i + 1; end < lines.length; end++) {
     const cand = lines[end] as LineSpan;
     if (isBlank(cand.text)) {
       return done(cand) ? { chunkEnd: cand.start, nextOffset: cand.end, nextIdx: end + 1 } : null;
     }
     if (!done(cand)) return null;
+    if (isQuote && QUOTE.test(cand.text)) continue;
+    if (isQuote && FENCE_LINE.test(cand.text)) return null;
     if (startsBlock(cand.text)) {
       return { chunkEnd: cand.start, nextOffset: cand.start, nextIdx: end };
     }

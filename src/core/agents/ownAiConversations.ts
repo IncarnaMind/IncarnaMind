@@ -4869,14 +4869,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         end = await runOnce(false, sessionId);
       }
     } finally {
-      if (
-        !signal.aborted &&
-        !lost &&
-        current &&
-        current.lastToldReply === "" &&
-        previewOf(current).reply.trim() !== ""
-      ) {
-        flushWorking();
+      if (!signal.aborted && !lost && current && current.lastToldReply === "") {
+        try {
+          if (previewOf(current).reply.trim() !== "") flushWorking();
+        } catch (error) {
+          options.log.warn("agents.ownAiConversation.finalPreviewFailed", {
+            conversationId: conversation.id,
+            turnId: current.turnId,
+            error: error instanceof Error ? error.name : "unknown",
+          });
+        }
       }
       over = true;
       drafts.clearConversation(conversation.id);

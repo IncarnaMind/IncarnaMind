@@ -142,4 +142,24 @@ describe("a reply's Citations, as a Note holds them (#3765)", () => {
       replyBlocks(landedText, [final1, final2]),
     );
   });
+
+  test("incremental parser matches replyBlocks on every prefix when lists or quotes meet fences or lists", () => {
+    const cases = [
+      "Steps:\n1. Install it\n```bash\nnpm i\n\nnpm run x\n```\nDone.",
+      "> Note\n```bash\nnpm i\n\nnpm run x\n```\nDone.",
+      "> Quoted intro\n1. First item\n\n2. Second item\n\nAfter list.",
+      "1. First\n\n2. ```bash\n   npm i\n\n   npm run x\n   ```\nDone.",
+      "> Lead\n> More\n1. Step one\n```bash\na\n\nb\n```\nEnd.",
+    ];
+    for (const sample of cases) {
+      const parser = createIncrementalReplyParser();
+      for (let len = 1; len <= sample.length; len++) {
+        const prefix = sample.slice(0, len);
+        expect(parser.update(prefix, [], true), `streaming len=${len} in ${sample}`).toEqual(
+          replyBlocks(prefix, [], { streaming: true }),
+        );
+      }
+      expect(parser.update(sample, [], false), `landed ${sample}`).toEqual(replyBlocks(sample, []));
+    }
+  });
 });
