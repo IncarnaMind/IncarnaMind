@@ -1,6 +1,57 @@
-import type { SentenceChecksExported } from "../../core/api";
+import type { ExportMindOptions, ExportPreferences, SentenceChecksExported } from "../../core/api";
+import { optionsFor } from "../../shared/exportOptions";
 import type { MessageKey } from "../../shared/i18n";
 import type { Translate } from "../../shared/locations";
+
+/** Targets whose last export came from a checked Word file's ⋯ menu (#4170). */
+const checkedWordTargets = new Set<string>();
+
+/** Records whether `mindId`'s active export is a checked Word file export from the result card menu. */
+export function markCheckedWordExport(mindId: string, on: boolean): void {
+  if (on) checkedWordTargets.add(mindId);
+  else checkedWordTargets.delete(mindId);
+}
+
+/** Whether `mindId` is a file check or its last export came from the checked Word file's ⋯ menu. */
+export const isCheckedWordExport = (mindId?: string): boolean =>
+  mindId !== undefined && (mindId.startsWith("file:") || checkedWordTargets.has(mindId));
+
+/** Export options for `mindId` in `chosen`, using check comments for a checked Word file (#4170). */
+export const exportOptionsFor = (
+  mindId: string,
+  chosen: ExportMindOptions["format"],
+  preferences: ExportPreferences,
+  checkedWord = false,
+): ExportMindOptions =>
+  chosen === "docx"
+    ? wordOptionsFor(mindId, preferences, checkedWord)
+    : optionsFor(chosen, preferences);
+
+/** Whether exporting `mindId` in `chosen` should update the User's saved default export format. */
+export const savesExportFormat = (
+  mindId: string,
+  chosen: ExportMindOptions["format"],
+  savedFormat: ExportPreferences["format"],
+  checkedWord: boolean,
+): boolean =>
+  !checkedWord && !mindId.startsWith("file:") && chosen !== savedFormat && chosen !== "share-page";
+
+/** Word export options for a Note, or for a checked Word file (a file check or an earlier Note) with comments (#4170). */
+export function wordOptionsFor(
+  mindId: string,
+  preferences: ExportPreferences,
+  checkedWord = false,
+): ExportMindOptions {
+  if (checkedWord || mindId.startsWith("file:")) {
+    return { format: "docx", commentFailedChecks: true, checkComments: true };
+  }
+  const mine =
+    preferences.docx.myCommentsFile === mindId ? preferences.docx.includeMyComments : undefined;
+  return {
+    ...optionsFor("docx", preferences),
+    ...(mine !== undefined && { includeMyComments: mine }),
+  };
+}
 
 const RESULTS = [
   ["contradicted", "contradicted"],

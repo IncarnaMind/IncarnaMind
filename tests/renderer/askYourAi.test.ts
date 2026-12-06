@@ -14,6 +14,9 @@ import {
   type AskedCheckEnd,
   type AssistantPlace,
   type ChatReadiness,
+  type CheckItem,
+  type CheckItemInput,
+  type CheckItemStart,
   DEFAULT_ASSISTANT,
   type OwnAiCheckEnd,
   type OwnAiCheckProgress,
@@ -66,9 +69,17 @@ const bridge = {
     bridge.inBackground.push({ mindId, pairingId });
     return bridge.background;
   },
+  // With no model set up a Note's Check goes to the User's own AI, as the core decides (#4170).
+  checkItem: async ({ item, pairingId }: CheckItemInput): Promise<CheckItemStart> => {
+    if (item.kind !== "note") throw new Error("Only a Note is checked here.");
+    const start = await bridge.checkWithOwnAi(item.mindId, pairingId);
+    return start.kind === "link"
+      ? { kind: "ask", targetId: item.mindId }
+      : { kind: "own-ai", targetId: item.mindId, start };
+  },
   stopped: [] as string[],
-  stopOwnAiCheck: async (mindId: string) => {
-    bridge.stopped.push(mindId);
+  stopItemCheck: async (item: CheckItem) => {
+    if (item.kind === "note") bridge.stopped.push(item.mindId);
   },
   signInOpened: 0,
   openClaudeCodeSignIn: async () => {
@@ -148,7 +159,6 @@ const { askInAssistant } = await import("../../src/renderer/src/conversations");
 const {
   askAgent,
   askedAbout,
-  askToCheck,
   preloadAgentsToAsk,
   useAgentsToAsk,
   useAgentsToAskRead,
@@ -177,9 +187,8 @@ const { AskedCheckLine }: { AskedCheckLine: ComponentType<{ mindId: string }> } 
 );
 const { checkButtonOf } = await import("../../src/renderer/src/editor/checkButtonState");
 const { translate } = await import("../../src/shared/i18n");
-const { QUIET_AFTER_MS, stopBackgroundCheck, useAgentAsked } = await import(
-  "../../src/renderer/src/askedAgent"
-);
+const { QUIET_AFTER_MS, useAgentAsked } = await import("../../src/renderer/src/askedAgent");
+const { pressCheck, stopItemCheck } = await import("../../src/renderer/src/itemCheck");
 
 const MIND = "mind-ferries";
 const pairing = (name: string, client: string | null): AgentPairing => ({
@@ -991,7 +1000,7 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
     async (language, checking) => {
       user(NO_MODEL, [claude, codex], language);
       bridge.background = { kind: "started", pairing: claude };
-      expect(await askToCheck(MIND)).toBe(true);
+      expect(await pressCheck({ kind: "note", mindId: MIND })).toBe(true);
       expect(bridge.inBackground).toEqual([{ mindId: MIND, pairingId: undefined }]);
       expect(bridge.asked).toEqual([]);
       expect(copied).toEqual([]);
@@ -1005,7 +1014,7 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
       await called(claude, "report_check", { mindId: MIND });
       expect(part("checks-asked")?.textContent).toBe(checking);
 
-      await act(async () => stopBackgroundCheck(MIND));
+      await act(async () => stopItemCheck({ kind: "note", mindId: MIND }));
       expect(bridge.stopped).toEqual([MIND]);
       await act(async () => {
         for (const listener of bridge.ends)
@@ -1025,7 +1034,7 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
     async (language, words) => {
       user(NO_MODEL, [claude, codex], language);
       bridge.background = { kind: "started", pairing: claude };
-      expect(await askToCheck(MIND)).toBe(true);
+      expect(await pressCheck({ kind: "note", mindId: MIND })).toBe(true);
       const running = () => {
         const asked = useAgentAsked.getState().byKey[`mind:${MIND}`];
         return checkButtonOf(
@@ -1076,7 +1085,7 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
       bridge.signInOpened = 0;
       user(NO_MODEL, [claude], language);
       bridge.background = { kind: "problem", pairing: claude, problem: "signed-out" };
-      expect(await askToCheck(MIND)).toBe(true);
+      expect(await pressCheck({ kind: "note", mindId: MIND })).toBe(true);
       const { part } = await askedLine();
       expect(part("checks-asked")?.textContent).toBe(signedOut);
       expect(part("checks-asked")?.textContent).not.toMatch(/terminal|终端/i);
@@ -1125,7 +1134,7 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
     async (language, words, again) => {
       user(NO_MODEL, [claude], language);
       bridge.background = { kind: "started", pairing: claude };
-      expect(await askToCheck(MIND)).toBe(true);
+      expect(await pressCheck({ kind: "note", mindId: MIND })).toBe(true);
       const { part } = await askedLine();
       await act(async () => {
         for (const listener of bridge.ends)
@@ -1156,7 +1165,7 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
     async (language, expectedWords, again) => {
       user(NO_MODEL, [codex], language);
       bridge.background = { kind: "problem", pairing: codex, problem: "signed-out" };
-      expect(await askToCheck(MIND)).toBe(true);
+      expect(await pressCheck({ kind: "note", mindId: MIND })).toBe(true);
       const { part } = await askedLine();
       expect(part("checks-asked")?.textContent).toBe(expectedWords);
       expect(part("checks-asked-sign-in")).toBeNull();

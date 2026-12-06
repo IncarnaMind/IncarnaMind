@@ -1,5 +1,5 @@
 import type { AgentPairing, ChatReadiness } from "../../../core/api";
-import { checkInBackground, useAskedAgent } from "../askedAgent";
+import { useAskedAgent } from "../askedAgent";
 import { askAgent, useAgentsToAskRead, useReadAgentsToAsk } from "../askYourAi";
 import { dismissCheckProblem } from "../checks";
 import {
@@ -17,6 +17,7 @@ import {
 } from "../components/providers/ChatReadinessNotice";
 import { buttonStyle } from "../components/ui";
 import { useT } from "../i18n";
+import { checkInBackground } from "../itemCheck";
 import { noModelSetUp } from "../noModelSetUp";
 import { useNoteAskShown } from "../ownAiInNote";
 import { useAppStore } from "../store";
@@ -53,7 +54,7 @@ export function CheckNotReady({
     // Note's own input there is no other chat to continue in (#3896).
     const ask = async (agent: AgentPairing, openChat = false) => {
       const went =
-        (!openChat && (await checkInBackground(mindId, agent.id))) ||
+        (!openChat && (await checkInBackground({ kind: "note", mindId }, agent.id))) ||
         (await askAgent(agent, mindId, { kind: "check" }, undefined, { openChat }));
       if (went) dismiss();
     };
@@ -178,7 +179,10 @@ export function AskedCheckLine({ mindId }: { mindId: string }) {
     background && asked.asked.problem?.problem === "signed-out" && agent.client === "claude-code";
   // An agent that can run it in the background does so again; any other is asked by its link.
   const ask = async (each: AgentPairing) => {
-    if ((byLink && each.id === agent.id) || !(await checkInBackground(mindId, each.id)))
+    if (
+      (byLink && each.id === agent.id) ||
+      !(await checkInBackground({ kind: "note", mindId }, each.id))
+    )
       await askAgent(each, mindId, { kind: "check" });
   };
   return (

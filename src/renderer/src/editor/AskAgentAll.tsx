@@ -10,14 +10,15 @@ import { askedSentences } from "../unsupportedFixes";
 
 /**
  * Whom to ask to fix every sentence of the Note that needs a look, in one request to the User's own
- * AI (#3419), and how many there are: null with no agent to ask, or fewer than two to ask about, which
- * a claim card's own Ask covers. `editable`: only while the Note can be written. With the Note's own
- * input, the AI its conversation runs on (#3896).
+ * AI (#3419), and how many there are: null with no agent to ask, or fewer than `least` to ask about
+ * (two, where a claim card's own Ask covers one). `editable`: only while the Note can be written.
+ * With the Note's own input, the AI its conversation runs on (#3896).
  */
 export function useAskAll(
   editor: Editor,
   mindId: string,
   editable: boolean,
+  least = 2,
 ): { agent: AgentPairing; count: number } | null {
   const [first] = useAgentsToAsk(mindId);
   const noteAgent = useBackgroundAgent(mindId);
@@ -28,7 +29,7 @@ export function useAskAll(
     selector: ({ editor: current }) =>
       agent && (!editable || current.isEditable) ? askedSentences(current).length : 0,
   });
-  return agent && count >= 2 ? { agent, count } : null;
+  return agent && count >= least ? { agent, count } : null;
 }
 
 /** "Ask {agent} to fix N": the sentences that need a look go to the agent in one request. */

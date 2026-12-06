@@ -41,7 +41,7 @@ const ROW_KEY = {
   look: "look",
   supported: "supported",
   ownNotes: "ownNotes",
-  notYetCited: "notYetCited",
+  notYetCited: "canBeCited",
   ownViews: "ownViews",
   checking: "checking",
   toCheck: "notChecked",

@@ -1,51 +1,27 @@
 /**
- * A verified workbook checked on the User's own AI in parallel shared runs (#3920 × #3946):
+ * A workbook's check run on the User's own AI in parallel shared runs (#3920 × #3946):
  * protects the join invariants between per-cell workbook checks and multi-run shared draws.
  */
 
 import { writeFile } from "node:fs/promises";
 import { beforeAll, describe, expect, it } from "vitest";
-import * as Y from "yjs";
-import {
-  BLOCK_ID_ATTRIBUTE,
-  type Core,
-  MIND_SETTINGS_FIELD,
-  type OwnAiCheckEnd,
-  type OwnAiCheckProgress,
-} from "../../src/core";
+import { MIND_SETTINGS_FIELD, type OwnAiCheckEnd, type OwnAiCheckProgress } from "../../src/core";
 import type { OwnAiRunner } from "../../src/core/adapters";
-import { createJudgedOutside, newCheckShare } from "../../src/core/answers/checks/judgedOutside";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { readMindCheck } from "../../src/shared/mindCheck";
 import { parseWorkbookSkipKey } from "../../src/shared/workbookTable";
 import { buildAgentShim, startAgentsCore } from "../helpers/agents";
-import {
-  checkGenerate,
-  checkingModel,
-  checkReply,
-  listedSentences,
-  type Plan,
-} from "../helpers/checks";
-import { createTempDataFolder, startCore } from "../helpers/core";
+import { checkingModel } from "../helpers/checks";
 import {
   addAndProcess,
   createSourceFolder,
   waitForDocuments,
   writeSourceFile,
 } from "../helpers/documents";
+import { connectToFileCheck } from "../helpers/fileChecks";
 import { WorkbookBuilder } from "../helpers/financeWorkbooks";
-import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
-import { type ModelCall, scriptedModel, scriptedModels } from "../helpers/models";
-import {
-  type Agent,
-  called,
-  citeOf,
-  mindIdOf,
-  type RunEnd,
-  type RunRequest,
-  runner,
-} from "../helpers/ownRunShared";
+import { type Agent, called, citeOf, mindIdOf, type RunEnd, runner } from "../helpers/ownRunShared";
 
 interface WorkbookGiven {
   task?: string;
@@ -74,39 +50,10 @@ async function callWorkbookTool(agent: Agent, name: string, args: Record<string,
   return { ...result, given: result.given as WorkbookGiven };
 }
 
-/** Replaces the first matching text node inside the workbook's Y.Doc (including table headers and marked cells). */
-function replaceCellText(client: MindClient, oldText: string, newText: string): void {
-  const blocks = client.doc.getXmlFragment("blocks");
-  const plainOf = (text: Y.XmlText): string =>
-    (text.toDelta() as { insert?: unknown }[])
-      .map((op) => (typeof op.insert === "string" ? op.insert : ""))
-      .join("");
-  const findText = (node: Y.XmlFragment | Y.XmlElement): Y.XmlText | null => {
-    for (const child of node.toArray()) {
-      if (child instanceof Y.XmlText && plainOf(child) === oldText) return child;
-      if (child instanceof Y.XmlElement) {
-        const hit = findText(child);
-        if (hit) return hit;
-      }
-    }
-    return null;
-  };
-  const textNode = findText(blocks);
-  if (!textNode) throw new Error(`Cell text not found: ${oldText}`);
-  client.doc.transact(() => {
-    const delta = textNode.toDelta() as { attributes?: Record<string, unknown> }[];
-    const attrs = delta[0]?.attributes;
-    textNode.delete(0, textNode.length);
-    textNode.insert(0, newText, attrs);
-  });
-}
-
 async function setUpSharedWorkbook(options: {
   ownAi: OwnAiRunner;
   book: WorkbookBuilder;
   docs: { name: string; body: string }[];
-  sheet?: string;
-  allSheets?: boolean;
 }) {
   const { core } = await startAgentsCore(
     checkingModel({}, []),
@@ -127,15 +74,19 @@ async function setUpSharedWorkbook(options: {
     folderIds: [folder.id],
     propose: false,
   });
-  const bookPath = await writeSourceFile(sources, "Model.xlsx", options.book.xlsx());
-  const verified = await core.verifyDocument({
-    path: bookPath,
-    folderId: folder.id,
-    ...(options.allSheets ? { allSheets: true } : { sheet: options.sheet }),
+  const [model] = await addAndProcess(core, [
+    await writeSourceFile(sources, "Model.xlsx", options.book.xlsx()),
+  ]);
+  if (!model) throw new Error("The workbook wasn't read.");
+  await core.assignDocumentGroup(model.id, folder.id);
+  // Its check made and not yet started: no agent by that pairing runs it.
+  const made = await core.checkItem({
+    item: { kind: "file", documentId: model.id },
+    pairingId: "none",
   });
-  if (!verified.ok) throw new Error(`Workbook not verified: ${verified.reason}`);
-  const mindId = verified.mind.id;
-  const client = await connectToMind(core, mindId);
+  if (made.kind === "refused") throw new Error(`Workbook not checked: ${made.made.reason}`);
+  const mindId = made.targetId;
+  const client = await connectToFileCheck(core, model.id);
   await client.settled();
 
   const ends: OwnAiCheckEnd[] = [];
@@ -173,258 +124,6 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
   beforeAll(async () => {
     await buildAgentShim();
   }, 60_000);
-
-  // protects=Join #7: Draw 2+ in a shared workbook check resolves reported cells via numbers.indexOf(each.n) so own-sheet framing edits refuse stale Draw-2 reports even when every reported each.n > sentences.length and sentencesOf passes; fails_when=the pre-pass indexes sentences[each.n - 1], silently dropping out-of-range Draw-2 items and letting stale verdicts land
-  it("refuses a stale Draw-2 workbook report when framing changes even though Draw-2 numbers exceed Draw-2 length", async () => {
-    const book = new WorkbookBuilder();
-    const sheet = book.sheet("Plan").text("A1", "Item").text("B1", "Amount");
-    const docLines = ["# Report"];
-    for (let i = 1; i <= 12; i++) {
-      sheet.text(`A${i + 1}`, `Line ${i}`).number(`B${i + 1}`, 100 + i);
-      docLines.push(`Line ${i} is ${100 + i}.`);
-    }
-    // Undrawn own-sheet framing row at Row 14 (item 14, its label no item, #3506): editing it keeps
-    // Draw 2's sentences (items 4..13) identical in text & said (so sentencesOf passes) while
-    // changing their basisHash!
-    sheet.text("A14", "Note").text("B14", "Excludes one-off items");
-
-    let editNote = async () => undefined;
-    let draw2Numbers: number[] = [];
-    let draw2Refused = false;
-    let refreshedSheets: string[] | undefined;
-    let runError: unknown = null;
-
-    const run = runner(async (agent, request): Promise<RunEnd> => {
-      try {
-        const mindId = mindIdOf(request);
-        const first = await callWorkbookTool(agent, "check_mind_yourself", { mindId });
-        const passages1 = new Map((first.given.passages ?? []).map((p) => [p.ref, p.text]));
-        // Draw 1: sheet heading "Plan" (1), Plan!B2 (2), Plan!B3 (3).
-        expect(first.given.sentences?.map((s) => s.n)).toEqual([1, 2, 3]);
-        expect(first.given.sheets?.join("\n")).toContain("Excludes one-off items");
-
-        // Report Draw 1 -> returns Draw 2 with 10 cells (n = 4..13, leaving Row 14 undrawn).
-        const after1 = await callWorkbookTool(agent, "report_check", {
-          mindId,
-          task: first.given.task,
-          results: (first.given.sentences ?? []).map((s) => judgeCell(s, passages1)),
-        });
-        expect(after1.refused).toBe(false);
-        // Unchanged workbook sheets are not resent on follow-up draw.
-        expect(after1.given.sheets).toBeUndefined();
-        draw2Numbers = (after1.given.sentences ?? []).map((s) => s.n);
-        expect(draw2Numbers).toEqual([4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
-
-        // Edit undrawn own-sheet framing row Plan!B14 before Draw 2 reports ONLY n = 12 & 13
-        // (both > sentences.length = 10, so buggy sentences[each.n - 1] would find undefined for both!).
-        await editNote();
-
-        const passages2 = new Map((after1.given.passages ?? []).map((p) => [p.ref, p.text]));
-        const outOfRange = (after1.given.sentences ?? []).filter((s) => s.n >= 12);
-        expect(outOfRange.map((s) => s.n)).toEqual([12, 13]);
-        const stale = await callWorkbookTool(agent, "report_check", {
-          mindId,
-          task: after1.given.task,
-          results: outOfRange.map((s) => judgeCell(s, passages2)),
-        });
-        draw2Refused = stale.refused;
-
-        // Re-draw fresh sentences with updated sheets and finish the check.
-        let next = (await callWorkbookTool(agent, "check_mind_yourself", { mindId })).given;
-        refreshedSheets = next.sheets;
-        while ((next.sentences ?? []).length > 0 && next.task) {
-          const map = new Map((next.passages ?? []).map((p) => [p.ref, p.text]));
-          const rep = await callWorkbookTool(agent, "report_check", {
-            mindId,
-            task: next.task,
-            results: (next.sentences ?? []).map((s) => judgeCell(s, map)),
-          });
-          expect(rep.refused).toBe(false);
-          next = rep.given;
-        }
-        return { kind: "finished", reply: "" };
-      } catch (err) {
-        runError = err;
-        throw err;
-      }
-    });
-
-    const env = await setUpSharedWorkbook({
-      ownAi: run.adapter,
-      book,
-      sheet: "Plan",
-      docs: [{ name: "Report.md", body: docLines.join("\n\n") }],
-    });
-    try {
-      editNote = async () => {
-        replaceCellText(env.client, "Excludes one-off items", "Includes one-off items");
-        await env.client.settled();
-      };
-      await env.core.checkWithOwnAi(env.mindId);
-      const end = (await env.ended())[0];
-      if (runError) throw runError;
-      expect(end).toMatchObject({ outcome: "landed", problem: null });
-      expect(draw2Numbers).toEqual([4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
-      expect(draw2Refused).toBe(true);
-      expect(refreshedSheets?.join("\n")).toContain("Includes one-off items");
-    } finally {
-      await env.core.close();
-    }
-  });
-
-  // protects=Join #7 pre-pass non-held filter: a sentence no longer held by the reporting task is ignored in the workbook basis pre-pass so edits to another task's cell cannot poison this task's report; fails_when=the pre-pass checks basisHash for sentences held by another task and wrongly refuses the report as changed
-  it("ignores non-held cells in the workbook pre-pass when another task holds them", async () => {
-    const book = new WorkbookBuilder();
-    book
-      .sheet("Budget")
-      .text("A1", "Item")
-      .text("B1", "Budget FY26")
-      .text("A2", "Costs")
-      .number("B2", 102);
-    book
-      .sheet("Actual")
-      .text("A1", "Item")
-      .text("B1", "Actual FY26")
-      .text("C1", "Year")
-      .text("A2", "Revenue")
-      .number("B2", 101)
-      .number("C2", 2026);
-
-    const core = startCore(await createTempDataFolder(), {
-      createChatModel: scriptedModels(scriptedModel(() => ({ text: "" }))).createChatModel,
-    });
-    try {
-      const sources = await createSourceFolder();
-      const [doc] = await addAndProcess(core, [
-        await writeSourceFile(
-          sources,
-          "Report.md",
-          "# Report\n\nCosts is 102.\n\nRevenue is 101.\n",
-        ),
-      ]);
-      if (!doc) throw new Error("Doc missing.");
-      const folder = await core.createLibraryGroup({ name: "Finance", description: "Reports." });
-      await core.assignDocumentGroup(doc.id, folder.id);
-      const bookPath = await writeSourceFile(sources, "TwoSheets.xlsx", book.xlsx());
-      const verified = await core.verifyDocument({
-        path: bookPath,
-        folderId: folder.id,
-        allSheets: true,
-      });
-      if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
-      const mindId = verified.mind.id;
-      const client = await connectToMind(core, mindId);
-      await client.settled();
-
-      // Build a minimal JudgedOutside backed directly by the live Y.Doc to drive share.held precisely.
-      const ydoc = client.doc;
-      const blocks = ydoc.getXmlFragment("blocks");
-      const settings = ydoc.getMap<unknown>(MIND_SETTINGS_FIELD);
-      const judgedOutside = createJudgedOutside({
-        content: {
-          read: (_id, fn) => fn(blocks),
-          edit: (_id, fn) => {
-            const box: { value: ReturnType<typeof fn> }[] = [];
-            ydoc.transact(() => {
-              box.push({ value: fn(blocks) });
-            });
-            const [first] = box;
-            if (!first) throw new Error("Transaction did not run.");
-            return first.value;
-          },
-          readSettings: (_id, fn) => fn(settings),
-          editSettings: (_id, fn) => {
-            const box: { value: ReturnType<typeof fn> }[] = [];
-            ydoc.transact(() => {
-              box.push({ value: fn(settings) });
-            });
-            const [first] = box;
-            if (!first) throw new Error("Transaction did not run.");
-            return first.value;
-          },
-        },
-        scopeOf: () => ({
-          searchable: 1,
-          reading: 0,
-          empty: null,
-          folderId: folder.id,
-          check: {
-            scope: { documentIds: [doc.id], excluded: new Map() },
-            wanted: { folderIds: [folder.id], tagIds: [], documentIds: [] },
-            marked: { kind: "folder", folderId: folder.id, widened: false },
-          },
-        }),
-        documentVersions: () => new Map([[doc.id, doc.contentHash]]),
-        searched: () => [doc.id],
-        citedOutside: () => false,
-        requireMind: () => undefined,
-        withResult: (check, result) => ({
-          ...check,
-          state: result.verdict === "supported" ? "supported" : "unsupported",
-        }),
-        retainEvidence: () => undefined,
-        now: () => new Date("2026-11-29T00:00:00Z"),
-      });
-
-      const reach = new Set([doc.id]);
-      const share = newCheckShare();
-      // Draws Budget heading + Budget!B2 + Actual heading + Actual!B2, leaving Actual!C2 undrawn (the
-      // row labels are no items, #3506).
-      const drawn = judgedOutside.task(mindId, reach, false, null, { share, most: 4 });
-      expect(drawn.ok).toBe(true);
-      if (!drawn.ok) throw new Error(drawn.reason);
-      const budgetB2 = drawn.value.sentences.find((s) => s.cell === "Budget!B2");
-      const actualB2 = drawn.value.sentences.find((s) => s.cell === "Actual!B2");
-      if (!budgetB2 || !actualB2) {
-        throw new Error(
-          `Expected Budget!B2 and Actual!B2, got: ${JSON.stringify(drawn.value.sentences)}`,
-        );
-      }
-
-      // Transfer Actual!B2 to another task in share.held, then edit undrawn row-qualifier Actual!C2 (2026 -> 2027):
-      // all 4 drawn sentences keep their exact text & said (so sentencesOf passes), Actual!B2's row-level
-      // basisHash changes while Budget!B2 (on another figure sheet) stays completely intact.
-      for (const [line, holder] of share.held) {
-        if (holder === drawn.value.task && line.includes("\u0000101\u0000")) {
-          share.held.set(line, "other-task");
-        }
-      }
-      replaceCellText(client, "2026", "2027");
-
-      const cite = {
-        passageId: "p1",
-        documentId: doc.id,
-        documentName: "Report.md",
-        contentHash: doc.contentHash,
-        pageFrom: null,
-        pageTo: null,
-        location: null,
-        quote: "Costs is 102.",
-        check: "found" as const,
-        checkReason: null,
-      };
-      const landed = judgedOutside.land(
-        mindId,
-        reach,
-        "Claude Code",
-        drawn.value.task,
-        [
-          { n: budgetB2.n, verdict: "supported", evidence: [cite], explanation: "Matches." },
-          {
-            n: actualB2.n,
-            verdict: "supported",
-            evidence: [cite],
-            explanation: "Stale other task.",
-          },
-        ],
-        null,
-        share,
-      );
-      expect(landed).toMatchObject({ ok: true, value: { marked: 1 } });
-    } finally {
-      await core.close();
-    }
-  });
 
   // protects=Join #8: unlandMoved recognizes per-cell "cell:" skip keys via resolvedBasis so nothing-to-check workbook cells stay in share.landed and progress reaches done === total, AND releases a landed workbook cell whose Document changed mid-check at most once (share.rechecked); fails_when=nothing-to-check cells are dropped from share.landed or needs-recheck cells are never released or released more than once
   it("keeps nothing-to-check workbook cells in share.landed and re-checks a changed Document once", async () => {
@@ -472,7 +171,6 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
     const env = await setUpSharedWorkbook({
       ownAi: run.adapter,
       book,
-      sheet: "Plan",
       docs: [
         { name: "DocA.md", body: "# DocA\n\nAlpha is 110.\n" },
         { name: "DocB.md", body: "# DocB\n\nBeta is 220.\n\nGamma is 330.\n" },
@@ -515,78 +213,6 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
       const saved = readMindCheck(env.client.doc.getMap(MIND_SETTINGS_FIELD));
       const cellSkips = (saved?.skipped ?? []).filter((k) => parseWorkbookSkipKey(k) !== null);
       expect(cellSkips).toHaveLength(3);
-    } finally {
-      await env.core.close();
-    }
-  });
-
-  // protects=Join #9: toJudge passes resolvedBasis to pending so skipped "cell:" workbook cells are not counted as remaining and do not spawn extra parallel runs; fails_when=toJudge ignores resolvedBasis and spawns 2+ runs for an already-skipped 20-cell workbook
-  it("excludes skipped workbook cells in toJudge so re-checking a small delta spawns only one run", async () => {
-    const book = new WorkbookBuilder();
-    const sheet = book.sheet("Grid").text("A1", "Item").text("B1", "Amount");
-    const docLines = ["# Grid"];
-    for (let i = 1; i <= 10; i++) {
-      sheet.text(`A${i + 1}`, `Metric ${i}`).number(`B${i + 1}`, 100 + i);
-      docLines.push(`Metric ${i} is ${100 + i}.`);
-    }
-
-    let phase: "first" | "second" = "first";
-    const phase1Runs: RunRequest[] = [];
-    const phase2Runs: RunRequest[] = [];
-    const phase2Drawn: string[] = [];
-
-    const run = runner(async (agent, request): Promise<RunEnd> => {
-      if (phase === "first") phase1Runs.push(request);
-      else phase2Runs.push(request);
-      const mindId = mindIdOf(request);
-      let { given } = await callWorkbookTool(agent, "check_mind_yourself", { mindId });
-      while ((given.sentences ?? []).length > 0 && given.task) {
-        const passages = new Map((given.passages ?? []).map((p) => [p.ref, p.text]));
-        if (phase === "second") {
-          phase2Drawn.push(...(given.sentences ?? []).map((s) => s.cell ?? s.text));
-        }
-        const results = (given.sentences ?? []).map((s) => {
-          // On phase 1, skip 18 cells (all labels + rows 3..11 values) and mark only B2 & B3 supported.
-          if (phase === "first" && s.cell !== "Grid!B2" && s.cell !== "Grid!B3") {
-            return { n: s.n, verdict: "nothing to check" };
-          }
-          return judgeCell(s, passages);
-        });
-        const rep = await callWorkbookTool(agent, "report_check", {
-          mindId,
-          task: given.task,
-          results,
-        });
-        expect(rep.refused).toBe(false);
-        given = rep.given;
-      }
-      return { kind: "finished", reply: "" };
-    });
-
-    const env = await setUpSharedWorkbook({
-      ownAi: run.adapter,
-      book,
-      sheet: "Grid",
-      docs: [{ name: "Grid.md", body: docLines.join("\n\n") }],
-    });
-    try {
-      // Phase 1: 20 unchecked cells -> ceil(20 / 15) = 2 parallel runs.
-      await env.core.checkWithOwnAi(env.mindId);
-      expect((await env.ended())[0]).toMatchObject({ outcome: "landed", problem: null });
-      expect(phase1Runs).toHaveLength(2);
-
-      // Edit ONLY Grid!B2 (101 -> 999): 18 cells are skipped ("cell:" keys), 1 cell is standing (Grid!B3),
-      // and ONLY 1 cell (Grid!B2) is pending -> toJudge MUST return 1 and spawn ONLY 1 run!
-      replaceCellText(env.client, "101", "999");
-      await env.client.settled();
-      phase = "second";
-      env.ends.length = 0;
-
-      await env.core.checkWithOwnAi(env.mindId);
-      expect((await env.ended())[0]).toMatchObject({ outcome: "landed", problem: null });
-      expect(phase2Runs).toHaveLength(1);
-      // Editing Grid!B2 invalidates Grid!B2 and its row-sibling Grid!A2's skip basis, leaving all 18 other cells untouched.
-      expect(phase2Drawn).toEqual(["Grid!A2", "Grid!B2"]);
     } finally {
       await env.core.close();
     }
@@ -652,7 +278,6 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
     const env = await setUpSharedWorkbook({
       ownAi: run.adapter,
       book,
-      allSheets: true,
       docs: [{ name: "Facts.md", body: docLines.join("\n\n") }],
     });
     try {
@@ -693,182 +318,6 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
       expect(spans.every((s) => s.check.state === "supported")).toBe(true);
     } finally {
       await env.core.close();
-    }
-  });
-
-  // protects=report_check follow-up draws resend live sheets when another sheet changed mid-check so a run never judges Draw 2 against stale sheet context; fails_when=report_check strips sheets from its outputSchema or drops updated sheets on follow-up draws
-  it("resends updated sheets on report_check when another sheet changes between draws", async () => {
-    const book = new WorkbookBuilder();
-    book
-      .sheet("Budget")
-      .text("A1", "Item")
-      .text("B1", "Amount")
-      .text("A2", "Rent")
-      .number("B2", 100)
-      .text("A3", "Power")
-      .number("B3", 200);
-    book
-      .sheet("Actual")
-      .text("A1", "Item")
-      .text("B1", "Amount")
-      .text("A2", "Staff")
-      .number("B2", 301);
-
-    let editActual = async () => undefined;
-    let draw2Sheets: string[] | undefined;
-
-    const run = runner(async (agent, request): Promise<RunEnd> => {
-      const mindId = mindIdOf(request);
-      const first = await callWorkbookTool(agent, "check_mind_yourself", { mindId });
-      expect(first.given.sheets).toHaveLength(2);
-      expect(first.given.sheets?.[1]).toContain("301");
-
-      // Edit Actual!B2 (another figure sheet) while Budget cells are in Draw 1:
-      // Budget cells' basisHash stays valid, so report_check lands Draw 1 and sends fresh sheets with Draw 2!
-      await editActual();
-
-      const passages1 = new Map((first.given.passages ?? []).map((p) => [p.ref, p.text]));
-      const after1 = await callWorkbookTool(agent, "report_check", {
-        mindId,
-        task: first.given.task,
-        results: (first.given.sentences ?? []).map((s) => judgeCell(s, passages1)),
-      });
-      expect(after1.refused).toBe(false);
-      draw2Sheets = after1.given.sheets;
-
-      let given = after1.given;
-      while ((given.sentences ?? []).length > 0 && given.task) {
-        const map = new Map((given.passages ?? []).map((p) => [p.ref, p.text]));
-        const rep = await callWorkbookTool(agent, "report_check", {
-          mindId,
-          task: given.task,
-          results: (given.sentences ?? []).map((s) => judgeCell(s, map)),
-        });
-        expect(rep.refused).toBe(false);
-        given = rep.given;
-      }
-      return { kind: "finished", reply: "" };
-    });
-
-    const env = await setUpSharedWorkbook({
-      ownAi: run.adapter,
-      book,
-      allSheets: true,
-      docs: [
-        {
-          name: "Facts.md",
-          body: "# Facts\n\nRent is 100.\n\nPower is 200.\n\nStaff is 399.\n",
-        },
-      ],
-    });
-    try {
-      editActual = async () => {
-        replaceCellText(env.client, "301", "399");
-        await env.client.settled();
-      };
-      await env.core.checkWithOwnAi(env.mindId);
-      expect((await env.ended())[0]).toMatchObject({ outcome: "landed", problem: null });
-      expect(draw2Sheets).toHaveLength(2);
-      expect(draw2Sheets?.[1]).toContain("399");
-      expect(draw2Sheets?.[1]).not.toContain("301");
-    } finally {
-      await env.core.close();
-    }
-  });
-
-  // protects=verify.ts:569 isVerifiedBlock guard: verifyClaims only writes excluded verified cells into mindCheck.skipped and never skips unverified TipTap-inserted rows; fails_when=unverified TipTap rows are added to effectiveSkipped during in-app workbook checking
-  it("never writes unverified TipTap-inserted rows into mindCheck.skipped during in-app verifyClaims", async () => {
-    const book = new WorkbookBuilder();
-    book
-      .sheet("Plan")
-      .text("A1", "Item")
-      .text("B1", "2026")
-      .text("A2", "Rent")
-      .number("B2", 14000)
-      .text("A3", "Salaries")
-      .number("B3", 41500);
-
-    const plans: Record<string, Plan> = {
-      "Rent — 2026: 14000": { verdict: "supported" },
-    };
-    const answer = checkGenerate(plans);
-    const model = scriptedModel((call: ModelCall) => checkReply(call, plans), {
-      generate: (call) => {
-        if (call.question === "find-claims") {
-          // Classifier picks ONLY Rent (leaving verified Salaries excluded).
-          return {
-            text: JSON.stringify(
-              Object.fromEntries(
-                listedSentences(call.prompt).map(({ number, text }) => [
-                  number,
-                  text.includes("14000") ? "claim" : "no",
-                ]),
-              ),
-            ),
-          };
-        }
-        return answer(call);
-      },
-    });
-    const core: Core = startCore(await createTempDataFolder(), {
-      createChatModel: scriptedModels(model).createChatModel,
-    });
-    try {
-      await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-      const sources = await createTempDataFolder();
-      await addAndProcess(core, [
-        await writeSourceFile(sources, "Costs.md", "# Costs\n\nRent is 14,000 a year.\n"),
-      ]);
-      const bookPath = await writeSourceFile(sources, "Plan.xlsx", book.xlsx());
-      const verified = await core.verifyDocument({ path: bookPath, sheet: "Plan" });
-      if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
-      const mindId = verified.mind.id;
-      const client = await connectToMind(core, mindId);
-      await client.settled();
-
-      // Append an unverified TipTap row whose cell paragraphs have fresh blockIds NOT in verification.workbook.
-      const unverifiedLabelBlockId = "unverified-tip-tap-label";
-      const unverifiedValueBlockId = "unverified-tip-tap-value";
-      client.doc.transact(() => {
-        const blocks = client.doc.getXmlFragment("blocks");
-        const table = blocks
-          .toArray()
-          .find(
-            (node): node is Y.XmlElement =>
-              node instanceof Y.XmlElement && node.nodeName === "table",
-          );
-        if (!table) throw new Error("Workbook table missing.");
-        const row = new Y.XmlElement("tableRow");
-        const makeCell = (blockId: string, text: string) => {
-          const cell = new Y.XmlElement("tableCell");
-          const para = new Y.XmlElement("paragraph");
-          para.setAttribute(BLOCK_ID_ATTRIBUTE, blockId);
-          const yText = new Y.XmlText();
-          yText.insert(0, text);
-          para.insert(0, [yText]);
-          cell.insert(0, [para]);
-          return cell;
-        };
-        row.insert(0, [
-          makeCell(unverifiedLabelBlockId, "Extra"),
-          makeCell(unverifiedValueBlockId, "999"),
-        ]);
-        table.insert(table.length, [row]);
-      });
-      await client.settled();
-
-      await core.verifyClaims({ mindId, requestId: "req-verify-guard" });
-      await client.settled();
-
-      const saved = readMindCheck(client.doc.getMap(MIND_SETTINGS_FIELD));
-      const skippedBlockIds = (saved?.skipped ?? [])
-        .map((key) => parseWorkbookSkipKey(key)?.blockId)
-        .filter((id): id is string => id !== undefined);
-      expect(skippedBlockIds.length).toBeGreaterThan(0);
-      expect(skippedBlockIds).not.toContain(unverifiedLabelBlockId);
-      expect(skippedBlockIds).not.toContain(unverifiedValueBlockId);
-    } finally {
-      await core.close();
     }
   });
 
@@ -937,7 +386,6 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
       ownAi: ownAi.adapter,
       book,
       docs: [{ name: "Ref.md", body: "# Ref\n\nRevenue is 45000.\n" }],
-      sheet: "PL",
     });
     try {
       await env.core.checkWithOwnAi(env.mindId);
@@ -1157,7 +605,6 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
     const env = await setUpSharedWorkbook({
       ownAi: ownAi.adapter,
       book,
-      sheet: "PL",
       docs: [{ name: "Library.md", body: "# Library\n\nItem 2: £102.\n\nItem 3: £103.\n" }],
     });
     try {
@@ -1239,7 +686,6 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
     const env = await setUpSharedWorkbook({
       ownAi: ownAi.adapter,
       book,
-      sheet: "PL",
       docs: [
         {
           name: "AlphaDoc.md",
@@ -1423,7 +869,6 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
     const env = await setUpSharedWorkbook({
       ownAi: ownAi.adapter,
       book,
-      allSheets: true,
       docs: [{ name: "Ref.md", body: "# Ref\n\nRevenue is 100.\n\nCash is 200.\n" }],
     });
     try {

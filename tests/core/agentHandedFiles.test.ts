@@ -99,22 +99,15 @@ describe("files an outside agent hands over", () => {
       [2, second.mindId],
     ]);
     expect((await core.handedFileOf(firstMind))?.version).toBe(1);
-    // One Note stands for the file in the lists, the newest version's check, named for the file;
-    // the first version's, which its card opens, says its version and has no row of its own.
+    // Each version's check is kept with the file, not in a Note: no list of Notes shows one.
     const notes = (await core.listMinds()).filter((mind) =>
       [firstMind, second.mindId].includes(mind.id),
     );
-    expect(notes.map((mind) => [mind.title, mind.supersededBy])).toEqual(
-      expect.arrayContaining([
-        ["Checking: Harbour review", undefined],
-        ["Checking version 1: Harbour review", second.mindId],
-      ]),
-    );
-    // The agent's list_minds lists the same one Note: the first version's check isn't shown it.
+    expect(notes).toEqual([]);
     const listed = JSON.stringify(
       structured<unknown>(await agent.callTool({ name: "list_minds", arguments: {} })),
     );
-    expect(listed).toContain(second.mindId ?? "");
+    expect(listed).not.toContain(second.mindId ?? "");
     expect(listed).not.toContain(firstMind);
     // One Document holds the item's newest version, filed where the agent handed it over.
     const documents = (await core.listDocuments()).filter((each) => each.name === "Harbour review");
@@ -197,11 +190,17 @@ describe("files an outside agent hands over", () => {
 
     // Check every claim again: nothing kept.
     const atAll = checkedNow().length;
-    const again = await core.verifyClaims({
-      requestId: crypto.randomUUID(),
-      mindId: second.mindId ?? "",
+    const handed = await core.handedFileOf(second.mindId ?? "");
+    const version = handed?.versions.find((each) => each.mindId === second.mindId);
+    if (!handed?.file.documentId || !version) throw new Error("No second version.");
+    const again = await core.checkItem({
+      item: {
+        kind: "file",
+        documentId: handed.file.documentId,
+        contentHash: version.contentHash,
+      },
     });
-    expect(again).toMatchObject({ kind: "checked", claims: 2 });
+    expect(again).toMatchObject({ kind: "app", result: { kind: "checked", claims: 2 } });
     expect(new Set(checkedNow().slice(atAll))).toEqual(new Set([NORTH, SOUTH]));
     await client.settled();
     expect(verificationOf(client.doc)?.kept).toBeUndefined();

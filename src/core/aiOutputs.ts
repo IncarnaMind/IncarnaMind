@@ -860,7 +860,7 @@ export function createAiOutputs(options: AiOutputsOptions) {
         `SELECT v.file_id, v.number, v.size, cm.id AS live_mind_id, v.checked_at, v.agent, v.created_at
          FROM agent_file_versions v
          JOIN agent_files f ON f.id = v.file_id AND f.deleted_at IS NULL
-         LEFT JOIN minds cm ON cm.id = v.mind_id AND cm.deleted_at IS NULL
+         LEFT JOIN (SELECT id FROM minds WHERE deleted_at IS NULL UNION ALL SELECT 'file:' || id FROM file_checks WHERE deleted_at IS NULL) cm ON cm.id = v.mind_id
          WHERE v.deleted_at IS NULL
          ORDER BY v.file_id ASC, v.number ASC`,
       );

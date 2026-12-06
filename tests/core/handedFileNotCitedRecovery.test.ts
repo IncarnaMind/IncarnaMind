@@ -2,7 +2,7 @@
  * Linked-folder Not cited marks a hand-over sets (#3860): stored in `agent_file_not_cited` so a
  * quit or crash mid-hand-over or mid-take-back never leaves the User's file stuck Not cited on
  * restart, while any mark the User set by hand (before or during the hand-over) is never taken
- * back, and no check Note is left behind without its handed file.
+ * back, and no check is left behind without its handed file.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { utimes, writeFile } from "node:fs/promises";
@@ -78,11 +78,8 @@ function liveItemsFor(dataDir: string, documentId: string): number {
   }
 }
 
-/** Reads `mind_id` on the newest live version for `documentId`, and whether its Word import finished. */
-function latestVersionLink(
-  dataDir: string,
-  documentId: string,
-): { mindId: string | null; importCompleted: boolean } {
+/** Reads `mind_id` on the newest live version for `documentId`: its check's target. */
+function latestVersionLink(dataDir: string, documentId: string): { mindId: string | null } {
   const db = openDatabase(join(dataDir, "incarnamind.db"));
   try {
     const row = db.get<{ mind_id: string | null }>(
@@ -92,17 +89,7 @@ function latestVersionLink(
        ORDER BY v.number DESC LIMIT 1`,
       [documentId],
     );
-    const mindId = row?.mind_id ?? null;
-    const pkg = mindId
-      ? db.get<{ completed_at: string | null }>(
-          "SELECT completed_at FROM word_packages WHERE mind_id = ? AND deleted_at IS NULL",
-          [mindId],
-        )
-      : undefined;
-    return {
-      mindId,
-      importCompleted: pkg?.completed_at !== null && pkg?.completed_at !== undefined,
-    };
+    return { mindId: row?.mind_id ?? null };
   } finally {
     db.close();
   }
@@ -181,7 +168,7 @@ describe("Linked-folder Not cited recovery across quit and restart (#3860)", () 
     const beforeHash = hashBytes(bytes);
 
     // Fail right after linkDocument (when verify creates the check Note): no Note exists yet.
-    const mend = refuseWrites(dataDir, { tables: ["minds"] });
+    const mend = refuseWrites(dataDir, { tables: ["file_checks"] });
     try {
       expect((await waiting.handOver()).isError).toBe(true);
     } finally {
@@ -239,7 +226,7 @@ describe("Linked-folder Not cited recovery across quit and restart (#3860)", () 
     const third = await restart();
     expect(restoredLogs(log.lines.slice(secondStartLog))).toEqual([]);
 
-    // A later hand-over of the same file starts clean at version 1 with one check Note.
+    // A later hand-over of the same file starts clean at version 1, its check kept with the file.
     await third.setAgentsEnabled(true);
     const freshAgent = await connectLegacyAgent(writer.launch);
     const handed = structured<Handed>(await handOver(freshAgent, { path, folderId: coast.id }));
@@ -247,92 +234,38 @@ describe("Linked-folder Not cited recovery across quit and restart (#3860)", () 
     expect((await third.listDocuments()).find((each) => each.id === before.id)?.notCited).toBe(
       true,
     );
-    expect(await third.listMinds()).toHaveLength(1);
+    expect(await third.listMinds()).toEqual([]);
+    expect(await third.handedFileOf(handed.mindId ?? "")).not.toBeNull();
     await freshAgent.close();
     await third.close();
   });
 
-  // protects=a setMind failure discards the just-created check Note immediately, and a quit during wordWritten already has mind_id recorded so no check Note is ever left without its handed file (#3860, point 1); fails_when=either path leaves an orphaned check Note with no handed file or creates a second Note on retry
-  it("never leaves a check Note without its handed file on setMind failure or quit during wordWritten", async () => {
-    // Sub-case A: setMind throws right after importWord creates the check Note -> Note discarded.
-    const failedSetMind = await linkedWaiting({ hold: false });
-    await writeFile(failedSetMind.path, wordFile({ body: paragraph(OFFICE) }));
-    const mend = refuseChangesOf(failedSetMind.dataDir, "agent_file_versions", "mind_id");
+  // protects=a failure to record a version's check with its handed file leaves no check behind, and a retry makes one (#3860, point 1); fails_when=the failure leaves the file Not cited or handed, or the retry makes a second check
+  it("never leaves a check without its handed file when recording it fails", async () => {
+    const failed = await linkedWaiting({ hold: false });
+    await writeFile(failed.path, wordFile({ body: paragraph(OFFICE) }));
+    const mend = refuseChangesOf(failed.dataDir, "agent_file_versions", "mind_id");
     try {
-      expect((await failedSetMind.handOver()).isError).toBe(true);
+      expect((await failed.handOver()).isError).toBe(true);
     } finally {
       mend();
     }
-    expect(await failedSetMind.core.listMinds()).toEqual([]);
-    const reopenedA = await failedSetMind.restart();
-    const docA = (await reopenedA.listDocuments()).find((each) => each.name === "Harbour review");
-    expect(docA).toMatchObject({ notCited: false, handedBy: null });
-    expect(await reopenedA.listMinds()).toEqual([]);
-    // Retry makes one Note, not two.
-    await reopenedA.setAgentsEnabled(true);
-    const agentA = await connectLegacyAgent(failedSetMind.writer.launch);
-    const handedA = structured<Handed>(
-      await handOver(agentA, { path: failedSetMind.path, folderId: failedSetMind.coast.id }),
+    const reopened = await failed.restart();
+    const document = (await reopened.listDocuments()).find(
+      (each) => each.name === "Harbour review",
     );
-    expect(handedA).toMatchObject({ version: 1, status: "checked" });
-    expect(await reopenedA.listMinds()).toHaveLength(1);
-    await agentA.close();
-    await reopenedA.close();
-
-    // Sub-case B: quit while wordWritten is still writing batches (> 200 paragraphs) -> mind_id is
-    // already recorded when the Note is created, so restart keeps the Note linked to its handed file.
-    const longBody = [
-      paragraph(OFFICE),
-      ...Array.from({ length: 240 }, (_, i) =>
-        paragraph(`Paragraph ${i + 1} of the harbour plan.`),
-      ),
-    ].join("");
-    const midImport = await linkedWaiting({ hold: false });
-    await writeFile(midImport.path, wordFile({ body: longBody }));
-    let sawUnfinishedImport = false;
-    let closing: Promise<void> | null = null;
-    const stop = midImport.core.on("minds.changed", () => {
-      if (closing) return;
-      // Wait for verifyWordFile's microtask after importWord to run writeVerification + onCreated.
-      closing = (async () => {
-        await Promise.resolve();
-        await Promise.resolve();
-        const doc = (await midImport.core.listDocuments()).find(
-          (each) => each.name === "Harbour review",
-        );
-        if (!doc) return;
-        const link = latestVersionLink(midImport.dataDir, doc.id);
-        if (link.mindId !== null && !link.importCompleted) {
-          sawUnfinishedImport = true;
-          await midImport.core.close();
-        }
-      })();
-    });
-    const asked = midImport.handOver().catch(() => undefined);
-    await vi.waitFor(() => expect(sawUnfinishedImport).toBe(true), { timeout: 10_000 });
-    stop();
-    await closing;
-    await asked;
-
-    const reopenedB = await midImport.restart();
-    const docB = (await reopenedB.listDocuments()).find((each) => each.name === "Harbour review");
-    if (!docB) throw new Error("Missing Document after mid-import restart.");
-    const mindsB = await reopenedB.listMinds();
-    expect(mindsB).toHaveLength(1);
-    expect(docB.notCited).toBe(true);
-    expect(docB.handedBy).toBe("Claude Code");
-    expect(latestVersionLink(midImport.dataDir, docB.id).mindId).toBe(mindsB[0]?.id);
-    expect(markRows(midImport.dataDir, docB.id)).toEqual({ live: 0, settled: 1 });
-    // Re-handing over the same bytes reuses version 1 and never makes a duplicate check Note.
-    await reopenedB.setAgentsEnabled(true);
-    const agentB = await connectLegacyAgent(midImport.writer.launch);
-    const retried = structured<Handed>(
-      await handOver(agentB, { path: midImport.path, folderId: midImport.coast.id }),
+    expect(document).toMatchObject({ notCited: false, handedBy: null });
+    expect(await reopened.listMinds()).toEqual([]);
+    await reopened.setAgentsEnabled(true);
+    const agent = await connectLegacyAgent(failed.writer.launch);
+    const handed = structured<Handed>(
+      await handOver(agent, { path: failed.path, folderId: failed.coast.id }),
     );
-    expect(retried.version).toBe(1);
-    expect(await reopenedB.listMinds()).toHaveLength(1);
-    await agentB.close();
-    await reopenedB.close();
+    expect(handed).toMatchObject({ version: 1, status: "checked" });
+    expect(await reopened.listMinds()).toEqual([]);
+    expect((await reopened.handedFileOf(handed.mindId ?? ""))?.versions).toHaveLength(1);
+    await agent.close();
+    await reopened.close();
   });
 
   // protects=a quit after version 1 created its check Note while the check is still waiting keeps the Document Not cited on restart AND settles its temporary mark row (#3860, row 6); fails_when=restart clears Not cited on a completed version or leaves the temporary mark unsettled
@@ -420,7 +353,7 @@ describe("Linked-folder Not cited recovery across quit and restart (#3860)", () 
     expect(markRows(dataDir, manual.id)).toEqual({ live: 0, settled: 0 });
 
     await writeFile(path, wordFile({ body: paragraph(OFFICE) }));
-    const mend = refuseWrites(dataDir, { tables: ["minds"] });
+    const mend = refuseWrites(dataDir, { tables: ["file_checks"] });
     try {
       expect((await waiting.handOver()).isError).toBe(true);
     } finally {
@@ -452,7 +385,7 @@ describe("Linked-folder Not cited recovery across quit and restart (#3860)", () 
     if (!doc) throw new Error("Harbour review wasn't indexed.");
     await core.setNotCited(doc.id, true);
 
-    const mend = refuseWrites(dataDir, { tables: ["minds"] });
+    const mend = refuseWrites(dataDir, { tables: ["file_checks"] });
     try {
       expect((await waiting.handOver()).isError).toBe(true);
     } finally {
@@ -507,7 +440,7 @@ describe("Linked-folder Not cited recovery across quit and restart (#3860)", () 
     // Sub-case B: hand-over cut short before v1 finishes, User calls setNotCited(true) before quit, then restart.
     const cut = await linkedWaiting({ hold: false });
     await writeFile(cut.path, wordFile({ body: paragraph(OFFICE) }));
-    const mend = refuseWrites(cut.dataDir, { tables: ["minds"] });
+    const mend = refuseWrites(cut.dataDir, { tables: ["file_checks"] });
     try {
       expect((await cut.handOver()).isError).toBe(true);
     } finally {
@@ -564,7 +497,7 @@ describe("Linked-folder Not cited recovery across quit and restart (#3860)", () 
     // the ghost item with count: 0 (no spurious mark restoration).
     const cleared = await linkedWaiting({ hold: false });
     await writeFile(cleared.path, wordFile({ body: paragraph(OFFICE) }));
-    const mend = refuseWrites(cleared.dataDir, { tables: ["minds"] });
+    const mend = refuseWrites(cleared.dataDir, { tables: ["file_checks"] });
     try {
       expect((await cleared.handOver()).isError).toBe(true);
     } finally {
@@ -613,7 +546,7 @@ describe("Linked-folder Not cited recovery across quit and restart (#3860)", () 
       secondPath,
       wordFile({ body: [paragraph(OFFICE), paragraph(BEACON)].join("") }),
     );
-    const mend = refuseWrites(dataDir, { tables: ["minds"] });
+    const mend = refuseWrites(dataDir, { tables: ["file_checks"] });
     try {
       expect((await waiting.handOver(firstPath)).isError).toBe(true);
       expect((await waiting.handOver(secondPath)).isError).toBe(true);
@@ -674,7 +607,7 @@ describe("Linked-folder Not cited recovery across quit and restart (#3860)", () 
       propose: true,
     });
     const other = await connectLegacyAgent(second.launch);
-    const mend = refuseWrites(dataDir, { tables: ["minds"] });
+    const mend = refuseWrites(dataDir, { tables: ["file_checks"] });
     try {
       expect((await handOver(other, { path, folderId: coast.id })).isError).toBe(true);
     } finally {
@@ -709,7 +642,7 @@ describe("Linked-folder Not cited recovery across quit and restart (#3860)", () 
     // Stamp 1 ms before the connection to pin Linux's coarse filesystem mtime (#1741).
     const justBefore = new Date(Date.parse(secondB.pairing.createdAt) - 1);
     await utimes(mid.path, justBefore, justBefore);
-    const mendB = refuseWrites(mid.dataDir, { tables: ["minds"] });
+    const mendB = refuseWrites(mid.dataDir, { tables: ["file_checks"] });
     try {
       expect((await mid.handOver()).isError).toBe(true);
     } finally {
@@ -772,7 +705,7 @@ describe("Linked-folder Not cited recovery across quit and restart (#3860)", () 
     expect(existsSync(endedFolder)).toBe(true);
 
     await writeFile(path, wordFile({ body: paragraph(OFFICE) }));
-    const mendMinds = refuseWrites(dataDir, { tables: ["minds"] });
+    const mendMinds = refuseWrites(dataDir, { tables: ["file_checks"] });
     try {
       expect((await waiting.handOver()).isError).toBe(true);
     } finally {

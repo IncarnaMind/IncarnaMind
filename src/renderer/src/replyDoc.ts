@@ -147,25 +147,19 @@ export interface ReplyCheckEvaluation {
   checkRun: MindCheckRun | null;
 }
 
-/** Evaluates a reply's health and NoteState by the Note's exact rules. */
-export function evaluateReplyCheck({
-  reply,
-  citations,
-  checkDoc,
-  documents,
-  keptCitationTexts,
-  folderId,
-  keptInside = null,
-}: {
-  reply: string;
-  citations: readonly NoteCitation[];
-  checkDoc: Uint8Array | null;
+/** What the Note's rules read a check's document with. */
+export interface CheckContext {
   documents: readonly LiveDocument[] | null;
   keptCitationTexts: readonly KeptCitationText[];
   folderId: string | null;
   keptInside?: ((documentId: string) => string | null) | null;
-}): ReplyCheckEvaluation {
-  const parsed = parseReplyContent(reply, citations, checkDoc);
+}
+
+/** Evaluates a check document's health and NoteState by the Note's exact rules (#4170). */
+export function evaluateCheck(
+  parsed: Pick<ParsedReply, "root" | "checkRun">,
+  { documents, keptCitationTexts, folderId, keptInside = null }: CheckContext,
+): ReplyCheckEvaluation {
   const versions =
     documents === null
       ? null
@@ -192,6 +186,37 @@ export function evaluateReplyCheck({
     wholeCheck: wholeCheckStands(parsed.checkRun, health),
     claims,
     checkRun: parsed.checkRun,
+  };
+}
+
+/** Evaluates a reply's health and NoteState by the Note's exact rules. */
+export function evaluateReplyCheck({
+  reply,
+  citations,
+  checkDoc,
+  ...context
+}: CheckContext & {
+  reply: string;
+  citations: readonly NoteCitation[];
+  checkDoc: Uint8Array | null;
+}): ReplyCheckEvaluation {
+  return evaluateCheck(parseReplyContent(reply, citations, checkDoc), context);
+}
+
+/** A file's check document as the Note's schema reads it (#4170). */
+export function parseCheckDoc(state: Uint8Array): ParsedReply & { doc: Y.Doc } {
+  const doc = new Y.Doc();
+  Y.applyUpdate(doc, state);
+  const root = yXmlFragmentToProseMirrorRootNode(
+    doc.getXmlFragment(MIND_CONTENT_FIELD),
+    replySchema(),
+  );
+  const json = root.toJSON() as { content?: NodeJSON[] };
+  return {
+    doc,
+    root,
+    blocks: json.content ?? [],
+    checkRun: readMindCheck(doc.getMap(MIND_SETTINGS_FIELD)),
   };
 }
 

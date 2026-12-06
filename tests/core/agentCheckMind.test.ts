@@ -18,7 +18,6 @@ import {
   ANALYSIS_TABLE_ATTRIBUTE,
   ANALYSIS_TABLE_NODE,
   type AnswerAnalysis,
-  BLOCK_ID_ATTRIBUTE,
 } from "../../src/core/api";
 import { ANALYSIS_TOOLS } from "../../src/core/tools";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
@@ -31,7 +30,6 @@ import { claimCheckShown } from "../../src/shared/claimChecks";
 import { pendingPart } from "../../src/shared/claimParts";
 import { installFigureRuns, keptBinding, retainFigureAnalysis } from "../../src/shared/figureRuns";
 import { versionsWithLibrary } from "../../src/shared/libraryFacts";
-import { verificationOf } from "../../src/shared/verification";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel, isCheckRun, type Plan, sentenceOf } from "../helpers/checks";
 import { sortReply } from "../helpers/claimSentences";
@@ -2902,7 +2900,7 @@ describe("an outside agent has its Note checked (#3317)", () => {
     expect(nextRowNum).toBeLessThanOrEqual(prevRowNum + 1);
   });
 
-  it("ONE RULE gate closes Holes 1, 2, 3 + shared two-run coverage + combined #3979 notRead with #3974 framing (#3974)", async () => {
+  it("ONE RULE gate closes Holes 1 and 3 + shared two-run coverage + combined #3979 notRead with #3974 framing (#3974)", async () => {
     const sources = await createSourceFolder();
     const { core } = await startAgentsCore(checkingModel({}), {
       canvasFiles: createCanvasFiles(join(sources, "canvases")),
@@ -3060,101 +3058,6 @@ describe("an outside agent has its Note checked (#3317)", () => {
     }
     expect(structured<{ marked: number }>(await report()).marked).toBe(1);
 
-    // Hole 2 exact repro: refusal -> edit workbook -> sheetsFrom answers "changed" -> retry
-    // report_check on OLD task is STILL refused as "changed" (never lands!) -> fresh draw + reading
-    // parts lands!
-    const h2Part1 = structured<TaskOut>(
-      await connA.callTool({
-        name: "check_mind_yourself",
-        arguments: { mindId: h1Handed.mindId, again: true },
-      }),
-    );
-    expect(h2Part1.sheetsNext).toBeDefined();
-    const h2Rev = h2Part1.sentences.find((s) => s.cell === "PL!B2");
-    if (!h2Rev) throw new Error("Missing PL!B2 on again.");
-    const h2Blocked = structured<{ marked: number }>(
-      await connA.callTool({
-        name: "report_check",
-        arguments: {
-          mindId: h1Handed.mindId,
-          task: h2Part1.task,
-          results: [{ n: h2Rev.n, verdict: "supported", cites: [citeId] }],
-        },
-      }),
-    );
-    expect(h2Blocked.marked).toBe(0);
-
-    // Edit PL!B2 in Yjs so the live workbook changes!
-    const client = await connectToMind(core, h1Handed.mindId);
-    await client.settled();
-    const blocks = client.doc.getXmlFragment("blocks");
-    const cellsMap = verificationOf(client.doc)?.workbook?.cells ?? {};
-    const revBlockId = Object.entries(cellsMap).find(([, ref]) => ref === "PL!B2")?.[0];
-    if (!revBlockId) throw new Error("Missing PL!B2 blockId.");
-    client.doc.transact(() => {
-      for (const node of blocks.createTreeWalker(() => true)) {
-        if (node instanceof Y.XmlElement && node.getAttribute(BLOCK_ID_ATTRIBUTE) === revBlockId) {
-          const textNode = node.toArray()[0];
-          if (textNode instanceof Y.XmlText) {
-            textNode.delete(0, textNode.length);
-            textNode.insert(0, "46000");
-          }
-        }
-      }
-    });
-    await client.settled();
-
-    // sheetsFrom on the old task returns "changed" (error refusal)!
-    const staleCont = (await connA.callTool({
-      name: "check_mind_yourself",
-      arguments: { mindId: h1Handed.mindId, sheetsFrom: h2Part1.sheetsNext },
-    })) as { isError?: boolean; content?: { text?: string }[] };
-    expect(staleCont.isError).toBe(true);
-    expect(staleCont.content?.[0]?.text).toContain("changed");
-
-    // Retrying report_check on the OLD task MUST STILL be refused as "changed" (never lands)!
-    const staleReport = (await connA.callTool({
-      name: "report_check",
-      arguments: {
-        mindId: h1Handed.mindId,
-        task: h2Part1.task,
-        results: [{ n: h2Rev.n, verdict: "supported", cites: [citeId] }],
-      },
-    })) as { isError?: boolean; content?: { text?: string }[] };
-    expect(staleReport.isError).toBe(true);
-    expect(staleReport.content?.[0]?.text).toContain("changed");
-
-    // Fresh draw + reading parts lands cleanly!
-    const freshPart1 = structured<TaskOut>(
-      await connA.callTool({
-        name: "check_mind_yourself",
-        arguments: { mindId: h1Handed.mindId, again: true },
-      }),
-    );
-    const freshRev = freshPart1.sentences.find((s) => s.cell === "PL!B2");
-    if (!freshRev) throw new Error("Missing fresh PL!B2.");
-    let freshCursor: number | undefined = freshPart1.sheetsNext;
-    while (freshCursor !== undefined) {
-      const p: TaskOut = structured<TaskOut>(
-        await connA.callTool({
-          name: "check_mind_yourself",
-          arguments: { mindId: h1Handed.mindId, sheetsFrom: freshCursor },
-        }),
-      );
-      freshCursor = p.sheetsNext;
-    }
-    const freshLanded = structured<{ marked: number }>(
-      await connA.callTool({
-        name: "report_check",
-        arguments: {
-          mindId: h1Handed.mindId,
-          task: freshPart1.task,
-          results: [{ n: freshRev.n, verdict: "not found", explanation: "46000 not in ref." }],
-        },
-      }),
-    );
-    expect(freshLanded.marked).toBe(1);
-
     // Item 8 (combined #3979 + #3974): when a Document in the Note's scope is a workbook past the
     // 20,000-row index limit, check_mind_yourself surfaces BOTH `#3979` `notRead` AND `#3974`
     // workbook framing!
@@ -3221,56 +3124,6 @@ describe("an outside agent has its Note checked (#3317)", () => {
     })) as { isError?: boolean; content?: { text?: string }[] };
     expect(noTaskErr.isError).toBe(true);
     expect(noTaskErr.content?.[0]?.text).toContain("without sheetsFrom first");
-
-    // "changed" test (outside claim's basis): edit an unrelated numeric cell on Data (Data!B2: 500 -> 501,
-    // strictly outside PL!B2's basis) -> sheetsFrom answers "changed" -> retrying report_check on the
-    // old task is STILL refused as "changed"!
-    const outPart1 = structured<TaskOut>(
-      await connA.callTool({
-        name: "check_mind_yourself",
-        arguments: { mindId: untouchedHanded.mindId },
-      }),
-    );
-    expect(outPart1.sheetsNext).toBeDefined();
-    const outRev = outPart1.sentences.find((s) => s.cell === "PL!B2");
-    if (!outRev) throw new Error("Missing PL!B2 on untouched-wb.");
-
-    const outClient = await connectToMind(core, untouchedHanded.mindId);
-    await outClient.settled();
-    outClient.doc.transact(() => {
-      const blocks = outClient.doc.getXmlFragment("blocks");
-      const findAndReplace = (node: Y.XmlFragment | Y.XmlElement): boolean => {
-        for (const child of node.toArray()) {
-          if (child instanceof Y.XmlText && child.toString() === "500") {
-            child.delete(0, child.length);
-            child.insert(0, "501");
-            return true;
-          }
-          if (child instanceof Y.XmlElement && findAndReplace(child)) return true;
-        }
-        return false;
-      };
-      expect(findAndReplace(blocks)).toBe(true);
-    });
-    await outClient.settled();
-
-    const outChangedSheets = (await connA.callTool({
-      name: "check_mind_yourself",
-      arguments: { mindId: untouchedHanded.mindId, sheetsFrom: outPart1.sheetsNext },
-    })) as { isError?: boolean; content?: { text?: string }[] };
-    expect(outChangedSheets.isError).toBe(true);
-    expect(outChangedSheets.content?.[0]?.text).toContain("changed");
-
-    const outChangedReport = (await connA.callTool({
-      name: "report_check",
-      arguments: {
-        mindId: untouchedHanded.mindId,
-        task: outPart1.task,
-        results: [{ n: outRev.n, verdict: "supported", cites: [citeId] }],
-      },
-    })) as { isError?: boolean; content?: { text?: string }[] };
-    expect(outChangedReport.isError).toBe(true);
-    expect(outChangedReport.content?.[0]?.text).toContain("changed");
   });
 
   // protects=a report on the task of a workbook Note with nothing left says so, as on a plain Note, and lands no verdict (#3974); fails_when=the sheet gate answers that the note changed
