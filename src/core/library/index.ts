@@ -53,6 +53,7 @@ import {
   ROUTING_PAGE_CHARACTERS,
   ROUTING_PAGES,
 } from "./excerpt";
+import { filedDocuments } from "./filedIn";
 import type { DocumentPageImage } from "./pdfImages";
 import { reachedPlanLimit } from "./planPace";
 import type {
@@ -720,32 +721,7 @@ export function createLibrary(options: {
     }
     return null;
   };
-  /**
-   * The Transcripts of the Meetings whose Notes are in this Folder: a Transcript has no Folder of
-   * its own, it is where its Note is (#2528).
-   */
-  const transcriptIdsIn = (folderId: string): string[] =>
-    db
-      .all<{ id: string }>(
-        `SELECT d.id FROM documents d JOIN minds n ON n.id = d.meeting_mind_id
-         JOIN library_groups g ON g.id = n.folder_id
-         WHERE g.id = ? AND g.deleted_at IS NULL AND n.deleted_at IS NULL AND d.deleted_at IS NULL`,
-        [folderId],
-      )
-      .map((row) => row.id);
-  /** The Documents filed in this Folder (a suggestion too, unless the Folder keeps its work inside it). */
-  const filedDocumentIdsOf = (folderId: string): string[] => {
-    const walled = wallOf(folderId) !== null;
-    return [
-      ...db
-        .all<{ document_id: string }>(
-          `SELECT a.document_id FROM document_groups a JOIN library_groups g ON g.id = a.group_id JOIN documents d ON d.id = a.document_id WHERE g.id = ? AND g.deleted_at IS NULL AND a.deleted_at IS NULL AND d.deleted_at IS NULL${walled ? " AND a.source = 'user'" : ""}`,
-          [folderId],
-        )
-        .map((row) => row.document_id),
-      ...transcriptIdsIn(folderId),
-    ];
-  };
+  const { transcriptIdsIn, filedDocumentIdsOf, documentIdsIn } = filedDocuments(db, wallOf);
   const everyFiledDocumentIdsOf = (folderId: string): string[] => [
     ...db
       .all<{ document_id: string }>(
@@ -1585,6 +1561,7 @@ export function createLibrary(options: {
       resume();
     },
     documentIds: filedDocumentIdsOf,
+    documentIdsIn,
     allDocumentIds: everyFiledDocumentIdsOf,
     subtree,
     deletedWith,

@@ -46,8 +46,8 @@ import { htmlTitleOf } from "./formats/html";
 import { readWebPage, SAVED_PICTURE } from "./formats/web";
 import { readWorkbook, workbookSheets } from "./formats/xlsx";
 import { isPackageKind, packageSizeError } from "./formats/zip";
-import { keywordText } from "./keywords";
 import { joinCjkLineWraps } from "./lineWrap";
+import { buildPassagesWithKeywords, keywordRows } from "./ownText";
 import { type BuiltPassage, buildPassages } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
 import { documentTitle } from "./title";
@@ -110,9 +110,11 @@ import type { PictureProblem } from "./web/pictures";
  * cell limit records its cut rows in `unread_parts`, as workbooks do). 34:
  * #4032 (a text file's encoding is told from its bytes' evidence, and one whose
  * characters may be wrong records that in `unread_parts`; a file that is plainly
- * another kind than its name says is refused as misnamed).
+ * another kind than its name says is refused as misnamed). 35: #3989 (each
+ * Passage's non-overlapping words are also indexed in `passages_own_fts`, see
+ * `OWN_INDEX_CURRENT_SINCE`; Passages and Units themselves are unchanged).
  */
-export const PROCESSING_VERSION = 34;
+export const PROCESSING_VERSION = 35;
 
 /**
  * Per kind, the oldest version whose Passages and Units are still what this
@@ -241,6 +243,13 @@ export const HAN_CURRENT_SINCE = 6;
  * is processed again at startup and keeps both (see `record` in ./index).
  */
 export const NAME_INDEX_CURRENT_SINCE = 15;
+
+/**
+ * The oldest version whose keyword upgrade also populated `passages_own_fts` with each Passage's
+ * non-overlapping text (#3989). Documents below this version keep working through `passages_fts`
+ * until `upgradeKeywordIndex` fills `passages_own_fts` in the background; no file is re-read.
+ */
+export const OWN_INDEX_CURRENT_SINCE = 35;
 
 /**
  * For a PDF with a page that has little or no text (a scan, maybe), or a
@@ -386,6 +395,8 @@ export interface ProcessedPassage extends BuiltPassage {
    * the core indexes it once for the Document, so a rename redoes only that.
    */
   keywords: string;
+  /** Words of the Passage past what it repeats of the one before (`passages_own_fts`, #3989). */
+  ownKeywords: string;
 }
 
 /** What became of the file's text. */
@@ -472,11 +483,11 @@ export type MetadataResult =
   | FileUnreadable
   | Crashed;
 
-/** Each of a Document's Passages, and the words its keyword row holds (#2042). */
+/** Each of a Document's Passages, and the words its keyword rows hold (#2042, #3989). */
 export interface KeywordsResult {
   outcome: "keywords";
   documentId: string;
-  passages: { seq: number; keywords: string }[];
+  passages: { seq: number; keywords: string; ownKeywords: string }[];
 }
 
 /** A text job's Units, or that the file couldn't be read. */
@@ -559,7 +570,7 @@ export function runJob(
     return Promise.resolve({
       outcome: "keywords",
       documentId: job.documentId,
-      passages: job.passages.map(({ seq, text }) => ({ seq, keywords: keywordText(text) })),
+      passages: keywordRows(job.passages),
     } satisfies KeywordsResult);
   }
   if (job.task === "text") return readText(job);
@@ -896,10 +907,7 @@ async function processBytes(
     const firstPages = extracted.units.slice(0, REFERENCE_PAGES).map((unit) => unit.text);
     const pages = laidOutPages(kind, extracted.units, extracted.keptBreaks);
     const { pageCount, unread, parts, unreadable = [] } = extracted;
-    const passages = buildPassages(pages).map((passage) => ({
-      ...passage,
-      keywords: keywordText(passage.text),
-    }));
+    const passages = buildPassagesWithKeywords(pages);
     if (passages.length === 0) {
       // A scan none of whose pages could be read: it has text to find, once they can be.
       const processed: Processed = unread

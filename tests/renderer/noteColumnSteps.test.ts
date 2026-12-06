@@ -1768,12 +1768,24 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     expect(reading0?.querySelector('[data-testid="note-column-reading-toggle"]')?.textContent).toBe(
       "Read 2 of 6 Documents · 1 in part · 1 only searched · 2 not read",
     );
+    const turnOrder = (turnEl: Element | undefined) =>
+      [
+        ...(turnEl?.querySelectorAll(
+          '[data-testid="note-column-steps-toggle"], [data-testid="note-column-reading"], [data-testid="note-column-reply"], [data-testid="note-column-interrupted"]',
+        ) ?? []),
+      ].map((el) => el.getAttribute("data-testid"));
+    expect(turnOrder(turns[0])).toEqual([
+      "note-column-steps-toggle",
+      "note-column-reading",
+      "note-column-reply",
+    ]);
 
     const reading1 = turns[1]?.querySelector('[data-testid="note-column-reading"]');
     expect(reading1?.hasAttribute("data-incomplete")).toBe(false);
     expect(reading1?.querySelector('[data-testid="note-column-reading-toggle"]')?.textContent).toBe(
       "Read all 4 Documents",
     );
+    expect(turnOrder(turns[1])).toEqual(["note-column-reading", "note-column-reply"]);
 
     // Single-Document full read hides the reading line.
     expect(turns[2]?.querySelector('[data-testid="note-column-reading"]')).toBeNull();
@@ -1896,7 +1908,12 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       }),
     ]);
     const withReply = container.querySelector('[data-testid="note-column-turn"]') ?? undefined;
-    expect(orderIn(withReply)).toEqual(["note-column-reading", "note-column-interrupted"]);
+    expect(turnOrder(withReply)).toEqual([
+      "note-column-steps-toggle",
+      "note-column-reading",
+      "note-column-reply",
+      "note-column-interrupted",
+    ]);
   });
 
   // protects=an empty own change step (such as a reopened persisted change) never shows a bare "Changing " / "Changed " line, in EN or zh-CN (#4179); fails_when=empty change renders trailing space or omits the noun

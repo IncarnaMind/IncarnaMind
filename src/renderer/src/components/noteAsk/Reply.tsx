@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as Y from "yjs";
 import type { NoteCitation } from "../../../../core/api";
 import type { NoteFooting } from "../../../../shared/claimChecks";
+import { createIncrementalReplyParser } from "../../../../shared/incrementalReplyBlocks";
 import { CitationView } from "../../editor/CitationView";
 import { ClaimMark } from "../../editor/ClaimCheckCard";
 import { checklistLabel } from "../../editor/checklistLabel";
@@ -31,6 +32,7 @@ import { parseReplyContent } from "../../replyDoc";
 import { useAppStore } from "../../store";
 import { useKeptInsideOf } from "../../turnWall";
 import { showCitedInTranscript } from "../meetings/MeetingFoot";
+import { blocksToProseMirrorDoc, patchReplyDoc } from "./patchReplyDoc";
 
 /** A Citation redraws when it changes, and when its number does, as in a Note. */
 const citationView = ReactNodeViewRenderer(CitationView, {
@@ -42,14 +44,19 @@ const citationView = ReactNodeViewRenderer(CitationView, {
   },
 });
 
-const docOf = (
+const initialDocOf = (
   text: string,
   citations: readonly NoteCitation[],
   checkDoc: Uint8Array | null,
   streaming: boolean,
+  parser: ReturnType<typeof createIncrementalReplyParser>,
 ) => ({
   type: "doc",
-  content: withCitationGlue(parseReplyContent(text, citations, checkDoc, { streaming }).blocks),
+  content: withCitationGlue(
+    checkDoc && checkDoc.byteLength > 0
+      ? parseReplyContent(text, citations, checkDoc, { streaming }).blocks
+      : parser.update(text, citations, streaming),
+  ),
 });
 
 const NO_FOOTING: NoteFooting = new Map();
@@ -110,13 +117,31 @@ export function Reply({
   checkDoc?: Uint8Array | null;
   streaming?: boolean;
 }) {
-  const docVersion = checkDocKey(checkDoc);
-  const nextDoc = useMemo(
-    () => docOf(text, citations, checkDoc, streaming),
-    [text, citations, checkDoc, streaming],
-  );
-  const nextKey = useMemo(() => JSON.stringify([nextDoc, docVersion]), [nextDoc, docVersion]);
-  const shown = useRef(nextKey);
+  const parserRef = useRef<ReturnType<typeof createIncrementalReplyParser> | null>(null);
+  if (parserRef.current === null) parserRef.current = createIncrementalReplyParser();
+  const initialDocRef = useRef<ReturnType<typeof initialDocOf> | null>(null);
+  if (initialDocRef.current === null) {
+    initialDocRef.current = initialDocOf(text, citations, checkDoc, streaming, parserRef.current);
+  }
+  const appliedRef = useRef<{
+    text: string;
+    citations: readonly NoteCitation[];
+    checkKey: string;
+    streaming: boolean;
+  }>({
+    text,
+    citations,
+    checkKey: checkDocKey(checkDoc),
+    streaming,
+  });
+  const pendingRef = useRef<{
+    text: string;
+    citations: readonly NoteCitation[];
+    checkDoc: Uint8Array | null;
+    checkKey: string;
+    streaming: boolean;
+  } | null>(null);
+  const frameIdRef = useRef(0);
   const documents = useAppStore((state) =>
     state.status.kind === "ready" ? state.documents : null,
   );
@@ -142,10 +167,10 @@ export function Reply({
       editable: false,
       enableCoreExtensions: { clipboardTextSerializer: false },
       shouldRerenderOnTransaction: false,
-      content: nextDoc,
+      content: initialDocRef.current,
       editorProps: PROPS,
       extensions: [
-        ...noteExtensions({ citationView, checklistLabel }),
+        ...noteExtensions({ citationView, checklistLabel, uniqueIds: false }),
         CitationGlue,
         CitationNumbers,
         ClaimChecks,
@@ -155,14 +180,81 @@ export function Reply({
     [],
   );
 
-  // A reply is written as it comes, or updated when its check lands: drawn again only when the
-  // rendered blocks actually differ, so replacing streamed preview tokens with final persisted
-  // tokens never remounts Citation chips or jumps.
+  // Coalesce streaming updates to at most one incremental ProseMirror patch per animation frame
+  // (leading-edge immediate, trailing-edge on rAF), and flush immediately when the reply lands.
   useEffect(() => {
-    if (nextKey === shown.current || editor.isDestroyed) return;
-    shown.current = nextKey;
-    editor.commands.setContent(nextDoc, { emitUpdate: false });
-  }, [editor, nextDoc, nextKey]);
+    if (editor.isDestroyed) return;
+    const nextCheckKey = checkDocKey(checkDoc);
+    const apply = (next: {
+      text: string;
+      citations: readonly NoteCitation[];
+      checkDoc: Uint8Array | null;
+      checkKey: string;
+      streaming: boolean;
+    }) => {
+      if (editor.isDestroyed) return;
+      const last = appliedRef.current;
+      if (
+        last.text === next.text &&
+        last.citations === next.citations &&
+        last.checkKey === next.checkKey &&
+        last.streaming === next.streaming
+      ) {
+        return;
+      }
+      appliedRef.current = {
+        text: next.text,
+        citations: next.citations,
+        checkKey: next.checkKey,
+        streaming: next.streaming,
+      };
+      const blocks =
+        next.checkDoc && next.checkDoc.byteLength > 0
+          ? parseReplyContent(next.text, next.citations, next.checkDoc, {
+              streaming: next.streaming,
+            }).blocks
+          : (parserRef.current?.update(next.text, next.citations, next.streaming) ?? []);
+      const nextDoc = blocksToProseMirrorDoc(blocks, editor.schema);
+      patchReplyDoc(editor, nextDoc, { noClaims: next.checkKey === "" });
+    };
+
+    const next = { text, citations, checkDoc, checkKey: nextCheckKey, streaming };
+    if (!streaming || nextCheckKey !== "") {
+      if (frameIdRef.current !== 0) {
+        cancelAnimationFrame(frameIdRef.current);
+        frameIdRef.current = 0;
+      }
+      pendingRef.current = null;
+      apply(next);
+      return;
+    }
+
+    if (frameIdRef.current === 0) {
+      apply(next);
+      const flushTrailing = () => {
+        frameIdRef.current = 0;
+        const queued = pendingRef.current;
+        if (!queued) return;
+        pendingRef.current = null;
+        apply(queued);
+        frameIdRef.current = requestAnimationFrame(flushTrailing);
+      };
+      frameIdRef.current = requestAnimationFrame(flushTrailing);
+    } else {
+      pendingRef.current = next;
+    }
+  }, [editor, text, citations, checkDoc, streaming]);
+
+  useEffect(
+    () => () => {
+      if (frameIdRef.current !== 0) {
+        cancelAnimationFrame(frameIdRef.current);
+        frameIdRef.current = 0;
+      }
+      pendingRef.current = null;
+    },
+    [],
+  );
 
   const versions = useMemo(
     () =>

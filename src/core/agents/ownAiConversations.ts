@@ -1566,7 +1566,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       rest.reply && options.persistReplyCitations
         ? options.persistReplyCitations(turn.pairingId, rest.reply, turn.mindId)
         : {
-            reply: rest.reply ? trimIncompleteCitationTail(rest.reply) : "",
+            reply: rest.reply ? trimIncompleteCitationTail(rest.reply, { landed: true }) : "",
             citations: [] as NoteCitation[],
           };
     const { reply, citations: storedCitations } = persisted;
@@ -3145,24 +3145,28 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         [documentId],
       )?.id;
     const previewOf = (of: Taken): { reply: string; citations: NoteCitation[] } => {
-      if (of.written === of.previewInput) return of.previewResult;
       const raw = of.written;
-      let result: { reply: string; citations: NoteCitation[] };
       if (raw.trim() === "") {
-        result = { reply: "", citations: [] };
-      } else if (options.previewReplyCitations) {
-        result = options.previewReplyCitations(pairing.id, raw, mindId, of.previewCache);
-      } else {
-        const safe = trimIncompleteCitationTail(raw);
-        const reply =
-          safe.includes("[cite:") || safe.includes("[:")
-            ? (rewriteInlineQuoteTags([safe], () => null)[0] ?? safe)
-            : safe;
-        const tokens = tokensOfReply(reply);
-        const citations =
-          tokens.length > 0 ? options.citationsOf(pairing.id, tokens, undefined, mindId) : [];
-        result = { reply, citations };
+        of.previewInput = raw;
+        of.previewResult = { reply: "", citations: [] };
+        return of.previewResult;
       }
+      if (options.previewReplyCitations) {
+        const result = options.previewReplyCitations(pairing.id, raw, mindId, of.previewCache);
+        of.previewInput = raw;
+        of.previewResult = result;
+        return result;
+      }
+      if (raw === of.previewInput) return of.previewResult;
+      const safe = trimIncompleteCitationTail(raw);
+      const reply =
+        safe.includes("[cite:") || safe.includes("[:")
+          ? (rewriteInlineQuoteTags([safe], () => null)[0] ?? safe)
+          : safe;
+      const tokens = tokensOfReply(reply);
+      const citations =
+        tokens.length > 0 ? options.citationsOf(pairing.id, tokens, undefined, mindId) : [];
+      const result = { reply, citations };
       of.previewInput = raw;
       of.previewResult = result;
       return result;
@@ -3204,6 +3208,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       };
     };
     const tell = (each: NoteTurnEvent) => {
+      if (
+        each.state === "working" &&
+        current &&
+        each.turnId === current.turnId &&
+        each.reply.trim() !== "" &&
+        each.reply !== current.lastToldReply
+      ) {
+        current.lastToldReply = each.reply;
+        current.lastReplyToldAt = performance.now();
+      }
       try {
         options.turned(each);
       } catch (error) {
@@ -3214,7 +3228,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     };
     let pending: ReturnType<typeof setTimeout> | null = null;
     let pendingAt = Number.POSITIVE_INFINITY;
-    let lastToldAt = Number.NEGATIVE_INFINITY;
     // Once the run has ended, a call of it that finishes late, or a word, tells no window anything:
     // the turn's end is the last they hear of it.
     let over = false;
@@ -3226,7 +3239,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       pendingAt = Number.POSITIVE_INFINITY;
       if (!signal.aborted && !over && current) {
-        lastToldAt = performance.now();
         tell(event(current, { state: "working" }));
       }
     };
@@ -3852,13 +3864,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         const last = now.steps.at(-1);
         if (last?.kind === "said" && step.text.startsWith(last.text)) last.text = step.text;
         else now.steps.push({ kind: "said", text: step.text });
-        const wait =
-          now.doing?.kind === "said"
-            ? Math.max(0, lastToldAt + STREAM_TELL_EVERY_MS - performance.now())
-            : 0;
+        const wasSaid = now.doing?.kind === "said";
         now.written = step.text;
         now.doing = { kind: "said", text: "" };
         now.calledSince = false;
+        const firstVisible = now.lastToldReply === "" && previewOf(now).reply.trim() !== "";
+        const wait =
+          firstVisible || !wasSaid
+            ? 0
+            : Math.max(0, now.lastReplyToldAt + STREAM_TELL_EVERY_MS - performance.now());
         tellWorking(wait);
         return;
       } else if (step.kind === "tool") {
@@ -4666,7 +4680,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     if (current) tell(event(current, { state: "working" }));
     const offReach = options.onReachChange(() => {
       lost ??= options.heldBack(pairing, mindId);
-      if (lost) stop.abort();
+      if (lost) {
+        stop.abort();
+        return;
+      }
+      if (current && current.written.trim() !== "") tellWorking(0);
     });
     // Each run is given what waits to be taken: a run begun anew after a lost conversation too.
     const meanwhile = (write: (id: string, prompt: OwnAiPrompt) => void) => {
@@ -4867,6 +4885,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         end = await runOnce(false, sessionId);
       }
     } finally {
+      if (!signal.aborted && !lost && current && current.lastToldReply === "") {
+        try {
+          if (previewOf(current).reply.trim() !== "") flushWorking();
+        } catch (error) {
+          options.log.warn("agents.ownAiConversation.finalPreviewFailed", {
+            conversationId: conversation.id,
+            turnId: current.turnId,
+            error: error instanceof Error ? error.name : "unknown",
+          });
+        }
+      }
       over = true;
       drafts.clearConversation(conversation.id);
       callStop.abort();
@@ -6298,6 +6327,8 @@ interface Taken extends NoteChangesState {
   compacted: boolean;
   doing: NoteDoing | null;
   written: string;
+  lastToldReply: string;
+  lastReplyToldAt: number;
   previewCache: Map<string, Citation | null>;
   previewInput: string;
   previewResult: { reply: string; citations: NoteCitation[] };
@@ -6358,6 +6389,8 @@ const taking = (
   compacted: false,
   doing: null,
   written: "",
+  lastToldReply: "",
+  lastReplyToldAt: Number.NEGATIVE_INFINITY,
   previewCache: new Map(),
   previewInput: "",
   previewResult: { reply: "", citations: [] },

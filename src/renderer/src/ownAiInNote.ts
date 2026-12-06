@@ -198,11 +198,10 @@ export interface NoteTrail {
   conversationId: string;
   mindId: string;
   state: NoteTurnEvent["state"];
+  problem?: NoteTurnProblem | null;
   doing: NoteTurnEvent["doing"];
   steps: NoteStep[];
-  /** Live streamed reply text (while working) or final reply text (once settled). */
   reply?: string;
-  /** Verified Citations accompanying `reply`. */
   citations?: NoteCitation[];
   model: string | null;
   startedAt: string;
@@ -282,6 +281,8 @@ function keepTrail(event: NoteTurnEvent): void {
       : event.noteChanges && event.noteChanges.length > 0
         ? event.noteChanges
         : was?.noteChanges;
+    const workedMs = event.workedMs ?? was?.workedMs;
+    const reading = event.reading !== undefined ? event.reading : was?.reading;
     return {
       byTurn: {
         ...state.byTurn,
@@ -289,6 +290,7 @@ function keepTrail(event: NoteTurnEvent): void {
           conversationId: event.conversationId,
           mindId: event.mindId,
           state: event.state,
+          problem: event.problem,
           doing: ended ? (was?.doing ?? null) : event.doing,
           steps: event.steps.length === 0 && was?.endedAt ? was.steps : event.steps,
           reply: event.reply,
@@ -304,16 +306,8 @@ function keepTrail(event: NoteTurnEvent): void {
           askingSince: asking ? (since ?? now) : null,
           waitedMs: (was?.waitedMs ?? 0) + (since !== null && !asking ? now - since : 0),
           changed: ended ? changed : Math.max(changed, was?.changed ?? 0),
-          ...(event.workedMs !== undefined
-            ? { workedMs: event.workedMs }
-            : was?.workedMs !== undefined
-              ? { workedMs: was.workedMs }
-              : {}),
-          ...(event.reading !== undefined
-            ? { reading: event.reading }
-            : was?.reading !== undefined
-              ? { reading: was.reading }
-              : {}),
+          ...(workedMs !== undefined && { workedMs }),
+          ...(reading !== undefined && { reading }),
           ...(noteChanges !== undefined && { noteChanges }),
         },
       },
