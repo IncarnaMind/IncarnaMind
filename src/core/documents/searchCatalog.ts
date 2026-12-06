@@ -12,9 +12,9 @@ export interface PassageCatalog {
   readonly contentHashOfDoc: readonly (string | null)[];
   readonly canonicalOfDoc: Int32Array;
   readonly hasDuplicates: boolean;
-  readonly docOfSeq: Int32Array;
-  readonly posOfSeq: Int32Array;
-  readonly docOfNameRow: Int32Array;
+  readonly docOf: (seq: number) => number;
+  readonly posOf: (seq: number) => number;
+  readonly docOfName: (row: number) => number;
   readonly firstSeqOfDoc: Int32Array;
   readonly minSeqOfDoc: Int32Array;
   readonly maxSeqOfDoc: Int32Array;
@@ -32,10 +32,13 @@ const WATCHED_TABLES = [
   "meetings",
   "own_files",
   "linked_folders",
+  "agent_files",
 ] as const;
 
 const WATCHED_DOCUMENT_UPDATE_COLS =
   "id, content_hash, deleted_at, file_status, status, failure_reason, keywords_version, cited_by, not_cited, own_file_folder_id, meeting_mind_id, folder_id, linked_folder_id, created_at";
+const DENSE_LOOKUP_FLOOR = 500_000;
+const DENSE_LOOKUP_FACTOR = 4;
 
 const SIMPLE_FTS_TERM = /^[a-z0-9\u3400-\u9fff]+$/;
 
@@ -77,14 +80,16 @@ function ensureWatchTriggers(db: Database): void {
     const updTarget =
       tbl === "documents"
         ? `UPDATE OF ${WATCHED_DOCUMENT_UPDATE_COLS} ON main.documents`
-        : `UPDATE ON main.${tbl}`;
+        : tbl === "agent_files"
+          ? "UPDATE OF document_id, deleted_at ON main.agent_files"
+          : `UPDATE ON main.${tbl}`;
     stmts.push(
       `CREATE TEMP TRIGGER IF NOT EXISTS _sdv_ins_${tbl} AFTER INSERT ON main.${tbl}
-       BEGIN UPDATE temp._search_doc_ver SET v = v + 1; END;`,
+       BEGIN UPDATE _search_doc_ver SET v = v + 1; END;`,
       `CREATE TEMP TRIGGER IF NOT EXISTS _sdv_upd_${tbl} AFTER ${updTarget}
-       BEGIN UPDATE temp._search_doc_ver SET v = v + 1; END;`,
+       BEGIN UPDATE _search_doc_ver SET v = v + 1; END;`,
       `CREATE TEMP TRIGGER IF NOT EXISTS _sdv_del_${tbl} AFTER DELETE ON main.${tbl}
-       BEGIN UPDATE temp._search_doc_ver SET v = v + 1; END;`,
+       BEGIN UPDATE _search_doc_ver SET v = v + 1; END;`,
     );
   }
   if (stmts.length > 0) db.exec(stmts.join("\n"));
@@ -226,8 +231,11 @@ function buildCatalog(db: Database): PassageCatalog {
   for (const row of passageRows) {
     if (row.seq > maxSeq) maxSeq = row.seq;
   }
-  const docOfSeq = new Int32Array(maxSeq + 1).fill(-1);
-  const posOfSeq = new Int32Array(maxSeq + 1);
+  const denseSeq = maxSeq <= Math.max(DENSE_LOOKUP_FLOOR, passageRows.length * DENSE_LOOKUP_FACTOR);
+  const docOfSeqArr = denseSeq ? new Int32Array(maxSeq + 1).fill(-1) : null;
+  const posOfSeqArr = denseSeq ? new Int32Array(maxSeq + 1) : null;
+  const docOfSeqMap = denseSeq ? null : new Map<number, number>();
+  const posOfSeqMap = denseSeq ? null : new Map<number, number>();
   const firstSeqOfDoc = new Int32Array(docCount).fill(-1);
   const firstPosOfDoc = new Int32Array(docCount).fill(2_147_483_647);
   const minSeqOfDoc = new Int32Array(docCount).fill(2_147_483_647);
@@ -237,8 +245,13 @@ function buildCatalog(db: Database): PassageCatalog {
   for (const row of passageRows) {
     const d = docIndex.get(row.document_id);
     if (d === undefined) continue;
-    docOfSeq[row.seq] = d;
-    posOfSeq[row.seq] = row.position;
+    if (docOfSeqArr && posOfSeqArr) {
+      docOfSeqArr[row.seq] = d;
+      posOfSeqArr[row.seq] = row.position;
+    } else {
+      docOfSeqMap?.set(row.seq, d);
+      posOfSeqMap?.set(row.seq, row.position);
+    }
     totalPassages += 1;
     const prevPos = firstPosOfDoc[d] ?? 2_147_483_647;
     if (row.position < prevPos || (row.position === prevPos && row.seq < (firstSeqOfDoc[d] ?? 0))) {
@@ -267,11 +280,26 @@ function buildCatalog(db: Database): PassageCatalog {
   for (const nr of nameRows) {
     if (nr.row > maxNameRow) maxNameRow = nr.row;
   }
-  const docOfNameRow = new Int32Array(maxNameRow + 1).fill(-1);
+  const denseName =
+    maxNameRow <= Math.max(DENSE_LOOKUP_FLOOR, nameRows.length * DENSE_LOOKUP_FACTOR);
+  const docOfNameArr = denseName ? new Int32Array(maxNameRow + 1).fill(-1) : null;
+  const docOfNameMap = denseName ? null : new Map<number, number>();
   for (const nr of nameRows) {
     const d = docIndex.get(nr.document_id);
-    if (d !== undefined) docOfNameRow[nr.row] = d;
+    if (d === undefined) continue;
+    if (docOfNameArr) docOfNameArr[nr.row] = d;
+    else docOfNameMap?.set(nr.row, d);
   }
+
+  const docOf = docOfSeqArr
+    ? (seq: number) => docOfSeqArr[seq] ?? -1
+    : (seq: number) => docOfSeqMap?.get(seq) ?? -1;
+  const posOf = posOfSeqArr
+    ? (seq: number) => posOfSeqArr[seq] ?? 0
+    : (seq: number) => posOfSeqMap?.get(seq) ?? 0;
+  const docOfName = docOfNameArr
+    ? (row: number) => docOfNameArr[row] ?? -1
+    : (row: number) => docOfNameMap?.get(row) ?? -1;
 
   return {
     docIds,
@@ -279,9 +307,9 @@ function buildCatalog(db: Database): PassageCatalog {
     contentHashOfDoc,
     canonicalOfDoc,
     hasDuplicates,
-    docOfSeq,
-    posOfSeq,
-    docOfNameRow,
+    docOf,
+    posOf,
+    docOfName,
     firstSeqOfDoc,
     minSeqOfDoc,
     maxSeqOfDoc,
@@ -299,35 +327,4 @@ export function passageCatalog(db: Database): PassageCatalog {
   const catalog = buildCatalog(db);
   catalogCache.set(db, { stamp, catalog });
   return catalog;
-}
-
-/**
- * Canonical copy index for each live Document within `allowed` (or unscoped when `allowed` is
- * null). When two copies share a `content_hash`, the first allowed copy in `catalog.docIds` order
- * (available first, then earliest created) wins, matching `distinctPassages`.
- */
-export function scopedCanonicalMap(
-  catalog: PassageCatalog,
-  allowed: Uint8Array | null,
-): Int32Array {
-  if (allowed === null || !catalog.hasDuplicates) return catalog.canonicalOfDoc;
-  const docCount = catalog.docIds.length;
-  const canonical = new Int32Array(docCount).fill(-1);
-  const firstByHash = new Map<string, number>();
-  for (let i = 0; i < docCount; i += 1) {
-    if (!allowed[i]) continue;
-    const hash = catalog.contentHashOfDoc[i] ?? null;
-    if (hash === null) {
-      canonical[i] = i;
-      continue;
-    }
-    const existing = firstByHash.get(hash);
-    if (existing === undefined) {
-      firstByHash.set(hash, i);
-      canonical[i] = i;
-    } else {
-      canonical[i] = existing;
-    }
-  }
-  return canonical;
 }

@@ -51,10 +51,10 @@ export function rankedPageFullScan(input: FullScanInput): RankedPage {
     "SELECT rowid, bm25(passages_own_fts) AS score FROM passages_own_fts WHERE passages_own_fts MATCH ?",
     [match],
   )) {
-    const d = catalog.docOfSeq[row.rowid] ?? -1;
+    const d = catalog.docOf(row.rowid);
     if (d < 0 || (allowed && !allowed[d])) continue;
     docMatched[d] = (docMatched[d] ?? 0) + 1;
-    const pos = catalog.posOfSeq[row.rowid] ?? 0;
+    const pos = catalog.posOf(row.rowid);
     const prev = docMinScore[d] ?? Number.POSITIVE_INFINITY;
     if (
       row.score < prev ||
@@ -73,7 +73,7 @@ export function rankedPageFullScan(input: FullScanInput): RankedPage {
     "SELECT rowid, ?2 * bm25(document_names_fts) AS score FROM document_names_fts WHERE document_names_fts MATCH ?1",
     [match, nameWeight],
   )) {
-    const d = catalog.docOfNameRow[row.rowid] ?? -1;
+    const d = catalog.docOfName(row.rowid);
     if (d < 0 || (allowed && !allowed[d])) continue;
     nameScoreByDoc.set(d, row.score);
   }
@@ -97,7 +97,7 @@ export function rankedPageFullScan(input: FullScanInput): RankedPage {
     if (d === c) {
       canonMatched[c] = m;
       canonSeq[c] = m > 0 ? (docBestSeq[d] ?? -1) : (catalog.firstSeqOfDoc[d] ?? -1);
-      canonPos[c] = catalog.posOfSeq[canonSeq[c] ?? 0] ?? 0;
+      canonPos[c] = catalog.posOf(canonSeq[c] ?? 0);
     }
     if (seenCanon[c] === 0) {
       seenCanon[c] = 1;
@@ -107,19 +107,22 @@ export function rankedPageFullScan(input: FullScanInput): RankedPage {
 
   let totalPassages = 0;
   let allTermsCount = 0;
+  let remainingAllTerms = 0;
   const eligible: number[] = [];
   for (const c of matchedCanonicals) {
     if (canonSeq[c] === -1) {
       const fallback = catalog.firstSeqOfDoc[c] ?? -1;
       if (fallback < 0) continue;
       canonSeq[c] = fallback;
-      canonPos[c] = catalog.posOfSeq[fallback] ?? 0;
+      canonPos[c] = catalog.posOf(fallback);
     }
     totalPassages += canonMatched[c] ?? 0;
-    if (unmatched.length === 0 && (termTotal === 1 || (termCount[c] ?? 0) === termTotal)) {
-      allTermsCount += 1;
+    const isFull = unmatched.length === 0 && (termTotal === 1 || (termCount[c] ?? 0) === termTotal);
+    if (isFull) allTermsCount += 1;
+    if (!skipDocs.has(c)) {
+      eligible.push(c);
+      if (isFull) remainingAllTerms += 1;
     }
-    if (!skipDocs.has(c)) eligible.push(c);
   }
 
   eligible.sort(
@@ -146,6 +149,83 @@ export function rankedPageFullScan(input: FullScanInput): RankedPage {
     passages: totalPassages,
     documents: matchedCanonicals.length,
     allTermsCount,
+    remainingAllTerms,
     unmatched,
   };
+}
+
+/**
+ * Canonical copy index for each live Document within `allowed` (or unscoped when `allowed` is
+ * null). When two copies share a `content_hash`, the first allowed copy in `catalog.docIds` order
+ * (available first, then earliest created) wins, matching `distinctPassages`.
+ */
+export function scopedCanonicalMap(
+  catalog: PassageCatalog,
+  allowed: Uint8Array | null,
+): Int32Array {
+  if (allowed === null || !catalog.hasDuplicates) return catalog.canonicalOfDoc;
+  const docCount = catalog.docIds.length;
+  const canonical = new Int32Array(docCount).fill(-1);
+  const firstByHash = new Map<string, number>();
+  for (let i = 0; i < docCount; i += 1) {
+    if (!allowed[i]) continue;
+    const hash = catalog.contentHashOfDoc[i] ?? null;
+    if (hash === null) {
+      canonical[i] = i;
+      continue;
+    }
+    const existing = firstByHash.get(hash);
+    if (existing === undefined) {
+      firstByHash.set(hash, i);
+      canonical[i] = i;
+    } else {
+      canonical[i] = existing;
+    }
+  }
+  return canonical;
+}
+
+/** Folds per-copy coverage into canonical groups by max (never merging two copies' names). */
+export function foldDuplicateCoverage(
+  catalog: PassageCatalog,
+  allowed: Uint8Array | null,
+  canonical: Int32Array,
+  coveredIdf: Float64Array,
+  termCount: Uint16Array,
+): { cov: Float64Array; cnt: Uint16Array } {
+  if (!catalog.hasDuplicates) return { cov: coveredIdf, cnt: termCount };
+  const docCount = catalog.docIds.length;
+  const cov = new Float64Array(docCount);
+  const cnt = new Uint16Array(docCount);
+  for (let d = 0; d < docCount; d += 1) {
+    if (allowed && !allowed[d]) continue;
+    const c = canonical[d] ?? -1;
+    if (c < 0) continue;
+    if ((coveredIdf[d] ?? 0) > (cov[c] ?? 0)) cov[c] = coveredIdf[d] ?? 0;
+    if ((termCount[d] ?? 0) > (cnt[c] ?? 0)) cnt[c] = termCount[d] ?? 0;
+  }
+  return { cov, cnt };
+}
+
+/** Tracks per-Document distinct query term coverage (IDF sum + distinct term count) without double-counting. */
+export function createTermCoverage(docCount: number) {
+  const coveredIdf = new Float64Array(docCount);
+  const termCount = new Uint16Array(docCount);
+  const termMask = new Uint32Array(docCount);
+  const extraTerms = new Map<number, Set<number>>();
+  const markDocTerm = (d: number, termIdx: number, idf: number) => {
+    if (termIdx < 30) {
+      const bit = 1 << termIdx;
+      if (((termMask[d] ?? 0) & bit) !== 0) return;
+      termMask[d] = (termMask[d] ?? 0) | bit;
+    } else {
+      const set = extraTerms.get(d) ?? new Set<number>();
+      if (set.has(termIdx)) return;
+      set.add(termIdx);
+      extraTerms.set(d, set);
+    }
+    coveredIdf[d] = (coveredIdf[d] ?? 0) + idf;
+    termCount[d] = (termCount[d] ?? 0) + 1;
+  };
+  return { coveredIdf, termCount, markDocTerm };
 }

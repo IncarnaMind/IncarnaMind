@@ -41,7 +41,8 @@ export function createSearchResultBuilder(input: SearchResultBuilderInput) {
     t,
     joinLeft,
   } = input;
-  const { results, unmatched, matchedDocuments, matchedPassages, allTermsCount } = searched;
+  const { results, unmatched, matchedDocuments, matchedPassages, allTermsCount, sameKindResults } =
+    searched;
   const past =
     start === 0 || start < results
       ? null
@@ -70,9 +71,11 @@ export function createSearchResultBuilder(input: SearchResultBuilderInput) {
           : null;
   const note = past ?? weakNote;
   const weakMatch = unmatched.length > 0 || (terms.length >= 2 && allTermsCount === 0);
-  const sameKindResults =
-    byDocument && terms.length >= 2 && allTermsCount !== undefined ? allTermsCount : results;
-  const hasMorePages = !weakMatch && sameKindResults > start + pageSize;
+  const fullLimit =
+    byDocument && terms.length >= 2 ? (sameKindResults ?? allTermsCount ?? results) : results;
+  const hasMorePages = byDocument
+    ? !weakMatch && fullLimit > start + pageSize
+    : results > start + pageSize;
 
   return (
     kept: AgentPassage[],

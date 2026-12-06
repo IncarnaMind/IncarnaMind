@@ -9,7 +9,7 @@ import {
 } from "./searchFastBm25";
 
 export const IDF_SCALE = 1_000_000;
-export const JS_BM25_DOC_LIMIT = 25;
+export const JS_BM25_DOC_LIMIT = 150;
 
 export interface TermStat {
   term: string;
@@ -66,7 +66,7 @@ export function nameScoresForDocs(
      WHERE document_names_fts MATCH ?1 AND document_id IN (SELECT value FROM json_each(?3))`,
     [match, nameWeight, JSON.stringify(docIdList)],
   )) {
-    const d = catalog.docOfNameRow[row.rowid] ?? -1;
+    const d = catalog.docOfName(row.rowid);
     if (d >= 0) nameScores.set(d, row.score);
   }
   return nameScores;
@@ -109,7 +109,7 @@ export function scoreCandidatesByDoc(
   const docBestSeq = new Map<number, number>();
   const docBestPos = new Map<number, number>();
   const recordScore = (d: number, seq: number, score: number) => {
-    const pos = catalog.posOfSeq[seq] ?? 0;
+    const pos = catalog.posOf(seq);
     const prevScore = docBestScore.get(d);
     const prevPos = docBestPos.get(d) ?? 0;
     const prevSeq = docBestSeq.get(d) ?? 0;
@@ -134,7 +134,7 @@ export function scoreCandidatesByDoc(
       );
       const avgdl = ownAvgDocLength(db, catalog.totalPassages);
       for (const seq of seqs) {
-        const d = catalog.docOfSeq[seq] ?? -1;
+        const d = catalog.docOf(seq);
         if (d < 0) continue;
         const own = ownTexts.get(seq);
         if (own === undefined) continue;
@@ -145,7 +145,7 @@ export function scoreCandidatesByDoc(
         "SELECT rowid, bm25(passages_own_fts) AS score FROM passages_own_fts WHERE passages_own_fts MATCH ?",
         [match],
       )) {
-        const d = catalog.docOfSeq[row.rowid] ?? -1;
+        const d = catalog.docOf(row.rowid);
         if (d < 0 || !targetSet.has(d)) continue;
         recordScore(d, row.rowid, row.score);
       }
@@ -164,7 +164,7 @@ export function scoreCandidatesByDoc(
     const combined = (tScore ?? 0) + (nScore ?? 0);
     const seq = tScore !== undefined ? (docBestSeq.get(d) ?? -1) : (catalog.firstSeqOfDoc[d] ?? -1);
     if (seq < 0) continue;
-    const pos = catalog.posOfSeq[seq] ?? 0;
+    const pos = catalog.posOf(seq);
     const prev = bestScore.get(c);
     if (prev === undefined || combined < prev) bestScore.set(c, combined);
     if (d === c) {
@@ -177,7 +177,7 @@ export function scoreCandidatesByDoc(
       const fallbackSeq = catalog.firstSeqOfDoc[c] ?? -1;
       if (fallbackSeq >= 0) {
         bestSeq.set(c, fallbackSeq);
-        bestPos.set(c, catalog.posOfSeq[fallbackSeq] ?? 0);
+        bestPos.set(c, catalog.posOf(fallbackSeq));
       }
     }
   }
@@ -225,7 +225,7 @@ export function countOrMatches(
       if (id !== undefined && high >= low) ranges.push({ d: id, l: low, h: high });
     }
     for (const seq of matchingSeqsInRanges(db, match, ranges)) {
-      const d = catalog.docOfSeq[seq] ?? -1;
+      const d = catalog.docOf(seq);
       if (d >= 0) matchedForPage.set(d, (matchedForPage.get(d) ?? 0) + 1);
     }
     return {
@@ -247,7 +247,7 @@ export function countOrMatches(
     "SELECT rowid FROM passages_own_fts WHERE passages_own_fts MATCH ?",
     [match],
   )) {
-    const d = catalog.docOfSeq[row.rowid] ?? -1;
+    const d = catalog.docOf(row.rowid);
     if (d < 0 || (allowed && !allowed[d])) continue;
     const c = canonical[d] ?? -1;
     if (c < 0) continue;
@@ -265,7 +265,7 @@ export function countOrMatches(
     "SELECT rowid FROM document_names_fts WHERE document_names_fts MATCH ?",
     [match],
   )) {
-    const d = catalog.docOfNameRow[row.rowid] ?? -1;
+    const d = catalog.docOfName(row.rowid);
     if (d < 0 || (allowed && !allowed[d])) continue;
     const c = canonical[d] ?? -1;
     if (c < 0 || (catalog.firstSeqOfDoc[c] ?? -1) < 0) continue;
@@ -289,7 +289,7 @@ export function termHeldInScope(
       "SELECT rowid FROM passages_own_fts WHERE passages_own_fts MATCH ?",
       [stat.quoted],
     )) {
-      const d = catalog.docOfSeq[row.rowid] ?? -1;
+      const d = catalog.docOf(row.rowid);
       if (d >= 0 && allowed[d]) return true;
     }
   }
@@ -298,7 +298,7 @@ export function termHeldInScope(
       "SELECT rowid FROM document_names_fts WHERE document_names_fts MATCH ?",
       [stat.quoted],
     )) {
-      const d = catalog.docOfNameRow[row.rowid] ?? -1;
+      const d = catalog.docOfName(row.rowid);
       if (d >= 0 && allowed[d]) return true;
     }
   }

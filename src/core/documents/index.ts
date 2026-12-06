@@ -141,6 +141,7 @@ import { unsureSpansIn } from "./scan/layout";
 import { MIN_PAGE_TEXT } from "./scan/pages";
 import {
   bestPassagesOf,
+  coverageFields,
   distinctPassages,
   fuseRankingScores,
   fuseRankings,
@@ -3122,7 +3123,7 @@ export function createDocuments(options: DocumentsOptions) {
         matchedDocuments:
           rest.documents +
           new Set(first.map((each) => each.documentId).filter((id) => !held.has(id))).size,
-        ...(rest.allTermsCount !== undefined && { allTermsCount: rest.allTermsCount }),
+        ...coverageFields(first.length, rest),
         unmatched: rest.unmatched ?? unmatchedTerms(db, query, scope),
       };
     },

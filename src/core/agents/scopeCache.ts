@@ -61,11 +61,12 @@ export function createAgentScopeCache(deps: AgentScopeCacheDeps) {
       if (deps.hasLiveMeetings() || deps.exampleDocumentIds().length > 0) return null;
       const stamp = documentDataStamp(deps.db);
       if (stamp === openStamp) return openCount;
-      openStamp = stamp;
-      openCount =
+      const next =
         deps.walledDocuments().length === 0 && !deps.hasNoteTranscripts()
           ? deps.allOpenSearchableCount()
           : null;
+      openCount = next;
+      openStamp = stamp;
       return openCount;
     },
 

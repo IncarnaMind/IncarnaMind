@@ -1,6 +1,8 @@
 import type { Database } from "../storage";
+import type { RankedHit, RankedPage } from "./search";
 import type { PassageCatalog } from "./searchCatalog";
 import {
+  countOrMatches,
   IDF_SCALE,
   JS_BM25_DOC_LIMIT,
   nameScoresForDocs,
@@ -61,14 +63,14 @@ export function findCommonFillerDocs(
     "SELECT rowid FROM passages_own_fts WHERE passages_own_fts MATCH ? LIMIT ?",
     [andMatch, scanLimit],
   )) {
-    tryAdd(catalog.docOfSeq[row.rowid] ?? -1);
+    tryAdd(catalog.docOf(row.rowid));
     if (found.length >= cap) return found;
   }
   for (const row of db.all<{ rowid: number }>(
     "SELECT rowid FROM document_names_fts WHERE document_names_fts MATCH ? LIMIT ?",
     [andMatch, scanLimit],
   )) {
-    tryAdd(catalog.docOfNameRow[row.rowid] ?? -1);
+    tryAdd(catalog.docOfName(row.rowid));
     if (found.length >= cap) return found;
   }
   return found;
@@ -82,17 +84,27 @@ export function scanCommonForCandidates(
   allowed: Uint8Array | null,
   canonical: Int32Array,
   selectiveCount: number,
-  markDocTerm: (c: number, termIdx: number, idf: number) => void,
+  markDocTerm: (d: number, termIdx: number, idf: number) => void,
   unmatchedSet: Set<string>,
 ): number {
+  const targetDocs: number[] = [];
+  if (catalog.hasDuplicates) {
+    const candSet = new Set(candList);
+    for (let d = 0; d < catalog.docIds.length; d += 1) {
+      if (allowed && !allowed[d]) continue;
+      if (candSet.has(canonical[d] ?? -1)) targetDocs.push(d);
+    }
+  } else {
+    targetDocs.push(...candList);
+  }
   const candRanges: { d: string; l: number; h: number }[] = [];
   const candDocIds: string[] = [];
-  for (const c of candList) {
-    const id = catalog.docIds[c];
+  for (const d of targetDocs) {
+    const id = catalog.docIds[d];
     if (id === undefined) continue;
     candDocIds.push(id);
-    const low = catalog.minSeqOfDoc[c] ?? 2_147_483_647;
-    const high = catalog.maxSeqOfDoc[c] ?? -1;
+    const low = catalog.minSeqOfDoc[d] ?? 2_147_483_647;
+    const high = catalog.maxSeqOfDoc[d] ?? -1;
     if (high >= low) candRanges.push({ d: id, l: low, h: high });
   }
   const rangesJson = JSON.stringify(candRanges);
@@ -118,7 +130,7 @@ export function scanCommonForCandidates(
         const d = catalog.docIndex.get(row.document_id);
         if (d !== undefined) {
           matchedAny = true;
-          markDocTerm(canonical[d] ?? d, termIdx, stat.idf);
+          markDocTerm(d, termIdx, stat.idf);
         }
       }
     }
@@ -128,10 +140,10 @@ export function scanCommonForCandidates(
          WHERE document_names_fts MATCH ?1 AND document_id IN (SELECT value FROM json_each(?2))`,
         [stat.quoted, idsJson],
       )) {
-        const d = catalog.docOfNameRow[row.rowid] ?? -1;
+        const d = catalog.docOfName(row.rowid);
         if (d >= 0) {
           matchedAny = true;
-          markDocTerm(canonical[d] ?? d, termIdx, stat.idf);
+          markDocTerm(d, termIdx, stat.idf);
         }
       }
     }
@@ -222,7 +234,7 @@ export function pickPageDocs(
       if (nDiff !== 0) return nDiff;
       const seqA = selBestSeq.get(a) ?? catalog.firstSeqOfDoc[a] ?? 0;
       const seqB = selBestSeq.get(b) ?? catalog.firstSeqOfDoc[b] ?? 0;
-      return (catalog.posOfSeq[seqA] ?? 0) - (catalog.posOfSeq[seqB] ?? 0) || seqA - seqB;
+      return catalog.posOf(seqA) - catalog.posOf(seqB) || seqA - seqB;
     });
   };
   if (above.length > JS_BM25_DOC_LIMIT) rankLarge(above);
@@ -244,4 +256,46 @@ export function pickPageDocs(
     for (const [c, seq] of pageScored.bestSeq) bestSeq.set(c, seq);
   }
   return { pageDocs, bestSeq };
+}
+
+export function buildSelectivePage(input: {
+  db: Database;
+  catalog: PassageCatalog;
+  corpusPresent: readonly TermStat[];
+  match: string;
+  allowed: Uint8Array | null;
+  canonical: Int32Array;
+  skipDocs: ReadonlySet<number>;
+  pageDocs: readonly number[];
+  bestSeq: ReadonlyMap<number, number>;
+  allTermsCount: number;
+  remainingAllTerms: number;
+  unmatched: string[];
+}): RankedPage {
+  const { passages, documents, results, matchedForPage } = countOrMatches(
+    input.db,
+    input.catalog,
+    input.corpusPresent,
+    input.match,
+    input.allowed,
+    input.canonical,
+    input.skipDocs,
+    input.pageDocs,
+  );
+  const hits: RankedHit[] = input.pageDocs.flatMap((c) => {
+    const seq = input.bestSeq.get(c);
+    const id = input.catalog.docIds[c];
+    return seq !== undefined && id !== undefined
+      ? [{ seq, documentId: id, matched: matchedForPage.get(c) ?? 0 }]
+      : [];
+  });
+  return {
+    hits,
+    results,
+    passages,
+    documents,
+    allTermsCount: input.allTermsCount,
+    remainingAllTerms: input.remainingAllTerms,
+    unmatched: input.unmatched,
+  };
 }

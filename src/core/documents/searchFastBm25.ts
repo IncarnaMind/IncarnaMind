@@ -171,7 +171,7 @@ export function bestPassagesOfFast(
   const avgdl = ownAvgDocLength(db, catalog.totalPassages);
   const byDoc = new Map<string, { seq: number; pos: number; score: number }[]>();
   for (const seq of matchedSeqs) {
-    const d = catalog.docOfSeq[seq] ?? -1;
+    const d = catalog.docOf(seq);
     if (d < 0) continue;
     const docId = catalog.docIds[d];
     if (docId === undefined) continue;
@@ -179,7 +179,7 @@ export function bestPassagesOfFast(
     if (own === undefined) continue;
     const entry = {
       seq,
-      pos: catalog.posOfSeq[seq] ?? 0,
+      pos: catalog.posOf(seq),
       score: scoreOwnTextBm25(own, scoredTerms, avgdl),
     };
     const list = byDoc.get(docId);

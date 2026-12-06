@@ -133,8 +133,22 @@ export interface RankedPage {
   documents: number;
   /** How many matched Documents hold every distinct word of the query (text or name); undefined on legacy fallback. */
   allTermsCount?: number;
+  /** Full-match Documents remaining after `options.skip`, for hybrid paging (#3989). */
+  remainingAllTerms?: number;
   /** Query words held by no Document in scope, when already computed during the ranked scan. */
   unmatched?: string[];
+}
+
+export function coverageFields(
+  firstCount: number,
+  rest: Pick<RankedPage, "allTermsCount" | "remainingAllTerms">,
+): Pick<SearchPage, "allTermsCount" | "sameKindResults"> {
+  return {
+    ...(rest.allTermsCount !== undefined && { allTermsCount: rest.allTermsCount }),
+    ...(rest.remainingAllTerms !== undefined && {
+      sameKindResults: firstCount + rest.remainingAllTerms,
+    }),
+  };
 }
 
 /**
@@ -281,6 +295,8 @@ export interface SearchPage {
   matchedDocuments: number;
   /** How many matched Documents hold every distinct word of the query (text or name). */
   allTermsCount?: number;
+  /** Combined position limit of full-match Documents, accounting for hybrid `first` items (#3989). */
+  sameKindResults?: number;
   /** The words of the query no Document in the search holds (`unmatchedTerms`). */
   unmatched: string[];
 }

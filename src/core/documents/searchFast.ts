@@ -1,17 +1,22 @@
 import type { Database } from "../storage";
 import { keywordTerms } from "./keywords";
-import type { RankedHit, RankedPage } from "./search";
-import { passageCatalog, scopedCanonicalMap } from "./searchCatalog";
+import type { RankedPage } from "./search";
+import { passageCatalog } from "./searchCatalog";
 import {
   buildAllowed,
   collectTermStats,
-  countOrMatches,
   IDF_SCALE,
   type TermStat,
   termHeldInScope,
 } from "./searchFastHelpers";
-import { rankedPageFullScan } from "./searchFullScan";
 import {
+  createTermCoverage,
+  foldDuplicateCoverage,
+  rankedPageFullScan,
+  scopedCanonicalMap,
+} from "./searchFullScan";
+import {
+  buildSelectivePage,
   findCommonFillerDocs,
   partitionTerms,
   pickPageDocs,
@@ -66,27 +71,9 @@ export function rankedPageFast(
   }
 
   const match = corpusPresent.map((s) => s.quoted).join(" OR ");
-  const coveredIdf = new Float64Array(docCount);
-  const termCount = new Uint16Array(docCount);
-  const termMask = new Uint32Array(docCount);
-  const extraTerms = new Map<number, Set<number>>();
+  const { coveredIdf, termCount, markDocTerm } = createTermCoverage(docCount);
   const unmatchedSet = new Set(stats.filter((s) => s.pCount + s.nCount === 0).map((s) => s.term));
   const orderedUnmatched = () => terms.filter((t) => unmatchedSet.has(t));
-
-  const markDocTerm = (c: number, termIdx: number, idf: number) => {
-    if (termIdx < 30) {
-      const bit = 1 << termIdx;
-      if (((termMask[c] ?? 0) & bit) !== 0) return;
-      termMask[c] = (termMask[c] ?? 0) | bit;
-    } else {
-      const set = extraTerms.get(c) ?? new Set<number>();
-      if (set.has(termIdx)) return;
-      set.add(termIdx);
-      extraTerms.set(c, set);
-    }
-    coveredIdf[c] = (coveredIdf[c] ?? 0) + idf;
-    termCount[c] = (termCount[c] ?? 0) + 1;
-  };
 
   const selSeqIdf = new Map<number, number>();
   const selBestIdf = new Map<number, number>();
@@ -99,12 +86,12 @@ export function rankedPageFast(
         "SELECT rowid FROM passages_own_fts WHERE passages_own_fts MATCH ?",
         [stat.quoted],
       )) {
-        const d = catalog.docOfSeq[row.rowid] ?? -1;
+        const d = catalog.docOf(row.rowid);
         if (d < 0 || (allowed && !allowed[d])) continue;
         const c = canonical[d] ?? -1;
         if (c < 0) continue;
         any = true;
-        markDocTerm(c, termIdx, stat.idf);
+        markDocTerm(d, termIdx, stat.idf);
         if (collect) {
           collect.add(c);
           if (d === c) {
@@ -124,12 +111,12 @@ export function rankedPageFast(
         "SELECT rowid FROM document_names_fts WHERE document_names_fts MATCH ?",
         [stat.quoted],
       )) {
-        const d = catalog.docOfNameRow[row.rowid] ?? -1;
+        const d = catalog.docOfName(row.rowid);
         if (d < 0 || (allowed && !allowed[d])) continue;
         const c = canonical[d] ?? -1;
         if (c < 0 || (catalog.firstSeqOfDoc[c] ?? -1) < 0) continue;
         any = true;
-        markDocTerm(c, termIdx, stat.idf);
+        markDocTerm(d, termIdx, stat.idf);
         collect?.add(c);
       }
     }
@@ -143,8 +130,9 @@ export function rankedPageFast(
     pageDocs: number[],
     bestSeq: Map<number, number>,
     allTermsCount: number,
-  ): RankedPage => {
-    const { passages, documents, results, matchedForPage } = countOrMatches(
+    remainingAllTerms: number,
+  ): RankedPage =>
+    buildSelectivePage({
       db,
       catalog,
       corpusPresent,
@@ -153,15 +141,11 @@ export function rankedPageFast(
       canonical,
       skipDocs,
       pageDocs,
-    );
-    const hits: RankedHit[] = pageDocs.flatMap((c) => {
-      const seq = bestSeq.get(c);
-      const id = catalog.docIds[c];
-      if (seq === undefined || id === undefined) return [];
-      return [{ seq, documentId: id, matched: matchedForPage.get(c) ?? 0 }];
+      bestSeq,
+      allTermsCount,
+      remainingAllTerms,
+      unmatched: orderedUnmatched(),
     });
-    return { hits, results, passages, documents, allTermsCount, unmatched: orderedUnmatched() };
-  };
 
   if (selective.length > 0) {
     const candidates = new Set<number>();
@@ -182,28 +166,38 @@ export function rankedPageFast(
         markDocTerm,
         unmatchedSet,
       );
+      const { cov: canonCov, cnt: canonCnt } = foldDuplicateCoverage(
+        catalog,
+        allowed,
+        canonical,
+        coveredIdf,
+        termCount,
+      );
       const eligible = candList.filter((c) => !skipDocs.has(c));
       const strictlyAbove =
         common.length === 0
           ? eligible
-          : eligible.filter((c) => (coveredIdf[c] ?? 0) > maxCommonIdf + 1e-6);
+          : eligible.filter((c) => (canonCov[c] ?? 0) > maxCommonIdf + 1e-6);
       const needed = options.offset + options.count;
       const allTermsCount =
         unmatchedSet.size > 0
           ? 0
-          : candList.filter((c) => (termCount[c] ?? 0) === terms.length).length;
+          : candList.filter((c) => (canonCnt[c] ?? 0) === terms.length).length;
+      const remainingAllTerms =
+        unmatchedSet.size > 0
+          ? 0
+          : eligible.filter((c) => (canonCnt[c] ?? 0) === terms.length).length;
       if (common.length === 0 || strictlyAbove.length >= needed) {
         strictlyAbove.sort(
           (a, b) =>
-            Math.round((coveredIdf[b] ?? 0) * IDF_SCALE) -
-            Math.round((coveredIdf[a] ?? 0) * IDF_SCALE),
+            Math.round((canonCov[b] ?? 0) * IDF_SCALE) - Math.round((canonCov[a] ?? 0) * IDF_SCALE),
         );
         const cutoffBucket =
           needed > 0 && strictlyAbove.length >= needed
-            ? Math.round((coveredIdf[strictlyAbove[needed - 1] ?? 0] ?? 0) * IDF_SCALE)
+            ? Math.round((canonCov[strictlyAbove[needed - 1] ?? 0] ?? 0) * IDF_SCALE)
             : Number.NEGATIVE_INFINITY;
         const toScore = strictlyAbove.filter(
-          (c) => Math.round((coveredIdf[c] ?? 0) * IDF_SCALE) >= cutoffBucket,
+          (c) => Math.round((canonCov[c] ?? 0) * IDF_SCALE) >= cutoffBucket,
         );
         const { pageDocs, bestSeq } = pickPageDocs(
           db,
@@ -213,7 +207,7 @@ export function rankedPageFast(
           nameWeight,
           toScore,
           cutoffBucket,
-          coveredIdf,
+          canonCov,
           selBestSeq,
           selBestIdf,
           allowed,
@@ -221,14 +215,14 @@ export function rankedPageFast(
           options.offset,
           options.count,
         );
-        return buildSelectiveResult(pageDocs, bestSeq, allTermsCount);
+        return buildSelectiveResult(pageDocs, bestSeq, allTermsCount, remainingAllTerms);
       }
       if (options.offset === 0 && strictlyAbove.length > 0 && common.length > 0) {
         const exclude = new Set<number>([...skipDocs, ...strictlyAbove]);
         const rem = options.count - strictlyAbove.length;
         const filler = findCommonFillerDocs(db, catalog, common, allowed, canonical, exclude, rem);
         if (filler.length >= rem) {
-          for (const c of filler) coveredIdf[c] = maxCommonIdf;
+          for (const c of filler) canonCov[c] = maxCommonIdf;
           const combined = [...strictlyAbove, ...filler];
           const { pageDocs, bestSeq } = pickPageDocs(
             db,
@@ -238,7 +232,7 @@ export function rankedPageFast(
             nameWeight,
             combined,
             Math.round(maxCommonIdf * IDF_SCALE),
-            coveredIdf,
+            canonCov,
             selBestSeq,
             selBestIdf,
             allowed,
@@ -246,7 +240,7 @@ export function rankedPageFast(
             0,
             options.count,
           );
-          return buildSelectiveResult(pageDocs, bestSeq, allTermsCount);
+          return buildSelectiveResult(pageDocs, bestSeq, allTermsCount, remainingAllTerms);
         }
       }
     }
@@ -277,7 +271,7 @@ export function rankedPageFast(
         0,
         options.count,
       );
-      return buildSelectiveResult(pageDocs, bestSeq, 0);
+      return buildSelectiveResult(pageDocs, bestSeq, 0, 0);
     }
   }
 
@@ -293,6 +287,13 @@ export function rankedPageFast(
     if (only && !termHeldInScope(db, catalog, only, allowed)) unmatchedSet.add(only.term);
   }
 
+  const { cov: finalCov, cnt: finalCnt } = foldDuplicateCoverage(
+    catalog,
+    allowed,
+    canonical,
+    coveredIdf,
+    termCount,
+  );
   return rankedPageFullScan({
     db,
     catalog,
@@ -301,8 +302,8 @@ export function rankedPageFast(
     allowed,
     canonical,
     skipDocs,
-    coveredIdf,
-    termCount,
+    coveredIdf: finalCov,
+    termCount: finalCnt,
     useCoverage: sorted.length >= 2,
     termTotal: terms.length,
     unmatched: orderedUnmatched(),
