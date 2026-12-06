@@ -436,6 +436,7 @@ test("usage limit with a queued follow-up shows Not sent on the first row and ke
       panel.getByTestId("note-column-not-sent").getByTestId("note-column-edit"),
     );
     await expect(input()).toHaveValue(followUp);
+    await expect(input()).toBeFocused();
     await running.window.keyboard.type(" please");
     await expect(input()).toHaveValue(`${followUp} please`);
     await checkLimitState("en");
