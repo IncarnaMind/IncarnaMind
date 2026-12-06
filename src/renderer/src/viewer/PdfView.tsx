@@ -1846,6 +1846,7 @@ const PdfPage = memo(function PdfPage(props: PdfPageProps) {
     firstHighlight.current = first;
     if (first) onHighlightShown(page, first);
     if (firstActiveFind) onFindMatchShown(activeFindMatch, firstActiveFind);
+    if (marked.length > 0) onTextLayer();
     return () => {
       firstHighlight.current = null;
       noteHost.current?.replaceChildren();
@@ -1856,6 +1857,7 @@ const PdfPage = memo(function PdfPage(props: PdfPageProps) {
         delete div.dataset.quoteHighlight;
         div.textContent = strings[item] ?? "";
       }
+      if (marked.length > 0) onTextLayer();
     };
   }, [
     textLayerVersion,
@@ -1866,6 +1868,7 @@ const PdfPage = memo(function PdfPage(props: PdfPageProps) {
     page,
     onHighlightShown,
     onFindMatchShown,
+    onTextLayer,
     step,
   ]);
 

@@ -130,7 +130,7 @@ export function CitedVersionView({
   if (loaded.kind === "failed") {
     return (
       <>
-        <ViewerHeader openable={false} />
+        <ViewerHeader openable={false} showingCited />
         <ViewerMessage
           tone="error"
           testId="viewer-cited-failed"
