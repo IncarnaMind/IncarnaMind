@@ -23,6 +23,7 @@ import { createOwnAi } from "../../src/main/ownAi";
 import { buildAgentShim, connectModernAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { part, unzip } from "../helpers/docx";
 import { connectToMind } from "../helpers/mindClient";
 import { editMind, note, readMind, writeMind } from "../helpers/minds";
 
@@ -245,8 +246,9 @@ describe("Streamed Note drafts through Core (#4046 Part 2)", () => {
     const midExport = await core.exportMind(mindId, { format: "markdown" });
     expect(new TextDecoder().decode(midExport.data)).not.toContain("SECRET_UNLANDED_DRAFT_TEXT");
     const midDocx = await core.exportMind(mindId, { format: "docx" });
-    expect(midDocx.data.byteLength).toBeGreaterThan(0);
-    expect(new TextDecoder().decode(midDocx.data)).not.toContain("SECRET_UNLANDED_DRAFT_TEXT");
+    const midWordXml = part(unzip(midDocx.data), "word/document.xml");
+    expect(midWordXml).toContain("Opening paragraph.");
+    expect(midWordXml).not.toContain("SECRET_UNLANDED_DRAFT_TEXT");
 
     // Stop mid-write clears immediately and leaves Note untouched.
     await core.stopInNote(convOf(start));
@@ -2119,11 +2121,11 @@ rl.on("line", (line) => {
       const md = new TextDecoder().decode(
         (await core.exportMind(mindId, { format: "markdown" })).data,
       );
-      const docx = new TextDecoder().decode(
-        (await core.exportMind(mindId, { format: "docx" })).data,
-      );
+      const docx = await core.exportMind(mindId, { format: "docx" });
+      const wordXml = part(unzip(docx.data), "word/document.xml");
       expect(md).not.toContain(c.leakNeedle);
-      expect(docx).not.toContain(c.leakNeedle);
+      expect(wordXml).toContain("Opening paragraph.");
+      expect(wordXml).not.toContain(c.leakNeedle);
 
       await core.stopInNote(convOf(start));
       await ended(i + 1);
