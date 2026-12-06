@@ -121,6 +121,7 @@ export function TableSizePopover({
   const [rowInput, setRowInput] = useState(() =>
     snapshot?.rowHeight ? formatLengthValue(snapshot.rowHeight, snapshot.unit) : "",
   );
+  const [rowDirty, setRowDirty] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const colField = useRef<HTMLInputElement>(null);
   const popoverAnchor = useMemo(
@@ -202,20 +203,21 @@ export function TableSizePopover({
       finalWidths = setTableWidthExact(draftWidths, tablePx, mins, maxTableW);
     }
 
-    let nextRowHeight: number | null = null;
-    if (rowInput.trim() !== "") {
-      const parsedRow = parseLength(rowInput, unit);
-      if (parsedRow === null || parsedRow < minRowH - 0.5) {
-        setError(t("editor.table.rowHeightMin", { min: formatLength(minRowH, unit) }));
-        return;
+    let rowUpdate: { rowIndex: number; height: number | null } | null = null;
+    if (rowDirty) {
+      let nextRowHeight: number | null = null;
+      if (rowInput.trim() !== "") {
+        const parsedRow = parseLength(rowInput, unit);
+        if (parsedRow === null || parsedRow < minRowH - 0.5) {
+          setError(t("editor.table.rowHeightMin", { min: formatLength(minRowH, unit) }));
+          return;
+        }
+        nextRowHeight = clampRowHeight(parsedRow, minRowH);
       }
-      nextRowHeight = clampRowHeight(parsedRow, minRowH);
+      rowUpdate = { rowIndex: snapshot.rowIndex, height: nextRowHeight };
     }
 
-    commitTableDimensions(editor, snapshot.tablePos, finalWidths, {
-      rowIndex: snapshot.rowIndex,
-      height: nextRowHeight,
-    });
+    commitTableDimensions(editor, snapshot.tablePos, finalWidths, rowUpdate);
     onClose(true);
   };
 
@@ -348,6 +350,7 @@ export function TableSizePopover({
             value={rowInput}
             onChange={(event) => {
               setRowInput(event.target.value);
+              setRowDirty(true);
               setError(null);
             }}
             className={`${fieldClass} h-7 min-w-0 flex-1 tabular-nums`}

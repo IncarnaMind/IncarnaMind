@@ -5,6 +5,7 @@ import type { Editor, JSONContent } from "@tiptap/core";
 import type { CoreBridge } from "../src/core";
 import type { Language } from "../src/core/language";
 import { buildPdf } from "../tests/helpers/pdf";
+import { wordFile } from "../tests/helpers/word";
 import {
   addDocuments,
   addToNote,
@@ -753,9 +754,84 @@ test("merged cells, list-item tables, Note tabs, narrow-window scroll, Word roun
   const impC0After = await cellBoxOf(importedTable, 1, 0);
   expect(impC0Before.width - impC0After.width).toBeGreaterThan(24);
 
+  // 4b. Imported Word table with a long unbroken identifier: untouched import keeps automatic
+  //     layout; narrowing column 0 by hand switches to fixed layout so the drawn column width
+  //     matches the stored width instead of expanding for the unbroken word.
+  const longIdDocx = wordFile({
+    body:
+      '<w:tbl><w:tblPr><w:tblW w:w="6000" w:type="dxa"/></w:tblPr>' +
+      '<w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid>' +
+      "<w:tr>" +
+      '<w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>SUPERCALIFRAGILISTICEXPIALIDOCIOUS_LONG_IDENTIFIER_2026</w:t></w:r></w:p></w:tc>' +
+      '<w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>Notes</w:t></w:r></w:p></w:tc>' +
+      "</w:tr></w:tbl>",
+  });
+  await importWordFile(app, window, sources, "LongIdentifier.docx", longIdDocx);
+  const longIdTable = editor.locator("table:visible").first();
+  await expect(longIdTable).toBeVisible();
+  const untouchedStyle = await longIdTable.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return {
+      colWidthsAttr: el.getAttribute("data-col-widths"),
+      tableLayout: cs.tableLayout,
+    };
+  });
+  expect(untouchedStyle.colWidthsAttr).toBeNull();
+  expect(untouchedStyle.tableLayout).toBe("auto");
+
+  const longC0Before = await cellBoxOf(longIdTable, 0, 0);
+  await window.mouse.move(longC0Before.right, longC0Before.top + longC0Before.height / 2);
+  await window.mouse.down();
+  await window.mouse.move(longC0Before.left + 90, longC0Before.top + longC0Before.height / 2, {
+    steps: 8,
+  });
+  await window.mouse.up();
+
+  const narrowedCheck = await editor.evaluate((dom) => {
+    const ed = (dom as unknown as { editor?: Editor }).editor;
+    const tableEl = dom.querySelector<HTMLTableElement>("table");
+    if (!ed || !tableEl) return null;
+    const cs = getComputedStyle(tableEl);
+    const cell = tableEl.rows[0]?.cells[0];
+    let storedCol0: number | null = null;
+    ed.state.doc.descendants((node) => {
+      if (node.type.name === "table") {
+        const firstCell = node.firstChild?.firstChild;
+        const cw = firstCell?.attrs.colwidth as number[] | null | undefined;
+        storedCol0 = cw?.[0] ?? null;
+        return false;
+      }
+      return true;
+    });
+    const probe = document.createElement("span");
+    probe.style.width = "calc(var(--table-px, 1px) * 100)";
+    probe.style.position = "absolute";
+    probe.style.visibility = "hidden";
+    tableEl.appendChild(probe);
+    const scale = probe.getBoundingClientRect().width / 100 || 1;
+    probe.remove();
+    return {
+      tableLayout: cs.tableLayout,
+      maxWidth: cs.maxWidth,
+      storedCol0,
+      scale,
+      drawnWidth: cell ? cell.getBoundingClientRect().width : 0,
+    };
+  });
+  expect(narrowedCheck).not.toBeNull();
+  expect(narrowedCheck?.tableLayout).toBe("fixed");
+  expect(narrowedCheck?.maxWidth).toBe("none");
+  expect(narrowedCheck?.storedCol0).not.toBeNull();
+  expect(
+    Math.abs(
+      (narrowedCheck?.drawnWidth ?? 0) -
+        (narrowedCheck?.storedCol0 ?? 0) * (narrowedCheck?.scale ?? 1),
+    ),
+  ).toBeLessThan(2.5);
+
   // 5. Narrow window: a wide table scrolls sideways inside .tableWrapper without scrolling the page.
   await setWindowSize(app, window, 900, 700);
-  const wideCheck = await importedTable.evaluate((el) => {
+  const wideCheck = await longIdTable.evaluate((el) => {
     const wrapper = el.closest(".tableWrapper") as HTMLElement;
     const scroller = el.closest(".mind-scroller") as HTMLElement;
     return {
