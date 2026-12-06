@@ -441,7 +441,7 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
       if (
         target instanceof Element &&
         target.closest(
-          '[popover], dialog, [data-testid="note-history-popover"], [data-conversation-toggle], [data-beside-conversation], [data-testid="undo-line"], [data-testid="undo-line-here"], [data-testid="undo-pill"], .change-bar',
+          '[popover], dialog, [data-testid="note-history-popover"], [data-conversation-toggle], [data-beside-conversation], [data-testid="undo-line"], [data-testid="undo-line-here"], [data-testid="undo-pill"], .change-bar, .change-card',
         )
       )
         return;

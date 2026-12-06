@@ -1,0 +1,526 @@
+/**
+ * Change Cards beside the Note (#3655):
+ * 1. Waiting changes show a card beside their words (who, when, one-sentence summary, Accept/Reject);
+ *    opening a card marks its words in the Note; related changes from one request share one card.
+ * 2. Under an own-AI card, one line asks for a different change via that Note's conversation and
+ *    transitions cleanly: waiting its turn -> working on it -> updated waiting change.
+ * 3. One line, not two: 1-2 changes in wide mode need no bar; 3+ changes show Accept all / Reject all
+ *    with count in one bar.
+ * 4. An applied change stays marked with Undo across typing elsewhere and across reload.
+ * 5. Accepting/rejecting leaves plain text; Undo restores the change and its card.
+ * 6. Change cards coexist with check marks and check result cards in the same margin without
+ *    covering them, and fold cleanly in a narrow 900px window.
+ */
+import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import type { CoreBridge } from "../src/core/api";
+import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import {
+  acceptPlainTextKeys,
+  addDocuments,
+  askToChange,
+  createDataFolder,
+  dismissChatSetup,
+  expectReadyDocuments,
+  launchApp,
+  newMind,
+  pointAndClick,
+  removeDataFolder,
+  setLanguage,
+  setWindowSize,
+  sidebarFolder,
+  slideSelect,
+  useLocalChatModel,
+  writeNote,
+} from "./app";
+
+test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
+test.skip(process.platform === "win32", "The stand-in for Claude Code starts from a shell script.");
+
+const STILLS_DIR = process.env.INCARNAMIND_SCREENSHOTS ?? "";
+
+let dataDir: string;
+let sources: string;
+let home: string;
+let bin: string;
+
+test.beforeEach(async () => {
+  dataDir = await createDataFolder();
+  sources = await realpath(await createDataFolder());
+  home = await realpath(await createDataFolder());
+  bin = await realpath(await createDataFolder());
+  await writeFile(
+    join(bin, "claude"),
+    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
+  );
+  await chmod(join(bin, "claude"), 0o755);
+});
+
+test.afterEach(async () => {
+  for (const folder of [dataDir, sources, home, bin]) await removeDataFolder(folder);
+});
+
+const writeMode = (mode: string) => writeFile(join(bin, "mode"), mode);
+const writeStep = (step: number) => writeFile(join(bin, "mode.step"), String(step));
+const writeRevised = (text: string) => writeFile(join(bin, "mode.revised"), text);
+
+async function setAppearance(window: Page, appearance: "light" | "dark"): Promise<void> {
+  await window.evaluate(async (theme) => {
+    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    await bridge.updateSettings({ device: { appearance: theme } });
+  }, appearance);
+  await expect(window.locator("html")).toHaveAttribute("data-theme", appearance);
+}
+
+async function shot(window: Page, name: string): Promise<void> {
+  if (!STILLS_DIR) return;
+  await mkdir(STILLS_DIR, { recursive: true });
+  await window.screenshot({ path: join(STILLS_DIR, `${name}.png`), animations: "disabled" });
+}
+
+async function shotAllModes(window: Page, prefix: string, widthLabel = "1440"): Promise<void> {
+  if (!STILLS_DIR) return;
+  await settle(window);
+  await shot(window, `${prefix}-en-light-${widthLabel}`);
+  await setAppearance(window, "dark");
+  await settle(window);
+  await shot(window, `${prefix}-en-dark-${widthLabel}`);
+  await setLanguage(window, "zh-CN");
+  await settle(window);
+  await shot(window, `${prefix}-zh-dark-${widthLabel}`);
+  await setAppearance(window, "light");
+  await settle(window);
+  await shot(window, `${prefix}-zh-light-${widthLabel}`);
+  await setLanguage(window, "en");
+  await settle(window);
+}
+
+async function settle(window: Page): Promise<void> {
+  await window.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+}
+
+interface Box {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+const boxesOverlap = (a: Box, b: Box, slack = 1): boolean =>
+  a.left < b.right - slack &&
+  b.left < a.right - slack &&
+  a.top < b.bottom - slack &&
+  b.top < a.bottom - slack;
+
+async function rectsOf(locator: Locator): Promise<Box[]> {
+  return locator.evaluateAll((elements) =>
+    elements
+      .map((el) => el.getBoundingClientRect())
+      .filter((r) => r.width > 0 && r.height > 0)
+      .map((r) => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom })),
+  );
+}
+
+async function setupClaudeNote(window: Page, title: string, paragraphs: string[]) {
+  await acceptPlainTextKeys(window);
+  const report = join(sources, "Harbour report.md");
+  await writeFile(
+    report,
+    "# Harbour report\n\nTides rise twice a day along the estuary. Spring tides peak at full moon.\n",
+  );
+  const { folderId } = await window.evaluate(
+    async ({ path }) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const folder = await bridge.createLibraryGroup({ name: "Kestrel Bay", description: "" });
+      await bridge.addDocuments([path], { groupId: folder.id });
+      await bridge.setAgentsEnabled(true);
+      await bridge.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      return { folderId: folder.id };
+    },
+    { path: report },
+  );
+  await expectReadyDocuments(window, 1);
+
+  const mindId = await writeNote(
+    window,
+    title,
+    paragraphs.map((text) => ({ text })),
+    { folderId },
+  );
+  const folderRow = sidebarFolder(window, "Kestrel Bay").getByTestId("folder-row");
+  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
+    await pointAndClick(window, folderRow);
+  }
+  await pointAndClick(
+    window,
+    window.locator(`[data-testid="mind-list-item"][data-mind-id="${mindId}"]`),
+  );
+  const editor = window.getByTestId("mind-editor");
+  await expect(editor.locator(":scope > p")).toHaveCount(paragraphs.length);
+  return { mindId, editor };
+}
+
+test("side Change Card explains itself, takes a queued follow-up (waiting -> working -> updated), and supports Accept/Undo/Reject (#3655)", async () => {
+  test.setTimeout(120_000);
+  await writeMode("outside");
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    ownAi: join(bin, "claude"),
+    extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+  });
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    await dismissChatSetup(window);
+    const P1 = "Tides rise twice a day along the pier.";
+    const P2 = "Harbour staff post the weekly schedule each Monday.";
+    const { editor } = await setupClaudeNote(window, "Tide notes", [P1, P2]);
+
+    // Select a word in paragraph 1 and ask in "outside" mode -> rewrites the whole paragraph,
+    // so it waits as 1 Change Card beside the Note.
+    await slideSelect(window, editor.locator(":scope > p").first(), "twice");
+    const askInput = window.getByTestId("note-ask-input");
+    await askInput.fill("Rewrite this sentence");
+    await askInput.press("Enter");
+
+    const card = window.getByTestId("change-card");
+    await expect(card).toHaveCount(1, { timeout: 30_000 });
+    await expect(card.getByTestId("change-card-author")).toHaveText("Claude Code");
+    await expect(card.getByTestId("change-card-when")).toBeVisible();
+    await expect(card.getByTestId("change-card-summary")).toContainText("Replace");
+    await expect(card.getByTestId("change-accept")).toBeVisible();
+    await expect(card.getByTestId("change-reject")).toBeVisible();
+
+    // Box 3: 1 waiting change in wide mode needs no top bar and no foot bar.
+    await expect(window.getByTestId("proposals-bar")).toHaveCount(0);
+    await expect(window.getByTestId("changes-foot-bar")).toHaveCount(0);
+
+    // Box 1: card sits to the right of the text column without overlapping it.
+    await settle(window);
+    const [cardRect] = await rectsOf(card);
+    const [editorRect] = await rectsOf(editor);
+    expect(cardRect && editorRect && cardRect.left >= editorRect.right).toBe(true);
+
+    // Clicking the card opens it and marks its words in the Note.
+    await pointAndClick(window, card.getByTestId("change-card-summary"));
+    await expect(card.locator("[data-open='true']")).toHaveCount(1);
+    await expect(editor.locator(".proposal-current")).not.toHaveCount(0);
+
+    // Capture full-window stills of own-AI card with empty follow-up input (EN & ZH, light & dark).
+    await shotAllModes(window, "own-ai-empty");
+
+    // Box 2: follow-up right on the card while another turn is running -> waiting -> working -> updated change.
+    const REVISED = "Tides rise and fall twice daily at the pier.";
+    await writeMode("revise-queued");
+    await writeStep(0);
+    await writeRevised(REVISED);
+
+    await askInput.fill("Look over the rest of this note");
+    await askInput.press("Enter");
+    // Wait until turn 1 is active before queueing the card follow-up.
+    await expect(window.getByTestId("note-ask-stop")).toBeVisible({ timeout: 20_000 });
+
+    const followUpInput = card.getByTestId("change-card-followup-input");
+    await followUpInput.fill("Keep it concise and lowercase");
+    await followUpInput.press("Enter");
+
+    const status = card.getByTestId("change-card-followup-status");
+    await expect(status).toHaveText("Waiting its turn…", { timeout: 15_000 });
+    await expect(status).toHaveAttribute("data-followup-state", "waiting");
+    await shotAllModes(window, "own-ai-waiting");
+
+    // Let turn 1 finish and turn 2 start working.
+    await writeStep(2);
+    await expect(status).toHaveText("Claude Code is working on it…", { timeout: 20_000 });
+    await expect(status).toHaveAttribute("data-followup-state", "working");
+    await shotAllModes(window, "own-ai-working");
+
+    // Let turn 2 propose the revised waiting change.
+    await writeStep(3);
+    await expect(status).toHaveCount(0, { timeout: 20_000 });
+    await expect(editor.locator("ins.proposal-insert").first()).toContainText(
+      "rise and fall twice daily",
+      { timeout: 20_000 },
+    );
+    await expect(card).toHaveCount(1);
+    await shotAllModes(window, "own-ai-updated");
+
+    // Box 5: Accept leaves plain text, Cmd/Ctrl+Z brings change & card back, Reject restores original.
+    await pointAndClick(window, card.getByTestId("change-accept"));
+    await expect(card).toHaveCount(0);
+    await expect(editor.locator("ins.proposal-insert, del.proposal-delete")).toHaveCount(0);
+    await expect(editor.locator(":scope > p").first()).toHaveText(REVISED);
+
+    await editor.focus();
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect(card).toHaveCount(1, { timeout: 10_000 });
+
+    await pointAndClick(window, card.getByTestId("change-reject"));
+    await expect(card).toHaveCount(0);
+    await expect(editor.locator("ins.proposal-insert, del.proposal-delete")).toHaveCount(0);
+    await expect(editor.locator(":scope > p").first()).toHaveText(P1);
+  } finally {
+    await app.close();
+  }
+});
+
+test("an applied AI change stays marked with Undo across typing elsewhere and across app restart (#3655)", async () => {
+  test.setTimeout(120_000);
+  await writeMode("change");
+  const launchOpts = {
+    home,
+    ownAi: join(bin, "claude"),
+    extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+  };
+  let mindId = "";
+  const P1 = "Tides rise twice a day along the pier.";
+  const P2 = "Harbour staff post the weekly schedule.";
+
+  const first = await launchApp(dataDir, launchOpts);
+  try {
+    await setWindowSize(first.app, first.window, 1440, 900);
+    await dismissChatSetup(first.window);
+    const made = await setupClaudeNote(first.window, "Applied change note", [P1, P2]);
+    mindId = made.mindId;
+    const { editor } = made;
+
+    // Select "twice" and ask Claude Code to change it -> lands directly as an applied change.
+    await slideSelect(first.window, editor.locator(":scope > p").first(), "twice");
+    const askInput = first.window.getByTestId("note-ask-input");
+    await askInput.fill("Make this louder");
+    await askInput.press("Enter");
+
+    await expect(editor.locator(":scope > p").first()).toHaveText(
+      "Tides rise TWICE a day along the pier.",
+      { timeout: 30_000 },
+    );
+    await expect(editor.locator(".applied-change-block")).toHaveCount(1);
+    const appliedCard = first.window.getByTestId("applied-change-card");
+    await expect(appliedCard).toBeVisible();
+    await expect(appliedCard.getByTestId("applied-card-author")).toHaveText("Claude Code");
+    await expect(appliedCard.getByTestId("applied-card-badge")).toHaveText("Applied");
+    await expect(appliedCard.getByTestId("applied-card-undo")).toBeVisible();
+
+    await settle(first.window);
+    await shot(first.window, "change-card-applied-en-light-1440");
+    await setLanguage(first.window, "zh-CN");
+    await setAppearance(first.window, "dark");
+    await settle(first.window);
+    await shot(first.window, "change-card-applied-zh-dark-1440");
+    await setAppearance(first.window, "light");
+    await setLanguage(first.window, "en");
+
+    // Typing elsewhere in the Note keeps the applied block marked with Undo.
+    await pointAndClick(first.window, editor.locator(":scope > p").nth(1));
+    await first.window.keyboard.press("End");
+    await first.window.keyboard.type(" Updated.");
+    await expect(editor.locator(":scope > p").nth(1)).toHaveText(`${P2} Updated.`);
+    await expect(editor.locator(".applied-change-block")).toHaveCount(1);
+    await expect(appliedCard).toBeVisible();
+  } finally {
+    await first.app.close();
+  }
+
+  // Reopen the app: the applied change STILL stays marked with Undo until undone or kept.
+  const second = await launchApp(dataDir, launchOpts);
+  try {
+    await setWindowSize(second.app, second.window, 1440, 900);
+    const editor = second.window.getByTestId("mind-editor");
+    await expect(editor.locator(":scope > p").first()).toHaveText(
+      "Tides rise TWICE a day along the pier.",
+      { timeout: 20_000 },
+    );
+    await expect(editor.locator(".applied-change-block")).toHaveCount(1);
+    const appliedCard = second.window.getByTestId("applied-change-card");
+    await expect(appliedCard).toBeVisible();
+
+    // Clicking Undo reverses ONLY the AI edit in paragraph 1 and preserves " Updated." in paragraph 2!
+    await pointAndClick(second.window, appliedCard.getByTestId("applied-card-undo"));
+    await expect(editor.locator(":scope > p").first()).toHaveText(P1, { timeout: 15_000 });
+    await expect(editor.locator(":scope > p").nth(1)).toHaveText(`${P2} Updated.`);
+    await expect(appliedCard).toHaveCount(0);
+    await expect(editor.locator(".applied-change-block")).toHaveCount(0);
+    expect(mindId).not.toBe("");
+  } finally {
+    await second.app.close();
+  }
+});
+
+const TIDES_MD = [
+  "# Tide tables, 2026",
+  "",
+  "Spring tides reach their peak at full moon and new moon.",
+  "Neap tides arrive seven days later at first and third quarter.",
+  "The estuary narrows past the outer breakwater and amplifies the swell.",
+  "At low water the inner channel drops below three metres.",
+  "Harbour staff inspect the north quay wall after every storm surge.",
+].join("\n");
+
+test("Change Cards coexist with Check marks and result card in one margin (no overlap) and fold cleanly at 900px, EN & ZH, light & dark (#3655)", async () => {
+  test.setTimeout(240_000);
+  await writeFile(join(sources, "Tides.md"), TIDES_MD);
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  await dismissChatSetup(window);
+  await useLocalChatModel(window);
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    await addDocuments(window, [join(sources, "Tides.md")]);
+
+    await newMind(window);
+    // Collapse the sidebar so the Note column has room for side Change Cards alongside the Assistant.
+    await pointAndClick(window, window.getByTestId("sidebar-toggle"));
+    const editor = window.getByTestId("mind-editor");
+    const sentences = [
+      "Spring tides reach their peak at full moon and new moon.",
+      "Neap tides arrive seven days later at first and third quarter.",
+      "The estuary narrows past the outer breakwater and amplifies the swell.",
+      "At low water the inner channel drops below three metres.",
+      "Harbour staff inspect the north quay wall after every storm surge.",
+    ];
+    const mindId = await window.evaluate(() => {
+      const active = document.querySelector<HTMLElement>("[data-mind-id].tab-item--active");
+      return active?.dataset.mindId ?? "";
+    });
+    if (mindId) {
+      await writeNote(
+        window,
+        mindId,
+        sentences.map((text) => ({ text })),
+      );
+    } else {
+      await pointAndClick(window, editor);
+      for (let i = 0; i < sentences.length; i++) {
+        if (i > 0) await window.keyboard.press("Enter");
+        await window.keyboard.type(sentences[i] ?? "");
+      }
+    }
+    const paragraphs = editor.locator(":scope > p");
+    await expect(paragraphs).toHaveCount(5);
+
+    // Run a Check across the first 4 paragraphs so check marks stand in `.margin-checks`.
+    await slideSelect(window, paragraphs.first(), "Spring tides", {
+      line: paragraphs.nth(3),
+      words: "three metres.",
+    });
+    await pointAndClick(
+      window,
+      window.getByTestId("selection-menu").getByTestId("selection-action-check-against-documents"),
+    );
+    const marks = window.getByTestId("margin-checks").getByTestId("claim-mark");
+    await expect(marks).toHaveCount(4, { timeout: 60_000 });
+    await expect(window.locator('[data-testid="claim-mark"][data-check="checking"]')).toHaveCount(
+      0,
+      { timeout: 60_000 },
+    );
+
+    // Now propose a 4-paragraph rewrite so 4 Change Cards stand in the SAME margin beside the marks.
+    await slideSelect(window, paragraphs.first(), "Spring tides", {
+      line: paragraphs.nth(3),
+      words: "three metres.",
+    });
+    await askToChange(window, "rewrite it to be clearer");
+
+    const cards = window.getByTestId("change-card");
+    await expect(cards).toHaveCount(4, { timeout: 60_000 });
+    await expect(window.getByTestId("changes-foot-bar")).toBeVisible();
+    await expect(window.getByTestId("proposals-bar")).toHaveCount(0);
+    await settle(window);
+
+    // Box 6: zero overlap between ANY check mark and ANY change card, and zero overlap between cards.
+    const markRects = await rectsOf(marks);
+    const cardRects = await rectsOf(cards);
+    expect(markRects.length).toBe(4);
+    expect(cardRects.length).toBe(4);
+    for (const m of markRects) {
+      for (const c of cardRects) {
+        expect(boxesOverlap(m, c), "no check mark overlaps a change card").toBe(false);
+      }
+    }
+    for (let i = 0; i < cardRects.length; i++) {
+      for (let j = i + 1; j < cardRects.length; j++) {
+        const a = cardRects[i];
+        const b = cardRects[j];
+        if (a && b) expect(boxesOverlap(a, b), "no two change cards overlap").toBe(false);
+      }
+    }
+
+    // Focus change 1: only the focused card's Accept and the foot bar's Accept all are filled;
+    // every other card's Accept and Reject stay quiet transparent buttons. Replacement cards
+    // omit the "Takes text out of your selection" held note.
+    await pointAndClick(window, editor.locator("ins.proposal-insert").first());
+    await settle(window);
+    await expect(window.getByTestId("change-bar-held")).toHaveCount(0);
+    const buttonFills = await window.evaluate(() => {
+      const bg = (el: Element | null) => (el ? getComputedStyle(el).backgroundColor : "");
+      const cardsList = [...document.querySelectorAll('[data-testid="change-card"]')];
+      const acceptAll = document.querySelector('[data-testid="proposals-accept-all"]');
+      return {
+        acceptAll: bg(acceptAll),
+        cards: cardsList.map((el) => ({
+          open: el.querySelector("[data-open='true']") !== null,
+          accept: bg(el.querySelector('[data-testid="change-accept"]')),
+          reject: bg(el.querySelector('[data-testid="change-reject"]')),
+        })),
+      };
+    });
+    expect(buttonFills.acceptAll).not.toBe("rgba(0, 0, 0, 0)");
+    expect(buttonFills.cards.filter((c) => c.open)).toHaveLength(1);
+    for (const c of buttonFills.cards) {
+      expect(c.reject).toBe("rgba(0, 0, 0, 0)");
+      if (c.open) expect(c.accept).not.toBe("rgba(0, 0, 0, 0)");
+      else expect(c.accept).toBe("rgba(0, 0, 0, 0)");
+    }
+
+    // Opening a check mark's result card works cleanly in the same margin.
+    await pointAndClick(window, marks.first());
+    const checkCard = window.getByTestId("claim-card");
+    await expect(checkCard).toBeVisible({ timeout: 10_000 });
+
+    // Full-window stills at 1440px: EN light & dark, ZH light & dark.
+    await shotAllModes(window, "change-cards-with-checks", "1440");
+
+    // Close the check card, then verify narrow 900px window folds margin cards cleanly.
+    await window.keyboard.press("Escape");
+    await setWindowSize(app, window, 900, 820);
+    await settle(window);
+
+    await expect(window.getByTestId("change-cards-layer")).toHaveCount(0);
+    await expect(window.getByTestId("changes-foot-bar")).toBeVisible();
+    await pointAndClick(window, editor.locator("ins.proposal-insert").first());
+    const narrowCard = window.locator(".change-card-narrow");
+    await expect(narrowCard).toBeVisible();
+    await settle(window);
+
+    // Narrow card fits inside viewport, avoids the foot bar, and covers no changed text when room exists.
+    const [narrowRect] = await rectsOf(narrowCard);
+    const [footRect] = await rectsOf(window.getByTestId("changes-foot-bar"));
+    const changedRects = await rectsOf(
+      editor.locator("[data-proposal-id], .change-was, .change-section"),
+    );
+    expect(narrowRect).toBeTruthy();
+    expect(changedRects.length).toBeGreaterThan(0);
+    if (narrowRect) {
+      expect(narrowRect.left).toBeGreaterThanOrEqual(0);
+      expect(narrowRect.right).toBeLessThanOrEqual(900);
+      if (footRect) expect(boxesOverlap(narrowRect, footRect)).toBe(false);
+      for (const changed of changedRects) {
+        expect(boxesOverlap(narrowRect, changed), "narrow card covers no changed text").toBe(false);
+      }
+    }
+
+    // Full-window stills at 900px: EN light & dark, ZH light & dark.
+    await shotAllModes(window, "change-cards-narrow", "900");
+  } finally {
+    await app.close();
+  }
+});

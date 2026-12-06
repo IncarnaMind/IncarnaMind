@@ -134,6 +134,8 @@ export interface ConversationRun extends ConversationHears {
     folder: string | null;
     /** True when the active request came from "Ask your AI to fix" on a check result (#4048). */
     fixAsk?: true;
+    /** Waiting proposal being revised from its Change Card (#3655). */
+    reviseProposal?: { request: string; ids: string[] };
   };
 }
 
