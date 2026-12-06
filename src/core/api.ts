@@ -10868,6 +10868,8 @@ export interface PageSetup {
   /** Odd and even pages have different headers and footers. */
   oddAndEven: boolean;
   sections: PageSection[];
+  /** The measurement unit the User's region uses ("in" or "cm"), for sizing tables and pictures. */
+  unit?: "cm" | "in";
 }
 
 // ---------------------------------------------------------------------------

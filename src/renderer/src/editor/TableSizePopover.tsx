@@ -1,0 +1,325 @@
+import type { Editor } from "@tiptap/core";
+import { useEffect, useRef, useState } from "react";
+import {
+  formatLength,
+  formatLengthValue,
+  type LengthUnit,
+  parseLength,
+  roundPx,
+} from "../../../shared/lengthUnits";
+import { buttonStyle, fieldClass } from "../components/ui";
+import { useT } from "../i18n";
+import { Popover } from "./Popover";
+import { clampRowHeight, setColumnWidthExact, setTableWidthExact } from "./tableResizeCalc";
+import { activeTableTarget, commitTableDimensions } from "./tableResizeCommit";
+import {
+  editorLengthUnit,
+  measureMaxTableWidth,
+  measureMinColWidth,
+  measureMinRowHeight,
+  readCurrentColumnWidths,
+  tableScale,
+} from "./tableResizeDom";
+
+interface TableSnapshot {
+  tablePos: number;
+  widths: number[];
+  minColW: number;
+  maxTableW: number;
+  minRowH: number;
+  rowIndex: number;
+  rowHeight: number | null;
+  unit: LengthUnit;
+}
+
+function readSnapshot(editor: Editor): { snapshot: TableSnapshot; colIndex: number } | null {
+  const target = activeTableTarget(editor);
+  if (!target) return null;
+  const scale = tableScale(target.tableEl);
+  const widths = readCurrentColumnWidths(editor, target.tableNode, target.tableEl, scale);
+  const minColW = measureMinColWidth(target.tableEl, scale);
+  const maxTableW = measureMaxTableWidth(editor, target.tableEl, scale);
+  const minRowH = measureMinRowHeight(target.tableEl, scale);
+  const rowNode = target.tableNode.child(target.rowIndex);
+  const rawHeight = rowNode?.attrs.height;
+  const rowHeight = typeof rawHeight === "number" && rawHeight > 0 ? rawHeight : null;
+  const unit = editorLengthUnit(target.tableEl);
+  return {
+    colIndex: target.colIndex,
+    snapshot: {
+      tablePos: target.tablePos,
+      widths,
+      minColW,
+      maxTableW,
+      minRowH,
+      rowIndex: target.rowIndex,
+      rowHeight,
+      unit,
+    },
+  };
+}
+
+/**
+ * Keyboard-accessible popover for typing exact column widths, table width and minimum row height
+ * in the User's region units (cm or in, or with an explicit unit suffix) (#4045).
+ */
+export function TableSizePopover({
+  editor,
+  anchor,
+  onClose,
+}: {
+  editor: Editor;
+  anchor: HTMLElement;
+  onClose(refocus: boolean): void;
+}) {
+  const t = useT();
+  const initial = useRef<ReturnType<typeof readSnapshot>>(readSnapshot(editor));
+  const snapshot = initial.current?.snapshot ?? null;
+  const [colIndex, setColIndex] = useState(initial.current?.colIndex ?? 0);
+  const [draftWidths, setDraftWidths] = useState<number[]>(() => snapshot?.widths ?? []);
+  const [colInput, setColInput] = useState(() =>
+    snapshot
+      ? formatLengthValue(snapshot.widths[initial.current?.colIndex ?? 0] ?? 0, snapshot.unit)
+      : "",
+  );
+  const [tableInput, setTableInput] = useState(() =>
+    snapshot
+      ? formatLengthValue(
+          snapshot.widths.reduce((s, w) => s + w, 0),
+          snapshot.unit,
+        )
+      : "",
+  );
+  const [rowInput, setRowInput] = useState(() =>
+    snapshot?.rowHeight ? formatLengthValue(snapshot.rowHeight, snapshot.unit) : "",
+  );
+  const [error, setError] = useState<string | null>(null);
+  const colField = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!snapshot) onClose(false);
+  }, [snapshot, onClose]);
+
+  if (!snapshot) return null;
+
+  const { unit, minColW, maxTableW, minRowH } = snapshot;
+  const colCount = draftWidths.length;
+  const mins = new Array<number>(colCount).fill(minColW);
+  const minTableW = roundPx(minColW * colCount);
+  const maxColW = Math.max(minColW, roundPx(maxTableW - minColW * (colCount - 1)));
+
+  const switchColumn = (nextIndex: number) => {
+    const parsed = parseLength(colInput, unit);
+    let updated = draftWidths;
+    if (parsed !== null && parsed >= minColW && parsed <= maxColW) {
+      updated = setColumnWidthExact(draftWidths, colIndex, parsed, mins, maxTableW);
+      setDraftWidths(updated);
+      setTableInput(
+        formatLengthValue(
+          updated.reduce((s, w) => s + w, 0),
+          unit,
+        ),
+      );
+    }
+    setColIndex(nextIndex);
+    setColInput(formatLengthValue(updated[nextIndex] ?? minColW, unit));
+    setError(null);
+  };
+
+  const apply = () => {
+    const colPx = parseLength(colInput, unit);
+    if (colPx === null || colPx < minColW - 0.5 || colPx > maxColW + 0.5) {
+      setError(
+        t("editor.table.sizeInvalidRange", {
+          min: formatLength(minColW, unit),
+          max: formatLength(maxColW, unit),
+        }),
+      );
+      colField.current?.focus();
+      return;
+    }
+    const tablePx = parseLength(tableInput, unit);
+    if (tablePx === null || tablePx < minTableW - 0.5 || tablePx > maxTableW + 0.5) {
+      setError(
+        t("editor.table.sizeInvalidRange", {
+          min: formatLength(minTableW, unit),
+          max: formatLength(maxTableW, unit),
+        }),
+      );
+      return;
+    }
+    let nextRowHeight: number | null = null;
+    if (rowInput.trim() !== "") {
+      const parsedRow = parseLength(rowInput, unit);
+      if (parsedRow === null || parsedRow < minRowH - 0.5) {
+        setError(t("editor.table.rowHeightMin", { min: formatLength(minRowH, unit) }));
+        return;
+      }
+      nextRowHeight = clampRowHeight(parsedRow, minRowH);
+    }
+
+    const colInitialStr = formatLengthValue(draftWidths[colIndex] ?? 0, unit);
+    const tableInitialStr = formatLengthValue(
+      draftWidths.reduce((s, w) => s + w, 0),
+      unit,
+    );
+    let finalWidths = draftWidths;
+    if (colInput.trim() !== colInitialStr) {
+      finalWidths = setColumnWidthExact(draftWidths, colIndex, colPx, mins, maxTableW);
+    } else if (tableInput.trim() !== tableInitialStr) {
+      finalWidths = setTableWidthExact(draftWidths, tablePx, mins, maxTableW);
+    }
+
+    commitTableDimensions(editor, snapshot.tablePos, finalWidths, {
+      rowIndex: snapshot.rowIndex,
+      height: nextRowHeight,
+    });
+    onClose(true);
+  };
+
+  return (
+    <Popover
+      anchor={anchor}
+      placement="bottom-end"
+      initialFocus={colField}
+      aria-label={t("editor.table.sizeTitle")}
+      data-testid="table-size-popover"
+      onDismiss={() => onClose(true)}
+      className="editor-menu w-[248px] p-2.5"
+    >
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          apply();
+        }}
+        className="flex flex-col gap-2"
+      >
+        <div className="flex items-center justify-between gap-1">
+          <label className="text-small font-medium text-ink-secondary" htmlFor="table-col-width">
+            {t("editor.table.columnWidthLabel", { index: colIndex + 1 })}
+          </label>
+          {colCount > 1 && (
+            <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                data-testid="table-size-col-prev"
+                aria-label={t("editor.table.prevColumn")}
+                disabled={colIndex <= 0}
+                onClick={() => switchColumn(colIndex - 1)}
+                className="rounded px-1.5 py-0.5 text-small text-ink-secondary hover:bg-hover disabled:opacity-40"
+              >
+                ‹
+              </button>
+              <span className="text-small tabular-nums text-ink-meta">
+                {colIndex + 1}/{colCount}
+              </span>
+              <button
+                type="button"
+                data-testid="table-size-col-next"
+                aria-label={t("editor.table.nextColumn")}
+                disabled={colIndex >= colCount - 1}
+                onClick={() => switchColumn(colIndex + 1)}
+                className="rounded px-1.5 py-0.5 text-small text-ink-secondary hover:bg-hover disabled:opacity-40"
+              >
+                ›
+              </button>
+            </div>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5">
+          <input
+            id="table-col-width"
+            ref={colField}
+            data-testid="table-size-col-width"
+            inputMode="decimal"
+            value={colInput}
+            onChange={(event) => {
+              const raw = event.target.value;
+              setColInput(raw);
+              setError(null);
+              const px = parseLength(raw, unit);
+              if (px !== null && px >= minColW && px <= maxColW) {
+                const updated = setColumnWidthExact(draftWidths, colIndex, px, mins, maxTableW);
+                setTableInput(
+                  formatLengthValue(
+                    updated.reduce((s, w) => s + w, 0),
+                    unit,
+                  ),
+                );
+              }
+            }}
+            className={`${fieldClass} h-7 min-w-0 flex-1 tabular-nums`}
+          />
+          <span className="w-6 text-small text-ink-meta">{unit}</span>
+        </div>
+
+        <label className="text-small font-medium text-ink-secondary" htmlFor="table-total-width">
+          {t("editor.table.tableWidthLabel")}
+        </label>
+        <div className="flex items-center gap-1.5">
+          <input
+            id="table-total-width"
+            data-testid="table-size-table-width"
+            inputMode="decimal"
+            value={tableInput}
+            onChange={(event) => {
+              const raw = event.target.value;
+              setTableInput(raw);
+              setError(null);
+              const px = parseLength(raw, unit);
+              if (px !== null && px >= minTableW && px <= maxTableW) {
+                const updated = setTableWidthExact(draftWidths, px, mins, maxTableW);
+                setDraftWidths(updated);
+                setColInput(formatLengthValue(updated[colIndex] ?? minColW, unit));
+              }
+            }}
+            className={`${fieldClass} h-7 min-w-0 flex-1 tabular-nums`}
+          />
+          <span className="w-6 text-small text-ink-meta">{unit}</span>
+        </div>
+
+        <label className="text-small font-medium text-ink-secondary" htmlFor="table-row-height">
+          {t("editor.table.rowHeightLabel", { index: snapshot.rowIndex + 1 })}
+        </label>
+        <div className="flex items-center gap-1.5">
+          <input
+            id="table-row-height"
+            data-testid="table-size-row-height"
+            inputMode="decimal"
+            placeholder={t("editor.table.auto")}
+            value={rowInput}
+            onChange={(event) => {
+              setRowInput(event.target.value);
+              setError(null);
+            }}
+            className={`${fieldClass} h-7 min-w-0 flex-1 tabular-nums`}
+          />
+          <span className="w-6 text-small text-ink-meta">{unit}</span>
+        </div>
+
+        {error && (
+          <p data-testid="table-size-error" className="text-small leading-4 text-warning">
+            {error}
+          </p>
+        )}
+
+        <div className="mt-1 flex items-center justify-end gap-1.5">
+          <button
+            type="button"
+            onClick={() => onClose(true)}
+            className={buttonStyle("ghost", "sm")}
+          >
+            {t("editor.table.sizeCancel")}
+          </button>
+          <button
+            type="submit"
+            data-testid="table-size-apply"
+            className={buttonStyle("secondary", "sm")}
+          >
+            {t("format.lineSpacing.apply")}
+          </button>
+        </div>
+      </form>
+    </Popover>
+  );
+}

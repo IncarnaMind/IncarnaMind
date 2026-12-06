@@ -6658,6 +6658,22 @@
       border: 1px solid var(--color-rule);
       border-radius: 8px;
     }
+    table[data-col-widths="true"] {
+      max-width: none;
+      table-layout: fixed;
+
+      :where(th, td) {
+        min-width: 0;
+        overflow-wrap: break-word;
+      }
+    }
+    table[data-table-align="center"] {
+      margin-left: auto;
+      margin-right: auto;
+    }
+    table[data-table-align="right"] {
+      margin-left: auto;
+    }
     :where(th, td) {
       position: relative;
       min-width: 6rem;

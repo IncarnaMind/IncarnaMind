@@ -107,6 +107,7 @@ export function wordLookCss(mindId: string, look: WordLook): string {
   const tab = pt(look.defaultTab ?? DEFAULT_TAB_STOP);
   const rules = [
     `${scope} { --word-pt: calc(var(--text-body) / ${look.body ?? DEFAULT_BODY}); }`,
+    `${scope} .mind-editor { --table-px: calc(var(--word-pt) * 0.75); }`,
     pageWidth(look) ? `${scope} { max-width: ${pt(pageWidth(look))}; }` : "",
     // A table reaching past the text's width widens the page; the text keeps its own.
     look.width && pageWidth(look) > look.width

@@ -25,6 +25,7 @@ import { figureScheduleChange } from "../shared/figureSchedule";
 import { graphemeBoundary } from "../shared/graphemes";
 import type { MessageKey, MessageParams } from "../shared/i18n";
 import { translate } from "../shared/i18n";
+import { lengthUnitFor } from "../shared/lengthUnits";
 import { versionsWithLibrary } from "../shared/libraryFacts";
 import { organizeModelOf, supportsLibraryImages } from "../shared/libraryModels";
 import { isListedMind } from "../shared/listedMinds";
@@ -10742,10 +10743,12 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     getPageSetup: async (mindId) => {
       const mind = minds.get(mindId);
-      const paper = systemPaper();
-      if (wordImports.originalOf(mind.id) === null) return nativePageSetup(paper);
+      const region = systemRegion(adapters.systemRegion?.(), adapters.systemLanguages());
+      const paper = paperFor(region);
+      const unit = lengthUnitFor(region);
+      if (wordImports.originalOf(mind.id) === null) return { ...nativePageSetup(paper), unit };
       const pkg = await openWordPackage(await wordImports.packageOf(mind.id));
-      return readPageSetup(pkg, PAGE_PAPER[paper]);
+      return { ...(await readPageSetup(pkg, PAGE_PAPER[paper])), unit };
     },
     setMindStyle: async (mindId, style) => {
       if (!isMindStyle(style)) throw new InvalidInputError({ key: "error.mindStyle.invalid" });

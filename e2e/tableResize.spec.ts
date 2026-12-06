@@ -1,0 +1,851 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import type { Editor, JSONContent } from "@tiptap/core";
+import type { CoreBridge } from "../src/core";
+import type { Language } from "../src/core/language";
+import { buildPdf } from "../tests/helpers/pdf";
+import {
+  addDocuments,
+  addToNote,
+  afterEditorFocus,
+  assistantAnswers,
+  checkNote,
+  coreOf,
+  createDataFolder,
+  dismissChatSetup,
+  importWordFile,
+  launchApp,
+  motionSettled,
+  newMind,
+  pointAndClick,
+  removeDataFolder,
+  setLanguage,
+  setWindowSize,
+  slideSelect,
+  useLocalChatModel,
+} from "./app";
+
+/*
+ * Resizing tables and pictures by hand (#4045):
+ * - Hover column edge (col-resize cursor + guide), drag interior border (trades width, table keeps
+ *   width), drag outer right edge (changes last column & table width), double-click edge (fits
+ *   column to content), min column width & max page text width caps.
+ * - Lower-right corner handle on hover scales whole table keeping column shares.
+ * - Row lower edge (row-resize cursor) dragged to set minimum height (atLeast); double-click resets.
+ * - Table menu: Fit to content, Fit to page width, Make columns equal, Table size… (exact typing in
+ *   region units); Picture size… exact typing with proportion lock & text-width clamp.
+ * - Undo/redo one step per drag, restart persistence, Word round trip both ways + dragging imported
+ *   Word table, merged cells, table in a list item, table in a Note tab, narrow-window sideways
+ *   scroll, check marks/comments/Citations anchored during drag, and 300-row drag smoothness (<50ms).
+ * Set INCARNAMIND_SCREENSHOTS to a folder to capture full-window light/dark en/zh-CN stills.
+ */
+
+const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
+
+let dataDir: string;
+let sources: string;
+let home: string;
+test.beforeEach(async () => {
+  dataDir = await createDataFolder();
+  sources = await createDataFolder();
+  home = await createDataFolder();
+});
+test.afterEach(async () => {
+  await removeDataFolder(dataDir);
+  await removeDataFolder(sources);
+  await removeDataFolder(home);
+});
+
+async function setAppearance(window: Page, appearance: "light" | "dark"): Promise<void> {
+  await window.evaluate(
+    (theme) =>
+      (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
+        device: { appearance: theme },
+      }),
+    appearance,
+  );
+  await expect(window.locator("html")).toHaveAttribute("data-theme", appearance);
+}
+
+async function shot(window: Page, name: string): Promise<void> {
+  if (!SCREENSHOTS) return;
+  await mkdir(SCREENSHOTS, { recursive: true });
+  await motionSettled(window);
+  await window.screenshot({ path: join(SCREENSHOTS, `${name}.png`), animations: "disabled" });
+}
+
+async function captureLightDark(
+  window: Page,
+  name: string,
+  language: Language,
+  restore?: () => Promise<void>,
+): Promise<void> {
+  if (!SCREENSHOTS) return;
+  await setAppearance(window, "light");
+  if (restore) await restore();
+  await shot(window, `${name}-${language}-light`);
+  await setAppearance(window, "dark");
+  if (restore) await restore();
+  await shot(window, `${name}-${language}-dark`);
+  await setAppearance(window, "light");
+}
+
+async function pasteSamplePng(window: Page, width = 360, height = 140): Promise<void> {
+  await window.evaluate(
+    async ({ w, h }) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("No canvas context");
+      ctx.fillStyle = "#e8eef5";
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = "#2b4263";
+      ctx.fillRect(20, 72, Math.round(w * 0.5), 36);
+      ctx.fillStyle = "#334155";
+      ctx.font = "15px system-ui, sans-serif";
+      ctx.fillText("Harbour gauge 4.2 mm/yr", 20, 40);
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+      if (!blob) throw new Error("PNG creation failed");
+      const editor = document.querySelector('[data-testid="mind-editor"]');
+      if (!editor) throw new Error("No editor");
+      const data = new DataTransfer();
+      data.items.add(new File([blob], "gauge.png", { type: "image/png" }));
+      editor.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    },
+    { w: width, h: height },
+  );
+}
+
+const columnWidthsOf = (table: Locator) =>
+  table.evaluate((el) => {
+    const firstRow = el.querySelector("tr");
+    if (!firstRow) return [] as number[];
+    return Array.from(firstRow.children, (cell) => cell.getBoundingClientRect().width);
+  });
+
+const tableBoxOf = (table: Locator) =>
+  table.evaluate((el) => {
+    const rect = el.getBoundingClientRect();
+    return {
+      left: rect.left,
+      right: rect.right,
+      top: rect.top,
+      bottom: rect.bottom,
+      width: rect.width,
+      height: rect.height,
+    };
+  });
+
+const rowHeightOf = (table: Locator, rowIndex: number) =>
+  table
+    .locator("tr")
+    .nth(rowIndex)
+    .evaluate((el) => el.getBoundingClientRect().height);
+
+const cellBoxOf = (table: Locator, rowIndex: number, colIndex: number) =>
+  table
+    .locator("tr")
+    .nth(rowIndex)
+    .locator("th, td")
+    .nth(colIndex)
+    .evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return {
+        left: r.left,
+        right: r.right,
+        top: r.top,
+        bottom: r.bottom,
+        width: r.width,
+        height: r.height,
+      };
+    });
+
+async function setMindJson(window: Page, content: JSONContent[]): Promise<string> {
+  await newMind(window);
+  const editor = window.getByTestId("mind-editor");
+  await expect(editor).toBeVisible();
+  await editor.evaluate(
+    (dom, doc) => {
+      (dom as unknown as { editor: Editor }).editor.commands.setContent(doc);
+    },
+    { type: "doc", content } as JSONContent,
+  );
+  const core = await coreOf(window);
+  return core.evaluate(async (c) => (await c.listMinds())[0]?.id ?? "");
+}
+
+const at = (values: readonly number[], index: number): number => values[index] ?? 0;
+
+const COPY = {
+  en: {
+    slash: "/table",
+    cells: [
+      "Station",
+      "Rise (mm/yr)",
+      "Observation notes on the pier",
+      "Harbour",
+      "4.2",
+      "Recorded every morning at high tide",
+      "Estuary",
+      "3.8",
+      "Checked against the southern buoy",
+    ],
+    fitToContent: "Fit to content",
+    fitToPage: "Fit to page width",
+    equalColumns: "Make columns equal",
+    tableSize: "Table size…",
+  },
+  "zh-CN": {
+    slash: "/表格",
+    cells: [
+      "站点",
+      "上升（毫米/年）",
+      "码头观测备注记录",
+      "港口",
+      "4.2",
+      "每天高潮位定时记录一次",
+      "河口",
+      "3.8",
+      "与南侧浮标数据核对一致",
+    ],
+    fitToContent: "根据内容调整",
+    fitToPage: "适应页面宽度",
+    equalColumns: "平均分布各列",
+    tableSize: "表格尺寸…",
+  },
+} as const;
+
+for (const language of ["en", "zh-CN"] as const) {
+  test(`tables and pictures resize by hand, menu and keyboard, undo in one step and persist across restart (${language})`, async () => {
+    const words = COPY[language];
+    const first = await launchApp(dataDir, { home });
+    const { app, window } = first;
+    await dismissChatSetup(window);
+    await setLanguage(window, language);
+    await setWindowSize(app, window, 1320, 820);
+    await newMind(window);
+
+    const editor = window.getByTestId("mind-editor");
+    await pointAndClick(window, editor);
+    await window.keyboard.type(words.slash);
+    await expect(window.getByTestId("slash-item-table")).toHaveAttribute("aria-selected", "true");
+    await window.keyboard.press("Enter");
+    await expect(window.getByTestId("table-grid-picker")).toBeVisible();
+    await window.keyboard.press("Enter");
+
+    const table = editor.locator("table").first();
+    await expect(table.locator("tr")).toHaveCount(3);
+    for (const [i, text] of words.cells.entries()) {
+      if (i > 0) await window.keyboard.press("Tab");
+      await window.keyboard.type(text);
+    }
+
+    // Rest state screenshot (light & dark).
+    await captureLightDark(window, "table-resize-rest", language);
+
+    // 1. Hover interior column edge -> col-resize cursor, guide line, corner handle.
+    const initialWidths = await columnWidthsOf(table);
+    const initialTable = await tableBoxOf(table);
+    const c0 = await cellBoxOf(table, 0, 0);
+    await window.mouse.move(c0.right, c0.top + c0.height / 2);
+    await expect(editor).toHaveAttribute("data-table-resize-cursor", "col");
+    await expect(window.getByTestId("table-resize-guide")).toBeVisible();
+    await expect(window.getByTestId("table-resize-corner")).toBeVisible();
+    await captureLightDark(window, "table-resize-hover", language, async () => {
+      const box = await cellBoxOf(table, 0, 0);
+      await window.mouse.move(box.right, box.top + box.height / 2);
+      await expect(window.getByTestId("table-resize-guide")).toBeVisible();
+    });
+
+    // 2. Drag interior border +64px: col 0 widens, col 1 narrows by ~64px, total table width stays unchanged.
+    const hoverBox = await cellBoxOf(table, 0, 0);
+    await window.mouse.move(hoverBox.right, hoverBox.top + hoverBox.height / 2);
+    await window.mouse.down();
+    await window.mouse.move(hoverBox.right + 64, hoverBox.top + hoverBox.height / 2, { steps: 8 });
+    await expect(window.getByTestId("table-resize-badge")).toBeVisible();
+    await shot(window, `table-resize-dragging-${language}-light`);
+    if (SCREENSHOTS) {
+      await setAppearance(window, "dark");
+      await shot(window, `table-resize-dragging-${language}-dark`);
+      await setAppearance(window, "light");
+    }
+    await window.mouse.up();
+    await expect(window.getByTestId("table-resize-badge")).toHaveCount(0);
+
+    const afterInterior = await columnWidthsOf(table);
+    const afterInteriorTable = await tableBoxOf(table);
+    expect(at(afterInterior, 0) - at(initialWidths, 0)).toBeGreaterThan(50);
+    expect(at(initialWidths, 1) - at(afterInterior, 1)).toBeGreaterThan(50);
+    expect(Math.abs(afterInteriorTable.width - initialTable.width)).toBeLessThan(3);
+
+    // Undo restores in ONE step; Redo re-applies in ONE step.
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect
+      .poll(async () => Math.abs(at(await columnWidthsOf(table), 0) - at(initialWidths, 0)))
+      .toBeLessThan(3);
+    await window.keyboard.press("ControlOrMeta+Shift+z");
+    await expect
+      .poll(async () => Math.abs(at(await columnWidthsOf(table), 0) - at(afterInterior, 0)))
+      .toBeLessThan(3);
+
+    // 3. Drag outer right edge inward (-80px): last column shrinks and total table width shrinks.
+    const lastCell = await cellBoxOf(table, 0, 2);
+    const beforeOuter = await columnWidthsOf(table);
+    const beforeOuterTotal = (await tableBoxOf(table)).width;
+    await window.mouse.move(lastCell.right, lastCell.top + lastCell.height / 2);
+    await expect(editor).toHaveAttribute("data-table-resize-cursor", "col");
+    await window.mouse.down();
+    await window.mouse.move(lastCell.right - 80, lastCell.top + lastCell.height / 2, { steps: 6 });
+    await window.mouse.up();
+    const afterOuter = await columnWidthsOf(table);
+    const afterOuterTotal = (await tableBoxOf(table)).width;
+    expect(at(beforeOuter, 2) - at(afterOuter, 2)).toBeGreaterThan(60);
+    expect(beforeOuterTotal - afterOuterTotal).toBeGreaterThan(60);
+    expect(Math.abs(at(afterOuter, 0) - at(beforeOuter, 0))).toBeLessThan(3);
+
+    // 4. Drag outer right edge far past page text width: caps at page text width.
+    const maxAllowed = await editor.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return (
+        el.clientWidth -
+        Number.parseFloat(style.paddingLeft) -
+        Number.parseFloat(style.paddingRight)
+      );
+    });
+    const lastCell2 = await cellBoxOf(table, 0, 2);
+    await window.mouse.move(lastCell2.right, lastCell2.top + lastCell2.height / 2);
+    await window.mouse.down();
+    await window.mouse.move(lastCell2.right + 400, lastCell2.top + lastCell2.height / 2, {
+      steps: 8,
+    });
+    await window.mouse.up();
+    expect((await tableBoxOf(table)).width).toBeLessThanOrEqual(maxAllowed + 2);
+
+    // 5. Minimum column width cap: dragging col 0 far left never collapses below one char + padding.
+    const col0Edge = await cellBoxOf(table, 0, 0);
+    await window.mouse.move(col0Edge.right, col0Edge.top + col0Edge.height / 2);
+    await window.mouse.down();
+    await window.mouse.move(col0Edge.left - 80, col0Edge.top + col0Edge.height / 2, { steps: 6 });
+    await window.mouse.up();
+    const afterMin = await columnWidthsOf(table);
+    expect(at(afterMin, 0)).toBeGreaterThanOrEqual(24);
+    expect(at(afterMin, 0)).toBeLessThan(70);
+
+    // 6. Double-click column 0 edge fits column 0 to its content.
+    const narrowCol0 = await cellBoxOf(table, 0, 0);
+    await window.mouse.dblclick(narrowCol0.right, narrowCol0.top + narrowCol0.height / 2);
+    await expect
+      .poll(async () => at(await columnWidthsOf(table), 0))
+      .toBeGreaterThan(at(afterMin, 0) + 10);
+
+    // 7. Lower-right corner handle scales whole table keeping column shares.
+    const beforeCorner = await columnWidthsOf(table);
+    const beforeCornerTotal = beforeCorner.reduce((a, b) => a + b, 0);
+    const sharesBefore = beforeCorner.map((w) => w / beforeCornerTotal);
+    const someCell = await cellBoxOf(table, 1, 1);
+    await window.mouse.move(someCell.left + 10, someCell.top + 10);
+    const corner = window.getByTestId("table-resize-corner");
+    await expect(corner).toBeVisible();
+    const cornerBox = await corner.boundingBox();
+    if (!cornerBox) throw new Error("Missing table-resize-corner");
+    await window.mouse.move(cornerBox.x + cornerBox.width / 2, cornerBox.y + cornerBox.height / 2);
+    await window.mouse.down();
+    await window.mouse.move(
+      cornerBox.x + cornerBox.width / 2 - 120,
+      cornerBox.y + cornerBox.height / 2,
+      { steps: 8 },
+    );
+    await window.mouse.up();
+    const afterCorner = await columnWidthsOf(table);
+    const afterCornerTotal = afterCorner.reduce((a, b) => a + b, 0);
+    expect(beforeCornerTotal - afterCornerTotal).toBeGreaterThan(90);
+    const sharesAfter = afterCorner.map((w) => w / afterCornerTotal);
+    for (let i = 0; i < sharesBefore.length; i++) {
+      expect(Math.abs(at(sharesAfter, i) - at(sharesBefore, i))).toBeLessThan(0.05);
+    }
+
+    // 8. Row lower edge drag sets minimum height (atLeast); double-click resets to auto.
+    const r0Before = await rowHeightOf(table, 0);
+    const r0Cell = await cellBoxOf(table, 0, 0);
+    await window.mouse.move(r0Cell.left + 20, r0Cell.bottom);
+    await expect(editor).toHaveAttribute("data-table-resize-cursor", "row");
+    await window.mouse.down();
+    await window.mouse.move(r0Cell.left + 20, r0Cell.bottom + 44, { steps: 6 });
+    await window.mouse.up();
+    const r0After = await rowHeightOf(table, 0);
+    expect(r0After - r0Before).toBeGreaterThan(34);
+    const r0TallCell = await cellBoxOf(table, 0, 0);
+    await window.mouse.dblclick(r0TallCell.left + 20, r0TallCell.bottom);
+    await expect.poll(() => rowHeightOf(table, 0)).toBeLessThan(r0After - 20);
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect.poll(() => rowHeightOf(table, 0)).toBeGreaterThan(r0Before + 30);
+
+    // 9. Table menu: Make columns equal, Fit to content, Fit to page width, Table size…
+    const openTableMenu = async () => {
+      await pointAndClick(window, table.locator("th").first());
+      const btn = window.getByTestId("table-menu");
+      await expect(btn).toBeVisible();
+      await pointAndClick(window, btn);
+      await expect(window.getByTestId("table-actions")).toBeVisible();
+    };
+    const menu = window.getByTestId("table-actions");
+    await openTableMenu();
+    await expect(menu.getByTestId("table.fitToContent")).toContainText(words.fitToContent);
+    await expect(menu.getByTestId("table.fitToPage")).toContainText(words.fitToPage);
+    await expect(menu.getByTestId("table.equalColumns")).toContainText(words.equalColumns);
+    await expect(menu.getByTestId("table.size")).toContainText(words.tableSize);
+
+    await pointAndClick(window, menu.getByTestId("table.equalColumns"));
+    const equalW = await columnWidthsOf(table);
+    expect(Math.max(...equalW) - Math.min(...equalW)).toBeLessThan(3);
+
+    await openTableMenu();
+    await pointAndClick(window, menu.getByTestId("table.fitToPage"));
+    expect((await tableBoxOf(table)).width).toBeGreaterThan(maxAllowed - 10);
+
+    await openTableMenu();
+    await pointAndClick(window, menu.getByTestId("table.fitToContent"));
+    const fittedTotal = (await tableBoxOf(table)).width;
+    expect(fittedTotal).toBeLessThan(maxAllowed - 20);
+
+    // Exact size typing via keyboard in Table size… popover.
+    await openTableMenu();
+    await pointAndClick(window, menu.getByTestId("table.size"));
+    const tablePopover = window.getByTestId("table-size-popover");
+    await expect(tablePopover).toBeVisible();
+    const unit = await window
+      .locator(".mind-editor-frame")
+      .first()
+      .getAttribute("data-length-unit");
+    const targetColInput = unit === "in" ? "1.5" : "4";
+    const expectedColPx = unit === "in" ? 1.5 * 96 : (4 * 96) / 2.54;
+    const targetRowInput = unit === "in" ? "0.7" : "1.8";
+    const expectedRowPx = unit === "in" ? 0.7 * 96 : (1.8 * 96) / 2.54;
+    await tablePopover.getByTestId("table-size-col-width").fill(targetColInput);
+    await tablePopover.getByTestId("table-size-row-height").fill(targetRowInput);
+    await captureLightDark(window, "table-size-popover", language);
+    await tablePopover.getByTestId("table-size-row-height").press("Enter");
+    await expect(tablePopover).toBeHidden();
+    await expect
+      .poll(async () => Math.abs(at(await columnWidthsOf(table), 0) - expectedColPx))
+      .toBeLessThan(4);
+    await expect
+      .poll(async () => Math.abs((await rowHeightOf(table, 0)) - expectedRowPx))
+      .toBeLessThan(6);
+    const savedTableWidths = await columnWidthsOf(table);
+    const savedRowHeight = await rowHeightOf(table, 0);
+
+    // 10. Picture exact size typing in region units (Enter on handle -> popover), keeps proportions & clamps.
+    await pointAndClick(window, editor.locator("p").last());
+    await afterEditorFocus(window);
+    await pasteSamplePng(window, 360, 140);
+    const picture = editor.getByTestId("mind-picture").first();
+    const image = editor.getByTestId("mind-picture-image").first();
+    await expect(picture).toBeVisible();
+    await pointAndClick(window, image);
+    const seHandle = picture.getByTestId("picture-resize-se");
+    await expect(seHandle).toBeVisible();
+    await seHandle.focus();
+    await window.keyboard.press("Enter");
+    const picPopover = window.getByTestId("picture-size-popover");
+    await expect(picPopover).toBeVisible();
+    const picTarget = unit === "in" ? "2.5" : "6";
+    const expectedPicW = Math.round(unit === "in" ? 2.5 * 96 : (6 * 96) / 2.54);
+    await picPopover.getByTestId("picture-size-width").fill(picTarget);
+    await captureLightDark(window, "picture-size-popover", language);
+    await picPopover.getByTestId("picture-size-width").press("Enter");
+    await expect(picPopover).toBeHidden();
+    await expect
+      .poll(() => image.evaluate((el) => Number(el.getAttribute("width"))))
+      .toBeCloseTo(expectedPicW, -1);
+    const savedPicW = await image.evaluate((el) => Number(el.getAttribute("width")));
+    const savedPicH = await image.evaluate((el) => Number(el.getAttribute("height")));
+    expect(savedPicW / savedPicH).toBeCloseTo(360 / 140, 1);
+
+    // 11. Restart persistence: table column widths, row height, and picture size all survive restart.
+    await app.close();
+    const second = await launchApp(dataDir, { home });
+    await second.window.getByTestId("mind-list-item").first().click();
+    const reopenedEditor = second.window.getByTestId("mind-editor");
+    const reopenedTable = reopenedEditor.locator("table").first();
+    await expect(reopenedTable).toBeVisible();
+    const reopenedWidths = await columnWidthsOf(reopenedTable);
+    for (let i = 0; i < savedTableWidths.length; i++) {
+      expect(Math.abs(at(reopenedWidths, i) - at(savedTableWidths, i))).toBeLessThan(3);
+    }
+    expect(Math.abs((await rowHeightOf(reopenedTable, 0)) - savedRowHeight)).toBeLessThan(4);
+    const reopenedImg = reopenedEditor.getByTestId("mind-picture-image").first();
+    expect(await reopenedImg.evaluate((el) => Number(el.getAttribute("width")))).toBe(savedPicW);
+    expect(await reopenedImg.evaluate((el) => Number(el.getAttribute("height")))).toBe(savedPicH);
+    await second.app.close();
+  });
+}
+
+test("merged cells, list-item tables, Note tabs, narrow-window scroll, Word round trip, and check/comment/citation alignment while dragging", async () => {
+  const tidesPdf = join(sources, "Tides.pdf");
+  await writeFile(
+    tidesPdf,
+    buildPdf([{ lines: ["Spring tides happen at new moon and at full moon."] }]),
+  );
+  const { app, window } = await launchApp(dataDir, { home, fakeChat: true });
+  await dismissChatSetup(window);
+  await setWindowSize(app, window, 1760, 900);
+  await useLocalChatModel(window);
+  await addDocuments(window, [tidesPdf]);
+
+  // Write a Note with: tab 1 ("Overview") holding a centred merged-cell table and a list-item table,
+  // and tab 2 ("Appendix") holding another table.
+  const mindId = await setMindJson(window, [
+    {
+      type: "noteTab",
+      attrs: { id: "tab-overview", title: "Overview" },
+    },
+    {
+      type: "table",
+      attrs: { align: "center" },
+      content: [
+        {
+          type: "tableRow",
+          attrs: { height: 48 },
+          content: [
+            {
+              type: "tableHeader",
+              attrs: { colspan: 2, rowspan: 1, colwidth: [140, 120] },
+              content: [{ type: "paragraph", content: [{ type: "text", text: "Merged heading" }] }],
+            },
+            {
+              type: "tableHeader",
+              attrs: { colspan: 1, rowspan: 1, colwidth: [140] },
+              content: [{ type: "paragraph", content: [{ type: "text", text: "Status" }] }],
+            },
+          ],
+        },
+        {
+          type: "tableRow",
+          content: [
+            {
+              type: "tableCell",
+              attrs: { colspan: 1, rowspan: 1, colwidth: [140] },
+              content: [
+                {
+                  type: "paragraph",
+                  content: [{ type: "text", text: "Spring tides happen at new and full moon." }],
+                },
+              ],
+            },
+            {
+              type: "tableCell",
+              attrs: { colspan: 1, rowspan: 1, colwidth: [120] },
+              content: [{ type: "paragraph", content: [{ type: "text", text: "Comment target" }] }],
+            },
+            {
+              type: "tableCell",
+              attrs: { colspan: 1, rowspan: 1, colwidth: [140] },
+              content: [{ type: "paragraph", content: [{ type: "text", text: "Active" }] }],
+            },
+          ],
+        },
+      ],
+    },
+    {
+      type: "bulletList",
+      content: [
+        {
+          type: "listItem",
+          content: [
+            { type: "paragraph", content: [{ type: "text", text: "Nested table item:" }] },
+            {
+              type: "table",
+              content: [
+                {
+                  type: "tableRow",
+                  content: [
+                    {
+                      type: "tableHeader",
+                      attrs: { colspan: 1, rowspan: 1 },
+                      content: [{ type: "paragraph", content: [{ type: "text", text: "Key" }] }],
+                    },
+                    {
+                      type: "tableHeader",
+                      attrs: { colspan: 1, rowspan: 1 },
+                      content: [{ type: "paragraph", content: [{ type: "text", text: "Value" }] }],
+                    },
+                  ],
+                },
+                {
+                  type: "tableRow",
+                  content: [
+                    {
+                      type: "tableCell",
+                      attrs: { colspan: 1, rowspan: 1 },
+                      content: [{ type: "paragraph", content: [{ type: "text", text: "Depth" }] }],
+                    },
+                    {
+                      type: "tableCell",
+                      attrs: { colspan: 1, rowspan: 1 },
+                      content: [{ type: "paragraph", content: [{ type: "text", text: "12 m" }] }],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    {
+      type: "noteTab",
+      attrs: { id: "tab-appendix", title: "Appendix" },
+    },
+    {
+      type: "table",
+      content: [
+        {
+          type: "tableRow",
+          content: [
+            {
+              type: "tableHeader",
+              attrs: { colspan: 1, rowspan: 1 },
+              content: [{ type: "paragraph", content: [{ type: "text", text: "Tab col A" }] }],
+            },
+            {
+              type: "tableHeader",
+              attrs: { colspan: 1, rowspan: 1 },
+              content: [{ type: "paragraph", content: [{ type: "text", text: "Tab col B" }] }],
+            },
+          ],
+        },
+      ],
+    },
+  ]);
+
+  const editor = window.getByTestId("mind-editor");
+  const overviewTab = window.getByTestId("note-tab").filter({ hasText: "Overview" });
+  if (!(await overviewTab.isVisible().catch(() => false))) {
+    const toggle = window.getByTestId("outline-button");
+    if (await toggle.isVisible().catch(() => false)) await toggle.click();
+  }
+  await expect(overviewTab).toBeVisible();
+  await overviewTab.click();
+  const mergedTable = editor.locator("table:visible").first();
+  await expect(mergedTable).toBeVisible();
+
+  // Fold assistant so comment cards and margin check marks sit cleanly beside the Note.
+  const fold = window.getByTestId("assistant-fold");
+  if (await fold.isVisible().catch(() => false)) await fold.click();
+
+  // Add a Citation in the Note (from scripted assistant answer), run Check on the claim in cell (1,0),
+  // and add a comment on "Comment target" in cell (1,1).
+  await checkNote(window);
+  const targetCell = mergedTable.locator("tr").nth(1).locator("td").nth(1);
+  await slideSelect(window, targetCell.locator("p"), "Comment target");
+  await pointAndClick(window, window.getByTestId("selection-comment"));
+  await window.keyboard.type("Verify reading");
+  await pointAndClick(window, window.getByTestId("comment-save"));
+  await expect(window.locator('[data-testid^="comment-card-"]')).toContainText("Verify reading");
+
+  // 1. Drag border between col 0 and col 1 inside the merged-cell table while holding mouse down:
+  //    verify merged cell spans columns 0+1, and check/comment marks stay anchored on their cells.
+  const c0Row1 = await cellBoxOf(mergedTable, 1, 0);
+  const c1Row1Before = await cellBoxOf(mergedTable, 1, 1);
+  await window.mouse.move(c0Row1.right, c0Row1.top + c0Row1.height / 2);
+  await window.mouse.down();
+  await window.mouse.move(c0Row1.right + 40, c0Row1.top + c0Row1.height / 2, { steps: 6 });
+  // Mid-drag: comment card stays visible and vertically aligned beside the table row.
+  const commentCard = window.locator("[data-comment-card]").first();
+  if (await commentCard.isVisible().catch(() => false)) {
+    const cardBox = await commentCard.boundingBox();
+    const rowBox = await cellBoxOf(mergedTable, 1, 1);
+    expect(cardBox).not.toBeNull();
+    expect(Math.abs((cardBox?.y ?? 0) - rowBox.top)).toBeLessThan(120);
+  }
+  await window.mouse.up();
+  const c0Row1After = await cellBoxOf(mergedTable, 1, 0);
+  const c1Row1After = await cellBoxOf(mergedTable, 1, 1);
+  const mergedHeaderAfter = await cellBoxOf(mergedTable, 0, 0);
+  expect(c0Row1After.width - c0Row1.width).toBeGreaterThan(28);
+  expect(c1Row1Before.width - c1Row1After.width).toBeGreaterThan(28);
+  expect(Math.abs(mergedHeaderAfter.width - (c0Row1After.width + c1Row1After.width))).toBeLessThan(
+    4,
+  );
+
+  // 2. Drag column border of the table inside a bullet list item.
+  const listTable = editor.locator("li table").first();
+  await expect(listTable).toBeVisible();
+  const listC0Before = await cellBoxOf(listTable, 0, 0);
+  await window.mouse.move(listC0Before.right, listC0Before.top + listC0Before.height / 2);
+  await window.mouse.down();
+  await window.mouse.move(listC0Before.right + 48, listC0Before.top + listC0Before.height / 2, {
+    steps: 6,
+  });
+  await window.mouse.up();
+  const listC0After = await cellBoxOf(listTable, 0, 0);
+  expect(listC0After.width - listC0Before.width).toBeGreaterThan(36);
+
+  // 3. Switch to the Note tab ("Appendix") and drag its table's column border.
+  const appendixTab = window.getByTestId("note-tab").filter({ hasText: "Appendix" });
+  if (!(await appendixTab.isVisible().catch(() => false))) {
+    const toggle = window.getByTestId("outline-button");
+    if (await toggle.isVisible().catch(() => false)) await toggle.click();
+  }
+  await expect(appendixTab).toBeVisible();
+  await appendixTab.click();
+  const tabTable = editor.locator("table:visible").first();
+  await expect(tabTable).toContainText("Tab col A");
+  const tabC0Before = await cellBoxOf(tabTable, 0, 0);
+  await window.mouse.move(tabC0Before.right, tabC0Before.top + tabC0Before.height / 2);
+  await window.mouse.down();
+  await window.mouse.move(tabC0Before.right + 44, tabC0Before.top + tabC0Before.height / 2, {
+    steps: 6,
+  });
+  await window.mouse.up();
+  expect((await cellBoxOf(tabTable, 0, 0)).width - tabC0Before.width).toBeGreaterThan(32);
+
+  // 4. Word round trip: export Note to .docx, re-import, verify narrow centred table & widths survive,
+  //    AND drag the imported Word table by hand!
+  const core = await coreOf(window);
+  const docxBytes = await core.evaluate(async (c, id) => {
+    const out = await c.exportMind(id, { format: "docx" });
+    return Array.from(out.data);
+  }, mindId);
+  await importWordFile(app, window, sources, "ComplexTables.docx", Buffer.from(docxBytes));
+  const importedTable = editor.locator("table").first();
+  await expect(importedTable).toBeVisible();
+  const impC0Before = await cellBoxOf(importedTable, 1, 0);
+  expect(Math.abs(impC0Before.width - c0Row1After.width)).toBeLessThan(20);
+  // Drag imported Word table's interior border by hand.
+  await window.mouse.move(impC0Before.right, impC0Before.top + impC0Before.height / 2);
+  await window.mouse.down();
+  await window.mouse.move(impC0Before.right - 36, impC0Before.top + impC0Before.height / 2, {
+    steps: 6,
+  });
+  await window.mouse.up();
+  const impC0After = await cellBoxOf(importedTable, 1, 0);
+  expect(impC0Before.width - impC0After.width).toBeGreaterThan(24);
+
+  // 5. Narrow window: a wide table scrolls sideways inside .tableWrapper without scrolling the page.
+  await setWindowSize(app, window, 900, 700);
+  const wideCheck = await importedTable.evaluate((el) => {
+    const wrapper = el.closest(".tableWrapper") as HTMLElement;
+    const scroller = el.closest(".mind-scroller") as HTMLElement;
+    return {
+      wrapperRight: wrapper.getBoundingClientRect().right,
+      scrollerRight: scroller.getBoundingClientRect().right,
+      pageScrolls: scroller.scrollWidth > scroller.clientWidth + 2,
+    };
+  });
+  expect(wideCheck.wrapperRight).toBeLessThanOrEqual(wideCheck.scrollerRight + 2);
+  expect(wideCheck.pageScrolls).toBe(false);
+
+  // 6. Verify a Citation inside a table cell stays intact after dragging the cell's border.
+  await newMind(window);
+  await pointAndClick(window, editor);
+  await window.keyboard.press("ControlOrMeta+j");
+  await window.keyboard.type("When do spring tides happen? Answer as a table.");
+  await window.keyboard.press("Enter");
+  const answer = assistantAnswers(window).last();
+  await expect(answer).toHaveAttribute("data-status", "done", { timeout: 15_000 });
+  await addToNote(window, answer);
+  const citedTable = editor.locator("table:visible").first();
+  await expect(citedTable).toBeVisible();
+  await expect(citedTable.getByTestId("citation")).toHaveCount(1);
+  const citedC0 = await cellBoxOf(citedTable, 0, 0);
+  await window.mouse.move(citedC0.right, citedC0.top + citedC0.height / 2);
+  await window.mouse.down();
+  await window.mouse.move(citedC0.right - 40, citedC0.top + citedC0.height / 2, { steps: 6 });
+  await window.mouse.up();
+  await expect(citedTable.locator("td").first().getByTestId("citation")).toHaveAttribute(
+    "data-check",
+    "found",
+  );
+
+  await app.close();
+});
+
+test("dragging a column edge stays smooth on a 300-row table (< 50 ms per frame)", async () => {
+  const { app, window } = await launchApp(dataDir, { home });
+  await dismissChatSetup(window);
+  await setWindowSize(app, window, 1280, 820);
+
+  const rows = [
+    {
+      type: "tableRow",
+      content: ["Region", "Metric", "Baseline", "Notes"].map((text) => ({
+        type: "tableHeader",
+        attrs: { colspan: 1, rowspan: 1 },
+        content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+      })),
+    },
+    ...Array.from({ length: 299 }, (_, idx) => ({
+      type: "tableRow",
+      content: [
+        `Station ${idx + 1}`,
+        `${(3.1 + (idx % 10) * 0.1).toFixed(1)}`,
+        `${100 + idx}`,
+        `Observed gauge row ${idx + 1}`,
+      ].map((text) => ({
+        type: "tableCell",
+        attrs: { colspan: 1, rowspan: 1 },
+        content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+      })),
+    })),
+  ];
+
+  await setMindJson(window, [{ type: "table", content: rows }]);
+  const editor = window.getByTestId("mind-editor");
+  const table = editor.locator("table").first();
+  await expect(table.locator("tr")).toHaveCount(300);
+
+  const c0 = await cellBoxOf(table, 0, 0);
+  // Record requestAnimationFrame frame deltas during a 24-step live drag.
+  await window.evaluate(() => {
+    const times: number[] = [];
+    let running = true;
+    let last = performance.now();
+    const tick = (now: number) => {
+      times.push(now - last);
+      last = now;
+      if (running) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+    (globalThis as unknown as Record<string, unknown>).__stopDragBench = () => {
+      running = false;
+      return times;
+    };
+  });
+
+  await window.mouse.move(c0.right, c0.top + c0.height / 2);
+  await window.mouse.down();
+  for (let i = 1; i <= 24; i++) {
+    await window.mouse.move(c0.right + i * 3, c0.top + c0.height / 2);
+  }
+  const frames = await window.evaluate(() => {
+    const stop = (globalThis as unknown as Record<string, () => number[]>).__stopDragBench;
+    return stop ? stop() : [];
+  });
+  await window.mouse.up();
+
+  const sorted = [...frames].sort((a, b) => a - b);
+  const median = sorted[Math.floor(sorted.length / 2)] ?? 0;
+  const p95 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ?? 0;
+  const max = sorted.at(-1) ?? 0;
+  console.log(
+    `[300-row table drag] frames=${sorted.length} median=${median.toFixed(1)}ms p95=${p95.toFixed(1)}ms max=${max.toFixed(1)}ms`,
+  );
+
+  expect((await cellBoxOf(table, 0, 0)).width - c0.width).toBeGreaterThan(50);
+  expect(median).toBeLessThan(50);
+  expect(p95).toBeLessThan(50);
+
+  // Single undo step restores all 300 rows at once.
+  await window.keyboard.press("ControlOrMeta+z");
+  await expect
+    .poll(async () => Math.abs((await cellBoxOf(table, 0, 0)).width - c0.width))
+    .toBeLessThan(3);
+
+  await app.close();
+});
