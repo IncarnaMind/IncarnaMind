@@ -16800,6 +16800,8 @@ svg.app-icon.note-column-saved-check-icon,
   border-radius: 8px;
 
   & > .change-card {
+    position: relative;
+    z-index: 31;
     gap: 4px;
     padding: 7px 10px;
     max-height: inherit;

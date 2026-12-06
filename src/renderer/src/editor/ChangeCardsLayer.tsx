@@ -88,8 +88,7 @@ export function ChangeCardsLayer({
     editor,
     selector: ({ editor: current }) => {
       const all = pendingIn(current.state);
-      const visible = reviewing ? all.filter((each) => !each.theirs) : all;
-      const cards = groupChangeCards(current.state.doc, visible);
+      const cards = groupChangeCards(current.state.doc, all);
       const shown = shownProposal(current.state);
       const atSel = pendingAtSelection(current.state);
       const selectedIds = selectedCardIdsIn(current.state);
@@ -101,7 +100,7 @@ export function ChangeCardsLayer({
   const { cards, shown, atSel, selectedIds, hasAppliedLine } = snapshot;
   const nonTheirsCount = useMemo(() => cards.filter((card) => !card.theirs).length, [cards]);
   const hasAnyCards = cards.length > 0 || appliedRecord !== null;
-  const beside = useRoomBeside(editor, hasAnyCards);
+  const beside = useRoomBeside(editor, hasAnyCards && !reviewing);
 
   useEffect(() => {
     setChangeCardsLayoutInfo(mindId, {

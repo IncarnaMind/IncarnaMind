@@ -2039,7 +2039,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (pairingId !== undefined && pairing.id !== pairingId) {
         return { kind: "busy", pairing };
       }
-      if (targetMindId !== mindId && !intoRunning) {
+      if (targetMindId !== mindId && (!intoRunning || reviseProposal !== undefined)) {
         return { kind: "busy", pairing };
       }
       return into(pairing, conversationId, targetMindId);

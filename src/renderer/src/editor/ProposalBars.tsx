@@ -13,7 +13,8 @@ import {
 } from "react";
 import type * as Y from "yjs";
 import type { AppliedChangeRecord } from "../../../shared/appliedChangeRecord";
-import { actOnAppliedEdit, undoAppliedChange } from "../appliedEdits";
+import { canUndoAppliedRecord } from "../appliedChangePersist";
+import { actOnAppliedEdit, hasLiveUndoForRecord, undoAppliedChange } from "../appliedEdits";
 import { ChevronLeftLineIcon, ChevronRightLineIcon, PencilLineIcon } from "../components/icons";
 import { drawnNoteAskBox, watchDrawnNoteAskBox } from "../components/noteAsk/noteAskBox";
 import { regenerateChange, resolveProposalsIn, speak, useEdits } from "../editWithAi";
@@ -224,6 +225,11 @@ function InlineAppliedPart({
   const t = useT();
   const [undoing, setUndoing] = useState(false);
   const summary = describeAppliedChange(record, t);
+  const canUndo = useEditorState({
+    editor,
+    selector: ({ editor: current }) =>
+      canUndoAppliedRecord(doc, record, hasLiveUndoForRecord(current, record.id)),
+  });
   const onUndo = async (event: ReactMouseEvent) => {
     if (repeated(event.nativeEvent) || undoing) return;
     setUndoing(true);
@@ -242,16 +248,18 @@ function InlineAppliedPart({
       <span className="proposals-bar-applied min-w-0 truncate" title={summary}>
         {summary}
       </span>
-      <button
-        type="button"
-        data-testid={undoTestId}
-        disabled={undoing}
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={(event) => void onUndo(event)}
-        className="proposal-action"
-      >
-        {t("edit.applied.undo")}
-      </button>
+      {canUndo && (
+        <button
+          type="button"
+          data-testid={undoTestId}
+          disabled={undoing}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => void onUndo(event)}
+          className="proposal-action"
+        >
+          {t("edit.applied.undo")}
+        </button>
+      )}
     </>
   );
 }

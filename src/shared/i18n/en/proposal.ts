@@ -15,6 +15,7 @@ export const messages = {
   "proposal.announce.theirs.outOfDate":
     "{author}’s change is out of date: {what}. Reject it with {reject}.",
   "proposal.applied.badge": "Applied",
+  "proposal.applied.editedSince": "Text was edited since",
   "proposal.applied.keep": "Keep",
   "proposal.applied.label": "Applied change",
   "proposal.arrived": "{count} changes from the assistant, in the note.",

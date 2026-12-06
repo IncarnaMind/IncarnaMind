@@ -1,5 +1,10 @@
 import type * as Y from "yjs";
 import {
+  type AppliedBlockRevertEntry,
+  diffFragmentSnapshots,
+  snapshotFragment,
+} from "../../shared/appliedBlockRevert";
+import {
   type AppliedChangeRecord,
   writeAppliedChangeRecord,
 } from "../../shared/appliedChangeRecord";
@@ -79,8 +84,10 @@ export function acceptCoreProposals(
   appliedAt: string,
   summary: ProposalSummary | null,
 ): ResolvedProposal[] {
+  const before = snapshotFragment(blocks, mine);
   const resolved = decideProposals(blocks, mine, "accept");
-  recordCoreAppliedChange(blocks.doc, id, agent, appliedAt, summary, resolved);
+  const revert = diffFragmentSnapshots(before, snapshotFragment(blocks));
+  recordCoreAppliedChange(blocks.doc, id, agent, appliedAt, summary, resolved, revert);
   return resolved;
 }
 
@@ -92,6 +99,7 @@ export function recordCoreAppliedChange(
   appliedAt: string,
   summary: ProposalSummary | null,
   resolved: readonly ResolvedProposal[],
+  revert?: AppliedBlockRevertEntry[],
 ): void {
   if (!doc || resolved.length === 0) return;
   const blockIds: string[] = [];
@@ -116,6 +124,7 @@ export function recordCoreAppliedChange(
       namedAdded: summary.named.added,
     }),
     checkpointId: null,
+    ...(revert && revert.length > 0 && { revert }),
   };
   writeAppliedChangeRecord(doc.getMap<unknown>(MIND_SETTINGS_FIELD), record);
 }

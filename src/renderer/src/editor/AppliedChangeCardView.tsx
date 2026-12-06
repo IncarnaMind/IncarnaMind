@@ -3,11 +3,13 @@
  * Stays marked across typing elsewhere and across reloads until undone or kept.
  */
 import type { Editor } from "@tiptap/core";
+import { useEditorState } from "@tiptap/react";
 import { type MouseEvent as ReactMouseEvent, useState } from "react";
 import type * as Y from "yjs";
 import type { AppliedChangeRecord } from "../../../shared/appliedChangeRecord";
 import { formatDateTime } from "../../../shared/dates";
-import { dismissAppliedChange, undoAppliedChange } from "../appliedEdits";
+import { canUndoAppliedRecord } from "../appliedChangePersist";
+import { dismissAppliedChange, hasLiveUndoForRecord, undoAppliedChange } from "../appliedEdits";
 import { CheckLineIcon } from "../components/icons";
 import { useLanguage, useT } from "../i18n";
 import { describeAppliedChange } from "./changeCards";
@@ -33,6 +35,11 @@ export function AppliedChangeCardView({
   const author = record.agent ?? t("proposal.byAssistant");
   const when = formatDateTime(record.appliedAt, language) || null;
   const summary = describeAppliedChange(record, t);
+  const canUndo = useEditorState({
+    editor,
+    selector: ({ editor: current }) =>
+      canUndoAppliedRecord(doc, record, hasLiveUndoForRecord(current, record.id)),
+  });
 
   const onUndo = async (event: ReactMouseEvent) => {
     event.stopPropagation();
@@ -93,18 +100,25 @@ export function AppliedChangeCardView({
       <p data-testid="applied-card-summary" className="change-card-summary" title={summary}>
         {summary}
       </p>
+      {!canUndo && (
+        <p data-testid="applied-card-edited-since" className="change-card-notes change-card-note">
+          {t("proposal.applied.editedSince")}
+        </p>
+      )}
       <div className="change-card-actions">
         <span className="change-bar-actions">
-          <button
-            type="button"
-            data-testid="applied-card-undo"
-            disabled={undoing}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={(event) => void onUndo(event)}
-            className="change-bar-btn change-bar-btn--quiet"
-          >
-            {t("edit.applied.undo")}
-          </button>
+          {canUndo && (
+            <button
+              type="button"
+              data-testid="applied-card-undo"
+              disabled={undoing}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={(event) => void onUndo(event)}
+              className="change-bar-btn change-bar-btn--quiet"
+            >
+              {t("edit.applied.undo")}
+            </button>
+          )}
           <button
             type="button"
             data-testid="applied-card-dismiss"

@@ -9466,9 +9466,9 @@ export function createAgentAccess(
    * How a Note is named for an agent: its title as ¶0, and in a Note the agent wrote, what the
    * User wrote there marked as theirs (#3371).
    */
-  const namingOf = (own: boolean, mindId?: string): NamedOptions => ({
+  const namingOf = (own: boolean, mindId?: string, rev?: string): NamedOptions => ({
     title: true,
-    ownPending: revise.withReviseRequest(ownPending, revise.reviseRequestFor(grant, mindId)),
+    ownPending: revise.withReviseRequest(ownPending, rev ?? revise.reviseRequestFor(grant, mindId)),
     ...(own && {
       users: { wrote: t("agents.mind.usersWrote"), changed: t("agents.mind.usersChanged") },
     }),
@@ -13211,6 +13211,7 @@ export function createAgentAccess(
           grant?.kind === "conversation" && grant.front.mindId === mind.id
             ? { ...grant.front }
             : null;
+        const reviseReq = madeFor?.reviseProposal?.request;
         const rawTexts = asked.flatMap((change) => (change.kind === "remove" ? [] : [change.text]));
         const visuals = await visualsFor(rawTexts);
         const inlineFiles = await resolveInlineFileCitations(rawTexts);
@@ -13232,7 +13233,6 @@ export function createAgentAccess(
         let pairing = readmit();
         // A copy of a Note the agent wrote is the User's: its `own` check stays scoped to its own.
         let own = wrote(pairing, mind.id);
-        const reviseReq = revise.reviseRequestFor(grant, mind.id);
         // Outside-app changes apply at once to any Note (AI-written or User-written, #3839);
         // a Note's input writing into another User Note or revising a waiting change keeps waiting for review.
         const immediate = !reviseReq && (own || grant === undefined);
@@ -13274,7 +13274,7 @@ export function createAgentAccess(
             grant.front.fixAsk === true &&
             grant.front.mindId === mind.id) ||
           (!grant && deps.fixAskMindOf?.(pairing.id) === mind.id);
-        const naming = namingOf(own, mind.id);
+        const naming = namingOf(own, mind.id, reviseReq);
         const key = versionKey(pairing, mind.id);
         const request = deps.newId();
         const mine = (ref: { request: string }) => ref.request === request;

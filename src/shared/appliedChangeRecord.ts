@@ -5,6 +5,7 @@
  */
 import type * as Y from "yjs";
 import { MIND_SETTINGS_FIELD } from "../core/api";
+import { type AppliedBlockRevertEntry, isAppliedBlockRevertEntry } from "./appliedBlockRevert";
 
 export const APPLIED_CHANGE_KEY = "appliedChange";
 
@@ -23,8 +24,10 @@ export interface AppliedChangeRecord {
   addedText?: string;
   namedStart?: string;
   namedAdded?: boolean;
-  /** Pre-edit Checkpoint id when saved, allowing Undo after typing elsewhere or reloading. */
+  /** Pre-edit Checkpoint id when saved (for History), never restored wholesale by the card's Undo. */
   checkpointId: string | null;
+  /** Exact before/after snapshots of only the Blocks this change touched, for safe in-place Undo. */
+  revert?: AppliedBlockRevertEntry[];
 }
 
 const isNonEmptyString = (value: unknown): value is string =>
@@ -54,6 +57,10 @@ export function readAppliedChangeRecord(
     return null;
   }
   const blockIds = rec.blockIds.filter(isNonEmptyString);
+  const revert =
+    Array.isArray(rec.revert) && rec.revert.every(isAppliedBlockRevertEntry)
+      ? rec.revert
+      : undefined;
   return {
     id: rec.id,
     agent: rec.agent,
@@ -67,6 +74,7 @@ export function readAppliedChangeRecord(
     ...(isNonEmptyString(rec.namedStart) && { namedStart: rec.namedStart }),
     ...(typeof rec.namedAdded === "boolean" && { namedAdded: rec.namedAdded }),
     checkpointId: rec.checkpointId,
+    ...(revert && revert.length > 0 && { revert }),
   };
 }
 
@@ -96,6 +104,7 @@ export function writeAppliedChangeRecord(
     ...(record.namedStart !== undefined && { namedStart: record.namedStart }),
     ...(record.namedAdded !== undefined && { namedAdded: record.namedAdded }),
     checkpointId: record.checkpointId,
+    ...(record.revert && record.revert.length > 0 && { revert: record.revert }),
   });
 }
 

@@ -14,6 +14,7 @@ export const messages = {
   "proposal.announce.theirs": "{author} 的修订：{what}。按 {accept} 接受，按 {reject} 拒绝。",
   "proposal.announce.theirs.outOfDate": "{author} 的修订已失效：{what}。按 {reject} 拒绝。",
   "proposal.applied.badge": "已应用",
+  "proposal.applied.editedSince": "这段文字之后已修改",
   "proposal.applied.keep": "保留",
   "proposal.applied.label": "已应用的修改",
   "proposal.arrived": "来自助手的 {count} 处修订已加入笔记。",

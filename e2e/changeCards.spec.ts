@@ -344,9 +344,10 @@ test("an applied AI change stays marked with Undo across typing elsewhere and ac
     const appliedCard = second.window.getByTestId("applied-change-card");
     await expect(appliedCard).toBeVisible();
 
-    // Clicking Undo restores the Note from the saved pre-edit checkpoint and clears the marker.
+    // Clicking Undo reverses ONLY the AI edit in paragraph 1 and preserves " Updated." in paragraph 2!
     await pointAndClick(second.window, appliedCard.getByTestId("applied-card-undo"));
     await expect(editor.locator(":scope > p").first()).toHaveText(P1, { timeout: 15_000 });
+    await expect(editor.locator(":scope > p").nth(1)).toHaveText(`${P2} Updated.`);
     await expect(appliedCard).toHaveCount(0);
     await expect(editor.locator(".applied-change-block")).toHaveCount(0);
     expect(mindId).not.toBe("");

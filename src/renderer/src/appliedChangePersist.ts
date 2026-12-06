@@ -1,11 +1,16 @@
 /**
  * Persists the latest applied AI change in `MIND_SETTINGS_FIELD` so the changed Blocks stay marked
- * with Undo across typing elsewhere and across reloads (#3655).
+ * with exact, in-place Undo across typing elsewhere and across reloads (#3655).
  */
 import type { Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type * as Y from "yjs";
-import { type AgentNoteChange, MIND_SETTINGS_FIELD } from "../../core/api";
+import { type AgentNoteChange, MIND_CONTENT_FIELD, MIND_SETTINGS_FIELD } from "../../core/api";
+import {
+  type AppliedBlockRevertEntry,
+  applyExactRevertBlocks,
+  canExactRevertBlocks,
+} from "../../shared/appliedBlockRevert";
 import {
   type AppliedChangeRecord,
   appliedChangeRecordOf,
@@ -13,10 +18,11 @@ import {
   writeAppliedChangeRecord,
 } from "../../shared/appliedChangeRecord";
 import { proposalRequestOf } from "../../shared/proposals";
-import { core } from "./core";
 import type { AppliedChange, ChangedBlocks } from "./editor/appliedEditLine";
+import { asOneStep, undoStackOf } from "./editor/editorUndo";
 import { blockAt } from "./editor/writingPlace";
-import { useAppStore } from "./store";
+
+class RevertingAppliedChange {}
 
 /** Counts blocks newly inserted into the Note for the applied-edit line ("Added N paragraphs"). */
 export function insertedBlocksOf(doc: ProseMirrorNode, ids: readonly string[]): ChangedBlocks {
@@ -73,7 +79,7 @@ const clip = (text: string): string => {
   return flat.length > MAX_EXCERPT ? `${flat.slice(0, MAX_EXCERPT - 1)}…` : flat;
 };
 
-/** Writes a persisted `AppliedChangeRecord` into the Mind's settings map after an AI edit applies. */
+/** Writes a persisted `AppliedChangeRecord` into the Mind's settings map and returns its id. */
 export function persistAppliedChange(
   doc: Y.Doc,
   _mindId: string,
@@ -84,9 +90,10 @@ export function persistAppliedChange(
     changes?: readonly AppliedChange[];
     agent?: string | null;
     checkpoint?: Promise<{ id: string } | null>;
+    revert?: AppliedBlockRevertEntry[];
     origin?: unknown;
   },
-): void {
+): string {
   const settings = doc.getMap<unknown>(MIND_SETTINGS_FIELD);
   let agent: string | null = params.agent ?? null;
   if (agent === null) {
@@ -125,6 +132,7 @@ export function persistAppliedChange(
       namedAdded: params.blocks.named.added,
     }),
     checkpointId: null,
+    ...(params.revert && params.revert.length > 0 && { revert: params.revert }),
   };
   doc.transact(() => {
     writeAppliedChangeRecord(settings, record);
@@ -136,11 +144,16 @@ export function persistAppliedChange(
       })
       .catch(() => undefined);
   }
+  return id;
 }
 
-/** Persists an outside-agent immediate edit captured on an open tab's Yjs doc (#3655). */
-export function persistCapturedAgentChange(doc: Y.Doc, change: AgentNoteChange): void {
-  persistAppliedChange(doc, change.mindId, {
+/** Persists an outside-agent immediate edit captured on an open tab's Yjs doc and returns its id. */
+export function persistCapturedAgentChange(
+  doc: Y.Doc,
+  change: AgentNoteChange,
+  revert?: AppliedBlockRevertEntry[],
+): string {
+  return persistAppliedChange(doc, change.mindId, {
     requests: [],
     blockIds: change.firstBlockId ? [change.firstBlockId] : [],
     blocks: {
@@ -150,12 +163,26 @@ export function persistCapturedAgentChange(doc: Y.Doc, change: AgentNoteChange):
       ...(change.named && { named: change.named }),
     },
     agent: change.agent,
+    revert,
   });
+}
+
+/** Restores a previously saved applied-change record into `doc` (used when live ⇧⌘Z redoes it). */
+export function restoreAppliedChangeRecord(
+  doc: Y.Doc | null | undefined,
+  record: AppliedChangeRecord,
+  origin?: unknown,
+): void {
+  if (!doc || doc.isDestroyed) return;
+  const settings = doc.getMap<unknown>(MIND_SETTINGS_FIELD);
+  doc.transact(() => {
+    writeAppliedChangeRecord(settings, record);
+  }, origin);
 }
 
 /** Clears the persisted applied-change record from `doc` (on Undo or Dismiss). */
 export function clearPersistedAppliedChange(doc: Y.Doc | null | undefined, origin?: unknown): void {
-  if (!doc) return;
+  if (!doc || doc.isDestroyed) return;
   const settings = doc.getMap<unknown>(MIND_SETTINGS_FIELD);
   if (!appliedChangeRecordOf(doc)) return;
   doc.transact(() => {
@@ -163,40 +190,48 @@ export function clearPersistedAppliedChange(doc: Y.Doc | null | undefined, origi
   }, origin);
 }
 
+/** Whether `record` can be undone exactly (either via its live Undo step or exact block revert). */
+export function canUndoAppliedRecord(
+  doc: Y.Doc,
+  record: AppliedChangeRecord,
+  hasLiveUndo: boolean,
+): boolean {
+  if (hasLiveUndo) return true;
+  return canExactRevertBlocks(doc.getXmlFragment(MIND_CONTENT_FIELD), record.revert);
+}
+
+export type LiveUndoOutcome = "undone" | "failed" | "unavailable";
+
 /**
- * Undoes a persisted applied change: uses the live editor Undo step when it is still on top,
- * otherwise restores the pre-edit Checkpoint saved just before the change applied.
+ * Undoes ONLY the persisted applied AI change: uses its matching live Undo step when still on top,
+ * otherwise puts back the pre-edit Blocks in place as one undoable edit while leaving every other
+ * Block untouched. Never restores a whole Checkpoint.
  */
 export async function undoPersistedAppliedChange(
   editor: Editor,
-  mindId: string,
+  _mindId: string,
   doc: Y.Doc,
-  tryLiveUndo: (editor: Editor) => boolean,
+  tryLiveUndo: (editor: Editor, recordId: string) => Promise<LiveUndoOutcome>,
 ): Promise<boolean> {
   const record = appliedChangeRecordOf(doc);
   if (!record) return false;
-  if (tryLiveUndo(editor)) {
+  const live = await tryLiveUndo(editor, record.id);
+  if (live === "undone") {
     clearPersistedAppliedChange(doc);
     return true;
   }
-  try {
-    let checkpointId = record.checkpointId;
-    if (!checkpointId) {
-      const list = await core.listCheckpoints(mindId);
-      const before = list.checkpoints.find(
-        (cp) => cp.reason !== "idle" && cp.createdAt <= record.appliedAt,
-      );
-      checkpointId = before?.id ?? list.checkpoints[0]?.id ?? null;
-    }
-    if (!checkpointId) {
-      clearPersistedAppliedChange(doc);
-      return false;
-    }
-    await core.restoreCheckpoint(mindId, checkpointId);
-    clearPersistedAppliedChange(doc);
-    return true;
-  } catch (error) {
-    useAppStore.getState().reportError(error);
-    return false;
-  }
+  if (live === "failed") return false;
+  if (editor.isDestroyed || !record.revert || record.revert.length === 0) return false;
+  const stack = undoStackOf(editor);
+  stack?.addTrackedOrigin(RevertingAppliedChange);
+  const reverted = asOneStep(editor, () => {
+    let ok = false;
+    doc.transact(() => {
+      ok = applyExactRevertBlocks(doc.getXmlFragment(MIND_CONTENT_FIELD), record.revert);
+    }, new RevertingAppliedChange());
+    return ok;
+  });
+  if (!reverted) return false;
+  clearPersistedAppliedChange(doc);
+  return true;
 }
