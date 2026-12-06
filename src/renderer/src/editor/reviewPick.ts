@@ -1,6 +1,7 @@
 import { type Editor, Extension } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import { changeCardMarksPlugin } from "./changeCardDecorations";
 
 /** A part of what the reviewing pane's selected card is: a run of words, or a node (a Block, a comment's mark). */
 export interface PickedRange {
@@ -43,6 +44,7 @@ export const ReviewPick = Extension.create({
         },
         props: { decorations: (state) => reviewPickKey.getState(state) ?? null },
       }),
+      changeCardMarksPlugin(),
     ];
   },
 });

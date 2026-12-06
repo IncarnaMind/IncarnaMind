@@ -72,6 +72,7 @@ import {
   type NoteReadBatch,
   type NoteRequestInput,
   type NoteRequestStart,
+  type NoteReviseProposal,
   type NoteStep,
   type NoteTurn,
   type NoteTurnChange,
@@ -126,6 +127,7 @@ import {
   traceError,
   traceQuestion,
 } from "./requestTrace";
+import { parseReviseProposal } from "./reviseProposal";
 import { createConversationSessions } from "./sessionState";
 import { createStreamedDrafts, type DraftTargetResolver } from "./streamedDrafts";
 
@@ -1951,6 +1953,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       throw new InvalidInputError({ key: "error.agent.askRequest" });
     }
     const fixAsk = input.fixAsk === true;
+    const reviseProposal = parseReviseProposal(input.reviseProposal);
     if (input.mode !== undefined && !(NOTE_MODES as readonly string[]).includes(input.mode)) {
       throw new InvalidInputError({ key: "error.agent.askRequest" });
     }
@@ -1975,7 +1978,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ? resolveExplicitModel(targetClient, model)
           : resolveStoredModel(targetMindId, conversationId, pairing.id, targetClient)
         : undefined;
-      if (isDeleting(conversationId) || quote !== "" || selection !== null)
+      if (isDeleting(conversationId) || (quote !== "" && !reviseProposal) || selection !== null)
         return { kind: "busy", pairing };
       const turnId = options.newId();
       const at = options.now();
@@ -1987,8 +1990,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         db.run(
           `INSERT INTO own_ai_turns
              (id, conversation_id, mind_id, mind_title, request, selection, outcome, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, '', 'waiting', ?, ?)`,
-          [turnId, conversationId, targetMindId, noteTitle, turnRequest, at, at],
+           VALUES (?, ?, ?, ?, ?, ?, 'waiting', ?, ?)`,
+          [
+            turnId,
+            conversationId,
+            targetMindId,
+            noteTitle,
+            turnRequest,
+            reviseProposal ? quote : "",
+            at,
+            at,
+          ],
         );
         touchNote(conversationId, targetMindId, noteTitle, at);
       });
@@ -2004,6 +2016,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ...(scope && { scope }),
           ...(fixAsk && { fixAsk: true as const }),
           ...(fixInput !== null && { fix: fixInput }),
+          ...(reviseProposal && { reviseProposal }),
           ...(checkAtSend && { checkAtSend }),
           editors: new Set(),
         },
@@ -2035,7 +2048,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (pairingId !== undefined && pairing.id !== pairingId) {
         return { kind: "busy", pairing };
       }
-      if (targetMindId !== mindId && !intoRunning) {
+      if (targetMindId !== mindId && (!intoRunning || reviseProposal !== undefined)) {
         return { kind: "busy", pairing };
       }
       return into(pairing, conversationId, targetMindId);
@@ -2697,6 +2710,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ...(scope && { scope }),
         ...(fixAsk && { fixAsk: true as const }),
         ...(fixInput !== null && { fix: fixInput }),
+        ...(reviseProposal && { reviseProposal }),
       });
       if (stopped.signal.aborted) run.stop.abort();
       options.changed?.(conversation.id);
@@ -2732,6 +2746,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     scope?: SearchScope;
     fixAsk?: true;
     fix?: NoteFixRequest;
+    reviseProposal?: NoteReviseProposal;
     aborted?: true;
     checkAtSend?: OwnAiNoteCheck;
   }): Running {
@@ -2888,6 +2903,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       ...(message.scope && { scope: message.scope }),
       ...(message.fixAsk && { fixAsk: true as const }),
       ...(message.fix !== undefined && { fix: message.fix }),
+      ...(message.reviseProposal && { reviseProposal: message.reviseProposal }),
       ...(message.checkAtSend && { checkAtSend: message.checkAtSend }),
     });
     return true;
@@ -2918,6 +2934,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     scope?: SearchScope;
     fixAsk?: true;
     fix?: NoteFixRequest;
+    reviseProposal?: NoteReviseProposal;
     checkAtSend: OwnAiNoteCheck | undefined;
     stop: AbortController;
     live: Live;
@@ -2953,6 +2970,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       scope?: SearchScope;
       fixAsk?: true;
       fix?: NoteFixRequest;
+      reviseProposal?: NoteReviseProposal;
       checkAtSend?: OwnAiNoteCheck;
     }[] = [];
     let send: ((id: string, prompt: OwnAiPrompt) => void) | null = null;
@@ -2996,6 +3014,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       words: turn.request,
       folder: null,
       ...(turn.fixAsk && { fixAsk: true as const }),
+      ...(turn.reviseProposal && { reviseProposal: turn.reviseProposal }),
     };
     let lastEnd = null as NoteTurnEvent | null;
     let lost: NoteTurnProblem | null = null;
@@ -3575,6 +3594,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         front.words = taken.words;
         if (taken.fixAsk) front.fixAsk = true;
         else delete front.fixAsk;
+        if (taken.reviseProposal) front.reviseProposal = taken.reviseProposal;
+        else delete front.reviseProposal;
       }
       latest = taking(
         id,
@@ -3667,6 +3688,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ...(first.scope && { scope: first.scope }),
           ...(first.fixAsk && { fixAsk: true as const }),
           ...(first.fix !== undefined && { fix: first.fix }),
+          ...(first.reviseProposal && { reviseProposal: first.reviseProposal }),
           ...(first.checkAtSend && { checkAtSend: first.checkAtSend }),
         });
       }
@@ -3678,6 +3700,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           each.scope,
           each.fix,
           each.checkAtSend,
+          each.reviseProposal,
         );
     };
     const progress = (step: OwnAiProgress) => {
@@ -4114,6 +4137,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       scope,
       fix,
       checkAtSend = options.checkInProgress?.(mindId),
+      reviseProposal,
     ) => {
       const entry: (typeof sent)[number] = {
         turnId: id,
@@ -4121,6 +4145,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ...(scope && { scope }),
         ...(fixAsk && { fixAsk: true as const }),
         ...(fix !== undefined && { fix }),
+        ...(reviseProposal && { reviseProposal }),
         ...(checkAtSend && { checkAtSend }),
       };
       sent.push(entry);
@@ -4728,7 +4753,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.titleOf(mindId),
         mindId,
         wordsNow,
-        turn.quote,
+        turn.reviseProposal ? "" : turn.quote,
         turn.caret,
         meeting,
         options.language?.() ?? null,
@@ -5523,6 +5548,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           message.scope,
           message.fix,
           message.checkAtSend,
+          message.reviseProposal,
         );
       } else if (!startHeld(conversationId, message))
         throw new TranslatableError({ key: "error.noteAsk.heldNotSent" });
@@ -6239,6 +6265,7 @@ interface Live {
     scope?: SearchScope,
     fix?: NoteFixRequest,
     checkAtSend?: OwnAiNoteCheck,
+    reviseProposal?: NoteReviseProposal,
   ): void;
   /** Tells every window again of the request now, as the messages sent or held meanwhile change. */
   told(): void;
@@ -6283,6 +6310,7 @@ interface Held {
   scope?: SearchScope;
   fixAsk?: true;
   fix?: NoteFixRequest;
+  reviseProposal?: NoteReviseProposal;
   checkAtSend?: OwnAiNoteCheck;
   /** The windows its editor is open in, by their own id: it isn't sent until each closes. */
   editors: Set<string>;

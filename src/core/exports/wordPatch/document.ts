@@ -16,6 +16,7 @@
  * (#108); one the User accepted or rejected leaves no trace.
  */
 import type { NodeJSON } from "../../../shared/blockJson";
+import { pxToTwips } from "../../../shared/lengthUnits";
 import { readParagraphFormat } from "../../../shared/paragraphFormat";
 import { readWordAtom, wordAtomText } from "../../../shared/wordFiles";
 import {
@@ -82,6 +83,12 @@ import {
 } from "./paragraph";
 import type { DocumentStyles, PatchTarget } from "./parts";
 import { Properties, withoutFormatChange } from "./properties";
+import {
+  extractNodeColumnWidths,
+  patchSameShapeTableSizes,
+  rebuiltRowProperties,
+  rebuiltTableProperties,
+} from "./tableSize";
 
 export interface DocumentPatchInput {
   base: WordDocument;
@@ -1281,12 +1288,16 @@ export class DocumentPatch {
       const xml = this.rebuiltTable(counterpart, based);
       return [{ from: startOf(element), to: endOf(element), text: xml }];
     }
-    const splices: Splice[] = [];
+    const splices: Splice[] = patchSameShapeTableSizes(
+      this.text,
+      element,
+      baseRows,
+      rows,
+      (node) => this.input.base.origins.get(node),
+      isHeaderRow,
+    );
     rows.forEach((row, r) => {
       const baseRow = baseRows[r] as NodeJSON;
-      const tr = this.input.base.origins.get(baseRow);
-      const header = isHeaderRow(row);
-      if (tr && header !== isHeaderRow(baseRow)) splices.push(...this.headerSplices(tr, header));
       (row.content ?? []).forEach((cell, c) => {
         const baseCell = (baseRow.content ?? [])[c] as NodeJSON;
         const tc = this.input.base.origins.get(baseCell);
@@ -1329,23 +1340,6 @@ export class DocumentPatch {
     });
   }
 
-  private headerSplices(tr: XmlElement, header: boolean): Splice[] {
-    const trPr = child(tr, "w:trPr");
-    if (trPr) {
-      const properties = elements(trPr).filter((each) => each.name !== "w:tblHeader");
-      const inner =
-        properties.map((each) => sliceOf(this.text, each)).join("") +
-        (header ? "<w:tblHeader/>" : "");
-      return [
-        { from: startOf(trPr), to: endOf(trPr), text: inner ? `<w:trPr>${inner}</w:trPr>` : "" },
-      ];
-    }
-    if (!header) return [];
-    const before = child(tr, "w:tblPrEx");
-    const at = before ? endOf(before) : (tr.openEnd ?? startOf(tr));
-    return [{ from: at, to: at, text: "<w:trPr><w:tblHeader/></w:trPr>" }];
-  }
-
   /**
    * A table whose rows or columns changed, written again: its properties as
    * they were, its grid as it was if it is as wide, each row and cell from the
@@ -1379,13 +1373,16 @@ export class DocumentPatch {
         nodeOf.set(cell, (rows[r]?.content ?? [])[c] as NodeJSON);
     }
     const layout = tableLayout(shapes);
+    const explicitWidths = extractNodeColumnWidths(rows);
     const total = widths.reduce((sum, width) => sum + width, 0) || 9000;
     const columnWidths =
-      widths.length === layout.columns && widths.every((width) => width > 0)
-        ? widths
-        : Array.from({ length: layout.columns }, () => Math.floor(total / layout.columns));
+      explicitWidths && explicitWidths.length === layout.columns
+        ? explicitWidths.map((w) => Math.max(1, pxToTwips(w)))
+        : widths.length === layout.columns && widths.every((width) => width > 0)
+          ? widths
+          : Array.from({ length: layout.columns }, () => Math.floor(total / layout.columns));
     const gridXml =
-      grid && widths.length === layout.columns
+      !explicitWidths && grid && widths.length === layout.columns
         ? sliceOf(text, grid)
         : `<w:tblGrid>${columnWidths.map((width) => `<w:gridCol w:w="${width}"/>`).join("")}</w:tblGrid>`;
 
@@ -1447,7 +1444,10 @@ export class DocumentPatch {
     };
     const userInsert = this.input.review.user("insert");
 
-    let xml = openTag(text, element) + (tblPr ? sliceOf(text, tblPr) : "") + gridXml;
+    let xml =
+      openTag(text, element) +
+      rebuiltTableProperties(text, tblPr, columnWidths, explicitWidths !== null) +
+      gridXml;
     xml += this.keptBetween(element);
     layout.rows.forEach((slots, r) => {
       const row = rows[r] as NodeJSON;
@@ -1460,15 +1460,8 @@ export class DocumentPatch {
       let rowXml = tr ? openTag(text, tr) : "<w:tr>";
       const tblPrEx = tr ? child(tr, "w:tblPrEx") : undefined;
       if (tblPrEx) rowXml += sliceOf(text, tblPrEx);
-      const trPr = tr ? child(tr, "w:trPr") : undefined;
-      const rowProperties = trPr
-        ? elements(trPr)
-            .filter((each) => each.name !== "w:tblHeader")
-            .map((each) => sliceOf(text, each))
-            .join("")
-        : "";
-      const rowPr = rowProperties + (header ? "<w:tblHeader/>" : "");
-      if (rowPr) rowXml += `<w:trPr>${rowPr}</w:trPr>`;
+      const baseRow = tr ? baseRows.find((each) => each.tr === tr)?.node : undefined;
+      rowXml += rebuiltRowProperties(text, tr, row, baseRow, header);
       const cellWrappers = new Wrapping(text);
       let cellChain: XmlElement[] = [];
       let column = 0;

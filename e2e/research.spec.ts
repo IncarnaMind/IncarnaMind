@@ -340,7 +340,7 @@ test("Research… plans in the tray: the steps edited in place, the sources, whe
 
   // The draft waits in the Mind as changes to accept, its Citation found; Review brings it into view.
   const editor = window.getByTestId("mind-editor");
-  await expect(window.getByTestId("changes-foot-position")).toHaveText("1 of 2");
+  await expect(editor.locator("[data-proposal-id]")).toHaveCount(2);
   await expect(editor.locator("[data-proposal-id]").first()).toContainText(
     "Your Documents answer this",
   );
@@ -348,6 +348,9 @@ test("Research… plans in the tray: the steps edited in place, the sources, whe
   await progress.getByTestId("task-progress-review").focus();
   await window.keyboard.press("Enter");
   await expect(editor.locator("[data-proposal-id]").first()).toBeInViewport();
+  await pointAndClick(window, editor.locator("[data-proposal-id]").first());
+  await expect(window.getByTestId("change-card")).toHaveCount(1);
+  await expect(window.getByTestId("change-card-parts")).toHaveText("2 parts");
   await screenshot(window, "research-done-en-1600");
   await app.close();
 });
@@ -760,7 +763,11 @@ test("at the monthly cap a Research pauses and lists what it has still to do; Re
   await expect(done).toHaveAttribute("data-status", "done");
   await expect(done).toHaveAttribute("data-shown", "true");
   await expect(done.getByTestId("task-progress-summary")).toHaveText("2 changes proposed");
-  await expect(again.window.getByTestId("changes-foot-position")).toHaveText("1 of 2");
+  const resumedEditor = again.window.getByTestId("mind-editor");
+  await expect(resumedEditor.locator("[data-proposal-id]")).toHaveCount(2);
+  await pointAndClick(again.window, resumedEditor.locator("[data-proposal-id]").first());
+  await expect(again.window.getByTestId("change-card")).toHaveCount(1);
+  await expect(again.window.getByTestId("change-card-parts")).toHaveText("2 parts");
   await screenshot(again.window, "research-resumed-en-1600");
   await again.app.close();
 });

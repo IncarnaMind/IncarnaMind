@@ -62,10 +62,21 @@ export const TABLE_MENU: readonly CommandId[] = [
   "table.columnLeft",
   "table.columnRight",
   "table.headerRow",
+  "table.fitToContent",
+  "table.fitToPage",
+  "table.equalColumns",
+  "table.size",
   "table.deleteRow",
   "table.deleteColumn",
   "table.delete",
 ];
+
+const SIZING_ACTIONS: ReadonlySet<TableActionId> = new Set([
+  "fitToContent",
+  "fitToPage",
+  "equalColumns",
+  "size",
+]);
 
 /** The heading row and the totals are switches: the menu ticks each one that is on. */
 const SWITCHES: Partial<Record<TableActionId, (spot: TableSpot) => boolean>> = {
@@ -106,7 +117,7 @@ export const tableCommands: readonly Command[] = [
         ? "danger"
         : action.id === "openCalculation"
           ? "open"
-          : SWITCHES[action.id]
+          : SWITCHES[action.id] || SIZING_ACTIONS.has(action.id)
             ? "edit"
             : "main",
       // The note's own undo (⌘Z) takes it back.

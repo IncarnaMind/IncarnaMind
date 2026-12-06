@@ -529,8 +529,14 @@ export interface CreateMindInput {
  *   explanation could print in an export after the uncited Document is walled, so it opens these
  *   Notes read-only. Older content is version 66 content as it is: a mark or Citation without
  *   those fields reads as having an unknown read set.
+ * - 68: a `table` node may carry `align` (`"center"` or `"right"`) and a `tableRow` node may carry
+ *   `height` (canonical 96-DPI px) and `heightRule` (`"exact"` when imported from a Word exact-height
+ *   row; omitted for `"atLeast"`, #4045). An older editor's table and row schemas don't know those
+ *   attributes and would strip alignment and row heights on write, so it opens these Notes
+ *   read-only. Older content is version 67 content as it is: tables without `align` align left and
+ *   rows without `height` size automatically.
  */
-export const CONTENT_SCHEMA_VERSION = 67;
+export const CONTENT_SCHEMA_VERSION = 68;
 
 /**
  * The key, in the Mind's settings map (`MIND_SETTINGS_FIELD`), of the content
@@ -10872,6 +10878,8 @@ export interface PageSetup {
   /** Odd and even pages have different headers and footers. */
   oddAndEven: boolean;
   sections: PageSection[];
+  /** The measurement unit the User's region uses ("in" or "cm"), for sizing tables and pictures. */
+  unit?: "cm" | "in";
 }
 
 // ---------------------------------------------------------------------------
@@ -13831,6 +13839,12 @@ export interface NoteFixRequest {
   language: Language;
 }
 
+/** A waiting change the User is asking their own AI to revise from its Change Card (#3655). */
+export interface NoteReviseProposal {
+  request: string;
+  ids: string[];
+}
+
 /** A request the User typed at the foot of a Note, for their own command-line AI (ADR-0034). */
 export interface NoteRequestInput {
   mindId: string;
@@ -13865,6 +13879,8 @@ export interface NoteRequestInput {
   fixAsk?: boolean;
   /** Structured fix sentences gated against the resolved pairing's reach and Folder walls (#4059). */
   fix?: NoteFixRequest;
+  /** Waiting proposal being revised from its Change Card (#3655). */
+  reviseProposal?: NoteReviseProposal;
 }
 
 /**

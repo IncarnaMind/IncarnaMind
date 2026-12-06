@@ -3,50 +3,42 @@ import { type Editor, isMacOS } from "@tiptap/core";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { useEditorState } from "@tiptap/react";
 import {
-  Fragment,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
-  type ReactNode,
   type RefObject,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
-import { actOnAppliedEdit, type HeldReason, heldReasonOf } from "../appliedEdits";
-import {
-  CheckLineIcon,
-  ChevronLeftLineIcon,
-  ChevronRightLineIcon,
-  CloseLineIcon,
-  PencilLineIcon,
-} from "../components/icons";
+import type * as Y from "yjs";
+import type { AppliedChangeRecord } from "../../../shared/appliedChangeRecord";
+import { canUndoAppliedRecord } from "../appliedChangePersist";
+import { actOnAppliedEdit, hasLiveUndoForRecord, undoAppliedChange } from "../appliedEdits";
+import { ChevronLeftLineIcon, ChevronRightLineIcon, PencilLineIcon } from "../components/icons";
 import { drawnNoteAskBox, watchDrawnNoteAskBox } from "../components/noteAsk/noteAskBox";
 import { regenerateChange, resolveProposalsIn, speak, useEdits } from "../editWithAi";
 import { useLanguage, useT } from "../i18n";
 import { useReviewPanes } from "../reviewPane";
-import { useAppStore } from "../store";
-import { isAppliedAction, redrawAppliedLine } from "./appliedEditLine";
-import { type ChangeBarBox, changeBarPlace, footBarPlace } from "./changeBarPlace";
+import { appliedLineIn, isAppliedAction, redrawAppliedLine } from "./appliedEditLine";
+import { ChangeCardsLayer } from "./ChangeCardsLayer";
+import { type ChangeBarBox, footBarPlace } from "./changeBarPlace";
+import { setSelectedCardIds } from "./changeCardDecorations";
+import { type ChangeCardGroup, describeAppliedChange, groupChangeCards } from "./changeCards";
+import { useAppliedChangeRecord, useChangeCardsLayout } from "./changeCardsLayout";
 import {
-  changeReason,
   clearHovered,
   editorDoc,
-  keepShownChange,
   outsideAgentOf,
   type PendingProposal,
   pendingAtSelection,
   pendingIn,
   shownProposal,
-  sourcesRemoved,
   theirChange,
 } from "./proposalReview";
 import { redrawProposalRewrites, toggleProposalOriginal } from "./proposalRewrites";
-import { madeByLine, namesList } from "./theirChanges";
-import { type SentenceRange, uncitedSentences } from "./uncitedSentences";
-import { withKeys } from "./withShortcut";
+import { namesList } from "./theirChanges";
 
-const LEAVE_MS = 300;
 const SPOKEN_CHARACTERS = 120;
 
 const spokenText = (text: string) => {
@@ -115,7 +107,15 @@ export function focusProposal(
   }
 }
 
-export function ProposalBars({ editor, mindId }: { editor: Editor; mindId: string }) {
+export function ProposalBars({
+  editor,
+  mindId,
+  doc,
+}: {
+  editor: Editor;
+  mindId: string;
+  doc: Y.Doc;
+}) {
   useEffect(() => {
     const dom = editor.view.dom;
     const buttonOf = (event: Event) =>
@@ -151,8 +151,8 @@ export function ProposalBars({ editor, mindId }: { editor: Editor; mindId: strin
       const proposal = pendingIn(editor.state).find(
         (each) => each.id === button.dataset.proposalRegenerate,
       );
-      const doc = editorDoc(editor);
-      if (proposal && doc) void regenerateChange(editor, mindId, doc, proposal);
+      const yDoc = editorDoc(editor);
+      if (proposal && yDoc) void regenerateChange(editor, mindId, yDoc, proposal);
     };
     dom.addEventListener("mousedown", press);
     dom.addEventListener("click", click);
@@ -168,16 +168,24 @@ export function ProposalBars({ editor, mindId }: { editor: Editor; mindId: strin
     redrawProposalRewrites(editor);
   }, [editor, language]);
 
-  return <TheirChangesBar editor={editor} mindId={mindId} />;
+  return <TheirChangesBar editor={editor} mindId={mindId} doc={doc} />;
 }
 
-/** Mounted after the editor body so Tab from a waiting change reaches the control and foot bar. */
-export function ProposalControls({ editor, mindId }: { editor: Editor; mindId: string }) {
+/** Mounted after the editor body so Tab from a waiting change reaches the foot bar. */
+export function ProposalControls({
+  editor,
+  mindId,
+  doc,
+}: {
+  editor: Editor;
+  mindId: string;
+  doc: Y.Doc;
+}) {
   return (
     <>
-      <ChangeBar editor={editor} mindId={mindId} />
-      <WaitingChangesFootBar editor={editor} mindId={mindId} />
+      <WaitingChangesFootBar editor={editor} mindId={mindId} doc={doc} />
       <Spoken editor={editor} mindId={mindId} />
+      <ChangeCardsLayer editor={editor} mindId={mindId} doc={doc} />
     </>
   );
 }
@@ -189,12 +197,80 @@ interface Theirs {
   authors: (string | null)[];
 }
 
-function TheirChangesBar({ editor, mindId }: { editor: Editor; mindId: string }) {
+function useUnifiedTopAttr(editor: Editor, key: string, active: boolean): void {
+  useLayoutEffect(() => {
+    const frame = editor.view.dom.closest<HTMLElement>(".mind-editor-frame");
+    if (!frame) return;
+    if (active) frame.setAttribute(key, "true");
+    else frame.removeAttribute(key);
+    return () => {
+      frame.removeAttribute(key);
+    };
+  }, [editor, key, active]);
+}
+
+function InlineAppliedPart({
+  editor,
+  mindId,
+  doc,
+  record,
+  undoTestId,
+}: {
+  editor: Editor;
+  mindId: string;
+  doc: Y.Doc;
+  record: AppliedChangeRecord;
+  undoTestId: string;
+}) {
+  const t = useT();
+  const [undoing, setUndoing] = useState(false);
+  const summary = describeAppliedChange(record, t);
+  const canUndo = useEditorState({
+    editor,
+    selector: ({ editor: current }) =>
+      canUndoAppliedRecord(doc, record, hasLiveUndoForRecord(current, record.id)),
+  });
+  const onUndo = async (event: ReactMouseEvent) => {
+    if (repeated(event.nativeEvent) || undoing) return;
+    setUndoing(true);
+    try {
+      await undoAppliedChange(editor, mindId, doc);
+      if (!editor.isDestroyed) editor.commands.focus();
+    } finally {
+      setUndoing(false);
+    }
+  };
+  return (
+    <>
+      <span aria-hidden="true" className="proposal-dot">
+        ·
+      </span>
+      <span className="proposals-bar-applied min-w-0 truncate" title={summary}>
+        {summary}
+      </span>
+      {canUndo && (
+        <button
+          type="button"
+          data-testid={undoTestId}
+          disabled={undoing}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => void onUndo(event)}
+          className="proposal-action"
+        >
+          {t("edit.applied.undo")}
+        </button>
+      )}
+    </>
+  );
+}
+
+function TheirChangesBar({ editor, mindId, doc }: { editor: Editor; mindId: string; doc: Y.Doc }) {
   const t = useT();
   const reviewing = useReviewPanes((state) => state.panes[mindId] !== undefined);
-  const theirs = useEditorState({
+  const appliedRecord = useAppliedChangeRecord(doc);
+  const { theirs, hasAppliedLine } = useEditorState({
     editor,
-    selector: ({ editor: current }): Theirs => {
+    selector: ({ editor: current }) => {
       const result: Theirs = { count: 0, authors: [] };
       for (const each of pendingIn(current.state)) {
         if (!each.theirs) continue;
@@ -202,10 +278,19 @@ function TheirChangesBar({ editor, mindId }: { editor: Editor; mindId: string })
         result.count++;
         if (!result.authors.includes(author)) result.authors.push(author);
       }
-      return result;
+      return {
+        theirs: result,
+        hasAppliedLine: appliedLineIn(current.state)?.kind === "applied",
+      };
     },
   });
-  if (theirs.count === 0 || reviewing) return null;
+  const shown = theirs.count > 0 && !reviewing;
+  useUnifiedTopAttr(
+    editor,
+    "data-unified-top-theirs",
+    shown && (appliedRecord !== null || hasAppliedLine),
+  );
+  if (!shown) return null;
   return (
     // biome-ignore lint/a11y/useSemanticElements: a region of the Mind, not a page landmark.
     <div
@@ -214,12 +299,30 @@ function TheirChangesBar({ editor, mindId }: { editor: Editor; mindId: string })
       data-testid="proposals-bar"
       className="proposals-bar"
     >
-      <TheirChangesLine theirs={theirs} mindId={mindId} />
+      <TheirChangesLine
+        theirs={theirs}
+        mindId={mindId}
+        editor={editor}
+        doc={doc}
+        appliedRecord={appliedRecord}
+      />
     </div>
   );
 }
 
-function TheirChangesLine({ theirs, mindId }: { theirs: Theirs; mindId: string }) {
+function TheirChangesLine({
+  theirs,
+  mindId,
+  editor,
+  doc,
+  appliedRecord,
+}: {
+  theirs: Theirs;
+  mindId: string;
+  editor: Editor;
+  doc: Y.Doc;
+  appliedRecord: AppliedChangeRecord | null;
+}) {
   const t = useT();
   const language = useLanguage();
   const names = namesList(
@@ -250,202 +353,17 @@ function TheirChangesLine({ theirs, mindId }: { theirs: Theirs; mindId: string }
       >
         {t("review.open")}
       </button>
+      {appliedRecord && (
+        <InlineAppliedPart
+          editor={editor}
+          mindId={mindId}
+          doc={doc}
+          record={appliedRecord}
+          undoTestId="top-applied-undo"
+        />
+      )}
     </div>
   );
-}
-
-function useMadeBy(made: { author: string | null; date: string | null } | null): string | null {
-  const t = useT();
-  const language = useLanguage();
-  return made ? madeByLine(made, t, language) : null;
-}
-
-interface Shown {
-  id: string;
-  index: number;
-  count: number;
-  from: number;
-  to: number;
-  end: number;
-  ranges: PendingProposal["ranges"];
-  dropped: number;
-  citations: PendingProposal["citations"];
-  made: { author: string | null; date: string | null } | null;
-  held: HeldReason | null;
-  uncited: SentenceRange[];
-  reason: string | null;
-  focused: boolean;
-}
-
-function changeBox(editor: Editor, from: number, to: number): ChangeBarBox | null {
-  const start = editor.view.domAtPos(from);
-  const end = editor.view.domAtPos(to);
-  const range = document.createRange();
-  range.setStart(start.node, start.offset);
-  range.setEnd(end.node, end.offset);
-  let box: ChangeBarBox | null = null;
-  for (const rect of range.getClientRects()) {
-    if (rect.width < 1 || rect.height < 1) continue;
-    box = box
-      ? {
-          left: Math.min(box.left, rect.left),
-          top: Math.min(box.top, rect.top),
-          right: Math.max(box.right, rect.right),
-          bottom: Math.max(box.bottom, rect.bottom),
-        }
-      : { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
-  }
-  return box;
-}
-
-const TEXT_BLOCK = "p, h1, h2, h3, h4, h5, h6, li, blockquote, pre, figcaption, td, th";
-
-function blockAt(editor: Editor, pos: number): Element | null {
-  for (const at of [pos, pos + 1, pos - 1]) {
-    if (at < 0 || at > editor.state.doc.content.size) continue;
-    const found = editor.view.domAtPos(at);
-    const node = found.node instanceof Element ? found.node : found.node.parentElement;
-    const block = node?.closest(TEXT_BLOCK);
-    if (block) return block;
-  }
-  return null;
-}
-
-function lineHeightAt(editor: Editor, pos: number): number {
-  const block = blockAt(editor, pos) ?? editor.view.dom;
-  const line = Number.parseFloat(getComputedStyle(block).lineHeight);
-  return Number.isFinite(line) && line > 0 ? line : 26;
-}
-
-function textRightOn(editor: Editor, from: number, to: number, band: ChangeBarBox): number {
-  const first = blockAt(editor, from);
-  if (!first) return band.right;
-  const all = [...editor.view.dom.querySelectorAll(TEXT_BLOCK)];
-  const start = all.indexOf(first);
-  const found = blockAt(editor, to);
-  const end = found ? all.indexOf(found) : start;
-  let right = band.right;
-  for (const block of all.slice(start, Math.max(start, end) + 1)) {
-    const range = document.createRange();
-    range.selectNodeContents(block);
-    for (const rect of range.getClientRects()) {
-      if (rect.width < 1 || rect.height < 1) continue;
-      if (rect.top >= band.bottom || rect.bottom <= band.top) continue;
-      right = Math.max(right, rect.right);
-    }
-  }
-  return right;
-}
-
-function useBarPlace(
-  editor: Editor,
-  bar: RefObject<HTMLDivElement | null>,
-  change: { from: number; to: number; end: number; focused: boolean } | null,
-  {
-    compact,
-    canCompact,
-    fullWidth,
-    notesKey,
-    onCompactChange,
-  }: {
-    compact: boolean;
-    canCompact: boolean;
-    fullWidth: RefObject<number | null>;
-    notesKey: string;
-    onCompactChange: (next: boolean) => void;
-  },
-): void {
-  useLayoutEffect(() => {
-    const element = bar.current;
-    if (!change || !element || editor.isDestroyed) return;
-    element.dataset.notesKey = notesKey;
-    const place = () => {
-      if (editor.isDestroyed) return;
-      const box = changeBox(editor, change.from, change.end);
-      const pageOf = editor.view.dom.closest(".mind-tab-page");
-      const page = pageOf?.getBoundingClientRect();
-      if (!box || !page) return;
-      const barOfChanges = editor.view.dom
-        .closest(".mind-editor-frame")
-        ?.querySelector(".proposals-bar")
-        ?.getBoundingClientRect();
-      const footBar = pageOf?.querySelector(".changes-foot-bar")?.getBoundingClientRect();
-      const input = pageOf ? drawnNoteAskBox(pageOf)?.getBoundingClientRect() : undefined;
-      element.style.maxWidth = "";
-      const size = { width: element.offsetWidth, height: element.offsetHeight };
-      const line = lineHeightAt(editor, change.from);
-      const textRight = textRightOn(editor, change.from, change.end, box);
-      const textColumn =
-        editor.view.dom.closest(".mind-measure")?.getBoundingClientRect() ??
-        editor.view.dom.getBoundingClientRect();
-      const pageBox: ChangeBarBox = {
-        left: page.left,
-        top: Math.max(page.top, barOfChanges?.bottom ?? page.top),
-        right: page.right,
-        bottom: page.bottom,
-      };
-      const bottomLimit = Math.min(
-        page.bottom,
-        footBar ? footBar.top : page.bottom,
-        input ? input.top : page.bottom,
-      );
-      const limits = {
-        bottom: bottomLimit,
-        textColumnLeft: textColumn.left,
-      };
-      if (!compact) {
-        fullWidth.current = size.width;
-        const probe = changeBarPlace(box, textRight, textColumn.right, pageBox, size, line, limits);
-        if (probe.kind !== "beside" && canCompact) {
-          onCompactChange(true);
-          return;
-        }
-      } else if (fullWidth.current !== null) {
-        const probe = changeBarPlace(
-          box,
-          textRight,
-          textColumn.right,
-          pageBox,
-          { width: fullWidth.current, height: size.height },
-          line,
-          limits,
-        );
-        if (probe.kind === "beside") {
-          onCompactChange(false);
-          return;
-        }
-      }
-      const inlineLimits = { ...limits, preferInline: compact };
-      const at = changeBarPlace(
-        box,
-        textRight,
-        textColumn.right,
-        pageBox,
-        size,
-        line,
-        inlineLimits,
-      );
-      element.style.maxWidth = `${at.maxWidth}px`;
-      const wrapped = { width: element.offsetWidth, height: element.offsetHeight };
-      const placed =
-        wrapped.height === size.height && wrapped.width === size.width
-          ? at
-          : changeBarPlace(box, textRight, textColumn.right, pageBox, wrapped, line, inlineLimits);
-      element.dataset.place = placed.kind;
-      Object.assign(element.style, {
-        left: `${placed.x}px`,
-        top: `${placed.y}px`,
-        visibility: "visible",
-      });
-    };
-    const page = editor.view.dom.closest(".mind-tab-page");
-    const stopFollowing = autoUpdate(editor.view.dom, element, place);
-    const stopWatching = page ? watchDrawnNoteAskBox(page, place) : undefined;
-    return () => {
-      stopFollowing();
-      stopWatching?.();
-    };
-  }, [editor, bar, change, compact, canCompact, fullWidth, notesKey, onCompactChange]);
 }
 
 function useFootBarPlace(
@@ -515,337 +433,31 @@ function useFootBarPlace(
   }, [editor, bar, visible]);
 }
 
-function ChangeBar({ editor, mindId }: { editor: Editor; mindId: string }) {
-  const t = useT();
-  const language = useLanguage();
-  const bar = useRef<HTMLDivElement>(null);
-  const over = useRef(false);
-  const focusedInside = useRef(false);
-  const fullWidth = useRef<number | null>(null);
-  const [compact, setCompact] = useState(false);
-  const shown = useEditorState({
-    editor,
-    selector: ({ editor: current }): Shown | null => {
-      const proposal = shownProposal(current.state);
-      if (!proposal || proposal.outOfDate) return null;
-      const all = pendingIn(current.state);
-      const first = proposal.ranges[0] ?? proposal;
-      const last = proposal.ranges.at(-1) ?? proposal;
-      return {
-        id: proposal.id,
-        index: all.findIndex((each) => each.id === proposal.id) + 1,
-        count: all.length,
-        from: first.from,
-        to: first.to,
-        end: last.to,
-        ranges: proposal.ranges,
-        dropped: proposal.droppedCitations,
-        citations: proposal.citations,
-        made: proposal.theirs ? theirChange(current, proposal) : null,
-        held: proposal.theirs ? null : heldReasonOf(current, proposal, mindId),
-        uncited:
-          !proposal.theirs && outsideAgentOf(current, proposal) !== null
-            ? uncitedSentences(current.state.doc, proposal)
-            : [],
-        reason: proposal.theirs ? null : changeReason(current, proposal),
-        focused: pendingAtSelection(current.state).some((each) => each.id === proposal.id),
-      };
-    },
-  });
-  const madeBy = useMadeBy(shown?.made ?? null);
-  const documents = useAppStore((state) =>
-    state.status.kind === "ready" ? state.documents : null,
-  );
-  const kept = useAppStore((state) => state.keptCitationTexts);
-
-  useEffect(() => {
-    const dom = editor.view.dom;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const leave = () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        if (!over.current && !focusedInside.current) clearHovered(editor);
-      }, LEAVE_MS);
-    };
-    const move = (event: MouseEvent) => {
-      const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest("[data-proposal-id]")) clearTimeout(timer);
-      else leave();
-    };
-    const keydown = (event: KeyboardEvent) => {
-      if (
-        event.defaultPrevented ||
-        event.key !== "Tab" ||
-        event.shiftKey ||
-        event.metaKey ||
-        event.ctrlKey ||
-        event.altKey ||
-        event.isComposing
-      ) {
-        return;
-      }
-      if (editor.isDestroyed || pendingAtSelection(editor.state).length === 0) return;
-      const { $from } = editor.state.selection;
-      for (let d = $from.depth; d > 0; d--) {
-        const name = $from.node(d).type.name;
-        if (
-          name === "tableCell" ||
-          name === "tableHeader" ||
-          name === "listItem" ||
-          name === "taskItem"
-        ) {
-          return;
-        }
-      }
-      const first = bar.current?.querySelector<HTMLElement>("button:not(:disabled)");
-      if (!first) return;
-      event.preventDefault();
-      focusedInside.current = true;
-      keepShownChange(editor.view);
-      first.focus();
-    };
-    dom.addEventListener("mousemove", move);
-    dom.addEventListener("mouseleave", leave);
-    dom.addEventListener("keydown", keydown);
-    return () => {
-      clearTimeout(timer);
-      dom.removeEventListener("mousemove", move);
-      dom.removeEventListener("mouseleave", leave);
-      dom.removeEventListener("keydown", keydown);
-    };
-  }, [editor]);
-
-  const removedSources = shown ? sourcesRemoved(shown, documents, kept) : 0;
-  const heldNote =
-    shown?.held === "most-text"
-      ? t("proposal.held.mostText")
-      : shown?.held === "selection"
-        ? t("proposal.held.selection")
-        : null;
-  const notesKey = shown
-    ? `${shown.id}:${shown.uncited.length}:${shown.dropped}:${removedSources}:${madeBy ?? ""}:${heldNote ?? ""}:${language}`
-    : "";
-  const lastNotesKey = useRef(notesKey);
-  useLayoutEffect(() => {
-    if (lastNotesKey.current === notesKey) return;
-    lastNotesKey.current = notesKey;
-    fullWidth.current = null;
-    setCompact(false);
-  }, [notesKey]);
-
-  const noteCount =
-    (shown && shown.uncited.length > 0 ? 1 : 0) +
-    (shown && shown.dropped > 0 ? 1 : 0) +
-    (removedSources > 0 ? 1 : 0) +
-    (madeBy ? 1 : 0) +
-    (heldNote ? 1 : 0);
-
-  useBarPlace(editor, bar, shown, {
-    compact,
-    canCompact: noteCount > 1,
-    fullWidth,
-    notesKey,
-    onCompactChange: setCompact,
-  });
-
-  if (!shown) return null;
-  const selectNextUncited = () => {
-    if (editor.isDestroyed) return;
-    const { uncited } = shown;
-    const { from, to } = editor.state.selection;
-    const at = uncited.findIndex((each) => each.from === from && each.to === to);
-    const sentence = uncited[(at + 1) % uncited.length];
-    if (!sentence) return;
-    editor.chain().setTextSelection(sentence).scrollIntoView().run();
-    editor.view.focus();
-  };
-  const resolve = (event: ReactMouseEvent, outcome: "accept" | "reject") => {
-    if (repeated(event.nativeEvent)) return;
-    over.current = false;
-    focusedInside.current = false;
-    resolveProposalsIn(editor, mindId, [shown.id], outcome);
-    if (!editor.isDestroyed) editor.commands.focus();
-  };
-  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.nativeEvent.isComposing || event.key !== "Escape") return;
-    event.preventDefault();
-    event.stopPropagation();
-    focusedInside.current = false;
-    focusProposal(editor, shown);
-  };
-  const keys = isMacOS()
-    ? { accept: "⌘↵", reject: "⌘⌫" }
-    : { accept: "Ctrl+Enter", reject: "Ctrl+Backspace" };
-  const why = shown.reason ? t("proposal.why", { reason: shown.reason }) : null;
-  // Check's notes come first so compact inline placement keeps the Check note and moves the held reason to tooltips.
-  const notes: { key: string; node: ReactNode }[] = [];
-  if (shown.uncited.length > 0) {
-    notes.push({
-      key: "uncited",
-      node: (
-        <button
-          type="button"
-          data-testid="change-bar-uncited"
-          title={t("proposal.uncited.next")}
-          onClick={selectNextUncited}
-          className="change-bar-uncited"
-        >
-          {shown.uncited.length === 1
-            ? t("proposal.uncited.one")
-            : t("proposal.uncited", { count: shown.uncited.length })}
-        </button>
-      ),
-    });
-  }
-  if (shown.dropped > 0) {
-    notes.push({
-      key: "drops",
-      node: (
-        <span data-testid="change-bar-drops" className="change-bar-drops">
-          {shown.dropped === 1
-            ? t("proposal.dropsCitations.one")
-            : t("proposal.dropsCitations", { count: shown.dropped })}
-        </span>
-      ),
-    });
-  }
-  if (removedSources > 0) {
-    notes.push({
-      key: "source-removed",
-      node: (
-        <span
-          data-testid="change-bar-source-removed"
-          title={t("proposal.sourceRemoved.why")}
-          className="change-bar-drops"
-        >
-          {t("proposal.sourceRemoved")}
-        </span>
-      ),
-    });
-  }
-  if (madeBy) {
-    notes.push({
-      key: "author",
-      node: (
-        <span data-testid="change-bar-author" className="change-bar-note" title={madeBy}>
-          {madeBy}
-        </span>
-      ),
-    });
-  }
-  if (heldNote) {
-    notes.push({
-      key: "held",
-      node: (
-        <span data-testid="change-bar-held" className="change-bar-note" title={heldNote}>
-          {heldNote}
-        </span>
-      ),
-    });
-  }
-  const visibleNotes = compact && notes.length > 1 ? notes.slice(0, 1) : notes;
-  const heldInTooltip =
-    heldNote && !visibleNotes.some((each) => each.key === "held") ? heldNote : null;
-  const rejectTitle = heldInTooltip
-    ? `${withKeys(t, t("proposal.reject"), keys.reject)} · ${heldInTooltip}`
-    : withKeys(t, t("proposal.reject"), keys.reject);
-  const acceptTitle = heldInTooltip
-    ? `${withKeys(t, t("proposal.accept"), keys.accept)} · ${heldInTooltip}`
-    : withKeys(t, t("proposal.accept"), keys.accept);
-  return (
-    // biome-ignore lint/a11y/useSemanticElements: floating toolbar for one waiting change.
-    <div
-      ref={bar}
-      role="group"
-      aria-label={t("proposal.position", { index: shown.index, count: shown.count })}
-      data-testid="change-bar"
-      data-proposal-id={shown.id}
-      onMouseEnter={() => {
-        over.current = true;
-        keepShownChange(editor.view);
-      }}
-      onMouseLeave={() => {
-        over.current = false;
-        if (!focusedInside.current) clearHovered(editor);
-      }}
-      onFocus={() => {
-        focusedInside.current = true;
-        keepShownChange(editor.view);
-      }}
-      onBlur={(event) => {
-        if (event.relatedTarget instanceof Node && bar.current?.contains(event.relatedTarget)) {
-          return;
-        }
-        focusedInside.current = false;
-        if (!over.current) clearHovered(editor);
-      }}
-      onKeyDown={onKeyDown}
-      onMouseDown={(event) => event.preventDefault()}
-      title={why ?? undefined}
-      className="change-bar"
-      style={{ visibility: "hidden" }}
-    >
-      <div className="change-bar-row">
-        {visibleNotes.length > 0 && (
-          <div className="change-bar-notes">
-            {visibleNotes.map(({ key, node }, index) => (
-              <Fragment key={key}>
-                {index > 0 && (
-                  <span aria-hidden="true" className="proposal-dot">
-                    ·
-                  </span>
-                )}
-                {node}
-              </Fragment>
-            ))}
-          </div>
-        )}
-        <div className="change-bar-actions">
-          <button
-            type="button"
-            data-testid="change-reject"
-            title={rejectTitle}
-            aria-keyshortcuts={isMacOS() ? "Meta+Backspace" : "Control+Backspace"}
-            onClick={(event) => resolve(event, "reject")}
-            className="change-bar-btn change-bar-btn--quiet"
-          >
-            <CloseLineIcon className="change-bar-icon" />
-            <span>{t("proposal.reject")}</span>
-          </button>
-          <button
-            type="button"
-            data-testid="change-accept"
-            title={acceptTitle}
-            aria-keyshortcuts={isMacOS() ? "Meta+Enter" : "Control+Enter"}
-            onClick={(event) => resolve(event, "accept")}
-            className="change-bar-btn change-bar-btn--primary"
-          >
-            <CheckLineIcon className="change-bar-icon" />
-            <span>{t("proposal.accept")}</span>
-          </button>
-        </div>
-      </div>
-      {why && shown.focused && (
-        <div data-testid="change-bar-why" className="change-bar-why" title={why}>
-          {why}
-        </div>
-      )}
-    </div>
-  );
-}
-
 interface FootState {
   waiting: PendingProposal[];
+  cards: ChangeCardGroup[];
   activeId: string | null;
   agents: string[];
   stale: boolean;
+  hasAppliedLine: boolean;
 }
 
-function WaitingChangesFootBar({ editor, mindId }: { editor: Editor; mindId: string }) {
+function WaitingChangesFootBar({
+  editor,
+  mindId,
+  doc,
+}: {
+  editor: Editor;
+  mindId: string;
+  doc: Y.Doc;
+}) {
   const t = useT();
   const language = useLanguage();
   const bar = useRef<HTMLDivElement>(null);
   const lastActiveId = useRef<string | null>(null);
+  const beside = useChangeCardsLayout((state) => state.byMind[mindId]?.beside ?? false);
+  const appliedRecord = useAppliedChangeRecord(doc);
+
   const state = useEditorState({
     editor,
     selector: ({ editor: current }): FootState => {
@@ -861,36 +473,48 @@ function WaitingChangesFootBar({ editor, mindId }: { editor: Editor; mindId: str
         if (agent === null) allAgents = false;
         else if (!agentNames.includes(agent)) agentNames.push(agent);
       }
+      const cards = groupChangeCards(current.state.doc, waiting);
       const selected = pendingAtSelection(current.state).find((each) => !each.theirs) ?? null;
       const active = selected ?? shownProposal(current.state);
-      const activeId = active && !active.theirs ? active.id : null;
+      const activeCard =
+        active && !active.theirs ? cards.find((card) => card.ids.includes(active.id)) : null;
       return {
         waiting,
-        activeId,
+        cards,
+        activeId: activeCard?.id ?? null,
         agents: allAgents ? agentNames : [],
         stale,
+        hasAppliedLine: appliedLineIn(current.state)?.kind === "applied",
       };
     },
   });
 
   if (state.activeId !== null) lastActiveId.current = state.activeId;
-  const visible = state.waiting.length >= 2;
+  // Wide mode with 1-2 cards needs no bar (the cards say everything); 3+ cards, or 2+ in narrow
+  // mode where cards fold out of the margin, keep Accept all / Reject all and stepping in reach (#3655).
+  const visible = state.cards.length >= 3 || (!beside && state.cards.length >= 2);
+  useUnifiedTopAttr(
+    editor,
+    "data-unified-top-foot",
+    visible && (appliedRecord !== null || state.hasAppliedLine),
+  );
   useFootBarPlace(editor, bar, visible);
 
   if (!visible) return null;
 
   const currentId = state.activeId ?? lastActiveId.current;
-  const foundIndex = currentId ? state.waiting.findIndex((each) => each.id === currentId) : -1;
+  const foundIndex = currentId ? state.cards.findIndex((each) => each.id === currentId) : -1;
   const activeIndex = foundIndex >= 0 ? foundIndex : 0;
-  const count = state.waiting.length;
+  const count = state.cards.length;
 
   const step = (delta: -1 | 1) => {
     const nextIndex = (activeIndex + delta + count) % count;
-    const target = state.waiting[nextIndex];
+    const target = state.cards[nextIndex];
     if (!target) return;
     lastActiveId.current = target.id;
     clearHovered(editor);
     focusProposal(editor, target);
+    setSelectedCardIds(editor, target.ids);
   };
 
   const resolveAll = (event: ReactMouseEvent, outcome: "accept" | "reject") => {
@@ -908,7 +532,7 @@ function WaitingChangesFootBar({ editor, mindId }: { editor: Editor; mindId: str
     if (event.nativeEvent.isComposing || event.key !== "Escape") return;
     event.preventDefault();
     event.stopPropagation();
-    const target = state.waiting[activeIndex] ?? state.waiting[0];
+    const target = state.cards[activeIndex] ?? state.cards[0];
     if (target) focusProposal(editor, target);
   };
 
@@ -959,6 +583,15 @@ function WaitingChangesFootBar({ editor, mindId }: { editor: Editor; mindId: str
         <span data-testid="changes-foot-from" className="changes-foot-from" title={fromLabel}>
           {fromLabel}
         </span>
+      )}
+      {appliedRecord && (
+        <InlineAppliedPart
+          editor={editor}
+          mindId={mindId}
+          doc={doc}
+          record={appliedRecord}
+          undoTestId="foot-applied-undo"
+        />
       )}
       <div className="change-bar-actions">
         <button

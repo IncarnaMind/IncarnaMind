@@ -37,6 +37,7 @@ import type { NoteFooting } from "../../../shared/claimChecks";
 import { figureRunsFor } from "../../../shared/figureRuns";
 import { footingOfRows } from "../../../shared/figureSchedule";
 import { type MessageKey, translate } from "../../../shared/i18n";
+import { lengthUnitFor } from "../../../shared/lengthUnits";
 import { versionsWithLibrary } from "../../../shared/libraryFacts";
 import { mindScopeOf, setMindScope } from "../../../shared/mindScope";
 import { chosenScope } from "../../../shared/searchScope";
@@ -181,6 +182,7 @@ import { TableGridPicker } from "../editor/TableGridPicker";
 import { TableMenu } from "../editor/TableMenu";
 import { TableOfContentsView } from "../editor/TableOfContentsView";
 import { TableKeys } from "../editor/tableCommands";
+import { TableResize } from "../editor/tableResize";
 import { reviewItemsIn } from "../editor/theirChanges";
 import { TitleLine } from "../editor/titleLine";
 import { SmartTypography } from "../editor/typography";
@@ -814,13 +816,21 @@ function MindEditorView({
       : text
         ? t("editor.footnote.labelWithText", { number, text })
         : t("editor.footnote.label", { number });
-  const [exportWidth, setExportWidth] = useState(EXPORT_PICTURE_MAX_WIDTH);
+  const [pageFrame, setPageFrame] = useState(() => ({
+    width: EXPORT_PICTURE_MAX_WIDTH,
+    unit: lengthUnitFor(navigator.language),
+  }));
   useEffect(() => {
     let active = true;
     void core
       .getPageSetup(mindId)
       .then((setup) => {
-        if (active) setExportWidth(exportPictureMaxWidth(setup));
+        if (active) {
+          setPageFrame({
+            width: exportPictureMaxWidth(setup),
+            unit: setup.unit ?? lengthUnitFor(navigator.language),
+          });
+        }
       })
       .catch(() => undefined);
     return () => {
@@ -1002,6 +1012,7 @@ function MindEditorView({
         ShiftClickSelection,
         PageCaret,
         TableKeys,
+        TableResize,
         NoteKeymap,
         QuestionCommands.configure({
           onAsk: (current, questionId) => void askInEditor(current, mindId, questionId),
@@ -1545,12 +1556,13 @@ function MindEditorView({
         {readOnly && <MindNotice kind="read-only" />}
         <div
           ref={frame}
-          data-export-width={exportWidth}
+          data-export-width={pageFrame.width}
+          data-length-unit={pageFrame.unit}
           className={`mind-editor-frame ${guide ? "mind-editor-frame--guide" : ""} ${wordLook ? `mind-editor-frame--word ${wordLook.className}` : ""}`}
         >
           {wordLook && <style>{wordLook.css}</style>}
           {wordLook && <WordTableFades frame={frame} />}
-          {!readOnly && <ProposalBars editor={editor} mindId={mindId} />}
+          {!readOnly && <ProposalBars editor={editor} mindId={mindId} doc={doc} />}
           {typedNone && (
             <p data-testid="my-notes-empty" className="my-notes-empty">
               {t("meetings.mine.empty")}
@@ -1561,7 +1573,7 @@ function MindEditorView({
               <EditorContent editor={editor} />
             </OpinionMenu>
           </BlockHandle>
-          {!readOnly && <ProposalControls editor={editor} mindId={mindId} />}
+          {!readOnly && <ProposalControls editor={editor} mindId={mindId} doc={doc} />}
           {meeting?.kind === "meeting" && (
             <MeetingFillAt editor={editor} doc={doc} meeting={meeting} lineShown={!myNotes} />
           )}

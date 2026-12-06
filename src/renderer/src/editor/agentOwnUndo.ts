@@ -14,6 +14,11 @@ import {
   MIND_TEXT_ORIGINS_FIELD,
 } from "../../../core/api";
 import { agentOwnChangeRequestId } from "../../../shared/agentOwnChanges";
+import {
+  type AppliedBlockRevertEntry,
+  diffFragmentSnapshots,
+  snapshotFragment,
+} from "../../../shared/appliedBlockRevert";
 import { originMaps } from "../../../shared/blockOrigins";
 import { showCapturedAgentLine } from "../appliedEdits";
 import { core } from "../core";
@@ -40,6 +45,7 @@ interface Captured {
   history: UndoStack;
   step: UndoStep;
   steps: NoteSteps;
+  revert?: AppliedBlockRevertEntry[];
 }
 
 const MAX_REMEMBERED_STEPS = 200;
@@ -159,6 +165,7 @@ export function takeAgentOwnChanges(mindId: string, doc: Y.Doc, history: UndoSta
     ]);
     history.stopCapturing();
     const before = history.undoStack.at(-1);
+    const beforeBlocks = snapshotFragment(note);
     try {
       Y.applyUpdate(doc, update, EDIT_FROM_CORE);
     } finally {
@@ -168,7 +175,8 @@ export function takeAgentOwnChanges(mindId: string, doc: Y.Doc, history: UndoSta
     if (!step || step === before) return;
     const steps = followStepsInHistory(history, [step]);
     if (!steps) return;
-    const entry: Captured = { doc, history, step, steps };
+    const revert = diffFragmentSnapshots(beforeBlocks, snapshotFragment(note));
+    const entry: Captured = { doc, history, step, steps, ...(revert && { revert }) };
     const record: { stepId: string; entry: Captured; stop: () => void } = {
       stepId: cause.request,
       entry,
@@ -232,7 +240,16 @@ export function bindCapturedAgentStep(
   capturedByStep.delete(stepId);
   if (entry.history.undoStack.at(-1) === entry.step) {
     offerHistoryUndo(entry.history, said, undefined, undefined, undefined, { silent: true });
-    if (change) showCapturedAgentLine(entry.history, entry.doc, entry.step, entry.steps, change);
+    if (change) {
+      showCapturedAgentLine(
+        entry.history,
+        entry.doc,
+        entry.step,
+        entry.steps,
+        change,
+        entry.revert,
+      );
+    }
     return true;
   }
   return entry.steps.state() !== "gone" || handled;

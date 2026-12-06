@@ -8,6 +8,7 @@ import { MIND_CONTENT_FIELD, PROPOSAL_ATTRIBUTE } from "../../src/core/api";
 import { EDIT_INSTRUCTIONS, EDIT_INSTRUCTIONS_NAMED } from "../../src/core/edits/prompt";
 import { plainText } from "../../src/core/mindText";
 import { openDatabase } from "../../src/core/storage";
+import { appliedChangeRecordOf } from "../../src/shared/appliedChangeRecord";
 import {
   outOfDateProposals,
   pendingProposals,
@@ -440,6 +441,29 @@ describe("Applying an assistant's changes in the core", () => {
     const { checkpoints: burstCheckpoints } = await burst.core.listCheckpoints(burst.mind.id);
     expect(burstCheckpoints).toHaveLength(3);
     expect(burstCheckpoints.every((each) => each.reason === "accept")).toBe(true);
+  });
+
+  test("persists an applied-change record with exact block revert and clears/restores it on core Undo/Redo (#4196 appliedEdits.ts:1266)", async () => {
+    const { core, mind } = await setUp(addingModel(["A decision."]));
+    const answer = await askAssistant(core, { text: "Add a decision to Project plan" });
+    const application = await applyFor(core, answer, mind.id);
+    const applied = await readState(core, mind.id);
+    const record = appliedChangeRecordOf(applied);
+    expect(record).not.toBeNull();
+    expect(record?.id).toBe(application.undoId);
+    expect(record?.revert?.length).toBeGreaterThan(0);
+    expect(Y.encodeStateVector(applied)).toEqual(application.afterVector);
+    applied.destroy();
+
+    expect(await core.undoAskedChanges(application.undoId)).not.toBeNull();
+    const undone = await readState(core, mind.id);
+    expect(appliedChangeRecordOf(undone)).toBeNull();
+    undone.destroy();
+
+    expect(await core.redoAskedChanges(application.undoId)).not.toBeNull();
+    const redone = await readState(core, mind.id);
+    expect(appliedChangeRecordOf(redone)?.id).toBe(application.undoId);
+    redone.destroy();
   });
 });
 

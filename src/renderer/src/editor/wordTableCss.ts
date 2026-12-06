@@ -131,7 +131,8 @@ export function wordTableCss(scope: string, look: WordLook): string[] {
   return [
     // Room for the outer lines' halves outside the table, which the scrolling frame would cut.
     `${scope} :where(.tableWrapper:has(> ${WORD_TABLE})) { margin: 0 calc(-1 * ${pt(BORDER_ROOM)}); padding: 0 ${pt(BORDER_ROOM)} 1px; }`,
-    `${scope} :where(${WORD_TABLE}) { width: auto; max-width: 100%; border: 0; border-radius: 0; border-collapse: collapse; table-layout: auto; }`,
+    `${scope} :where(${WORD_TABLE}) { width: auto; border: 0; border-radius: 0; border-collapse: collapse; }`,
+    `${scope} :where(${WORD_TABLE}:not([data-col-widths="true"])) { max-width: 100%; table-layout: auto; }`,
     `${frame}[data-more-after] { mask-image: linear-gradient(to left, transparent, #000 28px); }`,
     `${frame}[data-more-before] { mask-image: linear-gradient(to right, transparent, #000 28px); }`,
     `${frame}[data-more-before][data-more-after] { mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); }`,

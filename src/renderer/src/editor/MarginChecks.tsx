@@ -40,6 +40,7 @@ import {
 } from "./ClaimCheckCard";
 import { ClaimOutline } from "./ClaimOutline";
 import { cameBack, goingElsewhere, isSpaceKey } from "./cardFocus";
+import { useChangeCardsLayout } from "./changeCardsLayout";
 import { textBlocksChanged } from "./changedBlocks";
 import { useCardPlace } from "./checkPlace";
 import {
@@ -60,10 +61,11 @@ import {
 import { figurePlace } from "./figurePlaces";
 import { isSelectionHeld } from "./heldSelection";
 import {
-  EDGE_GAP,
   MARK_HEIGHT,
   type MarginRoom,
   type MarkLine,
+  marginCheckEdge,
+  markButtonFor,
   PLAIN_MARK_WIDTH,
   placeMarginMarks,
   revealOrder,
@@ -84,15 +86,6 @@ import { useEveryCheckResult } from "./useEveryCheckResult";
 /** How long a pointer rests on a mark before its card shows, and how long it may leave before it goes. */
 const SHOW_MS = 120;
 const HIDE_MS = 200;
-
-/** Finds a rendered margin mark button by its `data-mark-key` without CSS escaping. */
-function markButtonFor(layer: HTMLElement | null, key: string): HTMLButtonElement | null {
-  if (!layer) return null;
-  for (const child of layer.children) {
-    if (child instanceof HTMLButtonElement && child.dataset.markKey === key) return child;
-  }
-  return null;
-}
 
 /** When an Answer finishes, its checks appear one after another, this far apart. */
 const REVEAL_STEP_MS = 40;
@@ -1098,7 +1091,7 @@ export function MarginChecks({
         }
         const room: MarginRoom = {
           gap: cachedGap,
-          edge: (pane?.right ?? rect.right) - rect.left - EDGE_GAP,
+          edge: marginCheckEdge(column, pane?.right, rect),
         };
         next = placeMargins(measured, room, widths.current);
         margin.current = { marks: measured, room };
@@ -1292,10 +1285,14 @@ export function MarginChecks({
     const stopEarly = useEarlyChecks.subscribe((now, before) => {
       if (now.byMind[mind.id] !== before.byMind[mind.id]) request();
     });
+    const stopCards = useChangeCardsLayout.subscribe((now, before) => {
+      if (now.byMind[mind.id]?.beside !== before.byMind[mind.id]?.beside) request();
+    });
     return () => {
       cancelAnimationFrame(frame);
       clearTimeout(warmBoxesTimer);
       stopEarly();
+      stopCards();
       editor.off("transaction", onTransaction);
       resizes.disconnect();
       paneResizes.disconnect();
