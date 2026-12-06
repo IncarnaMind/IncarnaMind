@@ -147,8 +147,79 @@ test("streams chat replies in English and Chinese with verified-only Citation ch
     await setLanguage(window, "en");
     await setupWorkspace(window);
 
-    // --- English streaming turn ---
-    await setScenario({
+    const measureTurn = (turn: ReturnType<Page["getByTestId"]>) =>
+      turn.evaluate((turnEl) => {
+        const replyEl = turnEl.querySelector('[data-testid="note-column-reply"]');
+        const box = replyEl?.getBoundingClientRect();
+        const firstP = replyEl?.querySelector("p");
+        const firstPBox = firstP?.getBoundingClientRect();
+        const firstChipBox = replyEl
+          ?.querySelector('[data-testid="citation-chip"]')
+          ?.getBoundingClientRect();
+        const order = Array.from(
+          turnEl.querySelectorAll(
+            '[data-testid="note-column-steps-toggle"], [data-testid="note-column-reading"], [data-testid="note-column-reply"]',
+          ),
+        ).map((el) => el.getAttribute("data-testid"));
+        return {
+          replyTop: box?.top ?? 0,
+          replyBottom: box?.bottom ?? 0,
+          pTop: firstPBox?.top ?? null,
+          chipTop: firstChipBox?.top ?? null,
+          sameReply: replyEl?.getAttribute("data-preserved-reply") ?? null,
+          sameP: firstP?.getAttribute("data-preserved-p") ?? null,
+          order,
+        };
+      });
+
+    const assertZeroJumpLanding = async (
+      turn: ReturnType<Page["getByTestId"]>,
+      reply: ReturnType<Page["getByTestId"]>,
+      mode: "open" | "folded",
+    ) => {
+      const liveToggle = turn.getByTestId("note-column-live-toggle");
+      await expect(liveToggle).toHaveAttribute("aria-expanded", "true");
+      if (mode === "folded") {
+        await pointAndClick(window, liveToggle);
+        await expect(liveToggle).toHaveAttribute("aria-expanded", "false");
+        await window.mouse.move(20, 20);
+        await expect(window.locator('[data-testid="note-ask-panel"][data-held]')).toHaveCount(0, {
+          timeout: 5_000,
+        });
+      }
+      await reply.evaluate((el) => {
+        el.setAttribute("data-preserved-reply", "yes");
+        el.querySelector("p")?.setAttribute("data-preserved-p", "yes");
+      });
+      const before = await measureTurn(turn);
+
+      await stepTo(2);
+      await expect(turn.getByTestId("note-column-copy")).toBeVisible({ timeout: 15_000 });
+      await expect(reply).not.toHaveAttribute("data-streaming", "");
+      await expect(turn.getByTestId("note-column-steps-toggle")).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
+
+      const after = await measureTurn(turn);
+      expect(after.sameReply).toBe("yes");
+      expect(after.sameP).toBe("yes");
+      expect(after.order).toEqual([
+        "note-column-steps-toggle",
+        "note-column-reading",
+        "note-column-reply",
+      ]);
+      expect(Math.abs(after.replyTop - before.replyTop)).toBeLessThanOrEqual(1);
+      expect(Math.abs(after.replyBottom - before.replyBottom)).toBeLessThanOrEqual(1);
+      if (before.pTop !== null && after.pTop !== null) {
+        expect(Math.abs(after.pTop - before.pTop)).toBeLessThanOrEqual(1);
+      }
+      if (before.chipTop !== null && after.chipTop !== null) {
+        expect(Math.abs(after.chipTop - before.chipTop)).toBeLessThanOrEqual(1);
+      }
+    };
+
+    const enScenario = {
       query: "Harborview temperature excursions",
       stages: [
         {
@@ -167,7 +238,10 @@ test("streams chat replies in English and Chinese with verified-only Citation ch
         },
       ],
       finishStep: 2,
-    });
+    };
+
+    // --- English streaming turn (live steps open by default) ---
+    await setScenario(enScenario);
 
     await sendMessage(window, "Compare Harborview cold-room excursions and electricity costs.");
     await openConversationView(window);
@@ -206,58 +280,45 @@ test("streams chat replies in English and Chinese with verified-only Citation ch
     const enFit = await bodyEn.evaluate((el) => el.scrollHeight - el.clientHeight);
     expect(enFit).toBeLessThanOrEqual(2);
 
-    // Capture English streaming stills (light & dark) while still streaming!
-    await shot(window, "pr2-streaming-en-light");
+    // Stage 2: finish the turn with live steps open and assert 0 px reply movement.
+    await assertZeroJumpLanding(turnEn, replyEn, "open");
+
+    // Capture finished English stills (light & dark) with the reading line above the reply.
+    await setTheme(window, "light");
+    await shot(window, "pr4193-finished-en-light");
     await setTheme(window, "dark");
-    await shot(window, "pr2-streaming-en-dark");
+    await shot(window, "pr4193-finished-en-dark");
     await setTheme(window, "light");
 
-    // Collapse the live step list before comparing finalize position so the reply's own landing is measured.
-    const liveToggleEn = turnEn.getByTestId("note-column-live-toggle");
-    if ((await liveToggleEn.getAttribute("aria-expanded")) === "true") {
-      await pointAndClick(window, liveToggleEn);
-    }
+    // Close and reopen the conversation panel to verify the same order persists.
+    await pointAndClick(window, window.getByTestId("conversation-name").first());
+    await pointAndClick(window, window.getByTestId("note-ask-fold").first());
+    await expect(bodyEn).toHaveCount(0);
+    await openConversationView(window);
+    await expect(bodyEn).toBeVisible();
+    expect((await measureTurn(window.getByTestId("note-column-turn").last())).order).toEqual([
+      "note-column-steps-toggle",
+      "note-column-reading",
+      "note-column-reply",
+    ]);
 
-    // Measure exact layout positions right before the turn ends.
-    const beforeLandEn = await replyEn.evaluate((el) => {
-      const box = el.getBoundingClientRect();
-      const firstP = el.querySelector("p")?.getBoundingClientRect();
-      const firstChip = el.querySelector('[data-testid="citation-chip"]')?.getBoundingClientRect();
-      return {
-        replyTop: box.top,
-        pTop: firstP?.top ?? null,
-        chipTop: firstChip?.top ?? null,
-      };
-    });
-
-    // Stage 2: finish the turn and assert zero vertical jump.
-    await stepTo(2);
-    await expect(turnEn.getByTestId("note-column-copy")).toBeVisible({ timeout: 15_000 });
-    await expect(replyEn).not.toHaveAttribute("data-streaming", "");
-
-    const afterLandEn = await replyEn.evaluate((el) => {
-      const box = el.getBoundingClientRect();
-      const firstP = el.querySelector("p")?.getBoundingClientRect();
-      const firstChip = el.querySelector('[data-testid="citation-chip"]')?.getBoundingClientRect();
-      return {
-        replyTop: box.top,
-        pTop: firstP?.top ?? null,
-        chipTop: firstChip?.top ?? null,
-      };
-    });
-
-    expect(Math.abs(afterLandEn.replyTop - beforeLandEn.replyTop)).toBeLessThanOrEqual(1);
-    if (beforeLandEn.pTop !== null && afterLandEn.pTop !== null) {
-      expect(Math.abs(afterLandEn.pTop - beforeLandEn.pTop)).toBeLessThanOrEqual(1);
-    }
-    if (beforeLandEn.chipTop !== null && afterLandEn.chipTop !== null) {
-      expect(Math.abs(afterLandEn.chipTop - beforeLandEn.chipTop)).toBeLessThanOrEqual(1);
-    }
-
-    // --- Simplified Chinese streaming turn (fresh conversation so its title and height belong to it) ---
+    // --- English turn with live steps folded by hand before landing ---
     await pointAndClick(window, window.getByTestId("conversation-new-button").first());
-    await setLanguage(window, "zh-CN");
-    await setScenario({
+    await setScenario(enScenario);
+    await sendMessage(window, "Check Harborview cold-room excursions with steps folded.");
+    await openConversationView(window);
+    await window.mouse.move(20, 20);
+    const turnEnFolded = window.getByTestId("note-column-turn").last();
+    const replyEnFolded = turnEnFolded.getByTestId("note-column-reply");
+    await expect(replyEnFolded).toBeVisible({ timeout: 20_000 });
+    await stepTo(1);
+    await expect(replyEnFolded).toContainText("coastal humidity and summer peak tariffs", {
+      timeout: 15_000,
+    });
+    await assertZeroJumpLanding(turnEnFolded, replyEnFolded, "folded");
+
+    // --- Simplified Chinese streaming turn (live steps open by default) ---
+    const zhScenario = {
       query: "青湾保税冷库",
       stages: [
         {
@@ -272,7 +333,11 @@ test("streams chat replies in English and Chinese with verified-only Citation ch
         },
       ],
       finishStep: 2,
-    });
+    };
+
+    await pointAndClick(window, window.getByTestId("conversation-new-button").first());
+    await setLanguage(window, "zh-CN");
+    await setScenario(zhScenario);
 
     await sendMessage(window, "总结青湾保税冷库的温控偏差与电费变化。");
     await openConversationView(window);
@@ -305,36 +370,150 @@ test("streams chat replies in English and Chinese with verified-only Citation ch
     const zhFit = await bodyZh.evaluate((el) => el.scrollHeight - el.clientHeight);
     expect(zhFit).toBeLessThanOrEqual(2);
 
-    // Capture Chinese streaming stills (light & dark) while still streaming!
+    await assertZeroJumpLanding(turnZh, replyZh, "open");
+
+    // Capture finished Chinese stills (light & dark) with the reading line above the reply.
     await setTheme(window, "light");
-    await shot(window, "pr2-streaming-zh-light");
+    await shot(window, "pr4193-finished-zh-light");
     await setTheme(window, "dark");
-    await shot(window, "pr2-streaming-zh-dark");
+    await shot(window, "pr4193-finished-zh-dark");
     await setTheme(window, "light");
 
-    const liveToggleZh = turnZh.getByTestId("note-column-live-toggle");
-    if ((await liveToggleZh.getAttribute("aria-expanded")) === "true") {
-      await pointAndClick(window, liveToggleZh);
+    // --- Simplified Chinese turn with live steps folded by hand before landing ---
+    await pointAndClick(window, window.getByTestId("conversation-new-button").first());
+    await setScenario(zhScenario);
+    await sendMessage(window, "折叠步骤后总结青湾保税冷库的温控偏差。");
+    await openConversationView(window);
+    await window.mouse.move(20, 20);
+    const turnZhFolded = window.getByTestId("note-column-turn").last();
+    const replyZhFolded = turnZhFolded.getByTestId("note-column-reply");
+    await expect(replyZhFolded).toBeVisible({ timeout: 20_000 });
+    await stepTo(1);
+    await expect(replyZhFolded).toContainText("建议优先排查压缩机冗余配置", { timeout: 15_000 });
+    await assertZeroJumpLanding(turnZhFolded, replyZhFolded, "folded");
+  } finally {
+    await app.close();
+  }
+});
+
+test("streams a 30,000-character reply with a 500-row table smoothly and keeps literal [cite:...] in code intact", async () => {
+  test.setTimeout(120_000);
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    ownAi: join(bin, "claude"),
+    extraEnv: { INCARNAMIND_STREAM_REPLY_FILE: scenarioPath() },
+  });
+  await acceptPlainTextKeys(window);
+
+  try {
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1360, 860);
+    await setTheme(window, "light");
+    await setLanguage(window, "en");
+    await setupWorkspace(window);
+
+    const rowChunks: string[] = [];
+    for (let i = 1; i <= 500; i += 10) {
+      let batch = "";
+      for (let r = i; r < i + 10 && r <= 500; r++) {
+        batch += `| ${r} | Harborview ${r} | North Bay ${r} | Cold-room sensor log entry ${r} |\n`;
+      }
+      rowChunks.push(batch);
     }
 
-    const beforeLandZh = await replyZh.evaluate((el) => ({
-      replyTop: el.getBoundingClientRect().top,
-      pTop: el.querySelector("p")?.getBoundingClientRect().top ?? null,
-    }));
+    await setScenario({
+      query: "Harborview temperature excursions",
+      stages: [
+        {
+          chunks: [
+            "Harborview Coastal Depot logged 19 excursions {{H1}}. Literal `[cite:deadbeef]` stays visible.\n\n",
+            "```txt\nSample [cite:deadbeef] in fence\n```\n\n",
+            "| # | Depot | Region | Detail |\n| --- | --- | --- | --- |\n",
+            ...rowChunks.slice(0, 10),
+          ],
+          delayMs: 15,
+        },
+        {
+          waitStep: 1,
+          chunks: rowChunks.slice(10),
+          delayMs: 15,
+        },
+      ],
+      finishStep: 2,
+    });
+
+    await sendMessage(window, "Build the full 500-row excursion table.");
+    await openConversationView(window);
+
+    const turn = window.getByTestId("note-column-turn").last();
+    const reply = turn.getByTestId("note-column-reply");
+    await expect(reply.locator("tbody tr")).toHaveCount(101, { timeout: 20_000 });
+    await expect(reply).toHaveAttribute("data-streaming", "");
+    await expect(reply).toContainText("[cite:deadbeef]");
+    await expect(reply).toContainText("Sample [cite:deadbeef] in fence");
+
+    // Mark the first body row DOM element and install a rAF interval recorder while rows 101..500 stream in.
+    await reply.evaluate((el) => {
+      const rows = el.querySelectorAll("tbody tr");
+      const first = rows[1];
+      if (first) first.setAttribute("data-preserved-row", "yes");
+      const intervals: number[] = [];
+      let last = performance.now();
+      let active = true;
+      const tick = (now: number) => {
+        if (!active) return;
+        intervals.push(now - last);
+        last = now;
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+      (window as unknown as Record<string, unknown>).__streamFrames = {
+        stop: () => {
+          active = false;
+          return intervals;
+        },
+      };
+    });
+
+    await stepTo(1);
+    await expect(reply.locator("tbody tr")).toHaveCount(501, { timeout: 30_000 });
+
+    const stats = await reply.evaluate((el) => {
+      const api = (window as unknown as { __streamFrames?: { stop: () => number[] } })
+        .__streamFrames;
+      const intervals = (api?.stop() ?? []).filter((n) => n > 0);
+      intervals.sort((a, b) => a - b);
+      const p95 =
+        intervals[Math.min(intervals.length - 1, Math.floor(intervals.length * 0.95))] ?? 0;
+      const firstRowStillSame = el
+        .querySelectorAll("tbody tr")[1]
+        ?.getAttribute("data-preserved-row");
+      const textLen = (el.textContent ?? "").length;
+      return {
+        count: intervals.length,
+        p95,
+        max: intervals.at(-1) ?? 0,
+        firstRowStillSame,
+        textLen,
+      };
+    });
+
+    expect(stats.count).toBeGreaterThan(0);
+    // Allow software-rendered Linux CI runners headroom (~4–5 frames) while still catching full-doc rebuilds (>200 ms).
+    expect(stats.p95).toBeLessThan(100);
+    expect(stats.firstRowStillSame).toBe("yes");
+    expect(stats.textLen).toBeGreaterThan(25_000);
 
     await stepTo(2);
-    await expect(turnZh.getByTestId("note-column-copy")).toBeVisible({ timeout: 15_000 });
-    await expect(replyZh).not.toHaveAttribute("data-streaming", "");
+    await expect(turn.getByTestId("note-column-copy")).toBeVisible({ timeout: 15_000 });
+    await expect(reply).not.toHaveAttribute("data-streaming", "");
 
-    const afterLandZh = await replyZh.evaluate((el) => ({
-      replyTop: el.getBoundingClientRect().top,
-      pTop: el.querySelector("p")?.getBoundingClientRect().top ?? null,
-    }));
-
-    expect(Math.abs(afterLandZh.replyTop - beforeLandZh.replyTop)).toBeLessThanOrEqual(1);
-    if (beforeLandZh.pTop !== null && afterLandZh.pTop !== null) {
-      expect(Math.abs(afterLandZh.pTop - beforeLandZh.pTop)).toBeLessThanOrEqual(1);
-    }
+    const afterLandSame = await reply.evaluate((el) =>
+      el.querySelectorAll("tbody tr")[1]?.getAttribute("data-preserved-row"),
+    );
+    expect(afterLandSame).toBe("yes");
+    await expect(reply).toContainText("[cite:deadbeef]");
+    await expect(reply).toContainText("Sample [cite:deadbeef] in fence");
   } finally {
     await app.close();
   }

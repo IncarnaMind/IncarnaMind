@@ -90,6 +90,7 @@ import {
 import { createAgentCitations } from "./citations";
 import { clientDefinition, isNoteConversationClient, NOTE_CONVERSATION_CLIENTS } from "./clients";
 import { createHandOverTurns } from "./handedFiles";
+import { trimIncompleteCitationTail } from "./inlineCitations";
 import type { AgentChallengeSession, OpenedAgentConnection, ServedConnection } from "./mcp";
 import { createPassageCiteRegistry } from "./passageCites";
 import { createAgentRequests, type KeptRequest } from "./requests";
@@ -1932,7 +1933,8 @@ export function createAgents(options: AgentsOptions) {
       reply: string,
       mindId?: string,
     ): PersistedReplyCitations {
-      if (!reply.includes("[cite:") && !reply.includes("[:")) return { reply, citations: [] };
+      const safe = trimIncompleteCitationTail(reply, { landed: true });
+      if (!safe.includes("[cite:") && !safe.includes("[:")) return { reply: safe, citations: [] };
       const scoped = mindId !== undefined && accessDeps.exampleNotes().includes(mindId);
       let access = scoped
         ? createAgentAccess(hostedAccessDeps, pairingId, undefined, mindId)
@@ -1942,11 +1944,11 @@ export function createAgents(options: AgentsOptions) {
         replyCitations.set(pairingId, access);
       }
       try {
-        return access.persistReplyCitations(reply);
+        return access.persistReplyCitations(safe);
       } catch (error) {
         if (!(error instanceof AgentRefusedError)) throw error;
         if (!scoped) replyCitations.delete(pairingId);
-        return { reply, citations: [] };
+        return { reply: safe, citations: [] };
       }
     },
 
