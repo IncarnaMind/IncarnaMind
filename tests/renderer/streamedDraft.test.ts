@@ -231,6 +231,63 @@ describe("Streamed Note draft renderer (#4046)", () => {
     expect(maxRowMs).toBeLessThan(50);
   });
 
+  // protects=full-width pipe tables (｜) stream as real <table> rows with incomplete-row holdback and O(1) appends, matching the landed Markdown AST with zero jump (#4046); fails_when=full-width pipe rows render as plain paragraphs while streaming or lose holdback
+  it("streams full-width pipe (｜) tables row-by-row with holdback and matches landed HTML (#4046)", () => {
+    const dom = new IncrementalDraftDom({
+      doc: document,
+      mode: "apply",
+      wordLookKey: null,
+      draftId: "c1:fw-tbl",
+      partIndex: 0,
+    });
+    // Header line alone must stay held back (no flash of raw ｜ pipes).
+    dom.append("｜ 港口 ｜ 冬季航次 ｜ 准点率 ｜\n");
+    expect(dom.root.querySelector("table")).toBeNull();
+    expect(dom.root.textContent).toBe("");
+
+    // Delimiter line completes the table start -> <table> with 1 header row appears immediately.
+    dom.append("｜ --- ｜ ---: ｜ ---: ｜\n");
+    const table = dom.root.querySelector("table");
+    const tbody = dom.root.querySelector("tbody");
+    expect(table).not.toBeNull();
+    expect(tbody?.querySelectorAll("tr").length).toBe(1);
+
+    // Partial first body row (no trailing newline) is held back.
+    dom.append("｜ 北港 ｜");
+    expect(tbody?.querySelectorAll("tr").length).toBe(1);
+    expect(dom.root.textContent).not.toContain("北港");
+
+    // Completing the row appends <tr> in place on the same <tbody>.
+    dom.append(" 212,000 ｜ 96% ｜\n｜ 南港 ｜");
+    expect(dom.root.querySelector("table")).toBe(table);
+    expect(dom.root.querySelector("tbody")).toBe(tbody);
+    expect(tbody?.querySelectorAll("tr").length).toBe(2);
+    expect(dom.root.textContent).toContain("北港");
+    expect(dom.root.textContent).not.toContain("南港");
+
+    // Second row and following paragraph close the table cleanly.
+    dom.append(" 148,500 ｜ 94% ｜\n\n冬季航次保持稳定。\n");
+    expect(tbody?.querySelectorAll("tr").length).toBe(3);
+    expect(dom.root.lastElementChild?.tagName).toBe("P");
+    expect(dom.root.lastElementChild?.textContent).toBe("冬季航次保持稳定。");
+
+    // Borderless full-width pipe table directly after a paragraph also promotes cleanly.
+    const borderless = new IncrementalDraftDom({
+      doc: document,
+      mode: "apply",
+      wordLookKey: null,
+      draftId: "c1:fw-borderless",
+      partIndex: 0,
+    });
+    const borderlessMd = "摘要如下：\n指标 ｜ 数值\n--- ｜ ---\n一月 ｜ 100\n二月 ｜ 120\n";
+    for (const ch of borderlessMd) borderless.append(ch);
+    const landed = document.createElement("div");
+    for (const block of markdownToBlocks(borderlessMd)) {
+      landed.appendChild(renderNodeJson(block, document, null));
+    }
+    expect(borderless.root.innerHTML).toBe(landed.innerHTML);
+  });
+
   // protects=word-by-word tokens ending in spaces preserve spaces and keep a 100,000-character stream O(delta) well under 50 ms per chunk (#4046); fails_when=spaces drop between chunks or growing paragraphs re-parse O(N^2)
   it("preserves trailing spaces across chunks and streams 100,000 characters in O(delta) (Cases 2, 16)", () => {
     const dom = new IncrementalDraftDom({

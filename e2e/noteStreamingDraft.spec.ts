@@ -258,8 +258,29 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
     await expect(draft).toHaveAttribute("aria-hidden", "true");
     await expect(draft).toHaveAttribute("contenteditable", "false");
     expect(await draft.getAttribute("aria-live")).toBeNull();
-    // Unsettled ink is ink-meta in Light (#656b74 = rgb(101, 107, 116)).
+    // Unsettled ink is ink-meta in Light (#656b74 = rgb(101, 107, 116)) with zero decorative motion.
     await expect(draft.locator("p").first()).toHaveCSS("color", "rgb(101, 107, 116)");
+    const draftMotion = await draft.evaluate((el) => {
+      const rootStyle = getComputedStyle(el);
+      const p = el.querySelector("p");
+      const pStyle = p ? getComputedStyle(p) : null;
+      return {
+        rootAnim: rootStyle.animationName,
+        rootTrans: rootStyle.transitionDuration,
+        pAnim: pStyle?.animationName ?? "",
+        pTrans: pStyle?.transitionDuration ?? "",
+      };
+    });
+    expect(draftMotion).toEqual({
+      rootAnim: "none",
+      rootTrans: "0s",
+      pAnim: "none",
+      pTrans: "0s",
+    });
+    // Under prefers-reduced-motion: reduce, streamed text still appears and lands identically (#4046).
+    await window.emulateMedia({ reducedMotion: "reduce" });
+    await expect(draft).toContainText("North Harbor ferries carried 212,000 passengers");
+    await window.emulateMedia({ reducedMotion: "no-preference" });
     // Live line above input stays on "Writing the change".
     const pillText = window.locator(
       '[data-testid="tab-group"][data-focused] [data-testid="note-ask-pill-text"]',
@@ -342,6 +363,60 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
     await expect(frontMind(window).getByTestId("streamed-draft")).toHaveCount(0);
     await expect(frontMind(window).locator("tbody tr")).toHaveCount(5);
     await expect(frontMind(window)).toContainText("East Point");
+
+    // --- State 2b: Full-width pipe (｜) Chinese table streams as a real table row-by-row (#4046) ---
+    const fwTableId = await writeNote(
+      window,
+      "冬季港口航次表",
+      [{ text: "各港口冬季航次统计：" }],
+      { folderId },
+    );
+    await openNote(window, "Harbour study", fwTableId);
+
+    const fwHeader = "｜ 港口 ｜ 冬季航次 ｜ 准点率 ｜\n｜ --- ｜ --- ｜ --- ｜\n";
+    const fwRowsComplete = "｜ 北港 ｜ 212,000 ｜ 96% ｜\n｜ 南港 ｜ 148,500 ｜ 94% ｜\n";
+    const fwLastRow = "｜ 西码头 ｜ 93,200 ｜ 98% ｜";
+
+    await setScenario({
+      chunks: [
+        {
+          emit: '{"mindId":"{{MIND_ID}}","version":"{{VERSION}}","changes":[{"paragraph":"¶1+","text":"',
+        },
+        { emitJsonText: `${fwHeader}｜ 北港 ｜` },
+        { gate: 1 },
+        { emitJsonText: " 212,000 ｜ 96% ｜\n｜ 南港 ｜ 148,500 ｜ 94% ｜\n｜ 西码头 ｜" },
+        { gate: 2 },
+        { emitJsonText: " 93,200 ｜ 98% ｜" },
+        { emit: '"}]}' },
+      ],
+      changes: [{ paragraph: "¶1+", text: `${fwHeader}${fwRowsComplete}${fwLastRow}` }],
+      reply: "已添加冬季港口航次表。",
+    });
+
+    await sendAsk(window, "添加一份冬季港口航次表");
+    const fwDraft = frontMind(window).getByTestId("streamed-draft");
+    await expect(fwDraft.locator("table")).toBeVisible({ timeout: 20_000 });
+    await expect(fwDraft.locator("tbody tr")).toHaveCount(1);
+    await expect(fwDraft).not.toContainText("北港");
+
+    await stepTo(1);
+    await expect(fwDraft.locator("tbody tr")).toHaveCount(3);
+    await expect(fwDraft).toContainText("南港");
+    await expect(fwDraft).not.toContainText("西码头");
+    await shotAllVariants(app, window, "02b-fullwidth-table-arriving");
+
+    const fwBeforeTop = await fwDraft
+      .locator("table")
+      .evaluate((el) => el.getBoundingClientRect().top);
+    await stepTo(2);
+    await expect(pill).toHaveAttribute("data-state", "landed", { timeout: 20_000 });
+    await expect(frontMind(window).getByTestId("streamed-draft")).toHaveCount(0);
+    await expect(frontMind(window).locator("tbody tr")).toHaveCount(4);
+    await expect(frontMind(window)).toContainText("西码头");
+    const fwAfterTop = await frontMind(window)
+      .locator("table")
+      .evaluate((el) => el.getBoundingClientRect().top);
+    expect(Math.abs(fwAfterTop - fwBeforeTop)).toBeLessThanOrEqual(4);
 
     // --- State 3, State 3b & State 4: Paragraph rewrite (straight-in, replacing in place) + Landing ---
     const oldFirstParagraph =
@@ -578,6 +653,12 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
       await pointAndClick(window, targetTab);
       await expect(otherPane.getByTestId("streamed-draft")).toBeVisible();
     });
+    if (process.env.INCARNAMIND_SCREENSHOTS) {
+      await pointAndClick(
+        window,
+        leftGroup.locator('[role="tab"]', { hasText: "Harbour schedule review" }).first(),
+      );
+    }
 
     await stepTo(1);
     await expect(leftGroup.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
@@ -866,6 +947,11 @@ test("meets real-window <50 ms frame bar on 200-row table and 100K-char write + 
     const goToBtn0 = window.getByTestId("tab-group").nth(0).getByTestId("go-to-writing");
     await expect(goToBtn0).toBeVisible();
     await expect(goToBtn0).toHaveText("Go to writing");
+    const goToMotion = await goToBtn0.evaluate((el) => {
+      const s = getComputedStyle(el);
+      return { anim: s.animationName, trans: s.transitionDuration };
+    });
+    expect(goToMotion).toEqual({ anim: "none", trans: "0s" });
 
     // Check Simplified Chinese label too!
     await setLanguage(window, "zh-CN");
