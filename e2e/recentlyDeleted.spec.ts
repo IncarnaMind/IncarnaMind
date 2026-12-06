@@ -288,7 +288,7 @@ test("a Folder and its Documents, deleted, come back in the Folder when restored
     await expect(window.getByTestId("all-selection")).toContainText("2 selected");
     await window.keyboard.press("ControlOrMeta+Backspace");
     await expect(undoLine(window).getByTestId("undo-message")).toHaveText(
-      "Moved 2 items to Recently deleted",
+      "Moved 2 Documents to Recently deleted",
     );
     await fromFolderMenu(window, "folder.delete");
     await expect(undoLine(window).getByTestId("undo-message")).toHaveText(
@@ -512,7 +512,7 @@ test("deleted names stay readable beside metadata and actions in English and Chi
   for (const language of ["en", "zh-CN"] as const) {
     await read(window, (core, language) => core.updateSettings({ user: { language } }), language);
     await expect(window.getByTestId("deleted-heading")).toHaveText(
-      language === "en" ? "Recently deleted" : "回收站",
+      language === "en" ? `Recently deleted · ${names.length}` : `回收站 · ${names.length}`,
     );
     for (const width of [1280, 900, 1600]) {
       await setWindowSize(app, window, width, 660);

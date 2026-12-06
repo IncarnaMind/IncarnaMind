@@ -72,6 +72,7 @@ async function paperBesideMind({ model = true, name = "Rate cuts", width = 1440 
 }
 
 async function select(window: Page, layer: ReturnType<Page["locator"]>, words: string) {
+  await layer.scrollIntoViewIfNeeded();
   const all = words.split(" ");
   await slideSelect(window, layer, all.slice(0, 2).join(" "), {
     line: layer,

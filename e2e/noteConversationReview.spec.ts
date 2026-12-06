@@ -1,4 +1,4 @@
-import { chmod, realpath, writeFile } from "node:fs/promises";
+import { chmod, realpath, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
@@ -259,6 +259,8 @@ test("blank conversation B's sign-in failure never leaks into stored conversatio
 
     await stepTo(0);
     await nextMode("signed-out-gated");
+    const signedOutAt = new Date(Date.now() + 2000);
+    await utimes(join(bin, "claude"), signedOutAt, signedOutAt);
     await pointAndClick(running.window, input());
     await running.window.keyboard.type("First in B");
     await running.window.keyboard.press("Enter");

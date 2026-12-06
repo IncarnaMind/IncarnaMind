@@ -382,7 +382,7 @@ test("All's Made by AI shows one item per thing however many versions, updates l
     await pointAndClick(window, window.getByTestId("all-filter-button"));
     await pointAndClick(
       window,
-      window.locator('[data-testid="all-filter-kind"][data-value="canvas"]'),
+      window.locator('[data-testid="all-filter-kind"][data-value="page"]'),
     );
     await window.keyboard.press("Escape");
     await expect(rows).toHaveCount(2);
@@ -415,6 +415,7 @@ test("All's Made by AI shows one item per thing however many versions, updates l
     }
 
     // 16. Open conversation on Harbour brief in left column and read its reply cards.
+    await pointAndClick(window, window.locator('[data-testid="all-filter"][data-value="all"]'));
     await openFromAllByKey(window, `mind:${briefMindId}`);
     await expect(frontMind(window)).toHaveAttribute("data-mind-id", briefMindId);
     // Open the conversation panel and move it to the left column.

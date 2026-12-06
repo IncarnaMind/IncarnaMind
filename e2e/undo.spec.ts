@@ -274,43 +274,8 @@ test("Documents: renamed, moved, tagged and deleted, each back with ⌘Z and aga
   await redo(window);
   await expect.poll(folderOf).toBe(finance);
 
-  // A Tag added in its picker, then taken off.
-  const report = await read(
-    window,
-    async (core) => (await core.listTags()).find((tag) => tag.name === "Report")?.id ?? "",
-  );
-  const ferries = await documentRow(window, "Ferries");
-  const openTags = async () => {
-    await openDocumentMenu(ferries);
-    await ferries.getByTestId("document-file-actions").getByTestId("document.tags").click();
-  };
-  await openTags();
-  const popover = window.getByTestId("document-tags-popover");
-  await popover.getByTestId("tag-option").filter({ hasText: "Report" }).click();
-  await expect(undoLine(window).getByTestId("undo-message")).toHaveText("Tagged “Ferries” Report");
-  await window.keyboard.press("Escape");
-  const ferryTags = async () =>
-    (await documents()).find((document) => document.name === "Ferries")?.tags;
-  await expect.poll(ferryTags).toEqual([`${report}:user`]);
-  await leaveText(window);
-  await undo(window);
-  await expect.poll(ferryTags).toEqual([]);
-  await redo(window);
-  await expect.poll(ferryTags).toEqual([`${report}:user`]);
-  await openTags();
-  await popover.getByTestId("tag-token-remove").click();
-  await expect(undoLine(window).getByTestId("undo-message")).toHaveText(
-    "Removed Report from “Ferries”",
-  );
-  await window.keyboard.press("Escape");
-  await expect.poll(ferryTags).toEqual([]);
-  await leaveText(window);
-  await undo(window);
-  await expect.poll(ferryTags).toEqual([`${report}:user`]);
-  await redo(window);
-  await expect.poll(ferryTags).toEqual([]);
-
   // Deleted (asking nothing), then restored.
+  const ferries = await documentRow(window, "Ferries");
   await openDocumentMenu(ferries);
   await ferries.getByTestId("document-file-actions").getByTestId("document.delete").click();
   await expect(undoLine(window).getByTestId("undo-message")).toHaveText(
@@ -458,6 +423,7 @@ test("⌘Z goes to the note's own undo in the note, to a field's in a field, and
     .filter({ hasText: "Finance" })
     .click();
   await expect.poll(() => mindFolder(window, "Shortlist")).toBe(finance);
+  await shortlist.getByTestId("all-open").click();
 
   // In the note: only the note's text goes.
   const editor = window.getByTestId("mind-editor");

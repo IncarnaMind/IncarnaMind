@@ -626,11 +626,16 @@ test("a PDF zoom closes a selection's menu with its words", async () => {
 async function viewerWidth(window: Page, wanted: number): Promise<void> {
   await window.evaluate(async (width) => {
     const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    const layout = await bridge.getLayout("main");
     const groups = document.querySelector('[data-testid="tab-groups"]');
     if (!groups) throw new Error("No groups.");
     const room = groups.getBoundingClientRect().width - 1;
     if (room - width <= 0) throw new Error(`The viewer width ${width} leaves no room in ${room}.`);
-    await bridge.changeLayout("main", { type: "resize", widths: [room - width, width] });
+    const viewerAt = layout.groups.findLastIndex((group) =>
+      group.tabs.some((tab) => tab.item.kind === "document"),
+    );
+    const widths = viewerAt === 0 ? [width, room - width] : [room - width, width];
+    await bridge.changeLayout("main", { type: "resize", widths });
   }, wanted);
   await expect
     .poll(async () => (await window.getByTestId("viewer").last().boundingBox())?.width ?? 0)

@@ -7,6 +7,8 @@ import { useT } from "../../i18n";
 import { useRequests } from "../../requests";
 import { useSidebarMove } from "../../sidebarMoves";
 import { useAppStore } from "../../store";
+import { isMoveToKey } from "../../treeKeys";
+import { typesText } from "../../undo";
 import { useRename } from "../../useRename";
 import { InlineName } from "../InlineName";
 import { CloseLineIcon, FolderLineIcon, LockLineIcon } from "../icons";
@@ -55,8 +57,13 @@ export function AllFolderLine({ folder }: { folder: LibraryGroup }) {
     setFirst(false);
     return first ? nameNewFolder(folder.id, next) : renameFolder(folder.id, next);
   };
+  const openMoveTo = () =>
+    useSidebarMove
+      .getState()
+      .show(line.current?.querySelector<HTMLElement>("[data-object-menu]") ?? null, object);
   return (
     <>
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: ⇧⌘M moves this Folder from its line. */}
       <div
         ref={line}
         data-testid="all-folder-line"
@@ -65,6 +72,12 @@ export function AllFolderLine({ folder }: { folder: LibraryGroup }) {
         data-drop-target={drop.over ? "true" : undefined}
         {...objectMenu.rowProps}
         {...drop.props}
+        onKeyDown={(event) => {
+          objectMenu.rowProps.onKeyDown(event);
+          if (event.defaultPrevented || typesText(event.target) || !isMoveToKey(event)) return;
+          event.preventDefault();
+          openMoveTo();
+        }}
         className={`mb-3 flex h-8 items-center gap-2 rounded-sm text-ui text-ink ${drop.over ? dropIntoClass : ""}`}
       >
         <FolderLineIcon aria-hidden="true" className="shrink-0 text-ink-meta" />
@@ -103,13 +116,7 @@ export function AllFolderLine({ folder }: { folder: LibraryGroup }) {
           label={t("folder.more", { name: folder.name })}
           here={{
             "folder.rename": rename.start,
-            "folder.moveTo": () =>
-              useSidebarMove
-                .getState()
-                .show(
-                  line.current?.querySelector<HTMLElement>("[data-object-menu]") ?? null,
-                  object,
-                ),
+            "folder.moveTo": openMoveTo,
           }}
         />
         <button

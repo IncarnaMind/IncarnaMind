@@ -11,6 +11,7 @@ import {
   interceptOpenDialog,
   launchApp,
   linkedFolderRow,
+  openLinkedFolder,
   paletteFound,
   removeDataFolder,
   setLanguage,
@@ -149,6 +150,7 @@ test("a folder linked outside the one sheet is read where it is, where that shee
       const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       await core.addLinkedFolder(path);
     }, folder);
+    await openLinkedFolder(window, "Contracts");
     const row = linkedFolderRow(window, "Contracts");
     await expect(row).toBeVisible();
     await expect(row.getByTestId("all-folder-name")).toHaveText("Contracts · linked");

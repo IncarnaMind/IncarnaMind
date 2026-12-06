@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { allItem, fromFolderMenu, openAll, openFolderInAll } from "./all";
+import { allItem, allPage, fromFolderMenu, openAll, openFolderInAll } from "./all";
 import {
   addDocuments,
   coreOf,
@@ -57,7 +57,7 @@ async function renameTooLong(
 ): Promise<void> {
   await row.getByTestId("all-open").focus();
   await window.keyboard.press("F2");
-  await row.getByRole("textbox").fill(letter.repeat(length));
+  await allPage(window).getByTestId("all-rename").fill(letter.repeat(length));
   await window.keyboard.press("Enter");
 }
 
@@ -74,6 +74,8 @@ async function stubClipboard(window: Page): Promise<void> {
 /** Copy path on the Document in All, by its key, as a person would. */
 async function copyPath(window: Page): Promise<void> {
   await openAll(window);
+  const clear = allPage(window).getByTestId("all-folder-clear");
+  if (await clear.isVisible()) await clear.click();
   await allItem(window, "Tides").getByTestId("all-open").focus();
   await window.keyboard.press("ControlOrMeta+Alt+c");
 }

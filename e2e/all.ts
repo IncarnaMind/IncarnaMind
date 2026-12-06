@@ -50,6 +50,10 @@ export async function openFromAll(
 ): Promise<void> {
   await openAll(window);
   const item = allItem(window, name, exact).first();
+  const line = window.locator('[data-testid="all-folder-line"], [data-testid="all-linked-line"]');
+  if ((await item.count()) === 0 && (await line.isVisible())) {
+    await line.getByTestId("all-folder-clear").click();
+  }
   await expect(item).toBeVisible();
   await item.getByTestId("all-open").click();
 }
@@ -179,6 +183,35 @@ export async function openDocumentFromAll(window: Page, name: string | RegExp): 
   const item = documentInAll(window, name).first();
   await expect(item).toBeVisible();
   await item.getByTestId("all-open").click();
+}
+
+/** Opens a Document beside the active Note as a preview tab (for viewer-beside-Note tests). */
+export async function openDocumentBeside(window: Page, name: string | RegExp): Promise<void> {
+  const id = await window.evaluate(
+    async (wanted) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const docs = await bridge.listDocuments();
+      const match =
+        typeof wanted === "string"
+          ? docs.find((each) => `${each.name} ${each.title ?? ""}`.includes(wanted))
+          : docs.find((each) =>
+              new RegExp(wanted.source, wanted.flags).test(`${each.name} ${each.title ?? ""}`),
+            );
+      if (!match) throw new Error(`Document not found: ${JSON.stringify(wanted)}`);
+      return match.id;
+    },
+    typeof name === "string" ? name : { source: name.source, flags: name.flags },
+  );
+  await window.evaluate(async (documentId) => {
+    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    await bridge.changeLayout("main", {
+      type: "open",
+      item: { kind: "document", documentId },
+      preview: true,
+      where: { in: "beside" },
+      focus: true,
+    });
+  }, id);
 }
 
 /** Opens the check of a file the AI handed in, from its Check chip on the file's item in All. */

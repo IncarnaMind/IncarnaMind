@@ -40,9 +40,15 @@ test("switching tabs back and forth", async () => {
   for (const title of ["Harbour log", "Cargo", "Weather"]) {
     await mindWrittenBefore(window, title, LONG);
   }
-  await openMind(window, "Harbour log");
-  await openMind(window, "Cargo");
   await openMind(window, "Weather");
+  await openMind(window, "Cargo");
+  await openMind(window, "Harbour log");
+  for (const id of ["home-tab", "library-tab"]) {
+    const tab = window.getByTestId(id);
+    if ((await tab.count()) > 0) await tab.getByTestId("tab-close").click();
+  }
+  await pointAndClick(window, tabNamed(window, "Weather"));
+  await expect(tabNamed(window, "Weather")).toHaveAttribute("aria-selected", "true");
 
   await feel.step("scroll the Mind", async () => {
     const editor = window.locator('[data-testid="mind-editor"]:visible');

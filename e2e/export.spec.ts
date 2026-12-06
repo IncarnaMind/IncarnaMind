@@ -631,22 +631,27 @@ test("an export saved into a Linked folder is IncarnaMind's file: its viewer say
   await expect(line).toBeVisible();
 
   // Its menu shows the choice both ways.
+  const openTidesTab = () => window.getByRole("tab").filter({ hasText: "Tides" }).last().click();
+  await openAll(window);
   const countItem = exported.getByTestId("document.countAsEvidence");
   const leaveOutItem = exported.getByTestId("document.leaveOutOfEvidence");
   await openDocumentMenu(exported);
   await expect(countItem).toHaveText("Count as evidence");
   await countItem.click();
+  await openTidesTab();
   await expect(line).toHaveCount(0);
+  await openAll(window);
   await openDocumentMenu(exported);
   await expect(leaveOutItem).toHaveText("Don’t count as evidence");
   await leaveOutItem.click();
-  await expect(line).toBeVisible();
   await expect(undo.getByTestId("undo-message")).toHaveText("“Tides” no longer counts as evidence");
   // The User's own file has no such choice.
   await openDocumentMenu(moon);
   await expect(moon.getByTestId("document.countAsEvidence")).toHaveCount(0);
   await expect(moon.getByTestId("document.leaveOutOfEvidence")).toHaveCount(0);
   await window.keyboard.press("Escape");
+  await openTidesTab();
+  await expect(line).toBeVisible();
 
   // In Chinese, at the narrowest window, the line wraps by word inside the viewer.
   await bridge(window).language("zh-CN");
@@ -671,6 +676,7 @@ test("an export saved into a Linked folder is IncarnaMind's file: its viewer say
   await expect(leaveOut).not.toBeChecked();
   await closeSettings(window);
   await expect(line).toHaveCount(0);
+  await openAll(window);
   await openDocumentMenu(exported);
   await expect(exported.getByTestId("document.countAsEvidence")).toHaveCount(0);
   await expect(exported.getByTestId("document.leaveOutOfEvidence")).toHaveCount(0);

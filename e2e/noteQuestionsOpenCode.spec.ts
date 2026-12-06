@@ -1,4 +1,4 @@
-import { chmod, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, readdir, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
@@ -288,6 +288,8 @@ test("on the User's own OpenCode: first-request consent in OpenCode's words; Den
     await fromConversationMenu(window, panel, "conversation-new");
     await fromConversationMenu(window, panel, "note-ask-fold");
     before = (await outcomesOf(window, mindId)).length;
+    const unaskedAt = new Date(Date.now() + 2000);
+    await utimes(join(bin, "opencode"), unaskedAt, unaskedAt);
     await send(window, "conv-unasked", "Count them unasked");
     await ended(window, mindId, before);
     before = (await outcomesOf(window, mindId)).length;
@@ -319,6 +321,8 @@ test("on the User's own OpenCode: first-request consent in OpenCode's words; Den
     await expect(ocRow).not.toContainText("Claude Code");
 
     // Return to the Note in zh-CN: verify Chinese asks-nothing banner and Chinese card answers/steering.
+    await window.keyboard.press("Escape");
+    await expect(window.getByTestId("settings")).toBeHidden();
     await openFromAllByKey(window, `mind:${mindId}`);
     await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
     await expect(group(window).getByTestId("note-ask-panel").getByTestId("own-mode")).toHaveText(

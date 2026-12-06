@@ -288,10 +288,9 @@ test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document,
   const mindActions = mind.menu;
   await menuCommands(mindActions);
   await screenshot(window, "menu-mind");
-  // More ›: the rest, in its own order. Tidy Chinese text is there only for Chinese text; tabs and
-  // outline are offered for every Note the User can edit (#3414).
+  // More ›: the rest, in its own order. Tidy Chinese text is there only for Chinese text, and
+  // outline is offered while the Note's editor is in front (not while All is).
   expect(await menuCommands(await openMoreMenu(window, mindActions))).toEqual([
-    "mind.outline",
     "mind.checkContradictions",
     "mind.useAsSource",
     "skill.fromMind",
@@ -323,9 +322,8 @@ test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document,
     "document.moveTo",
     "folder.newWith",
     "—",
-    "document.tags",
-    "—",
     "document.rename",
+    "document.citeAs",
     "—",
     "document.exportAnnotations",
     "document.openExternally",
@@ -347,7 +345,7 @@ test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document,
     folder,
     folder.getByTestId("all-folder-name"),
     folder.getByTestId("folder-menu"),
-    window.getByTestId("folder-actions"),
+    folder.getByTestId("folder-actions"),
   );
   expect(folderMenu).toEqual([
     "folder.open",
@@ -378,7 +376,7 @@ test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document,
     linked,
     linked.getByTestId("all-folder-name"),
     linked.getByTestId("folder-menu"),
-    window.getByTestId("folder-actions"),
+    linked.getByTestId("folder-actions"),
   );
   expect(linkedMenu).toEqual([
     "folder.open",
@@ -416,7 +414,7 @@ test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document,
     own,
     own.getByTestId("all-folder-name"),
     own.getByTestId("linked-folder-menu"),
-    window.getByTestId("linked-folder-actions"),
+    own.getByTestId("linked-folder-actions"),
   );
   expect(ownMenu).toEqual([
     "linkedFolder.fileAsFolder",
@@ -432,7 +430,8 @@ test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document,
 
   // A tab: its own actions, then Close and Close other tabs last. The keyboard opens the same menu
   // as the right-click, its ⋯ being out of sight in the tab.
-  const tab = window.getByRole("tab", { selected: true }).first();
+  const tab = window.getByTestId("mind-tab").last();
+  await tab.click();
   await rightClick(window, tab);
   const tabMenu = tab.getByTestId("tab-actions");
   const byRightClick = await menuCommands(tabMenu);
@@ -595,7 +594,6 @@ test("each item shows its shortcut as the system writes it, and the labels are i
   // More ›, in Chinese: the rest, inside the window, each item on one line.
   const more = await openMoreMenu(window, menu);
   await expect(more.getByRole("menuitem")).toHaveText([
-    /^显示标签页和目录(⌥⌘L|Ctrl\+Alt\+L)$/,
     "核对矛盾",
     "作为来源使用",
     "做成技能",
@@ -773,23 +771,14 @@ test("at the default window height and the smallest, the context-menu key opens 
   await app.close();
 });
 
-test("a Document's Tags… and a Folder's Edit description start the flows the app already has", async () => {
+test("a Folder's Edit description starts the flow the app already has", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
   await (await coreOf(window)).evaluate(async (core) => {
     await core.createLibraryGroup({ name: "Finance", description: "Invoices" });
-    const tag = await core.createTag({ name: "Tides" });
-    const [first] = await core.listDocuments();
-    if (first) await core.addDocumentTag(first.id, tag.id);
   });
-
-  const document = await documentInAll(window);
-  await rightClick(window, document.hit);
-  await document.menu.getByTestId("document.tags").click();
-  await expect(window.getByTestId("document-tags-popover")).toBeVisible();
-  await window.keyboard.press("Escape");
 
   const folder = await openFolderInAll(window, "Finance");
   await rightClick(window, folder.getByTestId("all-folder-name"));
@@ -852,7 +841,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await nameMind(window, "Harbour survey");
     await window.getByTestId("mind-editor").click();
     await window.keyboard.type("Spring tides come twice a month.");
-    const tab = window.getByRole("tab", { selected: true }).first();
+    const tab = window.getByTestId("mind-tab").filter({ hasText: "Harbour survey" }).first();
     const exportLabel = language === "en" ? "Export…" : "导出…";
 
     const surfaces: readonly [string, () => Promise<Locator>][] = [
@@ -871,7 +860,13 @@ for (const language of ["en", "zh-CN"] as const) {
           return tab.getByTestId("tab-actions");
         },
       ],
-      ["page", () => openPageMenu(window)],
+      [
+        "page",
+        async () => {
+          await tab.click();
+          return openPageMenu(window);
+        },
+      ],
     ];
     for (const [name, open] of surfaces) {
       const menu = await open();

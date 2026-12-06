@@ -99,7 +99,9 @@ export const homeNextHandle: Handle<{ label: string; busy: boolean; run(): Promi
   current: null,
 };
 
-export const sidebarHandle: Handle<{ hidden: boolean; toggle(): void }> = { current: null };
+export const sidebarHandle: Handle<{ hidden: boolean; toggle(): void; show(): void }> = {
+  current: null,
+};
 
 /** From ⌘K, the Mind last written in; from the keys, only while its text has the focus. */
 export function noteToWrite(ctx: CommandContext): Editor | null {

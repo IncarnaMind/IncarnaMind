@@ -133,7 +133,8 @@ for (const language of ["en", "zh-CN"] as const) {
     await shot(window, `day-one-${language}-900`);
 
     await setWindowSize(app, window, 1600, 1000);
-    await expect(documentsInAll(window)).toHaveCount(PDFS.length);
+    // The three added Documents plus the example's two.
+    await expect(documentsInAll(window)).toHaveCount(PDFS.length + 2);
     await shot(window, `day-one-${language}-1600`);
   });
 }
@@ -162,12 +163,14 @@ for (const language of ["en", "zh-CN"] as const) {
     const answer = await askInAssistant(window, "How do tides rise?");
     await answer.getByTestId("answer-write-note").click();
     await expect(answer.getByTestId("answer-added-undo")).toBeVisible();
-    const noteTitle = "Your Documents answer this";
+    const noteTitle = "How do tides rise";
 
-    // Under Documents, All shows the one Document and no Note; under All, the Note and the example.
+    // Under Documents, All shows the Documents (the added one plus the example's two) and no Note;
+    // under All, the Note and the example.
     await openAll(window);
     await window.locator('[data-testid="all-filter"][data-value="documents"]').click();
-    await expect(documentsInAll(window)).toHaveCount(1);
+    await expect(documentsInAll(window)).toHaveCount(3);
+    await expect(documentInAll(window, "Tides")).toHaveCount(1);
     await expect(allPage(window).locator('[data-kind="note"]')).toHaveCount(0);
     await window.locator('[data-testid="all-filter"][data-value="all"]').click();
     await expect(allItem(window, noteTitle)).toHaveCount(1);
@@ -183,7 +186,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await window.keyboard.type(noteTitle);
     await expect(
       window
-        .locator('[data-testid="palette-group"][data-group="notes"]')
+        .locator('[data-testid="palette-group"][data-group="minds"]')
         .getByTestId("palette-item")
         .filter({ hasText: noteTitle }),
     ).toBeVisible();
@@ -202,7 +205,7 @@ test("Undo takes the add on day one back", async () => {
   await setLanguage(window, "en");
   await addFiles(window, paths);
   await openAll(window);
-  await expect(documentsInAll(window)).toHaveCount(PDFS.length);
+  await expect(documentsInAll(window)).toHaveCount(PDFS.length + 2);
 
   await window.keyboard.press("ControlOrMeta+z");
   await expect.poll(() => countPdfs(window)).toBe(0);
@@ -232,7 +235,7 @@ test("a Linked folder of the User's own is its Folder only, never the example's,
   // Its Folder, made by linking, is the one Folder All filters by, never the example's (#3613).
   await openAll(window);
   await window.getByTestId("all-filter-button").click();
-  await expect(window.getByTestId("all-filter-folder")).toHaveText(["Contracts"]);
+  await expect(window.getByTestId("all-filter-folder")).toHaveText(["Contracts · linked"]);
   await window.keyboard.press("Escape");
   // A Linked folder's file is a Document of the User's own, in All (#2376).
   await expect(documentInAll(window, "Lease")).toHaveCount(1);

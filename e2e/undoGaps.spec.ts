@@ -82,6 +82,8 @@ const deletedMindIds = (window: Page) =>
 
 async function documentMenuCommand(window: Page, name: string, command: string): Promise<void> {
   await openAll(window);
+  const clearFilter = window.getByTestId("all-folder-clear");
+  if (await clearFilter.isVisible()) await clearFilter.click();
   const row = documentInAll(window, name);
   await row.hover();
   await pointAndClick(window, row.getByTestId("document-file-menu"));

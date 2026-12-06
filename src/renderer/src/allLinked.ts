@@ -1,9 +1,34 @@
 import { useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
-import type { LinkedFolder } from "../../core/api";
+import type { LibraryGroup, LinkedFolder } from "../../core/api";
+import { showAllOf } from "./allView";
 import { exampleLinkedIds, unboundLinkedFolders } from "./boundFolders";
+import { sidebarHandle } from "./commands/handles";
+import { core } from "./core";
 import { folderName } from "./linkedFolders";
 import { useAppStore } from "./store";
+
+/**
+ * Reveals a folder just linked: opens the sidebar, filters All to its Folder (or to the Linked
+ * folder itself when it is filed as none), and opens All (#763, #3613).
+ */
+export async function showJustLinked(linkedId: string): Promise<void> {
+  const isIt = (each: LinkedFolder) => each.id === linkedId;
+  // Asked as the link lands, before the store has heard of it.
+  const linked =
+    useAppStore.getState().linkedFolders.find(isIt) ?? (await core.listLinkedFolders()).find(isIt);
+  if (linked) {
+    const isBound = (each: LibraryGroup) => each.boundFolderId === linked.folderId;
+    // The core has its Folder before the store does.
+    const bound =
+      useAppStore.getState().library?.groups.find(isBound) ??
+      (await core.getLibrary()).groups.find(isBound);
+    showAllOf(bound?.id ?? linked.id);
+  }
+  if (sidebarHandle.current) sidebarHandle.current.show();
+  else void useAppStore.getState().setSidebar({ hidden: false });
+  useAppStore.getState().openLibrary();
+}
 
 /** A Linked folder the User filed as no Folder, named as its folder on disk is. */
 export interface UnboundLinked {

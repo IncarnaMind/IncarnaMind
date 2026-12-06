@@ -8,6 +8,7 @@ import {
   expectDocumentFileStatus,
   expectDocumentStatus,
   expectNoDocument,
+  openDocumentBeside,
   openDocumentFromAll,
 } from "./all";
 import {
@@ -287,7 +288,7 @@ test("in a narrow viewer with the outline open, Fit width fits the page in the w
   const viewer = window.getByTestId("viewer");
 
   // A PDF: zoomed, then fitted again with the outline beside it.
-  await openDocumentFromAll(window, "Guide");
+  await openDocumentBeside(window, "Guide");
   await setViewerWidth(window, 420);
   const page1 = viewer.locator('[data-page-number="1"]');
   await expect(page1).toHaveAttribute("data-drawn", "true");
@@ -309,7 +310,7 @@ test("in a narrow viewer with the outline open, Fit width fits the page in the w
     await window.getByTestId("sidebar-toggle").click();
     await motionSettled(window);
   }
-  await openDocumentFromAll(window, "Coastal Flood Risk Review");
+  await openDocumentBeside(window, "Coastal Flood Risk Review");
   const docx = viewer.getByTestId("viewer-docx");
   await expect(docx).toHaveAttribute("data-rendered", "yes");
   await viewer.getByTestId("outline-button").click();
@@ -449,7 +450,7 @@ test("a pinch zooms a PDF smoothly around the pointer; the wheel with Ctrl held 
   await dismissChatSetup(window);
   await window.getByTestId("new-tab").click();
   await addDocuments(window, [long]);
-  await openDocumentFromAll(window, /./);
+  await openDocumentBeside(window, /./);
   await setViewerWidth(window, 420);
   const viewer = window.getByTestId("viewer");
   const scroller = window.getByTestId("pdf-scroller");
@@ -872,7 +873,7 @@ test("a Document's tab has one 36px toolbar under its group's strip, holding eve
   await useLocalChatModel(window);
   await addDocuments(window, [guide]);
   await newMind(window);
-  await openDocumentFromAll(window, /./);
+  await openDocumentBeside(window, /./);
   const viewer = window.getByTestId("viewer");
   await expect(viewer.locator('[data-page-number="1"]')).toHaveAttribute("data-drawn", "true");
   // Wide enough for every control: the give-way order at narrower widths is its own test.
@@ -974,7 +975,7 @@ test("the toolbar gives way in the design's order, and a folded Tags action stay
     }
   });
   await newMind(window);
-  await openDocumentFromAll(window, /./);
+  await openDocumentBeside(window, /./);
   const viewer = window.getByTestId("viewer");
   const header = viewer.getByTestId("viewer-header");
   const tagsButton = header.getByTestId("document-tags-menu");
@@ -1153,7 +1154,7 @@ test("with a 120-character name and three Tags, a Document tab's toolbar gives t
       await setWindowSize(app, window, width, 800);
       await expect.poll(() => window.evaluate(() => globalThis.innerWidth)).toBe(width);
       // A window under 1,100px shows the Document over the Mind: it is opened from All.
-      if (!(await header.isVisible())) await openDocumentFromAll(window, /./);
+      if (!(await header.isVisible())) await openDocumentBeside(window, /./);
       await expect(header).toBeVisible();
       const where = `${language} at ${width}px`;
 
@@ -1223,7 +1224,7 @@ test("a PDF's busier toolbar, with a 120-character name and three Tags, overlaps
     for (const width of [900, 1280, 1920]) {
       await setWindowSize(app, window, width, 800);
       await expect.poll(() => window.evaluate(() => globalThis.innerWidth)).toBe(width);
-      if (!(await header.isVisible())) await openDocumentFromAll(window, /./);
+      if (!(await header.isVisible())) await openDocumentBeside(window, /./);
       await expect(header).toBeVisible();
       await expectToolbarClear(header, `${language} at ${width}px`);
     }

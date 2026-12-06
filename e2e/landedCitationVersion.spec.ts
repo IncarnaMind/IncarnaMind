@@ -174,6 +174,8 @@ async function noteWithChangedSource(
   await connectLocalChatModel(window);
   await setLanguage(window, language);
   await linkFolderFromSidebar(app, window, files.library);
+  const allTab = window.getByTestId("library-tab");
+  if ((await allTab.count()) > 0) await allTab.getByTestId("tab-close").click();
   await expectReadyDocuments(window, 1);
   await newMind(window);
   const editor = window.getByTestId("mind-editor");
@@ -428,7 +430,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(chip).not.toHaveAttribute("data-recheck", "true");
       // No rewrite was asked: the text is as it was, and the line that stays is the switch's own.
       expect(await editor.textContent()).toBe(before);
-      await expect(window.getByTestId("undo-line")).toContainText(words.updated);
+      await expect(window.getByTestId("undo-message")).toContainText(words.updated);
     } finally {
       await app.close();
     }
@@ -495,12 +497,12 @@ for (const language of ["en", "zh-CN"] as const) {
       const chip = editor.getByTestId("citation-chip");
 
       body = page(NEW);
-      // Fetched again from its ⋯ in All, then back to the Note.
+      // Fetched again from its ⋯ in All, then close All to return to the Note.
       await openAll(window);
       const row = documentInAll(window, "Amendment");
       await openDocumentMenu(row);
       await pointAndClick(window, row.getByTestId("document.fetchAgain"));
-      await pointAndClick(window, window.getByTestId("mind-tab").first());
+      await window.getByTestId("library-tab").getByTestId("tab-close").click();
       await expect(chip).toHaveAttribute("data-recheck", "true");
 
       const card = await showCitationCard(window, chip);
@@ -574,7 +576,11 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(editor).toBeVisible();
       await expect(viewer).toBeVisible();
       const [note, source] = await Promise.all([editor.boundingBox(), viewer.boundingBox()]);
-      expect(note && source && note.x + note.width <= source.x + 1).toBe(true);
+      expect(
+        note &&
+          source &&
+          (note.x + note.width <= source.x + 1 || source.x + source.width <= note.x + 1),
+      ).toBe(true);
       await expect(editor).toContainText("forty-five (45)");
       await expect(editor.getByTestId("citation-chip")).toHaveCount(1);
     } finally {

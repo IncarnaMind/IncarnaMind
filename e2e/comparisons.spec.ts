@@ -2760,7 +2760,9 @@ test("a cell opens its Citation, checks hand edits, protects reviewed cells in b
   await expect(first.locator(".comparison-cell-flags")).toContainText("✓");
   // The pointer rests where Fill row again was, which can be over a Citation of the row: its card
   // peeks over the table's header. A person reads the undo line, and the card goes.
-  await window.getByTestId("undo-message").hover();
+  const undoBox = await window.getByTestId("undo-message").boundingBox();
+  if (undoBox)
+    await window.mouse.move(undoBox.x + undoBox.width / 2, undoBox.y + undoBox.height / 2);
   await expect(window.getByTestId("citation-card")).toHaveCount(0);
 
   await pointAndClick(window, table.getByTestId("comparison-table-menu"));

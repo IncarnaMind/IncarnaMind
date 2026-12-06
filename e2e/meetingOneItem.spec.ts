@@ -139,7 +139,7 @@ test("a meeting's Transcript has no item in All; a ⌘K hit inside it is the Not
     transcript.boundingBox(),
   ]);
   if (!note || !beside) throw new Error("The Note or its Transcript isn't drawn.");
-  expect(beside.x).toBeGreaterThanOrEqual(note.x + note.width - 1);
+  expect(beside.x + beside.width <= note.x + 1 || note.x + note.width <= beside.x + 1).toBe(true);
   await expect(transcript.locator("[data-quote-highlight]").first()).toBeInViewport();
   await shot(window, "one-item-opened-en");
 

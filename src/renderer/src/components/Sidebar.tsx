@@ -56,7 +56,7 @@ export function Sidebar({ width, onOpenSettings }: { width: number; onOpenSettin
         onKeyDown={(event) => {
           if (!event.defaultPrevented) moveThroughRows(event);
         }}
-        className="flex min-h-0 flex-1 flex-col px-2 pt-2"
+        className="thin-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pt-2"
       >
         <SidebarHome />
         <SidebarSearch />

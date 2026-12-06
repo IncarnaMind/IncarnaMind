@@ -442,7 +442,8 @@ test("a Word file dropped on a Mind opens the import screen, which can add it as
   await expect(dialog.getByTestId("word-import-file")).toHaveText("Dropped memo.docx");
   await dialog.getByTestId("word-import-as-document").click();
   await expect(dialog).toBeHidden();
-  await expect(window.getByTestId("sidebar")).toContainText("Dropped memo");
+  await openAll(window);
+  await expect(documentInAll(window, "Dropped memo")).toHaveCount(1);
 });
 
 test("Export writes back into the Word file: the User's edits tracked under their name, or, untracked, what it can't keep said first", async () => {

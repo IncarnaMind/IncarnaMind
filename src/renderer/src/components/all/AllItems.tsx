@@ -61,10 +61,10 @@ export function AllItems({
   };
   const onKeyDown = useAllKeys(shown, columns, scroller, reveal);
 
-  const drawn = shown.slice(view.from * columns, view.to * columns);
   const total = Math.ceil(count / columns);
-  const above = view.from * lineHeight;
-  const below = Math.max(0, (total - view.to) * lineHeight);
+  const gridHeight = total === 0 ? 0 : total * CARD_HEIGHT + (total - 1) * GRID_GAP;
+  const rows = Array.from({ length: Math.max(0, view.to - view.from) }, (_, i) => view.from + i);
+  const drawn = shown.slice(view.from * columns, view.to * columns);
   const props = (item: AllItem) => ({
     item,
     check: checkWords(item, readings, t),
@@ -83,24 +83,32 @@ export function AllItems({
     >
       {grid ? (
         // biome-ignore lint/a11y/useSemanticElements: a grid of cards that selects as a list does, not a table.
-        <div role="grid" aria-multiselectable="true" aria-label={t("all.title")}>
-          <div style={{ height: above }} />
-          {/* biome-ignore lint/a11y/useSemanticElements: the cards' line of a grid that selects as a list does. */}
-          {/* biome-ignore lint/a11y/useFocusableInteractive: each card's name takes the focus. */}
-          <div
-            role="row"
-            className="grid"
-            style={{
-              gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
-              gridAutoRows: CARD_HEIGHT,
-              gap: GRID_GAP,
-            }}
-          >
-            {drawn.map((item) => (
-              <AllCard key={item.key} {...props(item)} />
-            ))}
-          </div>
-          <div style={{ height: below }} />
+        <div
+          role="grid"
+          aria-multiselectable="true"
+          aria-label={t("all.title")}
+          className="relative"
+          style={{ height: gridHeight }}
+        >
+          {rows.map((rowIndex) => (
+            // biome-ignore lint/a11y/useSemanticElements: a line of cards in a grid that selects as a list does.
+            // biome-ignore lint/a11y/useFocusableInteractive: each card's name takes the focus.
+            <div
+              key={rowIndex}
+              role="row"
+              className="absolute inset-x-0 grid"
+              style={{
+                top: rowIndex * lineHeight,
+                gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
+                height: CARD_HEIGHT,
+                gap: GRID_GAP,
+              }}
+            >
+              {shown.slice(rowIndex * columns, (rowIndex + 1) * columns).map((item) => (
+                <AllCard key={item.key} {...props(item)} />
+              ))}
+            </div>
+          ))}
         </div>
       ) : (
         // biome-ignore lint/a11y/useSemanticElements: rows of a list that selects as the sidebar does, not a table.
@@ -116,11 +124,17 @@ export function AllItems({
             <span className="text-right">{t("all.column.opened")}</span>
             <span />
           </div>
-          <div style={{ height: above }} />
-          {drawn.map((item) => (
-            <AllRow key={item.key} {...props(item)} folder={placeWords(item, groups, disk, t)} />
-          ))}
-          <div style={{ height: below }} />
+          <div className="relative" style={{ height: total * ROW_HEIGHT }}>
+            {drawn.map((item, offset) => (
+              <div
+                key={item.key}
+                className="absolute inset-x-0"
+                style={{ top: (view.from + offset) * ROW_HEIGHT }}
+              >
+                <AllRow {...props(item)} folder={placeWords(item, groups, disk, t)} />
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>

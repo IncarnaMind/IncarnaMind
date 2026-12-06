@@ -1134,6 +1134,11 @@ export async function newMind(
   const before = await (await coreOf(window)).evaluate(async (core) =>
     (await core.listMinds()).map((mind) => mind.id),
   );
+  const hidden = window.locator('[data-testid="sidebar-panel"][data-hidden="true"]');
+  if ((await hidden.count()) > 0) {
+    await window.getByTestId("sidebar-toggle").click();
+    await expect(hidden).toHaveCount(0);
+  }
   await window.getByTestId("plus-menu").click();
   await window.getByTestId("plus-new-mind").click();
   await motionSettled(window);
@@ -2022,6 +2027,11 @@ export async function splitFromTabMenu(window: Page): Promise<void> {
 
 /** "Import a Word file…" from the "+" menu; the test answers the system's open dialog first. */
 export async function importWordFromMenu(window: Page): Promise<Locator> {
+  const hidden = window.locator('[data-testid="sidebar-panel"][data-hidden="true"]');
+  if ((await hidden.count()) > 0) {
+    await window.getByTestId("sidebar-toggle").click();
+    await expect(hidden).toHaveCount(0);
+  }
   await window.getByTestId("plus-menu").click();
   await window.getByTestId("plus-more").click();
   await window.getByTestId("plus-import-word").click();
@@ -2221,6 +2231,11 @@ export async function previewLink(
   await interceptOpenDialog(app, path);
   if (button) await button.click();
   else {
+    const hidden = window.locator('[data-testid="sidebar-panel"][data-hidden="true"]');
+    if ((await hidden.count()) > 0) {
+      await window.getByTestId("sidebar-toggle").click();
+      await expect(hidden).toHaveCount(0);
+    }
     await window.getByTestId("plus-menu").click();
     await window.getByTestId("plus-add-documents").click();
   }
@@ -2277,15 +2292,32 @@ export async function setGroupBeside(window: Page, open: boolean): Promise<void>
     const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
     const layout = await bridge.getLayout("main");
     if (show && layout.groups.length === 1) {
+      const [only] = layout.groups;
+      const hasLibrary = only?.tabs.some((tab) => tab.item.kind === "library") ?? false;
+      const hasHome = only?.tabs.some((tab) => tab.item.kind === "home") ?? false;
+      const item = !hasLibrary
+        ? ({ kind: "library" } as const)
+        : !hasHome
+          ? ({ kind: "home" } as const)
+          : ({ kind: "library" } as const);
+      if (hasLibrary && hasHome && only) {
+        const existing = only.tabs.find((tab) => tab.item.kind === "library");
+        if (existing) await bridge.changeLayout("main", { type: "close", tabId: existing.id });
+      }
       await bridge.changeLayout("main", {
         type: "open",
-        item: { kind: "library" },
+        item,
         where: { in: "side" },
         focus: false,
       });
     } else if (!show) {
-      for (const group of layout.groups.slice(1)) {
-        await bridge.changeLayout("main", { type: "closeGroup", groupId: group.id });
+      const keep =
+        layout.groups.find((group) => group.tabs.some((tab) => tab.item.kind === "mind")) ??
+        layout.groups[0];
+      for (const group of layout.groups) {
+        if (group.id !== keep?.id) {
+          await bridge.changeLayout("main", { type: "closeGroup", groupId: group.id });
+        }
       }
     }
   }, open);

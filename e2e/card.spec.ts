@@ -245,9 +245,9 @@ test("the + menu in the sidebar header offers New note, Add Documents…, New Fo
   await expect(more.getByRole("menuitem")).toHaveText([
     /Import a Word file…/,
     /Check someone else’s file…/,
-    /From starter Folders…/,
     /Add a web page…/,
     /Find sources…/,
+    /Import references…/,
   ]);
 
   // The arrow keys, Home and End move between the rows; → opens More, ← closes it; Esc closes the
@@ -329,9 +329,9 @@ test("the + menu and the shell speak Chinese too", async () => {
   await expect(window.getByRole("menu", { name: "更多" }).getByRole("menuitem")).toHaveText([
     /导入 Word 文件…/,
     /核对别人的文件…/,
-    /从预设文件夹新建…/,
     /添加网页…/,
     /查找资料…/,
+    /导入引用信息…/,
   ]);
   if (SCREENSHOTS) await window.screenshot({ path: join(SCREENSHOTS, "shell-zh-menu.png") });
   await window.keyboard.press("Escape");

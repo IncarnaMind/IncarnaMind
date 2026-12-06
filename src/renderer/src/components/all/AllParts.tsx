@@ -2,7 +2,7 @@ import type { AllItem, AllKind } from "../../allItems";
 import { useT } from "../../i18n";
 import { useMeetings } from "../../meetings";
 import { useAppStore } from "../../store";
-import { DocumentStatusLabel, NotCitedLabel } from "../DocumentLabels";
+import { DocumentStatusLabel, NotCitedLabel, YourNoteLabel } from "../DocumentLabels";
 import { ArtifactKindIcon, DocumentLineIcon, type IconProps, MicLineIcon } from "../icons";
 import type { CheckWords } from "./itemWords";
 
@@ -66,6 +66,7 @@ export function DocumentState({ item }: { item: AllItem }) {
   return (
     <>
       <NotCitedLabel item={document} />
+      <YourNoteLabel item={document} />
       <DocumentStatusLabel item={document} />
     </>
   );

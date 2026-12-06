@@ -612,7 +612,7 @@ test("while the words inside are still being searched for, the Ask row is not li
 /** What ⌘K lists for each kind in focus whatever else is in the registry: the rest is read from its ">" list. */
 const OFFERED = {
   mind: ["mind.moveTo", "mind.rename", "mind.exportMenu"],
-  document: ["document.moveTo", "document.tags", "document.rename"],
+  document: ["document.moveTo", "document.rename"],
   folder: ["folder.rename", "folder.moveTo"],
 } as const;
 

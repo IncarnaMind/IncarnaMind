@@ -330,7 +330,7 @@ test("A saved Meeting asks before speaker review and shares its per-line choices
       .getByRole("button", { name: "Keep current speaker" })
       .press("Enter");
     await expect(external.getByRole("listitem").nth(2)).toContainText("Current speaker kept");
-    await expect(window.getByTestId("undo-line")).toContainText("Speaker 2");
+    await expect(window.getByTestId("undo-message")).toContainText("Speaker 2");
     await window.keyboard.press("ControlOrMeta+z");
     const kept = () =>
       window.evaluate(async (id) => {

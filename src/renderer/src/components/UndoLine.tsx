@@ -1,6 +1,6 @@
 import { type ReactNode, type RefObject, useContext, useEffect, useRef } from "react";
 import { shortcutLabel } from "../commands/keymap";
-import { useDismissOnEscape } from "../escapeDismiss";
+import { registerDismissable, useDismissOnEscape } from "../escapeDismiss";
 import { useT } from "../i18n";
 import { type Said, saidInLine } from "../lineNames";
 import { useBreathing, useFade } from "../motion";
@@ -25,6 +25,15 @@ const actionClass =
  * its line. Read out politely. With the sidebar out of sight the line is the
  * pill instead (`UndoPill`).
  */
+/** Keeps the foot undo line's place in Esc order across sidebar show/hide (UndoLine ↔ UndoPill). */
+export function useUndoEscape(): void {
+  const id = useUndo((state) => (lineShownAt(state) === null ? (state.line?.id ?? null) : null));
+  useEffect(
+    () => (id !== null ? registerDismissable(() => useUndo.getState().dismiss()) : undefined),
+    [id],
+  );
+}
+
 export function UndoLine() {
   const line = useUndo((state) => (lineShownAt(state) === null ? state.line : null));
   const sidebar = useContext(SidebarControlContext);
@@ -50,7 +59,7 @@ export function UndoLineAt({ place, className }: { place: string; className?: st
       data-undo-place={place}
       className={className}
     >
-      {line && <UndoLineBody key={line.id} line={line} />}
+      {line && <UndoLineBody key={line.id} line={line} dismissOnEscape />}
     </div>
   );
 }
@@ -62,11 +71,13 @@ export function UndoLineBody({
   inPill = false,
   held = false,
   fade = true,
+  dismissOnEscape = false,
 }: {
   line: UndoLineState;
   inPill?: boolean;
   held?: boolean;
   fade?: boolean;
+  dismissOnEscape?: boolean;
 }) {
   const t = useT();
   const shown = useRef<HTMLDivElement>(null);
@@ -75,7 +86,7 @@ export function UndoLineBody({
   useBreathing(working, Boolean(line.note && line.busy));
 
   useGoesBy(line.change || line.told || (line.note && !line.busy) ? line.id : null, held);
-  useDismissOnEscape(true, () => useUndo.getState().dismiss());
+  useDismissOnEscape(dismissOnEscape, () => useUndo.getState().dismiss());
 
   if (line.told) {
     const said = saidInLine(t, line.told.says);

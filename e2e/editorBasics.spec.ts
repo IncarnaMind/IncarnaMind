@@ -225,6 +225,8 @@ test('"/" finds the new items by their Chinese names, their pinyin and their ini
   await window.keyboard.press("Enter");
   await window.keyboard.type("/bg");
   await window.keyboard.press("Enter");
+  await expect(window.getByTestId("table-grid-picker")).toBeVisible();
+  await window.keyboard.press("Enter");
   await expect(editor.locator("table")).toHaveCount(1);
 });
 

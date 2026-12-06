@@ -146,6 +146,11 @@ for (const [language, width] of [
 
     // Two files it can't take: the next step each, and where each is.
     await window.getByTestId("add-documents-input").setInputFiles([old, pages]);
+    const hidden = window.locator('[data-testid="sidebar-panel"][data-hidden="true"]');
+    if ((await hidden.count()) > 0) {
+      await window.getByTestId("sidebar-toggle").click();
+      await expect(hidden).toHaveCount(0);
+    }
     const skipped = window.getByTestId("sidebar").getByTestId("skipped-files");
     await expect(skipped).toContainText(language === "en" ? "Skipped 2 files" : "已跳过 2 个文件");
     await skipped.getByTestId("skipped-files-show").click();

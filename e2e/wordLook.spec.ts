@@ -108,6 +108,7 @@ test("a contract imported from Word shows the file's look, and Look › Plain Mi
   }
 
   await setLanguage(window, "zh-CN");
+  await window.getByTestId("mind-tab").first().click();
   const chinese = await openPageMenu(window);
   await expect(chinese).toContainText("外观");
   await expect(chinese.getByTestId("look-word")).toHaveText("Word 文件原样");
@@ -171,6 +172,7 @@ test("a font this computer lacks is drawn with the nearest of its kind, and the 
   await expect(panel).toBeHidden();
 
   await setLanguage(window, "zh-CN");
+  await window.getByTestId("mind-tab").first().click();
   const chinese = await openPageMenu(window);
   await expect(chinese.getByTestId("look-fonts")).toContainText(
     "1 种字体未安装，已用最接近的字体显示",

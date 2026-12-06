@@ -308,8 +308,9 @@ test("tabs split off and move by dragging with the mouse, by the tab's menu and 
   await screenshot(window, "groups-three");
 
   // With three groups, a group's edge moves rather than splits, and says so. Delta's strip rests
-  // on the tab it shows, so Delta is shown from the sidebar first.
+  // on the tab it shows, so Delta is shown from All first, then All is closed so group 3 keeps its one tab.
   await openFromAll(window, "Delta", false);
+  await window.getByTestId("library-tab").getByTestId("tab-close").click();
   await expect(groupAt(window, 1).getByRole("tab", { selected: true })).toHaveText("Delta");
   const firstBody = await boxOf(first.locator("[data-group-body]"));
   await dragTabTo(

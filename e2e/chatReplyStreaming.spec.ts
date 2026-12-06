@@ -212,6 +212,12 @@ test("streams chat replies in English and Chinese with verified-only Citation ch
     await shot(window, "pr2-streaming-en-dark");
     await setTheme(window, "light");
 
+    // Collapse the live step list before comparing finalize position so the reply's own landing is measured.
+    const liveToggleEn = turnEn.getByTestId("note-column-live-toggle");
+    if ((await liveToggleEn.getAttribute("aria-expanded")) === "true") {
+      await pointAndClick(window, liveToggleEn);
+    }
+
     // Measure exact layout positions right before the turn ends.
     const beforeLandEn = await replyEn.evaluate((el) => {
       const box = el.getBoundingClientRect();
@@ -305,6 +311,11 @@ test("streams chat replies in English and Chinese with verified-only Citation ch
     await setTheme(window, "dark");
     await shot(window, "pr2-streaming-zh-dark");
     await setTheme(window, "light");
+
+    const liveToggleZh = turnZh.getByTestId("note-column-live-toggle");
+    if ((await liveToggleZh.getAttribute("aria-expanded")) === "true") {
+      await pointAndClick(window, liveToggleZh);
+    }
 
     const beforeLandZh = await replyZh.evaluate((el) => ({
       replyTop: el.getBoundingClientRect().top,
