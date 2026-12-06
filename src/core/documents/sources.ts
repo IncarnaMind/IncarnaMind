@@ -9,6 +9,16 @@
  *
  * SQL true of the Document whose `documents` row is `row` (a table name or an alias).
  */
+import type { Database } from "../storage";
+
 export const isSource = (row: string): string =>
   `(${row}.cited_by IS NULL AND NOT (${row}.not_cited = 1 AND EXISTS (
      SELECT 1 FROM agent_files f WHERE f.document_id = ${row}.id AND f.deleted_at IS NULL)))`;
+
+/** The ids of the live Documents that don't count as sources: a few, so a scope of thousands is filtered by them, not they by it (#3989). */
+export const nonSourceIds = (db: Database): string[] =>
+  db
+    .all<{ id: string }>(
+      `SELECT id FROM documents d WHERE d.deleted_at IS NULL AND NOT ${isSource("d")}`,
+    )
+    .map((row) => row.id);

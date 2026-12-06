@@ -40,6 +40,23 @@ export const messages = {
     "这些文档内容太多，无法整篇读取：请用 phrases 搜索，或一次少读几个文档。",
   "agents.read.passageUnknown":
     "该文档中没有段落“{passageId}”。去掉 passageId 即可从头读取该文档，或使用 search 或 read_passages 返回的 passageId。",
+  "agents.read.passageIdOrList":
+    "读取单个段落请传 passageId，读取多个段落请传 passageIds，不要同时传入。",
+  "agents.read.emptyPassageIds":
+    "passageIds 中至少要包含一个由 search 或 read_passages 返回的 passageId。",
+  "agents.read.passageIdsLeft.one":
+    "还有 1 个请求的段落未放下：请单独用它的 passageId 调用 read_passages。",
+  "agents.read.passageIdsLeft.other":
+    "还有 {count} 个请求的段落未放下：请用其余 passageIds 再次调用 read_passages。",
+  "agents.read.fromInvalid":
+    "“{from}”不是 read_passages 返回的 next 位置标识。要从头读取文档，请只传 documentId、不要传 from；要继续读取后续部分，请把上一次调用返回的 next 传入 from；要查找某个章节或字句，请使用 search。",
+  "agents.read.fromTooLong": "from 不能超过 {max} 个字符。",
+  "agents.read.missingTarget":
+    "请告诉 read_passages 要读取什么：传 documentId 读取整篇文档，传 passageId 或 passageIds 读取指定段落，传上一次调用返回的 next 作为 from 继续读取，或传 folderId、documentIds 搭配 part 分部读取。",
+  "agents.read.selectedPassages.one":
+    "已列出所选段落；用 documentId 调用 read_passages 可读取整篇文档。",
+  "agents.read.selectedPassages.other":
+    "已列出所选的 {count} 个段落；用 documentId 调用 read_passages 可读取整篇文档。",
   "agents.read.planGone":
     "这些文档的第 {part} 部分没有可用的 plan：未提供，或已不再保留。请不带 plan 重新读取第 1 部分，再用它给出的 plan 读取之后的每一部分。",
   "agents.read.reread":

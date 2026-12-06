@@ -111,6 +111,7 @@ import { keywordText } from "./keywords";
 import { createLibrary, type LibraryHooks } from "./library";
 import { joinCjkLineWraps, onlyCjkLineWrapChange } from "./lineWrap";
 import { notReadLineOfPages, notReadLineOfParts, withNoText } from "./notRead";
+import { createPassageIndex } from "./passageIndex";
 import { laidOut, type PageText } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
 import {
@@ -120,7 +121,7 @@ import {
   type KeywordsJob,
   METADATA_VERSION,
   MISNAMED_CURRENT_SINCE,
-  NAME_INDEX_CURRENT_SINCE,
+  OWN_INDEX_CURRENT_SINCE,
   PDF_PASSAGES_CURRENT_SINCE,
   PICTURES_CURRENT_SINCE,
   PROCESSING_VERSION,
@@ -168,7 +169,7 @@ import {
   searchDocumentsTool,
   topsOfEach,
 } from "./searchTool";
-import { isSource } from "./sources";
+import { isSource, nonSourceIds as nonSourceIdsOf } from "./sources";
 import { createTextCopies, type FillTurn } from "./textCopies";
 import { detectLanguage, languageList, type TextLanguage } from "./textLanguage";
 import { findUnreadDocuments } from "./unread";
@@ -1141,9 +1142,7 @@ export function createDocuments(options: DocumentsOptions) {
     isPaused: (id) => isPaused(id),
   });
 
-  /** Adds a Passage to the keyword index, under the `seq` it was stored with. */
-  const index = (seq: number, text: string) =>
-    db.run("INSERT INTO passages_fts (rowid, text) VALUES (?, ?)", [BigInt(seq), text]);
+  const { index, reindexPassages } = createPassageIndex(db);
 
   /**
    * Indexes a Document's name, once for all its Passages, in the name's own
@@ -1165,22 +1164,6 @@ export function createDocuments(options: DocumentsOptions) {
         id,
         keywords,
       ]);
-    }
-  }
-
-  /**
-   * Rewrites a Document's live Passages' index rows: from the words its
-   * processing gave each of them, keyed by position, or else from its stored
-   * text. Run in a transaction.
-   */
-  function reindexPassages(id: string, keywords?: ReadonlyMap<number, string>): void {
-    const passages = db.all<{ seq: number; position: number; text: string }>(
-      "SELECT seq, position, text FROM passages WHERE document_id = ? AND deleted_at IS NULL",
-      [id],
-    );
-    for (const { seq, position, text } of passages) {
-      db.run("DELETE FROM passages_fts WHERE rowid = ?", [BigInt(seq)]);
-      index(seq, keywords?.get(position) ?? keywordText(text));
     }
   }
 
@@ -1247,7 +1230,7 @@ export function createDocuments(options: DocumentsOptions) {
         ],
       );
       if (!stored) throw new Error("The Passage wasn't saved.");
-      index(stored.seq, passage.keywords);
+      index(stored.seq, passage.keywords, passage.ownKeywords);
     }
   }
 
@@ -1413,7 +1396,7 @@ export function createDocuments(options: DocumentsOptions) {
       // name from an older pipeline; its name match would then count twice (#2042).
       if (
         (result.outcome !== "ready" || keptReading !== null) &&
-        row.keywords_version < NAME_INDEX_CURRENT_SINCE
+        row.keywords_version < OWN_INDEX_CURRENT_SINCE
       ) {
         reindexPassages(row.id);
         // The rows are this version's now; the Passages they were built from, and so the
@@ -1543,11 +1526,11 @@ export function createDocuments(options: DocumentsOptions) {
       // NAME_INDEX_CURRENT_SINCE, still holds its name in every Passage's row (#2042). Kept
       // windows and joined in place Passages aren't the rebuilt ones, so the words come from
       // the stored text, never from a rebuilt Passage at the same position.
-      if (unchanged && row.keywords_version < NAME_INDEX_CURRENT_SINCE) {
+      if (unchanged && row.keywords_version < OWN_INDEX_CURRENT_SINCE) {
         if (passagesSame) {
           reindexPassages(
             row.id,
-            new Map(result.passages.map((passage) => [passage.position, passage.keywords])),
+            new Map(result.passages.map((passage) => [passage.position, passage])),
           );
         } else {
           reindexPassages(row.id);
@@ -1675,7 +1658,7 @@ export function createDocuments(options: DocumentsOptions) {
          AND EXISTS (SELECT 1 FROM passages p
                      WHERE p.document_id = d.id AND p.deleted_at IS NULL)
        ORDER BY d.created_at, d.rowid`,
-      [BigInt(NAME_INDEX_CURRENT_SINCE)],
+      [BigInt(OWN_INDEX_CURRENT_SINCE)],
     );
     const queue = stale.map((row) => row.id);
     const next = () => {
@@ -1690,7 +1673,7 @@ export function createDocuments(options: DocumentsOptions) {
           return;
         }
         const row = find(id);
-        if (!row || row.keywords_version >= NAME_INDEX_CURRENT_SINCE) continue;
+        if (!row || row.keywords_version >= OWN_INDEX_CURRENT_SINCE) continue;
         const passages = db.all<{ seq: number; text: string }>(
           `SELECT seq, text FROM passages
            WHERE document_id = ? AND deleted_at IS NULL ORDER BY position`,
@@ -1856,7 +1839,7 @@ export function createDocuments(options: DocumentsOptions) {
   function writeKeywordUpgrade(job: KeywordsJob, result: WorkerResult): void {
     if (result.outcome !== "keywords" || result.documentId !== job.documentId) return;
     const row = find(job.documentId);
-    if (!row || row.keywords_version >= NAME_INDEX_CURRENT_SINCE) return;
+    if (!row || row.keywords_version >= OWN_INDEX_CURRENT_SINCE) return;
     if ((row.content_hash ?? "") !== job.contentHash) return;
     const live = new Set(
       db
@@ -1870,10 +1853,11 @@ export function createDocuments(options: DocumentsOptions) {
       const found = find(job.documentId);
       if (!found) return;
       indexName(found.id, found.name);
-      for (const { seq, keywords } of result.passages) {
+      for (const { seq, keywords, ownKeywords } of result.passages) {
         if (!live.has(seq)) continue;
         db.run("DELETE FROM passages_fts WHERE rowid = ?", [BigInt(seq)]);
-        db.run("INSERT INTO passages_fts (rowid, text) VALUES (?, ?)", [BigInt(seq), keywords]);
+        db.run("DELETE FROM passages_own_fts WHERE rowid = ?", [BigInt(seq)]);
+        index(seq, keywords, ownKeywords);
       }
       // The rows are this version's; the Passages they were built from are not, and only a
       // read can say they are (#2185).
@@ -2780,14 +2764,12 @@ export function createDocuments(options: DocumentsOptions) {
       ),
     );
 
-  /** The ids of the live Documents the filter keeps, in `list`'s order. */
-  const ids = (filter: DocumentFilter = {}): string[] => {
+  /** The ids of the live Documents the filter keeps, in `list`'s order, or unordered (#3989). */
+  const ids = (filter: DocumentFilter = {}, ordered = true): string[] => {
     const { where, params } = filterWhere(filter);
+    const order = ordered ? " ORDER BY created_at DESC, rowid DESC" : "";
     return db
-      .all<{ id: string }>(
-        `SELECT id FROM documents WHERE ${where} ORDER BY created_at DESC, rowid DESC`,
-        params,
-      )
+      .all<{ id: string }>(`SELECT id FROM documents WHERE ${where}${order}`, params)
       .map((row) => row.id);
   };
 
@@ -2801,12 +2783,12 @@ export function createDocuments(options: DocumentsOptions) {
     documentIds: readonly string[] | undefined,
     sources: boolean,
   ): string[] | undefined {
-    if (documentIds) return ids({ ids: documentIds, searchable: true, sources });
+    if (documentIds) return ids({ ids: documentIds, searchable: true, sources }, false);
     const narrowed = db.get(
       `SELECT 1 FROM documents d WHERE d.deleted_at IS NULL
          AND (d.file_status = 'missing' ${sources ? `OR NOT ${isSource("d")}` : ""}) LIMIT 1`,
     );
-    return narrowed ? ids({ searchable: true, sources }) : undefined;
+    return narrowed ? ids({ searchable: true, sources }, false) : undefined;
   }
 
   /**
@@ -3032,19 +3014,24 @@ export function createDocuments(options: DocumentsOptions) {
     ): Promise<SearchPage> {
       const byDocument = options.perDocument !== undefined;
       const vector = await whileOpen(() => closed, queryVector(query, "hybrid"));
-      const listed = searchScope(documentIds(), true) ?? [];
+      const raw = documentIds();
       // Reaching every Document search can read, it searches them all with no list: matching
       // each Passage against a list of 10,000 ids took a third of a search's time (#3989).
-      const every = filterWhere({ searchable: true, sources: true });
-      const scope =
-        searchScope(undefined, true) === undefined &&
-        listed.length ===
-          db.get<{ count: number }>(
-            `SELECT count(*) AS count FROM documents WHERE ${every.where}`,
-            every.params,
-          )?.count
-          ? undefined
-          : listed;
+      const allOpen = searchScope(undefined, true) === undefined;
+      const given = allOpen && raw.length > 500 ? new Set(raw) : null;
+      const live = given
+        ? db.all<{ id: string }>("SELECT id FROM documents WHERE deleted_at IS NULL")
+        : [];
+      let scope: string[] | undefined;
+      if (!(given && live.length > 0 && live.every((row) => given.has(row.id)))) {
+        const listed = searchScope(raw, true) ?? [];
+        const every = filterWhere({ searchable: true, sources: true });
+        const count = db.get<{ count: number }>(
+          `SELECT count(*) AS count FROM documents WHERE ${every.where}`,
+          every.params,
+        )?.count;
+        scope = allOpen && listed.length === count ? undefined : listed;
+      }
       const similar = vector
         ? vectors.search(vector, HYBRID_CANDIDATES, scope).map((hit) => hit.seq)
         : [];
@@ -3845,7 +3832,9 @@ export function createDocuments(options: DocumentsOptions) {
       documentIds?: readonly string[],
     ): { id: string; name: string; notRead: string }[] {
       if (documentIds && documentIds.length === 0) return [];
-      const { where, params } = filterWhere(documentIds ? { ids: documentIds } : {});
+      const { where, params } = filterWhere(
+        documentIds && documentIds.length <= 500 ? { ids: documentIds } : {},
+      );
       const rows = db.all<{
         id: string;
         name: string;
@@ -3910,7 +3899,7 @@ export function createDocuments(options: DocumentsOptions) {
       documentIds: readonly string[],
     ): { id: string; name: string; status: DocumentStatus }[] {
       if (documentIds.length === 0) return [];
-      const { where, params } = filterWhere({ ids: documentIds });
+      const { where, params } = filterWhere(documentIds.length <= 500 ? { ids: documentIds } : {});
       const rows = db.all<Pick<DocumentRow, "id" | "name" | "status" | "failure_reason">>(
         `SELECT id, name, status, failure_reason FROM documents d
          WHERE ${where} AND NOT EXISTS (
@@ -3926,6 +3915,8 @@ export function createDocuments(options: DocumentsOptions) {
         return hit ? [hit] : [];
       });
     },
+
+    nonSourceIds: () => nonSourceIdsOf(db),
 
     /** The live Documents (of these, or all of them) that failed, have no text or were read in part: the few `findUnreadDocuments` looks at. */
     unread(documentIds?: readonly string[]): Document[] {

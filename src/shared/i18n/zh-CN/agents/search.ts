@@ -19,8 +19,16 @@ export const messages = {
     "“{document}”中找到的句子没有全部放下：more 是其余的句数；用更长的短语可以找得更少。",
   "agents.search.phrasesForgotten":
     "这一页之前的各页已不再保留，例如在多次其他搜索之后：请用相同的 phrases 从 0 重新调用 search。",
+  "agents.search.phrasesSame": "相同的 phrases",
+  "agents.search.phrasesSameFolders": "相同的 phrases 和 folderIds",
   "agents.search.phrasesLeft":
-    "还有 {count} 个文档未列出：请用相同的 phrases 并把 from 设为 {from} 再次调用 search。",
+    "还有 {count} 个文档未列出：请用{same}并把 from 设为 {from} 再次调用 search。",
+  "agents.search.phrasesScanned":
+    "目前已读取 {total} 个文档中的 {read} 个（上方各短语计数仅覆盖这 {read} 个）：请用{same}并把 from 设为 {from} 再次调用 search，继续读取其余文档。",
+  "agents.search.phrasesScannedLeft.one":
+    "目前已读取 {total} 个文档中的 {read} 个（上方各短语计数仅覆盖这 {read} 个），其中还有 1 个匹配文档未列出：请用{same}并把 from 设为 {from} 再次调用 search 继续。",
+  "agents.search.phrasesScannedLeft.other":
+    "目前已读取 {total} 个文档中的 {read} 个（上方各短语计数仅覆盖这 {read} 个），其中还有 {count} 个匹配文档未列出：请用{same}并把 from 设为 {from} 再次调用 search 继续。",
   "agents.search.phrasesNone":
     "这些文档中没有句子含有 {phrases}：请少写几个词，只写这类句子都有的词，不写会变化的名称和数字。",
   "agents.search.phrasesTooMuch":

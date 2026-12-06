@@ -6,8 +6,10 @@ import { keywordText } from "../../src/core/documents/keywords";
 import {
   CURRENT_SINCE,
   NAME_INDEX_CURRENT_SINCE,
+  OWN_INDEX_CURRENT_SINCE,
   PROCESSING_VERSION,
 } from "../../src/core/documents/processing";
+import { hasLegacyOwn } from "../../src/core/documents/searchSql";
 import { createFakeEmbedder } from "../../src/core/embedding/fake";
 import { migrate, openDatabase } from "../../src/core/storage";
 import { migrations } from "../../src/core/storage/migrations";
@@ -748,5 +750,52 @@ describe("Re-processing", { timeout: 30_000 }, () => {
     await second.retryDocument(notes.id);
     const [again] = await waitForProcessing(second, [notes.id]);
     expect(again?.failure).toBeNull();
+  });
+
+  // protects=a no-text or failed Document with an older keywords_version does not keep ranked keyword search on the slower two-index legacy path forever once every Document with live Passages is upgraded (#3989); fails_when=hasLegacyOwn checks documents.keywords_version without requiring live Passages
+  test("a no-text Document at an older keywords_version does not keep hasLegacyOwn true forever", async () => {
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const first = startCore(dataDir);
+    const [notes, empty] = (await addAndProcess(first, [
+      await writeSourceFile(sources, "Notes.md", NOTES),
+      await writeSourceFile(sources, "Empty.md", "   \n"),
+    ])) as [Document, Document];
+    expect(notes.status).toBe("ready");
+    expect(empty.status).toBe("no-text");
+    first.close();
+
+    const beforeUpgrade = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      beforeUpgrade.run("UPDATE documents SET keywords_version = ?", [
+        BigInt(OWN_INDEX_CURRENT_SINCE - 1),
+      ]);
+      beforeUpgrade.run("DELETE FROM passages_own_fts");
+      // While the ready Document with live Passages still waits, legacy fallback stays on.
+      expect(hasLegacyOwn(beforeUpgrade)).toBe(true);
+    } finally {
+      beforeUpgrade.close();
+    }
+
+    const second = startCore(dataDir);
+    second.upgradeKeywordIndex();
+    await vi.waitFor(() => {
+      const rows = queryDatabase<{ keywords_version: number }>(
+        dataDir,
+        "SELECT keywords_version FROM documents WHERE id = ?",
+        [notes.id],
+      );
+      expect(rows[0]?.keywords_version).toBeGreaterThanOrEqual(OWN_INDEX_CURRENT_SINCE);
+    });
+    second.close();
+
+    const afterUpgrade = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      // The no-text Document has no live Passages and is never queued by upgradeKeywordIndex,
+      // so search must move onto the single-index passages_own_fts fast path.
+      expect(hasLegacyOwn(afterUpgrade)).toBe(false);
+    } finally {
+      afterUpgrade.close();
+    }
   });
 });
