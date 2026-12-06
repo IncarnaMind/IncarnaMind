@@ -162,6 +162,7 @@ const files: FilesBridge = {
   },
   onMeetingHelp: (listener) => listen<GeneralHelpKind>(FILES_CHANNELS.meetingHelp, listener),
   onCanvasFrame: (listener) => listen<CanvasFrameNews>(FILES_CHANNELS.canvasFrame, listener),
+  askCanvas: (host, ask) => invoke(FILES_CHANNELS.askCanvas, host, ask),
   globalKeysFree: (keys) => invoke(FILES_CHANNELS.globalKeysFree, keys),
   windowKeys: (forms) => send(FILES_CHANNELS.windowKeys, forms),
   showMeetingPanel: (shown) => send(FILES_CHANNELS.showMeetingPanel, shown),

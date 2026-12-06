@@ -1,6 +1,6 @@
 /**
- * What a deck's or a workbook's check card lists (#4170): neither has text to draw marks beside, so
- * each sentence that needs a look is a row here, with its slide or cell, and goes there. With every
+ * What a deck's, a workbook's or a Canvas's check card lists (#4170): none has text to draw marks
+ * beside, so each sentence that needs a look is a row here, with its slide or cell, and goes there. With every
  * result shown, the rest are listed too. A workbook's formulas worked out again follow (#3278).
  */
 import type { WorkbookCheck } from "../../../shared/verification";
@@ -26,13 +26,16 @@ const ORDER: readonly FileCheckMark["state"][] = [
   "supported",
 ];
 
+/** What a check card lists: a deck's slides, a workbook's cells, or a Canvas's page. */
+export type ListKind = "deck" | "workbook" | "canvas";
+
 export function FileCheckList({
   kind,
   file,
   everyResult,
   goTo,
 }: {
-  kind: "deck" | "workbook";
+  kind: ListKind;
   file: FileCheckView;
   everyResult: boolean;
   /** Shows the file at the page a row came from, its words found there. */
@@ -48,7 +51,7 @@ export function FileCheckList({
       ? (file.cellNames[mark.blockId] ?? verification?.workbook?.cells?.[mark.blockId])
       : undefined;
     if (cell) return cell;
-    if (mark.page === null) return null;
+    if (mark.page === null || kind === "canvas") return null;
     if (kind === "deck") return t("viewer.slide.label", { number: String(mark.page) });
     return verification?.sheets?.[String(mark.page)] ?? null;
   };

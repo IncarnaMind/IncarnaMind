@@ -12,7 +12,7 @@ import { claimWash, markOf, markShown, type ShownClaim, shownClaims } from "../e
 import { MARK_HEIGHT } from "../editor/marginMarks";
 import { InReplyContext, MindIdContext } from "../editor/mindContext";
 import { useFileCheck } from "../fileCheck";
-import { useCheckEditor } from "./checkEditor";
+import { useCheckEditor, useDocumentFolder } from "./checkEditor";
 import { markText, textNodes } from "./domQuote";
 
 /** How far left of its line a mark stands, and how far apart two on one line stand. */
@@ -103,7 +103,7 @@ export function FileCheckMarks({
 }) {
   const { editor, doc, blocks, targetId, everyResult } = useCheckEditor(
     useFileCheck(documentId, null),
-    documentId,
+    { item: { kind: "file", documentId }, folderId: useDocumentFolder(documentId) },
   );
   const [marks, setMarks] = useState<PlacedMark[]>([]);
 

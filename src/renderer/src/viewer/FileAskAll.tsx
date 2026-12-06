@@ -3,22 +3,22 @@ import { useReadAgentsToAsk } from "../askYourAi";
 import { AskAgentAllButton, useAskAll } from "../editor/AskAgentAll";
 import { MindIdContext } from "../editor/mindContext";
 import type { FileCheckView } from "../fileCheck";
-import { useCheckEditor } from "./checkEditor";
+import { type CheckPlace, useCheckEditor } from "./checkEditor";
 
 /**
- * "Ask {agent} to fix N" in a file's check card (#3419, #4170): every sentence of the file that
- * needs a look goes to the User's own AI in one request, as a Note's card sends its own.
+ * "Ask {agent} to fix N" in a file's or a Canvas's check card (#3419, #4170): every sentence of it
+ * that needs a look goes to the User's own AI in one request, as a Note's card sends its own.
  */
 export function FileAskAll({
   file,
-  documentId,
+  place,
   onAsked,
 }: {
   file: FileCheckView;
-  documentId: string;
+  place: CheckPlace;
   onAsked(): void;
 }) {
-  const { editor, targetId } = useCheckEditor(file, documentId, true);
+  const { editor, targetId } = useCheckEditor(file, place, true);
   const mindId = targetId ?? file.checkDoc.targetId;
   useReadAgentsToAsk(mindId);
   // A file's claim cards are read only, so even one sentence is asked about from here.

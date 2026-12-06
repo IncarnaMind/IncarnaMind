@@ -1,12 +1,18 @@
 /**
- * The one Check, the window's side (#4170): every Check button, a Note's, a file's or a reply's,
+ * The one Check, the window's side (#4170): every Check button, a Note's, a file's, a Canvas's or a reply's,
  * presses `pressCheck` and stops with `stopItemCheck`. The core decides who checks the item and
  * where its result is kept (`checkItem`); here the window follows what it decided: a Note's run on
  * IncarnaMind's model starts with the Note's questions before a paid run, a run on the User's own
  * AI says how it goes on the button, and with neither the connected AI is asked.
  */
 import { create } from "zustand";
-import type { CheckItem, CheckItemStart, FileCheckMade, FileCheckResult } from "../../core/api";
+import type {
+  CanvasPageText,
+  CheckItem,
+  CheckItemStart,
+  FileCheckMade,
+  FileCheckResult,
+} from "../../core/api";
 import type { MessageKey } from "../../shared/i18n";
 import { heardOwnAiStart } from "./askedAgent";
 import { askFirstAgent } from "./askYourAi";
@@ -23,12 +29,12 @@ export type { CheckItem };
 export type FileCheckOutcome = Exclude<FileCheckResult, { kind: "cancelled" }>;
 
 /** How the window names an item's check while its target may not exist yet. */
-export const itemKey = (item: CheckItem): string =>
-  item.kind === "note"
-    ? item.mindId
-    : item.kind === "reply"
-      ? `reply:${item.turnId}`
-      : `doc:${item.documentId}`;
+export const itemKey = (item: CheckItem): string => {
+  if (item.kind === "note") return item.mindId;
+  if (item.kind === "reply") return `reply:${item.turnId}`;
+  if (item.kind === "canvas") return `canvas:${item.canvasId}:${item.version}`;
+  return `doc:${item.documentId}`;
+};
 
 export const useItemChecks = create<{
   /** The files being checked by IncarnaMind's own model now, by `itemKey`. */
@@ -100,15 +106,23 @@ async function follow(item: CheckItem, start: CheckItemStart): Promise<boolean> 
 
 /**
  * Checks the item, one press: its claims found and checked, as the core decides. `pairingId`:
- * on that AI of the User's, in the background.
+ * on that AI of the User's, in the background. `page`: a Canvas's text, for its first check.
  */
-export async function pressCheck(item: CheckItem, pairingId?: string): Promise<boolean> {
+export async function pressCheck(
+  item: CheckItem,
+  pairingId?: string,
+  page?: CanvasPageText,
+): Promise<boolean> {
   const key = itemKey(item);
   setOutcome(key, null);
-  const runs = item.kind === "file";
+  const runs = item.kind === "file" || item.kind === "canvas";
   if (runs) setRunning(key, true);
   try {
-    const start = await core.checkItem({ item, ...(pairingId !== undefined && { pairingId }) });
+    const start = await core.checkItem({
+      item,
+      ...(pairingId !== undefined && { pairingId }),
+      ...(page && { page }),
+    });
     if (runs) setRunning(key, false);
     return await follow(item, start);
   } catch (error) {

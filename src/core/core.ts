@@ -129,7 +129,12 @@ import { createAskedChanges } from "./answers/applyAsked";
 import { createChecks } from "./answers/checks";
 import { createCheckItems } from "./answers/checks/checkItems";
 import { createDecisionChoice } from "./answers/checks/decisionChoice";
-import { createFileChecks, fileCheckIdOf, withFileChecks } from "./answers/checks/fileChecks";
+import {
+  checkedVersionOf,
+  createFileChecks,
+  fileCheckIdOf,
+  withFileChecks,
+} from "./answers/checks/fileChecks";
 import { createFileCheckTargets } from "./answers/checks/fileCheckTargets";
 import { createFileShapes } from "./answers/checks/fileShapes";
 import { createReplyContent } from "./answers/checks/replyContent";
@@ -1025,7 +1030,7 @@ export function createCore(adapters: CoreAdapters): Core {
       return canvases.get(linked.id) ? { kind: "canvas", canvasId: linked.id } : null;
     }
     const mindId = linked?.kind === "file" ? newestHandedNote(linked.id) : linked?.id;
-    return mindId && (mindExists(mindId) || checkTargets.documentOf(mindId) !== null)
+    return mindId && (mindExists(mindId) || checkTargets.exists(mindId))
       ? { kind: "mind", mindId }
       : null;
   };
@@ -1106,11 +1111,7 @@ export function createCore(adapters: CoreAdapters): Core {
     now,
     newId: () => crypto.randomUUID(),
     changed: (check) =>
-      events.emit("checkDoc.changed", {
-        targetId: check.targetId,
-        documentId: check.documentId,
-        contentHash: check.contentHash,
-      }),
+      events.emit("checkDoc.changed", { targetId: check.targetId, of: checkedVersionOf(check) }),
   });
   const checkTargets = createFileCheckTargets({
     fileChecks,
@@ -1118,6 +1119,7 @@ export function createCore(adapters: CoreAdapters): Core {
     folderOf: (documentId) => library.folderOfDocument(documentId),
     peekNote: (mindId, look) => content.peek(mindId, look),
     noteTitle: (mindId) => mindName(minds.get(mindId)),
+    canvas: (canvasId) => canvases.get(canvasId),
   });
   const content = createMindContent(
     db,
@@ -2142,10 +2144,7 @@ export function createCore(adapters: CoreAdapters): Core {
   const folderOfNote = (mindId: string | null): string | null => {
     if (mindId === null) return null;
     // A file's check reads from the file's own Folder (#4170).
-    if (fileCheckIdOf(mindId) !== null) {
-      const document = checkTargets.documentOf(mindId);
-      return document ? library.folderOfDocument(document.id) : null;
-    }
+    if (fileCheckIdOf(mindId) !== null) return checkTargets.folderOf(mindId);
     return mindExists(mindId) ? minds.get(mindId).folderId : null;
   };
   /** The Folder of a Question's place, as the web tools take it; null once the place is deleted. */
@@ -3636,7 +3635,7 @@ export function createCore(adapters: CoreAdapters): Core {
     fileTarget: { content: fileChecks.content },
     requireMind: (mindId) => {
       if (fileCheckIdOf(mindId) === null) writableMind(mindId);
-      else if (!checkTargets.documentOf(mindId))
+      else if (!checkTargets.exists(mindId))
         throw new NotFoundError({ key: "error.check.notFound" });
     },
     createCheck: (documentId, contentHash) => fileChecks.create(documentId, contentHash).targetId,
@@ -8225,6 +8224,7 @@ export function createCore(adapters: CoreAdapters): Core {
     fileChecks,
     document: (documentId) => documents.get(documentId),
     makeCheck: (input) => checks.makeCheck(input),
+    canvas: (canvasId) => canvases.get(canvasId),
     checkTarget: (request, signal) =>
       withWholeTableRelease(() => checks.checkTarget(request, { signal })),
     noModelSetUp: async () => {

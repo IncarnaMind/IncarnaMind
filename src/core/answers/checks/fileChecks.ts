@@ -1,11 +1,11 @@
 /**
- * Where a file's check is kept (#4170): with its Document and the version it read, as a Yjs
- * document holding the file's lines with their check marks and the check's settings, as a Note's
+ * Where a file's or a Canvas's check is kept (#4170): with its Document or Canvas and the version
+ * it read, as a Yjs document holding its lines with their check marks and the check's settings, as a Note's
  * document holds them, so the one check engine reads and writes it as it does a Note's. No Note is
  * made. A check is reached by its target id, `file:<id>`, which never collides with a Note's id.
  */
 import * as Y from "yjs";
-import { MIND_CONTENT_FIELD, MIND_SETTINGS_FIELD } from "../../api";
+import { type CheckedItemVersion, MIND_CONTENT_FIELD, MIND_SETTINGS_FIELD } from "../../api";
 import { NotFoundError } from "../../errors";
 import type { MindContent } from "../../mindContent";
 import type { Database } from "../../storage/database";
@@ -17,33 +17,47 @@ export const fileTargetId = (checkId: string): string => `${FILE_CHECK_PREFIX}${
 export const fileCheckIdOf = (targetId: string): string | null =>
   targetId.startsWith(FILE_CHECK_PREFIX) ? targetId.slice(FILE_CHECK_PREFIX.length) : null;
 
+/** What a check is of: a Document's version, by its content hash, or a Canvas's version. */
+export type CheckedItem = "document" | "canvas";
+
 export interface FileCheck {
   id: string;
   targetId: string;
-  documentId: string;
-  contentHash: string;
+  kind: CheckedItem;
+  /** The Document's or the Canvas's id. */
+  itemId: string;
+  /** A Document's content hash; a Canvas's version number, as text. */
+  version: string;
   createdAt: string;
   updatedAt: string;
 }
 
 interface Row {
   id: string;
-  document_id: string;
-  content_hash: string;
+  item_kind: CheckedItem;
+  item_id: string;
+  version: string;
   created_at: string;
   updated_at: string;
 }
 
-const COLUMNS = "id, document_id, content_hash, created_at, updated_at";
+const COLUMNS = "id, item_kind, item_id, version, created_at, updated_at";
 
 const fileCheckOf = (row: Row): FileCheck => ({
   id: row.id,
   targetId: fileTargetId(row.id),
-  documentId: row.document_id,
-  contentHash: row.content_hash,
+  kind: row.item_kind,
+  itemId: row.item_id,
+  version: row.version,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
 });
+
+/** A check's version as the core's interface names it. */
+export const checkedVersionOf = (check: FileCheck): CheckedItemVersion =>
+  check.kind === "canvas"
+    ? { kind: "canvas", canvasId: check.itemId, version: Number(check.version) }
+    : { kind: "file", documentId: check.itemId, contentHash: check.version };
 
 /** How many check documents stay decoded in memory between reads. */
 const KEPT_DOCS = 16;
@@ -136,12 +150,12 @@ export function createFileChecks(options: FileChecksOptions) {
   return {
     content,
 
-    /** The check of this version of the Document; null when it has none. */
-    find(documentId: string, contentHash: string): FileCheck | null {
+    /** The check of this version of the Document or Canvas; null when it has none. */
+    find(itemId: string, version: string, kind: CheckedItem = "document"): FileCheck | null {
       const row = db.get<Row>(
         `SELECT ${COLUMNS} FROM file_checks
-         WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL`,
-        [documentId, contentHash],
+         WHERE item_kind = ? AND item_id = ? AND version = ? AND deleted_at IS NULL`,
+        [kind, itemId, version],
       );
       return row ? fileCheckOf(row) : null;
     },
@@ -153,7 +167,7 @@ export function createFileChecks(options: FileChecksOptions) {
       return db
         .all<Row>(
           `SELECT ${COLUMNS} FROM file_checks
-           WHERE document_id IN (${marks}) AND deleted_at IS NULL
+           WHERE item_kind = 'document' AND item_id IN (${marks}) AND deleted_at IS NULL
            ORDER BY created_at DESC, rowid DESC`,
           [...documentIds],
         )
@@ -166,25 +180,26 @@ export function createFileChecks(options: FileChecksOptions) {
     },
 
     /** A new, empty check of this version, in place of one it had. */
-    create(documentId: string, contentHash: string): FileCheck {
+    create(itemId: string, version: string, kind: CheckedItem = "document"): FileCheck {
       const at = options.now();
       const id = options.newId();
       db.transaction(() => {
         db.run(
           `UPDATE file_checks SET deleted_at = ?, updated_at = ?
-           WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL`,
-          [at, at, documentId, contentHash],
+           WHERE item_kind = ? AND item_id = ? AND version = ? AND deleted_at IS NULL`,
+          [at, at, kind, itemId, version],
         );
         db.run(
-          `INSERT INTO file_checks (id, document_id, content_hash, doc, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?)`,
-          [id, documentId, contentHash, Y.encodeStateAsUpdate(new Y.Doc()), at, at],
+          `INSERT INTO file_checks (id, item_kind, item_id, version, doc, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [id, kind, itemId, version, Y.encodeStateAsUpdate(new Y.Doc()), at, at],
         );
       });
       return fileCheckOf({
         id,
-        document_id: documentId,
-        content_hash: contentHash,
+        item_kind: kind,
+        item_id: itemId,
+        version,
         created_at: at,
         updated_at: at,
       });

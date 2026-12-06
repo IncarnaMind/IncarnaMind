@@ -4,7 +4,12 @@
  * the marks beside its text say what a Note's would.
  */
 import { useEffect, useMemo, useState } from "react";
-import { type CheckDoc, MIND_SETTINGS_FIELD } from "../../core/api";
+import {
+  type CheckDoc,
+  type CheckedItemVersion,
+  type CheckItem,
+  MIND_SETTINGS_FIELD,
+} from "../../core/api";
 import {
   checkableReferences,
   type ListBlock,
@@ -141,18 +146,30 @@ export function evaluateFileCheck(checkDoc: CheckDoc, context: CheckContext): Fi
 /** How long a burst of changes to a check document waits before it is read again. */
 const READ_AGAIN_MS = 150;
 
+type CheckedItem = Extract<CheckItem, { kind: "file" | "canvas" }>;
+
+/** Whether a change was to the item's check: any version of a file's when no hash is given. */
+const changedFor = (item: CheckedItem, of: CheckedItemVersion): boolean =>
+  item.kind === "canvas"
+    ? of.kind === "canvas" && of.canvasId === item.canvasId && of.version === item.version
+    : of.kind === "file" &&
+      of.documentId === item.documentId &&
+      (item.contentHash === undefined || of.contentHash === item.contentHash);
+
 /**
- * A version of a file's check as it is now, read again whenever it changes; null while it is read,
- * and when the version was never checked. `contentHash`: the version shown; null, the current one.
+ * A version of a file's or a Canvas's check as it is now, read again whenever it changes; null
+ * while it is read, and when the version was never checked. `folderId`: where it reads from.
  */
-export function useFileCheck(documentId: string, contentHash: string | null): FileCheckView | null {
+function useCheckView(item: CheckedItem, folderId: string | null): FileCheckView | null {
   const [checkDoc, setCheckDoc] = useState<CheckDoc | null>(null);
+  const key = JSON.stringify(item);
   useEffect(() => {
+    const shown = JSON.parse(key) as CheckedItem;
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const read = () => {
       core
-        .readCheckDoc({ kind: "file", documentId, ...(contentHash !== null && { contentHash }) })
+        .readCheckDoc(shown)
         .then((found) => {
           if (live) setCheckDoc(found);
         })
@@ -162,8 +179,7 @@ export function useFileCheck(documentId: string, contentHash: string | null): Fi
     };
     read();
     const off = core.on("checkDoc.changed", (changed) => {
-      if (changed.documentId !== documentId) return;
-      if (contentHash !== null && changed.contentHash !== contentHash) return;
+      if (!changedFor(shown, changed.of)) return;
       clearTimeout(timer);
       timer = setTimeout(read, READ_AGAIN_MS);
     });
@@ -172,16 +188,12 @@ export function useFileCheck(documentId: string, contentHash: string | null): Fi
       clearTimeout(timer);
       off();
     };
-  }, [documentId, contentHash]);
+  }, [key]);
 
   const documents = useAppStore((state) =>
     state.status.kind === "ready" ? state.documents : null,
   );
   const keptCitationTexts = useAppStore((state) => state.keptCitationTexts);
-  const folderId = useAppStore(
-    (state) =>
-      state.library?.assignments.find((each) => each.documentId === documentId)?.groupId ?? null,
-  );
   const keptInside = useKeptInsideOf();
   return useMemo(
     () =>
@@ -190,4 +202,25 @@ export function useFileCheck(documentId: string, contentHash: string | null): Fi
         : evaluateFileCheck(checkDoc, { documents, keptCitationTexts, folderId, keptInside }),
     [checkDoc, documents, keptCitationTexts, folderId, keptInside],
   );
+}
+
+/** A file's check: `contentHash`, the version shown; null, the current one. */
+export function useFileCheck(documentId: string, contentHash: string | null): FileCheckView | null {
+  const folderId = useAppStore(
+    (state) =>
+      state.library?.assignments.find((each) => each.documentId === documentId)?.groupId ?? null,
+  );
+  return useCheckView(
+    { kind: "file", documentId, ...(contentHash !== null && { contentHash }) },
+    folderId,
+  );
+}
+
+/** A Canvas version's check. */
+export function useCanvasCheck(
+  canvasId: string,
+  version: number,
+  folderId: string | null,
+): FileCheckView | null {
+  return useCheckView({ kind: "canvas", canvasId, version }, folderId);
 }

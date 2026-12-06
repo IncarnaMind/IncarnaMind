@@ -1,6 +1,6 @@
 /** Names shared by the main process and the preload script for the typed core bridge. */
 import type { AudioSource, CoreApiMethod, UnsavedAtEnd } from "../core/api";
-import type { CanvasFrameNews } from "./canvases";
+import type { CanvasAsk, CanvasFrameNews } from "./canvases";
 import type { MenuCommandId } from "./commands";
 import type { GeneralHelpKind } from "./meetingHelp";
 import type { ConversationAt, PanelCommand, PanelState } from "./meetingPanel";
@@ -213,6 +213,11 @@ export interface FilesBridge {
    * stopped. Returns how to stop.
    */
   onCanvasFrame(listener: (news: CanvasFrameNews) => void): () => void;
+  /**
+   * Asks a Canvas this window shows, by its showing's host, for its text, which comes back as news
+   * (`onCanvasFrame`), or to bring a sentence into view a moment (#4170). False when it isn't shown.
+   */
+  askCanvas(host: string, ask: CanvasAsk): Promise<boolean>;
   /** Whether no other app holds these keys as its global shortcut, as far as the system says. */
   globalKeysFree(keys: string): Promise<boolean>;
   /**
@@ -327,6 +332,8 @@ export const FILES_CHANNELS = {
   meetingHelp: "app:meetingHelp",
   /** From the main process: what a Canvas the window shows said or did (`CanvasFrameNews`). */
   canvasFrame: "app:canvasFrame",
+  /** From the page: what it asks of a Canvas it shows (`CanvasAsk`). */
+  askCanvas: "app:askCanvas",
   globalKeysFree: "app:globalKeysFree",
   /** From the page: the keys the window binds itself (`windowKeys`). */
   windowKeys: "app:windowKeys",

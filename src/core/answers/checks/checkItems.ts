@@ -1,9 +1,10 @@
 /**
- * The one Check (#4170): for a Note, a version of a file or a reply in a Note's conversation, what
- * is checked, by whom, and where its result is kept, and where each item's check stands.
+ * The one Check (#4170): for a Note, a version of a file or a Canvas, or a reply in a Note's
+ * conversation, what is checked, by whom, and where its result is kept, and where each item's
+ * check stands.
  *
- * - A file's check is kept with the file and its version (./fileChecks), never in a Note; a version
- *   an agent handed over before checks were kept so still reads from its Note.
+ * - A file's or a Canvas's check is kept with it and its version (./fileChecks), never in a Note; a
+ *   version an agent handed over before checks were kept so still reads from its Note.
  * - Who: IncarnaMind's own model when one is set up; else the User's own AI in the background; else
  *   the window asks the connected AI. A Note's and a reply's run with IncarnaMind's model is the
  *   window's to start, with its questions before a paid run.
@@ -23,7 +24,9 @@ import type {
   OwnAiCheckStart,
   RunningNoteCheck,
 } from "../../api";
-import { InvalidInputError, isRecord } from "../../errors";
+import { InvalidInputError, isRecord, NotFoundError } from "../../errors";
+import { makeCanvasCheck, parseCanvasPage } from "./canvasCheck";
+import { optionalText, parseItem, parseModel } from "./checkItemInput";
 import type { FileChecks } from "./fileChecks";
 import type { FileCheckRequest } from "./verify";
 
@@ -37,9 +40,11 @@ export interface CheckMarks {
 }
 
 export interface CheckItemsOptions {
-  fileChecks: Pick<FileChecks, "find" | "ofTarget" | "state">;
+  fileChecks: Pick<FileChecks, "find" | "ofTarget" | "state" | "create" | "content">;
   document(documentId: string): Document;
   makeCheck(input: { documentId: string; allSheets?: boolean }): Promise<FileCheckMade>;
+  /** A Canvas's title and newest version; null once it is removed. */
+  canvas(canvasId: string): { title: string; version: number } | null;
   /** The file's check, one press, on IncarnaMind's own model. */
   checkTarget(request: FileCheckRequest, stop: AbortSignal): Promise<FileCheckResult>;
   /** Whether no model is set up in IncarnaMind, so the User's own AI checks. */
@@ -63,47 +68,6 @@ export interface CheckItemsOptions {
   checksFile(mindId: string): boolean;
 }
 
-const parseItem = (value: unknown): CheckItem => {
-  const id = (key: string) => {
-    const given = isRecord(value) ? value[key] : undefined;
-    if (typeof given !== "string" || given === "") {
-      throw new InvalidInputError({ key: "error.check.item" });
-    }
-    return given;
-  };
-  const kind = isRecord(value) ? value.kind : undefined;
-  if (kind === "note") return { kind, mindId: id("mindId") };
-  if (kind === "reply") return { kind, turnId: id("turnId") };
-  if (kind === "file") {
-    const hash = isRecord(value) ? value.contentHash : undefined;
-    if (hash !== undefined && (typeof hash !== "string" || hash === "")) {
-      throw new InvalidInputError({ key: "error.check.item" });
-    }
-    return { kind, documentId: id("documentId"), ...(hash !== undefined && { contentHash: hash }) };
-  }
-  throw new InvalidInputError({ key: "error.check.item" });
-};
-
-const optionalText = (value: unknown): string | undefined => {
-  if (value === undefined) return undefined;
-  if (typeof value !== "string" || value === "") {
-    throw new InvalidInputError({ key: "error.check.item" });
-  }
-  return value;
-};
-
-const parseModel = (value: unknown): ChatModelChoice | null => {
-  if (value === undefined || value === null) return null;
-  if (
-    isRecord(value) &&
-    typeof value.providerId === "string" &&
-    typeof value.modelId === "string"
-  ) {
-    return { providerId: value.providerId, modelId: value.modelId };
-  }
-  throw new InvalidInputError({ key: "error.check.item" });
-};
-
 export function createCheckItems(options: CheckItemsOptions) {
   const { fileChecks } = options;
   /** The app's runs of files' checks, by target: Stop finds them by the item. */
@@ -116,11 +80,14 @@ export function createCheckItems(options: CheckItemsOptions) {
 
   const versionOf = (item: Extract<CheckItem, { kind: "file" }>) =>
     item.contentHash ?? options.document(item.documentId).contentHash;
+  const canvasCheckOf = (item: Extract<CheckItem, { kind: "canvas" }>) =>
+    fileChecks.find(item.canvasId, String(item.version), "canvas");
 
   /** Where an item's check is kept: null for a file version or reply never checked. */
   const targetOf = (item: CheckItem): string | null => {
     if (item.kind === "note") return item.mindId;
     if (item.kind === "reply") return replyTargetId(item.turnId);
+    if (item.kind === "canvas") return canvasCheckOf(item)?.targetId ?? null;
     const hash = versionOf(item);
     return (
       fileChecks.find(item.documentId, hash)?.targetId ??
@@ -156,6 +123,37 @@ export function createCheckItems(options: CheckItemsOptions) {
     return checkWhole(targetId, input, pairingId, stop);
   }
 
+  /** A Canvas version's check, made from the text its page shows the first time it is checked. */
+  async function checkCanvas(
+    item: Extract<CheckItem, { kind: "canvas" }>,
+    page: unknown,
+    input: { requestId: string; allDocuments: boolean; model: ChatModelChoice | null },
+    pairingId: string | undefined,
+    stop: AbortSignal,
+  ): Promise<CheckItemStart> {
+    const canvas = options.canvas(item.canvasId);
+    if (!canvas) throw new NotFoundError({ key: "error.canvas.notFound" });
+    if (item.version > canvas.version) {
+      throw new NotFoundError({ key: "error.canvas.versionNotFound" });
+    }
+    let targetId = canvasCheckOf(item)?.targetId ?? null;
+    if (targetId === null) {
+      const read = page === undefined ? null : parseCanvasPage(page);
+      if (!read) throw new InvalidInputError({ key: "error.check.item" });
+      const made = makeCanvasCheck(
+        {
+          content: fileChecks.content,
+          createCheck: (id, version) => fileChecks.create(id, String(version), "canvas").targetId,
+        },
+        { id: item.canvasId, title: canvas.title, version: item.version },
+        read,
+      );
+      if (!made.ok) return { kind: "refused", made };
+      targetId = made.targetId;
+    }
+    return checkWhole(targetId, input, pairingId, stop);
+  }
+
   /** A file's check, in its own document or a Note made for it before: one press, every claim. */
   async function checkWhole(
     targetId: string,
@@ -179,12 +177,11 @@ export function createCheckItems(options: CheckItemsOptions) {
     return withOwnAi(targetId, await options.ownAi.check(targetId, pairingId));
   }
 
-  const keyOf = (item: CheckItem): string =>
-    item.kind === "file"
-      ? `file:${item.documentId}:${versionOf(item)}`
-      : item.kind === "note"
-        ? `note:${item.mindId}`
-        : `reply:${item.turnId}`;
+  const keyOf = (item: CheckItem): string => {
+    if (item.kind === "file") return `file:${item.documentId}:${versionOf(item)}`;
+    if (item.kind === "canvas") return `canvas:${item.canvasId}:${item.version}`;
+    return item.kind === "note" ? `note:${item.mindId}` : `reply:${item.turnId}`;
+  };
 
   async function pressed(
     item: CheckItem,
@@ -238,6 +235,11 @@ export function createCheckItems(options: CheckItemsOptions) {
       if (item.kind === "file") {
         return pressed(item, requestId, (stop) =>
           checkFile(item, { requestId, allDocuments, model }, pairingId, stop),
+        );
+      }
+      if (item.kind === "canvas") {
+        return pressed(item, requestId, (stop) =>
+          checkCanvas(item, input.page, { requestId, allDocuments, model }, pairingId, stop),
         );
       }
       if (item.kind === "reply") {
@@ -295,29 +297,22 @@ export function createCheckItems(options: CheckItemsOptions) {
       return given.map((each) => stateOf(parseItem(each), running));
     },
 
-    /** A file version's check document; null when the version was never checked. */
+    /** A file's or a Canvas's version's check document; null when it was never checked. */
     readCheckDoc(given: unknown): CheckDoc | null {
       const item = parseItem(given);
+      if (item.kind === "canvas") {
+        const check = canvasCheckOf(item);
+        if (!check) return null;
+        const of = { kind: "canvas", canvasId: item.canvasId, version: item.version } as const;
+        return { targetId: check.targetId, of, state: fileChecks.state(check.targetId) };
+      }
       if (item.kind !== "file") throw new InvalidInputError({ key: "error.check.item" });
       const contentHash = versionOf(item);
+      const of = { kind: "file", documentId: item.documentId, contentHash } as const;
       const check = fileChecks.find(item.documentId, contentHash);
-      if (check) {
-        return {
-          targetId: check.targetId,
-          documentId: item.documentId,
-          contentHash,
-          state: fileChecks.state(check.targetId),
-        };
-      }
+      if (check) return { targetId: check.targetId, of, state: fileChecks.state(check.targetId) };
       const note = options.noteOfVersion(item.documentId, contentHash);
-      return note === null
-        ? null
-        : {
-            targetId: note,
-            documentId: item.documentId,
-            contentHash,
-            state: options.noteState(note),
-          };
+      return note === null ? null : { targetId: note, of, state: options.noteState(note) };
     },
   };
 }
