@@ -7,8 +7,22 @@ import { autoUpdate } from "@floating-ui/dom";
 import type { Editor } from "@tiptap/core";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import { drawnNoteAskBox, watchDrawnNoteAskBox } from "../components/noteAsk/noteAskBox";
-import { type ChangeBarBox, changeBarPlace, footBarPlace } from "./changeBarPlace";
+import { type ChangeBarBox, footBarPlace, narrowCardPlace } from "./changeBarPlace";
 import type { ChangeCardGroup } from "./changeCards";
+
+const toBox = (rect: DOMRect): ChangeBarBox => ({
+  left: rect.left,
+  top: rect.top,
+  right: rect.right,
+  bottom: rect.bottom,
+});
+
+const unionBox = (a: ChangeBarBox, b: ChangeBarBox): ChangeBarBox => ({
+  left: Math.min(a.left, b.left),
+  top: Math.min(a.top, b.top),
+  right: Math.max(a.right, b.right),
+  bottom: Math.max(a.bottom, b.bottom),
+});
 
 function rangeBox(editor: Editor, from: number, to: number): ChangeBarBox | null {
   try {
@@ -20,19 +34,50 @@ function rangeBox(editor: Editor, from: number, to: number): ChangeBarBox | null
     let box: ChangeBarBox | null = null;
     for (const rect of range.getClientRects()) {
       if (rect.width < 1 || rect.height < 1) continue;
-      box = box
-        ? {
-            left: Math.min(box.left, rect.left),
-            top: Math.min(box.top, rect.top),
-            right: Math.max(box.right, rect.right),
-            bottom: Math.max(box.bottom, rect.bottom),
-          }
-        : { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+      box = box ? unionBox(box, toBox(rect)) : toBox(rect);
     }
     return box;
   } catch {
     return null;
   }
+}
+
+function paragraphBoxOf(editor: Editor, from: number, to: number): ChangeBarBox | null {
+  try {
+    const { doc } = editor.state;
+    const safeFrom = Math.max(0, Math.min(from, doc.content.size));
+    const safeTo = Math.max(safeFrom, Math.min(to, doc.content.size));
+    const startIdx = doc.resolve(safeFrom).index(0);
+    const endIdx = doc.resolve(Math.max(safeFrom, safeTo - 1)).index(0);
+    const children = editor.view.dom.children;
+    let box: ChangeBarBox | null = null;
+    for (let i = startIdx; i <= endIdx && i < children.length; i++) {
+      const rect = children[i]?.getBoundingClientRect();
+      if (!rect || rect.width < 1 || rect.height < 1) continue;
+      box = box ? unionBox(box, toBox(rect)) : toBox(rect);
+    }
+    return box;
+  } catch {
+    return null;
+  }
+}
+
+function visibleBoxes(
+  root: Element,
+  selector: string,
+  page: ChangeBarBox,
+  byClientRects: boolean,
+): ChangeBarBox[] {
+  const boxes: ChangeBarBox[] = [];
+  for (const el of root.querySelectorAll<HTMLElement>(selector)) {
+    const rects = byClientRects ? el.getClientRects() : [el.getBoundingClientRect()];
+    for (const rect of rects) {
+      if (rect.width < 1 || rect.height < 1) continue;
+      if (rect.bottom <= page.top || rect.top >= page.bottom) continue;
+      boxes.push(toBox(rect));
+    }
+  }
+  return boxes;
 }
 
 export function NarrowAnchoredCard({
@@ -80,25 +125,44 @@ export function NarrowAnchoredCard({
         footBar ? Math.min(footBar.top, expectedFootTop) : page.bottom,
         input ? input.top : page.bottom,
       );
-      const limits = {
-        bottom: bottomLimit,
-        textColumnLeft: textColumn.left,
-        preferInline: true,
-      };
-      const at = changeBarPlace(box, box.right, textColumn.right, pageBox, size, 26, limits);
+      const paragraph = paragraphBoxOf(editor, card.from, card.end) ?? box;
+      const changedBoxes = [
+        box,
+        ...visibleBoxes(
+          editor.view.dom,
+          "[data-proposal-id], .change-was, .change-section",
+          pageBox,
+          true,
+        ),
+      ];
+      const checkBoxes = pageOf
+        ? visibleBoxes(pageOf, '.margin-checks [data-testid="claim-mark"]', pageBox, false)
+        : [];
+      const compute = (cardSize: { width: number; height: number }) =>
+        narrowCardPlace({
+          change: box,
+          paragraph,
+          changedBoxes,
+          checkBoxes,
+          textColumn: { left: textColumn.left, right: textColumn.right },
+          page: pageBox,
+          card: cardSize,
+          bottomLimit,
+        });
+      const at = compute(size);
       element.style.maxWidth = `${at.maxWidth}px`;
       let fitted = { width: element.offsetWidth, height: element.offsetHeight };
       let final =
-        fitted.width === size.width && fitted.height === size.height
-          ? at
-          : changeBarPlace(box, box.right, textColumn.right, pageBox, fitted, 26, limits);
-      if (final.kind === "above") {
-        const roomAbove = Math.floor(Math.min(box.top, bottomLimit) - pageBox.top - 12);
-        if (roomAbove >= 72 && fitted.height > roomAbove) {
-          element.style.maxHeight = `${roomAbove}px`;
-          fitted = { width: element.offsetWidth, height: element.offsetHeight };
-          final = changeBarPlace(box, box.right, textColumn.right, pageBox, fitted, 26, limits);
-        }
+        fitted.width === size.width && fitted.height === size.height ? at : compute(fitted);
+      const maxSpan = Math.floor(bottomLimit - pageBox.top - 16);
+      const roomLimit =
+        final.kind === "above"
+          ? Math.min(maxSpan, Math.floor(Math.min(box.top, bottomLimit) - pageBox.top - 12))
+          : maxSpan;
+      if (roomLimit >= 72 && fitted.height > roomLimit) {
+        element.style.maxHeight = `${roomLimit}px`;
+        fitted = { width: element.offsetWidth, height: element.offsetHeight };
+        final = compute(fitted);
       }
       element.dataset.place = final.kind;
       const inner = element.firstElementChild;
@@ -112,9 +176,11 @@ export function NarrowAnchoredCard({
     const page = editor.view.dom.closest(".mind-tab-page");
     const stopFollowing = autoUpdate(editor.view.dom, element, place);
     const stopWatching = page ? watchDrawnNoteAskBox(page, place) : undefined;
+    editor.on("update", place);
     return () => {
       stopFollowing();
       stopWatching?.();
+      if (!editor.isDestroyed) editor.off("update", place);
     };
   }, [editor, card.from, card.end]);
 

@@ -8356,13 +8356,29 @@
     color: var(--color-ink-secondary);
     background: transparent;
 
-    &:hover {
+    &:hover,
+    &:focus-visible {
       background: var(--color-tab-hover);
       color: var(--color-ink);
     }
     &:active {
       background: var(--color-tab-press);
       color: var(--color-ink);
+    }
+  }
+  .change-bar-btn--quiet-primary {
+    color: var(--color-ink);
+    background: transparent;
+
+    &:hover,
+    &:focus-visible {
+      background: var(--color-ink);
+      color: var(--color-on-primary);
+    }
+    &:active {
+      background: var(--color-ink-strong);
+      color: var(--color-on-primary);
+      transform: scale(0.98);
     }
   }
   .change-bar-btn--primary {

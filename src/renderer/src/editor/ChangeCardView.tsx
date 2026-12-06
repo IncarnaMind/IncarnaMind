@@ -17,7 +17,12 @@ import { regenerateChange, resolveProposalsIn } from "../editWithAi";
 import { useLanguage, useT } from "../i18n";
 import { ChangeCardFollowUp } from "./CardFollowUpRow";
 import { useCanFollowUpCard, useCardFollowUpState } from "./changeCardFollowUp";
-import { type ChangeCardGroup, type ChangeCardMeta, describeChangeCard } from "./changeCards";
+import {
+  type ChangeCardGroup,
+  type ChangeCardMeta,
+  describeChangeCard,
+  removesWithoutReplacing,
+} from "./changeCards";
 import { editorDoc } from "./proposalReview";
 import { madeByLine } from "./theirChanges";
 import type { SentenceRange } from "./uncitedSentences";
@@ -74,7 +79,7 @@ export function ChangeCardView({
   const heldNote =
     held === "most-text"
       ? t("proposal.held.mostText")
-      : held === "selection"
+      : held === "selection" && removesWithoutReplacing(card)
         ? t("proposal.held.selection")
         : null;
   const why = meta.reason ? t("proposal.why", { reason: meta.reason }) : null;
@@ -177,6 +182,10 @@ export function ChangeCardView({
   const busy =
     followUp !== null &&
     (followUp.phase === "sending" || followUp.phase === "waiting" || followUp.phase === "working");
+
+  const primaryButtonClass = active
+    ? "change-bar-btn change-bar-btn--primary"
+    : "change-bar-btn change-bar-btn--quiet-primary";
 
   return (
     // biome-ignore lint/a11y/useSemanticElements: interactive change card group with actions.
@@ -284,7 +293,7 @@ export function ChangeCardView({
                   data-testid="change-regenerate"
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={regenerate}
-                  className="change-bar-btn change-bar-btn--primary"
+                  className={primaryButtonClass}
                 >
                   <RegenerateSmallIcon className="change-bar-icon" />
                   <span>{t("proposal.regenerate")}</span>
@@ -315,7 +324,7 @@ export function ChangeCardView({
               disabled={busy}
               onMouseDown={(event) => event.preventDefault()}
               onClick={(event) => resolve(event, "accept")}
-              className="change-bar-btn change-bar-btn--primary"
+              className={primaryButtonClass}
             >
               <CheckLineIcon className="change-bar-icon" />
               <span>{t("proposal.accept")}</span>

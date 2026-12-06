@@ -7,6 +7,7 @@ import {
   describeAppliedChange,
   describeChangeCard,
   groupChangeCards,
+  removesWithoutReplacing,
   stackMarginCards,
 } from "../../src/renderer/src/editor/changeCards";
 import { MARGIN_CARDS_EDGE, marginCheckEdge } from "../../src/renderer/src/editor/marginMarks";
@@ -251,5 +252,15 @@ describe("Change Card grouping, description, metadata and margin stacking", () =
     const plainFrame = { hasAttribute: () => false };
     const plainColumn = { parentElement: plainFrame } as unknown as HTMLElement;
     expect(marginCheckEdge(plainColumn, 500, rect)).toBe(392);
+  });
+
+  test("identifies pure removals vs replacements for the selection-held note", () => {
+    expect(removesWithoutReplacing({ removed: "old text", added: "", block: null })).toBe(true);
+    expect(removesWithoutReplacing({ removed: "", added: "", block: "delete" })).toBe(true);
+    expect(removesWithoutReplacing({ removed: "old text", added: "new text", block: null })).toBe(
+      false,
+    );
+    expect(removesWithoutReplacing({ removed: "", added: "new text", block: null })).toBe(false);
+    expect(removesWithoutReplacing({ removed: "", added: "", block: "insert" })).toBe(false);
   });
 });

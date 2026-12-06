@@ -79,6 +79,23 @@ async function shot(window: Page, name: string): Promise<void> {
   await window.screenshot({ path: join(STILLS_DIR, `${name}.png`), animations: "disabled" });
 }
 
+async function shotAllModes(window: Page, prefix: string, widthLabel = "1440"): Promise<void> {
+  if (!STILLS_DIR) return;
+  await settle(window);
+  await shot(window, `${prefix}-en-light-${widthLabel}`);
+  await setAppearance(window, "dark");
+  await settle(window);
+  await shot(window, `${prefix}-en-dark-${widthLabel}`);
+  await setLanguage(window, "zh-CN");
+  await settle(window);
+  await shot(window, `${prefix}-zh-dark-${widthLabel}`);
+  await setAppearance(window, "light");
+  await settle(window);
+  await shot(window, `${prefix}-zh-light-${widthLabel}`);
+  await setLanguage(window, "en");
+  await settle(window);
+}
+
 async function settle(window: Page): Promise<void> {
   await window.evaluate(
     () =>
@@ -199,11 +216,8 @@ test("side Change Card explains itself, takes a queued follow-up (waiting -> wor
     await expect(card.locator("[data-open='true']")).toHaveCount(1);
     await expect(editor.locator(".proposal-current")).not.toHaveCount(0);
 
-    // Capture full-window still with a single own-AI Change Card + follow-up input.
-    await shot(window, "change-card-single-en-light-1440");
-    await setAppearance(window, "dark");
-    await shot(window, "change-card-single-en-dark-1440");
-    await setAppearance(window, "light");
+    // Capture full-window stills of own-AI card with empty follow-up input (EN & ZH, light & dark).
+    await shotAllModes(window, "own-ai-empty");
 
     // Box 2: follow-up right on the card while another turn is running -> waiting -> working -> updated change.
     const REVISED = "Tides rise and fall twice daily at the pier.";
@@ -223,11 +237,13 @@ test("side Change Card explains itself, takes a queued follow-up (waiting -> wor
     const status = card.getByTestId("change-card-followup-status");
     await expect(status).toHaveText("Waiting its turn…", { timeout: 15_000 });
     await expect(status).toHaveAttribute("data-followup-state", "waiting");
+    await shotAllModes(window, "own-ai-waiting");
 
     // Let turn 1 finish and turn 2 start working.
     await writeStep(2);
     await expect(status).toHaveText("Claude Code is working on it…", { timeout: 20_000 });
     await expect(status).toHaveAttribute("data-followup-state", "working");
+    await shotAllModes(window, "own-ai-working");
 
     // Let turn 2 propose the revised waiting change.
     await writeStep(3);
@@ -237,6 +253,7 @@ test("side Change Card explains itself, takes a queued follow-up (waiting -> wor
       { timeout: 20_000 },
     );
     await expect(card).toHaveCount(1);
+    await shotAllModes(window, "own-ai-updated");
 
     // Box 5: Accept leaves plain text, Cmd/Ctrl+Z brings change & card back, Reject restores original.
     await pointAndClick(window, card.getByTestId("change-accept"));
@@ -436,24 +453,43 @@ test("Change Cards coexist with Check marks and result card in one margin (no ov
       }
     }
 
+    // Focus change 1: only the focused card's Accept and the foot bar's Accept all are filled;
+    // every other card's Accept and Reject stay quiet transparent buttons. Replacement cards
+    // omit the "Takes text out of your selection" held note.
+    await pointAndClick(window, editor.locator("ins.proposal-insert").first());
+    await settle(window);
+    await expect(window.getByTestId("change-bar-held")).toHaveCount(0);
+    const buttonFills = await window.evaluate(() => {
+      const bg = (el: Element | null) => (el ? getComputedStyle(el).backgroundColor : "");
+      const cardsList = [...document.querySelectorAll('[data-testid="change-card"]')];
+      const acceptAll = document.querySelector('[data-testid="proposals-accept-all"]');
+      return {
+        acceptAll: bg(acceptAll),
+        cards: cardsList.map((el) => ({
+          open: el.querySelector("[data-open='true']") !== null,
+          accept: bg(el.querySelector('[data-testid="change-accept"]')),
+          reject: bg(el.querySelector('[data-testid="change-reject"]')),
+        })),
+      };
+    });
+    expect(buttonFills.acceptAll).not.toBe("rgba(0, 0, 0, 0)");
+    expect(buttonFills.cards.filter((c) => c.open)).toHaveLength(1);
+    for (const c of buttonFills.cards) {
+      expect(c.reject).toBe("rgba(0, 0, 0, 0)");
+      if (c.open) expect(c.accept).not.toBe("rgba(0, 0, 0, 0)");
+      else expect(c.accept).toBe("rgba(0, 0, 0, 0)");
+    }
+
     // Opening a check mark's result card works cleanly in the same margin.
     await pointAndClick(window, marks.first());
     const checkCard = window.getByTestId("claim-card");
     await expect(checkCard).toBeVisible({ timeout: 10_000 });
 
     // Full-window stills at 1440px: EN light & dark, ZH light & dark.
-    await shot(window, "change-cards-with-checks-en-light-1440");
-    await setAppearance(window, "dark");
-    await shot(window, "change-cards-with-checks-en-dark-1440");
-    await setLanguage(window, "zh-CN");
-    await settle(window);
-    await shot(window, "change-cards-with-checks-zh-dark-1440");
-    await setAppearance(window, "light");
-    await shot(window, "change-cards-with-checks-zh-light-1440");
+    await shotAllModes(window, "change-cards-with-checks", "1440");
 
     // Close the check card, then verify narrow 900px window folds margin cards cleanly.
     await window.keyboard.press("Escape");
-    await setLanguage(window, "en");
     await setWindowSize(app, window, 900, 820);
     await settle(window);
 
@@ -464,25 +500,25 @@ test("Change Cards coexist with Check marks and result card in one margin (no ov
     await expect(narrowCard).toBeVisible();
     await settle(window);
 
-    // Narrow card fits inside viewport and does not cover the foot bar.
+    // Narrow card fits inside viewport, avoids the foot bar, and covers no changed text when room exists.
     const [narrowRect] = await rectsOf(narrowCard);
     const [footRect] = await rectsOf(window.getByTestId("changes-foot-bar"));
+    const changedRects = await rectsOf(
+      editor.locator("[data-proposal-id], .change-was, .change-section"),
+    );
     expect(narrowRect).toBeTruthy();
+    expect(changedRects.length).toBeGreaterThan(0);
     if (narrowRect) {
       expect(narrowRect.left).toBeGreaterThanOrEqual(0);
       expect(narrowRect.right).toBeLessThanOrEqual(900);
       if (footRect) expect(boxesOverlap(narrowRect, footRect)).toBe(false);
+      for (const changed of changedRects) {
+        expect(boxesOverlap(narrowRect, changed), "narrow card covers no changed text").toBe(false);
+      }
     }
 
     // Full-window stills at 900px: EN light & dark, ZH light & dark.
-    await shot(window, "change-cards-narrow-en-light-900");
-    await setAppearance(window, "dark");
-    await shot(window, "change-cards-narrow-en-dark-900");
-    await setLanguage(window, "zh-CN");
-    await settle(window);
-    await shot(window, "change-cards-narrow-zh-dark-900");
-    await setAppearance(window, "light");
-    await shot(window, "change-cards-narrow-zh-light-900");
+    await shotAllModes(window, "change-cards-narrow", "900");
   } finally {
     await app.close();
   }

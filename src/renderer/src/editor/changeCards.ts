@@ -171,6 +171,13 @@ export function groupChangeCards(
   return groups.map((entry) => entry.group);
 }
 
+/** True only when the card removes text or blocks and puts nothing in their place. */
+export function removesWithoutReplacing(
+  group: Pick<ChangeCardGroup, "removed" | "added" | "block">,
+): boolean {
+  return group.added.trim() === "" && (group.removed.trim() !== "" || group.block === "delete");
+}
+
 /** One plain sentence describing what a waiting Change Card does. */
 export function describeChangeCard(
   group: Pick<ChangeCardGroup, "removed" | "added" | "block">,
