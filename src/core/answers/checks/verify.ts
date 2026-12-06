@@ -414,11 +414,12 @@ export function createVerify(options: VerifyOptions) {
   ): Promise<VerifyClaimsResult> {
     const { mindId, requestId } = input;
     let verification = verificationOf(mindId);
-    // Lines whose sort couldn't be read are sorted again, with the rest.
-    if (
-      verification.sortedText !== sortingInput(mindId, verification).snapshot ||
-      verification.claims?.some((claim) => claim.unsorted)
-    ) {
+    // Lines whose sort couldn't be read are sorted again, with the rest, and once more in the same
+    // press: finding and checking were two presses before #4170, and each sorted them.
+    const unsortedNow = (now: Verification) =>
+      now.sortedText !== sortingInput(mindId, now).snapshot ||
+      now.claims?.some((claim) => claim.unsorted) === true;
+    for (let sorts = 0; sorts < 2 && unsortedNow(verification); sorts++) {
       const found = await findClaims(mindId, input.model, signal, prepare);
       if (found.kind !== "found") return found;
       verification = verificationOf(mindId);
