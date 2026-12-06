@@ -20,6 +20,7 @@ import { regenerateChange, resolveProposalsIn, speak, useEdits } from "../editWi
 import { useLanguage, useT } from "../i18n";
 import { useReviewPanes } from "../reviewPane";
 import { appliedLineIn, isAppliedAction, redrawAppliedLine } from "./appliedEditLine";
+import { ChangeCardsLayer } from "./ChangeCardsLayer";
 import { type ChangeBarBox, footBarPlace } from "./changeBarPlace";
 import { setSelectedCardIds } from "./changeCardDecorations";
 import { type ChangeCardGroup, describeAppliedChange, groupChangeCards } from "./changeCards";
@@ -183,6 +184,7 @@ export function ProposalControls({
     <>
       <WaitingChangesFootBar editor={editor} mindId={mindId} doc={doc} />
       <Spoken editor={editor} mindId={mindId} />
+      <ChangeCardsLayer editor={editor} mindId={mindId} doc={doc} />
     </>
   );
 }

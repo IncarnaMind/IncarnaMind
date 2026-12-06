@@ -73,67 +73,69 @@ function buildDecorations(
     : DecorationSet.empty;
 }
 
+export function changeCardMarksPlugin(): Plugin<CardMarksState> {
+  return new Plugin<CardMarksState>({
+    key: changeCardMarksKey,
+    state: {
+      init: (_config, state) => ({
+        selectedIds: EMPTY_IDS,
+        hoveredIds: EMPTY_IDS,
+        decorations: buildDecorations(state, EMPTY_IDS, EMPTY_IDS),
+      }),
+      apply(tr, value, _oldState, state): CardMarksState {
+        const meta = tr.getMeta(changeCardMarksKey) as CardMarksMeta | undefined;
+        let { selectedIds, hoveredIds } = value;
+        if (meta && "selectedIds" in meta) selectedIds = meta.selectedIds;
+        if (meta && "hoveredIds" in meta) hoveredIds = meta.hoveredIds;
+        if (tr.selectionSet && !meta) {
+          selectedIds = EMPTY_IDS;
+        }
+        if (
+          !meta &&
+          !tr.docChanged &&
+          selectedIds === value.selectedIds &&
+          hoveredIds === value.hoveredIds
+        ) {
+          return value;
+        }
+        return {
+          selectedIds,
+          hoveredIds,
+          decorations: buildDecorations(state, selectedIds, hoveredIds),
+        };
+      },
+    },
+    view(view) {
+      const doc = yDocOf(view.state);
+      if (!doc) return {};
+      const settings = doc.getMap<unknown>(MIND_SETTINGS_FIELD);
+      const onSettings = () => {
+        if (!view.isDestroyed) {
+          view.dispatch(
+            view.state.tr.setMeta(changeCardMarksKey, {
+              refresh: true,
+            } satisfies CardMarksMeta),
+          );
+        }
+      };
+      settings.observe(onSettings);
+      return {
+        destroy() {
+          settings.unobserve(onSettings);
+        },
+      };
+    },
+    props: {
+      decorations: (state) => changeCardMarksKey.getState(state)?.decorations ?? null,
+    },
+  });
+}
+
 export const ChangeCardMarks = Extension.create({
   name: "changeCardMarks",
 
   addProseMirrorPlugins() {
-    return [
-      new Plugin<CardMarksState>({
-        key: changeCardMarksKey,
-        state: {
-          init: (_config, state) => ({
-            selectedIds: EMPTY_IDS,
-            hoveredIds: EMPTY_IDS,
-            decorations: buildDecorations(state, EMPTY_IDS, EMPTY_IDS),
-          }),
-          apply(tr, value, _oldState, state): CardMarksState {
-            const meta = tr.getMeta(changeCardMarksKey) as CardMarksMeta | undefined;
-            let { selectedIds, hoveredIds } = value;
-            if (meta && "selectedIds" in meta) selectedIds = meta.selectedIds;
-            if (meta && "hoveredIds" in meta) hoveredIds = meta.hoveredIds;
-            if (tr.selectionSet && !meta) {
-              selectedIds = EMPTY_IDS;
-            }
-            if (
-              !meta &&
-              !tr.docChanged &&
-              selectedIds === value.selectedIds &&
-              hoveredIds === value.hoveredIds
-            ) {
-              return value;
-            }
-            return {
-              selectedIds,
-              hoveredIds,
-              decorations: buildDecorations(state, selectedIds, hoveredIds),
-            };
-          },
-        },
-        view(view) {
-          const doc = yDocOf(view.state);
-          if (!doc) return {};
-          const settings = doc.getMap<unknown>(MIND_SETTINGS_FIELD);
-          const onSettings = () => {
-            if (!view.isDestroyed) {
-              view.dispatch(
-                view.state.tr.setMeta(changeCardMarksKey, {
-                  refresh: true,
-                } satisfies CardMarksMeta),
-              );
-            }
-          };
-          settings.observe(onSettings);
-          return {
-            destroy() {
-              settings.unobserve(onSettings);
-            },
-          };
-        },
-        props: {
-          decorations: (state) => changeCardMarksKey.getState(state)?.decorations ?? null,
-        },
-      }),
-    ];
+    return [changeCardMarksPlugin()];
   },
 });
 
