@@ -187,4 +187,25 @@ describe("a Word table's stylesheet", () => {
     expect(css).not.toContain("display: none");
     expect(css.split("{").length).toBe(css.split("}").length);
   });
+
+  test("leaves explicitly sized tables out of the automatic-layout and max-width rule while untouched imports keep automatic layout", () => {
+    const look: WordLook = {
+      version: 3,
+      body: 12,
+      width: 450,
+      defaultTab: null,
+      paragraphs: {},
+      runs: {},
+      tables: { t1: { columns: [150, 150] } },
+      cells: {},
+    };
+    const css = wordTableCss(SCOPE, look);
+    const autoLayoutRules = css.filter(
+      (each) => each.includes("table-layout: auto") || each.includes("max-width: 100%"),
+    );
+    expect(autoLayoutRules.length).toBeGreaterThan(0);
+    for (const each of autoLayoutRules) {
+      expect(each).toContain(':not([data-col-widths="true"])');
+    }
+  });
 });

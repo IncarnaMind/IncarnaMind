@@ -299,8 +299,6 @@ import {
 import { createEvidence, parseCheckedDocument, passageResult } from "./documents/evidence";
 import { pdfIsLocked, pdfOpensWith } from "./documents/extract";
 import { hashBytes, isGone, kindOf, statIdentity } from "./documents/files";
-import { openWordPackage } from "./documents/formats/docxPackage";
-import { readPageSetup } from "./documents/formats/docxPages";
 import { contentKindOf } from "./documents/formats/sniff";
 import { readVtt } from "./documents/formats/vtt";
 import { openPackage } from "./documents/formats/zip";
@@ -466,8 +464,7 @@ import {
 } from "./organizeReview";
 import { createOutputFiles, fingerprintOf } from "./outputFiles";
 import { checkRunFields, createOutsideAiUsageTracker } from "./ownAiUsage";
-import { PAPER as PAGE_PAPER } from "./pageDefaults";
-import { nativePageSetup } from "./pageSetup";
+import { readMindPageSetup } from "./pageSetup";
 import { createPrivacy, type NetworkTrafficRegistry } from "./privacy";
 import { createChanges } from "./proposals/apply";
 import { KeyCharacterError, storedApiKey } from "./providers/apiKey";
@@ -10755,10 +10752,10 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     getPageSetup: async (mindId) => {
       const mind = minds.get(mindId);
-      const paper = systemPaper();
-      if (wordImports.originalOf(mind.id) === null) return nativePageSetup(paper);
-      const pkg = await openWordPackage(await wordImports.packageOf(mind.id));
-      return readPageSetup(pkg, PAGE_PAPER[paper]);
+      const region = systemRegion(adapters.systemRegion?.(), adapters.systemLanguages());
+      const readPackage =
+        wordImports.originalOf(mind.id) === null ? null : () => wordImports.packageOf(mind.id);
+      return readMindPageSetup(region, readPackage);
     },
     setMindStyle: async (mindId, style) => {
       if (!isMindStyle(style)) throw new InvalidInputError({ key: "error.mindStyle.invalid" });

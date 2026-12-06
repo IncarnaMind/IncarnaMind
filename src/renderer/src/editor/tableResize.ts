@@ -1,0 +1,181 @@
+import { Extension } from "@tiptap/core";
+import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { fitColumnToContent } from "./tableResizeCalc";
+import { commitTableColumnWidths, commitTableRowHeight } from "./tableResizeCommit";
+import {
+  measureColumnContentWidths,
+  measureMaxTableWidth,
+  measureMinColWidth,
+  readCurrentColumnWidths,
+  tableScale,
+} from "./tableResizeDom";
+import {
+  type DragCallbacks,
+  findTableForDom,
+  hitTableEdge,
+  startColumnOrCornerDrag,
+  startRowDrag,
+  type TableResizeGuide,
+} from "./tableResizeDrag";
+
+export type { TableResizeGuide };
+
+export interface TableResizeStorage {
+  onGuide: ((guide: TableResizeGuide | null) => void) | null;
+  startCornerDrag: ((tableEl: HTMLTableElement, event: PointerEvent) => void) | null;
+  openSizePopover: (() => void) | null;
+}
+
+declare module "@tiptap/core" {
+  interface Storage {
+    tableResize: TableResizeStorage;
+  }
+}
+
+const TABLE_RESIZE_KEY = new PluginKey("tableResize");
+
+/**
+ * Hand-resizing for Note tables (#4045): column edges, outer right edge, row lower edges,
+ * double-click column auto-fit, and the lower-right corner handle.
+ */
+export const TableResize = Extension.create<Record<string, never>, TableResizeStorage>({
+  name: "tableResize",
+
+  addStorage() {
+    return {
+      onGuide: null,
+      startCornerDrag: null,
+      openSizePopover: null,
+    };
+  },
+
+  addProseMirrorPlugins() {
+    const editor = this.editor;
+    const storage = this.storage;
+    let activeCleanup: (() => void) | null = null;
+    let dragging = false;
+
+    const cb: DragCallbacks = {
+      setDragging: (active) => {
+        dragging = active;
+      },
+      setCursor: (kind) => {
+        if (editor.isDestroyed) return;
+        if (kind) editor.view.dom.dataset.tableResizeCursor = kind;
+        else delete editor.view.dom.dataset.tableResizeCursor;
+      },
+      emitGuide: (guide) => storage.onGuide?.(guide),
+      setCleanup: (cleanup) => {
+        const previous = activeCleanup;
+        activeCleanup = null;
+        if (cleanup !== null) previous?.();
+        activeCleanup = cleanup;
+      },
+    };
+
+    const startCorner = (tableEl: HTMLTableElement, event: PointerEvent) => {
+      if (!editor.isEditable || event.button !== 0) return;
+      const found = findTableForDom(editor, tableEl);
+      if (!found) return;
+      event.preventDefault();
+      event.stopPropagation();
+      startColumnOrCornerDrag(editor, "corner", tableEl, found.tablePos, 0, event, cb);
+    };
+
+    return [
+      new Plugin({
+        key: TABLE_RESIZE_KEY,
+        view() {
+          storage.startCornerDrag = startCorner;
+          return {
+            destroy() {
+              activeCleanup?.();
+              if (storage.startCornerDrag === startCorner) {
+                storage.startCornerDrag = null;
+              }
+            },
+          };
+        },
+        props: {
+          handleDOMEvents: {
+            pointermove(_view, event) {
+              if (dragging) return false;
+              const hit = hitTableEdge(editor, event);
+              if (!hit) {
+                cb.setCursor("");
+                cb.emitGuide(null);
+                return false;
+              }
+              cb.setCursor(hit.kind);
+              cb.emitGuide({
+                kind: hit.kind,
+                dragging: false,
+                x: hit.x,
+                y: hit.y,
+                length: hit.length,
+                label: null,
+              });
+              return false;
+            },
+            pointerleave() {
+              if (dragging) return false;
+              cb.setCursor("");
+              cb.emitGuide(null);
+              return false;
+            },
+            pointerdown(_view, event) {
+              if (event.button !== 0 || !editor.isEditable) return false;
+              const hit = hitTableEdge(editor, event);
+              if (!hit) return false;
+              event.preventDefault();
+              event.stopPropagation();
+              if (hit.kind === "col") {
+                startColumnOrCornerDrag(
+                  editor,
+                  "col",
+                  hit.tableEl,
+                  hit.tablePos,
+                  hit.index,
+                  event,
+                  cb,
+                );
+              } else {
+                startRowDrag(editor, hit.tableEl, hit.tablePos, hit.index, event, cb);
+              }
+              return true;
+            },
+            dblclick(_view, event) {
+              if (!editor.isEditable) return false;
+              const hit = hitTableEdge(editor, event);
+              if (!hit) return false;
+              event.preventDefault();
+              event.stopPropagation();
+              if (hit.kind === "col") {
+                const tableNode = editor.state.doc.nodeAt(hit.tablePos);
+                if (!tableNode) return true;
+                const scale = tableScale(hit.tableEl);
+                const current = readCurrentColumnWidths(editor, tableNode, hit.tableEl, scale);
+                const minW = measureMinColWidth(hit.tableEl, scale);
+                const maxW = measureMaxTableWidth(editor, hit.tableEl, scale);
+                const content = measureColumnContentWidths(tableNode, hit.tableEl, scale, [
+                  hit.index,
+                ]);
+                const next = fitColumnToContent(
+                  current,
+                  hit.index,
+                  content[hit.index] ?? minW,
+                  new Array<number>(current.length).fill(minW),
+                  maxW,
+                );
+                commitTableColumnWidths(editor, hit.tablePos, next);
+              } else {
+                commitTableRowHeight(editor, hit.tablePos, hit.index, null);
+              }
+              return true;
+            },
+          },
+        },
+      }),
+    ];
+  },
+});
