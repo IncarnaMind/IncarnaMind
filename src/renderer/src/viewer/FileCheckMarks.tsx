@@ -89,11 +89,14 @@ function placeMarks(
 
 export function FileCheckMarks({
   documentId,
+  contentHash = null,
   root,
   layer,
   drawn,
 }: {
   documentId: string;
+  /** The version shown on screen; null, the current one. */
+  contentHash?: string | null;
   /** Where the file's text is drawn. */
   root: RefObject<HTMLElement | null>;
   /** The positioned box the marks stand in, around `root`. */
@@ -101,9 +104,14 @@ export function FileCheckMarks({
   /** Changes whenever the view draws its text again: a page, a zoom, a language. */
   drawn: unknown;
 }) {
+  const item = {
+    kind: "file" as const,
+    documentId,
+    ...(contentHash !== null && { contentHash }),
+  };
   const { editor, doc, blocks, targetId, everyResult } = useCheckEditor(
-    useFileCheck(documentId, null),
-    { item: { kind: "file", documentId }, folderId: useDocumentFolder(documentId) },
+    useFileCheck(documentId, contentHash),
+    { item, folderId: useDocumentFolder(documentId) },
   );
   const [marks, setMarks] = useState<PlacedMark[]>([]);
 

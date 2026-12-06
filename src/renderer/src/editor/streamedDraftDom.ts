@@ -8,7 +8,7 @@
 
 import { markdownToBlocks, parseTableRow } from "../../../core/answers/markdown";
 import type { MarkJSON, NodeJSON } from "../../../shared/blockJson";
-import { type TableAlign, tableStart } from "../../../shared/markdownTables";
+import { hasTablePipe, type TableAlign, tableStart } from "../../../shared/markdownTables";
 import { holdTrailingPartialCitation, stripStreamedCitations } from "./streamedDraftCitations";
 import { WORD_LOOK_DOM_ATTRIBUTE } from "./wordSchema";
 
@@ -18,9 +18,7 @@ const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const QUOTE = /^ {0,3}>/;
 const LIST_ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])(?:([ \t]+)(.*))?$/;
 const MATH_BLOCK = /^ {0,3}(\$\$|\\\[)/;
-const PIPE_ROW = /^ {0,3}\|/;
-
-const PLAIN_TAIL_TRIGGER = /[\n*_~`[\]\\$<#>|-]/;
+const PLAIN_TAIL_TRIGGER = /[\n*_~`[\]\\$<#>|｜-]/;
 
 const isBlank = (line: string): boolean => line.trim() === "";
 
@@ -342,7 +340,7 @@ export class IncrementalDraftDom {
         while (table.nextLine <= lastComplete) {
           const idx = table.nextLine;
           const line = this.lines[idx] ?? "";
-          if (isBlank(line) || !line.includes("|") || startsBlock(line)) {
+          if (isBlank(line) || !hasTablePipe(line) || startsBlock(line)) {
             this.settledLine = idx;
             this.settledDomCount = this.root.childNodes.length;
             this.activeTable = null;
@@ -488,7 +486,7 @@ export class IncrementalDraftDom {
       }
 
       // 9. Normal paragraph: settles at a blank line, a block starter, or a pipe-table header.
-      if (PIPE_ROW.test(line) && this.settledLine === lastComplete) {
+      if (hasTablePipe(line) && this.settledLine === lastComplete) {
         // Could still become a table header once the next line finishes.
         return;
       }
@@ -504,7 +502,7 @@ export class IncrementalDraftDom {
           splitAt = end;
           break;
         }
-        if (PIPE_ROW.test(cur) && end === lastComplete) {
+        if (hasTablePipe(cur) && end === lastComplete) {
           // Hold back in case `cur` is a table header right after this paragraph.
           splitAt = end;
           break;
