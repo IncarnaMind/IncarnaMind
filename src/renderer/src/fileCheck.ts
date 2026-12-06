@@ -161,8 +161,11 @@ const changedFor = (item: CheckedItem, of: CheckedItemVersion): boolean =>
  * while it is read, and when the version was never checked. `folderId`: where it reads from.
  */
 function useCheckView(item: CheckedItem, folderId: string | null): FileCheckView | null {
-  const [checkDoc, setCheckDoc] = useState<CheckDoc | null>(null);
   const key = JSON.stringify(item);
+  const [loaded, setLoaded] = useState<{ key: string; doc: CheckDoc | null }>({
+    key: "",
+    doc: null,
+  });
   useEffect(() => {
     const shown = JSON.parse(key) as CheckedItem;
     let live = true;
@@ -171,7 +174,7 @@ function useCheckView(item: CheckedItem, folderId: string | null): FileCheckView
       core
         .readCheckDoc(shown)
         .then((found) => {
-          if (live) setCheckDoc(found);
+          if (live) setLoaded({ key, doc: found });
         })
         .catch((error: unknown) => {
           if (live) useAppStore.getState().reportError(error);
@@ -189,6 +192,7 @@ function useCheckView(item: CheckedItem, folderId: string | null): FileCheckView
       off();
     };
   }, [key]);
+  const checkDoc = loaded.key === key ? loaded.doc : null;
 
   const documents = useAppStore((state) =>
     state.status.kind === "ready" ? state.documents : null,
@@ -210,8 +214,14 @@ export function useFileCheck(documentId: string, contentHash: string | null): Fi
     (state) =>
       state.library?.assignments.find((each) => each.documentId === documentId)?.groupId ?? null,
   );
+  const currentHash = useAppStore((state) =>
+    contentHash === null
+      ? (state.documents.find((each) => each.id === documentId)?.contentHash ?? null)
+      : null,
+  );
+  const version = contentHash ?? currentHash;
   return useCheckView(
-    { kind: "file", documentId, ...(contentHash !== null && { contentHash }) },
+    { kind: "file", documentId, ...(version !== null && { contentHash: version }) },
     folderId,
   );
 }
