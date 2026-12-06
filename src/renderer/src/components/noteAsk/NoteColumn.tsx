@@ -160,9 +160,14 @@ const markScrolled = (element: HTMLElement) =>
  * it is sent, rather than below the tail of the turn before it.
  */
 const roomForNewest = (element: HTMLElement) => {
-  element.style.removeProperty("--newest-room");
-  const last = element.lastElementChild;
-  if (!last?.hasAttribute("data-newest")) return;
+  const last = element.lastElementChild as HTMLElement | null;
+  const current = element.style.getPropertyValue("--newest-room");
+  if (!last?.hasAttribute("data-newest")) {
+    if (current !== "") element.style.removeProperty("--newest-room");
+    return;
+  }
+  if (current !== "" && last.offsetHeight > element.clientHeight) return;
+  if (current !== "") element.style.removeProperty("--newest-room");
   if (element.scrollHeight <= element.clientHeight) return;
   const style = getComputedStyle(element);
   const held = element.closest("[data-held]") !== null;
@@ -489,12 +494,17 @@ function Turn({
   const [open, setOpen] = useState(false);
   const [liveOpen, setLiveOpen] = useState(true);
   const [putting, setPutting] = useState(false);
-  const state =
-    turn.outcome === "unsent"
-      ? "unsent"
-      : (trail?.state ?? (turn.outcome === "working" ? "working" : turn.outcome));
+  const storedSettled =
+    turn.outcome === "landed" ||
+    turn.outcome === "stopped" ||
+    turn.outcome === "failed" ||
+    turn.outcome === "unsent" ||
+    turn.outcome === "held";
+  const useTrail = !storedSettled && trail !== undefined;
+  const state = useTrail ? trail.state : turn.outcome === "working" ? "working" : turn.outcome;
+  const problem = useTrail ? (trail.problem ?? null) : turn.problem;
   const finished = state === "landed" || state === "stopped" || state === "failed";
-  const kept = keptLine(t, turn.problem, agent);
+  const kept = keptLine(t, problem, agent);
   const steps = trail && trail.steps.length > 0 ? trail.steps : (turn.steps ?? []);
   const reading = trail?.reading !== undefined ? trail.reading : (turn.reading ?? null);
   const workedSeconds = trail
@@ -548,31 +558,28 @@ function Turn({
       inPanel={inPanel}
     />
   );
-  const liveReply =
-    state === "working"
-      ? (trail?.reply ??
-        (trail?.doing?.kind === "background" ? withoutCitations(trail.doing.reply) : ""))
-      : "";
-  const liveCitations = state === "working" ? (trail?.citations ?? []) : [];
-  const finalReply = turn.reply !== "" ? turn.reply : (trail?.reply ?? "");
-  const finalCitations = turn.reply !== "" ? turn.citations : (trail?.citations ?? []);
-  const displayReply = state === "working" ? liveReply : finalReply;
-  const displayCitations = state === "working" ? liveCitations : finalCitations;
-  const isStreamingReply = state === "working" && liveReply.trim() !== "";
+  const displayReply = useTrail
+    ? state === "working"
+      ? (trail.reply ??
+        (trail.doing?.kind === "background" ? withoutCitations(trail.doing.reply) : ""))
+      : (trail.reply ?? "")
+    : turn.reply;
+  const displayCitations = useTrail ? (trail.citations ?? []) : turn.citations;
+  const isStreamingReply = state === "working" && displayReply.trim() !== "";
   const showReply =
     isStreamingReply ||
     (state === "landed" && displayReply !== "") ||
     (state === "stopped" && displayReply !== "") ||
-    (state === "failed" && displayReply !== "" && turn.problem !== "read-only");
+    (state === "failed" && displayReply !== "" && problem !== "read-only");
   const hasReplyActions = changedInTurn === 0 && !artifactCards.hasSubstantiveArtifact;
-  const canCheckReply = finished && finalCitations.length > 0 && hasReplyActions;
+  const canCheckReply = finished && displayCitations.length > 0 && hasReplyActions;
   const replyCheckButton = canCheckReply ? (
     <ReplyCheckButton
       turnId={turn.id}
       mindId={replyMindId}
       pairingId={pairingId || undefined}
-      reply={finalReply}
-      citations={finalCitations}
+      reply={displayReply}
+      citations={displayCitations}
       checkDoc={turn.checkDoc}
       place="reply"
     />
@@ -610,8 +617,8 @@ function Turn({
         ) : state === "unsent" ? (
           <NotSent mindId={mindId} conversationId={conversationId} turn={turn} />
         ) : state === "failed" &&
-          turn.problem === "plan-limit" &&
-          turn.reply === "" &&
+          problem === "plan-limit" &&
+          displayReply === "" &&
           changedInTurn === 0 ? (
           <SentActions mindId={mindId} conversationId={conversationId} turn={turn} notSent />
         ) : (
@@ -701,7 +708,6 @@ function Turn({
         <FailedStepsList steps={failedCallSteps} />
       )}
       {(state === "stopped" || state === "failed") && !showReply && cardsNode}
-      {/* Single reply slot preserved across working -> landed so streamed text never remounts or jumps. */}
       {showReply && (
         <div
           data-testid="note-column-reply"
@@ -738,8 +744,8 @@ function Turn({
                       if (putting) return;
                       setPutting(true);
                       void putReplyInNote(editor, mindId, {
-                        text: finalReply,
-                        citations: finalCitations,
+                        text: displayReply,
+                        citations: displayCitations,
                         checkDoc: turn.checkDoc,
                         modelId: trail?.model ?? null,
                       })
@@ -762,7 +768,7 @@ function Turn({
                   aria-label={t("noteColumn.copy")}
                   title={t("noteColumn.copy")}
                   onClick={() =>
-                    void writeClipboardText(withoutCitations(finalReply)).catch(
+                    void writeClipboardText(withoutCitations(displayReply)).catch(
                       useAppStore.getState().reportError,
                     )
                   }
@@ -824,7 +830,7 @@ function Turn({
           </p>
         ))}
       {state === "failed" &&
-        turn.problem &&
+        problem &&
         (failed ? (
           <FailureLine
             ask={failed}
@@ -837,7 +843,7 @@ function Turn({
             {failureProblemText(
               t,
               language,
-              askFromStoredTurn(turn, conversationId, agent, pairingId),
+              askFromStoredTurn({ ...turn, problem }, conversationId, agent, pairingId),
             )}
           </p>
         ))}
@@ -849,17 +855,16 @@ function Turn({
           <ReadingLine reading={reading} />
         </>
       )}
-      {state === "landed" &&
-        (turn.problem === "background-stopped" || turn.problem === "stalled") && (
-          <p
-            data-testid={
-              turn.problem === "stalled" ? "note-column-stalled" : "note-column-background-stopped"
-            }
-            className="note-column-notice"
-          >
-            {t(`noteAsk.problem.${turn.problem}`, { agent, found: "", lowest: "" })}
-          </p>
-        )}
+      {state === "landed" && (problem === "background-stopped" || problem === "stalled") && (
+        <p
+          data-testid={
+            problem === "stalled" ? "note-column-stalled" : "note-column-background-stopped"
+          }
+          className="note-column-notice"
+        >
+          {t(`noteAsk.problem.${problem}`, { agent, found: "", lowest: "" })}
+        </p>
+      )}
       {state === "landed" && kept !== null && (
         <p data-testid="note-column-stopped-after" className="note-column-notice">
           {kept}

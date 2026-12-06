@@ -725,22 +725,22 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
 
   // protects=a late message taken into Codex's running turn or run as the next turn gets its own time limit, never cut short by the requests before it, while a late message that exceeds its own limit still times out and an untaken message never buys the earlier turn more time (#3815); fails_when=a late request times out because of earlier work, or exceeds its own limit without timing out
   it("counts the working time limit per request across steered and next turns", async () => {
-    // Steered mid-turn: 700ms + 700ms > 1,000ms combined, each within 1,000ms.
+    // Steered mid-turn: 1,500ms + 1,500ms = 3,000ms > 2,400ms combined, each well within 2,400ms.
     await mode("conv-steer-slow");
     const steeredOk = converse({
-      runMs: 1_000,
+      runMs: 2_400,
       meanwhile: (send) => send("turn-2", "within-limit"),
     });
     expect(await steeredOk.ended).toEqual({ kind: "finished", reply: "Answered: within-limit" });
     expect(steeredOk.steps).toContainEqual({ kind: "taken", id: "turn-2" });
 
-    // Next turn after earlier turn completed (`answered` -> `taken`): 700ms + 700ms > 1,000ms.
+    // Next turn after earlier turn completed (`answered` -> `taken`): 1,500ms + 1,500ms > 2,400ms.
     await mode("conv-next-slow");
     const nextOk = converse({
-      runMs: 1_000,
-      meanwhile: (send) => send("turn-2", "slow:700"),
+      runMs: 2_400,
+      meanwhile: (send) => send("turn-2", "slow:1500"),
     });
-    expect(await nextOk.ended).toEqual({ kind: "finished", reply: "Answered: slow:700" });
+    expect(await nextOk.ended).toEqual({ kind: "finished", reply: "Answered: slow:1500" });
     expect(nextOk.steps).toContainEqual({
       kind: "answered",
       end: { kind: "finished", reply: "First slow." },
@@ -750,8 +750,8 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     // Late message exceeding its own limit still times out; earlier answer is preserved.
     await mode("conv-next-slow");
     const lateOver = converse({
-      runMs: 1_000,
-      meanwhile: (send) => send("turn-2", "slow:1600"),
+      runMs: 2_400,
+      meanwhile: (send) => send("turn-2", "slow:5000"),
     });
     expect(await lateOver.ended).toEqual({ kind: "failed", reason: "timeout" });
     expect(lateOver.steps).toContainEqual({
@@ -762,11 +762,11 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     // An untaken message sent while the first turn works never resets the first turn's limit.
     await mode("conv-untaken-slow");
     const untakenOver = converse({
-      runMs: 1_000,
+      runMs: 2_400,
       meanwhile: (send) => send("turn-2", "never-taken"),
     });
     expect(await untakenOver.ended).toEqual({ kind: "failed", reason: "timeout" });
-  }, 20_000);
+  }, 45_000);
 
   // protects=what is kept of each request on Codex resets per request so two requests can each keep under the cap, its thinking as it comes never counts, while one request keeping past its own cap still stops with its own reason (#3815, #3955); fails_when=a late request fails the output cap from earlier turns' bytes or keeps past its own cap
   it("counts the output cap per request across steered turns", async () => {

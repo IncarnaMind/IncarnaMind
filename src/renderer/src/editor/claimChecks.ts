@@ -1494,12 +1494,12 @@ export const ClaimChecks = Extension.create<{ context?: () => ClaimContext }>({
                 every ?? claims.everyResult,
               );
             if (!tr.docChanged) return claims;
+            if (tr.getMeta("noClaims") && !claims.claims.length && !claims.kept.length)
+              return claims;
             // An edit keeps the figures' contexts until the next are read, as it keeps their
             // footing: a figure of the edited sentence reads as edited by its own words at once.
-            if (!claims.hasReadNote) {
-              const changed = changedTextBlocks(tr.before, tr.doc);
-              if (changed !== null) return applyChangedBlocks(tr, claims, changed);
-            }
+            const changed = !claims.hasReadNote ? changedTextBlocks(tr.before, tr.doc) : null;
+            if (changed !== null) return applyChangedBlocks(tr, claims, changed);
             return stateOf(tr.doc, claims.context, claims.inline, claims.rooms, claims.everyResult);
           },
         },

@@ -219,40 +219,80 @@ test("streams chat replies in English and Chinese with verified-only Citation ch
     await shot(window, "pr2-streaming-en-dark");
     await setTheme(window, "light");
 
-    // Measure exact layout positions right before the turn ends.
-    const beforeLandEn = await replyEn.evaluate((el) => {
-      const box = el.getBoundingClientRect();
-      const firstP = el.querySelector("p")?.getBoundingClientRect();
-      const firstChip = el.querySelector('[data-testid="citation-chip"]')?.getBoundingClientRect();
-      return {
-        replyTop: box.top,
-        pTop: firstP?.top ?? null,
-        chipTop: firstChip?.top ?? null,
-      };
+    // Measure landing with live steps open (the default since #4123).
+    const liveToggleEn = turnEn.getByTestId("note-column-live-toggle");
+    await expect(liveToggleEn).toHaveAttribute("aria-expanded", "true");
+    const measureEn = () =>
+      turnEn.evaluate((turnEl) => {
+        const stepsBox = turnEl.querySelector(".note-column-steps")?.getBoundingClientRect();
+        const replyEl = turnEl.querySelector('[data-testid="note-column-reply"]');
+        const box = replyEl?.getBoundingClientRect();
+        const frameBox = replyEl?.querySelector(".note-ask-reply-frame")?.getBoundingClientRect();
+        const footBox = replyEl?.querySelector(".note-column-reply-foot")?.getBoundingClientRect();
+        const firstP = replyEl?.querySelector("p");
+        const firstPBox = firstP?.getBoundingClientRect();
+        const firstChipBox = replyEl
+          ?.querySelector('[data-testid="citation-chip"]')
+          ?.getBoundingClientRect();
+        return {
+          turnTop: turnEl.getBoundingClientRect().top,
+          stepsHeight: stepsBox?.height ?? 0,
+          replyTop: box?.top ?? 0,
+          replyHeight: box?.height ?? 0,
+          frameHeight: frameBox?.height ?? 0,
+          footHeight: footBox?.height ?? 0,
+          pTop: firstPBox?.top ?? null,
+          chipTop: firstChipBox?.top ?? null,
+          sameReply: replyEl?.getAttribute("data-preserved-reply") ?? null,
+          sameP: firstP?.getAttribute("data-preserved-p") ?? null,
+        };
+      });
+    await replyEn.evaluate((el) => {
+      el.setAttribute("data-preserved-reply", "yes");
+      el.querySelector("p")?.setAttribute("data-preserved-p", "yes");
     });
+    const beforeLandEn = await measureEn();
 
-    // Stage 2: finish the turn and assert zero vertical jump.
+    // Stage 2: finish the turn; live steps auto-collapse (#4123) and the reading line may appear
+    // below the reply, while the reply frame and footer themselves must not jump or remount.
     await stepTo(2);
     await expect(turnEn.getByTestId("note-column-copy")).toBeVisible({ timeout: 15_000 });
     await expect(replyEn).not.toHaveAttribute("data-streaming", "");
+    await expect(turnEn.getByTestId("note-column-steps-toggle")).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
 
-    const afterLandEn = await replyEn.evaluate((el) => {
-      const box = el.getBoundingClientRect();
-      const firstP = el.querySelector("p")?.getBoundingClientRect();
-      const firstChip = el.querySelector('[data-testid="citation-chip"]')?.getBoundingClientRect();
-      return {
-        replyTop: box.top,
-        pTop: firstP?.top ?? null,
-        chipTop: firstChip?.top ?? null,
-      };
-    });
+    const afterLandEn = await measureEn();
+    const stepsCollapsedBy = beforeLandEn.stepsHeight - afterLandEn.stepsHeight;
+    const replyDeltaInTurn =
+      beforeLandEn.replyTop - beforeLandEn.turnTop - (afterLandEn.replyTop - afterLandEn.turnTop);
+    const belowReplyAdded = afterLandEn.replyHeight - beforeLandEn.replyHeight;
 
-    expect(Math.abs(afterLandEn.replyTop - beforeLandEn.replyTop)).toBeLessThanOrEqual(1);
+    expect(afterLandEn.sameReply).toBe("yes");
+    expect(afterLandEn.sameP).toBe("yes");
+    expect(stepsCollapsedBy).toBeGreaterThan(0);
+    expect(Math.abs(replyDeltaInTurn - stepsCollapsedBy)).toBeLessThanOrEqual(1);
+    expect(
+      Math.abs(beforeLandEn.replyTop - afterLandEn.replyTop - belowReplyAdded),
+    ).toBeLessThanOrEqual(1);
+    expect(Math.abs(afterLandEn.frameHeight - beforeLandEn.frameHeight)).toBeLessThanOrEqual(1);
+    expect(Math.abs(afterLandEn.footHeight - beforeLandEn.footHeight)).toBeLessThanOrEqual(1);
     if (beforeLandEn.pTop !== null && afterLandEn.pTop !== null) {
-      expect(Math.abs(afterLandEn.pTop - beforeLandEn.pTop)).toBeLessThanOrEqual(1);
+      expect(
+        Math.abs(
+          afterLandEn.pTop - afterLandEn.replyTop - (beforeLandEn.pTop - beforeLandEn.replyTop),
+        ),
+      ).toBeLessThanOrEqual(1);
     }
     if (beforeLandEn.chipTop !== null && afterLandEn.chipTop !== null) {
-      expect(Math.abs(afterLandEn.chipTop - beforeLandEn.chipTop)).toBeLessThanOrEqual(1);
+      expect(
+        Math.abs(
+          afterLandEn.chipTop -
+            afterLandEn.replyTop -
+            (beforeLandEn.chipTop - beforeLandEn.replyTop),
+        ),
+      ).toBeLessThanOrEqual(1);
     }
 
     // --- Simplified Chinese streaming turn (fresh conversation so its title and height belong to it) ---
@@ -313,6 +353,10 @@ test("streams chat replies in English and Chinese with verified-only Citation ch
     await shot(window, "pr2-streaming-zh-dark");
     await setTheme(window, "light");
 
+    const liveToggleZh = turnZh.getByTestId("note-column-live-toggle");
+    if ((await liveToggleZh.getAttribute("aria-expanded")) === "true") {
+      await pointAndClick(window, liveToggleZh);
+    }
     const beforeLandZh = await replyZh.evaluate((el) => ({
       replyTop: el.getBoundingClientRect().top,
       pTop: el.querySelector("p")?.getBoundingClientRect().top ?? null,
@@ -331,6 +375,128 @@ test("streams chat replies in English and Chinese with verified-only Citation ch
     if (beforeLandZh.pTop !== null && afterLandZh.pTop !== null) {
       expect(Math.abs(afterLandZh.pTop - beforeLandZh.pTop)).toBeLessThanOrEqual(1);
     }
+  } finally {
+    await app.close();
+  }
+});
+
+test("streams a 30,000-character reply with a 500-row table smoothly and keeps literal [cite:...] in code intact", async () => {
+  test.setTimeout(120_000);
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    ownAi: join(bin, "claude"),
+    extraEnv: { INCARNAMIND_STREAM_REPLY_FILE: scenarioPath() },
+  });
+  await acceptPlainTextKeys(window);
+
+  try {
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1360, 860);
+    await setTheme(window, "light");
+    await setLanguage(window, "en");
+    await setupWorkspace(window);
+
+    const rowChunks: string[] = [];
+    for (let i = 1; i <= 500; i += 10) {
+      let batch = "";
+      for (let r = i; r < i + 10 && r <= 500; r++) {
+        batch += `| ${r} | Harborview ${r} | North Bay ${r} | Cold-room sensor log entry ${r} |\n`;
+      }
+      rowChunks.push(batch);
+    }
+
+    await setScenario({
+      query: "Harborview temperature excursions",
+      stages: [
+        {
+          chunks: [
+            "Harborview Coastal Depot logged 19 excursions {{H1}}. Literal `[cite:deadbeef]` stays visible.\n\n",
+            "```txt\nSample [cite:deadbeef] in fence\n```\n\n",
+            "| # | Depot | Region | Detail |\n| --- | --- | --- | --- |\n",
+            ...rowChunks.slice(0, 10),
+          ],
+          delayMs: 15,
+        },
+        {
+          waitStep: 1,
+          chunks: rowChunks.slice(10),
+          delayMs: 15,
+        },
+      ],
+      finishStep: 2,
+    });
+
+    await sendMessage(window, "Build the full 500-row excursion table.");
+    await openConversationView(window);
+
+    const turn = window.getByTestId("note-column-turn").last();
+    const reply = turn.getByTestId("note-column-reply");
+    await expect(reply.locator("tbody tr")).toHaveCount(101, { timeout: 20_000 });
+    await expect(reply).toHaveAttribute("data-streaming", "");
+    await expect(reply).toContainText("[cite:deadbeef]");
+    await expect(reply).toContainText("Sample [cite:deadbeef] in fence");
+
+    // Mark the first body row DOM element and install a rAF interval recorder while rows 101..500 stream in.
+    await reply.evaluate((el) => {
+      const rows = el.querySelectorAll("tbody tr");
+      const first = rows[1];
+      if (first) first.setAttribute("data-preserved-row", "yes");
+      const intervals: number[] = [];
+      let last = performance.now();
+      let active = true;
+      const tick = (now: number) => {
+        if (!active) return;
+        intervals.push(now - last);
+        last = now;
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+      (window as unknown as Record<string, unknown>).__streamFrames = {
+        stop: () => {
+          active = false;
+          return intervals;
+        },
+      };
+    });
+
+    await stepTo(1);
+    await expect(reply.locator("tbody tr")).toHaveCount(501, { timeout: 30_000 });
+
+    const stats = await reply.evaluate((el) => {
+      const api = (window as unknown as { __streamFrames?: { stop: () => number[] } })
+        .__streamFrames;
+      const intervals = (api?.stop() ?? []).filter((n) => n > 0);
+      intervals.sort((a, b) => a - b);
+      const p95 =
+        intervals[Math.min(intervals.length - 1, Math.floor(intervals.length * 0.95))] ?? 0;
+      const firstRowStillSame = el
+        .querySelectorAll("tbody tr")[1]
+        ?.getAttribute("data-preserved-row");
+      const textLen = (el.textContent ?? "").length;
+      return {
+        count: intervals.length,
+        p95,
+        max: intervals.at(-1) ?? 0,
+        firstRowStillSame,
+        textLen,
+      };
+    });
+
+    expect(stats.count).toBeGreaterThan(0);
+    expect(stats.p95).toBeLessThan(50);
+    expect(stats.firstRowStillSame).toBe("yes");
+    expect(stats.textLen).toBeGreaterThan(25_000);
+
+    await stepTo(2);
+    await expect(turn.getByTestId("note-column-copy")).toBeVisible({ timeout: 15_000 });
+    await expect(reply).not.toHaveAttribute("data-streaming", "");
+
+    const afterLandSame = await reply.evaluate((el) =>
+      el.querySelectorAll("tbody tr")[1]?.getAttribute("data-preserved-row"),
+    );
+    expect(afterLandSame).toBe("yes");
+    await expect(reply).toContainText("[cite:deadbeef]");
+    await expect(reply).toContainText("Sample [cite:deadbeef] in fence");
   } finally {
     await app.close();
   }
