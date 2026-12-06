@@ -68,17 +68,17 @@ export interface VersionsDeps {
 
 function parseTarget(input: unknown): VersionTarget {
   if (!isRecord(input) || typeof input.id !== "string" || input.id === "") {
-    throw new InvalidInputError("A version target needs kind and id.");
+    throw new InvalidInputError({ key: "error.versions.unknownTarget" });
   }
   if (input.kind === "mind" || input.kind === "canvas" || input.kind === "document") {
     return { kind: input.kind, id: input.id };
   }
-  throw new InvalidInputError(`Unknown version target kind "${String(input.kind)}".`);
+  throw new InvalidInputError({ key: "error.versions.unknownTarget" });
 }
 
 function parseVersionId(value: unknown): string {
   if (typeof value !== "string" || value === "") {
-    throw new InvalidInputError("A version id is required.");
+    throw new InvalidInputError({ key: "error.versions.unknownVersion" });
   }
   return value;
 }
@@ -178,7 +178,7 @@ export function createVersions(deps: VersionsDeps) {
       const versionId = parseVersionId(rawVersionId);
       if (target.kind === "mind") return minds.compare(target.id, versionId);
       if (target.kind === "canvas") {
-        throw new InvalidInputError("Canvases do not support word-by-word comparison.");
+        throw new InvalidInputError({ key: "error.versions.noCompare" });
       }
       const doc = deps.document(target.id);
       const handedFile = handed.fileForDocument(doc.id);
@@ -191,7 +191,7 @@ export function createVersions(deps: VersionsDeps) {
       const target = parseTarget(rawTarget);
       const versionId = parseVersionId(rawVersionId);
       if (target.kind !== "mind") {
-        throw new InvalidInputError("Only Note versions can be named.");
+        throw new InvalidInputError({ key: "error.versions.cannotRename" });
       }
       return minds.rename(target.id, versionId, name);
     },

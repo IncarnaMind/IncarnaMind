@@ -67,7 +67,7 @@ import { type DeckEditing, useDeckEditing } from "./slides/deckEditing";
 import { findInDrawing, pictureParts, rangesByKey } from "./slides/pieces";
 import { SlideCanvas } from "./slides/SlideCanvas";
 import { SlideEditor } from "./slides/SlideEditor";
-import { useDocumentFile } from "./useDocumentFile";
+import { useDocumentFile, useVersionContentHash } from "./useDocumentFile";
 import { ViewerHeader } from "./ViewerHeader";
 
 interface Loaded {
@@ -165,10 +165,7 @@ export function SlidesView({ document, target }: { document: Document; target: V
   // What a hand edit or accepted AI proposal wrote is drawn at once, until the viewer reads the file again.
   useEffect(() => {
     const bytes = proposedBytes ?? editing.written;
-    if (!bytes) {
-      setWritten(null);
-      return;
-    }
+    if (!bytes) return setWritten(null);
     let live = true;
     void read(bytes).then((value) => {
       if (live) setWritten(value);
@@ -260,6 +257,7 @@ function Slides({
   /** Draws bytes written by an accepted/undone AI deck Proposal right away. */
   onProposedBytes(bytes: Uint8Array | null): void;
 }) {
+  const readOnly = useVersionContentHash() !== null;
   const t = useT();
   // As over words, no Ask with no AI of the User's to take it (#3764).
   const noAi = useNoAiConnected();
@@ -277,7 +275,7 @@ function Slides({
     onAccepted: (accepted) => onProposedBytes(accepted.bytes),
     onUndone: (bytes) => onProposedBytes(bytes),
   });
-  const activeProposal = proposalsState.activeProposal;
+  const activeProposal = readOnly ? null : proposalsState.activeProposal;
   const activeProposalId = activeProposal?.id ?? null;
   useEffect(() => {
     const bytes = proposalsState.previewBytes;
@@ -749,7 +747,7 @@ function Slides({
                       onNotesToggle={(open) =>
                         setNotesToggled((before) => new Map(before).set(slide.number, open))
                       }
-                      {...(!noAi && { onAsk: () => void askSlide(slide.number) })}
+                      {...(!noAi && !readOnly && { onAsk: () => void askSlide(slide.number) })}
                       setElement={setElement(slide.number)}
                       editing={showingProposed ? null : editing}
                       proposedShapeIds={proposedBySlide.get(slide.number) ?? null}
@@ -766,37 +764,39 @@ function Slides({
                   );
                 })}
             </div>
-            <div
-              className="viewer-deck-foot"
-              data-deck-ask-foot=""
-              style={drawing ? { paddingLeft: padding, paddingRight: gutter } : undefined}
-            >
+            {!readOnly && (
               <div
-                className="viewer-deck-foot-inner"
-                style={slideColumnWidth !== undefined ? { width: slideColumnWidth } : undefined}
+                className="viewer-deck-foot"
+                data-deck-ask-foot=""
+                style={drawing ? { paddingLeft: padding, paddingRight: gutter } : undefined}
               >
-                <DeckAskBox
-                  document={document}
-                  slide={current ?? slides[0]?.number ?? 1}
-                  selection={selectedShape}
-                  onClearSelection={() => {
-                    setSelectedShape(null);
-                    setClearSelectionTick((n) => n + 1);
-                  }}
-                  proposalsState={proposalsState}
-                  canAsk={refusal === null}
-                  externalTrigger={shortenTrigger}
-                  {...(!noAi && {
-                    onAskShorten: (targetShape: DeckShapeTarget) =>
-                      setShortenTrigger({
-                        id: Date.now(),
-                        ...targetShape,
-                        instruction: t("viewer.deck.ask.shortenPrompt"),
-                      }),
-                  })}
-                />
+                <div
+                  className="viewer-deck-foot-inner"
+                  style={slideColumnWidth !== undefined ? { width: slideColumnWidth } : undefined}
+                >
+                  <DeckAskBox
+                    document={document}
+                    slide={current ?? slides[0]?.number ?? 1}
+                    selection={selectedShape}
+                    onClearSelection={() => {
+                      setSelectedShape(null);
+                      setClearSelectionTick((n) => n + 1);
+                    }}
+                    proposalsState={proposalsState}
+                    canAsk={refusal === null}
+                    externalTrigger={shortenTrigger}
+                    {...(!noAi && {
+                      onAskShorten: (targetShape: DeckShapeTarget) =>
+                        setShortenTrigger({
+                          id: Date.now(),
+                          ...targetShape,
+                          instruction: t("viewer.deck.ask.shortenPrompt"),
+                        }),
+                    })}
+                  />
+                </div>
               </div>
-            </div>
+            )}
           </div>
         </div>
       </QuoteStepContext.Provider>

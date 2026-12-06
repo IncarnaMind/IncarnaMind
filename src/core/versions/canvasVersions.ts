@@ -25,10 +25,10 @@ interface CanvasProvRow {
 
 const parseCanvasVersionId = (versionId: string): number => {
   const match = /^v(\d+)$/.exec(versionId);
-  if (!match) throw new InvalidInputError(`Unknown Canvas version id "${versionId}".`);
+  if (!match) throw new InvalidInputError({ key: "error.versions.unknownVersion" });
   const parsed = Number(match[1]);
   if (!Number.isSafeInteger(parsed) || parsed < 1) {
-    throw new InvalidInputError(`Unknown Canvas version id "${versionId}".`);
+    throw new InvalidInputError({ key: "error.versions.unknownVersion" });
   }
   return parsed;
 };

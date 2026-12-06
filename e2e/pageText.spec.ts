@@ -141,7 +141,7 @@ test("the page starts with its text; the ⋯ in its tab strip opens by click and
     .filter((id) => !["mind.open", "mind.openTab"].includes(id))
     .map((id) => (id === "mind-more" ? "page-more" : id));
   expect(pageItems).toEqual([...shared.slice(0, -1), "page-style", "mind.delete"]);
-  expect(pageItems).toHaveLength(10);
+  expect(pageItems).toHaveLength(9);
   // What the menu no longer holds is in ⌘K, each once.
   for (const [id, words] of [
     ["mind.citationStyle", "Citation style"],

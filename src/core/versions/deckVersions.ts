@@ -87,7 +87,7 @@ export function createDeckVersions(deps: DeckVersionsDeps) {
 
   const keptByVersionId = (documentId: string, versionId: string): KeptDeck => {
     if (!versionId.startsWith("kept:")) {
-      throw new InvalidInputError(`Unknown deck version id "${versionId}".`);
+      throw new InvalidInputError({ key: "error.versions.unknownVersion" });
     }
     const keptId = versionId.slice("kept:".length);
     const kept = keptDecks.byId(keptId);
@@ -173,16 +173,24 @@ export function createDeckVersions(deps: DeckVersionsDeps) {
 
     async read(doc: Document, versionId: string): Promise<VersionContent> {
       if (versionId === "current") {
+        const bytes = await deps.readDeck(doc.id);
         return {
           kind: "file",
           documentId: doc.id,
           fileKind: "pptx",
-          bytes: await deps.readDeck(doc.id),
+          contentHash: doc.contentHash,
+          bytes,
         };
       }
       const kept = keptByVersionId(doc.id, versionId);
       const bytes = await deps.readFile(join(dataDir, kept.file));
-      return { kind: "file", documentId: doc.id, fileKind: "pptx", bytes };
+      return {
+        kind: "file",
+        documentId: doc.id,
+        fileKind: "pptx",
+        contentHash: kept.contentHash,
+        bytes,
+      };
     },
 
     async putBack(doc: Document, versionId: string): Promise<PutBackVersionResult> {

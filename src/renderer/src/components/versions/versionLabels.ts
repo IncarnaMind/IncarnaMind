@@ -214,27 +214,55 @@ export function mergeRowParts(row: ComparisonRow): ComparedPart[] {
   const right = row.right.parts;
   let i = 0;
   let j = 0;
+  let lOff = 0;
+  let rOff = 0;
   while (i < left.length || j < right.length) {
     while (i < left.length && left[i]?.change === "removed") {
       const part = left[i++];
+      lOff = 0;
       if (part) merged.push(part);
     }
     while (j < right.length && right[j]?.change === "added") {
       const part = right[j++];
+      rOff = 0;
       if (part) merged.push(part);
     }
     const l = left[i];
     const r = right[j];
     if (l && r) {
-      merged.push(r);
-      i++;
-      j++;
+      if (l.kind === "text" && r.kind === "text") {
+        const lRem = l.text.slice(lOff);
+        const rRem = r.text.slice(rOff);
+        if (lRem.length <= rRem.length) {
+          if (lRem.length > 0) merged.push({ kind: "text", text: lRem, change: "same" });
+          i++;
+          lOff = 0;
+          rOff += lRem.length;
+          if (rOff >= r.text.length) {
+            j++;
+            rOff = 0;
+          }
+        } else {
+          if (rRem.length > 0) merged.push({ kind: "text", text: rRem, change: "same" });
+          j++;
+          rOff = 0;
+          lOff += rRem.length;
+        }
+      } else {
+        merged.push(r);
+        i++;
+        j++;
+        lOff = 0;
+        rOff = 0;
+      }
     } else if (l) {
-      merged.push(l);
+      merged.push(l.kind === "text" && lOff > 0 ? { ...l, text: l.text.slice(lOff) } : l);
       i++;
+      lOff = 0;
     } else if (r) {
-      merged.push(r);
+      merged.push(r.kind === "text" && rOff > 0 ? { ...r, text: r.text.slice(rOff) } : r);
       j++;
+      rOff = 0;
     }
   }
   return merged;

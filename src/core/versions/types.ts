@@ -106,7 +106,13 @@ export interface PutBackVersionResult {
 export type VersionContent =
   | { kind: "mind"; mindId: string; snapshot: Uint8Array }
   | { kind: "canvas"; canvasId: string; version: number }
-  | { kind: "file"; documentId: string; fileKind: Document["kind"]; bytes: Uint8Array }
+  | {
+      kind: "file";
+      documentId: string;
+      fileKind: Document["kind"];
+      contentHash: string;
+      bytes: Uint8Array;
+    }
   | { kind: "text"; documentId: string; text: DocumentVersionText };
 
 /** Result of `CoreApi.renameVersion`, returning the previous name for Undo. */

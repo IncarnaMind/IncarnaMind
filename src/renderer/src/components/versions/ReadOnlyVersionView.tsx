@@ -138,7 +138,11 @@ export function ReadOnlyVersionView({
         />
       ) : content?.kind === "file" && document && viewerTarget ? (
         <VersionBytesContext.Provider
-          value={{ key: `${version.id}:${content.fileKind}`, bytes: content.bytes }}
+          value={{
+            key: `${version.id}:${content.fileKind}`,
+            contentHash: content.contentHash,
+            bytes: content.bytes,
+          }}
         >
           <Suspense
             fallback={<div className="p-6 text-ui text-ink-meta">{t("versions.loading")}</div>}

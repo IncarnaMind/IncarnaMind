@@ -39,10 +39,10 @@ interface HandedProvRow {
 
 const parseVersionId = (versionId: string): number => {
   const match = /^v(\d+)$/.exec(versionId);
-  if (!match) throw new InvalidInputError(`Unknown handed-file version id "${versionId}".`);
+  if (!match) throw new InvalidInputError({ key: "error.versions.unknownVersion" });
   const parsed = Number(match[1]);
   if (!Number.isSafeInteger(parsed) || parsed < 1) {
-    throw new InvalidInputError(`Unknown handed-file version id "${versionId}".`);
+    throw new InvalidInputError({ key: "error.versions.unknownVersion" });
   }
   return parsed;
 };
@@ -239,7 +239,7 @@ export function createHandedVersions(deps: HandedVersionsDeps) {
     ): Promise<VersionContent> {
       const ver = versionFor(file, versionId);
       const bytes = await deps.readKept(join(dataDir, ver.file));
-      return { kind: "file", documentId, fileKind: file.kind, bytes };
+      return { kind: "file", documentId, fileKind: file.kind, contentHash: ver.contentHash, bytes };
     },
 
     async compareForDocument(
@@ -248,7 +248,7 @@ export function createHandedVersions(deps: HandedVersionsDeps) {
       versionId: string,
     ): Promise<MindComparison> {
       if (file.kind !== "docx") {
-        throw new InvalidInputError("Word-by-word comparison is only available for Word files.");
+        throw new InvalidInputError({ key: "error.versions.noCompare" });
       }
       const older = versionFor(file, versionId);
       const latest = handedFiles.versions(file.id).at(-1);
@@ -266,7 +266,7 @@ export function createHandedVersions(deps: HandedVersionsDeps) {
       versionId: string,
     ): Promise<PutBackVersionResult> {
       if (!canWriteOwnCopy(file) || !file.documentId) {
-        throw new InvalidInputError("This file's versions cannot be put back.");
+        throw new InvalidInputError({ key: "error.versions.cannotPutBack" });
       }
       const documentId = file.documentId;
       return deps.inHandOverTurn(async () => {
@@ -277,18 +277,25 @@ export function createHandedVersions(deps: HandedVersionsDeps) {
         const bytes = await deps.readKept(join(dataDir, targetVer.file));
         const contentHash = hashBytes(bytes);
         const doc = deps.document(documentId);
+        const previousBytes = await deps.readKept(doc.path).catch(() => null);
         const nextNumber = beforeNumber + 1;
         const relFile = join(HANDED_FOLDER, liveFile.id, `v${nextNumber}`, basename(doc.path));
         await deps.writeFile(join(dataDir, relFile), bytes);
-        const added = handedFiles.addVersion(liveFile.id, {
-          contentHash,
-          size: bytes.byteLength,
-          file: relFile,
-          agent: "",
-          title: liveFile.title,
-        });
-        setHandedRestoredFrom(db, added.id, targetVer.number, deps.now());
         await deps.writeFile(doc.path, bytes);
+        let added: ReturnType<AgentFiles["addVersion"]>;
+        try {
+          added = handedFiles.addVersion(liveFile.id, {
+            contentHash,
+            size: bytes.byteLength,
+            file: relFile,
+            agent: "",
+            title: liveFile.title,
+          });
+          setHandedRestoredFrom(db, added.id, targetVer.number, deps.now());
+        } catch (error) {
+          if (previousBytes) await deps.writeFile(doc.path, previousBytes).catch(() => undefined);
+          throw error;
+        }
         await deps.readAgain(doc.path);
         deps.changed({ kind: "document", id: documentId });
         if (target.kind === "mind") deps.changed(target);

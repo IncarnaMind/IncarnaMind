@@ -295,10 +295,10 @@ export function createMindVersions(deps: MindVersionsDeps) {
     rename(mindId: string, versionId: string, name: string | null): RenamedItemVersion {
       deps.requireMind(mindId);
       if (handedFiles.ofMind(mindId)) {
-        throw new InvalidInputError("Versions of a handed file cannot be renamed.");
+        throw new InvalidInputError({ key: "error.versions.cannotRename" });
       }
       if (versionId.startsWith("ai:")) {
-        throw new InvalidInputError("This version cannot be renamed.");
+        throw new InvalidInputError({ key: "error.versions.cannotRename" });
       }
       const targetId = versionId === "current" ? checkpoints.save(mindId, "idle").id : versionId;
       const renamed = checkpoints.rename(mindId, targetId, name);

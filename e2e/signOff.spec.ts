@@ -224,7 +224,10 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.keyboard.press("Escape");
 
       // Restoring that version says, in the restore's own line, that the Citation isn't in it.
-      await pointAndClick(window, window.getByTestId("version-chip").first());
+      const mindGroup = window
+        .getByTestId("tab-group")
+        .filter({ has: window.getByTestId("mind-pane") });
+      await pointAndClick(window, mindGroup.getByTestId("version-chip"));
       const list = window.getByTestId("version-list-popover");
       await expect(list).toBeVisible();
       await pointAndClick(

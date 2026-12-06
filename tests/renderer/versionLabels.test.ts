@@ -184,4 +184,40 @@ describe("One version list labels (EN & zh-CN)", () => {
       { kind: "text", text: " in Q3.", change: "same" },
     ]);
   });
+
+  test("mergeRowParts aligns unchanged spans across an insertion followed by a replacement", () => {
+    const row: ComparisonRow = {
+      changed: true,
+      left: {
+        kind: "paragraph",
+        level: 0,
+        marker: "",
+        parts: [
+          { kind: "text", text: "Revenue rose in Q3. Costs were ", change: "same" },
+          { kind: "text", text: "10", change: "removed" },
+          { kind: "text", text: " million.", change: "same" },
+        ],
+      },
+      right: {
+        kind: "paragraph",
+        level: 0,
+        marker: "",
+        parts: [
+          { kind: "text", text: "Revenue ", change: "same" },
+          { kind: "text", text: "sharply ", change: "added" },
+          { kind: "text", text: "rose in Q3. Costs were ", change: "same" },
+          { kind: "text", text: "20", change: "added" },
+          { kind: "text", text: " million.", change: "same" },
+        ],
+      },
+    };
+    expect(mergeRowParts(row)).toEqual([
+      { kind: "text", text: "Revenue ", change: "same" },
+      { kind: "text", text: "sharply ", change: "added" },
+      { kind: "text", text: "rose in Q3. Costs were ", change: "same" },
+      { kind: "text", text: "10", change: "removed" },
+      { kind: "text", text: "20", change: "added" },
+      { kind: "text", text: " million.", change: "same" },
+    ]);
+  });
 });

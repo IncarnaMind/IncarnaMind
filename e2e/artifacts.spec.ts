@@ -586,15 +586,15 @@ test("Made by AI groups versions into one row per item, supports version switchi
       "PowerPoint · Version 2",
     );
     await expect(turn2DeckCard.getByTestId("note-column-saved-open")).toHaveText("Open");
-    await expect(turn2DeckCard.getByTestId("note-column-saved-check")).toHaveText("Check");
+    await expect(turn2DeckCard.getByTestId("note-column-saved-check")).toHaveCount(0);
     await expect(turn2DeckCard.getByTestId("note-column-saved-more")).toBeVisible();
-    // Turn 1's Word file card has the same actions in the same order: Open, quiet Check, More menu.
+    // Turn 1's Word file card has Open and More (Check moved into the file's tab header, #4170).
     const turn1WordCard = turns
       .nth(0)
       .locator('[data-testid="note-column-saved"][data-artifact-kind="word"]')
       .first();
     await expect(turn1WordCard.getByTestId("note-column-saved-open")).toHaveText("Open");
-    await expect(turn1WordCard.getByTestId("note-column-saved-check")).toHaveText("Check");
+    await expect(turn1WordCard.getByTestId("note-column-saved-check")).toHaveCount(0);
     await expect(turn1WordCard.getByTestId("note-column-saved-more")).toBeVisible();
 
     // A card goes to the thing's own tab, never to a preview beside it (#4154).

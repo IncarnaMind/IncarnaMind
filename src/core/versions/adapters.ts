@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import * as Y from "yjs";
 import { readClaimCheck } from "../../shared/claimChecks";
+import { markValueOf } from "../../shared/markKeys";
 import { eachCitation } from "../answers/citedVersions";
 import { CLAIM_CHECK_MARK, type DocumentVersionText } from "../api";
 import { extractDocx } from "../documents/formats/docx";
@@ -89,7 +90,7 @@ export function mindCheckState(
         for (const child of node.toArray()) {
           if (child instanceof Y.XmlText) {
             for (const delta of child.toDelta() as { attributes?: Record<string, unknown> }[]) {
-              const raw = delta.attributes?.[CLAIM_CHECK_MARK];
+              const raw = markValueOf(CLAIM_CHECK_MARK, delta.attributes);
               const parsed = raw ? readClaimCheck(raw) : null;
               if (parsed) seen.set(parsed.id, parsed.state);
             }

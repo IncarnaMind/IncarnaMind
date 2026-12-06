@@ -27,6 +27,7 @@ import { moveDocumentsBeside } from "../components/library/DocumentMoveTo";
 import { ObjectMenu, useObjectMenu } from "../components/ObjectMenu";
 import { ProblemLine } from "../components/ProblemLine";
 import { DocumentTagChips } from "../components/TagChips";
+import { useVersionView } from "../components/versions/useVersions";
 import { VersionChip } from "../components/versions/VersionChip";
 import { useLeftOutOfEvidence } from "../evidence";
 import { useGap, useLanguage, useT } from "../i18n";
@@ -136,6 +137,7 @@ function Toolbar({
   const language = useLanguage();
   const gap = useGap();
   const { document, tabId, preview, keep, target, embedded } = useContext(ViewerFrameContext);
+  const viewingOldVersion = useVersionView((state) => (tabId ? tabId in state.byTab : false));
   const documents = useAppStore((state) =>
     state.status.kind === "ready" ? state.documents : null,
   );
@@ -324,7 +326,7 @@ ${sourceOf(document)}`
             <OpenExternallyIcon />
           </button>
         )}
-        {document && checksFile(document) && (
+        {document && !viewingOldVersion && checksFile(document) && (
           <FileCheckButton
             document={document}
             contentHash={showingCited ? (cited?.contentHash ?? null) : null}

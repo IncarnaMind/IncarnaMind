@@ -23,7 +23,6 @@ import {
   openDocumentAt,
   pointAndClick,
   removeDataFolder,
-  runFromPalette,
   setLanguage,
   setWindowSize,
 } from "./app";
@@ -382,9 +381,17 @@ test("a file that can't be written keeps the edit and saves it as a copy beside 
       .poll(async () => slideOnDisk(path, 1))
       .not.toBe(part(unzip(DECK), "ppt/slides/slide1.xml"));
     const edited = await readFile(path);
-    await runFromPalette(window, "Put back as it was");
+    await pointAndClick(window, viewer.getByTestId("version-chip"));
+    const list = window.getByTestId("version-list-popover");
+    await expect(list).toBeVisible();
+    await pointAndClick(
+      window,
+      list.getByTestId("version-row").last().locator("button.version-row"),
+    );
+    await expect(viewer.getByTestId("version-top-bar")).toBeVisible();
+    await pointAndClick(window, viewer.getByTestId("version-bar-put-back"));
     await expect.poll(async () => Buffer.compare(await readFile(path), DECK)).toBe(0);
-    await expect(undoLine(window)).toContainText(`Put “Harbour plan” back as it was`);
+    await expect(undoLine(window)).toContainText("Put back Version 1");
     await still(window, "11-put-back-en");
     await window.keyboard.press("ControlOrMeta+z");
     await expect.poll(async () => Buffer.compare(await readFile(path), edited)).toBe(0);
@@ -572,7 +579,15 @@ test("a look at another tab keeps the sitting going, so Put back reaches the dec
     await expect
       .poll(async () => placeOf(await slideOnDisk(path, 1), 4).y)
       .toBe(placeOf(SLIDE_ONE, 4).y + 10 * 9525);
-    await runFromPalette(window, "Put back as it was");
+    await pointAndClick(window, viewer.getByTestId("version-chip"));
+    const list = window.getByTestId("version-list-popover");
+    await expect(list).toBeVisible();
+    await pointAndClick(
+      window,
+      list.getByTestId("version-row").last().locator("button.version-row"),
+    );
+    await expect(viewer.getByTestId("version-top-bar")).toBeVisible();
+    await pointAndClick(window, viewer.getByTestId("version-bar-put-back"));
     await expect.poll(async () => Buffer.compare(await readFile(path), DECK)).toBe(0);
   } finally {
     await app.close();

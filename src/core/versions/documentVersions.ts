@@ -157,7 +157,7 @@ export function createDocumentVersions(deps: DocumentVersionsDeps) {
     async read(doc: Document, versionId: string): Promise<VersionContent> {
       if (doc.kind === "pptx") return decks.read(doc, versionId);
       if (!versionId.startsWith("hash:")) {
-        throw new InvalidInputError(`Unknown Document version id "${versionId}".`);
+        throw new InvalidInputError({ key: "error.versions.unknownVersion" });
       }
       const contentHash = versionId.slice("hash:".length);
       const text = deps.readVersionText(doc.id, contentHash);
@@ -167,10 +167,10 @@ export function createDocumentVersions(deps: DocumentVersionsDeps) {
 
     compare(doc: Document, versionId: string): MindComparison {
       if (!TEXT_COMPARE_KINDS.has(doc.kind)) {
-        throw new InvalidInputError("Word-by-word comparison is not available for this Document.");
+        throw new InvalidInputError({ key: "error.versions.noCompare" });
       }
       if (!versionId.startsWith("hash:")) {
-        throw new InvalidInputError(`Unknown Document version id "${versionId}".`);
+        throw new InvalidInputError({ key: "error.versions.unknownVersion" });
       }
       const contentHash = versionId.slice("hash:".length);
       const older = deps.readVersionText(doc.id, contentHash);
@@ -181,7 +181,7 @@ export function createDocumentVersions(deps: DocumentVersionsDeps) {
 
     async putBack(doc: Document, versionId: string): Promise<PutBackVersionResult> {
       if (doc.kind !== "pptx") {
-        throw new InvalidInputError("Versions of this Document cannot be put back.");
+        throw new InvalidInputError({ key: "error.versions.cannotPutBack" });
       }
       return decks.putBack(doc, versionId);
     },
