@@ -668,7 +668,9 @@ test("merged cells, list-item tables, Note tabs, narrow-window scroll, Word roun
   const targetCell = mergedTable.locator("tr").nth(1).locator("td").nth(1);
   await slideSelect(window, targetCell.locator("p"), "Comment target");
   await pointAndClick(window, window.getByTestId("selection-comment"));
-  await window.keyboard.type("Verify reading");
+  const commentField = window.locator("textarea.comment-field");
+  await expect(commentField).toBeVisible();
+  await commentField.fill("Verify reading");
   await pointAndClick(window, window.getByTestId("comment-save"));
   await expect(window.locator('[data-testid^="comment-card-"]')).toContainText("Verify reading");
 
