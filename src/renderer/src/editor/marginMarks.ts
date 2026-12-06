@@ -13,6 +13,19 @@ export const MARK_HEIGHT = 18;
 export const MARK_GAP = 4;
 /** A mark that would end nearer than this to the pane's edge goes under the line's first. */
 export const EDGE_GAP = 8;
+/** Furthest a margin check mark may reach when Change Cards stand in the same margin (#3655). */
+export const MARGIN_CARDS_EDGE = 56;
+/** Right edge for margin check marks: stays clear of Change Cards when they sit beside the Note. */
+export function marginCheckEdge(
+  column: HTMLElement,
+  paneRight: number | undefined,
+  rect: DOMRect,
+): number {
+  const natural = (paneRight ?? rect.right) - rect.left - EDGE_GAP;
+  return column.parentElement?.hasAttribute("data-margin-cards")
+    ? Math.min(natural, MARGIN_CARDS_EDGE)
+    : natural;
+}
 /** A plain ✓'s width before it has rendered: 3px padding, its 11px icon and 5px padding. */
 export const PLAIN_MARK_WIDTH = 19;
 
@@ -108,6 +121,15 @@ export function placeMarginMarks(marks: readonly MarkLine[], room: MarginRoom): 
     });
   }
   return spots;
+}
+
+/** Finds a rendered margin mark button by its `data-mark-key` without CSS escaping. */
+export function markButtonFor(layer: HTMLElement | null, key: string): HTMLButtonElement | null {
+  if (!layer) return null;
+  for (const child of layer.children) {
+    if (child instanceof HTMLButtonElement && child.dataset.markKey === key) return child;
+  }
+  return null;
 }
 
 /** The order a check's marks appear in: top to bottom, then left to right within a line. */

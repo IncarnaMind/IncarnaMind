@@ -284,17 +284,9 @@ test("waiting changes foot bar over Note input, compact change control, out-of-d
     await setWindowSize(app, window, 900, 720);
     await pointAndClick(window, editor.locator("ins.proposal-insert").first());
     await expect(changeBar).toBeVisible();
-    // Under the change at 900px, show at most one note (Check's note first); held reason moves to tooltips.
+    // Change Card keeps both Check's note and the held reason legible at 900px (#3655).
     await expect(changeBar.getByTestId("change-bar-uncited")).toHaveText("1 with no Citation");
-    await expect(changeBar.getByTestId("change-bar-held")).toHaveCount(0);
-    await expect(changeBar.getByTestId("change-accept")).toHaveAttribute(
-      "title",
-      /Accept \(.+\) · Rewrites most of your text/,
-    );
-    await expect(changeBar.getByTestId("change-reject")).toHaveAttribute(
-      "title",
-      /Reject \(.+\) · Rewrites most of your text/,
-    );
+    await expect(changeBar.getByTestId("change-bar-held")).toHaveText("Rewrites most of your text");
     await checkFootGeometry("900 en");
     await checkChangeBarGeometry("900 en", editor.locator("ins.proposal-insert").first());
     await shot(window, "five-changes-en-light-900");
@@ -332,11 +324,7 @@ test("waiting changes foot bar over Note input, compact change control, out-of-d
     await setLanguage(window, "zh-CN");
     await expect(footBar.getByTestId("changes-foot-position")).toHaveText("第 5 处，共 5 处");
     await expect(changeBar.getByTestId("change-bar-uncited")).toHaveText("1 句无引用");
-    await expect(changeBar.getByTestId("change-bar-held")).toHaveCount(0);
-    await expect(changeBar.getByTestId("change-accept")).toHaveAttribute(
-      "title",
-      /接受（.+） · 会改写大部分内容/,
-    );
+    await expect(changeBar.getByTestId("change-bar-held")).toHaveText("会改写大部分内容");
     await checkChangeBarGeometry(
       "900 zh grown input",
       editor.locator("ins.proposal-insert").last(),
@@ -350,7 +338,7 @@ test("waiting changes foot bar over Note input, compact change control, out-of-d
     await expect(footBar.getByTestId("changes-foot-position")).toHaveText("第 1 处，共 5 处");
     await expect(footBar.getByTestId("changes-foot-from")).toHaveText("来自 Claude Code");
     await expect(changeBar.getByTestId("change-bar-uncited")).toHaveText("1 句无引用");
-    await expect(changeBar.getByTestId("change-bar-held")).toHaveCount(0);
+    await expect(changeBar.getByTestId("change-bar-held")).toHaveText("会改写大部分内容");
     await checkFootGeometry("900 zh");
     await checkChangeBarGeometry("900 zh", editor.locator("ins.proposal-insert").first());
     await setAppearance(window, "dark");
