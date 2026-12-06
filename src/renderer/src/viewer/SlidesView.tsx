@@ -145,7 +145,7 @@ const MARK_GAP = 8;
 export function SlidesView({ document, target }: { document: Document; target: ViewerTarget }) {
   const editing = useDeckEditing(document, useContext(ViewerTabContext));
   // A version this window's hand edits wrote is drawn from what they wrote, not read again.
-  const { loaded, reload } = useDocumentFile(document.id, editing.steady, read);
+  const { loaded, reload, readOnly } = useDocumentFile(document.id, editing.steady, read);
   editing.read.current = loaded.kind === "ready" ? loaded.value.hash : null;
   editing.loadedBytes.current = loaded.kind === "ready" ? loaded.value.bytes : null;
   const refusal = useDeckRefusal(document);
@@ -191,11 +191,11 @@ export function SlidesView({ document, target }: { document: Document; target: V
       lines={waitingLine}
       ready={(value) => (
         <Slides
-          loaded={written ?? value}
+          loaded={readOnly ? value : (written ?? value)}
           document={document}
           target={target}
-          editing={editable ? editing : null}
-          waitingLine={waitingLine}
+          editing={editable && !readOnly ? editing : null}
+          waitingLine={readOnly ? null : waitingLine}
           refusal={refusal}
           onProposedBytes={(bytes) => {
             setProposed(bytes ? { key: versionKey, bytes } : null);

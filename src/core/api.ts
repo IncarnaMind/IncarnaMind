@@ -33,6 +33,10 @@ import type {
   OrganizeReviewRow,
 } from "./organizeReview/types";
 import type { DecisionHost } from "./providers/catalog/decisions";
+import type { VersionsApi, VersionTarget } from "./versions/types";
+
+export type * from "./versions/types";
+
 import type { Localized } from "./providers/catalog/types";
 import type { TagKind } from "./tags/kinds";
 import type { UiUsageEvent } from "./usageEvents";
@@ -14787,7 +14791,7 @@ export interface AiOutput {
 
 // ---------------------------------------------------------------------------
 
-export interface CoreApi {
+export interface CoreApi extends VersionsApi {
   getLibrary(): Promise<LibrarySnapshot>;
   createLibraryGroup(input: LibraryGroupInput): Promise<LibraryGroup>;
   /**
@@ -17625,6 +17629,8 @@ export interface CoreEvents {
   "deck.proposals": { documentId: string; proposals: DeckProposal[] };
   /** A Mind's Checkpoints changed: one was saved, kept for good, or thinned out. Read `listCheckpoints` again. */
   "checkpoints.changed": { mindId: string };
+  /** An item's version list changed: read `listVersions` again (#4171). */
+  "versions.changed": { target: VersionTarget };
   /** A Note's results whose frame changed are worked out (`MindContentSnapshot.judged`): read it again. */
   "mind.reframed": { mindId: string };
   /**
@@ -18447,6 +18453,11 @@ const methods: Record<CoreApiMethod, true> = {
   listAgentRequests: true,
   listAiOutputs: true,
   readAiOutputNoteSnapshot: true,
+  listVersions: true,
+  putBackVersion: true,
+  readVersionContent: true,
+  compareVersionWithCurrent: true,
+  renameVersion: true,
 };
 
 /** Every method of CoreApi, used to wire the IPC bridge. */

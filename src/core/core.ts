@@ -560,6 +560,12 @@ import { createUnsavedChanges, unsavedReason } from "./unsavedChanges";
 import { createUsageData } from "./usageData";
 import { aiProgramOf } from "./usageEvents";
 import { addedCounts, trackUsage } from "./usageTracking";
+import {
+  trackDeckEdit,
+  trackDeckProposalAccept,
+  wireCoreVersions,
+  withNoteCheckpoints,
+} from "./versions/wire";
 import { createWindowCommands } from "./windowCommands";
 import { createWindowPresence, type HostWindow } from "./windowPresence";
 import { createWordImports, wordErrorFields } from "./wordImports";
@@ -1479,7 +1485,10 @@ export function createCore(adapters: CoreAdapters): Core {
     retention,
     rebuildFigureRetention,
     requireMind: (mindId) => writableMind(mindId).id,
-    changed: (mindId) => events.emit("checkpoints.changed", { mindId }),
+    changed: (mindId) => {
+      events.emit("checkpoints.changed", { mindId });
+      events.emit("versions.changed", { target: { kind: "mind", id: mindId } });
+    },
     stopAnswer: (mindId, answerId) => answers.stop({ mindId, answerId }),
     settleAnswers: (mindId) => answers.settleOrphans(mindId),
     reportError: (error) => console.error(error),
@@ -7339,6 +7348,38 @@ export function createCore(adapters: CoreAdapters): Core {
     writing.then(done, done);
     return writing;
   };
+  const restoreDeckState = (input: { documentId: string; keptId: string; shown: string }) =>
+    writingDeck(
+      deckSittings
+        .inDocumentTurn(input.documentId, () => restoreKept(deckPlaces, readDeck, input))
+        .then((restored) => {
+          deckSittings.endOn(restored.documentId);
+          return restored;
+        }),
+    );
+  const versions = wireCoreVersions({
+    db,
+    dataDir,
+    now,
+    newId: () => crypto.randomUUID(),
+    requireMind: (mindId) => writableMind(mindId).id,
+    mindUpdatedAt: (mindId) => minds.get(mindId).updatedAt,
+    content,
+    checkpoints,
+    canvases,
+    handedFiles,
+    keptDecks,
+    document: (documentId) => documents.get(documentId),
+    readDeck,
+    readAgain: (path) => documents.check(path),
+    restoreKeptDeck: restoreDeckState,
+    readVersionText: (documentId, contentHash) =>
+      documents.readVersionText({ documentId, contentHash, pageFrom: null, pageTo: null }),
+    inHandOverTurn: (run) => handOver.inTurn(run),
+    changed: (target) => {
+      if (!lifetime.signal.aborted) events.emit("versions.changed", { target });
+    },
+  });
 
   /** The words of a Block, as its text reads without marks. */
   const textOfBlock = (element: Y.XmlElement): string =>
@@ -8447,7 +8488,7 @@ export function createCore(adapters: CoreAdapters): Core {
     usageEnabled: () => usageData.isSending(),
     onTurnEnded: (fields) => usageData.record({ event: "ai_request_ended", fields }),
     onCheckRun: (fields) => usageData.record({ event: "check_run", fields }),
-    outputs: aiOutputs,
+    outputs: withNoteCheckpoints(aiOutputs, versions.saveAiCheckpoint),
     noteSnapshot: (mindId) => {
       try {
         const raw = content.storedState(mindId);
@@ -11311,7 +11352,8 @@ export function createCore(adapters: CoreAdapters): Core {
       return NOTE_CONVERSATION_CLIENTS.filter((_, at) => here[at]);
     },
     frontAgent: (pairingId) => agentAsk.front(pairingId),
-    editDeck: (input) => writingDeck(deckSittings.edit(input)),
+    editDeck: (input) =>
+      writingDeck(trackDeckEdit(deckSittings.edit(input), versions.recordDeckActor)),
     undoDeckEdit: (sittingId, stepId) => writingDeck(deckSittings.undo(sittingId, stepId)),
     redoDeckEdit: (sittingId, stepId) => writingDeck(deckSittings.redo(sittingId, stepId)),
     saveDeckCopy: (sittingId) => writingDeck(deckSittings.saveCopy(sittingId)),
@@ -11355,7 +11397,13 @@ export function createCore(adapters: CoreAdapters): Core {
     deckProposalPreview: (proposalId, options) =>
       deckProposals.previewBytes(proposalId, options?.fit),
     acceptDeckProposal: (proposalId, options) =>
-      writingDeck(deckProposals.accept(proposalId, options)),
+      writingDeck(
+        trackDeckProposalAccept(
+          deckProposals.get(proposalId),
+          deckProposals.accept(proposalId, options),
+          versions.recordDeckActor,
+        ),
+      ),
     rejectDeckProposal: async (proposalId) => deckProposals.reject(proposalId),
     undoDeckProposal: (undoId) => writingDeck(deckProposals.undo(undoId)),
     handedFileOf: async (mindId) => {
@@ -11421,6 +11469,7 @@ export function createCore(adapters: CoreAdapters): Core {
       typeof mindId === "string" ? agents.requestsFor(mindId) : [],
     listAiOutputs: async () => aiOutputs.list(),
     readAiOutputNoteSnapshot: async (versionId) => aiOutputs.readNoteSnapshot(versionId),
+    ...versions.api,
     getAgentLaunch: (pairingId) => agents.launch(pairingId),
     listAgentActivity: async (pairingId) => agents.activity(pairingId),
     reconcileDocuments: () => documents.linkedFolders.sync(),
