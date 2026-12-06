@@ -1,0 +1,204 @@
+import type { Database } from "../storage";
+import { OWN_INDEX_CURRENT_SINCE } from "./processing";
+
+/**
+ * The SQL of keyword search over `passages_own_fts`, each Passage's own non-overlapping words,
+ * falling back to `passages_fts` for the Documents `upgradeKeywordIndex` hasn't reached yet (#3989).
+ */
+
+/** Whether any live Document still waits for `upgradeKeywordIndex` to populate `passages_own_fts`. */
+export const hasLegacyOwn = (db: Database): boolean =>
+  db.get(`SELECT 1 FROM documents WHERE deleted_at IS NULL AND keywords_version < ? LIMIT 1`, [
+    BigInt(OWN_INDEX_CURRENT_SINCE),
+  ]) !== undefined;
+
+/** `rankedPage`'s `texts`: each matching Passage and its score; ?7 is the own-index version. */
+export const rankedTextsSql = (legacy: boolean, scoped: (column: string) => string): string =>
+  legacy
+    ? `texts AS (
+         SELECT p.seq, p.document_id, p.position, bm25(passages_own_fts) AS score
+         FROM passages_own_fts JOIN passages p ON p.seq = passages_own_fts.rowid
+         JOIN documents d ON d.id = p.document_id
+         WHERE passages_own_fts MATCH ?1 AND p.deleted_at IS NULL AND d.deleted_at IS NULL
+           AND d.keywords_version >= ?7 ${scoped("p.document_id")}
+         UNION ALL
+         SELECT p.seq, p.document_id, p.position, bm25(passages_fts) AS score
+         FROM passages_fts JOIN passages p ON p.seq = passages_fts.rowid
+         JOIN documents d ON d.id = p.document_id
+         WHERE passages_fts MATCH ?1 AND p.deleted_at IS NULL AND d.deleted_at IS NULL
+           AND d.keywords_version < ?7 ${scoped("p.document_id")}
+       )`
+    : `texts AS (
+         SELECT p.seq, p.document_id, p.position, bm25(passages_own_fts) AS score
+         FROM passages_own_fts JOIN passages p ON p.seq = passages_own_fts.rowid
+         WHERE passages_own_fts MATCH ?1 AND p.deleted_at IS NULL ${scoped("p.document_id")}
+       )`;
+
+/** `rankedPage`'s `best`, `docs` and `results`, a Document once or every matching Passage. */
+// For `byDocument`, group matching Passages by Document before joining `names` and unioning
+// name-only Documents: avoids materialising every matching Passage row with a temp B-tree (#3989).
+export const rankedResultsSql = (byDocument: boolean): string =>
+  byDocument
+    ? `scored AS MATERIALIZED (
+         SELECT seq, document_id, position, score FROM texts
+       ),
+       text_best AS MATERIALIZED (
+         SELECT document_id, min(score) AS score, seq, position, count(*) AS matched
+         FROM scored GROUP BY document_id
+       ),
+       best AS (
+         SELECT t.document_id, t.score + coalesce(n.score, 0) AS score, t.seq, t.position, t.matched
+         FROM text_best t LEFT JOIN names n ON n.document_id = t.document_id
+         UNION ALL
+         SELECT n.document_id, n.score, p.seq, p.position, 0 AS matched
+         FROM names n JOIN passages p ON p.seq = (
+           SELECT seq FROM passages
+           WHERE document_id = n.document_id AND deleted_at IS NULL ORDER BY position LIMIT 1
+         )
+         WHERE n.document_id NOT IN (SELECT document_id FROM text_best)
+       ),
+       docs AS MATERIALIZED (
+         SELECT * FROM (
+           SELECT b.seq, b.document_id, b.matched, b.position,
+             min(b.score) OVER (PARTITION BY coalesce(d.content_hash, d.id)) AS score,
+             row_number() OVER (
+               PARTITION BY coalesce(d.content_hash, d.id)
+               ORDER BY d.file_status <> 'available', d.created_at, d.rowid
+             ) AS copy
+           FROM best b JOIN documents d ON d.id = b.document_id WHERE d.deleted_at IS NULL
+         ) WHERE copy = 1
+       ),
+       results AS (
+         SELECT seq, document_id, matched, score, position FROM docs
+         WHERE document_id NOT IN (SELECT value FROM json_each(?4))
+       )`
+    : `hits AS (
+         SELECT t.seq, t.document_id, t.position, t.score + coalesce(n.score, 0) AS score, 1 AS text
+         FROM texts t LEFT JOIN names n ON n.document_id = t.document_id
+         UNION ALL
+         SELECT p.seq, n.document_id, p.position, n.score, 0
+         FROM names n JOIN passages p ON p.seq = (
+           SELECT seq FROM passages
+           WHERE document_id = n.document_id AND deleted_at IS NULL ORDER BY position LIMIT 1
+         )
+       ),
+       best AS (
+         SELECT document_id, min(score) AS score, seq, position, sum(text) AS matched
+         FROM hits GROUP BY document_id
+       ),
+       docs AS MATERIALIZED (
+         SELECT * FROM (
+           SELECT b.seq, b.document_id, b.matched, b.position,
+             min(b.score) OVER (PARTITION BY coalesce(d.content_hash, d.id)) AS score,
+             row_number() OVER (
+               PARTITION BY coalesce(d.content_hash, d.id)
+               ORDER BY d.file_status <> 'available', d.created_at, d.rowid
+             ) AS copy
+           FROM best b JOIN documents d ON d.id = b.document_id WHERE d.deleted_at IS NULL
+         ) WHERE copy = 1
+       ),
+       results AS (
+         SELECT h.seq, h.document_id, d.matched, h.score, h.position
+         FROM hits h JOIN docs d USING (document_id)
+         WHERE (h.text = 1 OR d.matched = 0)
+           AND h.seq NOT IN (SELECT value FROM json_each(?4))
+       )`;
+
+/** `bestPassagesOf`'s `ranges` and `scored`; ?4 is the own-index version. */
+export function bestPassagesSql(legacy: boolean) {
+  const scoredSql = legacy
+    ? `SELECT p.seq, p.document_id, p.position, bm25(passages_own_fts) AS score
+       FROM ranges r CROSS JOIN passages_own_fts CROSS JOIN passages p
+       WHERE r.own = 1 AND passages_own_fts MATCH ?1 AND passages_own_fts.rowid BETWEEN r.low AND r.high
+         AND p.seq = passages_own_fts.rowid AND p.document_id = r.document_id AND p.deleted_at IS NULL
+       UNION ALL
+       SELECT p.seq, p.document_id, p.position, bm25(passages_fts) AS score
+       FROM ranges r CROSS JOIN passages_fts CROSS JOIN passages p
+       WHERE r.own = 0 AND passages_fts MATCH ?1 AND passages_fts.rowid BETWEEN r.low AND r.high
+         AND p.seq = passages_fts.rowid AND p.document_id = r.document_id AND p.deleted_at IS NULL`
+    : `SELECT p.seq, p.document_id, p.position, bm25(passages_own_fts) AS score
+       FROM ranges r CROSS JOIN passages_own_fts CROSS JOIN passages p
+       WHERE passages_own_fts MATCH ?1 AND passages_own_fts.rowid BETWEEN r.low AND r.high
+         AND p.seq = passages_own_fts.rowid AND p.document_id = r.document_id AND p.deleted_at IS NULL`;
+  const rangesSql = legacy
+    ? `SELECT p.document_id, min(p.seq) AS low, max(p.seq) AS high,
+         max(CASE WHEN d.keywords_version >= ?4 THEN 1 ELSE 0 END) AS own
+       FROM passages p JOIN documents d ON d.id = p.document_id
+       WHERE p.document_id IN (SELECT value FROM json_each(?2))
+         AND p.deleted_at IS NULL AND d.deleted_at IS NULL
+       GROUP BY p.document_id`
+    : `SELECT document_id, min(seq) AS low, max(seq) AS high FROM passages
+       WHERE document_id IN (SELECT value FROM json_each(?2)) AND deleted_at IS NULL
+       GROUP BY document_id`;
+  return { scoredSql, rangesSql };
+}
+
+/** Of these Passages, those whose own text holds a word of the query. */
+export function passagesHoldingOwn(
+  db: Database,
+  match: string,
+  seqs: readonly number[],
+): Set<number> {
+  if (!hasLegacyOwn(db)) {
+    return new Set(
+      db
+        .all<{ seq: number }>(
+          `SELECT value AS seq FROM json_each(?2) WHERE EXISTS (
+             SELECT 1 FROM passages_own_fts WHERE passages_own_fts MATCH ?1 AND passages_own_fts.rowid = value
+           )`,
+          [match, JSON.stringify(seqs)],
+        )
+        .map((row) => row.seq),
+    );
+  }
+  return new Set(
+    db
+      .all<{ seq: number }>(
+        `SELECT p.seq FROM passages p JOIN documents d ON d.id = p.document_id
+         WHERE p.seq IN (SELECT value FROM json_each(?2))
+           AND p.deleted_at IS NULL AND d.deleted_at IS NULL
+           AND (
+             (d.keywords_version >= ?3 AND EXISTS (
+               SELECT 1 FROM passages_own_fts WHERE passages_own_fts MATCH ?1 AND passages_own_fts.rowid = p.seq
+             ))
+             OR (d.keywords_version < ?3 AND EXISTS (
+               SELECT 1 FROM passages_fts WHERE passages_fts MATCH ?1 AND passages_fts.rowid = p.seq
+             ))
+           )`,
+        [match, JSON.stringify(seqs), BigInt(OWN_INDEX_CURRENT_SINCE)],
+      )
+      .map((row) => row.seq),
+  );
+}
+
+/** For each of these Documents, how many of its live Passages hold a word of the query. */
+export function ownWordCounts(
+  db: Database,
+  params: [string, string],
+): { id: string; count: number }[] {
+  return hasLegacyOwn(db)
+    ? db.all<{ id: string; count: number }>(
+        `SELECT id, count(*) AS count FROM (
+           SELECT p.document_id AS id
+           FROM passages_own_fts JOIN passages p ON p.seq = passages_own_fts.rowid
+           JOIN documents d ON d.id = p.document_id
+           WHERE passages_own_fts MATCH ?1 AND p.deleted_at IS NULL AND d.deleted_at IS NULL
+             AND d.keywords_version >= ?3 AND p.document_id IN (SELECT value FROM json_each(?2))
+           UNION ALL
+           SELECT p.document_id AS id
+           FROM passages_fts JOIN passages p ON p.seq = passages_fts.rowid
+           JOIN documents d ON d.id = p.document_id
+           WHERE passages_fts MATCH ?1 AND p.deleted_at IS NULL AND d.deleted_at IS NULL
+             AND d.keywords_version < ?3 AND p.document_id IN (SELECT value FROM json_each(?2))
+         ) GROUP BY id`,
+        [...params, BigInt(OWN_INDEX_CURRENT_SINCE)],
+      )
+    : db.all<{ id: string; count: number }>(
+        `SELECT p.document_id AS id, count(*) AS count
+         FROM passages_own_fts JOIN passages p ON p.seq = passages_own_fts.rowid
+         WHERE passages_own_fts MATCH ?1 AND p.deleted_at IS NULL
+           AND p.document_id IN (SELECT value FROM json_each(?2))
+         GROUP BY p.document_id`,
+        params,
+      );
+}
