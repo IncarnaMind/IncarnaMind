@@ -630,7 +630,6 @@ test("the groups, their buttons and the tab's menu are in Chinese too", async ()
   await window.keyboard.press("ControlOrMeta+Alt+Backslash");
   await expect(window.getByRole("tablist", { name: "第 1 栏" })).toBeVisible();
   await expect(window.getByRole("tablist", { name: "第 2 栏" })).toBeVisible();
-  await expect(window.getByTestId("split-group").first()).toHaveAttribute("title", /^向右拆分/);
   await expect(window.getByTestId("group-divider")).toHaveAccessibleName(/各栏等宽/);
   const tab = groupAt(window, 1).getByRole("tab");
   const box = await boxOf(tab);

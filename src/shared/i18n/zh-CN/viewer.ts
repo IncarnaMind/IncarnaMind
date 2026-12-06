@@ -82,7 +82,7 @@ export const messages = {
   "viewer.deck.saved.version": "已保存为第 {number} 版",
   "viewer.deck.saving": "正在保存“{name}”…",
   "viewer.deck.shrinkToFit": "缩小文字以适应",
-  "viewer.deck.tip": "修改会直接保存到文件。要恢复：⋯ ›“恢复原样”。",
+  "viewer.deck.tip": "修改会直接保存到文件。打开版本列表可以恢复之前的版本。",
   "viewer.deck.tryAgain": "重试",
   "viewer.deck.undoRefused": "演示文稿此后已有改动，无法撤销。",
   "viewer.deck.waiting.undo": "未撤销：文件现在无法写入。",

@@ -66,7 +66,6 @@ export function CanvasCheckHeader({
       <p data-testid="canvas-unchecked" className="min-w-0 flex-1 text-ui leading-5 text-ink-meta">
         {t(file ? "canvas.written" : "canvas.unchecked", { agent: canvas.agent })}
       </p>
-      {tabId && <VersionChip tabId={tabId} target={{ kind: "canvas", id: canvas.id }} />}
       <span data-testid="canvas-check" data-canvas-id={canvas.id} className="file-check">
         <ItemCheckButton
           place={{
@@ -91,6 +90,7 @@ export function CanvasCheckHeader({
           }
         />
       </span>
+      {tabId && <VersionChip tabId={tabId} target={{ kind: "canvas", id: canvas.id }} />}
     </div>
   );
 }

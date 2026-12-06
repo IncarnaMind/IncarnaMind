@@ -253,7 +253,7 @@ import {
 import { MeetingFillAt } from "./MeetingFillAt";
 import { MindNotice } from "./MindNotice";
 import { meetingTemplateSlashItems } from "./meetings/MeetingTemplatePicker";
-import { NoteAsk, NoteConversationButton } from "./noteAsk/NoteAsk";
+import { NoteAsk } from "./noteAsk/NoteAsk";
 import { setNoteMoreFilled } from "./tabs/noteControls";
 import { useTabPlace } from "./tabs/tabItems";
 
@@ -1510,7 +1510,6 @@ function MindEditorView({
               )}
               <div ref={setHeadSlot} data-testid="note-head-badge" className="note-head-badge" />
               <CommentsButton editor={editor} mindId={mindId} doc={doc} />
-              {!readOnly && <NoteConversationButton mindId={mindId} />}
             </>,
             slots.menu,
           )}

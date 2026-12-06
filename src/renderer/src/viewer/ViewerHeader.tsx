@@ -267,9 +267,6 @@ ${sourceOf(document)}`
               {displayName(document)}
             </button>
           ) : null}
-          {document && tabId && (
-            <VersionChip tabId={tabId} target={{ kind: "document", id: document.id }} />
-          )}
         </div>
         <div className="viewer-name-area">
           {document && <YourNoteLabel item={document} />}
@@ -331,6 +328,9 @@ ${sourceOf(document)}`
             document={document}
             contentHash={showingCited ? (cited?.contentHash ?? null) : null}
           />
+        )}
+        {document && tabId && (
+          <VersionChip tabId={tabId} target={{ kind: "document", id: document.id }} />
         )}
         {document && (
           <button

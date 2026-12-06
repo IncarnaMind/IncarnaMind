@@ -124,6 +124,7 @@ test("the page starts with its text; the ⋯ in its tab strip opens by click and
     "mind.moveTo",
     "mind.rename",
     "page-style",
+    "page-split",
     "—",
     "mind.delete",
   ]);
@@ -135,13 +136,13 @@ test("the page starts with its text; the ⋯ in its tab strip opens by click and
   const rowItems = await menuItemIds(row.getByTestId("mind-actions"));
   await window.keyboard.press("Escape");
   expect(pageItems.length).toBeGreaterThan(5);
-  // Minus what only the row offers (opening a Mind that is open), with Style before Delete, which
-  // is last: about ten rows (#3766). The More row is the page's own.
+  // Minus what only the row offers (opening a Mind that is open), with Style and Split view before
+  // Delete, which is last: about ten rows (#3766, #4189). The More row is the page's own.
   const shared = rowItems
     .filter((id) => !["mind.open", "mind.openTab"].includes(id))
     .map((id) => (id === "mind-more" ? "page-more" : id));
-  expect(pageItems).toEqual([...shared.slice(0, -1), "page-style", "mind.delete"]);
-  expect(pageItems).toHaveLength(9);
+  expect(pageItems).toEqual([...shared.slice(0, -1), "page-style", "page-split", "mind.delete"]);
+  expect(pageItems).toHaveLength(10);
   // What the menu no longer holds is in ⌘K, each once.
   for (const [id, words] of [
     ["mind.citationStyle", "Citation style"],

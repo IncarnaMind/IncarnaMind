@@ -82,7 +82,8 @@ export const messages = {
   "viewer.deck.saved.version": "saved as version {number}",
   "viewer.deck.saving": "Saving “{name}”…",
   "viewer.deck.shrinkToFit": "Shrink text to fit",
-  "viewer.deck.tip": "Changes save to the file itself. To go back: ⋯ › Put back as it was.",
+  "viewer.deck.tip":
+    "Changes save to the file itself. Open the version list to put an earlier version back.",
   "viewer.deck.tryAgain": "Try again",
   "viewer.deck.undoRefused": "The deck has changed since, so this can’t be undone.",
   "viewer.deck.waiting.undo": "Not undone: the file can’t be written now.",

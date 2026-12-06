@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { MAX_TAB_GROUPS } from "../../../../core/api";
 import type { CommandId } from "../../../../shared/commands";
 import { commandIcon } from "../../commands/commandIcons";
@@ -91,7 +90,7 @@ export function GroupMenuItems({
     {
       id: "split",
       command: "tab.split",
-      label: t("tabs.menu.split"),
+      label: t("tabs.menu.splitView"),
       disabled: merged || full,
     },
     { id: "equal", command: "group.equalize", label: t("tabs.menu.equal") },
@@ -136,31 +135,5 @@ export function GroupMenu({ groupId, merged }: { groupId: string; merged: boolea
         {menu.open && <GroupMenuItems groupId={groupId} merged={merged} close={menu.close} />}
       </div>
     </>
-  );
-}
-
-/** A strip button with an icon, such as Split. */
-export function StripButton({
-  testId,
-  label,
-  onClick,
-  children,
-}: {
-  testId: string;
-  label: string;
-  onClick(): void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      data-testid={testId}
-      aria-label={label}
-      title={label}
-      onClick={onClick}
-      className="tab-strip-button"
-    >
-      {children}
-    </button>
   );
 }

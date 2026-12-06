@@ -260,7 +260,7 @@ test("a User's own deck: select, move, resize, nudge and type on the slide, each
     await expect(undoLine(window)).toContainText(`Moved a shape on slide 1 · saved in “${NAME}”`);
     // Once, the first time: the file itself is changed, and how to put it back.
     await expect(window.getByTestId("tip")).toHaveText(
-      "Changes save to the file itself. To go back: ⋯ › Put back as it was.",
+      "Changes save to the file itself. Open the version list to put an earlier version back.",
     );
     await still(window, "05-saved-en");
 

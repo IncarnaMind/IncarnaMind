@@ -28,6 +28,7 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
+  toggleConversationFromPageMenu,
 } from "./app";
 
 const PHRASES = [
@@ -243,12 +244,11 @@ async function pressable(window: Page, button: Locator, card: Locator | null): P
  * to the left moves it into the column at the window's left, where the window has room for one.
  */
 async function setColumn(window: Page, group: Locator, open: boolean): Promise<void> {
-  const toggle = group.getByTestId("note-ask-conversation-toggle");
   const column = window.getByTestId("note-column");
-  if ((await toggle.getAttribute("aria-expanded")) !== String(open)) {
-    await toggle.click();
+  const isOpen = (await column.or(group.getByTestId("note-ask-panel")).count()) > 0;
+  if (isOpen !== open) {
+    await toggleConversationFromPageMenu(window, group);
   }
-  await expect(toggle).toHaveAttribute("aria-expanded", String(open));
   // The move is in the menu of the conversation's name, where the column has room.
   if (open && (await column.count()) === 0) {
     const panel = group.getByTestId("note-ask-panel");

@@ -55,7 +55,7 @@ import {
   withGivenBack,
 } from "../../ownAiInNote";
 import { useAppStore } from "../../store";
-import { ChevronRightLineIcon, ConversationLineIcon } from "../icons";
+import { ChevronRightLineIcon } from "../icons";
 import { useTabPlace } from "../tabs/tabItems";
 import { WindowColumnContext } from "../tabs/windowColumn";
 import { ConversationMenu } from "./ConversationMenu";
@@ -811,32 +811,4 @@ function useOpenConversation(
     return { turns: allTurns, allTurns };
   }
   return { turns: opened.current ? (read?.turns ?? []) : null, allTurns };
-}
-
-/**
- * Show conversation, at the Note's top right beside its menu, as the User's AI app has Show chat in
- * its page's header (#3677). It shows wherever the Note has its input, since the conversation is a
- * place to ask too.
- */
-export function NoteConversationButton({ mindId }: { mindId: string }) {
-  const t = useT();
-  const shown = useNoteAskShown(mindId);
-  const open = useColumnOpen();
-  if (!shown) return null;
-  return (
-    <button
-      type="button"
-      data-testid="note-ask-conversation-toggle"
-      data-conversation-toggle=""
-      aria-expanded={open}
-      aria-label={t(open ? "noteAsk.hideConversation" : "noteAsk.showConversation")}
-      title={t(open ? "noteAsk.hideConversation" : "noteAsk.showConversation")}
-      // The input keeps the focus as it moves between the Note's foot and the conversation.
-      onMouseDown={(event) => event.preventDefault()}
-      onClick={() => setColumnOpen(!open)}
-      className="note-conversation-button"
-    >
-      <ConversationLineIcon />
-    </button>
-  );
 }

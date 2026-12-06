@@ -3898,6 +3898,24 @@ export async function openPageMenu(window: Page): Promise<Locator> {
   return menu;
 }
 
+/** Opens a Note group's ⋯ menu and clicks Split view (#4189). */
+export async function splitFromPageMenu(window: Page, scope?: Locator): Promise<void> {
+  const host = scope ?? window;
+  await pointAndClick(window, host.locator('[data-testid="page-menu"]:visible').first());
+  const menu = host.locator('[data-testid="page-actions"]:visible').first();
+  await expect(menu).toBeVisible();
+  await pointAndClick(window, menu.getByTestId("page-split"));
+}
+
+/** Opens a Note group's ⋯ menu and toggles Show/Hide conversation (#4189). */
+export async function toggleConversationFromPageMenu(window: Page, scope?: Locator): Promise<void> {
+  const host = scope ?? window.locator('[data-testid="tab-group"][data-focused]');
+  await pointAndClick(window, host.locator('[data-testid="page-menu"]:visible').first());
+  const menu = host.locator('[data-testid="page-actions"]:visible').first();
+  await expect(menu).toBeVisible();
+  await pointAndClick(window, menu.getByTestId("page-conversation"));
+}
+
 /** The language the window shows, for a command's label typed into ⌘K. */
 const windowLanguage = async (window: Page): Promise<"en" | "zh-CN"> =>
   (await window.evaluate(() => document.documentElement.lang)) === "zh-CN" ? "zh-CN" : "en";

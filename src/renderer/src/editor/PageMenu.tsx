@@ -39,6 +39,7 @@ import { useReviewables, useReviewPanes } from "../reviewPane";
 import { allExamples, useAppStore } from "../store";
 import { LookMenuItems } from "./LookMenu";
 import { MindSourceFoot } from "./MindSourceFoot";
+import { PageStripMenuItems } from "./PageStripMenuItems";
 import { MindCountsLine } from "./WordCount";
 import { openOriginalAtCaret, useWordFile, wordFileTooltip } from "./WordOrigin";
 
@@ -128,106 +129,103 @@ export function PageMenu({
         // Style and what else is the Note's own go with Move to and Rename; a source's rows and the
         // examples after them each start a group.
         moreInGroup
-        more={
-          readOnly && !origin && !otherExamples
-            ? undefined
-            : (close) => (
-                <>
-                  {!readOnly && (
-                    <button
-                      {...style.itemProps}
-                      type="button"
-                      data-testid="page-style"
-                      className={`${menuItemClass} pl-2 aria-expanded:bg-hover`}
-                    >
-                      <TextIcon className="shrink-0" />
-                      <span className="flex-1">{t("mindStyle.title")}</span>
-                      <span className="max-w-32 truncate pl-4 text-small text-ink-meta">
-                        {styleValue}
-                      </span>
-                      <ChevronRightLineIcon className="shrink-0 text-ink-meta" />
-                    </button>
-                  )}
-                  {!readOnly && origin?.word && <LookMenuItems mindId={mindId} close={close} />}
-                  {origin && (
-                    <>
-                      <div className={menuRuleClass} />
-                      {!readOnly && origin.word && useReviewables.getState()[mindId]?.has() && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          data-testid="page-review"
-                          onClick={() => {
-                            close();
-                            revealEditor();
-                            useReviewPanes.getState().open(mindId);
-                          }}
-                          className={`${menuItemClass} pl-2`}
-                        >
-                          <CommentLineIcon className="shrink-0" />
-                          <span className="min-w-0 flex-1 truncate">{t("review.menuItem")}</span>
-                        </button>
-                      )}
-                      {/* Not in the Library, the original can't be opened: what it says of the file is still true. */}
-                      <button
-                        type="button"
-                        role="menuitem"
-                        data-testid="page-from"
-                        aria-disabled={original ? undefined : true}
-                        title={
-                          origin.word
-                            ? wordFileTooltip(report, t, language)
-                            : t("verify.from.title", { name: origin.name })
-                        }
-                        onClick={() => {
-                          if (!original) return;
-                          close();
-                          if (origin.word) openOriginalAtCaret(original.id, editor, doc);
-                          else openDocumentBeside(original.id);
-                        }}
-                        className={`${menuItemClass} ${menuItemUnavailableClass} pl-2`}
-                      >
-                        <OpenBesideLineIcon className="shrink-0" />
-                        <span className="min-w-0 flex-1 truncate">
-                          {t(origin.word ? "wordImport.from" : "verify.from", {
-                            name: origin.name,
-                          })}
-                        </span>
-                      </button>
-                      {original && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          data-testid="page-show-original"
-                          aria-disabled={away ? true : undefined}
-                          title={away ? t(away.reason) : undefined}
-                          onClick={() => {
-                            if (away) return;
-                            close();
-                            files
-                              .showDocumentInFolder(original.id)
-                              .catch((error) => useAppStore.getState().reportError(error));
-                          }}
-                          className={`${menuItemClass} ${menuItemUnavailableClass} pl-2`}
-                        >
-                          <MenuItemParts
-                            icon={FolderOpenIcon}
-                            label={t(showFileLabelKey(navigator.platform))}
-                          />
-                        </button>
-                      )}
-                    </>
-                  )}
-                  {otherExamples && (
-                    <>
-                      <div className={menuRuleClass} />
-                      <p className={menuTitleClass}>{t("examples.banner.more")}</p>
-                      <ExampleChoices more={otherExamples} close={close} />
-                    </>
-                  )}
-                </>
-              )
-        }
+        more={(close) => (
+          <>
+            {!readOnly && (
+              <button
+                {...style.itemProps}
+                type="button"
+                data-testid="page-style"
+                className={`${menuItemClass} pl-2 aria-expanded:bg-hover`}
+              >
+                <TextIcon className="shrink-0" />
+                <span className="flex-1">{t("mindStyle.title")}</span>
+                <span className="max-w-32 truncate pl-4 text-small text-ink-meta">
+                  {styleValue}
+                </span>
+                <ChevronRightLineIcon className="shrink-0 text-ink-meta" />
+              </button>
+            )}
+            <PageStripMenuItems mindId={mindId} tabId={tabId} readOnly={readOnly} close={close} />
+            {!readOnly && origin?.word && <LookMenuItems mindId={mindId} close={close} />}
+            {origin && (
+              <>
+                <div className={menuRuleClass} />
+                {!readOnly && origin.word && useReviewables.getState()[mindId]?.has() && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="page-review"
+                    onClick={() => {
+                      close();
+                      revealEditor();
+                      useReviewPanes.getState().open(mindId);
+                    }}
+                    className={`${menuItemClass} pl-2`}
+                  >
+                    <CommentLineIcon className="shrink-0" />
+                    <span className="min-w-0 flex-1 truncate">{t("review.menuItem")}</span>
+                  </button>
+                )}
+                {/* Not in the Library, the original can't be opened: what it says of the file is still true. */}
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="page-from"
+                  aria-disabled={original ? undefined : true}
+                  title={
+                    origin.word
+                      ? wordFileTooltip(report, t, language)
+                      : t("verify.from.title", { name: origin.name })
+                  }
+                  onClick={() => {
+                    if (!original) return;
+                    close();
+                    if (origin.word) openOriginalAtCaret(original.id, editor, doc);
+                    else openDocumentBeside(original.id);
+                  }}
+                  className={`${menuItemClass} ${menuItemUnavailableClass} pl-2`}
+                >
+                  <OpenBesideLineIcon className="shrink-0" />
+                  <span className="min-w-0 flex-1 truncate">
+                    {t(origin.word ? "wordImport.from" : "verify.from", {
+                      name: origin.name,
+                    })}
+                  </span>
+                </button>
+                {original && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="page-show-original"
+                    aria-disabled={away ? true : undefined}
+                    title={away ? t(away.reason) : undefined}
+                    onClick={() => {
+                      if (away) return;
+                      close();
+                      files
+                        .showDocumentInFolder(original.id)
+                        .catch((error) => useAppStore.getState().reportError(error));
+                    }}
+                    className={`${menuItemClass} ${menuItemUnavailableClass} pl-2`}
+                  >
+                    <MenuItemParts
+                      icon={FolderOpenIcon}
+                      label={t(showFileLabelKey(navigator.platform))}
+                    />
+                  </button>
+                )}
+              </>
+            )}
+            {otherExamples && (
+              <>
+                <div className={menuRuleClass} />
+                <p className={menuTitleClass}>{t("examples.banner.more")}</p>
+                <ExampleChoices more={otherExamples} close={close} />
+              </>
+            )}
+          </>
+        )}
         aside={
           readOnly
             ? undefined

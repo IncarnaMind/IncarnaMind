@@ -18,15 +18,15 @@ import { useAppStore } from "../../store";
 import { focusShownContent, focusTab, forgetContentFocus } from "../../tabFocus";
 import { tabLabelEm } from "../../tabLabel";
 import { InlineName } from "../InlineName";
-import { CloseLineIcon, PinLineIcon, PlusLineIcon, SplitLineIcon } from "../icons";
+import { CloseLineIcon, PinLineIcon, PlusLineIcon } from "../icons";
 import { ObjectMenu, useObjectMenu } from "../ObjectMenu";
 import { SidebarToggle } from "../SidebarToggle";
 import { TasksChip } from "../TasksChip";
+import { VersionChip } from "../versions/VersionChip";
 import { ExportMenu } from "./ExportMenu";
 import { placeNoteControls, useNoteControls } from "./noteControls";
 import { ShowAllTabs } from "./ShowAllTabs";
-import { GroupMenu, StripButton } from "./TabMenus";
-import { splitToTheRight } from "./tabActions";
+import { GroupMenu } from "./TabMenus";
 import { MeetingTabTime, TabIcon, useTabTitle } from "./tabItems";
 import { type TabDrag, useTabSource } from "./useTabDrag";
 import { useTabStripFit } from "./useTabStripFit";
@@ -35,9 +35,9 @@ import { WindowColumnContext } from "./windowColumn";
 /*
  * A group's tab strip (DESIGN.md, Components: Mind tabs, which now hold
  * everything that opens): the tabs, then "+" for a new Mind in this group,
- * then the Tasks chip (in the last group's strip), Export, Split and ⋯. This
- * file is their behaviour and structure; their whole look is the `.tab-strip`
- * block in styles.css.
+ * then the Tasks chip (in the last group's strip), Check, Version, Export and
+ * ⋯. This file is their behaviour and structure; their whole look is the
+ * `.tab-strip` block in styles.css.
  */
 
 /** The tabs of a group, or, merged, of every group in order, with the one shown. */
@@ -158,19 +158,11 @@ export function TabStrip({
       {shown?.item.kind === "mind" && (
         <span ref={controls} data-testid="note-controls" className="tab-strip-note" />
       )}
-      {/* A viewer pane has no Export and no split; Export is the Note's (#2868). */}
-      {shown?.item.kind === "mind" && <ExportMenu mindId={shown.item.mindId} groupId={group.id} />}
-      {!merged && shown?.item.kind === "mind" && (
-        <span className="tab-split">
-          <StripButton
-            testId="split-group"
-            label={t("tabs.split", { shortcut: shortcutLabel("tab.split") })}
-            onClick={() => void splitToTheRight(shown?.id)}
-          >
-            <SplitLineIcon />
-          </StripButton>
-        </span>
+      {shown?.item.kind === "mind" && (
+        <VersionChip tabId={shown.id} target={{ kind: "mind", id: shown.item.mindId }} />
       )}
+      {/* A viewer pane has no Export; Export is the Note's (#2868). */}
+      {shown?.item.kind === "mind" && <ExportMenu mindId={shown.item.mindId} groupId={group.id} />}
       {/* A Note shown has one ⋯, its own once loaded; until then the strip's ⋯ keeps the group reachable (#2868, #3766, #3815). */}
       {shown?.item.kind === "mind" && <span ref={more} className="contents" />}
       {(shown?.item.kind !== "mind" || !noteMoreReady) && (

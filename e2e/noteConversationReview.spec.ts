@@ -17,6 +17,7 @@ import {
   setLanguage,
   setWindowSize,
   sidebarFolder,
+  toggleConversationFromPageMenu,
   urlsOpened,
   writeNote,
 } from "./app";
@@ -69,7 +70,7 @@ async function ensurePanelOpen(window: Page) {
   const group = window.locator('[data-testid="tab-group"][data-focused]');
   const panel = group.getByTestId("note-ask-panel");
   if ((await panel.count()) === 0) {
-    await pointAndClick(window, group.getByTestId("note-ask-conversation-toggle"));
+    await toggleConversationFromPageMenu(window, group);
   }
   await expect(panel).toBeVisible();
   return panel;

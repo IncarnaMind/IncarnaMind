@@ -29,6 +29,7 @@ import {
   secondWindow,
   setLanguage,
   setWindowSize,
+  toggleConversationFromPageMenu,
   writeNote,
 } from "./app";
 
@@ -695,16 +696,13 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
 
         // Stopped from the window that didn't ask, showing the conversation picked from History:
         // what was written stays, with its Undo.
-        const toggle = other
-          .locator('[data-testid="tab-group"][data-focused]')
-          .getByTestId("note-ask-conversation-toggle");
-        await pointAndClick(other, toggle);
+        await toggleConversationFromPageMenu(other);
         await pointAndClick(other, other.getByTestId("conversation-history-button"));
         const history = other.getByTestId("note-history-popover");
         await pointAndClick(other, history.getByTestId("note-history-row-pick").first());
         await expect(history).toHaveCount(0);
         await expect(other.getByTestId("conversation-name")).toHaveText(copy.ask);
-        await pointAndClick(other, toggle);
+        await toggleConversationFromPageMenu(other);
         await expect(other.getByTestId("conversation-name")).toHaveCount(0);
         await setStep(0);
         await nextRun("summary-two");
