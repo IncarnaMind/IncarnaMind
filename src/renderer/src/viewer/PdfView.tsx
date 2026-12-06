@@ -376,8 +376,9 @@ function lostLigaturesOf(pdf: PDFDocumentProxy): Promise<boolean> {
 
 function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesProps) {
   const pageCount = pdf.numPages;
+  const viewingHistory = useContext(VersionBytesContext) !== null;
   // A scanned page's text was read from its picture (#397): it is laid over the picture.
-  const scanned = useScannedPages(document);
+  const scanned = useScannedPages(viewingHistory ? null : document);
   const places = useContext(PlaceMemoryContext);
   // Where the view was, if its file was read again: it comes back at the same zoom and page.
   const [recalled] = useState(() => places.recall());
@@ -1240,17 +1241,21 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
               );
             })}
           </div>
-          <AnnotationNoteLayer
-            container={scroller}
-            documentId={document.id}
-            annotations={stored ?? []}
-          />
-          <FileCheckMarks
-            documentId={document.id}
-            root={pagesBox}
-            layer={pagesBox}
-            drawn={textLayers}
-          />
+          {!viewingHistory && (
+            <>
+              <AnnotationNoteLayer
+                container={scroller}
+                documentId={document.id}
+                annotations={stored ?? []}
+              />
+              <FileCheckMarks
+                documentId={document.id}
+                root={pagesBox}
+                layer={pagesBox}
+                drawn={textLayers}
+              />
+            </>
+          )}
         </div>
       </div>
     </QuoteStepContext.Provider>

@@ -9,6 +9,7 @@ import { translate } from "../src/shared/i18n";
 import { buildPdf } from "../tests/helpers/pdf";
 import { pptxOf, sp, txBody, xfrm } from "../tests/helpers/pptx";
 import {
+  acceptPlainTextKeys,
   addDocuments,
   createDataFolder,
   dismissChatSetup,
@@ -322,6 +323,7 @@ test("handed PDF old version renders its own bytes and Put back restores them as
   try {
     await setWindowSize(app, window, 1280, 860);
     await dismissChatSetup(window);
+    await acceptPlainTextKeys(window);
     const pdfPath = join(sources, "Harbour forecast.pdf");
     await writeFile(pdfPath, buildPdf([{ lines: ["Version one harbour forecast alpha."] }]));
     const { folderId, launch } = await window.evaluate(async () => {
