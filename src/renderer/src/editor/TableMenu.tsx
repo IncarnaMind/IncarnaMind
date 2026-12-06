@@ -8,6 +8,7 @@ import { openMenuFromRightClick } from "../components/usePopoverMenu";
 import { useT } from "../i18n";
 import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
 import { TableHandles } from "./TableHandles";
+import { TableSizePopover } from "./TableSizePopover";
 import { sameSpot, type TableSpot, tableSpot } from "./tableCommands";
 import { withKeys } from "./withShortcut";
 
@@ -57,13 +58,16 @@ export function TableMenu({ editor }: { editor: Editor }) {
   const [open, setOpen] = useState(false);
   /** The menu was asked for (⌘/) and opens once its button is there. */
   const [asked, setAsked] = useState(false);
+  const [sizing, setSizing] = useState(false);
   const shown = spot !== null && block !== null && (focused || open || asked);
   const anchor = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     editor.storage.tableKeys.openMenu = () => setAsked(true);
+    editor.storage.tableResize.openSizePopover = () => requestAnimationFrame(() => setSizing(true));
     return () => {
       editor.storage.tableKeys.openMenu = null;
+      editor.storage.tableResize.openSizePopover = null;
     };
   }, [editor]);
 
@@ -74,14 +78,22 @@ export function TableMenu({ editor }: { editor: Editor }) {
     if (button) openMenuFromRightClick(button, 0);
   }, [asked]);
 
-  const cell = spot?.cell ?? null;
+  const cellDom = useEditorState({
+    editor,
+    selector: ({ editor: current }): HTMLElement | null => {
+      if (!current.isEditable || current.isDestroyed) return null;
+      const currentSpot = tableSpot(current.state);
+      if (!currentSpot) return null;
+      const node = current.view.nodeDOM(currentSpot.cell);
+      return node instanceof HTMLElement ? node : null;
+    },
+  });
   useLayoutEffect(() => {
     const element = anchor.current;
     const frame = element?.parentElement;
-    const dom = cell === null || editor.isDestroyed ? null : editor.view.nodeDOM(cell);
-    if (!shown || !element || !frame || !(dom instanceof HTMLElement)) return;
-    return placeOnCell(dom, element, frame);
-  }, [editor, cell, shown]);
+    if (!shown || !element || !frame || !cellDom) return;
+    return placeOnCell(cellDom, element, frame);
+  }, [cellDom, shown]);
 
   const label = t("editor.table.menu");
 
@@ -111,7 +123,22 @@ export function TableMenu({ editor }: { editor: Editor }) {
           />
         )}
       </div>
-      <TableHandles editor={editor} spot={spot} block={block} focused={focused} menuOpen={open} />
+      <TableHandles
+        editor={editor}
+        spot={spot}
+        block={block}
+        focused={focused}
+        menuOpen={open || sizing}
+      />
+      {sizing && (
+        <TableSizePopover
+          editor={editor}
+          onClose={(refocus) => {
+            setSizing(false);
+            if (refocus && !editor.isDestroyed) editor.commands.focus();
+          }}
+        />
+      )}
     </>
   );
 }

@@ -103,3 +103,94 @@
   margin: 2px 4px;
   background: var(--color-rule);
 }
+
+/* Word-style lower-right table resize handle, shown on hover (#4045). */
+.table-resize-corner {
+  position: absolute;
+  z-index: 3;
+  width: 10px;
+  height: 10px;
+  padding: 0;
+  border: 1.5px solid var(--color-accent);
+  border-radius: 2px;
+  background: var(--color-sheet);
+  box-shadow: 0 1px 2px var(--color-shadow);
+  translate: -25% -25%;
+  cursor: nwse-resize;
+
+  &[hidden] {
+    display: none;
+  }
+  &::after {
+    content: "";
+    position: absolute;
+    inset: -5px;
+  }
+  &:hover,
+  &:focus-visible {
+    background: var(--color-accent);
+  }
+}
+
+.table-resize-guide {
+  position: absolute;
+  z-index: 2;
+  background: var(--color-accent);
+  opacity: 0.55;
+  pointer-events: none;
+
+  &[data-dragging="true"] {
+    opacity: 1;
+  }
+}
+.table-resize-guide--col {
+  width: 2px;
+  translate: -1px 0;
+}
+.table-resize-guide--row {
+  height: 2px;
+  translate: 0 -1px;
+}
+
+.table-resize-badge {
+  position: absolute;
+  z-index: 4;
+  padding: 2px 6px;
+  border: 1px solid var(--color-rule);
+  border-radius: 4px;
+  background: var(--color-sheet);
+  box-shadow: var(--shadow-popover);
+  font-family: var(--font-sans);
+  font-size: var(--text-small);
+  line-height: var(--text-small--line-height);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-ink-secondary);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.ProseMirror[data-table-resize-cursor="col"],
+.ProseMirror[data-table-resize-cursor="col"] table,
+.ProseMirror[data-table-resize-cursor="col"] :is(td, th, td *, th *) {
+  cursor: col-resize;
+}
+.ProseMirror[data-table-resize-cursor="row"],
+.ProseMirror[data-table-resize-cursor="row"] table,
+.ProseMirror[data-table-resize-cursor="row"] :is(td, th, td *, th *) {
+  cursor: row-resize;
+}
+body[data-table-resizing="col"],
+body[data-table-resizing="col"] * {
+  cursor: col-resize;
+  user-select: none;
+}
+body[data-table-resizing="row"],
+body[data-table-resizing="row"] * {
+  cursor: row-resize;
+  user-select: none;
+}
+body[data-table-resizing="corner"],
+body[data-table-resizing="corner"] * {
+  cursor: nwse-resize;
+  user-select: none;
+}
