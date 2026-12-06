@@ -3397,16 +3397,6 @@ export async function pointAndClick(
   }
 }
 
-/** The verify card with its rows showing: under a brief, its one line of counts is the press that shows them. */
-export async function verifyRows(window: Page): Promise<Locator> {
-  const card = await checkCard(window);
-  const summary = card.getByTestId("verify-summary");
-  if ((await summary.count()) > 0 && (await summary.getAttribute("aria-expanded")) === "false") {
-    await pointAndClick(window, summary);
-  }
-  return card;
-}
-
 /**
  * The Note's Check button (#3794) in the tab strip of the Note in front, or of the strip in
  * `scope`: "Check 2" while sentences wait, then "Checking… 1 of 2", then what the check found.

@@ -131,10 +131,15 @@ export function ItemCheckButton({
     ? {
         text: problem.words,
         action:
-          problem.next === "settings"
+          problem.next !== "again"
             ? {
-                label: t("agents.ownCheck.openSettings"),
-                testId: "file-check-open-settings",
+                label: t(
+                  problem.next === "connect"
+                    ? "agents.install.connectYourAi"
+                    : "agents.ownCheck.openSettings",
+                ),
+                testId:
+                  problem.next === "connect" ? "checks-connect-ai" : "file-check-open-settings",
                 onClick: () => {
                   setOpen(false);
                   useAppStore.getState().openSettings("ai");

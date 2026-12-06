@@ -7,7 +7,7 @@ type Translate = (key: MessageKey, params?: MessageParams) => string;
 export function fileCheckProblem(
   outcome: FileCheckOutcome,
   t: Translate,
-): { words: string; next: "again" | "settings" } | null {
+): { words: string; next: "again" | "settings" | "connect" } | null {
   switch (outcome.kind) {
     case "checked":
       return null;
@@ -16,7 +16,7 @@ export function fileCheckProblem(
         ? { words: t("answer.error.cost-cap"), next: "settings" }
         : { words: t("checks.problem.failed"), next: "again" };
     case "not-ready":
-      return { words: t("checks.problem.no-provider"), next: "settings" };
+      return { words: t("checks.problem.no-provider"), next: "connect" };
     case "local-mode":
       return { words: t("checks.problem.local-mode"), next: "settings" };
     case "nothing":
@@ -36,7 +36,7 @@ export function fileCheckProblem(
     case "not-asked":
       switch (outcome.reason) {
         case "not-ready":
-          return { words: t("checks.problem.no-provider"), next: "settings" };
+          return { words: t("checks.problem.no-provider"), next: "connect" };
         case "consent-needed":
           return { words: t("noteColumn.saved.notChecked.consent-needed"), next: "settings" };
         case "local-mode":
