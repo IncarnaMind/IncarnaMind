@@ -3475,7 +3475,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       for (const [id, item] of of.waiting) {
         of.waiting.set(id, { ...item, title: liveTitle(id, item.title) });
       }
-      runSteps.settle(of.steps);
+      runSteps.settle(of.steps, outcome.state === "failed" ? "failed" : "stopped");
       const runRecord = runRecordOf(of);
       const told = event(of, {
         ...outcome,
@@ -3675,6 +3675,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       // A title in the stream is a preview. Only the program's classified event can change read scope.
       if (step.kind === "own" && step.preview) {
         if (!current || signal.aborted || over) return;
+        if (step.state === "dropped") {
+          const entry = ownSteps.get(step.id);
+          if (entry && runSteps.dropTitled(entry.of.steps, entry.step)) {
+            ownSteps.delete(step.id);
+            tellWorking();
+          }
+          return;
+        }
         runSteps.titled(ownStep(current, step.id, step.action).step, step);
         tellWorking();
         return;
@@ -3788,6 +3796,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return;
       }
       if (step.kind === "own") {
+        if (step.state === "dropped") return;
         const entry = ownStep(now, step.id, step.action);
         const taken = entry.step;
         runSteps.classified(taken);
@@ -4125,6 +4134,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     };
     turn.live.runRecord = () => {
       const of = current ?? latest;
+      runSteps.settle(of.steps, "failed");
       return runRecordOf(of);
     };
     turn.live.landed = () => {

@@ -4860,6 +4860,21 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
     expect(JSON.stringify(steps)).not.toContain(passage);
   });
 
+  // protects=a run stops at maxRunBytes when only kept tool outputs grow across uncounted tool_result lines (#4179); fails_when=tool outputs bypass keptBytes and the run finishes past its byte limit
+  it("stops a run at its byte limit when only tool output grows (#4179)", async () => {
+    const chunk = "x".repeat(4_000);
+    const calls = ["out-1", "out-2", "out-3", "out-4"];
+    const end = await asked(
+      `for (const id of ${JSON.stringify(calls)}) {
+        say({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "Bash", input: { command: "echo hi" } }] } });
+        say({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: ${JSON.stringify(chunk)} }] } });
+      }`,
+      12_000,
+      () => {},
+    );
+    expect(end).toEqual({ kind: "failed", reason: "too-much" });
+  });
+
   /**
    * The lines of a summary of 20 Documents on Claude Code 2.1.332 that the old count cut off at
    * 383 s, by kind, at that run's counts and average sizes, with test data in place of its words.

@@ -53,7 +53,7 @@ export type OwnAiProgress =
       id: string;
       action: NoteAction;
       preview?: true;
-      state: "going" | "done" | "failed" | "refused";
+      state: "going" | "done" | "failed" | "refused" | "dropped";
       output?: string;
       /** True when IncarnaMind's per-program exempt list treats this tool as reading nothing outside the conversation (#4050). */
       conversationOnly?: true;

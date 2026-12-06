@@ -750,7 +750,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     const toldDirectStart = new Set<string>();
     const toldDirectInput = new Set<string>();
     const announcedDirect = new Map<string, string>();
-    const previews = createAcpTitlePreviews(publish);
+    const previews = createAcpTitlePreviews(progress);
     const helpers = program.background
       ? program.background.create({
           ...(run.settleMs !== undefined && { settleMs: run.settleMs }),
@@ -1283,7 +1283,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         if (!isChild) finishThought();
         const startedDirect = announcedDirect.get(callId) ?? null;
         const directTool = asks.directOurTool(merged, serverName) ?? startedDirect;
-        const finishPreview = previews.ended(callId);
+        const preview = previews.ended(callId);
         const onlyOurServer = directTool !== null || asks.isOnlyOurServer(merged, serverName);
         const output = onlyOurServer ? "" : acpToolOutput(merged);
         const reportDone = (name: string) => {
@@ -1320,6 +1320,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           });
           if (!isChild && startedDirect !== null) reportDone(startedDirect);
         } else if (onlyOurServer) {
+          preview.drop();
           // Its step is the one the server keeps once it hears it; one whose input wasn't told
           // counts here, as a told one did (#3955).
           if (!inputTold) kept.called(object(merged.rawInput));
@@ -1338,7 +1339,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
               ...(conversationOnly && { conversationOnly: true as const }),
             });
           } else {
-            finishPreview(status === "completed" ? "done" : "failed", output);
+            preview.finish(status === "completed" ? "done" : "failed", output);
             progress?.({ kind: "outside" });
           }
         }
@@ -1355,6 +1356,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       helpers.cancelSettle();
       const directTool = asks.directOurTool(merged, serverName);
       if (directTool !== null) {
+        previews.drop(callId);
         if (!isChild) finishThought();
         const rawInput = object(merged.rawInput);
         const hasInput = Object.keys(rawInput).length > 0;
@@ -1377,7 +1379,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         Object.keys(object(merged.rawInput)).length > 0 ||
         (Array.isArray(merged.locations) && merged.locations.length > 0) ||
         (Array.isArray(merged.content) && merged.content.length > 0);
-      if (asks.isOnlyOurServer(merged, serverName)) return;
+      if (asks.isOnlyOurServer(merged, serverName)) return previews.drop(callId);
       if (ownSteps.has(callId)) return;
       if (!hasDetails) {
         previews.started(callId, text(merged.title));
