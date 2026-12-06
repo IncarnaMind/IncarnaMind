@@ -3,6 +3,8 @@
   align-items: center;
   gap: 4px;
   height: 24px;
+  max-width: 100%;
+  min-width: 0;
   padding: 0 8px;
   border-radius: 6px;
   border: 0;
@@ -13,6 +15,11 @@
   white-space: nowrap;
   flex-shrink: 0;
   cursor: pointer;
+}
+
+.version-chip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .version-chip:hover {

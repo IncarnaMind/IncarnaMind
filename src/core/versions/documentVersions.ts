@@ -1,5 +1,6 @@
 import type { Document, DocumentVersionText, MindComparison } from "../api";
 import { InvalidInputError, NotFoundError } from "../errors";
+import { checkStateFromItem } from "./actorHelpers";
 import { createDeckVersions, type DeckVersionsDeps } from "./deckVersions";
 import { comparePlainTextVersions } from "./textCompare";
 import type { ItemVersion, ItemVersionList, PutBackVersionResult, VersionContent } from "./types";
@@ -52,6 +53,15 @@ export function createDocumentVersions(deps: DocumentVersionsDeps) {
       (row) => row.content_hash === doc.contentHash || row.has_text === 1,
     );
     const oldestIndex = keptRows.length - 1;
+    const states = deps.checkStates
+      ? deps.checkStates(
+          keptRows.map((row) => ({
+            kind: "file" as const,
+            documentId: doc.id,
+            contentHash: row.content_hash,
+          })),
+        )
+      : [];
     const versions: ItemVersion[] = keptRows.map((row, index) => {
       const current = row.content_hash === doc.contentHash;
       return {
@@ -69,7 +79,7 @@ export function createDocumentVersions(deps: DocumentVersionsDeps) {
         canRename: false,
         canCompare: !current && row.has_text === 1,
         autosave: false,
-        check: null,
+        check: deps.checkStates ? checkStateFromItem(states[index], false) : null,
       };
     });
     return {
@@ -103,7 +113,16 @@ export function createDocumentVersions(deps: DocumentVersionsDeps) {
     }
     const counts = ordered.length > 1 ? deps.citedCounts(doc.id) : new Map<string, number>();
     const canCompareText = TEXT_COMPARE_KINDS.has(doc.kind);
-    const versions: ItemVersion[] = ordered.map((row) => {
+    const states = deps.checkStates
+      ? deps.checkStates(
+          ordered.map((row) => ({
+            kind: "file" as const,
+            documentId: doc.id,
+            contentHash: row.content_hash,
+          })),
+        )
+      : [];
+    const versions: ItemVersion[] = ordered.map((row, index) => {
       const current = row.content_hash === doc.contentHash;
       return {
         id: `hash:${row.content_hash}`,
@@ -116,7 +135,7 @@ export function createDocumentVersions(deps: DocumentVersionsDeps) {
         canRename: false,
         canCompare: canCompareText && !current,
         autosave: false,
-        check: null,
+        check: deps.checkStates ? checkStateFromItem(states[index], false) : null,
       };
     });
     return {

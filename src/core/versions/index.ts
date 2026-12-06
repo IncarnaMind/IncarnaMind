@@ -1,5 +1,7 @@
 import type { AgentFiles } from "../agentFiles/index";
 import type {
+  CheckItem,
+  CheckItemState,
   Checkpoint,
   CheckpointList,
   CheckpointReason,
@@ -60,6 +62,7 @@ export interface VersionsDeps {
   inHandOverTurn<T>(run: () => Promise<T>): Promise<T>;
   citedCounts(documentId: string): Map<string, number>;
   checkStateForMind?(mindId: string): VersionCheckState | null;
+  checkStates?(items: CheckItem[]): CheckItemState[];
   changed(target: VersionTarget): void;
 }
 
@@ -85,6 +88,7 @@ export function createVersions(deps: VersionsDeps) {
   const canvas = createCanvasVersions({
     db: deps.db,
     canvases: deps.canvases,
+    checkStates: deps.checkStates,
     changed: (id) => deps.changed({ kind: "canvas", id }),
   });
 
@@ -101,6 +105,7 @@ export function createVersions(deps: VersionsDeps) {
     extractDocxText: deps.extractDocxText,
     inHandOverTurn: deps.inHandOverTurn,
     checkStateForMind: deps.checkStateForMind,
+    checkStates: deps.checkStates,
     changed: deps.changed,
   });
 
@@ -116,6 +121,7 @@ export function createVersions(deps: VersionsDeps) {
     restoreKeptDeck: deps.restoreKeptDeck,
     readVersionText: deps.readVersionText,
     citedCounts: deps.citedCounts,
+    checkStates: deps.checkStates,
     changed: (id) => deps.changed({ kind: "document", id }),
   });
 

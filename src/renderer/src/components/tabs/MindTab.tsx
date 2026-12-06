@@ -1,4 +1,5 @@
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { isWordFile, isWordType } from "../../../../shared/wordFileTypes";
 import { useAskedState } from "../../askedChanges";
 import { files } from "../../core";
@@ -35,6 +36,9 @@ import { MeetingFoot, MeetingSheet, useMeetingFootShown } from "../meetings/Meet
 import { ChatReadinessNotice } from "../providers/ChatReadinessNotice";
 import { dropIntoClass } from "../sidebarRows";
 import { buttonStyle } from "../ui";
+import { ReadOnlyVersionView } from "../versions/ReadOnlyVersionView";
+import { useVersionView } from "../versions/useVersions";
+import { VersionChip } from "../versions/VersionChip";
 import { useNoteControls } from "./noteControls";
 import { useTabPlace } from "./tabItems";
 
@@ -86,14 +90,37 @@ export function MindTab({ mindId }: { mindId: string }) {
   const askTurnId = askTurn?.mindId === mindId ? (askTurn.turnId ?? "") : "";
   const askUndo = useAskedState(askTurnId, mindId) === "can-undo";
   const reviewShown = review.shown;
+  const viewing = useVersionView((state) => (tabId ? (state.byTab[tabId] ?? null) : null));
+  const viewingThis =
+    tabId !== undefined &&
+    viewing !== null &&
+    viewing.target.kind === "mind" &&
+    viewing.target.id === mindId;
   if (!mind) return null;
 
   return (
     <div className="relative flex min-h-0 flex-grow flex-col">
+      {tabId &&
+        placed?.controls &&
+        createPortal(
+          <VersionChip tabId={tabId} target={{ kind: "mind", id: mind.id }} />,
+          placed.controls,
+        )}
+      {viewingThis && viewing && tabId && (
+        <ReadOnlyVersionView
+          target={viewing.target}
+          version={viewing.version}
+          numbered={viewing.numbered}
+          totalVersions={viewing.totalVersions}
+          comparing={viewing.comparing}
+          onToggleCompare={() => useVersionView.getState().toggleCompare(tabId)}
+          onBack={() => useVersionView.getState().close(tabId)}
+        />
+      )}
       <div
         ref={review.setRow}
         data-review={reviewShown}
-        className="mind-tab-row relative flex min-h-0 flex-grow"
+        className={`mind-tab-row relative min-h-0 flex-grow ${viewingThis ? "hidden" : "flex"}`}
       >
         <div ref={setOutlineButton} className="note-outline-button-slot" />
         <div ref={setOutline} className="contents" />

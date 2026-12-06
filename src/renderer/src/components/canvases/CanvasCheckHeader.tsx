@@ -10,6 +10,7 @@ import { useCanvasCheck } from "../../fileCheck";
 import { useT } from "../../i18n";
 import { useAppStore } from "../../store";
 import { ItemCheckButton } from "../../viewer/ItemCheckButton";
+import { VersionChip } from "../versions/VersionChip";
 
 /** How long the page has to answer with its text. */
 const READ_MS = 5000;
@@ -44,11 +45,13 @@ export function CanvasCheckHeader({
   canvas,
   version,
   host,
+  tabId,
 }: {
   canvas: Canvas;
   version: number;
   /** The showing of the page drawn now; null while it isn't. */
   host: string | null;
+  tabId?: string;
 }) {
   const t = useT();
   const file = useCanvasCheck(canvas.id, version, canvas.folderId);
@@ -63,6 +66,7 @@ export function CanvasCheckHeader({
       <p data-testid="canvas-unchecked" className="min-w-0 flex-1 text-ui leading-5 text-ink-meta">
         {t(file ? "canvas.written" : "canvas.unchecked", { agent: canvas.agent })}
       </p>
+      {tabId && <VersionChip tabId={tabId} target={{ kind: "canvas", id: canvas.id }} />}
       <span data-testid="canvas-check" data-canvas-id={canvas.id} className="file-check">
         <ItemCheckButton
           place={{

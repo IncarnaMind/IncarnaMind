@@ -1,7 +1,8 @@
+import type { CheckItem, CheckItemState } from "../api";
 import type { Canvases } from "../canvases";
 import { InvalidInputError, NotFoundError } from "../errors";
 import type { Database } from "../storage";
-import { cleanRequest, displayAgent } from "./actorHelpers";
+import { checkStateFromItem, cleanRequest, displayAgent } from "./actorHelpers";
 import type {
   ItemVersion,
   ItemVersionList,
@@ -35,6 +36,7 @@ const parseCanvasVersionId = (versionId: string): number => {
 export interface CanvasVersionsDeps {
   db: Database;
   canvases: Canvases;
+  checkStates?(items: CheckItem[]): CheckItemState[];
   changed(canvasId: string): void;
 }
 
@@ -77,7 +79,10 @@ export function createCanvasVersions(deps: CanvasVersionsDeps) {
       const raw = canvases.versions(canvasId);
       const { byNumber, fallback } = provenanceFor(canvasId);
       const latestNumber = raw[0]?.number ?? canvas.version;
-      const versions: ItemVersion[] = raw.map((row): ItemVersion => {
+      const states = deps.checkStates
+        ? deps.checkStates(raw.map((row) => ({ kind: "canvas", canvasId, version: row.number })))
+        : [];
+      const versions: ItemVersion[] = raw.map((row, index): ItemVersion => {
         const current = row.number === latestNumber;
         const prov = byNumber.get(row.number) ?? (current ? fallback : null);
         let actor: VersionActor;
@@ -109,7 +114,7 @@ export function createCanvasVersions(deps: CanvasVersionsDeps) {
           canRename: false,
           canCompare: false,
           autosave: false,
-          check: null,
+          check: deps.checkStates ? checkStateFromItem(states[index], true) : null,
         };
       });
       return {

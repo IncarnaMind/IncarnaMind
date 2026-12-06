@@ -119,7 +119,6 @@ test("the page starts with its text; the ⋯ in its tab strip opens by click and
     "mind.check",
     "mind.tieOut",
     "mind.exportMenu",
-    "mind.history",
     "page-more",
     "—",
     "mind.moveTo",

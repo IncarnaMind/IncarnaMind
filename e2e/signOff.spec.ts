@@ -224,13 +224,18 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.keyboard.press("Escape");
 
       // Restoring that version says, in the restore's own line, that the Citation isn't in it.
-      await runCommand(window, "mind.history", t("history.command"));
-      const history = window.getByTestId("history");
-      await expect(history).toBeVisible();
-      await pointAndClick(window, history.getByTestId("history-restore"));
-      await expect(history).toBeHidden();
+      await pointAndClick(window, window.getByTestId("version-chip").first());
+      const list = window.getByTestId("version-list-popover");
+      await expect(list).toBeVisible();
+      await pointAndClick(
+        window,
+        list.getByTestId("version-row").nth(1).locator("button.version-row"),
+      );
+      await expect(window.getByTestId("version-top-bar")).toBeVisible();
+      await pointAndClick(window, window.getByTestId("version-bar-put-back"));
+      await expect(window.getByTestId("version-top-bar")).toBeHidden();
       await expect(chips).toHaveCount(left);
-      const [restored, leftOut] = t("history.restored.leftOut.one", {
+      const [restored, leftOut] = t("versions.putBack.leftOut.one", {
         version: "\u0000",
         count: 1,
       }).split("\u0000");

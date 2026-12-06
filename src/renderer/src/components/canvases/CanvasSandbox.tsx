@@ -20,9 +20,11 @@ export function CanvasSandbox({
   version,
   titleOverride,
   groupId,
+  tabId,
   bottomPaddingClass = "",
   trackDrawn = false,
   checks = false,
+  hideHeader = false,
   testId = "canvas-view",
 }: {
   canvasId: string;
@@ -30,10 +32,12 @@ export function CanvasSandbox({
   version?: number;
   titleOverride?: string;
   groupId?: string;
+  tabId?: string;
   bottomPaddingClass?: string;
   trackDrawn?: boolean;
   /** Its header has the version's Check (#4170). */
   checks?: boolean;
+  hideHeader?: boolean;
   testId?: string;
 }) {
   const t = useT();
@@ -110,8 +114,8 @@ export function CanvasSandbox({
       className="relative flex min-h-0 min-w-0 flex-1 bg-sheet"
     >
       <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${bottomPaddingClass}`}>
-        {checks && frame ? (
-          <CanvasCheckHeader canvas={canvas} version={frame.version} host={host} />
+        {hideHeader ? null : checks && frame ? (
+          <CanvasCheckHeader canvas={canvas} version={frame.version} host={host} tabId={tabId} />
         ) : (
           <p
             data-testid="canvas-unchecked"

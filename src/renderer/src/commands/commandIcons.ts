@@ -268,6 +268,7 @@ const ICONS: Partial<Record<CommandId, CommandIcon>> = {
   "tab.rename": PencilLineIcon,
   "tab.reopen": RestoreLineIcon,
   "tab.split": SplitLineIcon,
+  "versions.open": HistoryLineIcon,
   "table.columnLeft": AddColumnLeftIcon,
   "table.columnRight": AddColumnRightIcon,
   "table.convertToText": TextIcon,

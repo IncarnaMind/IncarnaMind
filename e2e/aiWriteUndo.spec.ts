@@ -25,7 +25,6 @@ import {
   openPageMenu,
   paletteOffers,
   pointAndClick,
-  pointAt,
   removeDataFolder,
   secondWindow,
   setLanguage,
@@ -106,14 +105,13 @@ async function acceptCheckpointsOf(window: Page, mindId: string): Promise<number
   }, mindId);
 }
 
-async function openHistoryFor(window: Page, mindId: string) {
+async function openVersionsFor(window: Page, mindId: string) {
   const row = window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first();
-  await pointAt(window, row);
-  await pointAndClick(window, row.getByTestId("mind-menu"));
-  await pointAndClick(window, row.getByTestId("mind-actions").getByTestId("mind.history"));
-  const history = window.getByTestId("history");
-  await expect(history).toBeVisible();
-  return history;
+  await pointAndClick(window, row.getByTestId("mind-list-item"));
+  await pointAndClick(window, window.getByTestId("version-chip").first());
+  const list = window.getByTestId("version-list-popover");
+  await expect(list).toBeVisible();
+  return list;
 }
 
 test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
@@ -283,10 +281,10 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
         await redoKey(window);
         await expect(frontMind(window)).toContainText(copy.after);
 
-        // History UI shows the pre-AI version in the active language.
-        const history = await openHistoryFor(window, mindId);
-        await expect(history.getByTestId("history-picker-left")).toContainText(
-          translate(language, "history.reason.accept"),
+        // The one version list shows the saved versions in the active language.
+        const versions = await openVersionsFor(window, mindId);
+        await expect(versions.getByTestId("version-row").first()).toContainText(
+          translate(language, "versions.row.current"),
         );
       } finally {
         await app.close();
@@ -970,9 +968,9 @@ test("Check reply fixes (Fix the sentence, Accept change, Change to) save Histor
     await pointAndClick(window, window.getByTestId("claim-card").getByTestId("claim-correct"));
     await expect(frontMind(window)).toContainText("$57,000");
     await expect.poll(() => acceptCheckpointsOf(window, corrMindId)).toBe(1);
-    const history = await openHistoryFor(window, corrMindId);
-    await expect(history.getByTestId("history-picker-left")).toContainText(
-      translate("zh-CN", "history.reason.accept"),
+    const versions = await openVersionsFor(window, corrMindId);
+    await expect(versions.getByTestId("version-row").first()).toContainText(
+      translate("zh-CN", "versions.row.current"),
     );
   } finally {
     await app.close();

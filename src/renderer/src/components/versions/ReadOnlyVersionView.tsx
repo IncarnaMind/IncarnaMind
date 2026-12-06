@@ -1,4 +1,3 @@
-import "./versions.css";
 import { Suspense, useEffect, useState } from "react";
 import type {
   Document,
@@ -134,6 +133,7 @@ export function ReadOnlyVersionView({
           canvasId={content.canvasId}
           version={content.version}
           groupId={place?.groupId}
+          hideHeader
           testId="version-canvas-readonly"
         />
       ) : content?.kind === "file" && document && viewerTarget ? (

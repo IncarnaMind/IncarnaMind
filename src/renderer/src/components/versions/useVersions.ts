@@ -12,25 +12,36 @@ export interface ViewingVersion {
   target: VersionTarget;
   version: ItemVersion;
   numbered: boolean;
+  totalVersions: number;
   comparing: boolean;
 }
 
 interface VersionViewStore {
   /** Active read-only version being viewed inside each tab, keyed by tabId. */
   byTab: Readonly<Record<string, ViewingVersion>>;
-  open(tabId: string, target: VersionTarget, version: ItemVersion, numbered: boolean): void;
+  /** Signal counter per tabId incremented by ⌘K "Versions" to open that tab's version list. */
+  openSignal: Readonly<Record<string, number>>;
+  open(
+    tabId: string,
+    target: VersionTarget,
+    version: ItemVersion,
+    numbered: boolean,
+    totalVersions: number,
+  ): void;
   close(tabId: string): void;
   toggleCompare(tabId: string): void;
   updateVersion(tabId: string, version: ItemVersion): void;
+  requestOpen(tabId: string): void;
 }
 
 export const useVersionView = create<VersionViewStore>()((set) => ({
   byTab: {},
-  open: (tabId, target, version, numbered) =>
+  openSignal: {},
+  open: (tabId, target, version, numbered, totalVersions) =>
     set((state) => ({
       byTab: {
         ...state.byTab,
-        [tabId]: { target, version, numbered, comparing: false },
+        [tabId]: { target, version, numbered, totalVersions, comparing: false },
       },
     })),
   close: (tabId) =>
@@ -53,6 +64,10 @@ export const useVersionView = create<VersionViewStore>()((set) => ({
       if (!current) return state;
       return { byTab: { ...state.byTab, [tabId]: { ...current, version } } };
     }),
+  requestOpen: (tabId) =>
+    set((state) => ({
+      openSignal: { ...state.openSignal, [tabId]: (state.openSignal[tabId] ?? 0) + 1 },
+    })),
 }));
 
 export const targetKey = (target: VersionTarget): string => `${target.kind}:${target.id}`;
@@ -107,11 +122,21 @@ export function useItemVersions(target: VersionTarget | null): {
             if (doc.id === id) load();
           })
         : () => undefined;
+    const stopCheckDoc =
+      kind === "canvas" || kind === "document"
+        ? core.on("checkDoc.changed", (event) => {
+            const match =
+              (kind === "canvas" && event.of.kind === "canvas" && event.of.canvasId === id) ||
+              (kind === "document" && event.of.kind === "file" && event.of.documentId === id);
+            if (match) load();
+          })
+        : () => undefined;
     return () => {
       cancel?.();
       stopVersions();
       stopCanvases();
       stopDoc();
+      stopCheckDoc();
     };
   }, [kind, id, load]);
 

@@ -1,10 +1,10 @@
 import { join } from "node:path";
-import type { DeckRestored, Document } from "../api";
+import type { CheckItem, CheckItemState, DeckRestored, Document } from "../api";
 import type { KeptDeck, KeptDecks } from "../decks/kept";
 import { hashBytes } from "../documents/files";
 import { InvalidInputError, NotFoundError } from "../errors";
 import type { Database } from "../storage";
-import { displayAgent } from "./actorHelpers";
+import { checkStateFromItem, displayAgent } from "./actorHelpers";
 import { recordDeckActor } from "./provenance";
 import type {
   ItemVersion,
@@ -40,6 +40,7 @@ export interface DeckVersionsDeps {
     keptId: string;
     shown: string;
   }): Promise<DeckRestored>;
+  checkStates?(items: CheckItem[]): CheckItemState[];
   changed(documentId: string): void;
 }
 
@@ -116,6 +117,16 @@ export function createDeckVersions(deps: DeckVersionsDeps) {
       const currentFallback: VersionActor =
         kept.length === 0 ? { kind: "original" } : { kind: "user" };
       const currentActorRow = currentIsLatestActor ? latestActor : actorByHash.get(doc.contentHash);
+      const hashes = [doc.contentHash, ...[...kept].reverse().map((state) => state.contentHash)];
+      const states = deps.checkStates
+        ? deps.checkStates(
+            hashes.map((contentHash) => ({
+              kind: "file" as const,
+              documentId: doc.id,
+              contentHash,
+            })),
+          )
+        : [];
       const versions: ItemVersion[] = [
         {
           id: "current",
@@ -128,12 +139,13 @@ export function createDeckVersions(deps: DeckVersionsDeps) {
           canRename: false,
           canCompare: false,
           autosave: false,
-          check: null,
+          check: deps.checkStates ? checkStateFromItem(states[0], true) : null,
         },
       ];
       for (let index = kept.length - 1; index >= 0; index--) {
         const state = kept[index];
         if (!state) continue;
+        const stateIndex = kept.length - index;
         const fallback: VersionActor = state.first ? { kind: "original" } : { kind: "user" };
         const actorRow = state.first ? undefined : actorByHash.get(state.contentHash);
         versions.push({
@@ -147,7 +159,7 @@ export function createDeckVersions(deps: DeckVersionsDeps) {
           canRename: false,
           canCompare: false,
           autosave: false,
-          check: null,
+          check: deps.checkStates ? checkStateFromItem(states[stateIndex], true) : null,
         });
       }
       return {

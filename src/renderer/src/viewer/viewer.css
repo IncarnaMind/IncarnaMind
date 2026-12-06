@@ -67,11 +67,14 @@
    * `useFittingChips`). The room keeps 6rem: that, its 4px margin, the gap and
    * the 28px Tags button.
    */
+  .viewer-title-slot {
+    @apply flex min-w-0 shrink items-center gap-1.5 overflow-hidden;
+  }
   .viewer-name-area {
-    @apply flex min-w-24 flex-1 basis-0 items-center gap-1;
+    @apply flex min-w-7 flex-1 basis-0 items-center gap-1 overflow-hidden;
   }
   .viewer-title {
-    @apply ml-1 min-w-15 shrink truncate text-ui text-ink;
+    @apply ml-1 min-w-10 shrink truncate text-ui text-ink;
   }
   /* Keep open, on a preview: a small secondary button, as on the design. */
   .viewer-keep {
@@ -85,7 +88,7 @@
       outline-offset: 0;
     }
   }
-  @container viewer (width < 620px) {
+  @container viewer (width < 760px) {
     .viewer-keep > span {
       @apply sr-only;
     }
@@ -158,7 +161,7 @@
    * the zoom percentage, Tags, Keep's label, the page count, the dividers. The name truncates
    * and never goes; the arrows, zoom, Select area, Open externally and ⋯ always stay.
    */
-  @container viewer (width < 700px) {
+  @container viewer (width < 760px) {
     .viewer-header {
       @apply gap-px;
     }

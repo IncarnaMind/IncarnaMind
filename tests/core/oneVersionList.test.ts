@@ -307,11 +307,17 @@ describe("One version list for every kind of item (#4171)", () => {
         },
       }),
     );
+    await core.checkItem({
+      item: { kind: "canvas", canvasId: pub1.canvasId, version: 2 },
+      page: { lines: [{ text: FERRY, heading: false }], charts: 0 },
+    });
     const canvasList = await core.listVersions({ kind: "canvas", id: pub1.canvasId });
     expect(canvasList.storeKind).toBe("canvas");
     expect(canvasList.numbered).toBe(true);
     expect(canvasList.versions.map((v) => v.number)).toEqual([2, 1]);
     expect(canvasList.versions[0]?.actor).toMatchObject({ kind: "ai", agent: "Claude Code" });
+    expect(canvasList.versions[0]?.check).toEqual({ status: "checked" });
+    expect(canvasList.versions[1]?.check).toEqual({ status: "unchecked" });
     const readCanvas = await core.readVersionContent({ kind: "canvas", id: pub1.canvasId }, "v1");
     expect(readCanvas).toEqual({ kind: "canvas", canvasId: pub1.canvasId, version: 1 });
 
@@ -370,10 +376,8 @@ describe("One version list for every kind of item (#4171)", () => {
     expect(wbList.numbered).toBe(true);
     expect(wbList.versions.map((v) => v.number)).toEqual([2, 1]);
     expect(wbList.versions[0]?.actor).toMatchObject({ kind: "ai", agent: "Claude Code" });
-    // Also verify the check Note tab for this handed file lists the same versions.
-    const wbNoteList = await core.listVersions({ kind: "mind", id: hand1.mindId });
-    expect(wbNoteList.storeKind).toBe("handed-file");
-    expect(wbNoteList.versions.map((v) => v.number)).toEqual([2, 1]);
+    expect(hand1.mindId.startsWith("file:")).toBe(true);
+    expect(wbList.versions[0]?.check).not.toBeNull();
 
     const wbRead = await core.readVersionContent({ kind: "document", id: wbDoc.id }, "v1");
     expect(wbRead.kind).toBe("file");

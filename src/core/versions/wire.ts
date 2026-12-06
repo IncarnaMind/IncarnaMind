@@ -1,124 +1,23 @@
-import { readFile } from "node:fs/promises";
-import * as Y from "yjs";
-import { readClaimCheck } from "../../shared/claimChecks";
-import { eachCitation } from "../answers/citedVersions";
-import { CLAIM_CHECK_MARK, type DocumentVersionText } from "../api";
-import { extractDocx } from "../documents/formats/docx";
-import { writeWholeFile } from "../documents/writeWhole";
-import type { MindContent } from "../mindContent";
+import { randomUUID } from "node:crypto";
+import type {
+  CheckItem,
+  CheckItemState,
+  DeckRestored,
+  Document,
+  DocumentVersionText,
+} from "../api";
+import type { KeptDeck } from "../decks/kept";
+import { type DeckPlaceDeps, restoreKept } from "../decks/places";
 import type { Database } from "../storage";
+import {
+  citedCountsForDocument,
+  extractDocxPages,
+  mindCheckState,
+  readVersionFile,
+  writeVersionFile,
+} from "./adapters";
 import { createVersions, type VersionsDeps } from "./index";
-import type { VersionCheckState } from "./types";
-
-/** Reads a file from disk as bytes (host adapter wrapper for `src/core/versions`). */
-export async function readVersionFile(path: string): Promise<Uint8Array> {
-  return new Uint8Array(await readFile(path));
-}
-
-/** Atomically writes bytes to a file (host adapter wrapper for `src/core/versions`). */
-export async function writeVersionFile(
-  path: string,
-  bytes: Uint8Array,
-  now: () => string,
-): Promise<void> {
-  await writeWholeFile(path, bytes, now());
-}
-
-/** Extracts plain text pages from `.docx` bytes when `document_pages` has no stored copy for an old version. */
-export async function extractDocxPages(bytes: Uint8Array): Promise<DocumentVersionText["pages"]> {
-  const { units } = await extractDocx(bytes);
-  return units.map((unit) => ({
-    page: unit.page ?? 1,
-    text: unit.text,
-    kind: unit.kind ?? "section",
-    label: null,
-  }));
-}
-
-/** Counts live citations / retained references pointing at each `contentHash` of `documentId`. */
-export function citedCountsForDocument(
-  db: Database,
-  content: Pick<MindContent, "peek">,
-  documentId: string,
-): Map<string, number> {
-  const counts = new Map<string, number>();
-  const bump = (hash: string | null | undefined) => {
-    if (!hash) return;
-    counts.set(hash, (counts.get(hash) ?? 0) + 1);
-  };
-  const liveMinds = db.all<{ id: string }>("SELECT id FROM minds WHERE deleted_at IS NULL");
-  for (const { id } of liveMinds) {
-    try {
-      content.peek(id, (blocks) => {
-        eachCitation(
-          blocks,
-          (citation) => {
-            if (citation.documentId === documentId && typeof citation.contentHash === "string") {
-              bump(citation.contentHash);
-            }
-          },
-          { charts: true },
-        );
-      });
-    } catch {
-      // Unreadable or newer-version Mind: skip silently.
-    }
-  }
-  const retained = db.all<{ content_hash: string; total: number }>(
-    `SELECT content_hash, COUNT(*) AS total FROM retained_versions
-     WHERE document_id = ? AND deleted_at IS NULL
-     GROUP BY content_hash`,
-    [documentId],
-  );
-  for (const row of retained) {
-    if (!counts.has(row.content_hash)) {
-      counts.set(row.content_hash, Number(row.total));
-    }
-  }
-  return counts;
-}
-
-/** Summarizes claim check marks recorded inside a live Mind's blocks. */
-export function mindCheckState(
-  content: Pick<MindContent, "peek">,
-  mindId: string,
-): VersionCheckState | null {
-  try {
-    return content.peek(mindId, (blocks) => {
-      const seen = new Map<string, string>();
-      const walk = (node: Y.XmlElement | Y.XmlFragment) => {
-        for (const child of node.toArray()) {
-          if (child instanceof Y.XmlText) {
-            for (const delta of child.toDelta() as { attributes?: Record<string, unknown> }[]) {
-              const raw = delta.attributes?.[CLAIM_CHECK_MARK];
-              const parsed = raw ? readClaimCheck(raw) : null;
-              if (parsed) seen.set(parsed.id, parsed.state);
-            }
-          } else if (child instanceof Y.XmlElement) {
-            walk(child);
-          }
-        }
-      };
-      walk(blocks);
-      if (seen.size === 0) return { status: "unchecked" };
-      let issues = 0;
-      let judged = 0;
-      for (const state of seen.values()) {
-        if (state === "unsupported" || state === "contradicted") {
-          issues++;
-          judged++;
-        } else if (state === "supported" || state === "opinion") {
-          judged++;
-        }
-      }
-      if (issues > 0) return { status: "issues", count: issues };
-      if (judged > 0) return { status: "checked" };
-      return { status: "unchecked" };
-    });
-  } catch {
-    return null;
-  }
-}
+import type { VersionTarget } from "./types";
 
 /** Wraps `aiOutputs` so Note turns also record an attributed checkpoint for the version list. */
 export function withNoteCheckpoints<
@@ -159,8 +58,7 @@ export function withNoteCheckpoints<
   };
 }
 
-/** Wraps deck hand-edit and proposal-accept calls so User-owned deck edits record provenance. */
-export function trackDeckEdit<
+function trackDeckEdit<
   T extends { kind: string; documentId?: string; contentHash?: string; saved?: { kind: string } },
 >(
   promise: Promise<T>,
@@ -179,8 +77,7 @@ export function trackDeckEdit<
   });
 }
 
-/** Wraps deck proposal acceptance so confirmed AI deck edits record provenance. */
-export function trackDeckProposalAccept<
+function trackDeckProposalAccept<
   T extends { documentId: string; contentHash: string; saved: { kind: string } },
 >(
   proposal: { agentName: string; pairingId: string; summary: string } | null | undefined,
@@ -209,19 +106,113 @@ export function trackDeckProposalAccept<
   });
 }
 
+export interface CoreVersionsWireInput {
+  db: Database;
+  dataDir: string;
+  now(): string;
+  writableMind(mindId: unknown): { id: string };
+  minds: { get(id: string): { updatedAt: string } };
+  documents: {
+    get(id: string): Document;
+    check(path: string): Promise<unknown>;
+    readVersionText(input: {
+      documentId: string;
+      contentHash: string;
+      pageFrom: null;
+      pageTo: null;
+    }): DocumentVersionText | null;
+  };
+  content: VersionsDeps["content"];
+  checkpoints: VersionsDeps["checkpoints"];
+  canvases: VersionsDeps["canvases"];
+  handedFiles: VersionsDeps["handedFiles"];
+  keptDecks: VersionsDeps["keptDecks"];
+  deckPlaces: DeckPlaceDeps;
+  deckSittings: {
+    inDocumentTurn<T>(documentId: string, run: () => Promise<T>): Promise<T>;
+    endOn(documentId: string): void;
+  };
+  handOver: { inTurn<T>(run: () => Promise<T>): Promise<T> };
+  readDeck(documentId: string): Promise<Uint8Array>;
+  writingDeck<T>(promise: Promise<T>): Promise<T>;
+  checkStates(items: CheckItem[]): CheckItemState[];
+  emitChanged(target: VersionTarget): void;
+}
+
 /** Builds the unified versions service from core's stores with host file adapters already wired. */
-export function wireCoreVersions(
-  base: Omit<
-    VersionsDeps,
-    "readFile" | "writeFile" | "extractDocxText" | "citedCounts" | "checkStateForMind"
-  >,
-) {
-  return createVersions({
-    ...base,
+export function wireCoreVersions(c: CoreVersionsWireInput) {
+  const restoreKeptDeck = (input: { documentId?: unknown; keptId?: unknown; shown?: unknown }) =>
+    c.writingDeck(
+      c.deckSittings
+        .inDocumentTurn(String(input?.documentId), () =>
+          restoreKept(c.deckPlaces, c.readDeck, {
+            documentId: input?.documentId,
+            keptId: input?.keptId,
+            shown: input?.shown,
+          }),
+        )
+        .then((restored: DeckRestored) => {
+          c.deckSittings.endOn(restored.documentId);
+          return restored;
+        }),
+    );
+  const service = createVersions({
+    db: c.db,
+    dataDir: c.dataDir,
+    now: c.now,
+    newId: () => randomUUID(),
+    requireMind: (mindId) => c.writableMind(mindId).id,
+    mindUpdatedAt: (mindId) => c.minds.get(mindId).updatedAt,
+    content: c.content,
+    checkpoints: c.checkpoints,
+    canvases: c.canvases,
+    handedFiles: c.handedFiles,
+    keptDecks: c.keptDecks,
+    document: (documentId) => c.documents.get(documentId),
+    readDeck: c.readDeck,
     readFile: readVersionFile,
-    writeFile: (path, bytes) => writeVersionFile(path, bytes, base.now),
+    writeFile: (path, bytes) => writeVersionFile(path, bytes, c.now),
+    readAgain: (path) => c.documents.check(path),
+    restoreKeptDeck,
+    readVersionText: (documentId, contentHash) =>
+      c.documents.readVersionText({ documentId, contentHash, pageFrom: null, pageTo: null }),
     extractDocxText: extractDocxPages,
-    citedCounts: (documentId) => citedCountsForDocument(base.db, base.content, documentId),
-    checkStateForMind: (mindId) => mindCheckState(base.content, mindId),
+    inHandOverTurn: (run) => c.handOver.inTurn(run),
+    citedCounts: (documentId) => citedCountsForDocument(c.db, c.content, documentId),
+    checkStateForMind: (mindId) => mindCheckState(c.content, mindId),
+    checkStates: c.checkStates,
+    changed: c.emitChanged,
   });
+  const keptDeckStates = async (documentId: unknown) => {
+    if (typeof documentId !== "string") return { sitting: null, first: null };
+    const state = (kept: KeptDeck | null) =>
+      kept && { id: kept.id, keptAt: kept.keptAt, contentHash: kept.contentHash };
+    const sitting = c.keptDecks.ofSitting(documentId);
+    const first = c.keptDecks.firstOf(documentId);
+    return {
+      sitting: state(sitting),
+      first: first && first.contentHash !== sitting?.contentHash ? state(first) : null,
+    };
+  };
+  return {
+    ...service,
+    restoreKeptDeck,
+    keptDeckStates,
+    trackDeckEdit: <
+      T extends {
+        kind: string;
+        documentId?: string;
+        contentHash?: string;
+        saved?: { kind: string };
+      },
+    >(
+      promise: Promise<T>,
+    ) => trackDeckEdit(promise, service.recordDeckActor),
+    trackDeckProposalAccept: <
+      T extends { documentId: string; contentHash: string; saved: { kind: string } },
+    >(
+      proposal: { agentName: string; pairingId: string; summary: string } | null | undefined,
+      promise: Promise<T>,
+    ) => trackDeckProposalAccept(proposal, promise, service.recordDeckActor),
+  };
 }

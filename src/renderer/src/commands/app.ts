@@ -2,6 +2,7 @@ import type { BlockOrigin } from "../../../core/api";
 import { MENU_COMMANDS } from "../../../shared/commands";
 import { useChecks } from "../checks";
 import { useCitationStylePicker } from "../citationStylePicker";
+import { useVersionView } from "../components/versions/useVersions";
 import { startContradictionCheck } from "../contradictions";
 import { files } from "../core";
 import { originOf } from "../editor/blockOrigins";
@@ -10,6 +11,7 @@ import { openOrigin } from "../editor/originActions";
 import { openFigureSchedule, tieOutFigures } from "../figures";
 import { useFindSources } from "../findSources";
 import { translateNow } from "../i18n";
+import { currentTabOf } from "../layoutSlice";
 import { canStartSkillDraft, startSkillFromMind } from "../makeSkill";
 import { checkFromAssistant, showCheckCard } from "../mindCheck";
 import { useMindTools } from "../mindTools";
@@ -294,6 +296,21 @@ const appCommands: readonly Command[] = [
         `article[data-mind-id="${mindId}"] [data-testid="references-style"]`,
       );
       useCitationStylePicker.getState().show(mindId, button);
+    },
+  },
+  {
+    id: "versions.open",
+    label: "versions.command",
+    keywords: ["versions.keywords"],
+    group: "main",
+    reversible: true,
+    when: () => {
+      const item = currentTabOf(useAppStore.getState().layout)?.item;
+      return item?.kind === "mind" || item?.kind === "canvas" || item?.kind === "document";
+    },
+    run: () => {
+      const tab = currentTabOf(useAppStore.getState().layout);
+      if (tab) useVersionView.getState().requestOpen(tab.id);
     },
   },
   {

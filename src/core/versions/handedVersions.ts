@@ -2,11 +2,17 @@ import { basename, join } from "node:path";
 import { HANDED_FOLDER } from "../agentFiles/handOver";
 import type { AgentFiles, StoredHandedFile, StoredHandedVersion } from "../agentFiles/index";
 import { wordItemOf } from "../agents/wordFiles";
-import type { Document, DocumentVersionText, MindComparison } from "../api";
+import type {
+  CheckItem,
+  CheckItemState,
+  Document,
+  DocumentVersionText,
+  MindComparison,
+} from "../api";
 import { hashBytes, isInside } from "../documents/files";
 import { InvalidInputError, NotFoundError } from "../errors";
 import type { Database } from "../storage";
-import { cleanRequest, displayAgent } from "./actorHelpers";
+import { checkStateFromItem, cleanRequest, displayAgent } from "./actorHelpers";
 import { setHandedRestoredFrom } from "./provenance";
 import { comparePlainTextVersions } from "./textCompare";
 import type {
@@ -54,6 +60,7 @@ export interface HandedVersionsDeps {
   extractDocxText?(bytes: Uint8Array): Promise<DocumentVersionText["pages"]>;
   inHandOverTurn<T>(run: () => Promise<T>): Promise<T>;
   checkStateForMind?(mindId: string): VersionCheckState | null;
+  checkStates?(items: CheckItem[]): CheckItemState[];
   changed(target: VersionTarget): void;
 }
 
@@ -120,7 +127,19 @@ export function createHandedVersions(deps: HandedVersionsDeps) {
     const { byNumber, fallback } = provenanceFor(file.id);
     const writable = canWriteOwnCopy(file);
     const isWord = wordItemOf(file.path) !== null;
-    const versions: ItemVersion[] = [...raw].reverse().map((ver): ItemVersion => {
+    const ordered = [...raw].reverse();
+    const docId = file.documentId;
+    const states =
+      deps.checkStates && docId
+        ? deps.checkStates(
+            ordered.map((ver) => ({
+              kind: "file" as const,
+              documentId: docId,
+              contentHash: ver.contentHash,
+            })),
+          )
+        : [];
+    const versions: ItemVersion[] = ordered.map((ver, index): ItemVersion => {
       const current = ver.number === currentNumber;
       const restoredFrom = restoredMap.get(ver.id) ?? null;
       const prov = byNumber.get(ver.number) ?? (ver.number === file.version ? fallback : null);
@@ -145,11 +164,13 @@ export function createHandedVersions(deps: HandedVersionsDeps) {
         };
       }
       const check: VersionCheckState | null =
-        ver.mindId !== null && deps.checkStateForMind
-          ? deps.checkStateForMind(ver.mindId)
-          : ver.checkedAt === null
-            ? { status: "unchecked" }
-            : null;
+        deps.checkStates && docId
+          ? checkStateFromItem(states[index], true)
+          : ver.mindId !== null && deps.checkStateForMind
+            ? deps.checkStateForMind(ver.mindId)
+            : ver.checkedAt === null
+              ? { status: "unchecked" }
+              : null;
       return {
         id: `v${ver.number}`,
         number: ver.number,

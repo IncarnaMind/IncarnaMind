@@ -1,5 +1,5 @@
 // Adapted from Orca (https://github.com/stablyai/orca, commit 4ecbd2556f), Copyright (c) 2026 Lovecast Inc., MIT License.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import type { AiOutput } from "../../../../core/api";
 import { resolveOutputVersion } from "../../aiOutputsStore";
 import { useT } from "../../i18n";
@@ -24,13 +24,7 @@ export function ArtifactDetailDrawer({
   const t = useT();
   const closeRef = useRef<HTMLButtonElement>(null);
   const wasOpen = useRef(false);
-  const [selectedVersion, setSelectedVersion] = useState<{
-    itemId: string;
-    version: number;
-  } | null>(null);
-
-  const requested = selectedVersion?.itemId === item?.id ? selectedVersion?.version : null;
-  const activeVersion = item ? resolveOutputVersion(item, requested) : null;
+  const activeVersion = item ? resolveOutputVersion(item, null) : null;
 
   useEffect(() => {
     const isOpen = item !== null;
@@ -43,8 +37,6 @@ export function ArtifactDetailDrawer({
   }, [item, onClosed]);
 
   if (!item) return null;
-
-  const totalVersions = Math.max(1, item.versions.length);
 
   return (
     <aside
@@ -59,11 +51,6 @@ export function ArtifactDetailDrawer({
       <ArtifactDetailHeader
         item={item}
         version={activeVersion}
-        totalVersions={totalVersions}
-        onSelectVersion={(next) => {
-          const clamped = Math.min(Math.max(1, next), totalVersions);
-          setSelectedVersion({ itemId: item.id, version: clamped });
-        }}
         closeRef={closeRef}
         onClose={onClose}
       />

@@ -1,4 +1,3 @@
-import "./versions.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ItemVersion, VersionTarget } from "../../../../core/api";
 import { useLanguage, useT } from "../../i18n";
@@ -25,18 +24,20 @@ export function VersionChip({
   const language = useLanguage();
   const { list, reload } = useItemVersions(target);
   const viewing = useVersionView((state) => state.byTab[tabId] ?? null);
+  const storeSignal = useVersionView((state) => state.openSignal[tabId] ?? 0);
   const openVersion = useVersionView((state) => state.open);
   const closeVersion = useVersionView((state) => state.close);
   const updateVersion = useVersionView((state) => state.updateVersion);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
 
+  const combinedSignal = openSignal + storeSignal;
   useEffect(() => {
-    if (openSignal > 0) {
+    if (combinedSignal > 0) {
       reload();
       setOpen(true);
     }
-  }, [openSignal, reload]);
+  }, [combinedSignal, reload]);
 
   // Keep the open viewing bar's version metadata fresh (e.g. after renaming).
   useEffect(() => {
@@ -61,7 +62,7 @@ export function VersionChip({
     if (version.current) {
       closeVersion(tabId);
     } else {
-      openVersion(tabId, target, version, list.numbered);
+      openVersion(tabId, target, version, list.numbered, list.versions.length);
     }
   };
 

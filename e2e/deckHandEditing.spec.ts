@@ -893,17 +893,19 @@ test("after a second sitting, the deck as it was before IncarnaMind first change
     await editor().locator('[data-shape-id="4"]').click();
     await window.keyboard.press("Shift+ArrowDown");
     await expect.poll(async () => Buffer.compare(await readFile(path), before)).not.toBe(0);
-    await viewer.getByTestId("document-file-menu").first().click();
-    await expect(window.getByTestId("document.putBack")).toBeVisible();
-    await expect(window.getByTestId("document.putBackFirst")).toHaveText(
-      "Put back as it was before IncarnaMind first changed it",
-    );
+    await pointAndClick(window, viewer.getByTestId("version-chip"));
+    const list = window.getByTestId("version-list-popover");
+    await expect(list).toBeVisible();
+    await expect(list).toContainText("Original file");
     await still(window, "15-put-back-first-en");
-    await pointAndClick(window, window.getByTestId("document.putBackFirst"));
-    await expect.poll(async () => Buffer.compare(await readFile(path), DECK)).toBe(0);
-    await expect(undoLine(window)).toContainText(
-      "Put “Harbour plan” back as it was before IncarnaMind first changed it",
+    await pointAndClick(
+      window,
+      list.getByTestId("version-row").last().locator("button.version-row"),
     );
+    await expect(viewer.getByTestId("version-top-bar")).toBeVisible();
+    await pointAndClick(window, viewer.getByTestId("version-bar-put-back"));
+    await expect.poll(async () => Buffer.compare(await readFile(path), DECK)).toBe(0);
+    await expect(undoLine(window)).toContainText("Put back Version 1");
   } finally {
     await app.close();
   }
