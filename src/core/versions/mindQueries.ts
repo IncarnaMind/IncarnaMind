@@ -172,18 +172,26 @@ export function readCheckpointBytes(
   return Uint8Array.from(row.data);
 }
 
+export function readOutputMeta(
+  db: Database,
+  mindId: string,
+  outputId: string,
+): { snapshot: Uint8Array; turnId: string | null } {
+  const row = db.get<{ snapshot: Uint8Array | null; turn_id: string | null }>(
+    `SELECT snapshot, turn_id FROM ai_outputs
+     WHERE id = ? AND kind = 'note' AND target_id = ? AND deleted_at IS NULL AND snapshot IS NOT NULL`,
+    [outputId, mindId],
+  );
+  if (!row?.snapshot) throw new NotFoundError({ key: "error.history.gone" });
+  return { snapshot: Uint8Array.from(row.snapshot), turnId: row.turn_id };
+}
+
 export function readOutputSnapshotBytes(
   db: Database,
   mindId: string,
   outputId: string,
 ): Uint8Array {
-  const row = db.get<{ snapshot: Uint8Array | null }>(
-    `SELECT snapshot FROM ai_outputs
-     WHERE id = ? AND kind = 'note' AND target_id = ? AND deleted_at IS NULL AND snapshot IS NOT NULL`,
-    [outputId, mindId],
-  );
-  if (!row?.snapshot) throw new NotFoundError({ key: "error.history.gone" });
-  return Uint8Array.from(row.snapshot);
+  return readOutputMeta(db, mindId, outputId).snapshot;
 }
 
 export function materializeAiSnapshot(
@@ -197,12 +205,14 @@ export function materializeAiSnapshot(
     agent: string | null;
     pairingId: string | null;
     conversationId: string | null;
+    turnId: string | null;
+    request: string | null;
   },
 ): void {
   db.run(
     `INSERT INTO mind_checkpoints
-       (id, mind_id, reason, data, snapshot, created_at, updated_at, actor_kind, agent, pairing_id, conversation_id)
-     VALUES (?, ?, 'accept', ?, ?, ?, ?, 'ai', ?, ?, ?)`,
+       (id, mind_id, reason, data, snapshot, created_at, updated_at, actor_kind, agent, pairing_id, conversation_id, turn_id, request)
+     VALUES (?, ?, 'accept', ?, ?, ?, ?, 'ai', ?, ?, ?, ?, ?)`,
     [
       input.id,
       input.mindId,
@@ -213,6 +223,8 @@ export function materializeAiSnapshot(
       input.agent,
       input.pairingId,
       input.conversationId,
+      input.turnId,
+      input.request,
     ],
   );
 }

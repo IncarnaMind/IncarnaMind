@@ -608,4 +608,157 @@ describe("One version list for every kind of item (#4171)", () => {
       core.putBackVersion({ kind: "document", id: firstSave.document.id }, olderWeb.id),
     ).rejects.toThrow();
   });
+
+  test("Deleting a deck for good clears its deck_version_actors rows", async () => {
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const core = startCore(dataDir, {
+      now: tickingClock("2026-12-06T12:00:00.000Z"),
+    });
+    closers.push(() => core.close());
+
+    const deckPath = join(sources, "PurgeBoard.pptx");
+    await writeFile(deckPath, plainDeckBytes());
+    const [doc] = await addAndProcess(core, [deckPath]);
+    if (!doc) throw new Error("Deck was not added.");
+
+    const editResult = await core.editDeck({
+      documentId: doc.id,
+      sittingId: null,
+      shown: doc.contentHash,
+      viewer: "test-viewer",
+      edits: [
+        {
+          kind: "text",
+          slide: 1,
+          shape: "3",
+          paragraphs: [
+            {
+              source: 0,
+              runs: [{ source: { paragraph: 0, run: 0 }, text: "Updated deck figure" }],
+            },
+          ],
+        },
+      ],
+    });
+    expect(editResult.kind).toBe("saved");
+
+    const countActors = (): number => {
+      const db = openDatabase(join(dataDir, "incarnamind.db"));
+      try {
+        return (
+          db.get<{ n: number }>(
+            "SELECT COUNT(*) AS n FROM deck_version_actors WHERE document_id = ?",
+            [doc.id],
+          )?.n ?? 0
+        );
+      } finally {
+        db.close();
+      }
+    };
+    expect(countActors()).toBeGreaterThan(0);
+
+    await core.deleteDocument(doc.id);
+    await core.deletePermanently([{ kind: "document", id: doc.id }]);
+    expect(countActors()).toBe(0);
+  });
+
+  test("Putting back a standalone legacy AI row leaves one AI row, never two", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir, {
+      now: tickingClock("2026-12-06T13:00:00.000Z"),
+    });
+    closers.push(() => core.close());
+
+    const mind = await core.createMind({ title: "Risk memo" });
+    const client = await connectToMind(core, mind.id);
+    writeMind(client, [note("Initial memo draft.")]);
+    await client.settled();
+    await core.saveCheckpoint(mind.id, "idle");
+
+    // Create two distinct legacy snapshots: one with a turn_id, one with turn_id = null.
+    writeMind(client, [note("AI trimmed the risks section.")]);
+    await client.settled();
+    const aiTurnCp = await core.saveCheckpoint(mind.id, "accept");
+
+    writeMind(client, [note("Legacy AI edit without turn link.")]);
+    await client.settled();
+    const aiNoTurnCp = await core.saveCheckpoint(mind.id, "accept");
+
+    writeMind(client, [note("Later user edit after both AI turns.")]);
+    await client.settled();
+    await core.saveCheckpoint(mind.id, "idle");
+
+    const connected = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      propose: true,
+    });
+    const pairingId = connected.pairing.id;
+
+    // Move those two snapshots to standalone legacy ai_outputs rows (no matching checkpoint rows).
+    const db = openDatabase(join(dataDir, "incarnamind.db"));
+    try {
+      const turnBytes =
+        db.get<{ data: Uint8Array }>("SELECT data FROM mind_checkpoints WHERE id = ?", [
+          aiTurnCp.id,
+        ])?.data ?? new Uint8Array();
+      const noTurnBytes =
+        db.get<{ data: Uint8Array }>("SELECT data FROM mind_checkpoints WHERE id = ?", [
+          aiNoTurnCp.id,
+        ])?.data ?? new Uint8Array();
+      db.run("DELETE FROM mind_checkpoints WHERE id IN (?, ?)", [aiTurnCp.id, aiNoTurnCp.id]);
+
+      const at1 = "2026-12-06T12:55:00.000Z";
+      const at2 = "2026-12-06T12:56:00.000Z";
+      db.run(
+        `INSERT INTO own_ai_conversations (id, mind_id, pairing_id, session_id, title, created_at, updated_at)
+         VALUES ('conv-legacy', ?, ?, 'sess-legacy', 'Risks', ?, ?)`,
+        [mind.id, pairingId, at1, at1],
+      );
+      db.run(
+        `INSERT INTO own_ai_turns (id, conversation_id, request, outcome, created_at, updated_at)
+         VALUES ('turn-legacy', 'conv-legacy', 'Trim the risks section', 'landed', ?, ?)`,
+        [at1, at1],
+      );
+      db.run(
+        `INSERT INTO ai_outputs
+           (id, kind, target_id, title, pairing_id, agent, conversation_id, turn_id, snapshot, created_at, updated_at)
+         VALUES ('out-turn', 'note', ?, 'Risk memo', ?, 'Claude Code', 'conv-legacy', 'turn-legacy', ?, ?, ?)`,
+        [mind.id, pairingId, turnBytes, at1, at1],
+      );
+      db.run(
+        `INSERT INTO ai_outputs
+           (id, kind, target_id, title, pairing_id, agent, conversation_id, turn_id, snapshot, created_at, updated_at)
+         VALUES ('out-noturn', 'note', ?, 'Risk memo', ?, 'Claude Code', NULL, NULL, ?, ?, ?)`,
+        [mind.id, pairingId, noTurnBytes, at2, at2],
+      );
+    } finally {
+      db.close();
+    }
+
+    const before = await core.listVersions({ kind: "mind", id: mind.id });
+    expect(before.versions.some((v) => v.id === "ai:out-turn")).toBe(true);
+    expect(before.versions.some((v) => v.id === "ai:out-noturn")).toBe(true);
+    expect(before.versions.filter((v) => v.actor.kind === "ai")).toHaveLength(2);
+
+    // Put back the standalone row with turn_id.
+    await core.putBackVersion({ kind: "mind", id: mind.id }, "ai:out-turn");
+    expect(readMind(client).textContent).toContain("AI trimmed the risks section.");
+    const afterFirst = await core.listVersions({ kind: "mind", id: mind.id });
+    expect(afterFirst.versions.some((v) => v.id === "ai:out-turn")).toBe(false);
+    expect(afterFirst.versions.filter((v) => v.actor.kind === "ai")).toHaveLength(2);
+    expect(
+      afterFirst.versions.filter(
+        (v) => v.actor.kind === "ai" && v.actor.request === "Trim the risks section",
+      ),
+    ).toHaveLength(1);
+
+    // Put back the standalone row with turn_id = null.
+    await core.putBackVersion({ kind: "mind", id: mind.id }, "ai:out-noturn");
+    expect(readMind(client).textContent).toContain("Legacy AI edit without turn link.");
+    const afterSecond = await core.listVersions({ kind: "mind", id: mind.id });
+    expect(afterSecond.versions.some((v) => v.id === "ai:out-noturn")).toBe(false);
+    expect(afterSecond.versions.filter((v) => v.actor.kind === "ai")).toHaveLength(2);
+  });
 });

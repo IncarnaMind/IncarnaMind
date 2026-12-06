@@ -23,6 +23,7 @@ import {
   queryCheckpointMeta,
   queryLegacyNoteOutputs,
   readCheckpointBytes,
+  readOutputMeta,
   readOutputSnapshotBytes,
   writtenFingerprint,
 } from "./mindQueries";
@@ -90,7 +91,7 @@ export function createMindVersions(deps: MindVersionsDeps) {
         cpList.current === null ? writtenFingerprint(content.storedState(mindId)) : null;
       const cpFingerprints = new Map<string, string>();
       for (const row of metaRows) {
-        if (row.actor_kind !== null) continue;
+        if (row.actor_kind !== null && row.actor_kind !== "ai") continue;
         const data = db.get<{ data: Uint8Array }>(
           "SELECT data FROM mind_checkpoints WHERE id = ? AND deleted_at IS NULL",
           [row.id],
@@ -246,22 +247,23 @@ export function createMindVersions(deps: MindVersionsDeps) {
       const targetEntry = listed.versions.find((v) => v.id === versionId);
       let checkpointId = versionId;
       if (versionId.startsWith("ai:")) {
-        const bytes = readOutputSnapshotBytes(db, mindId, versionId.slice("ai:".length));
+        const { snapshot: bytes, turnId } = readOutputMeta(db, mindId, versionId.slice(3));
+        const actor = targetEntry?.actor.kind === "ai" ? targetEntry.actor : null;
         const doc = docOf(bytes);
         try {
-          const id = deps.newId();
+          checkpointId = deps.newId();
           materializeAiSnapshot(db, {
-            id,
+            id: checkpointId,
             mindId,
             bytes,
             snapshot: Y.encodeSnapshot(Y.snapshot(doc)),
             at: targetEntry?.createdAt ?? deps.now(),
-            agent: targetEntry?.actor.kind === "ai" ? targetEntry.actor.agent : null,
-            pairingId: targetEntry?.actor.kind === "ai" ? targetEntry.actor.pairingId : null,
-            conversationId:
-              targetEntry?.actor.kind === "ai" ? targetEntry.actor.conversationId : null,
+            agent: actor?.agent ?? null,
+            pairingId: actor?.pairingId ?? null,
+            conversationId: actor?.conversationId ?? null,
+            turnId,
+            request: actor?.request ?? null,
           });
-          checkpointId = id;
         } finally {
           doc.destroy();
         }
@@ -279,7 +281,7 @@ export function createMindVersions(deps: MindVersionsDeps) {
         targetEntry?.number !== null && targetEntry?.number !== undefined
           ? String(targetEntry.number)
           : (targetEntry?.name ?? null);
-      if (after.id !== before.id) {
+      if (after.id !== before.id && after.id !== checkpointId) {
         stampCheckpoint(db, after.id, { actorKind: "restore", restoredFrom: fromRef }, deps.now());
       }
       deps.changed(mindId);

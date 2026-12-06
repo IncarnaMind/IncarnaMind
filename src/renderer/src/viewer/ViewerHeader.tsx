@@ -28,7 +28,7 @@ import { ObjectMenu, useObjectMenu } from "../components/ObjectMenu";
 import { ProblemLine } from "../components/ProblemLine";
 import { DocumentTagChips } from "../components/TagChips";
 import { useVersionView } from "../components/versions/useVersions";
-import { VersionChip } from "../components/versions/VersionChip";
+import { VersionChip, VersionsMenuItem } from "../components/versions/VersionChip";
 import { useLeftOutOfEvidence } from "../evidence";
 import { useGap, useLanguage, useT } from "../i18n";
 import { isListedDocument } from "../meetingTranscript";
@@ -359,6 +359,13 @@ ${sourceOf(document)}`
               "document.rename": rename.start,
               "document.moveTo": () => moveDocumentsBeside(header.current, [document.id]),
             }}
+            more={
+              tabId
+                ? (close) => (
+                    <VersionsMenuItem tabId={tabId} testId="document-versions" close={close} />
+                  )
+                : undefined
+            }
             className="viewer-icon-button"
           />
         )}

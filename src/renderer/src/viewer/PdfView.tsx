@@ -54,7 +54,14 @@ import {
   type PdfFindMatch,
   type PdfFindRun,
 } from "./pdfFind";
-import { isMissingDocumentError, isPasswordError, loadPdfJs, openPdf, type PdfJs } from "./pdfjs";
+import {
+  isMissingDocumentError,
+  isPasswordError,
+  loadPdfJs,
+  openPdf,
+  openPdfBytes,
+  type PdfJs,
+} from "./pdfjs";
 import { PlaceMemoryContext } from "./place";
 import { CitationMark, type QuoteMark, quoteMarkOf, quoteTone } from "./quoteMark";
 import {
@@ -67,6 +74,7 @@ import {
 import { type ScannedPage, scannedTextLayer, useScannedPages } from "./scannedText";
 import { pdfSelection, useSelectionReader } from "./selectedText";
 import { UnreadPagesLine } from "./UnreadPagesLine";
+import { VersionBytesContext } from "./useDocumentFile";
 import { HeaderDivider, ViewerHeader } from "./ViewerHeader";
 import { FileGone, OpeningDocument, ViewerMessage } from "./ViewerMessage";
 import { createWheelZoom, MAX_ZOOM, MIN_ZOOM, stepZoom } from "./zoom";
@@ -195,6 +203,8 @@ export function PdfView({
   banner?: ReactNode;
 }) {
   const t = useT();
+  const versionBytes = useContext(VersionBytesContext);
+  const sourceKey = versionBytes ? versionBytes.key : document.contentHash;
   const [loaded, setLoaded] = useState<Loaded>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
   const reopen = () => {
@@ -214,9 +224,12 @@ export function PdfView({
   useEffect(() => {
     let cancelled = false;
     let task: PDFDocumentLoadingTask | undefined;
+    setLoaded({ kind: "loading" });
     const start = (pdfjs: PdfJs, password?: string): PDFDocumentLoadingTask => {
       waitingFor.current = "the file and pdf.js's worker";
-      const started = openPdf(pdfjs, document.id, source, password);
+      const started = versionBytes
+        ? openPdfBytes(pdfjs, versionBytes.bytes, password)
+        : openPdf(pdfjs, document.id, source, password);
       started.onProgress = ({ loaded }: { loaded: number }) => {
         waitingFor.current = `the file and pdf.js's worker, ${loaded} bytes read`;
       };
@@ -267,7 +280,7 @@ export function PdfView({
       cancelled = true;
       void task?.destroy();
     };
-  }, [document.id, source, attempt]);
+  }, [document.id, source, attempt, sourceKey]);
 
   switch (loaded.kind) {
     case "loading":

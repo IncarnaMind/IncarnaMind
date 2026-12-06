@@ -108,10 +108,12 @@ test("offers Split view with its shortcut and toggles Hide/Show conversation", a
     '[data-testid="page-conversation"]',
   );
   const split = container.querySelector<HTMLButtonElement>('[data-testid="page-split"]');
+  const versions = container.querySelector<HTMLButtonElement>('[data-testid="page-versions"]');
   expect(conversation?.textContent).toContain("Hide conversation");
   expect(split?.textContent).toContain("Split view");
   expect(split?.textContent).toContain("⌘⌥\\");
   expect(split?.disabled).toBe(false);
+  expect(versions?.textContent).toContain("Versions");
 
   await act(async () => {
     conversation?.dispatchEvent(new window.Event("click", { bubbles: true }));

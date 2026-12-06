@@ -19,7 +19,6 @@ import { languageNow, useT } from "../../i18n";
 import { useAppStore } from "../../store";
 import { pageUndoPlace, UndoRefused, useUndo } from "../../undo";
 import type { DeckShapeTarget } from "./DeckAskBox";
-import { refreshKept } from "./deckEditing";
 import { type DeckReceipt, formatDeckPlace, formatDeckReceipt } from "./deckProposalFormat";
 
 export { type DeckReceipt, formatDeckPlace, formatDeckReceipt };
@@ -176,11 +175,6 @@ export function useDeckProposals({
       try {
         const accepted = await core.acceptDeckProposal(proposal.id, { fit });
         onAccepted(accepted);
-        if (accepted.saved.kind === "file") {
-          void refreshKept(accepted.documentId).catch((err: unknown) =>
-            console.error("The deck's kept states couldn't be read.", err),
-          );
-        }
         const nextReceipt: DeckReceipt = {
           undoId: accepted.undoId,
           unchanged: accepted.unchangedSlides,

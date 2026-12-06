@@ -4,6 +4,7 @@ import { ConversationLineIcon, SplitLineIcon } from "../components/icons";
 import { MenuItemParts } from "../components/MenuItemParts";
 import { splitToTheRight } from "../components/tabs/tabActions";
 import { menuItemClass } from "../components/ui";
+import { VersionsMenuItem } from "../components/versions/VersionChip";
 import { useT } from "../i18n";
 import { focusNoteAsk, setColumnOpen, useColumnOpen, useNoteAskShown } from "../ownAiInNote";
 import { useAppStore } from "../store";
@@ -33,6 +34,7 @@ export function PageStripMenuItems({
 
   return (
     <>
+      <VersionsMenuItem tabId={tabId} testId="page-versions" close={close} />
       {!readOnly && noteAskShown && (
         <button
           type="button"

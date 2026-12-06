@@ -110,6 +110,16 @@ function originShown(ctx: CommandContext): BlockOrigin | null {
   return block ? originOf(editor.state, block.id) : null;
 }
 
+const versionableTab = (ctx: CommandContext) => {
+  const layout = useAppStore.getState().layout;
+  const tab =
+    ctx.focus?.kind === "tab"
+      ? layout?.groups.flatMap((each) => each.tabs).find((each) => each.id === ctx.focus?.id)
+      : currentTabOf(layout);
+  const kind = tab?.item.kind;
+  return kind === "mind" || kind === "canvas" || kind === "document" ? tab : null;
+};
+
 /** The outline of the Note a menu names, or the one in front, while it is shown (#3414). */
 const outlineHeld = (ctx: CommandContext) => {
   const mindId = mindShown(ctx);
@@ -304,13 +314,10 @@ const appCommands: readonly Command[] = [
     keywords: ["versions.keywords"],
     group: "main",
     reversible: true,
-    when: () => {
-      const item = currentTabOf(useAppStore.getState().layout)?.item;
-      return item?.kind === "mind" || item?.kind === "canvas" || item?.kind === "document";
-    },
-    run: () => {
-      const tab = currentTabOf(useAppStore.getState().layout);
-      if (tab) useVersionView.getState().requestOpen(tab.id);
+    when: (ctx) => versionableTab(ctx) !== null,
+    run: (ctx) => {
+      const tab = versionableTab(ctx);
+      if (tab) requestAnimationFrame(() => useVersionView.getState().requestOpen(tab.id));
     },
   },
   {

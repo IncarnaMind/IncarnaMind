@@ -124,6 +124,7 @@ test("the page starts with its text; the ⋯ in its tab strip opens by click and
     "mind.moveTo",
     "mind.rename",
     "page-style",
+    "page-versions",
     "page-split",
     "—",
     "mind.delete",
@@ -141,8 +142,14 @@ test("the page starts with its text; the ⋯ in its tab strip opens by click and
   const shared = rowItems
     .filter((id) => !["mind.open", "mind.openTab"].includes(id))
     .map((id) => (id === "mind-more" ? "page-more" : id));
-  expect(pageItems).toEqual([...shared.slice(0, -1), "page-style", "page-split", "mind.delete"]);
-  expect(pageItems).toHaveLength(10);
+  expect(pageItems).toEqual([
+    ...shared.slice(0, -1),
+    "page-style",
+    "page-versions",
+    "page-split",
+    "mind.delete",
+  ]);
+  expect(pageItems).toHaveLength(11);
   // What the menu no longer holds is in ⌘K, each once.
   for (const [id, words] of [
     ["mind.citationStyle", "Citation style"],

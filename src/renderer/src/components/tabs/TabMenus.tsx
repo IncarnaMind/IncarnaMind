@@ -86,7 +86,13 @@ export function GroupMenuItems({
   const group = layout?.groups.find((each) => each.id === groupId);
   const full = (layout?.groups.length ?? 0) >= MAX_TAB_GROUPS;
   if (!group) return null;
+  const activeTab = group.tabs.find((tab) => tab.id === group.activeTabId);
+  const hasVersions =
+    activeTab?.item.kind === "mind" ||
+    activeTab?.item.kind === "canvas" ||
+    activeTab?.item.kind === "document";
   const items: (Item | false)[] = [
+    hasVersions && { id: "versions", command: "versions.open", label: t("versions.command") },
     {
       id: "split",
       command: "tab.split",

@@ -1,5 +1,7 @@
 import { mkdir, readFile, realpath, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { expect, type Page, test } from "@playwright/test";
 import * as Y from "yjs";
 import type { CoreBridge } from "../src/core/api";
@@ -312,3 +314,88 @@ for (const language of ["en", "zh-CN"] as const) {
     }
   });
 }
+
+test("handed PDF old version renders its own bytes and Put back restores them as current", async () => {
+  test.setTimeout(120_000);
+  const { app, window } = await launchApp(dataDir, { home });
+  let mcp: Client | null = null;
+  try {
+    await setWindowSize(app, window, 1280, 860);
+    await dismissChatSetup(window);
+    const pdfPath = join(sources, "Harbour forecast.pdf");
+    await writeFile(pdfPath, buildPdf([{ lines: ["Version one harbour forecast alpha."] }]));
+    const { folderId, launch } = await window.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const folder = await bridge.createLibraryGroup({ name: "Forecasts", description: "" });
+      await bridge.setAgentsEnabled(true);
+      const codex = await bridge.connectAgent({
+        name: "Codex",
+        client: "codex",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      if (!codex.launch) throw new Error("Expected agent launch configuration.");
+      return { folderId: folder.id, launch: codex.launch };
+    });
+    mcp = new Client({ name: "handed-pdf-test", version: "1.0.0" });
+    await mcp.connect(new StdioClientTransport({ ...launch, stderr: "pipe" }));
+    const handOver = async () => {
+      await mcp?.callTool({
+        name: "hand_over_file",
+        arguments: { path: pdfPath, folderId },
+      });
+    };
+    await handOver();
+    await writeFile(pdfPath, buildPdf([{ lines: ["Version two updated forecast beta."] }]));
+    await handOver();
+    const documentId = await window.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const docs = await bridge.listDocuments();
+      const doc = docs.find((each) => each.name.includes("Harbour forecast"));
+      if (!doc) throw new Error("Expected handed PDF document.");
+      return doc.id;
+    });
+    await expect
+      .poll(
+        () =>
+          window.evaluate(async (id) => {
+            const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            return (await bridge.listVersions({ kind: "document", id })).versions.length;
+          }, documentId),
+        { timeout: 15_000 },
+      )
+      .toBe(2);
+
+    await openDocumentAt(window, { documentId });
+    const pdfViewer = window.getByTestId("viewer").last();
+    await expect(pdfViewer.locator(".textLayer")).toContainText(
+      "Version two updated forecast beta.",
+      { timeout: 15_000 },
+    );
+
+    await pointAndClick(window, pdfViewer.getByTestId("version-chip"));
+    const popover = window.getByTestId("version-list-popover");
+    await expect(popover).toBeVisible();
+    await pointAndClick(
+      window,
+      popover.getByTestId("version-row").last().locator("button.version-row"),
+    );
+    await expect(pdfViewer.getByTestId("version-top-bar")).toBeVisible();
+    await expect(
+      pdfViewer.getByTestId("version-readonly-view").locator(".textLayer"),
+    ).toContainText("Version one harbour forecast alpha.", { timeout: 15_000 });
+    await expect(
+      pdfViewer.getByTestId("version-readonly-view").locator(".textLayer"),
+    ).not.toContainText("Version two updated forecast beta.");
+
+    await pointAndClick(window, pdfViewer.getByTestId("version-bar-put-back"));
+    await expect(pdfViewer.getByTestId("version-top-bar")).toBeHidden();
+    await expect(pdfViewer.locator(".textLayer")).toContainText(
+      "Version one harbour forecast alpha.",
+      { timeout: 15_000 },
+    );
+  } finally {
+    await mcp?.close();
+    await app.close();
+  }
+});

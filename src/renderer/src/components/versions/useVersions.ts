@@ -4,7 +4,7 @@ import type { ItemVersion, ItemVersionList, VersionTarget } from "../../../../co
 import { core } from "../../core";
 import { languageNow } from "../../i18n";
 import { useAppStore } from "../../store";
-import { makeInTurn, useUndo } from "../../undo";
+import { makeInTurn, UndoRefused, useUndo } from "../../undo";
 import { forget as forgetDeckHandVersions } from "../../viewer/slides/handVersions";
 import { versionTitle } from "./versionLabels";
 
@@ -32,6 +32,7 @@ interface VersionViewStore {
   toggleCompare(tabId: string): void;
   updateVersion(tabId: string, version: ItemVersion): void;
   requestOpen(tabId: string): void;
+  consumeOpen(tabId: string): void;
 }
 
 export const useVersionView = create<VersionViewStore>()((set) => ({
@@ -68,6 +69,12 @@ export const useVersionView = create<VersionViewStore>()((set) => ({
     set((state) => ({
       openSignal: { ...state.openSignal, [tabId]: (state.openSignal[tabId] ?? 0) + 1 },
     })),
+  consumeOpen: (tabId) =>
+    set((state) => {
+      if (!(tabId in state.openSignal)) return state;
+      const { [tabId]: _, ...rest } = state.openSignal;
+      return { openSignal: rest };
+    }),
 }));
 
 export const targetKey = (target: VersionTarget): string => `${target.kind}:${target.id}`;
@@ -147,44 +154,62 @@ export function useItemVersions(target: VersionTarget | null): {
  * Puts back an earlier version for any kind of item, pushing a shared `useUndo` step so ⌘Z undoes
  * and redoes it without deleting any version.
  */
-export async function putBackItemVersion(
+export function putBackItemVersion(
   target: VersionTarget,
   version: ItemVersion,
   numbered: boolean,
   onDone?: () => void,
 ): Promise<void> {
+  const isDeck =
+    target.kind === "document" &&
+    useAppStore.getState().documents.some((doc) => doc.id === target.id && doc.kind === "pptx");
   const afterPutBack = () => {
     if (target.kind === "document") forgetDeckHandVersions(target.id);
   };
-  const result = await core.putBackVersion(target, version.id);
-  afterPutBack();
-  const at = new Date();
-  const lang = languageNow();
-  const checkedLeftOut = result.checkedLeftOut ?? 0;
-  let beforeId = result.beforeVersionId;
-  const restoredId = result.restoredVersionId;
-  useUndo.getState().push({
-    said: (t) => {
-      const label = versionTitle({ ...version, current: false }, numbered, lang, t, at);
-      if (checkedLeftOut === 0) return t("versions.putBack.done", { version: label });
-      return t(
-        checkedLeftOut === 1 ? "versions.putBack.leftOut.one" : "versions.putBack.leftOut.other",
-        { version: label, count: checkedLeftOut },
-      );
-    },
-    name: (t) => t("versions.putBack.name"),
-    undo: async () => {
-      const undone = await core.putBackVersion(target, beforeId);
-      beforeId = undone.beforeVersionId;
-      afterPutBack();
-    },
-    redo: async () => {
-      const redone = await core.putBackVersion(target, restoredId);
-      beforeId = redone.beforeVersionId;
-      afterPutBack();
-    },
+  const refused = () => new UndoRefused((t) => t("viewer.deck.undoRefused"), null);
+  return makeInTurn(async () => {
+    const result = await core.putBackVersion(target, version.id);
+    afterPutBack();
+    const at = new Date();
+    const lang = languageNow();
+    const checkedLeftOut = result.checkedLeftOut ?? 0;
+    let beforeId = result.beforeVersionId;
+    const restoredId = result.restoredVersionId;
+    useUndo.getState().push({
+      said: (t) => {
+        const label = versionTitle({ ...version, current: false }, numbered, lang, t, at);
+        if (checkedLeftOut === 0) return t("versions.putBack.done", { version: label });
+        return t(
+          checkedLeftOut === 1 ? "versions.putBack.leftOut.one" : "versions.putBack.leftOut.other",
+          { version: label, count: checkedLeftOut },
+        );
+      },
+      name: (t) => t("versions.putBack.name"),
+      undo: async () => {
+        const undone = await core.putBackVersion(target, beforeId).catch((error: unknown) => {
+          if (isDeck) {
+            console.error("Putting the deck back couldn't be undone.", error);
+            throw refused();
+          }
+          throw error;
+        });
+        beforeId = undone.beforeVersionId;
+        afterPutBack();
+      },
+      redo: async () => {
+        const redone = await core.putBackVersion(target, restoredId).catch((error: unknown) => {
+          if (isDeck) {
+            console.error("Putting the deck back couldn't be done again.", error);
+            throw refused();
+          }
+          throw error;
+        });
+        beforeId = redone.beforeVersionId;
+        afterPutBack();
+      },
+    });
+    onDone?.();
   });
-  onDone?.();
 }
 
 /** Names or clears a Note version's name, in turn with Undo/Redo (#1933). */
