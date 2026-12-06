@@ -591,8 +591,8 @@ export function rewriteInlineQuoteTags(
 const STREAMING_SHORT_PREFIX = /^[ \t]*\d[ \t\d.,，、;；:a-zA-Z_-]*$/;
 
 /** Whether `tail`, from its `[`, may still become a tag; a closing `]` in it is not looked for. */
-export function isIncompleteCitationPrefix(tail: string): boolean {
-  if (tail === "[" || tail === "[:") return true;
+export function isIncompleteCitationPrefix(tail: string, options?: { landed?: boolean }): boolean {
+  if (tail === "[" || tail === "[:") return tail === "[:" || !options?.landed;
   if ("[cite:".startsWith(tail) || tail.startsWith("[cite:")) return true;
   if (tail.startsWith("[:")) {
     return tail.length <= MAX_SHORT_TAG_LENGTH && STREAMING_SHORT_PREFIX.test(tail.slice(2));
@@ -603,9 +603,10 @@ export function isIncompleteCitationPrefix(tail: string): boolean {
 /**
  * Trims an unfinished trailing citation handle or `[cite:...` prefix at the end of a streaming
  * reply (outside fenced code blocks and inline code spans) so raw handle fragments never appear
- * while tokens arrive. Complete handles and non-citation brackets stay intact.
+ * while tokens arrive. Complete handles and non-citation brackets stay intact; when `landed` is
+ * true, a bare literal trailing `[` stays intact too.
  */
-export function trimIncompleteCitationTail(source: string): string {
+export function trimIncompleteCitationTail(source: string, options?: { landed?: boolean }): string {
   if (!source.includes("[")) return source;
   let at = 0;
   let lineStart = true;
@@ -664,7 +665,7 @@ export function trimIncompleteCitationTail(source: string): string {
       } else if (
         source.startsWith("[cite:", at) ||
         source.startsWith("[:", at) ||
-        isIncompleteCitationPrefix(source.slice(at))
+        isIncompleteCitationPrefix(source.slice(at), options)
       ) {
         openAt = at;
         depth = 0;
@@ -681,7 +682,7 @@ export function trimIncompleteCitationTail(source: string): string {
 
   if (openAt === -1) return source;
   const tail = source.slice(openAt);
-  if (!isIncompleteCitationPrefix(tail)) return source;
+  if (!isIncompleteCitationPrefix(tail, options)) return source;
 
   // Drop a single space/tab immediately before the held-back handle when preceded by non-space on
   // the same line (preserving Markdown two-space hard breaks).

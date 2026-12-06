@@ -272,6 +272,7 @@ import {
   NOTE_PICTURE_LIMITS,
   readPictures,
 } from "./pictures";
+import { previewScopeStamp, rememberPreviewResult, syncPreviewCache } from "./previewCitationCache";
 import {
   ChangeRefused,
   type CitedToken,
@@ -10346,12 +10347,19 @@ export function createAgentAccess(
     cache?: Map<string, Citation | null>,
     resolveMinted?: (tokens: readonly string[]) => Array<{ citation: Citation | null }>,
   ): PersistedReplyCitations => {
-    const safe = trimIncompleteCitationTail(reply);
+    const safe = trimIncompleteCitationTail(reply, { landed: persist });
     if (!safe.includes("[cite:") && !safe.includes("[:")) {
       return { reply: safe, citations: [] };
     }
     const pairing = deps.reachOf(pairingId);
-    const inScope = new Set(scopeOf(pairing, undefined));
+    const scopeIds = scopeOf(pairing, undefined);
+    const inScope = new Set(scopeIds);
+    let stamp: string | null = null;
+    if (!persist && cache) {
+      stamp = previewScopeStamp(scopeIds, deps.liveDocuments());
+      const cachedResult = syncPreviewCache(cache, stamp, safe, deps.notCited);
+      if (cachedResult) return cachedResult;
+    }
     const citations: NoteCitation[] = [];
     const usedTokens = new Set<string>();
     const previewTokens = new Map<string, string>();
@@ -10515,7 +10523,9 @@ export function createAgentAccess(
       }
     }
 
-    return { reply: rewritten, citations };
+    const result = { reply: rewritten, citations };
+    if (!persist && cache && stamp !== null) rememberPreviewResult(cache, stamp, safe, result);
+    return result;
   };
 
   const resolveReadNamed = (
