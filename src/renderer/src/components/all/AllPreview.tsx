@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { plainText } from "../../../../shared/plainText";
 import type { AllItem } from "../../allItems";
 import { core } from "../../core";
 import { useAppStore } from "../../store";
@@ -16,12 +17,7 @@ function wordsOf(documentId: string, contentHash: string): Promise<string> {
     words = core
       .readVersionText({ documentId, contentHash, pageFrom: 1, pageTo: 1 })
       .then((text) =>
-        (text?.pages ?? [])
-          .map((page) => page.text)
-          .join(" ")
-          .replace(/\s+/g, " ")
-          .trim()
-          .slice(0, KEPT),
+        plainText((text?.pages ?? []).map((page) => page.text).join("\n")).slice(0, KEPT),
       )
       .catch((error: unknown) => {
         firstWords.delete(key);
@@ -53,6 +49,10 @@ function useFirstWords(item: AllItem): string {
   return words;
 }
 
+/** The words after a first line that only repeats the name the card already shows in bold. */
+const afterName = (words: string, name: string): string =>
+  words.toLowerCase().startsWith(`${name.toLowerCase()} `) ? words.slice(name.length + 1) : words;
+
 const frameClass = "h-full overflow-hidden rounded-t-sm border border-b-0 border-rule bg-sheet";
 
 /**
@@ -77,7 +77,9 @@ export function AllPreview({ item, snippet }: { item: AllItem; snippet: string |
       ) : (
         <div className={`${frameClass} px-2.5 py-2 text-small text-ink-secondary`}>
           <b className="mb-0.5 block truncate font-semibold text-ink">{item.name}</b>
-          <span className="line-clamp-3">{item.ref.kind === "mind" ? (snippet ?? "") : words}</span>
+          <span className="line-clamp-3">
+            {item.ref.kind === "mind" ? (snippet ?? "") : afterName(words, item.name)}
+          </span>
         </div>
       )}
     </div>

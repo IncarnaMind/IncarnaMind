@@ -152,10 +152,7 @@ test("renaming by date, moving into a new Folder and tagging each happen at once
   await expect(window.getByTestId("undo-line")).toContainText("Renamed 2 Documents");
   await screenshot(window, "commands-renamed-en");
   expect((await library(window)).names).toContain(`${added} Northwind invoice March`);
-  const sidebar = window.getByTestId("sidebar");
-  await expect(sidebar).toContainText(`${added} Northwind invoice March`);
   await undoFrom(window, card);
-  await expect(sidebar).not.toContainText(`${added} Northwind invoice March`);
   await expect.poll(async () => (await library(window)).names).toEqual([...DOCUMENTS].sort());
   await expect(card.getByTestId("command-changes-undone")).toHaveText("Undone");
 
@@ -164,7 +161,7 @@ test("renaming by date, moving into a new Folder and tagging each happen at once
   await expect(movedCard.getByTestId("command-changes-title")).toHaveText(
     "Made “Real estate” and moved 2 Documents into it",
   );
-  await expect(window.getByTestId("sidebar")).toContainText("Real estate");
+  await expect(window.getByTestId("sidebar-folders")).toContainText("Real estate");
   await pointAndClick(window, movedCard.getByTestId("command-changes-undo"));
   await expect.poll(async () => (await library(window)).folders).not.toContain("Real estate");
   await expect(movedCard.getByTestId("command-changes-undone")).toBeVisible();

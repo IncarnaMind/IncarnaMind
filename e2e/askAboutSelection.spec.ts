@@ -2,16 +2,17 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { buildPdf } from "../tests/helpers/pdf";
-import { openDocumentFromAll } from "./all";
 import {
   addDocuments,
   assistantAnswers,
   useLocalChatModel as connectLocalChatModel,
   createDataFolder,
   dismissChatSetup,
+  documentIdOf,
   expectReadyDocuments,
   launchApp,
   newMind,
+  openDocumentAt,
   paletteFound,
   pointAndClick,
   removeDataFolder,
@@ -62,7 +63,8 @@ async function paperBesideMind({ model = true, name = "Rate cuts", width = 1440 
   await expectReadyDocuments(window, 1);
   await newMind(window);
   await window.keyboard.type("Margins");
-  await openDocumentFromAll(window, /./);
+  // Beside the Note, as from a Citation in it.
+  await openDocumentAt(window, { documentId: await documentIdOf(window, name) });
   const layer = (page: number) =>
     window.getByTestId("viewer").locator(`[data-page-number="${page}"] .textLayer`);
   await expect(layer(2)).toContainText(REPEATED);

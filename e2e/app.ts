@@ -2879,7 +2879,7 @@ export const gettingStarted = (window: Page) =>
     return (await bridge.getSettings()).device.gettingStarted;
   });
 
-/** The id of the Document listed in the sidebar under `name`. */
+/** The id of the Document named `name`, or else of the first whose name holds it. */
 export async function documentIdOf(window: Page, name: string): Promise<string> {
   const id = await window.evaluate(async (wanted) => {
     const documents = await (

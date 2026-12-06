@@ -44,7 +44,7 @@ test.afterEach(async () => {
 });
 
 const selectedTab = (window: Page) =>
-  window.locator('[data-testid="tab-group"][data-focused] [role="tab"][aria-selected="true"]');
+  window.locator('[data-testid="tab-group"][data-focused] [data-tab-id][aria-selected="true"]');
 
 /** Opens the item from All and says which tab it opened in, then shows All again. */
 async function openAndCount(window: Page, item: Locator, kind: string, title: RegExp) {
