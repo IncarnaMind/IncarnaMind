@@ -19,6 +19,7 @@ import type {
   NoteHeldEdit,
   NoteMode,
   NoteQuestion,
+  NoteReviseProposal,
   NoteSelectionBlock,
   NoteStep,
   NoteTurn,
@@ -100,6 +101,8 @@ export interface NoteAsked {
   fixAsk?: true;
   /** Structured fix request gated in the core against the actual pairing's reach and walls (#4059). */
   fix?: NoteFixRequest;
+  /** Waiting proposal being revised from its Change Card (#3655). */
+  reviseProposal?: NoteReviseProposal;
 }
 
 /** A conversation's latest request, as the input line and conversation body show it. */
@@ -899,6 +902,8 @@ export interface AskInNoteOptions {
   intoRunning?: boolean;
   /** Send into the running request at once instead of holding until its reply ends (#3765). */
   now?: boolean;
+  /** Receives the started/queued turn metadata when a request is accepted by core (#3655). */
+  onTurn?: (info: { conversationId: string; turnId: string; status: "queued" | "working" }) => void;
 }
 
 /** Pairings currently starting a blank conversation, so the core's first working event adopts its id immediately. */
@@ -988,6 +993,7 @@ export async function askInNote(
       ...(asked.caret && !asked.selection && { caret: asked.caret }),
       ...(asked.fixAsk === true && { fixAsk: true }),
       ...(asked.fix !== undefined && { fix: asked.fix }),
+      ...(asked.reviseProposal !== undefined && { reviseProposal: asked.reviseProposal }),
     });
   } catch (error) {
     unsent();
@@ -1021,6 +1027,7 @@ export async function askInNote(
       });
     }
     if (opts.now) await sendNowInNote(start.conversationId, start.turnId);
+    opts.onTurn?.({ conversationId: start.conversationId, turnId: start.turnId, status: "queued" });
     return "sent";
   }
   const conversationId =
@@ -1108,6 +1115,7 @@ export async function askInNote(
       [mindId]: { conversationId: start.conversationId, turnId: start.turnId },
     },
   }));
+  opts.onTurn?.({ conversationId: start.conversationId, turnId: start.turnId, status: "working" });
   return start.kind;
 }
 
@@ -1616,23 +1624,4 @@ export function selectedForRequest(
   return quote !== "" && selection.length > 0 ? { quote: quote.slice(0, 4000), selection } : null;
 }
 
-/**
- * A reply's Citation tokens, which the AI writes as it does in a Note; a Note shows them as chips,
- * and a reply leaves them out until it shows them as chips too.
- */
-export const withoutCitations = (reply: string) =>
-  reply.replace(
-    /\s?(?:\[cite:(?:[^\]\n[]|\[[^\]\n]*\])*(?:\]|$)|\[:\d+(?:$|(?:\.\d*|[a-zA-Z])[^\]\n[]*(?:\]|$)))/g,
-    "",
-  );
-
-/** The first words of a reply, as one line: its Markdown marks gone. */
-export const firstWordsOf = (reply: string): string =>
-  (
-    withoutCitations(reply)
-      .split(/\n/)
-      .map((line) => line.replace(/^\s*(?:#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)/, "").trim())
-      .find((line) => line !== "") ?? ""
-  )
-    .replace(/\*\*|__|`/g, "")
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1");
+export { firstWordsOf, withoutCitations } from "./noteAskText";

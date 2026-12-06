@@ -38,6 +38,13 @@ import {
   resolveProposals,
 } from "../../shared/proposals";
 import { nameOlderCitations } from "../../shared/signOffs";
+import {
+  clearPersistedAppliedChange,
+  insertedBlocksOf,
+  persistAppliedChange,
+  persistCapturedAgentChange,
+  undoPersistedAppliedChange,
+} from "./appliedChangePersist";
 import { type ChangeCounts, changeFact } from "./changeFacts";
 import { core } from "./core";
 import {
@@ -392,6 +399,7 @@ function followAppliedLine(edit: KeptApplying, initial: AppliedLine): void {
       }
       lineWhenHidden.delete(owner);
       pendingHidden.delete(owner);
+      if (state === "undone") clearPersistedAppliedChange(edit.doc);
       if (state === "gone") {
         saved = null;
         stop();
@@ -645,53 +653,6 @@ function keptLineOf(leftOut: readonly LeftOutPart[]): KeptLine | null {
 export const appliedMessage = (blocks: ChangedBlocks) => appliedText(t, blocks);
 
 /**
- * Counts blocks newly inserted into the Note for the applied-edit line ("Added N paragraphs").
- */
-function insertedBlocksOf(doc: ProseMirrorNode, ids: readonly string[]): ChangedBlocks {
-  let paragraphs = 0;
-  let tables = 0;
-  let firstText = "";
-  for (const id of ids) {
-    const found = blockAt(doc, id);
-    if (!found) continue;
-    if (found.node.type.name === "table") {
-      tables++;
-      continue;
-    }
-    found.node.descendants((node) => {
-      if (node.type.name === "table") {
-        tables++;
-        return false;
-      }
-      if (node.type.name === "paragraph" || node.type.name === "heading") {
-        paragraphs++;
-        if (firstText === "" && node.textContent.trim() !== "") {
-          firstText = node.textContent;
-        }
-        return false;
-      }
-      return !node.isTextblock;
-    });
-    if (found.node.type.name === "paragraph" || found.node.type.name === "heading") {
-      paragraphs++;
-      if (firstText === "" && found.node.textContent.trim() !== "") {
-        firstText = found.node.textContent;
-      }
-    }
-  }
-  const named =
-    paragraphs === 1 && tables === 0 && firstText.trim() !== ""
-      ? { start: firstText.trim().slice(0, 60), added: true as const }
-      : undefined;
-  return {
-    paragraphs: Math.max(paragraphs, tables === 0 ? ids.length : 0),
-    tables,
-    added: true,
-    ...(named && { named }),
-  };
-}
-
-/**
  * Runs a local insertion (such as "Put it in the Note", #3889) as one Undo step of the Note with
  * the applied-edit line and Undo button over what was written.
  */
@@ -726,6 +687,7 @@ export function applyInsertedBlocks(
 
 /** Accepts the edit's Proposals as part of its Undo step, and shows the line over it. Returns what changed. */
 function apply(edit: KeptApplying, editor: Editor, request: string, parts?: number): ChangedBlocks {
+  const checkpoint = core.saveCheckpoint(edit.mindId, "accept").catch(() => null);
   const places = changesOf(editor.state, request);
   const blocks = edit.doc.getXmlFragment(MIND_CONTENT_FIELD);
   let resolved: ReturnType<typeof resolveProposals> = [];
@@ -745,6 +707,14 @@ function apply(edit: KeptApplying, editor: Editor, request: string, parts?: numb
   edit.followed = followSteps(editor, edit.steps);
   lastApplied.set(historyOwnerOf(editor), edit);
   const changed = changedBlocksOf(editor.state, changes);
+  const blockIds = changedBlockIdsOf(editor.state, changes);
+  persistAppliedChange(edit.doc, edit.mindId, {
+    requests: [request],
+    blockIds,
+    blocks: changed,
+    changes,
+    checkpoint,
+  });
   const shownLine: AppliedLine = {
     kind: "applied",
     blockId: firstBlockOf(editor.state, changes),
@@ -1225,6 +1195,7 @@ export function applyArrived(
   let preservedOnRollback: ReadonlySet<YContainer> = new Set();
   let handedOff = false;
   try {
+    let savedCheckpoint: Promise<{ id: string } | null> | undefined;
     if (application) {
       planned = [];
       const status = coreApplicationStatus(editor, application);
@@ -1250,7 +1221,10 @@ export function applyArrived(
     } else {
       // Checkpoint before the change is sent: FIFO IPC runs it before applyMindUpdate (#3839).
       if (checkpoint && checkpointBeforeAccept(edit.doc, requests)) {
-        core.saveCheckpoint(mindId, "accept").catch(useAppStore.getState().reportError);
+        savedCheckpoint = core.saveCheckpoint(mindId, "accept").catch((error) => {
+          useAppStore.getState().reportError(error);
+          return null;
+        });
       }
       planned = planChanges(editor.state, requests);
       let resolved: ReturnType<typeof writeAccepted> = [];
@@ -1312,7 +1286,22 @@ export function applyArrived(
     if (!editor.isDestroyed) {
       const said = namedIn(editor.state, changes, facts, turn);
       const blockId = firstBlockOf(editor.state, changes);
-      if (turn) rememberTurnBlocks(turn, mindId, changedBlockIdsOf(editor.state, changes));
+      const touchedIds = changedBlockIdsOf(editor.state, changes);
+      if (turn) rememberTurnBlocks(turn, mindId, touchedIds);
+      if (!application) {
+        persistAppliedChange(edit.doc, mindId, {
+          requests,
+          blockIds: touchedIds,
+          blocks: {
+            paragraphs: facts.changed + facts.wrote,
+            tables: facts.tables,
+            ...(facts.wrote > 0 && facts.changed === 0 && { added: true as const }),
+            ...(said.named && { named: said.named }),
+          },
+          changes,
+          checkpoint: savedCheckpoint,
+        });
+      }
       shownLine = {
         kind: "applied",
         blockId,
@@ -1539,12 +1528,20 @@ export async function finishApplying(
   return { applied: apply(edit, edit.editor, result.request, result.parts) };
 }
 
-function undoEdit(editor: Editor): void {
+function undoEdit(editor: Editor): boolean {
   const owner = historyOwnerOf(editor);
   const edit = latest.get(owner) ?? lastApplied.get(owner);
-  if (!edit?.followed?.onTop()) return;
+  if (!edit?.followed?.onTop()) return false;
   void undoCoreChange(edit.followed);
+  return true;
 }
+
+/** Undoes the Note's latest applied AI change, falling back to its pre-edit Checkpoint after reload. */
+export const undoAppliedChange = (editor: Editor, mindId: string, doc: Y.Doc): Promise<boolean> =>
+  undoPersistedAppliedChange(editor, mindId, doc, undoEdit);
+
+/** Dismisses the persisted applied-change marker while keeping the changed text. */
+export const dismissAppliedChange = (doc: Y.Doc): void => clearPersistedAppliedChange(doc);
 
 function removeKept(editor: Editor): void {
   const edit = latest.get(historyOwnerOf(editor));
@@ -1619,6 +1616,7 @@ export function showCapturedAgentLine(
   change: AgentNoteChange,
 ): void {
   const line = agentAppliedLine(change);
+  persistCapturedAgentChange(doc, change);
   latest.get(history)?.forget();
   lineWhenHidden.delete(history);
   pendingHidden.delete(history);

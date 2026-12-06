@@ -1394,7 +1394,12 @@
     width: 680px;
     margin-left: max(
       var(--mind-left-min, 0px),
-      calc((100% - 784px) / 2 + 56px - var(--comment-shift, 0px))
+      calc(
+        (100% - 784px) /
+        2 +
+        56px -
+        max(var(--comment-shift, 0px), var(--change-card-shift, 0px))
+      )
     );
   }
   /*
@@ -1409,12 +1414,12 @@
       .mind-measure {
       margin-left: max(
         var(--mind-left-min, 0px),
-        calc(56px - var(--comment-shift, 0px)),
+        calc(56px - max(var(--comment-shift, 0px), var(--change-card-shift, 0px))),
         calc(
           (100% - 784px - var(--note-column-width, 360px)) /
           2 +
           56px -
-          var(--comment-shift, 0px)
+          max(var(--comment-shift, 0px), var(--change-card-shift, 0px))
         )
       );
     }
@@ -11624,7 +11629,12 @@
     .mind-measure {
       margin-left: max(
         var(--mind-left-min, 0px),
-        calc(40px + (100% - 760px) * 2 / 3 - var(--comment-shift, 0px))
+        calc(
+          40px +
+          (100% - 760px) *
+          2 / 3 -
+          max(var(--comment-shift, 0px), var(--change-card-shift, 0px))
+        )
       );
     }
     .margin-checks {
@@ -16702,4 +16712,267 @@ svg.app-icon.note-column-saved-check-icon,
 }
 [role="menu"][data-pointer-open] :focus-visible:not(:hover) {
   background-color: transparent;
+}
+
+/*
+ * Change Cards beside the Note (#3655): live in the right margin clear of `.margin-checks`
+ * (which caps at 56px when `data-margin-cards` is set) and fold cleanly in a narrow window.
+ */
+.mind-editor-frame:is([data-unified-top-theirs], [data-unified-top-foot]) .applied-line {
+  display: none;
+}
+
+.proposals-bar-applied {
+  color: var(--color-ink-meta);
+}
+
+.mind-editor .applied-change-block {
+  position: relative;
+
+  &::before {
+    content: "";
+    position: absolute;
+    left: -10px;
+    top: 3px;
+    bottom: 3px;
+    width: 2px;
+    border-radius: 1px;
+    background: var(--color-accent);
+    opacity: 0.55;
+    pointer-events: none;
+  }
+}
+
+.change-cards-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  font-family: var(--font-sans);
+  pointer-events: none;
+}
+
+.change-card-place {
+  position: absolute;
+  left: calc(100% + 64px);
+  width: 256px;
+  pointer-events: auto;
+}
+
+.change-card-narrow {
+  position: fixed;
+  z-index: 31;
+  width: min(320px, calc(100vw - 16px));
+  font-family: var(--font-sans);
+  border-radius: 8px;
+
+  & > .change-card {
+    gap: 4px;
+    padding: 7px 10px;
+    max-height: inherit;
+    overflow-y: auto;
+  }
+
+  & .change-card-summary {
+    -webkit-line-clamp: 2;
+  }
+
+  & .change-card-followup {
+    padding-top: 4px;
+  }
+}
+
+.change-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px 9px;
+  border: 1px solid light-dark(var(--color-rule), var(--color-rule-strong));
+  border-radius: 8px;
+  background: var(--color-sheet);
+  box-shadow: var(--shadow-popover);
+  color: var(--color-ink);
+  font-size: var(--text-small);
+  line-height: var(--text-small--line-height);
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--color-rule-strong);
+  }
+}
+
+.change-card--open {
+  border-color: var(--color-accent);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--color-accent) 28%, transparent),
+    var(--shadow-popover);
+
+  &:hover {
+    border-color: var(--color-accent);
+  }
+}
+
+.change-card--applied {
+  border-inline-start: 2px solid var(--color-accent);
+}
+
+.change-card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  color: var(--color-ink-meta);
+  line-height: 16px;
+}
+
+.change-card-author {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--color-ink);
+}
+
+.change-card-when {
+  flex: none;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.change-card-parts,
+.change-card-applied-badge {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--color-chip);
+  color: var(--color-ink-secondary);
+  font-size: var(--text-small);
+  line-height: 16px;
+}
+
+.change-card-summary {
+  margin: 0;
+  color: var(--color-ink-secondary);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.change-card-notes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  color: var(--color-ink-meta);
+}
+
+.change-card-note {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.change-card-why {
+  margin: 0;
+  color: var(--color-ink-meta);
+  overflow-wrap: anywhere;
+}
+
+.change-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.change-card-stale-label {
+  margin-right: auto;
+  color: var(--color-warning);
+  font-weight: 500;
+}
+
+.change-card-followup {
+  padding-top: 6px;
+  border-top: 1px solid var(--color-rule);
+}
+
+.change-card-followup-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.change-card-followup-input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--color-rule);
+  border-radius: 6px;
+  background: var(--color-sheet);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: var(--text-small);
+  outline: none;
+
+  &::placeholder {
+    color: var(--color-ink-meta);
+  }
+  &:focus {
+    border-color: var(--color-accent);
+  }
+}
+
+.change-card-followup-send {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: 6px;
+  background: var(--color-ink);
+  color: var(--color-on-primary);
+  outline: none;
+
+  &:hover:not(:disabled) {
+    background: var(--color-ink-strong);
+  }
+  &:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+}
+
+.change-card-followup-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-ink-secondary);
+  line-height: 18px;
+}
+
+.change-card-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--color-accent);
+}
+
+.change-card-dot--waiting {
+  background: var(--color-ink-meta);
+}
+
+.change-card-followup-error {
+  margin: 4px 0 0;
+  color: var(--color-warning);
+  overflow-wrap: anywhere;
 }

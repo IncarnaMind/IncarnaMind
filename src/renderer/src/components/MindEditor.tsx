@@ -70,6 +70,7 @@ import { BlockHandle } from "../editor/BlockHandle";
 import { BlockCommands } from "../editor/blockCommands";
 import { BlockOrigins } from "../editor/blockOrigins";
 import { CalculatedFigureView } from "../editor/CalculatedFigureView";
+import { ChangeCardsLayer } from "../editor/ChangeCardsLayer";
 import { ChartView } from "../editor/ChartView";
 import { CheckBadge } from "../editor/CheckBadge";
 import { CitationStylePrompt } from "../editor/CitationStylePrompt";
@@ -80,6 +81,7 @@ import { AskedComment, CommentLayer, CommentsButton, DraftComment } from "../edi
 import { comparisonCellView } from "../editor/ComparisonCellView";
 import { ComparisonRowView } from "../editor/ComparisonRowView";
 import { ComparisonTableView } from "../editor/ComparisonTableView";
+import { ChangeCardMarks } from "../editor/changeCardDecorations";
 import { checklistLabel } from "../editor/checklistLabel";
 import { useCardPlace } from "../editor/checkPlace";
 import { CitationClusters } from "../editor/citationClusters";
@@ -1013,6 +1015,7 @@ function MindEditorView({
             askedInThisWindow(current, request, useConversations.getState().messages) ||
             writingAsAsked(doc, mindId, request),
         }),
+        ChangeCardMarks,
         ReviewPick,
         ProposalRewrites.configure({ translate: translateNow }),
         AppliedEditLine.configure({
@@ -1551,7 +1554,7 @@ function MindEditorView({
         >
           {wordLook && <style>{wordLook.css}</style>}
           {wordLook && <WordTableFades frame={frame} />}
-          {!readOnly && <ProposalBars editor={editor} mindId={mindId} />}
+          {!readOnly && <ProposalBars editor={editor} mindId={mindId} doc={doc} />}
           {typedNone && (
             <p data-testid="my-notes-empty" className="my-notes-empty">
               {t("meetings.mine.empty")}
@@ -1562,12 +1565,13 @@ function MindEditorView({
               <EditorContent editor={editor} />
             </OpinionMenu>
           </BlockHandle>
-          {!readOnly && <ProposalControls editor={editor} mindId={mindId} />}
+          {!readOnly && <ProposalControls editor={editor} mindId={mindId} doc={doc} />}
           {meeting?.kind === "meeting" && (
             <MeetingFillAt editor={editor} doc={doc} meeting={meeting} lineShown={!myNotes} />
           )}
           {/* An example is asked at its foot, as a Note of the User's own is (#3791). */}
           {!readOnly && !isExample && <EndHint editor={editor} text={hintText} onAsk={askOnLine} />}
+          {!readOnly && <ChangeCardsLayer editor={editor} mindId={mindId} doc={doc} />}
           <MarginChecks editor={editor} mind={{ id: mindId, doc }} />
           <CommentLayer editor={editor} mindId={mindId} doc={doc} readOnly={readOnly} />
           <DraftComment editor={editor} mindId={mindId} doc={doc} readOnly={readOnly} />

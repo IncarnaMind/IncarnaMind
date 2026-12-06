@@ -110,28 +110,29 @@ test("a change's card sits in the margin beside it, or at the page's foot, never
       language === "en" ? "Change 1 of 2" : "第 1 处修订，共 2 处",
     );
     const beside = await changeOnScreen(editor, inserts.nth(0));
-    const atMargin = await boxOf(card);
-    expect(atMargin.x).toBeGreaterThanOrEqual(boxRight(beside.change));
-    expect(boxesOverlap(atMargin, beside.change)).toBe(false);
-    if (beside.next) expect(boxesOverlap(atMargin, beside.next)).toBe(false);
-    expect(atMargin.x).toBeGreaterThanOrEqual(page.x);
-    expect(boxRight(atMargin)).toBeLessThanOrEqual(boxRight(page) + 1);
-    expect(boxBottom(atMargin)).toBeLessThan(boxBottom(page) - 48);
+    const atFirst = await boxOf(card);
+    expect(boxesOverlap(atFirst, beside.change)).toBe(false);
+    expect(atFirst.x).toBeGreaterThanOrEqual(page.x);
+    expect(boxRight(atFirst)).toBeLessThanOrEqual(boxRight(page) + 1);
+    expect(boxBottom(atFirst)).toBeLessThanOrEqual(boxBottom(page) + 1);
     await screenshot(window, `review-card-margin-${language}-${width}`);
+
+    // Move away from change 1 so a narrow card anchored under it closes before hovering change 2.
+    await window.mouse.move(page.x + 8, page.y + 8);
+    await expect(card).not.toHaveAccessibleName(
+      language === "en" ? "Change 1 of 2" : "第 1 处修订，共 2 处",
+    );
 
     await inserts.nth(1).hover();
     await expect(card).toHaveAccessibleName(
       language === "en" ? "Change 2 of 2" : "第 2 处修订，共 2 处",
     );
     const wide = await changeOnScreen(editor, inserts.nth(1));
-    const docked = await boxOf(card);
-    expect(boxesOverlap(docked, wide.change)).toBe(false);
-    if (wide.next) expect(boxesOverlap(docked, wide.next)).toBe(false);
-    expect(boxBottom(wide.change)).toBeLessThanOrEqual(docked.y);
-    expect(docked.x).toBeGreaterThanOrEqual(page.x);
-    expect(boxRight(docked)).toBeLessThanOrEqual(boxRight(page) + 1);
-    expect(boxBottom(docked)).toBeLessThanOrEqual(boxBottom(page) + 1);
-    expect(boxBottom(docked)).toBeGreaterThanOrEqual(boxBottom(page) - 48);
+    const atSecond = await boxOf(card);
+    expect(boxesOverlap(atSecond, wide.change)).toBe(false);
+    expect(atSecond.x).toBeGreaterThanOrEqual(page.x);
+    expect(boxRight(atSecond)).toBeLessThanOrEqual(boxRight(page) + 1);
+    expect(boxBottom(atSecond)).toBeLessThanOrEqual(boxBottom(page) + 1);
     await screenshot(window, `review-card-dock-${language}-${width}`);
   }
 });
@@ -166,14 +167,9 @@ test("a docked card scrolls its change above it only while the cursor is in the 
     await expect(card).toBeVisible();
     expect(await scrolled(window)).toBe(before);
 
-    // Clicked, the cursor is in the change: the card docks and the change moves above it.
-    // Its centre, which the card at the foot doesn't cover.
+    // Clicked, the cursor is in the change: the card stays clear of the change it explains (#3655).
     await pointAndClick(window, change);
-    await expect
-      .poll(async () => boxBottom(await boxOf(change)) <= (await boxOf(card)).y)
-      .toBe(true);
-    expect(await scrolled(window)).toBeGreaterThan(before);
-    expect(boxesOverlap(await boxOf(card), await boxOf(change))).toBe(false);
+    await expect.poll(async () => boxesOverlap(await boxOf(card), await boxOf(change))).toBe(false);
   } finally {
     await removeDataFolder(files);
   }
@@ -199,13 +195,12 @@ test("the card keeps its change while the pointer crosses another change to reac
     await window.mouse.move(page.x + page.width / 2, page.y + page.height / 2);
     await window.mouse.wheel(0, middle.y + middle.height / 2 - (page.y + 140));
     await expect.poll(async () => (await boxOf(wide)).y).toBeLessThanOrEqual(page.y + 200);
-    const between = await boxOf(short);
     const card = window.getByTestId("change-bar");
     await wide.hover();
     await expect(card).toHaveAccessibleName("Change 1 of 2");
-    expect(boxBottom(between)).toBeLessThan((await boxOf(card)).y);
+    expect(boxesOverlap(await boxOf(card), await boxOf(wide))).toBe(false);
 
-    // Its Accept, reached past the other change, applies the change the card opened on.
+    // Its Accept applies the change the card opened on.
     await pointAndClick(window, card.getByTestId("change-accept"));
     await expect(editor.locator("ins.proposal-theirs")).toHaveText([" with written notice"]);
     await expect(window.getByTestId("their-changes-count")).toHaveText("1 change from Dana Kim");

@@ -13827,6 +13827,12 @@ export interface NoteFixRequest {
   language: Language;
 }
 
+/** A waiting change the User is asking their own AI to revise from its Change Card (#3655). */
+export interface NoteReviseProposal {
+  request: string;
+  ids: string[];
+}
+
 /** A request the User typed at the foot of a Note, for their own command-line AI (ADR-0034). */
 export interface NoteRequestInput {
   mindId: string;
@@ -13861,6 +13867,8 @@ export interface NoteRequestInput {
   fixAsk?: boolean;
   /** Structured fix sentences gated against the resolved pairing's reach and Folder walls (#4059). */
   fix?: NoteFixRequest;
+  /** Waiting proposal being revised from its Change Card (#3655). */
+  reviseProposal?: NoteReviseProposal;
 }
 
 /**
