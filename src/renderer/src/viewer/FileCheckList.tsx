@@ -4,6 +4,7 @@
  * result shown, the rest are listed too. A workbook's formulas worked out again follow (#3278).
  */
 import type { WorkbookCheck } from "../../../shared/verification";
+import { sheetNameOfHeader } from "../../../shared/workbookTable";
 import { ClaimMarkIcon, type ClaimMarkState } from "../components/icons";
 import { MetaLine } from "../components/MetaLine";
 import { shownPair } from "../editor/formulaShown";
@@ -53,7 +54,9 @@ export function FileCheckList({
     if (cell) return cell;
     if (mark.page === null || kind === "canvas" || kind === "file") return null;
     if (kind === "deck") return t("viewer.slide.label", { number: String(mark.page) });
-    return verification?.sheets?.[String(mark.page)] ?? null;
+    const held = verification?.sheets?.[String(mark.page)];
+    const header = held?.split("\n", 1)[0] ?? "";
+    return sheetNameOfHeader(header) ?? (verification?.workbook?.sheet || null);
   };
   return (
     <>
