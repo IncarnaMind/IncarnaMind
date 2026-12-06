@@ -85,12 +85,12 @@ describe("One version list for every kind of item (#4171)", () => {
     }
   });
 
-  test("migration 187 adds provenance columns and sync-ready deck_version_actors cleanly", async () => {
-    const db = openDatabase(join(await createTempDataFolder(), "m187.db"));
+  test("migration 188 adds provenance columns and sync-ready deck_version_actors cleanly", async () => {
+    const db = openDatabase(join(await createTempDataFolder(), "m188.db"));
     try {
       migrate(
         db,
-        migrations.filter((m) => m.version < 187),
+        migrations.filter((m) => m.version < 188),
       );
       migrate(db);
       const cpCols = db

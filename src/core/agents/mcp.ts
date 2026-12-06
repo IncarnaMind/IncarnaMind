@@ -482,6 +482,7 @@ export function createAgentServer(
         plan: z.string().optional(),
         from: z.string().optional(),
         passageId: passageId.optional(),
+        passageIds: z.array(z.string()).optional(),
         before: z.number().int().min(0).optional(),
         after: z.number().int().min(0).optional(),
         cited: z
@@ -549,11 +550,13 @@ export function createAgentServer(
       input.plan !== undefined ||
       (input.documentId !== undefined && input.part !== undefined)
         ? answer("read_passages", () => access.readParts(input), access.partBound ?? bound)
-        : answer(
-            "read_passages",
-            () => access.readPassages(input),
-            input.passageId === undefined ? (access.partBound ?? bound) : bound,
-          ),
+        : input.passageIds !== undefined
+          ? answer("read_passages", () => access.readPassageList(input))
+          : answer(
+              "read_passages",
+              () => access.readPassages(input),
+              input.passageId === undefined ? (access.partBound ?? bound) : bound,
+            ),
   );
 
   registerTool(

@@ -8,6 +8,7 @@ import type {
 } from "../api";
 import type { KeptDeck } from "../decks/kept";
 import { type DeckPlaceDeps, restoreKept } from "../decks/places";
+import type { DeckSittings } from "../decks/sittings";
 import type { Database } from "../storage";
 import {
   citedCountsForDocument,
@@ -128,10 +129,7 @@ export interface CoreVersionsWireInput {
   handedFiles: VersionsDeps["handedFiles"];
   keptDecks: VersionsDeps["keptDecks"];
   deckPlaces: DeckPlaceDeps;
-  deckSittings: {
-    inDocumentTurn<T>(documentId: string, run: () => Promise<T>): Promise<T>;
-    endOn(documentId: string): void;
-  };
+  deckSittings: DeckSittings;
   handOver: { inTurn<T>(run: () => Promise<T>): Promise<T> };
   readDeck(documentId: string): Promise<Uint8Array>;
   writingDeck<T>(promise: Promise<T>): Promise<T>;
@@ -194,20 +192,27 @@ export function wireCoreVersions(c: CoreVersionsWireInput) {
       first: first && first.contentHash !== sitting?.contentHash ? state(first) : null,
     };
   };
+  const deckApi = {
+    editDeck: (input: Parameters<DeckSittings["edit"]>[0]) =>
+      c.writingDeck(trackDeckEdit(c.deckSittings.edit(input), service.recordDeckActor)),
+    undoDeckEdit: (sittingId: unknown, stepId: unknown) =>
+      c.writingDeck(c.deckSittings.undo(sittingId, stepId)),
+    redoDeckEdit: (sittingId: unknown, stepId: unknown) =>
+      c.writingDeck(c.deckSittings.redo(sittingId, stepId)),
+    saveDeckCopy: (sittingId: unknown) => c.writingDeck(c.deckSittings.saveCopy(sittingId)),
+    saveDeckCopyUnasked: (sittingId: unknown) =>
+      c.writingDeck(c.deckSittings.saveCopy(sittingId, true)),
+    retryDeckEdit: (sittingId: unknown) => c.writingDeck(c.deckSittings.retry(sittingId)),
+    closeDeckSitting: async (sittingId: unknown) => c.deckSittings.close(sittingId),
+    keptDeckStates,
+    restoreKeptDeck: (input?: { documentId?: unknown; keptId?: unknown; shown?: unknown }) =>
+      restoreKeptDeck(input ?? {}),
+    deckChangesWaiting: () => c.deckSittings.waitingAll(),
+    deckChangeWaiting: async (documentId: unknown) => c.deckSittings.waitingOn(documentId),
+  };
   return {
     ...service,
-    restoreKeptDeck,
-    keptDeckStates,
-    trackDeckEdit: <
-      T extends {
-        kind: string;
-        documentId?: string;
-        contentHash?: string;
-        saved?: { kind: string };
-      },
-    >(
-      promise: Promise<T>,
-    ) => trackDeckEdit(promise, service.recordDeckActor),
+    deckApi,
     trackDeckProposalAccept: <
       T extends { documentId: string; contentHash: string; saved: { kind: string } },
     >(
