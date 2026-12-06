@@ -1284,9 +1284,27 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         ),
       );
       expect(bigBookHand.status).toBe("not-checked");
-      expect(bigBookHand.mindId).toBeNull();
-      expect(bigBookHand.formulas).toBeNull();
+      expect(bigBookHand.mindId).toMatch(/^file:/);
       expect(bigBookHand.why).toBeTruthy();
+
+      const brokenPdfPath = join(handOverDir, "Broken.pdf");
+      await writeFile(brokenPdfPath, Buffer.alloc(0));
+      const brokenHand = structured<{
+        status: string;
+        mindId: string | null;
+        formulas: unknown;
+        why: string | null;
+      }>(
+        await call(
+          "hand_over_file",
+          { path: brokenPdfPath, folderId: folder.id },
+          "hand_over_file(broken-pdf)",
+        ),
+      );
+      expect(brokenHand.status).toBe("not-checked");
+      expect(brokenHand.mindId).toBeNull();
+      expect(brokenHand.formulas).toBeNull();
+      expect(brokenHand.why).toBeTruthy();
 
       // 11. read_deck (120 slides, dense 15 slides, 60-shape single slide, monster 1-shape slide) & propose_deck_changes
       let remainingSlides: number[] | undefined;

@@ -15,9 +15,9 @@ import {
   pointAndClick,
   removeDataFolder,
   setLanguage,
+  useOutputLocation as setOutputLocation,
   setWindowSize,
   useLocalChatModel,
-  useOutputLocation,
 } from "./app";
 
 /*
@@ -183,7 +183,7 @@ for (const language of ["en", "zh-CN"] as const) {
     const out = join(sources, "Exports");
     await mkdir(out, { recursive: true });
     try {
-      await useOutputLocation(window, out);
+      await setOutputLocation(window, out);
       const check = await openFile(window, "Harbour report");
       const card = await checkFile(window, check);
       await expect(card.getByTestId("file-health-look")).toBeVisible();
