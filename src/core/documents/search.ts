@@ -11,10 +11,10 @@ import { rawForms } from "../../shared/text";
 import type { DocumentKind, DocumentTextMatch, PassageSearchResult } from "../api";
 import type { Database } from "../storage";
 import { excerptOf, searchTerms, termQuery } from "../wordSearch";
-import { FIGURE_CANDIDATE_POOL, selectBestWithFigures } from "./figurePassage";
+import { FIGURE_CANDIDATE_POOL, type RawPassageText, selectBestWithFigures } from "./figurePassage";
 import { keywordQuery, keywordTerms } from "./keywords";
 import { OWN_INDEX_CURRENT_SINCE } from "./processing";
-import { hasLegacyOwnCached } from "./searchCatalog";
+import { hasLegacyOwnCached, passageCatalog } from "./searchCatalog";
 import { rankedPageFast } from "./searchFast";
 import { bestPassagesOfFast } from "./searchFastBm25";
 import {
@@ -133,22 +133,8 @@ export interface RankedPage {
   documents: number;
   /** How many matched Documents hold every distinct word of the query (text or name); undefined on legacy fallback. */
   allTermsCount?: number;
-  /** Full-match Documents remaining after `options.skip`, for hybrid paging (#3989). */
-  remainingAllTerms?: number;
   /** Query words held by no Document in scope, when already computed during the ranked scan. */
   unmatched?: string[];
-}
-
-export function coverageFields(
-  firstCount: number,
-  rest: Pick<RankedPage, "allTermsCount" | "remainingAllTerms">,
-): Pick<SearchPage, "allTermsCount" | "sameKindResults"> {
-  return {
-    ...(rest.allTermsCount !== undefined && { allTermsCount: rest.allTermsCount }),
-    ...(rest.remainingAllTerms !== undefined && {
-      sameKindResults: firstCount + rest.remainingAllTerms,
-    }),
-  };
 }
 
 /**
@@ -171,14 +157,16 @@ export function rankedPage(
     offset: number;
     count: number;
     skip?: readonly (string | number)[];
+    stamp?: string;
   },
 ): RankedPage {
   const match = keywordQuery(query);
   if (!match)
     return { hits: [], results: 0, passages: 0, documents: 0, allTermsCount: 0, unmatched: [] };
-  const legacy = hasLegacyOwnCached(db);
+  const legacy = hasLegacyOwnCached(db, options.stamp);
   if (!legacy) {
-    return rankedPageFast(db, query, documentIds, DOCUMENT_NAME_WEIGHT, options);
+    const fast = rankedPageFast(db, query, documentIds, DOCUMENT_NAME_WEIGHT, options);
+    if (fast !== null) return fast;
   }
   // ?1 the query, ?2 the name's weight, ?3 the scope, ?4 what to skip, ?5 the offset, ?6 the count, ?7 own-index version.
   const scoped = (column: string) =>
@@ -240,26 +228,30 @@ export function bestPassagesOf(
   query: string,
   documentIds: readonly string[],
   most: number,
+  knownStamp?: string,
 ): Map<string, number[]> {
   const match = keywordQuery(query);
   const best = new Map<string, number[]>();
   if (!match || documentIds.length === 0 || most < 1) return best;
-  const legacy = hasLegacyOwnCached(db);
-  if (!legacy) {
+  const legacy = hasLegacyOwnCached(db, knownStamp);
+  if (!legacy && passageCatalog(db, knownStamp).docIds.length > 2_500) {
     return bestPassagesOfFast(db, query, documentIds, most);
   }
   const fetchLimit = most >= 2 ? Math.max(most, FIGURE_CANDIDATE_POOL) : most;
   // Each Document's Passages by their range of seqs, the ranges first: the index looked up for one
   // Passage at a time took ten times as long at 10,000 Documents (#3989).
   const { scoredSql, rangesSql } = bestPassagesSql(legacy);
-  const rows = db.all<{ seq: number; documentId: string }>(
+  const rows = db.all<{ seq: number; documentId: string; position: number; text: string }>(
     `WITH ranges AS MATERIALIZED (${rangesSql}),
-     scored AS MATERIALIZED (${scoredSql})
-     SELECT seq, document_id AS documentId FROM (
-       SELECT seq, document_id,
+     scored AS MATERIALIZED (${scoredSql}),
+     ranked AS (
+       SELECT seq, document_id, position,
          row_number() OVER (PARTITION BY document_id ORDER BY score, position, seq) AS nth
        FROM scored
-     ) WHERE nth <= ?3 ORDER BY document_id, nth`,
+     )
+     SELECT r.seq, r.document_id AS documentId, r.position, p.text
+     FROM ranked r JOIN passages p ON p.seq = r.seq
+     WHERE r.nth <= ?3 ORDER BY r.document_id, r.nth`,
     [
       match,
       JSON.stringify(documentIds),
@@ -267,12 +259,20 @@ export function bestPassagesOf(
       ...(legacy ? [BigInt(OWN_INDEX_CURRENT_SINCE)] : []),
     ],
   );
+  const preloadedRaw = new Map<number, RawPassageText>();
   for (const row of rows) {
     const seqs = best.get(row.documentId);
     if (seqs) seqs.push(row.seq);
     else best.set(row.documentId, [row.seq]);
+    preloadedRaw.set(row.seq, {
+      documentId: row.documentId,
+      position: row.position,
+      text: row.text,
+    });
   }
-  return most >= 2 ? selectBestWithFigures(db, query, best, most) : best;
+  return most >= 2
+    ? selectBestWithFigures(db, query, best, most, undefined, undefined, preloadedRaw)
+    : best;
 }
 
 /** Of these Passages, those whose own non-overlapping text holds a word of the query. */
@@ -295,8 +295,6 @@ export interface SearchPage {
   matchedDocuments: number;
   /** How many matched Documents hold every distinct word of the query (text or name). */
   allTermsCount?: number;
-  /** Combined position limit of full-match Documents, accounting for hybrid `first` items (#3989). */
-  sameKindResults?: number;
   /** The words of the query no Document in the search holds (`unmatchedTerms`). */
   unmatched: string[];
 }

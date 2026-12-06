@@ -1,5 +1,5 @@
 import type { Database } from "../storage";
-import { ownAvgDocLength, type PassageCatalog, termDocCounts } from "./searchCatalog";
+import type { PassageCatalog } from "./searchCatalog";
 import {
   fts5Idf,
   loadOwnTextsBySeq,
@@ -7,6 +7,7 @@ import {
   prepareScoredTerms,
   scoreOwnTextBm25,
 } from "./searchFastBm25";
+import { ownAvgDocLength, termDocCountsBatch } from "./searchVocab";
 
 export const IDF_SCALE = 1_000_000;
 export const JS_BM25_DOC_LIMIT = 150;
@@ -40,9 +41,10 @@ export function collectTermStats(
   totalPassages: number,
 ): TermStat[] {
   const denomBase = Math.max(1, totalPassages) + 1;
-  return terms.map((term) => {
-    const quoted = quoteFts(term);
-    const { pCount, nCount } = termDocCounts(db, term, quoted);
+  const pairs = terms.map((term) => ({ term, quoted: quoteFts(term) }));
+  const counts = termDocCountsBatch(db, pairs);
+  return pairs.map(({ term, quoted }) => {
+    const { pCount, nCount } = counts.get(term) ?? { pCount: 0, nCount: 0 };
     const idf = Math.log(denomBase / (pCount + nCount + 0.5));
     return { term, quoted, pCount, nCount, idf: Math.max(0.01, idf) };
   });
@@ -203,6 +205,7 @@ export function countOrMatches(
   if (
     allowed === null &&
     !catalog.hasDuplicates &&
+    !catalog.hasNonLiveRows &&
     catalog.docsWithoutPassages.size === 0 &&
     stats.some((s) => s.nCount >= catalog.docsWithPassagesCount)
   ) {
@@ -278,29 +281,28 @@ export function countOrMatches(
   return { passages, documents, results, matchedForPage };
 }
 
-export function termHeldInScope(
-  db: Database,
+export function scopedCanonicalMap(
   catalog: PassageCatalog,
-  stat: TermStat,
-  allowed: Uint8Array,
-): boolean {
-  if (stat.pCount > 0) {
-    for (const row of db.all<{ rowid: number }>(
-      "SELECT rowid FROM passages_own_fts WHERE passages_own_fts MATCH ?",
-      [stat.quoted],
-    )) {
-      const d = catalog.docOf(row.rowid);
-      if (d >= 0 && allowed[d]) return true;
+  allowed: Uint8Array | null,
+): Int32Array {
+  if (allowed === null || !catalog.hasDuplicates) return catalog.canonicalOfDoc;
+  const docCount = catalog.docIds.length;
+  const canonical = new Int32Array(docCount).fill(-1);
+  const firstByHash = new Map<string, number>();
+  for (let i = 0; i < docCount; i += 1) {
+    if (!allowed[i]) continue;
+    const hash = catalog.contentHashOfDoc[i] ?? null;
+    if (hash === null) {
+      canonical[i] = i;
+      continue;
+    }
+    const existing = firstByHash.get(hash);
+    if (existing === undefined) {
+      firstByHash.set(hash, i);
+      canonical[i] = i;
+    } else {
+      canonical[i] = existing;
     }
   }
-  if (stat.nCount > 0) {
-    for (const row of db.all<{ rowid: number }>(
-      "SELECT rowid FROM document_names_fts WHERE document_names_fts MATCH ?",
-      [stat.quoted],
-    )) {
-      const d = catalog.docOfName(row.rowid);
-      if (d >= 0 && allowed[d]) return true;
-    }
-  }
-  return false;
+  return canonical;
 }

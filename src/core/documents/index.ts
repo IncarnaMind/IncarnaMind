@@ -90,6 +90,7 @@ import { tagsOfDocument } from "../tags";
 import { arrivalPlace, markArrived } from "../tags/held";
 import type { StoredTaggingState } from "../tags/tagger";
 import { whileOpen } from "../whileOpen";
+import { searchPageFacts } from "./allTermsCheck";
 import { isPlaceholderDate } from "./creationDate";
 import { createEmbeddingQueue } from "./embedding";
 import { fileCreatedAt, parseFileProperties, storedFileProperties } from "./fileProperties";
@@ -141,7 +142,6 @@ import { unsureSpansIn } from "./scan/layout";
 import { MIN_PAGE_TEXT } from "./scan/pages";
 import {
   bestPassagesOf,
-  coverageFields,
   distinctPassages,
   fuseRankingScores,
   fuseRankings,
@@ -159,12 +159,11 @@ import {
   rankedPage,
   type SearchPage,
   textSearch,
-  unmatchedTerms,
   type WindowedPassage,
   windowedPassagesBySeq,
   wordsHeld,
 } from "./search";
-import { passageCatalog } from "./searchCatalog";
+import { documentDataStamp, passageCatalog } from "./searchCatalog";
 import {
   type SearchCandidate,
   type SearchToolOptions,
@@ -3064,17 +3063,16 @@ export function createDocuments(options: DocumentsOptions) {
         });
       }
       const fromFirst = first.slice(options.offset, options.offset + options.count);
+      const stamp = documentDataStamp(db);
+      const firstIds = first.map((each) => each.documentId);
       const rest = rankedPage(db, query, scope, {
         byDocument,
         offset: Math.max(0, options.offset - first.length),
         count: options.count - fromFirst.length,
-        skip: byDocument ? first.map((each) => each.documentId) : first.map((each) => each.seq),
+        skip: byDocument ? firstIds : first.map((each) => each.seq),
+        stamp,
       });
-      const held = wordsHeld(
-        db,
-        query,
-        first.map((each) => each.documentId),
-      );
+      const held = wordsHeld(db, query, firstIds);
       const hits = [
         ...fromFirst.map((each) => ({ ...each, matched: held.get(each.documentId) ?? 0 })),
         ...rest.hits,
@@ -3084,6 +3082,7 @@ export function createDocuments(options: DocumentsOptions) {
         query,
         hits.filter((hit) => hit.matched > 0).map((hit) => hit.documentId),
         options.perDocument ?? 0,
+        stamp,
       );
       const matched = new Map(hits.map((hit) => [hit.documentId, hit.matched]));
       const matching = new Set([
@@ -3123,8 +3122,7 @@ export function createDocuments(options: DocumentsOptions) {
         matchedDocuments:
           rest.documents +
           new Set(first.map((each) => each.documentId).filter((id) => !held.has(id))).size,
-        ...coverageFields(first.length, rest),
-        unmatched: rest.unmatched ?? unmatchedTerms(db, query, scope),
+        ...searchPageFacts(db, query, scope, rest, passages, stamp),
       };
     },
 

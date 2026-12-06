@@ -7543,6 +7543,7 @@ export function createCore(adapters: CoreAdapters): Core {
         walledFolderId,
         walledDocuments,
         exampleDocumentIds: () => examples.made().documentIds,
+        exampleNoteIds: () => examples.made().mindIds,
         nonSourceIds: () => documents.nonSourceIds(),
         hasLiveMeetings: () => liveMeetings.size > 0,
         hasNoteTranscripts: () => noteTranscripts(db).length > 0,

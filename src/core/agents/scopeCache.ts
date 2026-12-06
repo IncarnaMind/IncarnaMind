@@ -1,5 +1,5 @@
 import { NOT_IN_A_FOLDER_ID } from "../api";
-import { documentDataStamp } from "../documents/searchCatalog";
+import { documentDataStamp, reachStamps } from "../documents/searchCatalog";
 import type { Database } from "../storage";
 
 export interface AgentScopeCacheDeps {
@@ -9,6 +9,7 @@ export interface AgentScopeCacheDeps {
   readonly walledFolderId: (folderId: string) => string | null;
   readonly walledDocuments: () => string[];
   readonly exampleDocumentIds: () => readonly string[];
+  readonly exampleNoteIds: () => readonly string[];
   readonly nonSourceIds: () => string[];
   readonly hasLiveMeetings: () => boolean;
   readonly hasNoteTranscripts: () => boolean;
@@ -70,6 +71,9 @@ export function createAgentScopeCache(deps: AgentScopeCacheDeps) {
       return openCount;
     },
 
-    reachVersion: () => documentDataStamp(deps.db),
+    reachVersion: () => {
+      const { docStamp, lendVersion } = reachStamps(deps.db);
+      return `${docStamp}:${lendVersion}:${deps.exampleNoteIds().join(",")}|${deps.exampleDocumentIds().join(",")}`;
+    },
   };
 }

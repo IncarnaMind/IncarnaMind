@@ -14,7 +14,8 @@ const NUMBER_TOKEN = /\d+(?:[.,]\d+)*/g;
 const HEADING_MARKER =
   /^(?:#+\s*)?(?:section|chapter|part|summary|executive\s+summary|slide|page|appendix|第)\s*\d+/i;
 const LABEL_BEFORE_NUMBER =
-  /(?:^|[\s([（【])(?:section|chapter|part|slide|page|appendix|ref|record|district|table|figure|fig\.?|item|step|phase|quarter|year|fy|line|route|depot|berth)\s*$/i;
+  /(?:^|[\s([（【])(?:section|chapter|part|slide|page|appendix|ref|record|district|sector|branch|unit|division|region|zone|terminal|briefing|table|figure|fig\.?|item|step|phase|quarter|year|fy|line|route|depot|berth)\s*$/i;
+const ZH_LABEL_BEFORE_NUMBER = /(?:分部|编号|附件|第)\s*$/;
 
 /**
  * Whether `line` contains a numeric figure not already present as one of the query's own terms
@@ -32,11 +33,35 @@ function hasAnswerFigure(line: string, queryNumbers: ReadonlySet<string>): boole
     // Reject alphanumeric codes (Q4, H2, FY25, v2) and hyphenated refs/dates (12-3, 2025-04-01).
     if (/[A-Za-z]$/.test(before) || /\d-$/.test(before) || /^-\d/.test(after)) continue;
     if (LABEL_BEFORE_NUMBER.test(before)) continue;
-    if (/第\s*$/.test(before) && /^\s*[章节页条期步]/.test(after)) continue;
+    if (/分部\s*$/.test(before)) continue;
+    if (/第\s*$/.test(before) && /^\s*[章节页条期步季]/.test(after)) continue;
+    if (ZH_LABEL_BEFORE_NUMBER.test(before) && /^\s*[章节页条期步季号批]/.test(after)) continue;
     const normalised = raw.replaceAll(",", "");
     if (!queryNumbers.has(raw) && !queryNumbers.has(normalised)) return true;
   }
   return false;
+}
+
+const ASCII_TERM = /^[a-z0-9]+$/;
+const NON_ASCII = /[^\p{ASCII}]/u;
+
+function lineMightMatch(line: string, terms: readonly string[], allAscii: boolean): boolean {
+  if (!allAscii) return true;
+  const lower = line.toLowerCase();
+  for (const term of terms) {
+    if (lower.includes(term)) return true;
+  }
+  return false;
+}
+
+function fastMatchingTerms(terms: readonly string[], piece: string, allAscii: boolean): string[] {
+  if (allAscii && !NON_ASCII.test(piece)) {
+    const words = piece.toLowerCase().match(/[a-z0-9]+/g);
+    if (!words) return [];
+    const set = new Set(words);
+    return terms.filter((term) => set.has(term));
+  }
+  return matchingTerms(terms, piece);
 }
 
 /**
@@ -47,13 +72,16 @@ function bestFigureLineTerms(
   text: string,
   terms: readonly string[],
   queryNumbers: ReadonlySet<string>,
+  allAscii: boolean,
   termIdf?: ReadonlyMap<string, number>,
+  stopOnFirst = false,
 ): { score: number; maxIdf: number; count: number } {
   let best = { score: 0, maxIdf: 0, count: 0 };
-  const consider = (piece: string) => {
-    if (!hasAnswerFigure(piece, queryNumbers)) return;
-    const hit = matchingTerms(terms, piece);
-    if (hit.length === 0) return;
+  const consider = (piece: string): boolean => {
+    if (!hasAnswerFigure(piece, queryNumbers)) return false;
+    if (!lineMightMatch(piece, terms, allAscii)) return false;
+    const hit = fastMatchingTerms(terms, piece, allAscii);
+    if (hit.length === 0) return false;
     let score = 0;
     let maxIdf = 0;
     for (const term of hit) {
@@ -62,19 +90,35 @@ function bestFigureLineTerms(
       if (idf > maxIdf) maxIdf = idf;
     }
     if (score > best.score) best = { score, maxIdf, count: hit.length };
+    return stopOnFirst;
   };
   for (const line of text.split(/\r?\n/)) {
     if (!hasAnswerFigure(line, queryNumbers)) continue;
-    if (matchingTerms(terms, line).length === 0) continue;
+    if (!lineMightMatch(line, terms, allAscii)) continue;
     if (line.includes("|") || line.includes("\t")) {
-      consider(line);
+      if (consider(line)) return best;
       continue;
     }
     for (const span of sentenceSpans(line)) {
-      consider(line.slice(span.from, span.to));
+      if (consider(line.slice(span.from, span.to))) return best;
     }
   }
   return best;
+}
+
+function hasAnyNonQueryNumber(text: string, queryNumbers: ReadonlySet<string>): boolean {
+  for (const match of text.matchAll(NUMBER_TOKEN)) {
+    const raw = match[0];
+    if (!queryNumbers.has(raw) && !queryNumbers.has(raw.replaceAll(",", ""))) return true;
+  }
+  return false;
+}
+
+/** Raw Passage row passed from `bestPassagesOf` so `selectBestWithFigures` avoids re-querying `passages`. */
+export interface RawPassageText {
+  documentId: string;
+  position: number;
+  text: string;
 }
 
 /**
@@ -91,6 +135,7 @@ export function selectBestWithFigures(
   most: number,
   preloadedOwnTexts?: ReadonlyMap<number, string>,
   termIdf?: ReadonlyMap<string, number>,
+  preloadedRaw?: ReadonlyMap<number, RawPassageText>,
 ): Map<string, number[]> {
   const selected = new Map<string, number[]>();
   const terms = keywordTerms(query);
@@ -100,14 +145,14 @@ export function selectBestWithFigures(
   }
 
   const needCheck: [string, readonly number[]][] = [];
-  const seqsToLoad: number[] = [];
+  const topSeqsToLoad: number[] = [];
   for (const [docId, seqs] of candidatesByDoc) {
     if (seqs.length <= most) {
       selected.set(docId, seqs.slice(0, most));
     } else {
       needCheck.push([docId, seqs]);
-      for (const seq of seqs) {
-        if (!preloadedOwnTexts?.has(seq)) seqsToLoad.push(seq);
+      for (const seq of seqs.slice(0, most)) {
+        if (!preloadedOwnTexts?.has(seq) && !preloadedRaw?.has(seq)) topSeqsToLoad.push(seq);
       }
     }
   }
@@ -117,57 +162,105 @@ export function selectBestWithFigures(
     terms.flatMap((term) => [...term.matchAll(NUMBER_TOKEN)].map((m) => m[0].replaceAll(",", ""))),
   );
   const ownBySeq = new Map<number, string>(preloadedOwnTexts ?? []);
-  if (seqsToLoad.length > 0) {
-    const rows = db.all<{ seq: number; document_id: string; position: number; text: string }>(
+  const rawBySeq = new Map<number, RawPassageText>(preloadedRaw ?? []);
+  const loadRows = (seqsToLoad: readonly number[]) => {
+    if (seqsToLoad.length === 0) return;
+    for (const row of db.all<{ seq: number; document_id: string; position: number; text: string }>(
       `SELECT seq, document_id, position, text FROM passages
        WHERE seq IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL`,
       [JSON.stringify(seqsToLoad)],
-    );
-    const prevKeys = rows.filter((row) => row.position > 0);
+    )) {
+      rawBySeq.set(row.seq, {
+        documentId: row.document_id,
+        position: row.position,
+        text: row.text,
+      });
+    }
+  };
+  const resolveOwn = (seqsToResolve: readonly number[]) => {
+    const needPrev: { seq: number; raw: RawPassageText }[] = [];
+    for (const seq of seqsToResolve) {
+      if (ownBySeq.has(seq)) continue;
+      const raw = rawBySeq.get(seq);
+      if (!raw) continue;
+      if (!hasAnyNonQueryNumber(raw.text, queryNumbers)) {
+        ownBySeq.set(seq, "");
+        continue;
+      }
+      if (raw.position <= 0) {
+        ownBySeq.set(seq, raw.text);
+      } else {
+        needPrev.push({ seq, raw });
+      }
+    }
+    if (needPrev.length === 0) return;
     const prevText = new Map<string, string>();
-    if (prevKeys.length > 0) {
-      const prevRows = db.all<{ document_id: string; position: number; text: string }>(
-        `WITH want(document_id, position) AS (
-           SELECT json_extract(value, '$.d'), json_extract(value, '$.p') FROM json_each(?)
-         )
-         SELECT p.document_id, p.position, p.text
-         FROM want w JOIN passages p
-           ON p.document_id = w.document_id AND p.position = w.position AND p.deleted_at IS NULL`,
-        [JSON.stringify(prevKeys.map((r) => ({ d: r.document_id, p: r.position - 1 })))],
+    for (const r of db.all<{ document_id: string; position: number; text: string }>(
+      `WITH want(document_id, position) AS (
+         SELECT json_extract(value, '$.d'), json_extract(value, '$.p') FROM json_each(?)
+       )
+       SELECT p.document_id, p.position, p.text
+       FROM want w JOIN passages p
+         ON p.document_id = w.document_id AND p.position = w.position AND p.deleted_at IS NULL`,
+      [JSON.stringify(needPrev.map(({ raw }) => ({ d: raw.documentId, p: raw.position - 1 })))],
+    )) {
+      prevText.set(`${r.document_id}:${r.position}`, r.text);
+    }
+    for (const { seq, raw } of needPrev) {
+      ownBySeq.set(
+        seq,
+        ownTextAfter(prevText.get(`${raw.documentId}:${raw.position - 1}`), raw.text),
       );
-      for (const r of prevRows) prevText.set(`${r.document_id}:${r.position}`, r.text);
     }
-    for (const row of rows) {
-      const prev =
-        row.position > 0 ? prevText.get(`${row.document_id}:${row.position - 1}`) : undefined;
-      ownBySeq.set(row.seq, ownTextAfter(prev, row.text));
-    }
-  }
+  };
 
-  const figureMatch = (seq: number) => {
-    const own = ownBySeq.get(seq);
-    return own
-      ? bestFigureLineTerms(own, terms, queryNumbers, termIdf)
+  loadRows(topSeqsToLoad);
+
+  const allAscii = terms.every((t) => ASCII_TERM.test(t));
+  const textOf = (seq: number) => ownBySeq.get(seq) ?? rawBySeq.get(seq)?.text ?? "";
+  const figureMatch = (seq: number, stopOnFirst = false) => {
+    const text = textOf(seq);
+    return text
+      ? bestFigureLineTerms(text, terms, queryNumbers, allAscii, termIdf, stopOnFirst)
       : { score: 0, maxIdf: 0, count: 0 };
   };
   const maxTermIdfOf = (seq: number): number => {
-    const own = ownBySeq.get(seq);
-    if (!own) return 0;
+    if (!termIdf) return 0;
+    const text = textOf(seq);
+    if (!text) return 0;
     let best = 0;
-    for (const term of matchingTerms(terms, own)) {
-      const idf = termIdf?.get(term) ?? 1;
+    for (const term of fastMatchingTerms(terms, text, allAscii)) {
+      const idf = termIdf.get(term) ?? 1;
       if (idf > best) best = idf;
     }
     return best;
   };
   const minLineTerms = Math.min(2, terms.length);
 
+  // Lazy second phase: only inspect `seqs.slice(most)` for Docs whose `top` lacks a figure,
+  // and only strip overlap (`prev` Passage) for Passages that hold a non-query digit.
+  const needExtra: [string, readonly number[]][] = [];
+  const extraSeqsToLoad: number[] = [];
+  const extraSeqsToResolve: number[] = [];
   for (const [docId, seqs] of needCheck) {
     const top = seqs.slice(0, most);
-    if (top.some((seq) => figureMatch(seq).score > 0)) {
+    if (top.some((seq) => figureMatch(seq, true).score > 0)) {
       selected.set(docId, top);
       continue;
     }
+    needExtra.push([docId, seqs]);
+    for (const seq of seqs.slice(most)) {
+      if (!ownBySeq.has(seq)) {
+        if (!rawBySeq.has(seq)) extraSeqsToLoad.push(seq);
+        extraSeqsToResolve.push(seq);
+      }
+    }
+  }
+  loadRows(extraSeqsToLoad);
+  resolveOwn(extraSeqsToResolve);
+
+  for (const [docId, seqs] of needExtra) {
+    const top = seqs.slice(0, most);
     const displaced = top[most - 1];
     const requiredMaxIdf = displaced !== undefined ? maxTermIdfOf(displaced) : 0;
     let bestExtraSeq: number | null = null;

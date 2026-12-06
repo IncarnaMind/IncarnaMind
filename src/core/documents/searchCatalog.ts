@@ -19,8 +19,11 @@ export interface PassageCatalog {
   readonly minSeqOfDoc: Int32Array;
   readonly maxSeqOfDoc: Int32Array;
   readonly totalPassages: number;
+  readonly totalNameRows: number;
   readonly docsWithPassagesCount: number;
   readonly docsWithoutPassages: ReadonlySet<string>;
+  /** True when any soft-deleted/missing Document, deleted Passage, or stale name row exists. */
+  readonly hasNonLiveRows: boolean;
 }
 
 const WATCHED_TABLES = [
@@ -40,8 +43,6 @@ const WATCHED_DOCUMENT_UPDATE_COLS =
 const DENSE_LOOKUP_FLOOR = 500_000;
 const DENSE_LOOKUP_FACTOR = 4;
 
-const SIMPLE_FTS_TERM = /^[a-z0-9\u3400-\u9fff]+$/;
-
 interface CatalogEntry {
   stamp: string;
   catalog: PassageCatalog;
@@ -52,22 +53,17 @@ interface LegacyEntry {
   legacy: boolean;
 }
 
-interface AvgdlEntry {
-  stamp: string;
-  avgdl: number;
-}
-
 const watchedDbs = new WeakSet<Database>();
-const vocabReady = new WeakMap<Database, boolean>();
 const catalogCache = new WeakMap<Database, CatalogEntry>();
 const legacyCache = new WeakMap<Database, LegacyEntry>();
-const avgdlCache = new WeakMap<Database, AvgdlEntry>();
 
 function ensureWatchTriggers(db: Database): void {
   if (watchedDbs.has(db)) return;
   db.exec(
     `CREATE TEMP TABLE IF NOT EXISTS _search_doc_ver (v INTEGER NOT NULL);
-     INSERT INTO temp._search_doc_ver (v) SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM temp._search_doc_ver);`,
+     INSERT INTO temp._search_doc_ver (v) SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM temp._search_doc_ver);
+     CREATE TEMP TABLE IF NOT EXISTS _search_lend_ver (v INTEGER NOT NULL);
+     INSERT INTO temp._search_lend_ver (v) SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM temp._search_lend_ver);`,
   );
   const existing = new Set(
     db
@@ -92,24 +88,18 @@ function ensureWatchTriggers(db: Database): void {
        BEGIN UPDATE _search_doc_ver SET v = v + 1; END;`,
     );
   }
+  if (existing.has("agent_requests")) {
+    stmts.push(
+      `CREATE TEMP TRIGGER IF NOT EXISTS _slv_ins_agent_requests AFTER INSERT ON main.agent_requests
+       BEGIN UPDATE _search_lend_ver SET v = v + 1; END;`,
+      `CREATE TEMP TRIGGER IF NOT EXISTS _slv_upd_agent_requests AFTER UPDATE ON main.agent_requests
+       BEGIN UPDATE _search_lend_ver SET v = v + 1; END;`,
+      `CREATE TEMP TRIGGER IF NOT EXISTS _slv_del_agent_requests AFTER DELETE ON main.agent_requests
+       BEGIN UPDATE _search_lend_ver SET v = v + 1; END;`,
+    );
+  }
   if (stmts.length > 0) db.exec(stmts.join("\n"));
   watchedDbs.add(db);
-}
-
-function ensureVocabTables(db: Database): boolean {
-  const known = vocabReady.get(db);
-  if (known !== undefined) return known;
-  try {
-    db.exec(
-      `CREATE VIRTUAL TABLE IF NOT EXISTS temp._own_vocab USING fts5vocab(main, passages_own_fts, row);
-       CREATE VIRTUAL TABLE IF NOT EXISTS temp._names_vocab USING fts5vocab(main, document_names_fts, col);`,
-    );
-    vocabReady.set(db, true);
-    return true;
-  } catch {
-    vocabReady.set(db, false);
-    return false;
-  }
 }
 
 /**
@@ -126,68 +116,26 @@ export function documentDataStamp(db: Database): string {
   return `${v}:${dv}`;
 }
 
+/** Combined document-data and lending versions in one SQLite read for `reachVersion`. */
+export function reachStamps(db: Database): { docStamp: string; lendVersion: number } {
+  ensureWatchTriggers(db);
+  const row = db.get<{ v: number | bigint; lv: number | bigint }>(
+    "SELECT (SELECT v FROM temp._search_doc_ver) AS v, (SELECT v FROM temp._search_lend_ver) AS lv",
+  );
+  const dv = Number(
+    db.get<{ data_version: number | bigint }>("PRAGMA data_version")?.data_version ?? 0,
+  );
+  return { docStamp: `${Number(row?.v ?? 0)}:${dv}`, lendVersion: Number(row?.lv ?? 0) };
+}
+
 /** Cached `hasLegacyOwn(db)` invalidated automatically by `documentDataStamp`. */
-export function hasLegacyOwnCached(db: Database): boolean {
-  const stamp = documentDataStamp(db);
+export function hasLegacyOwnCached(db: Database, knownStamp?: string): boolean {
+  const stamp = knownStamp ?? documentDataStamp(db);
   const cached = legacyCache.get(db);
   if (cached && cached.stamp === stamp) return cached.legacy;
   const legacy = hasLegacyOwn(db);
   legacyCache.set(db, { stamp, legacy });
   return legacy;
-}
-
-/** Exact average token count per row of `passages_own_fts`, cached by `documentDataStamp`. */
-export function ownAvgDocLength(db: Database, totalPassages: number): number {
-  if (totalPassages <= 0) return 120;
-  const stamp = documentDataStamp(db);
-  const cached = avgdlCache.get(db);
-  if (cached && cached.stamp === stamp) return cached.avgdl;
-  let avgdl = 120;
-  if (ensureVocabTables(db)) {
-    const totalTokens = Number(
-      db.get<{ s: number | bigint | null }>("SELECT sum(cnt) AS s FROM temp._own_vocab")?.s ?? 0,
-    );
-    if (totalTokens > 0) avgdl = totalTokens / totalPassages;
-  }
-  avgdlCache.set(db, { stamp, avgdl });
-  return avgdl;
-}
-
-/**
- * Exact matching row counts in `passages_own_fts` and `document_names_fts` for one `keywordTerms`
- * term, using `fts5vocab` O(log V) lookups for plain single tokens and FTS5 `count(*)` otherwise.
- */
-export function termDocCounts(
-  db: Database,
-  term: string,
-  quoted: string,
-): { pCount: number; nCount: number } {
-  if (SIMPLE_FTS_TERM.test(term) && ensureVocabTables(db)) {
-    const pCount = Number(
-      db.get<{ doc: number | bigint }>("SELECT doc FROM temp._own_vocab WHERE term = ?", [term])
-        ?.doc ?? 0,
-    );
-    const nCount = Number(
-      db.get<{ doc: number | bigint }>(
-        "SELECT doc FROM temp._names_vocab WHERE term = ? AND col = 'text'",
-        [term],
-      )?.doc ?? 0,
-    );
-    return { pCount, nCount };
-  }
-  const pCount = Number(
-    db.get<{ c: number | bigint }>(
-      "SELECT count(*) AS c FROM passages_own_fts WHERE passages_own_fts MATCH ?",
-      [quoted],
-    )?.c ?? 0,
-  );
-  const nCount = Number(
-    db.get<{ c: number | bigint }>(
-      "SELECT count(*) AS c FROM document_names_fts WHERE document_names_fts MATCH ?",
-      [quoted],
-    )?.c ?? 0,
-  );
-  return { pCount, nCount };
 }
 
 function buildCatalog(db: Database): PassageCatalog {
@@ -284,12 +232,22 @@ function buildCatalog(db: Database): PassageCatalog {
     maxNameRow <= Math.max(DENSE_LOOKUP_FLOOR, nameRows.length * DENSE_LOOKUP_FACTOR);
   const docOfNameArr = denseName ? new Int32Array(maxNameRow + 1).fill(-1) : null;
   const docOfNameMap = denseName ? null : new Map<number, number>();
+  let liveNameRows = 0;
   for (const nr of nameRows) {
     const d = docIndex.get(nr.document_id);
     if (d === undefined) continue;
+    liveNameRows += 1;
     if (docOfNameArr) docOfNameArr[nr.row] = d;
     else docOfNameMap?.set(nr.row, d);
   }
+  const hasNonLiveRows =
+    nameRows.length !== liveNameRows ||
+    totalPassages !== passageRows.length ||
+    db.get<{ d: number }>(
+      "SELECT EXISTS(SELECT 1 FROM documents WHERE deleted_at IS NOT NULL OR file_status = 'missing') AS d",
+    )?.d === 1 ||
+    db.get<{ d: number }>("SELECT EXISTS(SELECT 1 FROM passages WHERE deleted_at IS NOT NULL) AS d")
+      ?.d === 1;
 
   const docOf = docOfSeqArr
     ? (seq: number) => docOfSeqArr[seq] ?? -1
@@ -314,14 +272,16 @@ function buildCatalog(db: Database): PassageCatalog {
     minSeqOfDoc,
     maxSeqOfDoc,
     totalPassages,
+    totalNameRows: nameRows.length,
     docsWithPassagesCount,
     docsWithoutPassages,
+    hasNonLiveRows,
   };
 }
 
 /** Returns the cached `PassageCatalog` for `db`, rebuilding only when document data changed. */
-export function passageCatalog(db: Database): PassageCatalog {
-  const stamp = documentDataStamp(db);
+export function passageCatalog(db: Database, knownStamp?: string): PassageCatalog {
+  const stamp = knownStamp ?? documentDataStamp(db);
   const existing = catalogCache.get(db);
   if (existing && existing.stamp === stamp) return existing.catalog;
   const catalog = buildCatalog(db);

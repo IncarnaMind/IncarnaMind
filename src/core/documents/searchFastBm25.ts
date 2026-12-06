@@ -2,12 +2,8 @@ import type { Database } from "../storage";
 import { FIGURE_CANDIDATE_POOL, selectBestWithFigures } from "./figurePassage";
 import { keywordQuery, keywordTerms, keywordText } from "./keywords";
 import { ownTextAfter } from "./ownText";
-import {
-  ownAvgDocLength,
-  type PassageCatalog,
-  passageCatalog,
-  termDocCounts,
-} from "./searchCatalog";
+import { type PassageCatalog, passageCatalog } from "./searchCatalog";
+import { ownAvgDocLength, termDocCounts } from "./searchVocab";
 
 const BM25_K1 = 1.2;
 const BM25_B = 0.75;

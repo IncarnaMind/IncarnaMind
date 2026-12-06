@@ -971,7 +971,7 @@ describe("finding figures, workbooks, decks, and honest weak-match notes (#3989)
 
     const { core, agent } = await harbour(files);
 
-    // 1. Absent words: note first, names missing words, keeps partial results, more: false.
+    // 1. Absent words: note first, names missing words, keeps partial results, and keeps `more: true` while more remain.
     const absentRaw = await agent.callTool({
       name: "search",
       arguments: { query: "Wrenfield zeppelin hangar 2025" },
@@ -982,9 +982,9 @@ describe("finding figures, workbooks, decks, and honest weak-match notes (#3989)
     expect(absentJson.note).toContain("hangar");
     expect(absentJson.unmatched).toEqual(["zeppelin", "hangar"]);
     expect(absentJson.passages.length).toBeGreaterThan(0);
-    expect(absentJson.more).toBe(false);
+    expect(absentJson.more).toBe(true);
 
-    // 2. Words held only in separate Documents: note first naming the words, partial results kept, more: false.
+    // 2. Words held only in separate Documents: note first naming the words, partial results kept, `more` stays true while more remain.
     const splitRaw = await agent.callTool({
       name: "search",
       arguments: { query: "Wrenfield alpine glaciology Fresnel 2025" },
@@ -995,20 +995,23 @@ describe("finding figures, workbooks, decks, and honest weak-match notes (#3989)
     expect(splitJson.note).toContain("fresnel");
     expect(splitJson.unmatched).toBeUndefined();
     expect(splitJson.passages.length).toBeGreaterThan(0);
-    expect(splitJson.more).toBe(false);
+    expect(splitJson.more).toBe(true);
 
-    // 3. Honest more: 8 full-match Docs + 10 partial Docs -> page 1 has more:true, page 2 has more:false!
-    const page1 = await search(agent, {
-      query: "Wrenfield harbour crane inspection 2025",
-      page: 1,
+    // 3. `more` goes false only when nothing is left (0 matches, or past the last matching Document).
+    const noneRaw = await agent.callTool({
+      name: "search",
+      arguments: { query: "zeppelin hangar" },
     });
-    expect(page1.out.note).toBeUndefined();
-    expect(page1.out.more).toBe(true);
-    const page2 = await search(agent, {
+    const noneJson = JSON.parse(resultText(noneRaw)) as Searched;
+    expect(Object.keys(noneJson)[0]).toBe("note");
+    expect(noneJson.passages).toHaveLength(0);
+    expect(noneJson.more).toBe(false);
+
+    const lastPage = await search(agent, {
       query: "Wrenfield harbour crane inspection 2025",
-      page: 2,
+      page: 5,
     });
-    expect(page2.out.more).toBe(false);
+    expect(lastPage.out.more).toBe(false);
 
     // 4. Simplified Chinese notes for absent and split-across-Documents queries.
     await core.updateSettings({ user: { language: "zh-CN" } });
@@ -1020,7 +1023,7 @@ describe("finding figures, workbooks, decks, and honest weak-match notes (#3989)
     expect(Object.keys(zhAbsent)[0]).toBe("note");
     expect(zhAbsent.note).toContain("量子");
     expect(zhAbsent.passages.length).toBeGreaterThan(0);
-    expect(zhAbsent.more).toBe(false);
+    expect(zhAbsent.more).toBe(true);
 
     const zhSplitRaw = await agent.callTool({
       name: "search",
@@ -1031,7 +1034,73 @@ describe("finding figures, workbooks, decks, and honest weak-match notes (#3989)
     expect(zhSplit.note).toContain("泊位");
     expect(zhSplit.note).toContain("激光");
     expect(zhSplit.passages.length).toBeGreaterThan(0);
-    expect(zhSplit.more).toBe(false);
+    expect(zhSplit.more).toBe(true);
+
+    await agent.close();
+  });
+
+  // protects=soft-deleted Documents in Recently deleted are never counted in matched.documents, named in results, or paged (#3989); fails_when=fts5vocab name counts include deleted Documents so matched.documents is inflated or more:true leads to an empty page 2
+  it("never counts, names, or pages soft-deleted Documents in Recently deleted", async () => {
+    const { core } = await startAgentsCore(replyingModel());
+    const open = await core.createLibraryGroup({ name: "Reports", description: "" });
+    const dir = await createSourceFolder();
+    const paths: string[] = [];
+    for (let i = 1; i <= 6; i += 1) {
+      paths.push(
+        await writeSourceFile(
+          dir,
+          `Alpha report ${i}.md`,
+          `# Alpha report ${i}\n\nAlpha report ${i} covers harbour operations in sector ${i}.`,
+        ),
+      );
+    }
+    for (let i = 1; i <= 3; i += 1) {
+      paths.push(
+        await writeSourceFile(
+          dir,
+          `Harbour log ${i}.md`,
+          `# Harbour log ${i}\n\nDaily berth tally for pier ${i} with routine tide readings.`,
+        ),
+      );
+    }
+    const draftPaths: string[] = [];
+    for (let i = 1; i <= 3; i += 1) {
+      draftPaths.push(
+        await writeSourceFile(
+          dir,
+          `Alpha draft ${i}.md`,
+          `# Alpha draft ${i}\n\nSuperseded alpha notes for sector ${i}.`,
+        ),
+      );
+    }
+    const liveDocs = await addAndProcess(core, paths);
+    const draftDocs = await addAndProcess(core, draftPaths);
+    for (const doc of [...liveDocs, ...draftDocs]) {
+      await core.assignDocumentGroup(doc.id, open.id);
+    }
+    for (const draft of draftDocs) {
+      await core.deleteDocument(draft.id);
+    }
+
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [ALL_SHARED_ID],
+    });
+    const agent = await connectLegacyAgent(launch);
+
+    const page1 = await search(agent, { query: "alpha report", page: 1 });
+    expect(page1.out.matched?.documents).toBe(6);
+    expect(new Set(page1.out.passages.map((p) => p.documentId)).size).toBe(5);
+    expect(page1.out.passages.every((p) => !p.document.includes("draft"))).toBe(true);
+    expect(page1.out.more).toBe(true);
+
+    const page2 = await search(agent, { query: "alpha report", page: 2 });
+    expect(page2.out.matched?.documents).toBe(6);
+    expect(new Set(page2.out.passages.map((p) => p.documentId)).size).toBe(1);
+    expect(page2.out.passages.every((p) => !p.document.includes("draft"))).toBe(true);
+    expect(page2.out.more).toBe(false);
 
     await agent.close();
   });
