@@ -14,10 +14,7 @@ import type { Core } from "../../src/core";
 import { NOT_IN_A_FOLDER_ID } from "../../src/core/api";
 import { hashBytes } from "../../src/core/documents/files";
 import { claimSpans, claimsOf } from "../../src/renderer/src/editor/claimChecks";
-import { readClaimCheck } from "../../src/shared/claimChecks";
-import { keepCheckAsView } from "../../src/shared/claimParts";
 import { translate } from "../../src/shared/i18n";
-import { countingCheckOf } from "../../src/shared/markKeys";
 import { buildAgentShim, connectLegacyAgent } from "../helpers/agents";
 import { checkGenerate, checkReply, isCheckRun, type Plan, sentenceOf } from "../helpers/checks";
 import { PNG } from "../helpers/citedPages";
@@ -31,7 +28,6 @@ import {
   writeSourceFile,
 } from "../helpers/documents";
 import { refuseChangesOf } from "../helpers/failingStorage";
-import { WorkbookBuilder } from "../helpers/financeWorkbooks";
 import {
   DECK,
   gate,
@@ -52,7 +48,7 @@ import { editMind, readMind } from "../helpers/minds";
 import { type ModelCall, scriptedModel } from "../helpers/models";
 import { buildPdf } from "../helpers/pdf";
 import { plainDeck } from "../helpers/pptx";
-import { paragraph, table, wordFile } from "../helpers/word";
+import { paragraph, wordFile } from "../helpers/word";
 
 // Each file the core opens to read, and each it writes whole (by its rename into place), by its
 // path: what a start reads and writes of the handed files. `next` holds, by path, one step to run
@@ -232,16 +228,20 @@ describe("a file an outside agent hands over, where a call meets a change", () =
     const first = structured<Handed>(await handOver(agent, { path, folderId: coast.id }));
     const document = (await core.listDocuments()).find((each) => each.name === "Harbour review");
     if (!document || first.mindId === null) throw new Error("The first version wasn't kept.");
-    const checkNote = en("verify.mindTitle", { name: "Harbour review" });
 
-    await writeFile(path, plainDeck([{ title: "Harbour review" }, { lines: [NORTH, OFFICE] }]));
+    const secondBytes = plainDeck([{ title: "Harbour review" }, { lines: [NORTH, OFFICE] }]);
+    await writeFile(path, secondBytes);
     holding = true;
     const asked = handOver(agent, { path });
     await held.at;
-    const refused = (await core.listMinds()).find(
-      (each) => each.id !== first.mindId && each.title === checkNote,
-    );
-    if (!refused) throw new Error("The second version's check Note wasn't made.");
+    const second = {
+      kind: "file",
+      documentId: document.id,
+      contentHash: hashBytes(secondBytes),
+    } as const;
+    if (!(await core.readCheckDoc(second))) {
+      throw new Error("The second version's check wasn't made.");
+    }
     await core.updateAgent(writer.pairing.id, { folderIds: more.map((each) => each.id) });
     held.open();
     expect(refusal(await asked)).toBe(en("agents.handOver.notFound"));
@@ -252,13 +252,8 @@ describe("a file an outside agent hands over, where a call meets a change", () =
     ]);
     const now = (await core.listDocuments()).find((each) => each.id === document.id);
     expect(now?.contentHash).toBe(document.contentHash);
-    const notes = await core.listMinds();
-    expect(notes.map((each) => each.id)).not.toContain(refused.id);
-    expect(
-      notes
-        .filter((each) => each.title.endsWith(": Harbour review"))
-        .map((each) => [each.id, each.title]),
-    ).toEqual([[first.mindId, checkNote]]);
+    expect(await core.readCheckDoc(second)).toBeNull();
+    expect(await core.handedFileOf(first.mindId)).not.toBeNull();
     expect((await core.listDeleted()).map((each) => each.name)).toEqual([]);
 
     await core.updateAgent(writer.pairing.id, { folderIds: [coast.id] });
@@ -321,9 +316,13 @@ describe("a file an outside agent hands over, where a call meets a change", () =
     expect(refusal(await asked)).toBe(en("agents.handOver.notFound"));
     const now = (await core.listDocuments()).find((each) => each.id === document?.id);
     expect(now).toMatchObject({ path, notCited: false });
-    expect((await core.listMinds()).map((each) => each.title)).not.toContain(
-      en("verify.mindTitle", { name: "Harbour review" }),
-    );
+    expect(
+      await core.readCheckDoc({
+        kind: "file",
+        documentId: now?.id ?? "",
+        contentHash: now?.contentHash,
+      }),
+    ).toBeNull();
   });
 
   // protects=a Linked folder's file a hand-over made Not cited, in a try that failed part way, is a source again when the next try of it goes on from there and is refused: the take-back undoes what either try set (#3751); fails_when=the file stays Not cited with no item holding it
@@ -541,58 +540,21 @@ describe("a file an outside agent hands over, where a call meets a change", () =
     reopened.close();
   });
 
-  // protects=a hand-over refused after the User wrote in its check Note while the check ran keeps the Note with the User's words, its version and its Document, and nothing is deleted for good (#3751); fails_when=the take-back deletes the Note the User wrote in
-  it("keeps a check Note the User wrote in while a refused hand-over's check ran", async () => {
+  // protects=another connection of the same agent handing over the same file while a call's check runs waits for that call to end, and makes the item's next version after it (#3751); fails_when=the other call makes its version while the first's check runs
+  it("makes another connection's next version of the file once the first hand-over ends", async () => {
     const waiting = await waitingHandOver();
     const { core, path } = waiting;
     await writeFile(path, DECK);
     const asked = waiting.handOver();
     await waiting.held.at;
-    const checkNote = (await core.listMinds()).find(
-      (each) => each.title === en("verify.mindTitle", { name: "Harbour review" }),
-    );
-    if (!checkNote) throw new Error("The check Note wasn't made.");
-    await typeAtEnd(core, checkNote.id, "Ask the harbourmaster about the night berths.");
     const document = (await core.listDocuments()).find((each) => each.name === "Harbour review");
     if (!document) throw new Error("The deck isn't in the Library.");
-    await waiting.refuse();
-    expect(refusal(await asked)).toBe(en("agents.handOver.notFound"));
-    await waiting.keptAll(document.id, document.contentHash, 1);
-    const kept = await core.exportMind(checkNote.id, { format: "markdown" });
-    expect(new TextDecoder().decode(kept.data)).toContain(
-      "Ask the harbourmaster about the night berths.",
-    );
-  });
-
-  // protects=a version taken back after its refusal names the earlier check Note back only while it has the name the version gave it: a name the User gave it during the wait stays (#3751); fails_when=the take-back writes over the User's name
-  it("keeps a name the User gave the earlier check Note while a refused version's check ran", async () => {
-    const waiting = await waitingHandOver();
-    const { core, path } = waiting;
-    await writeFile(path, plainDeck([{ title: "Harbour review" }, { lines: [NORTH] }]));
-    const first = structured<Handed>(await waiting.handOver());
-    await writeFile(path, DECK);
-    const asked = waiting.handOver();
-    await waiting.held.at;
-    await core.renameMind(first.mindId ?? "", "Quay deck, first look");
-    await waiting.refuse();
-    expect(refusal(await asked)).toBe(en("agents.handOver.notFound"));
-    expect((await core.listMinds()).map((each) => each.title)).toContain("Quay deck, first look");
-    expect(
-      (await core.handedFileOf(first.mindId ?? ""))?.versions.map((each) => each.number),
-    ).toEqual([1]);
-  });
-
-  // protects=another connection of the same agent handing over the same file while a call's check runs waits for that call to end, and makes the item's next version after it: the first, refused once the User moved its check Note, keeps its version and both check Notes, and nothing goes to Recently deleted or is deleted for good (#3751); fails_when=the other call makes its version while the first's check runs, or the refusal ends the item with the other call's version in it
-  it("makes another connection's next version of the file once a refused hand-over ends", async () => {
-    const waiting = await waitingHandOver();
-    const { core, path } = waiting;
-    await writeFile(path, DECK);
-    const asked = waiting.handOver();
-    await waiting.held.at;
-    const checkNote = (await core.listMinds()).find(
-      (each) => each.title === en("verify.mindTitle", { name: "Harbour review" }),
-    );
-    if (!checkNote) throw new Error("The check Note wasn't made.");
+    const first = await core.readCheckDoc({
+      kind: "file",
+      documentId: document.id,
+      contentHash: hashBytes(DECK),
+    });
+    if (!first) throw new Error("The first version's check wasn't made.");
     const next = plainDeck([{ title: "Harbour review" }, { lines: [NORTH] }]);
     await writeFile(path, next);
     const other = handOver(await connectLegacyAgent(waiting.writer.launch), { path });
@@ -601,16 +563,11 @@ describe("a file an outside agent hands over, where a call meets a change", () =
       new Promise<false>((resolve) => setTimeout(() => resolve(false), 2_000)),
     ]);
     expect(answered).toBe(false);
-    expect((await core.handedFileOf(checkNote.id))?.versions).toHaveLength(1);
-    // The first call alone is refused: its check Note is moved where the agent doesn't reach.
-    const board = await core.createLibraryGroup({ name: "Board only", description: "" });
-    await core.moveToFolder({ mindIds: [checkNote.id], folderId: board.id });
+    expect((await core.handedFileOf(first.targetId))?.versions).toHaveLength(1);
     waiting.held.open();
-    expect(refusal(await asked)).toBe(en("agents.handOver.notFound"));
+    expect(structured<Handed>(await asked)).toMatchObject({ version: 1 });
     expect(structured<Handed>(await other)).toMatchObject({ version: 2 });
-    const document = (await core.listDocuments()).find((each) => each.name === "Harbour review");
-    if (!document) throw new Error("The deck isn't in the Library.");
-    await waiting.keptAll(document.id, hashBytes(next), 2);
+    expect((await core.handedFileOf(first.targetId))?.versions).toHaveLength(2);
   });
 
   // protects=a refused hand-over never writes the version before over the Library's copy of the file once another app saved that copy after the hand-over, before IncarnaMind read it again: the copy keeps that app's bytes, and the version and its check Note stay (#3751); fails_when=the take-back trusts the Document's last read and writes the version before over the copy
@@ -623,7 +580,7 @@ describe("a file an outside agent hands over, where a call meets a change", () =
     expect(refusal(await asked)).toBe(en("agents.handOver.notFound"));
     expect(hashBytes(new Uint8Array(readFileSync(document.path)))).toBe(hashBytes(theirs));
     await waiting.keptAll(document.id, document.contentHash, 2);
-    expect((await core.listMinds()).map((each) => each.id)).toContain(checkNote.id);
+    expect(await core.handedFileOf(checkNote.id)).not.toBeNull();
   });
 
   // protects=a refused hand-over whose records can't be taken back takes nothing else back: its version, its check Note, its copy and the bytes it wrote into the Document all stay, and the agent is refused as it would be (#3751); fails_when=the take-back goes on past the records, deleting the check Note and the version's copy or writing the version before back while the version stands
@@ -636,7 +593,7 @@ describe("a file an outside agent hands over, where a call meets a change", () =
       expect(refusal(await asked)).toBe(en("agents.handOver.notFound"));
       await waiting.keptAll(document.id, hashBytes(DECK), 2);
       expect(hashBytes(new Uint8Array(readFileSync(document.path)))).toBe(hashBytes(DECK));
-      expect((await core.listMinds()).map((each) => each.id)).toContain(checkNote.id);
+      expect(await core.handedFileOf(checkNote.id)).not.toBeNull();
       expect(readdirSync(join(dataDir, "Handed files", first.fileId)).sort()).toEqual([
         "file-1.pptx",
         "v1",
@@ -655,7 +612,7 @@ describe("a file an outside agent hands over, where a call meets a change", () =
     await waiting.refuse();
     expect(refusal(await asked)).toBe(en("agents.handOver.notFound"));
     await waiting.keptAll(document.id, hashBytes(DECK), 2);
-    expect((await core.listMinds()).map((each) => each.id)).toContain(checkNote.id);
+    expect(await core.handedFileOf(checkNote.id)).not.toBeNull();
   });
 
   // protects=a refused hand-over whose version before can't be written back into the Document puts its records back and keeps the rest, so the item's newest version is what its Document holds (#3751); fails_when=the version is taken back while the Document keeps its bytes
@@ -669,7 +626,7 @@ describe("a file an outside agent hands over, where a call meets a change", () =
       expect(refusal(await asked)).toBe(en("agents.handOver.notFound"));
       await waiting.keptAll(document.id, hashBytes(DECK), 2);
       expect(hashBytes(new Uint8Array(readFileSync(document.path)))).toBe(hashBytes(DECK));
-      expect((await core.listMinds()).map((each) => each.id)).toContain(checkNote.id);
+      expect(await core.handedFileOf(checkNote.id)).not.toBeNull();
     } finally {
       await chmod(folder, 0o755);
     }
@@ -687,7 +644,7 @@ describe("a file an outside agent hands over, where a call meets a change", () =
     expect(refusal(await asked)).toBe(en("agents.handOver.notFound"));
     expect(hashBytes(new Uint8Array(readFileSync(document.path)))).toBe(hashBytes(DECK));
     await waiting.keptAll(document.id, hashBytes(DECK), 2);
-    expect((await core.listMinds()).map((each) => each.id)).toContain(checkNote.id);
+    expect(await core.handedFileOf(checkNote.id)).not.toBeNull();
   });
 
   // protects=a refused hand-over's take-back looks at its Document again after reading its file: a name the User gave it while the file was read keeps the Document, its version and its check Note (#3751); fails_when=the take-back compares the Document's name before that read and deletes the Document the User renamed
@@ -739,33 +696,6 @@ describe("a file an outside agent hands over, where a call meets a change", () =
     ]);
   });
 
-  // protects=a refused hand-over's take-back looks at the check Note again just before deleting it: words the User wrote in it while the version before was written back keep it, their own Note no version points to, with one log line, and the earlier Note still gets its name back (#3751); fails_when=the take-back deletes the Note by what it read of it before the write
-  it("keeps a check Note the User wrote in while a refused hand-over wrote the version before back", async () => {
-    const waiting = await secondVersionWaiting();
-    const { core, document, checkNote, first, asked, log } = waiting;
-    const writing = holdNext(next.rename, document.path);
-    await waiting.refuse();
-    await writing.at;
-    await typeAtEnd(core, checkNote.id, "Ask the harbourmaster about the night berths.");
-    writing.open();
-    expect(refusal(await asked)).toBe(en("agents.handOver.notFound"));
-    const named = en("verify.mindTitle", { name: "Harbour review" });
-    const notes = await core.listMinds();
-    expect(notes.find((each) => each.id === checkNote.id)?.title).toBe(named);
-    expect(notes.find((each) => each.id === first.mindId)?.title).toBe(named);
-    expect(await core.handedFileOf(checkNote.id)).toBeNull();
-    expect(
-      (await core.handedFileOf(first.mindId ?? ""))?.versions.map((each) => each.number),
-    ).toEqual([1]);
-    const kept = await core.exportMind(checkNote.id, { format: "markdown" });
-    expect(new TextDecoder().decode(kept.data)).toContain(
-      "Ask the harbourmaster about the night berths.",
-    );
-    expect(log.lines.filter((line) => line.includes("handedFile.takeBack.kept"))).toEqual([
-      expect.stringContaining('"what":"check note"'),
-    ]);
-  });
-
   // protects=a refused hand-over's take-back names the Document back only while it has the name the hand-over gave it: a name the User gave it while the version before was written back stays (#3751); fails_when=the take-back writes the name before over the User's
   it("keeps a name the User gave the Document while a refused hand-over wrote the version before back", async () => {
     const waiting = await waitingHandOver();
@@ -806,7 +736,7 @@ describe("a file an outside agent hands over, where a call meets a change", () =
     ).toEqual([1]);
     const now = (await core.listDocuments()).find((each) => each.id === document.id);
     expect(now?.contentHash).toBe(hashBytes(before));
-    expect((await core.listMinds()).map((each) => each.id)).not.toContain(checkNote.id);
+    expect(await core.handedFileOf(checkNote.id)).toBeNull();
     expect(readdirSync(folder).sort()).toEqual(["file-1.pptx", "v1"]);
   });
 
@@ -824,7 +754,7 @@ describe("a file an outside agent hands over, where a call meets a change", () =
     expect(
       (await core.handedFileOf(first.mindId ?? ""))?.versions.map((each) => each.number),
     ).toEqual([1]);
-    expect((await core.listMinds()).map((each) => each.id)).not.toContain(waiting.checkNote.id);
+    expect(await core.handedFileOf(waiting.checkNote.id)).toBeNull();
     expect(readdirSync(folder).sort()).toEqual(["file-1.pptx", "v1", "v2"]);
     expect(log.lines.filter((line) => line.includes("handedFile.takeBack.unsure"))).toHaveLength(1);
 
@@ -953,26 +883,6 @@ describe("a file an outside agent hands over, where a call meets a change", () =
     expect((await core.listAnnotations(document.id)).map((each) => [each.id, each.note])).toEqual([
       [highlight.id, "Count the boats again in spring."],
     ]);
-  });
-
-  // protects=a hand-over refused after the User kept a sentence of its check Note as their own view while the check ran keeps the Note, its version and its Document: a keep is the User's choice, though it sits with the check's results (#3751); fails_when=the take-back leaves out everything stored with a check, the keep too, and deletes the Note
-  it("keeps a check Note in which the User kept a sentence as their own view while a refused hand-over's check ran", async () => {
-    const waiting = await secondVersionWaiting();
-    const { core, checkNote, document, asked } = waiting;
-    const client = await connectToMind(core, checkNote.id);
-    await client.settled();
-    await vi.waitFor(() =>
-      expect(
-        claimSpans(readMind(client), null).find((span) => span.sentence.text === SOUTH)?.check
-          .state,
-      ).toBe("contradicted"),
-    );
-    client.doc.transact(() => keepAsOwnView(client.blocks, SOUTH));
-    await client.settled();
-    await waiting.refuse();
-    expect(refusal(await asked)).toBe(en("agents.handOver.notFound"));
-    await waiting.keptAll(document.id, hashBytes(DECK), 2);
-    expect((await core.listMinds()).map((each) => each.id)).toContain(checkNote.id);
   });
 
   // protects=a take-back a quit cut short after its records, its Document renamed by the User before the next start, is finished at that start with the User's name kept (#3751); fails_when=the start names the Document by the item's title over the User's name
@@ -1190,45 +1100,6 @@ describe("a file an outside agent hands over, where a call meets a change", () =
     await waiting.keptAll(document.id, document.contentHash, 1);
     const kept = (await core.listDocuments()).find((each) => each.id === document.id);
     expect(kept?.tags.map((each) => each.tagId)).toEqual([tag.id]);
-  });
-
-  // protects=a hand-over refused after the User moved a value into an empty cell of its check Note's table keeps the Note as the User left it, though its words read in the same order (#3751); fails_when=the take-back compares only the Note's words, which skip empty cells, and deletes the Note
-  it("keeps a check Note whose table the User changed while a refused hand-over's check ran", async () => {
-    const waiting = await waitingHandOver({ name: "Harbour review.docx" });
-    const { core, path } = waiting;
-    await writeFile(
-      path,
-      wordFile({ body: [paragraph(OFFICE), table([["North quay", "42", ""]])].join("") }),
-    );
-    const asked = waiting.handOver();
-    await waiting.held.at;
-    const checkNote = (await core.listMinds()).find(
-      (each) => each.title === en("verify.mindTitle", { name: "Harbour review" }),
-    );
-    if (!checkNote) throw new Error("The check Note wasn't made.");
-    const client = await connectToMind(core, checkNote.id);
-    await client.settled();
-    // The boats moved one cell along, as the User retypes them there.
-    const [, from, to] = cellsOf(client.blocks).map((cell) => cell.firstChild);
-    const boats = from instanceof Y.XmlElement ? from.firstChild : null;
-    if (!(boats instanceof Y.XmlText) || !(to instanceof Y.XmlElement))
-      throw new Error("The check Note has no row of three cells with the boats in the second.");
-    const empty = to.firstChild;
-    client.doc.transact(() => {
-      boats.delete(0, boats.length);
-      if (empty instanceof Y.XmlText) empty.insert(0, "42");
-      else to.insert(0, [new Y.XmlText("42")]);
-    });
-    await client.settled();
-    expect(cellsOf(client.blocks).map(cellText)).toEqual(["North quay", "", "42"]);
-    const document = (await core.listDocuments()).find((each) => each.name === "Harbour review");
-    if (!document) throw new Error("The Word file isn't in the Library.");
-    await waiting.refuse();
-    expect(refusal(await asked)).toBe(en("agents.handOver.notFound"));
-    await waiting.keptAll(document.id, document.contentHash, 1);
-    const reopened = await connectToMind(core, checkNote.id);
-    await reopened.settled();
-    expect(cellsOf(reopened.blocks).map(cellText)).toEqual(["North quay", "", "42"]);
   });
 
   // protects=a file handed over into no Folder is checked only against the Documents its agent reaches, so what an unshared Folder's Document says never reaches the agent (#3412 review); fails_when=the check searches every Document and the reply says what a Document beyond the agent's reach states
@@ -1528,53 +1399,6 @@ describe("a file an outside agent hands over, where a call meets a change", () =
     await writeFile(path, deck("Berths", [OFFICE, NEVER_CLOSES]));
     const third = structured<Handed>(await handOver(agent, { path }));
     expect(await marks(third.mindId)).toEqual([]);
-  });
-
-  // protects=the Note's page reads each result by the one reading the core and the agents use: a row whose column heading the User changed in the window since its check shows Needs re-check on the page, from what the core says the row is judged with now, and the agent's hand-over checks it again (#3455); fails_when=the page keeps showing a result that exports and the agent are told needs a re-check, or the window's editor drops what a result was judged with
-  it("shows on the Note's page a row whose heading changed since its check as needing a re-check, as the agent is told", async () => {
-    const calls: ModelCall[] = [];
-    const { core, coast, writer, files } = await started(calls);
-    const agent = await connectLegacyAgent(writer.launch);
-    const book = new WorkbookBuilder();
-    book
-      .sheet("Inputs")
-      .text("A1", "Item")
-      .text("B1", "2026")
-      .text("A2", "Rent")
-      .number("B2", 14000)
-      .text("A3", "Moorings")
-      .number("B3", 2500);
-    const path = join(files, "Harbour budget.xlsx");
-    await writeFile(path, book.xlsx());
-    const handed = structured<Handed>(await handOver(agent, { path, folderId: coast.id }));
-    expect(handed).toMatchObject({ status: "checked", supported: 1, needLook: 1 });
-    const mindId = handed.mindId ?? "";
-    const client = await connectToMind(core, mindId);
-    await client.settled();
-
-    editMind(client, (blocks) => retyped(blocks, "2026", "2025"));
-    await client.settled();
-    const versions = new Map(
-      (await core.listDocuments()).map((each) => [each.id, each.contentHash]),
-    );
-    const { lines } = await core.judgedWithNow(mindId);
-    const page = claimsOf(readMind(client), {
-      footing: "not-yet-known",
-      versions,
-      folderId: coast.id,
-      scope: null,
-      judgedNow: new Map(Object.entries(lines)),
-    });
-    expect(page.claims.map((claim) => claim.shown)).toEqual([
-      { state: "needs-recheck", why: "context" },
-      { state: "needs-recheck", why: "context" },
-    ]);
-
-    const before = calls.length;
-    structured<Handed>(await handOver(agent, { path }));
-    expect(sentAfter(calls, before)).toEqual(
-      new Set(["Rent — 2025: 14000", "Moorings — 2025: 2500"]),
-    );
   });
 
   // protects=no result reaches the agent from a version no check has said stands: with no model set up, a new version tells no carried verdict (#3412 review); fails_when=the agent reads the version before's verdicts as the new version's
@@ -1902,11 +1726,16 @@ async function waitingHandOver({ linked = false, name = "Harbour review.pptx" } 
   }
   const agent = await connectLegacyAgent(writer.launch);
   const path = join(files, name);
+  // The bytes of each hand-over, whose versions' checks are kept by them (#4170).
+  const handed: string[] = [];
   return {
     ...set,
     path,
     held,
-    handOver: () => handOver(agent, { path, folderId: coast.id }),
+    handOver: () => {
+      handed.push(hashBytes(new Uint8Array(readFileSync(path))));
+      return handOver(agent, { path, folderId: coast.id });
+    },
     refuse: async () => {
       await core.updateAgent(writer.pairing.id, { folderIds: more.map((each) => each.id) });
       held.open();
@@ -1914,11 +1743,13 @@ async function waitingHandOver({ linked = false, name = "Harbour review.pptx" } 
     keptAll: async (documentId: string, contentHash: string | null, versions: number) => {
       const document = (await core.listDocuments()).find((each) => each.id === documentId);
       expect(document?.contentHash).toBe(contentHash);
-      const checks = (await core.listMinds()).filter((each) =>
-        each.title.endsWith(": Harbour review"),
-      );
+      const checks: string[] = [];
+      for (const contentHash of handed) {
+        const check = await core.readCheckDoc({ kind: "file", documentId, contentHash });
+        if (check) checks.push(check.targetId);
+      }
       expect(checks.length).toBeGreaterThan(0);
-      const item = await core.handedFileOf(checks[0]?.id ?? "");
+      const item = await core.handedFileOf(checks[0] ?? "");
       expect(item?.versions.map((each) => each.number)).toEqual(
         Array.from({ length: versions }, (_, at) => at + 1),
       );
@@ -1941,10 +1772,10 @@ async function secondVersionWaiting() {
   const asked = waiting.handOver();
   await waiting.held.at;
   const document = (await core.listDocuments()).find((each) => each.name === "Harbour review");
-  const checkNote = (await core.listMinds()).find(
-    (each) =>
-      each.id !== first.mindId && each.title === en("verify.mindTitle", { name: "Harbour review" }),
+  const second = (await core.handedFileOf(first.mindId ?? ""))?.versions.find(
+    (each) => each.number === 2,
   );
+  const checkNote = second?.mindId ? { id: second.mindId } : null;
   if (!document || !checkNote) throw new Error("The second version wasn't made.");
   return { ...waiting, first, asked, document, checkNote };
 }
@@ -2100,72 +1931,4 @@ function failsOnceInPlace(path: string, meanwhile: () => Promise<void> = async (
       throw Object.assign(new Error("EIO: i/o error, stat"), { code: "EIO" });
     });
   });
-}
-
-/** Types a paragraph at the end of a Note, as the editor writes one. */
-async function typeAtEnd(core: Core, mindId: string, words: string) {
-  const client = await connectToMind(core, mindId);
-  await client.settled();
-  client.doc.transact(() => {
-    const mine = new Y.XmlElement("paragraph");
-    mine.insert(0, [new Y.XmlText(words)]);
-    client.blocks.push([mine]);
-  });
-  await client.settled();
-}
-
-/** Keeps the checked sentence that holds `words` as the User's own view, as the editor writes a keep (#1111). */
-function keepAsOwnView(blocks: Y.XmlFragment, words: string): void {
-  for (const text of textsOf(blocks)) {
-    const runs = text.toDelta() as { insert: unknown; attributes?: Record<string, unknown> }[];
-    const holding = runs.find(
-      (run) => typeof run.insert === "string" && run.insert.includes(words),
-    );
-    const key = countingCheckOf(holding?.attributes)?.key;
-    if (!key) continue;
-    let offset = 0;
-    for (const run of runs) {
-      const length = typeof run.insert === "string" ? run.insert.length : 1;
-      const check = readClaimCheck(run.attributes?.[key]);
-      if (check) text.format(offset, length, { [key]: keepCheckAsView(check) });
-      offset += length;
-    }
-    return;
-  }
-  throw new Error(`No checked sentence holds "${words}".`);
-}
-
-function* textsOf(parent: Y.XmlFragment | Y.XmlElement): Generator<Y.XmlText> {
-  for (const child of parent.toArray()) {
-    if (child instanceof Y.XmlText) yield child;
-    else if (child instanceof Y.XmlElement) yield* textsOf(child);
-  }
-}
-
-/** A Note's table cells, in order. */
-function cellsOf(parent: Y.XmlFragment | Y.XmlElement): Y.XmlElement[] {
-  return parent
-    .toArray()
-    .flatMap((child) =>
-      child instanceof Y.XmlElement
-        ? child.nodeName === "tableCell" || child.nodeName === "tableHeader"
-          ? [child]
-          : cellsOf(child)
-        : [],
-    );
-}
-
-/** The words in a part of a Note, without its marks. */
-function cellText(node: Y.XmlElement | Y.XmlText): string {
-  if (node instanceof Y.XmlText) {
-    return (node.toDelta() as { insert: unknown }[])
-      .map((run) => (typeof run.insert === "string" ? run.insert : ""))
-      .join("");
-  }
-  return node
-    .toArray()
-    .map((child) =>
-      child instanceof Y.XmlElement || child instanceof Y.XmlText ? cellText(child) : "",
-    )
-    .join("");
 }

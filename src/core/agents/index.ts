@@ -1416,7 +1416,10 @@ export function createAgents(options: AgentsOptions) {
     ): AgentPairing[] {
       if (listenProblem !== null) return [];
       const mind =
-        mindId === null ? null : options.access.minds().find((each) => each.id === mindId);
+        mindId === null
+          ? null
+          : (options.access.minds().find((each) => each.id === mindId) ??
+            options.access.fileCheckTarget?.(mindId));
       if (mind === undefined) return [];
       const latest = (pairing: AgentPairing) =>
         pairing.lastUsedAt !== null && pairing.lastUsedAt > pairing.createdAt

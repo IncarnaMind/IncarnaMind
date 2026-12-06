@@ -1,7 +1,6 @@
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask, TextLayer } from "pdfjs-dist";
 import {
   type CSSProperties,
-  type KeyboardEvent,
   memo,
   type ReactNode,
   useCallback,
@@ -42,8 +41,10 @@ import { useAppStore, type ViewerTarget } from "../store";
 import { AnnotationNoteLayer } from "./AnnotationNoteLayer";
 import { noteMarkElement } from "./annotationMarks";
 import { citedPlaceGone, quotesOf } from "./citedPlace";
+import { FileCheckMarks } from "./FileCheckMarks";
 import { LockedPdf } from "./LockedPdf";
 import { loadOutline, type OutlineItem } from "./outline";
+import { PageNumberInput } from "./PageNumberInput";
 import { PdfFindBar } from "./PdfFindBar";
 import {
   findInPageText,
@@ -476,6 +477,10 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
   const pageRuns = (page: number): readonly AnnotationRun[] => annotationRuns.get(page) ?? NO_RUNS;
 
   const scroller = useRef<HTMLDivElement>(null);
+  const pagesBox = useRef<HTMLDivElement>(null);
+  // Counts the pages' text layers made, so the check's marks are placed in each as it comes.
+  const [textLayers, setTextLayers] = useState(0);
+  const onTextLayer = useCallback(() => setTextLayers((made) => made + 1), []);
   useSelectionReader(
     useCallback(
       (range) => (scroller.current ? pdfSelection(range, scroller.current) : { parts: [] }),
@@ -1187,7 +1192,8 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
           className="viewer-backdrop relative min-w-0 flex-1 overflow-auto outline-none [overflow-anchor:none]"
         >
           <div
-            className="flex w-max min-w-full flex-col items-center"
+            ref={pagesBox}
+            className="relative flex w-max min-w-full flex-col items-center"
             style={{
               gap: PAGE_GAP,
               padding: `${findOpen ? PAGE_PADDING + FIND_BAR_CLEARANCE : PAGE_PADDING}px ${PAGE_PADDING}px ${2 * PAGE_PADDING}px`,
@@ -1213,6 +1219,7 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
                   mark={page === markPage ? mark : null}
                   onSize={onPageSize}
                   onDrawn={onPageDrawn}
+                  onTextLayer={onTextLayer}
                   onHighlightShown={onHighlightShown}
                   onFindMatchShown={onFindMatchShown}
                   setElement={setPageElement}
@@ -1224,6 +1231,12 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
             container={scroller}
             documentId={document.id}
             annotations={stored ?? []}
+          />
+          <FileCheckMarks
+            documentId={document.id}
+            root={pagesBox}
+            layer={pagesBox}
+            drawn={textLayers}
           />
         </div>
       </div>
@@ -1496,46 +1509,6 @@ function ZoomControls({
   );
 }
 
-/** Shows the current page; typing a number and pressing Enter goes there. */
-function PageNumberInput({
-  current,
-  count,
-  onGo,
-}: {
-  current: number;
-  count: number;
-  onGo(page: number): void;
-}) {
-  const t = useT();
-  const [draft, setDraft] = useState<string | null>(null);
-  const go = () => {
-    const page = Number.parseInt(draft ?? "", 10);
-    if (Number.isFinite(page)) onGo(clamp(page, 1, count));
-    setDraft(null);
-  };
-  return (
-    <input
-      data-testid="pdf-page-number"
-      aria-label={t("viewer.page.number")}
-      inputMode="numeric"
-      value={draft ?? String(current)}
-      onChange={(event) => setDraft(event.target.value.replace(/\D/g, ""))}
-      onFocus={(event) => event.target.select()}
-      onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
-        if (event.key === "Enter") go();
-        if (event.key === "Escape" && draft !== null) {
-          event.preventDefault(); // keep the panel open
-          setDraft(null);
-        }
-      }}
-      onBlur={() => setDraft(null)}
-      className="viewer-page-input"
-      // Wide enough for the largest page number.
-      style={{ width: `max(32px, calc(${String(count).length}ch + 12px))` }}
-    />
-  );
-}
-
 interface PdfPageProps {
   pdfjs: PdfJs;
   pdf: PDFDocumentProxy;
@@ -1558,6 +1531,7 @@ interface PdfPageProps {
   isCurrentScale(scale: number): boolean;
   onSize(page: number, size: PageSize): void;
   onDrawn(page: number, drawn: boolean): void;
+  onTextLayer(): void;
   onHighlightShown(page: number, element: HTMLElement): void;
   onFindMatchShown(matchIndex: number, element: HTMLElement): void;
   setElement(page: number, element: HTMLElement | null): void;
@@ -1610,6 +1584,7 @@ const PdfPage = memo(function PdfPage(props: PdfPageProps) {
     isCurrentScale,
     onSize,
     onDrawn,
+    onTextLayer,
     onHighlightShown,
     onFindMatchShown,
     setElement,
@@ -1706,6 +1681,7 @@ const PdfPage = memo(function PdfPage(props: PdfPageProps) {
       }
       setLayerScale(scale);
       setTextLayerVersion((version) => version + 1);
+      onTextLayer();
     };
     // The first draw is immediate; a draw for a new scale waits until it settles, so that
     // a page coming into view during a pinch isn't started again at each of its events.
@@ -1724,7 +1700,7 @@ const PdfPage = memo(function PdfPage(props: PdfPageProps) {
       renderTask?.cancel();
       layer?.cancel();
     };
-  }, [pdfjs, pdf, page, scale, nearby, scanned, isCurrentScale, onSize, onDrawn]);
+  }, [pdfjs, pdf, page, scale, nearby, scanned, isCurrentScale, onSize, onDrawn, onTextLayer]);
 
   // Marks the quote, the Document's highlights, and Find in Document matches in the text layer.
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-runs for each new text layer

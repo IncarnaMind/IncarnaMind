@@ -10,7 +10,6 @@ import { mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node
 import { join, relative, sep } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { type Core, DATABASE_FILE } from "../../src/core";
-import type { Mind } from "../../src/core/api";
 import { openDatabase } from "../../src/core/storage";
 import { buildAgentShim, connectLegacyAgent } from "../helpers/agents";
 import { createTempDataFolder } from "../helpers/core";
@@ -156,16 +155,10 @@ describe("deleting a handed-over file for good", () => {
     );
   });
 
-  // protects=deleting the Document for good removes every version's copy and the Document's own file, nothing else: the other handed file keeps its copies and its check, the User's file at the path the agent named is untouched, no version reads as a handed file's any more, the check Notes of its versions stay as Notes and are listed as such at once, and the same path handed over again is a new item (#3505); fails_when=a copy of the deleted file is left in the data folder, the other file loses a copy, the User's file is touched, a version's Note still reads as a handed file's, or the new hand-over carries on the deleted item
+  // protects=deleting the Document for good removes every version's copy and the Document's own file, nothing else: the other handed file keeps its copies and its check, the User's file at the path the agent named is untouched, no version reads as a handed file's any more, and the same path handed over again is a new item (#3505); fails_when=a copy of the deleted file is left in the data folder, the other file loses a copy, the User's file is touched, a version still reads as a handed file's, or the new hand-over carries on the deleted item
   it("removes every copy kept of it, and only of it", async () => {
     const { core, dataDir, agent, quay, coast, document, first, other, mindIds, copies, bytes } =
       await handedTwo();
-    const told: Mind[][] = [];
-    core.on("minds.changed", (minds) => told.push(minds));
-    expect((await core.listMinds()).find((each) => each.id === mindIds.first)).toMatchObject({
-      supersededBy: mindIds.second,
-    });
-
     await forGood(core, document.id);
 
     expect(await kept(dataDir)).toEqual(copies.slip);
@@ -174,13 +167,6 @@ describe("deleting a handed-over file for good", () => {
     expect(await core.handedFileOf(mindIds.first)).toBeNull();
     expect(await core.handedFileOf(mindIds.second)).toBeNull();
     expect(await core.handedFileOf(mindIds.other)).toMatchObject({ version: 1 });
-    for (const id of [mindIds.first, mindIds.second]) {
-      expect((await core.listMinds()).find((each) => each.id === id)).toMatchObject({ id });
-      expect((await core.listMinds()).find((each) => each.id === id)?.supersededBy).toBeUndefined();
-      const sent = told.at(-1)?.find((each) => each.id === id);
-      expect(sent, "the Notes list sent again has the Note").toMatchObject({ id });
-      expect(sent?.supersededBy).toBeUndefined();
-    }
 
     await writeFile(quay, deck("Quay review", [WEST]));
     const again = structured<Handed>(await handOver(agent, { path: quay, folderId: coast.id }));

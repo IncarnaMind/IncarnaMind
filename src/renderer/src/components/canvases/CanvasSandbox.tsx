@@ -8,6 +8,7 @@ import { openCited } from "../../openCited";
 import { useAppStore } from "../../store";
 import { siteOf } from "../../webPages";
 import { ProblemLine } from "../ProblemLine";
+import { CanvasCheckHeader } from "./CanvasCheckHeader";
 
 /**
  * Draws a Canvas inside the app's guarded `<webview>` sandbox (`src/main/canvases.ts`,
@@ -21,6 +22,7 @@ export function CanvasSandbox({
   groupId,
   bottomPaddingClass = "",
   trackDrawn = false,
+  checks = false,
   testId = "canvas-view",
 }: {
   canvasId: string;
@@ -30,6 +32,8 @@ export function CanvasSandbox({
   groupId?: string;
   bottomPaddingClass?: string;
   trackDrawn?: boolean;
+  /** Its header has the version's Check (#4170). */
+  checks?: boolean;
   testId?: string;
 }) {
   const t = useT();
@@ -71,7 +75,7 @@ export function CanvasSandbox({
         if (news.kind === "link") setLink(news.url);
         else if (news.kind === "stopped") setStopped(news.reason);
         else if (news.kind === "key") pressHere(view.current, news);
-        else {
+        else if (news.kind === "cite") {
           core.canvasCitation(frameUrl, news.token).then((cited) => {
             if (!cited) return;
             const { check, checkReason, number, ...citation } = cited;
@@ -106,12 +110,16 @@ export function CanvasSandbox({
       className="relative flex min-h-0 min-w-0 flex-1 bg-sheet"
     >
       <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${bottomPaddingClass}`}>
-        <p
-          data-testid="canvas-unchecked"
-          className="shrink-0 border-b border-rule px-4 py-2 text-ui leading-5 text-ink-meta"
-        >
-          {t("canvas.unchecked", { agent: canvas.agent })}
-        </p>
+        {checks && frame ? (
+          <CanvasCheckHeader canvas={canvas} version={frame.version} host={host} />
+        ) : (
+          <p
+            data-testid="canvas-unchecked"
+            className="shrink-0 border-b border-rule px-4 py-2 text-ui leading-5 text-ink-meta"
+          >
+            {t("canvas.unchecked", { agent: canvas.agent })}
+          </p>
+        )}
         {link && (
           <ProblemLine
             role="status"

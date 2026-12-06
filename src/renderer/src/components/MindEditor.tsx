@@ -187,7 +187,7 @@ import { SmartTypography } from "../editor/typography";
 import { UncheckedFigures } from "../editor/uncheckedFigures";
 import type { EditWithAiField } from "../editor/useEditField";
 import { useMenuEditLine } from "../editor/useMenuEditLine";
-import { useVerification } from "../editor/VerifyLine";
+import { useVerification } from "../editor/useVerification";
 import { wordAtomView, wordBlockView } from "../editor/WordAtomView";
 import { useCountSettings, WordCount } from "../editor/WordCount";
 import { OriginalNotAdded, useWordFile, WordImportProgress } from "../editor/WordOrigin";
@@ -1542,10 +1542,7 @@ function MindEditorView({
           slots.ask &&
           createPortal(<NoteAsk mindId={mindId} editor={editor} />, slots.ask)}
         {badgeTarget &&
-          createPortal(
-            <CheckBadge editor={editor} doc={doc} mindId={mindId} verification={verification} />,
-            badgeTarget,
-          )}
+          createPortal(<CheckBadge editor={editor} doc={doc} mindId={mindId} />, badgeTarget)}
         {readOnly && <MindNotice kind="read-only" />}
         <div
           ref={frame}

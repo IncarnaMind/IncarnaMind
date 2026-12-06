@@ -15,6 +15,7 @@ const bridge = vi.hoisted(() => ({
   listAgentsToAsk: vi.fn<CoreBridge["listAgentsToAsk"]>(),
   askAgent: vi.fn<CoreBridge["askAgent"]>(),
   checkWithOwnAi: vi.fn<CoreBridge["checkWithOwnAi"]>(),
+  checkItem: vi.fn<CoreBridge["checkItem"]>(),
   on: vi.fn<CoreBridge["on"]>(() => () => undefined),
 }));
 const running = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
@@ -152,6 +153,14 @@ beforeEach(async () => {
   bridge.askAgent.mockResolvedValue({ kind: "opened" });
   // No command-line AI runs it in the background: each press asks by the link, as these tests say.
   bridge.checkWithOwnAi.mockResolvedValue({ kind: "link" });
+  // With no model set up a Note's Check goes to the User's own AI, as the core decides (#4170).
+  bridge.checkItem.mockImplementation(async ({ item, pairingId }) => {
+    if (item.kind !== "note") throw new Error("Only a Note is checked here.");
+    const start = await bridge.checkWithOwnAi(item.mindId, pairingId);
+    return start.kind === "link"
+      ? { kind: "ask", targetId: item.mindId }
+      : { kind: "own-ai", targetId: item.mindId, start };
+  });
   bridge.on.mockImplementation(() => () => undefined);
   watchRecord.current = { stop: null };
   running.current = {};

@@ -5,11 +5,8 @@ import { agreement, firstClauses, type Language } from "../tests/helpers/sameTex
 import { printedPdf, wordOf } from "../tests/helpers/sameTextFiles";
 import {
   addDocuments,
-  checkCard,
   createDataFolder,
   dismissChatSetup,
-  frontMindName,
-  interceptOpenDialog,
   launchApp,
   motionSettled,
   pointAndClick,
@@ -20,7 +17,7 @@ import {
 } from "./app";
 
 /*
- * Verify (#2216): a PDF of the Word file being checked, already in the Library, holds the
+ * A file's Check (#2216, #4170): a PDF of the Word file being checked, also in the Library, holds the
  * same text in other bytes. It is never the check's evidence, and a claim's card names it with
  * its reason. The scripted model (src/main/fakeChat/) supports a claim only when a line of a
  * Document it is handed shares three words with it, and the other Document shares none.
@@ -71,7 +68,7 @@ test.afterEach(async () => {
 });
 
 for (const each of CASES) {
-  test(`Verify a Word file whose PDF is in the Library: the PDF is left out and named on the claim's card (${each.language})`, async () => {
+  test(`Check a Word file whose PDF is in the Library: the PDF is left out and named on the claim's card (${each.language})`, async () => {
     const file = firstClauses(agreement(each.language), 1);
     const word = join(sources, `${each.name}.docx`);
     const pdf = join(sources, `${each.copy}.pdf`);
@@ -84,21 +81,21 @@ for (const each of CASES) {
     await setLanguage(window, each.ui);
     await useLocalChatModel(window);
     await setWindowSize(app, window, 1440, 900);
-    await addDocuments(window, [pdf, tides]);
-    await interceptOpenDialog(app, word);
+    await addDocuments(window, [pdf, tides, word]);
 
-    await pointAndClick(window, window.getByTestId("plus-menu"));
-    await pointAndClick(window, window.getByTestId("plus-more"));
-    await pointAndClick(window, window.getByTestId("plus-verify-document"));
-    await expect(frontMindName(window)).toContainText(each.name);
-    const ask = window.getByTestId("check-card").getByTestId("verify-ask");
-    await expect(ask).toBeVisible();
-    const card = await checkCard(window);
-    await pointAndClick(window, ask.getByTestId("verify-check"));
-    await expect(card.getByTestId("verify-done")).toBeVisible({ timeout: 60_000 });
+    await pointAndClick(
+      window,
+      window
+        .getByTestId("document-list-item")
+        .filter({ hasText: each.name, hasNotText: each.copy }),
+    );
+    const check = window.getByTestId("file-check").getByTestId("note-check");
+    await expect(check).toHaveAttribute("data-state", "check");
+    await pointAndClick(window, check);
+    await expect(check).not.toHaveAttribute("data-state", /check|checking/, { timeout: 60_000 });
 
     // Its own PDF never supports the file's claims: none is supported, and each is unsupported.
-    const marks = window.getByTestId("claim-mark");
+    const marks = window.getByTestId("file-check-marks").getByTestId("claim-mark");
     await expect(marks.and(window.locator('[data-check="supported"]'))).toHaveCount(0);
     const unsupported = marks.and(window.locator('[data-check="unsupported"]'));
     await expect(unsupported.first()).toBeVisible();

@@ -804,8 +804,8 @@ describe("an agent given a bound Folder (#3507)", () => {
     expect(review).toEqual([expect.objectContaining({ notCited: true })]);
     expect(review[0]?.linkedFolderId).not.toBeNull();
     expect((await filed(core))("Quay review").groupId).toBe(bound.id);
-    const note = (await core.listMinds()).find((each) => each.id === handed.mindId);
-    expect(note?.folderId).toBe(bound.id);
+    const check = await core.readCheckDoc({ kind: "file", documentId: review[0]?.id ?? "" });
+    expect(check?.targetId).toBe(handed.mindId);
   });
 
   // protects=reach is still the Folder's id, read again after the wait for the file: the User taking the bound Folder back while the agent's file is read refuses the hand-over (#3458, #3507); fails_when=a version is kept after the User took the Folder back

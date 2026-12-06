@@ -60,7 +60,6 @@ import {
   EXPORT_FORMATS,
   type ExportFile,
   type ExportFormat,
-  type ExportMindOptions,
   type FormattedCitations,
   type KeptCitationText,
   MIND_CONTENT_FIELD,
@@ -109,7 +108,7 @@ import { exportLabels } from "./labels";
 import { picturesBeside, renderMarkdown } from "./markdown";
 import { piecesOf } from "./pieces";
 import { printedPdf } from "./printedPdf";
-import { failedSentences } from "./sentenceChecks";
+import { failedSentences, type ParsedExportOptions } from "./sentenceChecks";
 import {
   drawPictures,
   type PictureDrawn,
@@ -229,10 +228,6 @@ function withoutEmptyTitle(blocks: Block[]): Block[] {
 }
 
 /** What an export holds, read once for both its preview and its file. */
-type ParsedExportOptions = Required<Omit<ExportMindOptions, "includeMyComments">> & {
-  includeMyComments?: boolean;
-};
-
 interface Prepared {
   format: ExportFormat;
   options: ParsedExportOptions;

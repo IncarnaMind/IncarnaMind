@@ -2270,53 +2270,6 @@
       outline-offset: -2px;
     }
   }
-  /* The brief of a document someone else wrote, at the top of its verifying card (#3277): lines
-     that wrap in the card's width, at any width, a sentence at most three lines. */
-  .verify-brief {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding-bottom: 6px;
-    margin-bottom: 4px;
-    border-bottom: 1px solid var(--color-rule);
-  }
-  .verify-brief-list {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .check-row.verify-brief-row {
-    width: 100%;
-    align-items: start;
-    padding-block: 6px;
-    min-height: 32px;
-  }
-  .check-row.verify-brief-row .mind-health-icon {
-    margin-top: 2px;
-  }
-  .verify-brief-text {
-    overflow-wrap: anywhere;
-    line-height: 18px;
-  }
-  .verify-summary-press {
-    display: block;
-    width: 100%;
-    padding: 0;
-    border-radius: 6px;
-    text-align: start;
-    cursor: pointer;
-
-    &:focus-visible {
-      outline: 2px solid var(--color-accent);
-      outline-offset: -2px;
-    }
-  }
-  .verify-brief-note {
-    padding: 2px 8px;
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
-  }
   /* The supported sentences only the User's own notes back, named under the supported row: its
      mark sits under that row's words. */
   .check-row--under {
@@ -2400,30 +2353,6 @@
       white-space: nowrap;
     }
   }
-  /* While a run goes, its Stop at the foot's right end; the Note's button says how far it has got. */
-  .check-card-progress {
-    display: flex;
-    align-items: center;
-    margin-left: auto;
-  }
-  .check-card-stop {
-    height: 28px;
-    padding: 0 8px;
-    border-radius: 6px;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink-secondary);
-    outline: none;
-
-    &:hover {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-    &:focus-visible {
-      outline: 2px solid var(--color-accent);
-      outline-offset: -2px;
-    }
-  }
   .check-card-note {
     padding: 4px 8px 6px;
     font-size: var(--text-small);
@@ -2446,6 +2375,25 @@
     font-size: var(--text-ui);
     line-height: var(--text-ui--line-height);
     color: var(--color-ink);
+  }
+  .check-card-head--more {
+    grid-template-columns: 16px minmax(0, 1fr) auto auto;
+  }
+  .check-card-more {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 5px;
+    color: var(--color-ink-meta);
+    &:hover {
+      background: var(--color-hover);
+      color: var(--color-ink);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: -2px;
+    }
   }
   .check-card-head-mark {
     display: grid;
@@ -9776,6 +9724,26 @@
     font-size: var(--text-small);
     line-height: 18px;
     color: var(--check-ink);
+  }
+  /* A file's sentence its check read (#4170): the file's text as it was, washed as a Note's is. */
+  .file-check-text {
+    background: none;
+    color: inherit;
+  }
+  .file-check-marks {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  /* The slide or cell a row of a file's check card goes to, over its sentence. */
+  .file-check-place {
+    display: block;
+    font-size: var(--text-small);
+    line-height: 16px;
+    color: var(--color-ink-secondary);
+  }
+  .check-row:has(.file-check-place) {
+    padding-block: 4px;
   }
   /* The wash behind a sentence its check found unsupported or contradicted (#96). */
   .claim-wash--unsupported {

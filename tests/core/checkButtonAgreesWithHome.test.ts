@@ -1,14 +1,10 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { beforeAll, describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import {
   type CheckButtonView,
   checkButtonOf,
-  verifyButtonOf,
 } from "../../src/renderer/src/editor/checkButtonState";
 import { wholeCheckStands } from "../../src/renderer/src/editor/checkCardStage";
-import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { framingKnown } from "../../src/renderer/src/homeNoteStates";
 import {
   decodeHomeSnapshot,
@@ -19,15 +15,13 @@ import {
 import { type MessageKey, translate } from "../../src/shared/i18n";
 import { mindCheckOf } from "../../src/shared/mindCheck";
 import { buildAgentShim, connectLegacyAgent } from "../helpers/agents";
-import { WorkbookBuilder } from "../helpers/financeWorkbooks";
-import { type Handed, handOver, started, structured } from "../helpers/handedFiles";
+import { started, structured } from "../helpers/handedFiles";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
-import { readMind } from "../helpers/minds";
 
 /**
  * A Note's Check button and its row on Home read the same Note the same way (#3986): the same ✓,
- * the same count of what isn't checked, the same count of what needs a look, on an ordinary Note
- * and on one made from a workbook, in English and Chinese. The button reads the open Note as the
+ * the same count of what isn't checked, the same count of what needs a look, in English and
+ * Chinese. The button reads the open Note as the
  * editor does; Home's row reads the Note as stored.
  */
 
@@ -48,14 +42,8 @@ const NOT_CHECKED: MessageKey[] = [
   "checks.row.notChecked.one",
   "health.state.needsCheck",
   "health.state.needsCheck.one",
-  "verify.notChecked",
 ];
-const LOOK: MessageKey[] = [
-  "health.state.look",
-  "health.state.look.one",
-  "verify.needLook",
-  "verify.needLook.one",
-];
+const LOOK: MessageKey[] = ["health.state.look", "health.state.look.one"];
 
 /** The number a line says in the words of one of `keys`, or 0 when no line is one of theirs. */
 function countIn(language: Language, keys: readonly MessageKey[], lines: readonly string[]) {
@@ -144,9 +132,9 @@ function retype(client: MindClient, from: string, to: string) {
   });
 }
 
-/** Two Notes in a Folder an outside agent checks: an ordinary one and one made from a workbook. */
+/** Notes in a Folder an outside agent checks. */
 async function notes() {
-  const { core, coast, writer, files } = await started();
+  const { core, coast, writer } = await started();
   for (const provider of await core.listChatProviders()) await core.deleteChatProvider(provider.id);
   const agent = await connectLegacyAgent(writer.launch);
   const { passages } = structured<{ passages: { passageId: string; document: string }[] }>(
@@ -176,31 +164,7 @@ async function notes() {
         },
       }),
     );
-    return { mindId, workbook: false };
-  };
-
-  let made = 0;
-  const workbook = async () => {
-    const book = new WorkbookBuilder();
-    book
-      .sheet("Budget")
-      .text("A1", "Item")
-      .text("B1", "2026")
-      .text("A2", "Rent")
-      .number("B2", 14000)
-      .text("A3", "Moorings")
-      .number("B3", 2200)
-      .text("A5", "Units")
-      .text("B5", "£ thousands")
-      .text("A6", "Figures are budgets.");
-    made += 1;
-    // The Library keeps one copy of a file, so each Note's workbook is its own.
-    book.sheet("Copy").text("A1", `Copy ${made}`);
-    const path = join(files, `Harbour budget ${made}.xlsx`);
-    await writeFile(path, book.xlsx());
-    const { mindId } = structured<Handed>(await handOver(agent, { path, folderId: coast.id }));
-    if (!mindId) throw new Error("The workbook made no Note.");
-    return { mindId, workbook: true };
+    return { mindId };
   };
 
   /**
@@ -220,12 +184,7 @@ async function notes() {
       if (!given.task || sentences.length === 0 || draw) return;
       const results = [];
       for (const { n, text } of sentences) {
-        const which =
-          text === "14000" || text === RENT
-            ? "rent"
-            : text === "2200" || text === MOORINGS
-              ? "moorings"
-              : null;
+        const which = text === RENT ? "rent" : text === MOORINGS ? "moorings" : null;
         if (which === null) {
           results.push({ n, verdict: "nothing to check" });
           continue;
@@ -246,7 +205,6 @@ async function notes() {
    */
   const read = async (
     mindId: string,
-    workbook: boolean,
     language: Language,
     running: { words: string; done: number; total: number } | null = null,
   ) => {
@@ -267,27 +225,15 @@ async function notes() {
     });
     if (!open.state) throw new Error("The open Note has no state.");
     const at = { running, asked: null, waiting: false, justChecked: false };
-    const marked = claimSpans(readMind(client), null).length;
-    const view = workbook
-      ? verifyButtonOf(
-          {
-            ...at,
-            state: open.state,
-            toCheck: marked === 0 ? open.health.toCheck.length : 0,
-            marked,
-          },
-          t,
-          language,
-        )
-      : checkButtonOf(
-          {
-            ...at,
-            state: open.state,
-            wholeCheck: wholeCheckStands(mindCheckOf(client.doc), open.health),
-          },
-          t,
-          language,
-        );
+    const view = checkButtonOf(
+      {
+        ...at,
+        state: open.state,
+        wholeCheck: wholeCheckStands(mindCheckOf(client.doc), open.health),
+      },
+      t,
+      language,
+    );
     if (!view) throw new Error("The Note has no Check button.");
 
     const [stored] = await core.readMindContents([mindId]);
@@ -307,7 +253,7 @@ async function notes() {
     }
   };
 
-  return { ordinary, workbook, check, read };
+  return { ordinary, check, read };
 }
 
 type Notes = Awaited<ReturnType<typeof notes>>;
@@ -316,7 +262,7 @@ type Notes = Awaited<ReturnType<typeof notes>>;
 const STATES: {
   name: string;
   keepsVerdict?: true;
-  reach: (on: Notes, note: { mindId: string; workbook: boolean }) => Promise<void>;
+  reach: (on: Notes, note: { mindId: string }) => Promise<void>;
 }[] = [
   { name: "never checked", reach: async () => {} },
   {
@@ -330,19 +276,18 @@ const STATES: {
   {
     name: "some ask for a new check",
     keepsVerdict: true,
-    async reach(on, { mindId, workbook }) {
+    async reach(on, { mindId }) {
       await on.check(mindId, { rent: "supported", moorings: "supported" });
-      const { client } = await on.read(mindId, workbook, "en");
-      if (workbook) retype(client, "£ thousands", "£ millions");
-      else retype(client, "Moorings", "Berths");
+      const { client } = await on.read(mindId, "en");
+      retype(client, "Moorings", "Berths");
       await client.settled();
     },
   },
   {
     name: "both",
-    async reach(on, { mindId, workbook }) {
+    async reach(on, { mindId }) {
       await on.check(mindId, { rent: "contradicted", moorings: "supported" });
-      const { client } = await on.read(mindId, workbook, "en");
+      const { client } = await on.read(mindId, "en");
       // A row's label asks only that row's figures, so Rent's stays one that needs a look.
       retype(client, "Moorings", "Berths");
       await client.settled();
@@ -356,38 +301,31 @@ const STATES: {
 ];
 
 describe("the Check button says what Home's row says of the same Note (#3986)", () => {
-  // protects=#3986: the Check button and Home's row take the ✓, the count not checked and the count needing a look from one reading, on an ordinary Note and a workbook's, in English and Chinese; fails_when=the button shows the ✓ while Home's row counts sentences or figures not checked, or the two count differently
-  test.each([
-    ["an ordinary Note", false],
-    ["a Note made from a workbook", true],
-  ] as const)(
-    "%s, in every state, in English and Chinese",
-    async (_, workbook) => {
-      const on = await notes();
-      for (const { name, keepsVerdict = false, reach } of STATES) {
-        const note = workbook ? await on.workbook() : await on.ordinary();
-        await reach(on, note);
-        for (const language of ["en", "zh-CN"] as const) {
-          const said = async () => {
-            const { button, home } = await on.read(note.mindId, workbook, language);
-            return { button: agreed(button, keepsVerdict), home: agreed(home, keepsVerdict) };
-          };
-          // Home's row follows the stored Note, which an edit reaches once it is saved.
-          await expect
-            .poll(said)
-            .toSatisfy(({ button, home }) => JSON.stringify(button) === JSON.stringify(home))
-            .catch(() => {});
-          const { button, home } = await said();
-          expect(button, `${name} (${language})`).toEqual(home);
-        }
-        if (name === "checking now") {
-          // A run going: the button shows it, with no ✓ and no count of its own to differ from Home's.
-          const run = { words: "Checking", done: 0, total: 2 };
-          const { button } = await on.read(note.mindId, workbook, "en", run);
-          expect(button).toMatchObject({ words: "Checking… 0 of 2", tick: false, notChecked: 0 });
-        }
+  // protects=#3986: the Check button and Home's row take the ✓, the count not checked and the count needing a look from one reading, on a Note, in English and Chinese; fails_when=the button shows the ✓ while Home's row counts sentences or figures not checked, or the two count differently
+  test("an ordinary Note, in every state, in English and Chinese", async () => {
+    const on = await notes();
+    for (const { name, keepsVerdict = false, reach } of STATES) {
+      const note = await on.ordinary();
+      await reach(on, note);
+      for (const language of ["en", "zh-CN"] as const) {
+        const said = async () => {
+          const { button, home } = await on.read(note.mindId, language);
+          return { button: agreed(button, keepsVerdict), home: agreed(home, keepsVerdict) };
+        };
+        // Home's row follows the stored Note, which an edit reaches once it is saved.
+        await expect
+          .poll(said)
+          .toSatisfy(({ button, home }) => JSON.stringify(button) === JSON.stringify(home))
+          .catch(() => {});
+        const { button, home } = await said();
+        expect(button, `${name} (${language})`).toEqual(home);
       }
-    },
-    120_000,
-  );
+      if (name === "checking now") {
+        // A run going: the button shows it, with no ✓ and no count of its own to differ from Home's.
+        const run = { words: "Checking", done: 0, total: 2 };
+        const { button } = await on.read(note.mindId, "en", run);
+        expect(button).toMatchObject({ words: "Checking… 0 of 2", tick: false, notChecked: 0 });
+      }
+    }
+  }, 120_000);
 });

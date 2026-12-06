@@ -1284,9 +1284,27 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         ),
       );
       expect(bigBookHand.status).toBe("not-checked");
-      expect(bigBookHand.mindId).toBeNull();
-      expect(bigBookHand.formulas).toBeNull();
+      expect(bigBookHand.mindId).toMatch(/^file:/);
       expect(bigBookHand.why).toBeTruthy();
+
+      const brokenPdfPath = join(handOverDir, "Broken.pdf");
+      await writeFile(brokenPdfPath, Buffer.alloc(0));
+      const brokenHand = structured<{
+        status: string;
+        mindId: string | null;
+        formulas: unknown;
+        why: string | null;
+      }>(
+        await call(
+          "hand_over_file",
+          { path: brokenPdfPath, folderId: folder.id },
+          "hand_over_file(broken-pdf)",
+        ),
+      );
+      expect(brokenHand.status).toBe("not-checked");
+      expect(brokenHand.mindId).toBeNull();
+      expect(brokenHand.formulas).toBeNull();
+      expect(brokenHand.why).toBeTruthy();
 
       // 11. read_deck (120 slides, dense 15 slides, 60-shape single slide, monster 1-shape slide) & propose_deck_changes
       let remainingSlides: number[] | undefined;
@@ -3981,17 +3999,17 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       folderIds: [folder.id],
       propose: false,
     });
-    const bookPath = await writeSourceFile(sources, "Model.xlsx", book.xlsx());
-    const verified = await core.verifyDocument({
-      path: bookPath,
-      folderId: folder.id,
-      allSheets: true,
-    });
-    if (!verified.ok) throw new Error(`Workbook not verified: ${verified.reason}`);
+    const [model] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Model.xlsx", book.xlsx()),
+    ]);
+    if (!model) throw new Error("Missing Model.xlsx.");
+    await core.assignDocumentGroup(model.id, folder.id);
     const ends: unknown[] = [];
     core.on("agents.ownCheck", (end) => ends.push(end));
     try {
-      await core.checkWithOwnAi(verified.mind.id);
+      expect(await core.checkItem({ item: { kind: "file", documentId: model.id } })).toMatchObject({
+        kind: "own-ai",
+      });
       await expect.poll(() => ends.length, { timeout: 120_000 }).toBeGreaterThan(0);
       if (runError) throw runError;
       expect(ends[0]).toMatchObject({ outcome: "landed", problem: null });

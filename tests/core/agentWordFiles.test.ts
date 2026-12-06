@@ -484,10 +484,9 @@ describe("a Word file IncarnaMind writes for an outside agent", () => {
     ]);
     expect(file.footnotes).toEqual([expect.stringContaining("Harbour survey")]);
     expect((await inspectPackage(file.bytes)).problems).toEqual([]);
-    // Only the file's own check Note is new: the Markdown made no Note of its own.
-    const notes = await core.listMinds();
-    expect(notes).toHaveLength(before + 1);
-    expect(notes.map((each) => each.id)).toContain(saved.mindId);
+    // The file's check is kept with the file (#4170): the Markdown made no Note of its own.
+    expect(await core.listMinds()).toHaveLength(before);
+    expect(await core.handedFileOf(saved.mindId ?? "")).not.toBeNull();
 
     // The same Markdown as a Note, exported by hand: the same Word file, part for part.
     const { mindId } = structured<{ mindId: string }>(
@@ -953,21 +952,6 @@ describe("a Word file IncarnaMind writes for an outside agent", () => {
     }
   });
 
-  // protects=the check Note of a Word file IncarnaMind wrote can itself be saved as Word, as a new file of its own, never refused as a file the Library holds already (#3751); fails_when=the agent is told to change a file it never wrote
-  it("saves a Word file's check Note as a Word file of its own", async () => {
-    const { core, coast, writer } = await started([], { asItLands: false });
-    const agent = await connectLegacyAgent(writer.launch);
-    const saved = structured<Saved>(
-      await save(agent, { title: "Quay counts", markdown: OFFICE, folderId: coast.id }),
-    );
-    const ofCheck = structured<Saved>(
-      await save(agent, { mindId: saved.mindId, title: "Quay counts" }),
-    );
-    expect(ofCheck).toMatchObject({ version: 1 });
-    expect(ofCheck.fileId).not.toBe(saved.fileId);
-    expect((await core.listDocuments()).filter((each) => each.kind === "docx")).toHaveLength(2);
-  });
-
   // protects=a text saved as A, then B, then A again ("undo that and save again") is the item's next version each time, never refused as a file the Library holds, and its Output location holds each file once, whether that location is inside an allowed Linked folder or not (#3751); fails_when=the third save is refused, tells the agent to change a file it never wrote, or writes a second copy of A
   it.each(["outside", "inside"] as const)(
     "saves the same words as an earlier version again, with the Output location %s a Linked folder",
@@ -1315,7 +1299,7 @@ describe("a Word file IncarnaMind writes for an outside agent", () => {
     expect((await core.listDocuments()).filter((each) => each.kind === "docx")).toEqual([]);
   });
 
-  // protects=the Word file IncarnaMind saved, handed over again from where it was saved once the User took its item's Folder from the agent, is refused as any item out of the agent's reach is, though its check Note was moved where the agent still reaches it, and nothing new is kept (#3751); fails_when=the call answers with the item, its version or its check while its Folder is out of the agent's reach
+  // protects=the Word file IncarnaMind saved, handed over again from where it was saved once the User took its item's Folder from the agent, is refused as any item out of the agent's reach is, and nothing new is kept (#3751); fails_when=the call answers with the item, its version or its check while its Folder is out of the agent's reach
   it("refuses the saved Word file handed over again once its Folder is out of the agent's reach", async () => {
     const { core, coast, writer, more } = await started([], {
       asItLands: false,
@@ -1327,7 +1311,6 @@ describe("a Word file IncarnaMind writes for an outside agent", () => {
     const saved = structured<Saved>(
       await save(agent, { title: "Quay counts", markdown: OFFICE, folderId: coast.id }),
     );
-    await core.moveToFolder({ mindIds: [saved.mindId ?? ""], folderId: moorings });
     await core.updateAgent(writer.pairing.id, { folderIds: [moorings] });
     const documents = await core.listDocuments();
     const minds = await core.listMinds();

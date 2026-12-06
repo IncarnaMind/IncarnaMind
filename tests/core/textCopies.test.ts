@@ -23,7 +23,8 @@ import {
   waitForDocuments,
   waitForProcessing,
 } from "../helpers/documents";
-import { connectToMind, type MindClient } from "../helpers/mindClient";
+import { checkFile } from "../helpers/fileChecks";
+import type { MindClient } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
 import { type ModelCall, scriptedModels } from "../helpers/models";
 import { buildPdf } from "../helpers/pdf";
@@ -422,7 +423,7 @@ async function checkingLibrary(sentence: string, files: readonly FixtureFile[]) 
 }
 
 /** The claim's check, as its mark keeps it. */
-async function checkOfClaim(client: MindClient, sentence: string) {
+async function checkOfClaim(client: Pick<MindClient, "blocks" | "settled">, sentence: string) {
   await client.settled();
   return claimSpans(readMind(client), null).find((span) => span.sentence.text.trim() === sentence)
     ?.check;
@@ -450,15 +451,11 @@ describe("Every flow the issue names leaves the copy out and names it", () => {
       set.pathOf(printed.other),
       set.pathOf(template.other),
     ]);
-    const made = await set.core.verifyDocument({ path: set.pathOf(resaved.checked) });
-    if (!made.ok || !copy || !pdf) throw new Error("Not verified.");
-    await waitForProcessing(set.core, [made.documentId]);
-    const client = await connectToMind(set.core, made.mind.id);
-    expect(await set.core.findClaims({ requestId: "find", mindId: made.mind.id })).toEqual({
-      kind: "found",
-      claims: 1,
-    });
-    await set.core.verifyClaims({ requestId: "verify", mindId: made.mind.id });
+    const [checked] = await addAndProcess(set.core, [set.pathOf(resaved.checked)]);
+    if (!checked || !copy || !pdf) throw new Error("Not added.");
+    const { start, client } = await checkFile(set.core, checked.id);
+    if (!client) throw new Error("Not checked.");
+    expect(start).toMatchObject({ kind: "app", result: { kind: "checked", claims: 1 } });
 
     expect(set.handed()).toEqual(new Set(["Services Agreement (Marlow Street)"]));
     const check = await checkOfClaim(client, IN_DISPUTE.en);
@@ -483,15 +480,11 @@ describe("Every flow the issue names leaves the copy out and names it", () => {
       set.pathOf(printed.checked),
       set.pathOf(template.other),
     ]);
-    const made = await set.core.verifyDocument({ path: set.pathOf(printed.other) });
-    if (!made.ok || !word) throw new Error("Not verified.");
-    await waitForProcessing(set.core, [made.documentId]);
-    const client = await connectToMind(set.core, made.mind.id);
-    expect(await set.core.findClaims({ requestId: "find", mindId: made.mind.id })).toEqual({
-      kind: "found",
-      claims: 1,
-    });
-    await set.core.verifyClaims({ requestId: "verify", mindId: made.mind.id });
+    const [checked] = await addAndProcess(set.core, [set.pathOf(printed.other)]);
+    if (!checked || !word) throw new Error("Not added.");
+    const { start, client } = await checkFile(set.core, checked.id);
+    if (!client) throw new Error("Not checked.");
+    expect(start).toMatchObject({ kind: "app", result: { kind: "checked", claims: 1 } });
 
     expect(set.handed()).toEqual(new Set(["技术服务合同（白鹭洲）"]));
     const check = await checkOfClaim(client, IN_DISPUTE.zh);
@@ -555,34 +548,34 @@ describe("Fingerprinting what an older version stored", () => {
       return path;
     };
     await addAndProcess(core, [await write(resaved.other), await write(pairOf("en", REPLY).other)]);
-    const made = await core.verifyDocument({ path: await write(resaved.checked) });
-    if (!made.ok) throw new Error("Not verified.");
-    await waitForProcessing(core, [made.documentId]);
-    expect(await core.findClaims({ requestId: "find", mindId: made.mind.id })).toEqual({
-      kind: "found",
-      claims: 1,
+    const [checked] = await addAndProcess(core, [await write(resaved.checked)]);
+    if (!checked) throw new Error("Not added.");
+    expect((await checkFile(core, checked.id)).start).toMatchObject({
+      kind: "app",
+      result: { kind: "checked", claims: 1 },
     });
     core.close();
+    calls.length = 0;
     const db = openDatabase(join(dataDir, DATABASE_FILE));
     db.run("DELETE FROM text_fingerprints");
     db.close();
-    return { start, calls, mindId: made.mind.id, documentId: made.documentId };
+    return { start, calls, documentId: checked.id };
   }
 
   test("a Verify stopped while it waits for the fingerprints ends stopped, and sends nothing", async () => {
-    const { start, calls, mindId } = await verifiedBeforeFingerprints();
+    const { start, calls, documentId } = await verifiedBeforeFingerprints();
     const again = start();
-    const verifying = again.verifyClaims({ requestId: "stopped", mindId });
+    const verifying = again.checkItem({ item: { kind: "file", documentId }, requestId: "stopped" });
     await again.cancelCheck("stopped");
-    expect(await verifying).toEqual({ kind: "cancelled" });
+    expect(await verifying).toMatchObject({ kind: "app", result: { kind: "cancelled" } });
     expect(calls.filter(isCheckRun)).toEqual([]);
     again.close();
   }, 120_000);
 
   test("the core closed while the fill runs: a waiting Verify ends stopped, a waiting search never goes on, and nothing is sent", async () => {
-    const { start, calls, mindId, documentId } = await verifiedBeforeFingerprints();
+    const { start, calls, documentId } = await verifiedBeforeFingerprints();
     const again = start();
-    const verifying = again.verifyClaims({ requestId: "closing", mindId });
+    const verifying = again.checkItem({ item: { kind: "file", documentId }, requestId: "closing" });
     let searched = false;
     const settled = () => {
       searched = true;
@@ -592,7 +585,7 @@ describe("Fingerprinting what an older version stored", () => {
       .then(settled, settled);
     again.close();
 
-    expect(await verifying).toEqual({ kind: "cancelled" });
+    expect(await verifying).toMatchObject({ kind: "app", result: { kind: "cancelled" } });
     for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setImmediate(resolve));
     expect(searched).toBe(false);
     expect(calls.filter(isCheckRun)).toEqual([]);

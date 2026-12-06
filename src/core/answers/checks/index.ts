@@ -126,6 +126,7 @@ import {
 } from "./claimCheck";
 import { createFirstReading, type DecisionReader } from "./decisionFirst";
 import { createFastPaths } from "./fastPaths";
+import { withFileChecks } from "./fileChecks";
 import {
   type CheckDraw,
   type CheckShare,
@@ -230,21 +231,15 @@ export const READ_WAIT_MS = 120_000;
 export interface ChecksOptions
   extends Pick<
     VerifyOptions,
-    | "requireFolder"
-    | "addFile"
-    | "filePath"
     | "document"
     | "onStatus"
     | "readText"
     | "readUnits"
     | "readTables"
     | "readSlides"
+    | "readWordBlocks"
     | "readScanned"
-    | "createMind"
-    | "wordRefusal"
-    | "importWord"
-    | "wordWritten"
-    | "discardWordMind"
+    | "createCheck"
     | "recordAiUse"
     | "unread"
     | "timers"
@@ -256,6 +251,10 @@ export interface ChecksOptions
   libraryState(): string;
   content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings"> &
     Partial<Pick<MindContent, "cachedStateHolds">>;
+  /** Files' checks, each kept with its version, not in a Note (#4170): read and written by target id. */
+  fileTarget?: {
+    content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings">;
+  };
   /** Note conversation replies checked through the same outside-agent checker (#3889). */
   replyTarget?: {
     content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings"> &
@@ -733,7 +732,9 @@ function chooseInput(value: unknown): ChooseRecordCiteSourceInput {
   };
 }
 
-export function createChecks(options: ChecksOptions) {
+export function createChecks(given: ChecksOptions) {
+  const files = given.fileTarget?.content;
+  const options = files ? { ...given, content: withFileChecks(given.content, files) } : given;
   const { content, chat } = options;
   /** A Note's own title; an Answer's sentences have none. */
   const titleOf = (targetId: string) =>
