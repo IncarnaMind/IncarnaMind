@@ -101,8 +101,13 @@ async function follow(item: CheckItem, start: CheckItemStart): Promise<boolean> 
     case "ask": {
       if (item.kind === "reply") return heardReplyStart(item.turnId, null);
       const asked = await askFirstAgent(start.targetId, { kind: "check" });
-      // A file's or a Canvas's card says why nothing checked it: no model, and no AI of the User's.
-      if (asked === "none" && item.kind !== "note") {
+      if (asked === "none") {
+        // The card says why nothing checked it: for a Note, as its own run would, such as an AI
+        // of the User's that can't read it; for a file or a Canvas, no model and no AI to ask.
+        if (item.kind === "note") {
+          await startCheckAsking(item.mindId);
+          return true;
+        }
         setOutcome(itemKey(item), { kind: "not-asked", reason: "not-ready" });
       }
       return asked === "asked";

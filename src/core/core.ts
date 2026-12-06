@@ -1118,6 +1118,7 @@ export function createCore(adapters: CoreAdapters): Core {
     document: (documentId) => documents.getMany([documentId])[0] ?? null,
     folderOf: (documentId) => library.folderOfDocument(documentId),
     peekNote: (mindId, look) => content.peek(mindId, look),
+    peekReply: (targetId, look) => replyContent.read(targetId, look),
     noteTitle: (mindId) => mindName(minds.get(mindId)),
     canvas: (canvasId) => canvases.get(canvasId),
   });

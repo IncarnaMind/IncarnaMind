@@ -15,6 +15,7 @@ export const messages = {
   "home.next.add": "添加你想提问的文件",
   "home.next.ask": "向你的文件提问",
   "home.next.check": "核对“{mind}” · {count}",
+  "home.next.checkFile": "核对“{mind}”",
   "home.next.command": "完成首页的下一步",
   "home.next.export": "“{mind}”已核对，可导出 Word",
   "home.next.exported": "已导出 Word {time} · 打开",

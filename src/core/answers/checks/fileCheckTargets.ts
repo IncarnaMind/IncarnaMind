@@ -1,11 +1,12 @@
 /**
- * What a check is of, as the rest of the core names it (#4170): a Note, or a version of a file or
+ * What a check is of, as the rest of the core names it (#4170): a Note, a reply, or a version of a file or
  * a Canvas (`file:<id>`, ./fileChecks), which takes the file's or the Canvas's name and Folder and
  * opens as its tab.
  */
 import type * as Y from "yjs";
 import { displayName } from "../../../shared/documentNames";
 import { DEFAULT_MIND_KIND, type Document, type LayoutChange, type Mind } from "../../api";
+import { replyTurnIdOf } from "../../agents/askedChecks";
 import { type FileChecks, fileCheckIdOf } from "./fileChecks";
 
 export interface FileCheckTargetsOptions {
@@ -13,6 +14,8 @@ export interface FileCheckTargetsOptions {
   document(documentId: string): Document | null;
   folderOf(documentId: string): string | null;
   peekNote<T>(mindId: string, look: (blocks: Y.XmlFragment) => T): T;
+  /** A reply's check (`reply:<turnId>`), as ./replyContent reads it. */
+  peekReply<T>(targetId: string, look: (blocks: Y.XmlFragment) => T): T;
   noteTitle(mindId: string): string;
   /** A Canvas's name and Folder; null once it is removed. */
   canvas(canvasId: string): { title: string; folderId: string | null } | null;
@@ -42,12 +45,15 @@ export function createFileCheckTargets(options: FileCheckTargetsOptions) {
     exists: (targetId: string): boolean => itemOf(targetId) !== null,
     /** The Folder a file's or a Canvas's check reads from. */
     folderOf: (targetId: string): string | null => itemOf(targetId)?.folderId ?? null,
-    /** A check's document as it is now, a Note's or a file's. */
+    /** A check's document as it is now, a Note's, a file's or a reply's. */
     peek: <T>(targetId: string, look: (blocks: Y.XmlFragment) => T): T =>
-      fileCheckIdOf(targetId) === null
-        ? options.peekNote(targetId, look)
-        : fileChecks.content.read(targetId, look),
+      replyTurnIdOf(targetId) !== null
+        ? options.peekReply(targetId, look)
+        : fileCheckIdOf(targetId) === null
+          ? options.peekNote(targetId, look)
+          : fileChecks.content.read(targetId, look),
     title(targetId: string): string {
+      if (replyTurnIdOf(targetId) !== null) return "";
       if (fileCheckIdOf(targetId) === null) return options.noteTitle(targetId);
       return itemOf(targetId)?.title ?? "";
     },
