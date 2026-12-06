@@ -218,6 +218,8 @@ function Toolbar({
     ) : null;
   }
 
+  const hasCheck = Boolean(document && checksFile(document));
+
   return (
     <>
       <header
@@ -226,8 +228,8 @@ function Toolbar({
         {...(document ? objectMenu.rowProps : {})}
         ref={header}
         className={`viewer-header${areaMode ? " viewer-header--area" : ""}${
-          listInPlace ? " viewer-header--list-only" : ""
-        }`}
+          hasCheck ? " viewer-header--check" : ""
+        }${listInPlace ? " viewer-header--list-only" : ""}`}
       >
         {leading}
         {document && (

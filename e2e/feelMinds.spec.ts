@@ -100,8 +100,11 @@ test("first open, a Question, its Citation, and the Mind checked", async () => {
       window.getByTestId("palette-item").filter({ hasText: "Checks this note" }).first(),
     );
     // The one Check runs from its one press; its card opens from the Check button when it is done.
-    await expect(noteCheck(window)).not.toHaveAttribute("data-state", "check", { timeout: 30_000 });
-    const card = await checkCard(window, window, { stopTimeout: 30_000 });
+    const noteGroup = window.getByTestId("tab-group").filter({ has: editorOf(window) });
+    await expect(noteCheck(noteGroup)).not.toHaveAttribute("data-state", "check", {
+      timeout: 30_000,
+    });
+    const card = await checkCard(window, noteGroup, { stopTimeout: 30_000 });
     await expect(card.getByTestId("check-card-head")).toHaveAttribute(
       "data-stage",
       /^(done|clean)$/,

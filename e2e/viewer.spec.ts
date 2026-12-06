@@ -1181,10 +1181,10 @@ test("with a 120-character name and three Tags, a Document tab's toolbar gives t
 
   // As the viewer narrows, the last chips fold into "+N" first, and "+N" says how many and which.
   await setWindowSize(app, window, 1868, 800);
-  await setViewerWidth(window, 900);
+  await setViewerWidth(window, 990);
   await expect(chips).toHaveCount(2);
   let before = 2;
-  for (const width of [900, 760, 680, 640]) {
+  for (const width of [990, 850, 770, 730]) {
     await setViewerWidth(window, width);
     await expectNoOverlap(`viewer ${width}px`);
     const drawn = await chips.evaluateAll((elements) =>

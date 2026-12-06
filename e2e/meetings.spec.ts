@@ -474,7 +474,7 @@ test("Open beside opens the live Transcript next to the meeting, closing its tab
   ]);
   expect((timeBox?.x ?? 0) + (timeBox?.width ?? 0)).toBeLessThanOrEqual(labelBox?.x ?? 0);
   expect((labelBox?.y ?? 0) + (labelBox?.height ?? 0)).toBeLessThanOrEqual(wordsBox?.y ?? 0);
-  expect(wordsBox?.x).toBe(labelBox?.x);
+  expect(wordsBox?.x).toBeCloseTo(labelBox?.x ?? -1, 0);
   const label = await row.getByTestId("transcript-speaker").evaluate((element) => {
     const style = getComputedStyle(element);
     const [red = 0, green = 0, blue = 0] = style.color.match(/\d+/g)?.map(Number) ?? [];

@@ -107,7 +107,6 @@ export function SavedFileCard(props: SavedFileCardProps) {
     (liveMind || (isFileCheck && !deleted && documentId !== null && liveDocument !== undefined));
   const needsCheck =
     hasCheckTarget &&
-    !props.handed?.why &&
     (liveFileVersion !== null
       ? liveFileVersion.needsCheck
       : props.handed !== undefined

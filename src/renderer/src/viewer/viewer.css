@@ -85,8 +85,13 @@
       outline-offset: 0;
     }
   }
-  @container viewer (width < 710px) {
+  @container viewer (width < 620px) {
     .viewer-keep > span {
+      @apply sr-only;
+    }
+  }
+  @container viewer (width < 710px) {
+    .viewer-header--check .viewer-keep > span {
       @apply sr-only;
     }
   }
@@ -133,8 +138,13 @@
   .viewer-meta {
     @apply shrink-0 px-1 text-small leading-5 whitespace-nowrap text-ink-meta;
   }
-  @container viewer (width < 650px) {
+  @container viewer (width < 560px) {
     .viewer-meta {
+      @apply sr-only;
+    }
+  }
+  @container viewer (width < 650px) {
+    .viewer-header--check .viewer-meta {
       @apply sr-only;
     }
   }
@@ -158,7 +168,7 @@
    * the zoom percentage, Tags, Keep's label, the page count, the dividers. The name truncates
    * and never goes; the arrows, zoom, Select area, Open externally and ⋯ always stay.
    */
-  @container viewer (width < 790px) {
+  @container viewer (width < 700px) {
     .viewer-header {
       @apply gap-px;
     }
@@ -173,25 +183,60 @@
       min-width: 0;
     }
   }
+  @container viewer (width < 790px) {
+    .viewer-header--check {
+      @apply gap-px;
+    }
+    .viewer-header--check .viewer-divider {
+      @apply mx-0.5;
+    }
+    .viewer-header--check .viewer-keep {
+      @apply mx-0.5 px-1.5;
+    }
+    .viewer-header--check .viewer-zoom-level {
+      @apply sr-only;
+      min-width: 0;
+    }
+  }
   /* Fifth, after the page count and before the dividers: then it is in the ⋯ menu too. */
-  @container viewer (width < 680px) {
+  @container viewer (width < 590px) {
     .viewer-annotations-toggle {
       @apply hidden;
     }
   }
-  @container viewer (width < 690px) {
+  @container viewer (width < 680px) {
+    .viewer-header--check .viewer-annotations-toggle {
+      @apply hidden;
+    }
+  }
+  @container viewer (width < 600px) {
     .viewer-page-count {
       @apply sr-only;
     }
   }
-  @container viewer (width < 670px) {
+  @container viewer (width < 690px) {
+    .viewer-header--check .viewer-page-count {
+      @apply sr-only;
+    }
+  }
+  @container viewer (width < 580px) {
     .viewer-divider {
       @apply hidden;
     }
   }
-  /* Once the Tags leave the bar (below 630px), the name's room no longer keeps theirs. */
+  @container viewer (width < 670px) {
+    .viewer-header--check .viewer-divider {
+      @apply hidden;
+    }
+  }
+  /* Once the Tags leave the bar (below 630px, or 720px with Check), the name's room no longer keeps theirs. */
   @container viewer (width < 630px) {
     .viewer-name-area {
+      @apply min-w-18;
+    }
+  }
+  @container viewer (width < 720px) {
+    .viewer-header--check .viewer-name-area {
       @apply min-w-18;
     }
   }
@@ -1104,7 +1149,7 @@
  * The row's `display` comes from a utility class, so this rule is in the utilities layer too.
  */
 @layer utilities {
-  @container viewer (width < 720px) {
+  @container viewer (width < 630px) {
     .viewer-header .viewer-tags {
       width: 0;
       min-width: 0;
@@ -1112,6 +1157,17 @@
       overflow: visible;
     }
     .viewer-header .viewer-tags > :not([popover]) {
+      @apply hidden;
+    }
+  }
+  @container viewer (width < 720px) {
+    .viewer-header--check .viewer-tags {
+      width: 0;
+      min-width: 0;
+      gap: 0;
+      overflow: visible;
+    }
+    .viewer-header--check .viewer-tags > :not([popover]) {
       @apply hidden;
     }
   }
