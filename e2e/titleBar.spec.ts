@@ -225,7 +225,7 @@ test("no title row of the system's: the traffic lights sit in the sidebar's head
 
   // The Library opens as a tab in the same band (#119): past the tabs the band still drags,
   // and the Library's tab and its ✕ don't.
-  await slideAndClick(window, window.getByTestId("open-library"));
+  await slideAndClick(window, window.getByTestId("sidebar-all"));
   const libraryTab = window.getByTestId("library-tab");
   await expect(libraryTab).toHaveAttribute("aria-selected", "true");
   const plusNow = await boxOf(newTab);

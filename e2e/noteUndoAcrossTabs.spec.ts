@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { translate } from "../src/shared/i18n";
+import { openFromAll } from "./all";
 import {
   askToChange,
   createDataFolder,
@@ -647,7 +648,7 @@ test("a tall Note with an Answer and a table above: back in its tab, the line le
       { note: "Intro" },
       ...lines.map((note) => ({ note })),
     ]);
-    await window.getByTestId("mind-list-item").filter({ hasText: "Tall" }).click();
+    await openFromAll(window, "Tall", false);
     const editor = shownEditor(window);
     await expect(editor.getByTestId("answer")).toContainText("Spring tides");
     const intro = paragraphs(editor).filter({ hasText: "Intro" });

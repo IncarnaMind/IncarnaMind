@@ -10,6 +10,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { expectDocumentTagging } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
@@ -45,9 +46,6 @@ async function unreachable(name: string, says = "was unreachable"): Promise<stri
   return path;
 }
 
-const item = (window: Page, name: string) =>
-  window.getByTestId("document-list-item").filter({ hasText: name });
-
 test("Documents that couldn't reach the model: one line with Retry, Retry in ⌘K, and tagged again once back online", async () => {
   const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await setWindowSize(app, window, 1280, 800);
@@ -65,7 +63,7 @@ test("Documents that couldn't reach the model: one line with Retry, Retry in ⌘
 
   await addDocuments(window, [await unreachable("Invoice 51")]);
   await makeTagOnDocument(window, "Invoice 51");
-  await expect(item(window, "Invoice 51")).toHaveAttribute("data-tagging", "failed");
+  await expectDocumentTagging(window, "Invoice 51", "failed");
   const failed = footer.getByTestId("tagging-failed");
   await expect(failed.getByTestId("status-label")).toHaveText("1 Document couldn’t be tagged");
   await expect(failed).toHaveAttribute(
@@ -73,21 +71,21 @@ test("Documents that couldn't reach the model: one line with Retry, Retry in ⌘
     "Can’t reach the AI model. Tagging resumes when you’re online.",
   );
   await failed.getByTestId("tagging-failed-retry").click();
-  await expect(item(window, "Invoice 51")).toHaveAttribute("data-tagging", "tagged");
+  await expectDocumentTagging(window, "Invoice 51", "tagged");
   await expect(failed).toHaveCount(0);
 
   await window.getByTestId("add-documents-input").setInputFiles([await unreachable("Invoice 52")]);
-  await expect(item(window, "Invoice 52")).toHaveAttribute("data-tagging", "failed");
+  await expectDocumentTagging(window, "Invoice 52", "failed");
   await runFromPalette(window, "Retry Tagging");
-  await expect(item(window, "Invoice 52")).toHaveAttribute("data-tagging", "tagged");
+  await expectDocumentTagging(window, "Invoice 52", "tagged");
   await expect(failed).toHaveCount(0);
 
   await window.getByTestId("add-documents-input").setInputFiles([await unreachable("Invoice 53")]);
-  await expect(item(window, "Invoice 53")).toHaveAttribute("data-tagging", "failed");
+  await expectDocumentTagging(window, "Invoice 53", "failed");
   await setLanguage(window, "zh-CN");
   await expect(failed.getByTestId("status-label")).toHaveText("1 个文档未能打标签");
   await window.evaluate(() => globalThis.dispatchEvent(new Event("online")));
-  await expect(item(window, "Invoice 53")).toHaveAttribute("data-tagging", "tagged");
+  await expectDocumentTagging(window, "Invoice 53", "tagged");
   await expect(failed).toHaveCount(0);
   await app.close();
 });
@@ -114,8 +112,8 @@ test("A rate limit pauses Tagging: one line says when it resumes, and Retry goes
   await addDocuments(window, [limited, plain]);
   await makeTagOnDocument(window, "Invoice 61");
   const paused = footer.getByTestId("tagging-rate-limited");
-  await expect(item(window, "Invoice 61")).toHaveAttribute("data-tagging", "waiting-for-provider");
-  await expect(item(window, "Invoice 62")).toHaveAttribute("data-tagging", "waiting-for-provider");
+  await expectDocumentTagging(window, "Invoice 61", "waiting-for-provider");
+  await expectDocumentTagging(window, "Invoice 62", "waiting-for-provider");
   const resumes = await window.evaluate(async () => {
     const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
     const documents = await core.listDocuments();
@@ -134,8 +132,8 @@ test("A rate limit pauses Tagging: one line says when it resumes, and Retry goes
   );
 
   await paused.getByTestId("tagging-rate-limited-retry").click();
-  await expect(item(window, "Invoice 61")).toHaveAttribute("data-tagging", "tagged");
-  await expect(item(window, "Invoice 62")).toHaveAttribute("data-tagging", "tagged");
+  await expectDocumentTagging(window, "Invoice 61", "tagged");
+  await expectDocumentTagging(window, "Invoice 62", "tagged");
   await expect(paused).toHaveCount(0);
   await app.close();
 });
@@ -167,7 +165,7 @@ test("A refused key stops Tagging after one request: one line says so, Check the
   await makeTagOnDocument(window, "Invoice 81");
   const refused = footer.getByTestId("tagging-key-refused");
   for (const name of ["Invoice 81", "Invoice 82", "Invoice 83", "Invoice 84"]) {
-    await expect(item(window, name)).toHaveAttribute("data-tagging", "waiting-for-provider");
+    await expectDocumentTagging(window, name, "waiting-for-provider");
   }
   await expect(refused.getByTestId("status-label")).toHaveText("The key was refused");
   await expect(refused.getByTestId("tagging-key-refused-check")).toHaveText("Check the key");
@@ -211,7 +209,7 @@ test("A refused key stops Tagging after one request: one line says so, Check the
   await expect(page.getByTestId("provider-key-refused")).toHaveCount(0);
   await closeSettings(window);
   for (const name of ["Invoice 81", "Invoice 82", "Invoice 83", "Invoice 84"]) {
-    await expect(item(window, name)).toHaveAttribute("data-tagging", "tagged");
+    await expectDocumentTagging(window, name, "tagged");
   }
   await expect(refused).toHaveCount(0);
   await app.close();
@@ -242,7 +240,7 @@ test("With Organize sorting new Documents, a failure for a Document the tagger h
   const held = await unreachable("Invoice 71", "stays unreachable");
   await addDocuments(window, [held]);
   await makeTagOnDocument(window, "Invoice 71");
-  await expect(item(window, "Invoice 71")).toHaveAttribute("data-tagging", "failed");
+  await expectDocumentTagging(window, "Invoice 71", "failed");
 
   // Organize now sorts new Documents by itself, with the same model.
   await window.evaluate(async (providerId) => {
@@ -260,7 +258,7 @@ test("With Organize sorting new Documents, a failure for a Document the tagger h
   // A Document added now is Organize's: it fails there, and says so in Organize's row alone.
   const own = await unreachable("Invoice 72", "stays unreachable");
   await window.getByTestId("add-documents-input").setInputFiles([own]);
-  await expect(item(window, "Invoice 72")).toHaveAttribute("data-tagging", "failed");
+  await expectDocumentTagging(window, "Invoice 72", "failed");
   await expect(failed.getByTestId("status-label")).toHaveText("1 Document couldn’t be tagged");
   await footer.getByTestId("status-more").click();
   await expect(

@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { writeLockedPdf } from "../tests/helpers/lockedPdf";
+import { documentsInAll, expectDocumentStatus, openAll } from "./all";
 import {
   acceptPlainTextKeys,
   askInAssistant,
@@ -47,7 +48,8 @@ test("a locked PDF is unlocked in place: a wrong password says so, the right one
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await window.getByTestId("add-documents-input").setInputFiles([path]);
-  const item = window.getByTestId("document-list-item");
+  await openAll(window);
+  const item = documentsInAll(window);
   await expect(item).toHaveAttribute("data-status", "failed");
 
   // Its menu offers Unlock… instead of Retry, which would fail again.
@@ -106,10 +108,11 @@ test("a locked PDF is unlocked in place: a wrong password says so, the right one
   await expect(window.getByTestId("viewer").locator(".textLayer").first()).toContainText(
     "Harbour accounts 2025",
   );
-  await expect(item).toHaveAttribute("data-status", "ready");
+  await expectDocumentStatus(window, "Harbour accounts");
 
   // Forget password, from its menu: the viewer asks again next time.
   await setLanguage(window, "en");
+  await openAll(window);
   await openDocumentMenu(item);
   await window.getByRole("menuitem", { name: "Forget password" }).click();
   await expect
@@ -137,7 +140,7 @@ test("beside an Answer, a locked PDF says so and offers Unlock…, which opens i
   await dismissChatSetup(window);
   await connectLocalChatModel(window);
   await window.getByTestId("add-documents-input").setInputFiles([path]);
-  await expect(window.getByTestId("document-list-item")).toHaveAttribute("data-status", "failed");
+  await expectDocumentStatus(window, undefined, "failed");
   await newMind(window);
 
   const answer = await askInAssistant(window, "When does the harbour office open?");

@@ -19,7 +19,6 @@ import { DropOverlay, useFileDrop, useWindowDrop } from "./components/FileDrop";
 import { FileWriteDialog } from "./components/FileWriteDialog";
 import { HistoryView } from "./components/history/HistoryView";
 import { InfoPanel } from "./components/InfoPanel";
-import { DocumentMoveTo } from "./components/library/DocumentMoveTo";
 import { MindStyleHost } from "./components/MindStyle";
 import { PanelBoundary } from "./components/PanelBoundary";
 import { Peek } from "./components/Peek";
@@ -31,8 +30,8 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { SharedScreenPicker } from "./components/SharedScreenPicker";
 import { Sidebar } from "./components/Sidebar";
 import { SidebarControlContext } from "./components/SidebarToggle";
-import { SortMenu } from "./components/SortMenu";
 import { TagsDialog } from "./components/TagsDialog";
+import { useUndoEscape } from "./components/UndoLine";
 import { WordImportDialog } from "./components/WordImportDialog";
 import { WorkbookSheetDialog } from "./components/WorkbookSheetDialog";
 import { files } from "./core";
@@ -260,6 +259,7 @@ export function Workspace() {
   useMeetingHelpInWindow();
   useEditMenu();
   useEscapeToDismiss();
+  useUndoEscape();
   useRememberSidebarWidth(sidebarWidth);
   const workbench = useRef<HTMLDivElement>(null);
   const beforeSlide = useSidebarSlide(workbench);
@@ -279,9 +279,10 @@ export function Workspace() {
       hidden: sidebar.hidden,
       peeking: peek.peeking,
       toggle: sidebar.toggle,
+      show: () => sidebar.setHidden(false),
       takeRefocus: sidebar.takeRefocus,
     }),
-    [sidebar.hidden, peek.peeking, sidebar.toggle, sidebar.takeRefocus],
+    [sidebar.hidden, peek.peeking, sidebar.toggle, sidebar.setHidden, sidebar.takeRefocus],
   );
   useHandle(sidebarHandle, control);
 
@@ -365,8 +366,6 @@ export function Workspace() {
           <HistoryView />
           <TagsDialog />
           <RequestedDialogs />
-          <SortMenu />
-          <DocumentMoveTo />
           <InfoPanel />
           <Peek />
           <PictureViewer />

@@ -5,6 +5,7 @@ import type { Editor } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
 import { footnotesOf, paragraphsOf, part, unzip } from "../tests/helpers/docx";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openFirstNote } from "./all";
 import {
   addDocuments,
   addToNote,
@@ -257,7 +258,7 @@ test("footnotes by keyboard, the / menu, the selection menu and ^[…], edited i
 
   // After a restart the footnotes are there, in the same order, with their texts.
   const again = await launchApp(dataDir);
-  await again.window.getByTestId("mind-list-item").click();
+  await openFirstNote(again.window);
   await expect(again.window.getByTestId("mind-editor").getByTestId("footnote-marker")).toHaveText([
     "1",
     "2",

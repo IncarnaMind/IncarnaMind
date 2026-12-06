@@ -1,6 +1,8 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
+import type { CoreBridge } from "../src/core/api";
+import { documentInAll, expectDocumentCount, expectDocumentStatus, openAll } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -101,16 +103,14 @@ for (const language of ["en", "zh-CN"] as const) {
       );
 
       // The .vtt reaches ready, and the TXT beside it still imports as it did.
-      const rows = window.getByTestId("document-list-item");
-      const row = rows.filter({ hasText: "Meeting transcript" });
+      await openAll(window);
+      const row = documentInAll(window, "Meeting transcript");
       await expect(row).toHaveCount(1);
       await expect(row).toHaveAttribute("data-status", "ready", { timeout: 60_000 });
-      await expect(rows.filter({ hasText: "Notes" })).toHaveAttribute("data-status", "ready", {
-        timeout: 60_000,
-      });
+      await expectDocumentStatus(window, "Notes", "ready", { timeout: 60_000 });
 
       // Its cues are its text, with their times and the transcript's own speaker.
-      await row.getByTestId("open-document").click();
+      await row.getByTestId("all-open").click();
       const viewer = window.getByTestId("viewer-transcript");
       await expect(viewer).toBeVisible();
       const lines = viewer.getByTestId("transcript-line");
@@ -125,7 +125,11 @@ for (const language of ["en", "zh-CN"] as const) {
       await newMindAndType(window, "The tide is high at noon.");
       const editor = frontMind(window).getByTestId("mind-editor");
       await expect(editor).toContainText("The tide is high at noon.");
-      const before = await rows.count();
+      const before = await window.evaluate(
+        async () =>
+          (await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments())
+            .length,
+      );
       await cancelNext();
       await window.getByTestId("plus-menu").click();
       await window.getByTestId("plus-add-documents").click();
@@ -134,7 +138,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.getByTestId("plus-menu").click();
       await expect(window.getByTestId("plus-add-documents")).toBeEnabled();
       await window.keyboard.press("Escape");
-      await expect(rows).toHaveCount(before);
+      await expectDocumentCount(window, before);
       await expect(editor).toContainText("The tide is high at noon.");
     } finally {
       await app.close();

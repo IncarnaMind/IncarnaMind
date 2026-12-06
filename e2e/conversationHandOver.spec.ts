@@ -4,6 +4,7 @@ import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { WorkbookBuilder } from "../tests/helpers/financeWorkbooks";
 import { plainDeck } from "../tests/helpers/pptx";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   createDataFolder,
@@ -17,7 +18,6 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   writeNote,
 } from "./app";
 
@@ -147,14 +147,7 @@ for (const language of ["en", "zh-CN"] as const) {
         words.lines.map((text) => ({ text })),
         { folderId },
       );
-      const folderRow = sidebarFolder(window, words.folder).getByTestId("folder-row");
-      if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-        await pointAndClick(window, folderRow);
-      }
-      await pointAndClick(
-        window,
-        window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-      );
+      await openFromAllByKey(window, `mind:${mindId}`);
       await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 
       // Prepare deck (v1 then v2 on the same filename to verify deduplication!) and large workbook.
@@ -336,14 +329,7 @@ test("short, 60-character, and Chinese file names keep one single-row card shape
       [{ text: "The north quay holds 42 boats." }],
       { folderId },
     );
-    const folderRow = sidebarFolder(window, "Harbour").getByTestId("folder-row");
-    if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-      await pointAndClick(window, folderRow);
-    }
-    await pointAndClick(
-      window,
-      window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-    );
+    await openFromAllByKey(window, `mind:${mindId}`);
     await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 
     const shortDeck = join(sources, `${shortName}.pptx`);

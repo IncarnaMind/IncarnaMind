@@ -30,7 +30,6 @@ import type {
   NoteUnseenTurn,
 } from "../../core/api";
 import { NODE_CHARACTER, proposalRequestOf } from "../../shared/proposals";
-import { runnerName } from "./askedAgent";
 import {
   askFirstAgent,
   noteAgentsNow,
@@ -41,6 +40,7 @@ import {
 } from "./askYourAi";
 import type { ChangedMind } from "./changedMinds";
 import { clientId } from "./clientId";
+import { pairingRunnerName as nameIn, turnAgentName } from "./components/noteAsk/turnAgent";
 import { core } from "./core";
 import { mindIdOf, onMindEditorOpen, openMindEditors } from "./editor/openEditors";
 import { drawApplying } from "./editor/proposalReview";
@@ -459,9 +459,6 @@ export function backgroundAgentNow(mindId: string): AgentPairing | null {
   }
   return agents[0] ?? null;
 }
-
-/** What a Note's conversation calls the agent that runs it: Codex on a connection still named as listed. */
-const nameIn = (pairing: AgentPairing) => runnerName({ agent: pairing, background: true });
 
 /** The name of the agent the Note's input runs on, or "" when none can run here. */
 export function useNoteAgentName(mindId: string): string {
@@ -1335,7 +1332,7 @@ export function askFromStoredTurn(
     mindId: turn.mindId,
     turnId: turn.id,
     pairingId: turn.pairingId ?? fallbackPairingId,
-    agent: turn.agent ?? fallbackAgent,
+    agent: turnAgentName(turn, fallbackAgent),
     ...(turn.client && { client: turn.client }),
     state: "failed",
     doing: null,

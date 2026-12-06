@@ -80,7 +80,6 @@ import { pictureCommands } from "./pictures";
 import { proposalCommands } from "./proposals";
 import { researchCommands } from "./research";
 import { reviewCommands } from "./review";
-import { sortCommands } from "./sort";
 import "./objectMenus";
 import { annotationCommands } from "./annotations";
 import { deckCommands } from "./decks";
@@ -157,14 +156,6 @@ const appCommands: readonly Command[] = [
     run: () => useAppStore.getState().openHome(),
   },
   {
-    id: "artifacts.open",
-    label: "artifacts.open.command",
-    keywords: ["artifacts.open.keywords"],
-    group: "open",
-    reversible: true,
-    run: () => useAppStore.getState().openArtifacts(),
-  },
-  {
     id: "word.import",
     // It waits for the User's choice in a file picker.
     assistant: false,
@@ -216,7 +207,6 @@ const appCommands: readonly Command[] = [
   ...annotationCommands,
   ...feedbackCommands,
   ...exampleCommands,
-  ...sortCommands,
   ...fileCommands,
   ...evidenceCommands,
   ...mindSourceCommands,

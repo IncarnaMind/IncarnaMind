@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { expectNoteCount } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -30,7 +31,6 @@ for (const language of ["en", "zh-CN"] as const) {
     await dismissChatSetup(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, 1440, 900);
-    const minds = window.getByTestId("mind-list-item");
 
     // The + menu.
     await pointAndClick(window, window.getByTestId("plus-menu"));
@@ -39,7 +39,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
     // ⌘T makes a Mind, and the tab strip's + shows it in its tooltip.
     await window.keyboard.press("ControlOrMeta+t");
-    await expect(minds).toHaveCount(1);
+    await expectNoteCount(window, 1);
     await expect(window.getByTestId("new-tab")).toHaveAttribute("title", /(⌘T|Ctrl\+T)/);
 
     // ⌘K lists New note with ⌘T.
@@ -53,7 +53,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
     // ⌘N still makes a Mind.
     await window.keyboard.press("ControlOrMeta+n");
-    await expect(minds).toHaveCount(2);
+    await expectNoteCount(window, 2);
     await app.close();
   });
 }

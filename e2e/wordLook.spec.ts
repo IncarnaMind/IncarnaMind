@@ -3,6 +3,7 @@ import { expect, type Locator, test } from "@playwright/test";
 import { longContract } from "../tests/helpers/longContract";
 import { paragraph, run, wordFile } from "../tests/helpers/word";
 import { contractFile, resumeFile } from "../tests/helpers/wordLookFiles";
+import { documentInAll, openAll } from "./all";
 import {
   askToChange,
   chooseLook,
@@ -107,6 +108,7 @@ test("a contract imported from Word shows the file's look, and Look › Plain Mi
   }
 
   await setLanguage(window, "zh-CN");
+  await window.getByTestId("mind-tab").first().click();
   const chinese = await openPageMenu(window);
   await expect(chinese).toContainText("外观");
   await expect(chinese.getByTestId("look-word")).toHaveText("Word 文件原样");
@@ -157,8 +159,9 @@ test("a font this computer lacks is drawn with the nearest of its kind, and the 
   await window.keyboard.press("Escape");
   await expect(menu).toBeHidden();
 
-  const row = window.getByTestId("document-list-item").filter({ hasText: "Board memo" });
-  await row.getByTestId("open-document").focus();
+  await openAll(window);
+  const row = documentInAll(window, "Board memo");
+  await row.getByTestId("all-open").focus();
   await window.keyboard.press("ControlOrMeta+i");
   const panel = window.getByTestId("info-panel");
   await expect(panel.getByTestId("info-fonts")).toContainText(
@@ -169,6 +172,7 @@ test("a font this computer lacks is drawn with the nearest of its kind, and the 
   await expect(panel).toBeHidden();
 
   await setLanguage(window, "zh-CN");
+  await window.getByTestId("mind-tab").first().click();
   const chinese = await openPageMenu(window);
   await expect(chinese.getByTestId("look-fonts")).toContainText(
     "1 种字体未安装，已用最接近的字体显示",
@@ -182,7 +186,8 @@ test("a font this computer lacks is drawn with the nearest of its kind, and the 
     await window.screenshot({ path: join(SCREENSHOTS, "word-look-fonts-menu-zh.png") });
   }
   await window.keyboard.press("Escape");
-  await row.getByTestId("open-document").focus();
+  await openAll(window);
+  await row.getByTestId("all-open").focus();
   await window.keyboard.press("ControlOrMeta+i");
   await expect(panel.getByTestId("info-fonts")).toContainText("字体");
   await app.close();

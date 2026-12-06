@@ -1,8 +1,9 @@
-import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
+import { chmod, mkdir, realpath, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   catchCopies,
@@ -18,7 +19,6 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   slideSelect,
   urlsOpened,
   writeNote,
@@ -116,14 +116,7 @@ async function connected(window: Page): Promise<{ folderId: string; pairingId: s
 }
 
 async function open(window: Page, mindId: string) {
-  const folderRow = sidebarFolder(window, "Kestrel Bay").getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-    await pointAndClick(window, folderRow);
-  }
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
+  await openFromAllByKey(window, `mind:${mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
 
@@ -230,6 +223,8 @@ test("a request at a Note's foot changes the selected words at once, says what i
 
     // A failure says why in one line, with what to do; the words wait in the input.
     await nextRun("signed-out");
+    const signedOutAt = new Date(Date.now() + 2000);
+    await utimes(join(bin, "claude"), signedOutAt, signedOutAt);
     await send("Make it shorter");
     await expect(problem).toHaveText("Claude Code isn’t signed in on this computer. · Sign in");
     await expect(input).toHaveValue("Make it shorter");
@@ -247,7 +242,7 @@ test("a request at a Note's foot changes the selected words at once, says what i
     await expect(toggle).toHaveAttribute("aria-label", "Show conversation");
     await pointAndClick(window, words);
     const conversation = box.getByTestId("note-ask-panel");
-    await expect(conversation.getByTestId("note-column-turn")).toHaveCount(3);
+    await expect(conversation.getByTestId("note-column-turn")).toHaveCount(4);
     await expect(conversation.getByTestId("note-column-turn").last()).toContainText(
       "It counts the ship calls the harbour handled in 2025.",
     );
@@ -497,12 +492,20 @@ test("with only built-in examples, the sidebar count is 0 and the AI receives ex
         const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
         return (await bridge.createMind({})).id;
       });
-      await pointAndClick(
-        window,
-        window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-      );
+      await openFromAllByKey(window, `mind:${mindId}`);
       await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
-      await expect(window.getByTestId("library-row-count")).toHaveText("0");
+      await expect
+        .poll(() =>
+          window.evaluate(async () => {
+            const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            const examples = await bridge.getExamples();
+            const exampleFolder = examples?.linkedFolderId ?? null;
+            return (await bridge.listDocuments()).filter(
+              (each) => exampleFolder === null || each.linkedFolderId !== exampleFolder,
+            ).length;
+          }),
+        )
+        .toBe(0);
       const group = window.locator('[data-testid="tab-group"][data-focused]');
       await nextRun("examples-check");
       await pointAndClick(window, group.getByTestId("note-ask-input"));

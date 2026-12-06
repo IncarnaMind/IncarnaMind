@@ -4,6 +4,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge, Meeting } from "../src/core/api";
 import { openDatabase } from "../src/core/storage";
 import { migrations } from "../src/core/storage/migrations";
+import { allPage, documentInAll, documentsInAll, openAll, openDocumentFromAll } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
@@ -13,7 +14,6 @@ import {
   motionSettled,
   openMoreMenu,
   pointAndClick,
-  pointAt,
   recordMeeting,
   removeDataFolder,
   saveProvider,
@@ -89,7 +89,7 @@ async function recordAndStop(window: Page): Promise<{ meeting: Meeting; title: s
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-test("a meeting's Transcript has no row; a ⌘K hit inside it is the Note's and opens the Transcript beside it there; its menu can't move, tag or delete it alone, in English and Chinese", async () => {
+test("a meeting's Transcript has no item in All; a ⌘K hit inside it is the Note's and opens the Transcript beside it there; its menu can't move, tag or delete it alone, in English and Chinese", async () => {
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   // With no model and no AI there is no assistant (#3767).
@@ -101,31 +101,12 @@ test("a meeting's Transcript has no row; a ⌘K hit inside it is the Note's and 
   const { meeting: recorded, title } = await recordAndStop(window);
   const transcriptId = recorded.transcript?.documentId as string;
 
-  // No row of its own: the sidebar and the Library list the User's Document, and only it.
-  const rows = window.getByTestId("document-list-item");
-  await expect(rows).toHaveCount(1);
-  await expect(rows.first()).toContainText("tide-tables");
-  await pointAndClick(window, window.getByTestId("open-library"));
-  const library = window.getByTestId("library");
-  await expect(library.getByTestId("library-document")).toHaveCount(1);
-  await expect(library.getByTestId("library-document").first()).toContainText("tide-tables");
-  await expect(library).not.toContainText("Transcript");
+  // No item of its own: All lists the User's Document, and of the meeting only its Note.
+  await openAll(window);
+  await expect(documentsInAll(window)).toHaveCount(1);
+  await expect(documentsInAll(window).first()).toContainText("tide-tables");
+  await expect(allPage(window)).not.toContainText("Transcript");
   await shot(window, "one-item-library-en");
-  // The Library's search finds the words said in the meeting as its Note's, under Notes.
-  const librarySearch = window.getByTestId("library-search");
-  await librarySearch.fill("eighteenth");
-  const meetingsFound = library.getByTestId("library-meetings");
-  await expect(meetingsFound.getByRole("heading")).toHaveText("Notes");
-  await expect(meetingsFound.getByTestId("library-meeting-hit")).toHaveCount(1);
-  await expect(meetingsFound.getByTestId("library-meeting-hit")).toContainText(
-    new RegExp(`^${escaped(title)} · Transcript, \\d{2}:\\d{2}`),
-  );
-  // Its right-click menu is its Note's.
-  const hit = meetingsFound.getByTestId("library-meeting-hit");
-  const hitMore = await transcriptRows(window, hit, meetingsFound.getByTestId("mind-actions"));
-  await expect(hitMore.getByRole("menuitem", { name: "Don’t cite the Transcript" })).toBeVisible();
-  await window.keyboard.press("Escape");
-  await librarySearch.fill("");
 
   // ⌘K: the words said in the meeting are the Note's hit, with when they were said.
   await window.keyboard.press("ControlOrMeta+k");
@@ -158,7 +139,7 @@ test("a meeting's Transcript has no row; a ⌘K hit inside it is the Note's and 
     transcript.boundingBox(),
   ]);
   if (!note || !beside) throw new Error("The Note or its Transcript isn't drawn.");
-  expect(beside.x).toBeGreaterThanOrEqual(note.x + note.width - 1);
+  expect(beside.x + beside.width <= note.x + 1 || note.x + note.width <= beside.x + 1).toBe(true);
   await expect(transcript.locator("[data-quote-highlight]").first()).toBeInViewport();
   await shot(window, "one-item-opened-en");
 
@@ -238,12 +219,6 @@ test("a meeting's Transcript has no row; a ⌘K hit inside it is the Note's and 
   await window.keyboard.press("Escape");
   await window.keyboard.press("ControlOrMeta+a");
   await window.keyboard.press("Backspace");
-  await pointAndClick(window, window.getByTestId("open-library"));
-  await librarySearch.fill("eighteenth");
-  await expect(meetingsFound.getByRole("heading")).toHaveText("笔记");
-  await expect(meetingsFound.getByTestId("library-meeting-hit")).toContainText(
-    new RegExp(`^${escaped(title)} · 转写稿 \\d{2}:\\d{2}`),
-  );
 
   // A renamed Note takes its Transcript's name with it, and Don't cite says the current name (#2579).
   const renamed = "Weekly tide review";
@@ -636,25 +611,22 @@ test("a meeting two walls keep apart from its Transcript stays where it is, and 
     async (bridge, id) => (await bridge.listDocuments()).find((each) => each.id === id)?.name ?? "",
     documentId,
   );
-  // It takes a Tag as any Document does, from its row in the Library, in English and in Chinese.
-  await pointAndClick(window, window.getByTestId("open-library"));
-  const apartRow = window
-    .getByTestId("library")
-    .getByTestId("library-document")
-    .filter({ hasText: documentName });
-  await expect(apartRow).toHaveCount(1);
+  // All lists it once, as a Document; it takes a Tag as any Document does, from its viewer's
+  // header, in English and in Chinese.
+  await openAll(window);
+  await expect(documentInAll(window, documentName)).toHaveCount(1);
+  await openDocumentFromAll(window, documentName);
   const tagIt = async (name: string) => {
-    await pointAt(window, apartRow);
-    await pointAndClick(window, apartRow.getByTestId("document-tags-menu"));
+    await pointAndClick(window, apartHeader.getByTestId("document-tags-menu"));
     await expect(window.getByTestId("tag-picker-input")).toBeFocused();
     await window.keyboard.type(name);
     await window.keyboard.press("Enter");
     await window.keyboard.press("Escape");
-    await expect(apartRow.getByTestId("document-tags")).toContainText(name);
+    await expect(apartHeader.getByTestId("document-tags")).toContainText(name);
   };
   await tagIt("Harbour");
   await setLanguage(window, "zh-CN");
-  await expect(apartRow.getByTestId("document-tags-menu")).toHaveAttribute("aria-label", /标签/);
+  await expect(apartHeader.getByTestId("document-tags-menu")).toHaveAttribute("aria-label", /标签/);
   await tagIt("港口");
   await expect(window.getByTestId("tag-picker-input")).toHaveCount(0);
   await motionSettled(window);

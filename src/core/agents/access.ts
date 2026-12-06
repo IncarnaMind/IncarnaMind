@@ -61,6 +61,7 @@ import { mindName } from "../../shared/naming";
 import type { CheckRow } from "../../shared/noteHealth";
 import { summarizeNoteRead } from "../../shared/noteRead";
 import { noteWriterOf, recordNoteWriter } from "../../shared/noteWriter";
+import { plainText } from "../../shared/plainText";
 import {
   addsOnly,
   aiUseOfAccepted,
@@ -132,7 +133,6 @@ import {
   type RecordAiUseInput,
 } from "../api";
 import type { CheckRecord } from "../checkRecord";
-import { plainText } from "../conversations/search";
 import type { CitationSource } from "../documents";
 import { keywordTerms } from "../documents/keywords";
 import { MAX_NAMED_PARTIAL, notReadSummary } from "../documents/notRead";

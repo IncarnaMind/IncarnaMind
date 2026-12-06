@@ -2,15 +2,16 @@ import { basename, join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { translate } from "../src/shared/i18n";
+import { allItems, openAll, openAllItemMenu } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
   exportFromMenu,
   launchApp,
+  leaveText,
   motionSettled,
   newMind,
   pointAndClick,
-  pointAt,
   removeDataFolder,
   runFromPalette,
   setWindowSize,
@@ -90,11 +91,11 @@ test("an AI edit saves a version first; History compares it with now, Restore br
     "The tides here are strong and regular.",
   );
 
-  // The Mind's ⋯ menu in the sidebar: History.
-  const row = window.getByTestId("mind-row").first();
-  await pointAt(window, row);
-  await pointAndClick(window, row.getByTestId("mind-menu"));
-  const item = row.getByTestId("mind-actions").getByTestId("mind.history");
+  // The Note's ⋯ menu in All: History.
+  await openAll(window);
+  const item = (await openAllItemMenu(window, allItems(window).first())).getByTestId(
+    "mind.history",
+  );
   await expect(item).toHaveText("History");
   await pointAndClick(window, item);
 
@@ -133,8 +134,10 @@ test("an AI edit saves a version first; History compares it with now, Restore br
   // Restore: History closes, the Mind reads as it did, and the undo line says so.
   await pointAndClick(window, history.getByTestId("history-restore"));
   await expect(history).toBeHidden();
-  await expect(note).toHaveText("The tides here are very strong and really regular.");
   await expect(window.getByTestId("undo-message")).toContainText("Restored the version from");
+  await pointAndClick(window, window.getByTestId("mind-tab").first());
+  await expect(note).toHaveText("The tides here are very strong and really regular.");
+  await leaveText(window);
   // ⌘Z, outside the note, takes the restore back; ⇧⌘Z does it again.
   await window.keyboard.press("ControlOrMeta+z");
   await expect(note).toHaveText("The tides here are strong and regular.");
@@ -142,9 +145,11 @@ test("an AI edit saves a version first; History compares it with now, Restore br
   await expect(note).toHaveText("The tides here are very strong and really regular.");
 
   // Each restore kept the Mind as it was in History first.
-  await pointAt(window, row);
-  await pointAndClick(window, row.getByTestId("mind-menu"));
-  await pointAndClick(window, row.getByTestId("mind-actions").getByTestId("mind.history"));
+  await openAll(window);
+  await pointAndClick(
+    window,
+    (await openAllItemMenu(window, allItems(window).first())).getByTestId("mind.history"),
+  );
   await expect(history).toBeVisible();
   await pointAndClick(window, picker);
   await expect(options.filter({ hasText: "before restoring a version" })).toHaveCount(3);

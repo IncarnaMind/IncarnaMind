@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { buildPdf } from "../tests/helpers/pdf";
+import { documentInAll, openAll } from "./all";
 import {
   addDocuments,
   askInAssistant,
@@ -147,14 +148,11 @@ test("a Document in a tab behind the Mind, in the Mind's own group, moves to the
   await setWindowSize(app, window, 1440, 800);
   const chip = await askAboutTides(window);
 
-  // Open in a new tab, from the sidebar's menu, puts Tides in the Mind's group; then the Mind is shown again.
-  await pointAndClick(
-    window,
-    window.getByTestId("document-list-item").getByTestId("open-document"),
-    {
-      button: "right",
-    },
-  );
+  // Open in a new tab, from its menu in All, puts Tides in the Mind's group; then the Mind is shown again.
+  await openAll(window);
+  await pointAndClick(window, documentInAll(window, "Tides").getByTestId("all-open"), {
+    button: "right",
+  });
   const menu = window.getByTestId("document-file-actions");
   await expect(menu).toBeVisible();
   await pointAndClick(window, menu.getByTestId("document.openTab"));

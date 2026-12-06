@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { allItem, allItems, fromAllItemMenu, openAll, openFromAll } from "./all";
 import {
   coreOf,
   createDataFolder,
@@ -24,16 +25,15 @@ test.afterEach(async () => {
 
 const LANGUAGES = ["en", "zh-CN"] as const;
 
-const mindRow = (window: Page, title: string): Locator =>
-  window.getByTestId("mind-row").filter({
-    has: window.getByTestId("mind-list-item").filter({ hasText: title }),
-  });
+const mindRow = (window: Page, title: string): Locator => allItem(window, title);
 
 const mindItem = (window: Page, title: string): Locator =>
-  mindRow(window, title).getByTestId("mind-list-item");
+  mindRow(window, title).getByTestId("all-open");
 
-const rowTitles = (window: Page) =>
-  window.getByTestId("mind-row").getByTestId("row-text").allTextContents();
+const rowTitles = async (window: Page) => {
+  await openAll(window);
+  return allItems(window).getByTestId("all-open").allTextContents();
+};
 
 const mindsNamed = (window: Page, ...titles: string[]) =>
   window.evaluate(async (names) => {
@@ -97,9 +97,7 @@ for (const language of LANGUAGES) {
 
     const deleteFromMenu = async (title: string) => {
       const row = mindRow(window, title);
-      await row.hover();
-      await pointAndClick(window, row.getByTestId("mind-menu"));
-      await pointAndClick(window, row.getByTestId("mind-actions").getByTestId("mind.delete"));
+      await fromAllItemMenu(window, row, "mind.delete");
       await expect(row).toHaveCount(0);
     };
 
@@ -122,19 +120,17 @@ for (const language of LANGUAGES) {
   });
 }
 
-test("after Delete of the only Mind in the tree, the focus is on the row above it, and Undo brings the Mind back", async () => {
+test("after Delete of the only item in All, the focus is on All's filter, and Undo brings the Mind back", async () => {
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 900);
   await mindsNamed(window, "Solo");
+  await openAll(window);
 
   const row = mindRow(window, "Solo");
-  await row.hover();
-  await pointAndClick(window, row.getByTestId("mind-menu"));
-  await pointAndClick(window, row.getByTestId("mind-actions").getByTestId("mind.delete"));
+  await fromAllItemMenu(window, row, "mind.delete");
   await expect(row).toHaveCount(0);
-  // Made by AI stands between the Library and the tree (#4089), so it is the row above.
-  const above = window.getByTestId("sidebar-artifacts");
+  const above = window.locator('[data-testid="all-filter"][aria-selected="true"]');
   await expect(above).toBeFocused();
 
   await window.keyboard.press("ControlOrMeta+z");
@@ -152,7 +148,7 @@ test("after Delete from a Mind's menu opened with the keyboard, the focus is on 
 
   await mindItem(window, "Bravo").focus();
   await window.keyboard.press("Shift+F10");
-  const menu = window.getByTestId("mind-actions").filter({ visible: true });
+  const menu = window.locator('[role="menu"][data-testid$="-actions"]:visible');
   await expect(menu).toBeVisible();
   await menu.getByTestId("mind.delete").focus();
   await window.keyboard.press("Enter");
@@ -170,7 +166,7 @@ for (const language of LANGUAGES) {
     await setWindowSize(app, window, 1440, 900);
     await setLanguage(window, language);
     await mindWrittenBefore(window, "Harbour log", [{ note: "The harbour log for the week." }]);
-    await pointAndClick(window, mindItem(window, "Harbour log"));
+    await openFromAll(window, "Harbour log");
     const assistant = window.getByTestId("assistant");
 
     for (const place of ["bottom", "float", "left", "right"] as const) {
@@ -188,7 +184,7 @@ test("after Move assistant chosen with the keyboard, the focus is on the assista
   await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
   await setWindowSize(app, window, 1440, 900);
   await mindWrittenBefore(window, "Harbour log", [{ note: "The harbour log for the week." }]);
-  await pointAndClick(window, mindItem(window, "Harbour log"));
+  await openFromAll(window, "Harbour log");
 
   await window.getByTestId("assistant-more").focus();
   await window.keyboard.press("Enter");

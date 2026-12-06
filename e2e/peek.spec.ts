@@ -4,6 +4,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { FakeScanScript } from "../src/core/documents/scan/fake";
 import { type MessageKey, translate } from "../src/shared/i18n";
 import { buildPdf } from "../tests/helpers/pdf";
+import { expectDocumentFileStatus, openAll, showAllAs } from "./all";
 import {
   coreOf,
   createDataFolder,
@@ -24,8 +25,8 @@ import {
 } from "./app";
 
 /*
- * Peek (docs/agents/interaction.md, rules 0 and 3): Space on a Document's row,
- * in the sidebar or the Library, shows a quick look beside the list, without
+ * Peek (docs/agents/interaction.md, rules 0 and 3): Space on a Document's item
+ * in All shows a quick look beside the list, without
  * opening the viewer. ↑ and ↓ move it to the next or previous Document, Space or
  * Esc put it away, and Enter opens the Document in the viewer. Its name and
  * facts show at once and its first page follows. Driven by the keyboard, as
@@ -142,54 +143,30 @@ async function writeTexts(names: string[]): Promise<string[]> {
   return paths;
 }
 
-/** Where Documents are listed in rows that take Space: how to find a row, its button, and the names in order. */
-interface Place {
-  name: "sidebar" | "library";
-  show(window: Page): Promise<void>;
-  row(window: Page, name: string): Locator;
-  main(row: Locator): Locator;
-  /** What says the row is selected: its tree item in the sidebar, the row itself in the Library. */
-  selects(row: Locator): Locator;
-  names(window: Page): Promise<string[]>;
-}
-
-const sidebar: Place = {
-  name: "sidebar",
-  async show(window) {
-    const more = window.getByTestId("show-more-documents");
-    if (await more.count()) await more.click();
+/** All, in its list, where Documents are rows that take Space: a row, its button, and the names in order. */
+const all = {
+  name: "All",
+  async show(window: Page) {
+    await openAll(window);
+    await showAllAs(window, "list");
   },
-  row: (window, name) =>
+  row: (window: Page, name: string) =>
     window
-      .getByTestId("sidebar")
-      .getByTestId("document-list-item")
-      .filter({ has: window.getByTestId("row-text").getByText(name, { exact: true }) }),
-  main: (row) => row.getByTestId("open-document"),
-  selects: (row) => row.getByTestId("open-document"),
-  names: (window) =>
+      .getByTestId("all-row")
+      .filter({ has: window.getByTestId("all-open").getByText(name, { exact: true }) }),
+  main: (row: Locator) => row.getByTestId("all-open"),
+  names: (window: Page) =>
     window
-      .getByTestId("sidebar")
-      .getByTestId("document-list-item")
-      .getByTestId("row-text")
+      .locator('[data-testid="all-row"][data-item^="document:"] [data-testid="all-open"]')
       .allTextContents(),
 };
 
-const library: Place = {
-  name: "library",
-  show: (window) => window.getByTestId("open-library").click(),
-  row: (window, name) =>
-    window
-      .getByTestId("library")
-      .getByTestId("library-document")
-      .filter({
-        has: window.getByTestId("library-document-name").getByText(name, { exact: true }),
-      }),
-  main: (row) => row.locator("[data-row-main]"),
-  selects: (row) => row,
-  names: (window) => window.getByTestId("library-document-name").allTextContents(),
-};
-
-const PLACES = [sidebar, library];
+/** Sorts All by name, from its Filter and sort menu. */
+async function sortByName(window: Page): Promise<void> {
+  await window.getByTestId("all-filter-button").click();
+  await window.locator('[data-testid="all-sort"][data-value="name"]').click();
+  await window.keyboard.press("Escape");
+}
 
 const peekOf = (window: Page) => window.getByTestId("peek");
 
@@ -204,14 +181,13 @@ async function start(options?: LaunchOptions): Promise<RunningApp> {
 /** Adds the files, waits until they are read, and shows them in the place, in the language. */
 async function addAndShow(
   window: Page,
-  place: Place,
   paths: string[],
   language: "en" | "zh-CN" = "en",
 ): Promise<void> {
   await window.getByTestId("add-documents-input").setInputFiles(paths);
   await expectReadyDocuments(window, paths.length);
   await setLanguage(window, language);
-  await place.show(window);
+  await all.show(window);
 }
 
 /** A Mind in the window, to see that nothing replaces it. */
@@ -222,12 +198,13 @@ async function openShortlist(window: Page): Promise<void> {
 
 const mindTab = (window: Page) => window.getByTestId("tab-title").filter({ hasText: "Shortlist" });
 
-for (const place of PLACES) {
-  test(`Space in the ${place.name} peeks at a Document of every kind: its name and facts, then its first page, slide or sheet`, async () => {
+{
+  const place = all;
+  test(`Space in ${place.name} peeks at a Document of every kind: its name and facts, then its first page, slide or sheet`, async () => {
     const { paths, scans } = await writeFormats();
     const { app, window } = await start({ scans });
     try {
-      await addAndShow(window, place, paths);
+      await addAndShow(window, paths);
       const peek = peekOf(window);
       for (const format of FORMAT_LIST) {
         const main = place.main(place.row(window, format.name));
@@ -254,12 +231,13 @@ for (const place of PLACES) {
     }
   });
 
-  test(`in the ${place.name}, ↓ and ↑ step the peek through the Documents, Space and Esc put it away, Enter opens the viewer, and the Mind stays`, async () => {
+  test(`in ${place.name}, ↓ and ↑ step the peek through the Documents, Space and Esc put it away, Enter opens the viewer, and the Mind stays`, async () => {
     const paths = await writeTexts(["Alpha", "Bravo", "Charlie"]);
     const { app, window } = await start();
     try {
       await openShortlist(window);
-      await addAndShow(window, place, paths);
+      await addAndShow(window, paths);
+      await sortByName(window);
       const names = await place.names(window);
       expect(names).toHaveLength(3);
       const [first, second, third] = names.map((name) => place.row(window, name)) as [
@@ -277,8 +255,8 @@ for (const place of PLACES) {
       await window.keyboard.press("ArrowDown");
       await expect(peekName).toHaveText(names[1] as string);
       await expect(place.main(second)).toBeFocused();
-      await expect(place.selects(second)).toHaveAttribute("aria-selected", "true");
-      await expect(place.selects(first)).toHaveAttribute("aria-selected", "false");
+      await expect(place.row(window, names[1] as string)).toHaveAttribute("aria-selected", "true");
+      await expect(place.row(window, names[0] as string)).toHaveAttribute("aria-selected", "false");
       await window.keyboard.press("ArrowDown");
       await expect(peekName).toHaveText(names[2] as string);
       await window.keyboard.press("ArrowDown");
@@ -313,11 +291,11 @@ for (const place of PLACES) {
     }
   });
 
-  test(`in the ${place.name}, the peek's name and facts are on screen before its page is drawn`, async () => {
+  test(`in ${place.name}, the peek's name and facts are on screen before its page is drawn`, async () => {
     const { paths, scans } = await writeFormats();
     const { app, window } = await start({ scans });
     try {
-      await addAndShow(window, place, paths);
+      await addAndShow(window, paths);
       const tideTables = FORMAT_LIST[0] as Format;
       await place.main(place.row(window, tideTables.name)).focus();
       // Watches the page from the key press: when the name and facts first show, and when
@@ -380,8 +358,8 @@ test("a 300-page PDF is peeked at by its first pages alone, not drawn whole", as
   );
   const { app, window } = await start();
   try {
-    await addAndShow(window, sidebar, [path]);
-    await sidebar.main(sidebar.row(window, "Almanac")).focus();
+    await addAndShow(window, [path]);
+    await all.main(all.row(window, "Almanac")).focus();
     await window.keyboard.press("Space");
     const peek = peekOf(window);
     await expect(peek.getByTestId("peek-kind")).toContainText("300 pages");
@@ -397,10 +375,11 @@ test("Peek is in the row's menu with Space beside it, and the keys of the peek w
   const paths = await writeTexts(["Alpha", "Bravo"]);
   const { app, window } = await start();
   try {
-    await addAndShow(window, sidebar, paths);
-    const names = await sidebar.names(window);
-    const row = sidebar.row(window, names[0] as string);
-    await sidebar.main(row).focus();
+    await addAndShow(window, paths);
+    await sortByName(window);
+    const names = await all.names(window);
+    const row = all.row(window, names[0] as string);
+    await all.main(row).focus();
     await window.keyboard.press("Shift+F10");
     const item = row.getByTestId("document.peek");
     await expect(item).toContainText("Peek");
@@ -408,7 +387,7 @@ test("Peek is in the row's menu with Space beside it, and the keys of the peek w
     await item.click();
     const peekName = peekOf(window).getByTestId("peek-name");
     await expect(peekName).toHaveText(names[0] as string);
-    await expect(sidebar.main(row)).toBeFocused();
+    await expect(all.main(row)).toBeFocused();
     await window.keyboard.press("ArrowDown");
     await expect(peekName).toHaveText(names[1] as string);
   } finally {
@@ -429,9 +408,10 @@ test("a Document still being read shows its progress in the peek, which goes onc
   try {
     await turnOnEmbeddings(window);
     await window.getByTestId("add-documents-input").setInputFiles([path]);
-    const row = sidebar.row(window, "Scaling laws");
+    await all.show(window);
+    const row = all.row(window, "Scaling laws");
     await expect(row).toHaveAttribute("data-status", "embedding");
-    await sidebar.main(row).focus();
+    await all.main(row).focus();
     await window.keyboard.press("Space");
     const peek = peekOf(window);
     await expect(peek.getByTestId("peek-name")).toHaveText("Scaling laws");
@@ -449,9 +429,10 @@ test("a file that couldn't be read shows its kind in the peek, and says why", as
   const { app, window } = await start();
   try {
     await window.getByTestId("add-documents-input").setInputFiles([path]);
-    const row = sidebar.row(window, "Broken");
+    await all.show(window);
+    const row = all.row(window, "Broken");
     await expect(row).toHaveAttribute("data-status", "failed", { timeout: 30_000 });
-    await sidebar.main(row).focus();
+    await all.main(row).focus();
     await window.keyboard.press("Space");
     const peek = peekOf(window);
     await expect(peek.getByTestId("peek-page")).toHaveAttribute("data-state", "kind-only");
@@ -466,8 +447,8 @@ test("a large file shows its kind in the peek instead of being read whole", asyn
   await writeFile(path, `${"Spring tides come twice a month.\n".repeat(100_000)}`);
   const { app, window } = await start();
   try {
-    await addAndShow(window, sidebar, [path]);
-    await sidebar.main(sidebar.row(window, "Logbook")).focus();
+    await addAndShow(window, [path]);
+    await all.main(all.row(window, "Logbook")).focus();
     await window.keyboard.press("Space");
     const peek = peekOf(window);
     await expect(peek.getByTestId("peek-name")).toHaveText("Logbook");
@@ -479,90 +460,30 @@ test("a large file shows its kind in the peek instead of being read whole", asyn
   }
 });
 
-test("in the sidebar, ↓ passes over the Folders and Minds between two Documents", async () => {
-  const paths = await writeTexts(["Alpha", "Bravo"]);
+test("in All, ↓ passes over a Note between two Documents", async () => {
+  const paths = await writeTexts(["Alpha", "Charlie"]);
   const { app, window } = await start();
   try {
-    await openShortlist(window);
-    await addAndShow(window, sidebar, paths);
-    // Alpha is in a Folder and Bravo is not: the Folder's row and the Mind's lie between them.
-    await (await coreOf(window)).evaluate(async (bridge) => {
-      const folder = await bridge.createLibraryGroup({ name: "Ocean", description: "" });
-      const alpha = (await bridge.listDocuments()).find((each) => each.name === "Alpha");
-      if (alpha) await bridge.moveToFolder({ documentIds: [alpha.id], folderId: folder.id });
-    });
-    const ocean = window.getByTestId("library-folder").filter({ hasText: "Ocean" });
-    await ocean.getByTestId("folder-row").focus();
-    await window.keyboard.press("Enter");
-    // Alpha is listed in the Folder once the move has reached the sidebar.
-    await expect(ocean.getByTestId("document-list-item")).toHaveCount(1);
-    const alpha = sidebar.row(window, "Alpha");
-    await sidebar.main(alpha).focus();
+    await newMind(window);
+    await nameMind(window, "Bravo");
+    await addAndShow(window, paths);
+    await sortByName(window);
+    // By name, the Note Bravo lies between the Documents Alpha and Charlie.
+    await expect(window.getByTestId("all-row").getByTestId("all-open")).toHaveText([
+      "Alpha",
+      "Bravo",
+      "Charlie",
+    ]);
+    const alpha = all.row(window, "Alpha");
+    await all.main(alpha).focus();
     await window.keyboard.press("Space");
     const peekName = peekOf(window).getByTestId("peek-name");
     await expect(peekName).toHaveText("Alpha");
     await window.keyboard.press("ArrowDown");
-    await expect(peekName).toHaveText("Bravo");
-    await expect(sidebar.main(sidebar.row(window, "Bravo"))).toBeFocused();
+    await expect(peekName).toHaveText("Charlie");
+    await expect(all.main(all.row(window, "Charlie"))).toBeFocused();
     await window.keyboard.press("ArrowUp");
     await expect(peekName).toHaveText("Alpha");
-  } finally {
-    await app.close();
-  }
-});
-
-test("in the Library, ↓ steps from one Folder's section into the next, and passes over a folded section", async () => {
-  const paths = await writeTexts(["Alpha", "Bravo", "Charlie", "Delta"]);
-  const { app, window } = await start();
-  try {
-    await addAndShow(window, library, paths);
-    // Alpha and Bravo in one Folder, Charlie in another, Delta in none: three sections.
-    await (await coreOf(window)).evaluate(async (bridge) => {
-      const reef = await bridge.createLibraryGroup({ name: "Reef", description: "" });
-      const tide = await bridge.createLibraryGroup({ name: "Tide", description: "" });
-      const named = new Map((await bridge.listDocuments()).map((each) => [each.name, each.id]));
-      const move = (name: string, folderId: string) =>
-        bridge.moveToFolder({ documentIds: [named.get(name) as string], folderId });
-      await move("Alpha", reef.id);
-      await move("Bravo", reef.id);
-      await move("Charlie", tide.id);
-    });
-    const sections = window.getByTestId("library").getByTestId("library-section");
-    await expect(sections).toHaveCount(3);
-    const walk = async (names: string[]) => {
-      await library.main(library.row(window, names[0] as string)).focus();
-      await window.keyboard.press("Space");
-      const peekName = peekOf(window).getByTestId("peek-name");
-      for (const name of names) {
-        await expect(peekName).toHaveText(name);
-        await window.keyboard.press("ArrowDown");
-      }
-      await expect(peekName).toHaveText(names.at(-1) as string);
-      await window.keyboard.press("Escape");
-    };
-    // The page puts its sections in order as the moves arrive: its rows are read once they stop moving.
-    const settledNames = async () => {
-      let last = "";
-      await expect
-        .poll(async () => {
-          const now = (await library.names(window)).join("|");
-          const still = now === last;
-          last = now;
-          return still;
-        })
-        .toBe(true);
-      return library.names(window);
-    };
-    const all = await settledNames();
-    expect(all).toHaveLength(4);
-    await walk(all);
-
-    // With a section folded its Documents aren't on the page: the peek goes past it.
-    await sections.filter({ hasText: "Tide" }).getByTestId("library-section-toggle").click();
-    await expect(window.getByTestId("library-document-name")).toHaveCount(3);
-    const open = await settledNames();
-    expect(open).not.toContain("Charlie");
-    await walk(open);
   } finally {
     await app.close();
   }
@@ -572,11 +493,11 @@ test("the Folder and the Tags of a peeked Document change in the peek, by keyboa
   const [path] = await writeTexts(["Tides"]);
   const { app, window } = await start();
   try {
-    await addAndShow(window, sidebar, [path as string]);
+    await addAndShow(window, [path as string]);
     await (await coreOf(window)).evaluate((bridge) =>
       bridge.createLibraryGroup({ name: "Ocean", description: "" }),
     );
-    const main = sidebar.main(sidebar.row(window, "Tides"));
+    const main = all.main(all.row(window, "Tides"));
     await main.focus();
     await window.keyboard.press("Space");
     const peek = peekOf(window);
@@ -619,15 +540,15 @@ test("the Folder and the Tags of a peeked Document change in the peek, by keyboa
   }
 });
 
-test("Open ↵ in the peek opens the Document beside the Mind, and Ask about this scopes the next Question to it", async () => {
+test("Open ↵ in the peek opens the Document in its tab, and Ask about this scopes the next Question to it", async () => {
   const [path] = await writeTexts(["Tides"]);
   const { app, window } = await start();
   try {
     // With no model and no AI there is no assistant (#3767).
     await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
     await openShortlist(window);
-    await addAndShow(window, sidebar, [path as string]);
-    const main = sidebar.main(sidebar.row(window, "Tides"));
+    await addAndShow(window, [path as string]);
+    const main = all.main(all.row(window, "Tides"));
     await main.focus();
     await window.keyboard.press("Space");
     const peek = peekOf(window);
@@ -637,6 +558,7 @@ test("Open ↵ in the peek opens the Document beside the Mind, and Ask about thi
     await expect(window.getByTestId("viewer-title")).toHaveText("Tides");
     await expect(mindTab(window)).toBeVisible();
 
+    await all.show(window);
     await main.focus();
     await window.keyboard.press("Space");
     await peek.getByTestId("peek-ask").click();
@@ -660,15 +582,11 @@ test("a Document whose file is gone says Missing in its peek, and a press elsewh
     await linkFolderFromSidebar(app, window, folder);
     await showSourceLocations(window);
     await expectReadyDocuments(window, 2);
-    const doomed = window
-      .getByTestId("library-folders")
-      .getByTestId("document-list-item")
-      .filter({ hasText: "Deleted later" });
-    await expect(doomed).toHaveAttribute("data-status", "ready");
     await rm(join(folder, "Deleted later.txt"));
-    await expect(doomed).toHaveAttribute("data-file-status", "missing", { timeout: 15_000 });
+    await expectDocumentFileStatus(window, "Deleted later", "missing", { timeout: 15_000 });
+    await all.show(window);
 
-    await doomed.getByTestId("open-document").focus();
+    await all.main(all.row(window, "Deleted later")).focus();
     await window.keyboard.press("Space");
     const peek = peekOf(window);
     await expect(peek.getByTestId("peek-name")).toHaveText("Deleted later");
@@ -677,7 +595,7 @@ test("a Document whose file is gone says Missing in its peek, and a press elsewh
     await expect(state).toHaveText("Missing");
     await expect(state).toHaveAttribute("title", /File missing/);
 
-    await window.getByTestId("mind-editor").click();
+    await window.getByTestId("all-heading").click();
     await expect(peek).toHaveCount(0);
   } finally {
     await app.close();
@@ -689,9 +607,9 @@ test("the peek speaks Chinese: its words and a Chinese name, and Space twice lea
   await writeFile(path, "大潮每月出现两次。\n");
   const { app, window } = await start();
   try {
-    await addAndShow(window, sidebar, [path], "zh-CN");
-    for (const place of PLACES) {
-      await place.show(window);
+    await addAndShow(window, [path], "zh-CN");
+    {
+      const place = all;
       const main = place.main(place.row(window, "潮汐表"));
       await main.focus();
       await window.keyboard.press("Space");

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   createDataFolder,
@@ -14,7 +15,6 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
 } from "./app";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
@@ -100,14 +100,7 @@ async function setupWorkspace(window: Page): Promise<{ mindId: string }> {
     { paths: [enDoc, zhDoc] },
   );
   await expectReadyDocuments(window, 2);
-  const folderRow = sidebarFolder(window, "Field Study").getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-    await pointAndClick(window, folderRow);
-  }
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${made.mindId}"]`).first(),
-  );
+  await openFromAllByKey(window, `mind:${made.mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", made.mindId);
   return made;
 }
@@ -219,6 +212,12 @@ test("streams chat replies in English and Chinese with verified-only Citation ch
     await shot(window, "pr2-streaming-en-dark");
     await setTheme(window, "light");
 
+    // Collapse the live step list before comparing finalize position so the reply's own landing is measured.
+    const liveToggleEn = turnEn.getByTestId("note-column-live-toggle");
+    if ((await liveToggleEn.getAttribute("aria-expanded")) === "true") {
+      await pointAndClick(window, liveToggleEn);
+    }
+
     // Measure exact layout positions right before the turn ends.
     const beforeLandEn = await replyEn.evaluate((el) => {
       const box = el.getBoundingClientRect();
@@ -312,6 +311,11 @@ test("streams chat replies in English and Chinese with verified-only Citation ch
     await setTheme(window, "dark");
     await shot(window, "pr2-streaming-zh-dark");
     await setTheme(window, "light");
+
+    const liveToggleZh = turnZh.getByTestId("note-column-live-toggle");
+    if ((await liveToggleZh.getAttribute("aria-expanded")) === "true") {
+      await pointAndClick(window, liveToggleZh);
+    }
 
     const beforeLandZh = await replyZh.evaluate((el) => ({
       replyTop: el.getBoundingClientRect().top,

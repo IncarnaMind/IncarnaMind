@@ -2,6 +2,7 @@ import { mkdir, realpath, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { fromFolderMenu, openFolderInAll } from "./all";
 import {
   assistantAnswers,
   useLocalChatModel as connectLocalChatModel,
@@ -12,7 +13,6 @@ import {
   newMind,
   openSteps,
   removeDataFolder,
-  sidebarFolder,
 } from "./app";
 
 let dataDir: string;
@@ -240,10 +240,8 @@ test("a Mind in a Folder asks within it by default: its chip can be taken out to
     await expectReadyDocuments(window, 2);
 
     // "New note here", from the Folder's menu.
-    const folder = sidebarFolder(window, "Ocean research");
-    await folder.getByTestId("folder-row").click({ button: "right" });
-    await folder.getByTestId("folder.newMind").click();
-    await expect(folder.getByTestId("mind-row")).toHaveCount(1);
+    await openFolderInAll(window, "Ocean research");
+    await fromFolderMenu(window, "folder.newMind");
     const editor = window.getByTestId("mind-editor");
     await editor.click();
     await window.keyboard.press("ControlOrMeta+j");
@@ -284,9 +282,15 @@ test("a Mind in a Folder asks within it by default: its chip can be taken out to
         (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.deleteLibraryGroup(id),
       folderId,
     );
-    await expect(window.getByTestId("not-in-a-folder").getByTestId("mind-list-item")).toHaveCount(
-      1,
-    );
+    await expect
+      .poll(() =>
+        window.evaluate(async () =>
+          (
+            await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listMinds()
+          ).map((mind) => mind.folderId),
+        ),
+      )
+      .toEqual([null]);
     await expect(answers.first().getByTestId("answer-steps")).toContainText(
       "Searched “Ocean research” ·",
     );

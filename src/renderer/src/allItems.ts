@@ -1,0 +1,268 @@
+import type {
+  AiOutput,
+  Canvas,
+  Document,
+  DocumentKind,
+  LibraryGroup,
+  Meeting,
+  Mind,
+} from "../../core/api";
+import { LANGUAGES } from "../../core/language";
+import { displayName } from "../../shared/documentNames";
+import { translate } from "../../shared/i18n";
+import { libraryPresetKeys } from "../../shared/libraryPresets";
+import { mindName } from "../../shared/naming";
+import { matchName, queryWords } from "./matcher";
+import { isListedDocument } from "./meetingTranscript";
+
+/** The row of filters at the top of All. */
+export const ALL_FILTERS = ["all", "documents", "ai", "meetings"] as const;
+export type AllFilter = (typeof ALL_FILTERS)[number];
+
+export const ALL_SORTS = ["opened", "changed", "added", "name"] as const;
+export type AllSort = (typeof ALL_SORTS)[number];
+
+/** What an item is, for its icon, its kind's name and the format filter. */
+export type AllKind = "note" | "meeting" | "page" | DocumentKind;
+
+/** What the item opens and acts on: the shared object kinds of menus and selection. */
+export interface AllRef {
+  kind: "document" | "mind" | "canvas";
+  id: string;
+}
+
+export interface AllItem {
+  /** `kind:id`, as the selection keys a row. */
+  key: string;
+  ref: AllRef;
+  name: string;
+  kind: AllKind;
+  folderId: string | null;
+  /** A Document's Linked folder, which the filter can show when it is filed as no Folder. */
+  linkedFolderId: string | null;
+  /** The folder on disk a Linked folder's file is in, which the filter can show (#4169). */
+  placeId: string | null;
+  /** The program or agent that made it (empty when unknown); null for what the User added or wrote. */
+  madeBy: string | null;
+  /** A Document the User added: it is evidence, never checked itself, so it shows no Check state. */
+  added: boolean;
+  /** The Note whose Check state the item shows; null when it has none. */
+  checkMindId: string | null;
+  /** A handed file whose newest version no check has read yet. */
+  needsCheck: boolean;
+  /** ISO 8601, UTC. */
+  addedAt: string;
+  changedAt: string;
+  /** A meeting's recorded length, in ms. */
+  meetingMs: number | null;
+  /** A Document's reading: queued, being read, ready or failed; null for the rest. */
+  status: Document["status"] | null;
+}
+
+export interface AllSources {
+  documents: readonly Document[];
+  minds: readonly Mind[];
+  canvases: readonly Canvas[];
+  aiOutputs: readonly AiOutput[];
+  meetings: readonly Pick<Meeting, "mindId" | "recordedMs">[];
+  /** The outside agent that wrote each Note whole, as its own record says (#3306). */
+  writers: ReadonlyMap<string, string>;
+  /** Each Document's Folder, as the Library files it; a Document's own `folderId` is on disk. */
+  documentFolders: ReadonlyMap<string, string | null>;
+}
+
+const later = (a: string, b: string) => (a > b ? a : b);
+
+/**
+ * Every item the User has, once each: their Documents (a Meeting's Transcript is its Note's), their
+ * Notes and meetings, and the Canvases their AI published. What the AI made is marked with the
+ * program that made it; a Word file or handed file the AI made is the Document that holds it.
+ */
+export function allItemsOf(sources: AllSources): AllItem[] {
+  const outputsByMind = new Map<string, AiOutput>();
+  const outputsByDocument = new Map<string, AiOutput>();
+  const fileChecks = new Set<string>();
+  for (const output of sources.aiOutputs) {
+    if (output.deleted) continue;
+    if (output.kind === "note" && output.note) outputsByMind.set(output.note.mindId, output);
+    const documentId = output.file?.documentId;
+    if (documentId) outputsByDocument.set(documentId, output);
+    if (output.file?.mindId) fileChecks.add(output.file.mindId);
+  }
+  const meetingMs = new Map(sources.meetings.map((each) => [each.mindId, each.recordedMs]));
+  const items: AllItem[] = [];
+
+  for (const mind of sources.minds) {
+    // A handed file's check is reached from the file's own item, by its Check.
+    if (mind.supersededBy || fileChecks.has(mind.id)) continue;
+    const output = outputsByMind.get(mind.id);
+    const meeting = meetingMs.get(mind.id);
+    items.push({
+      key: `mind:${mind.id}`,
+      ref: { kind: "mind", id: mind.id },
+      name: mindName(mind),
+      kind: meeting === undefined ? "note" : "meeting",
+      folderId: mind.folderId,
+      linkedFolderId: null,
+      placeId: null,
+      madeBy: output ? output.program : (sources.writers.get(mind.id) ?? null),
+      added: false,
+      checkMindId: mind.id,
+      needsCheck: false,
+      addedAt: mind.createdAt,
+      changedAt: mind.updatedAt,
+      meetingMs: meeting ?? null,
+      status: null,
+    });
+  }
+
+  for (const document of sources.documents) {
+    if (!isListedDocument(document)) continue;
+    const output = outputsByDocument.get(document.id);
+    const madeBy = output ? output.program || (document.handedBy ?? "") : document.handedBy;
+    items.push({
+      key: `document:${document.id}`,
+      ref: { kind: "document", id: document.id },
+      name: displayName(document),
+      kind: document.kind,
+      folderId: sources.documentFolders.get(document.id) ?? null,
+      linkedFolderId: document.linkedFolderId,
+      placeId: document.folderId,
+      madeBy,
+      added: madeBy === null,
+      checkMindId: output?.file?.mindId ?? null,
+      needsCheck: output?.file?.needsCheck ?? false,
+      addedAt: document.createdAt,
+      changedAt: later(document.updatedAt, document.modifiedAt ?? ""),
+      meetingMs: null,
+      status: document.status,
+    });
+  }
+
+  for (const canvas of sources.canvases) {
+    items.push({
+      key: `canvas:${canvas.id}`,
+      ref: { kind: "canvas", id: canvas.id },
+      name: canvas.title,
+      kind: "page",
+      folderId: canvas.folderId,
+      linkedFolderId: null,
+      placeId: null,
+      madeBy: canvas.agent,
+      added: false,
+      checkMindId: null,
+      needsCheck: false,
+      addedAt: canvas.createdAt,
+      changedAt: canvas.updatedAt,
+      meetingMs: null,
+      status: null,
+    });
+  }
+  return items;
+}
+
+export function inFilter(item: AllItem, filter: AllFilter): boolean {
+  if (filter === "documents") return item.ref.kind === "document" && item.added;
+  if (filter === "ai") return item.madeBy !== null;
+  if (filter === "meetings") return item.kind === "meeting";
+  return true;
+}
+
+export interface AllQuery {
+  filter: AllFilter;
+  /**
+   * The Folders to show, each with the Folders inside it, and Linked folders filed as no Folder;
+   * empty: every Folder and none.
+   */
+  folderIds: ReadonlySet<string>;
+  kinds: ReadonlySet<AllKind>;
+  search: string;
+}
+
+/** Each Folder chosen, with every Folder inside it. */
+export function foldersWithin(
+  chosen: ReadonlySet<string>,
+  groups: readonly Pick<LibraryGroup, "id" | "parentId">[],
+): ReadonlySet<string> {
+  if (chosen.size === 0) return chosen;
+  const within = new Set(chosen);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const group of groups) {
+      if (group.parentId !== null && within.has(group.parentId) && !within.has(group.id)) {
+        within.add(group.id);
+        grew = true;
+      }
+    }
+  }
+  return within;
+}
+
+export function shownItems(items: readonly AllItem[], query: AllQuery): AllItem[] {
+  const words = queryWords(query.search);
+  return items.filter(
+    (item) =>
+      inFilter(item, query.filter) &&
+      (query.folderIds.size === 0 ||
+        (item.folderId !== null && query.folderIds.has(item.folderId)) ||
+        (item.linkedFolderId !== null && query.folderIds.has(item.linkedFolderId)) ||
+        (item.placeId !== null && query.folderIds.has(item.placeId))) &&
+      (query.kinds.size === 0 || query.kinds.has(item.kind)) &&
+      (words.length === 0 || matchName(words, item.name) !== null),
+  );
+}
+
+/** When the item was opened last on this computer, else when it changed: what "last opened" sorts by. */
+export const openedOrChanged = (item: AllItem, opened: ReadonlyMap<string, string>): string =>
+  opened.get(item.key) ?? item.changedAt;
+
+export function sortedItems(
+  items: readonly AllItem[],
+  sort: AllSort,
+  opened: ReadonlyMap<string, string>,
+  language: string,
+): AllItem[] {
+  const collator = new Intl.Collator(language, { numeric: true, sensitivity: "base" });
+  const byName = (a: AllItem, b: AllItem) => collator.compare(a.name, b.name);
+  const newest = (time: (item: AllItem) => string) => (a: AllItem, b: AllItem) => {
+    const [x, y] = [time(a), time(b)];
+    return x === y ? byName(a, b) : x < y ? 1 : -1;
+  };
+  const compare =
+    sort === "name"
+      ? byName
+      : sort === "added"
+        ? newest((item) => item.addedAt)
+        : sort === "changed"
+          ? newest((item) => item.changedAt)
+          : newest((item) => openedOrChanged(item, opened));
+  return [...items].sort(compare);
+}
+
+/** A starter Folder, as made from the suggestions with its own name and description, in either language. */
+export function isStarterFolder(group: Pick<LibraryGroup, "name" | "description">): boolean {
+  return libraryPresetKeys.some((key) =>
+    LANGUAGES.some(
+      (language) =>
+        group.name === translate(language, `library.preset.${key}`) &&
+        group.description === translate(language, `library.preset.${key}.description`),
+    ),
+  );
+}
+
+/**
+ * The Folders the filter offers: the User's own and Linked folders, in name order. A starter Folder
+ * shows once something is in it; empty, it is hidden, never deleted (#4169).
+ */
+export function filterFolders<G extends Pick<LibraryGroup, "id" | "name" | "description">>(
+  groups: readonly G[],
+  items: readonly Pick<AllItem, "folderId">[],
+  language: string,
+): G[] {
+  const used = new Set(items.map((item) => item.folderId));
+  const collator = new Intl.Collator(language, { numeric: true, sensitivity: "base" });
+  return groups
+    .filter((group) => used.has(group.id) || !isStarterFolder(group))
+    .sort((a, b) => collator.compare(a.name, b.name));
+}

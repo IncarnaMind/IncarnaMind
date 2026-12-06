@@ -47,7 +47,7 @@ test("a sidebar row steps its surface on hover and once more on press", async ()
   try {
     await setWindowSize(app, window, 1440, 900);
     await twoNotes(window);
-    const row = window.getByTestId("mind-row").filter({ hasText: "Tides" });
+    const row = window.getByTestId("sidebar-all").locator("..");
     await expect(row).toBeVisible();
     await window.mouse.move(0, 0);
     const resting = (await paintOf(row)).background;

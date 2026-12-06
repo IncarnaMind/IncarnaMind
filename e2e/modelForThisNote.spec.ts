@@ -1,5 +1,6 @@
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { expectNoteCount, openFromAll } from "./all";
 import {
   acceptPlainTextKeys,
   askInAssistant,
@@ -117,7 +118,7 @@ async function removeProviderOf(window: Page, kind: string): Promise<void> {
 }
 
 async function openMindNamed(window: Page, name: string): Promise<void> {
-  await pointAndClick(window, window.getByTestId("mind-list-item").filter({ hasText: name }));
+  await openFromAll(window, name, false);
   await expect(frontMindName(window)).toHaveText(name);
 }
 
@@ -483,7 +484,7 @@ test("with no note in view the chip picks for the conversation: its Questions ke
   try {
     let window = await start();
     await connectOllama(window, ollama.url);
-    await pointAndClick(window, window.getByTestId("open-library"));
+    await pointAndClick(window, window.getByTestId("sidebar-all"));
     await expect(chipOf(window)).toHaveText("fake-model");
     const menu = await openMenu(window);
     await expect(menu).toHaveAccessibleName("This conversation uses");
@@ -511,14 +512,14 @@ test("with no note in view the chip picks for the conversation: its Questions ke
     await quit();
 
     window = await start();
-    await pointAndClick(window, window.getByTestId("open-library"));
+    await pointAndClick(window, window.getByTestId("sidebar-all"));
     await expect(chipOf(window)).toHaveText("other-model");
     const again = await askInAssistant(window, "And now?");
     await expect(await openSteps(window, again)).toContainText("由 other-model 回答");
 
     // Written as a note, the Answer's model goes with it; a note made by hand doesn't take it.
     await pointAndClick(window, again.getByTestId("answer-write-note"));
-    await expect(window.getByTestId("mind-list-item")).toHaveCount(1);
+    await expectNoteCount(window, 1);
     await expect(chipOf(window)).toHaveText("other-model");
     await newMind(window);
     await expect(chipOf(window)).toHaveText("fake-model");

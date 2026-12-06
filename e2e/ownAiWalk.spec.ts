@@ -7,6 +7,7 @@ import { type CoreBridge, NOT_IN_A_FOLDER_ID } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { translate } from "../src/shared/i18n";
 import { WorkbookBuilder } from "../tests/helpers/financeWorkbooks";
+import { openFromAllByKey, openHandedCheck } from "./all";
 import {
   acceptPlainTextKeys,
   boxOf,
@@ -126,13 +127,7 @@ for (const language of ["en", "zh-CN"] as const) {
       const toCheck = t("health.toCheck", { count: 2 });
       await expect(next).toContainText(toCheck);
 
-      await pointAndClick(
-        window,
-        window
-          .locator(`[data-testid="mind-row"][data-mind-id="${handed.mindId}"]`)
-          .locator("button")
-          .first(),
-      );
+      await openHandedCheck(window, "Budget");
       await expect(frontMind(window)).toHaveAttribute("data-mind-id", handed.mindId);
       const button = noteCheck(window);
       await expect(button).toHaveAttribute("data-state", "check");
@@ -249,10 +244,7 @@ for (const language of ["en", "zh-CN"] as const) {
       const mindId = await writeNote(window, "Draft notes", [
         { text: "Rent for 2026 is 14000 according to the lease." },
       ]);
-      await pointAndClick(
-        window,
-        window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-      );
+      await openFromAllByKey(window, `mind:${mindId}`);
       await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 
       const group = window.locator('[data-testid="tab-group"][data-focused]');

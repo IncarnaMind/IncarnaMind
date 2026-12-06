@@ -147,8 +147,7 @@ describe("every place that opens Settings › AI with no spot named", () => {
       "components/assistant/NoteFootAsk.tsx",
       // Home's input with no AI app connected, or none that reads a new note: Connect, Settings › AI (#3791).
       "components/home/HomeAsk.tsx",
-      // Organize, a meeting's notes and its summary, when the agent can't read what they need.
-      "components/library/OrganizeAsk.tsx",
+      // A meeting's notes and its summary, when the agent can't read what they need.
       "components/meetings/HelpSettings.tsx",
       "components/meetings/MeetingAgentNotes.tsx",
       // A meeting's brief with no model and no AI: Connect your AI (#3767).

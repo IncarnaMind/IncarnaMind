@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { countFor, countText } from "../src/shared/wordCount";
+import { allItems, openAll, openAllItemMenu } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -130,11 +131,10 @@ test("the page starts with its text; the ⋯ in its tab strip opens by click and
   ]);
   await window.keyboard.press("Escape");
   await expect(menu).toBeHidden();
-  const row = window.getByTestId("mind-row");
-  await row.hover();
-  await row.getByTestId("mind-menu").click();
-  const rowItems = await menuItemIds(row.getByTestId("mind-actions"));
+  await openAll(window);
+  const rowItems = await menuItemIds(await openAllItemMenu(window, allItems(window).first()));
   await window.keyboard.press("Escape");
+  await window.getByTestId("mind-tab").first().click();
   expect(pageItems.length).toBeGreaterThan(5);
   // Minus what only the row offers (opening a Mind that is open), with Style before Delete, which
   // is last: about ten rows (#3766). The More row is the page's own.

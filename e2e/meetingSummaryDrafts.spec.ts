@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import type { Meeting } from "../src/core/api";
 import { openDatabase } from "../src/core/storage";
+import { openFromAllByKey } from "./all";
 import {
   coreOf,
   createDataFolder,
@@ -10,7 +11,6 @@ import {
   pointAndClick,
   removeDataFolder,
   setWindowSize,
-  sidebarFolder,
 } from "./app";
 import { expectDocumentEdge } from "./documentEdge";
 
@@ -46,12 +46,7 @@ async function savedMeeting(dir: string) {
 
 async function openMeeting(window: Page, mindId: string) {
   await dismissChatSetup(window);
-  const folder = sidebarFolder(window, "Pier review").getByTestId("folder-row");
-  if ((await folder.getAttribute("aria-expanded")) !== "true") await pointAndClick(window, folder);
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
+  await openFromAllByKey(window, `mind:${mindId}`);
   const text = window.getByTestId("meeting-summary-text");
   await expect(text).toBeVisible();
   return text;

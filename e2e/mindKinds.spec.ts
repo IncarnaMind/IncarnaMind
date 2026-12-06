@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 import * as Y from "yjs";
 import { CONTENT_SCHEMA_VERSION, type CoreBridge } from "../src/core/api";
 import { openDatabase } from "../src/core/storage";
+import { openFromAll } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -56,7 +57,7 @@ test("a Mind written by a newer version opens read-only with a notice, and its s
     }, mindId);
   const before = await stored();
 
-  await window.getByTestId("mind-list-item").filter({ hasText: "From the other computer" }).click();
+  await openFromAll(window, "From the other computer", false);
   const editor = window.getByTestId("mind-editor");
   await expect(editor).toContainText("Written on another computer");
   await expect(window.getByTestId("mind-notice-read-only")).toContainText("Read-only");
@@ -88,7 +89,7 @@ test("a Mind of a kind this version doesn't know opens as Update IncarnaMind to 
   db.close();
 
   const { app, window } = await launchApp(dataDir);
-  await window.getByTestId("mind-list-item").filter({ hasText: "A deck" }).click();
+  await openFromAll(window, "A deck", false);
 
   await expect(window.getByTestId("mind-notice-update")).toContainText(
     "Update IncarnaMind to open this",

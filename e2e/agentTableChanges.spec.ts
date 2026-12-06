@@ -5,6 +5,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { expect, type Locator, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import { openFromAll } from "./all";
 import {
   acceptPlainTextKeys,
   createDataFolder,
@@ -104,10 +105,7 @@ test("an agent's rows and cell land in a Note's table in one call, every other c
           `| 2026 | 3.4 ${now} |`,
         ].join("\n"),
       });
-      await pointAndClick(
-        window,
-        window.getByTestId("mind-list-item").filter({ hasText: "Fuel report" }),
-      );
+      await openFromAll(window, "Fuel report", false);
       const editor = window.getByTestId("mind-editor");
       const table = editor.locator("table");
       const asRead = [

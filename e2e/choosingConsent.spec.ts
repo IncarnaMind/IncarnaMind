@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { translate } from "../src/shared/i18n";
+import { expectDocumentStatus, expectDocumentTagging } from "./all";
 import {
   addDocuments,
   askInAssistant,
@@ -146,9 +147,7 @@ test("a provider chosen with a key is the consent for what runs by itself, so no
   const allow = window.getByTestId("sort-consent").getByTestId("sort-consent-allow");
   await expect(allow).toHaveText("Allow OpenAI");
   await pointAndClick(window, allow);
-  await expect(
-    window.getByTestId("document-list-item").filter({ hasText: "Invoice 40" }),
-  ).toHaveAttribute("data-tagging", "tagged", { timeout: 15_000 });
+  await expectDocumentTagging(window, "Invoice 40", "tagged", { timeout: 15_000 });
   const models = await openSettings(window, "ai");
   const tagging = models.getByTestId("ai-jobs");
   const automatic = tagging.getByRole("switch", {
@@ -162,8 +161,7 @@ test("a provider chosen with a key is the consent for what runs by itself, so no
 
   // A Document added since is tagged without asking.
   await window.getByTestId("add-documents-input").setInputFiles([await invoice("Invoice 41")]);
-  const first = window.getByTestId("document-list-item").filter({ hasText: "Invoice 41" });
-  await expect(first).toHaveAttribute("data-tagging", "tagged", { timeout: 15_000 });
+  await expectDocumentTagging(window, "Invoice 41", "tagged", { timeout: 15_000 });
 
   // A Question is answered without asking.
   await newMind(window);
@@ -198,9 +196,8 @@ test("a provider chosen with a key is the consent for what runs by itself, so no
   await expect(service).toHaveAttribute("data-consent", "not-asked");
   await closeSettings(window);
   await window.getByTestId("add-documents-input").setInputFiles([await invoice("Invoice 42")]);
-  const second = window.getByTestId("document-list-item").filter({ hasText: "Invoice 42" });
-  await expect(second).toHaveAttribute("data-status", "ready");
-  await expect(second).toHaveAttribute("data-tagging", "off");
+  await expectDocumentStatus(window, "Invoice 42");
+  await expectDocumentTagging(window, "Invoice 42", "off");
   await expect(window.getByTestId("sort-consent")).toHaveCount(0);
   await expect(window.getByTestId("tagging-waiting")).toHaveCount(0);
 
@@ -213,10 +210,8 @@ test("a provider chosen with a key is the consent for what runs by itself, so no
   await expect(switchAgain).toBeChecked();
   await closeSettings(window);
   await window.getByTestId("add-documents-input").setInputFiles([await invoice("Invoice 44")]);
-  await expect(
-    window.getByTestId("document-list-item").filter({ hasText: "Invoice 44" }),
-  ).toHaveAttribute("data-tagging", "tagged", { timeout: 15_000 });
-  await expect(second).toHaveAttribute("data-tagging", "off");
+  await expectDocumentTagging(window, "Invoice 44", "tagged", { timeout: 15_000 });
+  await expectDocumentTagging(window, "Invoice 42", "off");
   expect(await consentAsked()).toEqual([]);
 
   // Allowed for Tags alone, the service says some uses aren't allowed yet; Allow allows the rest.
@@ -237,8 +232,7 @@ test("before a model is chosen, a new Document's tagging waits, no line asks for
 
   await addDocuments(window, [await invoice("Invoice 43")]);
 
-  const item = window.getByTestId("document-list-item").filter({ hasText: "Invoice 43" });
-  await expect(item).toHaveAttribute("data-tagging", "waiting-for-provider");
+  await expectDocumentTagging(window, "Invoice 43", "waiting-for-provider");
   await makeTagOnDocument(window, "Invoice 43");
   // With no model and no AI, the sidebar has no Tags line (#3767).
   await expect(window.getByTestId("tagging-waiting")).toHaveCount(0);

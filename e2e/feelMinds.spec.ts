@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openFromAll } from "./all";
 import {
   addDocuments,
   askInAssistant,
@@ -129,10 +130,7 @@ test("typing in a long Mind, its count shown", async () => {
   );
 
   await feel.step("open the long Mind", async () => {
-    await pointAndClick(
-      window,
-      window.getByTestId("mind-list-item").filter({ hasText: "Harbour log" }),
-    );
+    await openFromAll(window, "Harbour log", false);
     await expect(editorOf(window)).toContainText("Paragraph 1:");
   });
   await showCountWhileWriting(window);
@@ -181,10 +179,7 @@ test("the assistant writes into the Mind, then Undo", async () => {
     { heading: "Summary" },
     { note: "The quarter was good. Sales rose and the margin held." },
   ]);
-  await pointAndClick(
-    window,
-    window.getByTestId("mind-list-item").filter({ hasText: "Q3 review" }),
-  );
+  await openFromAll(window, "Q3 review", false);
   await expect(editorOf(window)).toContainText("The quarter was good.");
 
   await feel.step("ask for a section", async () => {

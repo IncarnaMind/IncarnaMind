@@ -8,9 +8,11 @@ import {
   useLocalChatModel as connectLocalChatModel,
   createDataFolder,
   dismissChatSetup,
+  documentIdOf,
   expectReadyDocuments,
   launchApp,
   newMind,
+  openDocumentAt,
   paletteFound,
   pointAndClick,
   removeDataFolder,
@@ -61,10 +63,8 @@ async function paperBesideMind({ model = true, name = "Rate cuts", width = 1440 
   await expectReadyDocuments(window, 1);
   await newMind(window);
   await window.keyboard.type("Margins");
-  await pointAndClick(
-    window,
-    window.getByTestId("document-list-item").getByTestId("open-document"),
-  );
+  // Beside the Note, as from a Citation in it.
+  await openDocumentAt(window, { documentId: await documentIdOf(window, name) });
   const layer = (page: number) =>
     window.getByTestId("viewer").locator(`[data-page-number="${page}"] .textLayer`);
   await expect(layer(2)).toContainText(REPEATED);
@@ -72,6 +72,7 @@ async function paperBesideMind({ model = true, name = "Rate cuts", width = 1440 
 }
 
 async function select(window: Page, layer: ReturnType<Page["locator"]>, words: string) {
+  await layer.scrollIntoViewIfNeeded();
   const all = words.split(" ");
   await slideSelect(window, layer, all.slice(0, 2).join(" "), {
     line: layer,

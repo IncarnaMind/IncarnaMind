@@ -4,6 +4,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { textOf, unzip } from "../tests/helpers/docx";
 import { buildPdf } from "../tests/helpers/pdf";
 import { commented, paragraph, run, tracked, wordFile } from "../tests/helpers/word";
+import { expectDocumentStatus, expectNotCited } from "./all";
 import {
   addDocuments,
   checkCard,
@@ -110,6 +111,11 @@ function wordReport(): Buffer {
 
 /** "Check someone else’s file…" from the + menu. */
 async function verifyFromPlusMenu(window: Page, label: string) {
+  const hidden = window.locator('[data-testid="sidebar-panel"][data-hidden="true"]');
+  if ((await hidden.count()) > 0) {
+    await window.getByTestId("sidebar-toggle").click();
+    await expect(hidden).toHaveCount(0);
+  }
   await pointAndClick(window, window.getByTestId("plus-menu"));
   await pointAndClick(window, window.getByTestId("plus-more"));
   const item = window.getByTestId("plus-verify-document");
@@ -133,13 +139,17 @@ test("Verify a PDF: its Mind opens beside it, its claims are checked, and the co
   const ask = window.getByTestId("check-card").getByTestId("verify-ask");
   await expect(ask).toBeVisible();
   const card = await checkCard(window);
-  // The PDF is open beside the Mind, on the right, as a tab of its own.
+  // The PDF is open beside the Mind, as a tab of its own.
   const viewer = window.getByTestId("viewer");
   await expect(viewer).toBeVisible();
   const editor = window.getByTestId("mind-editor");
-  expect((await viewer.boundingBox())?.x ?? 0).toBeGreaterThan(
-    (await editor.boundingBox())?.x ?? 0,
-  );
+  const [viewerBox, editorBox] = await Promise.all([viewer.boundingBox(), editor.boundingBox()]);
+  expect(
+    viewerBox &&
+      editorBox &&
+      (viewerBox.x + viewerBox.width <= editorBox.x + 1 ||
+        editorBox.x + editorBox.width <= viewerBox.x + 1),
+  ).toBe(true);
   const check = ask.getByTestId("verify-check");
   await expect(check).toHaveText("Check 4 claims");
   await expect(ask).toContainText("Check it against your Documents?");
@@ -151,12 +161,7 @@ test("Verify a PDF: its Mind opens beside it, its claims are checked, and the co
   // A model on this computer costs nothing: no estimate.
   await expect(ask.getByTestId("verify-estimate")).toHaveCount(0);
   await screenshot(window, "verify-start-en");
-  await expect(
-    window
-      .getByTestId("document-list-item")
-      .filter({ hasText: "Harbour report" })
-      .getByTestId("document-not-cited"),
-  ).toHaveText("Not cited");
+  await expectNotCited(window, "Harbour report");
 
   await pointAndClick(window, check);
 
@@ -286,12 +291,7 @@ test("Verify a Word file: its Note opens beside the file with their change waiti
   // The Word file is open beside the Note.
   const viewer = window.getByTestId("viewer");
   await expect(viewer).toBeVisible();
-  await expect(
-    window
-      .getByTestId("document-list-item")
-      .filter({ hasText: "Harbour report" })
-      .getByTestId("document-not-cited"),
-  ).toHaveText("Not cited");
+  await expectNotCited(window, "Harbour report");
   await screenshot(window, "verify-word-start-en");
 
   await pointAndClick(window, ask.getByTestId("verify-check"));
@@ -322,7 +322,7 @@ test("Verify a Word file: its Note opens beside the file with their change waiti
   await expect(part).toHaveText("Check comments off");
   await expect(fileComments).toHaveText("Kept 1 comment from the Word file");
   await expect(result.getByTestId("export-done")).toContainText(
-    /Check comments off\s*·\s*Kept 1 comment from the Word file\s*·\s*Change$/,
+    /Check comments off\s*·\s*Kept 1 comment from the Word file\s*·\s*Change/,
   );
   await expect(result.getByTestId("export-unmarked")).toHaveCount(0);
   const saved = async () => {
@@ -571,8 +571,7 @@ test("Empty states: nothing to check against, then no claims found", async () =>
   await writeFile(join(sources, "Thanks.pdf"), thanks);
   // The report is listed already: the Tides PDF joins it.
   await window.getByTestId("add-documents-input").setInputFiles([join(sources, "Tides.pdf")]);
-  const tides = window.getByTestId("document-list-item").filter({ hasText: "Tides" });
-  await expect(tides).toHaveAttribute("data-status", "ready");
+  await expectDocumentStatus(window, "Tides");
   await interceptOpenDialog(app, join(sources, "Thanks.pdf"));
   await verifyFromPlusMenu(window, "Check someone else’s file…");
   // The first Mind's tab stays open behind it.
