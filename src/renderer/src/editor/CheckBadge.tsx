@@ -27,7 +27,13 @@ import { fixableClaims, fixSentences } from "../fixSentence";
 import { useLanguage, useT } from "../i18n";
 import { pressCheck, stopItemCheck } from "../itemCheck";
 import { frontTabOfMind } from "../layoutSlice";
-import { cardClosed, type Planned, useMindCheck, useMindCheckRun } from "../mindCheck";
+import {
+  cardClosed,
+  type Planned,
+  startCheckAsking,
+  useMindCheck,
+  useMindCheckRun,
+} from "../mindCheck";
 import { noteStateOf } from "../noteState";
 import { useAppStore } from "../store";
 import { useCheckUnread } from "../unreadFiles";
@@ -55,6 +61,7 @@ import { HealthCard, useHealth } from "./NoteHealth";
 import { Popover } from "./Popover";
 import { pendingIn } from "./proposalReview";
 import { useEveryCheckResult } from "./useEveryCheckResult";
+import { useVerification } from "./useVerification";
 
 /**
  * Whether a run ended since the User last typed: on while `busy`, and from the render it ends in
@@ -122,6 +129,7 @@ function useMindHealth(editor: Editor, doc: Y.Doc, running: boolean) {
 function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId: string }) {
   const t = useT();
   const language = useLanguage();
+  const verification = useVerification(doc);
   const running = useChecks((state) => state.running[mindId]);
   const run = useRunningCheck(editor, mindId);
   // The User's own AI asked to check the Note: the button says how that goes until its marks land (#3587).
@@ -212,7 +220,9 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
       // A problem lands in a card that opened with less, as a Check pressed with it open leaves
       // one: the card takes its height again then, so the line is not left below its fold (#3533).
       holdKey={problem ? "problem" : asked ? "asked" : "plain"}
-      onCheck={() => void pressCheck({ kind: "note", mindId })}
+      onCheck={() =>
+        void (verification ? pressCheck({ kind: "note", mindId }) : startCheckAsking(mindId))
+      }
       onStop={running || backgroundRun ? () => void stopItemCheck({ kind: "note", mindId }) : null}
       actions={
         <CheckActions

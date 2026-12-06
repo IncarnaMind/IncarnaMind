@@ -605,6 +605,7 @@ for (const lang of ["en", "zh-CN"] as const) {
       await expect(pdfFindCount).toContainText(lang === "zh-CN" ? "1 / 3" : "1 of 3");
 
       await pointAndClick(window, rightEditor);
+      await expect(rightEditor).toBeFocused();
       await window.keyboard.press("ControlOrMeta+f");
       const noteFindField = window.getByTestId("find-field");
       const noteFindCount = window.getByTestId("find-count");

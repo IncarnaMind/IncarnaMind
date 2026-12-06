@@ -371,7 +371,7 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
       [{ text: "各港口冬季航次统计：" }],
       { folderId },
     );
-    await openNote(window, "Harbour study", fwTableId);
+    await openNote(window, fwTableId);
 
     const fwHeader = "｜ 港口 ｜ 冬季航次 ｜ 准点率 ｜\n｜ --- ｜ --- ｜ --- ｜\n";
     const fwRowsComplete = "｜ 北港 ｜ 212,000 ｜ 96% ｜\n｜ 南港 ｜ 148,500 ｜ 94% ｜\n";

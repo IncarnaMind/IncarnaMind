@@ -908,12 +908,13 @@ test("a Document's tab has one 36px toolbar under its group's strip, holding eve
     "viewer-area-select",
     "viewer-keep",
     "viewer-open-externally",
+    "note-check",
     "viewer-annotations-toggle",
     "document-file-menu",
   ]);
   await expect(window.getByTestId("viewer-title")).toHaveText("Guide");
   const icons = header.locator(
-    "button:not([data-testid='viewer-keep']):not([data-testid='viewer-title'])",
+    "button:not([data-testid='viewer-keep']):not([data-testid='viewer-title']):not([data-testid='note-check'])",
   );
   for (const control of await icons.all()) {
     // A control a narrow toolbar folds away has no box to measure.
@@ -926,7 +927,7 @@ test("a Document's tab has one 36px toolbar under its group's strip, holding eve
   await header.getByTestId("pdf-outline-button").focus();
   const reached: (string | null)[] = [];
   const annotationsShown = await header.getByTestId("viewer-annotations-toggle").isVisible();
-  for (let step = 0; step < (annotationsShown ? 11 : 10); step++) {
+  for (let step = 0; step < (annotationsShown ? 12 : 11); step++) {
     await window.keyboard.press("Tab");
     reached.push(
       await window.evaluate(() => document.activeElement?.getAttribute("data-testid") ?? null),
@@ -943,6 +944,7 @@ test("a Document's tab has one 36px toolbar under its group's strip, holding eve
     "viewer-area-select",
     "viewer-keep",
     "viewer-open-externally",
+    "note-check",
     ...(annotationsShown ? ["viewer-annotations-toggle"] : []),
   ]);
 
@@ -1013,35 +1015,35 @@ test("the toolbar gives way in the design's order, and a folded Tags action stay
       language,
     );
     // First to last: the zoom percentage, Tags, Keep's label, the page count, the dividers.
-    await setViewerWidth(window, 710);
+    await setViewerWidth(window, 800);
     expect(await folded(zoom)).toBe(false);
     await expect(tagsButton).toBeVisible();
     expect(await folded(keepLabel)).toBe(false);
     expect(await folded(count)).toBe(false);
     await expect(divider).toBeVisible();
-    await kept(710);
+    await kept(800);
 
-    await setViewerWidth(window, 690);
+    await setViewerWidth(window, 780);
     expect(await folded(zoom)).toBe(true);
     await expect(tagsButton).toBeVisible();
     expect(await folded(keepLabel)).toBe(false);
     expect(await folded(count)).toBe(false);
     await expect(divider).toBeVisible();
-    await kept(690);
+    await kept(780);
 
-    await setViewerWidth(window, 630);
+    await setViewerWidth(window, 720);
     await expect(tagsButton).toBeVisible();
     expect(await folded(keepLabel)).toBe(false);
     expect(await folded(count)).toBe(false);
     await expect(divider).toBeVisible();
-    await kept(630);
+    await kept(720);
 
-    await setViewerWidth(window, 625);
+    await setViewerWidth(window, 715);
     await expect(tagsButton).toBeHidden();
     expect(await folded(keepLabel)).toBe(false);
     expect(await folded(count)).toBe(false);
     await expect(divider).toBeVisible();
-    await kept(625);
+    await kept(715);
 
     // The Tags action that left the bar is in the Document's ⋯ menu.
     await pointAndClick(window, menu);
@@ -1064,20 +1066,20 @@ test("the toolbar gives way in the design's order, and a folded Tags action stay
     await window.keyboard.press("Escape");
     await expect(picker).toBeHidden();
 
-    await setViewerWidth(window, 610);
+    await setViewerWidth(window, 700);
     expect(await folded(keepLabel)).toBe(true);
     expect(await folded(count)).toBe(false);
     await expect(divider).toBeVisible();
-    await kept(610);
+    await kept(700);
 
-    await setViewerWidth(window, 590);
+    await setViewerWidth(window, 680);
     expect(await folded(count)).toBe(true);
     await expect(divider).toBeVisible();
-    await kept(590);
+    await kept(680);
 
-    await setViewerWidth(window, 570);
+    await setViewerWidth(window, 660);
     await expect(divider).toBeHidden();
-    await kept(570);
+    await kept(660);
   }
   await app.close();
 });

@@ -72,9 +72,12 @@ export function SavedFileCard(props: SavedFileCardProps) {
     documentId ? state.documents.find((each) => each.id === documentId) : undefined,
   );
   const checkMindId =
-    props.handed?.mindId ?? persistedFile?.mindId ?? liveFileVersion?.mindId ?? null;
+    props.handed !== undefined
+      ? props.handed.mindId
+      : (persistedFile?.mindId ?? liveFileVersion?.mindId ?? null);
+  const isFileCheck = checkMindId?.startsWith("file:") ?? false;
   const liveMind = useAppStore((state) =>
-    checkMindId ? state.minds.some((each) => each.id === checkMindId) : false,
+    checkMindId && !isFileCheck ? state.minds.some((each) => each.id === checkMindId) : false,
   );
 
   const deleted =
@@ -99,9 +102,12 @@ export function SavedFileCard(props: SavedFileCardProps) {
       ? t("noteColumn.made.version", { what: baseKind, version })
       : baseKind;
 
-  const needsCheck =
+  const hasCheckTarget =
     checkMindId !== null &&
-    liveMind &&
+    (liveMind || (isFileCheck && !deleted && documentId !== null && liveDocument !== undefined));
+  const needsCheck =
+    hasCheckTarget &&
+    !props.handed?.why &&
     (liveFileVersion !== null
       ? liveFileVersion.needsCheck
       : props.handed !== undefined
@@ -155,14 +161,18 @@ export function SavedFileCard(props: SavedFileCardProps) {
               {t("export.open")}
             </button>
           )}
-          {needsCheck && checkMindId !== null && (
+          {needsCheck && hasCheckTarget && (
             <button
               type="button"
               data-testid="note-column-saved-check"
               aria-label={t("noteColumn.saved.checkLabel", { title })}
               onClick={() => {
-                if (props.inPanel) setColumnOpen(false);
-                useAppStore.getState().openMind(checkMindId);
+                if (liveMind && checkMindId !== null) {
+                  if (props.inPanel) setColumnOpen(false);
+                  useAppStore.getState().openMind(checkMindId);
+                } else {
+                  openInTab?.();
+                }
               }}
               className="note-column-saved-check"
             >
