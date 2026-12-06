@@ -22,9 +22,9 @@ import {
   type AcpPreparedRun,
   type AcpProgram,
   type AcpWarmServerHandle,
-  acpWriter,
   runAcpConversation,
 } from "./acpAdapter";
+import { acpWriter } from "./acpWriter";
 import {
   MAX_LINE_BYTES,
   object,

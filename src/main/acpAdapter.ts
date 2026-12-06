@@ -19,6 +19,7 @@ import {
   resolveOwnAiPrompt,
 } from "../core/adapters";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
+import { acpToolOutput, createAcpTitlePreviews } from "./acpStepPreviews";
 import { acpWriter } from "./acpWriter";
 import {
   MAX_LINE_BYTES,
@@ -42,7 +43,8 @@ import {
   type Places,
 } from "./ownPlaces";
 import { traceProgram } from "./requestProgramTrace";
-import { sayingNow } from "./streamedInput";
+import { createStreamedThinking } from "./streamedThinking";
+import { shortenPlaces, withShortenedToolPaths } from "./toolOutput";
 
 export { acpWriter } from "./acpWriter";
 
@@ -55,8 +57,6 @@ const DELETE_ON_FAIL_MS = 1_000;
 const DELETE_AFTER_MS = 15_000;
 const STEP_MS = 10 * 60_000;
 const HEARD_EVERY_MS = 1_000;
-const SAY_EVERY_MS = 1_000;
-const MAX_THOUGHT_CHARS = 4000;
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 const errorCode = (error: unknown) =>
@@ -582,7 +582,10 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
   const parseConfig = (result: Record<string, unknown>) => acpConfigOf(result, program.defaultMode);
   const { own } = run;
   const kept = keptBytes(run.maxBytes);
-  const progress = run.progress && told(kept, run.progress);
+  let shorten = (text: string) => text;
+  const publish =
+    run.progress && withShortenedToolPaths(run.progress, (text) => shorten(text), kept.max);
+  const progress = publish && told(kept, publish);
   const environment = await processes.environment();
 
   const prepared: AcpPreparedRun =
@@ -598,7 +601,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
   const childGone = new AbortController();
   const settled = new AbortController();
   const questions = new Map<unknown, AbortController>();
-  let thoughtLater: ReturnType<typeof setTimeout> | null = null;
+  const thinking = createStreamedThinking(progress);
   let disposeHelpers: (() => void) | null = null;
   // A session `session/new` opened that the conversation hasn't kept yet: deleted if the run ends
   // before keeping it (or kept for later purge when the program has no `session/delete`), so no
@@ -620,6 +623,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       kimiHome: kimiHomeOf(environment),
     };
     const steering = agentSteering(places);
+    shorten = shortenPlaces(places);
 
     let sessionId: string | null = null;
     let toolsListedAt: number | null = null;
@@ -746,6 +750,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     const toldDirectStart = new Set<string>();
     const toldDirectInput = new Set<string>();
     const announcedDirect = new Map<string, string>();
+    const previews = createAcpTitlePreviews(publish);
     const helpers = program.background
       ? program.background.create({
           ...(run.settleMs !== undefined && { settleMs: run.settleMs }),
@@ -766,31 +771,17 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         replies.reduce((sum, each) => sum + Buffer.byteLength(each), 0),
       );
     let toldHeard = Number.NEGATIVE_INFINITY;
-    let thought = "";
-    let thoughtTold = "";
-    let thoughtAt = Number.NEGATIVE_INFINITY;
+    let thoughtId: string | null = null;
+    let thoughtNumber = 0;
+    const finishThought = () => {
+      if (thoughtId !== null) thinking.finish(thoughtId);
+      thoughtId = null;
+    };
     let failedAsync: OwnAiEnd | null = null;
     const failAsync = (end: OwnAiEnd) => {
       if (failedAsync !== null) return;
       failedAsync = end;
       cancelAndEnd();
-    };
-
-    const clearThoughtTimer = () => {
-      if (thoughtLater !== null) clearTimeout(thoughtLater);
-      thoughtLater = null;
-    };
-    const tellThought = (saying: string | null) => {
-      clearThoughtTimer();
-      if (saying === null || saying === "" || saying === thoughtTold) return;
-      thoughtAt = performance.now();
-      thoughtTold = saying;
-      progress?.({ kind: "thinking", text: saying });
-    };
-    const clearThought = () => {
-      tellThought(null);
-      thought = "";
-      thoughtTold = "";
     };
 
     // A question kept while it waits on the User: it counts until it is let go (#3955).
@@ -847,9 +838,8 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       toldDirectStart.clear();
       toldDirectInput.clear();
       announcedDirect.clear();
-      tellThought(null);
-      thought = "";
-      thoughtTold = "";
+      previews.clear();
+      finishThought();
       if (takenId !== null) progress?.({ kind: "taken", id: takenId });
       rpc.request(
         "session/prompt",
@@ -874,7 +864,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             }
             return { kind: "failed", reason: "other" };
           }
-          tellThought(thought.trim() || null);
+          finishThought();
           const stopReason = text(object(message.result).stopReason);
           const next = queued.shift();
           if (message.error !== undefined || stopReason === "cancelled") {
@@ -1187,7 +1177,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         writer.respond(id, asks.refusal(params));
         return;
       }
-      clearThought();
+      finishThought();
       const rawTool = object(params.toolCall);
       const callId = text(rawTool.toolCallId);
       const merged = callId !== "" ? asks.mergeToolCall(toolCalls.get(callId), rawTool) : rawTool;
@@ -1207,7 +1197,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         const directTool = announcedDirect.get(callId);
         if (directTool === undefined) return false;
         announcedDirect.delete(callId);
-        progress?.({ kind: "tool", name: directTool, done: true });
+        progress?.({ kind: "tool", name: directTool, id: callId, done: true, failed: true });
         return true;
       };
 
@@ -1290,13 +1280,26 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       const status = text(merged.status);
 
       if (status === "completed" || status === "failed" || status === "cancelled") {
-        if (!isChild) clearThought();
+        if (!isChild) finishThought();
+        const startedDirect = announcedDirect.get(callId) ?? null;
+        const directTool = asks.directOurTool(merged, serverName) ?? startedDirect;
+        const finishPreview = previews.ended(callId);
+        const onlyOurServer = directTool !== null || asks.isOnlyOurServer(merged, serverName);
+        const output = onlyOurServer ? "" : acpToolOutput(merged);
+        const reportDone = (name: string) => {
+          progress?.({
+            kind: "tool",
+            name,
+            id: callId,
+            done: true,
+            ...(status !== "completed" && { failed: true as const }),
+          });
+        };
         dropCall(callId);
         finished.add(callId);
         kept.add(callId);
         going.delete(callId);
         const inputTold = toldDirectInput.has(callId);
-        const startedDirect = announcedDirect.get(callId) ?? null;
         toldDirectStart.delete(callId);
         toldDirectInput.delete(callId);
         announcedDirect.delete(callId);
@@ -1304,7 +1307,6 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         const withBg = (action: NoteAction): NoteAction =>
           bg === "shell" && action.kind === "command" ? { ...action, background: true } : action;
         const existing = ownSteps.get(callId);
-        const directTool = asks.directOurTool(merged, serverName) ?? startedDirect;
         if (existing) {
           ownSteps.delete(callId);
           const conversationOnly = conversationOnlySteps.delete(callId);
@@ -1313,18 +1315,15 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             id: callId,
             action: withBg(existing),
             state: status === "completed" ? "done" : "failed",
+            ...(output && { output }),
             ...(conversationOnly && { conversationOnly: true as const }),
           });
-          if (!isChild && startedDirect !== null) {
-            progress?.({ kind: "tool", name: startedDirect, done: true });
-          }
-        } else if (directTool !== null || asks.isOnlyOurServer(merged, serverName)) {
+          if (!isChild && startedDirect !== null) reportDone(startedDirect);
+        } else if (onlyOurServer) {
           // Its step is the one the server keeps once it hears it; one whose input wasn't told
           // counts here, as a told one did (#3955).
           if (!inputTold) kept.called(object(merged.rawInput));
-          if (!isChild && directTool !== null) {
-            progress?.({ kind: "tool", name: directTool, done: true });
-          }
+          if (!isChild && directTool !== null) reportDone(directTool);
           if (status === "completed") prepared.onOurToolCompleted?.(merged, version);
         } else {
           const action = asks.actionOfTool(merged, places, steering, serverName);
@@ -1335,9 +1334,11 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
               id: callId,
               action: withBg(action),
               state: status === "completed" ? "done" : "failed",
+              ...(output && { output }),
               ...(conversationOnly && { conversationOnly: true as const }),
             });
           } else {
+            finishPreview(status === "completed" ? "done" : "failed", output);
             progress?.({ kind: "outside" });
           }
         }
@@ -1354,7 +1355,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       helpers.cancelSettle();
       const directTool = asks.directOurTool(merged, serverName);
       if (directTool !== null) {
-        if (!isChild) clearThought();
+        if (!isChild) finishThought();
         const rawInput = object(merged.rawInput);
         const hasInput = Object.keys(rawInput).length > 0;
         if (
@@ -1363,12 +1364,12 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         ) {
           toldDirectStart.add(callId);
           announcedDirect.set(callId, directTool);
-          progress?.({ kind: "tool", name: directTool });
+          progress?.({ kind: "tool", name: directTool, id: callId });
         }
         if (status === "in_progress" && hasInput && !toldDirectInput.has(callId)) {
           toldDirectInput.add(callId);
           announcedDirect.set(callId, directTool);
-          progress?.({ kind: "tool", name: directTool, input: rawInput });
+          progress?.({ kind: "tool", name: directTool, id: callId, input: rawInput });
         }
         return;
       }
@@ -1376,15 +1377,18 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         Object.keys(object(merged.rawInput)).length > 0 ||
         (Array.isArray(merged.locations) && merged.locations.length > 0) ||
         (Array.isArray(merged.content) && merged.content.length > 0);
-      if (!hasDetails) return;
       if (asks.isOnlyOurServer(merged, serverName)) return;
       if (ownSteps.has(callId)) return;
+      if (!hasDetails) {
+        previews.started(callId, text(merged.title));
+        return;
+      }
       const action = asks.actionOfTool(merged, places, steering, serverName);
       if (!action) {
         progress?.({ kind: "outside" });
         return;
       }
-      if (!isChild) clearThought();
+      if (!isChild) finishThought();
       const conversationOnly = isConversationOnly(merged, isChild);
       ownSteps.set(callId, action);
       if (conversationOnly) conversationOnlySteps.add(callId);
@@ -1424,7 +1428,10 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         const content = object(update.content);
         if (content.type !== "text" || typeof content.text !== "string") return;
         const substantive = content.text.trim() !== "";
-        if (substantive) noteParentWake();
+        if (substantive) {
+          finishThought();
+          noteParentWake();
+        }
         if (resetPart) {
           partText = "";
           kept.hold("partText", 0);
@@ -1436,7 +1443,6 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           kept.hold("reply", Buffer.byteLength(reply));
           kept.hold("partText", 0);
           if (substantive) helpers.onParentReply();
-          clearThought();
           progress?.({ kind: "said", text: partText });
         } else {
           kept.hold("partText", Buffer.byteLength(partText));
@@ -1449,10 +1455,10 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         if (content.type !== "text" || typeof content.text !== "string" || content.text === "")
           return;
         noteParentWake();
-        thought = `${thought}${content.text}`.slice(-MAX_THOUGHT_CHARS);
-        const wait = thoughtAt + SAY_EVERY_MS - performance.now();
-        if (wait <= 0) tellThought(sayingNow(thought));
-        else thoughtLater ??= setTimeout(() => tellThought(sayingNow(thought)), wait);
+        const messageId = text(update.messageId) || text(params.messageId);
+        if (messageId !== "" && messageId !== thoughtId) finishThought();
+        thoughtId ??= messageId || `thought-${++thoughtNumber}`;
+        thinking.append(thoughtId, content.text);
         return;
       }
       if (kind === "current_mode_update" || kind === "config_option_update") {
@@ -1905,7 +1911,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     lifecycle.abort();
     for (const waiting of questions.values()) waiting.abort();
     questions.clear();
-    if (thoughtLater !== null) clearTimeout(thoughtLater);
+    thinking.finishOpen();
     if (
       run.session === null &&
       pendingNewSession === null &&

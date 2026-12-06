@@ -4455,7 +4455,6 @@ test("in the conversation's column, a suggested answer reads in Chinese; a lasti
     await expect(card).toHaveAttribute("data-kind", "command");
     await pointAndClick(window, card.getByTestId("own-ask-once"));
     await expect(column.getByTestId("own-ask-card")).toHaveAttribute("data-kind", "web");
-    await pointAndClick(window, column.getByTestId("own-waiting"));
     await expect(column.getByTestId("note-column-live").getByTestId("own-step")).toContainText(
       "· allowed once",
     );
@@ -4704,9 +4703,10 @@ test("a question waiting shows the waiting dot on the Note's tab and row; Stop w
       .toBe("gone");
     await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
     const stopped = panel.getByTestId("note-column-turn").last();
+    await expect(stopped.getByTestId("note-column-interrupted")).toHaveText("Stopped.");
+    await pointAndClick(window, stopped.getByTestId("note-column-steps-toggle"));
     expect(await stepsIn(stopped)).toEqual([`Not run, stopped before you answered: ${DESCRIBED}`]);
     // One single non-wrapping line with the stopped state first so narrow ellipsis never hides it.
-    await expect(stopped.getByTestId("note-column-interrupted")).toHaveCount(0);
     await setWindowSize(app, window, 900, 760);
     await expect.poll(() => window.evaluate(() => innerWidth)).toBe(900);
     const narrowStopped = await stopped.getByTestId("own-step").evaluate((el) => {
@@ -4725,19 +4725,20 @@ test("a question waiting shows the waiting dot on the Note's tab and row; Stop w
     await shot(window, "card-stopped-en");
     await fromConversationMenu(window, panel, "note-ask-fold");
 
-    // Stopped after it read the Note and then asked: the step says what didn't run, and a line
-    // what it had read.
+    // Stopped after it read the Note and then asked: the read and what didn't run are both steps.
     before = (await outcomesOf(window, mindId)).length;
     await ask(window, "ask-after-read", "Read the note, then count them");
     await pointAndClick(window, group(window).getByTestId("note-ask-stop"));
     await ended(window, mindId, before);
     await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
     const readThenStopped = panel.getByTestId("note-column-turn").last();
+    await expect(readThenStopped.getByTestId("note-column-interrupted")).toHaveText("Stopped.");
+    await pointAndClick(window, readThenStopped.getByTestId("note-column-steps-toggle"));
     expect(await stepsIn(readThenStopped)).toEqual([
       `Not run, stopped before you answered: ${DESCRIBED}`,
     ]);
-    await expect(readThenStopped.getByTestId("note-column-interrupted")).toHaveText(
-      "Stopped. It had read “Harbour notes”.",
+    await expect(readThenStopped.getByTestId("note-column-steps-list")).toContainText(
+      "Read “Harbour notes”",
     );
     await fromConversationMenu(window, panel, "note-ask-fold");
 
@@ -4771,6 +4772,7 @@ test("a question waiting shows the waiting dot on the Note's tab and row; Stop w
     await ended(window, mindId, before);
     await expect(group(window).getByTestId("own-ask-card")).toHaveCount(0);
     await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
+    await pointAndClick(window, panel.getByTestId("note-column-steps-toggle").last());
     expect((await stepsIn(panel.getByTestId("note-column-turn").last()))[0]).toBe(
       "Not run, stopped before you answered: Count the lines in every draft",
     );

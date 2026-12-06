@@ -359,6 +359,7 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
 
 /** One turn: a request as Claude Code runs it, until its result. */
 async function run(message) {
+  const mode = readOr(modeFile, "check");
   chinese = /\p{Script=Han}/u.test(String(message.message?.content ?? ""));
   const agent = new Client({ name: "fake-claude-code", version: "1.0.0" });
   await agent.connect(new StdioClientTransport({ ...serverOf(), stderr: "pipe" }));
@@ -438,14 +439,31 @@ async function run(message) {
   const mindId = prompt.match(/mindId: ([^)]+)\)/)?.[1];
   // As the instructions ask, it answers in the language the User wrote in.
   chinese = /[㐀-鿿]/.test(askedIn(prompt));
-  const use = async (name, input) => {
+  let toolNumber = 0;
+  const use = async (name, input, beforeCall) => {
+    const id = `tool-${turns}-${++toolNumber}`;
     say({
       type: "assistant",
       message: {
-        content: [{ type: "tool_use", id: name, name: `mcp__incarnamind__${name}`, input }],
+        content: [{ type: "tool_use", id, name: `mcp__incarnamind__${name}`, input }],
       },
     });
-    return (await agent.callTool({ name, arguments: input })).structuredContent;
+    if (beforeCall !== undefined) await gate(beforeCall);
+    const result = await agent.callTool({ name, arguments: input });
+    say({
+      type: "user",
+      message: {
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: id,
+            is_error: result.isError === true,
+            content: result.content,
+          },
+        ],
+      },
+    });
+    return result.structuredContent;
   };
   const sayText = (text) =>
     say({ type: "assistant", message: { content: [{ type: "text", text }] } });
@@ -734,7 +752,16 @@ async function run(message) {
         ],
       },
     });
+    say({
+      type: "stream_event",
+      event: {
+        type: "content_block_start",
+        index: 4,
+        content_block: { type: "thinking", thinking: "Compare the reports by crossing time." },
+      },
+    });
     await gate(6);
+    say({ type: "stream_event", event: { type: "content_block_stop", index: 4 } });
     await use("read_passages", { documentId: plan.badDocId });
     await use("propose_changes", {
       mindId,

@@ -13,8 +13,15 @@ const MAKES = new Set([
 export type MadeKind = "note" | "changed" | "canvas" | "file" | "handed";
 
 export function madeKind(step: NoteStep): MadeKind | null {
-  if (step.kind !== "call" || !MAKES.has(step.tool) || step.done === false) return null;
-  if (step.tool === "create_mind") return "note";
+  if (
+    step.kind !== "call" ||
+    !MAKES.has(step.tool) ||
+    step.going ||
+    step.stopped ||
+    step.done === false
+  )
+    return null;
+  if (step.tool === "create_mind" && step.done === true) return "note";
   if (step.tool === "propose_changes" && step.mindId && step.waiting) return "changed";
   if (step.tool === "publish_canvas" || step.tool === "update_canvas") {
     return step.canvasId ? "canvas" : null;

@@ -751,6 +751,15 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(await thought.ended).toEqual({ kind: "finished", reply: "Checked the folder." });
     expect(thought.steps).toContainEqual({
       kind: "thinking",
+      id: "thought-1",
+      startedAt: expect.any(Number),
+      text: "Checking the ferry schedule first.",
+    });
+    expect(thought.steps).toContainEqual({
+      kind: "thinking",
+      id: "thought-1",
+      startedAt: expect.any(Number),
+      completedAt: expect.any(Number),
       text: "Checking the ferry schedule first.",
     });
     expect(thought.steps).toContainEqual({ kind: "said", text: "Let me inspect the folder." });
@@ -1563,19 +1572,27 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     serverSide.destroy();
   });
 
-  // protects=direct incarnamind_note_<tool> updates emit progress({kind:"tool",name}) once on pending (or zero-arg in_progress) and progress({kind:"tool",name,input}) once on in_progress while suppressing all kind:"own" external command steps (#3966); fails_when=duplicate tool steps fire, zero-arg tools stay silent, or our Tools show as raw command steps
-  it("emits deduplicated live tool progress for direct incarnamind_note calls with zero own command steps", async () => {
+  // protects=direct Tool steps keep their labels and command previews shorten home paths; fails_when=a Tool step repeats or is missing, or progress exposes a Passage or home path
+  it("reports deduplicated direct Tool steps and shortens external command output", async () => {
     await mode("conv-direct-tools");
     const run = converse();
     expect(await run.ended).toEqual({ kind: "finished", reply: "Read doc-1 directly." });
     expect(run.steps.filter((step) => step.kind === "tool")).toEqual([
-      { kind: "tool", name: "read_passages" },
-      { kind: "tool", name: "read_passages", input: { documentId: "doc-1", cited: true } },
-      { kind: "tool", name: "read_passages", done: true },
-      { kind: "tool", name: "list_minds" },
-      { kind: "tool", name: "list_minds", done: true },
+      { kind: "tool", id: "call-direct-1", name: "read_passages" },
+      {
+        kind: "tool",
+        id: "call-direct-1",
+        name: "read_passages",
+        input: { documentId: "doc-1", cited: true },
+      },
+      { kind: "tool", id: "call-direct-1", name: "read_passages", done: true },
+      { kind: "tool", id: "call-direct-zero-arg", name: "list_minds" },
+      { kind: "tool", id: "call-direct-zero-arg", name: "list_minds", done: true },
     ]);
-    expect(run.steps.filter((step) => step.kind === "own")).toEqual([]);
+    expect(run.steps.filter((step) => step.kind === "own")).toEqual([
+      expect.objectContaining({ id: "harbour-path", state: "done", output: "~" }),
+    ]);
+    expect(JSON.stringify(run.steps)).not.toContain("Freight boarded in two groups.");
   });
 
   // protects=finished calls' outputs don't count towards the run's size limit (#3955): reads whose outputs together pass the limit still finish, a late repeat of a finished call shows nothing more, and what the run still holds (calls being written) past the limit stops it; fails_when=a long full read of many Documents is stopped for its finished outputs, or the limit no longer bounds what the run holds
@@ -1617,16 +1634,20 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       kind: "background",
       reply: "Reading through the documents now.",
     });
-    expect(run.steps).toContainEqual({
-      kind: "tool",
-      name: "read_passages",
-      input: { documentId: "doc-1" },
-    });
-    expect(run.steps).toContainEqual({
-      kind: "tool",
-      name: "propose_changes",
-      input: { mindId: "m1", changes: [{ paragraph: "¶+", text: "Final summary." }] },
-    });
+    expect(run.steps).toContainEqual(
+      expect.objectContaining({
+        kind: "tool",
+        name: "read_passages",
+        input: { documentId: "doc-1" },
+      }),
+    );
+    expect(run.steps).toContainEqual(
+      expect.objectContaining({
+        kind: "tool",
+        name: "propose_changes",
+        input: { mindId: "m1", changes: [{ paragraph: "¶+", text: "Final summary." }] },
+      }),
+    );
   });
 
   // protects=cap-off degraded mode still tracks subagent rawOutput.metadata.status==="running" and settles after parent wake (#3976); fails_when=a server without child-session-updates ends at the first end_turn
@@ -1649,11 +1670,13 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       reply: "Started two helpers.\n\nWAITING: 1 of 2\n\nFINAL: Both helpers done.",
       newest: "FINAL: Both helpers done.",
     });
-    expect(run.steps).toContainEqual({
-      kind: "tool",
-      name: "propose_changes",
-      input: { mindId: "m1", changes: [{ paragraph: "¶+", text: "Combined summary." }] },
-    });
+    expect(run.steps).toContainEqual(
+      expect.objectContaining({
+        kind: "tool",
+        name: "propose_changes",
+        input: { mindId: "m1", changes: [{ paragraph: "¶+", text: "Combined summary." }] },
+      }),
+    );
   });
 
   // protects=helper child_update tool steps surface like parent steps, helper message/thought chunks are dropped, and helper update payloads are excluded from counted bytes (#3976); fails_when=helper private words leak into reply/thought or large helper updates trip maxRunBytes
@@ -1836,11 +1859,13 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       reply: "Reading docs.\n\nFinished after slow gaps.",
       newest: "Finished after slow gaps.",
     });
-    expect(run.steps).toContainEqual({
-      kind: "tool",
-      name: "propose_changes",
-      input: { mindId: "m1", changes: [{ paragraph: "¶+", text: "Slow write." }] },
-    });
+    expect(run.steps).toContainEqual(
+      expect.objectContaining({
+        kind: "tool",
+        name: "propose_changes",
+        input: { mindId: "m1", changes: [{ paragraph: "¶+", text: "Slow write." }] },
+      }),
+    );
   });
 
   // protects=hitting the run time limit while waiting on a subagent helper ends as timeout (not finished with backgroundStopped) (#3976); fails_when=timeout during helper wait is masked as finished
@@ -1987,11 +2012,9 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       .slice(toolStartIdx + 1)
       .filter((step) => step.kind === "thinking");
     expect(thinkingAfterTool).toEqual([]);
-    expect(run.steps).toContainEqual({
-      kind: "tool",
-      name: "propose_changes",
-      done: true,
-    });
+    expect(run.steps).toContainEqual(
+      expect.objectContaining({ kind: "tool", name: "propose_changes", done: true }),
+    );
   });
 
   // protects=duplicate/empty tool updates and whitespace/non-text message chunks never flush a stale thinking event onto a running tool (#4046); fails_when=spurious thinking fires on ignored tool updates or whitespace/non-text chunks
@@ -1999,12 +2022,12 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     await mode("conv-thought-no-spurious-flush");
     const flushRun = converse();
     expect(await flushRun.ended).toEqual({ kind: "finished", reply: "Done." });
-    const thinkingTexts = flushRun.steps
-      .filter(
-        (step): step is Extract<OwnAiProgress, { kind: "thinking" }> => step.kind === "thinking",
-      )
-      .map((step) => step.text ?? "");
-    expect(thinkingTexts.some((text) => text.includes("Buffered second thought"))).toBe(false);
+    const thinking = flushRun.steps.filter((step) => step.kind === "thinking");
+    expect(thinking.filter((step) => step.completedAt !== undefined)).toHaveLength(1);
+    expect(thinking.at(-1)).toMatchObject({
+      text: expect.stringContaining("Buffered second thought"),
+      completedAt: expect.any(Number),
+    });
   });
 
   // protects=a permission ask cancels any pending throttled thought timer so Thinking never fires during the ask (#4046); fails_when=a throttled thought fires after handlePermission starts an own step
@@ -2027,11 +2050,9 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     await mode("conv-tool-cancelled");
     const cancelRun = converse();
     expect(await cancelRun.ended).toEqual({ kind: "finished", reply: "Cancelled." });
-    expect(cancelRun.steps).toContainEqual({
-      kind: "tool",
-      name: "read_passages",
-      done: true,
-    });
+    expect(cancelRun.steps).toContainEqual(
+      expect.objectContaining({ kind: "tool", name: "read_passages", done: true, failed: true }),
+    );
   });
 
   // protects=OpenCode runs send OPENCODE_TOOL_OUTPUT in OPENCODE_CONFIG_CONTENT, report initialize's agentInfo.version before buildPrompt runs, keep 48,000 on older or missing initialize versions, and keep 48,000 when tool_output is absent (#4043); fails_when=tool_output is omitted from config, buildPrompt runs before initialize, or unverified/unset runs get 288,000

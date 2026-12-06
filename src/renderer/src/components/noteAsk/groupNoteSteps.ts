@@ -22,8 +22,15 @@ export const isFailedStep = (step: NoteStep): boolean =>
   (step.kind === "call" && step.done === false) ||
   (step.kind === "own" && step.failed === true && !(step.by && NOT_RUN.has(step.by)));
 
+export const showInStepList = (step: NoteStep): boolean =>
+  step.kind !== "said" && (step.kind !== "reasoning" || !!step.going || step.text.trim() !== "");
+
 const isSuccessfulRead = (step: NoteStep): step is CallStep =>
-  step.kind === "call" && step.tool === "read_passages" && step.done !== false;
+  step.kind === "call" &&
+  step.tool === "read_passages" &&
+  !step.going &&
+  !step.stopped &&
+  step.done !== false;
 
 const idsOfStep = (step: {
   documentId?: string;
@@ -119,7 +126,7 @@ export function groupNoteSteps(steps: readonly NoteStep[]): GroupedStepRow[] {
   const rows: GroupedStepRow[] = [];
   let activeReads: GroupedDocumentRead[] | null = null;
   for (const [index, step] of steps.entries()) {
-    if (step.kind === "said") continue;
+    if (!showInStepList(step)) continue;
     if (isSuccessfulRead(step)) {
       if (activeReads === null) {
         activeReads = [];
@@ -177,8 +184,7 @@ export function trailingReadRun(steps: readonly NoteStep[]): GroupedDocumentRead
 
 /**
  * What the single live working line should show while a run of Document reads is under way
- * (#3940): keeps consecutive reads as one count without flickering to "Thinking" between calls,
- * and counts parallel in-flight reads while isolating earlier read runs separated by other steps.
+ * (#3940): counts the active reads together and keeps earlier read runs separate.
  */
 export function liveReadRun(
   steps: readonly NoteStep[],

@@ -1,6 +1,7 @@
 import type { NodeJSON } from "../shared/blockJson";
 import type { NoteReadBatch } from "../shared/noteRead";
 import type { NoteConversationClientId } from "./agents/clientDefinitions";
+import type { NoteStep } from "./agents/noteStep";
 import type {
   DeckProposal,
   DeckProposalAccepted,
@@ -14400,7 +14401,7 @@ export interface NoteHeldEditInput {
   edit: NoteHeldEdit;
 }
 
-export type { NoteReadBatch };
+export type { NoteReadBatch, NoteStep };
 
 export const NOTE_WRITE_PROBLEMS = [
   "too-long",
@@ -14423,51 +14424,6 @@ export const NOTE_WRITE_PROBLEMS = [
   "failed",
 ] as const;
 export type NoteWriteProblem = (typeof NOTE_WRITE_PROBLEMS)[number];
-
-/** One step of a request at a Note's foot, kept in order for its conversation (#3677). */
-export type NoteStep =
-  | { kind: "said"; text: string }
-  /**
-   * A step the AI took with a tool of its own (#3653): `by`, how its question was answered, absent
-   * when it asked none; `going` while it runs.
-   */
-  | { kind: "own"; action: NoteAction; by?: NoteAnswered; going?: boolean; failed?: true }
-  | {
-      kind: "call";
-      tool: AgentToolName;
-      summary: string;
-      /** Bounded names and total count for multi-Document or Folder reads (#3977). */
-      readBatch?: NoteReadBatch;
-      /** The Document it read, for a single-Document read. */
-      documentId?: string;
-      /** Unique Document ids read, for multi-Document or Folder reads (#3977). */
-      documentIds?: readonly string[];
-      /** How much of that Document it has read by now, in percent, when it isn't all of it. */
-      part?: number;
-      /** Continuation cursor (`read_passages` `from`) when a read stopped early or its output was cut (#3948). */
-      next?: string;
-      /** The Note it wrote or changed, other than the one in front. */
-      mindId?: string;
-      /** How many changes it left waiting there. */
-      waiting?: number;
-      /** Proposal request id(s) written by this call, so Open can scroll to its change. */
-      requests?: string[];
-      /** Surviving Block ids touched by this call, first change first. */
-      blockIds?: string[];
-      /** False when the call was refused or failed. */
-      done?: boolean;
-      writeProblem?: NoteWriteProblem;
-      /** The file it saved in the Output location, which the User can open or show (#3751). */
-      file?: AgentSavedFile;
-      /** The file it handed over to the Library, which the User can open (#3653). */
-      handed?: AgentHandedFileInfo;
-      /** Published or updated Canvas id and version (`publish_canvas`, `update_canvas`). */
-      canvasId?: string;
-      canvasVersion?: number;
-      /** Saved or handed agent file id and version (`save_as_word`, `hand_over_file`). */
-      fileId?: string;
-      fileVersion?: number;
-    };
 
 /** A file an agent's call saved in the Output location: where it is, and its name. */
 export interface AgentSavedFile {
@@ -14526,8 +14482,7 @@ export interface NoteModels {
 /**
  * What a request at a Note's foot is doing, as its line says it (#3677): a Tool call, with what it
  * names (a Note's or Document's title) and how many of that Tool's calls it has made so far; the
- * AI's own words to the User, as it writes them; thinking, whose words the run doesn't carry; or
- * condensing its conversation so far, which it does without a word.
+ * AI's own words to the User, as it writes them; thinking; or condensing its conversation so far.
  */
 export type NoteDoing =
   | {

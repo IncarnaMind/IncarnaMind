@@ -4018,6 +4018,30 @@
     line-height: var(--text-small--line-height);
     color: var(--color-ink-meta);
   }
+  .note-column-step-preview {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .note-column-step-detail {
+    width: 100%;
+    min-width: 0;
+    padding: 2px 0 4px 20px;
+    color: var(--color-ink-secondary);
+  }
+  .note-column-step-output {
+    max-height: 12rem;
+    margin: 2px 0;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+  .note-column-thought-body {
+    font: inherit;
+  }
   .note-column-step-row--failed {
     color: var(--color-ink-secondary);
   }
@@ -4037,6 +4061,21 @@
     &[data-step-icon="failed"] > svg {
       width: auto;
       height: 12px;
+    }
+    /* Drawn, as the dots are: the icon set's filled square at its 16px outweighs the words. */
+    > .note-column-step-stop {
+      width: 8px;
+      height: 8px;
+      border-radius: 1.5px;
+      background: currentColor;
+    }
+    /* Three dots in the icon's width. */
+    > .note-ask-dots {
+      gap: 2px;
+      > span {
+        width: 3px;
+        height: 3px;
+      }
     }
   }
   .note-column-step-label {

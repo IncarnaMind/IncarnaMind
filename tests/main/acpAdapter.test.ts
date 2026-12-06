@@ -777,9 +777,18 @@ describe("general ACP adapter (#4049)", () => {
     });
     expect(end1).toEqual({ kind: "finished", reply: "ok" });
     expect(steps1.filter((step) => step.kind === "tool")).toEqual([
-      { kind: "tool", name: "read_passages" },
-      { kind: "tool", name: "read_passages", done: true },
-      { kind: "tool", name: "search", done: true },
+      {
+        kind: "tool",
+        name: "read_passages",
+        id: "mcp_incarnamind_note_read_passages-1700000000-1",
+      },
+      {
+        kind: "tool",
+        name: "read_passages",
+        id: "mcp_incarnamind_note_read_passages-1700000000-1",
+        done: true,
+      },
+      { kind: "tool", name: "search", id: "mcp_incarnamind_note_search-1700000000-2", done: true },
     ]);
     // Only the foreign spoof became an `own` step; neither direct IncarnaMind call fell through.
     expect(
@@ -828,8 +837,8 @@ describe("general ACP adapter (#4049)", () => {
     });
     expect(end2).toEqual({ kind: "finished", reply: "ok" });
     expect(steps2.filter((step) => step.kind === "tool")).toEqual([
-      { kind: "tool", name: "list_minds", input: { folderId: "f-1" } },
-      { kind: "tool", name: "list_minds", done: true },
+      { kind: "tool", name: "list_minds", id: "direct-start-1", input: { folderId: "f-1" } },
+      { kind: "tool", name: "list_minds", id: "direct-start-1", done: true, failed: true },
     ]);
     expect(steps2.filter((step) => step.kind === "own")).toEqual([]);
 
@@ -878,8 +887,18 @@ describe("general ACP adapter (#4049)", () => {
     });
     expect(askCount).toBe(1);
     expect(steps3.filter((step) => step.kind === "tool")).toEqual([
-      { kind: "tool", name: "read_passages" },
-      { kind: "tool", name: "read_passages", done: true },
+      {
+        kind: "tool",
+        name: "read_passages",
+        id: "mcp_incarnamind_note_read_passages-1700000000-9",
+      },
+      {
+        kind: "tool",
+        name: "read_passages",
+        id: "mcp_incarnamind_note_read_passages-1700000000-9",
+        done: true,
+        failed: true,
+      },
     ]);
 
     // Case 4: an announced direct call whose permission is denied/refused with NO follow-up
@@ -916,8 +935,18 @@ describe("general ACP adapter (#4049)", () => {
       reply: "\n\n   Done.",
     });
     expect(steps4.filter((step) => step.kind === "tool")).toEqual([
-      { kind: "tool", name: "read_passages" },
-      { kind: "tool", name: "read_passages", done: true },
+      {
+        kind: "tool",
+        name: "read_passages",
+        id: "mcp_incarnamind_note_read_passages-1700000000-10",
+      },
+      {
+        kind: "tool",
+        name: "read_passages",
+        id: "mcp_incarnamind_note_read_passages-1700000000-10",
+        done: true,
+        failed: true,
+      },
     ]);
     expect(steps4.filter((step) => step.kind === "said")).toEqual([
       { kind: "said", text: "\n\n   Done." },
