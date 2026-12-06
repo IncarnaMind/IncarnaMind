@@ -2,7 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { Document } from "../../../core/api";
 import { type DocxResult, extractDocx } from "../../../core/documents/formats/docx";
 import { highlightsOf, useAnnotations, useDocumentAnnotations } from "../annotations";
+import { ExportResultLine } from "../components/ExportResultLine";
 import { ProblemMark } from "../components/ProblemLine";
+import { useFileCheck } from "../fileCheck";
 import { translateNow, useT } from "../i18n";
 import type { ViewerTarget } from "../store";
 import { AnnotationNoteLayer } from "./AnnotationNoteLayer";
@@ -138,6 +140,7 @@ function DocxPages({
   const mark = useMemo(() => quoteMarkOf(target.citation), [target.citation]);
   const comments = useRef<DocxComment[]>([]);
   const t = useT();
+  const fileCheck = useFileCheck(document.id, null);
   const { docx } = loaded;
   // Where the paragraph a Mind's caret was in is among those drawn (#736).
   const [placed, setPlaced] = useState<{ place: string; target: DrawnTarget | null } | null>(null);
@@ -469,7 +472,8 @@ function DocxPages({
         placeGone={citedPlaceGone(target, docx.units.length)}
       />
       <QuoteStepsLine stepper={stepper} />
-      <div className="flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1">
+        {fileCheck && <ExportResultLine mindId={fileCheck.checkDoc.targetId} />}
         {outlineOpen && <OutlinePanel entries={outline} current={current} onGo={goTo} />}
         <div
           ref={scroller}

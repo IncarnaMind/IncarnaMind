@@ -1,6 +1,18 @@
-import type { SentenceChecksExported } from "../../core/api";
+import type { ExportMindOptions, ExportPreferences, SentenceChecksExported } from "../../core/api";
+import { optionsFor } from "../../shared/exportOptions";
 import type { MessageKey } from "../../shared/i18n";
 import type { Translate } from "../../shared/locations";
+
+/** Word export options for a Note, or for a checked Word file (`file:<id>`) with its results as comments (#4170). */
+export function wordOptionsFor(mindId: string, preferences: ExportPreferences): ExportMindOptions {
+  if (mindId.startsWith("file:")) return { format: "docx", commentFailedChecks: true };
+  const mine =
+    preferences.docx.myCommentsFile === mindId ? preferences.docx.includeMyComments : undefined;
+  return {
+    ...optionsFor("docx", preferences),
+    ...(mine !== undefined && { includeMyComments: mine }),
+  };
+}
 
 const RESULTS = [
   ["contradicted", "contradicted"],

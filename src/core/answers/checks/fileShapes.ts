@@ -11,6 +11,13 @@ import { readWordStructure, type WordStructure } from "../../documents/formats/d
 import { openWordPackage, reviewOf } from "../../documents/formats/docxPackage";
 import { extractPptx, type SlideOutline } from "../../documents/formats/pptx";
 
+/** A Word file's Blocks and package metadata, for checking and exporting back with comments (#110, #4170). */
+export interface WordCheckSource {
+  structure: WordStructure;
+  part: string;
+  size: number;
+}
+
 export interface FileShapesOptions {
   document(documentId: string): Pick<Document, "kind">;
   filePath(documentId: string): Promise<string>;
@@ -57,11 +64,15 @@ export function createFileShapes({ document, filePath, pdfPassword, log }: FileS
      * A Word file's Blocks and where each came from, as Word import reads them; null for another
      * kind of file, or when it can't be read again.
      */
-    readWordBlocks: async (documentId: string): Promise<WordStructure | null> =>
+    readWordBlocks: async (documentId: string): Promise<WordCheckSource | null> =>
       document(documentId).kind === "docx"
         ? readAgain(documentId, "verify.word_unread", async (bytes) => {
             const pkg = await openWordPackage(bytes);
-            return readWordStructure(pkg, await reviewOf(pkg));
+            return {
+              structure: await readWordStructure(pkg, await reviewOf(pkg)),
+              part: pkg.part,
+              size: bytes.byteLength,
+            };
           })
         : null,
   };

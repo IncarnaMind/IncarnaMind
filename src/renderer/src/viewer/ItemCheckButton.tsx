@@ -37,6 +37,7 @@ export function ItemCheckButton({
   goTo,
   readPage,
   note,
+  more,
 }: {
   place: CheckPlace;
   file: FileCheckView | null;
@@ -48,6 +49,8 @@ export function ItemCheckButton({
   readPage?: () => Promise<CanvasPageText | null>;
   /** A line under the card's counts. */
   note?: ReactNode;
+  /** The result card's ⋯ menu (e.g. Word export with comments); omitted when none applies. */
+  more?: (close: () => void) => ReactNode;
 }) {
   const t = useT();
   const language = useLanguage();
@@ -193,6 +196,7 @@ export function ItemCheckButton({
           <HealthCardBody
             testId="file"
             stage={stage}
+            more={!running && more ? more(() => setOpen(false)) : undefined}
             rows={health ? checkRows(health) : []}
             onRow={listKind ? null : (_row, places) => firstOf(places)}
             problem={cardProblem}

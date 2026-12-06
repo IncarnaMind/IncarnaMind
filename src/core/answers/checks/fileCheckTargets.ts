@@ -3,15 +3,20 @@
  * a Canvas (`file:<id>`, ./fileChecks), which takes the file's or the Canvas's name and Folder and
  * opens as its tab.
  */
+import { readFile } from "node:fs/promises";
 import type * as Y from "yjs";
 import { displayName } from "../../../shared/documentNames";
 import { replyTurnIdOf } from "../../agents/askedChecks";
 import { DEFAULT_MIND_KIND, type Document, type LayoutChange, type Mind } from "../../api";
+import { hashBytes } from "../../documents/files";
+import { TranslatableError } from "../../errors";
 import { type FileChecks, fileCheckIdOf } from "./fileChecks";
 
 export interface FileCheckTargetsOptions {
   fileChecks: Pick<FileChecks, "ofTarget" | "content">;
   document(documentId: string): Document | null;
+  filePath?(documentId: string): Promise<string>;
+  noteWordPackage?(mindId: string): Promise<Uint8Array>;
   folderOf(documentId: string): string | null;
   peekNote<T>(mindId: string, look: (blocks: Y.XmlFragment) => T): T;
   /** A reply's check (`reply:<turnId>`), as ./replyContent reads it. */
@@ -81,5 +86,45 @@ export function createFileCheckTargets(options: FileCheckTargetsOptions) {
         ? { ...change, item: { kind: "canvas", canvasId: check.itemId } }
         : { ...change, item: { kind: "document", documentId: check.itemId } };
     },
+    /** A Note reader extended so exports can read a checked Word file's document and package (#4170). */
+    exportNotes<
+      T extends {
+        mind(mindId: unknown): Mind;
+        read<R>(mindId: string, look: (blocks: Y.XmlFragment) => R): R;
+        readSettings<R>(mindId: string, look: (settings: Y.Map<unknown>) => R): R;
+      },
+    >(notes: T) {
+      return {
+        mind: (mindId: unknown): Mind =>
+          (typeof mindId === "string" && this.mind(mindId)) || notes.mind(mindId),
+        read: <R>(mindId: string, look: (blocks: Y.XmlFragment) => R): R =>
+          fileCheckIdOf(mindId) !== null
+            ? fileChecks.content.read(mindId, look)
+            : notes.read(mindId, look),
+        readSettings: <R>(mindId: string, look: (settings: Y.Map<unknown>) => R): R =>
+          fileCheckIdOf(mindId) !== null
+            ? fileChecks.content.readSettings(mindId, look)
+            : notes.readSettings(mindId, look),
+        wordPackage: async (mindId: string): Promise<Uint8Array> => {
+          const check = fileCheckIdOf(mindId) !== null ? fileChecks.ofTarget(mindId) : null;
+          if (check?.kind !== "document") {
+            if (options.noteWordPackage) return options.noteWordPackage(mindId);
+            throw new TranslatableError({ key: "error.export.wordPackageMissing" });
+          }
+          if (options.filePath) {
+            try {
+              const bytes = await readFile(await options.filePath(check.itemId));
+              if (hashBytes(bytes) === check.version) return bytes;
+            } catch {
+              // Missing or unreadable file: reported as a missing Word package below.
+            }
+          }
+          throw new TranslatableError({ key: "error.export.wordPackageMissing" });
+        },
+      };
+    },
+    /** Stored Note state for a Note export; null for a file's check, which keeps no Note History. */
+    noteStateOf: (mindId: unknown, read: (id: string) => Uint8Array): Uint8Array | null =>
+      typeof mindId === "string" && fileCheckIdOf(mindId) === null ? read(mindId) : null,
   };
 }

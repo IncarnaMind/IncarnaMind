@@ -1116,6 +1116,8 @@ export function createCore(adapters: CoreAdapters): Core {
   const checkTargets = createFileCheckTargets({
     fileChecks,
     document: (documentId) => documents.getMany([documentId])[0] ?? null,
+    filePath: (documentId) => documents.filePath(documentId),
+    noteWordPackage: (mindId) => wordImports.packageOf(mindId),
     folderOf: (documentId) => library.folderOfDocument(documentId),
     peekNote: (mindId, look) => content.peek(mindId, look),
     peekReply: (targetId, look) => replyContent.read(targetId, look),
@@ -3935,7 +3937,7 @@ export function createCore(adapters: CoreAdapters): Core {
     log: adapters.log ?? silentLogger,
     now,
   });
-  const exportDependencies = exportDependenciesOf(storedNotes);
+  const exportDependencies = exportDependenciesOf(checkTargets.exportNotes(storedNotes));
   const mindExports = createExports(exportDependencies);
   const comparisonExport = createComparisonExport(exportDependencies);
   const checkRecord = createCheckRecord({
@@ -10578,7 +10580,7 @@ export function createCore(adapters: CoreAdapters): Core {
     saveMindExport: async (mindId, options) => {
       // The export reads the Note before its first await, so this is the text the file holds,
       // whatever the User writes while it is made.
-      const read = typeof mindId === "string" ? content.storedState(mindId) : null;
+      const read = checkTargets.noteStateOf(mindId, content.storedState);
       const {
         fileName,
         fromWord: _,

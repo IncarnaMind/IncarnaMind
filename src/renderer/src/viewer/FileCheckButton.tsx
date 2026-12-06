@@ -6,6 +6,7 @@ import type { Document } from "../../../core/api";
 import { useFileCheck } from "../fileCheck";
 import { useAppStore } from "../store";
 import { useDocumentFolder } from "./checkEditor";
+import { FileCheckMenu } from "./FileCheckMenu";
 import { ItemCheckButton } from "./ItemCheckButton";
 
 /** The kinds of file a check reads: not a picture, nor a meeting's transcript. */
@@ -36,6 +37,11 @@ export function FileCheckButton({
         place={{ item, folderId }}
         file={file}
         listKind={listKindOf(document)}
+        more={
+          document.kind === "docx" && file
+            ? (close) => <FileCheckMenu targetId={file.checkDoc.targetId} onExported={close} />
+            : undefined
+        }
         goTo={(page, quote) =>
           void useAppStore
             .getState()

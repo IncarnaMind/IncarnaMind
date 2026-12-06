@@ -1,6 +1,7 @@
-import { writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { unzip } from "../tests/helpers/docx";
 import { WorkbookBuilder } from "../tests/helpers/financeWorkbooks";
 import { buildPdf } from "../tests/helpers/pdf";
 import { plainDeck } from "../tests/helpers/pptx";
@@ -16,6 +17,7 @@ import {
   setLanguage,
   setWindowSize,
   useLocalChatModel,
+  useOutputLocation,
 } from "./app";
 
 /*
@@ -151,6 +153,8 @@ for (const language of ["en", "zh-CN"] as const) {
       const check = await openFile(window, "Harbour report");
       const card = await checkFile(window, check);
       await expect(card.getByTestId("file-health-look")).toBeVisible();
+      // The ⋯ Word-export menu shows only for Word files, never a PDF.
+      await expect(card.getByTestId("file-check-more")).toHaveCount(0);
       const marks = window.getByTestId("file-check-marks").getByTestId("claim-mark");
       await expect(marks).toHaveCount(3);
       await expect(marks.and(window.locator('[data-check="contradicted"]'))).toHaveCount(1);
@@ -170,19 +174,35 @@ for (const language of ["en", "zh-CN"] as const) {
     }
   });
 
-  test(`a Word file (${language}): its marks stand beside its paragraphs`, async () => {
+  test(`a Word file (${language}): its marks stand beside its paragraphs and ⋯ exports it with check comments`, async () => {
     const { app, window } = await launch(
       { "Tides.pdf": TIDES, "Harbour report.docx": WORD_REPORT },
       language,
     );
     await useLocalChatModel(window);
+    const out = join(sources, "Exports");
+    await mkdir(out, { recursive: true });
     try {
+      await useOutputLocation(window, out);
       const check = await openFile(window, "Harbour report");
       const card = await checkFile(window, check);
       await expect(card.getByTestId("file-health-look")).toBeVisible();
       const marks = window.getByTestId("file-check-marks").getByTestId("claim-mark");
       await expect(marks).toHaveCount(3);
       await screenshot(window, `4170-word-card-${language}`);
+
+      await pointAndClick(window, card.getByTestId("file-check-more"));
+      const exportItem = window.getByTestId("file-check-export-word");
+      await expect(exportItem).toBeVisible();
+      await pointAndClick(window, exportItem);
+      const saved = window.getByTestId("export-result");
+      await expect(saved).toHaveAttribute("data-state", "saved", { timeout: 15_000 });
+      const commentsXml =
+        unzip(await readFile(join(out, "Harbour report.docx")))
+          .get("word/comments.xml")
+          ?.toString("utf8") ?? "";
+      expect(commentsXml).toContain('w:author="IncarnaMind"');
+      expect(commentsXml).toContain(language === "zh-CN" ? "与文档矛盾" : "Contradicted");
     } finally {
       await app.close();
     }

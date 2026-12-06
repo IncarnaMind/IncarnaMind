@@ -23,11 +23,18 @@ import {
   MOST_TYPED_NUMBERS,
   MOST_WORKBOOK_ITEMS,
 } from "../../src/core/answers/checks/verifyWorkbook";
-import { translate } from "../../src/shared/i18n";
 import { verificationOf } from "../../src/shared/verification";
 import { workbookItemKey } from "../../src/shared/workbookTable";
 import { connectLegacyAgent } from "../helpers/agents";
-import { checkGenerate, checkReply, listedSentences, type Plan } from "../helpers/checks";
+import {
+  checkGenerate,
+  checkReply,
+  isCheckRun,
+  listedSentences,
+  type Plan,
+  sentenceOf,
+} from "../helpers/checks";
+import { sortReply } from "../helpers/claimSentences";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { appResult, checkFile, type FileCheckClient } from "../helpers/fileChecks";
@@ -200,53 +207,137 @@ describe("Check a workbook", () => {
     });
   });
 
-  test("a workbook with more typed-in numbers or checkable items than one check takes is refused with accurate counts and copy", async () => {
-    const { core, sources } = await setUp();
-    const book = new WorkbookBuilder();
-    const sheet = book.sheet("Log");
-    for (let row = 1; row <= 1001; row++)
-      sheet.text(`A${row}`, `Entry ${row}`).number(`B${row}`, row);
-    const path = await writeSourceFile(sources, "Log.xlsx", book.xlsx());
-
-    expect(await refusedBook(core, path)).toEqual({
-      ok: false,
-      reason: "too-many",
-      typed: 1001,
-      most: MOST_TYPED_NUMBERS,
+  test("a large workbook above today's size limit is never refused and is checked sheet by sheet, with progress and Stop", async () => {
+    const RENT_CLAIM = "Rent — Value: 14000";
+    const SECOND_CLAIM = "Utilities — Value: 4200";
+    const events: string[] = [];
+    const seenProgress: { kind: string; done: number; total: number }[] = [];
+    let coreRef: Core | null = null;
+    let bookId = "";
+    const plans: Record<string, Plan> = {
+      [RENT_CLAIM]: { verdict: "supported", quote: "Rent is 14,000 a year." },
+      [SECOND_CLAIM]: { verdict: "unsupported" },
+    };
+    const model = scriptedModel(
+      (call) => {
+        if (isCheckRun(call)) {
+          const sentence = sentenceOf(call);
+          events.push(`check:${sentence}`);
+          if (coreRef && bookId) {
+            void coreRef.checkStates([{ kind: "file", documentId: bookId }]).then(([state]) => {
+              if (state)
+                seenProgress.push({ kind: state.kind, done: state.done, total: state.total });
+            });
+          }
+        }
+        return checkReply(call, plans);
+      },
+      {
+        generate(call) {
+          if (call.question !== "find-claims") return checkGenerate(plans)(call);
+          const listed = listedSentences(call.prompt);
+          if (listed.some((each) => each.text === RENT_CLAIM)) events.push("sort:First");
+          if (listed.some((each) => each.text === SECOND_CLAIM)) events.push("sort:Second");
+          return {
+            text: sortReply(call.prompt, (text) => (text in plans ? "claim" : "no")),
+          };
+        },
+      },
+    );
+    const core = startCore(await createTempDataFolder(), {
+      createChatModel: scriptedModels(model).createChatModel,
     });
+    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
+    const sources = await createTempDataFolder();
+    await addAndProcess(core, [
+      await writeSourceFile(sources, "Costs.md", "# Costs\n\nRent is 14,000 a year.\n"),
+    ]);
+    coreRef = core;
 
-    // Preserves main's admission bar: 400 rows × (1 label + 2 typed numbers) = 800 typed numbers + 400 labels (1,200 items) IS admitted (#3920).
-    const admitted = new WorkbookBuilder();
-    const admittedSheet = admitted.sheet("Model");
-    for (let row = 1; row <= 400; row++) {
-      admittedSheet
-        .text(`A${row}`, `Metric ${row}`)
-        .number(`B${row}`, row)
-        .number(`C${row}`, row * 2);
-    }
-    const admittedPath = await writeSourceFile(sources, "Model800.xlsx", admitted.xlsx());
-    await checkBook(core, admittedPath);
+    // 2 sheets × 600 typed numbers = 1,200 typed numbers (> MOST_TYPED_NUMBERS = 1,000).
+    const large = new WorkbookBuilder();
+    const first = large.sheet("First");
+    first.text("A1", "Item").text("B1", "Value");
+    first.text("A2", "Rent").number("B2", 14000);
+    for (let row = 3; row <= 601; row++) first.text(`A${row}`, `Row ${row}`).number(`B${row}`, row);
+    const second = large.sheet("Second");
+    second.text("A1", "Item").text("B1", "Value");
+    second.text("A2", "Utilities").number("B2", 4200);
+    for (let row = 3; row <= 601; row++)
+      second.text(`A${row}`, `Extra ${row}`).number(`B${row}`, row);
+    const path = await writeSourceFile(sources, "Large.xlsx", large.xlsx());
+    const [doc] = await addAndProcess(core, [path]);
+    if (!doc) throw new Error("Large.xlsx wasn't added.");
+    bookId = doc.id;
 
-    // 1,001 text rows (0 typed numbers, plus 1 header row) hits the 1,000 cap with kind: "items" — never called "typed-in numbers".
-    const textOnly = new WorkbookBuilder();
-    const textSheet = textOnly.sheet("Findings");
-    textSheet.text("A1", "Item").text("B1", "Finding");
-    for (let row = 2; row <= 1002; row++) {
-      textSheet.text(`A${row}`, `Item ${row}`).text(`B${row}`, `Finding ${row}`);
-    }
-    const textPath = await writeSourceFile(sources, "Findings1001.xlsx", textOnly.xlsx());
-    expect(await refusedBook(core, textPath)).toEqual({
-      ok: false,
-      reason: "too-many",
-      typed: 1001,
-      most: MOST_TYPED_NUMBERS,
-      kind: "items",
+    const { start, client } = await checkFile(core, doc.id);
+    expect(start.kind).toBe("app");
+    expect(appResult(start)).toMatchObject({ kind: "checked", claims: 2, checked: 2 });
+    expect(client).not.toBeNull();
+    // Sheet 1's claim check finishes before Sheet 2 is sorted.
+    expect(events.indexOf("sort:First")).toBeLessThan(events.indexOf(`check:${RENT_CLAIM}`));
+    expect(events.indexOf(`check:${RENT_CLAIM}`)).toBeLessThan(events.indexOf("sort:Second"));
+    expect(events.indexOf("sort:Second")).toBeLessThan(events.indexOf(`check:${SECOND_CLAIM}`));
+    // Progress is reported while checking.
+    expect(seenProgress.some((each) => each.kind === "checking" && each.total > 0)).toBe(true);
+    const [doneState] = await core.checkStates([{ kind: "file", documentId: doc.id }]);
+    expect(doneState).toMatchObject({ kind: "checked", done: 2, total: 2, look: 1 });
+
+    // Stop during Sheet 1 keeps Sheet 1's finished result and never sorts Sheet 2.
+    const stopEvents: string[] = [];
+    const ROW_3 = "Row 3 — Value: 3";
+    const secondRunPlans: Record<string, Plan> = {
+      [RENT_CLAIM]: { verdict: "supported", quote: "Rent is 14,000 a year." },
+      [ROW_3]: { verdict: "unsupported" },
+      [SECOND_CLAIM]: { verdict: "unsupported" },
+    };
+    let stopCoreRef: Core | null = null;
+    let stopBookId = "";
+    const stopModel = scriptedModel(
+      (call) => {
+        if (isCheckRun(call)) {
+          const sentence = sentenceOf(call);
+          stopEvents.push(`check:${sentence}`);
+          if (sentence === ROW_3 && stopCoreRef && stopBookId) {
+            void stopCoreRef.stopItemCheck({ kind: "file", documentId: stopBookId });
+          }
+        }
+        return checkReply(call, secondRunPlans);
+      },
+      {
+        generate(call) {
+          if (call.question !== "find-claims") return checkGenerate(secondRunPlans)(call);
+          const listed = listedSentences(call.prompt);
+          if (listed.some((each) => each.text === SECOND_CLAIM)) stopEvents.push("sort:Second");
+          return {
+            text: sortReply(call.prompt, (text) => (text in secondRunPlans ? "claim" : "no")),
+          };
+        },
+      },
+    );
+    const stopCore = startCore(await createTempDataFolder(), {
+      createChatModel: scriptedModels(stopModel).createChatModel,
     });
+    await stopCore.saveChatProvider({ kind: "ollama", modelId: "local-model" });
+    const stopSources = await createTempDataFolder();
+    await addAndProcess(stopCore, [
+      await writeSourceFile(stopSources, "Costs.md", "# Costs\n\nRent is 14,000 a year.\n"),
+    ]);
+    stopCoreRef = stopCore;
+    const stopPath = await writeSourceFile(stopSources, "StopLarge.xlsx", large.xlsx());
+    const [stopDoc] = await addAndProcess(stopCore, [stopPath]);
+    if (!stopDoc) throw new Error("StopLarge.xlsx wasn't added.");
+    stopBookId = stopDoc.id;
 
-    // 1,000 rows × (1 typed number + 6 text cells) = 7,000 emitted items -> rejected at MOST_WORKBOOK_ITEMS (4,000) with kind: "items" (#3920).
+    const { start: stopStart } = await checkFile(stopCore, stopDoc.id);
+    expect(stopStart).toMatchObject({ kind: "app", result: { kind: "cancelled" } });
+    expect(stopEvents).not.toContain("sort:Second");
+    expect(stopEvents).not.toContain(`check:${SECOND_CLAIM}`);
+
+    // A wide workbook above MOST_WORKBOOK_ITEMS (4,000) is also admitted, never refused.
     const wide = new WorkbookBuilder();
     const wideSheet = wide.sheet("Wide");
-    for (let row = 1; row <= 1000; row++) {
+    for (let row = 1; row <= 600; row++) {
       wideSheet
         .number(`A${row}`, row)
         .text(`B${row}`, `Label ${row}`)
@@ -257,28 +348,12 @@ describe("Check a workbook", () => {
         .text(`G${row}`, `Note ${row}`);
     }
     const widePath = await writeSourceFile(sources, "Wide.xlsx", wide.xlsx());
-    expect(await refusedBook(core, widePath)).toEqual({
-      ok: false,
-      reason: "too-many",
-      typed: 7000,
-      most: MOST_WORKBOOK_ITEMS,
-      kind: "items",
-    });
-
-    // EN and ZH copy for kind: "items" never calls labels/items "typed-in numbers" / "手动输入的数字".
-    for (const key of [
-      "verify.refused.tooManyItems",
-      "agents.handOver.unread.too-many-items",
-    ] as const) {
-      const en = translate("en", key, { typed: "7,000", most: "4,000" });
-      const zh = translate("zh-CN", key, { typed: "7,000", most: "4,000" });
-      expect(en).toContain("7,000");
-      expect(en).toContain("4,000");
-      expect(en).not.toContain("typed-in numbers");
-      expect(zh).toContain("7,000");
-      expect(zh).toContain("4,000");
-      expect(zh).not.toContain("手动输入的数字");
-    }
+    const [wideDoc] = await addAndProcess(core, [widePath]);
+    if (!wideDoc) throw new Error("Wide.xlsx wasn't added.");
+    const wideStart = await checkFile(core, wideDoc.id);
+    expect(wideStart.start.kind).toBe("app");
+    expect(600 * 7).toBeGreaterThan(MOST_WORKBOOK_ITEMS);
+    expect(600 * 2).toBeGreaterThan(MOST_TYPED_NUMBERS);
   });
 
   test("a workbook with nothing to check says so", async () => {
@@ -462,20 +537,6 @@ describe("Check a workbook", () => {
       sheet: "",
       checked: 2,
       differs: [{ cell: "Plan!C4", saved: "58000", worked: "57000" }],
-    });
-
-    const large = new WorkbookBuilder();
-    for (const name of ["First", "Second"]) {
-      const sheet = large.sheet(name);
-      for (let row = 1; row <= 600; row++)
-        sheet.text(`A${row}`, `Entry ${row}`).number(`B${row}`, row);
-    }
-    const both = await writeSourceFile(sources, "Two logs.xlsx", large.xlsx());
-    expect(await refusedBook(core, both)).toEqual({
-      ok: false,
-      reason: "too-many",
-      typed: 1200,
-      most: MOST_TYPED_NUMBERS,
     });
   });
 

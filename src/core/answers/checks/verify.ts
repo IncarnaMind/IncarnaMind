@@ -34,6 +34,12 @@ import {
   writeVerification,
 } from "../../../shared/verification";
 import {
+  recordWordImportProgress,
+  setWordNoteNumbering,
+  startWordImport,
+} from "../../../shared/wordFiles";
+import { setWordLook } from "../../../shared/wordLook";
+import {
   importedSheetPages,
   parseWorkbookSkipKey,
   type ResolvedWorkbookBasis,
@@ -54,6 +60,7 @@ import {
   type DocumentText,
   type FileCheckMade,
   type FindClaimsResult,
+  MIND_COMMENTS_FIELD,
   MIND_SETTINGS_FIELD,
   type ScannedText,
   type SearchScope,
@@ -61,19 +68,19 @@ import {
   type VerifyClaimsResult,
 } from "../../api";
 import type { PagePart } from "../../documents/extract";
-import type { WordStructure } from "../../documents/formats/docxImport";
 import type { SlideOutline } from "../../documents/formats/pptx";
 import { InvalidInputError, NotFoundError } from "../../errors";
 import { type LibraryLists, libraryVersion } from "../../library/lists";
 import type { MindContent } from "../../mindContent";
 import type { PreparedChatModel } from "../../providers/chat";
-import { recordSources } from "../../wordImports";
+import { recordChanges, recordSources } from "../../wordImports";
 import type { WorkbookSheet } from "../../workbooks/model";
 import { cellName } from "../../workbooks/parse";
 import { createElement } from "../blocks";
 import { markdownToBlocks } from "../markdown";
 import type { ClaimCheckRequest } from "./claimCheck";
 import type { DocumentPage } from "./claims";
+import type { WordCheckSource } from "./fileShapes";
 import { claimsAmong } from "./findClaims";
 import type { NotAskedReason } from "./mindCheck";
 import { recordOpinions } from "./opinions";
@@ -98,8 +105,6 @@ import {
   cellBlockId,
   checkFormulas,
   type FormulaCheck,
-  MOST_TYPED_NUMBERS,
-  MOST_WORKBOOK_ITEMS,
   parseRange,
   rangeName,
   type SheetTable,
@@ -177,7 +182,7 @@ export interface VerifyOptions extends CheckRuns {
   /** A deck's slides, read again from its file; null for another kind of file, or when it can't be read again. */
   readSlides(documentId: string): Promise<SlideOutline[] | null>;
   /** A Word file's Blocks as Word import reads them; null for another kind of file, or when it can't be read again. */
-  readWordBlocks(documentId: string): Promise<WordStructure | null>;
+  readWordBlocks(documentId: string): Promise<WordCheckSource | null>;
   /** A new, empty check document for this version of the Document: its target id (./fileChecks). */
   createCheck(documentId: string, contentHash: string): string;
   defaultModel(): ChatModelChoice | null;
@@ -323,44 +328,58 @@ export function createVerify(options: VerifyOptions) {
     };
   }
 
-  async function findClaims(
-    mindId: string,
-    model: ChatModelChoice | null,
-    signal: AbortSignal,
-    prepare: PrepareModel = options.prepare,
-  ): Promise<FindClaimsResult> {
-    const verification = verificationOf(mindId);
-    const { empty } = options.evidenceScope(mindId, false, verification);
-    if (empty) return empty;
-    const ready = await prepare(model ?? options.defaultModel());
-    if (!ready.ok) return ready.result;
-    if (signal.aborted) return { kind: "cancelled" };
+  type SortingLine = ReturnType<typeof sortingInput>["sentences"][number];
+  type VerifiedClaim = NonNullable<Verification["claims"]>[number];
 
-    const { sentences, sheets, framingSheets, snapshot } = sortingInput(mindId, verification);
-    const found = await claimsAmong(
-      ready.prepared,
-      sentences.map((each) => ({
-        text: each.said,
-        ...(each.slide !== undefined && { slide: each.slide }),
-        ...(each.sheet !== undefined && { sheet: each.sheet }),
-      })),
-      "someone-else",
-      signal,
-      {
-        ...(verification.slides && { slides: verification.slides }),
-        ...(sheets && { sheets }),
-        ...(framingSheets && { framingSheets }),
-      },
-    );
-    if (found.kind !== "found") return found;
-    if (signal.aborted) return { kind: "cancelled" };
-    const sorted = (sentence: (typeof sentences)[number], index: number) => {
+  async function sortLines(
+    lines: readonly SortingLine[],
+    verification: Verification,
+    sheets: Record<string, string> | undefined,
+    framingSheets: Record<string, string> | undefined,
+    prepared: PreparedChatModel,
+    signal: AbortSignal,
+  ): Promise<
+    | {
+        kind: "found";
+        claims: VerifiedClaim[];
+        opinions: (SortingLine & {
+          parts: readonly NonNullable<VerifiedClaim["parts"]>[number][];
+        })[];
+      }
+    | Extract<FindClaimsResult, { kind: "failed" | "cancelled" }>
+  > {
+    if (lines.length === 0) return { kind: "found", claims: [], opinions: [] };
+    // A batch whose sort reply couldn't be read is sorted once more in the same press: finding and
+    // checking were two presses before #4170, and each sorted it.
+    let found: Awaited<ReturnType<typeof claimsAmong>> | null = null;
+    for (let sorts = 0; sorts < 2; sorts++) {
+      found = await claimsAmong(
+        prepared,
+        lines.map((each) => ({
+          text: each.said,
+          ...(each.slide !== undefined && { slide: each.slide }),
+          ...(each.sheet !== undefined && { sheet: each.sheet }),
+        })),
+        "someone-else",
+        signal,
+        {
+          ...(verification.slides && { slides: verification.slides }),
+          ...(sheets && { sheets }),
+          ...(framingSheets && { framingSheets }),
+        },
+      );
+      if (found.kind !== "found") return found;
+      if (signal.aborted) return { kind: "cancelled" };
+      if (found.unsorted.size === 0) break;
+    }
+    if (found?.kind !== "found") return { kind: "cancelled" };
+    const sorted = (sentence: SortingLine, index: number) => {
       const plans = found.parts.get(index);
       return plans === undefined || sentence.said !== sentence.text
         ? plans
         : partsToCheck(sentence.said, plans, sentence.figures ?? [], sentence.projection);
     };
-    const claims = sentences.flatMap((sentence, index) => {
+    const claims: VerifiedClaim[] = lines.flatMap((sentence, index) => {
       const plans = sorted(sentence, index);
       if (!found.undecided.has(index) && !plans?.some((part) => part.kind === "fact")) return [];
       const parts =
@@ -379,31 +398,21 @@ export function createVerify(options: VerifyOptions) {
         },
       ];
     });
-    content.edit(mindId, (blocks) => {
-      const settings = blocks.doc?.getMap<unknown>(MIND_SETTINGS_FIELD);
-      const now = settings && readVerification(settings);
-      if (settings && now) writeVerification(settings, { ...now, claims, sortedText: snapshot });
-      recordOpinions(
-        blocks,
-        sentences.flatMap((sentence, index) => {
-          const parts = sorted(sentence, index);
-          return sentence.said === sentence.text &&
-            parts !== undefined &&
-            !found.undecided.has(index)
-            ? [{ ...sentence, parts }]
-            : [];
-        }),
-      );
+    const opinions = lines.flatMap((sentence, index) => {
+      const parts = sorted(sentence, index);
+      return sentence.said === sentence.text && parts !== undefined && !found.undecided.has(index)
+        ? [{ ...sentence, parts }]
+        : [];
     });
-    options.retainEvidence(mindId);
-    return { kind: "found", claims: verificationOf(mindId).claims?.length ?? 0 };
+    return { kind: "found", claims, opinions };
   }
 
   /**
-   * Checks the Mind's claims. With `keep`, a claim whose line already holds a result that still
-   * stands (its text unchanged, checked against the same Documents at the same versions, as Check
-   * this Note keeps one) keeps it, and only the rest are checked; the count kept is recorded. With
-   * `reach`, only those Documents are its evidence (an outside agent's, #3412).
+   * Checks the Mind's claims, sheet by sheet for a workbook (#4170). With `keep`, a claim whose
+   * line already holds a result that still stands (its text unchanged, checked against the same
+   * Documents at the same versions, as Check this Note keeps one) keeps it, and only the rest are
+   * checked; the count kept is recorded. With `reach`, only those Documents are its evidence (an
+   * outside agent's, #3412).
    */
   async function verifyClaims(
     input: FileCheckRequest,
@@ -414,19 +423,6 @@ export function createVerify(options: VerifyOptions) {
   ): Promise<VerifyClaimsResult> {
     const { mindId, requestId } = input;
     let verification = verificationOf(mindId);
-    // Lines whose sort couldn't be read are sorted again, with the rest, and once more in the same
-    // press: finding and checking were two presses before #4170, and each sorted them.
-    const unsortedNow = (now: Verification) =>
-      now.sortedText !== sortingInput(mindId, now).snapshot ||
-      now.claims?.some((claim) => claim.unsorted) === true;
-    for (let sorts = 0; sorts < 2 && unsortedNow(verification); sorts++) {
-      const found = await findClaims(mindId, input.model, signal, prepare);
-      if (found.kind !== "found") return found;
-      verification = verificationOf(mindId);
-    }
-    if (signal.aborted || verification.sortedText !== sortingInput(mindId, verification).snapshot)
-      return { kind: "cancelled" };
-    if (!verification.claims || verification.claims.length === 0) return { kind: "nothing" };
     await options.evidenceReady(signal, mindId);
     if (signal.aborted) return { kind: "cancelled" };
     const scoped = options.evidenceScope(mindId, input.allDocuments, verification);
@@ -437,11 +433,27 @@ export function createVerify(options: VerifyOptions) {
     }
     const ready = await prepare(input.model ?? options.defaultModel());
     if (!ready.ok) return ready.result;
-    if (signal.aborted || verification.sortedText !== sortingInput(mindId, verification).snapshot)
-      return { kind: "cancelled" };
+    if (signal.aborted) return { kind: "cancelled" };
+
+    const { sentences, sheets, framingSheets, snapshot } = sortingInput(mindId, verification);
+    const needsSort =
+      verification.sortedText !== snapshot ||
+      verification.claims?.some((claim) => claim.unsorted) === true;
+    const groups: SortingLine[][] = [];
+    if (verification.workbook) {
+      const bySheet = new Map<number, SortingLine[]>();
+      for (const line of sentences) {
+        const page = line.sheet ?? verification.pages[line.blockId] ?? 0;
+        const list = bySheet.get(page);
+        if (list) list.push(line);
+        else bySheet.set(page, [line]);
+      }
+      groups.push(...bySheet.values());
+    } else if (sentences.length > 0) {
+      groups.push(sentences);
+    }
 
     const startedAt = options.now().toISOString();
-    const claims = verification.claims;
     const unread = options.unread(check.wanted);
     const versions = versionsWithLibrary(
       options.documentVersions(),
@@ -449,202 +461,272 @@ export function createVerify(options: VerifyOptions) {
     );
     const folderId = options.mindFolder(mindId);
     const scope = content.readSettings(mindId, mindScopeIn);
+    const allClaims: VerifiedClaim[] = [];
     let kept = 0;
-    const queued = content.edit(mindId, (blocks) => {
-      const sentences = everySentence(blocks, { headings: true });
-      const tableCache = createTableCache();
-      const liveSheets = liveSheetText(blocks, verification);
-      const framingSheets = liveSheetFramingText(blocks, verification);
-      const settings = blocks.doc?.getMap<unknown>(MIND_SETTINGS_FIELD);
-      let resolvedBasis: ResolvedWorkbookBasis | undefined;
-      let effectiveMindSkipped: ReadonlySet<string> | undefined;
-      if (isPerCellWorkbook(verification)) {
-        const wbTables = workbookTablesFromBlocks(blocks, verification);
-        const importedPages = importedSheetPages(verification.pages);
-        const previous = settings ? readMindCheck(settings) : null;
-        const previousSkipped = previous?.skipped ?? [];
-        const existingResolved = resolveWorkbookBasis(
-          wbTables,
-          verification.sheets,
-          new Set(previousSkipped),
-          importedPages,
-        );
-        const claimedKeys = new Set(
-          claims.map((claim) => workbookItemKey(claim.blockId, claim.occurrence ?? 0, claim.text)),
-        );
-        const effectiveSkipped = new Set<string>(existingResolved.activeSkippedItems);
-        const doc = blocks.doc;
-        for (const [itemKey, item] of existingResolved.items) {
-          if (
-            !claimedKeys.has(itemKey) &&
-            doc !== null &&
-            isVerifiedBlock(doc, verification, item.blockId)
-          ) {
-            effectiveSkipped.add(itemKey);
-          }
-        }
-        for (const key of claimedKeys) effectiveSkipped.delete(key);
-        resolvedBasis = resolveWorkbookBasisWithActiveSkips(
-          wbTables,
-          verification.sheets,
-          effectiveSkipped,
-          importedPages,
-        );
-        const nonCellPrevious = previousSkipped.filter(
-          (entry) => parseWorkbookSkipKey(entry) === null,
-        );
-        const mergedSkipped = [...new Set([...nonCellPrevious, ...resolvedBasis.validSkipKeys])];
-        effectiveMindSkipped = new Set(mergedSkipped);
-        if (settings && (previous !== null || mergedSkipped.length > 0)) {
-          writeMindCheck(settings, {
-            at: previous?.at ?? startedAt,
-            sentences: previous?.sentences ?? claims.length,
-            stop: previous?.stop ?? null,
-            skipped: mergedSkipped,
-            unexamined: previous?.unexamined ?? [],
-            ...(previous?.unchecked && { unchecked: previous.unchecked }),
-            ...(previous?.uncheckedBlocks && { uncheckedBlocks: previous.uncheckedBlocks }),
-          });
-        }
-      }
-      const title = options.mindTitle?.(mindId) ?? "";
-      const reading = readingOf(
-        blocks,
-        { versions, folderId, scope, reach, title },
-        effectiveMindSkipped,
-      );
-      const stands = (sentence: SelectedSentence) =>
-        markedSentences(blocks).some(
-          (mark) =>
-            mark.element === sentence.element &&
-            mark.from < sentence.to &&
-            mark.to > sentence.from &&
-            mark.check.text === sentence.text &&
-            checkedSentence({
-              text: sentence.text,
-              hasFigures: (sentence.figures?.length ?? 0) > 0,
-              check: reading.ofSentence(sentence, mark.check),
-              skipped: false,
-              kept: false,
-            }).kind === "covered",
-        );
-      const marked = claims.flatMap((claim) => {
-        const sentence = sentences.find(
-          (each) =>
-            each.blockId === claim.blockId &&
-            each.text === claim.text &&
-            each.occurrence === (claim.occurrence ?? 0),
-        );
-        if (!sentence) return [];
-        if (keep && stands(sentence)) {
-          kept++;
-          return [];
-        }
-        const owners = markedSentences(blocks).filter(
-          (mark) =>
-            mark.element === sentence.element && mark.from < sentence.to && mark.to > sentence.from,
-        );
-        const previous = earlierOf(owners.find((mark) => mark.check.text === sentence.text)?.check);
-        const priorParts = owners.length === 1 ? owners[0]?.check.parts : undefined;
-        const said = saidOf(sentence, verification, liveSheets, tableCache, framingSheets);
-        const marked: ClaimCheckAttributes = {
-          id: randomUUID(),
-          request: requestId,
-          action: "check-against-documents",
-          state: "checking",
-          reason: null,
-          detail: null,
-          providerId: ready.prepared.provider.id,
-          modelId: ready.prepared.modelId,
-          text: sentence.text,
-          evidence: null,
-          says: null,
-          unsupported: null,
-          calculation: null,
-          citedCaseUnchecked: false,
-          citedCaseFound: false,
-          scope: check.marked,
-          versions: [],
-          excluded: [],
-          checkedAt: startedAt,
-          ...(reach !== null && { outside: true as const }),
-          judgedWith: {
-            file: judgedWithOf(sentence, verification, undefined, resolvedBasis, tableCache),
-          },
-        };
-        // A line whose sort couldn't be read is shown not checked, never as checked (#3506).
-        if (claim.unsorted) {
-          markSentence(
-            sentence.element,
-            sentence.from,
-            sentence.to,
-            options.withResult(
-              marked,
-              {
-                verdict: "not-checked",
-                reason: "malformed",
-                detail: null,
-                versions: [],
-                excluded: [],
-              },
-              startedAt,
-              blocks,
-              mindId,
-            ),
-          );
-          return [];
-        }
-        const contextualRow = said.claim !== sentence.text;
-        const row =
-          sentence.element.parent instanceof Y.XmlElement ? sentence.element.parent.parent : null;
-        const rowFigures =
-          contextualRow && row instanceof Y.XmlElement && row.nodeName === "tableRow"
-            ? sentences
-                .filter(
-                  (each) =>
-                    each.element.parent instanceof Y.XmlElement &&
-                    each.element.parent.parent === row,
-                )
-                .flatMap((each) => each.figures ?? [])
-            : sentence.figures;
-        const worked = (rowFigures ?? []).filter(
-          (figure) => figure.calculated !== null || figure.analysisRecord?.label !== undefined,
-        );
-        markSentence(sentence.element, sentence.from, sentence.to, marked);
-        return [
-          {
-            id: marked.id,
-            ...said,
-            ...(previous && { previous }),
-            ...(priorParts && { priorParts }),
-            ...(worked.length > 0 && { figures: worked }),
-          },
-        ];
-      });
-      if (marked.length > 0) options.recordUnread(blocks, requestId, unread);
-      const now = settings && readVerification(settings);
-      if (settings && now) {
-        const { kept: _, ...rest } = now;
-        writeVerification(settings, { ...rest, ...(kept > 0 && { kept }) });
-      }
-      return marked;
-    });
-    if (queued.length === 0) return { kind: "nothing" };
+    let totalQueued = 0;
+    let totalChecked = 0;
 
     let runFailure: unknown = null;
     try {
-      const { checked, stop } = await runChecks(options, {
-        mindId,
-        requestId,
-        queued,
-        scope: check.scope,
-        prepared: ready.prepared,
-        ...(reach !== null && { outside: true }),
-        thirdParty: [{ via: "read", source: "checked-document" }],
-        signal,
-      });
-      if (signal.aborted) return { kind: "cancelled" };
-      return { kind: "checked", claims: queued.length, checked, stop };
+      for (const group of groups) {
+        if (signal.aborted) return { kind: "cancelled" };
+        const groupKeys = new Set(
+          group.map((each) => workbookItemKey(each.blockId, each.occurrence, each.text)),
+        );
+        let groupClaims: VerifiedClaim[];
+        if (needsSort) {
+          const found = await sortLines(
+            group,
+            verification,
+            sheets,
+            framingSheets,
+            ready.prepared,
+            signal,
+          );
+          if (found.kind !== "found") return found;
+          if (
+            signal.aborted ||
+            sortingInput(mindId, verificationOf(mindId)).snapshot !== snapshot
+          ) {
+            return { kind: "cancelled" };
+          }
+          groupClaims = found.claims;
+          allClaims.push(...groupClaims);
+          content.edit(mindId, (blocks) => {
+            const settings = blocks.doc?.getMap<unknown>(MIND_SETTINGS_FIELD);
+            const now = settings && readVerification(settings);
+            if (settings && now) writeVerification(settings, { ...now, claims: [...allClaims] });
+            recordOpinions(blocks, found.opinions);
+          });
+          options.retainEvidence(mindId);
+          verification = verificationOf(mindId);
+        } else {
+          groupClaims = (verification.claims ?? []).filter((claim) =>
+            groupKeys.has(workbookItemKey(claim.blockId, claim.occurrence ?? 0, claim.text)),
+          );
+        }
+
+        const queued = content.edit(mindId, (blocks) => {
+          const allSentences = everySentence(blocks, { headings: true });
+          const tableCache = createTableCache();
+          const liveSheets = liveSheetText(blocks, verification);
+          const liveFramingSheets = liveSheetFramingText(blocks, verification);
+          const settings = blocks.doc?.getMap<unknown>(MIND_SETTINGS_FIELD);
+          let resolvedBasis: ResolvedWorkbookBasis | undefined;
+          let effectiveMindSkipped: ReadonlySet<string> | undefined;
+          if (isPerCellWorkbook(verification)) {
+            const wbTables = workbookTablesFromBlocks(blocks, verification);
+            const importedPages = importedSheetPages(verification.pages);
+            const previous = settings ? readMindCheck(settings) : null;
+            const previousSkipped = previous?.skipped ?? [];
+            const existingResolved = resolveWorkbookBasis(
+              wbTables,
+              verification.sheets,
+              new Set(previousSkipped),
+              importedPages,
+            );
+            const claimedKeys = new Set(
+              groupClaims.map((claim) =>
+                workbookItemKey(claim.blockId, claim.occurrence ?? 0, claim.text),
+              ),
+            );
+            const effectiveSkipped = new Set<string>(existingResolved.activeSkippedItems);
+            const doc = blocks.doc;
+            for (const [itemKey, item] of existingResolved.items) {
+              if (
+                groupKeys.has(itemKey) &&
+                !claimedKeys.has(itemKey) &&
+                doc !== null &&
+                isVerifiedBlock(doc, verification, item.blockId)
+              ) {
+                effectiveSkipped.add(itemKey);
+              }
+            }
+            for (const key of claimedKeys) effectiveSkipped.delete(key);
+            resolvedBasis = resolveWorkbookBasisWithActiveSkips(
+              wbTables,
+              verification.sheets,
+              effectiveSkipped,
+              importedPages,
+            );
+            const nonCellPrevious = previousSkipped.filter(
+              (entry) => parseWorkbookSkipKey(entry) === null,
+            );
+            const mergedSkipped = [
+              ...new Set([...nonCellPrevious, ...resolvedBasis.validSkipKeys]),
+            ];
+            effectiveMindSkipped = new Set(mergedSkipped);
+            if (settings && (previous !== null || mergedSkipped.length > 0)) {
+              writeMindCheck(settings, {
+                at: previous?.at ?? startedAt,
+                sentences: previous?.sentences ?? groupClaims.length,
+                stop: previous?.stop ?? null,
+                skipped: mergedSkipped,
+                unexamined: previous?.unexamined ?? [],
+                ...(previous?.unchecked && { unchecked: previous.unchecked }),
+                ...(previous?.uncheckedBlocks && { uncheckedBlocks: previous.uncheckedBlocks }),
+              });
+            }
+          }
+          const title = options.mindTitle?.(mindId) ?? "";
+          const reading = readingOf(
+            blocks,
+            { versions, folderId, scope, reach, title },
+            effectiveMindSkipped,
+          );
+          const stands = (sentence: SelectedSentence) =>
+            markedSentences(blocks).some(
+              (mark) =>
+                mark.element === sentence.element &&
+                mark.from < sentence.to &&
+                mark.to > sentence.from &&
+                mark.check.text === sentence.text &&
+                checkedSentence({
+                  text: sentence.text,
+                  hasFigures: (sentence.figures?.length ?? 0) > 0,
+                  check: reading.ofSentence(sentence, mark.check),
+                  skipped: false,
+                  kept: false,
+                }).kind === "covered",
+            );
+          const marked = groupClaims.flatMap((claim) => {
+            const sentence = allSentences.find(
+              (each) =>
+                each.blockId === claim.blockId &&
+                each.text === claim.text &&
+                each.occurrence === (claim.occurrence ?? 0),
+            );
+            if (!sentence) return [];
+            if (keep && stands(sentence)) {
+              kept++;
+              return [];
+            }
+            const owners = markedSentences(blocks).filter(
+              (mark) =>
+                mark.element === sentence.element &&
+                mark.from < sentence.to &&
+                mark.to > sentence.from,
+            );
+            const previous = earlierOf(
+              owners.find((mark) => mark.check.text === sentence.text)?.check,
+            );
+            const priorParts = owners.length === 1 ? owners[0]?.check.parts : undefined;
+            const said = saidOf(sentence, verification, liveSheets, tableCache, liveFramingSheets);
+            const attrs: ClaimCheckAttributes = {
+              id: randomUUID(),
+              request: requestId,
+              action: "check-against-documents",
+              state: "checking",
+              reason: null,
+              detail: null,
+              providerId: ready.prepared.provider.id,
+              modelId: ready.prepared.modelId,
+              text: sentence.text,
+              evidence: null,
+              says: null,
+              unsupported: null,
+              calculation: null,
+              citedCaseUnchecked: false,
+              citedCaseFound: false,
+              scope: check.marked,
+              versions: [],
+              excluded: [],
+              checkedAt: startedAt,
+              ...(reach !== null && { outside: true as const }),
+              judgedWith: {
+                file: judgedWithOf(sentence, verification, undefined, resolvedBasis, tableCache),
+              },
+            };
+            // A line whose sort couldn't be read is shown not checked, never as checked (#3506).
+            if (claim.unsorted) {
+              markSentence(
+                sentence.element,
+                sentence.from,
+                sentence.to,
+                options.withResult(
+                  attrs,
+                  {
+                    verdict: "not-checked",
+                    reason: "malformed",
+                    detail: null,
+                    versions: [],
+                    excluded: [],
+                  },
+                  startedAt,
+                  blocks,
+                  mindId,
+                ),
+              );
+              return [];
+            }
+            const contextualRow = said.claim !== sentence.text;
+            const row =
+              sentence.element.parent instanceof Y.XmlElement
+                ? sentence.element.parent.parent
+                : null;
+            const rowFigures =
+              contextualRow && row instanceof Y.XmlElement && row.nodeName === "tableRow"
+                ? allSentences
+                    .filter(
+                      (each) =>
+                        each.element.parent instanceof Y.XmlElement &&
+                        each.element.parent.parent === row,
+                    )
+                    .flatMap((each) => each.figures ?? [])
+                : sentence.figures;
+            const worked = (rowFigures ?? []).filter(
+              (figure) => figure.calculated !== null || figure.analysisRecord?.label !== undefined,
+            );
+            markSentence(sentence.element, sentence.from, sentence.to, attrs);
+            return [
+              {
+                id: attrs.id,
+                ...said,
+                ...(previous && { previous }),
+                ...(priorParts && { priorParts }),
+                ...(worked.length > 0 && { figures: worked }),
+              },
+            ];
+          });
+          if (marked.length > 0) options.recordUnread(blocks, requestId, unread);
+          const now = settings && readVerification(settings);
+          if (settings && now) {
+            const { kept: _, ...rest } = now;
+            writeVerification(settings, { ...rest, ...(kept > 0 && { kept }) });
+          }
+          return marked;
+        });
+
+        if (queued.length === 0) continue;
+        const { checked, stop } = await runChecks(options, {
+          mindId,
+          requestId,
+          queued,
+          scope: check.scope,
+          prepared: ready.prepared,
+          ...(reach !== null && { outside: true }),
+          thirdParty: [{ via: "read", source: "checked-document" }],
+          signal,
+        });
+        totalQueued += queued.length;
+        totalChecked += checked;
+        if (signal.aborted) return { kind: "cancelled" };
+        if (stop !== null) {
+          return { kind: "checked", claims: totalQueued, checked: totalChecked, stop };
+        }
+      }
+
+      if (needsSort && sortingInput(mindId, verificationOf(mindId)).snapshot === snapshot) {
+        content.edit(mindId, (blocks) => {
+          const settings = blocks.doc?.getMap<unknown>(MIND_SETTINGS_FIELD);
+          const now = settings && readVerification(settings);
+          if (settings && now) {
+            writeVerification(settings, { ...now, claims: allClaims, sortedText: snapshot });
+          }
+        });
+      }
+      if (totalQueued === 0) return { kind: "nothing" };
+      return { kind: "checked", claims: totalQueued, checked: totalChecked, stop: null };
     } catch (error) {
       runFailure = error;
       throw error;
@@ -682,37 +764,9 @@ export function createVerify(options: VerifyOptions) {
     const rangeWanted =
       !chosen.allSheets && typeof chosen.range === "string" && chosen.range.trim() !== "";
     if (sheets.length === 0 || (rangeWanted && !range)) return { ok: false, reason: "range" };
-    // Keep the typed-in numbers + text rows cap and also bound total per-cell items (#3920).
     const shapes = sheets
       .map((sheet) => ({ sheet, counts: sheetCounts(sheet, range) }))
       .filter(({ counts }) => counts.typed + counts.formulas + counts.textRows + counts.items > 0);
-    const typedNumbers = shapes.reduce((total, { counts }) => total + counts.typed, 0);
-    if (typedNumbers > MOST_TYPED_NUMBERS) {
-      return { ok: false, reason: "too-many", typed: typedNumbers, most: MOST_TYPED_NUMBERS };
-    }
-    const typedAndRows = shapes.reduce(
-      (total, { counts }) => total + counts.typed + counts.textRows,
-      0,
-    );
-    if (typedAndRows > MOST_TYPED_NUMBERS) {
-      return {
-        ok: false,
-        reason: "too-many",
-        typed: typedAndRows,
-        most: MOST_TYPED_NUMBERS,
-        kind: "items",
-      };
-    }
-    const items = shapes.reduce((total, { counts }) => total + counts.items, 0);
-    if (items > MOST_WORKBOOK_ITEMS) {
-      return {
-        ok: false,
-        reason: "too-many",
-        typed: items,
-        most: MOST_WORKBOOK_ITEMS,
-        kind: "items",
-      };
-    }
     if (shapes.length === 0) return { ok: false, reason: "no-text" };
 
     const checked: { sheet: WorkbookSheet; formulas: FormulaCheck; table: SheetTable }[] = [];
@@ -943,7 +997,7 @@ export function createVerify(options: VerifyOptions) {
       : slides
         ? slideBlocks(slides)
         : word
-          ? word.blocks.map((node) => ({ node, pages: [] }))
+          ? word.structure.blocks.map((node) => ({ node, pages: [] }))
           : documentBlocks(
               withAnchors(text.pages, options.readUnits(document.id).units),
               await options.readTables(document.id),
@@ -983,8 +1037,26 @@ export function createVerify(options: VerifyOptions) {
           if (row instanceof Y.XmlElement) record(row, shown[at]);
         });
       });
-      // A Word file's line is its own by where in the file it came from (`isVerifiedBlock`).
-      if (word) for (const element of elements) recordSources(doc, element, word);
+      // A Word file keeps its package info, tracked changes, comments and node sources so its
+      // check can be exported back into the original file with results as Word comments (#110, #4170).
+      if (word) {
+        startWordImport(
+          doc,
+          { name, sha256: contentHash, size: word.size, part: word.part, documentId: document.id },
+          "someone-else",
+          word.structure.report,
+          elements.length,
+        );
+        recordWordImportProgress(doc, elements.length, elements.length);
+        setWordLook(doc, word.structure.look);
+        setWordNoteNumbering(doc, word.structure.noteNumbering);
+        recordChanges(doc, word.structure);
+        if (word.structure.comments.length > 0) {
+          const comments = doc.getMap<unknown>(MIND_COMMENTS_FIELD);
+          for (const comment of word.structure.comments) comments.set(comment.id, comment);
+        }
+        for (const element of elements) recordSources(doc, element, word.structure);
+      }
       const ids = word
         ? elements.flatMap((element) => {
             const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
@@ -998,7 +1070,7 @@ export function createVerify(options: VerifyOptions) {
         documentName: name,
         pages,
         claims: null,
-        comments: false,
+        comments: word !== null,
         ...(pictures > 0 && { pictures }),
         ...(slides && {
           slides: Object.fromEntries(

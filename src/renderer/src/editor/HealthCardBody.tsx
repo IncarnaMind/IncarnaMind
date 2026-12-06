@@ -48,13 +48,17 @@ export function RowMark({ row }: { row: CheckRow }) {
 }
 
 /** The card's head: where the check stands, said once (#3840), as a Note's card says it. */
-function CheckCardTitle({ stage }: { stage: CardStage | null }) {
+function CheckCardTitle({ stage, more }: { stage: CardStage | null; more?: ReactNode }) {
   const t = useT();
   const language = useLanguage();
   const head = stage ? cardHeadWords(stage, t, language) : null;
   if (!head || !stage) return null;
   return (
-    <div className="check-card-head" data-testid="check-card-head" data-stage={stage.kind}>
+    <div
+      className={more ? "check-card-head check-card-head--more" : "check-card-head"}
+      data-testid="check-card-head"
+      data-stage={stage.kind}
+    >
       <span className="check-card-head-mark" aria-hidden="true">
         {stage.kind === "not-checked" && <ClaimMarkIcon state="not-checked" />}
         {stage.kind === "checking" && <span className="check-card-head-dot" />}
@@ -66,6 +70,7 @@ function CheckCardTitle({ stage }: { stage: CardStage | null }) {
           {head.aside}
         </span>
       )}
+      {more}
     </div>
   );
 }
@@ -79,6 +84,7 @@ export interface CardProblem {
 export function HealthCardBody({
   testId,
   stage,
+  more,
   rows,
   onRow,
   problem,
@@ -89,6 +95,8 @@ export function HealthCardBody({
   /** Names the card's parts for tests: "reply", "file". */
   testId: string;
   stage: CardStage | null;
+  /** The ⋯ menu at the head's right end (e.g. Word export with comments); omitted when none applies. */
+  more?: ReactNode;
   rows: readonly { row: CheckRow; places: readonly number[] }[];
   /** Goes to the row's next sentence; none: the rows only count. */
   onRow: ((row: CheckRow, places: readonly number[]) => void) | null;
@@ -105,7 +113,7 @@ export function HealthCardBody({
   const format = (value: number) => new Intl.NumberFormat(language).format(value);
   return (
     <>
-      <CheckCardTitle stage={stage} />
+      <CheckCardTitle stage={stage} more={more} />
       {problem && (
         <ProblemLine
           testId={`${testId}-check-problem`}
