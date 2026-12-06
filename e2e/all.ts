@@ -214,12 +214,6 @@ export async function openDocumentBeside(window: Page, name: string | RegExp): P
   }, id);
 }
 
-/** Opens the check of a file the AI handed in, from its Check chip on the file's item in All. */
-export async function openHandedCheck(window: Page, name: string | RegExp): Promise<void> {
-  await openAll(window);
-  await documentInAll(window, name).first().getByTestId("all-check").click();
-}
-
 interface DocumentRead {
   name: string;
   title?: string | null;

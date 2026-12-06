@@ -1,10 +1,18 @@
 import { describe, expect, test } from "vitest";
-import type { AiOutput, Canvas, Document, DocumentKind, Mind } from "../../src/core/api";
+import type {
+  AiOutput,
+  Canvas,
+  CheckItemState,
+  Document,
+  DocumentKind,
+  Mind,
+} from "../../src/core/api";
 import {
   type AllItem,
   type AllQuery,
   type AllSources,
   allItemsOf,
+  checkItemOf,
   filterFolders,
   foldersWithin,
   shownItems,
@@ -18,7 +26,6 @@ import {
   metaLine,
   placeWords,
 } from "../../src/renderer/src/components/all/itemWords";
-import type { HomeNoteReading } from "../../src/renderer/src/homeNoteStates";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 import { documentOf } from "../helpers/storeDocuments";
 
@@ -91,7 +98,12 @@ const only = (items: AllItem[]): AllItem => {
 };
 
 const added = (kind: DocumentKind): Document =>
-  documentOf(kind, { kind, name: `${kind} file`, createdAt: "2026-10-01T00:00:00.000Z" });
+  documentOf(kind, {
+    kind,
+    name: `${kind} file`,
+    contentHash: `hash-${kind}`,
+    createdAt: "2026-10-01T00:00:00.000Z",
+  });
 
 describe("All lists every item once (#4169)", () => {
   // One Document of each format group the Library listed: each is an added Document, shown with its format.
@@ -112,12 +124,13 @@ describe("All lists every item once (#4169)", () => {
     expect(item).toMatchObject({ ref: { kind: "document", id: kind }, kind, added: true });
     expect(item.madeBy).toBeNull();
     expect(kindWords(item.kind, false, en)).toBe(said);
-    expect(checkWords(item, new Map(), en)).toBeNull();
+    expect(checkWords(item, undefined, en)).toBeNull();
   });
 
   test("a Note is a Note, with its own Check state", () => {
     const item = only(allItemsOf(sources({ minds: [mindOf("n")] })));
-    expect(item).toMatchObject({ ref: { kind: "mind", id: "n" }, kind: "note", checkMindId: "n" });
+    expect(item).toMatchObject({ ref: { kind: "mind", id: "n" }, kind: "note" });
+    expect(checkItemOf(item)).toEqual({ kind: "note", mindId: "n" });
     expect(kindWords(item.kind, false, en)).toBe("Note");
     expect(kindWords(item.kind, false, zh)).toBe("笔记");
   });
@@ -155,7 +168,9 @@ describe("All lists every item once (#4169)", () => {
       const item = only(
         allItemsOf(
           sources({
-            documents: [documentOf(kind, { kind, handedBy: "Claude Code" })],
+            documents: [
+              documentOf(kind, { kind, handedBy: "Claude Code", contentHash: `hash-${kind}` }),
+            ],
             aiOutputs: [handed(kind, kind)],
           }),
         ),
@@ -164,7 +179,11 @@ describe("All lists every item once (#4169)", () => {
         ref: { kind: "document", id: kind },
         added: false,
         madeBy: "Claude Code",
-        checkMindId: `check-${kind}`,
+      });
+      expect(checkItemOf(item)).toEqual({
+        kind: "file",
+        documentId: kind,
+        contentHash: `hash-${kind}`,
       });
       expect(kindWords(item.kind, true, en)).toBe(said);
       expect(kindWords(item.kind, true, zh)).toBe(saidZh);
@@ -188,7 +207,7 @@ describe("All lists every item once (#4169)", () => {
     );
     expect(only(items)).toMatchObject({
       ref: { kind: "document", id: "h" },
-      checkMindId: "check-h",
+      madeBy: "Claude Code",
     });
   });
 
@@ -331,33 +350,100 @@ describe("the Folders All offers", () => {
   });
 });
 
-describe("an item's Check state", () => {
+describe("an item's Check state from core.checkStates (#4169, #4170)", () => {
   const [note] = allItemsOf(sources({ minds: [mindOf("n")] }));
-  const reading = (kind: string, look = 0) =>
-    new Map([["n", { state: { kind, look } } as unknown as HomeNoteReading]]);
+  const [page] = allItemsOf(sources({ canvases: [canvasOf("p", { version: 2 })] }));
+  const [userFile] = allItemsOf(sources({ documents: [added("pdf")] }));
+  const state = (over: Partial<CheckItemState>): CheckItemState => ({
+    item: { kind: "note", mindId: "n" },
+    targetId: "n",
+    kind: "not-checked",
+    done: 0,
+    total: 0,
+    look: 0,
+    checkedAt: null,
+    ...over,
+  });
 
-  test("says Checked, how many need a look, or Not checked, in English and Chinese", () => {
+  test("maps Notes, files and Canvases to CheckItem for core.checkStates", () => {
+    if (!note || !page || !userFile) throw new Error("missing items");
+    expect(checkItemOf(note)).toEqual({ kind: "note", mindId: "n" });
+    expect(checkItemOf(page)).toEqual({ kind: "canvas", canvasId: "p", version: 2 });
+    expect(checkItemOf(userFile)).toEqual({
+      kind: "file",
+      documentId: "pdf",
+      contentHash: "hash-pdf",
+    });
+  });
+
+  test("says Checked, Checking n of m, how many need a look, or Not checked, in English and Chinese", () => {
     if (!note) throw new Error("no Note");
-    expect(checkWords(note, reading("checked"), en)).toEqual({ tone: "checked", text: "Checked" });
-    expect(checkWords(note, reading("needs-look", 3), en)).toEqual({
+    expect(checkWords(note, state({ kind: "checked", done: 3, total: 3 }), en)).toEqual({
+      tone: "checked",
+      text: "Checked",
+    });
+    expect(checkWords(note, state({ kind: "checking", done: 2, total: 5 }), en)).toEqual({
+      tone: "checking",
+      text: "Checking 2 of 5",
+    });
+    expect(checkWords(note, state({ kind: "checking", done: 2, total: 5 }), zh)).toEqual({
+      tone: "checking",
+      text: "正在核对 2/5",
+    });
+    expect(checkWords(note, state({ kind: "checking", done: 0, total: 0 }), en)).toEqual({
+      tone: "checking",
+      text: "Checking…",
+    });
+    expect(checkWords(note, state({ kind: "checked", done: 4, total: 4, look: 3 }), en)).toEqual({
       tone: "look",
       text: "3 need a look",
     });
-    expect(checkWords(note, reading("needs-look", 1), en)?.text).toBe("1 needs a look");
-    expect(checkWords(note, reading("not-checked"), zh)?.text).toBe(zh("all.check.notChecked"));
-    expect(checkWords(note, new Map(), en)).toBeNull();
+    expect(checkWords(note, state({ kind: "checked", done: 2, total: 2, look: 1 }), en)?.text).toBe(
+      "1 needs a look",
+    );
+    expect(checkWords(note, state({ kind: "not-checked" }), zh)?.text).toBe(
+      zh("all.check.notChecked"),
+    );
+    expect(checkWords(note, undefined, en)).toBeNull();
   });
 
-  test("a file the AI handed in that no check has read yet is Not checked", () => {
+  test("an added Document shows nothing when unchecked, and its Check state once checked", () => {
+    if (!userFile) throw new Error("no Document");
+    expect(checkWords(userFile, state({ kind: "not-checked" }), en)).toBeNull();
+    expect(checkWords(userFile, state({ kind: "checking", done: 1, total: 3 }), en)).toEqual({
+      tone: "checking",
+      text: "Checking 1 of 3",
+    });
+    expect(checkWords(userFile, state({ kind: "checked", done: 3, total: 3 }), en)).toEqual({
+      tone: "checked",
+      text: "Checked",
+    });
+    expect(
+      checkWords(userFile, state({ kind: "checked", done: 3, total: 3, look: 2 }), en),
+    ).toEqual({
+      tone: "look",
+      text: "2 need a look",
+    });
+  });
+
+  test("a Canvas or handed file shows Not checked before any check has run", () => {
+    if (!page) throw new Error("no Page");
+    expect(checkWords(page, state({ kind: "not-checked" }), en)).toEqual({
+      tone: "none",
+      text: "Not checked",
+    });
     const output = handed("h", "pptx");
     const item = only(
       allItemsOf(
         sources({
           documents: [documentOf("h", { kind: "pptx", handedBy: "Claude Code" })],
-          aiOutputs: [{ ...output, file: output.file && { ...output.file, needsCheck: true } }],
+          aiOutputs: [output],
         }),
       ),
     );
-    expect(checkWords(item, new Map(), en)).toEqual({ tone: "none", text: "Not checked" });
+    expect(checkWords(item, state({ kind: "not-checked" }), en)).toEqual({
+      tone: "none",
+      text: "Not checked",
+    });
   });
 });

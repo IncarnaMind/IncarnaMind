@@ -244,7 +244,6 @@ test("the + menu in the sidebar header offers New note, Add Documents…, New Fo
   await expect(more).toBeVisible();
   await expect(more.getByRole("menuitem")).toHaveText([
     /Import a Word file…/,
-    /Check someone else’s file…/,
     /Add a web page…/,
     /Find sources…/,
     /Import references…/,
@@ -328,7 +327,6 @@ test("the + menu and the shell speak Chinese too", async () => {
   await window.getByTestId("plus-more").hover();
   await expect(window.getByRole("menu", { name: "更多" }).getByRole("menuitem")).toHaveText([
     /导入 Word 文件…/,
-    /核对别人的文件…/,
     /添加网页…/,
     /查找资料…/,
     /导入引用信息…/,

@@ -10,6 +10,7 @@ import {
   firstTranscriptLine,
   focusSettled,
   launchApp,
+  leaveText,
   mindWrittenBefore,
   motionSettled,
   newMind,
@@ -776,8 +777,8 @@ async function removeExamplesFromPalette(window: Page) {
   await expect(shownEditor(window)).toBeFocused();
 }
 
-// protects=in a Note's text ⌘Z takes back the Note's own typing first and, with nothing of the Note's left, the app's change; ⇧⌘Z does the typing again first and then the app's change, each once; a tab's name field keeps ⌘Z for its own text, the app's change staying (#3115); fails_when=⌘Z in the text stops at the Note's history, takes the app's change first, a step is done twice or lost, or the name field's ⌘Z takes back the app's change; no_claim=the Edit menu's names.
-test("in a Note's text ⌘Z takes back the typing, then the app's change, ⇧⌘Z the same way round, and a tab's name field keeps its own", async () => {
+// protects=in a Note's text ⌘Z takes back only the Note's own typing and never falls through to the app's change (#4166); once focus leaves text, ⌘Z and ⇧⌘Z take back and redo the app's change; and a tab's name field keeps ⌘Z for its own text (#3115); fails_when=⌘Z in the text takes the app's change, leaves the typing, or the name field's ⌘Z takes back the app's change; no_claim=the Edit menu's names.
+test("in a Note's text ⌘Z keeps to the typing while focus outside text undoes and redoes the app's change, and a tab's name field keeps its own", async () => {
   const { app, window } = await launchedWithExamples();
   try {
     await newMind(window);
@@ -788,13 +789,22 @@ test("in a Note's text ⌘Z takes back the typing, then the app's change, ⇧⌘
     await window.keyboard.press("ControlOrMeta+z");
     await expect(editor).not.toContainText("Typed.");
     expect(await examplesThere(window)).toBe(false);
+    // With nothing left in the Note's history, ⌘Z in the Note's text leaves the app's change alone (#4166).
+    await window.keyboard.press("ControlOrMeta+z");
+    expect(await examplesThere(window)).toBe(false);
+
+    // Outside text, ⌘Z and ⇧⌘Z act on the app's change, while ⇧⌘Z back in the Note redoes typing.
+    await leaveText(window);
     await window.keyboard.press("ControlOrMeta+z");
     await expect.poll(() => examplesThere(window)).toBe(true);
     await expect(editor).not.toContainText("Typed.");
 
+    await editor.click();
     await window.keyboard.press("ControlOrMeta+Shift+z");
     await expect(paragraphs(editor)).toHaveText(["Typed."]);
     expect(await examplesThere(window)).toBe(true);
+
+    await leaveText(window);
     await window.keyboard.press("ControlOrMeta+Shift+z");
     await expect.poll(() => examplesThere(window)).toBe(false);
     await expect(paragraphs(editor)).toHaveText(["Typed."]);
@@ -826,7 +836,7 @@ test("in a Note's text ⌘Z takes back the typing, then the app's change, ⇧⌘
   }
 });
 
-// protects=typing in a Note ends the app's Redo, as any new change does: an app change taken back before the typing is never done again by ⇧⌘Z or Ctrl+Y pressed in the Note's text once the Note has nothing left to do again (#3115); fails_when=the key pressed once too many does the earlier app change again; no_claim=the Edit menu's Redo item, which reads the same list.
+// protects=typing in a Note ends the app's Redo, as any new change does: an app change taken back before the typing is never done again by ⇧⌘Z or Ctrl+Y (#3115, #4166); fails_when=the key does the earlier app change again; no_claim=the Edit menu's Redo item, which reads the same list.
 test("typing in a Note ends the app's Redo: ⇧⌘Z pressed once too many leaves an app change taken back before as it was", async () => {
   const { app, window } = await launchedWithExamples();
   try {
@@ -836,9 +846,11 @@ test("typing in a Note ends the app's Redo: ⇧⌘Z pressed once too many leaves
     await removeExamplesFromPalette(window);
     await window.keyboard.press("ControlOrMeta+z");
     await expect(editor).not.toContainText("First.");
+    await leaveText(window);
     await window.keyboard.press("ControlOrMeta+z");
     await expect.poll(() => examplesThere(window)).toBe(true);
 
+    await editor.click();
     await window.keyboard.type("Typed.");
     await expect(editor).toContainText("Typed.");
     await window.keyboard.press("ControlOrMeta+Shift+z");
@@ -848,6 +860,7 @@ test("typing in a Note ends the app's Redo: ⇧⌘Z pressed once too many leaves
     await expect(editor).not.toContainText("Typed.");
     await window.keyboard.press("ControlOrMeta+Shift+z");
     await expect(editor).toContainText("Typed.");
+    await leaveText(window);
     await window.keyboard.press("ControlOrMeta+Shift+z");
     if (process.platform !== "darwin") await window.keyboard.press("Control+y");
     expect(await examplesThere(window)).toBe(true);

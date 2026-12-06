@@ -1,10 +1,11 @@
 export const messages = {
   "all.add": "New or add",
   "all.check.checked": "Checked",
+  "all.check.checking": "Checking {done} of {total}",
+  "all.check.checking.uncounted": "Checking…",
   "all.check.look": "{count} need a look",
   "all.check.look.one": "1 needs a look",
   "all.check.notChecked": "Not checked",
-  "all.check.open": "Open the check of {name}",
   "all.column.check": "Check",
   "all.column.folder": "Folder",
   "all.column.name": "Name",

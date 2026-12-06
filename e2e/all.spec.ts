@@ -10,16 +10,28 @@ import { buildPdf } from "../tests/helpers/pdf";
 import { plainDeck } from "../tests/helpers/pptx";
 import { sheetWithRows } from "../tests/helpers/sheetRows";
 import { wordFile } from "../tests/helpers/word";
-import { allItem, allItems, allPage, openAll, searchAll, showAllAs } from "./all";
+import {
+  allItem,
+  allItems,
+  allPage,
+  openAll,
+  openDocumentFromAll,
+  searchAll,
+  showAllAs,
+} from "./all";
 import {
   addDocuments,
+  checkNote,
+  useLocalChatModel as connectLocalChatModel,
   coreOf,
   createDataFolder,
   dismissChatSetup,
   launchApp,
+  pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
+  writeNote,
 } from "./app";
 import { callTool, connectCanvasAgent, publishCanvas } from "./canvases";
 
@@ -138,6 +150,13 @@ test("every kind of item is in All, said by its kind and its maker, and opens in
     await expect(meta("Harbour roadmap")).toContainText("Page · Claude Code");
     await expect(meta("Harbour standup")).toContainText("Meeting");
     await expect(allItem(window, "Tide tables").getByTestId("all-check")).toHaveCount(0);
+    await expect(allItem(window, "Budget plan").getByTestId("all-check")).toHaveText("Not checked");
+    await expect(allItem(window, "Harbour roadmap").getByTestId("all-check")).toHaveText(
+      "Not checked",
+    );
+    await expect(allItem(window, "Harbour review").getByTestId("all-check")).toHaveText(
+      "Not checked",
+    );
 
     const filter = (value: string) =>
       page.locator(`[data-testid="all-filter"][data-value="${value}"]`).click();
@@ -420,6 +439,101 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(open(rows.first())).toHaveText("Harbour note 198");
       await searchAll(window, "Harbour note 199");
       await expect(allItem(window, "Harbour note 199")).toBeVisible();
+    } finally {
+      await app.close();
+    }
+  });
+}
+
+for (const language of ["en", "zh-CN"] as const) {
+  const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+    translate(language, key, params);
+
+  test(`All shows each item's Check state from checkStates on grid cards and list rows (${language})`, async () => {
+    test.setTimeout(180_000);
+    const { app, window } = await launchApp(dataDir, { home, fakeChat: true });
+    try {
+      await setWindowSize(app, window, 1100, 800);
+      await dismissChatSetup(window);
+      await connectLocalChatModel(window);
+      await setLanguage(window, language);
+
+      const tides = join(sources, "Tides.pdf");
+      const report = join(sources, "Harbour report.pdf");
+      await writeFile(
+        tides,
+        buildPdf([
+          {
+            lines: [
+              "Harbour times",
+              "Harbours publish the times of high water every 12 months.",
+              "Spring tides happen at new moon and at full moon.",
+            ],
+          },
+        ]),
+      );
+      await writeFile(
+        report,
+        buildPdf([
+          {
+            lines: [
+              "Harbour report",
+              "Harbours publish the times of high water every 6 months.",
+              "Spring tides happen at new moon and at full moon.",
+            ],
+          },
+        ]),
+      );
+      await addDocuments(window, [tides, report]);
+
+      // One Note left unchecked, one Note checked with all claims supported.
+      await (await coreOf(window)).evaluate((core) =>
+        core.createMind({ title: "Draft memo", headed: true }),
+      );
+      const checkedNoteId = await writeNote(window, "Verified memo", [
+        { text: "Harbours publish the times of high water every 12 months." },
+      ]);
+      await (await coreOf(window)).evaluate(
+        (core, mindId) =>
+          core.changeLayout("main", {
+            type: "open",
+            item: { kind: "mind", mindId },
+            preview: false,
+            focus: true,
+          }),
+        checkedNoteId,
+      );
+      await checkNote(window);
+      await expect(window.getByTestId("note-check").first()).toHaveAttribute(
+        "data-state",
+        "checked",
+        { timeout: 30_000 },
+      );
+
+      // One file checked with a contradicted claim (#4170).
+      await openDocumentFromAll(window, "Harbour report");
+      const fileCheck = window.getByTestId("file-check").getByTestId("note-check");
+      await pointAndClick(window, fileCheck);
+      await expect(fileCheck).toHaveAttribute("data-state", "look", { timeout: 30_000 });
+
+      const expectStates = async () => {
+        await expect(allItem(window, "Tides").getByTestId("all-check")).toHaveCount(0);
+        const draftChip = allItem(window, "Draft memo").getByTestId("all-check");
+        await expect(draftChip).toHaveText(t("all.check.notChecked"));
+        await expect(draftChip).toHaveAttribute("data-tone", "none");
+        const verifiedChip = allItem(window, "Verified memo").getByTestId("all-check");
+        await expect(verifiedChip).toHaveText(t("all.check.checked"));
+        await expect(verifiedChip).toHaveAttribute("data-tone", "checked");
+        const reportChip = allItem(window, "Harbour report").getByTestId("all-check");
+        await expect(reportChip).toHaveText(t("all.check.look.one"));
+        await expect(reportChip).toHaveAttribute("data-tone", "look");
+      };
+
+      await openAll(window);
+      await showAllAs(window, "grid");
+      await expectStates();
+      await showAllAs(window, "list");
+      await expectStates();
     } finally {
       await app.close();
     }

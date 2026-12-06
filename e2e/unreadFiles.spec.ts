@@ -223,6 +223,7 @@ for (const language of ["en", "zh-CN"] as const) {
         }, harbour),
       )
       .toBe(1);
+    await expect(window.getByTestId("assistant-reads")).toContainText("Harbour");
 
     const answer = await askInAssistant(window, "What do tides do?");
     const line = answer.getByTestId("unread-files");

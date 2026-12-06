@@ -1,12 +1,12 @@
 import { useCallback, useMemo, useRef } from "react";
 import { type AllItem, openedOrChanged } from "../../allItems";
-import type { HomeNoteReading } from "../../homeNoteStates";
 import { useT } from "../../i18n";
 import { useSelectionOrder } from "../../selection";
 import { useAppStore } from "../../store";
 import { AllCard } from "./AllCard";
 import { AllRow, LIST_COLUMNS } from "./AllRow";
 import { checkWords, placeWords } from "./itemWords";
+import { useAllCheckStates } from "./useAllCheckStates";
 import { useAllKeys } from "./useAllKeys";
 import { useWindowed } from "./useWindowed";
 
@@ -24,7 +24,6 @@ export function AllItems({
   shown,
   grid,
   scroller,
-  readings,
   opened,
   snippets,
   now,
@@ -32,7 +31,6 @@ export function AllItems({
   shown: readonly AllItem[];
   grid: boolean;
   scroller: HTMLElement | null;
-  readings: ReadonlyMap<string, HomeNoteReading>;
   opened: ReadonlyMap<string, string>;
   snippets: ReadonlyMap<string, string>;
   now: Date;
@@ -65,9 +63,10 @@ export function AllItems({
   const gridHeight = total === 0 ? 0 : total * CARD_HEIGHT + (total - 1) * GRID_GAP;
   const rows = Array.from({ length: Math.max(0, view.to - view.from) }, (_, i) => view.from + i);
   const drawn = shown.slice(view.from * columns, view.to * columns);
+  const checkStates = useAllCheckStates(drawn);
   const props = (item: AllItem) => ({
     item,
-    check: checkWords(item, readings, t),
+    check: checkWords(item, checkStates.get(item.key), t),
     at: openedOrChanged(item, opened),
     now,
     snippet: item.ref.kind === "mind" ? snippets.get(item.ref.id) : undefined,

@@ -1,10 +1,9 @@
-import type { Folder, LibraryGroup } from "../../../../core/api";
+import type { CheckItemState, Folder, LibraryGroup } from "../../../../core/api";
 import type { Language } from "../../../../core/language";
 import type { MessageKey, MessageParams } from "../../../../shared/i18n";
 import type { AllItem, AllKind } from "../../allItems";
 import { timeAgo } from "../../dates";
 import { KIND_LABELS } from "../../fileInfo";
-import type { HomeNoteReading } from "../../homeNoteStates";
 
 type Say = (key: MessageKey, params?: MessageParams) => string;
 
@@ -92,33 +91,38 @@ export function placeWords(
   return [head, ...names].join(" › ");
 }
 
-export type CheckWords = { tone: "checked" | "look" | "none"; text: string };
+export type CheckWords = { tone: "checked" | "checking" | "look" | "none"; text: string };
 
 /**
- * An item's Check state, as its chip says it: "Checked", "3 need a look" or "Not checked". None for
- * what the User added (it is what checks read, not what is checked), for a page (nothing checks
- * one yet), and while its Note's state is still being read.
+ * An item's Check state from `core.checkStates` (#4169, #4170): "Checked", "3 need a look",
+ * "Checking 2 of 5", or "Not checked". None for an unchecked Document the User added, or while
+ * its state is still being read.
  */
 export function checkWords(
   item: AllItem,
-  readings: ReadonlyMap<string, HomeNoteReading>,
+  state: CheckItemState | undefined,
   t: Say,
 ): CheckWords | null {
-  if (item.added) return null;
-  if (item.needsCheck) return { tone: "none", text: t("all.check.notChecked") };
-  if (item.checkMindId === null) {
-    return item.ref.kind === "document" ? { tone: "none", text: t("all.check.notChecked") } : null;
-  }
-  const state = readings.get(item.checkMindId)?.state;
   if (!state) return null;
-  if (state.kind === "checked") return { tone: "checked", text: t("all.check.checked") };
-  if (state.kind === "needs-look") {
-    // A file the check couldn't read may hold the evidence: amber, with no sentence to count.
-    if (state.look === 0) return { tone: "look", text: t("all.check.notChecked") };
+  if (item.added && state.kind === "not-checked") return null;
+  if (state.kind === "checking") {
     return {
-      tone: "look",
-      text: state.look === 1 ? t("all.check.look.one") : t("all.check.look", { count: state.look }),
+      tone: "checking",
+      text:
+        state.total > 0
+          ? t("all.check.checking", { done: state.done, total: state.total })
+          : t("all.check.checking.uncounted"),
     };
+  }
+  if (state.kind === "checked") {
+    if (state.look > 0) {
+      return {
+        tone: "look",
+        text:
+          state.look === 1 ? t("all.check.look.one") : t("all.check.look", { count: state.look }),
+      };
+    }
+    return { tone: "checked", text: t("all.check.checked") };
   }
   return { tone: "none", text: t("all.check.notChecked") };
 }

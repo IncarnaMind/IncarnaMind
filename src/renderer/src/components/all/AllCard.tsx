@@ -82,7 +82,7 @@ export const AllCard = memo(function AllCard({ item, check, at, now, snippet }: 
               <span data-testid="all-meta" className="min-w-0 truncate">
                 {metaLine(item, at, now, language, t)}
               </span>
-              <CheckChip item={item} check={check} />
+              <CheckChip check={check} />
               <DocumentState item={item} />
               <RecordingDot item={item} />
             </span>

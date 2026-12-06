@@ -39,7 +39,9 @@ export function UndoLine() {
   const sidebar = useContext(SidebarControlContext);
   return (
     <div role="status" aria-live="polite" data-testid="undo-line" className="flex flex-col">
-      {!showsUndoPill(sidebar) && line && <UndoLineBody key={line.id} line={line} />}
+      {!showsUndoPill(sidebar) && line && (
+        <UndoLineBody key={line.id} line={line} dismissOnEscape={sidebar === null} />
+      )}
     </div>
   );
 }

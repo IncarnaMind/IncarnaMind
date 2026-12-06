@@ -72,8 +72,8 @@ async function paperBesideMind({ model = true, name = "Rate cuts", width = 1440 
 }
 
 async function select(window: Page, layer: ReturnType<Page["locator"]>, words: string) {
-  await layer.scrollIntoViewIfNeeded();
   const all = words.split(" ");
+  await layer.getByText(all.slice(0, 2).join(" ")).first().scrollIntoViewIfNeeded();
   await slideSelect(window, layer, all.slice(0, 2).join(" "), {
     line: layer,
     words: all.slice(-2).join(" "),
@@ -167,6 +167,7 @@ test("with no AI, the selected words offer no Ask, by the menu, ⌘/ or ⌘K, an
     0,
   );
   await window.keyboard.press("Escape");
+  await expect(window.getByTestId("palette-search")).toHaveCount(0);
 
   await select(window, layer(1), "Grocers studied across the eleven chains");
   await window.keyboard.press("ControlOrMeta+j");

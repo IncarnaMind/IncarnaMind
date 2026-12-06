@@ -1,6 +1,7 @@
 import type {
   AiOutput,
   Canvas,
+  CheckItem,
   Document,
   DocumentKind,
   LibraryGroup,
@@ -44,12 +45,12 @@ export interface AllItem {
   placeId: string | null;
   /** The program or agent that made it (empty when unknown); null for what the User added or wrote. */
   madeBy: string | null;
-  /** A Document the User added: it is evidence, never checked itself, so it shows no Check state. */
+  /** A Document the User added: shows no Check chip until checked. */
   added: boolean;
-  /** The Note whose Check state the item shows; null when it has none. */
-  checkMindId: string | null;
-  /** A handed file whose newest version no check has read yet. */
-  needsCheck: boolean;
+  /** A Document's indexed version hash, for `core.checkStates`; null for non-Documents. */
+  contentHash: string | null;
+  /** A Canvas's current version, for `core.checkStates`; null for non-Canvases. */
+  canvasVersion: number | null;
   /** ISO 8601, UTC. */
   addedAt: string;
   changedAt: string;
@@ -107,8 +108,8 @@ export function allItemsOf(sources: AllSources): AllItem[] {
       placeId: null,
       madeBy: output ? output.program : (sources.writers.get(mind.id) ?? null),
       added: false,
-      checkMindId: mind.id,
-      needsCheck: false,
+      contentHash: null,
+      canvasVersion: null,
       addedAt: mind.createdAt,
       changedAt: mind.updatedAt,
       meetingMs: meeting ?? null,
@@ -130,10 +131,11 @@ export function allItemsOf(sources: AllSources): AllItem[] {
       placeId: document.folderId,
       madeBy,
       added: madeBy === null,
-      checkMindId: output?.file?.mindId ?? null,
-      needsCheck: output?.file?.needsCheck ?? false,
+      contentHash: document.contentHash,
+      canvasVersion: null,
       addedAt: document.createdAt,
-      changedAt: later(document.updatedAt, document.modifiedAt ?? ""),
+      // `updatedAt` bumps on background processing; keep order steady until the file itself changes.
+      changedAt: later(document.createdAt, document.modifiedAt ?? ""),
       meetingMs: null,
       status: document.status,
     });
@@ -150,8 +152,8 @@ export function allItemsOf(sources: AllSources): AllItem[] {
       placeId: null,
       madeBy: canvas.agent,
       added: false,
-      checkMindId: null,
-      needsCheck: false,
+      contentHash: null,
+      canvasVersion: canvas.version,
       addedAt: canvas.createdAt,
       changedAt: canvas.updatedAt,
       meetingMs: null,
@@ -159,6 +161,19 @@ export function allItemsOf(sources: AllSources): AllItem[] {
     });
   }
   return items;
+}
+
+/** The item as `core.checkStates` asks for it (#4170); null while a Document has no hash yet. */
+export function checkItemOf(item: AllItem): CheckItem | null {
+  if (item.ref.kind === "mind") return { kind: "note", mindId: item.ref.id };
+  if (item.ref.kind === "canvas") {
+    return item.canvasVersion !== null
+      ? { kind: "canvas", canvasId: item.ref.id, version: item.canvasVersion }
+      : null;
+  }
+  return item.contentHash
+    ? { kind: "file", documentId: item.ref.id, contentHash: item.contentHash }
+    : null;
 }
 
 export function inFilter(item: AllItem, filter: AllFilter): boolean {

@@ -97,7 +97,7 @@ function useForgetGoneFolders(folders: readonly { id: string }[]) {
 export function AllPage() {
   const t = useT();
   const language = useLanguage();
-  const { items, readings } = useAllItems();
+  const items = useAllItems();
   const snippets = useMindSnippets();
   const opened = useOpened((state) => state.opened);
   const groups = useAppStore((state) => state.library?.groups) ?? NO_GROUPS;
@@ -205,7 +205,6 @@ export function AllPage() {
             shown={shown}
             grid={view.shown === "grid"}
             scroller={scroller}
-            readings={readings}
             opened={opened}
             snippets={snippets}
             now={now}

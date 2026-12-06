@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { agreement, firstClauses, type Language } from "../tests/helpers/sameTextAgreements";
 import { printedPdf, wordOf } from "../tests/helpers/sameTextFiles";
+import { documentInAll, openAll } from "./all";
 import {
   addDocuments,
   createDataFolder,
@@ -83,11 +84,10 @@ for (const each of CASES) {
     await setWindowSize(app, window, 1440, 900);
     await addDocuments(window, [pdf, tides, word]);
 
+    await openAll(window);
     await pointAndClick(
       window,
-      window
-        .getByTestId("document-list-item")
-        .filter({ hasText: each.name, hasNotText: each.copy }),
+      documentInAll(window, each.name).filter({ hasNotText: each.copy }).getByTestId("all-open"),
     );
     const check = window.getByTestId("file-check").getByTestId("note-check");
     await expect(check).toHaveAttribute("data-state", "check");

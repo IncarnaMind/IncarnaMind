@@ -14,7 +14,7 @@ import { useAllRow } from "./useAllRow";
 
 /** The list's columns, the header's and every row's alike. */
 export const LIST_COLUMNS =
-  "grid grid-cols-[20px_minmax(0,1fr)_minmax(0,160px)_minmax(0,120px)_96px_28px] items-center gap-2.5 @max-[640px]/all:grid-cols-[20px_minmax(0,1fr)_minmax(0,120px)_96px_28px]";
+  "grid grid-cols-[20px_minmax(0,1fr)_minmax(0,160px)_minmax(0,136px)_96px_28px] items-center gap-2.5 @max-[640px]/all:grid-cols-[20px_minmax(0,1fr)_minmax(0,136px)_96px_28px]";
 
 /** One item of the list: its kind and name, its Folder, its Check state, when it was opened, and ⋯. */
 export const AllRow = memo(function AllRow({
@@ -88,7 +88,7 @@ export const AllRow = memo(function AllRow({
           <bdi dir="ltr">{folder}</bdi>
         </span>
         <span className="flex min-w-0 items-center gap-1.5">
-          <CheckChip item={item} check={check} />
+          <CheckChip check={check} />
           <DocumentState item={item} />
           <RecordingDot item={item} />
         </span>

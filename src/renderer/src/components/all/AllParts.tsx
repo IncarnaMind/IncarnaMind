@@ -8,39 +8,22 @@ import type { CheckWords } from "./itemWords";
 
 const TONES: Record<CheckWords["tone"], string> = {
   checked: "bg-success-wash text-success",
+  checking: "bg-chip text-ink-secondary",
   look: "bg-warning-wash text-warning",
   none: "bg-chip text-ink-secondary",
 };
 
-/**
- * An item's Check state, as a small chip: green when checked, amber when something needs a look.
- * A file the AI handed in has its check in a Note of its own, which its chip opens.
- */
-export function CheckChip({ item, check }: { item: AllItem; check: CheckWords | null }) {
-  const t = useT();
+/** An item's Check state, as a small chip: green when checked, amber when something needs a look. */
+export function CheckChip({ check }: { check: CheckWords | null }) {
   if (!check) return null;
-  const className = `shrink-0 rounded-sm px-1.5 text-small leading-[18px] whitespace-nowrap ${TONES[check.tone]}`;
-  const checkMindId = item.ref.kind === "document" ? item.checkMindId : null;
-  if (!checkMindId) {
-    return (
-      <span data-testid="all-check" data-tone={check.tone} className={className}>
-        {check.text}
-      </span>
-    );
-  }
-  const label = t("all.check.open", { name: item.name });
   return (
-    <button
-      type="button"
+    <span
       data-testid="all-check"
       data-tone={check.tone}
-      aria-label={`${check.text} · ${label}`}
-      title={label}
-      onClick={() => useAppStore.getState().openMind(checkMindId)}
-      className={`relative z-10 hover:underline ${className}`}
+      className={`shrink-0 rounded-sm px-1.5 text-small leading-[18px] whitespace-nowrap ${TONES[check.tone]}`}
     >
       {check.text}
-    </button>
+    </span>
   );
 }
 

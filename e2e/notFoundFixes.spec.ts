@@ -89,7 +89,9 @@ async function checkSentence(window: Page, editor: Locator, claim: string): Prom
   const written = (await noteText(editor)) !== "";
   const marks = window.getByTestId("claim-mark");
   const before = await marks.count();
-  await pointAndClick(window, editor.locator(":scope > p").last());
+  const lastParagraph = editor.locator(":scope > p").last();
+  if (written) await lastParagraph.click({ position: { x: 4, y: 8 } });
+  else await pointAndClick(window, lastParagraph);
   // At the Note's end, wherever in the last line the click put the caret: ⌘↓ on a Mac, Ctrl+End
   // elsewhere, as each system's text fields take it.
   await expect(async () => {

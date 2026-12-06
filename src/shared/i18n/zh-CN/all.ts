@@ -3,10 +3,11 @@ import type { messages as en } from "../en/all";
 export const messages = {
   "all.add": "新建或添加",
   "all.check.checked": "已核对",
+  "all.check.checking": "正在核对 {done}/{total}",
+  "all.check.checking.uncounted": "正在核对…",
   "all.check.look": "{count} 处需要看",
   "all.check.look.one": "1 处需要看",
   "all.check.notChecked": "未核对",
-  "all.check.open": "打开“{name}”的核对",
   "all.column.check": "核对",
   "all.column.folder": "文件夹",
   "all.column.name": "名称",
