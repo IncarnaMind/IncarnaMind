@@ -50,7 +50,7 @@ export function VersionChip({
 
   const now = useMemo(() => new Date(), []);
 
-  if (!list || list.versions.length === 0) return null;
+  if (!list?.versions?.length) return null;
 
   const activeVersion =
     viewing && viewing.target.kind === target.kind && viewing.target.id === target.id

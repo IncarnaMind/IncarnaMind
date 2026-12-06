@@ -4,5 +4,5 @@ export const messages = {
   "error.versions.unknownVersion": "That version wasn’t found.",
   "error.versions.noCompare": "This item doesn’t support word-by-word comparison.",
   "error.versions.cannotPutBack": "This version can’t be put back.",
-  "error.versions.cannotRename": "Only Note versions can be named.",
+  "error.versions.cannotRename": "Only note versions can be named.",
 } as const satisfies Record<string, string>;

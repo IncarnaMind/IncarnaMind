@@ -226,7 +226,11 @@ test("a request at a Note's foot changes the selected words at once, says what i
     await expect(pill).toHaveCount(0);
 
     // A failure says why in one line, with what to do; the words wait in the input.
+    // Signed out since the request before: preflight isn't repeated (#4088), so the first request
+    // discovers the sign-out and the next asks first, keeping the words in the input.
     await nextRun("signed-out");
+    await send("Shorter, please");
+    await expect(problem).toHaveText("Claude Code isn’t signed in on this computer. · Sign in");
     await send("Make it shorter");
     await expect(problem).toHaveText("Claude Code isn’t signed in on this computer. · Sign in");
     await expect(input).toHaveValue("Make it shorter");
@@ -243,7 +247,7 @@ test("a request at a Note's foot changes the selected words at once, says what i
     // one place at a time, and the top row keeps only what the conversation doesn't show.
     await pointAndClick(window, words);
     const conversation = box.getByTestId("note-ask-panel");
-    await expect(conversation.getByTestId("note-column-turn")).toHaveCount(3);
+    await expect(conversation.getByTestId("note-column-turn")).toHaveCount(5);
     await expect(conversation.getByTestId("note-column-turn").last()).toContainText(
       "It counts the ship calls the harbour handled in 2025.",
     );

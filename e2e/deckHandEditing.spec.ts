@@ -341,7 +341,7 @@ test("in Chinese: typing in a Chinese line keeps its bold run, and the lines rea
     expect((await slideOnDisk(path, 2)).match(/全部/g)).toHaveLength(1);
     await expect(undoLine(window)).toContainText(`已修改第 2 张幻灯片上的文字 · 已保存到“${NAME}”`);
     await expect(window.getByTestId("tip")).toContainText(
-      "修改会直接保存到文件。要恢复：⋯ ›“恢复原样”。",
+      "修改会直接保存到文件。打开版本列表可以恢复之前的版本。",
     );
     await still(window, "09-saved-zh");
   } finally {
