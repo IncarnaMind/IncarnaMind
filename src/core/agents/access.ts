@@ -9466,13 +9466,15 @@ export function createAgentAccess(
    * How a Note is named for an agent: its title as ¶0, and in a Note the agent wrote, what the
    * User wrote there marked as theirs (#3371).
    */
-  const namingOf = (own: boolean, mindId?: string, rev?: string): NamedOptions => ({
-    title: true,
-    ownPending: revise.withReviseRequest(ownPending, rev ?? revise.reviseRequestFor(grant, mindId)),
-    ...(own && {
-      users: { wrote: t("agents.mind.usersWrote"), changed: t("agents.mind.usersChanged") },
-    }),
-  });
+  const namingOf = (
+    own: boolean,
+    mindId?: string,
+    rev?: Parameters<typeof revise.withReviseTarget>[1],
+  ): NamedOptions =>
+    revise.namedOptionsFor(own, ownPending, grant, mindId, rev, {
+      wrote: t("agents.mind.usersWrote"),
+      changed: t("agents.mind.usersChanged"),
+    });
 
   const versionKey = (pairing: AdmittedPairing, mindId: string) => `${pairing.id}\u0000${mindId}`;
 
@@ -13211,7 +13213,7 @@ export function createAgentAccess(
           grant?.kind === "conversation" && grant.front.mindId === mind.id
             ? { ...grant.front }
             : null;
-        const reviseReq = madeFor?.reviseProposal?.request;
+        const reviseTarget = madeFor?.reviseProposal ?? null;
         const rawTexts = asked.flatMap((change) => (change.kind === "remove" ? [] : [change.text]));
         const visuals = await visualsFor(rawTexts);
         const inlineFiles = await resolveInlineFileCitations(rawTexts);
@@ -13235,7 +13237,7 @@ export function createAgentAccess(
         let own = wrote(pairing, mind.id);
         // Outside-app changes apply at once to any Note (AI-written or User-written, #3839);
         // a Note's input writing into another User Note or revising a waiting change keeps waiting for review.
-        const immediate = !reviseReq && (own || grant === undefined);
+        const immediate = !reviseTarget && (own || grant === undefined);
         // Prepare the open editor only after picture and file-citation waits finish so window
         // tokens are never held across slow file indexing (#3753, #3839).
         const prepared =
@@ -13274,7 +13276,7 @@ export function createAgentAccess(
             grant.front.fixAsk === true &&
             grant.front.mindId === mind.id) ||
           (!grant && deps.fixAskMindOf?.(pairing.id) === mind.id);
-        const naming = namingOf(own, mind.id, reviseReq);
+        const naming = namingOf(own, mind.id, reviseTarget);
         const key = versionKey(pairing, mind.id);
         const request = deps.newId();
         const mine = (ref: { request: string }) => ref.request === request;
@@ -13632,13 +13634,11 @@ export function createAgentAccess(
             placedAfterAccepted,
           } = assertVersionAndPlace(blocks);
           askedHere =
-            mode === "standard" &&
-            reviseReq === undefined &&
-            askedChangeApplies(front, placed, note);
+            mode === "standard" && reviseTarget === null && askedChangeApplies(front, placed, note);
           // A change that waits for the User never takes back this run's own, which applies: rejected,
           // it would leave neither.
           const overOwn =
-            mode !== "standard" || askedHere || reviseReq !== undefined
+            mode !== "standard" || askedHere || reviseTarget !== null
               ? []
               : placed.flatMap((change) =>
                   change.kind === "add" || note.paragraphs[change.at]?.yours === undefined
@@ -13664,7 +13664,7 @@ export function createAgentAccess(
             made: revise.outsideAgentMade(
               pairing,
               deps.now(),
-              !reviseReq && ((askedHere && front) || (own && madeFor !== null))
+              !reviseTarget && ((askedHere && front) || (own && madeFor !== null))
                 ? (front ?? madeFor)?.words
                 : undefined,
               mode,
@@ -13676,8 +13676,8 @@ export function createAgentAccess(
             newId: deps.newId,
             ...(mode === "core-accept" && { checkpoint: () => deps.checkpoint(mind.id) }),
             ...(mode === "editor-stage" && { allowEmptyTab: true }),
-            ...((askedHere || reviseReq !== undefined) && {
-              own: revise.withReviseRequest(requestOwn, reviseReq),
+            ...((askedHere || reviseTarget !== null) && {
+              own: revise.withReviseTarget(requestOwn, reviseTarget),
             }),
           });
           const kinds = changeKinds(blocks, mine);

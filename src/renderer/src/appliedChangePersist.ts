@@ -180,14 +180,35 @@ export function restoreAppliedChangeRecord(
   }, origin);
 }
 
-/** Clears the persisted applied-change record from `doc` (on Undo or Dismiss). */
-export function clearPersistedAppliedChange(doc: Y.Doc | null | undefined, origin?: unknown): void {
+/** Clears the persisted applied-change record from `doc` (only if `expectedId` still matches when given). */
+export function clearPersistedAppliedChange(
+  doc: Y.Doc | null | undefined,
+  origin?: unknown,
+  expectedId?: string,
+): void {
   if (!doc || doc.isDestroyed) return;
+  const current = appliedChangeRecordOf(doc);
+  if (!current) return;
+  if (expectedId !== undefined && current.id !== expectedId) return;
   const settings = doc.getMap<unknown>(MIND_SETTINGS_FIELD);
-  if (!appliedChangeRecordOf(doc)) return;
   doc.transact(() => {
     writeAppliedChangeRecord(settings, null);
   }, origin);
+}
+
+export type AppliedUndoState = "undoable" | "edited-since" | "unavailable";
+
+/** Whether `record` can be undone exactly, was edited since, or has no revert snapshot. */
+export function appliedRecordUndoState(
+  doc: Y.Doc,
+  record: AppliedChangeRecord,
+  hasLiveUndo: boolean,
+): AppliedUndoState {
+  if (hasLiveUndo) return "undoable";
+  if (!record.revert || record.revert.length === 0) return "unavailable";
+  return canExactRevertBlocks(doc.getXmlFragment(MIND_CONTENT_FIELD), record.revert)
+    ? "undoable"
+    : "edited-since";
 }
 
 /** Whether `record` can be undone exactly (either via its live Undo step or exact block revert). */
@@ -196,8 +217,7 @@ export function canUndoAppliedRecord(
   record: AppliedChangeRecord,
   hasLiveUndo: boolean,
 ): boolean {
-  if (hasLiveUndo) return true;
-  return canExactRevertBlocks(doc.getXmlFragment(MIND_CONTENT_FIELD), record.revert);
+  return appliedRecordUndoState(doc, record, hasLiveUndo) === "undoable";
 }
 
 export type LiveUndoOutcome = "undone" | "failed" | "unavailable";
@@ -217,10 +237,11 @@ export async function undoPersistedAppliedChange(
   if (!record) return false;
   const live = await tryLiveUndo(editor, record.id);
   if (live === "undone") {
-    clearPersistedAppliedChange(doc);
+    clearPersistedAppliedChange(doc, undefined, record.id);
     return true;
   }
   if (live === "failed") return false;
+  if (appliedChangeRecordOf(doc)?.id !== record.id) return false;
   if (editor.isDestroyed || !record.revert || record.revert.length === 0) return false;
   const stack = undoStackOf(editor);
   stack?.addTrackedOrigin(RevertingAppliedChange);
@@ -232,6 +253,6 @@ export async function undoPersistedAppliedChange(
     return ok;
   });
   if (!reverted) return false;
-  clearPersistedAppliedChange(doc);
+  clearPersistedAppliedChange(doc, undefined, record.id);
   return true;
 }

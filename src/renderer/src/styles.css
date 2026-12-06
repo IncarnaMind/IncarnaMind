@@ -16752,7 +16752,8 @@ svg.app-icon.note-column-saved-check-icon,
  * Change Cards beside the Note (#3655): live in the right margin clear of `.margin-checks`
  * (which caps at 56px when `data-margin-cards` is set) and fold cleanly in a narrow window.
  */
-.mind-editor-frame:is([data-unified-top-theirs], [data-unified-top-foot]) .applied-line {
+.mind-editor-frame:is([data-unified-top-theirs], [data-unified-top-foot])
+.applied-line[data-applied-kind="applied"] {
   display: none;
 }
 

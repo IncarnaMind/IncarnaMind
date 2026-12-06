@@ -1978,7 +1978,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ? resolveExplicitModel(targetClient, model)
           : resolveStoredModel(targetMindId, conversationId, pairing.id, targetClient)
         : undefined;
-      if (isDeleting(conversationId) || quote !== "" || selection !== null)
+      if (isDeleting(conversationId) || (quote !== "" && !reviseProposal) || selection !== null)
         return { kind: "busy", pairing };
       const turnId = options.newId();
       const at = options.now();
@@ -1990,8 +1990,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         db.run(
           `INSERT INTO own_ai_turns
              (id, conversation_id, mind_id, mind_title, request, selection, outcome, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, '', 'waiting', ?, ?)`,
-          [turnId, conversationId, targetMindId, noteTitle, turnRequest, at, at],
+           VALUES (?, ?, ?, ?, ?, ?, 'waiting', ?, ?)`,
+          [
+            turnId,
+            conversationId,
+            targetMindId,
+            noteTitle,
+            turnRequest,
+            reviseProposal ? quote : "",
+            at,
+            at,
+          ],
         );
         touchNote(conversationId, targetMindId, noteTitle, at);
       });
@@ -4744,7 +4753,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.titleOf(mindId),
         mindId,
         wordsNow,
-        turn.quote,
+        turn.reviseProposal ? "" : turn.quote,
         turn.caret,
         meeting,
         options.language?.() ?? null,

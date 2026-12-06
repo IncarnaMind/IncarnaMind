@@ -33,27 +33,95 @@ export function parseReviseProposal(value: unknown): NoteReviseProposal | undefi
   return { request, ids };
 }
 
-/** Returns the active revision's request id for `mindId` from a conversation grant, or undefined. */
-export function reviseRequestFor(
+export interface ScopedOwnProposals {
+  readonly requests: ReadonlySet<string>;
+  readonly revise?: { readonly request: string; readonly ids: ReadonlySet<string> };
+}
+
+export type OwnProposals = ReadonlySet<string> | ScopedOwnProposals;
+
+/** Whether `own` matches any request or revision proposal id. */
+export function hasOwnProposals(own: OwnProposals | undefined): boolean {
+  if (!own) return false;
+  if (!("requests" in own)) return own.size > 0;
+  return own.requests.size > 0 || (own.revise !== undefined && own.revise.ids.size > 0);
+}
+
+/** Whether `ref` belongs to this run's owned requests or the specific Change Card being revised. */
+export function matchesOwnProposal(
+  ref: { readonly id?: string; readonly request: string } | null | undefined,
+  own: OwnProposals | undefined,
+): boolean {
+  if (!ref || !own) return false;
+  if (!("requests" in own)) return own.has(ref.request);
+  if (own.requests.has(ref.request)) return true;
+  return (
+    own.revise !== undefined &&
+    ref.request === own.revise.request &&
+    typeof ref.id === "string" &&
+    own.revise.ids.has(ref.id)
+  );
+}
+
+/** Returns the active revision target for `mindId` from a conversation grant, or undefined. */
+export function reviseTargetFor(
   grant:
     | { kind: "conversation"; front: { mindId: string; reviseProposal?: NoteReviseProposal } }
     | { kind: string }
     | undefined,
   mindId: string | undefined,
-): string | undefined {
+): NoteReviseProposal | undefined {
   return mindId &&
     grant?.kind === "conversation" &&
     "front" in grant &&
     grant.front.mindId === mindId
-    ? grant.front.reviseProposal?.request
+    ? grant.front.reviseProposal
     : undefined;
 }
+
+/** Returns the active revision's request id for `mindId` from a conversation grant, or undefined. */
+export const reviseRequestFor = (
+  grant: Parameters<typeof reviseTargetFor>[0],
+  mindId: string | undefined,
+): string | undefined => reviseTargetFor(grant, mindId)?.request;
 
 /** Joins `reviseReq` into `base` when present without mutating `base`. */
 export const withReviseRequest = (
   base: ReadonlySet<string>,
   reviseReq: string | undefined,
 ): ReadonlySet<string> => (reviseReq ? new Set([...base, reviseReq]) : base);
+
+/** Scopes a revision to only the target card's proposal ids without mutating `base`. */
+export function withReviseTarget(
+  base: ReadonlySet<string>,
+  target: NoteReviseProposal | null | undefined,
+): OwnProposals {
+  if (!target || target.ids.length === 0) return base;
+  return { requests: base, revise: { request: target.request, ids: new Set(target.ids) } };
+}
+
+/** Builds `ownPending` for named reads/writes, honoring an explicit captured `null` (no revision). */
+export const ownPendingFor = (
+  base: ReadonlySet<string>,
+  grant: Parameters<typeof reviseTargetFor>[0],
+  mindId: string | undefined,
+  captured?: NoteReviseProposal | null,
+): OwnProposals =>
+  withReviseTarget(base, captured === undefined ? reviseTargetFor(grant, mindId) : captured);
+
+/** Builds `NamedOptions` for `access.ts` while keeping captured-absence semantics intact. */
+export const namedOptionsFor = (
+  own: boolean,
+  base: ReadonlySet<string>,
+  grant: Parameters<typeof reviseTargetFor>[0],
+  mindId: string | undefined,
+  captured: NoteReviseProposal | null | undefined,
+  users: { wrote: string; changed: string },
+) => ({
+  title: true,
+  ownPending: ownPendingFor(base, grant, mindId, captured),
+  ...(own && { users }),
+});
 
 /** Builds the `made` metadata for an outside-agent proposal batch, keeping revisions un-auto-applied. */
 export function outsideAgentMade(
@@ -95,7 +163,7 @@ export function acceptCoreProposals(
 export function recordCoreAppliedChange(
   doc: Y.Doc | null,
   id: string,
-  agent: string,
+  agent: string | null,
   appliedAt: string,
   summary: ProposalSummary | null,
   resolved: readonly ResolvedProposal[],

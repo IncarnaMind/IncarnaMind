@@ -22,6 +22,7 @@ import {
   changeCardMeta,
   groupChangeCards,
   type OccupiedBand,
+  shouldShowNarrowApplied,
   stackMarginCards,
   type VerticalSlot,
 } from "./changeCards";
@@ -372,13 +373,17 @@ export function ChangeCardsLayer({
 
   const narrowCardIndex = activeCardId ? cards.findIndex((c) => c.id === activeCardId) : -1;
   const narrowCard = narrowCardIndex >= 0 ? cards[narrowCardIndex] : null;
-  const showNarrowApplied =
-    narrowCard === null && cards.length === 0 && appliedRecord !== null && !hasAppliedLine;
+  const showNarrowApplied = shouldShowNarrowApplied(
+    narrowCard !== null,
+    cards.length,
+    appliedRecord !== null,
+    hasAppliedLine,
+  );
 
   return (
     <>
       {narrowCard && (
-        <NarrowAnchoredCard editor={editor} card={narrowCard}>
+        <NarrowAnchoredCard key={`${mindId}:${narrowCard.id}`} editor={editor} card={narrowCard}>
           {renderWaitingCard(narrowCard, narrowCardIndex, true)}
         </NarrowAnchoredCard>
       )}

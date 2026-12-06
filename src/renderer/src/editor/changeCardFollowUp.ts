@@ -14,6 +14,7 @@ export type CardFollowUpPhase = "sending" | "waiting" | "working" | "failed";
 export interface CardFollowUpEntry {
   mindId: string;
   cardId: string;
+  ids: readonly string[];
   request: string;
   conversationId: string | null;
   turnId: string | null;
@@ -21,6 +22,40 @@ export interface CardFollowUpEntry {
   words: string;
   phase: CardFollowUpPhase;
   problem: string | null;
+}
+
+const isBusyPhase = (phase: CardFollowUpPhase): boolean =>
+  phase === "sending" || phase === "waiting" || phase === "working";
+
+/** Proposal ids on `mindId` whose Change Card currently has a queued or working follow-up. */
+export function busyFollowUpProposalIds(mindId: string): ReadonlySet<string> {
+  const entries = useCardFollowUps.getState().byKey;
+  const asks = useNoteAsks.getState();
+  const trails = useNoteTrails.getState();
+  const busy = new Set<string>();
+  for (const entry of Object.values(entries)) {
+    if (entry.mindId !== mindId) continue;
+    const ask = entry.conversationId ? asks.byConversation[entry.conversationId] : undefined;
+    const ended = entry.turnId ? asks.endedByTurn[entry.turnId] : undefined;
+    const trail = entry.turnId ? trails.byTurn[entry.turnId] : undefined;
+    const { view } = deriveCardFollowUpState(entry, ask, ended, trail);
+    if (view && isBusyPhase(view.phase)) {
+      for (const id of entry.ids) busy.add(id);
+    }
+  }
+  return busy;
+}
+
+/** Excludes proposals whose card currently has an active follow-up revision in flight. */
+export function filterNonBusyProposalIds(
+  mindId: string,
+  allPending: readonly { id: string }[],
+  ids: readonly string[] | "all",
+): readonly string[] | "all" {
+  const busy = busyFollowUpProposalIds(mindId);
+  if (busy.size === 0) return ids;
+  const source = ids === "all" ? allPending.map((each) => each.id) : ids;
+  return source.filter((id) => !busy.has(id));
 }
 
 const keyOf = (mindId: string, cardId: string) => `${mindId}:${cardId}`;
@@ -165,6 +200,7 @@ export async function sendCardFollowUp(params: {
   const base: CardFollowUpEntry = {
     mindId,
     cardId: card.id,
+    ids: [...card.ids],
     request: card.request,
     conversationId,
     turnId: null,
@@ -176,13 +212,14 @@ export async function sendCardFollowUp(params: {
   putEntry(base);
 
   const promptWords = t("proposal.followup.prompt", { change: summary, request: trimmed });
+  const cardQuote = summary.trim() || trimmed;
 
   try {
     const outcome = await askInNote(
       mindId,
       {
         words: promptWords,
-        quote: "",
+        quote: cardQuote,
         selection: null,
         caret: "",
         reviseProposal: { request: card.request, ids: [...card.ids] },

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { Editor } from "@tiptap/core";
 import Collaboration from "@tiptap/extension-collaboration";
 import { DOMParser } from "linkedom";
@@ -10,6 +11,7 @@ import {
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
 } from "../../src/core/api";
+import { snapshotHash } from "../../src/shared/appliedBlockRevert";
 import {
   appliedChangeRecordOf,
   writeAppliedChangeRecord,
@@ -65,7 +67,9 @@ const coreMock = vi.hoisted(() => ({
 vi.mock("../../src/renderer/src/core", () => ({ core: coreMock }));
 
 import { acceptCoreProposals } from "../../src/core/agents/reviseProposal";
+import { setProposal } from "../../src/core/proposals/write";
 import {
+  appliedRecordUndoState,
   canUndoAppliedRecord,
   undoPersistedAppliedChange,
 } from "../../src/renderer/src/appliedChangePersist";
@@ -75,10 +79,13 @@ import {
   hasLiveUndoForRecord,
   undoAppliedChange,
 } from "../../src/renderer/src/appliedEdits";
-import { AppliedEditLine } from "../../src/renderer/src/editor/appliedEditLine";
+import { AppliedEditLine, setAppliedLine } from "../../src/renderer/src/editor/appliedEditLine";
+import { useCardFollowUps } from "../../src/renderer/src/editor/changeCardFollowUp";
 import { undoStackOf } from "../../src/renderer/src/editor/editorUndo";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
-import { ProposalReview } from "../../src/renderer/src/editor/proposalReview";
+import { ProposalReview, pendingIn } from "../../src/renderer/src/editor/proposalReview";
+import { resolveProposalsIn } from "../../src/renderer/src/editWithAi";
+import { useNoteAsks } from "../../src/renderer/src/ownAiInNote";
 
 const openEditors: Editor[] = [];
 
@@ -431,5 +438,345 @@ describe("Applied-change persistence & Undo safety (#4196 review)", () => {
         ]);
       }
     }
+  });
+
+  test("does not clear a newer record B if it arrives while Undo for A is awaiting live Undo (#4196 appliedChangePersist.ts:220)", async () => {
+    const { editor, doc } = createEditor([
+      { id: "blk-1", text: "A after." },
+      { id: "blk-2", text: "B after." },
+    ]);
+    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    writeAppliedChangeRecord(doc.getMap(MIND_SETTINGS_FIELD), {
+      id: "rec-A",
+      agent: "Claude Code",
+      appliedAt: "2026-12-06T10:00:00.000Z",
+      blockIds: ["blk-1"],
+      changed: 1,
+      added: 0,
+      tables: 0,
+      checkpointId: null,
+      revert: [
+        {
+          id: "blk-1",
+          before: { name: "paragraph", attrs: { id: "blk-1" }, children: [{ text: "A before." }] },
+          afterHash: snapshotHash({
+            name: "paragraph",
+            attrs: { id: "blk-1" },
+            children: [{ text: "A after." }],
+          }),
+          prevBlockId: null,
+          nextBlockId: "blk-2",
+        },
+      ],
+    });
+
+    // Case 1: live Undo resolves "undone" AFTER record B has already replaced record A.
+    const undoneLive = await undoPersistedAppliedChange(editor, "mind-1", doc, async () => {
+      writeAppliedChangeRecord(doc.getMap(MIND_SETTINGS_FIELD), {
+        id: "rec-B",
+        agent: "Claude Code",
+        appliedAt: "2026-12-06T10:01:00.000Z",
+        blockIds: ["blk-2"],
+        changed: 1,
+        added: 0,
+        tables: 0,
+        checkpointId: null,
+      });
+      return "undone";
+    });
+    expect(undoneLive).toBe(true);
+    expect(appliedChangeRecordOf(doc)?.id).toBe("rec-B");
+    // A record without revert snapshot reports "unavailable", NOT "edited-since".
+    const recB = appliedChangeRecordOf(doc);
+    expect(recB).not.toBeNull();
+    if (recB) expect(appliedRecordUndoState(doc, recB, false)).toBe("unavailable");
+
+    // Case 2: exact fallback must NOT run or clear rec-C if rec-C arrived while awaiting tryLiveUndo.
+    writeAppliedChangeRecord(doc.getMap(MIND_SETTINGS_FIELD), {
+      id: "rec-A2",
+      agent: "Claude Code",
+      appliedAt: "2026-12-06T10:02:00.000Z",
+      blockIds: ["blk-1"],
+      changed: 1,
+      added: 0,
+      tables: 0,
+      checkpointId: null,
+      revert: [
+        {
+          id: "blk-1",
+          before: { name: "paragraph", attrs: { id: "blk-1" }, children: [{ text: "A before." }] },
+          afterHash: snapshotHash({
+            name: "paragraph",
+            attrs: { id: "blk-1" },
+            children: [{ text: "A after." }],
+          }),
+          prevBlockId: null,
+          nextBlockId: "blk-2",
+        },
+      ],
+    });
+    const undoneFallback = await undoPersistedAppliedChange(editor, "mind-1", doc, async () => {
+      writeAppliedChangeRecord(doc.getMap(MIND_SETTINGS_FIELD), {
+        id: "rec-C",
+        agent: "Claude Code",
+        appliedAt: "2026-12-06T10:03:00.000Z",
+        blockIds: ["blk-2"],
+        changed: 1,
+        added: 0,
+        tables: 0,
+        checkpointId: null,
+      });
+      return "unavailable";
+    });
+    expect(undoneFallback).toBe(false);
+    expect(appliedChangeRecordOf(doc)?.id).toBe("rec-C");
+    expect((blocks.get(0) as Y.XmlElement).toString()).toContain("A after.");
+  });
+
+  test("keeps exact durable Undo for a 70,000-character paragraph rewrite (#4196 appliedBlockRevert.ts:223)", async () => {
+    const oldBig = "A".repeat(70_000);
+    const newBig = "B".repeat(70_000);
+    const { editor, doc } = createEditor([
+      { id: "blk-1", text: oldBig },
+      { id: "blk-2", text: "Tail note." },
+    ]);
+    addProposalOnFirstBlock(doc, "req-big", oldBig, newBig);
+    expect(
+      applyArrived(
+        editor,
+        "mind-1",
+        new Set(["req-big"]),
+        { created: false, changed: 1, wrote: 0, tables: 0 },
+        { holds: false },
+      ),
+    ).toBe("applied");
+    await Promise.resolve();
+    editor.commands.insertContentAt(editor.state.doc.content.size - 1, " Kept.");
+    const rec = appliedChangeRecordOf(doc);
+    expect(rec?.revert?.length).toBe(1);
+    expect(await undoAppliedChange(editor, "mind-1", doc)).toBe(true);
+    expect(paragraphTexts(editor)).toEqual([oldBig, "Tail note. Kept."]);
+  });
+
+  test("restores a deleted block before its following anchor when its predecessor was deleted, and refuses when neither anchor exists (#4196 appliedBlockRevert.ts:318)", async () => {
+    const { editor, doc } = createEditor([
+      { id: "blk-A", text: "Alpha" },
+      { id: "blk-B", text: "Bravo" },
+      { id: "blk-C", text: "Charlie" },
+      { id: "blk-D", text: "Delta" },
+    ]);
+    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const blkB = blocks.get(1);
+    if (!(blkB instanceof Y.XmlElement)) throw new Error("missing B");
+    doc.transact(() => {
+      setProposal(blkB, { id: "prop-del", request: "req-del", kind: "delete" });
+      recordProposalRequest(doc, "req-del", {
+        source: "outside-agent",
+        agent: "Claude Code",
+        pairingId: "pair-1",
+        createdAt: "2026-12-06T10:00:00.000Z",
+        requested: "edit",
+      });
+    });
+    expect(
+      applyArrived(
+        editor,
+        "mind-1",
+        new Set(["req-del"]),
+        { created: false, changed: 1, wrote: 0, tables: 0 },
+        { holds: false },
+      ),
+    ).toBe("applied");
+    await Promise.resolve();
+    expect(paragraphTexts(editor)).toEqual(["Alpha", "Charlie", "Delta"]);
+
+    // User deletes predecessor A, then exact Undo (as after restart) must put Bravo BEFORE Charlie!
+    doc.transact(() => {
+      blocks.delete(0, 1);
+    });
+    expect(paragraphTexts(editor)).toEqual(["Charlie", "Delta"]);
+
+    expect(await undoPersistedAppliedChange(editor, "mind-1", doc, async () => "unavailable")).toBe(
+      true,
+    );
+    expect(paragraphTexts(editor)).toEqual(["Bravo", "Charlie", "Delta"]);
+
+    // Now test when BOTH predecessor A and follower C are gone: Undo must refuse and leave Delta untouched.
+    const { editor: editor2, doc: doc2 } = createEditor([
+      { id: "blk-A", text: "Alpha" },
+      { id: "blk-B", text: "Bravo" },
+      { id: "blk-C", text: "Charlie" },
+      { id: "blk-D", text: "Delta" },
+    ]);
+    const blocks2 = doc2.getXmlFragment(MIND_CONTENT_FIELD);
+    const blkB2 = blocks2.get(1);
+    if (!(blkB2 instanceof Y.XmlElement)) throw new Error("missing B2");
+    doc2.transact(() => {
+      setProposal(blkB2, { id: "prop-del2", request: "req-del2", kind: "delete" });
+      recordProposalRequest(doc2, "req-del2", {
+        source: "outside-agent",
+        agent: "Claude Code",
+        pairingId: "pair-1",
+        createdAt: "2026-12-06T10:00:00.000Z",
+        requested: "edit",
+      });
+    });
+    expect(
+      applyArrived(
+        editor2,
+        "mind-1",
+        new Set(["req-del2"]),
+        { created: false, changed: 1, wrote: 0, tables: 0 },
+        { holds: false },
+      ),
+    ).toBe("applied");
+    await Promise.resolve();
+    // User deletes BOTH A and C, leaving only D.
+    doc2.transact(() => {
+      blocks2.delete(0, 2);
+    });
+    expect(paragraphTexts(editor2)).toEqual(["Delta"]);
+    const rec2 = appliedChangeRecordOf(doc2);
+    expect(rec2).not.toBeNull();
+    if (rec2) {
+      expect(canUndoAppliedRecord(doc2, rec2, false)).toBe(false);
+    }
+    expect(
+      await undoPersistedAppliedChange(editor2, "mind-1", doc2, async () => "unavailable"),
+    ).toBe(false);
+    expect(paragraphTexts(editor2)).toEqual(["Delta"]);
+  });
+
+  test("bulk and direct resolveProposalsIn skip cards with a busy follow-up while leaving unrelated cards actionable (#4196 ChangeCardView.tsx:184)", () => {
+    const { editor, doc } = createEditor([
+      { id: "blk-1", text: "First line." },
+      { id: "blk-2", text: "Second line." },
+    ]);
+    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const p1 = blocks.get(0) as Y.XmlElement;
+    const p2 = blocks.get(1) as Y.XmlElement;
+    const t1 = p1.get(0) as Y.XmlText;
+    const t2 = p2.get(0) as Y.XmlText;
+    doc.transact(() => {
+      t1.delete(0, t1.length);
+      t1.insert(0, "First line.", { [PROPOSAL_DELETE_MARK]: { id: "prop-A", request: "req-1" } });
+      t1.insert(t1.length, "First AI.", {
+        [PROPOSAL_DELETE_MARK]: null,
+        [PROPOSAL_INSERT_MARK]: { id: "prop-A", request: "req-1" },
+      });
+      t2.delete(0, t2.length);
+      t2.insert(0, "Second line.", { [PROPOSAL_DELETE_MARK]: { id: "prop-B", request: "req-1" } });
+      t2.insert(t2.length, "Second AI.", {
+        [PROPOSAL_DELETE_MARK]: null,
+        [PROPOSAL_INSERT_MARK]: { id: "prop-B", request: "req-1" },
+      });
+      recordProposalRequest(doc, "req-1", {
+        source: "outside-agent",
+        agent: "Claude Code",
+        pairingId: "pair-1",
+        createdAt: "2026-12-06T10:00:00.000Z",
+      });
+    });
+
+    useNoteAsks.setState({
+      byConversation: {
+        "conv-1": {
+          conversationId: "conv-1",
+          mindId: "mind-1",
+          turnId: "turn-1",
+          pairingId: "pair-1",
+          agent: "Claude Code",
+          state: "working",
+          doing: null,
+          startedAt: "2026-12-06T10:00:00.000Z",
+          problem: null,
+          versions: null,
+          reply: "",
+          citations: [],
+          checkDoc: null,
+          changed: 0,
+          waiting: [],
+          made: [],
+          fresh: false,
+          quiet: false,
+          documentsFound: 0,
+          questions: [],
+          mode: null,
+          queued: [],
+          held: [],
+          asked: { words: "Make it shorter", quote: "Replace", selection: null },
+        },
+      },
+      pendingByPairing: {},
+      endedByTurn: {},
+      lastByMind: {},
+    });
+    useCardFollowUps.setState({
+      byKey: {
+        "mind-1:prop-A": {
+          mindId: "mind-1",
+          cardId: "prop-A",
+          ids: ["prop-A"],
+          request: "req-1",
+          conversationId: "conv-1",
+          turnId: "turn-1",
+          agent: "Claude Code",
+          words: "Make it shorter",
+          phase: "working",
+          problem: null,
+        },
+      },
+    });
+    try {
+      // Direct resolve on busy card A must do nothing.
+      resolveProposalsIn(editor, "mind-1", ["prop-A"], "reject");
+      expect(
+        pendingIn(editor.state)
+          .map((p) => p.id)
+          .sort(),
+      ).toEqual(["prop-A", "prop-B"]);
+
+      // Bulk "all" must accept unrelated card B and leave busy card A waiting.
+      resolveProposalsIn(editor, "mind-1", "all", "accept");
+      expect(pendingIn(editor.state).map((p) => p.id)).toEqual(["prop-A"]);
+      expect(paragraphTexts(editor)[1]).toBe("Second AI.");
+    } finally {
+      useCardFollowUps.setState({ byKey: {} });
+      useNoteAsks.setState({
+        byConversation: {},
+        pendingByPairing: {},
+        endedByTurn: {},
+        lastByMind: {},
+      });
+    }
+  });
+
+  test("unified-bar hide selector only hides applied lines and keeps ask, running, and failed lines visible (#4196 styles.css:16756)", () => {
+    const { editor } = createEditor([{ id: "blk-1", text: "Paragraph one." }]);
+    setAppliedLine(editor, {
+      kind: "ask",
+      blockId: "blk-1",
+      parts: 3,
+      estimate: null,
+      start: () => undefined,
+      cancel: () => undefined,
+    });
+    const askEl = editor.view.dom.querySelector<HTMLElement>(".applied-line");
+    expect(askEl?.dataset.appliedKind).toBeUndefined();
+
+    setAppliedLine(editor, {
+      kind: "applied",
+      blockId: "blk-1",
+      blocks: { paragraphs: 1, tables: 0 },
+      reason: null,
+      kept: null,
+    });
+    const appliedEl = editor.view.dom.querySelector<HTMLElement>(".applied-line");
+    expect(appliedEl?.dataset.appliedKind).toBe("applied");
+
+    const css = readFileSync("src/renderer/src/styles.css", "utf8").replace(/\s+/g, " ");
+    expect(css).toContain(
+      '.mind-editor-frame:is([data-unified-top-theirs], [data-unified-top-foot]) .applied-line[data-applied-kind="applied"]',
+    );
   });
 });

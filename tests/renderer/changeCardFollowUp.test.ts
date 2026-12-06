@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { translate } from "../../src/shared/i18n";
 
@@ -20,6 +21,7 @@ import {
   sendCardFollowUp,
   useCardFollowUps,
 } from "../../src/renderer/src/editor/changeCardFollowUp";
+import { shouldShowNarrowApplied } from "../../src/renderer/src/editor/changeCards";
 import { useNoteAsks, useNoteColumns } from "../../src/renderer/src/ownAiInNote";
 
 const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
@@ -162,6 +164,7 @@ describe("Change Card follow-up conversation targeting (#4196 Thread 6)", () => 
     const entry = {
       mindId: "note-A",
       cardId: "prop-A",
+      ids: ["prop-A"],
       request: "req-A",
       conversationId: "conv-A",
       turnId: "turn-2",
@@ -183,5 +186,42 @@ describe("Change Card follow-up conversation targeting (#4196 Thread 6)", () => 
     const dropped = deriveCardFollowUpState(entry, undefined, undefined, undefined);
     expect(dropped.view).toBeNull();
     expect(dropped.clear).toBe(true);
+  });
+
+  test("sends a non-empty quote summary so NoteColumn hides Send again and cannot replay a card revision as an ordinary edit (#4196 ownAiConversations.ts:2042)", async () => {
+    await sendCardFollowUp({
+      mindId: "note-A",
+      card: { id: "prop-A", ids: ["prop-A"], request: "req-A" },
+      summary: 'Replace "old" with "new"',
+      agent: "Claude Code",
+      pairingId: "pair-1",
+      typed: "Make it shorter",
+      t,
+    });
+    expect(askInNoteMock).toHaveBeenCalledTimes(1);
+    const [, asked] = askInNoteMock.mock.calls[0] as unknown as [
+      string,
+      { words: string; quote: string; reviseProposal?: { request: string; ids: string[] } },
+    ];
+    expect(asked.quote).toBe('Replace "old" with "new"');
+    expect(asked.reviseProposal).toEqual({ request: "req-A", ids: ["prop-A"] });
+  });
+
+  test("narrow applied dock stays available with 0 or 1 waiting card when no foot bar exposes Undo (#4196 ChangeCardsLayer.tsx:376)", () => {
+    expect(shouldShowNarrowApplied(false, 0, true, false)).toBe(true);
+    expect(shouldShowNarrowApplied(false, 1, true, false)).toBe(true);
+    // Once 2+ waiting cards show ChangesFootBar in narrow mode, foot bar exposes Undo instead.
+    expect(shouldShowNarrowApplied(false, 2, true, false)).toBe(false);
+    // While an active narrow waiting card is open or live applied line exists, dock yields.
+    expect(shouldShowNarrowApplied(true, 1, true, false)).toBe(false);
+    expect(shouldShowNarrowApplied(false, 1, true, true)).toBe(false);
+    expect(shouldShowNarrowApplied(false, 1, false, false)).toBe(false);
+  });
+
+  test("narrow card and follow-up subtrees are keyed by mindId and cardId so drafts never leak across cards (#4196 ChangeCardsLayer.tsx:381)", () => {
+    const layer = readFileSync("src/renderer/src/editor/ChangeCardsLayer.tsx", "utf8");
+    expect(layer).toMatch(/key=\{`\$\{mindId\}:\$\{narrowCard\.id\}`\}/);
+    const cardView = readFileSync("src/renderer/src/editor/ChangeCardView.tsx", "utf8");
+    expect(cardView).toMatch(/key=\{`\$\{mindId\}:\$\{card\.id\}`\}/);
   });
 });

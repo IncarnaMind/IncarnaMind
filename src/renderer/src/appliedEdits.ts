@@ -1277,6 +1277,8 @@ export function applyArrived(
           checkpoint: savedCheckpoint,
           revert,
         });
+      } else {
+        edit.appliedRecordId = application.undoId;
       }
       shownLine = {
         kind: "applied",

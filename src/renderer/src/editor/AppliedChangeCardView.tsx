@@ -8,7 +8,7 @@ import { type MouseEvent as ReactMouseEvent, useState } from "react";
 import type * as Y from "yjs";
 import type { AppliedChangeRecord } from "../../../shared/appliedChangeRecord";
 import { formatDateTime } from "../../../shared/dates";
-import { canUndoAppliedRecord } from "../appliedChangePersist";
+import { appliedRecordUndoState } from "../appliedChangePersist";
 import { dismissAppliedChange, hasLiveUndoForRecord, undoAppliedChange } from "../appliedEdits";
 import { CheckLineIcon } from "../components/icons";
 import { useLanguage, useT } from "../i18n";
@@ -35,11 +35,12 @@ export function AppliedChangeCardView({
   const author = record.agent ?? t("proposal.byAssistant");
   const when = formatDateTime(record.appliedAt, language) || null;
   const summary = describeAppliedChange(record, t);
-  const canUndo = useEditorState({
+  const undoState = useEditorState({
     editor,
     selector: ({ editor: current }) =>
-      canUndoAppliedRecord(doc, record, hasLiveUndoForRecord(current, record.id)),
+      appliedRecordUndoState(doc, record, hasLiveUndoForRecord(current, record.id)),
   });
+  const canUndo = undoState === "undoable";
 
   const onUndo = async (event: ReactMouseEvent) => {
     event.stopPropagation();
@@ -100,7 +101,7 @@ export function AppliedChangeCardView({
       <p data-testid="applied-card-summary" className="change-card-summary" title={summary}>
         {summary}
       </p>
-      {!canUndo && (
+      {undoState === "edited-since" && (
         <p data-testid="applied-card-edited-since" className="change-card-notes change-card-note">
           {t("proposal.applied.editedSince")}
         </p>

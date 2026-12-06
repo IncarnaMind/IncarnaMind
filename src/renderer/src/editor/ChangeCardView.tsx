@@ -335,6 +335,7 @@ export function ChangeCardView({
 
       {canFollowUp && meta.pairingId && (
         <ChangeCardFollowUp
+          key={`${mindId}:${card.id}`}
           mindId={mindId}
           card={card}
           summary={summary}
