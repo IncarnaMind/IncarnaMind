@@ -997,7 +997,7 @@ export class DocxWriter {
     let xml = openXml;
     layout.rows.forEach((slots, index) => {
       const header = (rows[index] as TableCell[]).every((each) => each.header);
-      xml += `<w:tr>${tableXml.docxRowPrXml(header, dimensions?.rowHeights?.[index])}`;
+      xml += `<w:tr>${tableXml.docxRowPrXml(header, dimensions?.rowHeights?.[index], dimensions?.rowHeightRules?.[index])}`;
       let at = 0;
       for (const { cell: each, continued } of slots) {
         if (!each) {

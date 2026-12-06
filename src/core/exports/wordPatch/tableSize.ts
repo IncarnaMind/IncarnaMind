@@ -1,6 +1,7 @@
 import type { NodeJSON } from "../../../shared/blockJson";
 import { pxToTwips } from "../../../shared/lengthUnits";
-import { child, type XmlElement } from "../../documents/formats/xml";
+import { child, walk, type XmlElement } from "../../documents/formats/xml";
+import type { RowHeightRule } from "../../tableDimensions";
 import { endOf, type Splice, sliceOf, startOf } from "../packagePatch/text";
 import { Properties } from "./properties";
 
@@ -111,6 +112,15 @@ export function rowHeightOf(row: NodeJSON): number | null {
   return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : null;
 }
 
+export function rowHeightRuleOf(row: NodeJSON): RowHeightRule | null {
+  return row.attrs?.heightRule === "exact" ? "exact" : null;
+}
+
+function trHeightXml(heightPx: number, rule: RowHeightRule | null): string {
+  const hRule = rule === "exact" ? "exact" : "atLeast";
+  return `<w:trHeight w:val="${Math.max(1, pxToTwips(heightPx))}" w:hRule="${hRule}"/>`;
+}
+
 export function sameColumnWidths(
   a: readonly number[] | null,
   b: readonly number[] | null,
@@ -172,9 +182,11 @@ export function patchRowProperties(
   baseHeader: boolean,
   heightPx: number | null,
   baseHeightPx: number | null,
+  heightRule: RowHeightRule | null = null,
+  baseHeightRule: RowHeightRule | null = null,
 ): Splice[] {
   const headerChanged = header !== baseHeader;
-  const heightChanged = heightPx !== baseHeightPx;
+  const heightChanged = heightPx !== baseHeightPx || heightRule !== baseHeightRule;
   if (!headerChanged && !heightChanged) return [];
 
   const trPr = child(tr, "w:trPr");
@@ -185,10 +197,7 @@ export function patchRowProperties(
   }
   if (heightChanged) {
     if (heightPx !== null && heightPx > 0) {
-      props.set(
-        "w:trHeight",
-        `<w:trHeight w:val="${Math.max(1, pxToTwips(heightPx))}" w:hRule="atLeast"/>`,
-      );
+      props.set("w:trHeight", trHeightXml(heightPx, heightRule));
     } else {
       props.remove("w:trHeight");
     }
@@ -215,31 +224,41 @@ export function rebuiltTableProperties(
   return props.toXml();
 }
 
-/** Builds `w:trPr` XML for a rebuilt row, preserving properties and applying `heightPx` and `header`. */
+/**
+ * Builds `w:trPr` XML for a rebuilt row: keeps the original `w:trHeight` element untouched
+ * (including `w:hRule="exact"`) when the row's height did not change, and writes a new one only
+ * when the row is new or its height/rule changed.
+ */
 export function rebuiltRowProperties(
   text: string,
-  trPr: XmlElement | undefined,
-  heightPx: number | null,
+  tr: XmlElement | null,
+  row: NodeJSON,
+  baseRow: NodeJSON | undefined,
   header: boolean,
 ): string {
+  const trPr = tr ? child(tr, "w:trPr") : undefined;
   const props = Properties.ofOrder("w:trPr", trPr ? sliceOf(text, trPr) : "", ROW_ORDER);
   if (header) props.set("w:tblHeader", "<w:tblHeader/>");
   else props.remove("w:tblHeader");
-  if (heightPx !== null && heightPx > 0) {
-    props.set(
-      "w:trHeight",
-      `<w:trHeight w:val="${Math.max(1, pxToTwips(heightPx))}" w:hRule="atLeast"/>`,
-    );
-  } else {
-    props.remove("w:trHeight");
+  const heightPx = rowHeightOf(row);
+  const baseHeightPx = baseRow ? rowHeightOf(baseRow) : null;
+  const heightRule = rowHeightRuleOf(row);
+  const baseHeightRule = baseRow ? rowHeightRuleOf(baseRow) : null;
+  const heightChanged = !trPr || heightPx !== baseHeightPx || heightRule !== baseHeightRule;
+  if (heightChanged) {
+    if (heightPx !== null && heightPx > 0) {
+      props.set("w:trHeight", trHeightXml(heightPx, heightRule));
+    } else {
+      props.remove("w:trHeight");
+    }
   }
   return props.toXml();
 }
 
 /**
  * Computes all dimension splices for a `sameShape` table in Word patch export:
- * table/grid/cell widths when `colwidth` changed (handling `colspan`/`rowspan` grid positions),
- * and row properties (`w:tblHeader` and `w:trHeight`).
+ * table/grid/cell widths when `colwidth` changed (including vertically merged continuation cells
+ * whose `<w:tc>` carries `<w:vMerge/>`), and row properties (`w:tblHeader` and `w:trHeight`).
  */
 export function patchSameShapeTableSizes(
   text: string,
@@ -259,44 +278,39 @@ export function patchSameShapeTableSizes(
     colTwips = patched.colTwips;
   }
 
-  const occupied: boolean[][] = rows.map(() => []);
   rows.forEach((row, r) => {
     const baseRow = baseRows[r] as NodeJSON;
     const tr = originOf(baseRow);
-    if (tr) {
-      splices.push(
-        ...patchRowProperties(
-          text,
-          tr,
-          isHeader(row),
-          isHeader(baseRow),
-          rowHeightOf(row),
-          rowHeightOf(baseRow),
-        ),
+    if (!tr) return;
+    splices.push(
+      ...patchRowProperties(
+        text,
+        tr,
+        isHeader(row),
+        isHeader(baseRow),
+        rowHeightOf(row),
+        rowHeightOf(baseRow),
+        rowHeightRuleOf(row),
+        rowHeightRuleOf(baseRow),
+      ),
+    );
+    if (!colTwips) return;
+    const trPr = child(tr, "w:trPr");
+    let xmlCol = Math.max(
+      0,
+      Math.trunc(Number(trPr && child(trPr, "w:gridBefore")?.attrs["w:val"])) || 0,
+    );
+    for (const el of walk(tr, (node) => node.name !== "w:tc")) {
+      if (el.name !== "w:tc") continue;
+      const tcPr = child(el, "w:tcPr");
+      const span = Math.max(
+        1,
+        Math.trunc(Number(tcPr && child(tcPr, "w:gridSpan")?.attrs["w:val"])) || 1,
       );
+      const width = colTwips.slice(xmlCol, xmlCol + span).reduce((sum, each) => sum + each, 0);
+      if (width > 0) splices.push(...patchCellWidth(text, el, width));
+      xmlCol += span;
     }
-    let gridCol = 0;
-    (row.content ?? []).forEach((cell, c) => {
-      while (occupied[r]?.[gridCol]) gridCol++;
-      const colspan = Math.max(Math.trunc(Number(cell.attrs?.colspan)) || 1, 1);
-      const rowspan = Math.max(Math.trunc(Number(cell.attrs?.rowspan)) || 1, 1);
-      for (let dr = 0; dr < rowspan; dr++) {
-        const line = occupied[r + dr];
-        if (!line) continue;
-        for (let dc = 0; dc < colspan; dc++) line[gridCol + dc] = true;
-      }
-      if (colTwips) {
-        const baseCell = (baseRow.content ?? [])[c] as NodeJSON;
-        const tc = originOf(baseCell);
-        if (tc) {
-          const width = colTwips
-            .slice(gridCol, gridCol + colspan)
-            .reduce((sum, each) => sum + each, 0);
-          if (width > 0) splices.push(...patchCellWidth(text, tc, width));
-        }
-      }
-      gridCol += colspan;
-    });
   });
   return splices;
 }

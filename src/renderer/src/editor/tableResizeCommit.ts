@@ -56,6 +56,7 @@ export function activeTableTarget(editor: Editor): {
   tableNode: ProseMirrorNode;
   tableEl: HTMLTableElement;
   colIndex: number;
+  colRight: number;
   rowIndex: number;
 } | null {
   const { selection } = editor.state;
@@ -86,7 +87,14 @@ export function activeTableTarget(editor: Editor): {
   if (!tableEl) return null;
   const map = TableMap.get(tableNode);
   const rect = map.findCell($cell.pos - $cell.start(tableDepth));
-  return { tablePos, tableNode, tableEl, colIndex: rect.left, rowIndex: rect.top };
+  return {
+    tablePos,
+    tableNode,
+    tableEl,
+    colIndex: rect.left,
+    colRight: rect.right,
+    rowIndex: rect.top,
+  };
 }
 
 /** Commits column widths onto every cell of `tablePos` in ONE undo step. */
@@ -149,11 +157,13 @@ export function commitTableRowHeight(
   for (let i = 0; i < rowIndex; i++) rowPos += tableNode.child(i).nodeSize;
   const rowNode = tableNode.child(rowIndex);
   const nextHeight = height === null ? null : roundPx(height);
-  if ((rowNode.attrs.height ?? null) === nextHeight) return false;
+  if ((rowNode.attrs.height ?? null) === nextHeight && (rowNode.attrs.heightRule ?? null) === null)
+    return false;
   asOneStep(editor, () => {
     const tr = editor.state.tr.setNodeMarkup(rowPos, undefined, {
       ...rowNode.attrs,
       height: nextHeight,
+      heightRule: null,
     });
     editor.view.dispatch(tr);
   });
@@ -208,7 +218,11 @@ export function commitTableDimensions(
       const rowNode = tableNode.child(rowHeight.rowIndex);
       const nextHeight = rowHeight.height === null ? null : roundPx(rowHeight.height);
       if ((rowNode.attrs.height ?? null) !== nextHeight) {
-        tr.setNodeMarkup(rowPos, undefined, { ...rowNode.attrs, height: nextHeight });
+        tr.setNodeMarkup(rowPos, undefined, {
+          ...rowNode.attrs,
+          height: nextHeight,
+          heightRule: null,
+        });
         changed = true;
       }
     }
@@ -260,7 +274,7 @@ export function runAddColumnPreservingWidths(editor: Editor, side: "before" | "a
   const scale = target && hadWidths ? tableScale(target.tableEl) : 1;
   const minW = target && hadWidths ? measureMinColWidth(target.tableEl, scale) : 40;
   const maxW = target && hadWidths ? measureMaxTableWidth(editor, target.tableEl, scale) : 680;
-  const insertAt = target ? (side === "before" ? target.colIndex : target.colIndex + 1) : 0;
+  const insertAt = target ? (side === "before" ? target.colIndex : target.colRight) : 0;
 
   const ok =
     side === "before" ? editor.commands.addColumnBefore() : editor.commands.addColumnAfter();

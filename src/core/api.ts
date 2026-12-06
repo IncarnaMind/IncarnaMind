@@ -525,8 +525,14 @@ export interface CreateMindInput {
  *   explanation could print in an export after the uncited Document is walled, so it opens these
  *   Notes read-only. Older content is version 66 content as it is: a mark or Citation without
  *   those fields reads as having an unknown read set.
+ * - 68: a `table` node may carry `align` (`"center"` or `"right"`) and a `tableRow` node may carry
+ *   `height` (canonical 96-DPI px) and `heightRule` (`"exact"` when imported from a Word exact-height
+ *   row; omitted for `"atLeast"`, #4045). An older editor's table and row schemas don't know those
+ *   attributes and would strip alignment and row heights on write, so it opens these Notes
+ *   read-only. Older content is version 67 content as it is: tables without `align` align left and
+ *   rows without `height` size automatically.
  */
-export const CONTENT_SCHEMA_VERSION = 67;
+export const CONTENT_SCHEMA_VERSION = 68;
 
 /**
  * The key, in the Mind's settings map (`MIND_SETTINGS_FIELD`), of the content

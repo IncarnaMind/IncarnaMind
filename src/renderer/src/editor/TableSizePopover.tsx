@@ -104,6 +104,7 @@ export function TableSizePopover({
   const snapshot = initial.current?.snapshot ?? null;
   const [colIndex, setColIndex] = useState(initial.current?.colIndex ?? 0);
   const [draftWidths, setDraftWidths] = useState<number[]>(() => snapshot?.widths ?? []);
+  const [widthsDirty, setWidthsDirty] = useState(false);
   const [colInput, setColInput] = useState(() =>
     snapshot
       ? formatLengthValue(snapshot.widths[initial.current?.colIndex ?? 0] ?? 0, snapshot.unit)
@@ -141,10 +142,17 @@ export function TableSizePopover({
 
   const switchColumn = (nextIndex: number) => {
     const parsed = parseLength(colInput, unit);
+    const colInitialStr = formatLengthValue(draftWidths[colIndex] ?? 0, unit);
     let updated = draftWidths;
-    if (parsed !== null && parsed >= minColW && parsed <= maxColW) {
+    if (
+      colInput.trim() !== colInitialStr &&
+      parsed !== null &&
+      parsed >= minColW &&
+      parsed <= maxColW
+    ) {
       updated = setColumnWidthExact(draftWidths, colIndex, parsed, mins, maxTableW);
       setDraftWidths(updated);
+      setWidthsDirty(true);
       setTableInput(
         formatLengthValue(
           updated.reduce((s, w) => s + w, 0),
@@ -158,27 +166,42 @@ export function TableSizePopover({
   };
 
   const apply = () => {
-    const colPx = parseLength(colInput, unit);
-    if (colPx === null || colPx < minColW - 0.5 || colPx > maxColW + 0.5) {
-      setError(
-        t("editor.table.sizeInvalidRange", {
-          min: formatLength(minColW, unit),
-          max: formatLength(maxColW, unit),
-        }),
-      );
-      colField.current?.focus();
-      return;
+    const colInitialStr = formatLengthValue(draftWidths[colIndex] ?? 0, unit);
+    const tableInitialStr = formatLengthValue(
+      draftWidths.reduce((s, w) => s + w, 0),
+      unit,
+    );
+    const colChanged = colInput.trim() !== colInitialStr;
+    const tableChanged = tableInput.trim() !== tableInitialStr;
+    let finalWidths: number[] | null = widthsDirty ? draftWidths : null;
+
+    if (colChanged) {
+      const colPx = parseLength(colInput, unit);
+      if (colPx === null || colPx < minColW - 0.5 || colPx > maxColW + 0.5) {
+        setError(
+          t("editor.table.sizeInvalidRange", {
+            min: formatLength(minColW, unit),
+            max: formatLength(maxColW, unit),
+          }),
+        );
+        colField.current?.focus();
+        return;
+      }
+      finalWidths = setColumnWidthExact(draftWidths, colIndex, colPx, mins, maxTableW);
+    } else if (tableChanged) {
+      const tablePx = parseLength(tableInput, unit);
+      if (tablePx === null || tablePx < minTableW - 0.5 || tablePx > maxTableW + 0.5) {
+        setError(
+          t("editor.table.sizeInvalidRange", {
+            min: formatLength(minTableW, unit),
+            max: formatLength(maxTableW, unit),
+          }),
+        );
+        return;
+      }
+      finalWidths = setTableWidthExact(draftWidths, tablePx, mins, maxTableW);
     }
-    const tablePx = parseLength(tableInput, unit);
-    if (tablePx === null || tablePx < minTableW - 0.5 || tablePx > maxTableW + 0.5) {
-      setError(
-        t("editor.table.sizeInvalidRange", {
-          min: formatLength(minTableW, unit),
-          max: formatLength(maxTableW, unit),
-        }),
-      );
-      return;
-    }
+
     let nextRowHeight: number | null = null;
     if (rowInput.trim() !== "") {
       const parsedRow = parseLength(rowInput, unit);
@@ -187,18 +210,6 @@ export function TableSizePopover({
         return;
       }
       nextRowHeight = clampRowHeight(parsedRow, minRowH);
-    }
-
-    const colInitialStr = formatLengthValue(draftWidths[colIndex] ?? 0, unit);
-    const tableInitialStr = formatLengthValue(
-      draftWidths.reduce((s, w) => s + w, 0),
-      unit,
-    );
-    let finalWidths = draftWidths;
-    if (colInput.trim() !== colInitialStr) {
-      finalWidths = setColumnWidthExact(draftWidths, colIndex, colPx, mins, maxTableW);
-    } else if (tableInput.trim() !== tableInitialStr) {
-      finalWidths = setTableWidthExact(draftWidths, tablePx, mins, maxTableW);
     }
 
     commitTableDimensions(editor, snapshot.tablePos, finalWidths, {
@@ -316,6 +327,7 @@ export function TableSizePopover({
               if (px !== null && px >= minTableW && px <= maxTableW) {
                 const updated = setTableWidthExact(draftWidths, px, mins, maxTableW);
                 setDraftWidths(updated);
+                setWidthsDirty(true);
                 setColInput(formatLengthValue(updated[colIndex] ?? minColW, unit));
               }
             }}

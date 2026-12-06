@@ -229,6 +229,13 @@ export const ResizableTableRow = TableRow.extend({
           return {};
         },
       },
+      heightRule: {
+        default: null,
+        parseHTML: (element: HTMLElement) =>
+          element.getAttribute("data-row-height-rule") === "exact" ? "exact" : null,
+        renderHTML: (attributes: Record<string, unknown>) =>
+          attributes.heightRule === "exact" ? { "data-row-height-rule": "exact" } : {},
+      },
     };
   },
   renderHTML({ HTMLAttributes }) {

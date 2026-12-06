@@ -307,15 +307,11 @@ for (const language of ["en", "zh-CN"] as const) {
     expect(beforeOuterTotal - afterOuterTotal).toBeGreaterThan(60);
     expect(Math.abs(at(afterOuter, 0) - at(beforeOuter, 0))).toBeLessThan(3);
 
-    // 4. Drag outer right edge far past page text width: caps at page text width.
-    const maxAllowed = await editor.evaluate((el) => {
-      const style = getComputedStyle(el);
-      return (
-        el.clientWidth -
-        Number.parseFloat(style.paddingLeft) -
-        Number.parseFloat(style.paddingRight)
-      );
-    });
+    // 4. Drag outer right edge far past page text width: caps at page text width (exportWidth).
+    const maxAllowed = await window
+      .locator(".mind-editor-frame")
+      .first()
+      .evaluate((el) => Number(el.getAttribute("data-export-width")) || 602);
     const lastCell2 = await cellBoxOf(table, 0, 2);
     await window.mouse.move(lastCell2.right, lastCell2.top + lastCell2.height / 2);
     await window.mouse.down();

@@ -88,7 +88,6 @@ import {
   patchSameShapeTableSizes,
   rebuiltRowProperties,
   rebuiltTableProperties,
-  rowHeightOf,
 } from "./tableSize";
 
 export interface DocumentPatchInput {
@@ -1461,8 +1460,8 @@ export class DocumentPatch {
       let rowXml = tr ? openTag(text, tr) : "<w:tr>";
       const tblPrEx = tr ? child(tr, "w:tblPrEx") : undefined;
       if (tblPrEx) rowXml += sliceOf(text, tblPrEx);
-      const trPr = tr ? child(tr, "w:trPr") : undefined;
-      rowXml += rebuiltRowProperties(text, trPr, rowHeightOf(row), header);
+      const baseRow = tr ? baseRows.find((each) => each.tr === tr)?.node : undefined;
+      rowXml += rebuiltRowProperties(text, tr, row, baseRow, header);
       const cellWrappers = new Wrapping(text);
       let cellChain: XmlElement[] = [];
       let column = 0;

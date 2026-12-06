@@ -2,23 +2,43 @@ import * as Y from "yjs";
 import type { NodeJSON } from "../shared/blockJson";
 import { pxToTwips, roundPx, twipsToExactPx } from "../shared/lengthUnits";
 import { wordLookOf } from "../shared/wordLook";
-import { BLOCK_ID_ATTRIBUTE, WORD_LOOK_ATTRIBUTE } from "./api";
+import { BLOCK_ID_ATTRIBUTE, WORD_LOOK_ATTRIBUTE, type WordLook } from "./api";
 import { child, type XmlElement } from "./documents/formats/xml";
 
 export type TableHorizontalAlign = "left" | "center" | "right";
+export type RowHeightRule = "atLeast" | "exact";
 
 export interface TableDimensions {
   columnWidths?: number[];
   rowHeights?: (number | null)[];
+  rowHeightRules?: (RowHeightRule | null)[];
   tableAlign?: TableHorizontalAlign;
 }
 
+export function tableBlock<Row>(
+  element: Y.XmlElement,
+  rows: Row[],
+  look?: WordLook | null,
+): { kind: "table"; rows: Row[] } & TableDimensions {
+  return { kind: "table", rows, ...readTableDimensions(element, look) };
+}
+
+export function withWordLook<T extends { wordLook?: WordLook | null }>(
+  parent: Y.XmlFragment | Y.XmlElement,
+  options: T,
+): T {
+  return options.wordLook !== undefined || !parent.doc
+    ? options
+    : { ...options, wordLook: wordLookOf(parent.doc) };
+}
+
 /**
- * Reads explicit column widths (canonical 96-DPI px), minimum row heights and table alignment
- * from a Yjs `table` element, falling back to `wordLook` when an imported table hasn't been
- * resized by hand yet (#4045).
+ * Reads explicit column widths (canonical 96-DPI px), row heights, row height rules and table
+ * alignment from a Yjs `table` element, falling back to `wordLook` when an imported table hasn't
+ * been resized by hand yet (#4045). Pass a pre-read `look` when scanning a whole Note so the Word
+ * look map is decoded once per pass.
  */
-export function readTableDimensions(table: Y.XmlElement): TableDimensions {
+export function readTableDimensions(table: Y.XmlElement, look?: WordLook | null): TableDimensions {
   const rowElements = table
     .toArray()
     .filter(
@@ -64,8 +84,8 @@ export function readTableDimensions(table: Y.XmlElement): TableDimensions {
   });
 
   const lookKey = table.getAttribute(WORD_LOOK_ATTRIBUTE);
-  const lookTable =
-    typeof lookKey === "string" && table.doc ? wordLookOf(table.doc)?.tables[lookKey] : undefined;
+  const resolvedLook = look !== undefined ? look : table.doc ? wordLookOf(table.doc) : null;
+  const lookTable = typeof lookKey === "string" ? resolvedLook?.tables[lookKey] : undefined;
 
   let columnWidths: number[] | undefined;
   if (
@@ -86,7 +106,11 @@ export function readTableDimensions(table: Y.XmlElement): TableDimensions {
     const raw: unknown = row.getAttribute("height");
     return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : null;
   });
+  const rules = rowElements.map((row): RowHeightRule | null =>
+    row.getAttribute("heightRule") === "exact" ? "exact" : null,
+  );
   const rowHeights = heights.some((h) => h !== null) ? heights : undefined;
+  const rowHeightRules = rules.some((r) => r !== null) ? rules : undefined;
 
   const rawAlign = table.getAttribute("align");
   const tableAlign =
@@ -99,6 +123,7 @@ export function readTableDimensions(table: Y.XmlElement): TableDimensions {
   return {
     ...(columnWidths && { columnWidths }),
     ...(rowHeights && { rowHeights }),
+    ...(rowHeightRules && { rowHeightRules }),
     ...(tableAlign && { tableAlign }),
   };
 }
@@ -165,12 +190,16 @@ export function neighbourColwidth(
   return undefined;
 }
 
-/** Reads `w:trHeight` from `w:trPr` into `{ attrs: { height } }` for `docxImport`. */
+/** Reads `w:trHeight` (`w:val` and `w:hRule`) from `w:trPr` for `docxImport`. */
 export function importedRowAttrs(
   trPr: XmlElement | undefined,
-): { attrs: { height: number } } | Record<string, never> {
-  const raw = Number(trPr && child(trPr, "w:trHeight")?.attrs["w:val"]) || 0;
-  return raw > 0 ? { attrs: { height: twipsToExactPx(raw) } } : {};
+): { attrs: { height: number; heightRule?: RowHeightRule } } | Record<string, never> {
+  const el = trPr ? child(trPr, "w:trHeight") : undefined;
+  const raw = Number(el?.attrs["w:val"]) || 0;
+  if (raw <= 0) return {};
+  return el?.attrs["w:hRule"] === "exact"
+    ? { attrs: { height: twipsToExactPx(raw), heightRule: "exact" } }
+    : { attrs: { height: twipsToExactPx(raw) } };
 }
 
 /** Reads `w:jc` from `w:tbl/w:tblPr` into `{ align }` for `docxImport`. */
@@ -224,10 +253,15 @@ export function docxTableStartXml(
 }
 
 /** Builds `<w:trPr>...</w:trPr>` (or "") in `CT_TrPr` schema order for `docx.ts`. */
-export function docxRowPrXml(header: boolean, heightPx: number | null | undefined): string {
+export function docxRowPrXml(
+  header: boolean,
+  heightPx: number | null | undefined,
+  heightRule?: RowHeightRule | null,
+): string {
+  const rule = heightRule === "exact" ? "exact" : "atLeast";
   const h =
     heightPx != null && heightPx > 0
-      ? `<w:trHeight w:val="${Math.max(1, pxToTwips(heightPx))}" w:hRule="atLeast"/>`
+      ? `<w:trHeight w:val="${Math.max(1, pxToTwips(heightPx))}" w:hRule="${rule}"/>`
       : "";
   const inner = h + (header ? "<w:tblHeader/>" : "");
   return inner ? `<w:trPr>${inner}</w:trPr>` : "";

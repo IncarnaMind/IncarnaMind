@@ -6,7 +6,7 @@ import type { Core } from "../../src/core";
 import { namedNote, proposeNamed } from "../../src/core/agents/proposals";
 import { MIND_CONTENT_FIELD } from "../../src/core/api";
 import { openPackage } from "../../src/core/documents/formats/zip";
-import { twipsToExactPx } from "../../src/shared/lengthUnits";
+import { pxToTwips, twipsToExactPx } from "../../src/shared/lengthUnits";
 import { decideProposals } from "../../src/shared/proposals";
 import { wordFileOf, wordImportProgressOf } from "../../src/shared/wordFiles";
 import { wordLookOf } from "../../src/shared/wordLook";
@@ -305,6 +305,128 @@ describe("table dimensions round trip with Word and AI edits (#4045)", () => {
     for (const r of rows) {
       const widths = (r.toArray() as Y.XmlElement[]).map((c) => c.getAttribute("colwidth"));
       expect(widths).toEqual([[120], [180], [240], [240]]);
+    }
+  });
+
+  test("a native Note table sized to the page text width cap exports with exact unscaled twips", async () => {
+    const core = startCore(await createTempDataFolder(), { systemRegion: () => "GB" });
+    try {
+      const mind = await core.createMind({ title: "Full page cap" });
+      const setup = await core.getPageSetup(mind.id);
+      const section = setup.sections[0];
+      if (!section) throw new Error("Missing page setup section");
+      const textTwips = section.width - section.margins.left - section.margins.right;
+      const halfTwips = Math.floor(textTwips / 2);
+      const otherTwips = textTwips - halfTwips;
+      const w0 = twipsToExactPx(halfTwips);
+      const w1 = twipsToExactPx(otherTwips);
+
+      const client = await connectToMind(core, mind.id);
+      writeMind(client, [
+        {
+          type: "table",
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableHeader",
+                  attrs: { colspan: 1, rowspan: 1, colwidth: [w0] },
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "Left" }] }],
+                },
+                {
+                  type: "tableHeader",
+                  attrs: { colspan: 1, rowspan: 1, colwidth: [w1] },
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "Right" }] }],
+                },
+              ],
+            },
+          ],
+        },
+      ]);
+      await client.settled();
+
+      const exported = await core.exportMind(mind.id, { format: "docx" });
+      const xml = await documentXmlOf(exported.data);
+      expect(pxToTwips(w0) + pxToTwips(w1)).toBe(textTwips);
+      expect(xml).toContain(`<w:tblW w:w="${textTwips}" w:type="dxa"/>`);
+      expect(xml).toContain(`<w:gridCol w:w="${halfTwips}"/><w:gridCol w:w="${otherTwips}"/>`);
+    } finally {
+      await core.close();
+    }
+  });
+
+  test("rebuilding an imported table after adding a row preserves exact row height rules, and in-place resize updates vertically merged continuation cells", async () => {
+    const core = startCore(await createTempDataFolder(), { systemRegion: () => "GB" });
+    try {
+      const body =
+        "<w:tbl>" +
+        '<w:tblPr><w:tblW w:w="4500" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>' +
+        '<w:tblGrid><w:gridCol w:w="2250"/><w:gridCol w:w="2250"/></w:tblGrid>' +
+        '<w:tr><w:trPr><w:trHeight w:val="600" w:hRule="exact"/></w:trPr>' +
+        '<w:tc><w:tcPr><w:tcW w:w="2250" w:type="dxa"/><w:vMerge w:val="restart"/></w:tcPr><w:p><w:r><w:t>Span</w:t></w:r></w:p></w:tc>' +
+        '<w:tc><w:tcPr><w:tcW w:w="2250" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>Top</w:t></w:r></w:p></w:tc></w:tr>' +
+        "<w:tr>" +
+        '<w:tc><w:tcPr><w:tcW w:w="2250" w:type="dxa"/><w:vMerge/></w:tcPr><w:p/></w:tc>' +
+        '<w:tc><w:tcPr><w:tcW w:w="2250" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>Bottom</w:t></w:r></w:p></w:tc></w:tr>' +
+        "</w:tbl>";
+      const imported = await importWord(core, wordFile({ body }), "ExactAndVMerge.docx");
+
+      const content = structuredClone(
+        (readMind(imported.client).toJSON() as { content?: Record<string, unknown>[] }).content ??
+          [],
+      );
+      const tbl = findTable(content);
+      const rows = (tbl?.content ?? []) as Record<string, unknown>[];
+      expect((rows[0]?.attrs as Record<string, unknown>)?.height).toBe(twipsToExactPx(600));
+      expect((rows[0]?.attrs as Record<string, unknown>)?.heightRule).toBe("exact");
+
+      // 1. In-place resize (same shape): change columns from [150, 150] -> [120, 180] (1800, 2700 twips).
+      // Vertically merged continuation cell in row 1 must also get w:tcW="1800", not stale 2250.
+      const r0Cells = (rows[0]?.content ?? []) as Record<string, unknown>[];
+      const r1Cells = (rows[1]?.content ?? []) as Record<string, unknown>[];
+      if (r0Cells[0]) {
+        r0Cells[0].attrs = { ...(r0Cells[0].attrs as Record<string, unknown>), colwidth: [120] };
+      }
+      if (r0Cells[1]) {
+        r0Cells[1].attrs = { ...(r0Cells[1].attrs as Record<string, unknown>), colwidth: [180] };
+      }
+      if (r1Cells[0]) {
+        r1Cells[0].attrs = { ...(r1Cells[0].attrs as Record<string, unknown>), colwidth: [180] };
+      }
+      writeMind(imported.client, content);
+      await imported.client.settled();
+
+      const sameShapeExport = await core.exportMind(imported.mindId, { format: "docx" });
+      const sameShapeXml = await documentXmlOf(sameShapeExport.data);
+      expect(sameShapeXml).toContain('<w:gridCol w:w="1800"/><w:gridCol w:w="2700"/>');
+      expect(sameShapeXml).toContain('<w:tcW w:w="1800" w:type="dxa"/><w:vMerge/>');
+      expect(sameShapeXml).not.toContain('<w:tcW w:w="2250" w:type="dxa"/><w:vMerge/>');
+
+      // 2. Add a row (triggers table rebuild in wordPatch): untouched row 0 must keep w:hRule="exact".
+      rows.push({
+        type: "tableRow",
+        content: [
+          {
+            type: "tableCell",
+            attrs: { colspan: 1, rowspan: 1, colwidth: [120] },
+            content: [{ type: "paragraph", content: [{ type: "text", text: "New L" }] }],
+          },
+          {
+            type: "tableCell",
+            attrs: { colspan: 1, rowspan: 1, colwidth: [180] },
+            content: [{ type: "paragraph", content: [{ type: "text", text: "New R" }] }],
+          },
+        ],
+      });
+      writeMind(imported.client, content);
+      await imported.client.settled();
+
+      const rebuiltExport = await core.exportMind(imported.mindId, { format: "docx" });
+      const rebuiltXml = await documentXmlOf(rebuiltExport.data);
+      expect(rebuiltXml).toContain('<w:trHeight w:val="600" w:hRule="exact"/>');
+    } finally {
+      await core.close();
     }
   });
 });

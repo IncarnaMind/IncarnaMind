@@ -13,7 +13,8 @@ export const TABLE_LAYOUT_EVENT = "incarnamind:table-layout";
 
 export function notifyTableLayout(editor: Editor): void {
   if (!editor.isDestroyed) {
-    editor.view.dom.dispatchEvent(new CustomEvent(TABLE_LAYOUT_EVENT));
+    const EventCtor = editor.view.dom.ownerDocument.defaultView?.CustomEvent ?? CustomEvent;
+    editor.view.dom.dispatchEvent(new EventCtor(TABLE_LAYOUT_EVENT));
   }
 }
 
@@ -113,7 +114,7 @@ export function measureMaxTableWidth(
   }
   const frame = tableEl.closest<HTMLElement>("[data-export-width]");
   const exportWidth = Number(frame?.dataset.exportWidth) || EXPORT_PICTURE_MAX_WIDTH;
-  return Math.max(64, roundPx(Math.max(containerPx, exportWidth - listIndent)));
+  return Math.max(64, roundPx(exportWidth - listIndent));
 }
 
 /** Reads the table's current column widths in canonical px (from `colwidth`, Word look, or measured DOM). */
