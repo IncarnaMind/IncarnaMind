@@ -7544,24 +7544,17 @@ export function createCore(adapters: CoreAdapters): Core {
         const filed = library.documentIdsIn(folders);
         // A file written from a walled Note stays behind its wall wherever it is indexed (#1934).
         const behind = folders.some((id) => walledFolderId(id) !== null);
-        const walledList = !behind || includeUnfiled ? walledDocuments() : [];
-        const walled = !behind && walledList.length > 0 ? new Set(walledList) : null;
-        const outside = walled ? filed.filter((id) => !walled.has(id)) : filed;
+        const walled = new Set(!behind || includeUnfiled ? walledDocuments() : []);
+        const outside = behind ? filed : filed.filter((id) => !walled.has(id));
         // The app's own examples are not the User's Documents, in no Folder or out of one (#3364).
+        const leftOut = new Set([...walled, ...examples.made().documentIds]);
         const unfiled = includeUnfiled
-          ? (() => {
-              const leftOut = new Set([...walledList, ...examples.made().documentIds]);
-              return leftOut.size === 0
-                ? library.unfiledDocumentIds()
-                : library.unfiledDocumentIds().filter((id) => !leftOut.has(id));
-            })()
+          ? library.unfiledDocumentIds().filter((id) => !leftOut.has(id))
           : [];
         const reached = [...new Set([...outside, ...unfiled])];
         if (reached.length === 0) return [];
         // A file an agent handed over is no source for any agent until the User cites it (#3492).
-        const excluded = documents.nonSourceIds();
-        if (excluded.length === 0) return reached;
-        const nonSources = new Set(excluded);
+        const nonSources = new Set(documents.nonSourceIds());
         return reached.filter((id) => !nonSources.has(id));
       },
       reachVersion: () => db.get<{ n: number }>("SELECT total_changes() AS n")?.n ?? 0,

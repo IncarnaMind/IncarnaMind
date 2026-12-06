@@ -111,7 +111,8 @@ import { keywordText } from "./keywords";
 import { createLibrary, type LibraryHooks } from "./library";
 import { joinCjkLineWraps, onlyCjkLineWrapChange } from "./lineWrap";
 import { notReadLineOfPages, notReadLineOfParts, withNoText } from "./notRead";
-import { laidOut, ownTextAfter, type PageText } from "./passages";
+import { ownKeywordText } from "./ownText";
+import { laidOut, type PageText } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
 import {
   CURRENT_SINCE,
@@ -1193,8 +1194,7 @@ export function createDocuments(options: DocumentsOptions) {
         index(passage.seq, pre.keywords, pre.ownKeywords);
       } else {
         const full = keywordText(passage.text);
-        const own = ownTextAfter(passages[at - 1]?.text, passage.text);
-        index(passage.seq, full, own === passage.text ? full : keywordText(own));
+        index(passage.seq, full, ownKeywordText(passages[at - 1]?.text, passage.text, full));
       }
     }
   }

@@ -46,9 +46,9 @@ import { htmlTitleOf } from "./formats/html";
 import { readWebPage, SAVED_PICTURE } from "./formats/web";
 import { readWorkbook, workbookSheets } from "./formats/xlsx";
 import { isPackageKind, packageSizeError } from "./formats/zip";
-import { keywordText } from "./keywords";
 import { joinCjkLineWraps } from "./lineWrap";
-import { type BuiltPassage, buildPassages, buildPassagesWithOwn, ownTextAfter } from "./passages";
+import { keywordRows, withOwnKeywords } from "./ownText";
+import { type BuiltPassage, buildPassages } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
 import { documentTitle } from "./title";
 import { unreadMessage } from "./unreadMessage";
@@ -570,15 +570,7 @@ export function runJob(
     return Promise.resolve({
       outcome: "keywords",
       documentId: job.documentId,
-      passages: job.passages.map(({ seq, text }, index) => {
-        const keywords = keywordText(text);
-        const own = ownTextAfter(job.passages[index - 1]?.text, text);
-        return {
-          seq,
-          keywords,
-          ownKeywords: own === text ? keywords : keywordText(own),
-        };
-      }),
+      passages: keywordRows(job.passages),
     } satisfies KeywordsResult);
   }
   if (job.task === "text") return readText(job);
@@ -915,14 +907,7 @@ async function processBytes(
     const firstPages = extracted.units.slice(0, REFERENCE_PAGES).map((unit) => unit.text);
     const pages = laidOutPages(kind, extracted.units, extracted.keptBreaks);
     const { pageCount, unread, parts, unreadable = [] } = extracted;
-    const passages = buildPassagesWithOwn(pages).map(({ ownText, ...passage }) => {
-      const keywords = keywordText(passage.text);
-      return {
-        ...passage,
-        keywords,
-        ownKeywords: ownText === passage.text ? keywords : keywordText(ownText),
-      };
-    });
+    const passages = withOwnKeywords(buildPassages(pages));
     if (passages.length === 0) {
       // A scan none of whose pages could be read: it has text to find, once they can be.
       const processed: Processed = unread
