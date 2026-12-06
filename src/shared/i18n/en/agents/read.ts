@@ -42,6 +42,23 @@ export const messages = {
     "There is too much in these Documents to read whole: search them with phrases, or read fewer at once.",
   "agents.read.passageUnknown":
     "There’s no passage “{passageId}” in that Document. Leave passageId out to read the Document from its start, or give a passageId search or read_passages returned.",
+  "agents.read.passageIdOrList":
+    "Send either passageId for one passage or passageIds for a list of passages, not both.",
+  "agents.read.emptyPassageIds":
+    "passageIds must list at least one passageId from search or read_passages.",
+  "agents.read.passageIdsLeft.one":
+    "1 more requested passage didn’t fit in this answer: call read_passages with its passageId.",
+  "agents.read.passageIdsLeft.other":
+    "{count} more requested passages didn’t fit in this answer: call read_passages with the remaining passageIds.",
+  "agents.read.fromInvalid":
+    "“{from}” isn’t a next cursor from read_passages. Pass documentId without from to read a Document from its start, pass a previous call’s next as from to read on, or use search to find a section or words.",
+  "agents.read.fromTooLong": "from can’t be longer than {max} characters.",
+  "agents.read.missingTarget":
+    "Tell read_passages what to read: pass documentId for a Document, passageId or passageIds for specific passages, from set to a previous call’s next, or folderId or documentIds with part.",
+  "agents.read.selectedPassages.one":
+    "Selected passage shown; read_passages with documentId reads the whole Document.",
+  "agents.read.selectedPassages.other":
+    "{count} selected passages shown; read_passages with documentId reads the whole Document.",
   "agents.read.planGone":
     "There’s no plan for part {part} of these Documents: it wasn’t given, or isn’t kept any more. Read part 1 again without plan, then each later part with the plan it gives.",
   "agents.read.reread":

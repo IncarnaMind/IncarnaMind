@@ -1,3 +1,5 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { withoutOverlap } from "../../src/core/answers/documentText";
 import {
@@ -6,7 +8,10 @@ import {
   PASSAGE_PARAMETERS,
   repeatedStart,
 } from "../../src/core/documents/passages";
+import { runJob } from "../../src/core/documents/processing";
 import type { WindowedPassage } from "../../src/core/documents/search";
+import { createSourceFolder } from "../helpers/documents";
+import { xlsxOf } from "../helpers/office";
 
 const sentences = (count: number, from = 0) =>
   Array.from({ length: count }, (_, index) => `Sentence number ${from + index} fills the page.`);
@@ -334,6 +339,43 @@ describe("Passages", () => {
     // Both main and this branch step past the 501st-unit lone low surrogate, so the stored boundary
     // repeats on main and here alike (no drop, no crash).
     expect(repeatedStart(first.text, second.text)).toBe(0);
+  });
+
+  // protects=workbook ingest computes each Passage's ownKeywords from exact sheet-scoped textRanges offsets rather than repeatedStart across a flat Passage list (#3989); fails_when=a second sheet opening with rows that match the end of the first sheet loses those opening rows from its ownKeywords
+  test("does not trim repeated opening rows across workbook sheet boundaries during ingest", async () => {
+    const pad = "word ".repeat(65).trim();
+    const paddingRows: [string, string][] = Array.from({ length: 3 }, (_, i) => [
+      `Row-${i + 1}`,
+      `${pad} padding-${i + 1}`,
+    ]);
+    const sharedRows: [string, string][] = [
+      ["SharedAlpha", `sharedalpha ${"alpha ".repeat(44).trim()}`],
+      ["SharedBeta", `sharedbeta ${"beta ".repeat(44).trim()}`],
+    ];
+    const bytes = xlsxOf([
+      { name: "Sheet1", rows: [...paddingRows, ...sharedRows] },
+      {
+        name: "Sheet2",
+        rows: [...sharedRows, ["Sheet2Only", `sheet2only ${"delta ".repeat(85).trim()}`]],
+      },
+    ]);
+    const dir = await createSourceFolder();
+    const path = join(dir, "workbook.xlsx");
+    await writeFile(path, bytes);
+    const result = await runJob({
+      task: "process",
+      documentId: "wb-1",
+      kind: "xlsx",
+      file: path,
+    });
+    expect(result.outcome).toBe("ready");
+    if (result.outcome !== "ready") return;
+    const sheet2First = result.passages.find((p) => p.text.includes("Sheet2Only"));
+    expect(sheet2First).toBeDefined();
+    if (!sheet2First) return;
+    // Sheet2's first Passage is the start of its own sheet run, so none of its text is overlap.
+    expect(sheet2First.ownKeywords).toBe(sheet2First.keywords);
+    expect(sheet2First.ownKeywords).toContain("sharedalpha");
   });
 });
 

@@ -447,6 +447,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
           flipTo = null;
           return Promise.resolve().then(() => {
             verified = next;
+            return undefined;
           });
         },
         partBound: () => partBoundFor("codex", true, null, verified),

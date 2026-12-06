@@ -12,6 +12,15 @@ import type { DocumentKind, DocumentTextMatch, PassageSearchResult } from "../ap
 import type { Database } from "../storage";
 import { excerptOf, searchTerms, termQuery } from "../wordSearch";
 import { keywordQuery, keywordTerms } from "./keywords";
+import { OWN_INDEX_CURRENT_SINCE } from "./processing";
+import {
+  bestPassagesSql,
+  hasLegacyOwn,
+  ownWordCounts,
+  passagesHoldingOwn,
+  rankedResultsSql,
+  rankedTextsSql,
+} from "./searchSql";
 
 /** Reciprocal rank fusion's k: a Passage at rank r (from 1) in a list scores 1 / (k + r). */
 export const RRF_K = 60;
@@ -123,10 +132,11 @@ export interface RankedPage {
 
 /**
  * One page of keyword search, ranked as `keywordSearch` ranks but in SQL, which neither loads nor
- * sorts every matching Passage (#3989): each Passage scored by its own words and its Document's
- * name, a Document whose name alone matches found by its first Passage. `byDocument`: each
- * Document once, by its best Passage, so a page reaches as many Documents as it has results; else
- * every matching Passage. Copies of one file are one Document, ranked by the best of them and
+ * sorts every matching Passage (#3989): each Passage scored by its own non-overlapping words
+ * (`passages_own_fts`, falling back to `passages_fts` for Documents not yet upgraded) and its
+ * Document's name, a Document whose name alone matches found by its first Passage. `byDocument`:
+ * each Document once, by its best Passage, so a page reaches as many Documents as it has results;
+ * else every matching Passage. Copies of one file are one Document, ranked by the best of them and
  * shown as the copy `distinctPassages` keeps. `skip` leaves out these Documents (`byDocument`) or
  * Passages from the pages, but not from the counts. The order never depends on the page, so
  * paging neither repeats nor drops one.
@@ -144,9 +154,21 @@ export function rankedPage(
 ): RankedPage {
   const match = keywordQuery(query);
   if (!match) return { hits: [], results: 0, passages: 0, documents: 0 };
-  // ?1 the query, ?2 the name's weight, ?3 the scope, ?4 what to skip, ?5 the offset, ?6 the count.
+  const legacy = hasLegacyOwn(db);
+  // ?1 the query, ?2 the name's weight, ?3 the scope, ?4 what to skip, ?5 the offset, ?6 the count, ?7 own-index version.
   const scoped = (column: string) =>
     documentIds ? `AND ${column} IN (SELECT value FROM json_each(?3))` : "";
+  const textsCte = rankedTextsSql(legacy, scoped);
+  const bestAndResults = rankedResultsSql(options.byDocument === true);
+  const params = [
+    match,
+    DOCUMENT_NAME_WEIGHT,
+    JSON.stringify(documentIds ?? []),
+    JSON.stringify(options.skip ?? []),
+    options.offset,
+    options.count,
+    ...(legacy ? [BigInt(OWN_INDEX_CURRENT_SINCE)] : []),
+  ];
   const rows = db.all<{
     passages: number | null;
     documents: number;
@@ -160,50 +182,8 @@ export function rankedPage(
        SELECT document_id, ?2 * bm25(document_names_fts) AS score
        FROM document_names_fts WHERE document_names_fts MATCH ?1 ${scoped("document_id")}
      ),
-     texts AS (
-       SELECT p.seq, p.document_id, p.position, bm25(passages_fts) AS score
-       FROM passages_fts JOIN passages p ON p.seq = passages_fts.rowid
-       WHERE passages_fts MATCH ?1 AND p.deleted_at IS NULL ${scoped("p.document_id")}
-     ),
-     hits AS (
-       SELECT t.seq, t.document_id, t.position, t.score + coalesce(n.score, 0) AS score, 1 AS text
-       FROM texts t LEFT JOIN names n ON n.document_id = t.document_id
-       UNION ALL
-       SELECT p.seq, n.document_id, p.position, n.score, 0
-       FROM names n JOIN passages p ON p.seq = (
-         SELECT seq FROM passages
-         WHERE document_id = n.document_id AND deleted_at IS NULL ORDER BY position LIMIT 1
-       )
-     ),
-     -- Grouped before the Documents are joined: joining every matching Passage's Document, and
-     -- a window over them, took twice as long at 10,000 Documents (#3989). Of a Document's equal
-     -- best Passages, the first read is kept.
-     best AS (
-       SELECT document_id, min(score) AS score, seq, position, sum(text) AS matched
-       FROM hits GROUP BY document_id
-     ),
-     docs AS MATERIALIZED (
-       SELECT * FROM (
-         SELECT b.seq, b.document_id, b.matched, b.position,
-           min(b.score) OVER (PARTITION BY coalesce(d.content_hash, d.id)) AS score,
-           row_number() OVER (
-             PARTITION BY coalesce(d.content_hash, d.id)
-             ORDER BY d.file_status <> 'available', d.created_at, d.rowid
-           ) AS copy
-         FROM best b JOIN documents d ON d.id = b.document_id WHERE d.deleted_at IS NULL
-       ) WHERE copy = 1
-     ),
-     results AS (
-       ${
-         options.byDocument
-           ? `SELECT seq, document_id, matched, score, position FROM docs
-              WHERE document_id NOT IN (SELECT value FROM json_each(?4))`
-           : `SELECT h.seq, h.document_id, d.matched, h.score, h.position
-              FROM hits h JOIN docs d USING (document_id)
-              WHERE (h.text = 1 OR d.matched = 0)
-                AND h.seq NOT IN (SELECT value FROM json_each(?4))`
-       }
-     ),
+     ${textsCte},
+     ${bestAndResults},
      page AS (
        SELECT seq, document_id, matched FROM results
        ORDER BY score, position, seq LIMIT ?6 OFFSET ?5
@@ -212,14 +192,7 @@ export function rankedPage(
        page.seq, page.document_id AS documentId, page.matched
      FROM (SELECT sum(matched) AS passages, count(*) AS documents FROM docs) t
      LEFT JOIN page ON 1`,
-    [
-      match,
-      DOCUMENT_NAME_WEIGHT,
-      JSON.stringify(documentIds ?? []),
-      JSON.stringify(options.skip ?? []),
-      options.offset,
-      options.count,
-    ],
+    params,
   );
   return {
     hits: rows.flatMap((row) =>
@@ -234,8 +207,8 @@ export function rankedPage(
 }
 
 /**
- * Of each of these Documents, up to `most` of its Passages whose text holds a word of the query,
- * best first by the rank `rankedPage` orders them by (#3989).
+ * Of each of these Documents, up to `most` of its Passages whose own non-overlapping text holds a
+ * word of the query, best first by the rank `rankedPage` orders them by (#3989).
  */
 export function bestPassagesOf(
   db: Database,
@@ -246,26 +219,24 @@ export function bestPassagesOf(
   const match = keywordQuery(query);
   const best = new Map<string, number[]>();
   if (!match || documentIds.length === 0 || most < 1) return best;
+  const legacy = hasLegacyOwn(db);
   // Each Document's Passages by their range of seqs, the ranges first: the index looked up for one
   // Passage at a time took ten times as long at 10,000 Documents (#3989).
+  const { scoredSql, rangesSql } = bestPassagesSql(legacy);
   const rows = db.all<{ seq: number; documentId: string }>(
-    `WITH ranges AS MATERIALIZED (
-       SELECT document_id, min(seq) AS low, max(seq) AS high FROM passages
-       WHERE document_id IN (SELECT value FROM json_each(?2)) AND deleted_at IS NULL
-       GROUP BY document_id
-     ),
-     scored AS MATERIALIZED (
-       SELECT p.seq, p.document_id, p.position, bm25(passages_fts) AS score
-       FROM ranges r CROSS JOIN passages_fts CROSS JOIN passages p
-       WHERE passages_fts MATCH ?1 AND passages_fts.rowid BETWEEN r.low AND r.high
-         AND p.seq = passages_fts.rowid AND p.document_id = r.document_id AND p.deleted_at IS NULL
-     )
+    `WITH ranges AS MATERIALIZED (${rangesSql}),
+     scored AS MATERIALIZED (${scoredSql})
      SELECT seq, document_id AS documentId FROM (
        SELECT seq, document_id,
          row_number() OVER (PARTITION BY document_id ORDER BY score, position, seq) AS nth
        FROM scored
      ) WHERE nth <= ?3 ORDER BY document_id, nth`,
-    [match, JSON.stringify(documentIds), most],
+    [
+      match,
+      JSON.stringify(documentIds),
+      most,
+      ...(legacy ? [BigInt(OWN_INDEX_CURRENT_SINCE)] : []),
+    ],
   );
   for (const row of rows) {
     const seqs = best.get(row.documentId);
@@ -275,20 +246,11 @@ export function bestPassagesOf(
   return best;
 }
 
-/** Of these Passages, those whose text holds a word of the query. */
+/** Of these Passages, those whose own non-overlapping text holds a word of the query. */
 export function passagesHolding(db: Database, query: string, seqs: readonly number[]): Set<number> {
   const match = keywordQuery(query);
   if (!match || seqs.length === 0) return new Set();
-  return new Set(
-    db
-      .all<{ seq: number }>(
-        `SELECT value AS seq FROM json_each(?2) WHERE EXISTS (
-           SELECT 1 FROM passages_fts WHERE passages_fts MATCH ?1 AND passages_fts.rowid = value
-         )`,
-        [match, JSON.stringify(seqs)],
-      )
-      .map((row) => row.seq),
-  );
+  return passagesHoldingOwn(db, match, seqs);
 }
 
 /** What an agent's search finds (see `rankedPage`): one page, and what the whole search matched. */
@@ -307,8 +269,8 @@ export interface SearchPage {
 }
 
 /**
- * Of these Documents, those whose text or name holds a word of the query, each with how many of
- * its live Passages hold one: 0 when only its name does.
+ * Of these Documents, those whose own non-overlapping text or name holds a word of the query, each
+ * with how many of its live Passages hold one: 0 when only its name does.
  */
 export function wordsHeld(
   db: Database,
@@ -326,14 +288,8 @@ export function wordsHeld(
   )) {
     held.set(row.id, 0);
   }
-  for (const row of db.all<{ id: string; count: number }>(
-    `SELECT p.document_id AS id, count(*) AS count
-     FROM passages_fts JOIN passages p ON p.seq = passages_fts.rowid
-     WHERE passages_fts MATCH ?1 AND p.deleted_at IS NULL
-       AND p.document_id IN (SELECT value FROM json_each(?2))
-     GROUP BY p.document_id`,
-    params,
-  )) {
+  const rows = ownWordCounts(db, [match, JSON.stringify(documentIds)]);
+  for (const row of rows) {
     held.set(row.id, row.count);
   }
   return held;
