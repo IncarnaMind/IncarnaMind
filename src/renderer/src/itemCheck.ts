@@ -16,7 +16,7 @@ import type {
 import type { MessageKey } from "../../shared/i18n";
 import { heardOwnAiStart } from "./askedAgent";
 import { askFirstAgent } from "./askYourAi";
-import { stopCheck } from "./checks";
+import { dismissCheckProblem, setCheckProblem, stopCheck, withCheckAll } from "./checks";
 import { core } from "./core";
 import { translateNow } from "./i18n";
 import { startCheckAsking } from "./mindCheck";
@@ -80,15 +80,76 @@ export function refusalWords(made: Exclude<FileCheckMade, { ok: true }>): string
   }
 }
 
+/** Records an earlier check Note's non-null app result in `useChecks` so its card shows problems. */
+function applyNoteOutcome(
+  mindId: string,
+  result: FileCheckResult,
+  retry: (allDocuments?: boolean) => void,
+): void {
+  switch (result.kind) {
+    case "cancelled":
+      return;
+    case "checked":
+      dismissCheckProblem(mindId);
+      return;
+    case "nothing":
+      setCheckProblem(mindId, { kind: "no-claims" });
+      return;
+    case "busy":
+      setCheckProblem(mindId, { kind: "running" });
+      return;
+    case "no-folder":
+      setCheckProblem(mindId, { kind: "no-documents", folderId: null });
+      return;
+    case "no-documents":
+      setCheckProblem(
+        mindId,
+        withCheckAll(result, () => retry(true)),
+      );
+      return;
+    case "failed":
+      setCheckProblem(mindId, {
+        kind: "find-failed",
+        error: result.error,
+        retry: () => {
+          dismissCheckProblem(mindId);
+          retry();
+        },
+      });
+      return;
+    case "not-ready":
+    case "local-mode":
+    case "only-cited":
+      setCheckProblem(mindId, result);
+      return;
+    case "not-asked":
+      setCheckProblem(
+        mindId,
+        result.reason === "local-mode"
+          ? { kind: "local-mode" }
+          : { kind: "no-documents", folderId: null },
+      );
+      return;
+  }
+}
+
 /** Follows what the core decided for the item; whether a check is running or asked for now. */
-async function follow(item: CheckItem, start: CheckItemStart): Promise<boolean> {
+async function follow(
+  item: CheckItem,
+  start: CheckItemStart,
+  retry?: (allDocuments?: boolean) => void,
+): Promise<boolean> {
   switch (start.kind) {
     case "refused":
       useAppStore.getState().reportError(new Error(refusalWords(start.made)));
       return false;
     case "app":
-      if (item.kind === "note" && start.result === null) {
-        await startCheckAsking(item.mindId);
+      if (item.kind === "note") {
+        if (start.result === null) {
+          await startCheckAsking(item.mindId);
+          return true;
+        }
+        applyNoteOutcome(item.mindId, start.result, retry ?? (() => void pressCheck(item)));
         return true;
       }
       if (start.result && start.result.kind !== "cancelled")
@@ -123,9 +184,11 @@ export async function pressCheck(
   item: CheckItem,
   pairingId?: string,
   page?: CanvasPageText,
+  allDocuments = false,
 ): Promise<boolean> {
   const key = itemKey(item);
   setOutcome(key, null);
+  if (item.kind === "note") dismissCheckProblem(item.mindId);
   const runs = item.kind === "file" || item.kind === "canvas";
   if (runs) setRunning(key, true);
   try {
@@ -133,9 +196,10 @@ export async function pressCheck(
       item,
       ...(pairingId !== undefined && { pairingId }),
       ...(page && { page }),
+      ...(allDocuments && { allDocuments: true }),
     });
     if (runs) setRunning(key, false);
-    return await follow(item, start);
+    return await follow(item, start, (all) => void pressCheck(item, pairingId, page, all === true));
   } catch (error) {
     useAppStore.getState().reportError(error);
     return false;

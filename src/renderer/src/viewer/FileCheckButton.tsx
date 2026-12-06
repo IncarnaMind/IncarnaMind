@@ -6,6 +6,7 @@ import type { Document } from "../../../core/api";
 import { useFileCheck } from "../fileCheck";
 import { useAppStore } from "../store";
 import { useDocumentFolder } from "./checkEditor";
+import type { ListKind } from "./FileCheckList";
 import { FileCheckMenu } from "./FileCheckMenu";
 import { ItemCheckButton } from "./ItemCheckButton";
 
@@ -13,8 +14,12 @@ import { ItemCheckButton } from "./ItemCheckButton";
 export const checksFile = (document: Document): boolean =>
   document.kind !== "image" && document.kind !== "transcript";
 
-const listKindOf = (document: Document): "deck" | "workbook" | null =>
-  document.kind === "pptx" ? "deck" : document.kind === "xlsx" ? "workbook" : null;
+const listKindOf = (document: Document): ListKind | null => {
+  if (document.kind === "pdf" || document.kind === "docx" || document.kind === "web") return null;
+  if (document.kind === "pptx") return "deck";
+  if (document.kind === "xlsx") return "workbook";
+  return "file";
+};
 
 export function FileCheckButton({
   document,

@@ -12115,6 +12115,12 @@ export interface ExportMindOptions {
    */
   commentFailedChecks?: boolean;
   /**
+   * Word only: for a checked Word file (a file check or an earlier check Note), write check
+   * comments on sentences that need a look regardless of the Note's own `setCheckComments` flag
+   * (#4170).
+   */
+  checkComments?: boolean;
+  /**
    * Word only (#328): whether the User's own comments and replies go into the file. The file's
    * own imported comments always do. Absent: on in the User's own Note, off in someone else's.
    */

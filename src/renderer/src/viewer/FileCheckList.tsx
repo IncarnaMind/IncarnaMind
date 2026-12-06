@@ -26,8 +26,8 @@ const ORDER: readonly FileCheckMark["state"][] = [
   "supported",
 ];
 
-/** What a check card lists: a deck's slides, a workbook's cells, or a Canvas's page. */
-export type ListKind = "deck" | "workbook" | "canvas";
+/** What a check card lists: a deck's slides, a workbook's cells, a Canvas's page, or a text/CSV file. */
+export type ListKind = "deck" | "workbook" | "canvas" | "file";
 
 export function FileCheckList({
   kind,
@@ -51,7 +51,7 @@ export function FileCheckList({
       ? (file.cellNames[mark.blockId] ?? verification?.workbook?.cells?.[mark.blockId])
       : undefined;
     if (cell) return cell;
-    if (mark.page === null || kind === "canvas") return null;
+    if (mark.page === null || kind === "canvas" || kind === "file") return null;
     if (kind === "deck") return t("viewer.slide.label", { number: String(mark.page) });
     return verification?.sheets?.[String(mark.page)] ?? null;
   };

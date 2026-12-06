@@ -1,6 +1,6 @@
 /**
  * The ⋯ menu in a checked Word file's result card (#4170): exports the original Word file with
- * each sentence's check result as a Word comment. Shown only for Word files.
+ * each sentence that needs a look commented. Shown only for Word files.
  */
 import { useRef, useState } from "react";
 import { ExportLineIcon, MoreLineIcon } from "../components/icons";
@@ -50,7 +50,7 @@ export function FileCheckMenu({ targetId, onExported }: { targetId: string; onEx
             onClick={() => {
               setOpen(false);
               onExported();
-              void exportMind(targetId, "docx");
+              void exportMind(targetId, "docx", undefined, true);
             }}
           >
             <ExportLineIcon className="shrink-0" />

@@ -22,7 +22,10 @@ const pressed = vi.hoisted(() => ({
 vi.mock("../../src/renderer/src/mindCheck", () => ({
   useMindCheck: () => pressed.unchanged.value,
   useMindCheckRun: () => null,
-  startCheckAsking: pressed.check,
+}));
+vi.mock("../../src/renderer/src/itemCheck", () => ({
+  pressCheck: pressed.check,
+  stopItemCheck: vi.fn(),
 }));
 vi.mock("@tiptap/react", () => ({
   useEditorState: ({
@@ -225,7 +228,7 @@ test("once done, a quiet Check again, or Check N new", async () => {
   expect(again?.textContent).toBe("claim.checkAgain");
   expect(again?.className).toBe("check-card-again");
   await act(() => again?.click());
-  expect(pressed.check).toHaveBeenCalledWith("mind");
+  expect(pressed.check).toHaveBeenCalledWith({ kind: "note", mindId: "mind" });
 
   await render(planned, 2);
   expect(container.querySelector('[data-testid="check-card-again"]')?.textContent).toBe(

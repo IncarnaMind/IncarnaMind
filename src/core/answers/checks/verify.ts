@@ -80,6 +80,7 @@ import { createElement } from "../blocks";
 import { markdownToBlocks } from "../markdown";
 import type { ClaimCheckRequest } from "./claimCheck";
 import type { DocumentPage } from "./claims";
+import { fileCheckIdOf } from "./fileChecks";
 import type { WordCheckSource } from "./fileShapes";
 import { claimsAmong } from "./findClaims";
 import type { NotAskedReason } from "./mindCheck";
@@ -219,7 +220,11 @@ export interface VerifyOptions extends CheckRuns {
   /** Marks a request's sentences not checked yet "stopped". */
   settleStopped(mindId: string, request: string): void;
   /** Records a request as running, so `cancelCheck` stops it; `done` when it ends. */
-  track(requestId: string, mindId: string): { signal: AbortSignal; done(): void };
+  track(
+    requestId: string,
+    mindId: string,
+    action?: "whole-mind",
+  ): { signal: AbortSignal; done(): void };
 }
 
 /** What a claim check of the Mind searches, and how its marks record it. */
@@ -293,7 +298,11 @@ export function createVerify(options: VerifyOptions) {
   ): Promise<T | { kind: "busy"; mindId: string }> {
     if (current) return { kind: "busy", mindId: current.mindId };
     current = { requestId, mindId };
-    const tracked = options.track(requestId, mindId);
+    const tracked = options.track(
+      requestId,
+      mindId,
+      fileCheckIdOf(mindId) === null ? "whole-mind" : undefined,
+    );
     try {
       return await run(tracked.signal);
     } finally {

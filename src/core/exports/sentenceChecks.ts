@@ -6,7 +6,13 @@ import type { SourceDocument } from "../../shared/sources";
 import { verificationOf } from "../../shared/verification";
 import { checkedSentences } from "../answers/checks/sentences";
 import { readingOf } from "../answers/checks/standing";
-import type { CitationAttributes, RecordCiteResult, SearchScope } from "../api";
+import type { CitationAttributes, ExportMindOptions, RecordCiteResult, SearchScope } from "../api";
+
+/** Parsed export options: every choice filled in except optional comment overrides. */
+export type ParsedExportOptions = Required<
+  Omit<ExportMindOptions, "includeMyComments" | "checkComments">
+> & { includeMyComments?: boolean };
+
 import {
   canShowPassage,
   evaluateSentenceMarkWall,

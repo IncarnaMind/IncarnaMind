@@ -135,7 +135,7 @@ import {
   fileCheckIdOf,
   withFileChecks,
 } from "./answers/checks/fileChecks";
-import { createFileCheckTargets } from "./answers/checks/fileCheckTargets";
+import { createFileCheckTargets, exportCheckCommentsOf } from "./answers/checks/fileCheckTargets";
 import { createFileShapes } from "./answers/checks/fileShapes";
 import { createReplyContent } from "./answers/checks/replyContent";
 import { CLAIM_TIME_LIMIT_MS } from "./answers/checks/runCheck";
@@ -3673,19 +3673,8 @@ export function createCore(adapters: CoreAdapters): Core {
     walledDocument,
     walledFolderName,
     searchedScope,
-    originalOf: (mindId) => {
-      if (fileCheckIdOf(mindId) !== null) {
-        const document = checkTargets.documentOf(mindId);
-        return document ? { documentIds: [document.id] } : null;
-      }
-      const original = wordImports.originalOf(mindId);
-      const duplicated = minds.duplicatedFrom(mindId);
-      if (duplicated === null) return original;
-      return {
-        ...original,
-        ownNoteMindIds: [duplicated, ...(original?.ownNoteMindIds ?? [])],
-      };
-    },
+    originalOf: (mindId) =>
+      checkTargets.originalOf(mindId, wordImports.originalOf(mindId), minds.duplicatedFrom(mindId)),
     defaultModel: () => settings.get().user.chatModel,
     modelInUse: (own) => chat.modelInUse(own),
     recordAiUse: (inputs) => recordAllAiUse(inputs),
@@ -10514,7 +10503,7 @@ export function createCore(adapters: CoreAdapters): Core {
     printMind: async (mindId) =>
       mindExports.print(mindId, optionsFor("pdf", settings.get().user.exportOptions)),
     exportMind: async (mindId, options) => {
-      const exported = await mindExports.export(mindId, options);
+      const exported = await mindExports.export(mindId, options, exportCheckCommentsOf(options));
       // The host saves these bytes as a file: IncarnaMind's, wherever it goes. Noting so is
       // never needed for the file itself: a copy saved while storage refuses every write (#1119)
       // still goes out.
@@ -10587,7 +10576,7 @@ export function createCore(adapters: CoreAdapters): Core {
         word,
         files,
         ...counts
-      } = await mindExports.export(mindId, options);
+      } = await mindExports.export(mindId, options, exportCheckCommentsOf(options));
       const saved = await saveExport(
         fileName,
         data,

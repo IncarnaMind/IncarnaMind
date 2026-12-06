@@ -27,13 +27,7 @@ import { fixableClaims, fixSentences } from "../fixSentence";
 import { useLanguage, useT } from "../i18n";
 import { pressCheck, stopItemCheck } from "../itemCheck";
 import { frontTabOfMind } from "../layoutSlice";
-import {
-  cardClosed,
-  type Planned,
-  startCheckAsking,
-  useMindCheck,
-  useMindCheckRun,
-} from "../mindCheck";
+import { cardClosed, type Planned, useMindCheck, useMindCheckRun } from "../mindCheck";
 import { noteStateOf } from "../noteState";
 import { useAppStore } from "../store";
 import { useCheckUnread } from "../unreadFiles";
@@ -375,7 +369,7 @@ export function CheckActions({
               type="button"
               data-testid="check-card-again"
               className="check-card-again"
-              onClick={() => void startCheckAsking(mindId)}
+              onClick={() => void pressCheck({ kind: "note", mindId })}
             >
               {offer === 0
                 ? t("claim.checkAgain")

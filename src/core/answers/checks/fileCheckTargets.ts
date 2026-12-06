@@ -6,11 +6,29 @@
 import { readFile } from "node:fs/promises";
 import type * as Y from "yjs";
 import { displayName } from "../../../shared/documentNames";
+import { verificationOf } from "../../../shared/verification";
 import { replyTurnIdOf } from "../../agents/askedChecks";
-import { DEFAULT_MIND_KIND, type Document, type LayoutChange, type Mind } from "../../api";
+import {
+  type CheckedDocument,
+  DEFAULT_MIND_KIND,
+  type Document,
+  type LayoutChange,
+  type Mind,
+} from "../../api";
 import { hashBytes } from "../../documents/files";
-import { TranslatableError } from "../../errors";
+import { InvalidInputError, TranslatableError } from "../../errors";
 import { type FileChecks, fileCheckIdOf } from "./fileChecks";
+
+/** Validates an explicit Word check-comments choice on `ExportMindOptions` (#4170). */
+export function exportCheckCommentsOf(options: unknown): boolean | undefined {
+  if (typeof options !== "object" || options === null) return undefined;
+  const value = (options as { checkComments?: unknown }).checkComments;
+  if (value === undefined) return undefined;
+  if (typeof value !== "boolean") {
+    throw new InvalidInputError({ key: "error.export.checkComments" });
+  }
+  return value;
+}
 
 export interface FileCheckTargetsOptions {
   fileChecks: Pick<FileChecks, "ofTarget" | "content">;
@@ -126,5 +144,46 @@ export function createFileCheckTargets(options: FileCheckTargetsOptions) {
     /** Stored Note state for a Note export; null for a file's check, which keeps no Note History. */
     noteStateOf: (mindId: unknown, read: (id: string) => Uint8Array): Uint8Array | null =>
       typeof mindId === "string" && fileCheckIdOf(mindId) === null ? read(mindId) : null,
+    /**
+     * What a check leaves out as its own source: a file check's Document, a Word import's
+     * original, an earlier check Note's `verification.documentId`, and a duplicated Note's source.
+     */
+    originalOf(
+      mindId: string,
+      wordOriginal: CheckedDocument | null,
+      duplicated: string | null,
+    ): CheckedDocument | null {
+      if (replyTurnIdOf(mindId) !== null) return null;
+      if (fileCheckIdOf(mindId) !== null) {
+        const document = documentOf(mindId);
+        return document ? { documentIds: [document.id] } : null;
+      }
+      const verifiedDocId = options.peekNote(mindId, (blocks) => {
+        const verification = blocks.doc ? verificationOf(blocks.doc) : null;
+        return verification && !verification.canvas ? verification.documentId : null;
+      });
+      const documentIds = [
+        ...new Set([
+          ...(wordOriginal?.documentIds ?? []),
+          ...(verifiedDocId !== null ? [verifiedDocId] : []),
+        ]),
+      ];
+      const ownNoteMindIds =
+        duplicated !== null
+          ? [duplicated, ...(wordOriginal?.ownNoteMindIds ?? [])]
+          : wordOriginal?.ownNoteMindIds;
+      if (
+        documentIds.length === 0 &&
+        !wordOriginal?.contentHashes?.length &&
+        !ownNoteMindIds?.length
+      ) {
+        return null;
+      }
+      return {
+        ...(wordOriginal?.contentHashes && { contentHashes: wordOriginal.contentHashes }),
+        ...(documentIds.length > 0 && { documentIds }),
+        ...(ownNoteMindIds && { ownNoteMindIds }),
+      };
+    },
   };
 }
