@@ -485,6 +485,28 @@ describe("an agent reading a Document", () => {
       expect(bad.text).not.toMatch(/No such passage/);
       expect(bad.text).toContain("next");
     }
+
+    // 7. MCP schema accepts array `passageId` and numeric `from` directly (#3989).
+    const arrayOneDoc = await read({ passageId: [s2, s0], cited: true });
+    expect(arrayOneDoc.result.isError ?? false).toBe(false);
+    expect(arrayOneDoc.read.documentId).toBe(short.id);
+    expect(arrayOneDoc.read.passages.map((each) => each.passageId)).toEqual([s0, s2]);
+
+    const arrayAcross = await read({ passageId: [s0, l5] });
+    expect(arrayAcross.result.isError ?? false).toBe(false);
+    const arrayMulti = arrayAcross.result.structuredContent as {
+      documents: { documentId: string; passages: { passageId: string }[] }[];
+    };
+    expect(arrayMulti.documents.map((doc) => doc.documentId)).toEqual([short.id, long.id]);
+
+    const numStart = await read({ documentId: short.id, from: 0 });
+    expect(numStart.result.isError ?? false).toBe(false);
+    expect(numStart.read).toEqual(shortWhole.read);
+
+    const numBad = await read({ documentId: short.id, from: 42 });
+    expect(numBad.result.isError).toBe(true);
+    expect(numBad.text).not.toMatch(/Invalid arguments|No such passage/);
+    expect(numBad.text).toContain("next");
   });
 
   // protects=read_passages resolves exact Document names (display name or unrenamed filename) on documentId and documentIds without list_minds on both claude-code and opencode clients, treats UUID-shaped strings strictly as ids even if a Document is named like a UUID, refuses ambiguous names with readable candidates only, refuses unknown and walled names with byte-identical messages leaking nothing about walled Documents, and preserves case and surrounding spaces (#4043); fails_when=a named read needs list_minds, guesses a closest match, leaks a walled Document, or resolves a UUID string as a name

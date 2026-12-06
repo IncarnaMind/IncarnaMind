@@ -114,6 +114,7 @@ import {
 import { createOwnChanges } from "./agents/ownChanges";
 import { createOwnAiChecks } from "./agents/ownRun";
 import { isEmptyNoteForFirstWrite } from "./agents/proposals";
+import { createAgentScopeCache } from "./agents/scopeCache";
 import { createAgentSetup } from "./agents/setup";
 import { createSkillFiles, NO_SKILL_FILES } from "./agents/skillFiles";
 import { createAgentSorting } from "./agents/sorting";
@@ -7538,26 +7539,18 @@ export function createCore(adapters: CoreAdapters): Core {
       // A grant behind a wall reaches what is behind that wall alone, never an inner wall's (#1934,
       // #246): the tree stops at the next wall.
       foldersInside: (folderId) => library.treeFolderIds(folderId),
-      documentsIn: (folderIds) => {
-        const folders = folderIds.filter((id) => id !== NOT_IN_A_FOLDER_ID);
-        const includeUnfiled = folderIds.includes(NOT_IN_A_FOLDER_ID);
-        const filed = library.documentIdsIn(folders);
-        // A file written from a walled Note stays behind its wall wherever it is indexed (#1934).
-        const behind = folders.some((id) => walledFolderId(id) !== null);
-        const walled = new Set(!behind || includeUnfiled ? walledDocuments() : []);
-        const outside = behind ? filed : filed.filter((id) => !walled.has(id));
-        // The app's own examples are not the User's Documents, in no Folder or out of one (#3364).
-        const leftOut = new Set([...walled, ...examples.made().documentIds]);
-        const unfiled = includeUnfiled
-          ? library.unfiledDocumentIds().filter((id) => !leftOut.has(id))
-          : [];
-        const reached = [...new Set([...outside, ...unfiled])];
-        if (reached.length === 0) return [];
-        // A file an agent handed over is no source for any agent until the User cites it (#3492).
-        const nonSources = new Set(documents.nonSourceIds());
-        return reached.filter((id) => !nonSources.has(id));
-      },
-      reachVersion: () => db.get<{ n: number }>("SELECT total_changes() AS n")?.n ?? 0,
+      ...createAgentScopeCache({
+        db,
+        documentIdsIn: (folderIds) => library.documentIdsIn(folderIds),
+        unfiledDocumentIds: () => library.unfiledDocumentIds(),
+        walledFolderId,
+        walledDocuments,
+        exampleDocumentIds: () => examples.made().documentIds,
+        nonSourceIds: () => documents.nonSourceIds(),
+        hasLiveMeetings: () => liveMeetings.size > 0,
+        hasNoteTranscripts: () => noteTranscripts(db).length > 0,
+        allOpenSearchableCount: () => documents.allOpenSearchableCount(),
+      }),
       noteTranscripts: () => noteTranscripts(db),
       refreshLiveTranscripts: (documentIds) => {
         if (!transcripts) return;
@@ -7648,6 +7641,7 @@ export function createCore(adapters: CoreAdapters): Core {
       },
       unreadPartial: (documentIds) => documents.unreadPartial(documentIds),
       withoutPassages: (documentIds) => documents.withoutPassages(documentIds),
+      allWithoutPassages: () => documents.withoutPassages(),
       liveDocuments: () => documents.names(),
       mindBlocks: checkTargets.peek,
       editMind: (mindId, change) => content.edit(mindId, change),

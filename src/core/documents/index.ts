@@ -163,6 +163,7 @@ import {
   windowedPassagesBySeq,
   wordsHeld,
 } from "./search";
+import { passageCatalog } from "./searchCatalog";
 import {
   type SearchCandidate,
   type SearchToolOptions,
@@ -3010,27 +3011,29 @@ export function createDocuments(options: DocumentsOptions) {
     async searchPage(
       query: string,
       documentIds: () => readonly string[],
-      options: { perDocument?: number; offset: number; count: number },
+      options: { perDocument?: number; offset: number; count: number; allOpen?: () => boolean },
     ): Promise<SearchPage> {
       const byDocument = options.perDocument !== undefined;
       const vector = await whileOpen(() => closed, queryVector(query, "hybrid"));
-      const raw = documentIds();
-      // Reaching every Document search can read, it searches them all with no list: matching
-      // each Passage against a list of 10,000 ids took a third of a search's time (#3989).
-      const allOpen = searchScope(undefined, true) === undefined;
-      const given = allOpen && raw.length > 500 ? new Set(raw) : null;
-      const live = given
-        ? db.all<{ id: string }>("SELECT id FROM documents WHERE deleted_at IS NULL")
-        : [];
       let scope: string[] | undefined;
-      if (!(given && live.length > 0 && live.every((row) => given.has(row.id)))) {
-        const listed = searchScope(raw, true) ?? [];
-        const every = filterWhere({ searchable: true, sources: true });
-        const count = db.get<{ count: number }>(
-          `SELECT count(*) AS count FROM documents WHERE ${every.where}`,
-          every.params,
-        )?.count;
-        scope = allOpen && listed.length === count ? undefined : listed;
+      if (!options.allOpen?.()) {
+        const raw = documentIds();
+        // Reaching every Document search can read, it searches them all with no list: matching
+        // each Passage against a list of 10,000 ids took a third of a search's time (#3989).
+        const allOpen = searchScope(undefined, true) === undefined;
+        const given = allOpen && raw.length > 500 ? new Set(raw) : null;
+        const live = given
+          ? db.all<{ id: string }>("SELECT id FROM documents WHERE deleted_at IS NULL")
+          : [];
+        if (!(given && live.length > 0 && live.every((row) => given.has(row.id)))) {
+          const listed = searchScope(raw, true) ?? [];
+          const every = filterWhere({ searchable: true, sources: true });
+          const count = db.get<{ count: number }>(
+            `SELECT count(*) AS count FROM documents WHERE ${every.where}`,
+            every.params,
+          )?.count;
+          scope = allOpen && listed.length === count ? undefined : listed;
+        }
       }
       const similar = vector
         ? vectors.search(vector, HYBRID_CANDIDATES, scope).map((hit) => hit.seq)
@@ -3119,7 +3122,8 @@ export function createDocuments(options: DocumentsOptions) {
         matchedDocuments:
           rest.documents +
           new Set(first.map((each) => each.documentId).filter((id) => !held.has(id))).size,
-        unmatched: unmatchedTerms(db, query, scope),
+        ...(rest.allTermsCount !== undefined && { allTermsCount: rest.allTermsCount }),
+        unmatched: rest.unmatched ?? unmatchedTerms(db, query, scope),
       };
     },
 
@@ -3896,25 +3900,24 @@ export function createDocuments(options: DocumentsOptions) {
      * status: still being read, failed or with no text (#3970).
      */
     withoutPassages(
-      documentIds: readonly string[],
+      documentIds?: readonly string[],
     ): { id: string; name: string; status: DocumentStatus }[] {
-      if (documentIds.length === 0) return [];
-      const { where, params } = filterWhere(documentIds.length <= 500 ? { ids: documentIds } : {});
+      const empty = passageCatalog(db).docsWithoutPassages;
+      const wanted = documentIds ? documentIds.filter((id) => empty.has(id)) : [...empty];
+      if (wanted.length === 0) return [];
       const rows = db.all<Pick<DocumentRow, "id" | "name" | "status" | "failure_reason">>(
-        `SELECT id, name, status, failure_reason FROM documents d
-         WHERE ${where} AND NOT EXISTS (
-           SELECT 1 FROM passages p WHERE p.document_id = d.id AND p.deleted_at IS NULL
-         )`,
-        params,
+        `SELECT id, name, status, failure_reason FROM documents
+         WHERE deleted_at IS NULL AND id IN (SELECT value FROM json_each(?))`,
+        [JSON.stringify(wanted)],
       );
       const byId = new Map(
-        rows.map((row) => [row.id, { id: row.id, name: row.name, status: statusOf(row) }]),
+        rows.map((r) => [r.id, { id: r.id, name: r.name, status: statusOf(r) }]),
       );
-      return documentIds.flatMap((id) => {
-        const hit = byId.get(id);
-        return hit ? [hit] : [];
-      });
+      return wanted.flatMap((id) => byId.get(id) ?? []);
     },
+
+    allOpenSearchableCount: () =>
+      searchScope(undefined, true) !== undefined ? null : passageCatalog(db).docIds.length,
 
     nonSourceIds: () => nonSourceIdsOf(db),
 

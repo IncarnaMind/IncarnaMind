@@ -11,11 +11,14 @@ import { rawForms } from "../../shared/text";
 import type { DocumentKind, DocumentTextMatch, PassageSearchResult } from "../api";
 import type { Database } from "../storage";
 import { excerptOf, searchTerms, termQuery } from "../wordSearch";
+import { FIGURE_CANDIDATE_POOL, selectBestWithFigures } from "./figurePassage";
 import { keywordQuery, keywordTerms } from "./keywords";
 import { OWN_INDEX_CURRENT_SINCE } from "./processing";
+import { hasLegacyOwnCached } from "./searchCatalog";
+import { rankedPageFast } from "./searchFast";
+import { bestPassagesOfFast } from "./searchFastBm25";
 import {
   bestPassagesSql,
-  hasLegacyOwn,
   ownWordCounts,
   passagesHoldingOwn,
   rankedResultsSql,
@@ -128,6 +131,10 @@ export interface RankedPage {
   passages: number;
   /** The Documents whose text or name holds one, a copy of one file counted once. */
   documents: number;
+  /** How many matched Documents hold every distinct word of the query (text or name); undefined on legacy fallback. */
+  allTermsCount?: number;
+  /** Query words held by no Document in scope, when already computed during the ranked scan. */
+  unmatched?: string[];
 }
 
 /**
@@ -153,8 +160,12 @@ export function rankedPage(
   },
 ): RankedPage {
   const match = keywordQuery(query);
-  if (!match) return { hits: [], results: 0, passages: 0, documents: 0 };
-  const legacy = hasLegacyOwn(db);
+  if (!match)
+    return { hits: [], results: 0, passages: 0, documents: 0, allTermsCount: 0, unmatched: [] };
+  const legacy = hasLegacyOwnCached(db);
+  if (!legacy) {
+    return rankedPageFast(db, query, documentIds, DOCUMENT_NAME_WEIGHT, options);
+  }
   // ?1 the query, ?2 the name's weight, ?3 the scope, ?4 what to skip, ?5 the offset, ?6 the count, ?7 own-index version.
   const scoped = (column: string) =>
     documentIds ? `AND ${column} IN (SELECT value FROM json_each(?3))` : "";
@@ -219,7 +230,11 @@ export function bestPassagesOf(
   const match = keywordQuery(query);
   const best = new Map<string, number[]>();
   if (!match || documentIds.length === 0 || most < 1) return best;
-  const legacy = hasLegacyOwn(db);
+  const legacy = hasLegacyOwnCached(db);
+  if (!legacy) {
+    return bestPassagesOfFast(db, query, documentIds, most);
+  }
+  const fetchLimit = most >= 2 ? Math.max(most, FIGURE_CANDIDATE_POOL) : most;
   // Each Document's Passages by their range of seqs, the ranges first: the index looked up for one
   // Passage at a time took ten times as long at 10,000 Documents (#3989).
   const { scoredSql, rangesSql } = bestPassagesSql(legacy);
@@ -234,7 +249,7 @@ export function bestPassagesOf(
     [
       match,
       JSON.stringify(documentIds),
-      most,
+      fetchLimit,
       ...(legacy ? [BigInt(OWN_INDEX_CURRENT_SINCE)] : []),
     ],
   );
@@ -243,7 +258,7 @@ export function bestPassagesOf(
     if (seqs) seqs.push(row.seq);
     else best.set(row.documentId, [row.seq]);
   }
-  return best;
+  return most >= 2 ? selectBestWithFigures(db, query, best, most) : best;
 }
 
 /** Of these Passages, those whose own non-overlapping text holds a word of the query. */
@@ -264,6 +279,8 @@ export interface SearchPage {
   results: number;
   matchedPassages: number;
   matchedDocuments: number;
+  /** How many matched Documents hold every distinct word of the query (text or name). */
+  allTermsCount?: number;
   /** The words of the query no Document in the search holds (`unmatchedTerms`). */
   unmatched: string[];
 }
