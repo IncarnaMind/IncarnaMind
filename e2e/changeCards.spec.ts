@@ -17,6 +17,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import {
+  acceptPlainTextKeys,
   addDocuments,
   askToChange,
   createDataFolder,
@@ -110,6 +111,7 @@ async function rectsOf(locator: Locator): Promise<Box[]> {
 }
 
 async function setupClaudeNote(window: Page, title: string, paragraphs: string[]) {
+  await acceptPlainTextKeys(window);
   const report = join(sources, "Harbour report.md");
   await writeFile(
     report,
