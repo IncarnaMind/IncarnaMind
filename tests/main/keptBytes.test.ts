@@ -81,4 +81,50 @@ describe("what a run counts of the steps a Note's conversation keeps (#3955)", (
       }),
     ).toBe(10 + "call x".length + ENTRY);
   });
+
+  // protects=each own step's output and each thought's text count once by id, replace earlier counts for the same id rather than adding, yield to a whole message that covers them, and clear on reset (#4179); fails_when=step output or thought text goes uncounted, double-counts on replacement, or survives reset
+  it("counts kept step output and thought text once per id, replacing earlier counts", () => {
+    const action = { kind: "command", value: "ls" } as const;
+    const once = `a${JSON.stringify(action)}`.length + ENTRY;
+    expect(
+      count((kept) => {
+        kept.told({ kind: "own", id: "a", action, state: "going" });
+        kept.told({ kind: "own", id: "a", action, state: "done", output: "hello" });
+      }),
+    ).toBe(once + 5);
+    expect(
+      count((kept) => {
+        kept.told({ kind: "own", id: "a", action, state: "done", output: "hello" });
+        kept.told({ kind: "own", id: "a", action, state: "done", output: "hello world" });
+      }),
+    ).toBe(once + 11);
+    expect(
+      count((kept) => {
+        kept.told({ kind: "own", id: "a", action, state: "done", output: "hello world" });
+        kept.told({ kind: "own", id: "a", action, state: "done", output: "hi" });
+      }),
+    ).toBe(once + 2);
+    expect(
+      count((kept) => {
+        kept.told({ kind: "thinking", id: "t1", text: "ab" });
+        kept.told({ kind: "thinking", id: "t1", text: "abcdef" });
+        kept.told({ kind: "thinking", id: "t2", text: "xy" });
+      }),
+    ).toBe(6 + ENTRY + 2 + ENTRY);
+    expect(
+      count((kept) => {
+        kept.told({ kind: "thinking", id: "t1", text: "abcd" });
+        kept.read(100, () => {
+          kept.told({ kind: "thinking", id: "t1", text: "abcd", completedAt: 1 });
+        });
+      }),
+    ).toBe(100);
+    expect(
+      count((kept) => {
+        kept.told({ kind: "own", id: "a", action, state: "done", output: "hello" });
+        kept.told({ kind: "thinking", id: "t1", text: "abcd" });
+        kept.reset();
+      }),
+    ).toBe(0);
+  });
 });

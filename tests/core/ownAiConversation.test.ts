@@ -2322,6 +2322,120 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(record?.steps).not.toContain(output);
   });
 
+  // protects=when converse() throws unexpectedly, still-going steps settle as failed (never left spinning) and title-only previews are dropped, both live and reopened (#4179); fails_when=a thrown run leaves steps with going:true or omits failed marks on reopen
+  it("settles going steps as failed when a conversation run throws", async () => {
+    const base = runner(async () => ({ kind: "finished", reply: "" }));
+    // Throw synchronously from adapter.run() after emitting progress so converse() itself rejects
+    // and lands in its .catch() recovery path (live.runRecord).
+    const throwing: typeof base.adapter = {
+      ...base.adapter,
+      run(request) {
+        request.progress?.({ kind: "thinking", id: "thought-1", startedAt: 1000, text: "Working" });
+        request.progress?.({ kind: "tool", id: "call-1", name: "propose_changes" });
+        request.progress?.({
+          kind: "own",
+          id: "cmd-1",
+          action: { kind: "command", value: "python3 check.py" },
+          state: "going",
+        });
+        request.progress?.({
+          kind: "own",
+          id: "title-1",
+          action: { kind: "other", value: "Bash" },
+          state: "going",
+          preview: true,
+        });
+        throw new Error("unexpected adapter crash");
+      },
+    };
+    const { core, mindId, ended } = await written(throwing);
+    const started = await core.askInNote({ mindId, words: "Run the check" });
+    const failed = await ended();
+    expect(failed?.state).toBe("failed");
+    expect(failed?.problem).toBe("failed");
+    expect(failed?.steps).toEqual([
+      {
+        kind: "reasoning",
+        id: "thought-1",
+        text: "Working",
+        startedAt: 1000,
+        completedAt: expect.any(Number),
+      },
+      { kind: "call", id: "call-1", tool: "propose_changes", summary: "", done: false },
+      { kind: "own", action: { kind: "command", value: "python3 check.py" }, failed: true },
+    ]);
+    const [saved] = await core.noteConversation(convOf(started));
+    expect(saved?.steps).toEqual([
+      { kind: "call", tool: "propose_changes", summary: "", done: false },
+      { kind: "own", action: { kind: "command", value: "" }, failed: true },
+    ]);
+  });
+
+  // protects=a dropped ACP title preview is removed instead of sitting beside IncarnaMind's own Tool step, while a completed kind-less preview settles as done (#4179); fails_when=a promoted preview lingers beside the Tool row or a completed kind-less preview stays going or disappears
+  it("drops a preview promoted to our Tool and settles a completed kind-less preview as done", async () => {
+    const afterPreview = Promise.withResolvers<void>();
+    const afterDrop = Promise.withResolvers<void>();
+    const run = runner(async (agent, request) => {
+      request.progress?.({
+        kind: "own",
+        id: "promoted-1",
+        action: { kind: "other", value: "read_mind" },
+        state: "going",
+        preview: true,
+      });
+      await afterPreview.promise;
+      request.progress?.({
+        kind: "own",
+        id: "promoted-1",
+        action: { kind: "other", value: "read_mind" },
+        state: "dropped",
+        preview: true,
+      });
+      request.progress?.({ kind: "tool", id: "promoted-1", name: "read_mind" });
+      await afterDrop.promise;
+      await agent.callTool({ name: "read_mind", arguments: { mindId: mindIdOf(request) } });
+      request.progress?.({ kind: "tool", id: "promoted-1", name: "read_mind", done: true });
+
+      request.progress?.({
+        kind: "own",
+        id: "kindless-1",
+        action: { kind: "other", value: "read" },
+        state: "going",
+        preview: true,
+      });
+      request.progress?.({
+        kind: "own",
+        id: "kindless-1",
+        action: { kind: "other", value: "read" },
+        state: "done",
+        preview: true,
+        output: "ok",
+      });
+      return { kind: "finished", reply: "Done." };
+    });
+    const { core, mindId, turns, ended } = await written(run.adapter);
+    const started = await core.askInNote({ mindId, words: "Inspect the Note" });
+    await expect
+      .poll(() => turns.at(-1)?.steps)
+      .toEqual([{ kind: "own", action: { kind: "other", value: "read_mind" }, going: true }]);
+    afterPreview.resolve();
+    await expect
+      .poll(() => turns.at(-1)?.steps)
+      .toEqual([{ kind: "call", id: "promoted-1", tool: "read_mind", summary: "", going: true }]);
+    afterDrop.resolve();
+    const landed = await ended();
+    expect(landed?.state).toBe("landed");
+    expect(landed?.steps).toEqual([
+      expect.objectContaining({ kind: "call", id: "promoted-1", tool: "read_mind", done: true }),
+      { kind: "own", action: { kind: "other", value: "read" }, output: "ok" },
+    ]);
+    const [saved] = await core.noteConversation(convOf(started));
+    expect(saved?.steps).toEqual([
+      expect.objectContaining({ kind: "call", tool: "read_mind", done: true }),
+      { kind: "own", action: { kind: "other", value: "" } },
+    ]);
+  });
+
   // protects=multi-Document read_passages calls name the Folder or Documents in live doing (never leaking unshared Folders or Documents), count every read Document in documentsFound, and never attach a single documentId/part to a multi-Document step (#3977); fails_when=doing is blank for folderId/documentIds, only the first Document is counted, or multi-Document steps claim one documentId
   it("names folderId and documentIds reads live and counts every read Document", async () => {
     const holds = holdCalls();

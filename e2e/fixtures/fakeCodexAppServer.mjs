@@ -395,7 +395,7 @@ async function act(mode, prompt) {
       });
     }
     if (mode === "conv-kept-bytes") {
-      for (let n = 0; n < 8; n++)
+      for (let n = 0; n < 40; n++)
         item(false, {
           type: "agentMessage",
           id: `said-${n}`,
