@@ -3,12 +3,6 @@ import type { messages as english } from "../en/verify";
 export const messages = {
   "verify.ask.all": "要对照你的文档核对吗？",
   "verify.ask.folder": "要对照这个文件夹中的文档核对吗？",
-  "verify.brief.concludes": "结论",
-  "verify.brief.figures": "结论依据的数字",
-  "verify.brief.filling": "核对完成后会补全…",
-  "verify.brief.more": "另有 {count} 句",
-  "verify.brief.noSource": "你的文档中没有出处",
-  "verify.brief.none": "没有发现",
   "verify.card.title": "核对这个文档",
   "verify.check": "核对 {count} 条说法",
   "verify.check.one": "核对 1 条说法",
@@ -66,9 +60,9 @@ export const messages = {
   "verify.refused.password-protected": "这个文件需要密码，无法读取。",
   "verify.refused.range": "工作簿里没有这个工作表或区域。区域写成 B2:M40 这样。",
   "verify.refused.tooMany":
-    "这里有 {typed} 个手动输入的数字，一次最多核对 {most} 个。请选小一点的区域。",
+    "这个工作簿有 {typed} 个手动输入的数字，一次最多核对 {most} 个。请核对小一些的工作簿。",
   "verify.refused.tooManyItems":
-    "这里有 {typed} 项可核对的内容，一次最多核对 {most} 项。请选小一点的区域。",
+    "这个工作簿有 {typed} 项可核对的内容，一次最多核对 {most} 项。请核对小一些的工作簿。",
   "verify.refused.unreadable": "无法读取这个文件。",
   "verify.refused.workbook": "无法读取这个工作簿，文件可能已损坏或设有密码。",
   "verify.row.contradicted": "{count} 条与文档矛盾",

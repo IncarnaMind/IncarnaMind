@@ -17,7 +17,14 @@ import {
   placeComments,
   takeComments,
 } from "./docxPages";
-import { markQuote, quoteNodesIn, textNodes, unmarkQuote } from "./domQuote";
+import {
+  markQuote,
+  quoteNodesIn,
+  textNodes,
+  unmarkQuote,
+  withoutFootnoteNumbers,
+} from "./domQuote";
+import { FileCheckMarks } from "./FileCheckMarks";
 import { FileStates } from "./FileStates";
 import "./officeFonts.css";
 import { OutlineButton, type OutlineEntry, OutlinePanel } from "../components/OutlinePanel";
@@ -28,20 +35,7 @@ import { isCurrentQuote, markEachQuote, QuoteStepsLine, useQuoteSteps } from "./
 import { domSelection, useSelectionReader } from "./selectedText";
 import { useDocumentFile } from "./useDocumentFile";
 import { ViewerHeader } from "./ViewerHeader";
-import { confirmDrawn, type DrawnTarget, drawnTargetOf } from "./wordPlaces";
-
-// A footnote's number, set as a superscript in the text, isn't in the text a quote is checked against.
-function withoutFootnoteNumbers<T>(body: HTMLElement, read: () => T): T {
-  const numbers = [...body.querySelectorAll<HTMLElement>("sup")].filter((sup) =>
-    /^\s*\d{1,3}\s*$/.test(sup.textContent ?? ""),
-  );
-  for (const sup of numbers) sup.dataset.quoteSkip = "";
-  try {
-    return read();
-  } finally {
-    for (const sup of numbers) delete sup.dataset.quoteSkip;
-  }
-}
+import { type DrawnTarget, drawnAt, drawnTargetOf } from "./wordPlaces";
 
 /** docx-preview's class prefix: a paragraph in style "Heading2" is `p.docx_heading2`. */
 const CLASS_NAME = "docx";
@@ -101,21 +95,6 @@ export function DocxView({ document, target }: { document: Document; target: Vie
       ready={(value) => <DocxPages document={document} loaded={value} target={target} />}
     />
   );
-}
-
-/**
- * The drawn paragraph or table at a place in a Word file ("w:p#12"), found by its place
- * among those drawn and confirmed by its text (`drawnTargetOf`, `confirmDrawn`):
- * docx-preview draws each in order in the pages' articles, headers and footers apart.
- */
-function drawnAt(body: HTMLElement, place: string, target: DrawnTarget): HTMLElement | null {
-  const tag = place.startsWith("w:tbl#") ? "table" : "p";
-  const drawn = [...body.querySelectorAll<HTMLElement>(`section.${CLASS_NAME} > article ${tag}`)];
-  const index = confirmDrawn(
-    drawn.map((each) => each.textContent ?? ""),
-    target,
-  );
-  return index === null ? null : (drawn[index] ?? null);
 }
 
 interface MarkPlace {
@@ -360,7 +339,7 @@ function DocxPages({
     if (!container) return;
     const at =
       placed && placed.place === target.wordPlace && placed.target
-        ? drawnAt(body, placed.place, placed.target)
+        ? drawnAt(body, `section.${CLASS_NAME}`, placed.place, placed.target)
         : null;
     const anchor = found?.[0] ?? section?.heading ?? at;
     if (anchor) {
@@ -514,6 +493,14 @@ function DocxPages({
               documentId={document.id}
               annotations={stored ?? []}
             />
+            {rendered === "yes" && (
+              <FileCheckMarks
+                documentId={document.id}
+                root={host}
+                layer={content}
+                drawn={`${zoom}`}
+              />
+            )}
             {mark && place && (
               <CitationMark
                 mark={mark}

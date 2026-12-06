@@ -3981,17 +3981,17 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       folderIds: [folder.id],
       propose: false,
     });
-    const bookPath = await writeSourceFile(sources, "Model.xlsx", book.xlsx());
-    const verified = await core.verifyDocument({
-      path: bookPath,
-      folderId: folder.id,
-      allSheets: true,
-    });
-    if (!verified.ok) throw new Error(`Workbook not verified: ${verified.reason}`);
+    const [model] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Model.xlsx", book.xlsx()),
+    ]);
+    if (!model) throw new Error("Missing Model.xlsx.");
+    await core.assignDocumentGroup(model.id, folder.id);
     const ends: unknown[] = [];
     core.on("agents.ownCheck", (end) => ends.push(end));
     try {
-      await core.checkWithOwnAi(verified.mind.id);
+      expect(await core.checkItem({ item: { kind: "file", documentId: model.id } })).toMatchObject({
+        kind: "own-ai",
+      });
       await expect.poll(() => ends.length, { timeout: 120_000 }).toBeGreaterThan(0);
       if (runError) throw runError;
       expect(ends[0]).toMatchObject({ outcome: "landed", problem: null });

@@ -1,25 +1,21 @@
 /**
- * Verify (#97): a file someone else wrote, checked claim by claim against the
- * User's Documents.
+ * The check of a file (#97, #4170): someone else's file, or any Document, checked claim by claim
+ * against the User's other Documents. The result is kept with the file and its version
+ * (./fileChecks), never in a Note.
  *
- * 1. `verifyDocument` adds the file to the Library, or finds it there, waits
- *    until its text is read, and makes a Mind of it: its paragraphs, and its
- *    tables as tables (#1368), with each Block's page and each table row's,
- *    all of it third-party text (#78). A deck (#3275) is read slide by slide
- *    (./verifySlides), a slide its page. A Word file (#110) is imported as a
- *    Mind instead, kept to export back into with the results as comments,
- *    and added to the Library as its original. The Mind's settings say which
- *    Document it verifies (src/shared/verification.ts).
- * 2. `findClaims` has the model name its sentences that make claims (./claims)
- *    and records them there.
- * 3. `verifyClaims` checks each claim as Check against Documents does, with
- *    the claim-check function, against the Mind's Folder, the file, its earlier
- *    versions and its copies left out (#80), in Runs third-party from their
- *    start. Each claim's mark shows its result as it comes; the monthly cap or
- *    a plan's limit stops the run, and the claims after it say so (#83). What
- *    the scope couldn't read as the run started is kept with it.
+ * 1. `makeCheck` waits until the Document's text is read and writes it into the version's check
+ *    document: its paragraphs, and its tables as tables (#1368), with each Block's page and each
+ *    table row's, all of it third-party text (#78). A deck (#3275) is read slide by slide
+ *    (./verifySlides), a slide its page; a workbook (#3278) a sheet at a time. The document's
+ *    settings say which Document it checks (src/shared/verification.ts).
+ * 2. `checkTarget`, one press: the model names the sentences that make claims (./claims), and each
+ *    claim is checked as Check against Documents does, with the claim-check function, against the
+ *    file's Folder, the file, its earlier versions and its copies left out (#80), in Runs
+ *    third-party from their start. Each claim's mark shows its result as it comes; the monthly cap
+ *    or a plan's limit stops the run, and the claims after it say so (#83). What the scope couldn't
+ *    read as the run started is kept with it.
  *
- * One verify run, finding or checking, goes at a time.
+ * One file check runs at a time.
  */
 import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
@@ -37,7 +33,6 @@ import {
   type Verification,
   writeVerification,
 } from "../../../shared/verification";
-import { writeBrief } from "../../../shared/verificationBrief";
 import {
   importedSheetPages,
   parseWorkbookSkipKey,
@@ -57,28 +52,25 @@ import {
   type Document,
   type DocumentStatus,
   type DocumentText,
+  type FileCheckMade,
   type FindClaimsResult,
   MIND_SETTINGS_FIELD,
-  type Mind,
   type ScannedText,
   type SearchScope,
   type UnreadFile,
   type VerifyClaimsResult,
-  type VerifyDocumentResult,
-  type WordRefusalReason,
 } from "../../api";
 import type { PagePart } from "../../documents/extract";
+import type { WordStructure } from "../../documents/formats/docxImport";
 import type { SlideOutline } from "../../documents/formats/pptx";
-import { parseModel } from "../../edits";
-import { InvalidInputError, isRecord, NotFoundError } from "../../errors";
+import { InvalidInputError, NotFoundError } from "../../errors";
 import { type LibraryLists, libraryVersion } from "../../library/lists";
 import type { MindContent } from "../../mindContent";
-import { parseFolderChoice, parseMindId } from "../../minds";
 import type { PreparedChatModel } from "../../providers/chat";
+import { recordSources } from "../../wordImports";
 import type { WorkbookSheet } from "../../workbooks/model";
 import { cellName } from "../../workbooks/parse";
 import { createElement } from "../blocks";
-import { answerTemperature } from "../engine";
 import { markdownToBlocks } from "../markdown";
 import type { ClaimCheckRequest } from "./claimCheck";
 import type { DocumentPage } from "./claims";
@@ -100,7 +92,6 @@ import {
   slideOf,
   workbookTablesFromBlocks,
 } from "./standing";
-import { askBrief } from "./verifyBrief";
 import { slideBlocks, slideText } from "./verifySlides";
 import { createTableCache, documentBlocks } from "./verifyTables";
 import {
@@ -112,7 +103,6 @@ import {
   parseRange,
   rangeName,
   type SheetTable,
-  sheetChoices,
   sheetCounts,
   sheetTable,
   sheetText,
@@ -122,9 +112,6 @@ import {
 
 /** A Document whose text is read: its Passages can be searched and its pages read. */
 const READ: readonly DocumentStatus[] = ["waiting-for-model", "embedding", "ready"];
-
-/** A workbook, checked a sheet at a time (#3278). */
-const WORKBOOK_FILE = /\.xlsx$/i;
 
 /** A result a check landed, which a later version of the file may keep. */
 const LANDED = new Set(["supported", "unsupported", "contradicted"]);
@@ -155,9 +142,6 @@ function withAnchors(pages: DocumentText["pages"], units: readonly UnitText[]): 
   return pages.map((page) => ({ ...page, anchors: anchors.get(page.page) ?? null }));
 }
 
-/** A file Word import takes, or refuses with its reason (an older .doc, macros). */
-const WORD_FILE = /\.(?:docx|docm|doc|dotx|dotm|dot)$/i;
-
 /** What a check started with nothing asked did: its claims checked, or why it didn't run. */
 export type UnaskedCheck =
   | VerifyClaimsResult
@@ -166,9 +150,6 @@ export type UnaskedCheck =
 
 /** Prepares the model a check uses, or says why there is none. */
 type PrepareModel = (choice: ChatModelChoice | null) => Promise<Prepared>;
-
-/** How the checked file reaches the Library: added from its path, or a Document it holds already. */
-type AddFile = (path: string, folderId: string | null) => Promise<Document | null>;
 
 /** The model to verify with, or why there is none (as `checkSentences` says it). */
 type Prepared =
@@ -180,14 +161,10 @@ type Prepared =
 
 export interface VerifyOptions extends CheckRuns {
   content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings">;
-  /** The Mind's own title; empty when it has none. */
+  /** The title of what is checked; empty for a file. */
   mindTitle?(mindId: string): string;
-  /** Throws unless the Mind exists and this version may write to it. */
+  /** Throws unless the check's document exists and this version may write to it. */
   requireMind(mindId: string): void;
-  /** Throws unless the Folder exists. */
-  requireFolder(folderId: string): void;
-  /** Adds the file to the Library, new ones filed in the Folder; the Document it is, or null when it wasn't added. */
-  addFile(path: string, folderId: string | null): Promise<Document | null>;
   /** Throws NotFoundError for a Document that is gone. */
   document(documentId: string): Document;
   onStatus(listener: (document: Document) => void): () => void;
@@ -199,29 +176,10 @@ export interface VerifyOptions extends CheckRuns {
   readScanned(documentId: string): ScannedText;
   /** A deck's slides, read again from its file; null for another kind of file, or when it can't be read again. */
   readSlides(documentId: string): Promise<SlideOutline[] | null>;
-  createMind(title: string, folderId: string | null): Mind;
-  /** Why a Word file can't be imported as a Mind; null when it can. */
-  wordRefusal(path: string): Promise<WordRefusalReason | null>;
-  /**
-   * Imports someone else's Word file as a Mind named for its Document, the file's original in
-   * the Library (#720): the Mind once its first Blocks are in it.
-   */
-  importWord(input: {
-    path: string;
-    folderId: string | null;
-    documentId: string;
-    name: string;
-  }): Promise<{ ok: true; mind: Mind } | { ok: false; refusal: WordRefusalReason }>;
-  /**
-   * Whether the Mind holds every Block of the Word file it was imported from, once its import
-   * has stopped; true for a Mind not imported from Word.
-   */
-  wordWritten(mindId: string): Promise<boolean>;
-  /**
-   * Takes back for good a Mind whose Word import didn't write every Block, so no Note is left
-   * half made: but not one a quit stopped, which goes on at the next start, or one deleted.
-   */
-  discardWordMind(mindId: string): Promise<void>;
+  /** A Word file's Blocks as Word import reads them; null for another kind of file, or when it can't be read again. */
+  readWordBlocks(documentId: string): Promise<WordStructure | null>;
+  /** A new, empty check document for this version of the Document: its target id (./fileChecks). */
+  createCheck(documentId: string, contentHash: string): string;
   defaultModel(): ChatModelChoice | null;
   prepare(choice: ChatModelChoice | null): Promise<Prepared>;
   /**
@@ -234,8 +192,6 @@ export interface VerifyOptions extends CheckRuns {
   /** The Library's lists on this Note's side of the Folder walls (#2525). */
   libraryLists?(mindId: string | null): LibraryLists;
   mindFolder(mindId: string): string | null;
-  /** The path of a Document's own file, for a check of one the Library holds (#3412). */
-  filePath(documentId: string): Promise<string>;
   evidenceScope(mindId: string, allDocuments: boolean, verification: Verification): MindCheckScope;
   /** Settles once `evidenceScope` can tell every copy of the file by its text, or `stop` aborts (#2216). */
   evidenceReady(stop: AbortSignal, mindId: string): Promise<void>;
@@ -281,18 +237,12 @@ export interface MindCheckScope {
   check: CheckScope;
 }
 
-function parseRequest(input: unknown) {
-  if (!isRecord(input)) throw new InvalidInputError({ key: "error.verify.request" });
-  const { requestId } = input;
-  if (typeof requestId !== "string" || requestId === "") {
-    throw new InvalidInputError({ key: "error.verify.request" });
-  }
-  return {
-    requestId,
-    mindId: parseMindId(input.mindId),
-    allDocuments: input.allDocuments === true,
-    model: parseModel(input.model),
-  };
+/** One run of a file's check: its document's target id, and what it checks against with which model. */
+export interface FileCheckRequest {
+  requestId: string;
+  mindId: string;
+  allDocuments: boolean;
+  model: ChatModelChoice | null;
 }
 
 export function createVerify(options: VerifyOptions) {
@@ -347,30 +297,6 @@ export function createVerify(options: VerifyOptions) {
     }
   }
 
-  /**
-   * A deck's lines by slide, as the brief reads a lone figure's label from its slide (#3493); none
-   * for any other document, whose pages are too long to send whole.
-   */
-  function deckSlides(
-    verification: Verification,
-    sentences: readonly { blockId: string; text: string }[],
-  ): Map<number, string[]> {
-    const slides = new Map<number, string[]>();
-    let kind: string | null = null;
-    try {
-      kind = options.document(verification.documentId).kind;
-    } catch (error) {
-      if (!(error instanceof NotFoundError)) throw error;
-    }
-    if (kind !== "pptx") return slides;
-    for (const sentence of sentences) {
-      const page = verification.pages[sentence.blockId];
-      if (page === undefined) continue;
-      slides.set(page, [...(slides.get(page) ?? []), sentence.text]);
-    }
-    return slides;
-  }
-
   function sortingInput(mindId: string, verification: Verification) {
     const { sentences, sheets, framingSheets } = content.read(mindId, (blocks) => ({
       sentences: fileCheckLines(blocks, verification).map((line) => {
@@ -404,10 +330,6 @@ export function createVerify(options: VerifyOptions) {
     prepare: PrepareModel = options.prepare,
   ): Promise<FindClaimsResult> {
     const verification = verificationOf(mindId);
-    // Claims found in part of the file would leave the rest unchecked for good.
-    if (!(await options.wordWritten(mindId))) {
-      throw new InvalidInputError({ key: "error.verify.notAllRead" });
-    }
     const { empty } = options.evidenceScope(mindId, false, verification);
     if (empty) return empty;
     const ready = await prepare(model ?? options.defaultModel());
@@ -473,38 +395,6 @@ export function createVerify(options: VerifyOptions) {
         }),
       );
     });
-    // The brief rides the same request's consent and model, and never holds the check up: the card
-    // fills it in when it lands, and a brief that can't be written only logs.
-    const briefClaims = claims.map((claim, index) => ({
-      number: index + 1,
-      ...(verification.pages[claim.blockId] !== undefined && {
-        page: verification.pages[claim.blockId],
-      }),
-      text: claim.text,
-      sentence: {
-        blockId: claim.blockId,
-        text: claim.text,
-        ...(claim.occurrence !== undefined && { occurrence: claim.occurrence }),
-      },
-    }));
-    void askBrief(
-      ready.prepared.model,
-      briefClaims,
-      snapshot,
-      signal,
-      answerTemperature(ready.prepared.capabilities.facts.temperature),
-      deckSlides(verification, sentences),
-    )
-      .then((brief) => {
-        if (!brief || signal.aborted) return;
-        content.edit(mindId, (blocks) => {
-          const settings = blocks.doc?.getMap<unknown>(MIND_SETTINGS_FIELD);
-          if (settings) writeBrief(settings, brief);
-        });
-      })
-      .catch((error: unknown) => {
-        console.error("The brief of a verified document couldn't be kept.", error);
-      });
     options.retainEvidence(mindId);
     return { kind: "found", claims: verificationOf(mindId).claims?.length ?? 0 };
   }
@@ -516,7 +406,7 @@ export function createVerify(options: VerifyOptions) {
    * `reach`, only those Documents are its evidence (an outside agent's, #3412).
    */
   async function verifyClaims(
-    input: ReturnType<typeof parseRequest>,
+    input: FileCheckRequest,
     signal: AbortSignal,
     prepare: PrepareModel = options.prepare,
     keep = false,
@@ -763,68 +653,15 @@ export function createVerify(options: VerifyOptions) {
   }
 
   /**
-   * A Word file as a Mind imported from it, refused before anything is added, its original the
-   * Document it verifies; every Block is the document being checked.
+   * A workbook's sheet, or a range of it, as the check's one table (#3278), or every sheet, each
+   * its own table under its name (#3412), every sheet when none is named: each row with a typed-in
+   * number a claim on what it shows, every formula worked out again and the results that differ
+   * kept with the check.
    */
-  async function verifyWordFile(
-    path: string,
-    folderId: string | null,
-    addFile: AddFile,
-    onCreated?: (mindId: string) => void,
-  ): Promise<VerifyDocumentResult> {
-    const refusal = await options.wordRefusal(path);
-    if (refusal) return { ok: false, reason: "word", refusal };
-    const document = await addFile(path, folderId);
-    if (!document) return { ok: false, reason: "word", refusal: "unreadable" };
-    const { name } = options.document(document.id);
-    const made = await options.importWord({ path, folderId, documentId: document.id, name });
-    if (!made.ok) return { ok: false, reason: "word", refusal: made.refusal };
-    try {
-      // Recorded before the rest is written, so an import a quit cut short still verifies.
-      content.edit(made.mind.id, (blocks) => {
-        if (!blocks.doc) return;
-        writeVerification(blocks.doc.getMap(MIND_SETTINGS_FIELD), {
-          documentId: document.id,
-          documentName: name,
-          pages: {},
-          claims: null,
-          comments: false,
-        });
-      });
-      onCreated?.(made.mind.id);
-      if (!(await options.wordWritten(made.mind.id))) {
-        await options.discardWordMind(made.mind.id);
-        return { ok: false, reason: "word", refusal: "unreadable" };
-      }
-      content.edit(made.mind.id, (blocks) => {
-        if (!blocks.doc) return;
-        const ids = blocks.toArray().flatMap((each) => {
-          const id = each instanceof Y.XmlElement ? each.getAttribute(BLOCK_ID_ATTRIBUTE) : null;
-          return typeof id === "string" ? [id] : [];
-        });
-        setTextOrigin(blocks.doc, ids, "checked-document");
-      });
-    } catch (error) {
-      await options.discardWordMind(made.mind.id);
-      throw error;
-    }
-    return { ok: true, mind: made.mind, documentId: document.id };
-  }
-
-  /**
-   * A workbook's sheet, or a range of it, as a Note's one table (#3278), or every sheet, each its
-   * own table under its name (#3412): each row with a typed-in number a claim on what it shows,
-   * every formula worked out again and the results that differ kept with the Mind. Without a sheet
-   * or every sheet, the sheets are listed to choose from, and nothing is made.
-   */
-  async function verifyWorkbookFile(
-    path: string,
-    folderId: string | null,
-    chosen: { sheet: unknown; range: unknown; allSheets: boolean },
-    addFile: AddFile,
-  ): Promise<VerifyDocumentResult> {
-    const document = await addFile(path, folderId);
-    if (!document) return { ok: false, reason: "unreadable" };
+  async function makeWorkbookCheck(
+    document: Document,
+    asked: { sheet: unknown; range: unknown; allSheets: boolean },
+  ): Promise<FileCheckMade> {
     if (!(await textRead(document.id))) {
       const now = options.document(document.id);
       return { ok: false, reason: now.status === "no-text" ? "no-text" : "unreadable" };
@@ -833,14 +670,7 @@ export function createVerify(options: VerifyOptions) {
     const { contentHash, units } = options.readUnits(document.id);
     const model = workbookOf(document.id, contentHash, units);
     if (!model) return { ok: false, reason: "no-text" };
-    if (chosen.sheet === undefined && !chosen.allSheets) {
-      return {
-        ok: false,
-        reason: "choose-sheet",
-        documentId: document.id,
-        sheets: sheetChoices(model),
-      };
-    }
+    const chosen = { ...asked, allSheets: asked.allSheets || asked.sheet === undefined };
     const range =
       !chosen.allSheets && typeof chosen.range === "string" && chosen.range.trim() !== ""
         ? parseRange(chosen.range)
@@ -889,8 +719,8 @@ export function createVerify(options: VerifyOptions) {
       const formulas = await checkFormulas(model, sheet, range);
       checked.push({ sheet, formulas, table: sheetTable(sheet, range, formulas.worked) });
     }
-    const mind = options.createMind(name, folderId);
-    content.edit(mind.id, (blocks) => {
+    const targetId = options.createCheck(document.id, contentHash);
+    content.edit(targetId, (blocks) => {
       const doc = blocks.doc;
       if (!doc) return;
       const pages: Record<string, number> = {};
@@ -999,7 +829,7 @@ export function createVerify(options: VerifyOptions) {
         ...(Object.keys(sheetTexts).length > 0 && { sheets: sheetTexts }),
       });
     });
-    return { ok: true, mind, documentId: document.id };
+    return { ok: true, targetId, documentId: document.id };
   }
 
   /**
@@ -1089,27 +919,11 @@ export function createVerify(options: VerifyOptions) {
     return carried;
   }
 
-  /** The file at `path` made into a Mind to check, by its kind: a Word file, a workbook, or one read as pages. */
-  async function verifyFile(
-    path: string,
-    folderId: string | null,
-    chosen: { sheet: unknown; range: unknown; allSheets: boolean },
-    addFile: AddFile,
-    onCreated?: (mindId: string) => void,
-  ): Promise<VerifyDocumentResult> {
-    if (WORD_FILE.test(path)) return verifyWordFile(path, folderId, addFile, onCreated);
-    if (WORKBOOK_FILE.test(path)) return verifyWorkbookFile(path, folderId, chosen, addFile);
-    return verifyPagesFile(path, folderId, addFile);
-  }
-
-  /** A file read as pages or slides, each block of its Mind recording the page it is on. */
-  async function verifyPagesFile(
-    path: string,
-    folderId: string | null,
-    addFile: AddFile,
-  ): Promise<VerifyDocumentResult> {
-    const document = await addFile(path, folderId);
-    if (!document) return { ok: false, reason: "unreadable" };
+  /**
+   * A file read as pages or slides, each block of its check recording the page it is on. A Word
+   * file is read as the Library reads it, its sections its pages.
+   */
+  async function makePagesCheck(document: Document): Promise<FileCheckMade> {
     if (!(await textRead(document.id))) {
       const now = options.document(document.id);
       if (now.status === "no-text") return { ok: false, reason: "no-text" };
@@ -1117,26 +931,30 @@ export function createVerify(options: VerifyOptions) {
       return { ok: false, reason: locked ? "password-protected" : "unreadable" };
     }
     const text = options.readText(document.id);
-    const { name, kind } = options.document(document.id);
+    const { name, kind, contentHash } = options.document(document.id);
     // A Markdown file keeps its own shape: its headings are headings, not "#" in a paragraph (#2771).
     const markdown = kind === "markdown";
     const slides = markdown ? null : await options.readSlides(document.id);
+    // A Word file keeps its headings, lists and tables, as its import did (#110); it has no pages.
+    const word = markdown || slides ? null : await options.readWordBlocks(document.id);
     const found = markdown
       ? []
       : slides
         ? slideBlocks(slides)
-        : documentBlocks(
-            withAnchors(text.pages, options.readUnits(document.id).units),
-            await options.readTables(document.id),
-            options.readScanned(document.id).pages,
-          );
+        : word
+          ? word.blocks.map((node) => ({ node, pages: [] }))
+          : documentBlocks(
+              withAnchors(text.pages, options.readUnits(document.id).units),
+              await options.readTables(document.id),
+              options.readScanned(document.id).pages,
+            );
     if (markdown) {
       if (!text.pages.some((each) => each.text.trim() !== ""))
         return { ok: false, reason: "no-text" };
     } else if (found.length === 0) return { ok: false, reason: "no-text" };
 
-    const mind = options.createMind(name, folderId);
-    content.edit(mind.id, (blocks) => {
+    const targetId = options.createCheck(document.id, contentHash);
+    content.edit(targetId, (blocks) => {
       const doc = blocks.doc;
       if (!doc) return;
       const nodes = markdown
@@ -1164,7 +982,15 @@ export function createVerify(options: VerifyOptions) {
           if (row instanceof Y.XmlElement) record(row, shown[at]);
         });
       });
-      setTextOrigin(doc, Object.keys(pages), "checked-document");
+      // A Word file's line is its own by where in the file it came from (`isVerifiedBlock`).
+      if (word) for (const element of elements) recordSources(doc, element, word);
+      const ids = word
+        ? elements.flatMap((element) => {
+            const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
+            return typeof id === "string" ? [id] : [];
+          })
+        : Object.keys(pages);
+      setTextOrigin(doc, ids, "checked-document");
       const pictures = slides?.reduce((total, slide) => total + slide.images.length, 0) ?? 0;
       writeVerification(doc.getMap(MIND_SETTINGS_FIELD), {
         documentId: document.id,
@@ -1180,56 +1006,64 @@ export function createVerify(options: VerifyOptions) {
         }),
       });
     });
-    return { ok: true, mind, documentId: document.id };
+    return { ok: true, targetId, documentId: document.id };
   }
 
-  const chosenOf = (input: Record<string, unknown>) => ({
-    sheet: input.sheet,
-    range: input.range,
-    allSheets: input.allSheets === true,
-  });
+  /** A run of the check's document, with the results of an earlier version's carried first. */
+  async function run(
+    request: FileCheckRequest,
+    prepare: PrepareModel,
+    unasked: UnaskedOptions,
+  ): Promise<UnaskedCheck> {
+    const { mindId } = request;
+    // Carried only now that the check runs, which says whether each result still stands.
+    const carried = unasked.carryFrom ? carryChecks(unasked.carryFrom, mindId) : 0;
+    return oneAtATime(request.requestId, mindId, (signal) =>
+      verifyClaims(
+        request,
+        unasked.signal ? AbortSignal.any([signal, unasked.signal]) : signal,
+        prepare,
+        carried > 0 || unasked.keep === true,
+        unasked.reach ?? null,
+      ),
+    );
+  }
 
   return {
-    async verifyDocument(input: unknown): Promise<VerifyDocumentResult> {
-      if (!isRecord(input)) throw new InvalidInputError({ key: "error.verify.request" });
-      const { path } = input;
-      if (typeof path !== "string" || path.trim() === "") {
-        throw new InvalidInputError({ key: "error.verify.noPath" });
-      }
-      const folderId = parseFolderChoice(input.folderId);
-      if (folderId !== null) options.requireFolder(folderId);
-      return verifyFile(path, folderId, chosenOf(input), options.addFile);
-    },
-
     /**
-     * A Document the Library holds already, made into a Mind to check as `verifyDocument` makes a
-     * file (#3412: a file an outside agent handed over, kept in the data folder).
+     * The check document of the Document's version now, its lines written in (#4170): a workbook
+     * a sheet at a time, every other file read as pages.
      */
-    async verifyLibraryDocument(input: {
+    async makeCheck(input: {
       documentId: string;
-      folderId: string | null;
       sheet?: string;
       range?: string;
       allSheets?: boolean;
-      /** Called as soon as a Word check Note is created, before waiting on its full import (#3860). */
-      onCreated?: (mindId: string) => void;
-    }): Promise<VerifyDocumentResult> {
+    }): Promise<FileCheckMade> {
       const document = options.document(input.documentId);
-      if (input.folderId !== null) options.requireFolder(input.folderId);
-      const path = await options.filePath(document.id);
-      return verifyFile(
-        path,
-        input.folderId,
-        chosenOf(input),
-        async () => options.document(document.id),
-        input.onCreated,
-      );
+      if (document.kind !== "xlsx") return makePagesCheck(document);
+      return makeWorkbookCheck(document, {
+        sheet: input.sheet,
+        range: input.range,
+        allSheets: input.allSheets === true,
+      });
     },
 
     /**
-     * Finds a Mind's claims and checks them, as the window's two steps do, with a model used only
-     * when nothing need be asked of the User (#3412): an outside agent started it, and background
-     * work never asks. One verify run at a time, as the window's.
+     * One press (#4170): names the claims of the check's document and checks them, with the model
+     * the window may ask the User about. `cancelCheck(requestId)` stops it; what is done stays.
+     */
+    async checkTarget(
+      request: FileCheckRequest,
+      unasked: UnaskedOptions = NO_OPTIONS,
+    ): Promise<UnaskedCheck> {
+      options.requireMind(request.mindId);
+      return run(request, options.prepare, unasked);
+    },
+
+    /**
+     * The same, with a model used only when nothing need be asked of the User (#3412): an outside
+     * agent started it, and background work never asks.
      */
     async checkUnasked(
       mindId: string,
@@ -1240,40 +1074,8 @@ export function createVerify(options: VerifyOptions) {
       const ready = await options.prepareUnasked(options.defaultModel());
       if (typeof ready === "string") return { kind: "not-asked", reason: ready };
       if (unasked.signal?.aborted) return { kind: "cancelled" };
-      const prepared: PrepareModel = async () => ({ ok: true, prepared: ready });
-      // Carried only now that the check runs, which says whether each result still stands.
-      const carried = unasked.carryFrom ? carryChecks(unasked.carryFrom, mindId) : 0;
-      const stopOf = (signal: AbortSignal) =>
-        unasked.signal ? AbortSignal.any([signal, unasked.signal]) : signal;
-      const found = await oneAtATime(randomUUID(), mindId, (signal) =>
-        findClaims(mindId, null, stopOf(signal), prepared),
-      );
-      if (found.kind !== "found") return found;
-      if (unasked.signal?.aborted) return { kind: "cancelled" };
-      const requestId = randomUUID();
-      return oneAtATime(requestId, mindId, (signal) =>
-        verifyClaims(
-          { requestId, mindId, allDocuments: false, model: null },
-          stopOf(signal),
-          prepared,
-          carried > 0 || unasked.keep === true,
-          unasked.reach ?? null,
-        ),
-      );
-    },
-
-    async findClaims(input: unknown): Promise<FindClaimsResult> {
-      const parsed = parseRequest(input);
-      options.requireMind(parsed.mindId);
-      return oneAtATime(parsed.requestId, parsed.mindId, (signal) =>
-        findClaims(parsed.mindId, parsed.model, signal),
-      );
-    },
-
-    async verifyClaims(input: unknown): Promise<VerifyClaimsResult> {
-      const parsed = parseRequest(input);
-      options.requireMind(parsed.mindId);
-      return oneAtATime(parsed.requestId, parsed.mindId, (signal) => verifyClaims(parsed, signal));
+      const request = { requestId: randomUUID(), mindId, allDocuments: false, model: null };
+      return run(request, async () => ({ ok: true, prepared: ready }), unasked);
     },
   };
 }

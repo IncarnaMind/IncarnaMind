@@ -156,8 +156,6 @@ export interface FilesBridge {
    * if the User cancelled.
    */
   pickWordFile(): Promise<string | null>;
-  /** As `pickWordFile`, for a PDF, a Word file or a deck to verify (see `CoreApi.verifyDocument`). */
-  pickFileToVerify(): Promise<string | null>;
   /**
    * Shows a Linked folder selected in the system's file manager (Finder,
    * Explorer). Rejects for an unknown Linked folder, or one that can't be
@@ -303,7 +301,6 @@ export const FILES_CHANNELS = {
   pickDocumentsOrFolder: "files:pickDocumentsOrFolder",
   pickReferenceFile: "files:pickReferenceFile",
   pickWordFile: "files:pickWordFile",
-  pickFileToVerify: "files:pickFileToVerify",
   showLinkedFolder: "files:showLinkedFolder",
   runsWithoutSandbox: "files:runsWithoutSandbox",
   takeUnexpectedEnd: "files:takeUnexpectedEnd",

@@ -10,6 +10,7 @@ import { claimCheckShown } from "../../src/shared/claimChecks";
 import { buildAgentShim, connectLegacyAgent } from "../helpers/agents";
 import { checkGenerate, checkReply, isCheckRun, sentenceOf } from "../helpers/checks";
 import { sortReply } from "../helpers/claimSentences";
+import { checkFile } from "../helpers/fileChecks";
 import {
   type Handed,
   handOver,
@@ -91,9 +92,9 @@ describe("a batch of lines the sort can't read (#3506)", () => {
 
     const first = structured<Handed>(await handOver(agent, { path, folderId: coast.id }));
     expect(first).toMatchObject({ status: "checked", supported: 1 });
-    const mindId = first.mindId ?? "";
     expect(new Set(calls.filter(isCheckRun).map(sentenceOf))).toEqual(new Set([NORTH]));
     expect(warnings.join("\n")).toMatch(/couldn't be read, twice.*I'm sorry, I can't sort these/);
+    const mindId = first.mindId ?? "";
     const marks = await shown(core, mindId);
     expect(marks.map(([text, check]) => [text, (check as { state: string }).state])).toEqual([
       [NORTH, "supported"],
@@ -102,8 +103,9 @@ describe("a batch of lines the sort can't read (#3506)", () => {
     expect(JSON.stringify(marks[1])).toContain("malformed");
 
     readable = true;
-    const again = await core.verifyClaims({ requestId: crypto.randomUUID(), mindId });
-    expect(again).toMatchObject({ kind: "checked" });
+    const documentId = (await core.handedFileOf(mindId))?.file.documentId ?? "";
+    const { start } = await checkFile(core, documentId);
+    expect(start).toMatchObject({ kind: "app", result: { kind: "checked" } });
     const later = await shown(core, mindId);
     expect(later.map(([text, check]) => [text, (check as { state: string }).state])).toEqual([
       [NORTH, "supported"],

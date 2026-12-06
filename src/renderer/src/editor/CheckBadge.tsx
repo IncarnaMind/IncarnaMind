@@ -13,11 +13,10 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import type * as Y from "yjs";
-import type { Verification } from "../../../shared/verification";
-import { stopBackgroundCheck, useAskedAgent } from "../askedAgent";
-import { askToCheck, useAgentsToAsk, useNoModel, useReadAgentsToAsk } from "../askYourAi";
+import { useAskedAgent } from "../askedAgent";
+import { useNoModel } from "../askYourAi";
 import { useCheckDecision } from "../checkDecision";
-import { setCheckCardOpen, stopCheck, useChecks } from "../checks";
+import { setCheckCardOpen, useChecks } from "../checks";
 import { useTabPlace } from "../components/tabs/tabItems";
 import { buttonStyle } from "../components/ui";
 import { useScrollFade } from "../components/useScrollFade";
@@ -25,8 +24,8 @@ import { useContradictions } from "../contradictions";
 import { correctableCount, correctContradictions } from "../correctionFixes";
 import { useEdits } from "../editWithAi";
 import { fixableClaims, fixSentences } from "../fixSentence";
-import { useHandedFile } from "../handedFiles";
 import { useLanguage, useT } from "../i18n";
+import { pressCheck, stopItemCheck } from "../itemCheck";
 import { frontTabOfMind } from "../layoutSlice";
 import {
   cardClosed,
@@ -35,18 +34,17 @@ import {
   useMindCheck,
   useMindCheckRun,
 } from "../mindCheck";
-import { differsOf, noteStateOf } from "../noteState";
+import { noteStateOf } from "../noteState";
 import { useAppStore } from "../store";
 import { useCheckUnread } from "../unreadFiles";
 import { useGroupsMerged } from "../useWindowWidth";
-import { checkClaims, findClaims, stopVerify } from "../verify";
 import { useWatchAddedDocuments } from "./AddedDocumentsLine";
 import { AskAgentAllButton, useAskAll } from "./AskAgentAll";
 import { CheckButton } from "./CheckButton";
 import { CheckFasterLine } from "./CheckFasterLine";
 import { ContradictionAsk, ContradictionLine } from "./ContradictionLine";
 import { useCheckThisMindPlan } from "./changedSentences";
-import { type CheckButtonView, checkButtonOf, verifyButtonOf } from "./checkButtonState";
+import { type CheckButtonView, checkButtonOf } from "./checkButtonState";
 import {
   CARD_MARGIN,
   firstHeightOf,
@@ -63,9 +61,6 @@ import { HealthCard, useHealth } from "./NoteHealth";
 import { Popover } from "./Popover";
 import { pendingIn } from "./proposalReview";
 import { useEveryCheckResult } from "./useEveryCheckResult";
-import { useVerificationBrief } from "./VerifyBrief";
-import { useVerifyState, VerifyAsk, VerifyCard, verifyDone } from "./VerifyLine";
-import { shownPhase } from "./verifyPhase";
 
 /**
  * Whether a run ended since the User last typed: on while `busy`, and from the render it ends in
@@ -100,17 +95,8 @@ function useJustChecked(editor: Editor, busy: boolean): boolean {
  * opens from ⌘K, and by itself for a question before a paid run or a problem with a check the
  * User started.
  */
-export function CheckBadge(props: {
-  editor: Editor;
-  doc: Y.Doc;
-  mindId: string;
-  verification: Verification | null;
-}) {
-  return props.verification ? (
-    <VerifyBadge {...props} verification={props.verification} />
-  ) : (
-    <MindBadge {...props} />
-  );
+export function CheckBadge(props: { editor: Editor; doc: Y.Doc; mindId: string }) {
+  return <MindBadge {...props} />;
 }
 
 /** The Note's health as Home counts it, with the sentences its last check left out. */
@@ -232,14 +218,8 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
       // A problem lands in a card that opened with less, as a Check pressed with it open leaves
       // one: the card takes its height again then, so the line is not left below its fold (#3533).
       holdKey={problem ? "problem" : asked ? "asked" : "plain"}
-      onCheck={() => void startCheckAsking(mindId)}
-      onStop={
-        running
-          ? () => stopCheck(mindId)
-          : backgroundRun
-            ? () => void stopBackgroundCheck(mindId)
-            : null
-      }
+      onCheck={() => void pressCheck({ kind: "note", mindId })}
+      onStop={running || backgroundRun ? () => void stopItemCheck({ kind: "note", mindId }) : null}
       actions={
         <CheckActions
           editor={editor}
@@ -268,7 +248,7 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
           health.supported > 0 ||
           health.ownViews.length > 0 ||
           health.notYetCited.length > 0) && (
-          <EveryResultSwitch doc={doc} testId="checks-every-result" />
+          <EveryResultSwitch source={doc} testId="checks-every-result" />
         )}
     </BadgeFrame>
   );
@@ -419,176 +399,6 @@ function CardFoot({ children }: { children: ReactNode }) {
         {children}
       </div>
     </>
-  );
-}
-
-function VerifyBadge({
-  editor,
-  doc,
-  mindId,
-  verification,
-}: {
-  editor: Editor;
-  doc: Y.Doc;
-  mindId: string;
-  verification: Verification;
-}) {
-  const t = useT();
-  const language = useLanguage();
-  const place = useCardPlace(mindId);
-  const state = useVerifyState(editor, doc, mindId, verification);
-  const noModel = useNoModel();
-  const asked = useAskedAgent({ kind: "check", mindId });
-  const backgroundRun = asked?.asked.background === true && asked.asked.state === "working";
-  const { health, counted } = useMindHealth(editor, doc, state.running !== null || asked !== null);
-  const unread = useCheckUnread(editor, doc);
-  const narrowUnread = useCheckUnread(editor, doc, { narrowerThanAll: true });
-  useReadAgentsToAsk(mindId);
-  const agents = useAgentsToAsk(mindId);
-  const kept = useVerificationBrief(doc);
-  // The brief lands once the claims are found, in a card that opened with less: it takes its height again then.
-  const holdKey =
-    kept && kept.sortedText === verification.sortedText ? "brief" : asked ? "asked" : "plain";
-  const { marked, checking } = state.marks;
-  const phase = shownPhase(state.running, marked);
-  const justChecked = useJustChecked(editor, state.running !== null || backgroundRun);
-  // No claims found yet, with no model to find them: the sentences the User's own AI would check.
-  const unfound = state.claims === null && marked === 0 ? health.toCheck.length : 0;
-  const toCheck = state.asking ? state.total : unfound;
-  // A file an agent handed over is fixed by that agent: everything its check flagged, in one request.
-  const handed = useHandedFile(mindId, doc) !== null;
-  const askAll = useAskAll(editor, mindId, false);
-  // No claims to check, or none found yet: the card says why, so the page isn't silently bare.
-  const nothing =
-    state.running === null &&
-    !state.asking &&
-    marked === 0 &&
-    state.opinions.length === 0 &&
-    toCheck === 0;
-  const format = (value: number) => new Intl.NumberFormat(language).format(value);
-  const progress = t("badge.checking", {
-    done: format(marked - checking),
-    total: format(marked),
-  });
-  const waiting = state.asking || state.finding || state.problem || nothing;
-  const view = verifyButtonOf(
-    {
-      running:
-        phase === "finding"
-          ? { words: t("verify.finding"), done: 0, total: 0 }
-          : phase === "checking"
-            ? { words: progress, done: marked - checking, total: marked }
-            : backgroundRun && asked
-              ? { words: asked.words, done: 0, total: 0, ...asked.asked.progress }
-              : null,
-      asked:
-        asked && !backgroundRun
-          ? { short: asked.short, words: asked.words, failed: asked.asked.state === "failed" }
-          : null,
-      waiting,
-      justChecked,
-      toCheck,
-      marked,
-      state: noteStateOf(health, unread.length, narrowUnread.length, differsOf(verification)),
-    },
-    t,
-    language,
-  );
-  // One press checks, as the card's question does, unless the card asks it with a price; claims
-  // not found yet are found first with a model, or checked by the User's own AI without one.
-  const check = () => {
-    if (state.asking) {
-      if (state.estimate === null) void checkClaims(mindId, doc);
-      else setCheckCardOpen(place, true);
-    } else if (!noModel) void findClaims(mindId, doc);
-    else if (agents.length > 0) void askToCheck(mindId);
-    else setCheckCardOpen(place, true);
-  };
-  return (
-    <BadgeFrame
-      mindId={mindId}
-      view={view}
-      counted={counted}
-      ask={waiting}
-      holdKey={holdKey}
-      onCheck={check}
-      onStop={
-        state.running !== null
-          ? () => stopVerify(mindId)
-          : backgroundRun
-            ? () => void stopBackgroundCheck(mindId)
-            : null
-      }
-      actions={
-        state.asking &&
-        holdKey === "brief" &&
-        state.outcome?.kind !== "no-documents" &&
-        state.outcome?.kind !== "nothing" ? (
-          <CardFoot>
-            <VerifyAsk
-              mindId={mindId}
-              doc={doc}
-              total={state.total}
-              estimate={state.estimate}
-              onNotNow={() => setCheckCardOpen(place, false)}
-            />
-          </CardFoot>
-        ) : (
-          handed &&
-          askAll && (
-            <CardFoot>
-              <div className="check-card-actions">
-                <AskAgentAllButton
-                  editor={editor}
-                  mindId={mindId}
-                  ask={askAll}
-                  primary
-                  disabled={state.running !== null || backgroundRun}
-                  onAsked={() => setCheckCardOpen(place, false)}
-                />
-              </div>
-            </CardFoot>
-          )
-        )
-      }
-      foot={
-        backgroundRun ? (
-          <div data-testid="card-foot-progress" className="check-card-progress">
-            <button
-              type="button"
-              data-testid="checks-asked-stop"
-              className="check-card-stop"
-              onClick={() => void stopBackgroundCheck(mindId)}
-            >
-              {t("checks.stop")}
-            </button>
-          </div>
-        ) : (
-          verifyDone(state) &&
-          !asked &&
-          (!noModel || agents.length > 0) && (
-            <button
-              type="button"
-              data-testid="verify-again"
-              className={buttonStyle("ghost", "sm")}
-              onClick={() => void (noModel ? askToCheck(mindId) : checkClaims(mindId, doc))}
-            >
-              {t("claim.checkAgain")}
-            </button>
-          )
-        )
-      }
-    >
-      <VerifyCard
-        editor={editor}
-        doc={doc}
-        mindId={mindId}
-        verification={verification}
-        state={state}
-        toCheck={health.toCheck.length}
-        onNotNow={() => setCheckCardOpen(place, false)}
-      />
-    </BadgeFrame>
   );
 }
 

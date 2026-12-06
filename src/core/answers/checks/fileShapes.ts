@@ -1,0 +1,68 @@
+/**
+ * The shape of a checked file beyond its text, read again from the file: a PDF's tables (#1368), a
+ * deck's slides (#3275) and a Word file's headings, lists and tables (#110, #4170). Its text, as read for the Library, still
+ * makes the check when the file can't be read again: only the shape is lost.
+ */
+import { readFile } from "node:fs/promises";
+import type { Logger } from "../../adapters";
+import type { Document } from "../../api";
+import { type PagePart, pdfTablePages } from "../../documents/extract";
+import { readWordStructure, type WordStructure } from "../../documents/formats/docxImport";
+import { openWordPackage, reviewOf } from "../../documents/formats/docxPackage";
+import { extractPptx, type SlideOutline } from "../../documents/formats/pptx";
+
+export interface FileShapesOptions {
+  document(documentId: string): Pick<Document, "kind">;
+  filePath(documentId: string): Promise<string>;
+  /** The password a locked PDF opens with; undefined for one that has none. */
+  pdfPassword(documentId: string): Promise<string | undefined>;
+  log: Logger;
+}
+
+export function createFileShapes({ document, filePath, pdfPassword, log }: FileShapesOptions) {
+  const readAgain = async <T>(
+    documentId: string,
+    event: string,
+    read: (bytes: Uint8Array) => Promise<T>,
+  ): Promise<T | null> => {
+    try {
+      return await read(await readFile(await filePath(documentId)));
+    } catch (error) {
+      log.warn(event, {
+        documentId,
+        message: error instanceof Error ? error.message : String(error),
+      });
+      return null;
+    }
+  };
+
+  return {
+    /** A PDF's tables by page; none for another kind of file, or when it can't be read again. */
+    readTables: async (documentId: string): Promise<ReadonlyMap<number, PagePart[]>> =>
+      (document(documentId).kind === "pdf"
+        ? await readAgain(documentId, "verify.tables_unread", async (bytes) =>
+            pdfTablePages(bytes, await pdfPassword(documentId)),
+          )
+        : null) ?? new Map(),
+    /** A deck's slides; null for another kind of file, or when it can't be read again. */
+    readSlides: async (documentId: string): Promise<SlideOutline[] | null> =>
+      document(documentId).kind === "pptx"
+        ? readAgain(
+            documentId,
+            "verify.slides_unread",
+            async (bytes) => (await extractPptx(bytes)).slides,
+          )
+        : null,
+    /**
+     * A Word file's Blocks and where each came from, as Word import reads them; null for another
+     * kind of file, or when it can't be read again.
+     */
+    readWordBlocks: async (documentId: string): Promise<WordStructure | null> =>
+      document(documentId).kind === "docx"
+        ? readAgain(documentId, "verify.word_unread", async (bytes) => {
+            const pkg = await openWordPackage(bytes);
+            return readWordStructure(pkg, await reviewOf(pkg));
+          })
+        : null,
+  };
+}

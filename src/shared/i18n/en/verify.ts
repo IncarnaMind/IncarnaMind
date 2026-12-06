@@ -1,12 +1,6 @@
 export const messages = {
   "verify.ask.all": "Check it against your Documents?",
   "verify.ask.folder": "Check it against this Folder’s Documents?",
-  "verify.brief.concludes": "What it concludes",
-  "verify.brief.figures": "The figures it rests on",
-  "verify.brief.filling": "Filling in as the checks finish…",
-  "verify.brief.more": "and {count} more",
-  "verify.brief.noSource": "No source in your Documents",
-  "verify.brief.none": "None found",
   "verify.card.title": "Verifying this document",
   "verify.check": "Check {count} claims",
   "verify.check.one": "Check 1 claim",
@@ -64,9 +58,9 @@ export const messages = {
   "verify.refused.password-protected": "That file needs a password, so it couldn’t be read.",
   "verify.refused.range": "The workbook has no such sheet or range. Write a range like B2:M40.",
   "verify.refused.tooMany":
-    "That has {typed} typed-in numbers, and a check takes up to {most}. Choose a smaller range.",
+    "That workbook has {typed} typed-in numbers; a check takes up to {most}. Check a smaller workbook.",
   "verify.refused.tooManyItems":
-    "That has {typed} items to check, and a check takes up to {most}. Choose a smaller range.",
+    "That workbook has {typed} items to check; a check takes up to {most}. Check a smaller workbook.",
   "verify.refused.unreadable": "Couldn’t read that file.",
   "verify.refused.workbook":
     "Couldn’t read that workbook. It may be damaged or protected with a password.",

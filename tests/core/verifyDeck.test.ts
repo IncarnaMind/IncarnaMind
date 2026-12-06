@@ -1,10 +1,10 @@
 /**
- * Verify a deck (#3275): a .pptx someone else wrote is checked like a PDF, slide by slide, each
+ * Check a deck (#3275): a .pptx someone else wrote is checked like a PDF, slide by slide, each
  * slide its page, with its tables as tables and its speaker notes checked too.
  */
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test } from "vitest";
-import type { VerifyClaimsInput } from "../../src/core";
+import type { Core } from "../../src/core";
 import { FIND_CLAIMS_INSTRUCTIONS } from "../../src/core/answers/checks/claims";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { claimCheckShown } from "../../src/shared/claimChecks";
@@ -20,7 +20,7 @@ import {
 } from "../helpers/checks";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
-import { connectToMind } from "../helpers/mindClient";
+import { appResult, checkFile } from "../helpers/fileChecks";
 import { readMind } from "../helpers/minds";
 import {
   type GenerateCall,
@@ -107,23 +107,25 @@ async function setUp(calls: ModelCall[] = []) {
   return { core, sources };
 }
 
-const request = (mindId: string): VerifyClaimsInput => ({
-  requestId: crypto.randomUUID(),
-  mindId,
-});
+/** Adds the deck to the Library and presses Check on it: its claims found and checked at once. */
+async function checkedDeck(core: Core, path: string) {
+  const [deck] = await addAndProcess(core, [path]);
+  if (!deck) throw new Error(`${path} wasn't added.`);
+  const { start, client } = await checkFile(core, deck.id);
+  if (!client) throw new Error(`The deck wasn't checked: ${JSON.stringify(start)}`);
+  await client.settled();
+  return { result: appResult(start), client };
+}
 
-describe("Verify a deck", () => {
+describe("Check a deck", () => {
   // protects=a deck someone sends is checked like a PDF, each slide its page, its table a table with a claim a row, its notes checked, a slide of nothing skipped (#3275); fails_when=a slide's title, table or notes run together into one paragraph, a row isn't a claim, or a claim loses its slide
-  test("its slides become a Mind, a title a heading, a table a table, the notes after; each claim is checked and keeps its slide", async () => {
+  test("its slides become the check's lines, a title a heading, a table a table, the notes after; each claim is checked and keeps its slide", async () => {
     const calls: ModelCall[] = [];
     const { core, sources } = await setUp(calls);
     const path = await writeSourceFile(sources, "Harbour review.pptx", DECK);
 
-    const result = await core.verifyDocument({ path });
-    if (!result.ok) throw new Error(`The deck wasn't verified: ${result.reason}`);
-    expect(result.mind.title).toBe("Checking: Harbour review");
-    const client = await connectToMind(core, result.mind.id);
-    await client.settled();
+    const { result, client } = await checkedDeck(core, path);
+    expect(result).toMatchObject({ kind: "checked", claims: 5, checked: 5 });
 
     const blocks: JSONContent[] = readMind(client).toJSON().content ?? [];
     expect(blocks.map((block) => [block.type, block.content?.[0]?.text])).toEqual([
@@ -161,8 +163,6 @@ describe("Verify a deck", () => {
     // Someone else wrote it: a Run that reads it is third-party (#78).
     expect(textOriginOf(client.doc, String(blocks[2]?.attrs?.id))).toBe("checked-document");
 
-    expect(await core.findClaims(request(result.mind.id))).toEqual({ kind: "found", claims: 5 });
-    await client.settled();
     expect(
       verificationOf(client.doc)?.claims?.map((claim) => [claim.text, pages[claim.blockId]]),
     ).toEqual([
@@ -173,12 +173,6 @@ describe("Verify a deck", () => {
       ["South quay", 4],
     ]);
 
-    expect(await core.verifyClaims(request(result.mind.id))).toMatchObject({
-      kind: "checked",
-      claims: 5,
-      checked: 5,
-    });
-    await client.settled();
     const versions = new Map(
       (await core.listDocuments()).map((each) => [each.id, each.contentHash]),
     );
@@ -206,31 +200,6 @@ describe("Verify a deck", () => {
     );
   });
 
-  // protects=a deck's line is judged with its slide whichever check asks: the file's check and Check this Note send the model the same request for it (#3455 review); fails_when=Check this Note judges a deck's line with the Note's lines above it in place of its slide
-  test("a deck's line is sent the same, with its slide, by the file's check and by Check this Note", async () => {
-    const calls: ModelCall[] = [];
-    const { core, sources } = await setUp(calls);
-    const result = await core.verifyDocument({
-      path: await writeSourceFile(sources, "Harbour review.pptx", DECK),
-    });
-    if (!result.ok) throw new Error(`The deck wasn't verified: ${result.reason}`);
-    const mindId = result.mind.id;
-    await core.findClaims(request(mindId));
-    await core.verifyClaims(request(mindId));
-    const sent = (from: number) => {
-      const call = calls
-        .slice(from)
-        .find((each) => isCheckRun(each) && sentenceOf(each) === SPRING);
-      return call && { system: call.system, prompt: call.prompt };
-    };
-    const byFile = sent(0);
-    expect(byFile?.prompt).toContain("The slide it is a line of");
-    const before = calls.length;
-
-    await core.checkMind({ requestId: crypto.randomUUID(), mindId, mode: "all" });
-    expect(sent(before)).toEqual(byFile);
-  });
-
   // protects=every row of a deck's table reaches the check: a table of words alone has no heading row, and a one-column table is a list; fails_when=the first row of a table with no figures is made a heading, so its sentence is never checked
   test("a table of words alone has no heading row, and a table of one column is plain lines: every row is a claim", async () => {
     const { core, sources } = await setUp();
@@ -244,12 +213,11 @@ describe("Verify a deck", () => {
       },
       { title: "Tides", table: [[SPRING], [PENGUINS]] },
     ]);
-    const result = await core.verifyDocument({
-      path: await writeSourceFile(sources, "Notes.pptx", deck),
-    });
-    if (!result.ok) throw new Error(`The deck wasn't verified: ${result.reason}`);
-    const client = await connectToMind(core, result.mind.id);
-    await client.settled();
+    const { result, client } = await checkedDeck(
+      core,
+      await writeSourceFile(sources, "Notes.pptx", deck),
+    );
+    expect(result).toMatchObject({ kind: "checked", claims: 4 });
 
     const blocks: JSONContent[] = readMind(client).toJSON().content ?? [];
     expect(blocks.map((block) => block.type)).toEqual([
@@ -266,8 +234,6 @@ describe("Verify a deck", () => {
       ["tableCell", "tableCell"],
     ]);
 
-    expect(await core.findClaims(request(result.mind.id))).toEqual({ kind: "found", claims: 4 });
-    await client.settled();
     const pages = verificationOf(client.doc)?.pages ?? {};
     expect(
       verificationOf(client.doc)?.claims?.map((claim) => [claim.text, pages[claim.blockId]]),
@@ -293,12 +259,11 @@ describe("Verify a deck", () => {
         ],
       },
     ]);
-    const result = await core.verifyDocument({
-      path: await writeSourceFile(sources, "Key facts.pptx", deck),
-    });
-    if (!result.ok) throw new Error(`The deck wasn't verified: ${result.reason}`);
-    const client = await connectToMind(core, result.mind.id);
-    await client.settled();
+    const { result, client } = await checkedDeck(
+      core,
+      await writeSourceFile(sources, "Key facts.pptx", deck),
+    );
+    expect(result).toMatchObject({ kind: "checked", claims: 3 });
 
     const blocks: JSONContent[] = readMind(client).toJSON().content ?? [];
     expect(
@@ -309,34 +274,37 @@ describe("Verify a deck", () => {
       ["tableCell", "tableCell"],
     ]);
 
-    expect(await core.findClaims(request(result.mind.id))).toEqual({ kind: "found", claims: 3 });
-    await client.settled();
     expect(verificationOf(client.doc)?.claims?.map((claim) => claim.text)).toEqual([
       "Year founded",
       "Head office",
       "Staff on payroll",
     ]);
-    await core.verifyClaims(request(result.mind.id));
     expect(new Set(calls.filter(isCheckRun).map(sentenceOf))).toEqual(new Set(KEY_FACT_ROWS));
   });
 
-  // protects=a deck that can't be checked says why in plain words and leaves no Mind (#3275); fails_when=a deck of nothing but pictures, a broken one or one saved with a password makes an empty Mind or a wrong reason
-  test("a deck with no text, a broken one and one that needs a password make no Mind and say why", async () => {
+  // protects=a deck that can't be checked says why in plain words and leaves no check (#3275); fails_when=a deck of nothing but pictures, a broken one or one saved with a password makes an empty check or a wrong reason
+  test("a deck with no text, a broken one and one that needs a password make no check and say why", async () => {
     const { core, sources } = await setUp();
-    const empty = await writeSourceFile(sources, "Empty.pptx", plainDeck([{}, {}]));
-    const broken = await writeSourceFile(sources, "Broken.pptx", "This is no deck.");
-    const locked = await writeSourceFile(sources, "Locked.pptx", encryptedOfficeFile());
-
-    expect(await core.verifyDocument({ path: empty })).toEqual({ ok: false, reason: "no-text" });
-    expect(await core.verifyDocument({ path: broken })).toEqual({
-      ok: false,
-      reason: "unreadable",
+    const [empty, broken, locked] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Empty.pptx", plainDeck([{}, {}])),
+      await writeSourceFile(sources, "Broken.pptx", "This is no deck."),
+      await writeSourceFile(sources, "Locked.pptx", encryptedOfficeFile()),
+    ]);
+    const refused = async (documentId: string | undefined) =>
+      (await checkFile(core, documentId ?? "")).start;
+    expect(await refused(empty?.id)).toEqual({
+      kind: "refused",
+      made: { ok: false, reason: "no-text" },
     });
-    expect(await core.verifyDocument({ path: locked })).toEqual({
-      ok: false,
-      reason: "password-protected",
+    expect(await refused(broken?.id)).toEqual({
+      kind: "refused",
+      made: { ok: false, reason: "unreadable" },
     });
-    expect((await core.listMinds()).map((mind) => mind.title)).toEqual([]);
+    expect(await refused(locked?.id)).toEqual({
+      kind: "refused",
+      made: { ok: false, reason: "password-protected" },
+    });
+    expect(await core.listMinds()).toEqual([]);
   });
 
   // protects=a slide's title is read like any other line and the model decides whether it states a claim, and a picture the check can't read is said so (#3412); fails_when=a title is skipped as a heading, so a figure stated only there is never checked, or a deck's pictures go unmentioned
@@ -372,20 +340,12 @@ describe("Verify a deck", () => {
     });
     const path = await writeSourceFile(sources, "Quays.pptx", deck);
 
-    const result = await core.verifyDocument({ path });
-    if (!result.ok) throw new Error(`The deck wasn't verified: ${result.reason}`);
-    const client = await connectToMind(core, result.mind.id);
-    await client.settled();
+    const { result, client } = await checkedDeck(core, path);
+    expect(result).toMatchObject({ kind: "checked", claims: 1, checked: 1 });
     const blocks: JSONContent[] = readMind(client).toJSON().content ?? [];
     expect(blocks.map((block) => block.type)).toEqual(["heading"]);
     expect(verificationOf(client.doc)?.pictures).toBe(1);
 
-    expect(await core.findClaims(request(result.mind.id))).toEqual({ kind: "found", claims: 1 });
-    expect(await core.verifyClaims(request(result.mind.id))).toMatchObject({
-      kind: "checked",
-      checked: 1,
-    });
-    await client.settled();
     const versions = new Map(
       (await core.listDocuments()).map((each) => [each.id, each.contentHash]),
     );
@@ -433,12 +393,8 @@ describe("Verify a deck", () => {
       plainDeck([{ title: "Costs" }, { lines: [`${CAPTION} ${TOTAL}`] }]),
     );
 
-    const result = await core.verifyDocument({ path });
-    if (!result.ok) throw new Error(`The deck wasn't verified: ${result.reason}`);
-    const client = await connectToMind(core, result.mind.id);
-    expect(await core.findClaims(request(result.mind.id))).toEqual({ kind: "found", claims: 1 });
-    await core.verifyClaims(request(result.mind.id));
-    await client.settled();
+    const { result, client } = await checkedDeck(core, path);
+    expect(result).toMatchObject({ kind: "checked", claims: 1 });
     expect(
       claimSpans(readMind(client), null).map((span) => [span.sentence.text, span.check.state]),
     ).toEqual([[TOTAL, "contradicted"]]);
@@ -524,10 +480,7 @@ describe("Verify a deck", () => {
     });
     const path = await writeSourceFile(sources, "Glance.pptx", deck);
 
-    const result = await core.verifyDocument({ path });
-    if (!result.ok) throw new Error(`The deck wasn't verified: ${result.reason}`);
-    const client = await connectToMind(core, result.mind.id);
-    await client.settled();
+    const { client } = await checkedDeck(core, path);
     const heading =
       "Slide 1, as the file holds it: each box in the file's order, with where it sits as a share of the slide.";
     // Kept without its number, which the models are shown above it: a slide put in before it moves
@@ -540,7 +493,6 @@ describe("Verify a deck", () => {
     ].join("\n");
     expect(verificationOf(client.doc)?.slides).toEqual({ "1": slide });
 
-    await core.findClaims(request(result.mind.id));
     expect(sortSystems[0]).toBe(FIND_CLAIMS_INSTRUCTIONS);
     expect(sortSystems[0]).not.toContain("A row of a workbook's sheet");
     const sorted = JSON.parse(sorts[0] ?? "{}") as {
@@ -550,7 +502,6 @@ describe("Verify a deck", () => {
     expect(sorted.slides).toEqual({ "1": `${heading}\n${slide}` });
     expect(sorted.sentences?.find((each) => each.text === NUMBER)?.slide).toBe(1);
 
-    await core.verifyClaims(request(result.mind.id));
     const checked = calls.filter(isCheckRun).find((call) => sentenceOf(call) === NUMBER);
     const asked = JSON.stringify(checked?.options.prompt ?? "");
     expect(asked).toContain("The slide it is a line of");

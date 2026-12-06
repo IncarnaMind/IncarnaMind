@@ -1,0 +1,232 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import { WorkbookBuilder } from "../tests/helpers/financeWorkbooks";
+import { buildPdf } from "../tests/helpers/pdf";
+import { plainDeck } from "../tests/helpers/pptx";
+import { paragraph, wordFile } from "../tests/helpers/word";
+import {
+  addDocuments,
+  createDataFolder,
+  dismissChatSetup,
+  launchApp,
+  motionSettled,
+  pointAndClick,
+  removeDataFolder,
+  setLanguage,
+  setWindowSize,
+  useLocalChatModel,
+} from "./app";
+
+/*
+ * A file's Check (#4170): the button at the right of the file's tab checks it in one press, and the
+ * check is kept with the file's version, not in a Note. A PDF's and a Word file's results are marks
+ * beside their text; a deck's and a workbook's are a list in the card, whose rows go to the slide or
+ * the cell. The scripted model (src/main/fakeChat/) finds a claim supported when it shares three
+ * words with a line of a Document, contradicted when it also has a number the line doesn't,
+ * unsupported otherwise. Set INCARNAMIND_SCREENSHOTS to a folder to also save screenshots.
+ */
+
+const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
+const screenshot = async (window: Page, name: string) => {
+  if (!SCREENSHOTS) return;
+  await motionSettled(window);
+  await window.screenshot({ path: join(SCREENSHOTS, `${name}.png`) });
+};
+
+const TIDES = buildPdf([
+  { lines: ["Spring and neap tides", "Spring tides happen at new moon and at full moon."] },
+  { lines: ["Harbour times", "Harbours publish the times of high water every 12 months."] },
+]);
+
+const SUPPORTED = "Spring tides happen at new and full moon.";
+const CONTRADICTED = "Harbours publish the times of high water every 6 months.";
+const UNSUPPORTED = "Penguins nest on the harbour cliffs.";
+
+/** The report someone else wrote: a title and three claims over two pages. */
+const REPORT = buildPdf([
+  { lines: ["Harbour report", SUPPORTED, CONTRADICTED] },
+  { lines: [UNSUPPORTED] },
+]);
+
+const WORD_REPORT = wordFile({
+  body: [
+    paragraph("Harbour report", { style: "Heading1" }),
+    paragraph(SUPPORTED),
+    paragraph(CONTRADICTED),
+    paragraph(UNSUPPORTED),
+  ].join(""),
+});
+
+/** A title slide, two claims as bullets, and one in a slide's speaker notes. */
+const DECK = plainDeck([
+  { title: "Harbour review" },
+  { title: "Tides", lines: [SUPPORTED, UNSUPPORTED] },
+  { title: "Moorings", lines: ["The north quay has berths."], notes: [CONTRADICTED] },
+]);
+
+const FINANCE = [
+  "# Finance notes",
+  "",
+  "Rent for 2026 is 14000 and for 2027 14000.",
+  "",
+  "Office insurance for 2026 is 2200 and for 2027 2500.",
+  "",
+].join("\n");
+
+/** Typed-in numbers and a total row of formulas, the 2027 total saved wrong. */
+function budget(): Buffer {
+  const book = new WorkbookBuilder();
+  book
+    .sheet("Plan")
+    .text("A1", "Item")
+    .text("B1", "2026")
+    .text("C1", "2027")
+    .text("A2", "Rent")
+    .number("B2", 14000)
+    .number("C2", 14000)
+    .text("A3", "Office insurance")
+    .number("B3", 2200)
+    .number("C3", 2300)
+    .text("A4", "Total")
+    .formula("B4", "SUM(B2:B3)", 16200)
+    .formula("C4", "SUM(C2:C3)", 16800);
+  return book.xlsx();
+}
+
+let dataDir: string;
+let sources: string;
+test.beforeEach(async () => {
+  dataDir = await createDataFolder();
+  sources = await createDataFolder();
+});
+test.afterEach(async () => {
+  await removeDataFolder(dataDir);
+  await removeDataFolder(sources);
+});
+
+/** Launches with the scripted model, and adds the files. */
+async function launch(files: Record<string, Uint8Array | string>, language: "en" | "zh-CN") {
+  for (const [name, bytes] of Object.entries(files)) await writeFile(join(sources, name), bytes);
+  const running = await launchApp(dataDir, { fakeChat: true });
+  await dismissChatSetup(running.window);
+  await setWindowSize(running.app, running.window, 1440, 900);
+  await setLanguage(running.window, language);
+  await addDocuments(
+    running.window,
+    Object.keys(files).map((name) => join(sources, name)),
+  );
+  return running;
+}
+
+/** Opens the Document named so from the sidebar, and returns its Check button. */
+async function openFile(window: Page, name: string): Promise<Locator> {
+  await pointAndClick(
+    window,
+    window.getByTestId("document-list-item").filter({ hasText: name }).first(),
+  );
+  const check = window.getByTestId("file-check").getByTestId("note-check");
+  await expect(check).toBeVisible();
+  return check;
+}
+
+/** Presses the file's Check: once it ends with something needing a look, its card opens by itself. */
+async function checkFile(window: Page, check: Locator): Promise<Locator> {
+  await expect(check).toHaveAttribute("data-state", "check");
+  await pointAndClick(window, check);
+  await expect(check).toHaveAttribute("data-state", "look", { timeout: 30_000 });
+  const card = window.getByTestId("file-check-card");
+  await expect(card).toBeVisible();
+  return card;
+}
+
+for (const language of ["en", "zh-CN"] as const) {
+  test(`a PDF (${language}): one press checks it, the marks stand beside its sentences, and the card counts them`, async () => {
+    const { app, window } = await launch(
+      { "Tides.pdf": TIDES, "Harbour report.pdf": REPORT },
+      language,
+    );
+    await useLocalChatModel(window);
+    try {
+      const check = await openFile(window, "Harbour report");
+      const card = await checkFile(window, check);
+      await expect(card.getByTestId("file-health-look")).toBeVisible();
+      const marks = window.getByTestId("file-check-marks").getByTestId("claim-mark");
+      await expect(marks).toHaveCount(3);
+      await expect(marks.and(window.locator('[data-check="contradicted"]'))).toHaveCount(1);
+      // No Note was made for it: the check is kept with the file.
+      await expect(window.getByTestId("mind-tab")).toHaveCount(0);
+      await screenshot(window, `4170-pdf-card-${language}`);
+
+      // A mark opens the sentence's card, read only.
+      await window.keyboard.press("Escape");
+      await pointAndClick(window, marks.and(window.locator('[data-check="contradicted"]')));
+      const claimCard = window.getByTestId("claim-card");
+      await expect(claimCard).toBeVisible();
+      await expect(claimCard.getByTestId("claim-keep")).toHaveCount(0);
+      await screenshot(window, `4170-pdf-mark-${language}`);
+    } finally {
+      await app.close();
+    }
+  });
+
+  test(`a Word file (${language}): its marks stand beside its paragraphs`, async () => {
+    const { app, window } = await launch(
+      { "Tides.pdf": TIDES, "Harbour report.docx": WORD_REPORT },
+      language,
+    );
+    await useLocalChatModel(window);
+    try {
+      const check = await openFile(window, "Harbour report");
+      const card = await checkFile(window, check);
+      await expect(card.getByTestId("file-health-look")).toBeVisible();
+      const marks = window.getByTestId("file-check-marks").getByTestId("claim-mark");
+      await expect(marks).toHaveCount(3);
+      await screenshot(window, `4170-word-card-${language}`);
+    } finally {
+      await app.close();
+    }
+  });
+
+  test(`a deck (${language}): the card lists what needs a look, and a row turns the deck to its slide`, async () => {
+    const { app, window } = await launch(
+      { "Tides.pdf": TIDES, "Harbour review.pptx": DECK },
+      language,
+    );
+    await useLocalChatModel(window);
+    try {
+      const check = await openFile(window, "Harbour review");
+      const card = await checkFile(window, check);
+      const rows = card.getByTestId("file-check-list").getByTestId("file-check-item");
+      await expect(rows.first()).toBeVisible();
+      const contradicted = rows.and(window.locator('[data-state="contradicted"]'));
+      await expect(contradicted).toHaveCount(1);
+      await screenshot(window, `4170-deck-card-${language}`);
+      await pointAndClick(window, contradicted);
+      await expect(window.locator('[data-testid="viewer-slide"][data-slide="3"]')).toBeInViewport();
+    } finally {
+      await app.close();
+    }
+  });
+}
+
+test("a workbook: its formulas are worked out again, and its typed-in numbers checked", async () => {
+  const { app, window } = await launch(
+    { "Finance notes.md": FINANCE, "Budget.xlsx": budget() },
+    "en",
+  );
+  await useLocalChatModel(window);
+  try {
+    const check = await openFile(window, "Budget");
+    const card = await checkFile(window, check);
+    const differs = card.getByTestId("file-check-formula");
+    await expect(differs).toHaveCount(1);
+    await expect(differs).toContainText("16,800");
+    await expect(
+      card.getByTestId("file-check-list").getByTestId("file-check-item").first(),
+    ).toBeVisible();
+    await screenshot(window, "4170-workbook-card-en");
+  } finally {
+    await app.close();
+  }
+});

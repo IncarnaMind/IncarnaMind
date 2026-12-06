@@ -47,6 +47,7 @@ import {
   waitForProcessing,
   writeSourceFile,
 } from "../helpers/documents";
+import { connectToFileCheck } from "../helpers/fileChecks";
 import { WorkbookBuilder } from "../helpers/financeWorkbooks";
 import { connectToMind } from "../helpers/mindClient";
 import { editMind, readMind, writeMind } from "../helpers/minds";
@@ -1429,6 +1430,31 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       const agent = await connectLegacyAgent(launch);
       const askCheck = (mindId: string) =>
         core.askAgent({ pairingId: pairing.id, mindId, ask: { kind: "check" } });
+      /** Adds a workbook to the folder and makes its check, as pressing Check does (#4170). */
+      const checkBook = async (path: string) => {
+        const [book] = await addAndProcess(core, [path]);
+        if (!book) throw new Error(`${path} wasn't added.`);
+        await core.assignDocumentGroup(book.id, folder.id);
+        const start = await core.checkItem({
+          item: { kind: "file", documentId: book.id },
+          pairingId: "none",
+        });
+        if (start.kind === "refused") return start.made;
+        const { targetId } = await connectToFileCheck(core, book.id);
+        return { ok: true as const, mind: { id: targetId } };
+      };
+      /**
+       * A workbook's check copied into a Note in the folder, as earlier versions made it: the Note
+       * is the User's to edit, which a file's check never is (#4170).
+       */
+      const checkNote = async (path: string) => {
+        const made = await checkBook(path);
+        if (!made.ok) return made;
+        const check = await connectToMind(core, made.mind.id);
+        const note = await core.createMind({ title: "Check", folderId: folder.id });
+        await core.applyMindUpdate(note.id, Y.encodeStateAsUpdate(check.doc));
+        return { ok: true as const, mind: { id: note.id } };
+      };
       const citeQuote = async (query: string, quote: string): Promise<string> => {
         const { passages } = structured<{ passages: { passageId: string; document: string }[] }>(
           await agent.callTool({ name: "search", arguments: { query } }),
@@ -1463,11 +1489,21 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           workbook: verificationOf(client.doc)?.workbook ?? null,
         }).claims;
       };
-      return { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf };
+      return {
+        core,
+        folder,
+        sources,
+        agent,
+        askCheck,
+        checkBook,
+        checkNote,
+        citeQuote,
+        shownClaimsOf,
+      };
     }
 
     it("Case 1 & Case 2: marks figure cells in column 2 (B2) and later columns with duplicate row values (E5), landing changes on each cell only", async () => {
-      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+      const { core, sources, agent, askCheck, checkBook, citeQuote, shownClaimsOf } =
         await workbookEnv(
           [
             "# Budget & Margins",
@@ -1496,7 +1532,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         .text("D5", "14%")
         .text("E5", "18%");
       const path = await writeSourceFile(sources, "Budget.xlsx", book.xlsx());
-      const verified = await core.verifyDocument({ path, folderId: folder.id, sheet: "Summary" });
+      const verified = await checkBook(path);
       if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
       const mindId = verified.mind.id;
       await askCheck(mindId);
@@ -1562,7 +1598,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     });
 
     it("Case 3: merged cells (horizontal figure, vertical figure, merged label) mark anchors only and land changes on each anchor", async () => {
-      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+      const { core, sources, agent, askCheck, checkBook, citeQuote, shownClaimsOf } =
         await workbookEnv(
           [
             "# Merged Schedule",
@@ -1592,7 +1628,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         ],
       });
       const path = await writeSourceFile(sources, "Merged.xlsx", mergedXlsx);
-      const verified = await core.verifyDocument({ path, folderId: folder.id, sheet: "Merged" });
+      const verified = await checkBook(path);
       if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
       const mindId = verified.mind.id;
       await askCheck(mindId);
@@ -1661,7 +1697,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     });
 
     it("Case 4: a row with two wrong figures gets two independent marks and accepting one leaves the sibling cell untouched", async () => {
-      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+      const { core, sources, agent, askCheck, checkBook, citeQuote, shownClaimsOf } =
         await workbookEnv("# Revenue\n\nRevenue is 110 in Q1, 150 in Q2, and 220 in Q3.\n");
       const book = new WorkbookBuilder();
       book
@@ -1677,7 +1713,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         .number("C3", 150)
         .number("D3", 200);
       const path = await writeSourceFile(sources, "Revenue.xlsx", book.xlsx());
-      const verified = await core.verifyDocument({ path, folderId: folder.id, sheet: "Rev" });
+      const verified = await checkBook(path);
       if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
       const mindId = verified.mind.id;
       await askCheck(mindId);
@@ -1759,8 +1795,8 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       expect(tableRowsOf(afterD3)[2]).toEqual(["Revenue", "110", "150", "220"]);
     });
 
-    it("Case 5: text-only sheet sends { row, column } for non-numeric value cells, lands changes, leaves nothing-to-check unmarked, accepts single-column col-A text sheet, and rejects headers-only sheet as no-text", async () => {
-      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+    it("Case 5: text-only sheet sends { row, column } for non-numeric value cells, lands changes, leaves nothing-to-check unmarked, reads a single-column col-A text sheet, and refuses a workbook of headers only as no-text", async () => {
+      const { core, sources, agent, askCheck, checkBook, citeQuote, shownClaimsOf } =
         await workbookEnv("# Lease\n\nOnly the tenant may terminate on written notice.\n");
       const inline = (ref: string, words: string) =>
         `<c r="${ref}" t="inlineStr"><is><t>${words}</t></is></c>`;
@@ -1792,26 +1828,22 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           },
         ],
       });
-      const path = await writeSourceFile(sources, "TextTerms.xlsx", textXlsx);
-      expect(
-        await core.verifyDocument({ path, folderId: folder.id, sheet: "HeadersOnly" }),
-      ).toEqual({
-        ok: false,
-        reason: "no-text",
+      const headersOnly = xlsxPackage({
+        sheets: [
+          {
+            name: "HeadersOnly",
+            xml: ["<sheetData>", `<row r="1">${inline("A1", "Notes")}</row>`, "</sheetData>"].join(
+              "",
+            ),
+          },
+        ],
       });
+      expect(
+        await checkBook(await writeSourceFile(sources, "HeadersOnly.xlsx", headersOnly)),
+      ).toEqual({ ok: false, reason: "no-text" });
 
-      const singleCol = await core.verifyDocument({ path, folderId: folder.id, sheet: "Notes" });
-      expect(singleCol.ok).toBe(true);
-      if (singleCol.ok) {
-        await askCheck(singleCol.mind.id);
-        const notesTask = await task(agent, singleCol.mind.id);
-        expect(notesTask.sentences.map((each) => [each.cell ?? null, each.text])).toEqual([
-          [null, "Notes"],
-          ["Notes!A2", "Prepared for internal review."],
-        ]);
-      }
-
-      const verified = await core.verifyDocument({ path, folderId: folder.id, sheet: "Terms" });
+      const path = await writeSourceFile(sources, "TextTerms.xlsx", textXlsx);
+      const verified = await checkBook(path);
       if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
       const mindId = verified.mind.id;
       await askCheck(mindId);
@@ -1833,8 +1865,9 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           row: "Break clause",
           column: "Summary",
         },
+        { n: 4, text: "Notes" },
+        { n: 5, text: "Prepared for internal review.", cell: "Notes!A2" },
       ]);
-
       const leaseCite = await citeQuote(
         "tenant terminate written notice",
         "Only the tenant may terminate on written notice.",
@@ -1850,6 +1883,8 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
             explanation: "Only the tenant may terminate.",
             change: { replace: "Either party", with: "Only the tenant" },
           },
+          { n: 4, verdict: "nothing to check" },
+          { n: 5, verdict: "nothing to check" },
         ]),
       );
       expect(reported).toMatchObject({ marked: 1, unreported: [], next: COUNTED });
@@ -1871,7 +1906,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     });
 
     it("Case 6 (Blocker 5): a pre-#3920 workbook without cells keeps main's row-anchored items unchanged with zero migration and no cross-sheet bleed", async () => {
-      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+      const { core, folder, sources, agent, askCheck, checkNote, citeQuote, shownClaimsOf } =
         await workbookEnv("# Plan\n\nRent is 14000 in 2026 and 14000 in 2027.\n");
       const book = new WorkbookBuilder();
       for (const name of ["Budget", "Actual"]) {
@@ -1888,7 +1923,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           .formula("C3", "SUM(C2:C2)", 14000);
       }
       const path = await writeSourceFile(sources, "PlanLegacyTwoSheets.xlsx", book.xlsx());
-      const verified = await core.verifyDocument({ path, folderId: folder.id, allSheets: true });
+      const verified = await checkNote(path);
       if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
       const mindId = verified.mind.id;
 
@@ -2059,7 +2094,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     });
 
     it("fully-checked per-cell workbook reports 0 unchecked in noteHealth, readNoteState, and checkRecord with multi-word/CJK labels, section rows, and nothing-to-check cells", async () => {
-      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+      const { core, folder, sources, agent, askCheck, checkBook, citeQuote, shownClaimsOf } =
         await workbookEnv(
           [
             "# Accounts",
@@ -2088,7 +2123,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         ],
       });
       const path = await writeSourceFile(sources, "Accounts.xlsx", xlsx);
-      const verified = await core.verifyDocument({ path, folderId: folder.id, sheet: "Accounts" });
+      const verified = await checkBook(path);
       if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
       const mindId = verified.mind.id;
       await askCheck(mindId);
@@ -2182,7 +2217,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     });
 
     it("multi-sentence workbook cell keeps distinct claim and skipped keys per sentence", async () => {
-      const { core, folder, sources, agent, askCheck, citeQuote } = await workbookEnv(
+      const { sources, agent, askCheck, checkBook, citeQuote } = await workbookEnv(
         "# Terms\n\nPayment is due in 45 days.\n",
       );
       const inline = (ref: string, words: string) =>
@@ -2201,7 +2236,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         ],
       });
       const path = await writeSourceFile(sources, "MultiSentence.xlsx", xlsx);
-      const verified = await core.verifyDocument({ path, folderId: folder.id, sheet: "Terms" });
+      const verified = await checkBook(path);
       if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
       const mindId = verified.mind.id;
       await askCheck(mindId);
@@ -2261,7 +2296,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     });
 
     it("A2:A3 vertical label merge works for fresh per-cell checks and lands changes on each anchor cleanly", async () => {
-      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+      const { core, sources, agent, askCheck, checkBook, citeQuote, shownClaimsOf } =
         await workbookEnv("# Schedule\n\nYear 2026 is 200 and year 2027 is 350. Rent is 14000.\n");
       const inline = (ref: string, words: string) =>
         `<c r="${ref}" t="inlineStr"><is><t>${words}</t></is></c>`;
@@ -2282,7 +2317,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       });
       const path = await writeSourceFile(sources, "VertMerge.xlsx", verticalMergeXlsx);
 
-      const fresh = await core.verifyDocument({ path, folderId: folder.id, sheet: "Vert" });
+      const fresh = await checkBook(path);
       if (!fresh.ok) throw new Error(`Not verified: ${fresh.reason}`);
       await askCheck(fresh.mind.id);
       const freshTask = await task(agent, fresh.mind.id);
@@ -2338,7 +2373,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     });
 
     it("emits col-0 cells for the model to judge while keeping covered merge cells out, and sends crisp cell guidance with unchanged main line 69 (#3920)", async () => {
-      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+      const { core, sources, agent, askCheck, checkBook, citeQuote, shownClaimsOf } =
         await workbookEnv(
           "# Lease\n\nAnnual harbour rent is 14000 in Q1. Total operating expenses are 100 in Q1 and 500 in FY.\n",
         );
@@ -2363,7 +2398,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         ],
       });
       const path = await writeSourceFile(sources, "LabelsAndMerges.xlsx", xlsx);
-      const verified = await core.verifyDocument({ path, folderId: folder.id, sheet: "Schedule" });
+      const verified = await checkBook(path);
       if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
       const mindId = verified.mind.id;
       await askCheck(mindId);
@@ -2482,7 +2517,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     });
 
     it("partial per-cell check on an empty-col-0 row keeps unmarked sibling C3 in noteHealth.toCheck (#3920)", async () => {
-      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+      const { core, sources, agent, askCheck, checkBook, citeQuote, shownClaimsOf } =
         await workbookEnv("# Schedule\n\nYear 2026 is 200 and year 2027 is 300. Rent is 14000.\n");
       const inline = (ref: string, words: string) =>
         `<c r="${ref}" t="inlineStr"><is><t>${words}</t></is></c>`;
@@ -2507,7 +2542,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         "Year 2026 is 200 and year 2027 is 300. Rent is 14000.",
       );
 
-      const fresh = await core.verifyDocument({ path, folderId: folder.id, sheet: "Vert" });
+      const fresh = await checkBook(path);
       if (!fresh.ok) throw new Error(`Not verified: ${fresh.reason}`);
       await askCheck(fresh.mind.id);
       const freshTask = await task(agent, fresh.mind.id);
@@ -2536,9 +2571,8 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     });
 
     it("skipping a workbook sheet heading does not hide an unchecked table cell with the same raw text in noteHealth or readRecord (#3920)", async () => {
-      const { core, folder, sources, agent, askCheck, shownClaimsOf } = await workbookEnv(
-        "# Report\n\nOverview status is Annual revenue summary.\n",
-      );
+      const { core, folder, sources, agent, askCheck, checkBook, shownClaimsOf } =
+        await workbookEnv("# Report\n\nOverview status is Annual revenue summary.\n");
       const inline = (ref: string, words: string) =>
         `<c r="${ref}" t="inlineStr"><is><t>${words}</t></is></c>`;
       const xlsx = xlsxPackage({
@@ -2555,11 +2589,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         ],
       });
       const path = await writeSourceFile(sources, "SameTextSkip.xlsx", xlsx);
-      const verified = await core.verifyDocument({
-        path,
-        folderId: folder.id,
-        sheet: "Annual revenue summary",
-      });
+      const verified = await checkBook(path);
       if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
       const mindId = verified.mind.id;
       await askCheck(mindId);
@@ -2610,7 +2640,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     });
 
     it("BLOCKING 1 & 2 + Should-fix 1: col-A Findings claims, mixed-row formulas, and non-formula text claims on formula-only rows emit, mark independently, and accept changes cleanly while formula-only formulas stay excluded (#3920)", async () => {
-      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+      const { core, sources, agent, askCheck, checkBook, citeQuote, shownClaimsOf } =
         await workbookEnv(
           [
             "# Audit",
@@ -2641,7 +2671,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         .formula("C3", "C2", 110)
         .text("D3", "Approved by the board");
       const path = await writeSourceFile(sources, "FindingsAndMixed.xlsx", book.xlsx());
-      const verified = await core.verifyDocument({ path, folderId: folder.id, allSheets: true });
+      const verified = await checkBook(path);
       if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
       const mindId = verified.mind.id;
       await askCheck(mindId);
@@ -2754,7 +2784,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     });
 
     it("BLOCKING 3 & 4 + SHOULD FIX 2: live sheets on re-check, qualifier/unit/indented-label/skipped-year invalidation, two-phase land, partial mid-row stability, and blockId+occurrence skip isolation (#3920)", async () => {
-      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+      const { core, sources, agent, askCheck, checkNote, citeQuote, shownClaimsOf } =
         await workbookEnv(
           [
             "# Financial Report",
@@ -2798,7 +2828,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         ],
       });
       const path = await writeSourceFile(sources, "UnitsAndSheets.xlsx", book);
-      const verified = await core.verifyDocument({ path, folderId: folder.id, allSheets: true });
+      const verified = await checkNote(path);
       if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
       const mindId = verified.mind.id;
       await askCheck(mindId);
@@ -3033,7 +3063,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     });
 
     it("P1-1, P1-2, and O(N) perf: preserves fresh col-A marks across calls, keeps Call-1 marks standing with Accept live when Call 2 skips numeric year sibling, and lands 300 cells well under 1 s (#3920)", async () => {
-      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+      const { core, sources, agent, askCheck, checkNote, citeQuote, shownClaimsOf } =
         await workbookEnv(
           [
             "# Audit",
@@ -3057,7 +3087,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         .number("B3", 110)
         .number("C3", 150);
       const path = await writeSourceFile(sources, "PartialChecks.xlsx", book.xlsx());
-      const verified = await core.verifyDocument({ path, folderId: folder.id, sheet: "Audit" });
+      const verified = await checkNote(path);
       if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
       const mindId = verified.mind.id;
       await askCheck(mindId);
@@ -3190,11 +3220,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           .number(`F${r}`, 42);
       }
       const bigPath = await writeSourceFile(sources, "Large300.xlsx", big.xlsx());
-      const bigVer = await core.verifyDocument({
-        path: bigPath,
-        folderId: folder.id,
-        sheet: "Large",
-      });
+      const bigVer = await checkNote(bigPath);
       if (!bigVer.ok) throw new Error(`Not verified: ${bigVer.reason}`);
       await askCheck(bigVer.mind.id);
       const metricCite = await citeQuote(
@@ -3246,7 +3272,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     });
 
     it("Blocker 1: edit-during-check across unit cell, one-cell unit line, two-cell unit row, row label, and column header refuses report_check with NO mark and NO Accept (#3920)", async () => {
-      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+      const { core, sources, agent, askCheck, checkNote, citeQuote, shownClaimsOf } =
         await workbookEnv("# Summary\n\nRevenue is 110 in £k and 110 in £m.\n");
       const revCite = await citeQuote("Revenue 110", "Revenue is 110 in £k and 110 in £m.");
       const CHANGED_MSG =
@@ -3294,7 +3320,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           .number("B2", 120)
           .text("C2", "£k");
         const path = await writeSourceFile(sources, "B1-UnitCell.xlsx", book.xlsx());
-        const ver = await core.verifyDocument({ path, folderId: folder.id, sheet: "S" });
+        const ver = await checkNote(path);
         if (!ver.ok) throw new Error(`Not verified: ${ver.reason}`);
         const mindId = ver.mind.id;
         await askCheck(mindId);
@@ -3424,7 +3450,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         const book = new WorkbookBuilder();
         spec.build(book);
         const path = await writeSourceFile(sources, `B1-${spec.name}.xlsx`, book.xlsx());
-        const ver = await core.verifyDocument({ path, folderId: folder.id, sheet: "S" });
+        const ver = await checkNote(path);
         if (!ver.ok) throw new Error(`Not verified (${spec.name}): ${ver.reason}`);
         const mindId = ver.mind.id;
         await askCheck(mindId);
@@ -3463,7 +3489,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     });
 
     it("Blocker 1 two-partial-call report: edit between Call 1 and Call 2 refuses Call 2 and flips Call 1's mark to needs-recheck without Accept or re-stamping (#3920)", async () => {
-      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+      const { core, sources, agent, askCheck, checkNote, citeQuote, shownClaimsOf } =
         await workbookEnv("# Summary\n\nRevenue Q1 is 110 and Q2 is 140 in £ thousands.\n");
       const revCite = await citeQuote(
         "Revenue Q1 110 Q2 140",
@@ -3481,7 +3507,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         .number("B3", 120)
         .number("C3", 150);
       const path = await writeSourceFile(sources, "TwoPartialCalls.xlsx", book.xlsx());
-      const ver = await core.verifyDocument({ path, folderId: folder.id, sheet: "P" });
+      const ver = await checkNote(path);
       if (!ver.ok) throw new Error(`Not verified: ${ver.reason}`);
       const mindId = ver.mind.id;
       await askCheck(mindId);
@@ -3568,7 +3594,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     });
 
     it("Blocker 2: ✓ / ✗ checklist cells emit, mark on the cell, and Accept cleanly replaces ✓ with ✗ (#3920)", async () => {
-      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+      const { core, sources, agent, askCheck, checkBook, citeQuote, shownClaimsOf } =
         await workbookEnv(
           "# Compliance\n\nISO 27001 certification is not held. SOC 2 is not held.\n",
         );
@@ -3582,7 +3608,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         .text("A3", "SOC 2")
         .text("B3", "✗");
       const path = await writeSourceFile(sources, "Checklist.xlsx", book.xlsx());
-      const ver = await core.verifyDocument({ path, folderId: folder.id, sheet: "Checklist" });
+      const ver = await checkBook(path);
       if (!ver.ok) throw new Error(`Not verified: ${ver.reason}`);
       const mindId = ver.mind.id;
       await askCheck(mindId);
@@ -3650,9 +3676,8 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     });
 
     it("Blocker 3: renaming row label from 'Prepared by' to 'Approved by' withdraws skip on 'Finance team', re-queues B2, and surfaces it in noteHealth and checkRecord (#3920)", async () => {
-      const { core, folder, sources, agent, askCheck, shownClaimsOf } = await workbookEnv(
-        "# Governance\n\nApproved by the Board.\n",
-      );
+      const { core, folder, sources, agent, askCheck, checkNote, shownClaimsOf } =
+        await workbookEnv("# Governance\n\nApproved by the Board.\n");
       const book = new WorkbookBuilder();
       book
         .sheet("Signoff")
@@ -3661,7 +3686,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         .text("A2", "Prepared by")
         .text("B2", "Finance team");
       const path = await writeSourceFile(sources, "Signoff.xlsx", book.xlsx());
-      const ver = await core.verifyDocument({ path, folderId: folder.id, sheet: "Signoff" });
+      const ver = await checkNote(path);
       if (!ver.ok) throw new Error(`Not verified: ${ver.reason}`);
       const mindId = ver.mind.id;
       await askCheck(mindId);
@@ -3739,7 +3764,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     });
 
     it("Blocker 4: editing a two-cell unit row ('Units | £ thousands' or 'Scale | 1000') flips every figure mark on the sheet to needs-recheck and removes Accept (#3920)", async () => {
-      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+      const { core, sources, agent, askCheck, checkNote, citeQuote, shownClaimsOf } =
         await workbookEnv("# P&L\n\nRevenue is 110 and costs are 80 in £ thousands.\n");
       const cite = await citeQuote(
         "Revenue 110 costs 80",
@@ -3759,7 +3784,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         .text("A5", "Costs")
         .number("B5", 80);
       const path = await writeSourceFile(sources, "TwoCellUnitRows.xlsx", book.xlsx());
-      const ver = await core.verifyDocument({ path, folderId: folder.id, sheet: "PL" });
+      const ver = await checkNote(path);
       if (!ver.ok) throw new Error(`Not verified: ${ver.reason}`);
       const mindId = ver.mind.id;
       await askCheck(mindId);
@@ -3848,7 +3873,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     });
 
     it("Should-fix 2 & CodeRabbit Major #3: editing a non-col-0 qualifier year ('2024' -> '2025') or sentence 1 of a multi-sentence cell flips dependent marks to needs-recheck and removes Accept (#3920)", async () => {
-      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+      const { core, sources, agent, askCheck, checkNote, citeQuote, shownClaimsOf } =
         await workbookEnv(
           [
             "# Contract & Revenue",
@@ -3878,7 +3903,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         .text("A2", "Renewal")
         .text("B2", "The initial term is 12 months. It renews for the same period.");
       const path = await writeSourceFile(sources, "YearAndMultiSentence.xlsx", book.xlsx());
-      const ver = await core.verifyDocument({ path, folderId: folder.id, allSheets: true });
+      const ver = await checkNote(path);
       if (!ver.ok) throw new Error(`Not verified: ${ver.reason}`);
       const mindId = ver.mind.id;
       await askCheck(mindId);
@@ -3962,7 +3987,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     });
 
     it("P0-1a & P0-1b: skipping Row 4 or bottom-of-sheet Row 45 in Call 2 never collapses Call 1's skips or marks above (#3920)", async () => {
-      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+      const { core, sources, agent, askCheck, checkBook, citeQuote, shownClaimsOf } =
         await workbookEnv("# Summary\n\nRevenue in 2025 is 100 in £ thousands.\n");
       const revCite = await citeQuote("Revenue 2025 100", "Revenue in 2025 is 100 in £ thousands.");
       const book = new WorkbookBuilder();
@@ -3979,7 +4004,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         .text("A45", "Source")
         .text("B45", "Annual Report");
       const path = await writeSourceFile(sources, "TwoCallNoCollapse.xlsx", book.xlsx());
-      const ver = await core.verifyDocument({ path, folderId: folder.id, sheet: "Summary" });
+      const ver = await checkBook(path);
       if (!ver.ok) throw new Error(`Not verified: ${ver.reason}`);
       const mindId = ver.mind.id;
       await askCheck(mindId);
@@ -4033,7 +4058,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     });
 
     it("P0-1c (PR #3954 concurrent tasks): editing an unmarked row above refuses an in-flight report on Row 3, while accepting a marked data row above does not (#3920)", async () => {
-      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+      const { core, sources, agent, askCheck, checkNote, citeQuote, shownClaimsOf } =
         await workbookEnv("# Plan\n\nCosts are 60 and revenue is 90.\n");
       const cite = await citeQuote("Costs 60 revenue 90", "Costs are 60 and revenue is 90.");
       const CHANGED_MSG =
@@ -4052,7 +4077,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         .text("A3", "Revenue")
         .number("B3", 100);
       const path = await writeSourceFile(sources, "ConcurrentUnmarked.xlsx", book.xlsx());
-      const ver = await core.verifyDocument({ path, folderId: folder.id, sheet: "S" });
+      const ver = await checkNote(path);
       if (!ver.ok) throw new Error(`Not verified: ${ver.reason}`);
       const mindId = ver.mind.id;
       await askCheck(mindId);
@@ -4112,7 +4137,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         .text("A3", "Revenue")
         .number("B3", 100);
       const path2 = await writeSourceFile(sources, "ConcurrentMarked.xlsx", book2.xlsx());
-      const ver2 = await core.verifyDocument({ path: path2, folderId: folder.id, sheet: "S" });
+      const ver2 = await checkNote(path2);
       if (!ver2.ok) throw new Error(`Not verified: ${ver2.reason}`);
       const mind2 = ver2.mind.id;
       await askCheck(mind2);
@@ -4164,7 +4189,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     });
 
     it("#530 real-model wins: supported 'Units | £ thousands' and 'Scale | 1000' invalidate lower figures and refuse in-flight reports, while Findings and numeric data rows stay independent (#3920)", async () => {
-      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+      const { core, sources, agent, askCheck, checkNote, citeQuote, shownClaimsOf } =
         await workbookEnv(
           [
             "# Report",
@@ -4209,7 +4234,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         .text("B3", "Verified")
         .text("C3", "Security");
       const path = await writeSourceFile(sources, "SupportedUnitAndFindings.xlsx", book.xlsx());
-      const ver = await core.verifyDocument({ path, folderId: folder.id, allSheets: true });
+      const ver = await checkNote(path);
       if (!ver.ok) throw new Error(`Not verified: ${ver.reason}`);
       const mindId = ver.mind.id;
       await askCheck(mindId);
@@ -4346,7 +4371,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     });
 
     it("P1-1 (2-row 1-col Cover sheet), P1-2 (HIPAA/SOC2/GDPR short symbols in noteHealth & checkRecord), and P2-1 (Year 1 | Year 2 | Year 3 independence) (#3920)", async () => {
-      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+      const { core, folder, sources, agent, askCheck, checkNote, citeQuote, shownClaimsOf } =
         await workbookEnv(
           [
             "# Audit",
@@ -4373,7 +4398,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           .text("A2", "Revenue")
           .number("B2", 1200);
         const path = await writeSourceFile(sources, "CoverAndPL.xlsx", book.xlsx());
-        const ver = await core.verifyDocument({ path, folderId: folder.id, allSheets: true });
+        const ver = await checkNote(path);
         if (!ver.ok) throw new Error(`Not verified: ${ver.reason}`);
         const mindId = ver.mind.id;
         await askCheck(mindId);
@@ -4470,7 +4495,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           .text("A5", "GDPR")
           .text("B5", "—");
         const path = await writeSourceFile(sources, "ShortSymbols.xlsx", book.xlsx());
-        const ver = await core.verifyDocument({ path, folderId: folder.id, sheet: "Check" });
+        const ver = await checkNote(path);
         if (!ver.ok) throw new Error(`Not verified: ${ver.reason}`);
         const client = await connectToMind(core, ver.mind.id);
         await client.settled();
@@ -4514,7 +4539,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           .number("C2", 150)
           .number("D2", 200);
         const path = await writeSourceFile(sources, "YearProjection.xlsx", book.xlsx());
-        const ver = await core.verifyDocument({ path, folderId: folder.id, sheet: "Forecast" });
+        const ver = await checkNote(path);
         if (!ver.ok) throw new Error(`Not verified: ${ver.reason}`);
         const mindId = ver.mind.id;
         await askCheck(mindId);
@@ -4574,7 +4599,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     });
 
     it("Blocker 1 (own-AI end-to-end): below-figure unit row, 2-col Cover with typed year, Notes & numbered Notes, wide 4-col banner vs row isolation, headerless row, Chinese/symbol unit rows, and documented gap (#3920)", async () => {
-      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+      const { core, sources, agent, askCheck, checkNote, citeQuote, shownClaimsOf } =
         await workbookEnv(
           "# Audit\n\nRevenue is 125 and costs are 80. Figures are in £ thousands. Supplier lease is open.\n",
         );
@@ -4626,7 +4651,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         .text("A4", "Units")
         .text("B4", "£ thousands");
       const path = await writeSourceFile(sources, "Blocker1Multi.xlsx", book.xlsx());
-      const ver = await core.verifyDocument({ path, folderId: folder.id, allSheets: true });
+      const ver = await checkNote(path);
       if (!ver.ok) throw new Error(`Not verified: ${ver.reason}`);
       const mindId = ver.mind.id;
       await askCheck(mindId);
@@ -4821,11 +4846,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       const nhBook = new WorkbookBuilder();
       nhBook.sheet("NoHeader").text("A1", "Revenue").number("B1", 120).number("C1", 1000);
       const nhPath = await writeSourceFile(sources, "HeaderlessB1.xlsx", nhBook.xlsx());
-      const nhVer = await core.verifyDocument({
-        path: nhPath,
-        folderId: folder.id,
-        sheet: "NoHeader",
-      });
+      const nhVer = await checkNote(nhPath);
       if (!nhVer.ok) throw new Error(`Not verified: ${nhVer.reason}`);
       await askCheck(nhVer.mind.id);
       const nhTask = await task(agent, nhVer.mind.id);
@@ -4887,11 +4908,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         .text("A4", "Costs")
         .number("B4", 80);
       const zhPath = await writeSourceFile(sources, "ChineseUnits.xlsx", zhBook.xlsx());
-      const zhVer = await core.verifyDocument({
-        path: zhPath,
-        folderId: folder.id,
-        allSheets: true,
-      });
+      const zhVer = await checkNote(zhPath);
       if (!zhVer.ok) throw new Error(`Not verified: ${zhVer.reason}`);
       await askCheck(zhVer.mind.id);
       const zhTask = await task(agent, zhVer.mind.id);
@@ -4990,7 +5007,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       expect(evictedAll[0]).toBe(first.tableKey);
 
       // 2) End-to-end Core check: 18 distinct edits evict the oldest task so reporting it returns "changed".
-      const { core, folder, sources, agent, askCheck, citeQuote } = await workbookEnv(
+      const { core, sources, agent, askCheck, checkNote, citeQuote } = await workbookEnv(
         "# Plan\n\nRevenue is 120.\n",
       );
       const cite = await citeQuote("Revenue 120", "Revenue is 120.");
@@ -5002,7 +5019,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         .text("A2", "Revenue")
         .number("B2", 120);
       const path = await writeSourceFile(sources, "PoolEvict.xlsx", book.xlsx());
-      const ver = await core.verifyDocument({ path, folderId: folder.id, sheet: "S" });
+      const ver = await checkNote(path);
       if (!ver.ok) throw new Error(`Not verified: ${ver.reason}`);
       const mindId = ver.mind.id;
       await askCheck(mindId);
@@ -5038,7 +5055,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     });
 
     it("unified cross-sheet framing invalidates supported PL!B2 across all 5 cross-sheet unit probes and drops deleted imported Cover tables (#3920)", async () => {
-      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+      const { core, sources, agent, askCheck, checkNote, citeQuote, shownClaimsOf } =
         await workbookEnv("# Financials\n\nRevenue is 120. Costs are 80.\n");
       const cite = await citeQuote("Revenue 120", "Revenue is 120. Costs are 80.");
 
@@ -5059,7 +5076,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         editFigure?: { cellRef: string; next: string };
       }) => {
         const path = await writeSourceFile(sources, `${options.name}.xlsx`, options.book.xlsx());
-        const ver = await core.verifyDocument({ path, folderId: folder.id, allSheets: true });
+        const ver = await checkNote(path);
         if (!ver.ok) throw new Error(`${options.name} not verified: ${ver.reason}`);
         const mindId = ver.mind.id;
         await askCheck(mindId);
@@ -5238,7 +5255,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     });
 
     it("hands grouped digits beside bare workbook figures without altering text or change.replace (#4038)", async () => {
-      const { core, folder, sources, agent, askCheck, citeQuote } = await workbookEnv(
+      const { core, sources, agent, askCheck, checkBook, citeQuote } = await workbookEnv(
         "# Yarrowby\n\nIn 2025 Yarrowby operating costs were GBP 10,037,500 across 134 staff.\n",
       );
       const cite = await citeQuote(
@@ -5261,7 +5278,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         .text("E2", "94103")
         .text("F2", "20250117");
       const path = await writeSourceFile(sources, "figures.xlsx", workbook.xlsx());
-      const ver = await core.verifyDocument({ path, folderId: folder.id, sheet: "Figures" });
+      const ver = await checkBook(path);
       if (!ver.ok) throw new Error(`Not verified: ${ver.reason}`);
       const mindId = ver.mind.id;
       await askCheck(mindId);

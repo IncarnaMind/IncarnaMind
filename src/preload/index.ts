@@ -134,7 +134,6 @@ const files: FilesBridge = {
   pickDocumentsOrFolder: () => invoke(FILES_CHANNELS.pickDocumentsOrFolder),
   pickReferenceFile: () => invoke(FILES_CHANNELS.pickReferenceFile),
   pickWordFile: () => invoke(FILES_CHANNELS.pickWordFile),
-  pickFileToVerify: () => invoke(FILES_CHANNELS.pickFileToVerify),
   showLinkedFolder: (linkedFolderId) => invoke(FILES_CHANNELS.showLinkedFolder, linkedFolderId),
   runsWithoutSandbox: () => invoke(FILES_CHANNELS.runsWithoutSandbox),
   takeUnexpectedEnd: () => invoke(FILES_CHANNELS.takeUnexpectedEnd),

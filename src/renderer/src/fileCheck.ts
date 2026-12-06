@@ -1,0 +1,193 @@
+/**
+ * A file's check, the window's side (#4170): the check document kept with the file's version, read
+ * as it changes, and evaluated by the Note's exact rules, so the file's Check button, its card and
+ * the marks beside its text say what a Note's would.
+ */
+import { useEffect, useMemo, useState } from "react";
+import { type CheckDoc, MIND_SETTINGS_FIELD } from "../../core/api";
+import {
+  checkableReferences,
+  type ListBlock,
+  type ListedReference,
+} from "../../shared/referenceList";
+import { readVerification, type Verification } from "../../shared/verification";
+import { core } from "./core";
+import type { ShownClaim } from "./editor/claimChecks";
+import {
+  type CheckContext,
+  evaluateCheck,
+  parseCheckDoc,
+  type ReplyCheckEvaluation,
+} from "./replyDoc";
+import { useAppStore } from "./store";
+import { useKeptInsideOf } from "./turnWall";
+
+/** How a sentence's result is drawn beside the file's text. */
+export type FileMarkState = "supported" | "look" | "contradicted" | "checking" | "not-checked";
+
+export interface FileCheckMark {
+  checkId: string;
+  /** The line of the file the sentence was read from; null where the check doesn't say. */
+  blockId: string | null;
+  /** The sentence as the check read it: what is found again in the file's text. */
+  text: string;
+  state: FileMarkState;
+  /** The page, slide or sheet page the sentence came from; null where the file has none. */
+  page: number | null;
+}
+
+export interface FileCheckView {
+  checkDoc: CheckDoc;
+  evaluation: ReplyCheckEvaluation;
+  verification: Verification | null;
+  marks: readonly FileCheckMark[];
+  /** The entries of the file's reference list a service can look up. */
+  references: readonly ListedReference[];
+  /** A workbook's cells as their table names them, by the cell's line. */
+  cellNames: Readonly<Record<string, string>>;
+}
+
+const markStateOf = (claim: ShownClaim): FileMarkState => {
+  switch (claim.shown.state) {
+    case "supported":
+      return "supported";
+    case "contradicted":
+      return "contradicted";
+    case "checking":
+      return "checking";
+    case "own-view":
+    case "not-checked":
+      return "not-checked";
+    default:
+      return "look";
+  }
+};
+
+/** What the check's marks say, each with the place in the file its sentence came from. */
+export function fileCheckMarks(
+  claims: readonly ShownClaim[],
+  verification: Verification | null,
+): FileCheckMark[] {
+  return claims
+    .filter((claim) => claim.kind !== "chart")
+    .map((claim) => {
+      const blockId = claim.place?.blockId ?? null;
+      const page = blockId ? (verification?.pages[blockId] ?? null) : null;
+      const state = markStateOf(claim);
+      return { checkId: claim.check.id, blockId, text: claim.sentence.text, state, page };
+    });
+}
+
+/** The check document's text lines, as a reference list is read from them. */
+function listBlocksOf(root: ReturnType<typeof parseCheckDoc>["root"]): ListBlock[] {
+  const blocks: ListBlock[] = [];
+  root.descendants((node) => {
+    if (!node.isTextblock) return true;
+    const id: unknown = node.attrs.id;
+    if (typeof id === "string") {
+      blocks.push({ id, heading: node.type.name === "heading", text: node.textContent });
+    }
+    return false;
+  });
+  return blocks;
+}
+
+/**
+ * What each cell of the check document's tables is called (#3493): its row's first cell and its
+ * column's heading, "Staff costs · Change (GBP m)", by the cell's line.
+ */
+function cellNamesOf(root: ReturnType<typeof parseCheckDoc>["root"]): Record<string, string> {
+  const names: Record<string, string> = {};
+  root.descendants((table) => {
+    if (table.type.name !== "table") return true;
+    const headings = table.firstChild;
+    table.forEach((row) => {
+      const label = row.firstChild?.textContent.trim() ?? "";
+      row.forEach((cell, _offset, column) => {
+        const heading = headings?.maybeChild(column)?.textContent.trim() ?? "";
+        const named = [column > 0 ? label : "", heading].filter((each) => each !== "").join(" · ");
+        if (named === "") return;
+        cell.descendants((line) => {
+          const id: unknown = line.attrs.id;
+          if (line.isTextblock && typeof id === "string") names[id] = named;
+          return !line.isTextblock;
+        });
+      });
+    });
+    return false;
+  });
+  return names;
+}
+
+/** Evaluates a file's check document with what the Note's rules read it with. */
+export function evaluateFileCheck(checkDoc: CheckDoc, context: CheckContext): FileCheckView {
+  const parsed = parseCheckDoc(checkDoc.state);
+  try {
+    const verification = readVerification(parsed.doc.getMap(MIND_SETTINGS_FIELD));
+    const evaluation = evaluateCheck(parsed, context);
+    return {
+      checkDoc,
+      evaluation,
+      verification,
+      marks: fileCheckMarks(evaluation.claims, verification),
+      references: checkableReferences(listBlocksOf(parsed.root)),
+      cellNames: verification?.workbook ? cellNamesOf(parsed.root) : {},
+    };
+  } finally {
+    parsed.doc.destroy();
+  }
+}
+
+/** How long a burst of changes to a check document waits before it is read again. */
+const READ_AGAIN_MS = 150;
+
+/**
+ * A version of a file's check as it is now, read again whenever it changes; null while it is read,
+ * and when the version was never checked. `contentHash`: the version shown; null, the current one.
+ */
+export function useFileCheck(documentId: string, contentHash: string | null): FileCheckView | null {
+  const [checkDoc, setCheckDoc] = useState<CheckDoc | null>(null);
+  useEffect(() => {
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const read = () => {
+      core
+        .readCheckDoc({ kind: "file", documentId, ...(contentHash !== null && { contentHash }) })
+        .then((found) => {
+          if (live) setCheckDoc(found);
+        })
+        .catch((error: unknown) => {
+          if (live) useAppStore.getState().reportError(error);
+        });
+    };
+    read();
+    const off = core.on("checkDoc.changed", (changed) => {
+      if (changed.documentId !== documentId) return;
+      if (contentHash !== null && changed.contentHash !== contentHash) return;
+      clearTimeout(timer);
+      timer = setTimeout(read, READ_AGAIN_MS);
+    });
+    return () => {
+      live = false;
+      clearTimeout(timer);
+      off();
+    };
+  }, [documentId, contentHash]);
+
+  const documents = useAppStore((state) =>
+    state.status.kind === "ready" ? state.documents : null,
+  );
+  const keptCitationTexts = useAppStore((state) => state.keptCitationTexts);
+  const folderId = useAppStore(
+    (state) =>
+      state.library?.assignments.find((each) => each.documentId === documentId)?.groupId ?? null,
+  );
+  const keptInside = useKeptInsideOf();
+  return useMemo(
+    () =>
+      checkDoc === null
+        ? null
+        : evaluateFileCheck(checkDoc, { documents, keptCitationTexts, folderId, keptInside }),
+    [checkDoc, documents, keptCitationTexts, folderId, keptInside],
+  );
+}

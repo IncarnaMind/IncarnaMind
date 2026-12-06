@@ -44,11 +44,9 @@ function domDocument() {
 
 const page = domDocument();
 const recordedAiUse: unknown[] = [];
-let checkReplyResult: unknown = { kind: "link" };
 const bridge = {
   on: () => () => undefined,
   recheckCitation: async () => ({ check: "found", reason: null }),
-  checkReplyWithOwnAi: async () => checkReplyResult,
   recordAiUse: async (entries: unknown[]) => {
     recordedAiUse.push(...entries);
   },
@@ -102,7 +100,7 @@ const { noteHealth } = await import("../../src/renderer/src/editor/healthCounts"
 const { noteExtensions } = await import("../../src/renderer/src/editor/noteSchema");
 const { noteStateOf } = await import("../../src/renderer/src/noteState");
 const { putReplyInNote } = await import("../../src/renderer/src/putReplyInNote");
-const { dismissReplyCheckProblem, startReplyCheck, useReplyChecks } = await import(
+const { dismissReplyCheckProblem, heardReplyStart, useReplyChecks } = await import(
   "../../src/renderer/src/replyCheck"
 );
 const { evaluateReplyCheck, parseReplyContent, replyBlocksToInsert } = await import(
@@ -603,9 +601,8 @@ describe("Put it in the Note (#3889)", () => {
     expect(evaluateEditor(editor, doc).health.contradicted).toHaveLength(0);
   });
 
-  test("records an unavailable problem when checkReplyWithOwnAi returns link (#3889)", async () => {
-    checkReplyResult = { kind: "link" };
-    const started = await startReplyCheck("turn-unavailable");
+  test("records an unavailable problem when no AI of the User's can check the reply (#3889)", () => {
+    const started = heardReplyStart("turn-unavailable", { kind: "link" });
     expect(started).toBe(false);
     expect(useReplyChecks.getState().byTurn["turn-unavailable"]).toEqual({
       state: "failed",

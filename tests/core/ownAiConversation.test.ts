@@ -11901,7 +11901,8 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
 
   // protects=upgrading a migration-177 database never matches proposals by connection, time, or order: two single-turn conversations on the same AI connection touching the same other Note each show name and Open with no count (whether pending, accepted, or rejected), and a multi-turn v177 conversation shows no derived other-Note card at all; fails_when=two conversations cross-claim proposals and show wrong waiting counts, accepted v177 proposals lose their card on restart, or a multi-turn v177 conversation guesses a turn
   it("upgrades a migration-177 database without cross-claiming proposals, losing accepted cards, or guessing turns", async () => {
-    const { migrations, migrate } = await import("../../src/core/storage/migrations");
+    const { migrations } = await import("../../src/core/storage/migrations");
+    const { migrate } = await import("../../src/core/storage/migrate");
     const { ensureWorkspace } = await import("../../src/core/workspace");
     const { AGENT_FLOW_SENDS, HOSTED_FLOW_SENDS } = await import("../../src/core/agents");
     const { recordProposalRequest, decideProposals } = await import("../../src/shared/proposals");
@@ -12271,7 +12272,8 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
 
   // protects=a database written by main's pre-#3731 schema (migration 167, one conversation per Note) upgrades cleanly with zero data loss: deleted turns stay scrubbed, untitled Notes use auto_title, #3765 new_after/anew boundaries split into separate conversations, every pre-upgrade conversation appears in History with its Note, latestNoteConversation finds it, and continuing across another Note resumes the session (#3731); fails_when=deleted turns regain Note titles, new_after turns stay merged, untitled Notes get empty titles, or continuing across another Note fails
   it("upgrades a pre-#3731 per-Note database with zero data loss and splits new_after conversations", async () => {
-    const { migrations, migrate } = await import("../../src/core/storage/migrations");
+    const { migrations } = await import("../../src/core/storage/migrations");
+    const { migrate } = await import("../../src/core/storage/migrate");
     const { ensureWorkspace } = await import("../../src/core/workspace");
     const { AGENT_FLOW_SENDS, HOSTED_FLOW_SENDS } = await import("../../src/core/agents");
     const dataDir = await createTempDataFolder();
@@ -12523,7 +12525,8 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
   // protects=migration 170 gives every split legacy segment a new id with anew=1, purges the shared legacy folder once at start-up (retrying on failure and never repeating once done), keeps unsplit legacy conversations on their original id and session, and isolates per-folder deletion on disk in both deletion orders (#3731); fails_when=the shared legacy folder stays on disk, the one-time purge repeats or skips retries, an unsplit conversation loses its id, or deleting one split entry removes the other's folder
   it("purges the shared legacy folder once on split, retries on failure, and isolates split deletion on disk in both orders", async () => {
     const { existsSync, mkdirSync, rmSync, writeFileSync } = await import("node:fs");
-    const { migrations, migrate } = await import("../../src/core/storage/migrations");
+    const { migrations } = await import("../../src/core/storage/migrations");
+    const { migrate } = await import("../../src/core/storage/migrate");
     const { ensureWorkspace } = await import("../../src/core/workspace");
     const { AGENT_FLOW_SENDS, HOSTED_FLOW_SENDS } = await import("../../src/core/agents");
 

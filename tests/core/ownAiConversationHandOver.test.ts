@@ -630,7 +630,7 @@ describe("hand_over_file from a Note's conversation (#3653, #3963)", () => {
     expect(handedStepsOf(turn)).toHaveLength(0);
   });
 
-  // protects=Stop during v2 check reverts v2 cleanly back to v1 without harming v1's Document or check Note; fails_when=v2 stays orphaned or v1 is deleted
+  // protects=Stop during v2 check reverts v2 cleanly back to v1 without harming v1's Document or its check; fails_when=v2 stays orphaned or v1 is deleted
   it("reverts v2 cleanly to v1 when Stop fires during v2 check", async () => {
     const atV2Check = gate();
     let v1MindId = "";
@@ -676,10 +676,8 @@ describe("hand_over_file from a Note's conversation (#3653, #3963)", () => {
     await toolDone;
 
     await vi.waitFor(async () => {
-      const minds = await core.listMinds();
-      expect(minds.map((each) => each.id).sort()).toEqual([mindId, v1MindId].sort());
-      const v1Note = minds.find((each) => each.id === v1MindId);
-      expect(v1Note?.title).not.toContain("version 1");
+      expect((await core.listMinds()).map((each) => each.id)).toEqual([mindId]);
+      expect((await core.handedFileOf(v1MindId))?.versions).toHaveLength(1);
     });
     atV2Check.open();
     const docs = await core.listDocuments();
