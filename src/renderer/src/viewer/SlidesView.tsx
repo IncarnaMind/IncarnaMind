@@ -275,7 +275,7 @@ function Slides({
     onAccepted: (accepted) => onProposedBytes(accepted.bytes),
     onUndone: (bytes) => onProposedBytes(bytes),
   });
-  const activeProposal = readOnly ? null : proposalsState.activeProposal;
+  const { activeProposal } = proposalsState;
   const activeProposalId = activeProposal?.id ?? null;
   useEffect(() => {
     const bytes = proposalsState.previewBytes;

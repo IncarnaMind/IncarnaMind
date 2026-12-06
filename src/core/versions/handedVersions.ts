@@ -122,10 +122,12 @@ export function createHandedVersions(deps: HandedVersionsDeps) {
     currentNumber: number,
     compareAllowed: boolean,
   ): ItemVersionList => {
-    const raw = handedFiles.versions(file.id);
+    const forMind = target.kind === "mind";
+    const allVersions = handedFiles.versions(file.id);
+    const raw = forMind ? allVersions.filter((ver) => ver.mindId !== null) : allVersions;
     const restoredMap = restoredFromMap(file.id);
     const { byNumber, fallback } = provenanceFor(file.id);
-    const writable = canWriteOwnCopy(file);
+    const writable = forMind || canWriteOwnCopy(file);
     const isWord = wordItemOf(file.path) !== null;
     const ordered = [...raw].reverse();
     const docId = file.documentId;
@@ -284,14 +286,17 @@ export function createHandedVersions(deps: HandedVersionsDeps) {
         await deps.writeFile(doc.path, bytes);
         let added: ReturnType<AgentFiles["addVersion"]>;
         try {
-          added = handedFiles.addVersion(liveFile.id, {
-            contentHash,
-            size: bytes.byteLength,
-            file: relFile,
-            agent: "",
-            title: liveFile.title,
+          added = db.transaction(() => {
+            const inserted = handedFiles.addVersion(liveFile.id, {
+              contentHash,
+              size: bytes.byteLength,
+              file: relFile,
+              agent: "",
+              title: liveFile.title,
+            });
+            setHandedRestoredFrom(db, inserted.id, targetVer.number, deps.now());
+            return inserted;
           });
-          setHandedRestoredFrom(db, added.id, targetVer.number, deps.now());
         } catch (error) {
           if (previousBytes) await deps.writeFile(doc.path, previousBytes).catch(() => undefined);
           throw error;

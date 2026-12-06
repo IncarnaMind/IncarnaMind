@@ -201,12 +201,16 @@ export function createDeckVersions(deps: DeckVersionsDeps) {
         keptId: kept.id,
         shown,
       });
-      recordDeckActor(db, deps.newId, deps.now, {
-        documentId: doc.id,
-        contentHash: restored.contentHash,
-        actorKind: "restore",
-        restoredFromId: kept.id,
-      });
+      try {
+        recordDeckActor(db, deps.newId, deps.now, {
+          documentId: doc.id,
+          contentHash: restored.contentHash,
+          actorKind: "restore",
+          restoredFromId: kept.id,
+        });
+      } catch (error) {
+        console.error("Failed to record deck version provenance:", error);
+      }
       deps.changed(doc.id);
       return {
         target: { kind: "document", id: doc.id },

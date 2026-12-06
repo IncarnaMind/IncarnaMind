@@ -92,7 +92,7 @@ import { styleCommands } from "./style";
 import { tableCommands } from "./tables";
 import { tabCommands } from "./tabs";
 import { taggingCommands } from "./tagging";
-import { mindInFront, mindShown, onlyOne } from "./targets";
+import { mindInFront, mindLiveShown, mindShown, onlyOne } from "./targets";
 import { taskCommands } from "./tasks";
 import { viewerSelectionCommands } from "./viewerSelection";
 import { webPageCommands } from "./webPages";
@@ -362,15 +362,15 @@ const appCommands: readonly Command[] = [
     top: 12,
     // It changes no words: its marks go with Check again, or when the sentence is edited.
     reversible: true,
-    when: (ctx) => onlyOne(ctx) && mindShown(ctx) !== null,
+    when: (ctx) => onlyOne(ctx) && mindLiveShown(ctx) !== null,
     enabled: (ctx) => {
-      const mindId = mindShown(ctx);
+      const mindId = mindLiveShown(ctx);
       return mindId && useChecks.getState().running[mindId]
         ? { reason: "mindCheck.alreadyChecking" }
         : true;
     },
     run: (ctx) => {
-      const mindId = mindShown(ctx);
+      const mindId = mindLiveShown(ctx);
       if (mindId) return checkFromAssistant(mindId, false, ctx.assistant === true);
     },
   },
@@ -380,9 +380,9 @@ const appCommands: readonly Command[] = [
     keywords: ["mindCheck.command.keywords"],
     group: "main",
     reversible: true,
-    when: (ctx) => onlyOne(ctx) && mindShown(ctx) !== null,
+    when: (ctx) => onlyOne(ctx) && mindLiveShown(ctx) !== null,
     run: (ctx) => {
-      const mindId = mindShown(ctx);
+      const mindId = mindLiveShown(ctx);
       if (mindId) return checkFromAssistant(mindId, true, ctx.assistant === true);
     },
   },
@@ -393,9 +393,9 @@ const appCommands: readonly Command[] = [
     group: "main",
     // Opening the card changes nothing.
     reversible: true,
-    when: (ctx) => onlyOne(ctx) && mindShown(ctx) !== null,
+    when: (ctx) => onlyOne(ctx) && mindLiveShown(ctx) !== null,
     run: async (ctx) => {
-      const mindId = mindShown(ctx);
+      const mindId = mindLiveShown(ctx);
       if (!mindId) return;
       await useAppStore.getState().openMind(mindId);
       showCheckCard(mindId);
@@ -409,9 +409,9 @@ const appCommands: readonly Command[] = [
     group: "main",
     // It changes no words: its marks go with Check again, or when the sentence is edited.
     reversible: true,
-    when: (ctx) => onlyOne(ctx) && mindShown(ctx) !== null,
+    when: (ctx) => onlyOne(ctx) && mindLiveShown(ctx) !== null,
     run: (ctx) => {
-      const mindId = mindShown(ctx);
+      const mindId = mindLiveShown(ctx);
       if (mindId) return startContradictionCheck(mindId);
     },
   },

@@ -1,4 +1,3 @@
-import * as Y from "yjs";
 import type { AgentFiles } from "../agentFiles/index";
 import {
   type Checkpoint,
@@ -58,11 +57,6 @@ export interface MindVersionsDeps {
       file: NonNullable<ReturnType<AgentFiles["ofMind"]>>["file"],
       currentVersion: number,
     ): ItemVersionList;
-    putBack(
-      target: { kind: "mind"; id: string },
-      file: NonNullable<ReturnType<AgentFiles["ofMind"]>>["file"],
-      versionId: string,
-    ): Promise<PutBackVersionResult>;
   };
   checkStateForMind?(mindId: string): VersionCheckState | null;
   changed(mindId: string): void;
@@ -240,33 +234,41 @@ export function createMindVersions(deps: MindVersionsDeps) {
     async putBack(mindId: string, versionId: string): Promise<PutBackVersionResult> {
       deps.requireMind(mindId);
       const handed = handedFiles.ofMind(mindId);
-      if (handed) {
-        return deps.handed.putBack({ kind: "mind", id: mindId }, handed.file, versionId);
-      }
       const listed = listMind(mindId);
       const targetEntry = listed.versions.find((v) => v.id === versionId);
       let checkpointId = versionId;
-      if (versionId.startsWith("ai:")) {
+      if (handed && /^v(\d+)$/.test(versionId)) {
+        const ver = handedFiles
+          .versions(handed.file.id)
+          .find((v) => v.number === Number(versionId.slice(1)));
+        if (!ver?.mindId) throw new NotFoundError({ key: "error.history.gone" });
+        checkpointId = deps.newId();
+        materializeAiSnapshot(db, {
+          id: checkpointId,
+          mindId,
+          bytes: content.storedState(ver.mindId),
+          at: ver.createdAt,
+          agent: ver.agent || handed.file.agent,
+          pairingId: handed.file.pairingId,
+          conversationId: null,
+          turnId: null,
+          request: null,
+        });
+      } else if (versionId.startsWith("ai:")) {
         const { snapshot: bytes, turnId } = readOutputMeta(db, mindId, versionId.slice(3));
         const actor = targetEntry?.actor.kind === "ai" ? targetEntry.actor : null;
-        const doc = docOf(bytes);
-        try {
-          checkpointId = deps.newId();
-          materializeAiSnapshot(db, {
-            id: checkpointId,
-            mindId,
-            bytes,
-            snapshot: Y.encodeSnapshot(Y.snapshot(doc)),
-            at: targetEntry?.createdAt ?? deps.now(),
-            agent: actor?.agent ?? null,
-            pairingId: actor?.pairingId ?? null,
-            conversationId: actor?.conversationId ?? null,
-            turnId,
-            request: actor?.request ?? null,
-          });
-        } finally {
-          doc.destroy();
-        }
+        checkpointId = deps.newId();
+        materializeAiSnapshot(db, {
+          id: checkpointId,
+          mindId,
+          bytes,
+          at: targetEntry?.createdAt ?? deps.now(),
+          agent: actor?.agent ?? null,
+          pairingId: actor?.pairingId ?? null,
+          conversationId: actor?.conversationId ?? null,
+          turnId,
+          request: actor?.request ?? null,
+        });
       }
       const { before, checkedLeftOut } = checkpoints.restore(mindId, checkpointId);
       const beforeRow = db.get<{ reason: string; actor_kind: string | null }>(

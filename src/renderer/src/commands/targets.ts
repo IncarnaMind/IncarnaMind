@@ -1,4 +1,5 @@
 import type { Document, Mind } from "../../../core/api";
+import { useVersionView } from "../components/versions/useVersions";
 import { currentTabOf } from "../layoutSlice";
 import type { ObjectKind, ObjectRef } from "../objects";
 import { useAppStore } from "../store";
@@ -77,4 +78,20 @@ export function mindShown(ctx: CommandContext): string | null {
     return item?.kind === "mind" ? item.mindId : null;
   }
   return mindInFront();
+}
+
+/** Like `mindShown`, but null while the targeted tab is showing a read-only older version. */
+export function mindLiveShown(ctx: CommandContext): string | null {
+  const target = ctx.selection[0] ?? ctx.focus;
+  if (target?.kind === "mind") return target.id;
+  const tab =
+    target?.kind === "tab"
+      ? findTab(useAppStore.getState().layout, target.id)
+      : currentTabOf(useAppStore.getState().layout);
+  if (tab?.item.kind !== "mind") return null;
+  const viewing = useVersionView.getState().byTab[tab.id];
+  if (viewing && viewing.target.kind === "mind" && viewing.target.id === tab.item.mindId) {
+    return null;
+  }
+  return tab.item.mindId;
 }

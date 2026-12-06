@@ -29,6 +29,7 @@ export function withNoteCheckpoints<
       pairingId: string;
       conversationId: string;
       turnId: string;
+      waitingCount?: number;
     }): void;
   },
 >(
@@ -48,6 +49,8 @@ export function withNoteCheckpoints<
     ...outputs,
     recordNoteOutput(input) {
       outputs.recordNoteOutput(input);
+      // Staged edits keep their accepted snapshot in ai_outputs; do not hide it behind a pending live checkpoint.
+      if (input.waitingCount && input.waitingCount > 0) return;
       saveAiCheckpoint(input.mindId, {
         actorKind: "ai",
         agent: input.agent,
@@ -72,7 +75,15 @@ function trackDeckEdit<
       result.documentId &&
       result.contentHash
     ) {
-      record({ documentId: result.documentId, contentHash: result.contentHash, actorKind: "user" });
+      try {
+        record({
+          documentId: result.documentId,
+          contentHash: result.contentHash,
+          actorKind: "user",
+        });
+      } catch (error) {
+        console.error("Failed to record deck version provenance:", error);
+      }
     }
     return result;
   });
@@ -94,14 +105,18 @@ function trackDeckProposalAccept<
 ): Promise<T> {
   return promise.then((result) => {
     if (proposal && result.saved.kind === "file") {
-      record({
-        documentId: result.documentId,
-        contentHash: result.contentHash,
-        actorKind: "ai",
-        agent: proposal.agentName,
-        pairingId: proposal.pairingId,
-        request: proposal.summary,
-      });
+      try {
+        record({
+          documentId: result.documentId,
+          contentHash: result.contentHash,
+          actorKind: "ai",
+          agent: proposal.agentName,
+          pairingId: proposal.pairingId,
+          request: proposal.summary,
+        });
+      } catch (error) {
+        console.error("Failed to record deck proposal provenance:", error);
+      }
     }
     return result;
   });

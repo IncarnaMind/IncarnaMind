@@ -1,3 +1,4 @@
+import * as Y from "yjs";
 import { MIND_CONTENT_FIELD, MIND_SETTINGS_FIELD } from "../api";
 import { isRecord, NotFoundError } from "../errors";
 import { docOf } from "../proposals/merge";
@@ -200,7 +201,6 @@ export function materializeAiSnapshot(
     id: string;
     mindId: string;
     bytes: Uint8Array;
-    snapshot: Uint8Array;
     at: string;
     agent: string | null;
     pairingId: string | null;
@@ -209,6 +209,13 @@ export function materializeAiSnapshot(
     request: string | null;
   },
 ): void {
+  const doc = docOf(input.bytes);
+  let snapshot: Uint8Array;
+  try {
+    snapshot = Y.encodeSnapshot(Y.snapshot(doc));
+  } finally {
+    doc.destroy();
+  }
   db.run(
     `INSERT INTO mind_checkpoints
        (id, mind_id, reason, data, snapshot, created_at, updated_at, actor_kind, agent, pairing_id, conversation_id, turn_id, request)
@@ -217,7 +224,7 @@ export function materializeAiSnapshot(
       input.id,
       input.mindId,
       input.bytes,
-      input.snapshot,
+      snapshot,
       input.at,
       input.at,
       input.agent,

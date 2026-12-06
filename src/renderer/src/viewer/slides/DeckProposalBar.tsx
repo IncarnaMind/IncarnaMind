@@ -18,6 +18,7 @@ import { errorMessage } from "../../errors";
 import { languageNow, useT } from "../../i18n";
 import { useAppStore } from "../../store";
 import { pageUndoPlace, UndoRefused, useUndo } from "../../undo";
+import { useVersionContentHash } from "../useDocumentFile";
 import type { DeckShapeTarget } from "./DeckAskBox";
 import { type DeckReceipt, formatDeckPlace, formatDeckReceipt } from "./deckProposalFormat";
 
@@ -72,15 +73,20 @@ export interface DeckProposalsState {
 export function useDeckProposals({
   document,
   revision,
+  readOnly: readOnlyProp,
   onAccepted,
   onUndone,
 }: {
   document: Document;
   /** Changes when a hand edit lands locally so the live preview re-fetches over the latest bytes. */
   revision?: Uint8Array | null;
+  /** True while viewing a historical version read-only: disables proposal command handles. */
+  readOnly?: boolean;
   onAccepted(accepted: DeckProposalAccepted): void;
   onUndone(bytes: Uint8Array | null): void;
 }): DeckProposalsState {
+  const versionHash = useVersionContentHash();
+  const readOnly = readOnlyProp ?? versionHash !== null;
   const t = useT();
   const [proposals, setProposals] = useState<DeckProposal[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -123,7 +129,7 @@ export function useDeckProposals({
     };
   }, [document.id]);
 
-  const activeProposal = proposals[0] ?? null;
+  const activeProposal = readOnly ? null : (proposals[0] ?? null);
   const activeProposalId = activeProposal?.id ?? null;
   const lastPreviewedId = useRef<string | null>(null);
 
@@ -234,13 +240,13 @@ export function useDeckProposals({
   }, [document.id, performUndo, receipt, t]);
 
   const proposalHandle = useMemo(() => {
-    if (!activeProposal) return null;
+    if (readOnly || !activeProposal) return null;
     const hasOverflow = activeProposal.items.some((each) => each.overflow !== null);
     return {
       ...(hasOverflow ? {} : { confirm: () => void accept(activeProposal, "default") }),
       reject: () => void reject(activeProposal.id),
     };
-  }, [activeProposal, accept, reject]);
+  }, [readOnly, activeProposal, accept, reject]);
   useViewerHandle("deckProposal", proposalHandle);
 
   return {

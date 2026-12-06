@@ -213,8 +213,12 @@ export function createVersions(deps: VersionsDeps) {
 
     /** Records who made a version of a User's own deck. */
     recordDeckActor(input: DeckActorInput): void {
-      recordDeckActor(deps.db, deps.newId, deps.now, input);
-      deps.changed({ kind: "document", id: input.documentId });
+      try {
+        recordDeckActor(deps.db, deps.newId, deps.now, input);
+        deps.changed({ kind: "document", id: input.documentId });
+      } catch (error) {
+        console.error("Failed to record deck version provenance:", error);
+      }
     },
   };
 }

@@ -154,10 +154,10 @@ export function MindTab({ mindId }: { mindId: string }) {
                     <PageSlotsContext.Provider
                       value={{
                         top,
-                        menu: placed?.controls ?? null,
+                        menu: viewingThis ? null : (placed?.controls ?? null),
                         more: placed?.more ?? null,
                         count,
-                        badge,
+                        badge: viewingThis ? null : badge,
                         review: review.slot,
                         reviewShown,
                         outlineButton,
