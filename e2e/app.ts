@@ -3265,6 +3265,60 @@ export async function expectInputRows(box: Locator): Promise<void> {
 }
 
 /**
+ * Checks a round Send/Stop button (`.note-ask-round`): 28px disk, 14px icon, centred on the first
+ * text line's height, flush with the box's 10px right padding, and keeping a 32px hit area.
+ */
+export async function expectRoundButton(
+  box: Locator,
+  buttonTestId: string,
+  inputTestId: string,
+): Promise<void> {
+  const metrics = await box.evaluate(
+    (element, { btnId, fieldId }) => {
+      const button = element.querySelector<HTMLElement>(`[data-testid="${btnId}"]`);
+      const field = element.querySelector<HTMLElement>(`[data-testid="${fieldId}"]`);
+      const icon = button?.querySelector<SVGElement>("svg");
+      if (!button || !field || !icon) return null;
+      const boxRect = element.getBoundingClientRect();
+      const borderRight = Number.parseFloat(getComputedStyle(element).borderRightWidth);
+      const btnRect = button.getBoundingClientRect();
+      const fieldRect = field.getBoundingClientRect();
+      const iconRect = icon.getBoundingClientRect();
+      const cx = btnRect.left + btnRect.width / 2;
+      const cy = btnRect.top + btnRect.height / 2;
+      const hitsAt = (x: number, y: number) => {
+        const hit = document.elementFromPoint(x, y);
+        return hit === button || Boolean(hit && button.contains(hit));
+      };
+      return {
+        width: btnRect.width,
+        height: btnRect.height,
+        borderRadius: getComputedStyle(button).borderRadius,
+        iconWidth: iconRect.width,
+        iconHeight: iconRect.height,
+        centerDiff: Math.abs(cy - (fieldRect.top + fieldRect.height / 2)),
+        rightGap: boxRect.right - borderRight - btnRect.right,
+        hitArea32:
+          hitsAt(cx, btnRect.top - 1.5) &&
+          hitsAt(cx, btnRect.bottom + 1.5) &&
+          hitsAt(btnRect.left - 1.5, cy) &&
+          hitsAt(btnRect.right + 1.5, cy),
+      };
+    },
+    { btnId: buttonTestId, fieldId: inputTestId },
+  );
+  expect(metrics).not.toBeNull();
+  expect(metrics?.width).toBeCloseTo(28, 0.5);
+  expect(metrics?.height).toBeCloseTo(28, 0.5);
+  expect(metrics?.borderRadius).toBe("14px");
+  expect(metrics?.iconWidth).toBeCloseTo(14, 0.5);
+  expect(metrics?.iconHeight).toBeCloseTo(14, 0.5);
+  expect(metrics?.centerDiff ?? 99).toBeLessThanOrEqual(1);
+  expect(metrics?.rightGap ?? 99).toBeCloseTo(10, 0.5);
+  expect(metrics?.hitArea32, `${buttonTestId} keeps 32px hit area`).toBe(true);
+}
+
+/**
  * The middle of what shows of an element, inside the window and everything that clips it, as its
  * offset from the element's top left, and whether all of it shows; null when none of it does.
  */
