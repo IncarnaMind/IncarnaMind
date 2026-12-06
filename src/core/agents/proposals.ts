@@ -112,6 +112,7 @@ import {
   textBlocks,
   textBlocksOf,
 } from "../proposals/write";
+import { addedColumnLook, withNeighbourColwidth } from "../tableDimensions";
 import { CITATION_TOKEN } from "./citations";
 import { HOLDING_PICTURES, holdPictures } from "./pictures";
 import {
@@ -3825,14 +3826,14 @@ function writeTableRows(
     for (const [at, cells] of rows.entries()) {
       const like = at === 0 ? old[0] : (old[1] ?? old[0]);
       const content = [
-        ...cells.map((text, column) =>
-          makers.together(
-            [cellText(text, read.labels)],
-            at === 0,
-            lookOf(cellOf(like, column), true),
-            name,
-          ),
-        ),
+        ...cells.map((text, column) => {
+          const base = cellOf(like, column);
+          const last = base ? null : cellOf(like, oldWidth - 1);
+          const look = base
+            ? lookOf(base, true)
+            : withNeighbourColwidth(lookOf(last, false), last, null);
+          return makers.together([cellText(text, read.labels)], at === 0, look, name);
+        }),
         ...Array.from({ length: Math.max(0, oldWidth - cells.length) }, () =>
           blank(at === 0, id, "delete"),
         ),
@@ -3913,9 +3914,7 @@ function writeTableRows(
     if (row === null) return lookOf(null, true);
     const column = plan.columns[place];
     if (column?.old != null) return lookOf(cellAt(row, column.old), true);
-    const beside = [...plan.columns.slice(0, place).reverse(), ...plan.columns.slice(place + 1)];
-    const old = beside.find((pair) => pair.old !== null)?.old ?? null;
-    return lookOf(old === null ? null : cellAt(row, old), false);
+    return addedColumnLook(plan.columns, place, (col) => cellAt(row, col), lookOf);
   };
   const madeCell = (next: number, place: number, header: boolean, like: number | null) =>
     make(
