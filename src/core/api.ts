@@ -1,6 +1,7 @@
 import type { NodeJSON } from "../shared/blockJson";
 import type { NoteReadBatch } from "../shared/noteRead";
 import type { NoteConversationClientId } from "./agents/clientDefinitions";
+import type { NoteStep } from "./agents/noteStep";
 import type {
   DeckProposal,
   DeckProposalAccepted,
@@ -23,6 +24,7 @@ import type {
   TaggingModels,
   TaggingRoute,
 } from "./library/types";
+import type { TranscriptProblem, TranscriptState } from "./meetings/transcriptState";
 import type {
   OrganizeReview,
   OrganizeReviewChange,
@@ -69,6 +71,7 @@ export type {
   TaggingModels,
   TaggingRoute,
 } from "./library/types";
+export type { TranscriptProblem, TranscriptState } from "./meetings/transcriptState";
 export type {
   OrganizeReview,
   OrganizeReviewChange,
@@ -85,6 +88,28 @@ export type {
 } from "./organizeReview/types";
 export type { DecisionHost } from "./providers/catalog/decisions";
 export type { TagKind } from "./tags/kinds";
+
+import type {
+  CheckDoc,
+  CheckDocChanged,
+  CheckItem,
+  CheckItemInput,
+  CheckItemStart,
+  CheckItemState,
+} from "./answers/checks/itemTypes";
+
+export type {
+  CanvasPageText,
+  CheckDoc,
+  CheckDocChanged,
+  CheckedItemVersion,
+  CheckItem,
+  CheckItemInput,
+  CheckItemStart,
+  CheckItemState,
+  FileCheckMade,
+  FileCheckResult,
+} from "./answers/checks/itemTypes";
 
 /**
  * The core's public interface: the only API the UI uses.
@@ -125,7 +150,7 @@ import type {
   MeetingHelpTemplate,
 } from "../shared/meetingHelp";
 import type { ChineseScript } from "../shared/meetingWords";
-import type { MindStyle } from "../shared/mindStyle";
+import type { CitationNumbersSetting, MindStyle } from "../shared/mindStyle";
 import type { TagColour } from "../shared/tagColours";
 import type { Anchor, UnitKind, UnitLabel } from "../shared/units";
 import type { ErrorWording } from "./errors";
@@ -492,8 +517,16 @@ export interface CreateMindInput {
  *   standing, so it opens these Notes read-only. Older content is version 65 content as it is: a
  *   mark with no record stands until its next check, and a file's fingerprint alone is still kept
  *   as the plain string.
+ * - 67: a `citation` node may carry `verdictDocuments` and a `claimCheck` mark (or one of its
+ *   `parts`) may carry `readBeyondEvidence`: the Document ids read when that verdict was written,
+ *   so an explanation that rests on an uncited Document is withheld once that Document is walled
+ *   or out of reach (#4050). An older version writes a Citation or mark again without those
+ *   fields; losing a Part's `readBeyondEvidence` makes the check read as an older one whose
+ *   explanation could print in an export after the uncited Document is walled, so it opens these
+ *   Notes read-only. Older content is version 66 content as it is: a mark or Citation without
+ *   those fields reads as having an unknown read set.
  */
-export const CONTENT_SCHEMA_VERSION = 66;
+export const CONTENT_SCHEMA_VERSION = 67;
 
 /**
  * The key, in the Mind's settings map (`MIND_SETTINGS_FIELD`), of the content
@@ -1260,6 +1293,14 @@ export const MIND_BLOCK_TIMES_FIELD = "blockTimes";
  * no entry (ADR-0003).
  */
 export const MIND_CHECK_UNREAD_FIELD = "checkUnread";
+
+/**
+ * The name of the Y.Map, beside a Mind's Blocks, that keeps the Document ids a connected AI was
+ * handed or read through our Tools in that session up to reporting check marks
+ * (`ClaimCheckAttributes.outside === true` with `providerId === null`), keyed by
+ * `ClaimCheckAttributes.request` (#4050). Ids only, no hashes, interned per unique set.
+ */
+export const MIND_CHECK_READ_FIELD = "checkRead";
 
 /**
  * A Question's Search scope (CONTEXT.md): the Folders, Tags and individual
@@ -3202,6 +3243,8 @@ export interface CitationAttributes {
   pageChecked?: boolean | null;
   /** One line on what the evidence says, when a claim check has one ("The agreement says 31 October 2026, p. 7"). */
   verdict?: string | null;
+  /** Document ids read in the batch (and any scope look) that wrote `verdict`, for check-record walling (#4050). */
+  verdictDocuments?: string[] | null;
   /**
    * The Answer's quoted words the check didn't find, when that is why `check` is "not-found"
    * (#483), or the page they were found running on to (#2504).
@@ -3256,6 +3299,8 @@ export interface Citation {
   quotedWordsFound?: string[];
   /** "unsupported" and "contradicted": what the Documents say of its sentence, in one plain sentence. */
   verdict?: string | null;
+  /** Document ids read in the batch (and any scope look) that wrote `verdict` (#4050). */
+  verdictDocuments?: string[];
   /**
    * The check of its sentence found its Passage in the Answer's scope and made it a Citation
    * (#3020): its card says so, in the Answer and in a Note made from it.
@@ -3682,7 +3727,7 @@ export interface LeftOutPart {
 }
 
 /** Settings that belong to the User and will sync across their devices (ADR-0003). */
-export interface UserSettings {
+export interface UserSettings extends CitationNumbersSetting {
   language: LanguagePreference;
   /** The default model for Answers, or null before a chat provider is set up. */
   chatModel: ChatModelChoice | null;
@@ -4177,6 +4222,11 @@ export interface Settings {
    */
   meetingAudio: "both" | "microphone" | "none";
   /**
+   * Whether this copy can transcribe a Meeting on this computer with its speech model, found out
+   * when the app starts: not a setting. False where the host has no transcriber.
+   */
+  localTranscription: boolean;
+  /**
    * The name the User's edits go under as tracked changes in a Word file
    * (#107): `UserSettings.authorName`, or the name the computer knows them by.
    */
@@ -4424,6 +4474,7 @@ export type TabItem =
   | { kind: "figures"; mindId: string }
   | { kind: "library" }
   | { kind: "home" }
+  | { kind: "artifacts" }
   | { kind: "document"; documentId: string }
   | { kind: "canvas"; canvasId: string };
 
@@ -4720,8 +4771,16 @@ export type DocumentStatus =
   | "no-text";
 
 export type DocumentFailureReason =
-  /** The file isn't valid (a broken PDF or Office file), or a text file holds binary data. */
+  /** The file isn't valid: a broken PDF or Office file. */
   | "unreadable"
+  /** A text file (or one named as one) holds binary data, not text (#4032). */
+  | "binary"
+  /**
+   * Its content is plainly another kind of file than its name says (#4032): a PDF named `.md`, a
+   * Word 97–2003 file named `.docx`. `DocumentFailure.contentKind` says which. It isn't read as
+   * its name's kind, nor as its own.
+   */
+  | "misnamed"
   | "password-protected"
   /**
    * A Word, PowerPoint or Excel file too large to open: over 500 MB, or with
@@ -4759,7 +4818,15 @@ export interface DocumentFailure {
   message: string;
   /** "pages-unread": the scanned pages that couldn't be read, from 1; empty when none could be. */
   pages?: number[];
+  /** "misnamed": what the file really is. */
+  contentKind?: ContentKind;
 }
+
+/**
+ * What a file's first bytes say it is, where that can differ from its name (#4032): a PDF, a
+ * Word, Excel or PowerPoint file, an RTF file, or a Word, Excel or PowerPoint 97–2003 file.
+ */
+export type ContentKind = "pdf" | "docx" | "xlsx" | "pptx" | "rtf" | "doc" | "xls" | "ppt";
 
 /** Where reading a PDF's scanned pages, or a saved web page's pictures, is while it is processed. */
 export interface DocumentScanProgress {
@@ -5048,6 +5115,13 @@ export interface Document {
    * source: it is evidence only for the sentences that cite it.
    */
   citedBy: string | null;
+  /**
+   * Encoding label used when a text, Markdown, CSV or HTML Document's Passages were built
+   * (#4032), so the viewer decodes the file identically. Null for other kinds, before processing,
+   * or when read by an older build (or kept on upgrade), in which case the viewer decodes as
+   * before.
+   */
+  textEncoding: string | null;
   /** When the Document was added to IncarnaMind. ISO 8601, UTC. */
   createdAt: string;
   /** ISO 8601, UTC. */
@@ -6132,8 +6206,16 @@ export interface UnsupportedFile {
  * - "damaged": the file is broken, or couldn't be read;
  * - "too-large": too large to open;
  * - "pages": a PDF with page content that couldn't be read;
- * - "parts": a workbook read in part, whose hidden sheets or rows past the reading limit were
- *   left out (`UnreadFile.parts` says which). The rest of it is searched.
+ * - "parts": read in part (`UnreadFile.parts` says what wasn't): a workbook's hidden sheets or
+ *   rows past the reading limit, a text's characters that may not have been read right, a PDF's
+ *   attached files, a Word file's embedded ones. The rest of it is searched;
+ * - "binary": a text file that holds binary data (#4032);
+ * - "misnamed": another kind of file than its name says: rename it to end in `extension`;
+ * - "older-office": a Word, Excel or PowerPoint 97–2003 file under a newer one's name
+ *   (`extension` is its own: ".doc", ".xls", ".ppt"): save it in the newer format;
+ * - "empty": a file with no text in it, of a kind whose text is all there is;
+ * - "empty-pictures": a Word file or slides with no text, whose pictures' text isn't read;
+ * - "empty-sheets": a workbook none of whose cells has anything in it.
  */
 export type UnreadReason =
   | "format"
@@ -6143,7 +6225,13 @@ export type UnreadReason =
   | "damaged"
   | "too-large"
   | "pages"
-  | "parts";
+  | "parts"
+  | "binary"
+  | "misnamed"
+  | "older-office"
+  | "empty"
+  | "empty-pictures"
+  | "empty-sheets";
 
 /** What of a Document wasn't read when the rest was (#740). */
 export interface UnreadParts {
@@ -6153,6 +6241,14 @@ export interface UnreadParts {
   rowsCut: { sheet: string; from: number }[];
   /** Sheets after the limit was reached, from which nothing was read. */
   sheetsNotRead: string[];
+  /** Some bytes could not be decoded and became the replacement character (#4032). */
+  characters?: true;
+  /** The encoding label used when a text file's encoding couldn't be told for sure (#4032). */
+  encoding?: string;
+  /** Files attached inside a PDF, by name, which aren't read (#4032). */
+  attachments?: string[];
+  /** Files embedded in a Word file (a workbook, say), by name, which aren't read (#4032). */
+  embedded?: string[];
 }
 
 /** A file in a Search scope that couldn't be read, with why (#740). */
@@ -6174,6 +6270,8 @@ export interface UnreadFile {
   partial?: true;
   /** For "parts": what wasn't read; absent for every other reason. */
   parts?: UnreadParts;
+  /** True when the Document belongs to a Linked folder (re-read in place when saved, #4032). */
+  linked?: true;
 }
 
 /**
@@ -6204,9 +6302,20 @@ export interface LinkedFolderPreview {
 
 export interface SkippedFile {
   path: string;
-  /** "unsupported-type": a kind IncarnaMind doesn't read yet. "unreadable": missing, a folder, or not readable. */
-  reason: "unsupported-type" | "unreadable";
+  /**
+   * "unsupported-type": a kind IncarnaMind doesn't read yet. "unreadable": missing, a folder, or
+   * not readable. "broken-link": a link to a file that isn't there. "no-extension": a name with
+   * no ending to tell its kind. "extension-spaces": a name with spaces after its ending (#4032).
+   */
+  reason: SkipReason;
 }
+
+export type SkipReason =
+  | "unsupported-type"
+  | "unreadable"
+  | "broken-link"
+  | "no-extension"
+  | "extension-spaces";
 
 export interface AddDocumentsResult {
   /** One per added file, in the order given. A file already added gives its existing Document. */
@@ -8260,6 +8369,8 @@ export interface ClaimCheckPart
   working?: CheckWorking;
   reason: ClaimCheckFailure | null;
   detail: string | null;
+  /** Document id behind an `outside-scope` detail name, so exports can gate it under a wall (#4050). */
+  detailDocumentId?: string;
   versions: CheckedVersion[];
   excluded: LeftOutDocument[];
   citedCaseUnchecked: boolean;
@@ -8267,6 +8378,12 @@ export interface ClaimCheckPart
   coverage?: ClaimPartCoverage;
   /** The Documents read whole to decide this part's absence (#1443): what backs it in place of a quote. */
   readDocuments?: readonly ClaimReadDocument[];
+  /**
+   * Document ids of Passages the check read and found for this Part beyond those stored on its
+   * evidence (ids only, no text, #4050). Absent on older marks or when every read Document is
+   * already stored on the Part's evidence.
+   */
+  readBeyondEvidence?: readonly string[];
   /**
    * For "supported": the Document's own line that says which currency a bare "$" in the part is,
    * and where it is (#2226).
@@ -8404,6 +8521,8 @@ export type ClaimJudgment =
       recordCites?: RecordCiteResult[];
       /** Documents read whole to decide an absence sentence, with every Location read. */
       readDocuments?: readonly ClaimReadDocument[];
+      /** Document ids of Passages read and found for this judgment beyond its stored evidence (#4050). */
+      readBeyondEvidence?: readonly string[];
     }
   | {
       verdict: "not-checked";
@@ -8412,11 +8531,15 @@ export type ClaimJudgment =
       reason: ClaimCheckFailure;
       /** "failed": the provider's message. */
       detail: string | null;
+      /** Document id behind an `outside-scope` detail name, so exports can gate it under a wall (#4050). */
+      detailDocumentId?: string;
       versions: CheckedVersion[];
       excluded: LeftOutDocument[];
       recordCites?: RecordCiteResult[];
       /** Documents read whole before the outcome, when an absence check needed them. */
       readDocuments?: readonly ClaimReadDocument[];
+      /** Document ids of Passages read and found for this judgment beyond its stored evidence (#4050). */
+      readBeyondEvidence?: readonly string[];
     };
 
 export type FigureLocator =
@@ -8668,6 +8791,8 @@ export interface ClaimCheckBasis {
   reason: ClaimCheckFailure | null;
   /** "failed": the provider's message. */
   detail: string | null;
+  /** Document id behind an `outside-scope` detail name, so exports can gate it under a wall (#4050). */
+  detailDocumentId?: string;
   /** The model that checked it; null on a mark made before it was kept. */
   providerId: string | null;
   modelId: string | null;
@@ -8713,6 +8838,12 @@ export interface ClaimCheckBasis {
   read?: WholeRead;
   /** The Answer a carried check came from (#2313); absent for a check the Note ran itself. */
   fromAnswer?: string;
+  /**
+   * Extra Document ids read when a carried check (`fromAnswer`) wrote its verdict, beyond
+   * `versions` (#4050). An empty array confirms the batch read set was tracked with no extra ids;
+   * absent on older carried marks written before batch read tracking.
+   */
+  readBeyondEvidence?: string[];
   /**
    * A carried check whose judgement read only the sentence's Citations (#2809): its card names
    * them, never a scope the check didn't search.
@@ -9023,29 +9154,6 @@ export interface MindCheckRun {
   uncheckedBlocks?: string[];
 }
 
-/**
- * A document someone else wrote, to verify claim by claim (#97): the window offers PDFs and Word
- * files (#110).
- */
-export interface VerifyDocumentInput {
-  /** The file's absolute path: a PDF, a Word file, a deck, or any other file the Library reads. */
-  path: string;
-  /** The Folder the Mind goes in, and the file too if it is new to the Library; none, or null, for none. */
-  folderId?: string | null;
-  /**
-   * A workbook's sheet to check, by its name (#3278); without it, or `allSheets`, the sheets are
-   * listed (`choose-sheet`).
-   */
-  sheet?: string;
-  /** A range of that sheet, "B2:M40"; the whole sheet when left out. */
-  range?: string;
-  /**
-   * Every sheet of a workbook in one Note (#3412), in place of `sheet` and `range`. The most
-   * typed-in numbers one check reads counts every sheet's together (`too-many`).
-   */
-  allSheets?: boolean;
-}
-
 /** What a workbook's sheet holds, for choosing what to check (#3278). */
 export interface WorkbookSheetChoice {
   name: string;
@@ -9057,35 +9165,6 @@ export interface WorkbookSheetChoice {
   formulas: number;
   /** Rows of text (with no typed-in numbers or formulas) readable as table claims (#3575). */
   textRows?: number;
-}
-
-/** What `verifyDocument` did. */
-export type VerifyDocumentResult =
-  /** The Mind holds the document's text, a paragraph to a Block: its claims can be found. */
-  | { ok: true; mind: Mind; documentId: string }
-  /** A workbook: its sheets, to choose one (and a range) to check (#3278); nothing was made. */
-  | { ok: false; reason: "choose-sheet"; documentId: string; sheets: WorkbookSheetChoice[] }
-  /** A workbook's sheet or range holds more typed-in numbers or checkable items than one check takes (#3278, #3920). */
-  | { ok: false; reason: "too-many"; typed: number; most: number; kind?: "items" }
-  /** The range isn't one ("B2:M40"), or the sheet isn't in the workbook (#3278). */
-  | { ok: false; reason: "range" }
-  /**
-   * No Mind was made: the file can't be read, needs a password, or holds no text (a scan nothing
-   * could read, a deck of pictures).
-   */
-  | { ok: false; reason: "unreadable" | "password-protected" | "no-text" }
-  /** No Mind was made: a Word file that can't be imported, for the reason Word import gives. */
-  | { ok: false; reason: "word"; refusal: WordRefusalReason };
-
-/** Finding, or checking, the claims of a Mind made by `verifyDocument`. */
-export interface VerifyClaimsInput {
-  /** Chosen by the caller, so it can stop the request (`cancelCheck`). */
-  requestId: string;
-  mindId: string;
-  /** Check against every Document, not the Mind's Folder. */
-  allDocuments?: boolean;
-  /** The model to use: the Mind's own; none, or null, the default chat model. */
-  model?: ChatModelChoice | null;
 }
 
 export interface WaitingSentences {
@@ -12036,6 +12115,12 @@ export interface ExportMindOptions {
    */
   commentFailedChecks?: boolean;
   /**
+   * Word only: for a checked Word file (a file check or an earlier check Note), write check
+   * comments on sentences that need a look regardless of the Note's own `setCheckComments` flag
+   * (#4170).
+   */
+  checkComments?: boolean;
+  /**
    * Word only (#328): whether the User's own comments and replies go into the file. The file's
    * own imported comments always do. Absent: on in the User's own Note, off in someone else's.
    */
@@ -12844,42 +12929,6 @@ export type TranscriptionEngine = "local" | "cloud";
  */
 export type EngineSwitchReason = "behind" | "failed" | "user" | "cap";
 
-/**
- * Where a Meeting's Transcript is (#136):
- * - "waiting": nothing has been transcribed or is waiting to be: no audio has come yet.
- * - "preparing": the speech-to-text model is downloading or starting. The
- *   audio is kept meanwhile, and transcribed once it can be.
- * - "live": lines arrive a few seconds behind the Meeting.
- * - "behind": live text fell behind, or couldn't go on: the meeting bar says
- *   "Recording…", and the rest is transcribed once the Meeting stops.
- * - "finishing": stopped; what is left is being transcribed.
- * - "saved": finished, and kept in the Library as a Document (`savedPath` is its own file, inside the data folder).
- * - "empty": stopped with nothing said that could be transcribed: no file is saved.
- * - "failed": it couldn't be finished; `problem` says why.
- */
-export type TranscriptState =
-  | "waiting"
-  | "preparing"
-  | "live"
-  | "behind"
-  | "finishing"
-  | "saved"
-  | "empty"
-  | "failed";
-
-/**
- * What stops a Transcript, each with one thing to do (`retryTranscript`):
- * - "download": the speech-to-text model couldn't be downloaded.
- * - "engine": it couldn't start, or stopped again and again.
- * - "save": the Transcript couldn't be written to the data folder.
- * - "speakers": saved, but the speaker pass (#138) couldn't run: its lines keep the labels of
- *   where they came from. Trying again runs the pass again while the audio is kept.
- */
-export interface TranscriptProblem {
-  kind: "download" | "engine" | "save" | "speakers";
-  message: string;
-}
-
 export interface MeetingTranscript {
   /** The Transcript's Document, from its first line: searchable and citable while the Meeting records. */
   documentId: string | null;
@@ -13259,6 +13308,23 @@ export interface AgentSettings {
    * asking the User to reinstall or reconnect. Cleared once that pairing connects with v2.
    */
   shimsOutOfDate: string[];
+  /**
+   * Command-line AI programs currently ticked on for Note conversations and background runs
+   * (live pairing with "hosted-agents" consent).
+   */
+  hostedEnabled?: AgentClientId[];
+  /**
+   * Command-line AI programs with a legacy check-only consent (switch stays Off until Note use is
+   * explicitly allowed).
+   */
+  checksOnly?: AgentClientId[];
+  /**
+   * Pairings created only by ticking a found program in Settings › AI, with no external settings
+   * file or Skill written yet.
+   */
+  tickedOnly?: string[];
+  /** Names of previously connected pairings that were disconnected, keyed by pairing id. */
+  disconnectedNames?: Record<string, string>;
 }
 
 /** What Disconnect left behind (#3430). */
@@ -13322,6 +13388,7 @@ export const AGENT_TOOLS = [
   "propose_changes",
   "create_mind",
   "check_mind",
+  "check_this_note",
   "check_mind_yourself",
   "report_check",
   "calculate",
@@ -13396,6 +13463,8 @@ export interface AgentClient {
   noteConversation?: boolean;
   /** True when `noteConversation` is supported and the command itself is installed on this computer. */
   noteConversationReady?: boolean;
+  /** Managed system settings on this computer block sealed background Checks (Note conversations only; #4049). */
+  sealedCheckBlocked?: "managed-settings";
   /** Where the User gets this command-line AI when it isn't installed on this computer. */
   installUrl?: string;
 }
@@ -13632,16 +13701,25 @@ export type OwnAiCheckProblem =
   | "changed"
   /** It printed more of one request than IncarnaMind keeps, and was stopped (#3955). */
   | "too-much"
+  /** The agent never finished connecting to IncarnaMind's Tools before the check started (#4049). */
+  | "tools-unavailable"
+  /** This version of the agent doesn't run sealed background checks here (Note conversations still work; #4049). */
+  | "check-unsupported"
+  /** Managed system settings on this computer limit this program to Note conversations only (#4049). */
+  | "managed-settings"
+  | "bad-config"
   | "failed";
 
 /**
  * How a Check pressed with no model set up went to the User's own AI (ADR-0032): "started", in the
  * background on that agent, its end told by "agents.ownCheck"; "link", no agent can run it so, and
- * the User's AI is asked by its link as before; "problem", the agent that would run it can't now.
+ * the User's AI is asked by its link as before; "stopped", the User pressed Stop before it began;
+ * "problem", the agent that would run it can't now.
  */
 export type OwnAiCheckStart =
   | { kind: "started"; pairing: AgentPairing }
   | { kind: "link" }
+  | { kind: "stopped" }
   | {
       kind: "problem";
       pairing: AgentPairing;
@@ -13743,6 +13821,12 @@ export interface NoteSelectionBlock {
   after: string;
 }
 
+/** Structured fix request from "Ask your AI to fix", gated in the core against the pairing (#4059). */
+export interface NoteFixRequest {
+  sentences: AskedSentence[];
+  language: Language;
+}
+
 /** A request the User typed at the foot of a Note, for their own command-line AI (ADR-0034). */
 export interface NoteRequestInput {
   mindId: string;
@@ -13766,6 +13850,8 @@ export interface NoteRequestInput {
   intoRunning?: boolean;
   /** Permission mode chosen on a blank conversation before its first turn (#3731). */
   mode?: NoteMode;
+  /** Optional explicit Document/Folder selection asked about in this request (#3977). */
+  scope?: SearchScope;
   /**
    * The asking window's own id: that window applies the request's changes in the Note asked from
    * once it ends, and every other window draws them as written meanwhile (#3901).
@@ -13773,6 +13859,8 @@ export interface NoteRequestInput {
   clientId?: string;
   /** True when the request came from "Ask your AI to fix" on a check result (#4048). */
   fixAsk?: boolean;
+  /** Structured fix sentences gated against the resolved pairing's reach and Folder walls (#4059). */
+  fix?: NoteFixRequest;
 }
 
 /**
@@ -13780,7 +13868,15 @@ export interface NoteRequestInput {
  * the connection may only read and the request would change something.
  */
 export type NoteTurnProblem =
-  | Exclude<OwnAiCheckProblem, "reading" | "partly-checked" | "changed" | "evidence-unkept">
+  | Exclude<
+      OwnAiCheckProblem,
+      | "reading"
+      | "partly-checked"
+      | "changed"
+      | "evidence-unkept"
+      | "check-unsupported"
+      | "managed-settings"
+    >
   | "read-only"
   /** The User's own AI must be updated before a Note's conversation can run on it (#3653). */
   | "update"
@@ -13790,6 +13886,8 @@ export type NoteTurnProblem =
   | "background-stopped"
   /** OpenCode's inherited `OPENCODE_CONFIG_CONTENT` environment variable is not valid JSON (#3653). */
   | "bad-config"
+  /** A workspace settings folder or file inside the conversation folder was a link or couldn't be replaced safely (#4049). */
+  | "unsafe-settings"
   /** The conversation's folder couldn't be made (#3959). */
   | "folder"
   /** What the data folder kept of the conversation couldn't be moved out of it, or not yet (#3959). */
@@ -13799,7 +13897,9 @@ export type NoteTurnProblem =
   /** A path IncarnaMind hands the agent holds characters it can't take (#3966). */
   | "unusable-path"
   /** What it read was more than its model holds at once (#3970). */
-  | "too-long";
+  | "too-long"
+  /** The program is no longer installed on this computer. */
+  | "missing";
 
 /**
  * How a request at a Note's foot went to the User's own AI: "started", in the background; "sent",
@@ -13808,8 +13908,22 @@ export type NoteTurnProblem =
  * "problem", one can't run now, with why.
  */
 export type NoteRequestStart =
-  | { kind: "started"; pairing: AgentPairing; conversationId: string; turnId: string }
-  | { kind: "sent"; pairing: AgentPairing; conversationId: string; turnId: string }
+  | {
+      kind: "started";
+      pairing: AgentPairing;
+      conversationId: string;
+      turnId: string;
+      /** Model override the core chose for this request, or null when running on the program's default. */
+      model?: string | null;
+    }
+  | {
+      kind: "sent";
+      pairing: AgentPairing;
+      conversationId: string;
+      turnId: string;
+      /** Model override the core chose for this queued request, or null when running on default. */
+      model?: string | null;
+    }
   /** A request about words selected, while one of the conversation's runs: it is not sent (#3765). */
   | { kind: "busy"; pairing: AgentPairing }
   | { kind: "link" }
@@ -13817,6 +13931,9 @@ export type NoteRequestStart =
       kind: "problem";
       pairing: AgentPairing;
       problem: NoteTurnProblem;
+      conversationId?: string;
+      turnId?: string;
+      hadQueued?: boolean;
       versions?: { found: string; lowest: string };
     };
 
@@ -13833,6 +13950,8 @@ export interface NoteConversationSummary {
   id: string;
   pairingId: string;
   agent: string;
+  /** The program this conversation runs on (e.g. `qwen-code`), when known (#4049). */
+  client?: AgentClientId;
   /** User-chosen title, or null to show `firstRequest`. */
   title: string | null;
   /** Words of the first request in the conversation. */
@@ -13856,12 +13975,52 @@ export interface NoteChangeApplied {
    */
   changed: number;
   added: number;
+  /** Whole paragraphs/headings removed when no paragraphs were added or edited. */
+  removed?: number;
+  /** Tables added or removed whole. */
   tables: number;
+  /** Tables removed whole (subset of `tables`). */
+  tablesRemoved?: number;
   /**
    * In a Note the agent wrote: applied already, with its own Undo there (#3371), so nothing is left
    * for the window to apply; the line still counts it.
    */
   own?: true;
+  /** The Note held no body paragraphs before this change, so it was written rather than changed. */
+  filled?: true;
+  /** Surviving Block ids touched by this change, first change first, so Open can scroll to it. */
+  blockIds?: string[];
+}
+
+/** One Note created or changed by an own-AI conversation turn, persisted so its card survives reload. */
+export interface NoteTurnChange {
+  mindId: string;
+  /** Current Note title, or last known title when deleted. */
+  title: string;
+  /** True when this turn created this Note via `create_mind`. */
+  created?: true;
+  /** True when this turn wrote into a Note that held no body paragraphs. */
+  filled?: true;
+  /** Paragraphs changed (or mixed edits/adds/removals). */
+  changed: number;
+  /** Paragraphs added whole. */
+  added: number;
+  /** Paragraphs removed whole (equals `changed` when removals-only). */
+  removed: number;
+  /** Tables added whole. */
+  tablesAdded: number;
+  /** Tables removed whole. */
+  tablesRemoved: number;
+  /** Changes left waiting at turn end; live counts come from `requests`. */
+  waiting: number;
+  /** Proposal request ids written to this Note by this turn, tying waiting proposals to this turn. */
+  requests: string[];
+  /** Subset of `requests` that waited for the User at turn end, so Accept decisions count without double-counting auto-applied edits. */
+  waitingRequests?: string[];
+  /** Accepted waiting proposals already reflected in `changed` when hydrated from the Note's stored state. */
+  accepted?: number;
+  /** Surviving Block ids touched by this turn in this Note, first change first. */
+  blockIds: string[];
 }
 
 /** One request in a conversation with the User's own AI and how it went (ADR-0034, #3731). */
@@ -13909,8 +14068,92 @@ export interface NoteTurn {
   mode: string | null;
   /** Paragraphs changed at once in `mindId` by this turn (#3731). */
   changedCount: number;
+  /** Every Note created or changed by this turn (own Note and others), persisted across reloads. */
+  noteChanges?: NoteTurnChange[];
   /** Its AI ended it at a question it was told no to: what it asked didn't run (#3653). */
   endedAtAsk?: true;
+  /** Persisted steps of the run, in order, so closing or restarting keeps them (#3977). */
+  steps?: NoteStep[];
+  /** Active working time in milliseconds (excluding time waiting on User questions), or null before #3977. */
+  workedMs?: number | null;
+  /** True Document reading count and per-Document breakdown for this turn (#3977). */
+  reading?: NoteTurnReading | null;
+  pairingId?: string;
+  client?: AgentClientId;
+  agent?: string;
+  limit?: NoteTurnLimit;
+  versions?: { found: string; lowest: string };
+  seenAt?: string | null;
+}
+
+/** How one Document in a turn's reading summary was handled (#3977). */
+export interface NoteReadDocument {
+  documentId: string;
+  name: string;
+  state: "read" | "earlier" | "partial" | "searched" | "untouched";
+  /** Present when the Document was read (whole or in part) through `run_analysis` code rather than Passages. */
+  via?: "code";
+}
+
+/** One unreadable Document in an asked-about set, excluded from `total` and named on press (#3977). */
+export interface NoteUnreadableDocument {
+  documentId: string;
+  name: string;
+  reason: "processing" | "failed" | "no-text";
+}
+
+/** True count of Documents read in full vs searched or untouched during one Note-conversation turn (#3977). */
+export interface NoteTurnReading {
+  /** "scope": app-known Note/Folder/selection set; "declared": Tool-declared set; "open": no bounded set. */
+  kind: "scope" | "declared" | "open";
+  /** Live readable Documents in the asked-about set at run end; null when `kind === "open"`. */
+  total: number | null;
+  /**
+   * Single conversation-session count (`readThisTurn + readEarlier`): Documents of the set read in
+   * full in this conversation's current uncompacted session at their current content hash.
+   */
+  read: number;
+  /** Documents of the set read in full during this turn. */
+  readThisTurn: number;
+  /** Documents of the set read in full in an earlier uncompacted turn (same contentHash). */
+  readEarlier: number;
+  /** Documents of the set read only in part (neither read in full this turn nor earlier). */
+  partial: number;
+  /** Documents of the set matched by search only (neither read in full nor read in part). */
+  searched: number;
+  /** Documents in the asked-about set never opened or searched (`0` when `kind === "open"`). */
+  untouched: number;
+  /** True when `search` ran during this turn. */
+  searchedSet: boolean;
+  /** Per-Document breakdown so a press names unread ones even after a restart. */
+  documents: NoteReadDocument[];
+  /** Live Documents outside a bounded set read during this turn (never counted in `read` or `total`). */
+  alsoRead?: NoteReadDocument[];
+  /** Unreadable Documents in a bounded set (excluded from `total`, named on press). */
+  unreadable?: NoteUnreadableDocument[];
+}
+
+export interface NoteUnseenTurn {
+  conversationId: string;
+  turnId: string;
+  mindId: string;
+  mindTitle: string;
+  pairingId: string;
+  agent: string;
+  client?: AgentClientId;
+  state: "landed" | "stopped" | "failed";
+  request: string;
+  quote: string;
+  reply: string;
+  newest?: string;
+  problem: NoteTurnProblem | null;
+  limit?: NoteTurnLimit;
+  versions?: { found: string; lowest: string };
+  changed: number;
+  waiting: { mindId: string; title: string; count: number }[];
+  made: { mindId: string; title: string }[];
+  endedAtAsk?: true;
+  at: string;
 }
 
 /** Outcome of bringing back a discarded "Not sent" message for Undo (#3815). */
@@ -13963,6 +14206,8 @@ export interface NoteAction {
   description?: string;
   /** For a command: why the AI says it asks, in its own words. */
   reason?: string;
+  /** The program asked to run a step without sending what it would run or its arguments. */
+  noDetail?: true;
 }
 
 /**
@@ -14036,6 +14281,11 @@ export interface NoteCitation {
   citation: Citation;
 }
 
+export interface NoteTurnLimit {
+  kind?: "plan" | "key";
+  resetsAt?: string;
+}
+
 /**
  * A request at a Note's foot, as it goes: what the agent is doing (`doing`, from IncarnaMind's
  * record of its Tool calls), then how it ended. `applied`: the changes in the Note asked from that
@@ -14051,6 +14301,8 @@ export interface NoteTurnEvent {
   /** What it is doing now, as the line above the input says it; null before its first step. */
   doing: NoteDoing | null;
   problem: NoteTurnProblem | null;
+  limit?: NoteTurnLimit;
+  versions?: { found: string; lowest: string };
   /** The AI's reply, as Markdown: whole at the end, and as it is written while it writes. */
   reply: string;
   /**
@@ -14064,6 +14316,8 @@ export interface NoteTurnEvent {
   waiting: { mindId: string; title: string; count: number }[];
   /** The Notes it wrote, to open from the line. */
   made: { mindId: string; title: string }[];
+  /** Every Note created or changed by this turn so far, deduplicated one per Note. */
+  noteChanges?: NoteTurnChange[];
   fresh: boolean;
   /**
    * The Note's conversation began before its AI kept its own abilities, so this request began a
@@ -14102,6 +14356,10 @@ export interface NoteTurnEvent {
   citations: NoteCitation[];
   /** Persisted check document for this reply once checked; null until checked (#3889). */
   checkDoc: Uint8Array | null;
+  /** Active working time in milliseconds once the turn ends (#3977). */
+  workedMs?: number;
+  /** True Document reading count and breakdown once the turn ends (#3977). */
+  reading?: NoteTurnReading | null;
 }
 
 /**
@@ -14120,39 +14378,29 @@ export interface NoteHeldEditInput {
   edit: NoteHeldEdit;
 }
 
-export type { NoteReadBatch };
+export type { NoteReadBatch, NoteStep };
 
-/** One step of a request at a Note's foot, kept in order for its conversation (#3677). */
-export type NoteStep =
-  | { kind: "said"; text: string }
-  /**
-   * A step the AI took with a tool of its own (#3653): `by`, how its question was answered, absent
-   * when it asked none; `going` while it runs.
-   */
-  | { kind: "own"; action: NoteAction; by?: NoteAnswered; going?: boolean; failed?: true }
-  | {
-      kind: "call";
-      tool: AgentToolName;
-      summary: string;
-      /** Bounded names and total count for multi-Document or Folder reads (#3977). */
-      readBatch?: NoteReadBatch;
-      /** The Document it read, for a single-Document read. */
-      documentId?: string;
-      /** Unique Document ids read, for multi-Document or Folder reads (#3977). */
-      documentIds?: readonly string[];
-      /** How much of that Document it has read by now, in percent, when it isn't all of it. */
-      part?: number;
-      /** The Note it wrote or changed, other than the one in front. */
-      mindId?: string;
-      /** How many changes it left waiting there. */
-      waiting?: number;
-      /** False when the call was refused or failed. */
-      done?: boolean;
-      /** The file it saved in the Output location, which the User can open or show (#3751). */
-      file?: AgentSavedFile;
-      /** The file it handed over to the Library, which the User can open (#3653). */
-      handed?: AgentHandedFileInfo;
-    };
+export const NOTE_WRITE_PROBLEMS = [
+  "too-long",
+  "change-count",
+  "paragraph",
+  "empty-text",
+  "markup",
+  "formula",
+  "citation",
+  "preserve-text",
+  "table",
+  "visual",
+  "figure",
+  "reread",
+  "waiting",
+  "read-only",
+  "unavailable",
+  "connection",
+  "invalid",
+  "failed",
+] as const;
+export type NoteWriteProblem = (typeof NOTE_WRITE_PROBLEMS)[number];
 
 /** A file an agent's call saved in the Output location: where it is, and its name. */
 export interface AgentSavedFile {
@@ -14189,7 +14437,11 @@ export type NoteMode = (typeof NOTE_MODES)[number];
 
 /** The models a Note's conversation may run on, and the one its last run named (#3653). */
 export interface NoteModels {
+  /** The pairing the core selected for this Note or conversation, or null when none is available. */
+  pairingId?: string | null;
   models: NoteModel[];
+  /** The model chosen by the input for this conversation or blank Note and pairing, or null. */
+  chosenModel?: string | null;
   /** As the run named it, e.g. "claude-haiku-5-5"; null until a run in this conversation has. */
   ran: string | null;
   /**
@@ -14207,8 +14459,7 @@ export interface NoteModels {
 /**
  * What a request at a Note's foot is doing, as its line says it (#3677): a Tool call, with what it
  * names (a Note's or Document's title) and how many of that Tool's calls it has made so far; the
- * AI's own words to the User, as it writes them; thinking, whose words the run doesn't carry; or
- * condensing its conversation so far, which it does without a word.
+ * AI's own words to the User, as it writes them; thinking; or condensing its conversation so far.
  */
 export type NoteDoing =
   | {
@@ -14236,6 +14487,70 @@ export type NoteDoing =
    * work is a command it started so.
    */
   | { kind: "background"; reply: string; command: boolean };
+
+/** Incremental change delta parsed from a streamed `propose_changes` call (#4046). */
+export interface OwnAiDraftChangeDelta {
+  index: number;
+  paragraph?: string;
+  remove?: boolean;
+  textDelta?: string;
+}
+
+/** Where a streamed `propose_changes` entry renders inside a Note (#4046). */
+export type NoteDraftAnchor =
+  | { kind: "top" }
+  | { kind: "after"; blockId: string }
+  | { kind: "end" }
+  | { kind: "replace"; blockId: string };
+
+/** Whether a streamed draft will apply straight into the Note or wait for the User (#4046). */
+export type NoteDraftMode = "apply" | "waiting";
+
+/** One change in a live streamed Note draft (#4046). */
+export interface NoteDraftPart {
+  index: number;
+  anchor: NoteDraftAnchor;
+  remove: boolean;
+  /** Full text so far when returned by `noteDrafts()`; omitted in incremental delta events. */
+  text?: string;
+  /** Newly arrived decoded characters in an incremental `delta` event. */
+  textDelta?: string;
+}
+
+/** Full in-memory snapshot of one active streamed draft, for a window or Note opened mid-write (#4046). */
+export interface NoteDraftSnapshot {
+  draftId: string;
+  conversationId: string;
+  mindId: string;
+  mode: NoteDraftMode;
+  revision: number;
+  parts: NoteDraftPart[];
+}
+
+/** Live stream update pushed over `"agents.noteDraft"` (#4046). */
+export type NoteDraftEvent =
+  | {
+      kind: "delta";
+      draftId: string;
+      conversationId: string;
+      mindId: string;
+      mode: NoteDraftMode;
+      revision: number;
+      parts: NoteDraftPart[];
+    }
+  | {
+      kind: "landing";
+      draftId: string;
+      mindId: string;
+      requestId: string;
+      revision: number;
+    }
+  | {
+      kind: "clear";
+      draftId: string;
+      mindId: string;
+      revision: number;
+    };
 
 /**
  * A request the User made of their own AI about a Note (#3419), as IncarnaMind keeps it for that
@@ -14310,6 +14625,8 @@ export interface AgentActivity {
   outcome: "done" | "refused" | "failed";
   /** Why it was refused or failed; null when it was done. */
   problem: AgentProblem | null;
+  /** A Note write's recovery message, identified without recording the draft or file paths. */
+  writeProblem?: NoteWriteProblem;
   /** How many Passages, Citations or Minds it got; null when it got none. */
   count: number | null;
   /** The request a `read_request` call read, as the agent got it (#3419); null for any other call. */
@@ -14356,6 +14673,93 @@ export interface AgentNoteChange {
  * gone; "unavailable", it isn't the Note's last step, or the Note has left memory since.
  */
 export type AgentChangeStep = "done" | "nothing-left" | "unavailable";
+
+/** Kind of local AI-made item shown in the Made by AI list. */
+export type AiOutputKind = "note" | "canvas" | "word" | "file";
+
+/** The Note's conversation an AI-made item came from. */
+export interface AiOutputConversation {
+  id: string;
+  title: string;
+  mindId: string;
+}
+
+/** One version's Note-specific provenance. */
+export interface AiOutputNoteVersion {
+  mindId: string;
+  turnId: string;
+  created: boolean;
+  changedCount: number;
+  waitingCount: number;
+  firstBlockId: string | null;
+  requests: readonly string[];
+  hasSnapshot: boolean;
+}
+
+/** One version's Canvas-specific provenance. */
+export interface AiOutputCanvasVersion {
+  canvasId: string;
+  versionNumber: number;
+}
+
+/** One version's Word or handed-file provenance. */
+export interface AiOutputFileVersion {
+  fileId: string;
+  documentId: string | null;
+  fileKind: HandedFile["kind"];
+  versionNumber: number;
+  size: number;
+  savedPath: string | null;
+  mindId: string | null;
+  needsCheck: boolean;
+}
+
+/** One version of an AI-made item, ordered oldest to newest (1-based `version`). */
+export interface AiOutputVersion {
+  id: string;
+  version: number;
+  name: string;
+  createdAt: string;
+  pairingId: string;
+  client: AgentClientId | null;
+  program: string;
+  model: string | null;
+  conversation: AiOutputConversation | null;
+  turnId: string | null;
+  note?: AiOutputNoteVersion;
+  canvas?: AiOutputCanvasVersion;
+  file?: AiOutputFileVersion;
+}
+
+/** One item made or changed by the User's AI (one row per thing, with its versions). */
+export interface AiOutput {
+  id: string;
+  kind: AiOutputKind;
+  name: string;
+  pairingId: string;
+  client: AgentClientId | null;
+  program: string;
+  model: string | null;
+  createdAt: string;
+  conversation: AiOutputConversation | null;
+  deleted: boolean;
+  versions: readonly AiOutputVersion[];
+  note?: AiOutputNoteVersion;
+  canvas?: {
+    canvasId: string;
+    version: number;
+  };
+  file?: {
+    fileId: string;
+    documentId: string | null;
+    fileKind: HandedFile["kind"];
+    size: number;
+    version: number;
+    savedPath: string | null;
+    mindId: string | null;
+    needsCheck: boolean;
+  };
+}
 
 // ---------------------------------------------------------------------------
 
@@ -15785,29 +16189,19 @@ export interface CoreApi {
   checkClaim(input: CheckClaimInput): Promise<ClaimCheckResult>;
   chooseRecordCiteSource(input: ChooseRecordCiteSourceInput): Promise<ChooseRecordCiteSourceResult>;
   /**
-   * Verify (#97): adds a document someone else wrote (a PDF) to the Library,
-   * or finds it there, waits until its text is read, and makes a Mind of that
-   * text, a paragraph to a Block, each Block's page recorded. A Word file
-   * (#110) is imported as a Mind instead, as `importWordFile` imports
-   * someone else's, kept to export back into, and resolves once every Block
-   * is in it. Its text is the document being checked: third-party (#78), and
-   * never its own evidence.
+   * The one Check (#4170), for a Note, a file's version or a reply: decides who checks it and where
+   * its result is kept. IncarnaMind's own model when one is set up (a file's check runs here, one
+   * press, finding its claims and checking them; a Note's and a reply's are the window's to start),
+   * else the User's own AI in the background, else the window asks the connected AI. A file's
+   * result is kept with its version, never in a Note, and a file is never evidence in its own check.
    */
-  verifyDocument(input: VerifyDocumentInput): Promise<VerifyDocumentResult>;
-  /**
-   * Has the model name the sentences of a `verifyDocument` Mind that make
-   * claims, and records them in the Mind. Sends the document's sentences on
-   * the "checks" flow, as `checkSentences` does. One verify run at a time.
-   */
-  findClaims(input: VerifyClaimsInput): Promise<FindClaimsResult>;
-  /**
-   * Checks the claims `findClaims` found, as Check against Documents does,
-   * against the Mind's Folder (or every Document), the PDF, its earlier
-   * versions and its copies left out. A cloud model checks a few at once.
-   * Each gets its mark at once, then its result; the monthly cap or a plan's
-   * limit stops the run. `cancelCheck` stops it. One verify run at a time.
-   */
-  verifyClaims(input: VerifyClaimsInput): Promise<VerifyClaimsResult>;
+  checkItem(input: CheckItemInput): Promise<CheckItemStart>;
+  /** Stops the check running on the item, whoever runs it: what is done stays. */
+  stopItemCheck(item: CheckItem): Promise<void>;
+  /** Where each item's check stands, the one count every list shows (#4170). */
+  checkStates(items: readonly CheckItem[]): Promise<CheckItemState[]>;
+  /** A file's or a Canvas's version's check document, a file's current one when no hash is given; null when it has none. */
+  readCheckDoc(item: Extract<CheckItem, { kind: "file" | "canvas" }>): Promise<CheckDoc | null>;
   /**
    * What "Check for contradictions" would check in a Mind (#112): its cited
    * sentences, or why there is nothing to check. Sends nothing.
@@ -16666,10 +17060,11 @@ export interface CoreApi {
   getTranscriptionSpeed(): Promise<{ keepsUp: boolean | null }>;
   /**
    * The speech-to-text model on this computer and its download, or null where this copy can't
-   * transcribe. The first Record says its size and offers "Download and start" only while it
-   * isn't here (#763).
+   * transcribe.
    */
   getTranscriptionModel(): Promise<TranscriptionModelStatus | null>;
+  /** Starts or retries downloading the on-device speech model. Progress comes through its status event. */
+  downloadTranscriptionModel(): Promise<void>;
   /**
    * Tries the Meeting's Transcript again after a problem (`MeetingTranscript.problem`):
    * downloads or starts the speech-to-text model, or saves the WebVTT file again.
@@ -16817,6 +17212,12 @@ export interface CoreApi {
   /** Turns connecting agents on or off on this device. Off, nothing listens and every call is refused. */
   setAgentsEnabled(enabled: boolean): Promise<AgentSettings>;
   /**
+   * Ticks or unticks a found command-line AI program for Note conversations without writing its
+   * settings file or installing a Skill. Ticking records its consent and creates its pairing inside
+   * IncarnaMind; unticking takes that consent away without touching any optional external setup.
+   */
+  setOwnAiProgram(client: AgentClientId, enabled: boolean): Promise<AgentSettings>;
+  /**
    * Pairs a new agent, and records the User's consent to its data flow: call
    * it only once the User has confirmed what the agent will be able to read
    * and where that goes. Returns how the agent starts IncarnaMind's server.
@@ -16890,6 +17291,12 @@ export interface CoreApi {
   openAgentInstallAgain(pairingId: string): Promise<void>;
   /** The agents the User can ask about this Note now, or about none (null): the one connected or used last first (#3373). */
   listAgentsToAsk(mindId: string | null, documentId?: string): Promise<AgentPairing[]>;
+  /**
+   * The command-line AIs that can run in this Note's conversation inside IncarnaMind (or in any
+   * Note when `mindId` is null), ordered the same way as `askInNote` (switched-on programs first,
+   * unticked programs excluded).
+   */
+  listNoteAgents(mindId: string | null): Promise<AgentPairing[]>;
   /** With no Organize model, the connected agents that can read the whole target the User chose. */
   agentsForOrganize(target: OrganizeTarget): Promise<OrganizeAgents>;
   /**
@@ -16974,6 +17381,12 @@ export interface CoreApi {
   noteTurnNow(conversationId: string): Promise<NoteTurnEvent | null>;
   /** Every request running in any own-AI conversation now, for a window opening mid-run (#3731). */
   noteRunningTurns(): Promise<NoteTurnEvent[]>;
+  /** Finished own-AI turns the User has not yet seen, newest per Note. */
+  noteUnseenTurns(): Promise<NoteUnseenTurn[]>;
+  /** Marks finished own-AI turns seen by Note id or turn id. */
+  markNoteTurnsSeen(target: { mindId?: string; turnId?: string }): Promise<void>;
+  /** Every live streamed Note draft active right now, for a window or Note opened mid-write (#4046). */
+  noteDrafts(): Promise<NoteDraftSnapshot[]>;
   /** The conversation's turns with the User's own AI, as IncarnaMind keeps them, oldest first. */
   noteConversation(conversationId: string): Promise<NoteTurn[]>;
   /** All turns asked from `mindId` across live conversations, oldest first (#3731). */
@@ -16991,6 +17404,15 @@ export interface CoreApi {
    * and the model and mode of `conversationId` (or the agent's default for a blank conversation).
    */
   noteModels(mindId: string, conversationId?: string | null): Promise<NoteModels>;
+  /**
+   * Chooses the model for this conversation or blank Note, scoped to its current pairing; null
+   * clears the override back to the program's default. Kept in core memory across window reloads.
+   */
+  chooseNoteModel(
+    mindId: string,
+    conversationId: string | null,
+    model: string | null,
+  ): Promise<void>;
   /**
    * Chooses the AI's permission mode for the conversation by the input (#3765, #3731): for this
    * conversation only, taken by a request running now from its next step where the AI can; null
@@ -17104,6 +17526,10 @@ export interface CoreApi {
   deleteCanvas(canvasId: string): Promise<void>;
   /** The requests made of the User's own AI about this Note, the newest first (#3419). */
   listAgentRequests(mindId: string): Promise<AgentRequest[]>;
+  /** Everything the User's AI made or changed locally: one item per Note, Canvas, Word file or handed file, with versions. */
+  listAiOutputs(): Promise<AiOutput[]>;
+  /** Read-only Yjs snapshot stored for a Note version (`AiOutputVersion.id`), or null when none was stored. */
+  readAiOutputNoteSnapshot(versionId: string): Promise<Uint8Array | null>;
 }
 
 /**
@@ -17349,6 +17775,7 @@ export interface CoreEvents {
    * `listMeetings` now returns it.
    */
   "meetings.changed": Meeting[];
+  "transcriptionModel.status": TranscriptionModelStatus;
   /** Calendar accounts were connected, chosen, read or failed (#190). */
   "calendars.changed": CalendarsState;
   /** The events on counted calendars changed: listCalendarEvents again. */
@@ -17386,10 +17813,16 @@ export interface CoreEvents {
   "agents.askedCheckEnded": AskedCheckEnd;
   /** A check of a Note-input reply on the User's own AI ended (see `checkReplyWithOwnAi`, #3889). */
   "agents.replyCheck": ReplyCheckEnd;
+  /** A file version's check changed (#4170). */
+  "checkDoc.changed": CheckDocChanged;
   /** A request at a Note's foot is working, or ended (see `askInNote`). */
   "agents.noteTurn": NoteTurnEvent;
+  /** Live streamed text of a `propose_changes` call filling a Note as it is written (#4046). */
+  "agents.noteDraft": NoteDraftEvent;
   /** The mode the input shows for a conversation may have changed (see `noteModels`). */
   "agents.noteMode": { conversationId: string | null; mindId: string };
+  /** The chosen model the input shows for a conversation or blank Note may have changed. */
+  "agents.noteModel": { conversationId: string | null; mindId: string | null };
   /** The list or names of own-AI Note conversations changed (#3731). */
   "agents.noteConversationsChanged": { conversationId?: string };
   /** An outside agent asked to show one of its Citations: open it in the viewer, in front. */
@@ -17402,6 +17835,8 @@ export interface CoreEvents {
   "agents.canvasChanged": AgentCanvasChange;
   /** An outside agent made a Note, a file's Note or a Canvas: open it (#3534). */
   "agents.opened": AgentOpened;
+  /** The local list of AI-made items changed (a Note turn, Canvas, Word file or handed file). */
+  "aiOutputs.changed": null;
 }
 
 export type CoreEventName = keyof CoreEvents;
@@ -17622,9 +18057,10 @@ const methods: Record<CoreApiMethod, true> = {
   cancelCheck: true,
   checkClaim: true,
   chooseRecordCiteSource: true,
-  verifyDocument: true,
-  findClaims: true,
-  verifyClaims: true,
+  checkItem: true,
+  stopItemCheck: true,
+  checkStates: true,
+  readCheckDoc: true,
   planContradictionCheck: true,
   checkContradictions: true,
   planMindCheck: true,
@@ -17860,6 +18296,7 @@ const methods: Record<CoreApiMethod, true> = {
   allowTranscriptionWords: true,
   getTranscriptionSpeed: true,
   getTranscriptionModel: true,
+  downloadTranscriptionModel: true,
   retryTranscript: true,
   fillMeetingNotes: true,
   stopMeetingNotes: true,
@@ -17900,6 +18337,7 @@ const methods: Record<CoreApiMethod, true> = {
   openLoginItemSettings: true,
   getAgents: true,
   setAgentsEnabled: true,
+  setOwnAiProgram: true,
   connectAgent: true,
   updateAgent: true,
   disconnectAgent: true,
@@ -17923,6 +18361,7 @@ const methods: Record<CoreApiMethod, true> = {
   openAgentInstallAgain: true,
   agentsForOrganize: true,
   listAgentsToAsk: true,
+  listNoteAgents: true,
   askAgent: true,
   frontAgent: true,
   checkWithOwnAi: true,
@@ -17939,6 +18378,9 @@ const methods: Record<CoreApiMethod, true> = {
   answerInNote: true,
   noteTurnNow: true,
   noteRunningTurns: true,
+  noteUnseenTurns: true,
+  markNoteTurnsSeen: true,
+  noteDrafts: true,
   noteConversation: true,
   noteTurnsForMind: true,
   noteConversations: true,
@@ -17946,6 +18388,7 @@ const methods: Record<CoreApiMethod, true> = {
   renameNoteConversation: true,
   deleteNoteConversation: true,
   noteModels: true,
+  chooseNoteModel: true,
   chooseNoteMode: true,
   ownAiRunsHere: true,
   handedFileOf: true,
@@ -17971,6 +18414,8 @@ const methods: Record<CoreApiMethod, true> = {
   canvasCitation: true,
   deleteCanvas: true,
   listAgentRequests: true,
+  listAiOutputs: true,
+  readAiOutputNoteSnapshot: true,
 };
 
 /** Every method of CoreApi, used to wire the IPC bridge. */

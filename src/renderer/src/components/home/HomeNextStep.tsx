@@ -11,6 +11,7 @@ import { files } from "../../core";
 import { exportMind, useExports } from "../../exports";
 import type { HomeNextStep as Step } from "../../homeNextStep";
 import { useLanguage, useT } from "../../i18n";
+import { pressCheck } from "../../itemCheck";
 import { saidInLine } from "../../lineNames";
 import { showCheckCard, startCheckAsking } from "../../mindCheck";
 import { hiddenForOwnAiNow } from "../../ownAiPanel";
@@ -25,12 +26,29 @@ const openInPlace = async (mindId: string): Promise<void> => {
   });
 };
 
+/** Opens a file where Home is: its Check and its card are in its tab's header (#4170). */
+const openFileInPlace = async (documentId: string): Promise<void> => {
+  await useAppStore.getState().changeLayout({
+    type: "open",
+    item: { kind: "document", documentId },
+    where: { in: "place" },
+  });
+};
+
 export function HomeNextStep({ step }: { step: Step }) {
   const t = useT();
   const language = useLanguage();
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const said = saidInLine(t, (t) => {
+    if ("file" in step) {
+      return step.kind === "check"
+        ? t("home.next.checkFile", { mind: step.file.name })
+        : t("home.next.look", {
+            mind: step.file.name,
+            count: new Intl.NumberFormat(language).format(step.count),
+          });
+    }
     const note = "note" in step ? step.note : null;
     const state = note?.state;
     // Amber for an unread file in the check's own scope, with no claim to look at: the badge's words.
@@ -93,11 +111,17 @@ export function HomeNextStep({ step }: { step: Step }) {
           break;
         }
         case "check":
-          await startCheckAsking(step.note.mind.id);
+          if ("file" in step) {
+            await openFileInPlace(step.file.documentId);
+            await pressCheck({ kind: "file", documentId: step.file.documentId });
+          } else await startCheckAsking(step.note.mind.id);
           break;
         case "look":
-          await openInPlace(step.note.mind.id);
-          showCheckCard(step.note.mind.id);
+          if ("file" in step) await openFileInPlace(step.file.documentId);
+          else {
+            await openInPlace(step.note.mind.id);
+            showCheckCard(step.note.mind.id);
+          }
           break;
         case "export":
           await openInPlace(step.note.mind.id);

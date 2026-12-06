@@ -89,7 +89,7 @@ test("“write a summary page” makes the page with the summary applied, “mak
   await screenshot(window, "asked-edit-en");
   await setLanguage(window, "zh-CN");
   await expect(line.getByTestId("applied-count")).toHaveText("修改了 2 个段落");
-  await expect(second.getByTestId("mind-changes-title")).toHaveText("已修改“Summary”中的 2 段");
+  await expect(second.getByTestId("mind-changes-title")).toHaveText("已修改“Summary”中的 2 个段落");
   await setLanguage(window, "en");
 
   const longer = [`${SPRING} It says more.`, `${NEAP} It says more.`];
@@ -282,10 +282,12 @@ test("a rewrite that would take out most of the User's own text waits, in Englis
 
   const answer = await askInAssistant(window, "Rewrite the intro to be clearer");
   await expect(answer.getByTestId("mind-changes-left")).toHaveText("· 2 changes waiting");
-  const line = editor.getByTestId("applied-line");
-  await expect(line.getByTestId("applied-count")).toHaveText(
-    "Waiting for you: this rewrites most of your text",
-  );
+  await expect(editor.getByTestId("applied-line")).toHaveCount(0);
+  const footBar = window.getByTestId("changes-foot-bar");
+  await expect(footBar).toBeVisible();
+  const changeBar = window.getByTestId("change-bar");
+  await pointAndClick(window, editor.locator("ins.proposal-insert").first());
+  await expect(changeBar.getByTestId("change-bar-held")).toHaveText("Rewrites most of your text");
   // Each paragraph written anew reads whole, its old text one line above it, struck on a click (#1028).
   const was = editor.getByTestId("change-was-line").first();
   await expect(was).toBeVisible();
@@ -294,12 +296,10 @@ test("a rewrite that would take out most of the User's own text waits, in Englis
   await expect(editor.locator("del.proposal-delete").first()).toBeVisible();
   await screenshot(window, "asked-held-en");
   await setLanguage(window, "zh-CN");
-  await expect(line.getByTestId("applied-count")).toHaveText(
-    "等你确认：这会改写你自己写的大部分内容",
-  );
+  await expect(changeBar.getByTestId("change-bar-held")).toHaveText("会改写大部分内容");
   await setLanguage(window, "en");
 
-  await pointAndClick(window, line.getByTestId("applied-discard"));
+  await pointAndClick(window, footBar.getByTestId("proposals-reject-all"));
   await expect(paragraphs).toHaveText(NOTES);
   await expect(answer.getByTestId("mind-changes-left")).toHaveText("· none waiting");
   // The text keeps the focus, a frame later: ⌘J before that would lose the composer's.
@@ -309,26 +309,27 @@ test("a rewrite that would take out most of the User's own text waits, in Englis
   const spoken = window.getByTestId("proposal-spoken");
   await pointAndClick(window, editor.locator("ins.proposal-insert", { hasText: "Gulls" }));
   await expect(spoken).toContainText("Suggested change");
-  await pointAndClick(window, line.getByTestId("applied-apply"));
+  await pointAndClick(window, footBar.getByTestId("proposals-accept-all"));
   await expect(paragraphs).toHaveText([
     "Gulls wheel over the quay at dawn.",
     "Boats rest on the mud at low water.",
   ]);
-  await expect(line.getByTestId("applied-count")).toHaveText(/^Changed \d+ paragraphs?$/);
   await expect(spoken).not.toContainText("Suggested change");
-  await expect(spoken).toHaveText(/^Changed \d+ paragraphs?$/);
+  await expect(spoken).toHaveText("Accepted 2 changes");
   await editor.focus();
   await window.keyboard.press("ControlOrMeta+z");
+  await expect(footBar).toBeVisible();
+  await pointAndClick(window, footBar.getByTestId("proposals-reject-all"));
   await expect(paragraphs).toHaveText(NOTES);
 
   await setLanguage(window, "zh-CN");
   await askInAssistant(window, "Rewrite the intro to be clearer");
-  await pointAndClick(window, line.getByTestId("applied-apply"));
-  await expect(spoken).toHaveText(/^修改了 \d+ 个段落$/);
+  await pointAndClick(window, footBar.getByTestId("proposals-accept-all"));
+  await expect(spoken).toHaveText("已接受 2 处修订");
   await setLanguage(window, "en");
 });
 
-// Value: protects=Apply on the assistant's rewrite held back saves a Checkpoint before it replaces the User's text (#2796); fails_when=their text is replaced with no new version in History; why_new=the held-rewrite test never read History; seam=none; no_claim=real-model rewrite quality (scripted model).
+// Value: protects=Accept on the assistant's rewrite held back saves a Checkpoint before it replaces the User's text (#2796); fails_when=their text is replaced with no new version in History; why_new=the held-rewrite test never read History; seam=none; no_claim=real-model rewrite quality (scripted model).
 test("Apply on the assistant's rewrite held back saves a version first, so the User's text can be brought back", async () => {
   const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await dismissChatSetup(window);
@@ -345,12 +346,15 @@ test("Apply on the assistant's rewrite held back saves a version first, so the U
   await expect(paragraphs).toHaveText(NOTES);
 
   await askInAssistant(window, "Rewrite the intro to be clearer");
-  const line = editor.getByTestId("applied-line");
-  await expect(line.getByTestId("applied-count")).toHaveText(
-    "Waiting for you: this rewrites most of your text",
+  await expect(editor.getByTestId("applied-line")).toHaveCount(0);
+  const footBar = window.getByTestId("changes-foot-bar");
+  await expect(footBar).toBeVisible();
+  await pointAndClick(window, editor.locator("ins.proposal-insert").first());
+  await expect(window.getByTestId("change-bar").getByTestId("change-bar-held")).toHaveText(
+    "Rewrites most of your text",
   );
   const held = await checkpointsOfNewestNote(window);
-  await pointAndClick(window, line.getByTestId("applied-apply"));
+  await pointAndClick(window, footBar.getByTestId("proposals-accept-all"));
   await expect(paragraphs).toHaveText([
     "Gulls wheel over the quay at dawn.",
     "Boats rest on the mud at low water.",
@@ -490,17 +494,22 @@ test("an unopened destructive rewrite waits, then Discard and Apply each keep th
     "Q3 review",
   );
   await expect(answer.getByTestId("mind-changes-left")).toHaveText("· 2 changes waiting");
-  const line = editor.getByTestId("applied-line");
-  await expect(line.getByTestId("applied-count")).toHaveText(
-    "Waiting for you: this rewrites most of your text",
+  await expect(editor.getByTestId("applied-line")).toHaveCount(0);
+  const footBar = window.getByTestId("changes-foot-bar");
+  await expect(footBar).toBeVisible();
+  await pointAndClick(window, editor.locator("ins.proposal-insert").first());
+  await expect(window.getByTestId("change-bar").getByTestId("change-bar-held")).toHaveText(
+    "Rewrites most of your text",
   );
-  await pointAndClick(window, line.getByTestId("applied-apply"));
+  await pointAndClick(window, footBar.getByTestId("proposals-accept-all"));
   await expect(paragraphs).toHaveText([
     "Gulls wheel over the quay at dawn.",
     "Boats rest on the mud at low water.",
   ]);
   await editor.focus();
   await window.keyboard.press("ControlOrMeta+z");
+  await expect(footBar).toBeVisible();
+  await pointAndClick(window, footBar.getByTestId("proposals-reject-all"));
   await expect(paragraphs).toHaveText(NOTES);
 
   await pointAndClick(window, window.getByTestId("mind-tab").filter({ hasText: "Harbour notes" }));
@@ -510,7 +519,7 @@ test("an unopened destructive rewrite waits, then Discard and Apply each keep th
     "Q3 review",
   );
   await expect(discarded.getByTestId("mind-changes-left")).toHaveText("· 2 changes waiting");
-  await pointAndClick(window, line.getByTestId("applied-discard"));
+  await pointAndClick(window, footBar.getByTestId("proposals-reject-all"));
   await expect(paragraphs).toHaveText(NOTES);
   await expect(discarded.getByTestId("mind-changes-left")).toHaveText("· none waiting");
 });

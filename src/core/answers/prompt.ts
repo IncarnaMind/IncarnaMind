@@ -785,6 +785,12 @@ const UNREAD_WORDS: Record<WholeReason, (pages: readonly number[]) => string> = 
   damaged: () => "damaged or couldn't be opened",
   "too-large": () => "too large to open",
   format: () => "a format IncarnaMind doesn't read",
+  binary: () => "binary data, not text",
+  misnamed: () => "another kind of file than its name says",
+  "older-office": () => "an older Office format IncarnaMind doesn't read",
+  empty: () => "no text in it",
+  "empty-pictures": () => "no text; text inside its pictures isn't read",
+  "empty-sheets": () => "no cells with anything in them",
 };
 
 /**

@@ -87,6 +87,7 @@ import { whileOpen } from "../whileOpen";
 import type { AudioPart } from "./audioFiles";
 import { echoedBy, isEcho, repeats } from "./echoLines";
 import type { CaptureHealthRecords } from "./health";
+import { addRange, type Range } from "./ranges";
 import { SonioxReplay } from "./sonioxReplay";
 import { isCall, type SpeakerPass } from "./speakerPass";
 import { createTracks, type TrackedAudio, type Tracks } from "./tracks";
@@ -96,6 +97,7 @@ import type { MeetingWords } from "./words";
 export const BEHIND_MS = 30_000;
 /** While the engine starts, at most this much audio waits for it; older audio is transcribed after Stop. */
 const HELD_MS = 60_000;
+const LIVE_START_TAIL_MS = 2_000;
 /**
  * The Document is indexed again at most this often while lines come: every
  * 20 seconds at first, then less often as it grows, to two minutes, as each
@@ -122,12 +124,6 @@ const COUNTED_AHEAD_MS = 10_000;
 
 const SAMPLE_RATE_MS = 16;
 const WAV_HEADER_BYTES = 44;
-
-interface Range {
-  fromMs: number;
-  toMs: number;
-  source?: AudioSource;
-}
 
 /** What is kept in "<meeting>.json". */
 interface Saved {
@@ -200,6 +196,7 @@ interface Live {
   heardMs: number;
   /** Audio from here on isn't transcribed live: it is transcribed after Stop. Null while it is. */
   pendingFrom: number | null;
+  waitedForModel: boolean;
   /**
    * Where the audio that waited for the engine to start ends: until the engine
    * is done with it, only audio after it counts towards falling behind.
@@ -327,6 +324,8 @@ export interface TranscriptsOptions {
    * Note now reads; what a cloud service is sent stays as it was.
    */
   wordsOf?(meetingId: string, first?: MeetingWords): MeetingWords;
+  /** Prepares any lazy converter needed by `lineText` / `lineWords` before a stream opens; false if unavailable. */
+  prepareLineText?(): Promise<boolean>;
   /**
    * A line's text as the Transcript keeps it: a name the Meeting's words spell another way as
    * they spell it, and Chinese in the User's script, but for those words (#1031).
@@ -364,23 +363,6 @@ type Leaving = "dropped" | "refused" | "credit" | "cap" | "user" | "local-mode" 
 
 /** The engine couldn't start, or stopped, while what was left was being transcribed. */
 class EngineError extends Error {}
-
-/** Adds a stretch to a list of stretches, merging those it touches. */
-function addRange(ranges: Range[], range: Range): Range[] {
-  if (range.toMs <= range.fromMs) return ranges;
-  const all = [...ranges.filter((each) => each.source === range.source), range].sort(
-    (a, b) => a.fromMs - b.fromMs,
-  );
-  const merged: Range[] = [];
-  for (const each of all) {
-    const last = merged.at(-1);
-    if (last && each.fromMs <= last.toMs) last.toMs = Math.max(last.toMs, each.toMs);
-    else merged.push({ ...each });
-  }
-  return [...merged, ...ranges.filter((each) => each.source !== range.source)].sort(
-    (a, b) => a.fromMs - b.fromMs,
-  );
-}
 
 /** A part's samples, from our own WAV files. */
 async function samplesOf(part: AudioPart): Promise<Int16Array> {
@@ -1152,6 +1134,15 @@ export function createTranscripts(options: TranscriptsOptions) {
     if (words.length > 0) transcriber.words(stream, words);
   }
 
+  function failEngine(state: State, live: Live, message: string): void {
+    live.pendingFrom ??= live.held[0]?.atMs ?? live.pushedMs;
+    live.held = [];
+    state.state = "behind";
+    log.warn("transcript.engineFailed", { meetingId: state.meetingId, message });
+    state.problem = { kind: "engine", message };
+    options.changed();
+  }
+
   /** Starts the engine for the live stream, once the model is downloaded; the audio waits meanwhile. */
   function startEngine(state: State): void {
     const live = state.live;
@@ -1163,30 +1154,39 @@ export function createTranscripts(options: TranscriptsOptions) {
     // Ready too: a speech model from before #2662 gets its streaming model in the background.
     model.ensure();
     if (model.status().state !== "ready") {
+      live.waitedForModel = true;
       state.state = "preparing";
       return;
     }
     if (state.state !== "behind") state.state = "preparing";
-    void model.load().then((loaded) => {
+    void (options.prepareLineText?.() ?? Promise.resolve(true)).then((scriptReady) => {
       if (closed || state.live !== live) return;
-      if (!loaded) {
-        live.pendingFrom ??= live.held[0]?.atMs ?? live.pushedMs;
-        live.held = [];
-        state.state = "behind";
-        const message = model.status().error?.message ?? "";
-        log.warn("transcript.engineFailed", { meetingId: state.meetingId, message });
-        state.problem = { kind: "engine", message };
-        options.changed();
+      if (!scriptReady) {
+        failEngine(state, live, "Couldn't load the Chinese script converter.");
         return;
       }
-      live.started = true;
-      state.state = "live";
-      state.problem = null;
-      const held = live.held;
-      live.held = [];
-      for (const audio of held) pushTracks(state, live, audio);
-      live.backlogEnd = live.pushedMs;
-      options.changed();
+      void model.load().then((loaded) => {
+        if (closed || state.live !== live) return;
+        if (!loaded) {
+          failEngine(state, live, model.status().error?.message ?? "");
+          return;
+        }
+        live.started = true;
+        state.state = "live";
+        state.problem = null;
+        // Replay only the recent tail so old audio cannot monopolize the decoder as live text starts (#1252).
+        const last = live.held.at(-1);
+        if (last && live.waitedForModel) {
+          deferHeldAudio(state, live, last.atMs + last.lengthMs - LIVE_START_TAIL_MS);
+          persist(state);
+        }
+        live.waitedForModel = false;
+        const held = live.held;
+        live.held = [];
+        for (const audio of held) pushTracks(state, live, audio);
+        live.backlogEnd = live.pushedMs;
+        options.changed();
+      });
     });
   }
 
@@ -1369,10 +1369,14 @@ export function createTranscripts(options: TranscriptsOptions) {
   }
 
   function choose(state: State, live: Live, cloud: NonNullable<TranscriptsOptions["cloud"]>): void {
-    cloud.start(meetingWords(state).sent).then(
-      (start) => {
+    Promise.all([cloud.start(meetingWords(state).sent), options.prepareLineText?.() ?? true]).then(
+      ([start, scriptReady]) => {
         if (closed || state.live !== live) return;
         live.choosing = false;
+        if (!scriptReady) {
+          failEngine(state, live, "Couldn't load the Chinese script converter.");
+          return;
+        }
         if (start && "refused" in start) {
           const reason = start.refused === "key" ? "refused" : start.refused;
           state.fellBack = { route: start.route, atMs: live.pushedMs, reason };
@@ -1422,14 +1426,19 @@ export function createTranscripts(options: TranscriptsOptions) {
       startEngine(state);
     }
     // Audio that waited too long is transcribed after Stop: live text starts from what is left.
-    const newest = audio.atMs + audio.lengthMs;
-    while ((live.held[0]?.atMs ?? newest) < newest - HELD_MS) {
-      const old = live.held.shift() as TrackedAudio;
+    deferHeldAudio(state, live, audio.atMs + audio.lengthMs - HELD_MS);
+  }
+
+  function deferHeldAudio(state: State, live: Live, beforeMs: number): void {
+    let old = live.held[0];
+    while (old && old.atMs < beforeMs) {
+      live.held.shift();
       const end = old.atMs + old.lengthMs;
       state.pending = addRange(state.pending, { fromMs: old.atMs, toMs: end });
       live.doneMs = end;
       live.heardMs = live.doneMs;
       live.pushedMs = end;
+      old = live.held[0];
     }
   }
 
@@ -1500,6 +1509,9 @@ export function createTranscripts(options: TranscriptsOptions) {
       at = Math.max(at, each.toMs);
     }
     if (toTranscribe.length === 0) return;
+    if (options.prepareLineText && !(await options.prepareLineText())) {
+      throw new EngineError("Couldn't load the Chinese script converter.");
+    }
     const prefix = `${state.meetingId}:catch-up:${++streams}`;
     const opened: string[] = [];
     let microphoneStreams = 0;
@@ -1993,6 +2005,7 @@ export function createTranscripts(options: TranscriptsOptions) {
         doneMs: offsetMs,
         heardMs: offsetMs,
         pendingFrom: null,
+        waitedForModel: false,
         backlogEnd: offsetMs,
         callSound,
       };

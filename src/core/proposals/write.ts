@@ -31,7 +31,14 @@
  */
 import * as Y from "yjs";
 import { INLINE_CODE_MARK } from "../../shared/aiText";
-import { looksLikeTable, rowCells, type TableAlign, tableStart } from "../../shared/markdownTables";
+import { citationsBeforeTheStop, citedAttributesCover } from "../../shared/citationStop";
+import {
+  hasTablePipe,
+  looksLikeTable,
+  rowCells,
+  type TableAlign,
+  tableStart,
+} from "../../shared/markdownTables";
 import {
   hasMarkIn,
   keyedFormats,
@@ -1083,6 +1090,8 @@ interface NewText {
   /** Its words name a paragraph, as the Note's own text never does (a typed one was shown escaped): the model talking about the passage (#2356). */
   namesOne?: true;
   notes: Notes;
+  /** Repeated Citations dropped by `citationsBeforeTheStop` while placing this paragraph. */
+  droppedRepeats?: Attributes[];
 }
 
 interface NewTable {
@@ -1098,6 +1107,8 @@ interface NewTable {
   asOther?: undefined;
   namesOne?: undefined;
   notes: Notes;
+  /** Repeated Citations dropped by `citationsBeforeTheStop` across this table's cells. */
+  droppedRepeats?: Attributes[];
 }
 
 /** What the new text had that the Mind doesn't get as it was written, for the model and the card. */
@@ -1156,7 +1167,7 @@ function tablesApart(text: string): (string | TableText)[] {
     at += 2;
     for (; at < lines.length; at++) {
       const line = lines[at] ?? "";
-      if (line.trim() === "" || !line.includes("|")) {
+      if (line.trim() === "" || !hasTablePipe(line)) {
         // A row written without a leading "|" has none until its first cell is.
         table.open = line.trim() !== "" && at === lines.length - 1;
         break;
@@ -1168,6 +1179,276 @@ function tablesApart(text: string): (string | TableText)[] {
   }
   parts.push(lines.slice(from).join("\n"));
   return parts;
+}
+
+function citationKeyNumber(key: string): number {
+  if (!key.startsWith("\u0000c")) return Number.NaN;
+  const parsed = Number.parseInt(key.slice(2), 10);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : Number.NaN;
+}
+
+/** Citation marker numbers (1-based) that already stood after a sentence's stop in `selection`. */
+function citationsAlreadyAfterStop(selection: Selection): Set<number> {
+  const after = new Set<number>();
+  for (const segment of selection.segments) {
+    if (!segment.tokens.some((token) => token.node?.name === CITATION_NODE)) continue;
+    const nodes: NodeJSON[] = [];
+    const markerOf = new WeakMap<NodeJSON, number>();
+    for (const token of segment.tokens) {
+      if (token.text !== undefined) {
+        nodes.push({
+          type: "text",
+          text: token.text,
+          ...(token.attributes && INLINE_CODE_MARK in token.attributes
+            ? { marks: [{ type: "code" }] }
+            : {}),
+        });
+      } else if (token.node?.name === BREAK) {
+        nodes.push({ type: "hardBreak" });
+      } else if (token.node?.name === CITATION_NODE) {
+        const n = citationKeyNumber(token.key);
+        const node: NodeJSON = { type: CITATION_NODE, attrs: token.node.attributes };
+        if (!Number.isNaN(n)) markerOf.set(node, n);
+        nodes.push(node);
+      } else if (token.node) {
+        nodes.push({ type: token.node.name });
+      }
+    }
+    for (const node of citationsBeforeTheStop(nodes).moved) {
+      const n = markerOf.get(node);
+      if (n !== undefined) after.add(n);
+    }
+  }
+  return after;
+}
+
+/** Character mask of paired Markdown backtick code spans in `tokens`, so code stops end nothing. */
+function inlineCodeMask(tokens: readonly NewToken[]): boolean[] | null {
+  if (!tokens.some((token) => token.text?.includes("`"))) return null;
+  const chars: string[] = [];
+  for (const token of tokens) {
+    if (token.text !== undefined) {
+      for (let i = 0; i < token.text.length; i++) chars.push(token.text.charAt(i));
+    } else {
+      chars.push("\uFFFC");
+    }
+  }
+  const mask = new Array<boolean>(chars.length).fill(false);
+  let at = 0;
+  while (at < chars.length) {
+    if (chars[at] !== "`") {
+      at++;
+      continue;
+    }
+    let ticks = 0;
+    while (at + ticks < chars.length && chars[at + ticks] === "`") ticks++;
+    let scan = at + ticks;
+    let close = -1;
+    while (scan < chars.length) {
+      if (chars[scan] === "`") {
+        let run = 0;
+        while (scan + run < chars.length && chars[scan + run] === "`") run++;
+        if (run === ticks) {
+          close = scan + run;
+          break;
+        }
+        scan += run;
+        continue;
+      }
+      scan++;
+    }
+    if (close !== -1) {
+      mask.fill(true, at, close);
+      at = close;
+    } else {
+      at += ticks;
+    }
+  }
+  return mask;
+}
+
+const isCodeToken = (token: OldToken | undefined): boolean =>
+  Boolean(token?.attributes && INLINE_CODE_MARK in token.attributes);
+
+const isNonSpaceKey = (key: string): boolean => !/^\s+$/.test(key);
+
+/**
+ * Indices in `tokens` that echo a complete contiguous inline-code run from the best-matching
+ * segment of `selection` (`withEmphasis` omits backticks, so those stops are still code).
+ */
+function carriedCodeTokens(tokens: readonly NewToken[], selection: Selection): Set<number> {
+  if (!selection.segments.some((segment) => segment.tokens.some(isCodeToken))) return new Set();
+  const newKeys = tokens.map((token) => token.key);
+  const newNonSpace = newKeys.filter(isNonSpaceKey).length;
+  let bestScore = 0;
+  let bestSteps: ReturnType<typeof diffSteps> | null = null;
+  let bestOld: readonly OldToken[] | null = null;
+  for (const segment of selection.segments) {
+    const oldKeys = segment.tokens.map((token) => token.key);
+    const steps = diffSteps(oldKeys, newKeys);
+    let nonSpaceEqual = 0;
+    let from = 0;
+    for (const step of steps) {
+      if (step === "equal" && isNonSpaceKey(oldKeys[from] ?? "")) nonSpaceEqual++;
+      if (step !== "insert") from++;
+    }
+    const oldNonSpace = oldKeys.filter(isNonSpaceKey).length;
+    const score = (2 * nonSpaceEqual) / Math.max(oldNonSpace + newNonSpace, 1);
+    if (score > bestScore) {
+      bestScore = score;
+      bestSteps = steps;
+      bestOld = segment.tokens;
+    }
+  }
+  if (!bestSteps || !bestOld?.some(isCodeToken)) return new Set();
+  const oldToNew = new Map<number, number>();
+  let from = 0;
+  let to = 0;
+  for (const step of bestSteps) {
+    if (step === "equal") oldToNew.set(from, to);
+    if (step !== "insert") from++;
+    if (step !== "delete") to++;
+  }
+  const carried = new Set<number>();
+  let at = 0;
+  while (at < bestOld.length) {
+    if (!isCodeToken(bestOld[at])) {
+      at++;
+      continue;
+    }
+    let end = at;
+    while (end < bestOld.length && isCodeToken(bestOld[end])) end++;
+    const matched: number[] = [];
+    let intact = true;
+    for (let i = at; i < end; i++) {
+      const mapped = oldToNew.get(i);
+      if (mapped === undefined || (matched.length > 0 && mapped !== (matched.at(-1) ?? -1) + 1)) {
+        intact = false;
+        break;
+      }
+      matched.push(mapped);
+    }
+    if (intact) {
+      for (const index of matched) carried.add(index);
+    }
+    at = end;
+  }
+  return carried;
+}
+
+/**
+ * Applies `citationsBeforeTheStop` to one rewrite paragraph's tokens, keeping any Citation the
+ * Note already held after a stop in place and recording dropped repeats in `droppedRepeats`.
+ */
+function placeTokensBeforeTheStop(
+  tokens: NewToken[],
+  selection: Selection,
+  alreadyAfterStop: ReadonlySet<number>,
+  droppedRepeats: Attributes[],
+): NewToken[] {
+  if (!tokens.some((token) => token.node?.name === CITATION_NODE)) return tokens;
+  const codeMask = inlineCodeMask(tokens);
+  const carriedCode = carriedCodeTokens(tokens, selection);
+  const nodes: NodeJSON[] = [];
+  const tokenOf = new WeakMap<NodeJSON, NewToken>();
+  const ownNodes = new WeakSet<NodeJSON>();
+  const fixedNodes = new WeakSet<NodeJSON>();
+  const seenOwn = new Set<number>();
+  let offset = 0;
+  for (let tokenIndex = 0; tokenIndex < tokens.length; tokenIndex++) {
+    const token = tokens[tokenIndex];
+    if (!token) continue;
+    if (token.text !== undefined) {
+      const { key: _key, text: _text, ...rest } = token;
+      const metaMark =
+        Object.keys(rest).length > 0
+          ? [{ type: "tokenMeta", attrs: rest as Record<string, unknown> }]
+          : [];
+      const tokenInCode =
+        carriedCode.has(tokenIndex) || Boolean(token.marks && INLINE_CODE_MARK in token.marks);
+      if (!codeMask && !tokenInCode) {
+        nodes.push({
+          type: "text",
+          text: token.text,
+          ...(metaMark.length > 0 ? { marks: metaMark } : {}),
+        });
+      } else if (tokenInCode) {
+        nodes.push({
+          type: "text",
+          text: token.text,
+          marks: [...metaMark, { type: "code" }],
+        });
+      } else {
+        for (let i = 0; i < token.text.length; i++) {
+          const inCode = codeMask?.[offset + i] === true;
+          const marks = inCode ? [...metaMark, { type: "code" }] : metaMark;
+          nodes.push({
+            type: "text",
+            text: token.text.charAt(i),
+            ...(marks.length > 0 ? { marks } : {}),
+          });
+        }
+      }
+      offset += token.text.length;
+      continue;
+    }
+    offset += 1;
+    if (token.node?.name === BREAK) {
+      const node: NodeJSON = { type: "hardBreak" };
+      tokenOf.set(node, token);
+      nodes.push(node);
+    } else if (token.node?.name === CITATION_NODE) {
+      const n = citationKeyNumber(token.key);
+      const node: NodeJSON = { type: CITATION_NODE, attrs: token.node.attributes };
+      tokenOf.set(node, token);
+      if (
+        !Number.isNaN(n) &&
+        n <= selection.citations.length &&
+        !token.key.endsWith("*") &&
+        !seenOwn.has(n)
+      ) {
+        seenOwn.add(n);
+        ownNodes.add(node);
+        if (alreadyAfterStop.has(n)) fixedNodes.add(node);
+      }
+      nodes.push(node);
+    } else if (token.node) {
+      const node: NodeJSON = { type: token.node.name };
+      tokenOf.set(node, token);
+      nodes.push(node);
+    }
+  }
+  const placed = citationsBeforeTheStop(nodes, {
+    moves: (node) => !fixedNodes.has(node),
+    own: (node) => ownNodes.has(node),
+    repeats: (moved, held) =>
+      held.type === CITATION_NODE && citedAttributesCover(held.attrs, moved.attrs),
+  });
+  for (const node of placed.dropped) {
+    const token = tokenOf.get(node);
+    if (token?.node) droppedRepeats.push(token.node.attributes);
+  }
+  const out: NewToken[] = [];
+  for (const node of placed.content) {
+    const kept = tokenOf.get(node);
+    if (kept) {
+      out.push(kept);
+      continue;
+    }
+    if (node.type === "text" && node.text) {
+      const meta = node.marks?.find((mark) => mark.type === "tokenMeta")?.attrs as
+        | Omit<NewToken, "key" | "text">
+        | undefined;
+      for (const word of splitWords(node.text)) {
+        out.push({
+          ...meta,
+          key: keyOf.text(word),
+          text: word,
+        });
+      }
+    }
+  }
+  return out;
 }
 
 /**
@@ -1187,7 +1468,9 @@ function newParagraphs(
   selection: Selection,
   fresh: ReadonlyMap<number, Attributes>,
   named = false,
+  placeCitations = false,
 ): NewParagraph[] {
+  const alreadyAfterStop = placeCitations ? citationsAlreadyAfterStop(selection) : null;
   const formulas = new Set(
     selection.segments.flatMap((segment) =>
       segment.tokens.flatMap((token) =>
@@ -1238,7 +1521,7 @@ function newParagraphs(
     "g",
   );
   let marksLeft = selection.marks;
-  const tokensOf = (written: string, notes: Notes): NewToken[] => {
+  const tokensOf = (written: string, notes: Notes, droppedRepeats: Attributes[]): NewToken[] => {
     const tokens: NewToken[] = [];
     const emphasis = emphasisOf(written);
     const paragraph = emphasis?.plain ?? withoutEmphasisEscapes(written);
@@ -1305,7 +1588,9 @@ function newParagraphs(
       }
     }
     words(paragraph.slice(at), at);
-    return tokens;
+    return alreadyAfterStop
+      ? placeTokensBeforeTheStop(tokens, selection, alreadyAfterStop, droppedRepeats)
+      : tokens;
   };
   // A line that starts with a Block's mark, or with a name, starts a paragraph, even after a
   // single line break.
@@ -1395,6 +1680,7 @@ function newParagraphs(
   const anyMarker = parts.some((part) => "marker" in part && part.marker !== null);
   return parts.map((part): NewParagraph => {
     const notes = noNotes();
+    const droppedRepeats: Attributes[] = [];
     const name = part.name === undefined ? {} : { name: part.name };
     if ("rows" in part) {
       notes.extraCells = part.extraCells;
@@ -1402,7 +1688,7 @@ function newParagraphs(
         row.map((cell) => {
           const linked = linkSources(cell, link);
           notes.unlinkedSources += linked.unlinked;
-          return tokensOf(linked.text, notes);
+          return tokensOf(linked.text, notes, droppedRepeats);
         }),
       );
       return {
@@ -1412,17 +1698,19 @@ function newParagraphs(
         table: { align: part.align, rows },
         ...(part.open && { open: true }),
         notes,
+        ...(droppedRepeats.length > 0 && { droppedRepeats }),
       };
     }
     const { marker, paragraph } = part;
     return {
       kind: marker?.kind ?? (selection.marked && !anyMarker ? null : "paragraph"),
-      tokens: tokensOf(paragraph, notes),
+      tokens: tokensOf(paragraph, notes, droppedRepeats),
       ...name,
       ...(unmade(paragraph) && { unmade: true }),
       ...(part.asOther && { asOther: true }),
       ...(part.namesOne && { namesOne: true }),
       notes,
+      ...(droppedRepeats.length > 0 && { droppedRepeats }),
     };
   });
 }
@@ -1485,6 +1773,8 @@ export interface Written {
   proposals: ProposalRef[];
   /** Citations the Proposals would remove and add back nowhere. */
   droppedCitations: number;
+  /** Repeated Citations dropped by `citationsBeforeTheStop` while reading the rewrite. */
+  droppedRepeats?: Attributes[];
   /** The text holds lines that read as a table's rows but make no table: nothing from them on was written. */
   unmadeTable?: true;
   /** Text it quotes as taken out that is in none of the paragraphs it left out word for word, once (#2180). */
@@ -3553,7 +3843,7 @@ export function createRewriteStream(
       wrote(() => {
         if (unmade || misnamed || droppedTypedTag) return;
         const { text: said, quoted } = readRemovals(named ? unnameRemovals(text) : text, done);
-        const paragraphs = newParagraphs(said, selection, fresh(said), named);
+        const paragraphs = newParagraphs(said, selection, fresh(said), named, true);
         if (done) quotes = quoted.flatMap((quote) => quotedRuns(quote, selection, named));
         const open = paragraphs.findIndex((paragraph) => paragraph.open);
         const finished = done
@@ -3728,17 +4018,21 @@ export function createRewriteStream(
       }),
 
     /** The Proposals written so far. */
-    written: (): Written => ({
-      proposals: [...proposals],
-      droppedCitations: droppedOf(notes),
-      ...(unmade && { unmadeTable: true }),
-      ...(unplaced.length > 0 && { unplaced: [...unplaced] }),
-      ...(misnamed && { misnamed: true }),
-      ...(droppedTypedTag && { droppedTypedTag: true }),
-      ...(aside.length > 0 && { aside: [...aside] }),
-      ...(onlyAside && { onlyAside: true }),
-      notes: { ...notesWritten },
-    }),
+    written: (): Written => {
+      const droppedRepeats = seen.flatMap((paragraph) => paragraph.droppedRepeats ?? []);
+      return {
+        proposals: [...proposals],
+        droppedCitations: droppedOf(notes),
+        ...(droppedRepeats.length > 0 && { droppedRepeats }),
+        ...(unmade && { unmadeTable: true }),
+        ...(unplaced.length > 0 && { unplaced: [...unplaced] }),
+        ...(misnamed && { misnamed: true }),
+        ...(droppedTypedTag && { droppedTypedTag: true }),
+        ...(aside.length > 0 && { aside: [...aside] }),
+        ...(onlyAside && { onlyAside: true }),
+        notes: { ...notesWritten },
+      };
+    },
 
     /**
      * The selection's paragraphs the finished `text` quotes whole between <removed> and

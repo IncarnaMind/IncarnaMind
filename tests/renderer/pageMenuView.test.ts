@@ -74,7 +74,6 @@ vi.mock("../../src/renderer/src/folderDrag", () => ({}));
 vi.mock("../../src/renderer/src/fileInfo", () => ({}));
 vi.mock("../../src/renderer/src/linkedFolders", () => ({}));
 vi.mock("../../src/renderer/src/mindStylePanel", () => ({}));
-vi.mock("../../src/renderer/src/verify", () => ({}));
 vi.mock("../../src/renderer/src/editor/LookMenu", () => ({ LookMenuItems: () => null }));
 vi.mock("../../src/renderer/src/editor/MindSourceFoot", () => ({ MindSourceFoot: () => null }));
 vi.mock("../../src/renderer/src/editor/WordCount", () => ({

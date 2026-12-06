@@ -442,8 +442,9 @@ async function call(take: Take): Promise<void> {
     await expect(assistantAnswers(window).last()).toHaveAttribute("data-status", "done", {
       timeout: 240_000,
     });
-    // Record a meeting records at once, the first time too: its control at the new Note's foot.
+    // The first Record on a device asks once (#1252); Start records: its control at the new Note's foot.
     await command(window, hand, script.words.typed.record, script.words.recordCommand);
+    await hand.click(window.getByTestId("first-recording-start"));
     await expect(window.getByTestId("meeting-foot")).toHaveAttribute("data-status", "recording");
   }, PARK);
   await hand.hold(250);

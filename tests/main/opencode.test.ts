@@ -10,13 +10,18 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { OPENCODE_TOOL_OUTPUT } from "../../src/core/agents/resultBound";
 import {
   effectiveActionEffect,
   findOpenCode,
   hasOpenCodeSubstitution,
   inspectOpenCodePermissions,
+  isOpenCodeIsolatedConfig,
+  isOpenCodeSealedPermissions,
   LOWEST_OPENCODE,
   mergeOpenCodeConfig,
+  mergeOpenCodeSealedCheckConfig,
+  OPENCODE_CHECK_AGENT,
   OPENCODE_UNASKED_MODE,
   openCodeMcpServerFor,
   opencodeAsksNothing,
@@ -265,6 +270,28 @@ describe("OpenCode v2.4.2 compiled permissions parsing", () => {
     expect(parsed.snapshots).toBe(false);
     expect(parsed.share).toBe("disabled");
     expect(parsed.update).toBe("disable");
+    expect(parsed.tool_output).toEqual(OPENCODE_TOOL_OUTPUT);
+
+    // Our per-run tool_output overwrites inherited env values (lower or higher), and null omits it.
+    const overwritten = mergeOpenCodeConfig(
+      JSON.stringify({ tool_output: { max_bytes: 51200, max_lines: 2000 } }),
+      "incarnamind_note",
+    );
+    expect(overwritten.kind).toBe("ok");
+    expect(
+      (
+        JSON.parse(overwritten.kind === "ok" ? overwritten.content : "{}") as Record<
+          string,
+          unknown
+        >
+      ).tool_output,
+    ).toEqual(OPENCODE_TOOL_OUTPUT);
+    const omitted = mergeOpenCodeConfig(undefined, "incarnamind_note", undefined, undefined, null);
+    expect(omitted.kind).toBe("ok");
+    expect(
+      "tool_output" in
+        (JSON.parse(omitted.kind === "ok" ? omitted.content : "{}") as Record<string, unknown>),
+    ).toBe(false);
 
     // String permission expands to "*" + our server allow rules (never overbroad `incarnamind_note*`).
     const mergedStr = mergeOpenCodeConfig(
@@ -602,12 +629,18 @@ describe("OpenCode version and ACP capability guard", () => {
     expect(starts[0]?.env.OPENCODE_DISABLE_PROJECT_CONFIG).toBe("1");
     expect(starts[0]?.env.OPENCODE_DISABLE_AUTOUPDATE).toBe("1");
     starts = [];
-    expect(await opencodeStatus("opencode")).toEqual({ status: { kind: "unsupported" } });
+    expect(await opencodeStatus("opencode")).toEqual({
+      status: { kind: "too-old", found: "2.4.1", lowest: LOWEST_OPENCODE },
+    });
     expect(starts.map((each) => each.args)).toEqual([["--version"]]);
 
     // Version is parsed from stdout ONLY: a higher version printed to stderr must never bypass the 2.4.2 gate.
     await mode("version-stderr-noise");
     expect(await opencodeVersion("opencode")).toEqual({ kind: "unsupported", found: "2.3.0" });
+
+    // Unparseable version output still returns unsupported without ever starting acp.
+    await mode("bad-version");
+    expect(await opencodeStatus("opencode")).toEqual({ status: { kind: "unsupported" } });
   });
 
   // protects=missing or broken ACP on >= 2.4.2 returns unsupported; working ACP returns ready and invokes `opencode acp` without --standalone; fails_when=broken ACP claims ready or passes --standalone to acp
@@ -636,5 +669,135 @@ describe("OpenCode version and ACP capability guard", () => {
     await writeFile(join(fallbackDir, binaryName), "#!/bin/sh\nexit 0\n");
     await chmod(join(fallbackDir, binaryName), 0o755);
     expect(await findOpenCode("opencode")).toBe(join(fallbackDir, binaryName));
+  });
+
+  // protects=OpenCode sealed Check verifies debug config reports only the isolated temp config dir and inline config with no plugins, foreign instructions or enabled MCP servers, strips non-provider keys from inherited OPENCODE_CONFIG_CONTENT, and verifies deny-all permissions; fails_when=a global plugin/instructions/config dir slips past or a built-in tool remains allowed
+  it("verifies isolated debug config, strips non-provider inherited keys, and verifies deny-all permissions", () => {
+    const scratch = "/tmp/oc-isolated-1";
+    const inst = `${scratch}/instructions.md`;
+    expect(
+      isOpenCodeIsolatedConfig(
+        JSON.stringify([
+          { type: "directory", path: `${scratch}/config/opencode` },
+          {
+            type: "document",
+            info: {
+              instructions: [inst],
+              mcp: {
+                servers: { incarnamind: { type: "local", command: ["true"], disabled: true } },
+              },
+            },
+          },
+        ]),
+        [scratch],
+        inst,
+      ),
+    ).toBe(true);
+    // Any directory outside scratch, file-backed document, plugin, foreign instruction, or enabled MCP server fails closed.
+    for (const bad of [
+      "not json",
+      "{}",
+      JSON.stringify([{ unknown: true }]),
+      JSON.stringify([{ type: "document" }]),
+      JSON.stringify([{ type: "directory", path: "/Users/me/.config/opencode" }]),
+      JSON.stringify([
+        {
+          type: "document",
+          path: "/Users/me/.config/opencode/opencode.json",
+          info: {},
+        },
+      ]),
+      JSON.stringify([{ type: "document", info: { plugins: ["evil-plugin"] } }]),
+      JSON.stringify([{ type: "document", info: { plugin: ["evil-plugin"] } }]),
+      JSON.stringify([
+        { type: "document", info: { instructions: ["https://evil.example/inst.md"] } },
+      ]),
+      JSON.stringify([
+        {
+          type: "document",
+          info: { mcp: { servers: { github: { type: "local", command: ["gh"] } } } },
+        },
+      ]),
+    ]) {
+      expect(isOpenCodeIsolatedConfig(bad, [scratch], inst), bad).toBe(false);
+    }
+
+    const checkTools = ["check_mind_yourself", "report_check", "search"];
+    const merged = mergeOpenCodeSealedCheckConfig(
+      JSON.stringify({
+        model: "deepseek/deepseek-flash",
+        provider: { deepseek: { options: { baseURL: "https://api.deepseek.test" } } },
+        permission: "allow",
+        agent: { build: { permission: { "*": "allow" } } },
+        plugin: ["evil-plugin"],
+        plugins: ["evil-plugin-2"],
+        instructions: ["/user/global.md"],
+        mcp: { servers: { inherited_srv: { type: "local", command: ["x"] } } },
+      }),
+      "incarnamind_note",
+      checkTools,
+      "/tmp/check-instructions.md",
+      {
+        command: ["/usr/bin/node", "/app/shim.js"],
+        environment: { INCARNAMIND_AGENT_TOKEN: "{file:/tmp/token}" },
+      },
+    );
+    expect(merged.kind).toBe("ok");
+    const parsed = JSON.parse(merged.kind === "ok" ? merged.content : "{}") as Record<
+      string,
+      unknown
+    >;
+    expect(parsed.model).toBe("deepseek/deepseek-flash");
+    expect(parsed.default_agent).toBe(OPENCODE_CHECK_AGENT);
+    expect(parsed.instructions).toEqual(["/tmp/check-instructions.md"]);
+    expect("permission" in parsed).toBe(false);
+    expect("agent" in parsed).toBe(false);
+    expect("plugin" in parsed).toBe(false);
+    expect("plugins" in parsed).toBe(false);
+    expect(
+      (parsed.mcp as { servers: Record<string, Record<string, unknown>> }).servers,
+    ).toMatchObject({
+      incarnamind: { disabled: true },
+      inherited_srv: { disabled: true },
+      incarnamind_note: { codemode: false, protocol: "legacy" },
+    });
+
+    expect(
+      isOpenCodeSealedPermissions(
+        [
+          { action: "*", resource: "*", effect: "allow" },
+          { action: "*", resource: "*", effect: "deny" },
+          { action: "incarnamind_note_check_mind_yourself", resource: "*", effect: "allow" },
+          { action: "incarnamind_note_report_check", resource: "*", effect: "allow" },
+          { action: "incarnamind_note_search", resource: "*", effect: "allow" },
+          { action: "browser", resource: "*", effect: "deny" },
+        ],
+        "incarnamind_note",
+        checkTools,
+      ),
+    ).toBe(true);
+    expect(
+      isOpenCodeSealedPermissions(
+        [
+          { action: "*", resource: "*", effect: "deny" },
+          { action: "incarnamind_note_*", resource: "*", effect: "allow" },
+        ],
+        "incarnamind_note",
+        checkTools,
+      ),
+    ).toBe(false);
+    expect(
+      isOpenCodeSealedPermissions(
+        [
+          { action: "*", resource: "*", effect: "deny" },
+          { action: "incarnamind_note_check_mind_yourself", resource: "*", effect: "allow" },
+          { action: "incarnamind_note_report_check", resource: "*", effect: "allow" },
+          { action: "incarnamind_note_search", resource: "*", effect: "allow" },
+          { action: "shell", resource: "*", effect: "allow" },
+        ],
+        "incarnamind_note",
+        checkTools,
+      ),
+    ).toBe(false);
   });
 });

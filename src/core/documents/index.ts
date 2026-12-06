@@ -25,6 +25,7 @@ import { existsSync, renameSync } from "node:fs";
 import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import type { LiveDocument } from "../../shared/citations";
+import { MAX_DOCUMENT_NAME_LENGTH } from "../../shared/documentNames";
 import { joinUnits, locationOf, quoteInUnits } from "../../shared/locations";
 import { readableQuote } from "../../shared/readableQuote";
 import {
@@ -44,7 +45,7 @@ import {
   type UnitLabel,
   type UnitText,
 } from "../../shared/units";
-import { parseUnreadParts } from "../../shared/unreadFiles";
+import { isContentKind, parseUnreadParts } from "../../shared/unreadFiles";
 import { silentLogger } from "../activityLog";
 import type { Logger } from "../adapters";
 import { dropPurgedHanded, isKeptCopy } from "../agentFiles/kept";
@@ -53,7 +54,9 @@ import { cleanQuote } from "../answers/citations";
 import type { CitedUnits } from "../answers/citedVersions";
 import type {
   AddDocumentsResult,
+  ContentKind,
   Document,
+  DocumentFailure,
   DocumentFailureReason,
   DocumentFileStatus,
   DocumentKind,
@@ -107,7 +110,7 @@ import { isPackageKind, packageSizeError } from "./formats/zip";
 import { keywordText } from "./keywords";
 import { createLibrary, type LibraryHooks } from "./library";
 import { joinCjkLineWraps, onlyCjkLineWrapChange } from "./lineWrap";
-import { notReadLineOfPages, notReadLineOfParts } from "./notRead";
+import { notReadLineOfPages, notReadLineOfParts, withNoText } from "./notRead";
 import { laidOut, ownTextAfter, type PageText } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
 import {
@@ -116,6 +119,7 @@ import {
   HAN_CURRENT_SINCE,
   type KeywordsJob,
   METADATA_VERSION,
+  MISNAMED_CURRENT_SINCE,
   OWN_INDEX_CURRENT_SINCE,
   PDF_PASSAGES_CURRENT_SINCE,
   PICTURES_CURRENT_SINCE,
@@ -181,7 +185,7 @@ const MAX_SEARCH_LIMIT = 200;
 /** A Document's language is told from the start of its first few Passages: a few thousand characters. */
 const LANGUAGE_SAMPLE_PASSAGES = 4;
 const LANGUAGE_SAMPLE_CHARACTERS = 1000;
-export const MAX_NAME_LENGTH = 500;
+export const MAX_NAME_LENGTH = MAX_DOCUMENT_NAME_LENGTH;
 const SEARCH_MODES: readonly SearchMode[] = ["hybrid", "keyword", "vector"];
 
 /**
@@ -229,6 +233,7 @@ interface DocumentRow {
   file_created_ns: string | null;
   file_properties: string | null;
   speakers: string | null;
+  text_encoding: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -331,7 +336,7 @@ const COLUMNS = `id, content_hash, name, kind, size, page_count, status,
   tagging_error_message, tagging_error_resets_at, embedding_model, path, linked_folder_id, file_status,
   source_kind, creation_date, title, own_file, converted_from, your_note_mind_id, your_note_at,
   meeting_mind_id, counted_as_evidence, not_cited, cited_by, processing_version, keywords_version, file_mtime_ms,
-  file_created_ns, file_properties, speakers, created_at,
+  file_created_ns, file_properties, speakers, text_encoding, created_at,
   updated_at`;
 
 /** What IncarnaMind wrote the file as (#80), from its stored kind; a kind a newer version wrote counts as an export. */
@@ -427,6 +432,27 @@ function taggingOf(status: string, stored: string, classifiable: boolean): Taggi
     return stored as StoredTaggingState;
   if (status === "failed" || status === "no-text") return "skipped";
   return "pending";
+}
+
+/**
+ * A failure's reason as stored: a misnamed file's with what it really is, "misnamed:pdf" (#4032),
+ * so the Library can say what to rename it to without reading it again.
+ */
+const storedFailureReason = ({
+  reason,
+  contentKind,
+}: {
+  reason: DocumentFailureReason;
+  contentKind?: ContentKind;
+}): string => (reason === "misnamed" && contentKind ? `${reason}:${contentKind}` : reason);
+
+/** A stored failure reason, as a Document's failure says it. */
+function failureOfStored(stored: string | null): Pick<DocumentFailure, "reason" | "contentKind"> {
+  const [reason = "processing-error", kind = ""] = (stored ?? "processing-error").split(":");
+  return {
+    reason: reason as DocumentFailureReason,
+    ...(isContentKind(kind) && { contentKind: kind }),
+  };
 }
 
 /**
@@ -819,7 +845,7 @@ export function createDocuments(options: DocumentsOptions) {
         status === "extracting" || status === "queued" ? (scanProgress.get(row.id) ?? null) : null,
       failure: failed
         ? {
-            reason: (row.failure_reason ?? "processing-error") as DocumentFailureReason,
+            ...failureOfStored(row.failure_reason),
             message: row.failure_message ?? "",
             ...(row.failure_reason === "pages-unread"
               ? { pages: unreadPages(row) }
@@ -869,6 +895,7 @@ export function createDocuments(options: DocumentsOptions) {
       importedAs: importedMindOf(row.id),
       handedBy: handedByOf(row.id),
       citedBy: row.cited_by,
+      textEncoding: row.text_encoding,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -1386,9 +1413,23 @@ export function createDocuments(options: DocumentsOptions) {
       const row = find(job.documentId);
       if (row?.status !== "extracting") return undefined;
       indexName(row.id, row.name);
+      // The same bytes read again into other text whose encoding couldn't be told for sure
+      // (#4032): the text an earlier version read stays, as a User may have cited it; only a
+      // sure reading replaces it. The kept Passages hold the earlier lossy reading, so mark
+      // `characters: true` rather than the unused guessed encoding.
+      const keptReading =
+        result.outcome === "ready" &&
+        result.contentHash === row.content_hash &&
+        (result.parts?.characters === true || result.parts?.encoding !== undefined) &&
+        !samePassages(row.id, result.passages)
+          ? indexedStatus(row)
+          : null;
       // A version that can't be read keeps the rows of its last good one, which still hold the
       // name from an older pipeline; its name match would then count twice (#2042).
-      if (result.outcome !== "ready" && row.keywords_version < OWN_INDEX_CURRENT_SINCE) {
+      if (
+        (result.outcome !== "ready" || keptReading !== null) &&
+        row.keywords_version < OWN_INDEX_CURRENT_SINCE
+      ) {
         reindexPassages(row.id);
         // The rows are this version's now; the Passages they were built from, and so the
         // version the next start reads the file for, are not (#2185).
@@ -1398,6 +1439,31 @@ export function createDocuments(options: DocumentsOptions) {
         ]);
       }
       const at = now();
+      if (keptReading !== null && result.outcome === "ready") {
+        const keptParts = result.parts
+          ? {
+              hiddenSheets: result.parts.hiddenSheets,
+              rowsCut: result.parts.rowsCut,
+              sheetsNotRead: result.parts.sheetsNotRead,
+              characters: true as const,
+              ...(result.parts.attachments && { attachments: result.parts.attachments }),
+              ...(result.parts.embedded && { embedded: result.parts.embedded }),
+            }
+          : null;
+        db.run(
+          `UPDATE documents SET status = ?, failure_reason = NULL, failure_message = NULL,
+             unread_parts = ?, processing_version = ?, updated_at = ?
+           WHERE id = ?`,
+          [
+            keptReading,
+            keptParts ? JSON.stringify(keptParts) : null,
+            BigInt(PROCESSING_VERSION),
+            at,
+            row.id,
+          ],
+        );
+        return { status: keptReading, replaced: false };
+      }
       if (result.outcome === "file-unreadable") {
         const status = indexedStatus(row) ?? "queued";
         // Gone, or not readable now: the library works out which, and tells.
@@ -1413,13 +1479,35 @@ export function createDocuments(options: DocumentsOptions) {
       if (result.outcome === "crashed" || result.outcome === "failed") {
         const kept = indexedStatus(row);
         if (kept !== null) {
+          const textKind =
+            row.kind === "text" ||
+            row.kind === "markdown" ||
+            row.kind === "csv" ||
+            row.kind === "html";
+          // On an upgrade of the exact same bytes, a ready text Document never fails or drops its
+          // Passages due to a binary or misnamed refusal (#4032); advance its version so the
+          // upgrade does not repeat.
+          const sameBytesTextRefusal =
+            textKind &&
+            result.outcome === "failed" &&
+            (result.reason === "binary" || result.reason === "misnamed") &&
+            result.contentHash === row.content_hash;
+          if (sameBytesTextRefusal) {
+            db.run(
+              `UPDATE documents SET status = ?, failure_reason = NULL, failure_message = NULL,
+                 processing_version = ?, updated_at = ?
+               WHERE id = ?`,
+              [kept, BigInt(PROCESSING_VERSION), at, row.id],
+            );
+            return { status: kept, replaced: false };
+          }
           // Its content hash, Passages, pages and vectors are the last good version's still.
           db.run(
             `UPDATE documents SET status = ?, failure_reason = ?, failure_message = ?, updated_at = ?
              WHERE id = ?`,
             [
               kept,
-              result.outcome === "failed" ? result.reason : "processing-error",
+              result.outcome === "failed" ? storedFailureReason(result) : "processing-error",
               result.message,
               at,
               row.id,
@@ -1530,7 +1618,7 @@ export function createDocuments(options: DocumentsOptions) {
       // A partial read keeps the readable text searchable (#397, #1818).
       const failure =
         result.outcome === "failed"
-          ? { reason: result.reason, message: result.message }
+          ? { reason: storedFailureReason(result), message: result.message }
           : result.outcome === "ready" && result.unread
             ? {
                 reason: result.unread.forms ? "forms-unread" : "pages-unread",
@@ -1539,12 +1627,13 @@ export function createDocuments(options: DocumentsOptions) {
             : null;
       const parts =
         result.outcome === "failed" || result.parts == null ? null : JSON.stringify(result.parts);
+      const textEncoding = result.outcome === "ready" ? (result.textEncoding ?? null) : null;
       db.run(
         `UPDATE documents SET status = ?, page_count = ?, failure_reason = ?, failure_message = ?,
            unread_parts = ?, processing_version = ?, keywords_version = ?, embedding_model = ?,
            embedding_dimensions = CASE WHEN ? THEN embedding_dimensions END,
            content_hash = ?, size = ?, file_status = 'available', creation_date = ?,
-           title = ?, file_properties = ?, metadata_version = ?, updated_at = ?
+           title = ?, file_properties = ?, metadata_version = ?, text_encoding = ?, updated_at = ?
          WHERE id = ?`,
         [
           status,
@@ -1564,6 +1653,7 @@ export function createDocuments(options: DocumentsOptions) {
           result.title,
           storedFileProperties(result.properties),
           BigInt(METADATA_VERSION),
+          textEncoding,
           at,
           job.documentId,
         ],
@@ -1683,7 +1773,8 @@ export function createDocuments(options: DocumentsOptions) {
       });
     }
     const readHiddenSheets = row.read_hidden_sheets === 1;
-    const key = `${documentId}\u0000${contentHash}\u0000${readHiddenSheets ? 1 : 0}`;
+    const textEncoding = row.text_encoding;
+    const key = `${documentId}\u0000${contentHash}\u0000${readHiddenSheets ? 1 : 0}\u0000${textEncoding ?? ""}`;
     const load = wholeTables.load(
       key,
       documentId,
@@ -1699,6 +1790,8 @@ export function createDocuments(options: DocumentsOptions) {
             kind: row.kind as "xlsx" | "csv",
             contentHash,
             readHiddenSheets,
+            textEncoding,
+            documentId,
           };
           tableReads.set(job, resolve);
           processor.enqueue(job);
@@ -2373,6 +2466,16 @@ export function createDocuments(options: DocumentsOptions) {
        WHERE deleted_at IS NULL AND kind = 'xlsx' AND status = 'no-text'
          AND processing_version < ?`,
       [now(), BigInt(CURRENT_SINCE.xlsx)],
+    );
+    // A file that failed as unreadable may be another kind than its name says, or a text in an
+    // encoding an older pipeline refused (#4032): read once more, to say which.
+    db.run(
+      `UPDATE documents SET status = 'queued', updated_at = ?
+       WHERE deleted_at IS NULL AND status = 'failed' AND kind NOT IN ('web', 'transcript')
+         AND (failure_reason = 'unreadable'
+              OR (kind = 'image' AND failure_reason = 'picture-unreadable'))
+         AND processing_version < ?`,
+      [now(), BigInt(MISNAMED_CURRENT_SINCE)],
     );
     // A Word file, deck or workbook that failed as unreadable may keep its parts under other
     // names than the usual ones, which an older pipeline didn't look for (#2620): read once more.
@@ -3585,13 +3688,12 @@ export function createDocuments(options: DocumentsOptions) {
       const documents: Document[] = [];
       const skipped: SkippedFile[] = [];
       results.forEach((result, at) => {
-        const row =
-          result === "unreadable" || result === "unsupported-type" ? undefined : find(result);
+        const row = typeof result === "string" ? find(result) : undefined;
         if (row) documents.push(toDocument(row));
         else {
           skipped.push({
             path: paths[at] as string,
-            reason: result === "unsupported-type" ? "unsupported-type" : "unreadable",
+            reason: typeof result === "string" ? "unreadable" : result.skipped,
           });
         }
       });
@@ -3800,7 +3902,7 @@ export function createDocuments(options: DocumentsOptions) {
       const rows = db.all<{
         id: string;
         name: string;
-        kind: string;
+        kind: DocumentKind;
         content_hash: string | null;
         status: string;
         failure_reason: string | null;
@@ -3831,7 +3933,8 @@ export function createDocuments(options: DocumentsOptions) {
       for (const row of rows) {
         const parts = parseUnreadParts(row.unread_parts);
         const unknown = row.unread_parts !== null && parts === null;
-        let line = notReadLineOfParts(parts, unknown);
+        const partly = notReadLineOfParts(parts, unknown);
+        let line = row.status === "no-text" ? withNoText(row.kind, partly) : partly;
         if (
           line === null &&
           row.kind !== "image" &&

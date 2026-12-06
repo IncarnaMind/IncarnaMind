@@ -30,6 +30,7 @@ import type {
   Settings,
   SettingsPatch,
   Skill,
+  SkipReason,
   Tag,
   TranscriptSpeakers,
   UnboundFolder,
@@ -68,6 +69,7 @@ import { describeError, errorMessage } from "./errors";
 import { folderPathLabel, folderWallOf, isInsideFolder } from "./folders";
 import { languageNow, translateNow } from "./i18n";
 import {
+  activeTabOf,
   createLayoutSlice,
   currentMindIdOf,
   focusedGroupOf,
@@ -107,7 +109,7 @@ import {
   type SettingsTarget,
 } from "./settingsPages";
 import { sortOf, useSort } from "./sortChoices";
-import { returnFocusAfterTabClose } from "./tabFocus";
+import { focusTabContent, rememberTabReturn, returnFocusAfterTabClose } from "./tabFocus";
 import { tabTitle } from "./tabs";
 import { asOneStep, makeInTurn, sayWhileSlow, type Undoable, UndoRefused, useUndo } from "./undo";
 import { recordUsage } from "./usage";
@@ -148,6 +150,8 @@ export interface OpenDocumentHow {
   keep?: boolean;
   /** "citation": a tab of its own, not a preview the next Citation opened replaces; the focus stays. */
   stay?: boolean;
+  /** Move layout and keyboard focus to the opened Document, returning focus on close. */
+  focus?: boolean;
 }
 
 /** A file an add skipped: its name, and its path where it was on this computer. */
@@ -155,6 +159,8 @@ export interface SkippedFileInfo {
   name: string;
   /** Absolute, for Show in Finder; null for a file a drag named but this computer has no path for. */
   path: string | null;
+  /** Why it was skipped, where the core said (#4032). */
+  reason?: SkipReason;
 }
 
 export interface AppState extends LayoutSlice {
@@ -254,6 +260,8 @@ export interface AppState extends LayoutSlice {
    * that group shows.
    */
   openHome(options?: { side?: boolean; first?: boolean }): Promise<void>;
+  /** Shows the list of AI-made items (one tab per window). */
+  openArtifacts(options?: { side?: boolean; behind?: boolean }): void;
   /** Every Skill, in name order, on or off. Set once loaded, then follows the core's event. */
   skills: Skill[];
   /** The first-run example Mind and its Documents (onboarding). Null until loaded. */
@@ -979,14 +987,10 @@ export const useAppStore = create<AppState>()((set, get) => {
     return change;
   };
 
-  /** Closes a tab, then says so with Reopen. */
   const closeTabWith = async (tab: LayoutTab) => {
     const returnFocus = returnFocusAfterTabClose(tab.id, get().layout);
     const next = await get().changeLayout({ type: "close", tabId: tab.id });
-    if (next) {
-      returnFocus(next);
-      get().showTabNotice({ kind: "closed", item: tab.item, count: 1 });
-    }
+    if (next) returnFocus(next);
   };
 
   /**
@@ -1044,18 +1048,18 @@ export const useAppStore = create<AppState>()((set, get) => {
     const linkable: LinkingFolder[] = folders.map((path) => ({ path, preview: null, error: null }));
     const skipped: SkippedFileInfo[] = [];
     const seen = new Set<string>();
-    const addSkipped = (name: string, path: string | null) => {
+    const addSkipped = (name: string, path: string | null, reason?: SkipReason) => {
       const key = path ?? name;
       if (seen.has(key)) return;
       seen.add(key);
-      skipped.push({ name, path });
+      skipped.push({ name, path, ...(reason && { reason }) });
     };
     for (const name of notOnDisk) addSkipped(name, null);
-    for (const { path } of result.skipped) {
+    for (const { path, reason } of result.skipped) {
       // A folder (the drop didn't say) can't be added, but can be linked: only a folder has a preview.
       const preview = await core.previewLinkedFolder(path).catch(() => null);
       if (preview) linkable.push({ path, preview, error: null });
-      else addSkipped(fileName(path), path);
+      else addSkipped(fileName(path), path, reason);
     }
     documentUpdates.flush();
     set((state) => {
@@ -1182,6 +1186,14 @@ export const useAppStore = create<AppState>()((set, get) => {
                   shown && !shown.pinned ? shown.id : group.tabs.find((tab) => !tab.pinned)?.id,
               }
             : { in: "place" },
+      });
+    },
+    openArtifacts: (options) => {
+      void get().changeLayout({
+        type: "open",
+        item: { kind: "artifacts" },
+        where: options?.side ? { in: "side" } : { in: "place" },
+        ...(options?.behind && { behind: true }),
       });
     },
     openLibrary: (filter = "all", options) => {
@@ -1791,18 +1803,12 @@ export const useAppStore = create<AppState>()((set, get) => {
 
     reopenTab() {
       if (!get().layout?.reopenable) return;
-      const line = useUndo.getState().line;
-      if (line?.told?.action?.testId === "tab-notice-reopen") useUndo.getState().dismiss();
       void get().changeLayout({ type: "reopen" });
     },
 
     showTabNotice(notice) {
       const says: WordsInLine = (t) => {
         switch (notice.kind) {
-          case "closed":
-            return notice.count > 1
-              ? t("tabs.notice.closedMany", { count: notice.count })
-              : t("tabs.notice.closed", { title: tabTitle(get(), notice.item, t) });
           case "pinned":
             return t("tabs.notice.pinned", { title: tabTitle(get(), notice.item, t) });
           case "noGroup":
@@ -1815,17 +1821,7 @@ export const useAppStore = create<AppState>()((set, get) => {
             return t("assistant.narrow");
         }
       };
-      useUndo.getState().tell({
-        says,
-        ...(notice.kind === "closed" && {
-          action: {
-            label: (t) => t("tabs.notice.reopen"),
-            shortcut: "tab.reopen",
-            testId: "tab-notice-reopen",
-            run: () => get().reopenTab(),
-          },
-        }),
-      });
+      useUndo.getState().tell({ says });
     },
 
     // The list follows the core's "minds.changed" event, which arrives before these calls return.
@@ -1882,6 +1878,8 @@ export const useAppStore = create<AppState>()((set, get) => {
       const { documentId, ...place } = location;
       const item = { kind: "document", documentId } as const;
       const at = Object.keys(place).length > 0 ? { place } : {};
+      const focusViewer = how.focus === true;
+      const origin = focusViewer ? document.activeElement : null;
       // A merged window shows one group: what opens to the side comes to the front.
       const merged = groupsMerged();
       const keep = how.keep ? { keep: true } : {};
@@ -1895,7 +1893,14 @@ export const useAppStore = create<AppState>()((set, get) => {
               where: { in: "group", ...(how.from && { groupId: how.from }) },
             }
           : how.as === "list"
-            ? { type: "open", item, ...at, preview: true, where: { in: "beside" }, focus: merged }
+            ? {
+                type: "open",
+                item,
+                ...at,
+                preview: true,
+                where: { in: "beside" },
+                focus: focusViewer || merged,
+              }
             : {
                 type: "open",
                 item,
@@ -1903,9 +1908,17 @@ export const useAppStore = create<AppState>()((set, get) => {
                 ...keep,
                 preview: !how.stay,
                 where: { in: "side", ...(how.from && { from: how.from }) },
-                focus: merged && !how.stay,
+                focus: focusViewer || (merged && !how.stay),
               };
-      return get().changeLayout(change);
+      const next = await get().changeLayout(change);
+      if (focusViewer && next) {
+        const tab = activeTabOf(focusedGroupOf(next));
+        if (tab?.item.kind === "document" && tab.item.documentId === documentId) {
+          rememberTabReturn(tab.id, origin);
+          focusTabContent(tab.id);
+        }
+      }
+      return next;
     },
 
     openSettings(page, at) {

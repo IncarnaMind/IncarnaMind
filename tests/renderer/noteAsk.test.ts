@@ -5,6 +5,7 @@
  * that may only read is let to propose changes in place, and the active conversation follows the
  * User across Notes.
  */
+import { isDeepStrictEqual } from "node:util";
 import { Editor, getSchema } from "@tiptap/core";
 import Collaboration from "@tiptap/extension-collaboration";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
@@ -22,6 +23,7 @@ import {
   type NoteTurnEvent,
   PROPOSAL_ATTRIBUTE,
 } from "../../src/core/api";
+import { noteTurnPacket } from "../../src/shared/noteTurnStream";
 import { NODE_CHARACTER, recordProposalRequest } from "../../src/shared/proposals";
 
 const page = new DOMParser().parseFromString("<html><body></body></html>", "text/html");
@@ -126,6 +128,7 @@ const {
   useNoteAsks,
   useNoteColumns,
   useNoteConversations,
+  useNoteTrails,
   withGivenBack,
   withoutCitations,
   writingAsAsked,
@@ -193,7 +196,6 @@ beforeEach(() => {
     open: false,
     activeByPairing: {},
     seeded: {},
-    model: {},
     draftByMind: {},
     at: null,
     changed: 0,
@@ -209,6 +211,24 @@ beforeEach(() => {
 });
 
 describe("the input at a Note's foot (#3627)", () => {
+  test("retains live steps without sending completed reasoning again", async () => {
+    const conversationId = "streamed-conversation";
+    const turnId = "streamed-steps";
+    const earlier = { kind: "reasoning", id: "first", text: "Read the report." } as const;
+    const preview = { kind: "call", tool: "hand_over_file", summary: "", going: true } as const;
+    await seedRunning(conversationId);
+    const initial = event({ conversationId, turnId, steps: [earlier, preview] });
+    tell(initial);
+    expect(useNoteTrails.getState().byTurn[turnId]?.steps).toEqual([earlier, preview]);
+
+    const finished = event({ conversationId, turnId, state: "stopped", steps: [earlier] });
+    const packet = noteTurnPacket(finished, initial.steps, isDeepStrictEqual);
+    expect(packet.steps).toEqual([]);
+    tell(packet);
+
+    expect(useNoteTrails.getState().byTurn[turnId]?.steps).toEqual([earlier]);
+  });
+
   // protects=the label follows the request: working, what the agent is doing, then what it did; the changes it made in the Note asked from are applied once, through the assistant's own path, with what the line counts; fails_when=the label doesn't follow, the changes aren't applied, or they are applied twice
   test("follows a request, and applies its changes once in the window that asked", async () => {
     expect(await askInNote("m1", { words: "shorter", quote: "", selection: null })).toBe("started");
@@ -383,6 +403,46 @@ describe("the input at a Note's foot (#3627)", () => {
     bridge.start = { kind: "link" };
     expect(await askInNote("m1", { words: "shorter", quote: "", selection: null })).toBe("link");
     expect(ask()).toBeUndefined();
+  });
+
+  // protects=when preflight emits working and then falls back to link, the conversation does not stay stuck working; fails_when=Working remains in useNoteAsks after askInNote returns link
+  test("clears working state when preflight falls back to link after emitting working", async () => {
+    const originalAsk = bridge.askInNote;
+    bridge.askInNote = async (input: NoteRequestInput) => {
+      bridge.asked.push(input);
+      tell(
+        event({
+          conversationId: "c-missing",
+          mindId: "m1",
+          turnId: "t-missing",
+          pairingId: "p1",
+          state: "working",
+        }),
+      );
+      tell(
+        event({
+          conversationId: "c-missing",
+          mindId: "m1",
+          turnId: "t-missing",
+          pairingId: "p1",
+          state: "stopped",
+        }),
+      );
+      return { kind: "link" };
+    };
+    try {
+      expect(
+        await askInNote(
+          "m1",
+          { words: "shorter", quote: "", selection: null },
+          { conversationId: null, pairingId: "p1" },
+        ),
+      ).toBe("link");
+      expect(useNoteAsks.getState().byConversation["c-missing"]).toBeUndefined();
+      expect(useNoteAsks.getState().pendingByPairing.p1).toBeUndefined();
+    } finally {
+      bridge.askInNote = originalAsk;
+    }
   });
 
   // protects=Send again, Try again and Ask again on a request of the conversation, with no agent to run it in the background now, hand its words to the User's AI by the link, as Send at the input does; fails_when=the press does nothing at all
@@ -616,10 +676,18 @@ describe("words given back to the input", () => {
     });
   });
 
-  // protects=live pill text strips minted tokens, sentence handles, inline quote tags (with nested brackets), and partial streaming tags (#3753); fails_when=raw citation tags flash in the Note pill
+  // protects=live pill text strips minted tokens, short & legacy sentence handles, inline quote tags (with nested brackets), and partial streaming tags while keeping benign brackets (#3753, #4065); fails_when=raw citation tags flash in the Note pill or benign brackets are stripped
   test("strips complete and streaming citation tags from reply previews", () => {
     expect(withoutCitations("Output rose 4% [cite:abcd1234].")).toBe("Output rose 4%.");
     expect(withoutCitations("Output rose 4% [cite:k3x9a.2].")).toBe("Output rose 4%.");
+    expect(withoutCitations("Output rose 4% [:7.12ka].")).toBe("Output rose 4%.");
+    expect(withoutCitations("Output rose 4% [:7.12ka, .13bd].")).toBe("Output rose 4%.");
+    expect(withoutCitations("Streaming [:7.12k")).toBe("Streaming");
+    expect(withoutCitations("Streaming [:7.")).toBe("Streaming");
+    expect(withoutCitations("Streaming [:7")).toBe("Streaming");
+    expect(withoutCitations("Keep [:alpha:] and [:)] and [:30].")).toBe(
+      "Keep [:alpha:] and [:)] and [:30].",
+    );
     expect(
       withoutCitations("Clocks run [cite:p-1: 06:00 [winter schedule]] and hold [cite:k3x9"),
     ).toBe("Clocks run and hold");

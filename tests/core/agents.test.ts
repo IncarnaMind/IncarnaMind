@@ -120,6 +120,9 @@ describe("outside agents", () => {
       skillsOutOfDate: [],
       awaitingInstall: [],
       shimsOutOfDate: [],
+      hostedEnabled: [],
+      checksOnly: [],
+      tickedOnly: [],
     });
     const { launch, pairing } = await core.connectAgent({ name: "Codex", client: "codex" });
     expect(pairing).toMatchObject({ name: "Codex", client: "codex", folderIds: [] });
@@ -1546,6 +1549,7 @@ describe("outside agents", () => {
       );
       expect(tool.annotations?.destructiveHint).toBe(false);
       expect(tool.outputSchema).toBeDefined();
+      expect("$schema" in tool.inputSchema).toBe(false);
     }
     // read_request too: the User's one-line request names nothing a search for Tools would find (#3419).
     const alwaysLoaded = tools.filter((tool) => tool._meta?.["anthropic/alwaysLoad"] === true);

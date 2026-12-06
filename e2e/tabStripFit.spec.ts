@@ -265,6 +265,33 @@ const listAt = (window: Page, index: number) => window.getByTestId("tab-list").n
 const scrollOf = (list: Locator) => list.evaluate((element) => element.scrollLeft);
 const titlesOf = (list: Locator) => list.getByRole("tab").getByTestId("tab-title");
 const shownTab = (window: Page) => window.locator('[role="tab"][aria-selected="true"]');
+/**
+ * The group, strip and tab list that hold the Minds. A Document opens in a group of its own to
+ * their left (#4097), so once one is open the Minds' group is no longer the first.
+ */
+const mindsGroup = (window: Page) =>
+  window.getByTestId("tab-group").filter({ has: window.getByTestId("mind-tab") });
+const mindsStrip = (window: Page) =>
+  window.getByTestId("tab-strip").filter({ has: window.getByTestId("mind-tab") });
+const mindsList = (window: Page) =>
+  window.getByTestId("tab-list").filter({ has: window.getByTestId("mind-tab") });
+const shownIn = (list: Locator) => list.locator('[role="tab"][aria-selected="true"]');
+
+/**
+ * The Minds' group narrowed to its least width by the divider's keys. The divider's value is the
+ * width of the Document's group on its left, so the Minds' group is least at the divider's most.
+ */
+async function narrowMinds(window: Page): Promise<void> {
+  const divider = window.getByTestId("group-divider").first();
+  const widthOf = () => mindsGroup(window).evaluate((group) => group.getBoundingClientRect().width);
+  const rodAt = async (name: string) => Number(await divider.getAttribute(name));
+  await divider.focus();
+  while ((await rodAt("aria-valuenow")) < (await rodAt("aria-valuemax"))) {
+    const before = await widthOf();
+    await window.keyboard.press("ArrowRight");
+    await expect.poll(widthOf).not.toBe(before);
+  }
+}
 
 /** A new Mind from a group's "+", named. */
 async function addMind(window: Page, group: Locator, name: string): Promise<void> {
@@ -346,34 +373,31 @@ const wholeInView = (list: Locator, which: "first" | "last") =>
  * step leaves. A tab out of view is what the cut step answers, and the strip's own extent, not
  * its `scrollWidth`, decides whether they fit: the shown tab's feet reach past that.
  */
-function fitOf(window: Page, index = 0) {
-  return window
-    .getByTestId("tab-strip")
-    .nth(index)
-    .evaluate((strip) => {
-      const list = strip.querySelector<HTMLElement>('[data-testid="tab-list"]');
-      if (!list) return null;
-      const view = list.getBoundingClientRect();
-      const tabs = Array.from(list.querySelectorAll<HTMLElement>('[role="tab"]'));
-      let whole = 0;
-      for (const tab of tabs) {
-        const box = tab.getBoundingClientRect();
-        if (box.left >= view.left - 1 && box.right <= view.right + 1) whole++;
-      }
-      const label = strip.querySelector<HTMLElement>('[data-testid="export-mind"] > span');
-      const split = strip.querySelector<HTMLElement>('[data-testid="split-group"]');
-      const all = strip.querySelector<HTMLElement>('[data-testid="show-all-tabs"]');
-      return {
-        step: strip.getAttribute("data-fit"),
-        group: Math.round(strip.getBoundingClientRect().width),
-        tabs: tabs.length,
-        hidden: tabs.length - whole,
-        squeezed: list.hasAttribute("data-squeezed"),
-        label: label?.checkVisibility() ?? null,
-        split: split?.checkVisibility() ?? null,
-        all: all?.checkVisibility() ? (all.getAttribute("aria-label") ?? null) : null,
-      };
-    });
+function fitOf(on: Locator) {
+  return on.evaluate((strip) => {
+    const list = strip.querySelector<HTMLElement>('[data-testid="tab-list"]');
+    if (!list) return null;
+    const view = list.getBoundingClientRect();
+    const tabs = Array.from(list.querySelectorAll<HTMLElement>('[role="tab"]'));
+    let whole = 0;
+    for (const tab of tabs) {
+      const box = tab.getBoundingClientRect();
+      if (box.left >= view.left - 1 && box.right <= view.right + 1) whole++;
+    }
+    const label = strip.querySelector<HTMLElement>('[data-testid="export-mind"] > span');
+    const split = strip.querySelector<HTMLElement>('[data-testid="split-group"]');
+    const all = strip.querySelector<HTMLElement>('[data-testid="show-all-tabs"]');
+    return {
+      step: strip.getAttribute("data-fit"),
+      group: Math.round(strip.getBoundingClientRect().width),
+      tabs: tabs.length,
+      hidden: tabs.length - whole,
+      squeezed: list.hasAttribute("data-squeezed"),
+      label: label?.checkVisibility() ?? null,
+      split: split?.checkVisibility() ?? null,
+      all: all?.checkVisibility() ? (all.getAttribute("aria-label") ?? null) : null,
+    };
+  });
 }
 
 type Fit = NonNullable<Awaited<ReturnType<typeof fitOf>>>;
@@ -445,15 +469,13 @@ for (const language of LANGUAGES) {
     // the shown tab is split below.
     await placeAssistant(window, { dock: "bottom", folded: true });
 
-    // The divider's keys make the Note's group as wide and as narrow as it goes, in 10px steps,
-    // the room the tabs have changing with it.
+    // The divider's keys make the Minds' group as wide and as narrow as it goes, in 10px steps,
+    // the room the tabs have changing with it. The group stands right of the Document's (#4097):
+    // the divider's value is the Document's width, so a key that widens it narrows the Minds.
     const divider = window.getByTestId("group-divider").first();
     const widthOf = () =>
-      window
-        .getByTestId("tab-group")
-        .first()
-        .evaluate((group) => group.getBoundingClientRect().width);
-    /** The width the divider takes the Note's group to, and the least and most it can. */
+      mindsGroup(window).evaluate((group) => group.getBoundingClientRect().width);
+    /** The width the divider takes the Document's group to, and the least and most it can. */
     const rod = () =>
       divider.evaluate((element) => ({
         now: Number(element.getAttribute("aria-valuenow")),
@@ -471,7 +493,7 @@ for (const language of LANGUAGES) {
     };
     await divider.focus();
     // Widest first, where no step is needed and Export shows its label.
-    while ((await rod()).now < (await rod()).max) await press("Shift+ArrowRight");
+    while ((await rod()).now > (await rod()).min) await press("Shift+ArrowLeft");
     const widest = (await rod()).now;
 
     const read = async () => {
@@ -480,28 +502,28 @@ for (const language of LANGUAGES) {
       await expect
         .poll(
           async () => {
-            const fit = await fitOf(window, 0);
+            const fit = await fitOf(mindsStrip(window));
             return fit === null ? ["no strip"] : wrongStep(fit);
           },
           { message: `the strip's step at ${Math.round(await widthOf())} px` },
         )
         .toEqual([]);
-      const found = (await fitOf(window, 0)) as Fit;
+      const found = (await fitOf(mindsStrip(window))) as Fit;
       return found;
     };
 
     // As the room goes, the steps are taken in order; as it comes back, in reverse.
     const down: string[] = [];
     down.push((await read()).step ?? "none");
-    while ((await rod()).now > (await rod()).min) {
-      await press("ArrowLeft");
+    while ((await rod()).now < (await rod()).max) {
+      await press("ArrowRight");
       down.push((await read()).step ?? "none");
     }
     // Each step in its turn, never backwards, and each state's own rule holds (wrongStep).
     expect(compress(down)).toEqual([...STEPS]);
     const up: string[] = [];
-    while ((await rod()).now < widest) {
-      await press("ArrowRight");
+    while ((await rod()).now > widest) {
+      await press("ArrowLeft");
       const fit = await read();
       up.push(fit.step ?? "none");
       // With Split out of the strip, ⌘K and the tab's own menu still offer it (#3765, #3766).
@@ -513,9 +535,9 @@ for (const language of LANGUAGES) {
             language === "en" ? "Split to the right" : "向右拆分",
           ),
         ).toBe(1);
-        await pointAndClick(window, shownTab(window).first(), { button: "right" });
+        await pointAndClick(window, shownIn(mindsList(window)), { button: "right" });
         await expect(
-          shownTab(window).first().getByTestId("tab-actions").getByTestId("tab.split"),
+          shownIn(mindsList(window)).getByTestId("tab-actions").getByTestId("tab.split"),
         ).toBeEnabled();
         await window.keyboard.press("Escape");
       }
@@ -527,7 +549,7 @@ for (const language of LANGUAGES) {
     expect(back).toEqual([...STEPS].reverse().filter((step) => back.includes(step)));
 
     // With the split button gone, ⌥⌘\ and ⌘K still split the shown tab to the right.
-    while ((await rod()).now > (await rod()).min) await press("Shift+ArrowLeft");
+    while ((await rod()).now < (await rod()).max) await press("Shift+ArrowRight");
     const fit = await read();
     expect(fit.step).toBe("cut");
     await window.keyboard.press("ControlOrMeta+Alt+Backslash");
@@ -557,22 +579,10 @@ for (const language of LANGUAGES) {
     await openDocumentAt(window, { documentId: report, ...OPENS_PDF });
     await expect(window.getByTestId("tab-group")).toHaveCount(2);
 
-    // The Note's group at its least width: the tabs that don't fit are behind "Show all tabs".
-    const divider = window.getByTestId("group-divider").first();
-    const widthOf = () =>
-      window
-        .getByTestId("tab-group")
-        .first()
-        .evaluate((group) => group.getBoundingClientRect().width);
-    await divider.focus();
-    const least = Number(await divider.getAttribute("aria-valuemin"));
-    while ((await widthOf()) > least + 5) {
-      const before = await widthOf();
-      await window.keyboard.press("ArrowLeft");
-      await expect.poll(widthOf).not.toBe(before);
-    }
-    const list = listAt(window, 0);
-    const button = window.getByTestId("show-all-tabs").first();
+    // The Minds' group at its least width: the tabs that don't fit are behind "Show all tabs".
+    await narrowMinds(window);
+    const list = mindsList(window);
+    const button = mindsStrip(window).getByTestId("show-all-tabs");
     const said = (count: number) =>
       language === "en"
         ? `Show all tabs (${count} hidden)`
@@ -604,13 +614,13 @@ for (const language of LANGUAGES) {
     ).toBe(SHOW_ALL_PX);
 
     // The keyboard reaches the button from the shown tab, and Enter opens the list.
-    await shownTab(window).first().focus();
+    await shownIn(list).focus();
     await window.keyboard.press("Tab");
-    await expect(window.getByTestId("new-tab").first()).toBeFocused();
+    await expect(mindsStrip(window).getByTestId("new-tab")).toBeFocused();
     await window.keyboard.press("Tab");
     await expect(button).toBeFocused();
     await window.keyboard.press("Enter");
-    const strip = window.getByTestId("tab-strip").first();
+    const strip = mindsStrip(window);
     const menu = strip.getByTestId("show-all-tabs-menu");
     await expect(menu).toBeVisible();
 
@@ -650,7 +660,7 @@ for (const language of LANGUAGES) {
     let minds = 2;
     for (const count of [3, 5, 12]) {
       while (minds < count) {
-        await addMind(window, groupAt(window, 0), nameOf(language, minds));
+        await addMind(window, mindsGroup(window), nameOf(language, minds));
         minds++;
       }
       for (const width of [1440, 900]) {
@@ -664,9 +674,7 @@ for (const language of LANGUAGES) {
         await expect(button).toHaveAttribute("aria-label", said(hidden));
         await button.click();
         await expect(menu).toBeVisible();
-        const every = await window
-          .getByTestId("tab-list")
-          .first()
+        const every = await list
           .getByRole("tab")
           .evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute("aria-label") ?? ""));
         await expect(rows).toHaveCount(every.length);
@@ -695,27 +703,15 @@ for (const language of LANGUAGES) {
     for (const name of [first, second, other]) await addMind(window, groupAt(window, 0), name);
     await openDocumentAt(window, { documentId: report, ...OPENS_PDF });
     await expect(window.getByTestId("tab-group")).toHaveCount(2);
-    const divider = window.getByTestId("group-divider").first();
-    const widthOf = () =>
-      window
-        .getByTestId("tab-group")
-        .first()
-        .evaluate((group) => group.getBoundingClientRect().width);
-    await divider.focus();
-    const least = Number(await divider.getAttribute("aria-valuemin"));
-    while ((await widthOf()) > least + 5) {
-      const before = await widthOf();
-      await window.keyboard.press("ArrowLeft");
-      await expect.poll(widthOf).not.toBe(before);
-    }
+    await narrowMinds(window);
     await expectResting(window, "the list's tabs");
-    const list = listAt(window, 0);
-    const button = window.getByTestId("show-all-tabs").first();
-    const menu = window.getByTestId("tab-strip").first().getByTestId("show-all-tabs-menu");
+    const list = mindsList(window);
+    const button = mindsStrip(window).getByTestId("show-all-tabs");
+    const menu = mindsStrip(window).getByTestId("show-all-tabs-menu");
     const rows = menu.getByTestId("show-all-tabs-row");
     const rowOf = (name: string) => rows.filter({ hasText: name });
     const openList = async () => {
-      await shownTab(window).first().focus();
+      await shownIn(list).focus();
       await window.keyboard.press("Tab");
       await window.keyboard.press("Tab");
       await window.keyboard.press("Enter");
@@ -883,7 +879,7 @@ for (const language of LANGUAGES) {
     let total = 3;
     for (const target of [3, 4, 5, 8]) {
       while (total < target) {
-        await addMind(window, groupAt(window, 0), nameOf(language, total - 1));
+        await addMind(window, mindsGroup(window), nameOf(language, total - 1));
         total++;
       }
       for (const size of SIZES) {
@@ -917,7 +913,7 @@ for (const language of LANGUAGES) {
       await expect.poll(() => unreachable(window), { message: at }).toEqual([]);
 
       // The wheel reaches the last tab and comes back to the first.
-      const list = listAt(window, 0);
+      const list = mindsList(window);
       const box = await list.boundingBox();
       if (!box) throw new Error("The strip isn't visible.");
       await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 4 });
@@ -980,7 +976,7 @@ for (const language of LANGUAGES) {
         await expect(window.getByTestId("document-tab")).toHaveCount(1);
         // Below 1,000 px the page comes to the front of the one strip; the Note is shown again.
         await pointAndClick(window, note);
-        const list = listAt(window, 0);
+        const list = mindsList(window);
         await expect(list.locator('[role="tab"][aria-selected="true"]')).toHaveAttribute(
           "aria-label",
           NOTE[language],
@@ -1021,20 +1017,21 @@ for (const language of LANGUAGES) {
     await openDocumentAt(window, { documentId: report, ...OPENS_PDF });
     await expect(window.getByTestId("tab-group")).toHaveCount(2);
 
-    // The divider's keys narrow the Note's group to its least width.
+    // The divider's keys narrow the Note's group to its least width: it stands right of the
+    // Document's (#4097), so that is where the divider's value is most.
     const divider = window.getByTestId("group-divider");
     await divider.focus();
     await expect
       .poll(async () => {
-        await window.keyboard.press("Shift+ArrowLeft");
+        await window.keyboard.press("Shift+ArrowRight");
         return (
           (await divider.getAttribute("aria-valuenow")) ===
-          (await divider.getAttribute("aria-valuemin"))
+          (await divider.getAttribute("aria-valuemax"))
         );
       })
       .toBe(true);
 
-    const list = listAt(window, 0);
+    const list = mindsList(window);
     /**
      * The strip over 20 frames: the same each frame once it rests, whether the Note is in view, and
      * where each tab is in the strip's scroll box and how wide.
@@ -1137,7 +1134,7 @@ for (const language of LANGUAGES) {
     }
     await openDocumentAt(window, { documentId: report, ...OPENS_PDF });
     await expect(window.getByTestId("tab-group")).toHaveCount(2);
-    const list = listAt(window, 0);
+    const list = mindsList(window);
     const names = await list
       .getByRole("tab")
       .evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute("aria-label") ?? ""));

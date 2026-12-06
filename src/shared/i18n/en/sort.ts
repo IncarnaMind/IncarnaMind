@@ -1,0 +1,15 @@
+export const messages = {
+  "sort.added": "Date added",
+  "sort.ascending": "Ascending",
+  "sort.bar": "Sort: {by}",
+  "sort.bar.label": "Sort by: {by}, {direction}. Change",
+  "sort.descending": "Descending",
+  "sort.foldersFirst": "Folders first",
+  "sort.kind": "Kind",
+  "sort.menu": "Sort by…",
+  "sort.menu.label": "Sort by",
+  "sort.modified": "Date modified",
+  "sort.name": "Name",
+  "sort.sidebar": "Sort Folders",
+  "sort.useForAll": "Use for all Folders",
+} as const satisfies Record<string, string>;

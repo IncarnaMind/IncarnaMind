@@ -31,7 +31,7 @@ export function ApprovalsSettings() {
 
   return (
     <div data-testid="approvals-settings">
-      {policies.length > 0 && (
+      {policies.length > 0 ? (
         <SettingsGroup role="list">
           {policies.map((policy) => {
             const { subject } = policy;
@@ -85,6 +85,10 @@ export function ApprovalsSettings() {
               />
             );
           })}
+        </SettingsGroup>
+      ) : (
+        <SettingsGroup>
+          <SettingsRow data-testid="approvals-none" label={t("approvals.settings.none")} />
         </SettingsGroup>
       )}
       <SettingsHelp>{t("approvals.settings.body")}</SettingsHelp>

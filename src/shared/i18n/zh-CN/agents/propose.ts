@@ -1,0 +1,182 @@
+import type { messages as english } from "../../en/agents/propose";
+
+export const messages = {
+  "agents.propose.alsoTakesOutWaits.one": "用户应用这次修改后，还会删除你没有指明的 {names}。",
+  "agents.propose.alsoTakesOutWaits.other":
+    "用户应用这次修改后，还会删除 {count} 个你没有指明的段落：{names}。",
+  "agents.propose.alsoTookOut.one": "这次修改还删除了你没有指明的 {names}。",
+  "agents.propose.alsoTookOut.other": "这次修改还删除了 {count} 个你没有指明的段落：{names}。",
+  "agents.propose.bareAddAcceptedUnknown":
+    "IncarnaMind 无法确定已接受的上一处修改结束的位置：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
+  "agents.propose.bareAddDeclined":
+    "你在这篇笔记上的上一处修改已被用户拒绝，无法用 ¶+ 接着写：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
+  "agents.propose.bareAddNoRecord":
+    "IncarnaMind 没有记录你在这篇笔记上的上一次调用，无法确定 ¶+ 应接在哪里：请先带 named: true 调用 read_mind 读取这篇笔记，或用 ¶0+ 写在开头、用 ¶end+ 写在末尾。",
+  "agents.propose.bareAddUnknown":
+    "IncarnaMind 找不到上一处修改结束的段落：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
+  "agents.propose.bareAddWaiting":
+    "你在这篇笔记上的上一处修改仍在等待用户确认，无法用 ¶+ 接着写：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
+  "agents.propose.citationCantCheck":
+    "未添加：无法核对该段落中的这条引文。请从下方段落原样复制更长的一段话并更新笔记：",
+  "agents.propose.citationCantCheckShort": "未添加：无法核对该段落中的这条引文。",
+  "agents.propose.citationHandleChanged":
+    "未添加：读取之后该文档有了改动，这句话已不在原来的位置。请带 cited: true 重新读取。",
+  "agents.propose.citationHandleChangedNamed":
+    "未添加：读取之后“{document}”的该段落有了改动。请带 cited: true 重新读取“{document}”。",
+  "agents.propose.citationHandleOutOfReach":
+    "未添加：该段落已不再共享或已变更，请带 cited: true 重新读取文档。",
+  "agents.propose.citationInParagraph": "在 {where} 中：{text}",
+  "agents.propose.citationMalformed":
+    "未添加：引用标记格式有误。请使用 cited: true 返回的 [:…] 句子引用标识、[cite:passageId: 原文引文]，或 cite 返回的 [cite:…] 引用标识。",
+  "agents.propose.citationNear":
+    "未添加：找不到这条引用标识。你要找的是不是 {near}（“{quote}”，“{document}”）？如果这不是你要引用的句子，请带 cited: true 重新读取该段落。",
+  "agents.propose.citationNearLocated":
+    "未添加：找不到这条引用标识。你要找的是不是 {near}（“{quote}”，“{document}”，{location}）？如果这不是你要引用的句子，请带 cited: true 重新读取该段落。",
+  "agents.propose.citationNotFound":
+    "未添加：这条引文在该段落中未逐字找到。请从下方段落原样复制引文并更新笔记：",
+  "agents.propose.citationNotFoundFile": "未添加：这条引文在该文件中未逐字找到。",
+  "agents.propose.citationNotFoundShort": "未添加：这条引文在该段落中未逐字找到。",
+  "agents.propose.citationSentenceOutOfRange":
+    "未添加：第 {index} 句超出范围，“{document}”的该段落共 {count} 句（编号 1–{count}）。请带 cited: true 重新读取该段落以获取正确的句子引用标识。",
+  "agents.propose.citationSentenceOutOfRangeLocated":
+    "未添加：第 {index} 句超出范围，“{document}”（{location}）的该段落共 {count} 句（编号 1–{count}）。请带 cited: true 重新读取该段落以获取正确的句子引用标识。",
+  "agents.propose.citationSentenceOutOfRangeOne":
+    "未添加：第 {index} 句超出范围，“{document}”的该段落只有 1 句。请带 cited: true 重新读取该段落以获取正确的句子引用标识。",
+  "agents.propose.citationSentenceOutOfRangeOneLocated":
+    "未添加：第 {index} 句超出范围，“{document}”（{location}）的该段落只有 1 句。请带 cited: true 重新读取该段落以获取正确的句子引用标识。",
+  "agents.propose.citationTooManyFiles":
+    "未添加：单次调用最多核对 {max} 处文件引文，请分批补充其余引用。",
+  "agents.propose.citationUnknownHandle":
+    "未添加：该句引用标识无效或已过期，请带 cited: true 重新读取该段落。",
+  "agents.propose.citationUnknownPassage":
+    "未添加：共享给此智能体的文件夹中没有段落“{passageId}”。请原样填写 search 或 read_passages 返回的 passageId。",
+  "agents.propose.citationUnknownToken":
+    "未添加：找不到这条引用标识，它可能不是本次生成的，或不在共享的文件夹中。请带 cited: true 读取该段落并使用句子引用标识，或调用 cite。",
+  "agents.propose.emptyTab":
+    "{name} 中有一个空的标签页：请在它的 ```tab 块之后写上其中的内容，让用户能看到并决定是否接受。",
+  "agents.propose.figureHandle":
+    "{name} 中的 {handle} 不是这个段落或这张表格里的计算得出的数字，或者出现了两次：每个 [figure:n] 只保留一次，留在 read_mind 给出的位置；要去掉这个数字，就不写这个 [figure:n]。",
+  "agents.propose.figureShown":
+    "{name} 中的 {handle} 显示的数值与它所指的计算得出的数字不符：请按 read_mind 给出的样子写成 {kept}；要去掉这个数字，就不写它。",
+  "agents.propose.figureWords":
+    "{name} 中的 {figure} 是计算得出的数字：请把它的 {handle} 留在 read_mind 给出的位置；要去掉它，就两者都不写。写成文字后，它就不再是计算得出的数字。",
+  "agents.propose.firstWaiting": "首批段落已在等待确认。请等用户处理后再建议添加。",
+  "agents.propose.formula":
+    "{name} 中有引用位于两个美元符号之间，会被当作公式：把它写在美元符号之外。",
+  "agents.propose.heldMostText":
+    "它在笔记里等用户确认：这会改写用户自己写的大部分内容，由用户选择应用或放弃。",
+  "agents.propose.heldMostTextWithEarlier":
+    "它和你在本次请求中先前的修改一起在笔记里等用户确认：这些修改合起来会改写用户自己写的大部分内容，由用户选择应用或放弃。",
+  "agents.propose.hint":
+    "它新建的笔记和对笔记的修改都会立即出现。对演示文稿的修改要等你确认。IncarnaMind 只读取它指明或提交的文件。",
+  "agents.propose.label": "允许它在这些文件夹中新建和修改笔记",
+  "agents.propose.label.all": "允许它新建和修改笔记",
+  "agents.propose.list":
+    "列出 1 到 {max} 处修改。其余的请在下一次 propose_changes 调用中发送，基于这次返回的 version。",
+  "agents.propose.lost":
+    "{name} 中有引用放在了公式或链接地址这类无法保留引用的地方：把它写在所引用的文字之后。",
+  "agents.propose.misnamed": "{name} 的文字没有说清替换哪一段，因此没有写入任何修改。",
+  "agents.propose.missingNumber":
+    "{name} 的文字漏掉了[缺少数字]，它表示一个未能计算的数字，因此没有写入任何修改。请按原样保留[缺少数字]。",
+  "agents.propose.movedUnknown":
+    "{after} 之后的段落名称已随刚才的修改变动：请先读取此处（from: {from}，to: {to}）。",
+  "agents.propose.movedUnknown.start":
+    "从 {startFrom} 起的段落名称已随刚才的修改变动：请先读取此处（from: {from}，to: {to}）。",
+  "agents.propose.name":
+    "“{name}”不是段落名称。用 ¶3 指 read_mind 列出的段落，用 ¶3+ 在其后添加，用 ¶end+ 添加在末尾，或用 ¶+ 在上一处修改之后添加。",
+  "agents.propose.name.last":
+    "“{name}”不是段落名称。用 ¶3 指 read_mind 列出的段落，用 ¶3+ 在其后添加（这篇笔记的最后一段是 {last}），用 ¶end+ 添加在末尾，或用 ¶+ 在上一处修改之后添加。",
+  "agents.propose.namesFromTo": "{from} 至 {to}",
+  "agents.propose.namesJoin": "、",
+  "agents.propose.namesMore": "另外 {count} 个段落",
+  "agents.propose.namesNoRecord":
+    "IncarnaMind 没有记录你在这篇笔记中读取过的段落名称：请先带 named: true 调用 read_mind 读取这篇笔记。",
+  "agents.propose.namesNoRecordFrom":
+    "IncarnaMind 没有记录你在这篇笔记中读取过的段落名称：请先带 named: true 调用 read_mind 读取此处（from: {from}，to: {to}）。",
+  "agents.propose.noParagraphs": "笔记中没有 {name}：这篇笔记没有可命名的段落。请用 ¶0+ 写入。",
+  "agents.propose.outOfRange": "笔记中没有 {name}：段落为 ¶1 到 ¶{count}。",
+  "agents.propose.outOfRange.titleOnly":
+    "笔记中没有 {name}：¶0 是标题（最后一段），还没有正文段落。请用 ¶0+ 写在标题之后。",
+  "agents.propose.outOfRange.titled": "笔记中没有 {name}：¶0 是标题，段落为 ¶1 到 ¶{count}。",
+  "agents.propose.outlineLeft.both":
+    "已列出 {shown}/{total} 个标题与表格：如需查看其余部分，请带 named: true 和 from/to 调用 read_mind。",
+  "agents.propose.outlineLeft.headings":
+    "已列出 {shown}/{total} 个标题：如需查看其余部分，请带 named: true 和 from/to 调用 read_mind。",
+  "agents.propose.outlineLeft.tables":
+    "已列出 {shown}/{total} 个表格：如需查看其余部分，请带 named: true 和 from/to 调用 read_mind。",
+  "agents.propose.outsideSelection":
+    "它在笔记里等用户确认：改动超出了用户选中的文字。只改这些文字的修改单独调用一次，就会直接生效。",
+  "agents.propose.ownOutsideSelection":
+    "{paragraph} 已有你在本次请求中对用户选中文字的修改，请求结束后写入笔记。超出这些文字的修改要等用户确认，不能替换它：只改选中的文字，单独调用一次。",
+  "agents.propose.placedAfterAccepted": "已添加在已接受的上一处修改之后（{after} 之后）。",
+  "agents.propose.placedAfterAccepted.top": "已添加在开头（接在已接受的上一处修改之后）。",
+  "agents.propose.placedAfterAcceptedWaiting":
+    "已安排在已接受的上一处修改之后（{after} 之后）等待确认。",
+  "agents.propose.placedAfterAcceptedWaiting.top":
+    "已安排在开头（接在已接受的上一处修改之后）等待确认。",
+  "agents.propose.placedAtEnd": "因上一次操作为读取这篇笔记，已添加在末尾（{last} 之后）。",
+  "agents.propose.placedAtEnd.empty": "因上一次操作为读取这篇空笔记，已添加在末尾。",
+  "agents.propose.placedAtEndWaiting":
+    "因上一次操作为读取这篇笔记，已安排在末尾（{last} 之后）等待确认。",
+  "agents.propose.placedAtEndWaiting.empty": "因上一次操作为读取这篇空笔记，已安排在末尾等待确认。",
+  "agents.propose.removeChoice": "remove 必须是 true 或 false。",
+  "agents.propose.removeOnly": "要删除 {name}，只给出 remove，不要给出文字。",
+  "agents.propose.table":
+    "{name} 的文字中有几行像表格行，却组不成表格：发送带表头行、下方有 | --- | 行的表格，或在表格的某个单元格之后只发送这些行。",
+  "agents.propose.tableAlign":
+    "{name} 中只有表格的对齐方式与 read_mind 给出的不同，而 propose_changes 不修改对齐方式：对齐方式由用户在表格中设置。请像 read_mind 给出的那样，在每个标题下写 ---。",
+  "agents.propose.tableAndText":
+    "{name} 在表格中：只发送一张表格即可在原处替换它，其他文字请在表格之后另作一处修改。",
+  "agents.propose.tableFigureHandle":
+    "{name} 中的 {handle} 不是这张表格或这个单元格里的计算得出的数字，或者出现了两次：每个 [figure:n] 只保留一次，按 read_mind 给出的样子留在它的单元格里；要去掉这个数字，就不写这个 [figure:n]。要把它移到另一个单元格，请把整张表格发给表格的名称。",
+  "agents.propose.tableGone":
+    "{name} 在你删掉的表格、行或列里，已经不在了：改这张表格前，请用 named 重新读取这篇笔记。",
+  "agents.propose.tableHandle":
+    "{name} 中的 {handle} 不是这张表格或这个单元格里的脚注或引用，或者出现了两次：每个脚注和引用的标记只保留一次，按 read_mind 给出的样子留在它的单元格里。要把它移到另一个单元格，请把整张表格发给表格的名称。",
+  "agents.propose.tableHeading":
+    "{name} 在表格的表头行中，表格会保留这一行：按名称修改其中单元格的文字，或把整张表格连同应有的表头行发给表格的名称。",
+  "agents.propose.tableLarge":
+    "{name} 所在的表格一次改动的行太多，无法分辨对应关系：请按名称修改行或单元格，或在某个单元格之后发送新行。",
+  "agents.propose.tableMerged":
+    "{name} 所在的表格有合并的单元格，行和列保持不变：按名称修改单元格中的文字。",
+  "agents.propose.tableParagraphs":
+    "{names} 是同一个单元格中的几个段落：发送这个单元格时，在每段文字前保留 read_mind 给出的段落名称，或按名称逐段修改。",
+  "agents.propose.tableRowTwice":
+    "{name} 是表格某一行中的单元格，发给它的行会替换这一行，但其中一行是表格里已有的行：只发送替换这一行的行，或把整张表格发给表格的名称。",
+  "agents.propose.tableTakenOut": "已删除表格 {name}，共 {rows}。",
+  "agents.propose.tableTakenOutWaits": "用户应用这次修改后，表格 {name} 会被删除，共 {rows}。",
+  "agents.propose.tableTwice":
+    "{name} 与这次调用中的另一处修改改动了同一张表格：把整张表格发送一次，发给表格的名称。",
+  "agents.propose.tableWidth":
+    "{name} 中有一行是 {sent} 个单元格，而表格有 {expected} 列：每行都发送 {expected} 个单元格，空单元格写作 | |。",
+  "agents.propose.tableWords":
+    "{name} 是一张 {rows}的表格，不是表格的文字会取代整张表格。要把文字加在表格前面，发送到 {before}；要修改表格，把整张表格发送给 {name}；要删除表格，对 {name} 只给出 remove。",
+  "agents.propose.tableWordsWithTable":
+    "{name} 是一张 {rows}的表格，不是表格的文字会取代整张表格。要把文字加在表格前面，把文字连同其后的整张表格一起发送给 {name}；要修改表格，把整张表格发送给 {name}；要删除表格，对 {name} 只给出 remove。",
+  "agents.propose.text": "给出 {name} 的文字。",
+  "agents.propose.textTooLong":
+    "本次调用的文字超过 {max} 个字符。单次最多发送 {max} 个字符，其余内容请带上返回的 version，再调用一次 propose_changes。",
+  "agents.propose.twice": "{name} 写了两次：每个段落只修改一次。",
+  "agents.propose.typedTag":
+    "{name} 的文字漏掉了用户在这一段输入的 <removed> 标记，会删掉用户的文字，因此没有写入任何修改。请按原样保留每个标记。",
+  "agents.propose.unchecked":
+    "笔记中有 {count} 句现在没有核对结果：结束前用 check_mind_yourself 核对，它只给出这些句子。",
+  "agents.propose.unchecked.one":
+    "笔记中有 1 句现在没有核对结果：结束前用 check_mind_yourself 核对，它只给出这一句。",
+  "agents.propose.unplaced":
+    "无法写入这些修改：其中有 IncarnaMind 没有添加的引用、脚注或计算结果。引用时只用 IncarnaMind 给出的 [:…] 或 [cite:…]。",
+  "agents.propose.unreadName":
+    "你还没有读取过这一版中的 {names}：请先读取此处（from: {from}，to: {to}）。",
+  "agents.propose.version":
+    "给出带 named: true 的 read_mind 或上一次 propose_changes 返回的 version。只有首次向空笔记添加内容（¶0+）时可以省略 version。",
+  "agents.propose.versionNotEmpty":
+    "这篇笔记不是空的，必须给出 version。请先带 named: true 调用 read_mind，再传入返回的 version。",
+  "agents.propose.visualAdded":
+    "{name} 的改写只能是文字：图片、图表或标签页要单独成段。请用 {name}+ 添加。",
+  "agents.propose.visualKept": "{name} 保持原样。{line}",
+  "agents.propose.windowGone":
+    "它在笔记里等用户确认：用户提出请求的窗口已经关闭或重新加载，由用户在笔记里接受或拒绝这些修订。",
+  "agents.propose.windowGoneWithEarlier":
+    "它和你在本次请求中先前的修改一起在笔记里等用户确认：用户提出请求的窗口已经关闭或重新加载，由用户在笔记里接受或拒绝这些修订。",
+  "agents.propose.wroteWaiting": "等待用户确认（{names}）",
+} satisfies Record<keyof typeof english, string>;

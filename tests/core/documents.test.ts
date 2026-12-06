@@ -136,6 +136,7 @@ describe("Documents", { timeout: 30_000 }, () => {
         importedAs: null,
         handedBy: null,
         citedBy: null,
+        textEncoding: null,
         createdAt: "2026-10-06T12:00:00.000Z",
         updatedAt: "2026-10-06T12:00:00.000Z",
       },

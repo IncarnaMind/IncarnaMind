@@ -4,6 +4,7 @@ import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import {
   acceptPlainTextKeys,
   closeSettings,
+  confirmFirstRecording,
   createDataFolder,
   dismissChatSetup,
   emit,
@@ -23,8 +24,8 @@ import {
 
 /*
  * "Record a meeting" is offered from the first run, with nothing to turn on, and it records in
- * one action, the first time too (#3762): in the Folder of the Mind in view; while a Meeting
- * records it opens that Meeting.
+ * one action (#3762), after one sheet the first time on a device (#1252): in the Folder of the
+ * Mind in view; while a Meeting records it opens that Meeting.
  */
 
 let dataDir: string;
@@ -91,94 +92,44 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 }
 
-for (const language of ["en", "zh-CN"] as const) {
-  test(`the first Record starts at once while the speech model isn't here: recording goes on, and the line over the control says it downloads, with its size (${language})`, async () => {
-    const absent = { baseUrl: "http://127.0.0.1:9/", files: [] };
-    const { app, window } = await launchApp(dataDir, {
-      modelDownloads: {
-        source: { baseUrl: "http://127.0.0.1:9/", files: [] },
-        copies: {},
-        speech: {
-          model: {
-            baseUrl: "http://127.0.0.1:9/",
-            files: [{ path: "model.onnx", size: 10, sha256: "0".repeat(64) }],
-          },
-          vad: absent,
-        },
-      },
-    });
-    try {
-      await dismissChatSetup(window);
-      await setLanguage(window, language);
-      await pointAndClick(window, window.getByTestId("plus-menu"));
-      await pointAndClick(window, window.getByTestId("plus-record-meeting"));
-      // No card asks first, and nothing waits for the download (#3762).
-      await expect(control(window)).toHaveAttribute("data-status", "recording");
-      await expect(window.getByTestId("meeting-notice")).toHaveCount(0);
-      await expect(window.getByTestId("meeting-start")).toHaveCount(0);
-      const line = window.locator(".meeting-foot-over").getByTestId("meeting-transcript-line");
-      await expect(line).toContainText(language === "en" ? "speech model" : "语音模型");
-      expect((await meetings(window))[0]?.status).toBe("recording");
-
-      // While it downloads, the line names how far it is and how big the model is.
-      const [meeting] = await meetings(window);
-      await emit(app, "meetings.changed", [
-        {
-          ...meeting,
-          transcript: {
-            documentId: null,
-            state: "preparing",
-            lines: 0,
-            partials: [],
-            model: {
-              name: "speech",
-              host: "huggingface.co",
-              state: "downloading",
-              downloadedBytes: 480_000_000,
-              totalBytes: 1_200_000_000,
-              error: null,
-            },
-            cloud: null,
-            fellBack: null,
-            savedPath: null,
-            problem: null,
-          },
-        },
-      ]);
-      await expect(line).toHaveText(
-        language === "en"
-          ? "Downloading the speech model: 40% of 1.2 GB. Still recording."
-          : "正在下载语音模型：40%，共 1.2 GB。录制照常进行。",
-      );
-    } finally {
-      await app.close();
-    }
-  });
-}
-
-test("Record records in one action, the first time too, with the cursor in the notes", async () => {
+test("the first Record asks once, Start records with the cursor in the notes, and the next Record asks nothing", async () => {
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
 
   await pointAndClick(window, window.getByTestId("plus-menu"));
   await pointAndClick(window, window.getByTestId("plus-record-meeting"));
+  const sheet = window.getByTestId("first-recording");
+  await expect(sheet).toBeVisible();
+  await expect(sheet.getByTestId("first-recording-start")).toBeFocused();
+  expect(await meetings(window)).toEqual([]);
+  expect(await mindsOf(window)).toEqual([]);
+  await window.keyboard.press("Enter");
   await expect(control(window)).toHaveAttribute("data-status", "recording");
+  await expect(sheet).toBeHidden();
   await expect(window.getByTestId("meeting-start")).toHaveCount(0);
-  await expect(window.getByTestId("meeting-notice")).toHaveCount(0);
   expect((await meetings(window)).map((each) => each.status)).toEqual(["recording"]);
   expect(await mindsOf(window)).toHaveLength(1);
 
   await window.keyboard.type("First note");
   await expect(window.getByTestId("mind-editor")).toContainText("First note");
+  await stopMeeting(window);
+  await expect.poll(async () => (await meetings(window))[0]?.status).toBe("stopped");
+
+  await pointAndClick(window, window.getByTestId("plus-menu"));
+  await pointAndClick(window, window.getByTestId("plus-record-meeting"));
+  await expect.poll(async () => (await meetings(window)).length).toBe(2);
+  await expect(control(window)).toHaveAttribute("data-status", "recording");
+  await expect(sheet).toBeHidden();
   await app.close();
 });
 
-test("the first time, Record makes a Mind recording at once with no line, and ⌘Z right after it doesn't take it back", async () => {
+test("the first time, Start on the sheet makes a Mind recording with no line, and ⌘Z right after it doesn't take it back", async () => {
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
 
   await pointAndClick(window, window.getByTestId("plus-menu"));
   await pointAndClick(window, window.getByTestId("plus-record-meeting"));
+  await confirmFirstRecording(window);
   await expect(control(window)).toHaveAttribute("data-status", "recording");
   expect(await mindsOf(window)).toHaveLength(1);
 
@@ -197,6 +148,7 @@ test("on a device that recorded before, a Record that has begun a recording says
 
   await pointAndClick(window, window.getByTestId("plus-menu"));
   await pointAndClick(window, window.getByTestId("plus-record-meeting"));
+  await confirmFirstRecording(window);
   await expect(control(window)).toHaveAttribute("data-status", "recording");
   await expect(window.getByTestId("undo-message")).toHaveCount(0);
 
@@ -232,6 +184,7 @@ for (const width of [900, 1100, 1440]) {
 
     await pointAndClick(window, window.getByTestId("plus-menu"));
     await pointAndClick(window, window.getByTestId("plus-record-meeting"));
+    await confirmFirstRecording(window);
     await expect(control(window)).toHaveAttribute("data-status", "recording");
     // Nothing stands above the notes: no bar, no room kept for one, no start block.
     await expect(window.getByTestId("meeting-bar")).toHaveCount(0);
@@ -262,6 +215,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await setLanguage(window, language);
       await pointAndClick(window, window.getByTestId("plus-menu"));
       await pointAndClick(window, window.getByTestId("plus-record-meeting"));
+      await confirmFirstRecording(window);
       const bar = control(window);
       await expect(bar).toHaveAttribute("data-status", "recording");
       // Paused, so no event of the engine's replaces what the test shows.
@@ -339,6 +293,7 @@ test("once a recording has run and stopped, ⌘Z never takes its Meeting or audi
 
   await pointAndClick(window, window.getByTestId("plus-menu"));
   await pointAndClick(window, window.getByTestId("plus-record-meeting"));
+  await confirmFirstRecording(window);
   await expect(control(window)).toHaveAttribute("data-status", "recording");
   await stopMeeting(window);
   await expect
@@ -381,6 +336,7 @@ test("Record from ⌘K records in the Folder of the Mind in view", async () => {
   await expect(window.getByTestId("palette-search")).toBeFocused();
   await window.keyboard.type("Record a meeting");
   await window.keyboard.press("Enter");
+  await confirmFirstRecording(window);
   await expect(control(window)).toHaveAttribute("data-status", "recording");
   const [recording] = await meetings(window);
   const made = (await mindsOf(window)).find((mind) => mind.id === recording?.mindId);
@@ -393,6 +349,7 @@ test("Record while a Meeting records opens that Meeting and makes nothing", asyn
   await dismissChatSetup(window);
   await pointAndClick(window, window.getByTestId("plus-menu"));
   await pointAndClick(window, window.getByTestId("plus-record-meeting"));
+  await confirmFirstRecording(window);
   await expect(control(window)).toHaveAttribute("data-status", "recording");
   const [recording] = await meetings(window);
   const recordingName = await frontMindName(window).textContent();
@@ -403,6 +360,7 @@ test("Record while a Meeting records opens that Meeting and makes nothing", asyn
 
   await pointAndClick(window, window.getByTestId("plus-menu"));
   await pointAndClick(window, window.getByTestId("plus-record-meeting"));
+  await confirmFirstRecording(window);
   await expect(frontMindName(window)).toHaveText(recordingName ?? "");
   await expect(control(window)).toHaveAttribute("data-status", "recording");
   expect(await mindsOf(window)).toHaveLength(before);
@@ -533,6 +491,7 @@ for (const scenario of [
 
       await pointAndClick(window, window.getByTestId("plus-menu"));
       await pointAndClick(window, window.getByTestId("plus-record-meeting"));
+      await confirmFirstRecording(window);
       await expect(control(window)).toHaveAttribute("data-status", "recording");
 
       const runsHere = await window.evaluate(() =>

@@ -16,12 +16,16 @@ import {
   storedCheck,
 } from "../../../shared/claimChecks";
 import { partCitations, readClaimParts } from "../../../shared/claimParts";
+import {
+  checkableSentenceSpans,
+  claimSentenceFrame,
+  type WaitingProposalRange,
+} from "../../../shared/claimSentences";
 import { keptBinding } from "../../../shared/figureRuns";
 import { countFigureSteps } from "../../../shared/figures";
 import {
   type InlineTextPiece,
   type InlineTextProjection,
-  inlineRange,
   inlineSpan,
   projectInlineText,
   sliceInlineText,
@@ -43,7 +47,6 @@ import {
   labelsItsRow,
   onlyLabelsItsRow,
   type WorkbookRowCell,
-  workbookCellSpans,
 } from "../../../shared/workbookTable";
 import {
   ANALYSIS_TABLE_ATTRIBUTE,
@@ -431,39 +434,49 @@ function sentenceOfMark(frame: ReturnType<typeof claimFrame>, from: number, to: 
   };
 }
 
+function waitingProposalRanges(element: Y.XmlElement): WaitingProposalRange[] {
+  for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) {
+    if (readProposalAttribute(at.getAttribute(PROPOSAL_ATTRIBUTE)) !== null) {
+      return [{ from: 0, to: Number.POSITIVE_INFINITY }];
+    }
+  }
+  const ranges: WaitingProposalRange[] = [];
+  for (const { node, start, size } of layout(element)) {
+    if (node instanceof Y.XmlElement) {
+      if (readProposalAttribute(node.getAttribute(PROPOSAL_ATTRIBUTE)) !== null) {
+        ranges.push({ from: start, to: start + size });
+      }
+      continue;
+    }
+    let offset = start;
+    for (const run of node.toDelta() as Run[]) {
+      const length = typeof run.insert === "string" ? run.insert.length : 1;
+      if (
+        readProposalRef(markValueOf(PROPOSAL_INSERT_MARK, run.attributes)) !== null ||
+        readProposalRef(markValueOf(PROPOSAL_DELETE_MARK, run.attributes)) !== null
+      ) {
+        ranges.push({ from: offset, to: offset + length });
+      }
+      offset += length;
+    }
+  }
+  return ranges;
+}
+
 function claimFrame(element: Y.XmlElement, isPerCellWorkbook?: () => boolean) {
-  const pieces = inlinePieces(element);
-  const projection = projectInlineText(pieces);
-  const { text } = projection;
-  const citations = pieces.filter((piece) => piece.kind === "citation");
   const inWorkbookCell =
     isTableCellParagraph(element) &&
     (isPerCellWorkbook ? isPerCellWorkbook() : perCellWorkbookReader(element.doc)());
-  const rawSpans = inWorkbookCell ? workbookCellSpans(text) : sentenceSpans(text);
-  const spans = rawSpans.flatMap((span, index, all) => {
-    const range = inlineRange(projection, span.from, span.to);
-    const sliced = sliceInlineText(projection, span.from, span.to);
-    if (!range || !sliced) return [];
-    const { from, to } = range;
-    const next = projection.starts[all[index + 1]?.from ?? text.length] ?? Infinity;
-    const extent = citations
-      .filter((cite) => cite.from >= to && cite.to <= next)
-      .reduce((end, cite) => Math.max(end, cite.to), to);
-    return [
-      {
-        start: span.from,
-        end: span.to,
-        from,
-        to,
-        extent,
-        text: sliced.text,
-        projection: sliced,
-        cited: citedIn(element, from, extent),
-        citations: citationsIn(element, from, extent),
-      },
-    ];
+  const frame = claimSentenceFrame(inlinePieces(element), {
+    waitingProposals: waitingProposalRanges(element),
+    workbookCell: inWorkbookCell,
   });
-  return { text, pieces, projection, spans };
+  const spans = frame.spans.map((span) => ({
+    ...span,
+    cited: citedIn(element, span.from, span.extent),
+    citations: citationsIn(element, span.from, span.extent),
+  }));
+  return { text: frame.text, pieces: frame.pieces, projection: frame.projection, spans };
 }
 
 /** A table's header cell names its column or row: a heading, not a sentence to check (#2378). */
@@ -638,30 +651,26 @@ export function everySentence(
     }
     const read = element.nodeName === "paragraph" || (headings && element.nodeName === "heading");
     if (!read || notSentences(element)) return [];
-    const { text, spans } = claimFrame(element, isPerCellWorkbook);
-    const occurrences = new Map<string, number>();
-    return spans.flatMap((span) => {
-      const words = span.text;
-      const occurrence = occurrences.get(words) ?? 0;
-      occurrences.set(words, occurrence + 1);
-      return changesIn(element, span.from, span.extent).length > 0 || namesItsSourceOnly(span)
+    const frame = claimFrame(element, isPerCellWorkbook);
+    return checkableSentenceSpans(frame).flatMap((span) =>
+      namesItsSourceOnly(span)
         ? []
         : [
             {
               element,
               blockId,
-              occurrence,
+              occurrence: span.occurrence,
               from: span.from,
               to: span.to,
-              text: words,
-              context: text,
+              text: span.text,
+              context: frame.text,
               cited: span.cited,
               citations: span.citations,
               projection: span.projection,
               figures: inSpan(figures.get(blockId) ?? [], span.from, span.to),
             },
-          ];
-    });
+          ],
+    );
   });
 }
 
@@ -670,10 +679,8 @@ export function sourceNamesIn(blocks: Y.XmlFragment): SourceNameSpan[] {
   const isPerCellWorkbook = perCellWorkbookReader(blocks.doc);
   return textBlocks(blocks).flatMap(({ element, busy }) => {
     if (busy || element.nodeName !== "paragraph" || notSentences(element)) return [];
-    return claimFrame(element, isPerCellWorkbook).spans.flatMap((span) =>
-      namesItsSourceOnly(span) && changesIn(element, span.from, span.extent).length === 0
-        ? [{ element, from: span.from, to: span.extent }]
-        : [],
+    return checkableSentenceSpans(claimFrame(element, isPerCellWorkbook)).flatMap((span) =>
+      namesItsSourceOnly(span) ? [{ element, from: span.from, to: span.extent }] : [],
     );
   });
 }

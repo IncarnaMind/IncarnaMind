@@ -48,6 +48,7 @@ export const AGENT_DOING: Record<AgentToolName, MessageKey> = {
   propose_changes: "noteAsk.doing.propose_changes",
   create_mind: "noteAsk.doing.create_mind",
   check_mind: "noteAsk.doing.check_mind",
+  check_this_note: "noteAsk.doing.check_mind",
   check_mind_yourself: "noteAsk.doing.check_mind",
   report_check: "noteAsk.doing.report_check",
   calculate: "noteAsk.doing.run_analysis",
@@ -88,6 +89,7 @@ export const AGENT_DID: Record<AgentToolName, MessageKey> = {
   propose_changes: "noteAsk.did.propose_changes",
   create_mind: "noteAsk.did.create_mind",
   check_mind: "noteAsk.did.check_mind",
+  check_this_note: "noteAsk.did.check_this_note",
   check_mind_yourself: "noteAsk.did.check_mind",
   report_check: "noteAsk.did.report_check",
   calculate: "noteAsk.did.run_analysis",
@@ -239,6 +241,8 @@ const STEERED: Record<NonNullable<NoteAction["steers"]>, string> = {
   "claude-code": "Claude Code",
   codex: "Codex",
   opencode: "OpenCode",
+  "qwen-code": "Qwen Code",
+  "kimi-code": "Kimi Code",
 };
 
 /**
@@ -509,7 +513,11 @@ export const saidInReply = (said: string, reply: string): boolean => {
  */
 export const ASKS_NOTHING: ReadonlySet<string> = new Set([
   "auto",
+  "autoEdit",
+  "auto_edit",
+  "auto-edit",
   "bypassPermissions",
+  "yolo",
   // Codex's approval policy (reused by OpenCode when write, edit or shell runs unasked), Codex's
   // full access, and a reviewer of its own that decides in the User's place.
   "never",

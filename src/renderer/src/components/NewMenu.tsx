@@ -17,7 +17,6 @@ import {
   PlusLineIcon,
   RecordingLineIcon,
   TableLineIcon,
-  VerifyLineIcon,
 } from "./icons";
 import { MenuItemParts } from "./MenuItemParts";
 import { buttonClass, iconButtonClass, menuClass, menuItemClass } from "./ui";
@@ -39,7 +38,7 @@ const WebPageIcon = ({ className }: { className?: string }) => (
 );
 
 const ADD_DOCUMENTS: NewItem = {
-  id: "documents.addFilesOrFolder",
+  id: "documents.add",
   testId: "plus-add-documents",
   icon: PlusLineIcon,
 };
@@ -55,7 +54,6 @@ const NEW_ITEMS: readonly NewItem[] = [
 const MORE_ITEMS: readonly NewItem[] = [
   { id: "word.import", testId: "plus-import-word", icon: WordIcon },
   { id: "comparison.start", testId: "plus-compare-documents", icon: TableLineIcon },
-  { id: "verify.document", testId: "plus-verify-document", icon: VerifyLineIcon },
   {
     id: "folder.starters",
     testId: "plus-starter-folders",

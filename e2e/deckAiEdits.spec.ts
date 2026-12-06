@@ -26,6 +26,7 @@ import {
   createDataFolder,
   dismissChatSetup,
   expectReadyDocuments,
+  expectRoundButton,
   launchApp,
   openDocumentAt,
   openSettings,
@@ -189,6 +190,11 @@ for (const lang of ["en", "zh-CN"] as const) {
       await expect(window.getByTestId("viewer-deck-ask-status")).toHaveCount(0);
 
       // Send a deck edit request from the ask bar.
+      await expectRoundButton(
+        window.locator(".viewer-deck-ask-box"),
+        "viewer-deck-ask-send",
+        "viewer-deck-ask-input",
+      );
       await askInput.fill("Change 17 to 19 boats");
       await window.getByTestId("viewer-deck-ask-send").click();
       await expect(window.getByTestId("viewer-deck-ask-status")).toBeVisible();

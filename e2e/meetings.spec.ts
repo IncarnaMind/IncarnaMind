@@ -95,7 +95,7 @@ const fakeAudio = (app: ElectronApplication) =>
     return { settingsOpened: [...fake.settingsOpened], running: fake.running };
   });
 
-test("a meeting records at once from the + menu, the first time too, turning nothing else on: the control, the sheet's line, ⌘⇧P, Stop and Delete audio, from the line and from ⌘K", async () => {
+test("a meeting records from the + menu, after one sheet the first time, turning nothing else on: the control, the sheet's line, ⌘⇧P, Stop and Delete audio, from the line and from ⌘K", async () => {
   const { window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await useOutputLocation(window, sources);
@@ -118,8 +118,8 @@ test("a meeting records at once from the + menu, the first time too, turning not
     );
   const before = await device();
 
-  // The first recording on this device starts at once, recording both sides, with no card to
-  // read and no start block (#3762).
+  // The first recording on this device starts from its one sheet, recording both sides, with no
+  // start block (#3762, #1252).
   const control = await recordMeeting(window);
   await expect(frontMindName(window)).toHaveText(/^Meeting, \d{1,2} [A-Z][a-z]+$/);
   await expect(window.getByTestId("end-hint")).toHaveText(
@@ -488,12 +488,12 @@ test("Open beside opens the live Transcript next to the meeting, closing its tab
   });
   expect(label).toMatchObject({ size: "12px", weight: "400" });
   expect(label.spread).toBeLessThan(24);
-  // A tab of its own in the group beside the meeting's Mind, which stays where it was.
+  // A tab of its own in the group left of the meeting's Mind, which stays where it was.
   await expect(window.getByTestId("tab-group")).toHaveCount(2);
-  const mindGroup = await window.getByTestId("tab-group").first().boundingBox();
+  const mindGroup = await window.getByTestId("tab-group").nth(1).boundingBox();
   const transcriptBox = await transcript.boundingBox();
   if (!mindGroup || !transcriptBox) throw new Error("The groups aren't drawn.");
-  expect(transcriptBox.x).toBeGreaterThanOrEqual(mindGroup.x + mindGroup.width - 1);
+  expect(transcriptBox.x + transcriptBox.width).toBeLessThanOrEqual(mindGroup.x + 1);
   await expect(control).toHaveAttribute("data-status", "recording");
   await shot(window, "meeting-transcript-wide-en");
   // A narrow window shows its groups merged: the Transcript is the tab after the Mind's.

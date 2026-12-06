@@ -231,10 +231,17 @@ export function showPreparedWindow(
     maximized: boolean;
     focus: boolean;
     stealAppFocus: boolean;
+    noFocus?: boolean;
     onFocused(): void;
     stealFocus(): void;
   },
 ): void {
+  if (options.noFocus) {
+    window.showInactive();
+    if (options.maximized) window.maximize();
+    if (options.focus) options.onFocused();
+    return;
+  }
   if (options.focus) {
     if (options.maximized) window.maximize();
     window.show();

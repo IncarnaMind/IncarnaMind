@@ -343,7 +343,7 @@ test("a note with nothing to check says nothing about checks; a sentence it hold
 
   await exportFromMenu(window, "docx");
   await expect(done).toContainText(savedLine("Tides.docx", out));
-  await expect(chosen).toHaveText(["AI text marked"]);
+  await expect(chosen).toHaveCount(0);
   await expect(unchecked).toHaveCount(0);
 
   // A sentence to check, and the line says so (#1915); the file's own words are unchanged.

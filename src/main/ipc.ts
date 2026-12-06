@@ -1,4 +1,6 @@
 import { type IpcMainInvokeEvent, ipcMain } from "electron";
+import { type Core, coreApiMethods } from "../core";
+import { channelFor } from "../shared/bridge";
 import { errorForWindow } from "../shared/errorWording";
 
 /**
@@ -16,4 +18,17 @@ export function handle(
       throw errorForWindow(error);
     }
   });
+}
+
+export function serveCoreMethods(
+  core: Core,
+  trusted: (event: IpcMainInvokeEvent) => boolean,
+): void {
+  for (const method of coreApiMethods) {
+    handle(channelFor(method), (event, ...args) => {
+      if (!trusted(event)) throw new Error("Refused a call from an unknown page.");
+      core.windowCalled(event.sender.id, method, args[0]);
+      return Reflect.apply(core[method], core, args) as Promise<unknown>;
+    });
+  }
 }

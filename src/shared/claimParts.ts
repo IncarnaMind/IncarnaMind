@@ -35,7 +35,7 @@ import { citationAttributesOf, parseQuotedWordsCheck } from "./citations";
 import { aggregateFigureResults, readFigureFinding } from "./figureChecks";
 import { graphemeBoundary } from "./graphemes";
 import { type InlineTextProjection, inlineRange, inlineSpan } from "./inlineText";
-import { parseLibrarySource } from "./libraryFacts";
+import { isLibraryDocumentId, parseLibrarySource } from "./libraryFacts";
 import { parseLocation } from "./locations";
 import { hasSearchScope, storedSearchScope } from "./searchScope";
 
@@ -689,16 +689,84 @@ function coverageOf(value: unknown): ClaimPartCoverage | null {
   };
 }
 
+/** Document ids read for a Part beyond its stored versions and evidence (#4050); null when malformed. */
+function readBeyondEvidenceIds(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  const ids = new Set<string>();
+  for (const each of value) {
+    if (typeof each !== "string" || each === "") return null;
+    if (!isLibraryDocumentId(each)) ids.add(each);
+  }
+  return [...ids];
+}
+
+/**
+ * Unique prompt-only Document ids read for a Part that are not already stored in `part.versions`,
+ * on any Citation of that Part, or in its `correction` / `working` (#4050).
+ */
+function beyondEvidenceIds(
+  readIds: readonly string[],
+  part: Pick<
+    ClaimCheckPart,
+    | "versions"
+    | "evidence"
+    | "unsupported"
+    | "calculation"
+    | "coverage"
+    | "figures"
+    | "remainder"
+    | "correction"
+    | "working"
+  >,
+): string[] {
+  if (readIds.length === 0) return [];
+  const stored = new Set<string>();
+  for (const version of part.versions) {
+    if (
+      typeof version.documentId === "string" &&
+      version.documentId !== "" &&
+      !isLibraryDocumentId(version.documentId)
+    ) {
+      stored.add(version.documentId);
+    }
+  }
+  for (const citation of partCitations(part)) {
+    if (typeof citation.documentId === "string" && citation.documentId !== "") {
+      stored.add(citation.documentId);
+    }
+  }
+  for (const choice of part.correction?.choices ?? []) {
+    if (typeof choice.evidence.documentId === "string" && choice.evidence.documentId !== "") {
+      stored.add(choice.evidence.documentId);
+    }
+  }
+  for (const row of part.working?.rows ?? []) {
+    if (typeof row.citation.documentId === "string" && row.citation.documentId !== "") {
+      stored.add(row.citation.documentId);
+    }
+  }
+  const beyond = new Set<string>();
+  for (const id of readIds) {
+    if (id !== "" && !isLibraryDocumentId(id) && !stored.has(id)) beyond.add(id);
+  }
+  return [...beyond];
+}
+
 function judgmentOf(value: unknown): ClaimPartJudgment | null {
   if (!isRecord(value)) return null;
   const action = claimCheckActions.find((action) => action === value.action);
   const versions = readCheckedVersions(value.versions);
   const excluded = readExcludedDocuments(value.excluded);
+  const readBeyondEvidence =
+    value.readBeyondEvidence === undefined
+      ? undefined
+      : readBeyondEvidenceIds(value.readBeyondEvidence);
   if (
     !Array.isArray(value.versions) ||
     versions.length !== value.versions.length ||
     !Array.isArray(value.excluded) ||
     excluded.length !== value.excluded.length ||
+    readBeyondEvidence === null ||
     (value.kept !== undefined && value.kept !== true) ||
     ["id", "request", "text", "checkedAt"].some(
       (key) => value[key] !== undefined && typeof value[key] !== "string",
@@ -720,6 +788,7 @@ function judgmentOf(value: unknown): ClaimPartJudgment | null {
     ...(value.readDocuments !== undefined && {
       readDocuments: readReadDocuments(value.readDocuments),
     }),
+    ...(readBeyondEvidence && readBeyondEvidence.length > 0 && { readBeyondEvidence }),
     ...(value.kept === true && { kept: true as const }),
     ...(typeof value.id === "string" && { id: value.id }),
     ...(typeof value.text === "string" && { text: value.text }),
@@ -737,8 +806,18 @@ function judgmentOf(value: unknown): ClaimPartJudgment | null {
   if (value.verdict === "checking") return { ...common, verdict: "checking" };
   if (value.verdict === "not-checked") {
     const reason = CLAIM_CHECK_FAILURES.find((reason) => reason === value.reason);
+    const detailDocumentId =
+      typeof value.detailDocumentId === "string" && value.detailDocumentId !== ""
+        ? value.detailDocumentId
+        : undefined;
     return reason && (value.detail === null || typeof value.detail === "string")
-      ? { ...common, verdict: "not-checked", reason, detail: value.detail }
+      ? {
+          ...common,
+          verdict: "not-checked",
+          reason,
+          detail: value.detail,
+          ...(detailDocumentId && { detailDocumentId }),
+        }
       : null;
   }
   const verdict = VERDICTS.find((verdict) => verdict === value.verdict);
@@ -850,12 +929,17 @@ export function readClaimParts(
     const evidence = citationsOf(each.evidence);
     const versions = readCheckedVersions(each.versions);
     const excluded = readExcludedDocuments(each.excluded);
+    const readBeyondEvidence =
+      each.readBeyondEvidence === undefined
+        ? undefined
+        : readBeyondEvidenceIds(each.readBeyondEvidence);
     if (
       !evidence ||
       !Array.isArray(each.versions) ||
       versions.length !== each.versions.length ||
       !Array.isArray(each.excluded) ||
-      excluded.length !== each.excluded.length
+      excluded.length !== each.excluded.length ||
+      readBeyondEvidence === null
     )
       return null;
     const decidingEvidence = each.decidingEvidence;
@@ -941,11 +1025,13 @@ export function readClaimParts(
       (each.remainder != null && !remainder)
     )
       return null;
+    const detailDocumentId = text(each.detailDocumentId);
     parts.push({
       ...plan,
       ...(each.readDocuments !== undefined && {
         readDocuments: readReadDocuments(each.readDocuments),
       }),
+      ...(readBeyondEvidence && readBeyondEvidence.length > 0 && { readBeyondEvidence }),
       ...(typeof each.currencyClause === "string" &&
         each.currencyClause !== "" && {
           currencyClause: cutQuote(each.currencyClause, CHECK_QUOTE_CHARS_AT_MOST),
@@ -961,6 +1047,7 @@ export function readClaimParts(
       ...(workedOut && { workedOut }),
       reason,
       detail: text(each.detail),
+      ...(detailDocumentId !== null && { detailDocumentId }),
       versions,
       excluded,
       citedCaseUnchecked: each.citedCaseUnchecked,
@@ -1002,6 +1089,15 @@ export function pendingPart(plan: ClaimPartPlan): ClaimCheckPart {
     citedCaseUnchecked: false,
     citedCaseFound: false,
   };
+}
+
+/** Strips `readBeyondEvidence` from a nested figure or remainder judgment so ids are stored once on the Part (#4050). */
+function withoutReadBeyond(judgment: ClaimPartJudgment): ClaimPartJudgment {
+  if (judgment.verdict === "checking" || judgment.readBeyondEvidence === undefined) {
+    return judgment;
+  }
+  const { readBeyondEvidence: _rolled, ...rest } = judgment;
+  return rest;
 }
 
 export function partWithResult(
@@ -1064,7 +1160,13 @@ export function partWithResult(
     if (!receipt.has(key) || citation.id) receipt.set(key, citation);
   }
   const kept = [...receipt.values()];
-  return {
+  const storedFigures = result.figures?.map((figure) => ({
+    ...figure,
+    result: withoutReadBeyond(figure.result),
+  }));
+  const storedRemainder =
+    result.remainder == null ? result.remainder : withoutReadBeyond(result.remainder);
+  const built: ClaimCheckPart = {
     ...pendingPart(plan),
     verdict: result.verdict,
     ...(result.readDocuments !== undefined && { readDocuments: result.readDocuments }),
@@ -1073,13 +1175,18 @@ export function partWithResult(
     }),
     ...(result.kept && { kept: true }),
     ...(correction && { correction }),
-    ...(result.figures && { figures: result.figures }),
-    ...(result.remainder !== undefined && { remainder: result.remainder }),
+    ...(storedFigures && { figures: storedFigures }),
+    ...(storedRemainder !== undefined && { remainder: storedRemainder }),
     decidingEvidence: result.verdict !== "not-checked" && result.evidence ? 0 : null,
     versions: [...result.versions],
     excluded: [...result.excluded],
     ...(result.verdict === "not-checked"
-      ? { reason: result.reason, detail: result.detail, evidence: kept }
+      ? {
+          reason: result.reason,
+          detail: result.detail,
+          ...(result.detailDocumentId ? { detailDocumentId: result.detailDocumentId } : {}),
+          evidence: kept,
+        }
       : {
           evidence: kept,
           says: result.says,
@@ -1094,6 +1201,21 @@ export function partWithResult(
         }),
     ...(coverage && { coverage }),
   };
+  const rawReadIds = [
+    ...(result.readBeyondEvidence ?? []),
+    ...(result.figures?.flatMap((figure) =>
+      "readBeyondEvidence" in figure.result && figure.result.readBeyondEvidence
+        ? figure.result.readBeyondEvidence
+        : [],
+    ) ?? []),
+    ...(result.remainder &&
+    "readBeyondEvidence" in result.remainder &&
+    result.remainder.readBeyondEvidence
+      ? result.remainder.readBeyondEvidence
+      : []),
+  ];
+  const beyond = beyondEvidenceIds(rawReadIds, built);
+  return beyond.length > 0 ? { ...built, readBeyondEvidence: beyond } : built;
 }
 
 export function coverageCount(coverage: ClaimPartCoverage): { covered: number; total: number } {
@@ -1132,6 +1254,7 @@ export function checkedCitation(citation: CitationAttributes | undefined): Citat
     quotedWords,
     unsure: _unsure,
     pageChecked: _pageChecked,
+    verdictDocuments: _verdictDocuments,
     ...rest
   } = citation;
   return {
@@ -1146,15 +1269,17 @@ export function checkedCitation(citation: CitationAttributes | undefined): Citat
 }
 
 function notCheckedPart(
-  { correction: _correction, ...part }: ClaimCheckPart,
+  { correction: _correction, detailDocumentId: _detailDoc, ...part }: ClaimCheckPart,
   reason: ClaimCheckFailure,
   detail: string | null = null,
+  detailDocumentId?: string,
 ): ClaimCheckPart {
   return {
     ...part,
     verdict: "not-checked",
     reason,
     detail,
+    ...(detailDocumentId ? { detailDocumentId } : {}),
     says: null,
     unsupported: null,
     calculation: null,
@@ -1209,6 +1334,7 @@ export function resultFromParts(parts: readonly ClaimCheckPart[]): ClaimCheckRes
           ...aggregateFigureResults(figures, remainder),
           versions: part.versions,
           excluded: part.excluded,
+          ...(part.readBeyondEvidence && { readBeyondEvidence: part.readBeyondEvidence }),
           figures,
           ...(part.currencyClause && { currencyClause: part.currencyClause }),
           ...(remainder !== undefined && { remainder }),
@@ -1264,7 +1390,12 @@ export function resultFromParts(parts: readonly ClaimCheckPart[]): ClaimCheckRes
     }
     if (part.verdict === "not-checked") {
       return {
-        part: notCheckedPart(canonical, part.reason ?? "failed", part.detail),
+        part: notCheckedPart(
+          canonical,
+          part.reason ?? "failed",
+          part.detail,
+          part.detailDocumentId,
+        ),
         evidence: [],
       };
     }
@@ -1341,11 +1472,15 @@ export function resultFromParts(parts: readonly ClaimCheckPart[]): ClaimCheckRes
       })()
     : null;
   const readDocuments = outcomes.flatMap(({ part }) => part.readDocuments ?? []);
+  const readBeyondEvidence = [
+    ...new Set(outcomes.flatMap(({ part }) => part.readBeyondEvidence ?? [])),
+  ];
   const common = {
     parts: outcomes.map(({ part }) => part),
     versions,
     excluded,
     ...(readDocuments.length > 0 && { readDocuments }),
+    ...(readBeyondEvidence.length > 0 && { readBeyondEvidence }),
     ...(native.length > 0 && {
       figures: native,
       ...(outcomes.some(({ part }) => part.figures?.length && part.remainder === undefined)
@@ -1353,11 +1488,16 @@ export function resultFromParts(parts: readonly ClaimCheckPart[]): ClaimCheckRes
         : { remainder }),
     }),
   };
-  const failed = (reason: ClaimCheckFailure, detail: string | null = null): ClaimCheckResult => ({
+  const failed = (
+    reason: ClaimCheckFailure,
+    detail: string | null = null,
+    detailDocumentId?: string,
+  ): ClaimCheckResult => ({
     ...common,
     verdict: "not-checked",
     reason,
     detail,
+    ...(detailDocumentId ? { detailDocumentId } : {}),
   });
   if (new Set(native.map((figure) => figure.id)).size !== native.length) return failed("malformed");
   const judged = outcomes.filter(({ part }) => part.verdict !== null && !part.kept);
@@ -1389,7 +1529,12 @@ export function resultFromParts(parts: readonly ClaimCheckPart[]): ClaimCheckRes
     failures.find(({ part }) => !part.reason || !ANSWERED.has(part.reason)) ??
     failures.find(({ part }) => part.reason && SAYS_WHAT_TO_DO.has(part.reason)) ??
     failures[0];
-  if (!adverse && failure) return failed(failure.part.reason ?? "failed", failure.part.detail);
+  if (!adverse && failure)
+    return failed(
+      failure.part.reason ?? "failed",
+      failure.part.detail,
+      failure.part.detailDocumentId,
+    );
   // Only once every part judged is supported, as this reason's words say.
   if (!adverse && outcomes.some(({ part }) => leftOutByAssistant(part)))
     return failed("assistant-conclusion");
@@ -1450,7 +1595,12 @@ export function resultFromParts(parts: readonly ClaimCheckPart[]): ClaimCheckRes
   };
 }
 
-export function partCitations(part: ClaimCheckPart): (CitationAttributes | Citation)[] {
+export function partCitations(
+  part: Pick<
+    ClaimCheckPart,
+    "evidence" | "unsupported" | "calculation" | "coverage" | "figures" | "remainder"
+  >,
+): (CitationAttributes | Citation)[] {
   return [
     ...part.evidence,
     ...(part.unsupported?.quoted ? [part.unsupported.quoted] : []),
@@ -1549,6 +1699,7 @@ function storedJudgment(basis: ClaimCheckBasis, result: ClaimPartJudgment): Clai
     parts: _parts,
     readDocuments: _read,
     correction: _correction,
+    detailDocumentId: _detailDoc,
     ...old
   } = basis;
   const common = {
@@ -1566,6 +1717,8 @@ function storedJudgment(basis: ClaimCheckBasis, result: ClaimPartJudgment): Clai
         state: result.verdict,
         reason: result.verdict === "not-checked" ? result.reason : null,
         detail: result.verdict === "not-checked" ? result.detail : null,
+        ...(result.verdict === "not-checked" &&
+          result.detailDocumentId && { detailDocumentId: result.detailDocumentId }),
         evidence: null,
         says: null,
         unsupported: null,

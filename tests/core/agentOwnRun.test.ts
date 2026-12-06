@@ -1328,23 +1328,150 @@ describe("example Notes and outside-scope refusals on the User's own Claude Code
     }
   });
 
-  // protects=background Checks exclude OpenCode (sealed to Claude Code and Codex only), so connecting OpenCode keeps the link handoff and never runs OpenCode in the background (#3653); fails_when=checkWithOwnAi starts OpenCode or asks hosted-agents consent for an OpenCode background Check
-  it("excludes OpenCode from background Checks and keeps the link", async () => {
-    const run = runner();
-    const started = await written(run.adapter);
+  // protects=OpenCode runs sealed background Checks once consented, waits for tools/list, and reports plain-word problems instead of falling back to a linkless "Asked OpenCode" state when unsupported; fails_when=OpenCode Check returns link on unsupported or skips consent/waitForToolsListed
+  it("runs sealed background Checks on OpenCode and reports plain-word problems when unsupported", async () => {
+    const receivedWait: boolean[] = [];
+    let status: OwnAiStatus = { kind: "ready" };
+    const adapter: OwnAiRunner = {
+      installed: async () => true,
+      status: async () => status,
+      purge: async () => true,
+      choosesModes: (client: string) => client === "claude-code",
+      async run(request) {
+        receivedWait.push(typeof request.waitForToolsListed === "function");
+        request.started?.();
+        return checks(await connectLegacyAgent(request.server), request);
+      },
+    };
+    const started = await written(adapter);
+    const asked: string[] = [];
+    started.core.on("consent.requested", (request) => {
+      asked.push(request.flow.id);
+      void started.core.respondToConsent(request.requestId, true);
+    });
     const oc = await started.core.connectAgent({
       name: "OpenCode",
       client: "opencode",
       folderIds: [started.coast.id],
       propose: false,
     });
-    const asked: string[] = [];
-    started.core.on("consent.requested", (request) => asked.push(request.flow.id));
+
     expect(await started.core.checkWithOwnAi(started.mindId, oc.pairing.id)).toEqual({
-      kind: "link",
+      kind: "started",
+      pairing: oc.pairing,
     });
-    expect(run.runs).toEqual([]);
-    expect(run.statuses).toEqual([]);
-    expect(asked).toEqual([]);
+    expect((await started.ended())?.outcome).toBe("landed");
+    expect(receivedWait).toEqual([true]);
+    expect(asked.length).toBeGreaterThan(0);
+
+    // Unsupported OpenCode never falls back to a link (OpenCode has no prompt link); it reports check-unsupported.
+    status = { kind: "unsupported" };
+    expect(await started.core.checkWithOwnAi(started.mindId, oc.pairing.id)).toMatchObject({
+      kind: "problem",
+      pairing: { id: oc.pairing.id },
+      problem: "check-unsupported",
+    });
+
+    // Too-old OpenCode reports too-old with versions.
+    status = { kind: "too-old", found: "2.4.1", lowest: "2.4.2" };
+    expect(await started.core.checkWithOwnAi(started.mindId, oc.pairing.id)).toMatchObject({
+      kind: "problem",
+      pairing: { id: oc.pairing.id },
+      problem: "too-old",
+      versions: { found: "2.4.1", lowest: "2.4.2" },
+    });
+  });
+
+  // protects=waitForToolsListed is scoped strictly to Qwen Code (0 overhead for Claude Code & Codex), tools-unavailable surfaces as its own problem, and an unverified Qwen Code version reports check-unsupported in plain words (#4049); fails_when=Claude Code or Codex receives waitForToolsListed, tools-unavailable degrades to generic failed, or Qwen 0.29.2 fails silently
+  it("scopes waitForToolsListed to Qwen, surfaces tools-unavailable, and reports Qwen check-unsupported in plain words", async () => {
+    const receivedWait: { client: OwnAiClient; hasWait: boolean }[] = [];
+    let qwenCall = 0;
+    const adapter: OwnAiRunner = {
+      installed: async () => true,
+      status: async () => ({ kind: "ready" }),
+      purge: async () => true,
+      choosesModes: (client: string) => client === "claude-code",
+      async run(request) {
+        receivedWait.push({
+          client: request.client,
+          hasWait: typeof request.waitForToolsListed === "function",
+        });
+        if (request.client === "qwen-code") {
+          qwenCall += 1;
+          return {
+            kind: "failed",
+            reason: qwenCall === 1 ? "check-unsupported" : "tools-unavailable",
+          };
+        }
+        request.started?.();
+        return checks(await connectLegacyAgent(request.server), request);
+      },
+    };
+    const started = await written(adapter, { codex: true });
+    started.core.on("consent.requested", (request) => {
+      void started.core.respondToConsent(request.requestId, true);
+    });
+    const qwen = await started.core.connectAgent({
+      name: "Qwen Code",
+      client: "qwen-code",
+      folderIds: [started.coast.id],
+      propose: false,
+    });
+
+    // Explicitly choosing Qwen on an unverified version reports check-unsupported in plain words.
+    expect(await started.core.checkWithOwnAi(started.mindId, qwen.pairing.id)).toMatchObject({
+      kind: "problem",
+      pairing: { id: qwen.pairing.id },
+      problem: "check-unsupported",
+    });
+
+    // tools-unavailable surfaces as its own plain-words problem.
+    expect(await started.core.checkWithOwnAi(started.mindId, qwen.pairing.id)).toMatchObject({
+      kind: "problem",
+      pairing: { id: qwen.pairing.id },
+      problem: "tools-unavailable",
+    });
+
+    // Claude Code and Codex do NOT receive waitForToolsListed.
+    expect(
+      (await started.core.checkWithOwnAi(started.mindId, started.claude.pairing.id)).kind,
+    ).toBe("started");
+    expect((await started.ended())?.outcome).toBe("landed");
+
+    expect(receivedWait).toEqual([
+      { client: "qwen-code", hasWait: true },
+      { client: "qwen-code", hasWait: true },
+      { client: "claude-code", hasWait: false },
+    ]);
+  });
+
+  // protects=when checkWithOwnAi runs on a Note whose sentences are already checked and check_mind_yourself returns nothing left to judge, finishing without report_check lands cleanly instead of failing with no-marks; fails_when=ownRun treats nothing-left check_mind_yourself as no-marks
+  it("lands cleanly when check_mind_yourself finds nothing left to check", async () => {
+    let calls = 0;
+    const { core, mindId } = await written(
+      runner(async (agent, request) => {
+        calls += 1;
+        if (calls === 1) return checks(agent, request);
+        const given = await sentencesOf(agent, mindId);
+        expect(given.sentences).toEqual([]);
+        return { kind: "finished", reply: "Already checked." };
+      }).adapter,
+    );
+    const nextEnd = () =>
+      new Promise<OwnAiCheckEnd>((resolve) => {
+        const off = core.on("agents.ownCheck", (end) => {
+          off();
+          resolve(end);
+        });
+      });
+
+    const first = nextEnd();
+    await core.checkWithOwnAi(mindId);
+    expect(await first).toMatchObject({ outcome: "landed", problem: null });
+
+    const second = nextEnd();
+    await core.checkWithOwnAi(mindId);
+    expect(await second).toMatchObject({ outcome: "landed", problem: null });
+    expect(calls).toBe(2);
   });
 });

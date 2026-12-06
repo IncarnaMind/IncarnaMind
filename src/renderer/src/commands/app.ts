@@ -18,7 +18,6 @@ import { forgetNewMindKeys, holdNewMindKeys } from "../newMindKeys";
 import { useHeldOutlines, useNoteOutlines } from "../noteOutline";
 import { useReferenceImport } from "../referenceImport";
 import { useAppStore } from "../store";
-import { verifyDocument } from "../verify";
 import { useWordImport } from "../wordImport";
 import { addDocumentCommands } from "./addDocuments";
 import { analysisCommands } from "./analysis";
@@ -45,9 +44,10 @@ import { fileCommands } from "./fileInfo";
 import { footnoteCommands } from "./footnotes";
 import { formatCommands } from "./format";
 import {
+  activeViewerHandle,
   citationHandle,
   citedVersionInUse,
-  findHandle,
+  findHandleInUse,
   homeNextHandle,
   readMindHandle,
   sidebarHandle,
@@ -156,6 +156,14 @@ const appCommands: readonly Command[] = [
     run: () => useAppStore.getState().openHome(),
   },
   {
+    id: "artifacts.open",
+    label: "artifacts.open.command",
+    keywords: ["artifacts.open.keywords"],
+    group: "open",
+    reversible: true,
+    run: () => useAppStore.getState().openArtifacts(),
+  },
+  {
     id: "word.import",
     // It waits for the User's choice in a file picker.
     assistant: false,
@@ -164,18 +172,7 @@ const appCommands: readonly Command[] = [
     reversible: true,
     run: () => useWordImport.getState().pick(),
   },
-  {
-    id: "verify.document",
-    // It waits for the User's choice in a file picker.
-    assistant: false,
-    label: "verify.command",
-    purpose: "verify.command.purpose",
-    keywords: ["verify.command.keywords"],
-    group: "main",
-    // It adds the PDF and makes a Mind of it, each deleted as any other is.
-    reversible: true,
-    run: () => verifyDocument(),
-  },
+
   ...addDocumentCommands,
   ...editCommands,
   ...selectionCommands,
@@ -499,6 +496,25 @@ const appCommands: readonly Command[] = [
     },
   },
   {
+    id: "viewer.find",
+    label: "viewer.find.label",
+    shortcut: { keys: "CmdOrCtrl+F" },
+    group: "main",
+    reversible: true,
+    when: (ctx) =>
+      (ctx.surface === "palette"
+        ? viewerHandleInUse("find", useAppStore.getState().layout)
+        : activeViewerHandle("find", useAppStore.getState().layout)) !== null,
+    run: (ctx) => {
+      const layout = useAppStore.getState().layout;
+      const handle =
+        ctx.surface === "palette"
+          ? viewerHandleInUse("find", layout)
+          : activeViewerHandle("find", layout);
+      handle?.open();
+    },
+  },
+  {
     id: "mind.replace",
     label: "editor.replace.label",
     shortcut: { keys: "CmdOrCtrl+Alt+F" },
@@ -516,8 +532,10 @@ const appCommands: readonly Command[] = [
     shortcut: { keys: "CmdOrCtrl+G" },
     group: "main",
     reversible: true,
-    when: () => findHandle.current !== null,
-    run: () => findHandle.current?.next(),
+    when: (ctx) =>
+      findHandleInUse(useAppStore.getState().layout, { any: ctx.surface === "palette" }) !== null,
+    run: (ctx) =>
+      findHandleInUse(useAppStore.getState().layout, { any: ctx.surface === "palette" })?.next(),
   },
   {
     id: "mind.findPrevious",
@@ -525,8 +543,12 @@ const appCommands: readonly Command[] = [
     shortcut: { keys: "CmdOrCtrl+Shift+G" },
     group: "main",
     reversible: true,
-    when: () => findHandle.current !== null,
-    run: () => findHandle.current?.previous(),
+    when: (ctx) =>
+      findHandleInUse(useAppStore.getState().layout, { any: ctx.surface === "palette" }) !== null,
+    run: (ctx) =>
+      findHandleInUse(useAppStore.getState().layout, {
+        any: ctx.surface === "palette",
+      })?.previous(),
   },
   // ⌘G and ⇧⌘G step through a find's matches first, then through the quotes of a chip (#3654).
   {
@@ -535,7 +557,9 @@ const appCommands: readonly Command[] = [
     shortcut: { keys: "CmdOrCtrl+G" },
     group: "open",
     reversible: true,
-    when: () => findHandle.current === null && quoteStepsInUse() !== null,
+    when: (ctx) =>
+      findHandleInUse(useAppStore.getState().layout, { any: ctx.surface === "palette" }) === null &&
+      quoteStepsInUse() !== null,
     run: () => quoteStepsInUse()?.next(),
   },
   {
@@ -544,7 +568,9 @@ const appCommands: readonly Command[] = [
     shortcut: { keys: "CmdOrCtrl+Shift+G" },
     group: "open",
     reversible: true,
-    when: () => findHandle.current === null && quoteStepsInUse() !== null,
+    when: (ctx) =>
+      findHandleInUse(useAppStore.getState().layout, { any: ctx.surface === "palette" }) === null &&
+      quoteStepsInUse() !== null,
     run: () => quoteStepsInUse()?.previous(),
   },
   ...footnoteCommands,

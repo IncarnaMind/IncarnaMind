@@ -18,6 +18,7 @@ export type SettingsTarget =
   /** Where a model in IncarnaMind is set up or changed, for every way that asks for one (#3645). */
   | "model"
   | "transcription"
+  | "speech-model"
   | `transcription-key:${CloudTranscriptionRoute}`
   | "output-location"
   | "author-name"

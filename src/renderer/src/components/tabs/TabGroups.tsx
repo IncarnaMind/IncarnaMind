@@ -17,6 +17,7 @@ import { useShareDialog } from "../../shareDialog";
 import { useAppStore } from "../../store";
 import { forgetTabCloseFocus, resumeTabCloseFocus } from "../../tabFocus";
 import { useGroupsMerged } from "../../useWindowWidth";
+import { ArtifactsPage } from "../artifacts/ArtifactsPage";
 import { CanvasTab } from "../canvases/CanvasTab";
 import { ExportDialog } from "../ExportDialog";
 import { FigureScheduleTab } from "../figures/FigureScheduleTab";
@@ -348,12 +349,12 @@ function TabGroup({
       aria-label={t("tabs.group", { n: index + 1 })}
       className="tab-group"
       style={{ flexGrow: share }}
-      onPointerDownCapture={() => {
-        if (!focused)
+      onPointerDownCapture={(event) => {
+        if (!focused && !(event.target as Element).closest('[data-testid="sidebar-toggle"]'))
           void useAppStore.getState().changeLayout({ type: "focus", groupId: group.id });
       }}
-      onFocusCapture={() => {
-        if (!focused)
+      onFocusCapture={(event) => {
+        if (!focused && !(event.target as Element).closest('[data-testid="sidebar-toggle"]'))
           void useAppStore.getState().changeLayout({ type: "focus", groupId: group.id });
       }}
     >
@@ -380,6 +381,8 @@ function TabGroup({
               <LibraryPane />
             ) : tab.item.kind === "home" ? (
               <HomePane />
+            ) : tab.item.kind === "artifacts" ? (
+              <ArtifactsPage />
             ) : tab.item.kind === "canvas" ? (
               <CanvasTab key={`${tab.id}:${tab.item.canvasId}`} canvasId={tab.item.canvasId} />
             ) : (

@@ -3,7 +3,7 @@ import { NOTE_MODES, type NoteMode } from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
 import { core } from "../../core";
 import { useT } from "../../i18n";
-import { useNoteAsks } from "../../ownAiInNote";
+import { useBackgroundAgent, useNoteAsks } from "../../ownAiInNote";
 import { useAppStore } from "../../store";
 import { CheckLineIcon, ChevronRightLineIcon } from "../icons";
 import { menuClass, menuTitleClass } from "../ui";
@@ -37,13 +37,17 @@ export function NoteModeChoice({
   conversationId: string | null;
 }) {
   const t = useT();
+  const activePairing = useBackgroundAgent(mindId);
+  const activePairingId = activePairing?.id ?? null;
   const agent =
     useNoteAsks((state) =>
       conversationId !== null
         ? state.byConversation[conversationId]?.agent
         : (Object.values(state.pendingByPairing).find((each) => each.mindId === mindId)?.agent ??
           state.pendingByPairing[mindId]?.agent),
-    ) || "Claude Code";
+    ) ||
+    activePairing?.name ||
+    "Claude Code";
   const menu = usePopoverMenu({ align: "end", side: "above" });
   const [seen, setSeen] = useState<{
     mode: string | null;
@@ -64,7 +68,7 @@ export function NoteModeChoice({
       }),
     [conversationId],
   );
-  // biome-ignore lint/correctness/useExhaustiveDependencies: read again as a run names its mode, as it ends, and as one is chosen.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read again as a run names its mode, as it ends, as one is chosen, and when the active pairing changes.
   useEffect(() => {
     let current = true;
     core.noteModels(mindId, conversationId).then(({ mode, chosen, refused }) => {
@@ -73,7 +77,7 @@ export function NoteModeChoice({
     return () => {
       current = false;
     };
-  }, [mindId, conversationId, running, reads]);
+  }, [mindId, conversationId, activePairingId, running, reads]);
   const mode = seen.mode;
   if (mode === null) return null;
   const nameOf = (each: string) =>

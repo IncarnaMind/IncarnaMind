@@ -83,6 +83,37 @@ async function shot(window: Page, name: string) {
   await window.screenshot({ path: join(folder, `${name}.png`), animations: "disabled" });
 }
 
+type ScrollbarMode = "overlay" | "classic";
+const SCROLLBAR_MODES: readonly ScrollbarMode[] = ["overlay", "classic"];
+
+/** Switches between 0 px overlay scrollbars and 8 px classic scrollbars (styles.css:340-375). */
+async function setScrollbarMode(window: Page, mode: ScrollbarMode) {
+  await window.evaluate((next) => {
+    const root = document.documentElement;
+    root.dataset.initialTitleBar ??= root.dataset.titleBar ?? "inset";
+    const styleId = "test-overlay-scrollbars";
+    const existing = document.getElementById(styleId);
+    if (next === "classic") {
+      existing?.remove();
+      root.dataset.titleBar = "native";
+    } else if (root.dataset.initialTitleBar === "inset") {
+      existing?.remove();
+      root.dataset.titleBar = "inset";
+    } else {
+      root.dataset.titleBar = root.dataset.initialTitleBar;
+      if (!existing) {
+        const style = document.createElement("style");
+        style.id = styleId;
+        style.textContent = "::-webkit-scrollbar { width: 0 !important; height: 0 !important; }";
+        document.head.append(style);
+      }
+    }
+  }, mode);
+  await window.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+}
+
 const launched = () =>
   launchApp(dataDir, {
     home,
@@ -443,6 +474,7 @@ const focusedName = (window: Page) =>
 async function answersWithoutWhatRuns(window: Page, card: Locator): Promise<string[]> {
   const found: string[] = [];
   const input = inNote(window, "note-ask-input");
+  const isDeny = (label: string) => label === "Deny" || label === "拒绝";
   for (const [at, share] of [
     ["as it appears", null],
     ["top", 0],
@@ -464,8 +496,9 @@ async function answersWithoutWhatRuns(window: Page, card: Locator): Promise<stri
       );
     }
     const drawn = await drawnOf(card);
-    if (drawn.answers.length > 0 && !drawn.named && !(await pastWhatRuns(card))) {
-      found.push(`${at}: ${drawn.answers.join(", ")} drawn without it`);
+    const allowDrawn = drawn.answers.filter((label) => !isDeny(label));
+    if (allowDrawn.length > 0 && !drawn.named && !(await pastWhatRuns(card))) {
+      found.push(`${at}: ${allowDrawn.join(", ")} drawn without it`);
     }
     await input.focus();
     await window.keyboard.press("Shift+Tab");
@@ -477,22 +510,38 @@ async function answersWithoutWhatRuns(window: Page, card: Locator): Promise<stri
           : null,
       );
     const reached = await answer();
-    if (reached !== null && !(await drawnOf(card)).named) {
+    if (reached !== null && !isDeny(reached) && !(await drawnOf(card)).named) {
       found.push(`${at}: Shift+Tab reached ${reached} without it`);
     }
     if ((await card.getAttribute("data-short")) === null) continue;
-    // Too short for the two together: Shift+Tab reaches what it would do, and Tab goes on from it
-    // to the answers, each drawn.
-    if (
-      !(await card.evaluate(
-        (node) =>
-          node.querySelector(".own-ask-shown, [data-testid='own-ask-facts']") ===
-          document.activeElement,
-      ))
-    ) {
-      found.push(`${at}: Shift+Tab reached ${await focusedName(window)} first`);
+    // Deny is always reachable first on Shift+Tab (denying is always safe); the next Shift+Tab
+    // reaches what it would do, and Tab returns to the answers.
+    if (reached === null || !isDeny(reached)) {
+      found.push(`${at}: Shift+Tab reached ${await focusedName(window)} instead of Deny`);
       continue;
     }
+    let reachedBody = false;
+    for (let press = 0; press < 4 && !reachedBody; press++) {
+      await window.keyboard.press("Shift+Tab");
+      reachedBody = await card.evaluate(
+        (node) =>
+          document.activeElement instanceof HTMLElement &&
+          node.contains(document.activeElement) &&
+          document.activeElement.matches(
+            ".own-ask-shown, [data-testid='own-ask-facts'], .own-ask-body",
+          ),
+      );
+    }
+    if (!reachedBody) {
+      found.push(`${at}: Shift+Tab from Deny reached ${await focusedName(window)}`);
+      continue;
+    }
+    await window.evaluate(
+      () =>
+        new Promise((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done))),
+        ),
+    );
     for (let press = 0; press < 4 && (await answer()) === null; press++) {
       await window.keyboard.press("Tab");
     }
@@ -560,8 +609,12 @@ async function purposeByKeyboard(window: Page, card: Locator): Promise<string> {
  */
 const answerableAt = (card: Locator) =>
   card.evaluate(async (node) => {
-    let view: HTMLElement | null = node.parentElement;
-    while (view && !/auto|scroll/.test(getComputedStyle(view).overflowY)) view = view.parentElement;
+    let outer: HTMLElement | null = node.parentElement;
+    while (outer && !/auto|scroll/.test(getComputedStyle(outer).overflowY)) {
+      outer = outer.parentElement;
+    }
+    const body = node.querySelector<HTMLElement>(".own-ask-body");
+    const view = body && body.scrollHeight > body.clientHeight + 1 ? body : outer;
     const box = node.querySelector(".own-ask-shown");
     const value = node.querySelector('[data-testid="own-ask-value"]');
     if (!view || !box || !value) return [];
@@ -572,6 +625,7 @@ const answerableAt = (card: Locator) =>
     const line = Number.parseFloat(getComputedStyle(value).lineHeight);
     const pad = Number.parseFloat(getComputedStyle(value).paddingTop);
     const found: number[] = [];
+    const was = view.scrollTop;
     const most = view.scrollHeight - view.clientHeight;
     for (let at = 0; at <= most + 3; at += 3) {
       view.scrollTop = Math.min(at, most);
@@ -590,7 +644,7 @@ const answerableAt = (card: Locator) =>
         });
       if (lines && answers) found.push(Math.round(view.scrollTop));
     }
-    view.scrollTop = 0;
+    view.scrollTop = was;
     return found;
   });
 
@@ -602,36 +656,58 @@ const answerableAt = (card: Locator) =>
  */
 const wholeAt = (card: Locator, parts: readonly string[]) =>
   card.evaluate(async (node, names) => {
-    let view: HTMLElement | null = node.parentElement;
-    while (view && !/auto|scroll/.test(getComputedStyle(view).overflowY)) view = view.parentElement;
+    let outer: HTMLElement | null = node.parentElement;
+    while (outer && !/auto|scroll/.test(getComputedStyle(outer).overflowY)) {
+      outer = outer.parentElement;
+    }
+    const body = node.querySelector<HTMLElement>(".own-ask-body");
+    const bodyFrame = node.querySelector<HTMLElement>(".own-ask-body-frame");
+    const bodyScrolls = body !== null && body.scrollHeight > body.clientHeight + 1;
+    const view = bodyScrolls ? body : outer;
     const value = node.querySelector('[data-testid="own-ask-value"]');
-    if (!view || !value) return [];
+    if (!outer || !view || !value) return [];
     const line = Number.parseFloat(getComputedStyle(value).lineHeight);
     const pad = Number.parseFloat(getComputedStyle(value).paddingTop);
-    const foot = Number.parseFloat(getComputedStyle(view).paddingBottom);
+    const foot = Number.parseFloat(getComputedStyle(outer).paddingBottom);
     const placeOf = (name: string) => {
-      if (name !== "command")
-        return node.querySelector(`[data-testid="${name}"]`)?.getBoundingClientRect();
+      if (name !== "command") {
+        const el = node.querySelector(`[data-testid="${name}"]`);
+        return el ? { el, rect: el.getBoundingClientRect() } : undefined;
+      }
       const { top } = value.getBoundingClientRect();
-      return { top: top + pad, bottom: top + pad + 2 * line };
+      return { el: value, rect: { top: top + pad, bottom: top + pad + 2 * line } };
     };
     const found: number[] = [];
+    const was = view.scrollTop;
     const most = view.scrollHeight - view.clientHeight;
     for (let at = 0; at <= most + 3; at += 3) {
       view.scrollTop = Math.min(at, most);
       await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-      const frame = view.getBoundingClientRect();
-      const top =
-        frame.top + view.clientTop + (getComputedStyle(view).maskImage !== "none" ? 20 : 0);
-      const edge = frame.top + view.clientTop + view.clientHeight - foot;
-      const bottom = node.hasAttribute("data-more-below") ? edge - 24 : edge;
+      const outerFrame = outer.getBoundingClientRect();
+      const outerTop =
+        outerFrame.top + outer.clientTop + (getComputedStyle(outer).maskImage !== "none" ? 20 : 0);
+      const outerEdge = outerFrame.top + outer.clientTop + outer.clientHeight - foot;
+      const outerBottom = node.hasAttribute("data-more-below") ? outerEdge - 24 : outerEdge;
+      const bodyRect = body?.getBoundingClientRect();
+      const rawBodyTop =
+        body && bodyRect ? Math.max(outerTop, bodyRect.top + body.clientTop) : outerTop;
+      const bodyTop = bodyFrame?.hasAttribute("data-more-above") ? rawBodyTop + 24 : rawBodyTop;
+      const bodyEdge =
+        body && bodyRect
+          ? Math.min(outerBottom, bodyRect.top + body.clientTop + body.clientHeight)
+          : outerBottom;
+      const bodyBottom = bodyFrame?.hasAttribute("data-more-below") ? bodyEdge - 24 : bodyEdge;
       const whole = names.every((name) => {
-        const at = placeOf(name);
-        return at !== undefined && at.top >= top - 0.5 && at.bottom <= bottom + 0.5;
+        const hit = placeOf(name);
+        if (!hit) return false;
+        const inBody = bodyScrolls && body.contains(hit.el);
+        const top = inBody ? bodyTop : outerTop;
+        const bottom = inBody ? bodyBottom : outerBottom;
+        return hit.rect.top >= top - 0.5 && hit.rect.bottom <= bottom + 0.5;
       });
       if (whole) found.push(Math.round(view.scrollTop));
     }
-    view.scrollTop = 0;
+    view.scrollTop = was;
     return found;
   }, parts);
 
@@ -688,12 +764,19 @@ test("what the User's own AI asks shows as a card in the folded box, with Claude
     await pointAndClick(window, card.getByTestId("own-ask-covers-more"));
     await expect(card.getByTestId("own-ask-grants")).toHaveText(grants);
     await expect(card.getByTestId("own-ask-grants")).toBeVisible();
-    // The command's box ends where the answers' row ends.
-    const [valueBox, answersBox] = [
-      await boxOf(card.getByTestId("own-ask-value")),
-      await boxOf(card.getByTestId("own-ask-answers")),
-    ];
-    expect(Math.abs(boxRight(valueBox) - boxRight(answersBox))).toBeLessThanOrEqual(1);
+    // The command's box ends where the answers' row ends in both scrollbar modes (no reserved gutter).
+    for (const mode of SCROLLBAR_MODES) {
+      await setScrollbarMode(window, mode);
+      const [valueBox, answersBox] = [
+        await boxOf(card.getByTestId("own-ask-value")),
+        await boxOf(card.getByTestId("own-ask-answers")),
+      ];
+      expect([mode, Math.abs(boxRight(valueBox) - boxRight(answersBox)) <= 1]).toEqual([
+        mode,
+        true,
+      ]);
+    }
+    await setScrollbarMode(window, "overlay");
     // The box scrolls: what the answer grants is in view whenever its button is, at both widths,
     // and in a window low enough that the card is taller than the box.
     await grantsInViewWithButton(card);
@@ -794,7 +877,11 @@ test("what the User's own AI asks shows as a card in the folded box, with Claude
     await expect.poll(innerHeightOf).toBe(560);
     before = (await outcomesOf(window, mindId)).length;
     card = await ask(window, "ask-twenty", "Work out the weekday delays");
-    expect(await unseenOf(card)).toEqual([]);
+    // Allow stays unoffered until the 20-line command box is scrolled to its end; Deny stays visible.
+    await expect(card.locator(".own-ask-actions")).toHaveAttribute("data-unseen", "true");
+    expect(await unseenOf(card)).not.toContain("Deny");
+    expect(await unseenOf(card)).not.toContain("heading");
+    expect(await unseenOf(card)).not.toContain("first line");
     const lines = (await card.getByTestId("own-ask-value").textContent())?.split("\n") ?? [];
     expect([lines.length, lines[0], lines[19]]).toEqual([20, "python3 - <<'EOF'", "EOF"]);
     const twenty = card.locator(".own-ask-shown");
@@ -810,6 +897,10 @@ test("what the User's own AI asks shows as a card in the folded box, with Claude
     await expect(frame).toHaveAttribute("data-more-above", "true");
     await window.keyboard.press("End");
     await expect(frame).not.toHaveAttribute("data-more-below");
+    await expect(card.locator(".own-ask-actions")).not.toHaveAttribute("data-unseen");
+    await expect
+      .poll(async () => (await unseenOf(card)).filter((part) => part !== "first line"))
+      .toEqual([]);
     expect((await shownOf(card.getByTestId("own-ask-deny"))).whole).toBe(true);
     await pointAndClick(window, card.getByTestId("own-ask-deny"));
     await ended(window, mindId, before);
@@ -822,9 +913,8 @@ test("what the User's own AI asks shows as a card in the folded box, with Claude
     before = (await outcomesOf(window, mindId)).length;
     card = await ask(window, "ask-long", "Read the harbour notice");
     await expect(box.getByTestId("own-ask-card")).toBeVisible();
-    // `true` and then blank lines: its answers wait until its box has drawn the line after them,
-    // its second with anything to see, and stay as it scrolls back (#3988).
-    expect(await unseenOf(card)).toEqual(["Deny", "Allow once"]);
+    // `true` and then blank lines: Allow waits until its box reaches its end; Deny stays visible.
+    expect(await unseenOf(card)).toEqual(["Allow once"]);
     for (const end of [true, false]) {
       await card.locator(".own-ask-shown").evaluate((element, toEnd) => {
         element.scrollTop = toEnd ? element.scrollHeight : 0;
@@ -1247,9 +1337,10 @@ test("a tool's many inputs, shown, scroll in a box of their own that ends at the
     card = await ask(window, "ask-change-long", "Do all of it");
     await pointAndClick(window, card.getByTestId("own-ask-show-change"));
     const change = card.getByTestId("own-ask-change");
-    // How much a box on the card, the change itself or one around it, hides of it.
+    // How much the change itself scrolls inside a nested box of its own (none: `.own-ask-body`
+    // scrolls everything above the pinned answers row instead, #3942).
     const hiddenInside = await change.evaluate((node) => {
-      for (let at: Element | null = node; at && at.matches(":not(fieldset)"); ) {
+      for (let at: Element | null = node; at?.matches(":not(.own-ask-body):not(fieldset)"); ) {
         if (getComputedStyle(at).overflowY !== "visible" && at.scrollHeight > at.clientHeight + 1)
           return at.scrollHeight - at.clientHeight;
         at = at.parentElement;
@@ -1257,11 +1348,19 @@ test("a tool's many inputs, shown, scroll in a box of their own that ends at the
       return 0;
     });
     expect(hiddenInside).toBe(0);
-    // Taller than the whole Note, it opens at its top and scrolls as one piece: its answers show
-    // only with the change in view, and at its end its last line is clear of them.
-    await expect.poll(() => unseenOf(card)).toContain("the card scrolls");
+    // Taller than the whole Note: the upper body scrolls above the pinned answers row, which stays
+    // in view from landing; scrolled to its end, the change's last line is clear of the answers.
+    await expect
+      .poll(() =>
+        card.locator(".own-ask-body").evaluate((el) => el.scrollHeight > el.clientHeight + 1),
+      )
+      .toBe(true);
+    expect(await unseenOf(card)).not.toContain("the card scrolls");
     expect(await unseenOf(card)).not.toContain("heading");
     expect(await answersWithoutWhatRuns(window, card)).toEqual([]);
+    await card.locator(".own-ask-body").evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
     expect(await clearOfAnswers(change)).toBe(true);
     expect((await drawnOf(card)).answers).toEqual(["Deny", "Allow once"]);
     await pointAndClick(window, card.getByTestId("own-ask-deny"));
@@ -1354,6 +1453,7 @@ for (const [mode, kind] of Object.entries(everyKind)) {
 }
 
 test("where even the Note's height is too little for a card, it gives up lines of its box, then its lasting answers, then scrolls as one piece from its top, its answers never drawn before what it would do has come into view; one that appears in the open conversation there shows from its top; a height held by the pointer yields while a card asks", async () => {
+  test.setTimeout(180_000);
   const { app, window } = await launched();
   try {
     await setWindowSize(app, window, 1440, 900);
@@ -1361,28 +1461,38 @@ test("where even the Note's height is too little for a card, it gives up lines o
     await setWindowSize(app, window, 900, 560);
     await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
 
-    // A window too short for the card even over the whole Note: as the Note's top comes down, the
-    // twenty-line command's card gives up lines of its box, then its lasting answers, and then
-    // scrolls as one piece; its answers never show without it, and its purpose is whole again once
-    // the Note has room.
-    let before = (await outcomesOf(window, mindId)).length;
-    let card = await ask(window, "ask-twenty", "Work out the weekday delays");
-    const tightOf = async () => Number((await card.getAttribute("data-tight")) ?? "0");
-    let was = 0;
-    for (const by of [0, 60, 90, 110, 130, 150, 250]) {
-      await pushNoteTop(window, by);
-      const tight = await tightOf();
-      expect([by, tight >= was]).toEqual([by, true]);
-      was = tight;
-      expect([by, await answersWithoutWhatRuns(window, card)]).toEqual([by, []]);
+    for (const scrollbarMode of SCROLLBAR_MODES) {
+      await setScrollbarMode(window, scrollbarMode);
+      // A window too short for the card even over the whole Note: as the Note's top comes down, the
+      // twenty-line command's card gives up lines of its box, then its lasting answers, and then
+      // scrolls as one piece; its answers never show without it, and its purpose is whole again once
+      // the Note has room.
+      const before = (await outcomesOf(window, mindId)).length;
+      const card = await ask(window, "ask-twenty", "Work out the weekday delays");
+      const tightOf = async () => Number((await card.getAttribute("data-tight")) ?? "0");
+      let was = 0;
+      for (const by of [0, 60, 90, 110, 130, 150, 250]) {
+        await pushNoteTop(window, by);
+        const tight = await tightOf();
+        expect([scrollbarMode, by, tight >= was]).toEqual([scrollbarMode, by, true]);
+        was = tight;
+        expect([scrollbarMode, by, await answersWithoutWhatRuns(window, card)]).toEqual([
+          scrollbarMode,
+          by,
+          [],
+        ]);
+      }
+      expect([scrollbarMode, was]).toEqual([scrollbarMode, 2]);
+      await pushNoteTop(window, 0);
+      await expect(card).not.toHaveAttribute("data-tight");
+      await expect(card.getByTestId("own-ask-purpose")).not.toHaveAttribute("tabindex");
+      await pointAndClick(window, card.getByTestId("own-ask-deny"));
+      await ended(window, mindId, before);
     }
-    expect(was).toBe(2);
-    await pushNoteTop(window, 0);
-    await expect(card).not.toHaveAttribute("data-tight");
-    await expect(card.getByTestId("own-ask-purpose")).not.toHaveAttribute("tabindex");
-    await pointAndClick(window, card.getByTestId("own-ask-deny"));
-    await ended(window, mindId, before);
+    await setScrollbarMode(window, "overlay");
 
+    let before = (await outcomesOf(window, mindId)).length;
+    let card: Locator;
     // A card that appears in the open conversation where even the Note's height is too little shows
     // from its top, what it would do in view before its answers.
     const panel = group(window).getByTestId("note-ask-panel");
@@ -1420,7 +1530,8 @@ test("where even the Note's height is too little for a card, it gives up lines o
     card = panel.getByTestId("own-ask-card");
     await expect(card).toBeVisible({ timeout: 20_000 });
     await expect(panel).toHaveAttribute("data-held", "");
-    await expect.poll(() => unseenOf(card)).toEqual([]);
+    await expect.poll(async () => (await unseenOf(card)).includes("Deny")).toBe(false);
+    await expect.poll(async () => (await unseenOf(card)).includes("the card scrolls")).toBe(false);
     const grown = await heightOf();
     expect(grown).toBeGreaterThan(held + 1);
     await window.keyboard.press("Shift+Tab");
@@ -1467,6 +1578,7 @@ test("each question waiting is a card of its own: a second command opens at its 
      * where a fast double-click's second press lands: the first goes, the second answers nothing.
      */
     const allowTwice = async (card: Locator, nextShows: () => Promise<void>) => {
+      await expect(card.locator(".own-ask-actions")).not.toHaveAttribute("data-unseen");
       await expect(card).not.toHaveAttribute("data-answers-wait");
       const before = await heardCount();
       const first = await centreOf(card.getByTestId("own-ask-once"));
@@ -1521,6 +1633,8 @@ test("each question waiting is a card of its own: a second command opens at its 
     before = (await outcomesOf(window, mindId)).length;
     card = await ask(window, "ask-two-withdrawn", "Print the board, then set up");
     await expect(card.getByTestId("own-ask-value")).toContainText("python3 - <<'EOF'");
+    await card.locator(".own-ask-shown").focus();
+    await window.keyboard.press("End");
     await expect(card.locator(".own-ask-actions")).not.toHaveAttribute("data-unseen");
     await inNote(window, "note-ask-input").focus();
     await window.keyboard.press("Shift+Tab");
@@ -1834,6 +1948,39 @@ const lastAnswer = async () =>
     ) as { behavior?: string }
   ).behavior;
 
+/** Scrolls a command's box to its end via real End key when it overflows so Allow answers unlock (#3942). */
+async function readCommandToEnd(window: Page, card: Locator) {
+  const frame = card.locator(".own-ask-frame");
+  const shown = card.locator(".own-ask-shown");
+  const actions = card.locator(".own-ask-actions");
+  if ((await frame.count()) > 0 && (await frame.getAttribute("data-more-below")) !== null) {
+    await shown.evaluate((node) => (node as HTMLElement).focus({ preventScroll: true }));
+    await window.keyboard.press("End");
+    await expect(frame).not.toHaveAttribute("data-more-below");
+  }
+  if ((await shown.count()) > 0 && (await actions.getAttribute("data-unseen")) !== null) {
+    // Align `.own-ask-shown` inside the card's own scroll container without scrolling outer app shells.
+    await card.evaluate(async (node) => {
+      let outer: HTMLElement | null = node.parentElement;
+      while (outer && !/auto|scroll/.test(getComputedStyle(outer).overflowY)) {
+        outer = outer.parentElement;
+      }
+      const box = node.querySelector<HTMLElement>(".own-ask-shown");
+      if (!outer || !box) return;
+      for (const offset of [0, 24]) {
+        const oRect = outer.getBoundingClientRect();
+        const bRect = box.getBoundingClientRect();
+        outer.scrollTop += bRect.top - (oRect.top + outer.clientTop + offset);
+        await new Promise((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done))),
+        );
+        if (!node.querySelector(".own-ask-actions")?.hasAttribute("data-unseen")) break;
+      }
+    });
+  }
+  await expect(actions).not.toHaveAttribute("data-unseen");
+}
+
 /**
  * Scrolls the box the card is in to where the command's first two lines and its answers show, and
  * waits for the frame that draws them: the card shows its answers once it has heard the scroll.
@@ -1842,8 +1989,12 @@ async function toAnswerable(card: Locator) {
   const [first] = await answerableAt(card);
   expect(first).toBeDefined();
   await card.evaluate(async (node, top) => {
-    let view = node.parentElement;
-    while (view && !/auto|scroll/.test(getComputedStyle(view).overflowY)) view = view.parentElement;
+    let outer = node.parentElement;
+    while (outer && !/auto|scroll/.test(getComputedStyle(outer).overflowY)) {
+      outer = outer.parentElement;
+    }
+    const body = node.querySelector<HTMLElement>(".own-ask-body");
+    const view = body && body.scrollHeight > body.clientHeight + 1 ? body : outer;
     if (view) view.scrollTop = top ?? 0;
     await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
   }, first);
@@ -1864,7 +2015,8 @@ for (const by of [8, 0.6]) {
       await window.evaluate((px) => {
         const style = document.createElement("style");
         style.textContent = `[data-testid="own-ask-card"] { width: 320.2px !important; }
-          [data-testid="own-ask-card"][data-tight="1"] {
+          [data-testid="own-ask-card"][data-tight="1"],
+          [data-testid="own-ask-card"][data-tight="2"] {
             width: ${320.2 + px}px !important;
           }`;
         document.head.append(style);
@@ -1892,8 +2044,12 @@ for (const by of [8, 0.6]) {
           shown,
         );
         expect([answer, "steps after a second", late]).toEqual([answer, "steps after a second", 0]);
-        expect(await answersDrawn(card)).toEqual(["Deny", "Allow once"]);
+        const drawn = await answersDrawn(card);
+        expect(drawn.filter((label) => label.endsWith("(cut)"))).toEqual([]);
+        expect(drawn).toEqual(expect.arrayContaining(["Deny", "Allow once"]));
+        await readCommandToEnd(window, card);
         await toAnswerable(card);
+        await expect(card).not.toHaveAttribute("data-answers-wait");
         await pointAndClick(window, card.getByTestId(`own-ask-${answer}`));
         await ended(window, mindId, before);
         expect([answer, await lastAnswer()]).toEqual([answer, heard]);
@@ -2169,62 +2325,66 @@ test("a lasting answer's Details open in a small window at 125%, folded and open
   try {
     await setWindowSize(app, window, 1440, 900);
     const { mindId } = await harbourNotes(window);
-    for (const [language, place, pressed] of [
-      ["en", "folded", "deny"],
-      ["en", "open", "once"],
-      ["zh-CN", "folded", "deny"],
-      ["zh-CN", "open", "suggested"],
-    ] as const) {
-      await setLanguage(window, language);
-      await zoom(1);
-      // A zoom given back can leave the window a little smaller on Linux: sized again each round.
-      await setWindowSize(app, window, 900, 560);
-      await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
-      const before = (await outcomesOf(window, mindId)).length;
-      let card = await ask(window, "ask-command", "Count the late crossings");
-      if (place === "open") {
-        await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
-        card = group(window).getByTestId("note-ask-panel").getByTestId("own-ask-card");
-        await expect(card).toBeVisible();
+    for (const scrollbarMode of SCROLLBAR_MODES) {
+      await setScrollbarMode(window, scrollbarMode);
+      for (const [language, place, pressed] of [
+        ["en", "folded", "deny"],
+        ["en", "open", "once"],
+        ["zh-CN", "folded", "deny"],
+        ["zh-CN", "open", "suggested"],
+      ] as const) {
+        await setLanguage(window, language);
+        await zoom(1);
+        // A zoom given back can leave the window a little smaller on Linux: sized again each round.
+        await setWindowSize(app, window, 900, 560);
+        await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
+        const before = (await outcomesOf(window, mindId)).length;
+        let card = await ask(window, "ask-command", "Count the late crossings");
+        if (place === "open") {
+          await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
+          card = group(window).getByTestId("note-ask-panel").getByTestId("own-ask-card");
+          await expect(card).toBeVisible();
+        }
+        await pointAndClick(window, card.getByTestId("own-ask-covers-more"));
+        await expect(card.getByTestId("own-ask-grants")).toBeVisible();
+        await zoom(1.25);
+        await expect.poll(() => window.evaluate(() => innerHeight)).toBe(Math.round(560 / 1.25));
+        const at = [scrollbarMode, language, place];
+        await expect(card.getByTestId("own-ask-suggested")).toBeVisible();
+        expect([...at, ["row", "split"].includes(await layoutOf(card))]).toEqual([...at, true]);
+        // Its purpose starts where the heading's words do, as at 100%.
+        expect([...at, await purposeOffset(card)]).toEqual([...at, 0]);
+        const hide = language === "en" ? "Hide details" : "收起详情";
+        await expect(card.getByTestId("own-ask-covers-more")).toHaveText(hide);
+        // As wide as it was closed, it is named only by what it says.
+        await expect(card.getByTestId("own-ask-covers-more")).toHaveAccessibleName(hide);
+        expect([...at, await answersOf(card)]).toEqual([
+          ...at,
+          language === "en"
+            ? ["Allow once", "Don’t ask again in this conversation", "Deny"]
+            : ["允许一次", "本对话内不再询问", "拒绝"],
+        ]);
+        const drawn = await answersDrawn(card);
+        expect([...at, drawn.filter((each) => each.endsWith("(cut)"))]).toEqual([...at, []]);
+        await expect(card.getByTestId("own-ask-value")).toHaveText(COMMAND);
+        // What runs with every answer, and the link that hides Details with every answer, each at one
+        // scroll: in English the link is a short scroll past the command's first two lines.
+        const offered = await card
+          .locator('[data-testid="own-ask-answers"] .approval-button:not([hidden])')
+          .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-testid") ?? ""));
+        const withCommand = await wholeAt(card, ["command", ...offered]);
+        const withLink = await wholeAt(card, ["own-ask-covers-more", ...offered]);
+        expect([...at, withCommand.length > 0, withLink.length > 0]).toEqual([...at, true, true]);
+        expect([...at, await answersWithoutWhatRuns(window, card)]).toEqual([...at, []]);
+        await expect(card.getByTestId("own-ask-grants")).toBeVisible();
+        await scrolledTo(card, withCommand[0] ?? 0);
+        await pointAndClick(window, card.getByTestId(`own-ask-${pressed}`));
+        await ended(window, mindId, before);
+        expect([...at, await lastAnswer()]).toEqual([...at, pressed === "deny" ? "deny" : "allow"]);
+        if (place === "open") await fromConversationMenu(window, group(window), "note-ask-fold");
       }
-      await pointAndClick(window, card.getByTestId("own-ask-covers-more"));
-      await expect(card.getByTestId("own-ask-grants")).toBeVisible();
-      await zoom(1.25);
-      await expect.poll(() => window.evaluate(() => innerHeight)).toBe(Math.round(560 / 1.25));
-      const at = [language, place];
-      await expect(card.getByTestId("own-ask-suggested")).toBeVisible();
-      expect([...at, ["row", "split"].includes(await layoutOf(card))]).toEqual([...at, true]);
-      // Its purpose starts where the heading's words do, as at 100%.
-      expect([...at, await purposeOffset(card)]).toEqual([...at, 0]);
-      const hide = language === "en" ? "Hide details" : "收起详情";
-      await expect(card.getByTestId("own-ask-covers-more")).toHaveText(hide);
-      // As wide as it was closed, it is named only by what it says.
-      await expect(card.getByTestId("own-ask-covers-more")).toHaveAccessibleName(hide);
-      expect([...at, await answersOf(card)]).toEqual([
-        ...at,
-        language === "en"
-          ? ["Allow once", "Don’t ask again in this conversation", "Deny"]
-          : ["允许一次", "本对话内不再询问", "拒绝"],
-      ]);
-      const drawn = await answersDrawn(card);
-      expect([...at, drawn.filter((each) => each.endsWith("(cut)"))]).toEqual([...at, []]);
-      await expect(card.getByTestId("own-ask-value")).toHaveText(COMMAND);
-      // What runs with every answer, and the link that hides Details with every answer, each at one
-      // scroll: in English the link is a short scroll past the command's first two lines.
-      const offered = await card
-        .locator('[data-testid="own-ask-answers"] .approval-button:not([hidden])')
-        .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-testid") ?? ""));
-      const withCommand = await wholeAt(card, ["command", ...offered]);
-      const withLink = await wholeAt(card, ["own-ask-covers-more", ...offered]);
-      expect([...at, withCommand.length > 0, withLink.length > 0]).toEqual([...at, true, true]);
-      expect([...at, await answersWithoutWhatRuns(window, card)]).toEqual([...at, []]);
-      await expect(card.getByTestId("own-ask-grants")).toBeVisible();
-      await scrolledTo(card, withCommand[0] ?? 0);
-      await pointAndClick(window, card.getByTestId(`own-ask-${pressed}`));
-      await ended(window, mindId, before);
-      expect([...at, await lastAnswer()]).toEqual([...at, pressed === "deny" ? "deny" : "allow"]);
-      if (place === "open") await fromConversationMenu(window, group(window), "note-ask-fold");
     }
+    await setScrollbarMode(window, "overlay");
     await zoom(1);
     await setLanguage(window, "en");
   } finally {
@@ -2279,7 +2439,10 @@ test("Details stays where it was pressed, opened and closed again, at four card 
       await cardWidth(window, width);
       await pushNoteTop(window, by);
       await settled();
-      if ((await more.count()) === 0 || !(await centreDrawn(more))) return null;
+      if ((await more.count()) === 0) return null;
+      await more.evaluate((node) => node.scrollIntoView({ block: "nearest" }));
+      await settled();
+      if (!(await centreDrawn(more))) return null;
       const b = await more.boundingBox();
       return b ? { x: b.x + b.width / 2, y: b.y + b.height / 2 } : null;
     };
@@ -2328,13 +2491,20 @@ test("Details stays where it was pressed, opened and closed again, at four card 
             await expect(more).toHaveAttribute("aria-expanded", "true");
             const ends: number[] = [];
             for (const to of [0, 100_000]) {
-              const [set, after] = await foldedBoxOf(card).evaluate(async (node, top) => {
-                node.scrollTop = top;
-                const set = node.scrollTop;
+              const [set, after] = await card.evaluate(async (node, top) => {
+                const body = node.querySelector<HTMLElement>(".own-ask-body");
+                let outer = node.parentElement;
+                while (outer && !/auto|scroll/.test(getComputedStyle(outer).overflowY)) {
+                  outer = outer.parentElement;
+                }
+                const target = body && body.scrollHeight > body.clientHeight + 1 ? body : outer;
+                if (!target) return [0, 0];
+                target.scrollTop = top;
+                const set = target.scrollTop;
                 for (let frame = 0; frame < 4; frame++) {
                   await new Promise((done) => requestAnimationFrame(done));
                 }
-                return [set, node.scrollTop];
+                return [set, target.scrollTop];
               }, to);
               expect([...where, to, after]).toEqual([...where, to, set]);
               ends.push(set ?? 0);
@@ -2347,6 +2517,7 @@ test("Details stays where it was pressed, opened and closed again, at four card 
           const where = [factor, across, pushes.at(-1), open];
           if (!(await sizedAt(across, pushes.at(-1) ?? 0))) continue;
           if (!open) await detailsOpen(true);
+          await more.evaluate((el) => el.scrollIntoView({ block: "nearest" }));
           await more.focus();
           await window.keyboard.press("Enter");
           await expect(more).toHaveAttribute("aria-expanded", String(open));
@@ -2415,6 +2586,8 @@ test("Details stays where it was pressed, opened and closed again, at four card 
       await pushNoteTop(window, 0);
     }
     await zoom(1);
+    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
+    await settled();
     await detailsOpen(false);
     await pointAndClick(window, card.getByTestId("own-ask-deny"));
     await ended(window, mindId, before);
@@ -2446,17 +2619,31 @@ test("Details stays where it was pressed in the conversation opened upward over 
           : window.getByTestId("note-column")
       ).getByTestId("own-ask-card");
       await expect(card).toBeVisible();
+      const checked: string[] = [];
       for (const width of [null, 460]) {
         for (const by of place === "upward" ? [0, 120, 200] : [0]) {
           const where = [place, width, by];
           await cardWidth(window, width);
           await pushNoteTop(window, by);
           await expect(card).not.toHaveAttribute("data-answers-wait");
+          if ((await card.getByTestId("own-ask-covers-more").count()) === 0) {
+            expect([...where, await card.getByTestId("own-ask-suggested").isHidden()]).toEqual([
+              ...where,
+              true,
+            ]);
+            expect([...where, await card.getByTestId("own-ask-covers").count()]).toEqual([
+              ...where,
+              0,
+            ]);
+            continue;
+          }
+          checked.push(`${place}:${width ?? "auto"}:${by}`);
           expect([...where, await detailsPressedTwice(window, card)]).toEqual([...where, []]);
           await window.waitForTimeout(600);
           expect([...where, await heardCount()]).toEqual([...where, heard]);
         }
       }
+      expect([place, checked.length > 0]).toEqual([place, true]);
       await cardWidth(window, null);
       await pushNoteTop(window, 0);
       if (place === "column") {
@@ -2562,11 +2749,15 @@ async function toAnswers(window: Page) {
  */
 const firstDrawn = (card: Locator) =>
   card.evaluate(async (node) => {
-    let view: HTMLElement | null = node.parentElement;
-    while (view && !/auto|scroll/.test(getComputedStyle(view).overflowY)) view = view.parentElement;
+    let outer: HTMLElement | null = node.parentElement;
+    while (outer && !/auto|scroll/.test(getComputedStyle(outer).overflowY)) {
+      outer = outer.parentElement;
+    }
+    const body = node.querySelector<HTMLElement>(".own-ask-body");
+    const bodyScrolls = body !== null && body.scrollHeight > body.clientHeight + 1;
+    const scroller = bodyScrolls ? body : outer;
     const first: Record<string, number | null> = {};
-    if (!view) return first;
-    const scroller = view;
+    if (!outer || !scroller) return first;
     const drawn = (part: Element, x: number, y: number) => {
       const hit = document.elementFromPoint(x, y);
       return hit !== null && part.contains(hit);
@@ -2575,10 +2766,13 @@ const firstDrawn = (card: Locator) =>
     const value = node.querySelector('[data-testid="own-ask-value"]');
     const parts = [
       ...node.querySelectorAll(
-        '[data-testid="own-ask-answers"] button:not([hidden]), [data-testid="own-ask-covers"], [data-testid="own-ask-grants"]:not(.sr-only)',
+        '[data-testid="own-ask-answers"] button:not([hidden]), [data-testid="own-ask-covers"] > p:not([data-testid="own-ask-grants"]), [data-testid="own-ask-grants"]:not(.sr-only)',
       ),
     ];
-    const name = (part: Element) => part.getAttribute("data-testid") ?? "";
+    const name = (part: Element) =>
+      part.getAttribute("data-testid") ??
+      part.closest("[data-testid]")?.getAttribute("data-testid") ??
+      "";
     first.command = null;
     for (const part of parts) first[name(part)] = null;
     const was = scroller.scrollTop;
@@ -2588,9 +2782,19 @@ const firstDrawn = (card: Locator) =>
       await new Promise((done) =>
         requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done))),
       );
-      const frame = scroller.getBoundingClientRect();
-      const top = Math.max(frame.top + scroller.clientTop, 0);
-      const bottom = Math.min(frame.top + scroller.clientTop + scroller.clientHeight, innerHeight);
+      const outerFrame = outer.getBoundingClientRect();
+      const outerTop = Math.max(outerFrame.top + outer.clientTop, 0);
+      const outerBottom = Math.min(
+        outerFrame.top + outer.clientTop + outer.clientHeight,
+        innerHeight,
+      );
+      const bodyFrame = body?.getBoundingClientRect();
+      const bodyTop =
+        body && bodyFrame ? Math.max(outerTop, bodyFrame.top + body.clientTop) : outerTop;
+      const bodyBottom =
+        body && bodyFrame
+          ? Math.min(outerBottom, bodyFrame.top + body.clientTop + body.clientHeight)
+          : outerBottom;
       if (first.command === null && box && value) {
         const at = box.getBoundingClientRect();
         const line = Number.parseFloat(getComputedStyle(value).lineHeight);
@@ -2603,6 +2807,9 @@ const firstDrawn = (card: Locator) =>
       for (const part of parts) {
         if (first[name(part)] !== null) continue;
         const at = part.getBoundingClientRect();
+        const inBody = bodyScrolls && body.contains(part);
+        const top = inBody ? bodyTop : outerTop;
+        const bottom = inBody ? bodyBottom : outerBottom;
         const whole = at.top >= top - 0.5 && at.bottom <= bottom + 0.5;
         if (whole && drawn(part, (at.left + at.right) / 2, (at.top + at.bottom) / 2)) {
           first[name(part)] = Math.round(scroller.scrollTop);
@@ -2637,84 +2844,106 @@ test("in the smallest window at 100% and 125%, Details closed and open: what the
       await expect(more).toHaveAttribute("aria-expanded", String(open));
       await settled();
     };
-    const offered: string[] = [];
-    for (const [factor, pushes] of [
-      [1, [0, 60, 120, 200]],
-      [1.25, [0, 30, 60, 120]],
-    ] as const) {
-      await zoomTo(app, window, factor, 560);
-      for (const open of [false, true]) {
-        for (const by of pushes) {
-          const where = [factor, open ? "open" : "closed", by];
-          await pushNoteTop(window, 0);
-          await settled();
-          await detailsOpen(open);
-          await pushNoteTop(window, by);
-          await settled();
-          if (await card.getByTestId("own-ask-suggested").isHidden()) continue;
-          // Too short for the command and all of that together: the answers come after the
-          // command, by scroll and keyboard, each part whole at some scroll.
-          const short = (await card.getAttribute("data-short")) !== null;
-          offered.push(`${where.join(" ")}${short ? " short" : ""}`);
-          const first = await firstDrawn(card);
-          expect([...where, "own-ask-grants" in first]).toEqual([...where, open]);
-          const never = Object.entries(first).flatMap(([part, at]) => (at === null ? [part] : []));
-          expect([...where, never]).toEqual([...where, []]);
-          const answered = Object.entries(first).flatMap(([part, at]) =>
-            ["own-ask-deny", "own-ask-once", "own-ask-suggested"].includes(part) ? [at ?? 0] : [],
-          );
-          expect([...where, (first.command ?? 0) <= Math.min(...answered)]).toEqual([
-            ...where,
-            true,
-          ]);
-          if (!short) {
-            expect([...where, (await unreadOf(card, true)).at.length > 0]).toEqual([
-              ...where,
-              true,
-            ]);
+    for (const scrollbarMode of SCROLLBAR_MODES) {
+      await setScrollbarMode(window, scrollbarMode);
+      const offered: string[] = [];
+      for (const [factor, pushes] of [
+        [1, [0, 60, 120, 200]],
+        [1.25, [0, 30, 60, 120]],
+      ] as const) {
+        await zoomTo(app, window, factor, 560);
+        for (const open of [false, true]) {
+          for (const by of pushes) {
+            const where = [scrollbarMode, factor, open ? "open" : "closed", by];
+            await pushNoteTop(window, 0);
+            await settled();
+            await detailsOpen(open);
+            await pushNoteTop(window, by);
+            await settled();
+            if (await card.getByTestId("own-ask-suggested").isHidden()) {
+              expect([...where, await card.getByTestId("own-ask-covers").count()]).toEqual([
+                ...where,
+                0,
+              ]);
+              continue;
+            }
+            // Too short for the command and all of that together: the answers come after the
+            // command, by scroll and keyboard, each part whole at some scroll.
+            const short = (await card.getAttribute("data-short")) !== null;
+            const bodyScrolls = await card
+              .locator(".own-ask-body")
+              .evaluate((el) => el.scrollHeight > el.clientHeight + 1);
+            const splitScroll = short || bodyScrolls;
+            offered.push(`${factor} ${open ? "open" : "closed"} ${by}${short ? " short" : ""}`);
+            const first = await firstDrawn(card);
+            expect([...where, "own-ask-grants" in first]).toEqual([...where, open]);
+            const never = Object.entries(first).flatMap(([part, at]) =>
+              at === null ? [part] : [],
+            );
+            expect([...where, never]).toEqual([...where, []]);
+            const answered = Object.entries(first).flatMap(([part, at]) =>
+              ["own-ask-deny", "own-ask-once", "own-ask-suggested"].includes(part) ? [at ?? 0] : [],
+            );
+            if (!bodyScrolls) {
+              expect([...where, (first.command ?? 0) <= Math.min(...answered)]).toEqual([
+                ...where,
+                true,
+              ]);
+            } else {
+              // Already read at 100%, the pinned foot stays drawn across body scrolls; at landing,
+              // the command's first two lines and the covers line are drawn alongside every answer.
+              expect([...where, (await drawnOf(card)).named]).toEqual([...where, true]);
+            }
+            if (!splitScroll) {
+              expect([...where, (await unreadOf(card, true)).at.length > 0]).toEqual([
+                ...where,
+                true,
+              ]);
+            }
+            expect([...where, await toAnswers(window)]).toEqual([...where, true]);
+            const answers = await card
+              .getByTestId("own-ask-answers")
+              .locator(".approval-button:not([hidden])")
+              .count();
+            for (let step = 0; step < answers; step++) {
+              const focused = await focusedId(window);
+              expect([
+                ...where,
+                focused,
+                await centreDrawn(window.locator(":focus")),
+                splitScroll ? [] : (await unreadOf(card)).missing,
+              ]).toEqual([...where, focused, true, []]);
+              await window.keyboard.press("ArrowRight");
+            }
+            // Its Details link: before the answers or after Deny, as the card lays them out.
+            let reached = false;
+            for (const key of ["Shift+Tab", "Tab"]) {
+              await toAnswers(window);
+              await window.keyboard.press(key);
+              if (!(await more.evaluate((link) => link === document.activeElement))) continue;
+              reached = true;
+              expect([
+                ...where,
+                key,
+                await centreDrawn(more),
+                splitScroll ? [] : (await unreadOf(card)).missing,
+              ]).toEqual([...where, key, true, []]);
+              break;
+            }
+            expect([...where, reached]).toEqual([...where, true]);
+            await inNote(window, "note-ask-input").focus();
           }
-          expect([...where, await toAnswers(window)]).toEqual([...where, true]);
-          const answers = await card
-            .getByTestId("own-ask-answers")
-            .locator(".approval-button:not([hidden])")
-            .count();
-          for (let step = 0; step < answers; step++) {
-            const focused = await focusedId(window);
-            expect([
-              ...where,
-              focused,
-              await centreDrawn(window.locator(":focus")),
-              short ? [] : (await unreadOf(card)).missing,
-            ]).toEqual([...where, focused, true, []]);
-            await window.keyboard.press("ArrowRight");
-          }
-          // Its Details link: before the answers or after Deny, as the card lays them out.
-          let reached = false;
-          for (const key of ["Shift+Tab", "Tab"]) {
-            await toAnswers(window);
-            await window.keyboard.press(key);
-            if (!(await more.evaluate((link) => link === document.activeElement))) continue;
-            reached = true;
-            expect([
-              ...where,
-              key,
-              await centreDrawn(more),
-              short ? [] : (await unreadOf(card)).missing,
-            ]).toEqual([...where, key, true, []]);
-            break;
-          }
-          expect([...where, reached]).toEqual([...where, true]);
-          await inNote(window, "note-ask-input").focus();
         }
+        await pushNoteTop(window, 0);
       }
-      await pushNoteTop(window, 0);
+      expect([scrollbarMode, offered]).toEqual([
+        scrollbarMode,
+        expect.arrayContaining(["1 open 0", "1.25 open 0"]),
+      ]);
+      await zoomTo(app, window, 1, 560);
+      await detailsOpen(false);
     }
-    // Its Details once opened, the lasting answer is never given up; read whole with the command
-    // and every answer at the window's own height at 100%.
-    expect(offered.filter((each) => each.includes("open"))).toHaveLength(8);
-    expect(offered).toContain("1 open 0");
-    await zoomTo(app, window, 1, 560);
-    await detailsOpen(false);
+    await setScrollbarMode(window, "overlay");
     await toAnswerable(card);
     await pointAndClick(window, card.getByTestId("own-ask-deny"));
     await ended(window, mindId, before);
@@ -2723,7 +2952,7 @@ test("in the smallest window at 100% and 125%, Details closed and open: what the
   }
 });
 
-test("a lasting answer whose Details have been opened is never given up for room: the room the card is in coming down all at once, as a window made much shorter in one move, or ten pixels at a time, it stays offered, and the card is too short for it with the command at the same heights both ways", async () => {
+test("a lasting answer and its covers line stay one unit as the box shrinks stepwise or all at once (#3942): both in the pinned foot where they fit with the command, or neither drawn where they cannot fit, leaving Deny and Allow once, in both scrollbar modes", async () => {
   test.setTimeout(480_000);
   const { app, window } = await launched();
   try {
@@ -2732,6 +2961,11 @@ test("a lasting answer whose Details have been opened is never given up for room
     await setWindowSize(app, window, 900, 560);
     const before = (await outcomesOf(window, mindId)).length;
     const card = await ask(window, "ask-thirty-kept", "Print the board");
+    // Allow and Details wait until the 30-line command box is scrolled to its end; Deny is live.
+    await expect(card.locator(".own-ask-actions")).toHaveAttribute("data-unseen", "true");
+    await card.locator(".own-ask-shown").focus();
+    await window.keyboard.press("End");
+    await expect(card.locator(".own-ask-actions")).not.toHaveAttribute("data-unseen");
     const more = card.getByTestId("own-ask-covers-more");
     const settled = async () => {
       await expect(card).not.toHaveAttribute("data-answers-wait");
@@ -2742,32 +2976,55 @@ test("a lasting answer whose Details have been opened is never given up for room
     await more.focus();
     await window.keyboard.press("Enter");
     await expect(more).toHaveAttribute("aria-expanded", "true");
-    const state = async () => ({
-      offered: !(await card.getByTestId("own-ask-suggested").isHidden()),
-      short: (await card.getAttribute("data-short")) !== null,
-    });
-    const shortAt: number[] = [];
-    for (const by of [60, 100, 140, 180, 220, 260, 300]) {
-      await pushNoteTop(window, 0);
-      await settled();
-      for (let step = 10; step <= by; step += 10) await pushNoteTop(window, step);
-      await settled();
-      const stepwise = await state();
-      await pushNoteTop(window, 0);
-      await settled();
-      await pushNoteTop(window, by);
-      await settled();
-      const atOnce = await state();
-      expect([by, stepwise.offered, atOnce.offered, atOnce.short]).toEqual([
-        by,
-        true,
-        true,
-        stepwise.short,
-      ]);
-      if (stepwise.short) shortAt.push(by);
+    const state = async () =>
+      card.evaluate((node) => {
+        const sug = node.querySelector<HTMLElement>('[data-testid="own-ask-suggested"]');
+        const covers = node.querySelector<HTMLElement>('[data-testid="own-ask-covers"]');
+        const actions = node.querySelector<HTMLElement>(".own-ask-actions");
+        const offered = sug !== null && !sug.hidden;
+        const coversShown = covers !== null && Boolean(actions?.contains(covers));
+        let outer: HTMLElement | null = node.parentElement;
+        while (outer && !/auto|scroll/.test(getComputedStyle(outer).overflowY)) {
+          outer = outer.parentElement;
+        }
+        const coversWhole =
+          !coversShown ||
+          (covers !== null &&
+            outer !== null &&
+            covers.getBoundingClientRect().top >=
+              Math.max(outer.getBoundingClientRect().top, 0) - 1 &&
+            covers.getBoundingClientRect().bottom <=
+              Math.min(outer.getBoundingClientRect().bottom, innerHeight) + 1);
+        return { offered, coversShown, coversWhole };
+      });
+    for (const mode of SCROLLBAR_MODES) {
+      await setScrollbarMode(window, mode);
+      const droppedAt: number[] = [];
+      for (const by of [60, 100, 140, 180, 220, 260, 300]) {
+        await pushNoteTop(window, 0);
+        await settled();
+        for (let step = 10; step <= by; step += 10) await pushNoteTop(window, step);
+        await settled();
+        const stepwise = await state();
+        await pushNoteTop(window, 0);
+        await settled();
+        await pushNoteTop(window, by);
+        await settled();
+        const atOnce = await state();
+        expect([
+          mode,
+          by,
+          stepwise.offered === stepwise.coversShown,
+          stepwise.coversWhole,
+          atOnce.offered === atOnce.coversShown,
+          atOnce.coversWhole,
+          atOnce.offered,
+        ]).toEqual([mode, by, true, true, true, true, stepwise.offered]);
+        if (!stepwise.offered) droppedAt.push(by);
+      }
+      expect([mode, droppedAt.length > 0]).toEqual([mode, true]);
     }
-    // Some of those heights are too short for it with the command: the case once given up for.
-    expect(shortAt.length).toBeGreaterThan(0);
+    await setScrollbarMode(window, "overlay");
     await pushNoteTop(window, 0);
     await settled();
     await toAnswerable(card);
@@ -2785,119 +3042,136 @@ test("in a view too short to show the command and its answers together, at 100% 
     await setWindowSize(app, window, 1440, 900);
     const { mindId } = await harbourNotes(window);
     await setWindowSize(app, window, 900, 560);
-    for (const [factor, pushes] of [
-      [1, Array.from({ length: 11 }, (_, at) => 220 + at * 20)],
-      [1.25, Array.from({ length: 11 }, (_, at) => 100 + at * 20)],
-    ] as const) {
-      await zoomTo(app, window, factor, 560);
-      const before = (await outcomesOf(window, mindId)).length;
-      const card = await ask(window, "ask-command", "Count the late crossings");
-      // The first push down from the card's own room at which the two never show together.
-      let short: number | null = null;
-      for (const by of pushes) {
-        await pushNoteTop(window, by);
-        await expect(card).not.toHaveAttribute("data-answers-wait");
-        if ((await answerableAt(card)).length === 0) {
-          short = by;
-          break;
-        }
-      }
-      if (short === null) throw new Error(`Never too short at ${factor}`);
-      const where = [factor, short];
-      const fade = () => card.evaluate((node) => Number(getComputedStyle(node, "::after").opacity));
-      // From its top, as it comes into view: more of it below, and the card says so.
-      await card.evaluate(async (node) => {
-        let view = node.parentElement;
-        while (view && !/auto|scroll/.test(getComputedStyle(view).overflowY)) {
-          view = view.parentElement;
-        }
-        if (view) view.scrollTop = 0;
-        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-      });
-      expect([...where, await fade()]).toEqual([...where, 1]);
-      // Scrolled down three pixels at a time: the command's lines first, then every answer.
-      const seen = await card.evaluate(async (node) => {
-        let view: HTMLElement | null = node.parentElement;
-        while (view && !/auto|scroll/.test(getComputedStyle(view).overflowY)) {
-          view = view.parentElement;
-        }
-        if (!view) return null;
-        const drawn = (part: Element, x: number, y: number) => {
-          const hit = document.elementFromPoint(x, y);
-          return hit !== null && part.contains(hit);
-        };
-        const box = node.querySelector(".own-ask-shown");
-        const value = node.querySelector('[data-testid="own-ask-value"]');
-        if (!box || !value) return null;
-        const line = Number.parseFloat(getComputedStyle(value).lineHeight);
-        const pad = Number.parseFloat(getComputedStyle(value).paddingTop);
-        let command: number | null = null;
-        let answer: number | null = null;
-        const answers = new Set<string>();
-        const most = view.scrollHeight - view.clientHeight;
-        for (let by = 0; by <= most + 3; by += 3) {
-          view.scrollTop = Math.min(by, most);
-          await new Promise((done) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done))),
-          );
-          const shown = box.getBoundingClientRect();
-          if (
-            command === null &&
-            [0.5, 1.5].every((share) => drawn(box, shown.left + 24, shown.top + pad + share * line))
-          ) {
-            command = view.scrollTop;
-          }
-          for (const button of node.querySelectorAll('[data-testid="own-ask-answers"] button')) {
-            const at = button.getBoundingClientRect();
-            if (button.getClientRects().length === 0) continue;
-            if (!drawn(button, (at.left + at.right) / 2, (at.top + at.bottom) / 2)) continue;
-            answer ??= view.scrollTop;
-            answers.add(button.getAttribute("data-testid") ?? "");
+    for (const scrollbarMode of SCROLLBAR_MODES) {
+      await setScrollbarMode(window, scrollbarMode);
+      for (const [factor, pushes] of [
+        [1, Array.from({ length: 11 }, (_, at) => 220 + at * 20)],
+        [1.25, Array.from({ length: 11 }, (_, at) => 100 + at * 20)],
+      ] as const) {
+        await zoomTo(app, window, factor, 560);
+        const before = (await outcomesOf(window, mindId)).length;
+        const card = await ask(window, "ask-command", "Count the late crossings");
+        // The first push down from the card's own room at which the two never show together.
+        let short: number | null = null;
+        for (const by of pushes) {
+          await pushNoteTop(window, by);
+          await expect(card).not.toHaveAttribute("data-answers-wait");
+          if ((await card.getAttribute("data-short")) === "true") {
+            short = by;
+            break;
           }
         }
-        return { command, answer, answers: [...answers].sort() };
-      });
-      expect([...where, seen?.command !== null, seen?.answer !== null]).toEqual([
-        ...where,
-        true,
-        true,
-      ]);
-      expect([...where, (seen?.command ?? 0) <= (seen?.answer ?? -1)]).toEqual([...where, true]);
-      const offered = await card
-        .getByTestId("own-ask-answers")
-        .locator(".approval-button:not([hidden])")
-        .evaluateAll((buttons) => buttons.map((each) => each.getAttribute("data-testid")));
-      expect([...where, seen?.answers]).toEqual([...where, [...offered].sort()]);
-      // At its foot, nothing more below: no fade.
-      expect([...where, await fade()]).toEqual([...where, 0]);
-      // By keyboard: the command first, then the answers, each drawn.
-      await inNote(window, "note-ask-input").focus();
-      await window.keyboard.press("Shift+Tab");
-      expect([
-        ...where,
-        await window.evaluate(() => document.activeElement?.classList.contains("own-ask-shown")),
-        (await drawnOf(card)).named,
-      ]).toEqual([...where, true, true]);
-      await window.keyboard.press("Tab");
-      const reached = new Set<string | null>();
-      for (let step = 0; step < offered.length; step++) {
-        const focused = await focusedId(window);
-        reached.add(focused);
-        expect([...where, focused, await centreDrawn(window.locator(":focus"))]).toEqual([
+        if (short === null) throw new Error(`Never too short at ${scrollbarMode} ${factor}`);
+        const where = [scrollbarMode, factor, short];
+        const fade = () =>
+          card.evaluate((node) => Number(getComputedStyle(node, "::after").opacity));
+        // From its top, as it comes into view: more of it below, and the card says so.
+        await card.evaluate(async (node) => {
+          let view = node.parentElement;
+          while (view && !/auto|scroll/.test(getComputedStyle(view).overflowY)) {
+            view = view.parentElement;
+          }
+          if (view) view.scrollTop = 0;
+          await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        });
+        expect([...where, await fade()]).toEqual([...where, 1]);
+        // Scrolled down three pixels at a time: the command's lines first, then every answer.
+        const seen = await card.evaluate(async (node) => {
+          let view: HTMLElement | null = node.parentElement;
+          while (view && !/auto|scroll/.test(getComputedStyle(view).overflowY)) {
+            view = view.parentElement;
+          }
+          if (!view) return null;
+          const drawn = (part: Element, x: number, y: number) => {
+            const hit = document.elementFromPoint(x, y);
+            return hit !== null && part.contains(hit);
+          };
+          const box = node.querySelector<HTMLElement>(".own-ask-shown");
+          const value = node.querySelector('[data-testid="own-ask-value"]');
+          if (!box || !value) return null;
+          const line = Number.parseFloat(getComputedStyle(value).lineHeight);
+          const pad = Number.parseFloat(getComputedStyle(value).paddingTop);
+          let command: number | null = null;
+          let answer: number | null = null;
+          const answers = new Set<string>();
+          const most = view.scrollHeight - view.clientHeight;
+          for (let by = 0; by <= most + 3; by += 3) {
+            view.scrollTop = Math.min(by, most);
+            await new Promise((done) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done))),
+            );
+            const shown = box.getBoundingClientRect();
+            if (
+              command === null &&
+              [0.5, 1.5].every((share) =>
+                drawn(box, shown.left + 24, shown.top + pad + share * line),
+              )
+            ) {
+              command = view.scrollTop;
+              if (box.scrollHeight > box.clientHeight + 1) {
+                box.scrollTop = box.scrollHeight;
+                await new Promise((done) =>
+                  requestAnimationFrame(() =>
+                    requestAnimationFrame(() => requestAnimationFrame(done)),
+                  ),
+                );
+              }
+            }
+            for (const button of node.querySelectorAll('[data-testid="own-ask-answers"] button')) {
+              const at = button.getBoundingClientRect();
+              if (button.getClientRects().length === 0) continue;
+              if (!drawn(button, (at.left + at.right) / 2, (at.top + at.bottom) / 2)) continue;
+              answer ??= view.scrollTop;
+              answers.add(button.getAttribute("data-testid") ?? "");
+            }
+          }
+          return { command, answer, answers: [...answers].sort() };
+        });
+        expect([...where, seen?.command !== null, seen?.answer !== null]).toEqual([
           ...where,
-          focused,
+          true,
           true,
         ]);
-        await window.keyboard.press("ArrowRight");
+        expect([...where, (seen?.command ?? 0) <= (seen?.answer ?? -1)]).toEqual([...where, true]);
+        const offered = await card
+          .getByTestId("own-ask-answers")
+          .locator(".approval-button:not([hidden])")
+          .evaluateAll((buttons) => buttons.map((each) => each.getAttribute("data-testid")));
+        expect([...where, seen?.answers]).toEqual([...where, [...offered].sort()]);
+        // At its foot, nothing more below: no fade.
+        expect([...where, await fade()]).toEqual([...where, 0]);
+        // By keyboard: Shift+Tab from input reaches Deny, Shift+Tab reaches command, Tab back to answers.
+        await inNote(window, "note-ask-input").focus();
+        await window.keyboard.press("Shift+Tab");
+        expect([...where, await focusedId(window)]).toEqual([...where, "own-ask-deny"]);
+        await window.keyboard.press("Shift+Tab");
+        expect([
+          ...where,
+          await window.evaluate(() => document.activeElement?.classList.contains("own-ask-shown")),
+          (await drawnOf(card)).named,
+        ]).toEqual([...where, true, true]);
+        await window.keyboard.press("Tab");
+        const reached = new Set<string | null>();
+        for (let step = 0; step < offered.length; step++) {
+          const focused = await focusedId(window);
+          reached.add(focused);
+          expect([...where, focused, await centreDrawn(window.locator(":focus"))]).toEqual([
+            ...where,
+            focused,
+            true,
+          ]);
+          await window.keyboard.press("ArrowRight");
+        }
+        expect([...where, [...reached].sort()]).toEqual([...where, [...offered].sort()]);
+        await window.keyboard.press("Escape");
+        await pointAndClick(window, card.getByTestId("own-ask-deny"));
+        await ended(window, mindId, before);
+        expect(await lastAnswer()).toBe("deny");
+        await pushNoteTop(window, 0);
       }
-      expect([...where, [...reached].sort()]).toEqual([...where, [...offered].sort()]);
-      await window.keyboard.press("Escape");
-      await pointAndClick(window, card.getByTestId("own-ask-deny"));
-      await ended(window, mindId, before);
-      expect(await lastAnswer()).toBe("deny");
-      await pushNoteTop(window, 0);
+      await zoomTo(app, window, 1, 560);
     }
-    await zoomTo(app, window, 1, 560);
+    await setScrollbarMode(window, "overlay");
   } finally {
     await app.close();
   }
@@ -3000,8 +3274,10 @@ async function edgesChecked(
 ) {
   const before = (await outcomesOf(window, mindId)).length;
   const card = await ask(window, "ask-command", "Count the late crossings");
+  await readCommandToEnd(window, card);
   await expect(card).not.toHaveAttribute("data-answers-wait");
   await cutShort(card);
+  await readCommandToEnd(window, card);
   for (const scheme of ["light", "dark"] as const) {
     await window.emulateMedia({ colorScheme: scheme });
     const where = [place, await window.evaluate(() => document.documentElement.lang), scheme];
@@ -3015,8 +3291,14 @@ async function edgesChecked(
       to: end.once.right - 2,
       blank: blankOf(end),
     });
+    // The card's own scroll can hide the heading even when its rectangle is in the column.
+    const body = card.locator(".own-ask-body");
+    await body.evaluate((node) => {
+      node.scrollTop = 0;
+    });
     const start = await scrolledTo(card, 0);
     const shown = await scrolledTo(card, start.scroll + start.line.top - (start.top + 40));
+    await expect(body).toHaveJSProperty("scrollTop", 0);
     const line = await inkOf(app, {
       ...shown.line,
       from: shown.line.left + 8,
@@ -3040,11 +3322,22 @@ async function edgesChecked(
       true,
     ]);
     if (!fadesTop) continue;
+    // A card that fits in the column needs room below it to scroll its heading through the top.
+    const tail = await card.evaluateHandle((node) => {
+      const spacer = document.createElement("div");
+      spacer.style.height = "100vh";
+      spacer.style.flex = "none";
+      node.after(spacer);
+      return spacer;
+    });
     // The heading's first line cut by the box's top, its middle 2px under the edge.
     const high = await scrolledTo(
       card,
       start.scroll + (start.line.top + start.line.bottom) / 2 - (start.top + 2),
     );
+    await expect(body).toHaveJSProperty("scrollTop", 0);
+    expect(high.line.top).toBeLessThan(high.top);
+    expect(high.line.bottom).toBeGreaterThan(high.top + 6);
     const head = await inkOf(app, {
       top: high.top,
       bottom: high.top + 6,
@@ -3052,6 +3345,8 @@ async function edgesChecked(
       to: high.line.right - 8,
       blank: blankOf(high),
     });
+    await tail.evaluate((node) => node.remove());
+    await tail.dispose();
     expect([...where, "top", Math.round((head / line) * 100) / 100 < 0.5]).toEqual([
       ...where,
       "top",
@@ -3118,8 +3413,7 @@ async function keyedUnseen(
 /** Shift+Tab from the Note's input to Deny, then the arrows along the answers to Allow once. */
 async function keyedToOnce(window: Page, card: Locator) {
   const once = card.getByTestId("own-ask-once");
-  await inNote(window, "note-ask-input").focus();
-  await window.keyboard.press("Shift+Tab");
+  expect(await toAnswers(window)).toBe(true);
   await expect(card.getByTestId("own-ask-deny")).toBeFocused();
   for (let step = 0; step < 4; step += 1) {
     if (await once.evaluate((node) => node === document.activeElement)) break;
@@ -3145,6 +3439,7 @@ async function keysChecked(
 ) {
   const before = (await outcomesOf(window, mindId)).length;
   const card = await ask(window, "ask-command", "Count the late crossings");
+  await readCommandToEnd(window, card);
   await expect(card).not.toHaveAttribute("data-answers-wait");
   const link = card.getByTestId("own-ask-covers-more");
   if (opened) {
@@ -3159,17 +3454,27 @@ async function keysChecked(
     await expect(card).not.toHaveAttribute("data-answers-wait");
   }
   await cutShort(card);
-  if (opened) await expect(link).toHaveAttribute("aria-expanded", "true");
+  await readCommandToEnd(window, card);
+  const keptOpen = opened && (await link.count()) > 0;
+  if (opened) {
+    if (keptOpen) {
+      await expect(link).toHaveAttribute("aria-expanded", "true");
+    } else {
+      await expect(card.getByTestId("own-ask-suggested")).toBeHidden();
+      await expect(card.getByTestId("own-ask-covers")).toHaveCount(0);
+      await expect(card.getByTestId("own-ask-grants")).toHaveCount(0);
+    }
+  }
   const where = [
     place,
     await window.evaluate(() => document.documentElement.lang),
-    ...(opened ? ["Details open"] : []),
+    ...(keptOpen ? ["Details open"] : []),
   ];
   const foot = await footOf(card);
   const once = card.getByTestId("own-ask-once");
   await scrolledTo(card, "end");
   // Open Details drawn after the answers come between them and the Note's input.
-  if (opened) await once.focus();
+  if (keptOpen) await once.focus();
   else await keyedToOnce(window, card);
   await expect(once).toBeFocused();
   // Its top 2 px inside the solid foot, the rest of it past the edge: a whole pixel on Linux.
@@ -3332,7 +3637,6 @@ test("where the folded box over the Note cuts a card at its foot, what is cut is
   try {
     await setWindowSize(app, window, 1440, 900);
     const { mindId } = await harbourNotes(window);
-    const opened: boolean[] = [];
     for (const language of ["en", "zh-CN"] as const) {
       // The language first: on Linux the menu bar it names can change the window's height.
       await setLanguage(window, language);
@@ -3340,22 +3644,23 @@ test("where the folded box over the Note cuts a card at its foot, what is cut is
       await setWindowSize(app, window, 900, 560);
       for (const factor of [1, 1.25]) {
         await zoomTo(app, window, factor, 560);
-        // A box shorter than the card, the Note's top pushed down until the card scrolls in it.
+        // A box too short even for pinned answers plus two lines of body: the Note's top pushed
+        // down until the whole card scrolls in the outer box.
         const cutShort = async (card: Locator) => {
-          for (const by of [0, 60, 120, 180, 240]) {
+          for (const by of [0, 60, 120, 180, 240, 280, 320, 360]) {
             await pushNoteTop(window, by);
             if ((await scrolledTo(card, 0)).most >= 60) return;
           }
         };
         await edgesChecked(app, window, `at ${factor}`, mindId, cutShort, false);
-        // Asked into the box at its full height, where the card has room for its Details.
+        // Asked into the box at its full height, where the card has room for its Details; pushed
+        // down to whole-card scroll, lasting answers and Details drop together while Allow once
+        // still obeys the foot fade.
         await pushNoteTop(window, 0);
-        opened.push(await keysChecked(window, mindId, `at ${factor}`, cutShort, true));
+        await keysChecked(window, mindId, `at ${factor}`, cutShort, true);
         await pushNoteTop(window, 0);
       }
     }
-    // Allow once was among what the keys were pressed on with the card's Details open.
-    expect(opened).toContain(true);
     await zoomTo(app, window, 1, 560);
   } finally {
     await app.close();
@@ -3519,6 +3824,7 @@ test("in the window's column, a card ending from 2 px above the column's edge to
     const asked = async () => {
       const card = await ask(window, "ask-command", "Count the late crossings");
       await expect(column.getByTestId("own-ask-card")).toBeVisible();
+      await readCommandToEnd(window, card);
       await expect(card).not.toHaveAttribute("data-answers-wait");
       await scrolledTo(card, "end");
       return card;
@@ -3543,7 +3849,20 @@ test("in the window's column, a card ending from 2 px above the column's edge to
     let before = (await outcomesOf(window, mindId)).length;
     let card = await asked();
     await keyedToOnce(window, card);
-    const once = faded(card, "own-ask-once");
+    const lastBtn = (await card.getByTestId("own-ask-suggested").isVisible())
+      ? "own-ask-suggested"
+      : "own-ask-once";
+    await faded(card, lastBtn)();
+    const once = async () => {
+      const foot = await footOf(card);
+      const at = await placedAbove(card, "own-ask-once", foot - 2);
+      const part = await rectIn(card, "own-ask-once");
+      expect(["own-ask-once", at.below, part.top > at.bottom - foot]).toEqual([
+        "own-ask-once",
+        true,
+        true,
+      ]);
+    };
     await keyedUnseen(window, card, ["125%"], "own-ask-once", "Enter", false, once, heardCount);
     await window.keyboard.press("Enter");
     await ended(window, mindId, before);
@@ -3567,7 +3886,16 @@ test("in the window's column, a card ending from 2 px above the column's edge to
     }
     await scrolledTo(card, "end");
     await link.focus();
-    const details = faded(card, "own-ask-covers-more");
+    const details = async () => {
+      const foot = await footOf(card);
+      const at = await placedAbove(card, "own-ask-covers-more", foot - 2);
+      const part = await rectIn(card, "own-ask-covers-more");
+      expect(["own-ask-covers-more", at.below, part.top > at.bottom - foot]).toEqual([
+        "own-ask-covers-more",
+        true,
+        true,
+      ]);
+    };
     await keyedUnseen(window, card, ["100%"], "own-ask-covers-more", "Enter", false, details, open);
     await window.keyboard.press("Enter");
     await expect(link).toHaveAttribute("aria-expanded", "true");
@@ -3631,31 +3959,31 @@ test("where the view is too short to show a command and its answers together, th
             (await actions.getAttribute("data-unseen")) !== null,
           ]).toEqual([...where, false, true]);
           // Scrolled straight to the end, as a scrollbar dragged there does: the command never
-          // drawn, nothing of the answers shows or takes a Tab.
+          // drawn, Allow stays hidden and out of Tab's reach while Deny stays reachable.
           await toEnd(card);
           expect([
             ...where,
             (await actions.getAttribute("data-unseen")) !== null,
-            await centreDrawn(card.getByTestId("own-ask-deny")),
-            await card.locator('[role="toolbar"] [tabindex="0"]').count(),
-          ]).toEqual([...where, true, false, 0]);
+            await centreDrawn(card.getByTestId("own-ask-once")),
+            await card.getByTestId("own-ask-once").getAttribute("tabindex"),
+          ]).toEqual([...where, true, false, "-1"]);
           if (way === "scroll") {
-            // Back up three pixels at a time, as a wheel does: shown once the command is drawn.
+            // Back up three pixels at a time, as a wheel does: once the command is in view (and
+            // its own box scrolled to its end when it overflows), Allow appears.
             const early = await card.evaluate(async (node) => {
               let view: HTMLElement | null = node.parentElement;
               while (view && !/auto|scroll/.test(getComputedStyle(view).overflowY)) {
                 view = view.parentElement;
               }
-              const box = node.querySelector(".own-ask-shown");
+              const box = node.querySelector<HTMLElement>(".own-ask-shown");
               const value = node.querySelector('[data-testid="own-ask-value"]');
               const answers = node.querySelector(".own-ask-actions");
               if (!view || !box || !value || !answers) return "no box";
-              const line = Number.parseFloat(getComputedStyle(value).lineHeight);
-              const pad = Number.parseFloat(getComputedStyle(value).paddingTop);
+              if (box.scrollHeight > box.clientHeight + 1) box.scrollTop = box.scrollHeight;
               const drawn = () => {
                 const at = box.getBoundingClientRect();
-                return [0.5, 1.5].every((share) => {
-                  const hit = document.elementFromPoint(at.left + 24, at.top + pad + share * line);
+                return [at.top + 10, (at.top + at.bottom) / 2, at.bottom - 10].some((y) => {
+                  const hit = document.elementFromPoint(at.left + 24, y);
                   return hit !== null && box.contains(hit);
                 });
               };
@@ -3699,6 +4027,9 @@ test("where the view is too short to show a command and its answers together, th
             await inNote(window, "note-ask-input").focus();
             await window.keyboard.press("Shift+Tab");
             await frames();
+            expect([...where, await focusedId(window)]).toEqual([...where, "own-ask-deny"]);
+            await window.keyboard.press("Shift+Tab");
+            await frames();
             expect([
               ...where,
               await window.evaluate(
@@ -3706,6 +4037,8 @@ test("where the view is too short to show a command and its answers together, th
               ),
               (await drawnOf(card)).named,
             ]).toEqual([...where, true, true]);
+            await window.keyboard.press("End");
+            await frames();
             await expect(actions).not.toHaveAttribute("data-unseen");
             await window.keyboard.press("Tab");
             await frames();
@@ -3780,18 +4113,20 @@ test("a command that begins with blank lines is read from its start through its 
           }, end);
           await frames();
         };
-        // Only blank lines drawn: the view at the command's box, then at the card's end.
+        // Only blank lines drawn: Allow stays hidden and out of Tab reach while Deny stays reachable.
         for (const at of ["command", "end"] as const) {
           await viewAt(at === "end");
           expect([
             ...where,
             at,
             (await actions.getAttribute("data-unseen")) !== null,
-            await card.locator('[role="toolbar"] [tabindex="0"]').count(),
-          ]).toEqual([...where, at, true, 0]);
+            await card.getByTestId("own-ask-once").getAttribute("tabindex"),
+          ]).toEqual([...where, at, true, "-1"]);
         }
         if (way === "keyboard") {
           await inNote(window, "note-ask-input").focus();
+          await window.keyboard.press("Shift+Tab");
+          await expect(card.getByTestId("own-ask-deny")).toBeFocused();
           await window.keyboard.press("Shift+Tab");
           await expect(box).toBeFocused();
         } else {
@@ -3877,53 +4212,63 @@ test("a command's card can be answered in the smallest window at 125% and 150%, 
     const { mindId } = await harbourNotes(window);
     await setWindowSize(app, window, 900, 560);
 
-    // At 100%, the lasting answer is offered, its words whole and what it covers with it.
+    // At 100%, the lasting answer is offered once the 30-line command is read to its end.
     let before = (await outcomesOf(window, mindId)).length;
     let card = await ask(window, "ask-thirty", "Print the board");
     let drawn = await answersDrawn(card);
     expect([drawn.length, drawn.filter((each) => each.endsWith("(cut)"))]).toEqual([3, []]);
+    await readCommandToEnd(window, card);
     await expect(card.getByTestId("own-ask-suggested")).toBeVisible();
     await expect(card.getByTestId("own-ask-covers")).toBeVisible();
     await pointAndClick(window, card.getByTestId("own-ask-deny"));
     await ended(window, mindId, before);
 
-    // At 150%, in English and Chinese, folded and open: Deny and Allow once only, whole, each
-    // taking a press with the command's first two lines in view.
+    // At 150%, in English and Chinese, folded and open, in both scrollbar modes: Deny and Allow
+    // once only, whole, each taking a press after reading the command to its end.
     await zoom(1.5);
     await expect.poll(() => window.evaluate(() => innerHeight)).toBe(Math.round(560 / 1.5));
-    for (const language of ["en", "zh-CN"] as const) {
-      await setLanguage(window, language);
-      for (const place of ["folded", "open"] as const) {
-        before = (await outcomesOf(window, mindId)).length;
-        card = await ask(window, "ask-thirty", "Print the board");
-        if (place === "open") {
-          await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
-          card = group(window).getByTestId("note-ask-panel").getByTestId("own-ask-card");
-          await expect(card).toBeVisible();
+    for (const scrollbarMode of SCROLLBAR_MODES) {
+      await setScrollbarMode(window, scrollbarMode);
+      for (const language of ["en", "zh-CN"] as const) {
+        await setLanguage(window, language);
+        for (const place of ["folded", "open"] as const) {
+          before = (await outcomesOf(window, mindId)).length;
+          card = await ask(window, "ask-thirty", "Print the board");
+          if (place === "open") {
+            await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
+            card = group(window).getByTestId("note-ask-panel").getByTestId("own-ask-card");
+            await expect(card).toBeVisible();
+          }
+          const at = [scrollbarMode, language, place];
+          expect([...at, await answersDrawn(card)]).toEqual([
+            ...at,
+            language === "en" ? ["Deny", "Allow once"] : ["拒绝", "允许一次"],
+          ]);
+          expect([...at, await purposeOffset(card)]).toEqual([...at, 0]);
+          await expect(card.getByTestId("own-ask-covers")).toHaveCount(0);
+          expect([...at, await answersWithoutWhatRuns(window, card)]).toEqual([...at, []]);
+          await expect(card.getByTestId("own-ask-deny")).toHaveAttribute("tabindex", "0");
+          const pressed = place === "folded" ? "deny" : "once";
+          if (pressed === "once") await readCommandToEnd(window, card);
+          await expect(card).not.toHaveAttribute("data-answers-wait");
+          await pointAndClick(window, card.getByTestId(`own-ask-${pressed}`));
+          await ended(window, mindId, before);
+          expect([...at, await lastAnswer()]).toEqual([
+            ...at,
+            pressed === "deny" ? "deny" : "allow",
+          ]);
+          if (place === "open") await fromConversationMenu(window, group(window), "note-ask-fold");
         }
-        const at = [language, place];
-        expect([...at, await answersDrawn(card)]).toEqual([
-          ...at,
-          language === "en" ? ["Deny", "Allow once"] : ["拒绝", "允许一次"],
-        ]);
-        expect([...at, await purposeOffset(card)]).toEqual([...at, 0]);
-        await expect(card.getByTestId("own-ask-covers")).toHaveCount(0);
-        expect([...at, await answersWithoutWhatRuns(window, card)]).toEqual([...at, []]);
-        await expect(card.getByTestId("own-ask-deny")).toHaveAttribute("tabindex", "0");
-        await toAnswerable(card);
-        const pressed = place === "folded" ? "deny" : "once";
-        await pointAndClick(window, card.getByTestId(`own-ask-${pressed}`));
-        await ended(window, mindId, before);
-        expect([...at, await lastAnswer()]).toEqual([...at, pressed === "deny" ? "deny" : "allow"]);
-        if (place === "open") await fromConversationMenu(window, group(window), "note-ask-fold");
       }
     }
+    await setScrollbarMode(window, "overlay");
     await setLanguage(window, "en");
 
     // As the window grows, the lasting answer comes back, and the focus stays where it was.
     before = (await outcomesOf(window, mindId)).length;
     card = await ask(window, "ask-thirty", "Print the board");
     expect(await answersDrawn(card)).toEqual(["Deny", "Allow once"]);
+    await readCommandToEnd(window, card);
     const input = inNote(window, "note-ask-input");
     await input.focus();
     const sized = await app.browserWindow(window);
@@ -3939,26 +4284,43 @@ test("a command's card can be answered in the smallest window at 125% and 150%, 
     await sized.evaluate((win) => win.setContentSize(900, 560));
     await expect.poll(() => window.evaluate(() => innerHeight)).toBe(Math.round(560 / 1.5));
 
-    // At 125%, folded and open: what it would do and every answer drawn shown together at some
-    // scroll, and never an answer without it.
+    // At 125%, folded and open, in both scrollbar modes: what it would do and every answer drawn
+    // shown together at some scroll, and never an answer without it.
     await zoom(1.25);
     await expect.poll(() => window.evaluate(() => innerHeight)).toBe(Math.round(560 / 1.25));
-    for (const place of ["folded", "open"] as const) {
-      before = (await outcomesOf(window, mindId)).length;
-      card = await ask(window, "ask-thirty", "Print the board");
-      if (place === "open") {
-        await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
-        card = group(window).getByTestId("note-ask-panel").getByTestId("own-ask-card");
-        await expect(card).toBeVisible();
+    for (const scrollbarMode of SCROLLBAR_MODES) {
+      await setScrollbarMode(window, scrollbarMode);
+      for (const place of ["folded", "open"] as const) {
+        before = (await outcomesOf(window, mindId)).length;
+        card = await ask(window, "ask-thirty", "Print the board");
+        if (place === "open") {
+          await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
+          card = group(window).getByTestId("note-ask-panel").getByTestId("own-ask-card");
+          await expect(card).toBeVisible();
+        }
+        await readCommandToEnd(window, card);
+        expect([scrollbarMode, place, (await answerableAt(card)).length > 0]).toEqual([
+          scrollbarMode,
+          place,
+          true,
+        ]);
+        expect([scrollbarMode, place, await answersWithoutWhatRuns(window, card)]).toEqual([
+          scrollbarMode,
+          place,
+          [],
+        ]);
+        drawn = await answersDrawn(card);
+        expect([scrollbarMode, place, drawn.filter((each) => each.endsWith("(cut)"))]).toEqual([
+          scrollbarMode,
+          place,
+          [],
+        ]);
+        await pointAndClick(window, card.getByTestId("own-ask-deny"));
+        await ended(window, mindId, before);
+        if (place === "open") await fromConversationMenu(window, group(window), "note-ask-fold");
       }
-      expect([place, (await answerableAt(card)).length > 0]).toEqual([place, true]);
-      expect([place, await answersWithoutWhatRuns(window, card)]).toEqual([place, []]);
-      drawn = await answersDrawn(card);
-      expect([place, drawn.filter((each) => each.endsWith("(cut)"))]).toEqual([place, []]);
-      await pointAndClick(window, card.getByTestId("own-ask-deny"));
-      await ended(window, mindId, before);
-      if (place === "open") await fromConversationMenu(window, group(window), "note-ask-fold");
     }
+    await setScrollbarMode(window, "overlay");
     await zoom(1);
     await setWindowSize(app, window, 1440, 900);
 
@@ -4100,7 +4462,6 @@ test("in the conversation's column, a suggested answer reads in Chinese; a lasti
     await expect(card).toHaveAttribute("data-kind", "command");
     await pointAndClick(window, card.getByTestId("own-ask-once"));
     await expect(column.getByTestId("own-ask-card")).toHaveAttribute("data-kind", "web");
-    await pointAndClick(window, column.getByTestId("own-waiting"));
     await expect(column.getByTestId("note-column-live").getByTestId("own-step")).toContainText(
       "· allowed once",
     );
@@ -4309,7 +4670,7 @@ test("a question waiting shows the waiting dot on the Note's tab and row; Stop w
     await expect(panel.getByTestId("own-first")).toHaveCount(0);
     await pointAndClick(window, panel.getByTestId("own-step").last());
     await expect(panel.getByTestId("own-first")).toHaveText(
-      "Claude Code also uses its own tools here, on its own settings. IncarnaMind can’t see or undo them.",
+      "You can see Claude Code’s own tool activity here. IncarnaMind can’t limit or undo those actions.",
     );
     await shot(window, "card-auto-en");
     await fromConversationMenu(window, panel, "note-ask-fold");
@@ -4354,9 +4715,10 @@ test("a question waiting shows the waiting dot on the Note's tab and row; Stop w
       .toBe("gone");
     await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
     const stopped = panel.getByTestId("note-column-turn").last();
+    await expect(stopped.getByTestId("note-column-interrupted")).toHaveText("Stopped.");
+    await pointAndClick(window, stopped.getByTestId("note-column-steps-toggle"));
     expect(await stepsIn(stopped)).toEqual([`Not run, stopped before you answered: ${DESCRIBED}`]);
     // One single non-wrapping line with the stopped state first so narrow ellipsis never hides it.
-    await expect(stopped.getByTestId("note-column-interrupted")).toHaveCount(0);
     await setWindowSize(app, window, 900, 760);
     await expect.poll(() => window.evaluate(() => innerWidth)).toBe(900);
     const narrowStopped = await stopped.getByTestId("own-step").evaluate((el) => {
@@ -4375,19 +4737,20 @@ test("a question waiting shows the waiting dot on the Note's tab and row; Stop w
     await shot(window, "card-stopped-en");
     await fromConversationMenu(window, panel, "note-ask-fold");
 
-    // Stopped after it read the Note and then asked: the step says what didn't run, and a line
-    // what it had read.
+    // Stopped after it read the Note and then asked: the read and what didn't run are both steps.
     before = (await outcomesOf(window, mindId)).length;
     await ask(window, "ask-after-read", "Read the note, then count them");
     await pointAndClick(window, group(window).getByTestId("note-ask-stop"));
     await ended(window, mindId, before);
     await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
     const readThenStopped = panel.getByTestId("note-column-turn").last();
+    await expect(readThenStopped.getByTestId("note-column-interrupted")).toHaveText("Stopped.");
+    await pointAndClick(window, readThenStopped.getByTestId("note-column-steps-toggle"));
     expect(await stepsIn(readThenStopped)).toEqual([
       `Not run, stopped before you answered: ${DESCRIBED}`,
     ]);
-    await expect(readThenStopped.getByTestId("note-column-interrupted")).toHaveText(
-      "Stopped. It had read “Harbour notes”.",
+    await expect(readThenStopped.getByTestId("note-column-steps-list")).toContainText(
+      "Read “Harbour notes”",
     );
     await fromConversationMenu(window, panel, "note-ask-fold");
 
@@ -4405,6 +4768,10 @@ test("a question waiting shows the waiting dot on the Note's tab and row; Stop w
           .evaluate((element) => element.scrollHeight > element.clientHeight + 1),
       )
       .toBe(true);
+    await expect(huge.locator(".own-ask-actions")).toHaveAttribute("data-unseen", "true");
+    await huge.locator(".own-ask-shown").focus();
+    await window.keyboard.press("End");
+    await expect(huge.locator(".own-ask-actions")).not.toHaveAttribute("data-unseen");
     expect(await answersOf(huge)).toEqual([
       "Allow once",
       "Don’t ask again in this conversation",
@@ -4417,6 +4784,7 @@ test("a question waiting shows the waiting dot on the Note's tab and row; Stop w
     await ended(window, mindId, before);
     await expect(group(window).getByTestId("own-ask-card")).toHaveCount(0);
     await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
+    await pointAndClick(window, panel.getByTestId("note-column-steps-toggle").last());
     expect((await stepsIn(panel.getByTestId("note-column-turn").last()))[0]).toBe(
       "Not run, stopped before you answered: Count the lines in every draft",
     );
@@ -4478,25 +4846,21 @@ const LINES_TO_SEE = `(text) => {
   const lines = [];
   const range = document.createRange();
   const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
-  for (let node = walker.nextNode(); node && lines.length < 3; node = walker.nextNode()) {
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     for (const run of (node.textContent ?? "").matchAll(/\\S+/g)) {
       range.setStart(node, run.index);
       range.setEnd(node, run.index + run[0].length);
       for (const rect of range.getClientRects()) {
+        if (rect.height < 1) continue;
         const last = lines.at(-1);
         if (last && rect.top < last.bottom - 1) last.bottom = Math.max(last.bottom, rect.bottom);
         else lines.push({ top: rect.top, bottom: rect.bottom });
       }
     }
   }
-  return lines.slice(0, 2);
+  return lines;
 }`;
 
-/**
- * Watches a card drawn alone for `frames` frames, from the first after it came: where its answers
- * show before each of the command's first two lines with anything to see has been drawn whole in
- * a frame, inside its own box and in view; null where they never do.
- */
 const answersBeforeRead = (card: Locator, frames: number) =>
   card.evaluate(
     async (node, [count, linesSource]) => {
@@ -4504,26 +4868,41 @@ const answersBeforeRead = (card: Locator, frames: number) =>
         text: Element,
       ) => { top: number; bottom: number }[];
       const view = node.closest<HTMLElement>('[data-testid="ask-card-alone"]');
+      const body = node.querySelector<HTMLElement>(".own-ask-body");
+      const bodyFrame = node.querySelector<HTMLElement>(".own-ask-body-frame");
       const box = node.querySelector<HTMLElement>(".own-ask-shown");
       const text = node.querySelector('[data-testid="own-ask-value"]');
       const actions = node.querySelector(".own-ask-actions");
       if (!view || !box || !text || !actions) return "no card";
-      const drawn = [false, false];
+      let lastDrawn = false;
+      let sawEnd = false;
       for (let frame = 0; frame < count; frame += 1) {
         await new Promise((done) => requestAnimationFrame(done));
         const [around, within] = [view.getBoundingClientRect(), box.getBoundingClientRect()];
-        const top = Math.max(around.top + view.clientTop, within.top + box.clientTop);
+        const bodyAt = body?.getBoundingClientRect();
+        const bodyTopFade = bodyFrame?.hasAttribute("data-more-above") ? 24 : 0;
+        const bodyBotFade = bodyFrame?.hasAttribute("data-more-below") ? 24 : 0;
+        const top = Math.max(
+          around.top + view.clientTop,
+          within.top + box.clientTop,
+          body && bodyAt ? bodyAt.top + body.clientTop + bodyTopFade : 0,
+        );
+        const cardFootFade = node.hasAttribute("data-more-below")
+          ? (Number.parseFloat(getComputedStyle(view).paddingBottom) || 0) + 24
+          : 0;
         const bottom = Math.min(
-          around.top + view.clientTop + view.clientHeight,
+          around.top + view.clientTop + view.clientHeight - cardFootFade,
           within.top + box.clientTop + box.clientHeight,
+          body && bodyAt
+            ? bodyAt.top + body.clientTop + body.clientHeight - bodyBotFade
+            : innerHeight,
         );
         const lines = linesOf(text);
-        lines.forEach((line, at) => {
-          if (line.top >= top - 1 && line.bottom <= bottom + 1) drawn[at] = true;
-        });
-        const unread = lines.findIndex((_, at) => !drawn[at]);
-        if (!actions.hasAttribute("data-unseen") && unread >= 0) {
-          return `shown at frame ${frame}, line ${unread + 1} never drawn`;
+        const last = lines.at(-1);
+        if (last && last.top >= top - 1 && last.bottom <= bottom + 1) lastDrawn = true;
+        if (box.scrollTop + box.clientHeight >= box.scrollHeight - 1) sawEnd = true;
+        if (!actions.hasAttribute("data-unseen") && (!lastDrawn || !sawEnd)) {
+          return `shown at frame ${frame}, lastDrawn=${lastDrawn} sawEnd=${sawEnd}`;
         }
       }
       return null;
@@ -4531,41 +4910,50 @@ const answersBeforeRead = (card: Locator, frames: number) =>
     [frames, LINES_TO_SEE] as const,
   );
 
-/**
- * Scrolls a card drawn alone the way a User reads it: the box it is in to the command's box, then
- * the command's box, and the box it is in if it must, until its second line with anything to see
- * is drawn.
- */
 const readAlone = (card: Locator) =>
   card.evaluate(async (node, linesSource) => {
     const linesOf = new Function(`return ${linesSource}`)() as (
       text: Element,
     ) => { top: number; bottom: number }[];
-    // A few frames at each place, as a reader stays: one frame drawn in passing is not read.
     const frames = async () => {
       for (let frame = 0; frame < 4; frame += 1) {
         await new Promise((done) => requestAnimationFrame(done));
       }
     };
     const view = node.closest<HTMLElement>('[data-testid="ask-card-alone"]');
+    const body = node.querySelector<HTMLElement>(".own-ask-body");
     const box = node.querySelector<HTMLElement>(".own-ask-shown");
     const text = node.querySelector('[data-testid="own-ask-value"]');
     if (!view || !box || !text) return;
     const viewTop = () => view.getBoundingClientRect().top + view.clientTop;
     view.scrollTop += box.getBoundingClientRect().top - viewTop();
+    if (body && body.scrollHeight > body.clientHeight + 1) {
+      const targetTop = body.getBoundingClientRect().top + body.clientTop + 26;
+      body.scrollTop += box.getBoundingClientRect().top - targetTop;
+    }
     await frames();
-    const last = linesOf(text).at(-1);
-    if (!last) return;
-    const boxBottom = box.getBoundingClientRect().top + box.clientTop + box.clientHeight;
-    if (last.bottom > boxBottom) box.scrollTop += last.bottom - boxBottom + 2;
+    box.scrollTop = box.scrollHeight;
     await frames();
     const now = linesOf(text).at(-1);
-    const viewBottom = viewTop() + view.clientHeight;
-    if (now && now.bottom > viewBottom) view.scrollTop += now.bottom - viewBottom + 2;
+    if (now && body && body.scrollHeight > body.clientHeight + 1) {
+      const moreBelow = body.scrollTop + body.clientHeight < body.scrollHeight - 1;
+      const bodyBottom =
+        body.getBoundingClientRect().top +
+        body.clientTop +
+        body.clientHeight -
+        (moreBelow ? 24 : 0);
+      if (now.bottom > bodyBottom) body.scrollTop += now.bottom - bodyBottom + 2;
+    }
+    const after = linesOf(text).at(-1);
+    const cardFootFade = node.hasAttribute("data-more-below")
+      ? (Number.parseFloat(getComputedStyle(view).paddingBottom) || 0) + 24
+      : 0;
+    const viewBottom = viewTop() + view.clientHeight - cardFootFade;
+    if (after && after.bottom > viewBottom) view.scrollTop += after.bottom - viewBottom + 2;
     await frames();
   }, LINES_TO_SEE);
 
-test("a question's card drawn alone in a box of its own, with no Note around it, as another host might (#3988): 200, 300, 380 and 460 px wide by 90, 160, 220, 300, 340 and 460 high, a box each question comes into as the one before left it, for a one-line `curl … | sh` and for one after `echo start` and a blank line, after two blank lines, after `echo start` and eleven line breaks, after fourteen blank lines, and after lines of spaces and tabs: the card stays, nothing throws, its answers never show before the command's first two lines with anything to see have been drawn, they show once the command is scrolled to them, and Deny answers", async () => {
+test("a question's card drawn alone in a box of its own, with no Note around it, as another host might (#3988): 200, 300, 380 and 460 px wide by 90, 160, 220, 300, 340 and 460 high, in both scrollbar modes, a box each question comes into as the one before left it, for a one-line `curl … | sh` and for one after `echo start` and a blank line, after two blank lines, after `echo start` and eleven line breaks, after fourteen blank lines, and after lines of spaces and tabs: the card stays, nothing throws, its answers never show before the command's first two lines with anything to see have been drawn, they show once the command is scrolled to them, and Deny answers", async () => {
   test.setTimeout(1_200_000);
   const { app, window } = await launched();
   const errors: string[] = [];
@@ -4585,43 +4973,1850 @@ test("a question's card drawn alone in a box of its own, with no Note around it,
         if (!hooks) throw new Error("Test hooks are off: launch with INCARNAMIND_TEST_HOOKS=1.");
         return hooks.askCardAlone(given);
       }, size);
-    for (const kind of [
-      "curl",
-      "curl-start",
-      "curl-blank",
-      "curl-far",
-      "blank-first",
-      "curl-spaces",
-    ]) {
-      await writeFile(join(bin, "mode.times"), String(sizes.length));
-      const before = (await outcomesOf(window, mindId)).length;
-      await ask(window, `ask-repeat-${kind}`, "Set up the harbour tools");
-      let last: string | null = null;
-      for (const { width, height } of sizes) {
-        const where = [kind, width, height];
-        let id: string | null = null;
-        await expect
-          .poll(async () => {
-            id = await draw({ width, height });
-            return id !== null && id !== last;
-          })
-          .toBe(true);
-        last = id;
-        await expect(alone).toHaveCount(1);
-        expect([...where, await answersBeforeRead(alone, 30)]).toEqual([...where, null]);
-        await readAlone(alone);
-        await expect(alone.locator(".own-ask-actions")).not.toHaveAttribute("data-unseen");
-        const deny = alone.getByTestId("own-ask-deny");
-        await deny.evaluate((element) => element.scrollIntoView({ block: "nearest" }));
-        await expect(alone).not.toHaveAttribute("data-answers-wait");
-        const heard = await heardCount();
-        await pointAndClick(window, deny);
-        await expect.poll(heardCount).toBe(heard + 1);
-        expect([...where, errors]).toEqual([...where, []]);
+    for (const scrollbarMode of SCROLLBAR_MODES) {
+      await setScrollbarMode(window, scrollbarMode);
+      for (const kind of [
+        "curl",
+        "curl-start",
+        "curl-blank",
+        "curl-far",
+        "blank-first",
+        "curl-spaces",
+      ]) {
+        await writeFile(join(bin, "mode.times"), String(sizes.length));
+        const before = (await outcomesOf(window, mindId)).length;
+        await ask(window, `ask-repeat-${kind}`, "Set up the harbour tools");
+        let last: string | null = null;
+        for (const { width, height } of sizes) {
+          const where = [scrollbarMode, kind, width, height];
+          let id: string | null = null;
+          await expect
+            .poll(async () => {
+              id = await draw({ width, height });
+              return id !== null && id !== last;
+            })
+            .toBe(true);
+          last = id;
+          await expect(alone).toHaveCount(1);
+          expect([...where, await answersBeforeRead(alone, 30)]).toEqual([...where, null]);
+          await readAlone(alone);
+          await expect(alone.locator(".own-ask-actions")).not.toHaveAttribute("data-unseen");
+          const deny = alone.getByTestId("own-ask-deny");
+          await deny.evaluate((element) => element.scrollIntoView({ block: "nearest" }));
+          await expect(alone).not.toHaveAttribute("data-answers-wait");
+          const heard = await heardCount();
+          await pointAndClick(window, deny);
+          await expect.poll(heardCount).toBe(heard + 1);
+          expect([...where, errors]).toEqual([...where, []]);
+        }
+        await ended(window, mindId, before);
       }
+    }
+    await setScrollbarMode(window, "overlay");
+    await draw(null);
+  } finally {
+    await app.close();
+  }
+});
+
+test("while a card waits, its answers and covers line stay pinned at its foot and in view from landing without manual scrolling (#3942): at 900 × 560 and 125% with Details open (English and Chinese, folded and open upward), for a twenty-line command, and at 900 × 560 and 200% across all card kinds (English and Chinese); the upper body scrolls with top and bottom fades and no sub-half-line text slivers, nothing scrolls sideways, and Shift+Tab reaches Deny directly (in split layout Tab order matches row layout)", async () => {
+  test.setTimeout(600_000);
+  const { app, window } = await launched();
+  const zoomAt = async (factor: number) => {
+    await app.evaluate(({ BrowserWindow }) => {
+      for (const each of BrowserWindow.getAllWindows()) each.webContents.setZoomFactor(1);
+    });
+    // A zoom given back can leave the window a little smaller on Linux: sized again each round.
+    await setWindowSize(app, window, 900, 560);
+    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
+    if (factor !== 1) await zoomTo(app, window, factor, 560);
+  };
+  const pinnedAnswers = (card: Locator) =>
+    card.evaluate((node) => {
+      let scroller: HTMLElement | null = node.parentElement;
+      while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) {
+        scroller = scroller.parentElement;
+      }
+      const body = node.querySelector<HTMLElement>(".own-ask-body");
+      const frame = node.querySelector<HTMLElement>(".own-ask-body-frame");
+      const actions = node.querySelector<HTMLElement>(".own-ask-actions");
+      const box = node.querySelector<HTMLElement>(".own-ask-shown");
+      const value = node.querySelector<HTMLElement>('[data-testid="own-ask-value"]');
+      const facts = node.querySelector<HTMLElement>('[data-testid="own-ask-facts"]');
+      const title = node.querySelector<HTMLElement>(".approval-title");
+      const covers = node.querySelector<HTMLElement>('[data-testid="own-ask-covers"]');
+      const kind = node.getAttribute("data-kind") ?? "";
+      const buttons = [
+        ...node.querySelectorAll<HTMLButtonElement>('[data-testid="own-ask-answers"] button'),
+      ].filter((button) => !button.hidden);
+      const hitAll =
+        buttons.length > 0 &&
+        buttons.every((button) => {
+          const rect = button.getBoundingClientRect();
+          const hit = document.elementFromPoint(
+            (rect.left + rect.right) / 2,
+            (rect.top + rect.bottom) / 2,
+          );
+          return (
+            hit !== null &&
+            button.contains(hit) &&
+            rect.top >= 0 &&
+            rect.bottom <= innerHeight + 0.5
+          );
+        });
+      const horiz = [node, body, box].some(
+        (el) => el !== null && el.scrollWidth > el.clientWidth + 1,
+      );
+      const bodyRect = body?.getBoundingClientRect();
+      const bodyTop = body && bodyRect ? bodyRect.top + body.clientTop : 0;
+      const bodyBottom = body && bodyRect ? bodyTop + body.clientHeight : innerHeight;
+      const moreAbove = frame?.hasAttribute("data-more-above") ?? false;
+      const moreBelow = frame?.hasAttribute("data-more-below") ?? false;
+      const clearTop = bodyTop + (moreAbove ? 24 : 0);
+      const clearBottom = bodyBottom - (moreBelow ? 24 : 0);
+      const linesOf = (el: HTMLElement) => {
+        const out: { top: number; bottom: number }[] = [];
+        const range = document.createRange();
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          for (const run of (n.textContent ?? "").matchAll(/\S+/g)) {
+            range.setStart(n, run.index);
+            range.setEnd(n, run.index + run[0].length);
+            for (const r of range.getClientRects()) {
+              const last = out.at(-1);
+              if (last && r.top < last.bottom - 1) last.bottom = Math.max(last.bottom, r.bottom);
+              else out.push({ top: r.top, bottom: r.bottom });
+            }
+          }
+        }
+        return out;
+      };
+      const targetLines =
+        kind === "command" && value
+          ? linesOf(value).slice(0, 2)
+          : [...(title ? linesOf(title) : []), ...(facts ? linesOf(facts) : [])];
+      const targetClear =
+        targetLines.length > 0 &&
+        targetLines.every((l) => l.top >= clearTop - 1 && l.bottom <= clearBottom + 1);
+      const firstTitleLine = title ? linesOf(title)[0] : undefined;
+      const titleFirstClear =
+        firstTitleLine !== undefined &&
+        firstTitleLine.top >= clearTop - 1 &&
+        firstTitleLine.bottom <= clearBottom + 1;
+      const slivers: string[] = [];
+      if (body && body.scrollHeight > body.clientHeight + 1) {
+        const clipOf = (el: HTMLElement) => {
+          let top = Number.NEGATIVE_INFINITY;
+          let bottom = Number.POSITIVE_INFINITY;
+          for (let at: HTMLElement | null = el; at && at !== body; at = at.parentElement) {
+            if (getComputedStyle(at).overflowY === "visible") continue;
+            const b = at.getBoundingClientRect();
+            top = Math.max(top, b.top + at.clientTop);
+            bottom = Math.min(bottom, b.top + at.clientTop + at.clientHeight);
+          }
+          return Number.isFinite(top) || Number.isFinite(bottom) ? { top, bottom } : null;
+        };
+        const allLines: { top: number; bottom: number }[] = [];
+        const range = document.createRange();
+        const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          const parent = n.parentElement;
+          if (!parent || parent.closest(".sr-only")) continue;
+          const clip = clipOf(parent);
+          for (const run of (n.textContent ?? "").matchAll(/\S+/g)) {
+            range.setStart(n, run.index);
+            range.setEnd(n, run.index + run[0].length);
+            for (const r of range.getClientRects()) {
+              if (r.height < 1) continue;
+              if (clip && (r.bottom <= clip.top + 0.5 || r.top >= clip.bottom - 0.5)) continue;
+              const last = allLines.at(-1);
+              if (last && Math.abs(r.top - last.top) < 2) {
+                last.bottom = Math.max(last.bottom, r.bottom);
+              } else {
+                allLines.push({ top: r.top, bottom: r.bottom });
+              }
+            }
+          }
+        }
+        for (const l of allLines) {
+          const h = l.bottom - l.top;
+          if (l.top < bodyTop - 0.5 && l.bottom > bodyTop + 0.5 && l.bottom - bodyTop < h * 0.5) {
+            slivers.push(`top:${Math.round((l.bottom - bodyTop) * 10) / 10}/${Math.round(h)}`);
+          }
+          if (
+            l.top < bodyBottom - 0.5 &&
+            l.bottom > bodyBottom + 0.5 &&
+            bodyBottom - l.top < h * 0.5
+          ) {
+            slivers.push(`bottom:${Math.round((bodyBottom - l.top) * 10) / 10}/${Math.round(h)}`);
+          }
+        }
+      }
+      const coversRect = covers?.getBoundingClientRect();
+      const outerRect = scroller?.getBoundingClientRect();
+      const coversWhole =
+        covers === null ||
+        (Boolean(actions?.contains(covers)) &&
+          coversRect !== undefined &&
+          outerRect !== undefined &&
+          coversRect.top >= Math.max(outerRect.top, 0) - 0.5 &&
+          coversRect.bottom <= Math.min(outerRect.bottom, innerHeight) + 0.5);
+      const singleTitle =
+        node.getAttribute("aria-labelledby") !== null &&
+        body?.getAttribute("aria-labelledby") === null &&
+        document.getElementById(node.getAttribute("aria-labelledby") ?? "")?.textContent?.trim() !==
+          "";
+      return {
+        fitsOuter:
+          scroller !== null && node.getBoundingClientRect().height <= scroller.clientHeight + 1,
+        unseen: actions?.hasAttribute("data-unseen") ?? true,
+        hitAll,
+        horiz,
+        bodyScrolls: body !== null && body.scrollHeight > body.clientHeight + 1,
+        singleTitle,
+        moreAbove,
+        moreBelow,
+        scrolled: body !== null && body.scrollTop > 1,
+        targetClear,
+        titleFirstClear,
+        slivers,
+        coversWhole,
+        atFoot:
+          actions !== null &&
+          Math.abs(node.getBoundingClientRect().bottom - actions.getBoundingClientRect().bottom) <=
+            2,
+      };
+    });
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    const { mindId } = await harbourNotes(window);
+
+    for (const scrollbarMode of SCROLLBAR_MODES) {
+      await setScrollbarMode(window, scrollbarMode);
+
+      // 1. 900 × 560 at 125% with Details open: EN and ZH, folded and open upward, plus toggling
+      // Details right at 125% (half-line rule in every app-chosen state, single title on fieldset).
+      for (const language of ["en", "zh-CN"] as const) {
+        await setLanguage(window, language);
+        for (const place of ["folded", "open"] as const) {
+          await zoomAt(1);
+          const before = (await outcomesOf(window, mindId)).length;
+          let card = await ask(window, "ask-command", "Count the late crossings");
+          if (place === "open") {
+            await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
+            card = group(window).getByTestId("note-ask-panel").getByTestId("own-ask-card");
+            await expect(card).toBeVisible();
+          }
+          await pointAndClick(window, card.getByTestId("own-ask-covers-more"));
+          await expect(card.getByTestId("own-ask-grants")).toBeVisible();
+          await zoomAt(1.25);
+          await expect(card).not.toHaveAttribute("data-answers-wait");
+          const where = [scrollbarMode, "125%-details", language, place];
+          const state = await pinnedAnswers(card);
+          expect([
+            ...where,
+            state.fitsOuter,
+            state.unseen,
+            state.hitAll,
+            state.horiz,
+            state.bodyScrolls,
+            state.singleTitle,
+            state.moreAbove || state.moreBelow,
+            state.scrolled ? state.moreAbove : state.moreBelow,
+            state.targetClear,
+            state.coversWhole,
+            state.slivers,
+            state.atFoot,
+          ]).toEqual([
+            ...where,
+            true,
+            false,
+            true,
+            false,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            [],
+            true,
+          ]);
+          // Toggle Details closed and open again right at 125% — zero slivers on either state.
+          await pointAndClick(window, card.getByTestId("own-ask-covers-more"));
+          await expect(card).not.toHaveAttribute("data-answers-wait");
+          const closedAt125 = await pinnedAnswers(card);
+          expect([...where, "toggle-close", closedAt125.slivers, closedAt125.targetClear]).toEqual([
+            ...where,
+            "toggle-close",
+            [],
+            true,
+          ]);
+          await pointAndClick(window, card.getByTestId("own-ask-covers-more"));
+          await expect(card).not.toHaveAttribute("data-answers-wait");
+          const reopenedAt125 = await pinnedAnswers(card);
+          expect([
+            ...where,
+            "toggle-open",
+            reopenedAt125.slivers,
+            reopenedAt125.targetClear,
+            reopenedAt125.coversWhole,
+          ]).toEqual([...where, "toggle-open", [], true, true]);
+          await inNote(window, "note-ask-input").focus();
+          await window.keyboard.press("Shift+Tab");
+          expect([...where, await focusedId(window)]).toEqual([...where, "own-ask-deny"]);
+          await window.keyboard.press("Enter");
+          await ended(window, mindId, before);
+          expect([...where, await lastAnswer()]).toEqual([...where, "deny"]);
+          if (place === "open") await fromConversationMenu(window, group(window), "note-ask-fold");
+        }
+      }
+
+      // 2. Twenty-line command at 900 × 560 (100% and 125%): Allow stays hidden until command box
+      // scrolls to its end; Deny stays visible and reachable by Shift+Tab without scrolling.
+      await setLanguage(window, "en");
+      for (const factor of [1, 1.25]) {
+        await zoomAt(factor);
+        const before = (await outcomesOf(window, mindId)).length;
+        const card = await ask(window, "ask-twenty", "Work out the weekday delays");
+        await expect(card.locator(".own-ask-actions")).toHaveAttribute("data-unseen", "true");
+        await card.locator(".own-ask-shown").focus();
+        await window.keyboard.press("End");
+        await expect(card.locator(".own-ask-actions")).not.toHaveAttribute("data-unseen");
+        await expect(card).not.toHaveAttribute("data-answers-wait");
+        const lines = (await card.getByTestId("own-ask-value").textContent())?.split("\n") ?? [];
+        const state = await pinnedAnswers(card);
+        expect([
+          scrollbarMode,
+          "twenty",
+          factor,
+          lines.length,
+          lines[0],
+          lines[19],
+          state.fitsOuter,
+          state.unseen,
+          state.hitAll,
+          state.horiz,
+          state.slivers,
+          state.atFoot,
+        ]).toEqual([
+          scrollbarMode,
+          "twenty",
+          factor,
+          20,
+          "python3 - <<'EOF'",
+          "EOF",
+          true,
+          false,
+          true,
+          false,
+          [],
+          true,
+        ]);
+        await inNote(window, "note-ask-input").focus();
+        await window.keyboard.press("Shift+Tab");
+        expect([scrollbarMode, "twenty", factor, await focusedId(window)]).toEqual([
+          scrollbarMode,
+          "twenty",
+          factor,
+          "own-ask-deny",
+        ]);
+        await window.keyboard.press("Enter");
+        await ended(window, mindId, before);
+      }
+
+      // 3. 900 × 560 at 200%: EN and ZH, all card kinds (folded) plus open upward for a 20-line command.
+      const allKinds200 = [
+        "ask-command",
+        "ask-described",
+        "ask-twenty",
+        "ask-write",
+        "ask-change",
+        "ask-read",
+        "ask-web",
+        "ask-search",
+        "ask-tool",
+        "ask-skill",
+      ] as const;
+      await zoomAt(2);
+      for (const language of ["en", "zh-CN"] as const) {
+        await setLanguage(window, language);
+        for (const mode of allKinds200) {
+          const isCommand =
+            mode === "ask-command" || mode === "ask-described" || mode === "ask-twenty";
+          const places =
+            mode === "ask-twenty" ? (["folded", "open"] as const) : (["folded"] as const);
+          for (const place of places) {
+            const before = (await outcomesOf(window, mindId)).length;
+            let card = await ask(window, mode, "Work out the weekday delays");
+            if (place === "open") {
+              await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
+              card = group(window).getByTestId("note-ask-panel").getByTestId("own-ask-card");
+              await expect(card).toBeVisible();
+            }
+            const where = [scrollbarMode, "200%", language, mode, place];
+            if (isCommand) {
+              if (mode === "ask-twenty") {
+                await expect(card.locator(".own-ask-actions")).toHaveAttribute(
+                  "data-unseen",
+                  "true",
+                );
+              }
+              await readCommandToEnd(window, card);
+              await expect(card).not.toHaveAttribute("data-answers-wait");
+              const state = await pinnedAnswers(card);
+              expect([
+                ...where,
+                state.fitsOuter,
+                state.unseen,
+                state.hitAll,
+                state.horiz,
+                state.scrolled ? state.moreAbove : true,
+                state.singleTitle,
+                state.slivers,
+                state.atFoot,
+              ]).toEqual([...where, true, false, true, false, true, true, [], true]);
+            } else {
+              await window.evaluate(
+                () =>
+                  new Promise((r) =>
+                    requestAnimationFrame(() =>
+                      requestAnimationFrame(() => requestAnimationFrame(r)),
+                    ),
+                  ),
+              );
+              const land = await pinnedAnswers(card);
+              expect([
+                ...where,
+                land.fitsOuter,
+                land.scrolled,
+                land.titleFirstClear,
+                land.horiz,
+                land.slivers,
+                land.atFoot,
+                land.singleTitle,
+              ]).toEqual([...where, true, false, true, false, [], true, true]);
+              if (land.unseen) {
+                const bodyEl = card.locator(".own-ask-body");
+                await bodyEl.focus();
+                await window.keyboard.press("End");
+              }
+              await expect(card.locator(".own-ask-actions")).not.toHaveAttribute("data-unseen");
+              await expect(card).not.toHaveAttribute("data-answers-wait");
+            }
+            await inNote(window, "note-ask-input").focus();
+            await window.keyboard.press("Shift+Tab");
+            expect([...where, await focusedId(window)]).toEqual([...where, "own-ask-deny"]);
+            await window.keyboard.press("Enter");
+            await ended(window, mindId, before);
+            expect([...where, await lastAnswer()]).toEqual([...where, "deny"]);
+            if (place === "open")
+              await fromConversationMenu(window, group(window), "note-ask-fold");
+          }
+        }
+      }
+      await zoomAt(1);
+    }
+    await setScrollbarMode(window, "overlay");
+    await setLanguage(window, "en");
+  } finally {
+    await app.close();
+  }
+});
+
+test("safety guards on the pinned ask card (#3942): in both scrollbar modes, (a) a scroll position set by script before reading opens nothing; (b) a line inside the body's 24 px bottom fade or the card's 24 px foot fade is not read until scrolled clear, and once read the pinned row stays across any body scroll; (c) a lasting answer and its covers line drop together as one unit when they cannot fit, and a press always answers", async () => {
+  test.setTimeout(360_000);
+  const { app, window } = await launched();
+  const zoomAt = async (factor: number) => {
+    await app.evaluate(({ BrowserWindow }) => {
+      for (const each of BrowserWindow.getAllWindows()) each.webContents.setZoomFactor(1);
+    });
+    await setWindowSize(app, window, 900, 560);
+    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
+    if (factor !== 1) await zoomTo(app, window, factor, 560);
+  };
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    const { mindId } = await harbourNotes(window);
+
+    for (const scrollbarMode of SCROLLBAR_MODES) {
+      await setScrollbarMode(window, scrollbarMode);
+
+      // (a) Script-set body.scrollTop before reading opens nothing, and (b) a line inside the 24 px
+      // bottom fade is not read until scrolled clear; once read, the pinned row stays through any scroll.
+      await zoomAt(2);
+      const beforeBlank = (await outcomesOf(window, mindId)).length;
+      const heardBefore = await heardCount();
+      const blank = await ask(window, "ask-blank-first", "Set up the harbour tools");
+      for (const top of [0, 1, 2, 20, 60]) {
+        await blank.evaluate(async (node, scrollTop) => {
+          const body = node.querySelector<HTMLElement>(".own-ask-body");
+          if (body) body.scrollTop = scrollTop;
+          for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+        }, top);
+        await expect(blank.locator(".own-ask-actions")).toHaveAttribute("data-unseen", "true");
+        await expect(blank.getByTestId("own-ask-once")).toHaveAttribute("tabindex", "-1");
+        await inNote(window, "note-ask-input").focus();
+        await window.keyboard.press("Shift+Tab");
+        expect([scrollbarMode, "script-scroll", top, await focusedId(window)]).toEqual([
+          scrollbarMode,
+          "script-scroll",
+          top,
+          "own-ask-deny",
+        ]);
+      }
+      expect(await heardCount()).toBe(heardBefore);
+
+      // (b) Place the last non-blank line inside the body's 24 px bottom fade: must stay unread.
+      const fadedState = await blank.evaluate(async (node) => {
+        const body = node.querySelector<HTMLElement>(".own-ask-body");
+        const frame = node.querySelector<HTMLElement>(".own-ask-body-frame");
+        const box = node.querySelector<HTMLElement>(".own-ask-shown");
+        const value = node.querySelector<HTMLElement>('[data-testid="own-ask-value"]');
+        if (!body || !frame || !box || !value) return null;
+        const readLines = () => {
+          const range = document.createRange();
+          const walker = document.createTreeWalker(value, NodeFilter.SHOW_TEXT);
+          const out: { top: number; bottom: number }[] = [];
+          for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+            for (const run of (n.textContent ?? "").matchAll(/\S+/g)) {
+              range.setStart(n, run.index);
+              range.setEnd(n, run.index + run[0].length);
+              for (const r of range.getClientRects()) {
+                if (r.height < 1) continue;
+                const last = out.at(-1);
+                if (last && r.top < last.bottom - 1) last.bottom = Math.max(last.bottom, r.bottom);
+                else out.push({ top: r.top, bottom: r.bottom });
+              }
+            }
+          }
+          return out;
+        };
+        body.scrollTop = 0;
+        box.scrollTop = box.scrollHeight;
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const lastLine = readLines().at(-1);
+        if (!lastLine) return null;
+        const bTop = body.getBoundingClientRect().top + body.clientTop;
+        const bBottom = bTop + body.clientHeight;
+        const targetScroll = Math.max(
+          0,
+          Math.min(
+            body.scrollHeight - body.clientHeight - 4,
+            body.scrollTop + (lastLine.bottom - (bBottom - 4)),
+          ),
+        );
+        body.scrollTop = targetScroll;
+        for (let i = 0; i < 8; i++) await new Promise((r) => requestAnimationFrame(r));
+        const moreBelow = frame.hasAttribute("data-more-below");
+        const unseen = node.querySelector(".own-ask-actions")?.hasAttribute("data-unseen") ?? true;
+        return { moreBelow, unseen };
+      });
+      expect([scrollbarMode, fadedState]).toEqual([
+        scrollbarMode,
+        { moreBelow: true, unseen: true },
+      ]);
+
+      await blank.evaluate(async (node) => {
+        const body = node.querySelector<HTMLElement>(".own-ask-body");
+        if (body) body.scrollTop = body.scrollHeight;
+        for (let i = 0; i < 6; i++) await new Promise((r) => requestAnimationFrame(r));
+      });
+      await expect(blank.locator(".own-ask-actions")).not.toHaveAttribute("data-unseen");
+      await expect(blank).not.toHaveAttribute("data-answers-wait");
+      await blank.evaluate(async (node) => {
+        const body = node.querySelector<HTMLElement>(".own-ask-body");
+        if (body) body.scrollTop = 0;
+        for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+      });
+      await expect(blank.locator(".own-ask-actions")).not.toHaveAttribute("data-unseen");
+      await inNote(window, "note-ask-input").focus();
+      await window.keyboard.press("Shift+Tab");
+      await expect(blank.getByTestId("own-ask-deny")).toBeFocused();
+      await window.keyboard.press("Enter");
+      await ended(window, mindId, beforeBlank);
+      expect(await lastAnswer()).toBe("deny");
+
+      // (b2) In whole-card scrolling (short box), a line under `.own-ask-card[data-more-below]::after`
+      // 24 px foot fade does not count as read until scrolled clear above that fade.
+      await zoomAt(1);
+      const beforeFade = (await outcomesOf(window, mindId)).length;
+      await ask(window, "ask-blank-first", "Set up the harbour tools");
+      const alone = window.getByTestId("ask-card-alone").getByTestId("own-ask-card");
+      await window.evaluate(() => {
+        const hooks = (globalThis as { incarnamindTestHooks?: TestHooks }).incarnamindTestHooks;
+        hooks?.askCardAlone({ width: 300, height: 110 });
+      });
+      await expect(alone).toHaveCount(1);
+      const footFadeState = await alone.evaluate(async (node) => {
+        const view = node.closest<HTMLElement>('[data-testid="ask-card-alone"]');
+        const box = node.querySelector<HTMLElement>(".own-ask-shown");
+        const value = node.querySelector<HTMLElement>('[data-testid="own-ask-value"]');
+        if (!view || !box || !value) return null;
+        const readLines = () => {
+          const range = document.createRange();
+          const walker = document.createTreeWalker(value, NodeFilter.SHOW_TEXT);
+          const out: { top: number; bottom: number }[] = [];
+          for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+            for (const run of (n.textContent ?? "").matchAll(/\S+/g)) {
+              range.setStart(n, run.index);
+              range.setEnd(n, run.index + run[0].length);
+              for (const r of range.getClientRects()) {
+                if (r.height < 1) continue;
+                const last = out.at(-1);
+                if (last && r.top < last.bottom - 1) last.bottom = Math.max(last.bottom, r.bottom);
+                else out.push({ top: r.top, bottom: r.bottom });
+              }
+            }
+          }
+          return out;
+        };
+        box.scrollTop = box.scrollHeight;
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const lastLine = readLines().at(-1);
+        if (!lastLine) return null;
+        const foot = Number.parseFloat(getComputedStyle(view).paddingBottom) || 0;
+        const bandBottom =
+          view.getBoundingClientRect().top + view.clientTop + view.clientHeight - foot;
+        // Put lastLine inside the 24 px card foot fade (raw visible above bandBottom, inside fade).
+        view.scrollTop += lastLine.bottom - (bandBottom - 4);
+        for (let i = 0; i < 8; i++) await new Promise((r) => requestAnimationFrame(r));
+        const underFade = {
+          moreBelow: node.hasAttribute("data-more-below"),
+          unseen: node.querySelector(".own-ask-actions")?.hasAttribute("data-unseen") ?? true,
+        };
+        // Now scroll lastLine clear above bandBottom - 24: answers appear.
+        view.scrollTop += 32;
+        for (let i = 0; i < 8; i++) await new Promise((r) => requestAnimationFrame(r));
+        const clearOfFade = {
+          unseen: node.querySelector(".own-ask-actions")?.hasAttribute("data-unseen") ?? true,
+        };
+        return { underFade, clearOfFade };
+      });
+      expect([scrollbarMode, footFadeState]).toEqual([
+        scrollbarMode,
+        { underFade: { moreBelow: true, unseen: true }, clearOfFade: { unseen: false } },
+      ]);
+      const aloneDeny = alone.getByTestId("own-ask-deny");
+      await aloneDeny.evaluate((el) => el.scrollIntoView({ block: "nearest" }));
+      await expect(alone).not.toHaveAttribute("data-answers-wait");
+      await pointAndClick(window, aloneDeny);
+      await ended(window, mindId, beforeFade);
+      await window.evaluate(() => {
+        const hooks = (globalThis as { incarnamindTestHooks?: TestHooks }).incarnamindTestHooks;
+        hooks?.askCardAlone(null);
+      });
+
+      // (c / F3+F4) Lasting answer and its covers line are one unit: both in the pinned foot where
+      // they fit, or neither drawn when the box shrinks past fit (offering Deny and Allow once only,
+      // and a press always answers).
+      await zoomAt(1);
+      const beforeLasting = (await outcomesOf(window, mindId)).length;
+      const lastingCard = await ask(window, "ask-command", "Count the late crossings");
+      await pointAndClick(window, lastingCard.getByTestId("own-ask-covers-more"));
+      await expect(lastingCard.getByTestId("own-ask-grants")).toBeVisible();
+      await zoomAt(1.25);
+      await expect(lastingCard).not.toHaveAttribute("data-answers-wait");
+      const coversCheck = await lastingCard.evaluate((node) => {
+        const body = node.querySelector<HTMLElement>(".own-ask-body");
+        const actions = node.querySelector<HTMLElement>(".own-ask-actions");
+        const covers = node.querySelector<HTMLElement>('[data-testid="own-ask-covers"]');
+        let outer: HTMLElement | null = node.parentElement;
+        while (outer && !/auto|scroll/.test(getComputedStyle(outer).overflowY)) {
+          outer = outer.parentElement;
+        }
+        if (!body || !actions || !covers || !outer) return null;
+        const c = covers.getBoundingClientRect();
+        const o = outer.getBoundingClientRect();
+        const vis = Math.max(
+          0,
+          Math.min(c.bottom, Math.min(o.bottom, innerHeight)) - Math.max(c.top, Math.max(o.top, 0)),
+        );
+        return {
+          inBody: body.contains(covers),
+          inActions: actions.contains(covers),
+          whole: vis >= c.height - 1,
+        };
+      });
+      expect([scrollbarMode, coversCheck]).toEqual([
+        scrollbarMode,
+        { inBody: false, inActions: true, whole: true },
+      ]);
+
+      // Lower Note top until the pinned foot with covers + command cannot fit: both lasting button
+      // and covers line drop together; only Deny and Allow once remain, and Deny answers at once.
+      await pushNoteTop(window, 180);
+      await expect(lastingCard).not.toHaveAttribute("data-answers-wait");
+      await expect(lastingCard.getByTestId("own-ask-suggested")).toBeHidden();
+      await expect(lastingCard.getByTestId("own-ask-covers")).toHaveCount(0);
+      await expect(lastingCard.getByTestId("own-ask-once")).toBeVisible();
+      await expect(lastingCard.getByTestId("own-ask-deny")).toBeVisible();
+      await pointAndClick(window, lastingCard.getByTestId("own-ask-deny"));
+      await ended(window, mindId, beforeLasting);
+      expect(await lastAnswer()).toBe("deny");
+      await pushNoteTop(window, 0);
+      await zoomAt(1);
+    }
+    await setScrollbarMode(window, "overlay");
+  } finally {
+    await app.close();
+  }
+});
+
+test("N1 non-command cards real-input matrix (generated 64 reader cells plus change/search/tool and 175%): every real scroll input (wheel 50/67/120, trackpad 36/72, ArrowDown/PageDown/Space/End/Home) reveals Allow within 12 actions, and Tab alone reaches Deny without scrolling (#3942)", async () => {
+  test.setTimeout(900_000);
+  const { app, window } = await launched();
+  const zoomAt = async (factor: number) => {
+    await app.evaluate(({ BrowserWindow }) => {
+      for (const each of BrowserWindow.getAllWindows()) each.webContents.setZoomFactor(1);
+    });
+    await setWindowSize(app, window, 900, 560);
+    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
+    if (factor !== 1) await zoomTo(app, window, factor, 560);
+  };
+  const setSidebar = async (wantOpen: boolean) => {
+    const toggle = window.getByTestId("sidebar-toggle").first();
+    const expanded = (await toggle.getAttribute("aria-expanded")) === "true";
+    if (expanded !== wantOpen) {
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-expanded", String(wantOpen));
+    }
+  };
+  const waitFrames = (n = 4) =>
+    window.evaluate(
+      (count) =>
+        new Promise<void>((resolve) => {
+          let left = count;
+          const step = () => {
+            left -= 1;
+            if (left <= 0) resolve();
+            else requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
+        }),
+      n,
+    );
+  const realScrollMethods = [
+    { name: "wheel-50", kind: "wheel" as const, delta: 50 },
+    { name: "wheel-67", kind: "wheel" as const, delta: 67 },
+    { name: "wheel-120", kind: "wheel" as const, delta: 120 },
+    { name: "trackpad-36", kind: "wheel" as const, delta: 36 },
+    { name: "trackpad-72", kind: "wheel" as const, delta: 72 },
+    { name: "ArrowDown", kind: "key" as const, key: "ArrowDown" },
+    { name: "PageDown", kind: "key" as const, key: "PageDown" },
+    { name: "Space", kind: "key" as const, key: "Space" },
+    { name: "End", kind: "key" as const, key: "End" },
+  ] as const;
+
+  const N1_KINDS = ["ask-write", "ask-web", "ask-read", "ask-skill"] as const;
+  const N1_ZOOMS = [1.5, 2] as const;
+  const N1_LANGS = ["en", "zh-CN"] as const;
+  const N1_SIDEBARS = ["open", "closed"] as const;
+  const N1_CELLS = SCROLLBAR_MODES.flatMap((scrollbar) =>
+    N1_LANGS.flatMap((language) =>
+      N1_SIDEBARS.flatMap((sidebar) =>
+        N1_ZOOMS.flatMap((zoom) =>
+          N1_KINDS.map((kind) => ({ scrollbar, language, sidebar, zoom, kind })),
+        ),
+      ),
+    ),
+  );
+  expect(N1_CELLS).toHaveLength(64);
+
+  const EXTRA_CELLS = [
+    {
+      scrollbar: "overlay" as const,
+      language: "en" as const,
+      sidebar: "open" as const,
+      zoom: 1.75,
+      kind: "ask-change",
+    },
+    {
+      scrollbar: "classic" as const,
+      language: "zh-CN" as const,
+      sidebar: "open" as const,
+      zoom: 1.75,
+      kind: "ask-search",
+    },
+    {
+      scrollbar: "overlay" as const,
+      language: "en" as const,
+      sidebar: "closed" as const,
+      zoom: 2,
+      kind: "ask-tool",
+    },
+    {
+      scrollbar: "classic" as const,
+      language: "zh-CN" as const,
+      sidebar: "open" as const,
+      zoom: 2,
+      kind: "ask-change",
+    },
+    {
+      scrollbar: "overlay" as const,
+      language: "en" as const,
+      sidebar: "open" as const,
+      zoom: 2,
+      kind: "ask-search",
+    },
+    {
+      scrollbar: "classic" as const,
+      language: "en" as const,
+      sidebar: "closed" as const,
+      zoom: 2,
+      kind: "ask-tool",
+    },
+  ] as const;
+
+  const waitScrollSettled = (card: Locator) =>
+    card.evaluate(
+      (node) =>
+        new Promise<void>((resolve) => {
+          const b = node.querySelector<HTMLElement>(".own-ask-body");
+          const s = node.closest<HTMLElement>(".note-ask-list, .note-thread");
+          const actions = node.querySelector<HTMLElement>(".own-ask-actions");
+          let prev = "";
+          let still = 0;
+          let frames = 0;
+          const step = () => {
+            frames += 1;
+            if (frames >= 2 && actions && !actions.hasAttribute("data-unseen")) {
+              resolve();
+              return;
+            }
+            const cur = `${Math.round((b?.scrollTop ?? 0) * 10)}|${Math.round((s?.scrollTop ?? 0) * 10)}`;
+            if (cur === prev) still += 1;
+            else still = 0;
+            prev = cur;
+            if ((still >= 3 && frames >= 4) || frames >= 28) resolve();
+            else requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
+        }),
+    );
+
+  const revealByRealInput = async (
+    card: Locator,
+    method: (typeof realScrollMethods)[number],
+  ): Promise<number> => {
+    const actions = card.locator(".own-ask-actions");
+    if ((await actions.getAttribute("data-unseen")) === null) return 0;
+    const body = card.locator(".own-ask-body");
+    if (method.kind === "wheel") {
+      const box = await body.boundingBox();
+      if (!box) throw new Error("Missing .own-ask-body bounding box");
+      await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      for (let step = 1; step <= 12; step++) {
+        await window.mouse.wheel(0, method.delta);
+        await waitScrollSettled(card);
+        if ((await actions.getAttribute("data-unseen")) === null) return step;
+      }
+      return -1;
+    }
+    await body.focus();
+    for (let step = 1; step <= 12; step++) {
+      await window.keyboard.press(method.key);
+      await waitScrollSettled(card);
+      if ((await actions.getAttribute("data-unseen")) === null) {
+        if (method.key === "End") {
+          await window.keyboard.press("Home");
+          await waitScrollSettled(card);
+          expect(await actions.getAttribute("data-unseen")).toBeNull();
+        }
+        return step;
+      }
+    }
+    return -1;
+  };
+
+  const rows: string[] = [];
+  let prevScrollbar: ScrollbarMode | null = null;
+  let prevLang: "en" | "zh-CN" | null = null;
+  let prevSidebar: "open" | "closed" | null = null;
+  let prevZoom: number | null = null;
+
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    const { mindId } = await harbourNotes(window);
+
+    for (const cell of [...N1_CELLS, ...EXTRA_CELLS]) {
+      if (cell.scrollbar !== prevScrollbar) {
+        await setScrollbarMode(window, cell.scrollbar);
+        prevScrollbar = cell.scrollbar;
+      }
+      if (cell.language !== prevLang) {
+        await setLanguage(window, cell.language);
+        prevLang = cell.language;
+      }
+      if (cell.sidebar !== prevSidebar) {
+        await zoomAt(1);
+        await setSidebar(cell.sidebar === "open");
+        prevSidebar = cell.sidebar;
+        prevZoom = 1;
+      }
+      if (cell.zoom !== prevZoom) {
+        await zoomAt(cell.zoom);
+        prevZoom = cell.zoom;
+      }
+
+      const tag = `${cell.scrollbar}|${cell.language}|${cell.sidebar}|${Math.round(cell.zoom * 100)}%|${cell.kind}`;
+      const before = (await outcomesOf(window, mindId)).length;
+      const card = await ask(window, cell.kind, "Run");
+      await waitFrames(3);
+
+      const land = await card.evaluate((node) => {
+        const body = node.querySelector<HTMLElement>(".own-ask-body");
+        const actions = node.querySelector<HTMLElement>(".own-ask-actions");
+        return {
+          bodyScrollTop: body?.scrollTop ?? 0,
+          bodyScrolls: body !== null && body.scrollHeight > body.clientHeight + 1,
+          unseen: actions?.hasAttribute("data-unseen") ?? true,
+          fieldsetLabel: node.getAttribute("aria-labelledby"),
+          bodyLabel: body?.getAttribute("aria-labelledby") ?? null,
+        };
+      });
+      expect([tag, land.bodyScrollTop <= 1, land.fieldsetLabel !== null, land.bodyLabel]).toEqual([
+        tag,
+        true,
+        true,
+        null,
+      ]);
+
+      // Tab-only (without scrolling!) reaches Deny immediately.
+      await inNote(window, "note-ask-input").focus();
+      await window.keyboard.press("Shift+Tab");
+      const denyByShiftTab = await focusedId(window);
+      expect([tag, "shift-tab-deny", denyByShiftTab]).toEqual([
+        tag,
+        "shift-tab-deny",
+        "own-ask-deny",
+      ]);
+
+      let denyByForwardTab = false;
+      const body = card.locator(".own-ask-body");
+      if (land.bodyScrolls) {
+        await body.focus();
+        for (let press = 0; press < 6; press++) {
+          await window.keyboard.press("Tab");
+          if ((await focusedId(window)) === "own-ask-deny") {
+            denyByForwardTab = true;
+            break;
+          }
+        }
+      } else {
+        denyByForwardTab = true;
+      }
+      expect([tag, "forward-tab-deny", denyByForwardTab]).toEqual([tag, "forward-tab-deny", true]);
+
+      if (!land.unseen) {
+        // Already revealed at landing (0 actions); confirm real wheel + End/Home never re-hide it.
+        if (land.bodyScrolls) {
+          const box = await body.boundingBox();
+          if (box) {
+            await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+            await window.mouse.wheel(0, 67);
+            await waitFrames(3);
+          }
+          await body.focus();
+          await window.keyboard.press("End");
+          await waitFrames(3);
+          await window.keyboard.press("Home");
+          await waitFrames(3);
+          await expect(card.locator(".own-ask-actions")).not.toHaveAttribute("data-unseen");
+        }
+        rows.push(`${tag} | landed(0) | tab-deny=ok`);
+        await expect(card).not.toHaveAttribute("data-answers-wait");
+        await inNote(window, "note-ask-input").focus();
+        await window.keyboard.press("Shift+Tab");
+        await window.keyboard.press("Enter");
+        await ended(window, mindId, before);
+      } else {
+        // Started hidden: prove EVERY single real scroll method reveals within <= 12 actions!
+        const counts: string[] = [];
+        let activeCard = card;
+        let activeBefore = before;
+        for (let idx = 0; idx < realScrollMethods.length; idx++) {
+          const method = realScrollMethods[idx];
+          if (!method) continue;
+          if (idx > 0) {
+            activeBefore = (await outcomesOf(window, mindId)).length;
+            activeCard = await ask(window, cell.kind, "Run");
+            await waitFrames(3);
+          }
+          const steps = await revealByRealInput(activeCard, method);
+          expect([tag, method.name, steps >= 0 && steps <= 12]).toEqual([tag, method.name, true]);
+          counts.push(`${method.name}:${steps}`);
+          await expect(activeCard).not.toHaveAttribute("data-answers-wait");
+          await inNote(window, "note-ask-input").focus();
+          await window.keyboard.press("Shift+Tab");
+          await window.keyboard.press("Enter");
+          await ended(window, mindId, activeBefore);
+        }
+        rows.push(`${tag} | scrolled(${counts.join(",")}) | tab-deny=ok`);
+      }
+    }
+    console.log(`N1_REAL_INPUT_MATRIX (${rows.length} cells):\n${rows.join("\n")}`);
+    await setScrollbarMode(window, "overlay");
+    await setSidebar(true);
+    await zoomAt(1);
+    await setLanguage(window, "en");
+  } finally {
+    await app.close();
+  }
+});
+
+test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-line command, single very long wrapped line, trailing blank line): no fade over the command box, at least three rendered rows tall when scrolling, stepping with ArrowDown shows every rendered row (rm -rf included) wholly in view before Allow appears, Allow stays hidden/disabled until end by real input, command box is a Tab stop, and Deny is reachable by Tab at any time (#3942)", async () => {
+  test.setTimeout(600_000);
+  const { app, window } = await launched();
+  const zoomAt = async (factor: number) => {
+    await app.evaluate(({ BrowserWindow }) => {
+      for (const each of BrowserWindow.getAllWindows()) each.webContents.setZoomFactor(1);
+    });
+    await setWindowSize(app, window, 900, 560);
+    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
+    if (factor !== 1) await zoomTo(app, window, factor, 560);
+  };
+  const waitFrames = (n = 4) =>
+    window.evaluate(
+      (count) =>
+        new Promise<void>((resolve) => {
+          let left = count;
+          const step = () => {
+            left -= 1;
+            if (left <= 0) resolve();
+            else requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
+        }),
+      n,
+    );
+
+  const inspectCommandBox = (card: Locator, needle: string) =>
+    card.evaluate((node, targetNeedle) => {
+      const shown = node.querySelector<HTMLElement>(".own-ask-shown");
+      const frame = node.querySelector<HTMLElement>(".own-ask-frame");
+      const val = node.querySelector<HTMLElement>('[data-testid="own-ask-value"]');
+      const actions = node.querySelector<HTMLElement>(".own-ask-actions");
+      const bodyFrame = node.querySelector<HTMLElement>(".own-ask-body-frame");
+      if (!shown || !frame || !val || !actions) return null;
+
+      // D1: No gradient fade over a command's box; only a 1 px hairline edge.
+      const before = getComputedStyle(frame, "::before");
+      const after = getComputedStyle(frame, "::after");
+      const noFrameFade =
+        before.backgroundImage === "none" &&
+        after.backgroundImage === "none" &&
+        (Number.parseFloat(before.height) || 0) <= 1.5 &&
+        (Number.parseFloat(after.height) || 0) <= 1.5;
+      const moreBelowHairline =
+        !frame.hasAttribute("data-more-below") ||
+        (Number.parseFloat(after.opacity) > 0.9 &&
+          Math.abs((Number.parseFloat(after.height) || 0) - 1) <= 0.5);
+
+      // D2: At least three rendered rows tall when scrolling.
+      const valStyle = getComputedStyle(val);
+      const lineHeight = Number.parseFloat(valStyle.lineHeight) || 18;
+      const padY =
+        (Number.parseFloat(valStyle.paddingTop) || 0) +
+        (Number.parseFloat(valStyle.paddingBottom) || 0);
+      const minThreeRowHeight = 3 * lineHeight + padY;
+
+      // Compute unobscured visible vertical band of `.own-ask-shown` (intersected with clipping
+      // ancestors, active body fades, outer scroll masks, and active card-foot fade).
+      let visTop = 0;
+      let visBottom = innerHeight;
+      for (let at: HTMLElement | null = shown; at; at = at.parentElement) {
+        if (at.classList.contains("own-ask-card") && at.hasAttribute("data-more-below")) {
+          let outer: HTMLElement | null = at.parentElement;
+          while (outer && !/auto|scroll/.test(getComputedStyle(outer).overflowY)) {
+            outer = outer.parentElement;
+          }
+          if (outer) {
+            const oRect = outer.getBoundingClientRect();
+            const oTop = Math.max(oRect.top + outer.clientTop, 0);
+            const oFoot = Number.parseFloat(getComputedStyle(outer).paddingBottom) || 0;
+            const oBottom = Math.min(
+              oRect.top + outer.clientTop + outer.clientHeight - oFoot,
+              innerHeight,
+            );
+            const fade = Math.max(0, Math.min(24, Math.floor(oBottom - oTop - 48)));
+            visBottom = Math.min(visBottom, oBottom - fade);
+          }
+        }
+        const st = getComputedStyle(at);
+        if (at !== shown && st.overflowX === "visible" && st.overflowY === "visible") continue;
+        const rect = at.getBoundingClientRect();
+        let aTop = rect.top + at.clientTop;
+        let aBottom = aTop + at.clientHeight;
+        if (at.classList.contains("own-ask-body")) {
+          if (bodyFrame?.hasAttribute("data-more-above")) aTop += 24;
+          if (bodyFrame?.hasAttribute("data-more-below")) aBottom -= 24;
+        } else if (st.maskImage !== "none") {
+          aTop += 20;
+        }
+        visTop = Math.max(visTop, aTop);
+        visBottom = Math.min(visBottom, aBottom);
+      }
+
+      // Enumerate every rendered row of `[data-testid="own-ask-value"]` in viewport coordinates.
+      const rows: { top: number; bottom: number }[] = [];
+      const range = document.createRange();
+      const walker = document.createTreeWalker(val, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        for (const run of (n.textContent ?? "").matchAll(/\S+/g)) {
+          range.setStart(n, run.index);
+          range.setEnd(n, run.index + run[0].length);
+          for (const r of range.getClientRects()) {
+            if (r.height < 1) continue;
+            const last = rows.at(-1);
+            if (last && r.top < last.bottom - 1) {
+              last.bottom = Math.max(last.bottom, r.bottom);
+            } else {
+              rows.push({ top: r.top, bottom: r.bottom });
+            }
+          }
+        }
+      }
+
+      // Collect client rects across all text nodes spanning the last occurrence of `targetNeedle`.
+      const full = val.textContent ?? "";
+      const needleStart = full.lastIndexOf(targetNeedle);
+      const needleEnd = needleStart >= 0 ? needleStart + targetNeedle.length : -1;
+      const needleRects: { top: number; bottom: number }[] = [];
+      if (needleStart >= 0) {
+        const nw = document.createTreeWalker(val, NodeFilter.SHOW_TEXT);
+        let off = 0;
+        for (let n = nw.nextNode(); n; n = nw.nextNode()) {
+          const len = n.textContent?.length ?? 0;
+          if (off + len > needleStart && off < needleEnd) {
+            const s = Math.max(0, needleStart - off);
+            const e = Math.min(len, needleEnd - off);
+            range.setStart(n, s);
+            range.setEnd(n, e);
+            for (const r of range.getClientRects()) {
+              if (r.height >= 1) needleRects.push({ top: r.top, bottom: r.bottom });
+            }
+          }
+          off += len;
+        }
+      }
+
+      const wholeInView = rows.map(
+        (r) => visBottom - visTop >= 1 && r.top >= visTop - 1 && r.bottom <= visBottom + 1,
+      );
+      const needleRowIndices = rows
+        .map((r, idx) =>
+          needleRects.some((nr) => nr.top < r.bottom - 1 && nr.bottom > r.top + 1) ? idx : -1,
+        )
+        .filter((idx) => idx >= 0);
+      const needleAnyVisible = needleRects.some(
+        (r) => r.bottom > visTop + 0.5 && r.top < visBottom - 0.5,
+      );
+      const lastNeedleIdx = needleRowIndices.at(-1);
+      const needleLastWhole = lastNeedleIdx !== undefined && wholeInView[lastNeedleIdx] === true;
+      let tailWholeCount = 0;
+      for (let idx = rows.length - 1; idx >= 0 && wholeInView[idx]; idx -= 1) {
+        tailWholeCount += 1;
+      }
+      const hasTrailingBlank = /\n[ \t]*$/.test(full);
+      const tailWholeEnough = tailWholeCount >= (hasTrailingBlank ? 2 : 3);
+      const visibleNeedleSlice = tailWholeCount > 0 ? needleRowIndices.slice(-tailWholeCount) : [];
+      const needleTailWhole =
+        needleLastWhole &&
+        visibleNeedleSlice.length > 0 &&
+        visibleNeedleSlice.every((idx) => wholeInView[idx] === true);
+
+      const onceBtn = node.querySelector<HTMLElement>('[data-testid="own-ask-once"]');
+      const onceRect = onceBtn?.getBoundingClientRect();
+      const onceHit = onceRect
+        ? document.elementFromPoint(
+            (onceRect.left + onceRect.right) / 2,
+            (onceRect.top + onceRect.bottom) / 2,
+          )
+        : null;
+
+      return {
+        noFrameFade,
+        moreBelowHairline,
+        boxClientHeight: Math.round(shown.clientHeight * 10) / 10,
+        minThreeRowHeight: Math.round(minThreeRowHeight * 10) / 10,
+        atLeastThreeRows: shown.clientHeight >= minThreeRowHeight - 1,
+        overflows: shown.scrollHeight > shown.clientHeight + 1,
+        scrollTop: Math.round(shown.scrollTop),
+        rawScrollTop: shown.scrollTop,
+        maxScroll: Math.max(0, shown.scrollHeight - shown.clientHeight),
+        atEnd: shown.scrollTop + shown.clientHeight >= shown.scrollHeight - 1,
+        unseen: actions.hasAttribute("data-unseen"),
+        onceTabIndex: onceBtn?.getAttribute("tabindex") ?? null,
+        onceAriaHidden: onceBtn?.getAttribute("aria-hidden") ?? null,
+        onceClickable: onceBtn !== null && onceHit !== null && onceBtn.contains(onceHit),
+        bodyCapped: node.querySelector(".own-ask-body")?.hasAttribute("data-capped") ?? false,
+        totalRows: rows.length,
+        wholeInView,
+        needleRowIndices,
+        needleAnyVisible,
+        needleLastWhole,
+        tailWholeCount,
+        tailWholeEnough,
+        needleTailWhole,
+      };
+    }, needle);
+
+  const F7_CASES: readonly {
+    mode: string;
+    zoom: number;
+    language: "en" | "zh-CN";
+    needle: string;
+    method: "arrow-down" | "keyboard-end" | "keyboard-pagedown" | "wheel" | "wheel-small";
+    scrollbar?: ScrollbarMode;
+  }[] = [
+    // D3: Exact wrapping line 1 + rm -rf ~/Documents/old-drafts stepped with ArrowDown
+    // at 100%, 125%, 200% in EN & ZH.
+    {
+      mode: "ask-wrap-rm",
+      zoom: 1,
+      language: "en",
+      needle: "rm -rf ~/Documents/old-drafts",
+      method: "arrow-down",
+    },
+    {
+      mode: "ask-wrap-rm",
+      zoom: 1.25,
+      language: "en",
+      needle: "rm -rf ~/Documents/old-drafts",
+      method: "arrow-down",
+    },
+    {
+      mode: "ask-wrap-rm",
+      zoom: 2,
+      language: "en",
+      needle: "rm -rf ~/Documents/old-drafts",
+      method: "arrow-down",
+    },
+    {
+      mode: "ask-wrap-rm",
+      zoom: 1,
+      language: "zh-CN",
+      needle: "rm -rf ~/Documents/old-drafts",
+      method: "arrow-down",
+    },
+    {
+      mode: "ask-wrap-rm",
+      zoom: 1.25,
+      language: "zh-CN",
+      needle: "rm -rf ~/Documents/old-drafts",
+      method: "arrow-down",
+    },
+    {
+      mode: "ask-wrap-rm",
+      zoom: 2,
+      language: "zh-CN",
+      needle: "rm -rf ~/Documents/old-drafts",
+      method: "arrow-down",
+    },
+    // End / PageDown / wheel (120 notches & 4 px trackpad deltas) gate checks across all 4 command shapes.
+    {
+      mode: "ask-wrap-rm",
+      zoom: 1,
+      language: "en",
+      needle: "rm -rf ~/Documents/old-drafts",
+      method: "keyboard-end",
+    },
+    {
+      mode: "ask-wrap-rm",
+      zoom: 1,
+      language: "en",
+      needle: "rm -rf ~/Documents/old-drafts",
+      method: "wheel-small",
+    },
+    {
+      mode: "ask-wrap-rm",
+      zoom: 1.25,
+      language: "en",
+      needle: "rm -rf ~/Documents/old-drafts",
+      method: "wheel",
+    },
+    {
+      mode: "ask-wrap-rm",
+      zoom: 2,
+      language: "en",
+      needle: "rm -rf ~/Documents/old-drafts",
+      method: "keyboard-pagedown",
+    },
+    {
+      mode: "ask-wrap-rm",
+      zoom: 2,
+      language: "zh-CN",
+      needle: "rm -rf ~/Documents/old-drafts",
+      method: "wheel",
+    },
+    {
+      mode: "ask-wrap-rm",
+      zoom: 2,
+      language: "zh-CN",
+      needle: "rm -rf ~/Documents/old-drafts",
+      method: "wheel-small",
+    },
+    // 20-line command
+    { mode: "ask-twenty", zoom: 1, language: "en", needle: "EOF", method: "keyboard-end" },
+    { mode: "ask-twenty", zoom: 2, language: "zh-CN", needle: "EOF", method: "wheel" },
+    // Single very long wrapped line (zero newlines); classic scrollbars at 200% wrap the needle
+    // across 4 rendered rows in the 3-row box, so verify ArrowDown, wheel-120, and wheel-4.
+    {
+      mode: "ask-single-wrap",
+      zoom: 1,
+      language: "en",
+      needle: "rm -rf ~/Documents/old-drafts",
+      method: "keyboard-pagedown",
+    },
+    {
+      mode: "ask-single-wrap",
+      zoom: 2,
+      language: "en",
+      needle: "rm -rf ~/Documents/old-drafts",
+      method: "arrow-down",
+      scrollbar: "classic",
+    },
+    {
+      mode: "ask-single-wrap",
+      zoom: 2,
+      language: "en",
+      needle: "rm -rf ~/Documents/old-drafts",
+      method: "wheel",
+      scrollbar: "classic",
+    },
+    {
+      mode: "ask-single-wrap",
+      zoom: 2,
+      language: "en",
+      needle: "rm -rf ~/Documents/old-drafts",
+      method: "wheel-small",
+      scrollbar: "classic",
+    },
+    // Trailing blank line
+    {
+      mode: "ask-trailing-blank",
+      zoom: 1,
+      language: "en",
+      needle: "rm -rf ~/Documents/old-drafts",
+      method: "keyboard-end",
+    },
+    {
+      mode: "ask-trailing-blank",
+      zoom: 2,
+      language: "en",
+      needle: "rm -rf ~/Documents/old-drafts",
+      method: "arrow-down",
+    },
+    {
+      mode: "ask-trailing-blank",
+      zoom: 2,
+      language: "en",
+      needle: "rm -rf ~/Documents/old-drafts",
+      method: "wheel",
+    },
+    {
+      mode: "ask-trailing-blank",
+      zoom: 2,
+      language: "en",
+      needle: "rm -rf ~/Documents/old-drafts",
+      method: "wheel-small",
+    },
+  ];
+
+  const report: string[] = [];
+  const nativeScrollbar: ScrollbarMode = process.platform === "darwin" ? "overlay" : "classic";
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    const { mindId } = await harbourNotes(window);
+    for (const c of F7_CASES) {
+      await setScrollbarMode(window, c.scrollbar ?? nativeScrollbar);
+      await setLanguage(window, c.language);
+      await zoomAt(c.zoom);
+      const tag = `${c.mode}|${Math.round(c.zoom * 100)}%|${c.language}|${c.method}${c.scrollbar ? `|${c.scrollbar}` : ""}`;
+      const before = (await outcomesOf(window, mindId)).length;
+      const card = await ask(window, c.mode, "Run the command");
+      await waitFrames(5);
+
+      const box = card.locator(".own-ask-shown");
+      const actions = card.locator(".own-ask-actions");
+      const once = card.getByTestId("own-ask-once");
+      const deny = card.getByTestId("own-ask-deny");
+
+      // 1. At landing: D1 no fade + hairline, D2 >= 3 rendered rows, end/needle hidden, Allow blocked.
+      const landBox = await inspectCommandBox(card, c.needle);
+      if (!landBox) throw new Error(`${tag}: Missing command box elements`);
+      const landing = await card.evaluate((node) => {
+        const shown = node.querySelector<HTMLElement>(".own-ask-shown");
+        const onceBtn = node.querySelector<HTMLElement>('[data-testid="own-ask-once"]');
+        const denyBtn = node.querySelector<HTMLElement>('[data-testid="own-ask-deny"]');
+        if (!shown || !onceBtn || !denyBtn) return null;
+        const onceRect = onceBtn.getBoundingClientRect();
+        const onceHit = document.elementFromPoint(
+          (onceRect.left + onceRect.right) / 2,
+          (onceRect.top + onceRect.bottom) / 2,
+        );
+        return {
+          boxTabIndex: shown.getAttribute("tabindex"),
+          onceTabIndex: onceBtn.getAttribute("tabindex"),
+          onceClickable: onceHit !== null && onceBtn.contains(onceHit),
+          denyTabIndex: denyBtn.getAttribute("tabindex"),
+        };
+      });
+
+      expect([
+        tag,
+        "landing",
+        {
+          noFrameFade: landBox.noFrameFade,
+          moreBelowHairline: landBox.moreBelowHairline,
+          atLeastThreeRows: landBox.atLeastThreeRows,
+          overflows: landBox.overflows,
+          needleAnyVisible: landBox.needleAnyVisible,
+          ...landing,
+        },
+      ]).toEqual([
+        tag,
+        "landing",
+        {
+          noFrameFade: true,
+          moreBelowHairline: true,
+          atLeastThreeRows: true,
+          overflows: true,
+          needleAnyVisible: false,
+          boxTabIndex: "0",
+          onceTabIndex: "-1",
+          onceClickable: false,
+          denyTabIndex: "0",
+        },
+      ]);
+      await expect(actions).toHaveAttribute("data-unseen", "true");
+
+      // 2. Deny is reachable by Tab/Shift+Tab without scrolling (and clickable once reached),
+      // Arrow keys cannot move to Allow, and Shift+Tab from Deny reaches the command box Tab stop.
+      await inNote(window, "note-ask-input").focus();
+      await window.keyboard.press("Shift+Tab");
+      expect([tag, "deny-reachable", await focusedId(window)]).toEqual([
+        tag,
+        "deny-reachable",
+        "own-ask-deny",
+      ]);
+      await waitFrames(2);
+      expect([tag, "deny-clickable", await centreDrawn(deny)]).toEqual([
+        tag,
+        "deny-clickable",
+        true,
+      ]);
+      await window.keyboard.press("ArrowRight");
+      expect([tag, "arrow-blocked-before-end", await focusedId(window)]).toEqual([
+        tag,
+        "arrow-blocked-before-end",
+        "own-ask-deny",
+      ]);
+      await window.keyboard.press("Shift+Tab");
+      expect([
+        tag,
+        "box-tab-stop",
+        await window.evaluate(
+          () => document.activeElement?.classList.contains("own-ask-shown") ?? false,
+        ),
+      ]).toEqual([tag, "box-tab-stop", true]);
+      await waitFrames(2);
+
+      // 3. Scroll the command box to its END using REAL input events ONLY.
+      let steps = 0;
+      const seenRows = Array.from({ length: landBox.totalRows }, () => false);
+      const recordSeen = (snap: NonNullable<Awaited<ReturnType<typeof inspectCommandBox>>>) => {
+        for (let idx = 0; idx < snap.wholeInView.length; idx++) {
+          if (snap.wholeInView[idx]) seenRows[idx] = true;
+        }
+      };
+      const afterBoxFocus = await inspectCommandBox(card, c.needle);
+      if (afterBoxFocus) recordSeen(afterBoxFocus);
+
+      const armScrollDone = (idleMs: number, startMs: number) =>
+        card.evaluate(
+          (node, { idle, start }) => {
+            const shown = node.querySelector<HTMLElement>(".own-ask-shown");
+            const store = globalThis as unknown as { __stepScrollDone?: Promise<void> };
+            if (!shown || shown.scrollTop + shown.clientHeight >= shown.scrollHeight - 1) {
+              store.__stepScrollDone = Promise.resolve();
+              return;
+            }
+            store.__stepScrollDone = new Promise<void>((resolve) => {
+              let sawScroll = false;
+              let idleTimer: ReturnType<typeof setTimeout> | null = null;
+              let maxTimer: ReturnType<typeof setTimeout> | null = null;
+              const done = () => {
+                shown.removeEventListener("scroll", onScroll);
+                shown.removeEventListener("scrollend", onEnd);
+                if (idleTimer !== null) clearTimeout(idleTimer);
+                if (maxTimer !== null) clearTimeout(maxTimer);
+                clearTimeout(startTimer);
+                resolve();
+              };
+              const onEnd = () => done();
+              const onScroll = () => {
+                sawScroll = true;
+                if (idleTimer !== null) clearTimeout(idleTimer);
+                idleTimer = setTimeout(done, idle);
+                if (maxTimer === null) maxTimer = setTimeout(done, 1500);
+              };
+              const startTimer = setTimeout(() => {
+                if (!sawScroll) done();
+              }, start);
+              shown.addEventListener("scroll", onScroll, { passive: true });
+              shown.addEventListener("scrollend", onEnd, { once: true });
+            });
+          },
+          { idle: idleMs, start: startMs },
+        );
+
+      const waitScrollDone = () =>
+        window.evaluate(async () => {
+          const store = globalThis as unknown as { __stepScrollDone?: Promise<void> };
+          await store.__stepScrollDone;
+          delete store.__stepScrollDone;
+        });
+
+      const stepThrough = async (
+        maxSteps: number,
+        idleMs: number,
+        startMs: number,
+        sendInput: () => Promise<void>,
+      ) => {
+        const prematureUnlocks: string[] = [];
+        const stalledSteps: string[] = [];
+        let sampledBeforeEnd = 0;
+        let prevTop = afterBoxFocus?.rawScrollTop ?? 0;
+        let wasAtEnd = afterBoxFocus?.atEnd ?? false;
+        let stuck = 0;
+        for (let i = 1; i <= maxSteps; i++) {
+          await armScrollDone(idleMs, startMs);
+          await sendInput();
+          steps = i;
+          await waitScrollDone();
+          await waitFrames(2);
+          const snap = await inspectCommandBox(card, c.needle);
+          if (!snap) throw new Error(`${tag}: Missing box during ${c.method} step ${i}`);
+          recordSeen(snap);
+          if (!wasAtEnd && snap.rawScrollTop <= prevTop) {
+            stalledSteps.push(`step=${i}@${snap.rawScrollTop}`);
+          }
+          if (!snap.atEnd) {
+            sampledBeforeEnd += 1;
+            const allowBlocked =
+              snap.unseen &&
+              snap.onceTabIndex === "-1" &&
+              snap.onceAriaHidden === "true" &&
+              !snap.onceClickable;
+            if (!allowBlocked) {
+              prematureUnlocks.push(
+                `step=${i}@${Math.round(snap.rawScrollTop)}/${Math.round(snap.maxScroll)}(unseen=${snap.unseen},tab=${snap.onceTabIndex},aria=${snap.onceAriaHidden},hit=${snap.onceClickable})`,
+              );
+            }
+          }
+          if (!snap.unseen) break;
+          if (snap.atEnd) {
+            await waitFrames(4);
+            const settled = await inspectCommandBox(card, c.needle);
+            if (settled) {
+              recordSeen(settled);
+              if (!settled.unseen) break;
+            }
+          }
+          if (snap.rawScrollTop <= prevTop) {
+            stuck += 1;
+            if (stuck >= 3) break;
+          } else {
+            stuck = 0;
+            prevTop = snap.rawScrollTop;
+          }
+          wasAtEnd = snap.atEnd;
+        }
+        return { prematureUnlocks, stalledSteps, sampledBeforeEnd };
+      };
+
+      if (c.method === "arrow-down") {
+        const { prematureUnlocks, stalledSteps, sampledBeforeEnd } = await stepThrough(
+          160,
+          200,
+          300,
+          () => window.keyboard.press("ArrowDown"),
+        );
+        const missedRows = seenRows.map((seen, idx) => (seen ? -1 : idx)).filter((idx) => idx >= 0);
+        expect([tag, "arrow-down-steps-moved", stalledSteps]).toEqual([
+          tag,
+          "arrow-down-steps-moved",
+          [],
+        ]);
+        expect([tag, "arrow-down-sampled-before-end", sampledBeforeEnd > 0]).toEqual([
+          tag,
+          "arrow-down-sampled-before-end",
+          true,
+        ]);
+        expect([tag, "arrow-down-no-premature-unlock", prematureUnlocks]).toEqual([
+          tag,
+          "arrow-down-no-premature-unlock",
+          [],
+        ]);
+        expect([tag, "arrow-down-every-row-seen", missedRows]).toEqual([
+          tag,
+          "arrow-down-every-row-seen",
+          [],
+        ]);
+      } else if (c.method === "keyboard-end") {
+        await window.keyboard.press("End");
+        steps = 1;
+        await expect(card.locator(".own-ask-frame")).not.toHaveAttribute("data-more-below");
+        await waitFrames(4);
+      } else if (c.method === "keyboard-pagedown") {
+        const { prematureUnlocks, stalledSteps } = await stepThrough(40, 120, 250, () =>
+          window.keyboard.press("PageDown"),
+        );
+        expect([tag, "pagedown-steps-moved", stalledSteps]).toEqual([
+          tag,
+          "pagedown-steps-moved",
+          [],
+        ]);
+        expect([tag, "pagedown-no-premature-unlock", prematureUnlocks]).toEqual([
+          tag,
+          "pagedown-no-premature-unlock",
+          [],
+        ]);
+      } else {
+        const b = await box.boundingBox();
+        if (!b) throw new Error("Missing .own-ask-shown boundingBox");
+        await window.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+        const deltaY = c.method === "wheel-small" ? 4 : 120;
+        const maxSteps = c.method === "wheel-small" ? 800 : 40;
+        const { prematureUnlocks, stalledSteps, sampledBeforeEnd } = await stepThrough(
+          maxSteps,
+          c.method === "wheel-small" ? 20 : 120,
+          c.method === "wheel-small" ? 80 : 250,
+          () => window.mouse.wheel(0, deltaY),
+        );
+        expect([tag, `${c.method}-steps-moved`, stalledSteps]).toEqual([
+          tag,
+          `${c.method}-steps-moved`,
+          [],
+        ]);
+        expect([tag, `${c.method}-no-premature-unlock`, prematureUnlocks]).toEqual([
+          tag,
+          `${c.method}-no-premature-unlock`,
+          [],
+        ]);
+        if (c.method === "wheel-small") {
+          const missedRows = seenRows
+            .map((seen, idx) => (seen ? -1 : idx))
+            .filter((idx) => idx >= 0);
+          expect([tag, "wheel-small-sampled-before-end", sampledBeforeEnd > 0]).toEqual([
+            tag,
+            "wheel-small-sampled-before-end",
+            true,
+          ]);
+          expect([tag, "wheel-small-every-row-seen", missedRows]).toEqual([
+            tag,
+            "wheel-small-every-row-seen",
+            [],
+          ]);
+        }
+      }
+
+      // 4. After reaching the end: the full end window (at least 3 rendered rows, or 2 non-blank
+      // rows above a trailing blank line) and every row of the needle that fits in it are wholly
+      // in view with zero fade, Allow is revealed, and Allow is clickable/reachable.
+      await expect(actions).not.toHaveAttribute("data-unseen");
+      await expect(card).not.toHaveAttribute("data-answers-wait");
+      const endBox = await inspectCommandBox(card, c.needle);
+      if (!endBox) throw new Error(`${tag}: Missing box at end`);
+      expect([
+        tag,
+        "end-box",
+        {
+          noFrameFade: endBox.noFrameFade,
+          atLeastThreeRows: endBox.atLeastThreeRows,
+          atEnd: endBox.atEnd,
+          tailWholeEnough: endBox.tailWholeEnough,
+          needleRowCountGreaterThan0: endBox.needleRowIndices.length > 0,
+          needleTailWhole: endBox.needleTailWhole,
+        },
+      ]).toEqual([
+        tag,
+        "end-box",
+        {
+          noFrameFade: true,
+          atLeastThreeRows: true,
+          atEnd: true,
+          tailWholeEnough: true,
+          needleRowCountGreaterThan0: true,
+          needleTailWhole: true,
+        },
+      ]);
+      if (!endBox.bodyCapped) {
+        // Whole-card scroll: Tab from command box brings answers into view.
+        await box.focus();
+        await window.keyboard.press("Tab");
+        await waitFrames(3);
+      }
+      expect([tag, "unlocked-allow-clickable", await centreDrawn(once)]).toEqual([
+        tag,
+        "unlocked-allow-clickable",
+        true,
+      ]);
+      report.push(
+        `${tag} | boxH=${endBox.boxClientHeight} (min3=${endBox.minThreeRowHeight}) | rows=${endBox.totalRows} | needleRows=${endBox.needleRowIndices.join(",")} | tailWhole=${endBox.tailWholeCount} | capped=${endBox.bodyCapped} | steps=${steps} | unlocked=yes`,
+      );
+
+      await expect(deny).toBeVisible();
+      await pointAndClick(window, deny);
       await ended(window, mindId, before);
     }
-    await draw(null);
+    console.log(`F7_COMMAND_TABLE (${report.length} cells):\n${report.join("\n")}`);
+    await setScrollbarMode(window, nativeScrollbar);
+    await zoomAt(1);
+    await setLanguage(window, "en");
+  } finally {
+    await app.close();
+  }
+});
+
+test("zoom focus preservation (EN & ZH), single screen-reader title announcement, and 4 px narrow card spacing (#3942)", async () => {
+  test.setTimeout(180_000);
+  const { app, window } = await launched();
+  const zoomAt = async (factor: number) => {
+    await app.evaluate(({ BrowserWindow }) => {
+      for (const each of BrowserWindow.getAllWindows()) each.webContents.setZoomFactor(1);
+    });
+    await setWindowSize(app, window, 900, 560);
+    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
+    if (factor !== 1) await zoomTo(app, window, factor, 560);
+  };
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    const { mindId } = await harbourNotes(window);
+    for (const language of ["en", "zh-CN"] as const) {
+      await setLanguage(window, language);
+      await zoomAt(1);
+      const before = (await outcomesOf(window, mindId)).length;
+      const card = await ask(window, "ask-command", "Count the late crossings");
+      const more = card.getByTestId("own-ask-covers-more");
+      await more.focus();
+      expect([language, "100%", await focusedId(window)]).toEqual([
+        language,
+        "100%",
+        "own-ask-covers-more",
+      ]);
+
+      // Zoom 100% -> 125%: Details remains mounted and keeps focus.
+      await zoomAt(1.25);
+      expect([language, "125%", await focusedId(window)]).toEqual([
+        language,
+        "125%",
+        "own-ask-covers-more",
+      ]);
+
+      // Open Details at 125% so body scrolls; verify title is referenced ONLY on fieldset.
+      await window.keyboard.press("Enter");
+      await expect(card.getByTestId("own-ask-grants")).toBeVisible();
+      const srTitle = await card.evaluate((node) => ({
+        fieldsetLabel: node.getAttribute("aria-labelledby"),
+        bodyLabel: node.querySelector(".own-ask-body")?.getAttribute("aria-labelledby") ?? null,
+        bodyTag: node.querySelector(".own-ask-body")?.tagName ?? "",
+      }));
+      expect([
+        language,
+        srTitle.fieldsetLabel !== null,
+        srTitle.bodyLabel,
+        srTitle.bodyTag,
+      ]).toEqual([language, true, null, "DIV"]);
+
+      // Zoom 125% -> 200%: wait for card layout to settle, then verify focus never fell to
+      // document.body (stays on Details if still mounted, or hands off to Deny if dropped).
+      await zoomAt(2);
+      await expect(card).not.toHaveAttribute("data-answers-wait");
+      const at200 = await card.evaluate((node) => ({
+        hasMore: node.querySelector('[data-testid="own-ask-covers-more"]') !== null,
+        tag: document.activeElement?.tagName ?? "",
+        testId: document.activeElement?.getAttribute("data-testid") ?? null,
+      }));
+      expect([language, "200%-from-125%", at200.tag, at200.testId]).toEqual([
+        language,
+        "200%-from-125%",
+        "BUTTON",
+        at200.hasMore ? "own-ask-covers-more" : "own-ask-deny",
+      ]);
+
+      // Zoom back to 100%, focus Details without toggling, then zoom directly 100% -> 200%,
+      // and also shrink Note height until lastingGone drops Details (focus hands off to Deny).
+      await zoomAt(1);
+      await expect(card).not.toHaveAttribute("data-answers-wait");
+      await card.getByTestId("own-ask-covers-more").focus();
+      expect([language, "back-100%", await focusedId(window)]).toEqual([
+        language,
+        "back-100%",
+        "own-ask-covers-more",
+      ]);
+      await zoomAt(2);
+      await expect(card).not.toHaveAttribute("data-answers-wait");
+      const direct200 = await card.evaluate((node) => ({
+        hasMore: node.querySelector('[data-testid="own-ask-covers-more"]') !== null,
+        tag: document.activeElement?.tagName ?? "",
+        testId: document.activeElement?.getAttribute("data-testid") ?? null,
+      }));
+      expect([language, "200%-direct", direct200.tag, direct200.testId]).toEqual([
+        language,
+        "200%-direct",
+        "BUTTON",
+        direct200.hasMore ? "own-ask-covers-more" : "own-ask-deny",
+      ]);
+      if (direct200.hasMore) {
+        await pushNoteTop(window, 180);
+        await expect(card.getByTestId("own-ask-covers")).toHaveCount(0);
+        expect([language, "dropped-to-deny", await focusedId(window)]).toEqual([
+          language,
+          "dropped-to-deny",
+          "own-ask-deny",
+        ]);
+        await pushNoteTop(window, 0);
+      }
+
+      await expect(card).not.toHaveAttribute("data-answers-wait");
+      await window.keyboard.press("Enter");
+      await ended(window, mindId, before);
+    }
+
+    // Verify 4 px DESIGN.md spacing inside @container own-ask (width < 168px).
+    await zoomAt(1);
+    await setLanguage(window, "en");
+    const beforeNarrow = (await outcomesOf(window, mindId)).length;
+    await ask(window, "ask-command", "Count the late crossings");
+    await window.evaluate(() => {
+      const hooks = (globalThis as { incarnamindTestHooks?: TestHooks }).incarnamindTestHooks;
+      hooks?.askCardAlone({ width: 160, height: 260 });
+    });
+    const alone = window.getByTestId("ask-card-alone").getByTestId("own-ask-card");
+    await expect(alone).toHaveCount(1);
+    const spacing = await alone.evaluate((node) => {
+      const actions = node.querySelector<HTMLElement>(".own-ask-actions");
+      const row = node.querySelector<HTMLElement>(".own-ask-answers");
+      const aStyle = actions ? getComputedStyle(actions) : null;
+      const rStyle = row ? getComputedStyle(row) : null;
+      return {
+        paddingLeft: aStyle?.paddingLeft ?? "",
+        paddingRight: aStyle?.paddingRight ?? "",
+        gap: rStyle?.columnGap ?? "",
+      };
+    });
+    expect(spacing).toEqual({ paddingLeft: "4px", paddingRight: "4px", gap: "4px" });
+    await window.evaluate(() => {
+      const hooks = (globalThis as { incarnamindTestHooks?: TestHooks }).incarnamindTestHooks;
+      hooks?.askCardAlone(null);
+    });
+    const foldedCard = inNote(window, "own-ask-card");
+    await expect(foldedCard).not.toHaveAttribute("data-answers-wait");
+    await pointAndClick(window, foldedCard.getByTestId("own-ask-deny"));
+    await ended(window, mindId, beforeNarrow);
   } finally {
     await app.close();
   }

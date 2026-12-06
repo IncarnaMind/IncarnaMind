@@ -7,7 +7,6 @@ import { connect } from "node:net";
 import { availableParallelism, homedir, tmpdir, totalmem } from "node:os";
 import { join, resolve } from "node:path";
 import { app, net, safeStorage, session, shell } from "electron";
-import { Agent, fetch as undiciFetch } from "undici";
 import {
   type AnalysisRuntime,
   type AudioCapture,
@@ -23,7 +22,6 @@ import {
   type Keychain,
   type Logger,
   type OllamaApp,
-  type ScreenCapture,
   type Transcriber,
   type UsageDataSender,
 } from "../core";
@@ -35,7 +33,7 @@ import type {
   SystemCalendar,
 } from "../core/adapters";
 import { runAnalysis } from "../core/analysis";
-import type { SandboxProblem } from "../core/api";
+import type { AgentToolName, SandboxProblem } from "../core/api";
 import { calendarStandIns, GOOGLE_CALENDAR, MICROSOFT_CALENDAR } from "../core/calendars/endpoints";
 import {
   createFakeSystemCalendar,
@@ -55,14 +53,16 @@ import type { FakeTranscriberOptions } from "../core/transcription/fake";
 import { SHOW_AGENT_CONNECTION } from "../shared/agentConnection";
 import type { AnalysisJob } from "../shared/analysis";
 import { PLOT_FONT } from "../shared/analysisWindow";
+import { processes as agentProcesses } from "./agentCommand";
 import { agentLauncher } from "./agentLauncher";
-import { appFolders, pathFolders } from "./agentPlaces";
+import { appFolders } from "./agentPlaces";
 import { createAgentSkillFiles } from "./agentSkillFiles";
 import { createElectronAnalysisRuntime } from "./analysis";
 import { buildIdentity } from "./buildIdentity";
 import { createCanvasFiles } from "./canvasFiles";
 import { createCitedPageCapture } from "./citedPageCapture";
 import { createClaudeCodeInstaller } from "./claudeCodeInstaller";
+import { cliSearchFolders } from "./cliPresence";
 import { appDataFolder, type OwnAiPlaces, ownAiFolders, realFolder } from "./conversationsFolder";
 import { createSentryCrashReporter } from "./crashReports";
 import { createHostDeckFiles } from "./deckFiles";
@@ -82,6 +82,7 @@ import { decodePictureToPng } from "./pictureDecode";
 import { createElectronPictures } from "./pictures";
 import { createElectronPrinter } from "./printPdf";
 import { createLoginShellProcesses } from "./processes";
+import { createRequestTraceStore } from "./requestTraceStore";
 import { createUtilityProcessCrossEncoder } from "./reranker";
 import { createCodeHost } from "./runCode/host";
 import { readPythonManifest, runtimePlatform } from "./runCode/manifest";
@@ -205,6 +206,12 @@ const testOwnCodex =
 /** Test-only launch flag: the same for the User's OpenCode (#3653), so no test starts the computer's own `opencode`. */
 const testOwnOpenCode =
   import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_OWN_OPENCODE : undefined;
+/** Test-only launch flag: the same for the User's Qwen Code (#4049). */
+const testOwnQwen =
+  import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_OWN_QWEN : undefined;
+/** Test-only launch flag: the same for the User's Kimi Code (#4049). */
+const testOwnKimi =
+  import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_OWN_KIMI : undefined;
 /** Test-only launch flag: the run's time bound, in ms, so a spec sees a run end at it without waiting 15 minutes. */
 const testOwnAiRunMs =
   import.meta.env.MODE === "test" ? Number(process.env.INCARNAMIND_TEST_OWN_AI_RUN_MS ?? 0) : 0;
@@ -238,6 +245,12 @@ const loginShellProcesses = createLoginShellProcesses({
   reportError: (error) =>
     console.warn("Couldn't read the login shell's environment; using the app's own.", error),
 });
+
+/** Re-reads the login-shell PATH when the app returns to the front so newly installed CLIs are picked up. */
+export function refreshLoginShellEnvironments(): void {
+  void loginShellProcesses.refreshEnvironment();
+  void agentProcesses.refreshEnvironment();
+}
 
 /**
  * In a packaged Linux app, sandbox-runtime's seccomp helper outside app.asar
@@ -508,6 +521,41 @@ function testReadingHold(): Pick<CoreAdapters, "readingHeldUntil"> {
   return { readingHeldUntil: promise };
 }
 
+type AgentCallHold = {
+  hold(tool: AgentToolName, summary?: string): void;
+  heldCount(): number;
+  release(): void;
+};
+
+/**
+ * Test-only (#4046): holds matching admitted MCP tool calls on the server before they run, until a
+ * smoke test releases them through `globalThis.incarnamindAgentCallHold`. Only a test build with
+ * test hooks honours it.
+ */
+function testAgentCallHold(): Pick<NonNullable<CoreAdapters["agents"]>, "beforeCall"> {
+  if (import.meta.env.MODE !== "test" || process.env.INCARNAMIND_TEST_HOOKS !== "1") return {};
+  let target: { tool: AgentToolName; summary?: string } | null = null;
+  const waiting: (() => void)[] = [];
+  const control: AgentCallHold = {
+    hold(tool, summary) {
+      target = summary === undefined ? { tool } : { tool, summary };
+    },
+    heldCount: () => waiting.length,
+    release() {
+      target = null;
+      for (const go of waiting.splice(0)) go();
+    },
+  };
+  (globalThis as { incarnamindAgentCallHold?: AgentCallHold }).incarnamindAgentCallHold = control;
+  return {
+    beforeCall: async (tool, summary) => {
+      if (!target || target.tool !== tool) return;
+      if (target.summary !== undefined && target.summary !== summary) return;
+      await new Promise<void>((go) => waiting.push(go));
+    },
+  };
+}
+
 /**
  * What `run_code` runs with (ADR-0025): the manifest of IncarnaMind's own Python this build was
  * made with, beside the app's other resources (in a test build, the one the test names), and
@@ -764,14 +812,27 @@ function webStandIn(): CoreAdapters["web"] {
 
 /** Test builds: a page saved by its address is fetched from the stand-in too, whatever its host. */
 function standInPageFetch(port: number): PageFetch {
-  const agent = new Agent({
-    connect: (_options, callback) => {
-      const socket = connect(port, "127.0.0.1");
-      socket.once("connect", () => callback(null, socket));
-      socket.once("error", (failure) => callback(failure, null));
-    },
-  });
-  return (address, init) => undiciFetch(address, { ...init, dispatcher: agent });
+  let pending: Promise<{
+    agent: import("undici").Agent;
+    undiciFetch: typeof import("undici").fetch;
+  }> | null = null;
+  const load = () => {
+    pending ??= import("undici").then(({ Agent, fetch: undiciFetch }) => ({
+      agent: new Agent({
+        connect: (_options, callback) => {
+          const socket = connect(port, "127.0.0.1");
+          socket.once("connect", () => callback(null, socket));
+          socket.once("error", (failure) => callback(failure, null));
+        },
+      }),
+      undiciFetch,
+    }));
+    return pending;
+  };
+  return async (address, init) => {
+    const { agent, undiciFetch } = await load();
+    return undiciFetch(address, { ...init, dispatcher: agent });
+  };
 }
 
 /**
@@ -977,12 +1038,11 @@ function audioCapture(log: Logger, windows: CaptureWindows): AudioCapture | unde
  * build shares only the test page INCARNAMIND_TEST_SHARED_WINDOW names, and
  * without one reads none, so no test ever captures a real window.
  */
-function screenCapture(log: Logger, windows: CaptureWindows): ScreenCapture | undefined {
-  if (import.meta.env.MODE === "test") {
-    const testPage = process.env.INCARNAMIND_TEST_SHARED_WINDOW;
-    return testPage ? createElectronScreenCapture({ windows, log, testPage }) : undefined;
-  }
-  return createElectronScreenCapture({ windows, log });
+function screenCapture(log: Logger, windows: CaptureWindows): Pick<CoreAdapters, "screenCapture"> {
+  if (import.meta.env.MODE !== "test")
+    return { screenCapture: createElectronScreenCapture({ windows, log }) };
+  const testPage = process.env.INCARNAMIND_TEST_SHARED_WINDOW;
+  return testPage ? { screenCapture: createElectronScreenCapture({ windows, log, testPage }) } : {};
 }
 
 /**
@@ -1093,14 +1153,22 @@ export async function createElectronAdapters(
     log,
     rendererUrl: process.env.ELECTRON_RENDERER_URL,
   });
-  const sharedScreen = screenCapture(log, captureWindows);
   const scriptedOllama =
     import.meta.env.MODE === "test" &&
     process.env.INCARNAMIND_FAKE_CHAT === "1" &&
     testOllamaApp === undefined
       ? { ...createOllamaModels(), running: async () => true }
       : undefined;
+  const cliFolders = async () =>
+    testAgentApplications ??
+    cliSearchFolders({
+      processEnv: process.env,
+      shellEnv: await loginShellProcesses.environment(),
+      platform: process.platform,
+      home: app.getPath("home"),
+    });
   return {
+    requestTraces: createRequestTraceStore(dataDir, log),
     ...(connectorDirectory !== undefined && { connectorDirectory }),
     ...(connectorRegistryUrl && { connectorRegistryUrl }),
     ...(chatGptStore && { chatGptStore }),
@@ -1142,7 +1210,7 @@ export async function createElectronAdapters(
     }),
     log,
     audioCapture: audioCapture(log, captureWindows),
-    ...(sharedScreen && { screenCapture: sharedScreen }),
+    ...screenCapture(log, captureWindows),
     calendarServices: calendarServices(),
     ...calendarAdapters(log),
     capturePage: createCitedPageCapture({ rendererUrl: process.env.ELECTRON_RENDERER_URL, log }),
@@ -1226,14 +1294,14 @@ export async function createElectronAdapters(
       openLink: openAgentLink,
       applications:
         testAgentApplications ?? appFolders(process.platform, app.getPath("home"), process.env),
-      commandFolders: async () =>
-        testAgentApplications ?? pathFolders(await loginShellProcesses.environment()),
+      commandFolders: cliFolders,
+      ...testAgentCallHold(),
     },
     embedder: createUtilityProcessEmbedder({ fake: fakeEmbedder }),
     summarizeWithMeetingAgent,
     ...(import.meta.env.MODE !== "test"
       ? {
-          ownAi: createOwnAiWhenPlaced(ownAiPlaces),
+          ownAi: createOwnAiWhenPlaced(ownAiPlaces, { extraSearchFolders: cliFolders }),
           claudeCodeInstaller: createClaudeCodeInstaller({
             home: homeFolder(),
             environment: () => loginShellProcesses.environment(),
@@ -1244,12 +1312,19 @@ export async function createElectronAdapters(
           }),
         }
       : {
-          ...((testOwnAi || testOwnCodex || testOwnOpenCode || testOwnAiInstalledMs > 0) && {
+          ...((testOwnAi ||
+            testOwnCodex ||
+            testOwnOpenCode ||
+            testOwnQwen ||
+            testOwnKimi ||
+            testOwnAiInstalledMs > 0) && {
             ownAi: (() => {
               const runner = createOwnAiWhenPlaced(ownAiPlaces, {
                 command: testOwnAi ?? null,
                 codexCommand: testOwnCodex ?? null,
                 opencodeCommand: testOwnOpenCode ?? null,
+                qwenCommand: testOwnQwen ?? null,
+                kimiCommand: testOwnKimi ?? null,
                 ...(testOwnAiStallMs > 0 && {
                   stallMs: testOwnAiStallMs,
                   codexStallMs: testOwnAiStallMs,

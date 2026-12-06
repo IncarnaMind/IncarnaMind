@@ -1,0 +1,22 @@
+import type { messages as english } from "../../en/error/startup";
+
+export const messages = {
+  "error.startup.body": "无法打开你的数据文件夹。\n\n{message}",
+  "error.startup.busy": "可能另一个副本仍在启动，请稍后再试。",
+  "error.startup.held": "另一个程序正在使用 IncarnaMind 的数据。数据不会丢失。",
+  "error.startup.installing": "正在安装更新。请等待安装完成，再重新打开 IncarnaMind。",
+  "error.startup.newer.body": "较新版本的 IncarnaMind 保存了这些数据。更新后即可打开，数据未改动。",
+  "error.startup.newer.download": "下载最新版本",
+  "error.startup.newer.quit": "退出",
+  "error.startup.newer.title": "更新 IncarnaMind 才能打开你的数据",
+  "error.startup.quitting": "另一个副本尚未退出。请等待它退出，再重新打开 IncarnaMind。",
+  "error.startup.relaunch": "重新启动",
+  "error.startup.stalled": "另一个副本正在退出。请重新打开 IncarnaMind，数据未改动。",
+  "error.startup.starting": "另一个副本尚未完成启动。请稍候，再重新打开 IncarnaMind。",
+  "error.startup.title": "IncarnaMind 无法启动",
+  "error.startup.update.body": "更新到 {new} 可能没有完成，当前版本（{old}）不会打开你的数据。",
+  "error.startup.update.title": "需要安装最新版本",
+  "error.startup.update.unknown": "更新可能没有完成，当前版本不会打开你的数据。",
+  "error.startup.update.withCurrent": "更新可能没有完成，当前版本（{old}）不会打开你的数据。",
+  "error.startup.update.withTarget": "更新到 {new} 可能没有完成，当前版本不会打开你的数据。",
+} satisfies Record<keyof typeof english, string>;

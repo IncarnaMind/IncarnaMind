@@ -15,7 +15,6 @@ import {
   type CallWatcher,
   type ChatModelFactory,
   type Core,
-  coreApiMethods,
   createCore,
   resolveLanguage,
   type Settings,
@@ -27,7 +26,7 @@ import type { Language } from "../core/language";
 import { defaultOllamaUrl } from "../core/providers/kinds";
 import { installedOllamaModels } from "../core/providers/ollama";
 import { APP_LINK_SCHEME, appLinkIn } from "../shared/appLinks";
-import { channelFor, EVENT_CHANNEL, FILES_CHANNELS, SERVED_CHANNEL } from "../shared/bridge";
+import { EVENT_CHANNEL, FILES_CHANNELS, SERVED_CHANNEL } from "../shared/bridge";
 import { translate } from "../shared/i18n";
 import { ANALYSIS_SCHEME_PRIVILEGES } from "./analysis";
 import { crashReloads, logAppEnd, unexpectedEnds } from "./appEnd";
@@ -45,6 +44,7 @@ import { serveBackground } from "./backgroundHost";
 import { createFakeCallWatcher, type FakeCalls } from "./calls/fakeWatcher";
 import { callWatcherPath } from "./calls/helper";
 import { createCallWatcher } from "./calls/watcher";
+import { serveCanvasAsks } from "./canvasAsks";
 import { allowCanvases, CANVAS_SCHEME_PRIVILEGES, serveCanvases } from "./canvases";
 import { DOCUMENT_SCHEME_PRIVILEGES, serveDocumentFiles } from "./documentProtocol";
 import { CHECK_ENGINES_SWITCH, engineCheckDataFolder, runEngineCheck } from "./engineCheck";
@@ -56,7 +56,7 @@ import {
   updateAccess,
   updateRecoveryId,
 } from "./instanceUpdate";
-import { handle } from "./ipc";
+import { handle, serveCoreMethods } from "./ipc";
 import { startLogging } from "./logging";
 import {
   createFileLoginItem,
@@ -69,10 +69,17 @@ import { isGuideWindow, servePermissionGuide } from "./meetings/guide";
 import { isPanelWindow, serveMeetingPanel } from "./meetings/panel";
 import { watchSummaryClosing } from "./meetings/summaryClosing";
 import { forgetMenuWindow, installAppMenu, setFocusedMenuWindow } from "./menu";
+import { serveNoteTurnStream } from "./noteTurnStream";
 import { createSystemNotifications } from "./notifications";
 import { createOpenNoteEditor } from "./openNoteEditor";
 import { whenPageLoaded } from "./pageLoaded";
-import { chooseExecutor, createElectronAdapters, homeFolder, systemBrowser } from "./platform";
+import {
+  chooseExecutor,
+  createElectronAdapters,
+  homeFolder,
+  refreshLoginShellEnvironments,
+  systemBrowser,
+} from "./platform";
 import { acquireInstance } from "./singleInstance";
 import {
   exitAfterFailedUpdate,
@@ -91,6 +98,7 @@ import {
 } from "./startupError";
 import { DatabaseHeldError, migrateOffThread } from "./storageStart";
 import { showMessageBox } from "./systemDialogs";
+import { applyNoFocusPolicy, isNoFocusTest } from "./testFocus";
 import { realHomeProblem } from "./testHome";
 import { reportFullScreen, titleBarOptions } from "./titleBar";
 import { guardQuit } from "./unsavedChanges";
@@ -257,10 +265,14 @@ const rendererUrl = process.env.ELECTRON_RENDERER_URL;
 /** Test-only launch flag: lets the smoke tests drive UI directly, e.g. open the Document viewer at a page. */
 const testHooks = process.env.INCARNAMIND_TEST_HOOKS === "1";
 
+/** Test-only launch flag: keeps local test windows from activating the app or taking focus. */
+const testNoFocus = isNoFocusTest();
+applyNoFocusPolicy(app, testNoFocus);
+
 // The smoke tests sample painted frames to check that nothing moves. Chromium stops painting a
 // window it takes for hidden or covered, which a busy CI runner's windows often are, so a check saw
 // no frames at all while the page was right.
-if (testHooks) {
+if (testHooks || testNoFocus) {
   app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
   app.commandLine.appendSwitch("disable-renderer-backgrounding");
   app.commandLine.appendSwitch("disable-background-timer-throttling");
@@ -430,6 +442,11 @@ function showFront(): BrowserWindow | null {
     return core ? reopenSavedWindows() : null;
   }
   if (front.isMinimized()) front.restore();
+  if (testNoFocus) {
+    front.showInactive();
+    rememberMru(front);
+    return front;
+  }
   front.show();
   front.focus();
   rememberMru(front);
@@ -504,14 +521,11 @@ function isFromOurRenderer(event: IpcMainInvokeEvent | IpcMainEvent): boolean {
  * and every core event pushed to every window on one event channel.
  */
 function exposeCore(core: Core): void {
-  for (const method of coreApiMethods) {
-    handle(channelFor(method), (event, ...args) => {
-      if (!isFromOurRenderer(event)) throw new Error("Refused a call from an unknown page.");
-      core.windowCalled(event.sender.id, method, args[0]);
-      return Reflect.apply(core[method], core, args) as Promise<unknown>;
-    });
-  }
+  serveCoreMethods(core, isFromOurRenderer);
+  const tellNoteTurn = serveNoteTurnStream(isFromOurRenderer);
+  core.on("agents.noteTurn", (turn) => tellNoteTurn(listeningWindows(), turn));
   core.onAnyEvent((name, payload) => {
+    if (name === "agents.noteTurn") return;
     // An outside agent asked to show a Citation (#351), or made something or opened a link (#3534):
     // route only to the window used last (or reopen the last layout window if none is open, #3937).
     if (name === "agents.citationShown" || name === "agents.opened") {
@@ -525,7 +539,7 @@ function exposeCore(core: Core): void {
         window.webContents.once("did-finish-load", () => {
           if (!window.isDestroyed()) window.webContents.send(EVENT_CHANNEL, name, payload);
         });
-        if (brings) {
+        if (brings && !testNoFocus) {
           window.once("ready-to-show", () => {
             if (!window.isDestroyed()) {
               window.focus();
@@ -623,6 +637,7 @@ function createWindow(options?: {
       maximized: place.maximized,
       focus: shouldFocus,
       stealAppFocus: options?.focus === true,
+      noFocus: testNoFocus,
       onFocused: () => {
         rememberMru(window);
         setFocusedMenuWindow(window);
@@ -760,7 +775,8 @@ async function showUpdateProblem(
 app.whenReady().then(async () => {
   if (!ownsDataFolder || engineCheckReport) return;
   if (instance.kind === "owner") instance.owner.starting();
-  showDevelopmentDockIcon();
+  applyNoFocusPolicy(app, testNoFocus);
+  if (!testNoFocus) showDevelopmentDockIcon();
   const createChatModel = await testChatModel();
   const taskKinds = await testTaskKinds();
   const { executor, problem: sandboxProblem } = await scriptSandbox;
@@ -819,7 +835,7 @@ app.whenReady().then(async () => {
     core = createCore({
       ...adapters,
       agents: { ...adapters.agents, openNoteEditor },
-      notifications: createSystemNotifications(appWindows, windowIdOf),
+      notifications: createSystemNotifications(appWindows, windowIdOf, { noFocus: testNoFocus }),
       ...callWatching(),
       loginItem: systemLoginItems
         ? createSystemLoginItem({
@@ -853,6 +869,7 @@ app.whenReady().then(async () => {
   started.resolve(core);
   exposeCore(core);
   await serveCanvases(core, { log: logger, trusted: isFromOurRenderer, ...testCanvasMemory() });
+  serveCanvasAsks(core, { log: logger, trusted: isFromOurRenderer });
   followAppearance(core, app.getPath("userData"), logger);
   const settleQuit = guardQuit(
     core,
@@ -884,6 +901,7 @@ app.whenReady().then(async () => {
     mac: process.platform === "darwin",
     log: logger,
     testHooks,
+    noFocus: testNoFocus,
   });
   let restartingForPermission = false;
   const restartForPermission = () => {
@@ -1015,7 +1033,18 @@ app.whenReady().then(async () => {
     );
   };
 
+  let appBlurred = false;
+  app.on("browser-window-blur", () => {
+    if (!BrowserWindow.getFocusedWindow()) appBlurred = true;
+  });
+  app.on("browser-window-focus", () => {
+    if (!appBlurred) return;
+    appBlurred = false;
+    refreshLoginShellEnvironments();
+  });
   app.on("activate", () => {
+    appBlurred = false;
+    refreshLoginShellEnvironments();
     if (!closingForUpdate && !startWaitsForQuit() && appWindows().length === 0) {
       reopenSavedWindows();
     }

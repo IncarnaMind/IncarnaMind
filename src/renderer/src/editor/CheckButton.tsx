@@ -1,13 +1,4 @@
-import {
-  type CSSProperties,
-  type RefObject,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
-import { create } from "zustand";
-import { useChecks } from "../checks";
+import { type CSSProperties, type RefObject, useLayoutEffect, useRef, useState } from "react";
 import {
   CheckLineIcon,
   CheckMarkIcon,
@@ -18,7 +9,6 @@ import {
 import { useT } from "../i18n";
 import type { NoteStateMark } from "../noteState";
 import type { CheckButtonView } from "./checkButtonState";
-import { useCardPlace } from "./checkPlace";
 
 /** The state's mark, as the margin draws the worst thing it found. */
 function StateMark({ mark }: { mark: NoteStateMark }) {
@@ -67,9 +57,8 @@ function useHeldWidth(room: RefObject<HTMLElement | null>, held: boolean): numbe
 /**
  * The Note's Check (#3794): the word Check and the sentences not checked yet, dark while they
  * wait, which checks in one press; while it runs, how far it has got, with Stop; then what the
- * check found, which opens the Checks card. The tab strip's row and the line above the Note's input
- * show the same one. In the strip it carries the room its running words and Stop will take, drawn
- * by nothing, for the row's fit to count before a run begins (#3765).
+ * check found, which opens the Checks card. Carries the room its running words and Stop will take,
+ * drawn by nothing, for the row's fit to count before a run begins (#3765).
  */
 export function CheckButton({
   view,
@@ -95,6 +84,7 @@ export function CheckButton({
       data-testid={place === "strip" ? "note-check-place" : "note-check-line"}
       data-place={place}
       data-running={view.kind === "checking" ? "" : undefined}
+      data-held={held === null ? undefined : ""}
       style={held === null ? undefined : ({ "--note-check-held": `${held}px` } as CSSProperties)}
     >
       <button
@@ -139,91 +129,5 @@ export function CheckButton({
         </span>
       )}
     </span>
-  );
-}
-
-/** What a tab's Check button is now, for the line above that tab's input. */
-interface ShownCheck {
-  view: CheckButtonView;
-  /** A run is on that the button's Stop stops. */
-  stoppable: boolean;
-}
-
-const useShownChecks = create<{ byPlace: Readonly<Record<string, ShownCheck>> }>(() => ({
-  byPlace: {},
-}));
-
-/** What each tab's Check button does, by its place: read at the press, so it draws nothing. */
-const pressesByPlace = new Map<
-  string,
-  { press(from: HTMLElement): void; stop: (() => void) | null }
->();
-
-/** Where the Checks card opens from, by place, when that is not the tab strip's button. */
-export const useCheckCardFrom = create<{ byPlace: Readonly<Record<string, HTMLElement>> }>(() => ({
-  byPlace: {},
-}));
-
-export function setCheckCardFrom(place: string, from: HTMLElement | null): void {
-  useCheckCardFrom.setState(({ byPlace }) => {
-    if ((byPlace[place] ?? null) === from) return { byPlace };
-    const next = { ...byPlace };
-    if (from) next[place] = from;
-    else delete next[place];
-    return { byPlace: next };
-  });
-}
-
-/** The tab strip's Check button, shown on the line above the input too (`CheckOnLine`). */
-export function useShareCheckButton(
-  place: string,
-  shown: ShownCheck | null,
-  press: (from: HTMLElement) => void,
-  stop: (() => void) | null,
-): void {
-  useLayoutEffect(() => {
-    pressesByPlace.set(place, { press, stop });
-  });
-  const key = shown === null ? "" : JSON.stringify(shown);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` stands for what is shown.
-  useLayoutEffect(() => {
-    useShownChecks.setState(({ byPlace }) => {
-      const next = { ...byPlace };
-      if (shown) next[place] = shown;
-      else delete next[place];
-      return { byPlace: next };
-    });
-  }, [place, key]);
-  useEffect(
-    () => () => {
-      pressesByPlace.delete(place);
-      useShownChecks.setState(({ byPlace }) => {
-        const { [place]: _gone, ...rest } = byPlace;
-        return { byPlace: rest };
-      });
-    },
-    [place],
-  );
-}
-
-/**
- * The same Check on the line that says what the User's AI just wrote, beside Undo (#3794): the User
- * is looking there. It shows while sentences wait, through the run, and with what the run found
- * until the User types.
- */
-export function CheckOnLine({ mindId }: { mindId: string }) {
-  const place = useCardPlace(mindId);
-  const shown = useShownChecks((state) => state.byPlace[place]);
-  const open = useChecks((state) => state.cardOpen[place] === true);
-  const fromHere = useCheckCardFrom((state) => state.byPlace[place] !== undefined);
-  if (!shown || (shown.view.kind !== "check" && !shown.view.fresh)) return null;
-  return (
-    <CheckButton
-      view={shown.view}
-      open={open && fromHere}
-      place="line"
-      onPress={(from) => pressesByPlace.get(place)?.press(from)}
-      onStop={shown.stoppable ? () => pressesByPlace.get(place)?.stop?.() : null}
-    />
   );
 }

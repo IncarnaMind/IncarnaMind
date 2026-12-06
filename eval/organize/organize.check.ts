@@ -56,6 +56,9 @@ async function codeFingerprint(): Promise<string> {
   for (const directory of ["src/core/library", "src/core/documents", "src/core/documents/formats"])
     for (const name of await readdir(join(root, directory)))
       if (name.endsWith(".ts")) files.push(`${directory}/${name}`);
+  for (const directory of ["src/shared/i18n/en", "src/shared/i18n/zh-CN"])
+    for (const name of await readdir(join(root, directory), { recursive: true }))
+      if (name.endsWith(".ts")) files.push(`${directory}/${name}`);
   const contents = await Promise.all(files.sort().map((file) => readFile(join(root, file))));
   return hash(Buffer.concat(contents));
 }

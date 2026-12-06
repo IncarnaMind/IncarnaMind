@@ -5,6 +5,7 @@ import { runShortcut } from "../commands/keymap";
 import type { ObjectRef } from "../objects";
 import { openPictureFromEditor } from "../pictureViewer";
 import { findBlock } from "./blockCommands";
+import { handlePictureResizeKey, isResizablePicture } from "./pictureResize";
 
 const openNotes = new Set<Editor>();
 
@@ -68,6 +69,14 @@ export const NoteKeymap = Extension.create({
                 openPictureFromEditor(this.editor, selection.from);
                 return true;
               }
+            }
+            const { selection } = view.state;
+            if (
+              selection instanceof NodeSelection &&
+              isResizablePicture(selection.node) &&
+              handlePictureResizeKey(this.editor, event)
+            ) {
+              return true;
             }
             return runShortcut(
               event,

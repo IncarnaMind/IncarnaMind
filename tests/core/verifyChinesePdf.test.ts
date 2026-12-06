@@ -9,7 +9,7 @@ import { verificationOf } from "../../src/shared/verification";
 import { sortReply } from "../helpers/claimSentences";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
-import { connectToMind } from "../helpers/mindClient";
+import { checkFile } from "../helpers/fileChecks";
 import { readMind } from "../helpers/minds";
 import { scriptedModel, scriptedModels } from "../helpers/models";
 import { buildPdf, type PdfPage } from "../helpers/pdf";
@@ -66,20 +66,15 @@ describe("A Chinese PDF's headings with no full stop", { timeout: 30_000 }, () =
       await addAndProcess(core, [await writeSourceFile(sources, "台账.md", "加装电梯台账。")]);
       const path = await writeSourceFile(sources, "电梯报告.pdf", buildPdf([page]));
 
-      const result = await core.verifyDocument({ path });
-      if (!result.ok) throw new Error(`The report wasn't verified: ${result.reason}`);
-      const { pages } = await core.readDocumentText(result.documentId);
+      const [document] = await addAndProcess(core, [path]);
+      if (!document) throw new Error("The report wasn't added.");
+      const { pages } = await core.readDocumentText(document.id);
       expect(pages.map((each) => each.text)).toEqual([PARAGRAPHS.join("\n")]);
 
-      const client = await connectToMind(core, result.mind.id);
-      await client.settled();
+      const { client } = await checkFile(core, document.id);
+      if (!client) throw new Error("The report's check wasn't made.");
       const blocks: JSONContent[] = readMind(client).toJSON().content ?? [];
       expect(blocks.map((block) => block.content?.[0]?.text)).toEqual(PARAGRAPHS);
-
-      expect(
-        await core.findClaims({ requestId: crypto.randomUUID(), mindId: result.mind.id }),
-      ).toEqual({ kind: "found", claims: 3 });
-      await client.settled();
       expect(verificationOf(client.doc)?.claims?.map((claim) => claim.text)).toEqual([
         FIRST,
         SECOND,

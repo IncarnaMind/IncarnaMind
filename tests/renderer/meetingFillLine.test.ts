@@ -10,10 +10,12 @@ import { type MessageKey, type MessageParams, translate } from "../../src/shared
 const actions = vi.hoisted(() => {
   const language: { current: Language } = { current: "en" };
   const place: { current: { tabId: string; groupId: string } | null } = { current: null };
+  const noAi = { current: false };
   const listeners = new Map<string, (payload: unknown) => void>();
   return {
     language,
     place,
+    noAi,
     problems: {} as Record<string, string>,
     fillNotes: vi.fn(),
     stopNotes: vi.fn(),
@@ -104,6 +106,9 @@ vi.mock("../../src/renderer/src/modelNames", () => ({
     name: modelId === "claude-haiku-5-5" ? "Claude Haiku 5.5" : modelId,
     id: modelId,
   }),
+}));
+vi.mock("../../src/renderer/src/ownAiPanel", () => ({
+  useNoAiForNote: () => actions.noAi.current,
 }));
 
 let root: Root | null = null;
@@ -1097,6 +1102,26 @@ describe.each(["en", "zh-CN"] as const)("existing fill behavior in %s", (languag
       expect(actions.fillNotes.mock.calls).toEqual([[meeting.id]]);
     },
   );
+
+  test("no-model offers Connect your AI without Retry until an AI is set up", async () => {
+    actions.noAi.current = true;
+    try {
+      const meeting = meetingOf(
+        fillOf({ state: "off", problem: { kind: "no-model", message: "" } }),
+      );
+      const line = await show(meeting);
+      expect(line?.textContent).toBe(
+        language === "en"
+          ? "The note wasn’t filled in: connect your AI first · Connect your AI"
+          : "未能补全笔记：请先连接你的 AI · 连接你的 AI",
+      );
+      expect(container.querySelector('[data-testid="meeting-fill-again"]')).toBeNull();
+      await click("meeting-fill-connect");
+      expect(actions.openSettings).toHaveBeenCalledWith("ai");
+    } finally {
+      actions.noAi.current = false;
+    }
+  });
 
   test("Memo text stays unchanged even with counts and a problem on a filled memo", async () => {
     const meeting = meetingOf(

@@ -1,0 +1,4 @@
+export const messages = {
+  "claim.group.otherwise": "Says otherwise",
+  "claim.group.so": "Says so",
+} as const satisfies Record<string, string>;

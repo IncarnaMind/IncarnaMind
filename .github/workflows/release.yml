@@ -27,6 +27,10 @@ jobs:
   # tagged commit, and nothing is built from a red one.
   checks:
     uses: ./.github/workflows/ci.yml
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
 
   draft:
     name: Create the draft release

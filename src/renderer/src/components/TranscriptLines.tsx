@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { Meeting } from "../../../core/api";
 import type { MessageKey } from "../../../shared/i18n";
 import { useLanguage, useT } from "../i18n";
@@ -20,6 +21,7 @@ export function TranscriptLines({
   className = "meeting-line",
   over = false,
   problemsOnly = false,
+  fallback = null,
 }: {
   meeting: Meeting;
   className?: string;
@@ -27,6 +29,7 @@ export function TranscriptLines({
   over?: boolean;
   /** Above a stopped call's notes, which stay bare (#2527): what went wrong, and nothing else. */
   problemsOnly?: boolean;
+  fallback?: ReactNode;
 }) {
   const t = useT();
   const language = useLanguage();
@@ -38,7 +41,7 @@ export function TranscriptLines({
     () => void useMeetings.getState().retryTranscript(meeting.id),
     "meeting-transcript",
   );
-  if (!transcript) return null;
+  if (!transcript) return fallback;
   const { problem, model, state } = transcript;
   const retry = (key: MessageKey): ProblemAction => ({
     label: t(key),
@@ -127,7 +130,7 @@ export function TranscriptLines({
   } else if (state === "empty") {
     line = { text: t("meetings.transcript.empty"), role: "status" };
   }
-  if (!line) return null;
+  if (!line) return fallback;
   const hangs =
     over && !problem && (state === "preparing" || state === "behind" || state === "finishing");
   return (

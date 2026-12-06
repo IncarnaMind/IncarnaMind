@@ -6,7 +6,7 @@
  * stops and the sheet says it was cut short. Ported from the office-formats spike.
  */
 import type { TextUnit } from "../../../shared/units";
-import { decodeText } from "../decode";
+import { decodeDocumentText, readText } from "../decode";
 import { ExtractionError } from "./errors";
 import { type Cell, gridUnits, MAX_CELLS, MAX_ROWS, type Workbook } from "./grid";
 
@@ -66,17 +66,34 @@ export interface CsvResult {
   units: TextUnit[];
   /** The one sheet, as a workbook for the grid. */
   workbook: Workbook;
+  /** Some of its characters may not have been read right (#4032). */
+  unsure: boolean;
+  /** True when `unsure` and the decoded text holds the replacement character (U+FFFD). */
+  damaged: boolean;
+  /** The encoding label used to decode the CSV bytes (#4032). */
+  encoding: string;
 }
 
-/** `limits`: how much is read, the index's by default; `run_code` reads more (ADR-0025). */
+/**
+ * `limits`: how much is read, the index's by default; `run_code` reads more (ADR-0025).
+ * `textEncoding`: when given from a stored Document, decodes with that recorded reading (`null`
+ * means read before `text_encoding`, decode as before) so the viewer matches Passages (#4032).
+ */
 export function extractCsv(
   bytes: Uint8Array,
   limits = { rows: MAX_ROWS, cells: MAX_CELLS },
+  textEncoding?: string | null,
+  documentId?: string,
 ): CsvResult {
-  const text = decodeText(bytes);
-  if (text === null)
-    throw new ExtractionError("unreadable", "The file holds binary data, not text.");
-  const { rows, truncated } = parseCsv(text.replace(/^\uFEFF/, ""), limits.rows, limits.cells);
+  const read =
+    textEncoding === undefined
+      ? readText(bytes)
+      : (() => {
+          const text = decodeDocumentText(bytes, textEncoding, documentId);
+          return text === null ? null : { text, unsure: false, encoding: textEncoding ?? "utf-8" };
+        })();
+  if (read === null) throw new ExtractionError("binary", "The file holds binary data, not text.");
+  const { rows, truncated } = parseCsv(read.text.replace(/^\uFEFF/, ""), limits.rows, limits.cells);
   const cells: Cell[] = [];
   let columnCount = 0;
   rows.forEach((values, index) => {
@@ -105,5 +122,8 @@ export function extractCsv(
       sheetsNotRead: [],
       unreadable: [],
     },
+    unsure: read.unsure,
+    damaged: read.unsure && read.text.includes("\ufffd"),
+    encoding: read.encoding,
   };
 }

@@ -19,9 +19,12 @@ import * as Y from "yjs";
 import { type Core, DATABASE_FILE } from "../../src/core";
 import type { OwnAiAsk, OwnAiRunner, OwnAiStatus, Pictures } from "../../src/core/adapters";
 import { agentSocketPath } from "../../src/core/agents";
+import { MAX_CHANGE_CHARS } from "../../src/core/agents/access";
+import { countLines, OPENCODE_TOOL_OUTPUT } from "../../src/core/agents/resultBound";
 import { estimateTokens } from "../../src/core/answers/context";
 import {
   type AgentLaunch,
+  type AgentToolName,
   ANALYSIS_TABLE_ATTRIBUTE,
   ANALYSIS_TABLE_NODE,
   type ConsentRequest,
@@ -41,6 +44,7 @@ import {
 } from "../../src/core/api";
 import { openDatabase } from "../../src/core/storage";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
+import { createCodexDeliveryTracker } from "../../src/main/codexDelivery";
 import { sendsAgain } from "../../src/renderer/src/components/noteAsk/sendsAgain";
 import { sentenceReasonText } from "../../src/renderer/src/cost";
 import { writeAccepted } from "../../src/renderer/src/editor/arrivedChanges";
@@ -93,7 +97,7 @@ const TIMETABLE = "On Tuesday the ferry runs at 07:10 and 18:40.";
 /** What the tests call of the command line's connection, on either protocol. */
 interface Agent {
   callTool(params: { name: string; arguments: Record<string, unknown> }): Promise<unknown>;
-  listTools(): Promise<{ tools: { name: string; outputSchema?: unknown }[] }>;
+  listTools(): Promise<{ tools: { name: string; description?: string; outputSchema?: unknown }[] }>;
 }
 type RunRequest = Parameters<OwnAiRunner["run"]>[0];
 type RunEnd = Awaited<ReturnType<OwnAiRunner["run"]>>;
@@ -140,7 +144,9 @@ async function rewrite(agent: Agent, mindId: string, changes: [string, string][]
 /** The requests the User sends into a run while it goes, as the command line is given them (#3765). */
 const meanwhileOf = (request: RunRequest) => {
   const sent: { id: string; prompt: string }[] = [];
-  request.own?.meanwhile?.((id, prompt) => sent.push({ id, prompt }));
+  request.own?.meanwhile?.((id, prompt) =>
+    sent.push({ id, prompt: typeof prompt === "function" ? prompt() : prompt }),
+  );
   return sent;
 };
 
@@ -250,7 +256,7 @@ async function folderLinesFor(
   }: {
     reports?: number;
     texts?: readonly [string, string][];
-    client?: "codex";
+    client?: "codex" | "opencode";
     /** Only the reports and texts in the Folder, without its first Document. */
     alone?: boolean;
   } = {},
@@ -401,20 +407,51 @@ const CODEX_MODEL = {
  * Claude Code connected, allowed to propose changes unless `readOnly`. `cited`: the Note's first
  * sentence rests on the report with a Citation after it.
  */
+/** Holds admitted MCP calls open by `(tool, summary)` or next call of `tool` so tests inspect live `doing` mid-call. */
+function holdCalls() {
+  const byKey = new Map<string, Gate[]>();
+  const byTool = new Map<string, Gate[]>();
+  const push = (map: Map<string, Gate[]>, key: string) => {
+    const g = gate();
+    const list = map.get(key) ?? [];
+    list.push(g);
+    map.set(key, list);
+    return g;
+  };
+  return {
+    hold(tool: AgentToolName, summary: string): Gate {
+      return push(byKey, `${tool}:${summary}`);
+    },
+    holdNext(tool: AgentToolName): Gate {
+      return push(byTool, tool);
+    },
+    beforeCall: async (tool: AgentToolName, summary: string) => {
+      const g = byKey.get(`${tool}:${summary}`)?.shift() ?? byTool.get(tool)?.shift();
+      if (!g) return;
+      g.reached();
+      await g.shut;
+    },
+  };
+}
+
 async function written(
   ownAi: OwnAiRunner,
   {
     readOnly = false,
     cited = false,
     quietMs,
+    tellMs,
     held,
+    beforeCall,
     client: agentClient = "claude-code",
     pictures,
   }: {
     readOnly?: boolean;
     cited?: boolean;
     quietMs?: number;
+    tellMs?: number;
     held?: Gate;
+    beforeCall?: (tool: AgentToolName, summary: string) => Promise<void> | void;
     client?: "claude-code" | "codex" | "opencode";
     pictures?: Pictures;
   } = {},
@@ -437,6 +474,8 @@ async function written(
       canvasFiles,
       ownAi,
       ...(quietMs !== undefined && { ownAiQuietMs: quietMs }),
+      ...(tellMs !== undefined && { ownAiTellMs: tellMs }),
+      ...(beforeCall && { agents: { beforeCall } }),
       ...(pictures && { pictures }),
     },
     { modelSetUp: false },
@@ -536,6 +575,53 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     await buildAgentShim();
   }, 60_000);
 
+  // protects=failed Note writes keep their recovery reason in the conversation and its activity record without copying the supplied paragraph name; fails_when=only invalid is kept or untrusted input is copied into the reason
+  it("keeps safe recovery reasons when a Note write is refused", async () => {
+    const suppliedName = "draft words supplied by AI";
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      const { version } = structured<{ version: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+      );
+      const propose = (paragraph: string, text: string) =>
+        agent.callTool({
+          name: "propose_changes",
+          arguments: { mindId, version, changes: [{ paragraph, text }] },
+        });
+      expect(refusal(await propose("¶end+", "a".repeat(MAX_CHANGE_CHARS + 1)))).toContain(
+        String(MAX_CHANGE_CHARS),
+      );
+      expect(refusal(await propose(suppliedName, "Try this."))).toContain("draft words");
+      return { kind: "finished", reply: "The changes didn’t go through." };
+    });
+    const { core, mindId, client, ended, claude } = await written(run.adapter);
+    const before = readMind(client).toJSON();
+    const started = await core.askInNote({ mindId, words: "Add the draft." });
+    const event = await ended();
+    const steps = event?.steps.filter(
+      (step) => step.kind === "call" && step.tool === "propose_changes",
+    );
+    const problems = [
+      { done: false, writeProblem: "too-long" },
+      { done: false, writeProblem: "paragraph" },
+    ];
+    expect(steps).toMatchObject(problems);
+    const [savedTurn] = await core.noteConversation(convOf(started));
+    const savedSteps = savedTurn?.steps?.filter(
+      (step) => step.kind === "call" && step.tool === "propose_changes",
+    );
+    expect(savedSteps).toMatchObject(problems);
+    const writes = (await core.listAgentActivity(claude.pairing.id))
+      .filter((call) => call.tool === "propose_changes")
+      .reverse();
+    expect(writes).toMatchObject([
+      { outcome: "refused", problem: "invalid", writeProblem: "too-long" },
+      { outcome: "refused", problem: "invalid", writeProblem: "paragraph" },
+    ]);
+    expect(JSON.stringify({ steps, savedSteps, writes })).not.toContain("draft words");
+    expect(readMind(client).toJSON()).toEqual(before);
+  });
+
   // protects=the request handed to the run says in one line how large the Note's Folder's whole text is, by the estimate of what its parts hold, how many parts it comes in and their plan, never its Documents' names, counted at the size the Claude Code IncarnaMind starts takes: ten long reports in 2 parts where the User's own terminal reads them in 11; the run's own connection reads every part at once with that plan, no list_minds first, each part served from it within the characters read_passages declares, and every Document given (#3970); fails_when=the line is missing, lists the Documents, says the ceiling the parts are planned on as their size, counts parts at the terminal's size, or names a plan the run's connection doesn't know, so the AI lists the Folder first, reads it again from part 1 or asks eleven times
   it("hands the run its Folder's ten long reports in two parts and their plan, read in one round with no listing", async () => {
     const reads: { plan?: string; documents: { documentId: string }[] }[] = [];
@@ -607,6 +693,947 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       }),
     );
     expect(first.parts).toBe(11);
+  });
+
+  // protects=on OpenCode, a verified initialize version (>= 2.4.2) with tool_output gives ten long reports in 2 parts (<= 288,000 B, strictly under OPENCODE_TOOL_OUTPUT.max_bytes and 1 line <= max_lines), while an older/absent initialize version or outside terminal keeps 11 parts at 48,000 B (#4043); fails_when=OpenCode stays on 11 parts on verified versions, exceeds OPENCODE_TOOL_OUTPUT, or raises the bound on unverified/absent/outside runs
+  it("gives OpenCode 2 parts on a verified initialize version and keeps 11 parts when older, absent or outside", async () => {
+    let nextVersion: string | null = "2.4.2";
+    const runsOut: { parts: number; texts: string[]; documents: number }[] = [];
+    const run = runner(async (agent, request) => {
+      request.onProgramVersion?.(nextVersion);
+      const effectivePrompt = request.buildPrompt ? request.buildPrompt() : request.prompt;
+      const folderId = effectivePrompt.match(/Its Folder “Harbour” \(folderId: ([^)]+)\)/)?.[1];
+      const [, parts, plan] = effectivePrompt.match(/in (\d+) parts with plan ([a-z0-9]+):/) ?? [];
+      const count = Number(parts ?? 0);
+      const answers = await Promise.all(
+        Array.from({ length: count }, (_, at) =>
+          agent.callTool({ name: "read_passages", arguments: { folderId, part: at + 1, plan } }),
+        ),
+      );
+      const texts = answers.map(
+        (each) => (each as { content: { text: string }[] }).content[0]?.text ?? "",
+      );
+      const docs = new Set(
+        answers.flatMap((each) =>
+          structured<{ documents: { documentId: string }[] }>(each).documents.map(
+            (doc) => doc.documentId,
+          ),
+        ),
+      );
+      runsOut.push({ parts: count, texts, documents: docs.size });
+      return { kind: "finished", reply: "Read every report." };
+    });
+    const {
+      core,
+      mindId,
+      harbourId: folderId,
+      sources,
+      ended,
+      claude: opencode,
+    } = await written(run.adapter, { client: "opencode" });
+    const rand = random(3970);
+    const reports = await addAndProcess(
+      core,
+      await Promise.all(
+        Array.from({ length: 10 }, (_, at) =>
+          writeSourceFile(sources, `Terminal report ${at + 1}.md`, terminalReport(at, rand)),
+        ),
+      ),
+    );
+    for (const each of reports) await core.assignDocumentGroup(each.id, folderId);
+
+    // 1. Verified version (2.4.2): 2 parts, each <= 288,000 B (< OPENCODE_TOOL_OUTPUT.max_bytes) and 1 line.
+    nextVersion = "2.4.2";
+    await core.askInNote({ mindId, words: "summarise every report" });
+    await ended();
+    expect(runsOut[0]?.parts).toBe(2);
+    expect(runsOut[0]?.documents).toBe(11);
+    for (const text of runsOut[0]?.texts ?? []) {
+      const bytes = Buffer.byteLength(text, "utf8");
+      expect(bytes).toBeLessThanOrEqual(288_000);
+      expect(bytes).toBeLessThan(OPENCODE_TOOL_OUTPUT.max_bytes);
+      expect(countLines(text)).toBe(1);
+      expect(countLines(text)).toBeLessThanOrEqual(OPENCODE_TOOL_OUTPUT.max_lines);
+    }
+
+    // 2. Older version (2.4.1): stays on 11 parts, each <= 48,000 B.
+    nextVersion = "2.4.1";
+    await core.askInNote({ mindId, words: "summarise again" });
+    await ended(2);
+    expect(runsOut[1]?.parts).toBeGreaterThanOrEqual(10);
+    expect(runsOut[1]?.documents).toBe(11);
+    for (const text of runsOut[1]?.texts ?? []) {
+      expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(48_000);
+    }
+
+    // 3. No version / tool_output absent (null): stays on 11 parts, each <= 48,000 B.
+    nextVersion = null;
+    await core.askInNote({ mindId, words: "summarise a third time" });
+    await ended(3);
+    expect(runsOut[2]?.parts).toBe(runsOut[1]?.parts);
+    expect(runsOut[2]?.documents).toBe(11);
+    for (const text of runsOut[2]?.texts ?? []) {
+      expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(48_000);
+    }
+
+    // 4. Outside terminal connection keeps the 48,000 B part count.
+    const terminal = await connectLegacyAgent(opencode.launch);
+    const first = structured<{ parts: number }>(
+      await terminal.callTool({
+        name: "read_passages",
+        arguments: { folderId, part: 1, cited: true },
+      }),
+    );
+    expect(first.parts).toBe(runsOut[1]?.parts);
+    await terminal.close();
+  });
+
+  // protects=a started Codex Note conversation packs ten long reports into 2 parts (<= 288,000 B and <= 72,000 Codex UTF-8-bytes/4 tokens each) matching Claude Code and OpenCode, while the User's own external Codex terminal stays on the 32,000 B default (#3948); fails_when=started Codex stays fragmented into ~15 parts, exceeds 288,000 B, or raises the external terminal's part size
+  it("packs ten long reports into 2 parts for a started Codex Note conversation while keeping external Codex on 32,000 B", async () => {
+    const sent: string[] = [];
+    const reads: { plan: string; documents: { documentId: string }[] }[] = [];
+    const run = runner(async (agent, request) => {
+      request.onPartDelivery?.(true);
+      const folderId = request.prompt.match(/Its Folder “Harbour” \(folderId: ([^)]+)\)/)?.[1];
+      const [, parts, plan] = request.prompt.match(/in (\d+) parts with plan ([a-z0-9]+):/) ?? [];
+      const count = Number(parts ?? 0);
+      const answers = await Promise.all(
+        Array.from({ length: count }, (_, at) =>
+          agent.callTool({ name: "read_passages", arguments: { folderId, part: at + 1, plan } }),
+        ),
+      );
+      for (const answer of answers) {
+        const text = (answer as { content: { text: string }[] }).content[0]?.text ?? "";
+        sent.push(text);
+        reads.push(structured(answer));
+      }
+      return { kind: "finished", reply: "Summarised." };
+    });
+    const {
+      core,
+      claude: codex,
+      harbourId: folderId,
+      mindId,
+      reportId,
+      sources,
+      ended,
+    } = await written(run.adapter, { client: "codex" });
+    const rand = random(3948);
+    const reports = await addAndProcess(
+      core,
+      await Promise.all(
+        Array.from({ length: 10 }, (_, at) =>
+          writeSourceFile(sources, `Codex report ${at + 1}.md`, terminalReport(at, rand)),
+        ),
+      ),
+    );
+    for (const each of reports) await core.assignDocumentGroup(each.id, folderId);
+
+    await core.askInNote({ mindId, words: "summarise every report in the Folder" });
+    await ended();
+    expect(reads).toHaveLength(2);
+    for (const text of sent) {
+      const bytes = Buffer.byteLength(text, "utf8");
+      expect(bytes).toBeLessThanOrEqual(288_000);
+      expect(Math.ceil(bytes / 4)).toBeLessThanOrEqual(72_000);
+    }
+    const given = new Set(reads.flatMap((each) => each.documents.map((at) => at.documentId)));
+    expect(given).toEqual(new Set([reportId, ...reports.map((each) => each.id)]));
+
+    // The User's own external Codex terminal keeps the 32,000 B default part bound.
+    const terminal = await connectLegacyAgent(codex.launch);
+    const first = structured<{ parts: number }>(
+      await terminal.callTool({
+        name: "read_passages",
+        arguments: { folderId, part: 1, cited: true },
+      }),
+    );
+    expect(first.parts).toBeGreaterThanOrEqual(10);
+    await terminal.close();
+  });
+
+  // protects=single-Document read_passages(documentId) uses currentPartBound() in started Note conversations for Codex, Claude Code and verified OpenCode (288,000 B, whole ~120 KB Document in 1 call), uses OpenCode's 48,000 B fallback on older versions, keeps external Codex at 32,000 B, and keeps passageId neighbour reads at DEFAULT_RESULT_BOUND (#3948); fails_when=a large single Document still fragments at 32,000 B in a started conversation, external Codex exceeds 32,000 B, or around-reads grow past 32,000 B
+  it("sizes single-Document read_passages by currentPartBound across Codex, Claude Code and OpenCode", async () => {
+    const rand = random(394802);
+    const bigBody = Array.from({ length: 4 }, (_, at) => terminalReport(at, rand)).join("\n\n");
+    const textOf = (res: unknown) =>
+      (res as { content: { text: string }[] }).content[0]?.text ?? "";
+
+    for (const client of ["codex", "claude-code", "opencode"] as const) {
+      const seenReads: { next: string | null; passages: { passageId: string }[]; bytes: number }[] =
+        [];
+      let aroundBytes = 0;
+      const run = runner(async (agent, request) => {
+        if (client === "opencode") request.onProgramVersion?.("2.4.2");
+        if (client === "codex") request.onPartDelivery?.(true);
+        const whole = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: "Large review", cited: true },
+        });
+        const wholeText = textOf(whole);
+        const parsed = structured<{ next: string | null; passages: { passageId: string }[] }>(
+          whole,
+        );
+        seenReads.push({
+          next: parsed.next,
+          passages: parsed.passages,
+          bytes: Buffer.byteLength(wholeText, "utf8"),
+        });
+        const firstId = parsed.passages[0]?.passageId ?? "";
+        const around = await agent.callTool({
+          name: "read_passages",
+          arguments: { passageId: firstId, before: 20, after: 20, cited: true },
+        });
+        aroundBytes = Buffer.byteLength(textOf(around), "utf8");
+        return { kind: "finished", reply: "Done." };
+      });
+      const {
+        core,
+        claude: paired,
+        harbourId: folderId,
+        mindId,
+        sources,
+        ended,
+      } = await written(run.adapter, { client });
+      const [bigDoc] = await addAndProcess(core, [
+        await writeSourceFile(sources, "Large review.md", bigBody),
+      ]);
+      if (!bigDoc) throw new Error("Large review was not added.");
+      await core.assignDocumentGroup(bigDoc.id, folderId);
+
+      await core.askInNote({ mindId, words: "Read Large review" });
+      await ended();
+      const seenRead = seenReads[0];
+      expect(seenRead?.next, client).toBeNull();
+      expect(seenRead?.bytes ?? 0, client).toBeGreaterThan(32_000);
+      expect(seenRead?.bytes ?? 0, client).toBeLessThanOrEqual(288_000);
+      expect(aroundBytes, `${client} around-read`).toBeLessThanOrEqual(32_000);
+
+      if (client === "codex") {
+        // External Codex terminal still splits at DEFAULT_RESULT_BOUND (32,000 B).
+        const terminal = await connectLegacyAgent(paired.launch);
+        const first = await terminal.callTool({
+          name: "read_passages",
+          arguments: { documentId: bigDoc.id, cited: true },
+        });
+        expect(Buffer.byteLength(textOf(first), "utf8")).toBeLessThanOrEqual(32_000);
+        expect(structured<{ next: string | null }>(first).next).not.toBeNull();
+        await terminal.close();
+      }
+    }
+
+    // OpenCode < 2.4.2 falls back to 48,000-byte parts on single-Document reads too.
+    const ocParts: number[] = [];
+    const oldOcRun = runner(async (agent, request) => {
+      request.onProgramVersion?.("2.1.4");
+      let from: string | null = null;
+      let args: Record<string, unknown> = { documentId: "Large review", cited: true };
+      do {
+        const res = await agent.callTool({ name: "read_passages", arguments: args });
+        ocParts.push(Buffer.byteLength(textOf(res), "utf8"));
+        from = structured<{ next: string | null }>(res).next;
+        args = { from, cited: true };
+      } while (from !== null);
+      return { kind: "finished", reply: "Done." };
+    });
+    const oldOc = await written(oldOcRun.adapter, { client: "opencode" });
+    const [oldBig] = await addAndProcess(oldOc.core, [
+      await writeSourceFile(oldOc.sources, "Large review.md", bigBody),
+    ]);
+    if (!oldBig) throw new Error("Large review was not added.");
+    await oldOc.core.assignDocumentGroup(oldBig.id, oldOc.harbourId);
+    await oldOc.core.askInNote({ mindId: oldOc.mindId, words: "Read Large review" });
+    await oldOc.ended();
+    expect(ocParts.length).toBeGreaterThanOrEqual(2);
+    expect(Math.max(...ocParts)).toBeGreaterThan(32_000);
+    expect(Math.max(...ocParts)).toBeLessThanOrEqual(48_000);
+  });
+
+  // protects=on started Codex, an unverified default exec or a yielded wait path caps single-Document read_passages to DEFAULT_RESULT_BOUND (32,000 B) with a non-null next continuation and partial reading-step coverage, and onOutputTruncated latches 32,000-byte parts even if a later call reports verified delivery (#3948); fails_when=a default exec or yielded wait sends > 32,000 B with next null or records a complete reading step, or a truncated Codex conversation returns to 288,000 B
+  it("caps unverified Codex exec and yielded wait single-Document reads to 32,000 bytes with continuation and partial coverage", async () => {
+    const bigBody = Array.from(
+      { length: 220 },
+      (_, i) =>
+        `## Section ${i + 1}\n\n${"The harbour audit recorded every crossing, berth depth, tidal delay and maintenance notice across the season. ".repeat(5)}`,
+    ).join("\n\n");
+    const textOf = (res: unknown) =>
+      (res as { content: { text: string }[] }).content[0]?.text ?? "";
+
+    // 1. Yielded exec -> wait case: delivery starts verified, drops to false when exec yields to wait before read_passages runs.
+    const waitParts: { bytes: number; next: string | null }[] = [];
+    const waitRun = runner(async (agent, request) => {
+      request.onPartDelivery?.(true);
+      // Script yields to wait before the read finishes: delivery is no longer verified.
+      request.onPartDelivery?.(false);
+      const first = await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: "Large review", cited: true },
+      });
+      const firstParsed = structured<{ next: string | null }>(first);
+      waitParts.push({
+        bytes: Buffer.byteLength(textOf(first), "utf8"),
+        next: firstParsed.next,
+      });
+      // Follow continuation to verify the rest of the Document can still be read cleanly.
+      let from = firstParsed.next;
+      while (from !== null) {
+        const nextRes = await agent.callTool({
+          name: "read_passages",
+          arguments: { from, cited: true },
+        });
+        const parsed = structured<{ next: string | null }>(nextRes);
+        waitParts.push({
+          bytes: Buffer.byteLength(textOf(nextRes), "utf8"),
+          next: parsed.next,
+        });
+        from = parsed.next;
+      }
+      return { kind: "finished", reply: "Done." };
+    });
+
+    const waitEnv = await written(waitRun.adapter, { client: "codex" });
+    const [bigDoc] = await addAndProcess(waitEnv.core, [
+      await writeSourceFile(waitEnv.sources, "Large review.md", bigBody),
+    ]);
+    if (!bigDoc) throw new Error("Large review was not added.");
+    await waitEnv.core.assignDocumentGroup(bigDoc.id, waitEnv.harbourId);
+
+    const askedWait = await waitEnv.core.askInNote({
+      mindId: waitEnv.mindId,
+      words: "Read Large review",
+    });
+    if (askedWait.kind !== "started") throw new Error("Expected wait turn to start.");
+    await waitEnv.ended();
+    expect(waitParts.length).toBeGreaterThanOrEqual(2);
+    expect(waitParts[0]?.bytes ?? 0).toBeLessThanOrEqual(32_000);
+    expect(waitParts[0]?.next).not.toBeNull();
+    expect(Math.max(...waitParts.map((part) => part.bytes))).toBeLessThanOrEqual(32_000);
+    expect(waitParts.at(-1)?.next).toBeNull();
+
+    // First reading step recorded partial coverage (not complete) before the continuations finished it.
+    const waitEvent = waitEnv.turns
+      .filter((event) => event.conversationId === askedWait.conversationId && event.steps)
+      .at(-1);
+    const readSteps = (waitEvent?.steps ?? []).filter(
+      (step) =>
+        step.kind === "call" && step.tool === "read_passages" && step.documentId === bigDoc.id,
+    );
+    expect(readSteps.length).toBe(waitParts.length);
+    const firstStep = readSteps[0];
+    const lastStep = readSteps.at(-1);
+    expect(firstStep?.kind === "call" ? firstStep.part : undefined).toBeGreaterThan(0);
+    expect(firstStep?.kind === "call" ? firstStep.part : undefined).toBeLessThan(100);
+    expect(lastStep?.kind === "call" ? lastStep.part : undefined).toBeUndefined();
+
+    // 2. Default exec (never verified) and post-truncation latch (wait truncated -> stays 32,000 B even if later call sets verified).
+    const seenAfterTruncate: { bytes: number; next: string | null }[] = [];
+    let turnIndex = 0;
+    const truncRun = runner(async (agent, request) => {
+      turnIndex++;
+      if (turnIndex === 1) {
+        // Unverified default exec: read stays <= 32,000 B with continuation, then wait truncation fires.
+        const first = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: "Large review", cited: true },
+        });
+        seenAfterTruncate.push({
+          bytes: Buffer.byteLength(textOf(first), "utf8"),
+          next: structured<{ next: string | null }>(first).next,
+        });
+        request.onOutputTruncated?.();
+        // Later in the same turn, even a verified exec stays latched to 32,000 B.
+        request.onPartDelivery?.(true);
+        const after = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: "Large review", cited: true },
+        });
+        seenAfterTruncate.push({
+          bytes: Buffer.byteLength(textOf(after), "utf8"),
+          next: structured<{ next: string | null }>(after).next,
+        });
+      } else {
+        // Next turn in the same conversation also stays latched to 32,000 B.
+        request.onPartDelivery?.(true);
+        const nextTurn = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: "Large review", cited: true },
+        });
+        seenAfterTruncate.push({
+          bytes: Buffer.byteLength(textOf(nextTurn), "utf8"),
+          next: structured<{ next: string | null }>(nextTurn).next,
+        });
+      }
+      return { kind: "finished", reply: "Done." };
+    });
+
+    const truncEnv = await written(truncRun.adapter, { client: "codex" });
+    const [truncDoc] = await addAndProcess(truncEnv.core, [
+      await writeSourceFile(truncEnv.sources, "Large review.md", bigBody),
+    ]);
+    if (!truncDoc) throw new Error("Large review was not added.");
+    await truncEnv.core.assignDocumentGroup(truncDoc.id, truncEnv.harbourId);
+
+    const t1 = await truncEnv.core.askInNote({
+      mindId: truncEnv.mindId,
+      words: "Read Large review",
+    });
+    if (t1.kind !== "started") throw new Error("Expected truncation turn 1 to start.");
+    await truncEnv.ended();
+    await truncEnv.core.askInNote({
+      mindId: truncEnv.mindId,
+      conversationId: t1.conversationId,
+      words: "Read it again",
+    });
+    await truncEnv.ended(2);
+
+    expect(seenAfterTruncate).toHaveLength(3);
+    for (const read of seenAfterTruncate) {
+      expect(read.bytes).toBeLessThanOrEqual(32_000);
+      expect(read.next).not.toBeNull();
+    }
+  });
+
+  // protects=when a Codex exec with a valid large pragma finishes read_passages and then yields before printing so a default wait cuts output at 10,000 tokens, the truncation notice downgrades every reading step from that cut exec/wait to partial with its continuation cursor in both live steps and the settled turn (leaving earlier clean exec reads complete), and following the continuation stays within 32,000 bytes (#3948); fails_when=the cut Document's reading step stays complete in live steps or the settled turn, loses its continuation, downgrades an earlier clean exec read, or fails to cap the continuation read to 32,000 bytes
+  it("downgrades reading steps from a valid-pragma exec that yields and gets cut by wait to partial with continuation in live steps and settled turn", async () => {
+    const bigBody = Array.from(
+      { length: 220 },
+      (_, i) =>
+        `## Section ${i + 1}\n\n${"The harbour audit recorded every crossing, berth depth, tidal delay and maintenance notice across the season. ".repeat(5)}`,
+    ).join("\n\n");
+    const smallBody =
+      "# Earlier brief\n\nShort summary paragraph that fits easily in one clean exec.";
+    const textOf = (res: unknown) =>
+      (res as { content: { text: string }[] }).content[0]?.text ?? "";
+
+    let turnNumber = 0;
+    const firstLargeReads: { bytes: number; next: string | null }[] = [];
+    let continuationFromStep: string | undefined;
+    const resumedReads: { bytes: number; next: string | null }[] = [];
+    const run = runner(async (agent, request) => {
+      turnNumber++;
+      if (turnNumber === 1) {
+        const delivery = createCodexDeliveryTracker({
+          server: "incarnamind_note",
+          onVerified: (verified) => request.onPartDelivery?.(verified),
+          onSettled: () => request.onDeliverySettled?.(),
+          onTruncated: (keptFraction) => request.onOutputTruncated?.(keptFraction),
+        });
+
+        // 1. Earlier clean exec with valid pragma finishes reading Earlier brief without yielding or truncation.
+        delivery.onRawResponseItem({
+          type: "custom_tool_call",
+          call_id: "call_clean",
+          name: "exec",
+          input:
+            '// @exec: {"max_output_tokens": 200000}\nawait tools.mcp__incarnamind_note__read_passages({});',
+        });
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: "Earlier brief", cited: true },
+        });
+        delivery.onRawResponseItem({
+          type: "custom_tool_call_output",
+          call_id: "call_clean",
+          output: "Script completed\nWall time 0.1 seconds\nOutput:\nEarlier brief ok",
+        });
+
+        // 2. Second exec with valid large pragma finishes reading Large review whole, then yields before printing.
+        delivery.onRawResponseItem({
+          type: "custom_tool_call",
+          call_id: "call_cut_exec",
+          name: "exec",
+          input:
+            '// @exec: {"max_output_tokens": 200000}\nconst r = await tools.mcp__incarnamind_note__read_passages({});\ntext(JSON.stringify(r));',
+        });
+        const whole = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: "Large review", cited: true },
+        });
+        firstLargeReads.push({
+          bytes: Buffer.byteLength(textOf(whole), "utf8"),
+          next: structured<{ next: string | null }>(whole).next,
+        });
+        delivery.onRawResponseItem({
+          type: "custom_tool_call_output",
+          call_id: "call_cut_exec",
+          output: "Script running with cell ID 1\nWall time 30.0 seconds\nOutput:\n",
+        });
+
+        // 3. Default wait cuts the yielded script's output at 10,000 tokens.
+        delivery.onRawResponseItem({
+          type: "function_call",
+          call_id: "call_cut_wait",
+          namespace: "functions",
+          name: "wait",
+          arguments: JSON.stringify({ cell_id: "1", yield_time_ms: 5000 }),
+        });
+        delivery.onRawResponseItem({
+          type: "function_call_output",
+          call_id: "call_cut_wait",
+          output: [
+            { type: "input_text", text: "Script completed\nWall time 0.2 seconds\nOutput:\n" },
+            {
+              type: "input_text",
+              text: "Warning: truncated output (original token count: 36500, limit: 10000)\n...",
+            },
+          ],
+        });
+        return { kind: "finished", reply: "Wait output was cut." };
+      }
+
+      // Turn 2: follow the downgraded step's continuation cursor and confirm it reads safely within 32,000 bytes.
+      const res = await agent.callTool({
+        name: "read_passages",
+        arguments: { from: continuationFromStep, cited: true },
+      });
+      resumedReads.push({
+        bytes: Buffer.byteLength(textOf(res), "utf8"),
+        next: structured<{ next: string | null }>(res).next,
+      });
+      return { kind: "finished", reply: "Continued." };
+    });
+
+    const env = await written(run.adapter, { client: "codex" });
+    const [smallDoc, bigDoc] = await addAndProcess(env.core, [
+      await writeSourceFile(env.sources, "Earlier brief.md", smallBody),
+      await writeSourceFile(env.sources, "Large review.md", bigBody),
+    ]);
+    if (!smallDoc || !bigDoc) throw new Error("Documents were not added.");
+    await env.core.assignDocumentGroup(smallDoc.id, env.harbourId);
+    await env.core.assignDocumentGroup(bigDoc.id, env.harbourId);
+
+    const asked = await env.core.askInNote({
+      mindId: env.mindId,
+      words: "Read Earlier brief and Large review",
+    });
+    if (asked.kind !== "started") throw new Error("Expected turn 1 to start.");
+    await env.ended();
+
+    // The read inside the valid-pragma exec went out large (> 32,000 B) with next null before yielding.
+    expect(firstLargeReads).toHaveLength(1);
+    expect(firstLargeReads[0]?.bytes ?? 0).toBeGreaterThan(32_000);
+    expect(firstLargeReads[0]?.next).toBeNull();
+
+    const turn1Events = env.turns.filter((event) => event.turnId === asked.turnId);
+    const liveWorkingAfterCut = turn1Events.filter((event) => event.state === "working").at(-1);
+    const settledTurn = turn1Events.filter((event) => event.state === "landed").at(-1);
+    expect(liveWorkingAfterCut).toBeDefined();
+    expect(settledTurn).toBeDefined();
+
+    for (const [label, snapshot] of [
+      ["live steps", liveWorkingAfterCut],
+      ["settled turn", settledTurn],
+    ] as const) {
+      const steps = snapshot?.steps ?? [];
+      const cleanStep = steps.find(
+        (step) =>
+          step.kind === "call" && step.tool === "read_passages" && step.documentId === smallDoc.id,
+      );
+      const cutStep = steps.find(
+        (step) =>
+          step.kind === "call" && step.tool === "read_passages" && step.documentId === bigDoc.id,
+      );
+      expect(
+        cleanStep?.kind === "call" ? cleanStep.part : "missing",
+        `${label} clean`,
+      ).toBeUndefined();
+      expect(cutStep?.kind === "call" ? cutStep.part : undefined, `${label} cut part`).toBe(27);
+      expect(cutStep?.kind === "call" ? cutStep.next : undefined, `${label} cut next`).toBeTruthy();
+      if (label === "settled turn" && cutStep?.kind === "call") {
+        continuationFromStep = cutStep.next;
+      }
+    }
+
+    // Turn 2 uses the continuation cursor from the downgraded step and stays within 32,000 bytes with next !== null.
+    expect(continuationFromStep).toBeTruthy();
+    await env.core.askInNote({
+      mindId: env.mindId,
+      conversationId: asked.conversationId,
+      words: "Continue reading Large review",
+    });
+    await env.ended(2);
+    expect(resumedReads).toHaveLength(1);
+    expect(resumedReads[0]?.bytes ?? 0).toBeLessThanOrEqual(32_000);
+    expect(resumedReads[0]?.next).not.toBeNull();
+  });
+
+  // protects=two consecutive truncated Codex execs each downgrade their own reading steps while keeping onVerified latched off, and a later clean exec settles its own read so a subsequent truncation does not downgrade it (#3948); fails_when=the first truncation latch suppresses later onOutputTruncated or onDeliverySettled callbacks or re-enables verified large delivery
+  it("downgrades reading steps for two cut execs in a row and settles a later clean exec without re-enabling large delivery", async () => {
+    const body = (label: string) =>
+      `# ${label}\n\n${`Harbour inspection record for ${label} covering berths, tides and schedules. `.repeat(6)}`;
+    const verifiedEvents: boolean[] = [];
+
+    const run = runner(async (agent, request) => {
+      const delivery = createCodexDeliveryTracker({
+        server: "incarnamind_note",
+        onVerified: (verified) => {
+          verifiedEvents.push(verified);
+          request.onPartDelivery?.(verified);
+        },
+        onSettled: () => request.onDeliverySettled?.(),
+        onTruncated: (keptFraction) => request.onOutputTruncated?.(keptFraction),
+      });
+
+      // 1. First cut exec reads Doc one and is truncated to 40%.
+      delivery.onRawResponseItem({
+        type: "custom_tool_call",
+        call_id: "call_cut_1",
+        name: "exec",
+        input:
+          '// @exec: {"max_output_tokens": 200000}\nawait tools.mcp__incarnamind_note__read_passages({});',
+      });
+      await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: "Doc one", cited: true },
+      });
+      delivery.onRawResponseItem({
+        type: "custom_tool_call_output",
+        call_id: "call_cut_1",
+        output: "Warning: truncated output (original token count: 25000, limit: 10000)\n...",
+      });
+
+      // 2. Second cut exec immediately after reads Doc two and is truncated to 20%.
+      delivery.onRawResponseItem({
+        type: "custom_tool_call",
+        call_id: "call_cut_2",
+        name: "exec",
+        input:
+          '// @exec: {"max_output_tokens": 200000}\nawait tools.mcp__incarnamind_note__read_passages({});',
+      });
+      await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: "Doc two", cited: true },
+      });
+      delivery.onRawResponseItem({
+        type: "custom_tool_call_output",
+        call_id: "call_cut_2",
+        output: "Warning: truncated output (original token count: 50000, limit: 10000)\n...",
+      });
+
+      // 3. Clean exec after truncation reads Doc three and settles without re-enabling large delivery.
+      delivery.onRawResponseItem({
+        type: "custom_tool_call",
+        call_id: "call_clean_3",
+        name: "exec",
+        input:
+          '// @exec: {"max_output_tokens": 200000}\nawait tools.mcp__incarnamind_note__read_passages({});',
+      });
+      await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: "Doc three", cited: true },
+      });
+      delivery.onRawResponseItem({
+        type: "custom_tool_call_output",
+        call_id: "call_clean_3",
+        output: "Script completed\nWall time 0.1 seconds\nOutput:\nDoc three ok",
+      });
+
+      // 4. Another cut exec reads Doc four and is truncated to 50%, leaving settled Doc three intact.
+      delivery.onRawResponseItem({
+        type: "custom_tool_call",
+        call_id: "call_cut_4",
+        name: "exec",
+        input:
+          '// @exec: {"max_output_tokens": 200000}\nawait tools.mcp__incarnamind_note__read_passages({});',
+      });
+      await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: "Doc four", cited: true },
+      });
+      delivery.onRawResponseItem({
+        type: "custom_tool_call_output",
+        call_id: "call_cut_4",
+        output: "Warning: truncated output (original token count: 20000, limit: 10000)\n...",
+      });
+
+      return { kind: "finished", reply: "Done." };
+    });
+
+    const env = await written(run.adapter, { client: "codex" });
+    const [doc1, doc2, doc3, doc4] = await addAndProcess(env.core, [
+      await writeSourceFile(env.sources, "Doc one.md", body("Doc one")),
+      await writeSourceFile(env.sources, "Doc two.md", body("Doc two")),
+      await writeSourceFile(env.sources, "Doc three.md", body("Doc three")),
+      await writeSourceFile(env.sources, "Doc four.md", body("Doc four")),
+    ]);
+    if (!doc1 || !doc2 || !doc3 || !doc4) throw new Error("Documents were not added.");
+    for (const doc of [doc1, doc2, doc3, doc4]) {
+      await env.core.assignDocumentGroup(doc.id, env.harbourId);
+    }
+
+    const asked = await env.core.askInNote({
+      mindId: env.mindId,
+      words: "Read all four harbour documents",
+    });
+    if (asked.kind !== "started") throw new Error("Expected turn to start.");
+    await env.ended();
+
+    // Large delivery stayed latched off after the first truncation across execs 2, 3, and 4.
+    expect(verifiedEvents).toEqual([true, false]);
+
+    const turnEvents = env.turns.filter((event) => event.turnId === asked.turnId);
+    const liveWorking = turnEvents.filter((event) => event.state === "working").at(-1);
+    const settledTurn = turnEvents.filter((event) => event.state === "landed").at(-1);
+    expect(liveWorking).toBeDefined();
+    expect(settledTurn).toBeDefined();
+
+    for (const [label, snapshot] of [
+      ["live steps", liveWorking],
+      ["settled turn", settledTurn],
+    ] as const) {
+      const stepOf = (documentId: string) =>
+        (snapshot?.steps ?? []).find(
+          (step) =>
+            step.kind === "call" && step.tool === "read_passages" && step.documentId === documentId,
+        );
+      const s1 = stepOf(doc1.id);
+      const s2 = stepOf(doc2.id);
+      const s3 = stepOf(doc3.id);
+      const s4 = stepOf(doc4.id);
+      expect(s1?.kind === "call" ? s1.part : undefined, `${label} doc1 part`).toBe(40);
+      expect(s1?.kind === "call" ? s1.next : undefined, `${label} doc1 next`).toBeTruthy();
+      expect(s2?.kind === "call" ? s2.part : undefined, `${label} doc2 part`).toBe(20);
+      expect(s2?.kind === "call" ? s2.next : undefined, `${label} doc2 next`).toBeTruthy();
+      expect(s3?.kind === "call" ? s3.part : "missing", `${label} doc3 clean`).toBeUndefined();
+      expect(s4?.kind === "call" ? s4.part : undefined, `${label} doc4 part`).toBe(50);
+      expect(s4?.kind === "call" ? s4.next : undefined, `${label} doc4 next`).toBeTruthy();
+    }
+  });
+
+  // protects=when a stored Folder plan counted at the 288,000 B bound is read after fallback to the 32,000 B bound, read_passages keeps the Documents that fit and returns a continuation plan for the rest so the generic result fitter never drops Document entries, and reading every part and continuation reads every Document once (#3948); fails_when=fallback trims the documents array and drops Documents, repeats any Document, or exceeds 32,000 B
+  it("preserves every Document without loss when a 288,000 B stored plan is read after fallback to 32,000 B", async () => {
+    const docCount = 120;
+    const textOf = (res: unknown) =>
+      (res as { content: { text: string }[] }).content[0]?.text ?? "";
+    type PartOut = {
+      part: number;
+      parts: number;
+      plan: string;
+      documents: { documentId: string; text?: string; next?: string }[];
+      more?: string;
+      morePlan?: string;
+      moreParts?: number;
+      left?: string;
+    };
+
+    const seenByDoc = new Map<string, number>();
+    const seenTextByDoc = new Map<string, string>();
+    const responseBytes: number[] = [];
+    let morePlansFollowed = 0;
+    let genericLeftCut = 0;
+    let plannedAtLargeBound = 0;
+    let storedPlanHandle: string | undefined;
+
+    const run = runner(async (agent, request) => {
+      const folderId = request.prompt.match(/Its Folder “Harbour” \(folderId: ([^)]+)\)/)?.[1];
+      const matchMany = request.prompt.match(/in (\d+) parts with plan ([a-z0-9]+):/);
+      const initialParts = Number(matchMany?.[1] ?? 0);
+      const initialPlan = matchMany?.[2];
+      plannedAtLargeBound = initialParts;
+      storedPlanHandle = initialPlan;
+
+      // Fallback to 32,000 B default bound before reading the stored 288,000 B plan.
+      request.onOutputTruncated?.();
+
+      const readPlanParts = async (planHandle: string | undefined, totalParts: number) => {
+        for (let p = 1; p <= totalParts; p++) {
+          const res = await agent.callTool({
+            name: "read_passages",
+            arguments: {
+              ...(folderId !== undefined && { folderId }),
+              ...(planHandle !== undefined && { plan: planHandle }),
+              part: p,
+              cited: true,
+            },
+          });
+          const raw = textOf(res);
+          responseBytes.push(Buffer.byteLength(raw, "utf8"));
+          const out = structured<PartOut>(res);
+          if (out.left !== undefined) genericLeftCut++;
+          for (const doc of out.documents) {
+            seenByDoc.set(doc.documentId, (seenByDoc.get(doc.documentId) ?? 0) + 1);
+            let collected = doc.text ?? "";
+            let from = doc.next ?? null;
+            while (from !== null) {
+              const cont = await agent.callTool({
+                name: "read_passages",
+                arguments: { from, cited: true },
+              });
+              responseBytes.push(Buffer.byteLength(textOf(cont), "utf8"));
+              const contOut = structured<{
+                passages: { text: string }[];
+                next: string | null;
+              }>(cont);
+              collected += `\n${contOut.passages.map((each) => each.text).join("\n")}`;
+              from = contOut.next;
+            }
+            seenTextByDoc.set(
+              doc.documentId,
+              `${seenTextByDoc.get(doc.documentId) ?? ""}${collected}`,
+            );
+          }
+          if (out.morePlan !== undefined && out.moreParts !== undefined) {
+            morePlansFollowed++;
+            await readPlanParts(out.morePlan, out.moreParts);
+          }
+        }
+      };
+
+      await readPlanParts(initialPlan, initialParts);
+      return { kind: "finished", reply: "Read all." };
+    });
+
+    const env = await written(run.adapter, { client: "codex" });
+    const docs = await addAndProcess(
+      env.core,
+      await Promise.all(
+        Array.from({ length: docCount }, (_, at) => {
+          const code = `MARKER-${String(at + 1).padStart(3, "0")}`;
+          const body = `# Harbour Log ${at + 1}\n\n${code}: ${"Berth readings, tide gauges and vessel movements recorded for the seasonal audit. ".repeat(26)}`;
+          return writeSourceFile(
+            env.sources,
+            `Harbour log ${String(at + 1).padStart(3, "0")}.md`,
+            body,
+          );
+        }),
+      ),
+    );
+    for (const doc of docs) await env.core.assignDocumentGroup(doc.id, env.harbourId);
+
+    await env.core.askInNote({
+      mindId: env.mindId,
+      words: "Read every Harbour log in this Folder",
+    });
+    await env.ended();
+
+    expect(storedPlanHandle).toBeTruthy();
+    expect(plannedAtLargeBound).toBeGreaterThanOrEqual(2);
+    expect(plannedAtLargeBound).toBeLessThanOrEqual(3);
+    expect(morePlansFollowed).toBeGreaterThanOrEqual(1);
+    expect(genericLeftCut).toBe(0);
+    expect(responseBytes.length).toBeGreaterThanOrEqual(5);
+    for (const bytes of responseBytes) {
+      expect(bytes).toBeLessThanOrEqual(32_000);
+    }
+
+    const expectedIds = [env.reportId, ...docs.map((doc) => doc.id)];
+    expect(seenByDoc.size).toBe(expectedIds.length);
+    for (const id of expectedIds) {
+      expect(seenByDoc.get(id), `read count for ${id}`).toBe(1);
+    }
+    for (let at = 0; at < docs.length; at++) {
+      const doc = docs[at];
+      const code = `MARKER-${String(at + 1).padStart(3, "0")}`;
+      expect(seenTextByDoc.get(doc?.id ?? "") ?? "").toContain(code);
+    }
+  });
+
+  // protects=when OpenCode triggers onOutputTruncated on a conversation, remaining calls in that turn and later turns in that conversation drop back to 48,000-byte parts even if initialize still reports 2.4.2, while another conversation keeps 288,000-byte parts (#4043); fails_when=a truncated conversation stays on 288,000 or poisons other conversations
+  it("drops a conversation back to 48,000-byte parts after onOutputTruncated while keeping other conversations at 288,000", async () => {
+    let truncateTurn1 = true;
+    const seen: { turnParts: number; afterTruncateParts?: number }[] = [];
+    const run = runner(async (agent, request) => {
+      request.onProgramVersion?.("2.4.2");
+      const effectivePrompt = request.buildPrompt ? request.buildPrompt() : request.prompt;
+      const folderId = effectivePrompt.match(/Its Folder “Harbour” \(folderId: ([^)]+)\)/)?.[1];
+      const [, parts] = effectivePrompt.match(/in (\d+) parts with plan ([a-z0-9]+):/) ?? [];
+      const entry: { turnParts: number; afterTruncateParts?: number } = {
+        turnParts: Number(parts ?? 0),
+      };
+      if (truncateTurn1) {
+        truncateTurn1 = false;
+        request.onOutputTruncated?.();
+        const next = structured<{ parts: number }>(
+          await agent.callTool({
+            name: "read_passages",
+            arguments: { folderId, part: 1, cited: true },
+          }),
+        );
+        entry.afterTruncateParts = next.parts;
+      }
+      seen.push(entry);
+      return { kind: "finished", reply: "Done." };
+    });
+    const {
+      core,
+      mindId,
+      harbourId: folderId,
+      sources,
+      ended,
+    } = await written(run.adapter, { client: "opencode" });
+    const otherNote = await core.createMind({ title: "Second note", folderId });
+    const rand = random(3970);
+    const reports = await addAndProcess(
+      core,
+      await Promise.all(
+        Array.from({ length: 10 }, (_, at) =>
+          writeSourceFile(sources, `Terminal report ${at + 1}.md`, terminalReport(at, rand)),
+        ),
+      ),
+    );
+    for (const each of reports) await core.assignDocumentGroup(each.id, folderId);
+
+    // Turn 1 starts at 2 parts, triggers onOutputTruncated -> immediate read_passages drops to 11 parts.
+    await core.askInNote({ mindId, words: "summarise every report" });
+    await ended();
+    expect(seen[0]?.turnParts).toBe(2);
+    expect(seen[0]?.afterTruncateParts).toBeGreaterThanOrEqual(10);
+
+    // Turn 2 in the same conversation stays on 11 parts even though initialize still reports 2.4.2.
+    await core.askInNote({ mindId, words: "summarise again" });
+    await ended(2);
+    expect(seen[1]?.turnParts).toBe(seen[0]?.afterTruncateParts);
+
+    // A separate conversation on another Note still gets 2 parts.
+    await core.askInNote({ mindId: otherNote.id, words: "summarise every report" });
+    await ended(3);
+    expect(seen[2]?.turnParts).toBe(2);
+  });
+
+  // protects=a Note conversation omits read_request from tools/list and refuses calls to it without consuming a waiting external handoff on the same pairing, while an outside connection on that pairing still lists and reads read_request (#4043); fails_when=read_request appears in a Note conversation or steals a queued external handoff
+  it("omits read_request from Note conversations without affecting outside handoffs on the same pairing", async () => {
+    let conversationTools: string[] = [];
+    let readRequestBlocked = false;
+    const run = runner(async (agent) => {
+      const listed = await agent.listTools();
+      conversationTools = listed.tools.map((tool) => tool.name);
+      try {
+        const res = await agent.callTool({ name: "read_request", arguments: {} });
+        readRequestBlocked = Boolean((res as { isError?: boolean }).isError);
+      } catch {
+        readRequestBlocked = true;
+      }
+      return { kind: "finished", reply: "Done." };
+    });
+    const { core, mindId, ended, claude } = await written(run.adapter);
+
+    // Queue a waiting external handoff on the same pairing before starting the Note conversation.
+    await core.askAgent({
+      pairingId: claude.pairing.id,
+      mindId,
+      ask: { kind: "note" },
+      openChat: true,
+    });
+
+    await core.askInNote({ mindId, words: "what does this note say?" });
+    await ended();
+    expect(conversationTools).not.toContain("read_request");
+    expect(readRequestBlocked).toBe(true);
+
+    // An outside connection on the same pairing still lists read_request and receives the intact handoff.
+    const outside = await connectLegacyAgent(claude.launch);
+    const outsideTools = (await outside.listTools()).tools.map((tool) => tool.name);
+    expect(outsideTools).toContain("read_request");
+    expect(outsideTools).not.toContain("check_this_note");
+    expect([...conversationTools].sort()).toEqual(
+      [...outsideTools.filter((name) => name !== "read_request"), "check_this_note"].sort(),
+    );
+    const handed = structured<{ mindId?: string | null; request?: string }>(
+      await outside.callTool({ name: "read_request", arguments: {} }),
+    );
+    expect(handed.mindId).toBe(mindId);
+    expect(handed.request).toBeTruthy();
+    await outside.close();
   });
 
   // protects=a Folder whose whole text is small says only that reading it whole is fine, whatever the request, with how large it is as a part counts it (#3970); fails_when=a small Folder's line sends a lookup to search first, or names no size
@@ -735,19 +1762,29 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     );
   });
 
-  // protects=the parts are counted at the size of the program the conversation starts: a small Folder in several parts of Codex's size is still read whole, every part at once with the plan (#3970); fails_when=the parts are counted at another program's size, or a small Folder in parts is sent to search
-  it("counts a small Folder in Codex's parts, read whole with the plan", async () => {
-    const { lines, folderId } = await folderLinesFor(["how many fog holds did report 1 count?"], {
+  // protects=the parts are counted at the size of the program the conversation starts: started Codex reads a small Folder in one part (288,000 B, #3948), while a small Folder in several parts of a 48,000 B program (unverified OpenCode) is still read whole, every part at once with the plan (#3970); fails_when=started Codex stays on 32,000 B parts, or a small Folder in parts is sent to search
+  it("counts a small Folder in each started program's parts, read whole with the plan", async () => {
+    const codex = await folderLinesFor(["how many fog holds did report 1 count?"], {
       reports: 1,
       client: "codex",
     });
-    const [line] = lines;
-    expect(line).toMatch(
+    expect(codex.lines[0]).toMatch(
       new RegExp(
-        `^Its Folder “Harbour” \\(folderId: ${folderId}\\) holds 2 Documents; their whole text is about [0-9,]+ tokens in ([2-9]) parts, small enough to read whole for any request: ask read_passages with folderId and plan P for parts 1 to \\1 at once, no list_minds first\\.$`,
+        `^Its Folder “Harbour” \\(folderId: ${codex.folderId}\\) holds 2 Documents; their whole text is about [0-9,]+ tokens in one part, small enough to read whole for any request: read_passages with folderId, part 1 and cited: true, no list_minds first\\.$`,
       ),
     );
-    expect(tokensSaid(line)).toBeLessThan(20_000);
+    expect(tokensSaid(codex.lines[0])).toBeLessThan(20_000);
+
+    const opencode = await folderLinesFor(["how many fog holds did report 1 count?"], {
+      reports: 1,
+      client: "opencode",
+    });
+    expect(opencode.lines[0]).toMatch(
+      new RegExp(
+        `^Its Folder “Harbour” \\(folderId: ${opencode.folderId}\\) holds 2 Documents; their whole text is about [0-9,]+ tokens in ([2-9]) parts, small enough to read whole for any request: ask read_passages with folderId and plan P for parts 1 to \\1 at once, no list_minds first\\.$`,
+      ),
+    );
+    expect(tokensSaid(opencode.lines[0])).toBeLessThan(20_000);
   });
 
   // protects=the line is the same whatever the request asks or names, in English or Chinese: no rule in code about kinds of question, the model chooses from what the line says; Chinese text is said at a token a character at least, as the estimate counts it (#3970); fails_when=the line changes with the request's words or language, or counts Chinese text at the English rate
@@ -1000,7 +2037,29 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
   it("says whether the command line can run here", async () => {
     const run = runner(async () => ({ kind: "finished", reply: "" }));
     const here = await written(run.adapter);
-    expect(await here.core.ownAiRunsHere()).toEqual(["claude-code", "codex", "opencode"]);
+    expect(await here.core.ownAiRunsHere()).toEqual([
+      "claude-code",
+      "codex",
+      "opencode",
+      "qwen-code",
+      "kimi-code",
+    ]);
+    for (const [name, client] of [
+      ["Gemini CLI", "gemini-cli"],
+      ["Cursor", "cursor"],
+      ["Goose", "other"],
+    ] as const) {
+      const { pairing } = await here.core.connectAgent({
+        name,
+        client,
+        folderIds: [here.harbourId],
+      });
+      expect(
+        await here.core.askInNote({ mindId: here.mindId, pairingId: pairing.id, words: "shorter" }),
+      ).toEqual({ kind: "link" });
+    }
+    expect(run.runs).toHaveLength(0);
+
     const away = await written({ ...run.adapter, installed: async () => false });
     expect(await away.core.ownAiRunsHere()).toEqual([]);
     expect(await away.core.askInNote({ mindId: away.mindId, words: "shorter" })).toEqual({
@@ -1010,26 +2069,31 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
 
   // protects=while a request runs, every window hears when it started and structured step labels for what it is doing (never raw intermediate prose or thinking), with the Document a reading read (#3918); fails_when=raw prose appears in doing, a call is suppressed by earlier prose, or no Document is named
   it("tells what the run is doing as it goes", async () => {
-    const pause = () => new Promise((resolve) => setTimeout(resolve, 300));
+    const holds = holdCalls();
+    const readHeld = holds.hold("read_passages", "Report");
     const run = runner(async (agent, request) => {
       request.progress?.({ kind: "said", text: "I" });
       request.progress?.({ kind: "said", text: "Reading the report" });
-      await pause();
+      await pause(20);
       const found = structured<{ passages: { documentId: string }[] }>(
         await agent.callTool({ name: "search", arguments: { query: "ferry passengers" } }),
       ).passages[0];
-      await pause();
+      await pause(20);
       request.progress?.({ kind: "thinking" });
-      await pause();
-      // As Claude Code's stream gives a call's input, whole, before IncarnaMind runs it.
+      await pause(20);
       const read = { documentId: found?.documentId };
-      request.progress?.({ kind: "tool", name: "read_passages", input: read });
-      await pause();
-      await agent.callTool({ name: "read_passages", arguments: read });
-      await pause();
+      const reading = agent.callTool({ name: "read_passages", arguments: read });
+      await readHeld.at;
+      await pause(20);
+      readHeld.open();
+      await reading;
+      await pause(20);
       return { kind: "finished", reply: "The ferry carried 212,000 passengers." };
     });
-    const { core, mindId, turns, ended } = await written(run.adapter);
+    const { core, mindId, turns, ended } = await written(run.adapter, {
+      tellMs: 0,
+      beforeCall: holds.beforeCall,
+    });
     await core.askInNote({ mindId, words: "what does the report say about the ferry?" });
     await ended();
     const working = turns.filter((turn) => turn.state === "working");
@@ -1063,34 +2127,386 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(last?.documentsFound).toBe(1);
   });
 
+  // protects=live steps remain on the same rows through completion and Stop; fails_when=partial reasoning or input appears only after the call ends, output creates a second row, or Stop leaves Thinking running
+  it.each(["finish", "stop"] as const)(
+    "streams and settles the Note's steps on %s",
+    async (ending) => {
+      const continueRun = Promise.withResolvers<void>();
+      const continueThinking = Promise.withResolvers<void>();
+      const run = runner(async (agent, request) => {
+        const progress = request.progress;
+        progress?.({ kind: "thinking", id: "first", startedAt: 1000, text: "Reading the" });
+        await continueThinking.promise;
+        if (ending === "stop") {
+          if (!request.signal.aborted) {
+            await new Promise<void>((resolve) => {
+              request.signal.addEventListener("abort", () => resolve(), { once: true });
+            });
+          }
+          progress?.({ kind: "thinking", id: "first", text: "Late text" });
+          return { kind: "failed", reason: "other" };
+        }
+        progress?.({
+          kind: "thinking",
+          id: "first",
+          startedAt: 1000,
+          text: "Reading the report.",
+          completedAt: 3000,
+        });
+        progress?.({ kind: "tool", name: "propose_changes", id: "write" });
+        await continueRun.promise;
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: mindIdOf(request),
+            version: "invalid",
+            changes: [{ paragraph: "end", text: "A long summary" }],
+          },
+        });
+        progress?.({
+          kind: "tool",
+          name: "propose_changes",
+          id: "write",
+          done: true,
+          failed: true,
+        });
+        return { kind: "finished", reply: "I could not write the summary." };
+      });
+      const { core, mindId, turns, ended } = await written(run.adapter);
+      await core.askInNote({ mindId, words: "Summarise this folder" });
+      await expect
+        .poll(() => turns.at(-1)?.steps.at(-1))
+        .toMatchObject({
+          kind: "reasoning",
+          id: "first",
+          text: "Reading the",
+          going: true,
+        });
+      const conversationId = turns.at(-1)?.conversationId;
+      if (!conversationId) throw new Error("The Note's conversation did not begin.");
+      continueThinking.resolve();
+      if (ending === "stop") {
+        await core.stopInNote(conversationId);
+        const stopped = await ended();
+        expect(stopped?.state).toBe("stopped");
+        expect(stopped?.steps).toEqual([
+          {
+            kind: "reasoning",
+            id: "first",
+            text: "Reading the",
+            startedAt: 1000,
+            completedAt: expect.any(Number),
+          },
+        ]);
+        return;
+      }
+      await expect
+        .poll(() => turns.at(-1)?.steps)
+        .toMatchObject([
+          { kind: "reasoning", id: "first", text: "Reading the report.", completedAt: 3000 },
+          { kind: "call", tool: "propose_changes", id: "write", going: true },
+        ]);
+      continueRun.resolve();
+      const landed = await ended();
+      expect(landed?.steps.filter((step) => step.kind === "call")).toEqual([
+        {
+          kind: "call",
+          tool: "propose_changes",
+          id: "write",
+          summary: expect.any(String),
+          done: false,
+          writeProblem: "paragraph",
+        },
+      ]);
+    },
+  );
+
+  // protects=a turn Stop ended reads the same reopened: every step in order with its failed or stopped mark, and a call known only by its title in neither; fails_when=reopening drops a read, a command or a cut-off call, loses a mark, or says a tool was used that may never have run
+  it("keeps every step of a stopped turn, in order, for when the Note is reopened", async () => {
+    const release = Promise.withResolvers<void>();
+    const run = runner(async (agent, request) => {
+      await agent.callTool({ name: "read_mind", arguments: { mindId: mindIdOf(request) } });
+      await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: "no-such-document" },
+      });
+      request.progress?.({
+        kind: "own",
+        id: "command",
+        action: { kind: "command", value: "sleep 60" },
+        state: "going",
+      });
+      request.progress?.({
+        kind: "own",
+        id: "title",
+        action: { kind: "other", value: "Bash" },
+        state: "going",
+        preview: true,
+      });
+      request.progress?.({ kind: "tool", id: "write", name: "propose_changes" });
+      await release.promise;
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, turns, ended } = await written(run.adapter);
+    await core.askInNote({ mindId, words: "Count the crossings" });
+    await expect.poll(() => turns.at(-1)?.steps.length).toBe(5);
+    const conversationId = turns.at(-1)?.conversationId ?? "";
+    await core.stopInNote(conversationId);
+    release.resolve();
+    const stopped = await ended();
+    expect(stopped?.state).toBe("stopped");
+    const marks = (steps: readonly NoteStep[] = []) =>
+      steps.map((step) =>
+        step.kind === "call"
+          ? [step.tool, step.done === false ? "failed" : step.stopped ? "stopped" : "done"]
+          : step.kind === "own"
+            ? [step.action.kind, step.stopped ? "stopped" : "done"]
+            : [step.kind],
+      );
+    const happened = [
+      ["read_mind", "done"],
+      ["read_passages", "failed"],
+      ["command", "stopped"],
+      ["propose_changes", "stopped"],
+    ];
+    expect(marks(stopped?.steps)).toEqual(happened);
+    await expect
+      .poll(async () => marks((await core.noteConversation(conversationId))[0]?.steps))
+      .toEqual(happened);
+  });
+
+  // protects=live previews stay in the open Note without saving their contents; fails_when=the stored steps contain reasoning or a transient field
+  it("stores only the allowed display fields from a finished Note conversation", async () => {
+    const reasoning = "Private reasoning for the current turn.";
+    const output = "Private output from the current Tool.";
+    const run = runner(async (agent, request) => {
+      request.progress?.({ kind: "thinking", id: "thought", text: reasoning });
+      request.progress?.({
+        kind: "own",
+        id: "command",
+        action: { kind: "command", value: "printf demo" },
+        state: "done",
+        output,
+      });
+      request.progress?.({ kind: "tool", id: "read", name: "read_mind" });
+      await agent.callTool({ name: "read_mind", arguments: { mindId: mindIdOf(request) } });
+      request.progress?.({ kind: "tool", id: "pending", name: "list_minds" });
+      return { kind: "finished", reply: "Here is the report." };
+    });
+    const { core, dataDir, mindId, ended } = await written(run.adapter);
+    const started = await core.askInNote({ mindId, words: "Read the Note" });
+    const event = await ended();
+    expect(event?.state).toBe("landed");
+    expect(event?.steps).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: "reasoning", text: reasoning }),
+        expect.objectContaining({ kind: "own", output }),
+        expect.objectContaining({ kind: "call", id: "pending", stopped: true }),
+      ]),
+    );
+    const [saved] = await core.noteConversation(convOf(started));
+    expect(saved?.steps).toEqual(
+      expect.arrayContaining([
+        { kind: "own", action: { kind: "command", value: "" } },
+        expect.objectContaining({ kind: "call", tool: "read_mind", done: true }),
+      ]),
+    );
+    const [record] = queryDatabase<{ steps: string }>(
+      dataDir,
+      "SELECT steps FROM own_ai_turns WHERE id = ?",
+      [saved?.id ?? ""],
+    );
+    expect(record?.steps).toBeDefined();
+    expect(record?.steps).not.toMatch(/"(?:output|id|going|stopped|reasoning)"/);
+    expect(record?.steps).not.toContain(reasoning);
+    expect(record?.steps).not.toContain(output);
+  });
+
+  // protects=when converse() throws unexpectedly, still-going steps settle as failed (never left spinning) and title-only previews are dropped, both live and reopened (#4179); fails_when=a thrown run leaves steps with going:true or omits failed marks on reopen
+  it("settles going steps as failed when a conversation run throws", async () => {
+    const base = runner(async () => ({ kind: "finished", reply: "" }));
+    // Throw synchronously from adapter.run() after emitting progress so converse() itself rejects
+    // and lands in its .catch() recovery path (live.runRecord).
+    const throwing: typeof base.adapter = {
+      ...base.adapter,
+      run(request) {
+        request.progress?.({ kind: "thinking", id: "thought-1", startedAt: 1000, text: "Working" });
+        request.progress?.({ kind: "tool", id: "call-1", name: "propose_changes" });
+        request.progress?.({
+          kind: "own",
+          id: "cmd-1",
+          action: { kind: "command", value: "python3 check.py" },
+          state: "going",
+        });
+        request.progress?.({
+          kind: "own",
+          id: "title-1",
+          action: { kind: "other", value: "Bash" },
+          state: "going",
+          preview: true,
+        });
+        throw new Error("unexpected adapter crash");
+      },
+    };
+    const { core, mindId, ended } = await written(throwing);
+    const started = await core.askInNote({ mindId, words: "Run the check" });
+    const failed = await ended();
+    expect(failed?.state).toBe("failed");
+    expect(failed?.problem).toBe("failed");
+    expect(failed?.steps).toEqual([
+      {
+        kind: "reasoning",
+        id: "thought-1",
+        text: "Working",
+        startedAt: 1000,
+        completedAt: expect.any(Number),
+      },
+      { kind: "call", id: "call-1", tool: "propose_changes", summary: "", done: false },
+      { kind: "own", action: { kind: "command", value: "python3 check.py" }, failed: true },
+    ]);
+    const [saved] = await core.noteConversation(convOf(started));
+    expect(saved?.steps).toEqual([
+      { kind: "call", tool: "propose_changes", summary: "", done: false },
+      { kind: "own", action: { kind: "command", value: "" }, failed: true },
+    ]);
+
+    // An approved ("once") running step also settles as failed if the run fails before completion.
+    const approved = runner(async (_agent, request) => {
+      const answer = await request.own?.ask(
+        {
+          step: "approved-cmd",
+          action: { kind: "command", value: "python3 run.py" },
+          suggested: [],
+        },
+        request.signal,
+      );
+      expect(answer).toBe("once");
+      return { kind: "failed", reason: "other" };
+    });
+    const env = await written(approved.adapter);
+    const ask2 = await env.core.askInNote({ mindId: env.mindId, words: "Run after approval" });
+    await expect.poll(() => env.turns.at(-1)?.questions.length ?? 0).toBe(1);
+    const qId = env.turns.at(-1)?.questions[0]?.id ?? "";
+    await env.core.answerInNote(convOf(ask2), qId, "once");
+    const failedAfterApproval = await env.ended();
+    expect(failedAfterApproval?.state).toBe("failed");
+    expect(failedAfterApproval?.steps).toEqual([
+      {
+        kind: "own",
+        action: { kind: "command", value: "python3 run.py" },
+        by: "once",
+        failed: true,
+      },
+    ]);
+  });
+
+  // protects=a dropped ACP title preview is removed instead of sitting beside IncarnaMind's own Tool step, while a completed kind-less preview settles as done (#4179); fails_when=a promoted preview lingers beside the Tool row or a completed kind-less preview stays going or disappears
+  it("drops a preview promoted to our Tool and settles a completed kind-less preview as done", async () => {
+    const afterPreview = Promise.withResolvers<void>();
+    const afterDrop = Promise.withResolvers<void>();
+    const run = runner(async (agent, request) => {
+      request.progress?.({
+        kind: "own",
+        id: "promoted-1",
+        action: { kind: "other", value: "read_mind" },
+        state: "going",
+        preview: true,
+      });
+      await afterPreview.promise;
+      request.progress?.({
+        kind: "own",
+        id: "promoted-1",
+        action: { kind: "other", value: "read_mind" },
+        state: "dropped",
+        preview: true,
+      });
+      request.progress?.({ kind: "tool", id: "promoted-1", name: "read_mind" });
+      await afterDrop.promise;
+      await agent.callTool({ name: "read_mind", arguments: { mindId: mindIdOf(request) } });
+      request.progress?.({ kind: "tool", id: "promoted-1", name: "read_mind", done: true });
+
+      request.progress?.({
+        kind: "own",
+        id: "kindless-1",
+        action: { kind: "other", value: "read" },
+        state: "going",
+        preview: true,
+      });
+      request.progress?.({
+        kind: "own",
+        id: "kindless-1",
+        action: { kind: "other", value: "read" },
+        state: "done",
+        preview: true,
+        output: "ok",
+      });
+      return { kind: "finished", reply: "Done." };
+    });
+    const { core, mindId, turns, ended } = await written(run.adapter);
+    const started = await core.askInNote({ mindId, words: "Inspect the Note" });
+    await expect
+      .poll(() => turns.at(-1)?.steps)
+      .toEqual([{ kind: "own", action: { kind: "other", value: "read_mind" }, going: true }]);
+    afterPreview.resolve();
+    await expect
+      .poll(() => turns.at(-1)?.steps)
+      .toEqual([{ kind: "call", id: "promoted-1", tool: "read_mind", summary: "", going: true }]);
+    afterDrop.resolve();
+    const landed = await ended();
+    expect(landed?.state).toBe("landed");
+    expect(landed?.steps).toEqual([
+      expect.objectContaining({ kind: "call", id: "promoted-1", tool: "read_mind", done: true }),
+      { kind: "own", action: { kind: "other", value: "read" }, output: "ok" },
+    ]);
+    const [saved] = await core.noteConversation(convOf(started));
+    expect(saved?.steps).toEqual([
+      expect.objectContaining({ kind: "call", tool: "read_mind", done: true }),
+      { kind: "own", action: { kind: "other", value: "" } },
+    ]);
+  });
+
   // protects=multi-Document read_passages calls name the Folder or Documents in live doing (never leaking unshared Folders or Documents), count every read Document in documentsFound, and never attach a single documentId/part to a multi-Document step (#3977); fails_when=doing is blank for folderId/documentIds, only the first Document is counted, or multi-Document steps claim one documentId
   it("names folderId and documentIds reads live and counts every read Document", async () => {
-    const pause = () => new Promise((resolve) => setTimeout(resolve, 250));
+    const holds = holdCalls();
+    const privateHeld = holds.holdNext("read_passages");
+    const idsHeld = holds.holdNext("read_passages");
+    const folderHeld = holds.holdNext("read_passages");
     let otherFolderId = "";
     let unsharedDocId = "";
     let secondDocId = "";
     let firstDocId = "";
     const run = runner(async (agent, request) => {
       const folderId = request.prompt.match(/Its Folder “Harbour” \(folderId: ([^)]+)\)/)?.[1];
-      request.progress?.({ kind: "tool", name: "read_passages", input: { folderId } });
-      await pause();
-      request.progress?.({
-        kind: "tool",
+      const readPrivate = agent.callTool({
         name: "read_passages",
-        input: { folderId: otherFolderId },
+        arguments: { folderId: otherFolderId, part: 1 },
       });
-      await pause();
-      request.progress?.({
-        kind: "tool",
+      await privateHeld.at;
+      await pause(20);
+      privateHeld.open();
+      await readPrivate;
+
+      const readIds = agent.callTool({
         name: "read_passages",
-        input: { documentIds: [firstDocId, secondDocId, unsharedDocId, secondDocId] },
+        arguments: {
+          documentIds: [firstDocId, secondDocId, unsharedDocId, secondDocId],
+          part: 1,
+        },
       });
-      await pause();
-      await agent.callTool({
+      await idsHeld.at;
+      await pause(20);
+      idsHeld.open();
+      await readIds;
+
+      const readFolder = agent.callTool({
         name: "read_passages",
         arguments: { folderId, part: 1 },
       });
-      await pause();
+      await folderHeld.at;
+      await pause(20);
+      folderHeld.open();
+      await readFolder;
+      await pause(20);
       return { kind: "finished", reply: "Read both reports." };
     });
     const {
@@ -1102,7 +2518,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       sources,
       turns,
       ended,
-    } = await written(run.adapter);
+    } = await written(run.adapter, { tellMs: 0, beforeCall: holds.beforeCall });
     firstDocId = reportId;
     const [second] = await addAndProcess(core, [
       await writeSourceFile(sources, "Second.md", "# Second\n\nSecond ferry report.\n"),
@@ -1129,7 +2545,9 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       "call read_passages (by folderId or documentIds) in one turn for every part the request or list_minds counts, with its plan",
     );
     expect(request?.instructions).toContain("name which ones were left out");
-    expect(request?.instructions.length).toBeLessThanOrEqual(4_762);
+    expect(request?.instructions).toContain("When writing into a Note from Documents");
+    expect(request?.instructions).toContain("without searching Documents");
+    expect(request?.instructions.length).toBeLessThanOrEqual(5_350);
 
     const working = turns.filter((turn) => turn.state === "working");
     const doings = working.map((turn) => turn.doing);
@@ -1166,7 +2584,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const last = working.at(-1);
     expect(last?.documentsFound).toBe(2);
     const readStep = last?.steps?.find(
-      (step) => step.kind === "call" && step.tool === "read_passages",
+      (step) => step.kind === "call" && step.tool === "read_passages" && step.done,
     );
     expect(readStep).toEqual({
       kind: "call",
@@ -1227,26 +2645,28 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
   ])(
     "bounds read_passages(documentIds) step names at 1, 2, 3 and 40 Documents in $language",
     async ({ language, expected }) => {
-      const pause = () => new Promise((resolve) => setTimeout(resolve, 250));
+      const holds = holdCalls();
       let docIds: string[] = [];
-      const run = runner(async (agent, request) => {
+      const run = runner(async (agent) => {
         for (const size of [1, 2, 3, 40]) {
           const subset = docIds.slice(0, size);
-          request.progress?.({
-            kind: "tool",
-            name: "read_passages",
-            input: { documentIds: subset },
-          });
-          await pause();
-          await agent.callTool({
+          const g = holds.holdNext("read_passages");
+          const reading = agent.callTool({
             name: "read_passages",
             arguments: { documentIds: subset, part: 1 },
           });
-          await pause();
+          await g.at;
+          await pause(20);
+          g.open();
+          await reading;
+          await pause(20);
         }
         return { kind: "finished", reply: "Read all sets." };
       });
-      const { core, mindId, harbourId, claude, sources, turns, ended } = await written(run.adapter);
+      const { core, mindId, harbourId, claude, sources, turns, ended } = await written(
+        run.adapter,
+        { tellMs: 0, beforeCall: holds.beforeCall },
+      );
       await core.updateSettings({ user: { language } });
       const paths = await Promise.all(
         Array.from({ length: 40 }, (_, index) => {
@@ -1304,28 +2724,28 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
 
   // protects=same-named Documents (3 named "Meeting", 40 with 20 distinct names) and whitespace-only/nameless Documents are counted by id on live doing, finished steps, and agent_activity (#3977); fails_when=deduplication collapses by name or drops nameless Documents
   it("counts same-named and nameless Documents by id in live doing, steps and activity", async () => {
-    const pause = () => new Promise((resolve) => setTimeout(resolve, 250));
+    const holds = holdCalls();
     let meetingIds: string[] = [];
     let fortyIds: string[] = [];
     let blankIds: string[] = [];
-    const run = runner(async (agent, request) => {
+    const run = runner(async (agent) => {
       for (const batch of [meetingIds, fortyIds, blankIds]) {
-        request.progress?.({
-          kind: "tool",
-          name: "read_passages",
-          input: { documentIds: batch },
-        });
-        await pause();
-        await agent.callTool({
+        const g = holds.holdNext("read_passages");
+        const reading = agent.callTool({
           name: "read_passages",
           arguments: { documentIds: batch, part: 1 },
         });
-        await pause();
+        await g.at;
+        await pause(20);
+        g.open();
+        await reading;
+        await pause(20);
       }
       return { kind: "finished", reply: "Read all." };
     });
     const { core, dataDir, mindId, harbourId, claude, sources, turns, ended } = await written(
       run.adapter,
+      { tellMs: 0, beforeCall: holds.beforeCall },
     );
     const meetingFiles = await Promise.all(
       [1, 2, 3].map((n) => writeSourceFile(sources, `m-${n}.md`, `# Meeting ${n}\n\nBody ${n}.\n`)),
@@ -1430,22 +2850,28 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
 
   // protects=live read_passages(documentIds) progress with 1,000 ids in a 1,002-Document Library computes scope once and batches the first two names instead of looping per id (#3977); fails_when=1,000 ids rebuild scope 1,000 times and stall the main process
   it("resolves 1,000 documentIds in a 1,002-Document Library in one pass without leaking unshared names", async () => {
-    const pause = () => new Promise((resolve) => setTimeout(resolve, 250));
+    const holds = holdCalls();
+    const bulkHeld = holds.holdNext("read_passages");
     const thousandIds: string[] = [];
     const unsharedIds: string[] = [];
     let progressMs = -1;
-    const run = runner(async (_agent, request) => {
+    const run = runner(async (agent) => {
       const started = performance.now();
-      request.progress?.({
-        kind: "tool",
+      const reading = agent.callTool({
         name: "read_passages",
-        input: { documentIds: [...thousandIds, ...unsharedIds] },
+        arguments: { documentIds: [...thousandIds, ...unsharedIds], part: 1 },
       });
+      await bulkHeld.at;
       progressMs = performance.now() - started;
-      await pause();
+      await pause(20);
+      bulkHeld.open();
+      await reading;
       return { kind: "finished", reply: "Done." };
     });
-    const { core, dataDir, mindId, harbourId, turns, ended } = await written(run.adapter);
+    const { core, dataDir, mindId, harbourId, turns, ended } = await written(run.adapter, {
+      tellMs: 0,
+      beforeCall: holds.beforeCall,
+    });
     const secret = await core.createLibraryGroup({ name: "Vault", description: "" });
     const db = openDatabase(join(dataDir, DATABASE_FILE));
     const now = "2026-11-30T10:00:00.000Z";
@@ -1556,38 +2982,44 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     ]);
   });
 
-  // protects=with no words of the AI's own between its steps, the line moves with each step it takes, from the step itself: a call as it starts, what it names once its input is whole, thinking once it has ended, then writing the reply; and the AI isn't asked to write a line before each step, which made each request slower (#3753, #3918); fails_when=the line stands on one step while the AI takes the next, or the instructions ask for a line before each step again
+  // protects=with no words of the AI's own between its steps, the line moves with each step it takes, from the step itself: a call as it starts, what it names once the server starts it, thinking once it has ended, then writing the reply; and the AI isn't asked to write a line before each step, which made each request slower (#3753, #3918); fails_when=the line stands on one step while the AI takes the next, or the instructions ask for a line before each step again
   it("moves the line with each step when the AI writes nothing between them", async () => {
+    const holds = holdCalls();
+    const readHeld = holds.hold("read_mind", "Ferry notes");
+    const proposeHeld = holds.hold("propose_changes", "Ferry notes");
     const run = runner(async (agent, request) => {
       const mindId = mindIdOf(request);
       request.progress?.({ kind: "thinking" });
-      await pause(300);
+      await pause(20);
       request.progress?.({ kind: "tool", name: "read_mind" });
-      await pause(300);
-      request.progress?.({ kind: "tool", name: "read_mind", input: { mindId, named: true } });
-      await pause(300);
-      const read = structured<{ version: string }>(
-        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-      );
-      await pause(300);
-      request.progress?.({ kind: "thinking" });
-      await pause(300);
+      await pause(20);
+      const reading = agent.callTool({ name: "read_mind", arguments: { mindId, named: true } });
+      await readHeld.at;
+      await pause(20);
+      readHeld.open();
+      const read = structured<{ version: string }>(await reading);
+      await pause(20);
       request.progress?.({ kind: "tool", name: "propose_changes" });
-      await pause(300);
+      await pause(20);
       const change = {
         mindId,
         version: read.version,
         changes: [{ paragraph: "¶2", text: "Fares rose by twelve percent." }],
       };
-      request.progress?.({ kind: "tool", name: "propose_changes", input: change });
-      await pause(300);
-      await agent.callTool({ name: "propose_changes", arguments: change });
-      await pause(300);
+      const proposing = agent.callTool({ name: "propose_changes", arguments: change });
+      await proposeHeld.at;
+      await pause(20);
+      proposeHeld.open();
+      await proposing;
+      await pause(20);
       request.progress?.({ kind: "said", text: "I changed the fares to twelve percent." });
-      await pause(300);
+      await pause(20);
       return { kind: "finished", reply: "I changed the fares to twelve percent." };
     });
-    const { core, mindId, turns, ended } = await written(run.adapter);
+    const { core, mindId, turns, ended } = await written(run.adapter, {
+      tellMs: 0,
+      beforeCall: holds.beforeCall,
+    });
     await core.askInNote({ mindId, words: "the fares rose by twelve percent" });
     await ended();
     const lines = turns
@@ -1715,6 +3147,944 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     }
   });
 
+  // protects=once read_passages returns, doing switches immediately to thinking and stays plain thinking through both silence (quiet) and incoming reasoning text (#4046); fails_when=doing stays on read_passages after its result returns or raw thoughts leak onto the line
+  it("switches immediately to plain thinking when read_passages returns, across silence and incoming thoughts (#4046)", async () => {
+    const afterRead = gate();
+    const continueRun = gate();
+    let reportDocId = "";
+    const run = runner(async (agent, request) => {
+      const read = { documentId: reportDocId };
+      request.progress?.({ kind: "tool", name: "read_passages", input: read });
+      await agent.callTool({ name: "read_passages", arguments: read });
+      afterRead.reached();
+      await continueRun.shut;
+      request.progress?.({ kind: "thinking", text: "Comparing ¶12 against internal doc id." });
+      await pause(50);
+      return { kind: "finished", reply: "Done." };
+    });
+    const { core, mindId, reportId, turns, ended } = await written(run.adapter, { quietMs: 80 });
+    reportDocId = reportId;
+
+    await core.askInNote({ mindId, words: "summarise the ferry report" });
+    await afterRead.at;
+    // Immediately after read_passages returns (before any progress event), doing is already thinking.
+    await expect
+      .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+      .toEqual({ kind: "thinking" });
+    // Across a long silent stretch (past quietMs), doing stays thinking and marks quiet.
+    await expect
+      .poll(() => turns.filter((turn) => turn.state === "working").at(-1))
+      .toMatchObject({ doing: { kind: "thinking" }, quiet: true });
+
+    continueRun.open();
+    await ended();
+
+    const afterQuiet = turns.filter((turn) => turn.state === "working").map((turn) => turn.doing);
+    expect(afterQuiet.at(-1)).toEqual({ kind: "thinking" });
+    for (const doing of afterQuiet) {
+      expect(JSON.stringify(doing)).not.toMatch(/Comparing ¶12|internal doc id/);
+    }
+  });
+
+  // protects=when two calls run in parallel in one turn and one finishes while the other still runs, doing names the still-running call and only switches to thinking once both have returned (#4046); fails_when=ending the first parallel call drops the line to thinking or leaves the finished call named
+  it("names the still-running sibling call when one of two parallel calls finishes first (#4046)", async () => {
+    const held = gate();
+    const afterRead = gate();
+    const finishHeld = gate();
+    let reportDocId = "";
+    const run = runner(async (agent, request) => {
+      request.progress?.({ kind: "tool", name: "publish_canvas" });
+      const publishing = agent.callTool({ name: "publish_canvas", arguments: PAGE });
+      await held.at;
+      const read = { documentId: reportDocId };
+      request.progress?.({ kind: "tool", name: "read_passages", input: read });
+      await agent.callTool({ name: "read_passages", arguments: read });
+      afterRead.reached();
+      await finishHeld.shut;
+      held.open();
+      await publishing;
+      await pause(300);
+      return { kind: "finished", reply: "Published." };
+    });
+    const { core, mindId, reportId, turns, ended } = await written(run.adapter, { held });
+    reportDocId = reportId;
+
+    await core.askInNote({ mindId, words: "publish the report page" });
+    await afterRead.at;
+    await expect
+      .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+      .toMatchObject({ kind: "call", tool: "publish_canvas", summary: PAGE.title });
+
+    finishHeld.open();
+    await ended();
+    const working = turns.filter((turn) => turn.state === "working").map((turn) => turn.doing);
+    expect(working.at(-1)).toEqual({ kind: "thinking" });
+  });
+
+  // protects=a single multi-Document read_passages call records every Document id it returned immediately on return (so the UI shows Read N Documents) and switches doing to thinking (#4046, #3977); fails_when=only one Document id is recorded or doing stays on read_passages
+  it("records every Document from a multi-Document read_passages call immediately and switches to thinking (#4046)", async () => {
+    const afterRead = gate();
+    const release = gate();
+    let folderId = "";
+    const run = runner(async (agent) => {
+      await agent.callTool({ name: "read_passages", arguments: { folderId, part: 1 } });
+      afterRead.reached();
+      await release.shut;
+      return { kind: "finished", reply: "Read all three." };
+    });
+    const { core, mindId, reportId, harbourId, sources, turns, ended } = await written(run.adapter);
+    folderId = harbourId;
+    const extras = await addAndProcess(core, [
+      await writeSourceFile(
+        sources,
+        "North Pier.md",
+        "# North Pier\n\nNorth pier ran 900 trips.\n",
+      ),
+      await writeSourceFile(
+        sources,
+        "South Pier.md",
+        "# South Pier\n\nSouth pier ran 800 trips.\n",
+      ),
+    ]);
+    for (const each of extras) await core.assignDocumentGroup(each.id, harbourId);
+
+    await core.askInNote({ mindId, words: "read every harbour report" });
+    await afterRead.at;
+    await expect
+      .poll(() => {
+        const latest = turns.filter((turn) => turn.state === "working").at(-1);
+        return {
+          doing: latest?.doing,
+          readDocIds: (latest?.steps ?? []).flatMap((step) =>
+            step.kind === "call" && step.tool === "read_passages"
+              ? [...(step.documentIds ?? []), ...(step.documentId ? [step.documentId] : [])]
+              : [],
+          ),
+        };
+      })
+      .toEqual({
+        doing: { kind: "thinking" },
+        readDocIds: expect.arrayContaining([reportId, ...extras.map((each) => each.id)]),
+      });
+
+    const latest = turns.filter((turn) => turn.state === "working").at(-1);
+    const readSteps = (latest?.steps ?? []).flatMap((step) =>
+      step.kind === "call" && step.tool === "read_passages" ? [step] : [],
+    );
+    expect(readSteps).toHaveLength(1);
+    expect(readSteps[0]?.documentIds).toHaveLength(3);
+    expect(readSteps[0]?.readBatch).toMatchObject({ total: 3, folderId: harbourId });
+
+    release.open();
+    await ended();
+  });
+
+  // protects=a stream tool call that never reaches the server (such as an MCP schema rejection) never shifts the live name of later read_passages calls because the server names each running call from its own input (#4046); fails_when=later reads display the rejected call's Document name or fail to name themselves while running
+  it("never shifts later read_passages names when an earlier call never reaches the server (#4046)", async () => {
+    const holds = holdCalls();
+    const reportHeld = holds.hold("read_passages", "Report");
+    const southHeld = holds.hold("read_passages", "South Pier");
+    let reportDocId = "";
+    let northDocId = "";
+    let southDocId = "";
+    const run = runner(async (agent, request) => {
+      // Stream reports a call that MCP schema rejects (never reaches calling()), with no done event (Claude Code).
+      request.progress?.({ kind: "tool", name: "read_passages" });
+      request.progress?.({
+        kind: "tool",
+        name: "read_passages",
+        input: { documentId: northDocId, before: -1 },
+      });
+      await expect
+        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+        .toMatchObject({
+          kind: "call",
+          tool: "read_passages",
+          summary: "North Pier",
+          count: 1,
+          documentIds: [northDocId],
+        });
+      const beforeServerReads = turns.length;
+      // Real read 1: Report. Must show "Report" with count 1 while running, never "North Pier".
+      const readingReport = agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: reportDocId },
+      });
+      await reportHeld.at;
+      await expect
+        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+        .toEqual({
+          kind: "call",
+          tool: "read_passages",
+          summary: "Report",
+          count: 1,
+          documentIds: [reportDocId],
+        });
+      reportHeld.open();
+      await readingReport;
+      await expect
+        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+        .toEqual({ kind: "thinking" });
+
+      // Real read 2: South Pier. Must show "South Pier" with count 2 while running, never "Report".
+      const readingSouth = agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: southDocId },
+      });
+      await southHeld.at;
+      await expect
+        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+        .toEqual({
+          kind: "call",
+          tool: "read_passages",
+          summary: "South Pier",
+          count: 2,
+          documentIds: [southDocId],
+        });
+      southHeld.open();
+      await readingSouth;
+      await expect
+        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+        .toEqual({ kind: "thinking" });
+      for (const turn of turns.slice(beforeServerReads).filter((t) => t.state === "working")) {
+        expect(JSON.stringify(turn.doing)).not.toContain("North Pier");
+      }
+      return { kind: "finished", reply: "Read Report and South Pier." };
+    });
+    const { core, mindId, reportId, harbourId, sources, turns, ended } = await written(
+      run.adapter,
+      { tellMs: 0, beforeCall: holds.beforeCall },
+    );
+    const [north, south] = await addAndProcess(core, [
+      await writeSourceFile(
+        sources,
+        "North Pier.md",
+        "# North Pier\n\nNorth pier ran 900 trips.\n",
+      ),
+      await writeSourceFile(
+        sources,
+        "South Pier.md",
+        "# South Pier\n\nSouth pier ran 800 trips.\n",
+      ),
+    ]);
+    if (!north || !south) throw new Error("Expected North Pier and South Pier");
+    await core.assignDocumentGroup(north.id, harbourId);
+    await core.assignDocumentGroup(south.id, harbourId);
+    reportDocId = reportId;
+    northDocId = north.id;
+    southDocId = south.id;
+
+    await core.askInNote({ mindId, words: "read report and south pier" });
+    await ended(1);
+  });
+
+  // protects=when two read_passages calls run in flight simultaneously, finishing either one first immediately restores the still-running sibling by its own Document name and switches to thinking only after both return (#4046); fails_when=finishing either read swaps names, leaves the finished read on the line, or drops prematurely to thinking
+  it.each(["first-finishes-first", "second-finishes-first"] as const)(
+    "names the still-running read when two parallel read_passages calls finish (%s) (#4046)",
+    async (order) => {
+      const holds = holdCalls();
+      const northHeld = holds.hold("read_passages", "North Pier");
+      const southHeld = holds.hold("read_passages", "South Pier");
+      let northDocId = "";
+      let southDocId = "";
+      const run = runner(async (agent) => {
+        const readNorth = agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: northDocId },
+        });
+        await northHeld.at;
+        await expect
+          .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+          .toEqual({
+            kind: "call",
+            tool: "read_passages",
+            summary: "North Pier",
+            count: 1,
+            documentIds: [northDocId],
+          });
+
+        const readSouth = agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: southDocId },
+        });
+        await southHeld.at;
+        await expect
+          .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+          .toEqual({
+            kind: "call",
+            tool: "read_passages",
+            summary: "South Pier",
+            count: 2,
+            documentIds: [southDocId],
+          });
+
+        if (order === "first-finishes-first") {
+          northHeld.open();
+          await readNorth;
+          await expect
+            .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+            .toEqual({
+              kind: "call",
+              tool: "read_passages",
+              summary: "South Pier",
+              count: 2,
+              documentIds: [southDocId],
+            });
+          southHeld.open();
+          await readSouth;
+        } else {
+          southHeld.open();
+          await readSouth;
+          await expect
+            .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+            .toEqual({
+              kind: "call",
+              tool: "read_passages",
+              summary: "North Pier",
+              count: 2,
+              documentIds: [northDocId],
+            });
+          northHeld.open();
+          await readNorth;
+        }
+
+        await expect
+          .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+          .toEqual({ kind: "thinking" });
+        return { kind: "finished", reply: "Read both piers." };
+      });
+      const { core, mindId, harbourId, sources, turns, ended } = await written(run.adapter, {
+        tellMs: 0,
+        beforeCall: holds.beforeCall,
+      });
+      const [north, south] = await addAndProcess(core, [
+        await writeSourceFile(
+          sources,
+          "North Pier.md",
+          "# North Pier\n\nNorth pier ran 900 trips.\n",
+        ),
+        await writeSourceFile(
+          sources,
+          "South Pier.md",
+          "# South Pier\n\nSouth pier ran 800 trips.\n",
+        ),
+      ]);
+      if (!north || !south) throw new Error("Expected North Pier and South Pier");
+      await core.assignDocumentGroup(north.id, harbourId);
+      await core.assignDocumentGroup(south.id, harbourId);
+      northDocId = north.id;
+      southDocId = south.id;
+
+      await core.askInNote({ mindId, words: "read both piers" });
+      await ended(1);
+    },
+  );
+
+  // protects=a streamed draft delta arriving while a read_passages call is still running in parallel shows in the Note without replacing the running read's live label, then switches to Writing once the read finishes (#4046); fails_when=the draft delta overwrites the active read's label or fails to appear in noteDrafts
+  it("keeps an active read_passages live label when a parallel draft delta arrives (#4046)", async () => {
+    const holds = holdCalls();
+    const reportHeld = holds.hold("read_passages", "Report");
+    const draftApplied = gate();
+    const finishRead = gate();
+    const endDraft = gate();
+    let reportDocId = "";
+    let targetMindId = "";
+    let runnerError: unknown = null;
+    const run = runner(async (agent, request) => {
+      try {
+        const readMindResult = (await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId: targetMindId, named: true },
+        })) as { structuredContent?: { version?: string } };
+        const reading = agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: reportDocId },
+        });
+        await reportHeld.at;
+        request.progress?.({ kind: "tool", name: "propose_changes" });
+        request.progress?.({
+          kind: "draft",
+          callId: "parallel-draft",
+          mindId: targetMindId,
+          version: readMindResult.structuredContent?.version,
+          changes: [{ index: 0, paragraph: "¶1+", textDelta: "Draft arriving during read." }],
+        });
+        draftApplied.reached();
+        await finishRead.shut;
+        reportHeld.open();
+        await reading;
+        await endDraft.shut;
+        request.progress?.({ kind: "draftEnd", callId: "parallel-draft" });
+        return { kind: "finished", reply: "Read and drafted." };
+      } catch (error) {
+        runnerError = error;
+        throw error;
+      } finally {
+        reportHeld.open();
+      }
+    });
+    const { core, mindId, reportId, turns, ended } = await written(run.adapter, {
+      tellMs: 0,
+      beforeCall: holds.beforeCall,
+    });
+    reportDocId = reportId;
+    targetMindId = mindId;
+
+    await core.askInNote({ mindId, words: "read report and draft summary" });
+    try {
+      await draftApplied.at;
+      const drafts = await core.noteDrafts();
+      expect(drafts).toHaveLength(1);
+      expect(drafts[0]?.parts[0]?.text).toBe("Draft arriving during read.");
+      await expect
+        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+        .toEqual({
+          kind: "call",
+          tool: "read_passages",
+          summary: "Report",
+          count: 1,
+          documentIds: [reportId],
+        });
+      await pause(50);
+      expect(turns.filter((turn) => turn.state === "working").at(-1)?.doing).toEqual({
+        kind: "call",
+        tool: "read_passages",
+        summary: "Report",
+        count: 1,
+        documentIds: [reportId],
+      });
+
+      finishRead.open();
+      await expect
+        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+        .toEqual({ kind: "writing", tool: "propose_changes", text: "" });
+
+      endDraft.open();
+      await ended(1);
+    } finally {
+      finishRead.open();
+      endDraft.open();
+      reportHeld.open();
+    }
+    expect(runnerError).toBeNull();
+    expect(turns.at(-1)?.state).toBe("landed");
+  });
+
+  // protects=an unmatched stream tool input in turn 1 never leaks onto a held read_passages call in turn 2, and a late stream tool completion (`done: true`) after a fast MCP call clears a stream-started tool cleanly (#4046); fails_when=turn 2 inherits turn 1's stream summary or a stream-only call stays stuck after done:true
+  it("isolates turns and clears a stream-started tool when done:true arrives without a server call (#4046)", async () => {
+    const holds = holdCalls();
+    const reportHeld = holds.hold("read_passages", "Report");
+    let reportDocId = "";
+    let northDocId = "";
+    let turnNum = 0;
+    const run = runner(async (agent, request) => {
+      turnNum += 1;
+      if (turnNum === 1) {
+        request.progress?.({ kind: "tool", name: "read_passages" });
+        request.progress?.({
+          kind: "tool",
+          name: "read_passages",
+          input: { documentId: northDocId },
+        });
+        await expect
+          .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+          .toMatchObject({
+            kind: "call",
+            tool: "read_passages",
+            summary: "North Pier",
+            count: 1,
+            documentIds: [northDocId],
+          });
+        request.progress?.({ kind: "tool", name: "read_passages", done: true });
+        await expect
+          .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+          .toEqual({ kind: "thinking" });
+        return { kind: "finished", reply: "Turn 1 done." };
+      }
+      const reading = agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: reportDocId },
+      });
+      await reportHeld.at;
+      await expect
+        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+        .toEqual({
+          kind: "call",
+          tool: "read_passages",
+          summary: "Report",
+          count: 1,
+          documentIds: [reportDocId],
+        });
+      reportHeld.open();
+      await reading;
+      await expect
+        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+        .toEqual({ kind: "thinking" });
+      return { kind: "finished", reply: "Turn 2 done." };
+    });
+    const { core, mindId, reportId, harbourId, sources, turns, ended } = await written(
+      run.adapter,
+      { tellMs: 0, beforeCall: holds.beforeCall },
+    );
+    const [north] = await addAndProcess(core, [
+      await writeSourceFile(
+        sources,
+        "North Pier.md",
+        "# North Pier\n\nNorth pier ran 900 trips.\n",
+      ),
+    ]);
+    if (!north) throw new Error("Expected North Pier Document");
+    await core.assignDocumentGroup(north.id, harbourId);
+    reportDocId = reportId;
+    northDocId = north.id;
+
+    await core.askInNote({ mindId, words: "first turn" });
+    await ended(1);
+
+    const beforeTurn2 = turns.length;
+    await core.askInNote({ mindId, words: "second turn" });
+    await ended(2);
+
+    const turn2Working = turns.slice(beforeTurn2).filter((turn) => turn.state === "working");
+    expect(turn2Working.length).toBeGreaterThan(0);
+    for (const turn of turn2Working) {
+      expect(JSON.stringify(turn.doing)).not.toContain("North Pier");
+    }
+    expect(turn2Working.at(-1)?.doing).toEqual({ kind: "thinking" });
+  });
+
+  // protects=a refused agent-owned step clears its going state immediately so finishing a parallel Tool call never restores the refused step as live activity (#4046); fails_when=remainingDoing restores a refused own step
+  it("does not restore a refused agent-owned step when a parallel Tool call finishes (#4046)", async () => {
+    let reportDocId = "";
+    const run = runner(async (agent, request) => {
+      request.progress?.({
+        kind: "own",
+        id: "own-refused-1",
+        action: { kind: "command", value: "ls -la" },
+        state: "going",
+      });
+      request.progress?.({
+        kind: "own",
+        id: "own-refused-1",
+        action: { kind: "command", value: "ls -la" },
+        state: "refused",
+      });
+      await agent.callTool({ name: "read_passages", arguments: { documentId: reportDocId } });
+      await pause(250);
+      return { kind: "finished", reply: "Done." };
+    });
+    const { core, mindId, reportId, turns, ended } = await written(run.adapter);
+    reportDocId = reportId;
+
+    await core.askInNote({ mindId, words: "run and read" });
+    await ended(1);
+
+    const working = turns.filter((turn) => turn.state === "working");
+    const afterRead = working.filter((turn) =>
+      turn.steps.some((step) => step.kind === "call" && step.tool === "read_passages"),
+    );
+    expect(afterRead.length).toBeGreaterThan(0);
+    expect(afterRead.at(-1)?.doing).toEqual({ kind: "thinking" });
+    expect(afterRead.some((turn) => turn.doing?.kind === "own")).toBe(false);
+  });
+
+  // protects=thinking and compacted events do not overwrite a running server call or going own step (#4046); fails_when=a parallel thinking or compacted progress event wipes an active tool call back to thinking
+  it("keeps a running tool call on the line when thinking or compacted arrives during it (#4046)", async () => {
+    const held = gate();
+    const afterThinking = gate();
+    const afterCompacted = gate();
+    const finishHeld = gate();
+    const run = runner(async (agent, request) => {
+      const publishing = agent.callTool({ name: "publish_canvas", arguments: PAGE });
+      await held.at;
+      request.progress?.({ kind: "thinking" });
+      await pause(250);
+      afterThinking.reached();
+      request.progress?.({ kind: "compacting" });
+      await pause(250);
+      request.progress?.({ kind: "compacted" });
+      await pause(250);
+      afterCompacted.reached();
+      await finishHeld.shut;
+      held.open();
+      await publishing;
+      await pause(250);
+      return { kind: "finished", reply: "Published." };
+    });
+    const { core, mindId, turns, ended } = await written(run.adapter, { held });
+    await core.askInNote({ mindId, words: "publish" });
+    await afterThinking.at;
+    expect(turns.filter((turn) => turn.state === "working").at(-1)?.doing).toMatchObject({
+      kind: "call",
+      tool: "publish_canvas",
+      summary: PAGE.title,
+    });
+    await afterCompacted.at;
+    expect(turns.filter((turn) => turn.state === "working").at(-1)?.doing).toMatchObject({
+      kind: "call",
+      tool: "publish_canvas",
+      summary: PAGE.title,
+    });
+    finishHeld.open();
+    await ended(1);
+    expect(turns.filter((turn) => turn.state === "working").at(-1)?.doing).toEqual({
+      kind: "thinking",
+    });
+  });
+
+  // protects=a going "other" own step (ToolSearch) never hides an earlier running command (#4046); fails_when=ToolSearch blanks out a still-running command behind null doing
+  it("keeps an earlier running command visible when ToolSearch is also going (#4046)", async () => {
+    const afterToolSearch = gate();
+    const releaseToolSearch = gate();
+    const run1 = runner(async (agent, request) => {
+      request.progress?.({
+        kind: "own",
+        id: "cmd-1",
+        action: { kind: "command", value: "npm test" },
+        state: "going",
+      });
+      request.progress?.({
+        kind: "own",
+        id: "ts-1",
+        action: { kind: "other", value: "ToolSearch" },
+        state: "going",
+      });
+      await agent.callTool({ name: "list_minds", arguments: {} });
+      await pause(250);
+      afterToolSearch.reached();
+      await releaseToolSearch.shut;
+      return { kind: "finished", reply: "Done 1." };
+    });
+    const env1 = await written(run1.adapter);
+    await env1.core.askInNote({ mindId: env1.mindId, words: "run tests" });
+    await afterToolSearch.at;
+    expect(env1.turns.filter((turn) => turn.state === "working").at(-1)?.doing).toEqual({
+      kind: "own",
+      action: { kind: "command", value: "npm test" },
+    });
+    releaseToolSearch.open();
+    await env1.ended(1);
+  });
+
+  // protects=denying or withdrawing a permission card recomputes doing immediately off the denied action (#4046); fails_when=a denied or withdrawn action remains on the live line
+  it("recomputes doing when a permission card is denied or withdrawn (#4046)", async () => {
+    const deniedObserved = gate();
+    const withdrawnObserved = gate();
+    const run2 = runner(async (_agent, request) => {
+      const ask1 = request.own?.ask(
+        {
+          step: "ask-deny",
+          action: { kind: "command", value: "rm -rf build" },
+          suggested: [],
+        },
+        new AbortController().signal,
+      );
+      request.progress?.({
+        kind: "own",
+        id: "ask-deny",
+        action: { kind: "command", value: "rm -rf build" },
+        state: "going",
+      });
+      await ask1;
+      await pause(250);
+      deniedObserved.reached();
+
+      const withdraw = new AbortController();
+      const ask2 = request.own?.ask(
+        {
+          step: "ask-withdraw",
+          action: { kind: "command", value: "curl example.com" },
+          suggested: [],
+        },
+        withdraw.signal,
+      );
+      request.progress?.({
+        kind: "own",
+        id: "ask-withdraw",
+        action: { kind: "command", value: "curl example.com" },
+        state: "going",
+      });
+      await pause(50);
+      withdraw.abort();
+      await ask2?.catch(() => undefined);
+      await pause(250);
+      withdrawnObserved.reached();
+      return { kind: "finished", reply: "Done 2." };
+    });
+    const env2 = await written(run2.adapter);
+    const start2 = await env2.core.askInNote({ mindId: env2.mindId, words: "clean up" });
+    await expect
+      .poll(() => env2.turns.filter((turn) => turn.state === "working").at(-1)?.questions.length)
+      .toBe(1);
+    const q = env2.turns.filter((turn) => turn.state === "working").at(-1)?.questions[0];
+    if (!q) throw new Error("Expected question");
+    await env2.core.answerInNote(convOf(start2), q.id, "deny");
+    await deniedObserved.at;
+    expect(env2.turns.filter((turn) => turn.state === "working").at(-1)?.doing).toEqual({
+      kind: "thinking",
+    });
+    await withdrawnObserved.at;
+    expect(env2.turns.filter((turn) => turn.state === "working").at(-1)?.doing).toEqual({
+      kind: "thinking",
+    });
+    await env2.ended(1);
+  });
+
+  // protects=late tool done and own done/failed/refused events never overwrite Writing reply (said) or Background (#4046); fails_when=a late completion clobbers said or background back to thinking
+  it("does not overwrite said or background when a late tool or own completion arrives (#4046)", async () => {
+    const afterSaidDone = gate();
+    const afterBgDone = gate();
+    const run3 = runner(async (_agent, request) => {
+      request.progress?.({
+        kind: "own",
+        id: "bg-1",
+        action: { kind: "command", value: "sleep 1" },
+        state: "going",
+      });
+      request.progress?.({ kind: "said", text: "Here is my answer." });
+      request.progress?.({ kind: "tool", name: "read_passages", done: true });
+      request.progress?.({
+        kind: "own",
+        id: "bg-1",
+        action: { kind: "command", value: "sleep 1" },
+        state: "done",
+      });
+      await pause(250);
+      afterSaidDone.reached();
+
+      request.progress?.({
+        kind: "own",
+        id: "bg-2",
+        action: { kind: "command", value: "sleep 2", background: true },
+        state: "going",
+      });
+      request.progress?.({ kind: "background", reply: "Running in background." });
+      request.progress?.({
+        kind: "own",
+        id: "bg-2",
+        action: { kind: "command", value: "sleep 2", background: true },
+        state: "done",
+      });
+      await pause(250);
+      afterBgDone.reached();
+      return { kind: "finished", reply: "Done 3." };
+    });
+    const env3 = await written(run3.adapter);
+    await env3.core.askInNote({ mindId: env3.mindId, words: "answer" });
+    await afterSaidDone.at;
+    expect(env3.turns.filter((turn) => turn.state === "working").at(-1)?.doing).toEqual({
+      kind: "said",
+      text: "",
+    });
+    await afterBgDone.at;
+    expect(env3.turns.filter((turn) => turn.state === "working").at(-1)?.doing).toMatchObject({
+      kind: "background",
+      reply: "Running in background.",
+    });
+    await env3.ended(1);
+  });
+
+  // protects=after mid-turn steering (take), a late own or tool completion from the previous turn never clobbers the new turn's doing (#4046, #3765); fails_when=a late completion from turn 1 resets turn 2's doing to thinking
+  it("ignores late previous-turn completions against the new turn after mid-turn steering (#4046)", async () => {
+    const steerSent = gate();
+    const afterLateOld = gate();
+    const releaseSteer = gate();
+    const run4 = runner(async (_agent, request) => {
+      const queued = meanwhileOf(request);
+      request.progress?.({
+        kind: "own",
+        id: "old-cmd",
+        action: { kind: "command", value: "sleep 1" },
+        state: "going",
+      });
+      await steerSent.at;
+      const next = queued[0];
+      if (!next) throw new Error("Expected steered request");
+      request.progress?.({ kind: "taken", id: next.id });
+      request.progress?.({ kind: "tool", name: "search" });
+      request.progress?.({
+        kind: "own",
+        id: "old-cmd",
+        action: { kind: "command", value: "sleep 1" },
+        state: "done",
+      });
+      request.progress?.({ kind: "tool", name: "read_passages", done: true });
+      await pause(250);
+      afterLateOld.reached();
+      await releaseSteer.shut;
+      return { kind: "finished", reply: "Steered reply." };
+    });
+    const env4 = await written(run4.adapter);
+    const start4 = await env4.core.askInNote({ mindId: env4.mindId, words: "first request" });
+    await expect
+      .poll(() => env4.turns.filter((turn) => turn.state === "working").length)
+      .toBeGreaterThan(0);
+    const later = idOf(
+      await env4.core.askInNote({ mindId: env4.mindId, words: "second steered request" }),
+    );
+    await env4.core.sendNowInNote(convOf(start4), later);
+    steerSent.reached();
+    await afterLateOld.at;
+    expect(env4.turns.filter((turn) => turn.state === "working").at(-1)?.doing).toMatchObject({
+      kind: "call",
+      tool: "search",
+    });
+    releaseSteer.open();
+    await env4.ended(2);
+  });
+
+  // protects=a refused or never-executed read_passages call never poisons readDocIds or inflates the document count for later reads (#4046); fails_when=a refused stream input or refused server read inflates doing.count on a subsequent read
+  it("does not inflate readDocIds count when an earlier read_passages call is refused or never reaches the server (#4046)", async () => {
+    const holds = holdCalls();
+    const reportHeld = holds.hold("read_passages", "Report");
+    let reportDocId = "";
+    let northDocId = "";
+    const run = runner(async (agent, request) => {
+      // 1. Stream input for a call that never reaches the server.
+      request.progress?.({
+        kind: "tool",
+        name: "read_passages",
+        input: { documentId: northDocId, before: -1 },
+      });
+      // 2. Server read_passages call on an in-scope Document that is refused (part: 2 with no plan).
+      refusal(
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: northDocId, part: 2 },
+        }),
+      );
+      // 3. Subsequent real read of Report must show count: 1 (never 2).
+      const readingReport = agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: reportDocId },
+      });
+      await reportHeld.at;
+      await expect
+        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+        .toEqual({
+          kind: "call",
+          tool: "read_passages",
+          summary: "Report",
+          count: 1,
+          documentIds: [reportDocId],
+        });
+      reportHeld.open();
+      await readingReport;
+      return { kind: "finished", reply: "Read Report." };
+    });
+    const { core, mindId, reportId, harbourId, sources, turns, ended } = await written(
+      run.adapter,
+      { tellMs: 0, beforeCall: holds.beforeCall },
+    );
+    const [north] = await addAndProcess(core, [
+      await writeSourceFile(
+        sources,
+        "North Pier.md",
+        "# North Pier\n\nNorth pier ran 900 trips.\n",
+      ),
+    ]);
+    if (!north) throw new Error("Expected North Pier");
+    await core.assignDocumentGroup(north.id, harbourId);
+    reportDocId = reportId;
+    northDocId = north.id;
+
+    await core.askInNote({ mindId, words: "read report" });
+    await ended(1);
+  });
+
+  // protects=a streamed read_passages input previews an in-scope Document's name before calling() runs, never leaks an out-of-scope Document, never mutates readDocIds, and never clobbers an already-running server call (#3677, #4046); fails_when=the live line loses the Document name before calling(), leaks a walled Document's name, or overwrites an active server call with a queued stream preview
+  it("previews an in-scope Document from stream input without leaking out-of-scope names or clobbering active calls (#4046)", async () => {
+    const holds = holdCalls();
+    const reportHeld = holds.hold("read_passages", "Report");
+    let reportDocId = "";
+    let northDocId = "";
+    let secretDocId = "";
+    const run = runner(async (agent, request) => {
+      // Out-of-scope Document id in stream input must never appear on the live line.
+      request.progress?.({ kind: "tool", name: "read_passages" });
+      request.progress?.({
+        kind: "tool",
+        name: "read_passages",
+        input: { documentId: secretDocId },
+      });
+      await expect
+        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+        .toEqual({ kind: "call", tool: "read_passages", summary: "", count: 0 });
+
+      // In-scope Document id previews its name immediately before calling() runs.
+      request.progress?.({
+        kind: "tool",
+        name: "read_passages",
+        input: { documentId: northDocId },
+      });
+      await expect
+        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+        .toMatchObject({
+          kind: "call",
+          tool: "read_passages",
+          summary: "North Pier",
+          count: 1,
+          documentIds: [northDocId],
+        });
+
+      // Once a server call is active, a streamed tool start or input must not clobber it.
+      const readingReport = agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: reportDocId },
+      });
+      await reportHeld.at;
+      request.progress?.({ kind: "tool", name: "read_passages" });
+      request.progress?.({
+        kind: "tool",
+        name: "read_passages",
+        input: { documentId: northDocId },
+      });
+      await pause(20);
+      expect(turns.filter((turn) => turn.state === "working").at(-1)?.doing).toEqual({
+        kind: "call",
+        tool: "read_passages",
+        summary: "Report",
+        count: 1,
+        documentIds: [reportDocId],
+      });
+      reportHeld.open();
+      await readingReport;
+      await expect
+        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+        .toEqual({ kind: "thinking" });
+      return { kind: "finished", reply: "Read Report." };
+    });
+    const { core, mindId, reportId, harbourId, sources, turns, ended } = await written(
+      run.adapter,
+      { tellMs: 0, beforeCall: holds.beforeCall },
+    );
+    const otherGroup = await core.createLibraryGroup({ name: "Private", description: "" });
+    const [north, secret] = await addAndProcess(core, [
+      await writeSourceFile(
+        sources,
+        "North Pier.md",
+        "# North Pier\n\nNorth pier ran 900 trips.\n",
+      ),
+      await writeSourceFile(
+        sources,
+        "Private Ledger.md",
+        "# Private Ledger\n\nConfidential harbour figures.\n",
+      ),
+    ]);
+    if (!north || !secret) throw new Error("Expected North Pier and Private Ledger");
+    await core.assignDocumentGroup(north.id, harbourId);
+    await core.assignDocumentGroup(secret.id, otherGroup.id);
+    reportDocId = reportId;
+    northDocId = north.id;
+    secretDocId = secret.id;
+
+    await core.askInNote({ mindId, words: "read report" });
+    await ended(1);
+    for (const turn of turns.filter((t) => t.state === "working")) {
+      expect(JSON.stringify(turn.doing)).not.toContain("Private Ledger");
+    }
+  });
+
   // protects=a request asks Claude Code's sign-in before each run: signed out, nothing starts and the line says so at once, which a run ending as signed out takes twice as long to say (#3677); fails_when=a signed-out request starts a run first, or the sign-in is asked once and then taken as given
   it("asks the sign-in before each request, and starts nothing while signed out", async () => {
     let status: OwnAiStatus = { kind: "signed-out" };
@@ -1736,6 +4106,168 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     await ended();
     expect(run.runs).toHaveLength(1);
     expect(asked).toBe(2);
+  });
+
+  // protects=installed, status, and listModels run once per program across a follow-up in the same Note and a question in a second Note, while consent stays enforced before every run; fails_when=ordinary turns re-run preflight or listModels, or a revoked consent still starts the program
+  it("runs installed, status, and listModels once per program across Notes while still enforcing consent", async () => {
+    let installedCalls = 0;
+    let statusCalls = 0;
+    const run = runner(async (_agent, request) => {
+      if (request.listModels) {
+        request.progress?.({
+          kind: "models",
+          models: [
+            {
+              value: "claude-sonnet-5-5",
+              resolvedModel: "claude-sonnet-5-5",
+              displayName: "Sonnet",
+              description: "Fast",
+            },
+          ],
+        });
+      }
+      return { kind: "finished", reply: "Done." };
+    });
+    run.adapter.installed = async () => {
+      installedCalls += 1;
+      return true;
+    };
+    run.adapter.status = async () => {
+      statusCalls += 1;
+      return { kind: "ready" };
+    };
+    const { core, claude, mindId, harbourId, ended } = await written(run.adapter);
+
+    // 1. First question in Note 1: preflight + listModels run once.
+    const first = await core.askInNote({ mindId, words: "First question" });
+    expect(first.kind).toBe("started");
+    await ended(1);
+    expect(installedCalls).toBe(1);
+    expect(statusCalls).toBe(1);
+    expect(run.runs[0]?.listModels).toBe(true);
+    await expect(core.noteModels(mindId)).resolves.toMatchObject({
+      models: [
+        {
+          value: "claude-sonnet-5-5",
+          displayName: "Sonnet",
+        },
+      ],
+    });
+
+    // 2. Follow-up in the same Note: zero installed/status calls, listModels omitted.
+    const followUp = await core.askInNote({ mindId, words: "Follow-up" });
+    expect(followUp.kind).toBe("started");
+    await ended(2);
+    expect(installedCalls).toBe(1);
+    expect(statusCalls).toBe(1);
+    expect(run.runs[1]?.listModels).toBeUndefined();
+
+    // 3. Question in a second Note: still zero installed/status calls, listModels omitted.
+    const secondNote = await core.createMind({ title: "Second note", folderId: harbourId });
+    const inSecond = await core.askInNote({ mindId: secondNote.id, words: "Another note" });
+    expect(inSecond.kind).toBe("started");
+    await ended(3);
+    expect(installedCalls).toBe(1);
+    expect(statusCalls).toBe(1);
+    expect(run.runs[2]?.listModels).toBeUndefined();
+    await expect(core.noteModels(secondNote.id)).resolves.toMatchObject({
+      models: [
+        {
+          value: "claude-sonnet-5-5",
+          displayName: "Sonnet",
+        },
+      ],
+    });
+
+    // 4. Consent is still checked before anything runs even when preflight is cached.
+    await core.revokeConsent("hosted-agents", `agent:${claude.pairing.id}`);
+    await expect(
+      core.askInNote({ mindId: secondNote.id, words: "After consent revoked" }),
+    ).resolves.toEqual({ kind: "link" });
+    expect(run.runs).toHaveLength(3);
+  });
+
+  // protects=preflight and listModels recheck after a sign-in failure or when the User changes the program; fails_when=a signed-out run or program switch skips rechecking status or models
+  it("rechecks preflight and listModels after a signed-out failure or a program switch", async () => {
+    const installedByClient: string[] = [];
+    const statusByClient: string[] = [];
+    let failNext = false;
+    const run = runner(async (_agent, request) => {
+      if (failNext) {
+        failNext = false;
+        return { kind: "failed", reason: "signed-out" };
+      }
+      if (request.listModels) {
+        request.progress?.({
+          kind: "models",
+          models: [
+            {
+              value: `${request.client}-model`,
+              resolvedModel: `${request.client}-model`,
+              displayName: request.client,
+              description: "",
+            },
+          ],
+        });
+      }
+      return { kind: "finished", reply: "Answered." };
+    });
+    run.adapter.installed = async (client) => {
+      installedByClient.push(client);
+      return true;
+    };
+    run.adapter.status = async (client) => {
+      statusByClient.push(client);
+      return { kind: "ready" };
+    };
+    const { core, claude, mindId, harbourId, ended } = await written(run.adapter);
+
+    await core.askInNote({ mindId, words: "Turn 1" });
+    await ended(1);
+    expect(statusByClient).toEqual(["claude-code"]);
+    expect(run.runs[0]?.listModels).toBe(true);
+
+    // A signed-out run failure invalidates preflight & models for the next ask.
+    failNext = true;
+    await core.askInNote({ mindId, words: "Turn 2 fails signed-out" });
+    await ended(2);
+    expect(statusByClient).toEqual(["claude-code"]);
+    expect(run.runs[1]?.listModels).toBeUndefined();
+
+    await core.askInNote({ mindId, words: "Turn 3 after signed-out" });
+    await ended(3);
+    expect(statusByClient).toEqual(["claude-code", "claude-code"]);
+    expect(run.runs[2]?.listModels).toBe(true);
+
+    // Switching to another program checks the new program once; switching back reuses the cached first program.
+    const opencode = await core.connectAgent({
+      name: "OpenCode",
+      client: "opencode",
+      folderIds: [harbourId],
+      propose: true,
+    });
+    core.on("consent.requested", (request) => {
+      void core.respondToConsent(request.requestId, true);
+    });
+    const noteB = await core.createMind({ title: "OpenCode note", folderId: harbourId });
+    await core.askInNote({
+      mindId: noteB.id,
+      words: "On OpenCode",
+      pairingId: opencode.pairing.id,
+    });
+    await ended(4);
+    expect(statusByClient).toEqual(["claude-code", "claude-code", "opencode"]);
+    expect(installedByClient).toEqual(["claude-code", "claude-code", "opencode"]);
+    expect(run.runs[3]?.listModels).toBe(true);
+
+    await core.askInNote({
+      mindId,
+      words: "Back to Claude Code",
+      pairingId: claude.pairing.id,
+    });
+    await ended(5);
+    expect(statusByClient).toEqual(["claude-code", "claude-code", "opencode"]);
+    expect(run.runs[4]?.listModels).toBeUndefined();
   });
 
   // protects=the line above the input shows no internal wording: a line of the AI's that names a Tool, an id, one of the Tools' id names or a path isn't what it shows, nor a tool of the AI's own known only by its name, and every request asks for plain words in the User's language (#3762); fails_when=the User reads "read_mind", a mindId or "ToolSearch" while the AI works
@@ -1779,26 +4311,32 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
 
   // protects=a run that has sent nothing for a while is said to be quiet, and no longer once it sends again; fails_when=the line stays the same for minutes with nothing to say the AI is silent
   it("says when the AI has sent nothing for a while", async () => {
-    let saidAt = 0;
+    const becameQuiet = Promise.withResolvers<void>();
+    const clearedQuiet = Promise.withResolvers<void>();
+    let sawQuiet = false;
     const run = runner(async (_agent, request) => {
-      saidAt = performance.now();
       request.progress?.({ kind: "said", text: "Reading the report" });
-      await pause(900);
+      await becameQuiet.promise;
       request.progress?.({ kind: "heard" });
-      await pause(500);
+      await clearedQuiet.promise;
       return { kind: "finished", reply: "The ferry carried 212,000 passengers." };
     });
-    const { core, mindId, turns, ended } = await written(run.adapter, { quietMs: 300 });
-    let quietAt = 0;
+    const { core, mindId, turns, ended } = await written(run.adapter, { quietMs: 400 });
     core.on("agents.noteTurn", (turn) => {
-      if (turn.quiet && quietAt === 0) quietAt = performance.now();
+      if (turn.state !== "working") return;
+      if (turn.quiet && turn.doing?.kind === "said") {
+        sawQuiet = true;
+        becameQuiet.resolve();
+      } else if (sawQuiet && !turn.quiet) {
+        clearedQuiet.resolve();
+      }
     });
     await core.askInNote({ mindId, words: "what does the report say about the ferry?" });
     expect(await ended()).toMatchObject({ state: "landed", quiet: false });
     const working = turns.filter((turn) => turn.state === "working");
-    const quiet = working.findIndex((turn) => turn.quiet);
+    const quiet = working.findIndex((turn) => turn.quiet && turn.doing?.kind === "said");
+    expect(quiet).toBeGreaterThanOrEqual(0);
     expect(working[quiet]?.doing).toEqual({ kind: "said", text: "" });
-    expect(quietAt - saidAt).toBeGreaterThanOrEqual(280);
     expect(working.slice(quiet + 1).some((turn) => !turn.quiet)).toBe(true);
   });
 
@@ -1953,13 +4491,21 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     await ended();
     expect(saved).toMatch(/Ferry figures\.docx$/);
     const steps = turns.flatMap((turn) => turn.steps ?? []);
-    expect(steps).toContainEqual({
-      kind: "call",
-      tool: "save_as_word",
-      summary: "Ferry figures",
-      done: true,
-      file: { path: saved, name: "Ferry figures.docx" },
-    });
+    expect(steps).toContainEqual(
+      expect.objectContaining({
+        kind: "call",
+        tool: "save_as_word",
+        summary: "Ferry figures",
+        done: true,
+        file: { path: saved, name: "Ferry figures.docx" },
+        fileVersion: 1,
+        handed: expect.objectContaining({
+          kind: "docx",
+          title: "Ferry figures",
+          version: 1,
+        }),
+      }),
+    );
   });
 
   // protects=in a Note's own conversation, with the User at its window, a Word file the default folder can't take asks them where new files go, as Export › Word does, and is saved where they answer (#3751); fails_when=the call gives up without asking, or the file isn't saved where they chose
@@ -3718,13 +6264,22 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     core.windowCalled(1, "askInNote", fromA);
     const starting = core.askInNote(fromA);
     await checking.at;
+    const afterGone = turns.length;
     core.windowGone(1);
     checking.open();
     const start = await starting;
     const turnId = idOf(start);
     await step.at;
-    expect(turns.filter((each) => each.turnId === turnId).map((each) => each.askedIn)).toEqual(
-      turns.filter((each) => each.turnId === turnId).map(() => null),
+    expect(
+      turns
+        .slice(afterGone)
+        .filter((each) => each.turnId === turnId)
+        .map((each) => each.askedIn),
+    ).toEqual(
+      turns
+        .slice(afterGone)
+        .filter((each) => each.turnId === turnId)
+        .map(() => null),
     );
 
     const fromB = { mindId, words: "and the ferry", clientId: "window-b" };
@@ -3948,7 +6503,9 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const { core, mindId, claude } = await written(counted);
     await core.revokeConsent("hosted-agents", `agent:${claude.pairing.id}`);
     expect(await core.noteModels(mindId)).toEqual({
+      pairingId: null,
       models: [],
+      chosenModel: null,
       ran: null,
       mode: null,
       chosen: false,
@@ -3960,7 +6517,9 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const given = await written(counted);
     calls = 0;
     expect(await given.core.noteModels(given.mindId)).toEqual({
+      pairingId: null,
       models: [],
+      chosenModel: null,
       ran: null,
       mode: null,
       chosen: false,
@@ -3971,14 +6530,18 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     await given.ended();
     expect(run.runs.at(-1)?.listModels).toBe(true);
     expect(await given.core.noteModels(given.mindId)).toEqual({
+      pairingId: given.claude.pairing.id,
       models: MODELS,
+      chosenModel: null,
       ran: "claude-haiku-5-5",
       mode: null,
       chosen: false,
       refused: null,
     });
     expect(await given.core.noteModels(given.otherId)).toEqual({
+      pairingId: given.claude.pairing.id,
       models: MODELS,
+      chosenModel: null,
       ran: null,
       mode: null,
       chosen: false,
@@ -3986,7 +6549,9 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     });
     await given.core.revokeConsent("hosted-agents", `agent:${given.claude.pairing.id}`);
     expect(await given.core.noteModels(given.mindId)).toEqual({
+      pairingId: null,
       models: [],
+      chosenModel: null,
       ran: null,
       mode: null,
       chosen: false,
@@ -4304,8 +6869,8 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     );
   });
 
-  // protects=a lost connection or a consent taken back ends the run with its reason, and deletes the connection's conversations, the agent's copy too; fails_when=a run goes on without its connection or consent, or its conversation stays on disk
-  it("ends with the connection or the consent, and deletes the conversation", async () => {
+  // protects=a lost connection ends the run and deletes the connection's conversations (and purges the agent's copy), while taking back hosted-agents consent stops the run without purging or deleting saved conversations; fails_when=a run goes on without its connection or consent, a disconnected conversation stays on disk, or revoking consent deletes/purges saved history
+  it("ends with the connection or the consent, deletes on disconnect, and keeps history on consent revocation", async () => {
     const away = runner(untilStopped);
     const gone = await written(away.adapter);
     const goneConv = convOf(await gone.core.askInNote({ mindId: gone.mindId, words: "shorter" }));
@@ -4317,10 +6882,13 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
 
     const back = runner(untilStopped);
     const taken = await written(back.adapter);
-    await taken.core.askInNote({ mindId: taken.mindId, words: "shorter" });
+    const takenConv = convOf(
+      await taken.core.askInNote({ mindId: taken.mindId, words: "shorter" }),
+    );
     await taken.core.revokeConsent("hosted-agents", `agent:${taken.claude.pairing.id}`);
     expect(await taken.ended()).toMatchObject({ state: "failed", problem: "taken-back" });
-    await expect.poll(() => back.purged).toEqual([back.runs[0]?.conversation?.key]);
+    expect(back.purged).toEqual([]);
+    expect((await taken.core.noteConversation(takenConv)).length).toBeGreaterThan(0);
   });
 
   // protects=consent taken back, Local mode or a Stop while the conversation's folder is looked up ends the request before anything starts; fails_when=Claude Code starts with the access the User just took back
@@ -4818,7 +7386,13 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       return { kind: "finished", reply: "Counted." };
     });
     const { core, mindId, ended, consents } = await written(run.adapter, { client: "codex" });
-    expect(await core.ownAiRunsHere()).toEqual(["claude-code", "codex", "opencode"]);
+    expect(await core.ownAiRunsHere()).toEqual([
+      "claude-code",
+      "codex",
+      "opencode",
+      "qwen-code",
+      "kimi-code",
+    ]);
     const firstStart = await core.askInNote({ mindId, words: "count the late crossings" });
     expect(firstStart.kind).toBe("started");
     const convId = convOf(firstStart);
@@ -5601,24 +8175,21 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     },
   );
 
-  // protects=a request that can't start leaves no turn, though one sent after it waited for its checks: the later one then starts alone (#3875); fails_when=the first leaves a turn, or the later one is held behind a request that never ran
+  // protects=a request and a follow-up queued while sign-in is checked are saved on the conversation before preflight and both end Not sent with the first turn's problem when sign-in fails; fails_when=either request is lost or the follow-up runs behind a failed sign-in
   it.each([
     { first: "what does the plan add", later: "and when" },
     { first: "港口计划增加了什么？", later: "什么时候建？" },
   ])(
-    "starts a request sent while the one before is checked, when that one can't start: $first",
+    "marks both the request and a follow-up queued during preflight Not sent when sign-in fails: $first",
     async ({ first, later }) => {
       const checks = gate();
-      let checked = 0;
       const run = runner(async (_agent, request) => ({
         kind: "finished",
         reply: `Answered: ${askedIn(request)}`,
       }));
-      const { core, mindId, ended } = await written({
+      const { core, mindId } = await written({
         ...run.adapter,
         async status() {
-          checked += 1;
-          if (checked > 1) return { kind: "ready" };
           checks.reached();
           await checks.shut;
           return { kind: "signed-out" };
@@ -5626,17 +8197,22 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       });
       const asked = core.askInNote({ mindId, words: first });
       await checks.at;
-      const askedLater = core.askInNote({ mindId, words: later });
-      await pause(50);
+      const askedLater = await core.askInNote({ mindId, words: later });
+      expect(askedLater).toMatchObject({ kind: "sent" });
+      const convId = convOf(askedLater);
       checks.open();
-      await expect(asked).resolves.toMatchObject({ kind: "problem", problem: "signed-out" });
-      const startedLater = await askedLater;
-      expect(startedLater).toMatchObject({ kind: "started" });
-      const convId = convOf(startedLater);
-      await ended();
-      expect((await core.noteConversation(convId)).map(recordOf)).toEqual([
-        [later, "", "landed", `Answered: ${later}`],
+      await expect(asked).resolves.toMatchObject({
+        kind: "problem",
+        problem: "signed-out",
+        conversationId: convId,
+      });
+      expect(run.runs).toEqual([]);
+      const stored = await core.noteConversation(convId);
+      expect(stored.map(recordOf)).toEqual([
+        [first, "", "unsent", ""],
+        [later, "", "unsent", ""],
       ]);
+      expect(stored[0]?.problem).toBe("signed-out");
     },
   );
 
@@ -8243,6 +10819,52 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     },
   );
 
+  it("keeps the existing instructions and Tools in a Simplified Chinese Note conversation", async () => {
+    const run = runner(async (agent, request) => {
+      expect(request.instructions).toContain(
+        "skip read_mind if empty, else read_mind (named) first",
+      );
+      expect(request.prompt).toContain(`Their cursor is in the paragraph that begins: “${FARES}”`);
+      expect(request.prompt).not.toContain("For a local Note edit");
+      expect(request.prompt).not.toContain("write the total, rate or other calculation");
+      const { tools } = await agent.listTools();
+      expect(tools.find(({ name }) => name === "read_mind")?.description).toContain(
+        "Pass `from`/`to` (¶ names)",
+      );
+      expect(tools.find(({ name }) => name === "propose_changes")?.description).toContain(
+        "Change Note with version from read_mind (named) or last propose_changes",
+      );
+      expect(tools.find(({ name }) => name === "create_mind")?.description).toContain(
+        "keep claims faithful to each cited sentence's exact figures, dates and conditions",
+      );
+      const mindId = mindIdOf(request);
+      const { version } = structured<{ version: string }>(
+        await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId, named: true, from: "¶1", to: "¶1" },
+        }),
+      );
+      const edited = structured<{ status: string }>(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId,
+            version,
+            changes: [{ paragraph: "¶1", text: "2025 年渡轮运送了 212,000 名乘客。" }],
+          },
+        }),
+      );
+      expect(edited.status).toBe("applied");
+      return { kind: "finished", reply: "已精简第一段。" };
+    });
+    const { core, mindId, client, ended } = await written(run.adapter);
+    await core.updateSettings({ user: { language: "zh-CN" } });
+    await core.askInNote({ mindId, words: "把第一段改得更简洁。", caret: FARES });
+    expect(await ended()).toMatchObject({ state: "landed" });
+    await client.settled();
+    expect(readMind(client).textContent).toContain("2025 年渡轮运送了 212,000 名乘客。");
+  });
+
   // protects=a Note conversation's instructions tell the AI to write summaries and drafts into that Note with read_mind, cite and propose_changes (¶0+ when empty), never read_request, while answering plain questions in the conversation, and the prompt frames the message as a request rather than a question (#3847); fails_when=the instructions contradict create_mind/read_request or promptOf labels writing requests as questions
   it("instructs writing requests into the Note without read_request, and keeps plain questions in the conversation (#3847)", async () => {
     const run = runner(async (agent, request) => {
@@ -8294,12 +10916,24 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(request?.instructions).toContain("asks to write into another Note by name");
     expect(request?.instructions).not.toContain("if the request names a different existing Note");
     expect(request?.instructions).toMatch(/summary[\s\S]*propose_changes/i);
-    expect(request?.instructions).toContain("the note whose mindId the first line gives");
+    expect(request?.instructions).toContain("in any other, they wait for the User");
+    expect(request?.instructions).toContain(
+      "in either case, never change the note whose mindId the first line gives",
+    );
     expect(request?.instructions).toContain("the Note the conversation is in");
     expect(request?.instructions).not.toContain("the note this message names");
     expect(request?.instructions).toContain("¶0+");
-    expect(request?.instructions).toMatch(/plain question[\s\S]*without changing any Note/i);
+    expect(request?.instructions).toMatch(
+      /Write into or change a Note only[\s\S]*however it is phrased\. Answer every other request in the conversation and change no Note/i,
+    );
+    expect(request?.instructions).toContain(
+      "never replace them with plain Document names or '(Source: …)'",
+    );
+    expect(request?.instructions).toContain("state only what the cited sentences say");
+    expect(request?.instructions).toContain("omit uncited takeaways");
     expect(request?.prompt).toContain(`(mindId: ${empty.id}), the User's request: Summarise`);
+    expect(request?.prompt).toContain("bound both ends of the affected range with ¶ names");
+    expect(request?.prompt).toContain("write the total, rate or other calculation");
     expect(request?.prompt).not.toContain("the User asks:");
 
     // An untitled Note (empty title & autoTitle) never passes a synthetic "Untitled" name to the AI,
@@ -8346,6 +10980,356 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       if (node.type.name === "citation") citations.push(node.attrs);
     });
     expect(citations).toEqual([expect.objectContaining({ check: "found" })]);
+  });
+
+  // protects=an untitled or titled empty Note tells the AI in the prompt that it is empty so the first write lands via propose_changes ¶0+ with zero read_mind calls, while a non-empty Note, a queued follow-up after a write, or User body text typed right before write still requires read_mind and version (#4033, #4161); fails_when=empty Notes still require a read first or body content skips version protection
+  it("tells the AI an empty Note is empty (untitled or titled) and recovers on a body write race (#4033, #4161)", async () => {
+    const prompts: string[] = [];
+    const seenTools: string[][] = [];
+    let beforeWriteHook: (() => Promise<void>) | null = null;
+    let queuedPrompt: string | null = null;
+    let onWrittenHook: (() => Promise<void>) | null = null;
+    const run = runner(async (agent, req) => {
+      prompts.push(req.prompt);
+      const targetId = mindIdOf(req);
+      const used: string[] = [];
+      seenTools.push(used);
+      if (req.prompt.includes("Write race test")) {
+        await beforeWriteHook?.();
+        used.push("propose_changes:no-version");
+        const denied = await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: targetId,
+            changes: [{ paragraph: "¶0+", text: "Raced draft." }],
+          },
+        });
+        expect((denied as { isError?: boolean }).isError).toBe(true);
+        const message = (denied as { content?: { text?: string }[] }).content?.[0]?.text ?? "";
+        expect(message).toContain("not empty");
+        used.push("read_mind");
+        const read = structured<{ version: string }>(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId: targetId, named: true },
+          }),
+        );
+        used.push("propose_changes:with-version");
+        const landed = structured<{ status: string }>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: targetId,
+              version: read.version,
+              changes: [{ paragraph: "¶end+", text: "Recovered draft." }],
+            },
+          }),
+        );
+        expect(landed.status).toBe("applied");
+        return { kind: "finished", reply: "Recovered and added the draft." };
+      }
+      if (req.prompt.includes("This note is empty")) {
+        const queued = meanwhileOf(req);
+        used.push("propose_changes");
+        const landed = structured<{ status: string; version: string }>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: targetId,
+              changes: [{ paragraph: "¶0+", text: "# Fresh Note\n\nDirect body." }],
+            },
+          }),
+        );
+        expect(landed.status).toBe("applied");
+        expect(landed.version).toBeTruthy();
+        if (onWrittenHook) {
+          const hook = onWrittenHook;
+          onWrittenHook = null;
+          await hook();
+          queuedPrompt = queued[0]?.prompt ?? null;
+          if (queued[0]) {
+            req.progress?.({ kind: "answered", end: { kind: "finished", reply: "Wrote draft." } });
+            req.progress?.({ kind: "taken", id: queued[0].id });
+            return { kind: "finished", reply: "Handled follow-up." };
+          }
+        }
+        return { kind: "finished", reply: "Wrote into the note directly." };
+      }
+      return { kind: "finished", reply: "Noted." };
+    });
+
+    const { core, mindId, ended } = await written(run.adapter);
+    const folderId = (await core.listMinds()).find((mind) => mind.id === mindId)?.folderId ?? null;
+
+    // 1. Untitled empty Note -> empty prompt line, direct ¶0+ write with zero read_mind calls;
+    //    queued follow-up sent right after the write (turn.live.send) does NOT claim the Note is empty.
+    const untitled = await core.createMind({ folderId });
+    const untitledClient = await connectToMind(core, untitled.id);
+    writeMind(untitledClient, [heading(1, ""), note("")]);
+    await untitledClient.settled();
+
+    let convId = "";
+    onWrittenHook = async () => {
+      const followUp = idOf(
+        await core.askInNote({ mindId: untitled.id, words: "Tighten the opening" }),
+      );
+      await core.sendNowInNote(convId, followUp);
+    };
+    const firstStart = await core.askInNote({ mindId: untitled.id, words: "Write a fresh brief" });
+    convId = convOf(firstStart);
+    const firstEnd = await ended(1);
+    const queuedEnd = await ended(2);
+    expect(firstEnd).toMatchObject({ state: "landed", made: [] });
+    expect(firstEnd?.applied).toHaveLength(1);
+    expect(queuedEnd).toMatchObject({ state: "landed" });
+    expect(prompts[0]).toContain(`In their untitled note (mindId: ${untitled.id})`);
+    expect(prompts[0]).toContain(
+      "This note is empty (if writing into it, call propose_changes with ¶0+ directly — no read_mind or version needed).",
+    );
+    expect(queuedPrompt).toContain("Tighten the opening");
+    expect(queuedPrompt).not.toContain("This note is empty");
+    expect(seenTools[0]).toEqual(["propose_changes"]);
+    expect(run.runs[0]?.instructions.length).toBeLessThanOrEqual(5_350);
+
+    await core.applyAskedChanges({
+      answerId: firstEnd?.turnId ?? "",
+      mindId: untitled.id,
+      requests: (firstEnd?.applied ?? []).map((each) => each.request),
+    });
+    await untitledClient.settled();
+
+    // 2. Follow-up turn on the now non-empty Note -> no empty-note line; caret works normally.
+    await core.askInNote({
+      mindId: untitled.id,
+      words: "Check the second sentence",
+      caret: "Direct body.",
+    });
+    await ended(3);
+    expect(prompts[1]).not.toContain("This note is empty");
+    expect(prompts[1]).toContain("Use the cursor position only if the User's request refers to it");
+    expect(prompts[1]).toContain("paragraph beginning “Direct body.”");
+
+    // 3. Note holding only the heading "Q3 Review" -> empty except for its title; lands ¶0+ without read_mind or version.
+    const headingOnly = await core.createMind({ folderId, title: "Q3 Review" });
+    const headingOnlyClient = await connectToMind(core, headingOnly.id);
+    writeMind(headingOnlyClient, [heading(1, "Q3 Review"), note("")]);
+    await headingOnlyClient.settled();
+
+    await core.askInNote({
+      mindId: headingOnly.id,
+      words: "Draft the summary here",
+      caret: "Q3 Review",
+    });
+    const headingEnd = await ended(4);
+    expect(headingEnd).toMatchObject({ state: "landed", made: [] });
+    expect(prompts[2]).toContain(`In their note “Q3 Review” (mindId: ${headingOnly.id})`);
+    expect(prompts[2]).toContain(
+      "This note is empty except for its title (if writing into it, call propose_changes with ¶0+ directly — no read_mind or version needed).",
+    );
+    expect(seenTools[2]).toEqual(["propose_changes"]);
+
+    // 4. Title stored apart from the body (metadata title "Q3 Review", body blocks blank) -> empty except for its title.
+    const storedTitle = await core.createMind({ folderId, title: "Q3 Review" });
+    const storedTitleClient = await connectToMind(core, storedTitle.id);
+    writeMind(storedTitleClient, [note("")]);
+    await storedTitleClient.settled();
+    await core.askInNote({
+      mindId: storedTitle.id,
+      words: "Draft the summary here",
+    });
+    const storedEnd = await ended(5);
+    expect(storedEnd).toMatchObject({ state: "landed", made: [] });
+    expect(prompts[3]).toContain(`In their note “Q3 Review” (mindId: ${storedTitle.id})`);
+    expect(prompts[3]).toContain(
+      "This note is empty except for its title (if writing into it, call propose_changes with ¶0+ directly — no read_mind or version needed).",
+    );
+    expect(seenTools[3]).toEqual(["propose_changes"]);
+
+    // 5. Race: prompt says empty, User types body text before propose_changes runs -> refused, AI reads and recovers.
+    const raced = await core.createMind({ folderId });
+    const racedClient = await connectToMind(core, raced.id);
+    writeMind(racedClient, [note("")]);
+    await racedClient.settled();
+    beforeWriteHook = async () => {
+      writeMind(racedClient, [note("User started writing first.")]);
+      await racedClient.settled();
+    };
+    await core.askInNote({ mindId: raced.id, words: "Write race test" });
+    const racedEnd = await ended(6);
+    expect(racedEnd).toMatchObject({ state: "landed" });
+    expect(prompts[4]).toContain("This note is empty (");
+    expect(seenTools[4]).toEqual([
+      "propose_changes:no-version",
+      "read_mind",
+      "propose_changes:with-version",
+    ]);
+  });
+
+  // protects=a folder-summary run into a titled empty Note lands its versionless first propose_changes write on the first try (1 write, 0 read_mind calls), while a Note with content still refuses missing or stale versions and an untitled empty Note behaves as before (#4161); fails_when=a titled empty Note refuses the versionless first write so the summary is sent twice, or a Note with content accepts a missing/stale version
+  it("lands a folder-summary first write without version on a titled or untitled empty Note while keeping version protection on non-empty Notes (#4161)", async () => {
+    const writesByTurn: number[] = [];
+    const readsByTurn: number[] = [];
+    const staleRefused: boolean[] = [];
+    const run = runner(async (agent, req) => {
+      const targetId = mindIdOf(req);
+      const folderMatch = req.prompt.match(/folderId: ([^)]+)\)/);
+      const folderId = folderMatch?.[1] ?? "";
+      let writes = 0;
+      let reads = 0;
+
+      const part = structured<{
+        documents?: { document: string; text?: string }[];
+      }>(
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { folderId, part: 1, cited: true },
+        }),
+      );
+      const handles = (part.documents ?? [])
+        .map((doc) => doc.text?.match(/\[(?:cite)?:[^\]]+\]/)?.[0] ?? "")
+        .filter((handle) => handle !== "");
+      expect(handles.length).toBeGreaterThanOrEqual(2);
+      const summary = `Interview 1 noted ferry delays ${handles[0]} Interview 2 noted dock repairs ${handles[1]}`;
+
+      if (req.prompt.includes("stale version check")) {
+        const stale = (await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: targetId,
+            version: "stale-version",
+            changes: [{ paragraph: "¶end+", text: summary }],
+          },
+        })) as { isError?: boolean };
+        staleRefused.push(stale.isError === true);
+      }
+
+      writes += 1;
+      const first = (await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: targetId,
+          changes: [{ paragraph: "¶0+", text: summary }],
+        },
+      })) as { isError?: boolean; structuredContent?: { status?: string } };
+
+      if (first.isError) {
+        reads += 1;
+        const read = structured<{ version: string }>(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId: targetId, named: true },
+          }),
+        );
+        writes += 1;
+        const retry = structured<{ status: string }>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: targetId,
+              version: read.version,
+              changes: [{ paragraph: "¶end+", text: summary }],
+            },
+          }),
+        );
+        expect(retry.status).toBe("applied");
+      } else {
+        expect(first.structuredContent?.status).toBe("applied");
+      }
+
+      writesByTurn.push(writes);
+      readsByTurn.push(reads);
+      return { kind: "finished", reply: "Wrote the folder summary." };
+    });
+
+    const { core, mindId, ended } = await written(run.adapter);
+    const folderId = (await core.listMinds()).find((mind) => mind.id === mindId)?.folderId ?? null;
+    if (!folderId) throw new Error("Expected folderId");
+
+    const sources = await createSourceFolder();
+    const interviews = await addAndProcess(core, [
+      await writeSourceFile(
+        sources,
+        "Interview 1.md",
+        "# Interview 1\n\nMorning ferry departures ran twelve minutes late in winter.\n",
+      ),
+      await writeSourceFile(
+        sources,
+        "Interview 2.md",
+        "# Interview 2\n\nSouth dock repairs closed berth two for three weeks.\n",
+      ),
+    ]);
+    for (const doc of interviews) await core.assignDocumentGroup(doc.id, folderId);
+
+    // 1. Titled empty Note (opening title heading + empty body): lands on first try (1 write, 0 reads).
+    const titled = await core.createMind({ folderId, title: "Interview summary" });
+    const titledClient = await connectToMind(core, titled.id);
+    writeMind(titledClient, [heading(1, "Interview summary"), note("")]);
+    await titledClient.settled();
+
+    await core.askInNote({ mindId: titled.id, words: "Summarise this folder's interviews." });
+    const titledEnd = await ended(1);
+    expect(titledEnd).toMatchObject({ state: "landed" });
+    await core.applyAskedChanges({
+      answerId: titledEnd?.turnId ?? "",
+      mindId: titled.id,
+      requests: (titledEnd?.applied ?? []).map((each) => each.request),
+    });
+    await titledClient.settled();
+    expect(writesByTurn[0]).toBe(1);
+    expect(readsByTurn[0]).toBe(0);
+    const titledLines = readMind(titledClient)
+      .textBetween(0, readMind(titledClient).content.size, "\n")
+      .split("\n")
+      .filter((line) => line.trim() !== "");
+    expect(titledLines[0]).toBe("Interview summary");
+    expect(titledLines[1]).toContain("Interview 1 noted ferry delays");
+
+    // 2. Titled empty Note with metadata title only (blank body blocks): also lands on first try.
+    const storedTitled = await core.createMind({ folderId, title: "Stored summary title" });
+    const storedClient = await connectToMind(core, storedTitled.id);
+    writeMind(storedClient, [note("")]);
+    await storedClient.settled();
+
+    await core.askInNote({ mindId: storedTitled.id, words: "Summarise this folder's interviews." });
+    const storedEnd = await ended(2);
+    expect(storedEnd).toMatchObject({ state: "landed" });
+    expect(writesByTurn[1]).toBe(1);
+    expect(readsByTurn[1]).toBe(0);
+
+    // 3. Note with content: refuses both stale version and missing version, requiring read_mind + version (2 writes, 1 read).
+    const withContent = await core.createMind({ folderId, title: "Existing notes" });
+    const contentClient = await connectToMind(core, withContent.id);
+    writeMind(contentClient, [heading(1, "Existing notes"), note("Keep this existing paragraph.")]);
+    await contentClient.settled();
+
+    await core.askInNote({
+      mindId: withContent.id,
+      words: "Summarise this folder's interviews (stale version check).",
+    });
+    const contentEnd = await ended(3);
+    expect(contentEnd).toMatchObject({ state: "landed" });
+    await core.applyAskedChanges({
+      answerId: contentEnd?.turnId ?? "",
+      mindId: withContent.id,
+      requests: (contentEnd?.applied ?? []).map((each) => each.request),
+    });
+    await contentClient.settled();
+    expect(staleRefused).toEqual([true]);
+    expect(writesByTurn[2]).toBe(2);
+    expect(readsByTurn[2]).toBe(1);
+    expect(readMind(contentClient).textContent).toContain("Keep this existing paragraph.");
+
+    // 4. Untitled empty Note: behaves the same as before (1 write, 0 reads).
+    const untitled = await core.createMind({ folderId });
+    const untitledClient = await connectToMind(core, untitled.id);
+    writeMind(untitledClient, [heading(1, ""), note("")]);
+    await untitledClient.settled();
+
+    await core.askInNote({ mindId: untitled.id, words: "Summarise this folder's interviews." });
+    const untitledEnd = await ended(4);
+    expect(untitledEnd).toMatchObject({ state: "landed" });
+    expect(writesByTurn[3]).toBe(1);
+    expect(readsByTurn[3]).toBe(0);
   });
 
   // protects=a Note-input translation request on an AI-written (own) Note where the User added >50% User text still sets requested:"edit" and instruction so translationRequested exempts it from holding, while a non-translation >50% rewrite holds (#3839); fails_when=translation on an own Note with User text holds with waiting
@@ -8728,9 +11712,883 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
     expect(await core.latestNoteConversation(mindId, secondPairing.pairing.id)).toBe(conv2);
   });
 
+  // protects=own-AI turns persist per-Note changes (own Note, created Notes, other changed Notes, paragraph removals, table removals, request ids, and surviving Block ids) across reads from SQLite; fails_when=other Notes vanish on reload, table or paragraph removals produce no entry, request ids are missing, or surviving neighbor Block ids are dropped
+  it("persists noteChanges for own Note, other Notes, created Notes, paragraph removals, and table removals", async () => {
+    let emptyMindId = "";
+    let otherMindId = "";
+    let tableMindId = "";
+    const run = runner(async (agent, request) => {
+      if (request.prompt.includes("write empty")) {
+        const read = structured<{ version: string }>(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId: emptyMindId, named: true },
+          }),
+        );
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: emptyMindId,
+            version: read.version,
+            changes: [{ paragraph: "¶0+", text: "First drafted line.\n\nSecond drafted line." }],
+          },
+        });
+        return { kind: "finished", reply: "Drafted the note." };
+      }
+      if (request.prompt.includes("other and create")) {
+        await agent.callTool({
+          name: "create_mind",
+          arguments: { title: "Delay brief", markdown: "Created summary." },
+        });
+        await rewrite(agent, otherMindId, [[FARES, "Updated ferry fare note."]]);
+        return { kind: "finished", reply: "Created Delay brief and proposed a change to Fares." };
+      }
+      if (request.prompt.includes("remove paragraph")) {
+        const read = structured<{ version: string }>(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId, named: true },
+          }),
+        );
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId,
+            version: read.version,
+            changes: [{ paragraph: "¶2", remove: true }],
+          },
+        });
+        return { kind: "finished", reply: "Removed the second paragraph." };
+      }
+      if (request.prompt.includes("add then remove table")) {
+        const read1 = structured<{ version: string }>(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId: tableMindId, named: true },
+          }),
+        );
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: tableMindId,
+            version: read1.version,
+            changes: [
+              { paragraph: "¶1+", text: "| Route | Vessels |\n| --- | --- |\n| North | 2 |" },
+            ],
+          },
+        });
+        return { kind: "finished", reply: "Added the table." };
+      }
+      if (request.prompt.includes("remove table only")) {
+        const read = structured<{ version: string; markdown?: string }>(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId: tableMindId, named: true },
+          }),
+        );
+        const tableName = (read.markdown ?? "").match(/^(¶\d+)\s+\(table/m)?.[1] ?? "¶2";
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: tableMindId,
+            version: read.version,
+            changes: [{ paragraph: tableName, remove: true }],
+          },
+        });
+        return { kind: "finished", reply: "Removed the table." };
+      }
+      if (request.prompt.includes("hold all own")) {
+        await rewrite(agent, mindId, [
+          [FERRY, "Completely replaced ferry paragraph."],
+          [FARES, "Completely replaced fares paragraph."],
+        ]);
+        return { kind: "finished", reply: "Proposed rewriting both paragraphs." };
+      }
+      return { kind: "finished", reply: "Nothing changed." };
+    });
+    const paired = await written(run.adapter);
+    const { core, mindId, otherId, claude, ended } = paired;
+    otherMindId = otherId;
+    const folderId = (await core.listMinds()).find((m) => m.id === mindId)?.folderId ?? null;
+    const emptyMind = await core.createMind({ title: "Blank draft", folderId });
+    emptyMindId = emptyMind.id;
+    const tableMind = await core.createMind({ title: "Fleet register", folderId });
+    tableMindId = tableMind.id;
+    const tableClient = await connectToMind(core, tableMindId);
+    tableClient.doc.transact(() => {
+      const para = new Y.XmlElement("paragraph");
+      para.setAttribute("id", "tbl-intro");
+      para.insert(0, [new Y.XmlText("Introductory line before the table.")]);
+      tableClient.blocks.insert(tableClient.blocks.length, [para]);
+    });
+    await tableClient.settled();
+
+    // 1. Write into empty Note -> filled: true, added: 2, request id & blockIds persisted.
+    const convEmpty = convOf(
+      await core.askInNote({
+        mindId: emptyMindId,
+        words: "write empty",
+        pairingId: claude.pairing.id,
+      }),
+    );
+    await ended(1);
+    const emptyTurn = (await core.noteConversation(convEmpty))[0];
+    expect(emptyTurn?.changedCount).toBe(2);
+    expect(emptyTurn?.noteChanges).toHaveLength(1);
+    expect(emptyTurn?.noteChanges?.[0]).toMatchObject({
+      mindId: emptyMindId,
+      filled: true,
+      added: 2,
+      changed: 0,
+      removed: 0,
+      tablesAdded: 0,
+      tablesRemoved: 0,
+      waiting: 0,
+    });
+    expect(emptyTurn?.noteChanges?.[0]?.requests).toHaveLength(1);
+    expect(emptyTurn?.noteChanges?.[0]?.blockIds.length).toBeGreaterThanOrEqual(2);
+
+    // 2. Other Notes (created Note + waiting proposal on another Note) persist in SQLite.
+    const convOther = convOf(
+      await core.askInNote({
+        mindId,
+        words: "other and create",
+        pairingId: claude.pairing.id,
+      }),
+    );
+    await ended(2);
+    const otherTurn = (await core.noteConversation(convOther))[0];
+    expect(otherTurn?.changedCount).toBe(0);
+    expect(otherTurn?.noteChanges).toHaveLength(2);
+    const createdCard = otherTurn?.noteChanges?.find((each) => each.created);
+    const proposedOtherCard = otherTurn?.noteChanges?.find((each) => each.mindId === otherId);
+    expect(createdCard?.title).toBe("Delay brief");
+    expect(proposedOtherCard).toMatchObject({
+      mindId: otherId,
+      changed: 0,
+      added: 0,
+      removed: 0,
+      tablesAdded: 0,
+      tablesRemoved: 0,
+      waiting: 1,
+    });
+    expect(proposedOtherCard?.requests).toHaveLength(1);
+    expect(proposedOtherCard?.blockIds.length).toBeGreaterThanOrEqual(1);
+
+    // 2b. Held waiting proposal on own Note (>50% rewrite) also keeps 0 landed counts.
+    const convHold = convOf(
+      await core.askInNote({
+        mindId,
+        words: "hold all own",
+        pairingId: claude.pairing.id,
+        conversationId: null,
+      }),
+    );
+    await ended(3);
+    const holdTurn = (await core.noteConversation(convHold))[0];
+    expect(holdTurn?.changedCount).toBe(0);
+    expect(holdTurn?.noteChanges).toHaveLength(1);
+    expect(holdTurn?.noteChanges?.[0]).toMatchObject({
+      mindId,
+      changed: 0,
+      added: 0,
+      removed: 0,
+      tablesAdded: 0,
+      tablesRemoved: 0,
+      waiting: 2,
+    });
+    expect(holdTurn?.noteChanges?.[0]?.requests).toHaveLength(1);
+    expect(holdTurn?.noteChanges?.[0]?.blockIds.length).toBeGreaterThanOrEqual(1);
+
+    // Clear held proposals on mindId before paragraph-removal step.
+    const mainClient = await connectToMind(core, mindId);
+    const { decideProposals } = await import("../../src/shared/proposals");
+    mainClient.doc.transact(() => {
+      decideProposals(mainClient.blocks, () => true, "reject");
+    });
+    await mainClient.settled();
+
+    // 3. Paragraph-only removal persists removed count & surviving neighbor Block id.
+    const convRemovePara = convOf(
+      await core.askInNote({
+        mindId,
+        words: "remove paragraph",
+        pairingId: claude.pairing.id,
+        conversationId: null,
+      }),
+    );
+    await ended(4);
+    const removeParaTurn = (await core.noteConversation(convRemovePara))[0];
+    expect(removeParaTurn?.noteChanges).toHaveLength(1);
+    expect(removeParaTurn?.noteChanges?.[0]).toMatchObject({
+      mindId,
+      changed: 1,
+      added: 0,
+      removed: 1,
+      tablesAdded: 0,
+      tablesRemoved: 0,
+    });
+    expect(removeParaTurn?.noteChanges?.[0]?.blockIds.length).toBeGreaterThanOrEqual(1);
+
+    // 4. Table-only addition, then table-only removal persists tablesRemoved: 1 & neighbor Block id.
+    const convTable = convOf(
+      await core.askInNote({
+        mindId: tableMindId,
+        words: "add then remove table",
+        pairingId: claude.pairing.id,
+      }),
+    );
+    await ended(5);
+    await tableClient.settled();
+    // Accept the added table proposal so the next turn removes a live table.
+    tableClient.doc.transact(() => {
+      decideProposals(tableClient.blocks, () => true, "accept");
+    });
+    await tableClient.settled();
+
+    await core.askInNote({
+      mindId: tableMindId,
+      words: "remove table only",
+      pairingId: claude.pairing.id,
+      conversationId: convTable,
+    });
+    await ended(6);
+    const tableTurns = await core.noteConversation(convTable);
+    expect(tableTurns[0]?.noteChanges?.[0]).toMatchObject({
+      mindId: tableMindId,
+      tablesAdded: 1,
+      tablesRemoved: 0,
+    });
+    expect(tableTurns[1]?.noteChanges).toHaveLength(1);
+    expect(tableTurns[1]?.noteChanges?.[0]).toMatchObject({
+      mindId: tableMindId,
+      changed: 0,
+      added: 0,
+      removed: 0,
+      tablesAdded: 0,
+      tablesRemoved: 1,
+    });
+    expect(tableTurns[1]?.noteChanges?.[0]?.blockIds).toContain("tbl-intro");
+  });
+
+  // protects=when converse() throws unexpectedly after Note changes already landed, the failed turn still persists noteChanges and changedCount so those cards survive reload; fails_when=the catch handler saves note_changes as '[]' and drops cards for landed edits
+  it("keeps landed noteChanges when converse() throws unexpectedly after changes landed", async () => {
+    let targetMindId = "";
+    const base = runner(async (agent, request) => {
+      if (request.prompt.includes("seed session")) {
+        return { kind: "finished", reply: "Ready." };
+      }
+      await rewrite(agent, targetMindId, [[FARES, "Updated fares before runner crash."]]);
+      await agent.callTool({
+        name: "create_mind",
+        arguments: { title: "Before crash", markdown: "Drafted before the runner threw." },
+      });
+      return { kind: "failed", reason: "lost-conversation" };
+    });
+    let runCalls = 0;
+    const throwingAdapter: OwnAiRunner = {
+      ...base.adapter,
+      run(request) {
+        runCalls += 1;
+        if (runCalls === 3) {
+          request.progress?.({ kind: "said", text: "The fares have been updated." });
+          throw new Error("runner crashed synchronously");
+        }
+        return base.adapter.run(request);
+      },
+    };
+    const { core, mindId, claude, ended } = await written(throwingAdapter);
+    targetMindId = mindId;
+
+    const convId = convOf(
+      await core.askInNote({
+        mindId,
+        words: "seed session",
+        pairingId: claude.pairing.id,
+      }),
+    );
+    await ended(1);
+
+    await core.askInNote({
+      mindId,
+      words: "edit then crash",
+      pairingId: claude.pairing.id,
+      conversationId: convId,
+    });
+    await ended(2);
+
+    const turns = await core.noteConversation(convId);
+    const failedTurn = turns[1];
+    expect(failedTurn?.outcome).toBe("failed");
+    expect(failedTurn?.problem).toBe("failed");
+    expect(failedTurn?.reply).toBe("The fares have been updated.");
+    expect(failedTurn?.changedCount).toBe(1);
+    expect(failedTurn?.noteChanges).toHaveLength(2);
+    expect(failedTurn?.noteChanges?.find((each) => each.mindId === mindId)).toMatchObject({
+      mindId,
+      changed: 1,
+      waiting: 0,
+    });
+    expect(failedTurn?.noteChanges?.find((each) => each.created)).toMatchObject({
+      title: "Before crash",
+      created: true,
+    });
+  });
+
+  // protects=when a later call in a turn triggers a hold on the front Note, an earlier call in that turn whose Proposal the window already applied keeps its landed count while an earlier call still pending in the Note is held back with the later one; fails_when=a later held call marks every request in of.own as waiting and drops already-applied changes from changedCount and noteChanges
+  it("preserves already-applied window requests when a later call in the same turn is held", async () => {
+    let targetMindId = "";
+    let acceptBeforeSecond: (() => Promise<void>) | null = null;
+    const run = runner(async (agent, request) => {
+      await rewrite(agent, targetMindId, [[FARES, "Fares rose by twelve percent."]]);
+      if (request.prompt.includes("apply first")) {
+        await acceptBeforeSecond?.();
+      }
+      await rewrite(agent, targetMindId, [[FERRY, "Completely replaced ferry paragraph."]]);
+      return { kind: "finished", reply: "Updated fares and proposed ferry rewrite." };
+    });
+    const { core, mindId, harbourId, client, claude, ended } = await written(run.adapter);
+    const secondNote = await core.createMind({ title: "Second pier note", folderId: harbourId });
+    const secondClient = await connectToMind(core, secondNote.id);
+    writeMind(secondClient, [note(FERRY), note(FARES)]);
+    await secondClient.settled();
+    const { decideProposals } = await import("../../src/shared/proposals");
+    acceptBeforeSecond = async () => {
+      client.doc.transact(() => {
+        decideProposals(client.blocks, () => true, "accept");
+      });
+      await client.settled();
+    };
+
+    // 1. First call applied in the window before the second call triggers a >50% hold:
+    //    the applied paragraph stays counted in changedCount and noteChanges.
+    targetMindId = mindId;
+    const convApplied = convOf(
+      await core.askInNote({
+        mindId,
+        words: "apply first then rewrite ferry",
+        pairingId: claude.pairing.id,
+        conversationId: null,
+      }),
+    );
+    await ended(1);
+    const appliedTurn = (await core.noteConversation(convApplied))[0];
+    expect(appliedTurn?.changedCount).toBe(1);
+    expect(appliedTurn?.noteChanges).toHaveLength(1);
+    expect(appliedTurn?.noteChanges?.[0]).toMatchObject({
+      mindId,
+      changed: 1,
+      waiting: 1,
+    });
+    expect(appliedTurn?.noteChanges?.[0]?.requests).toHaveLength(2);
+
+    // 2. First call still pending in the Note when the second call triggers a >50% hold:
+    //    both requests now wait, so neither counts as landed.
+    targetMindId = secondNote.id;
+    const convPending = convOf(
+      await core.askInNote({
+        mindId: secondNote.id,
+        words: "leave first pending then rewrite ferry",
+        pairingId: claude.pairing.id,
+        conversationId: null,
+      }),
+    );
+    await ended(2);
+    const pendingTurn = (await core.noteConversation(convPending))[0];
+    expect(pendingTurn?.changedCount).toBe(0);
+    expect(pendingTurn?.noteChanges).toHaveLength(1);
+    expect(pendingTurn?.noteChanges?.[0]).toMatchObject({
+      mindId: secondNote.id,
+      changed: 0,
+      waiting: 2,
+    });
+    expect(pendingTurn?.noteChanges?.[0]?.requests).toHaveLength(2);
+  });
+
+  // protects=accepting waiting proposals in another Note feeds into the card's landed count on reload while rejecting leaves 0, and a migration-177 turn (note_changes '[]') with proposals still waiting in another Note derives its card on reopen without in-memory steps; fails_when=accepted waiting proposals vanish on reload or pre-migration-178 waiting turns lose their card on reopen
+  it("hydrates accepted waiting proposals and derives pre-migration-178 waiting cards on reload", async () => {
+    let otherMindId = "";
+    const run = runner(async (agent, request) => {
+      if (request.prompt.includes("two changes")) {
+        await rewrite(agent, otherMindId, [
+          [FERRY, "The ferry carried 215,000 passengers in 2025."],
+          [FARES, "Fares rose by twelve percent."],
+        ]);
+        return { kind: "finished", reply: "Proposed two changes in Fares." };
+      }
+      await rewrite(agent, otherMindId, [[FARES, "Fares rose by fifteen percent."]]);
+      return { kind: "finished", reply: "Proposed one change in Fares." };
+    });
+    const { core, otherId, otherClient, claude, mindId, ended, dataDir } = await written(
+      run.adapter,
+    );
+    otherMindId = otherId;
+    writeMind(otherClient, [note(FERRY), note(FARES)]);
+    await otherClient.settled();
+    const { decideProposals } = await import("../../src/shared/proposals");
+
+    // 1. Propose 2 waiting changes in another Note, accept 1 and reject 1 -> reload reports changed: 1, waiting: 0.
+    const convMixed = convOf(
+      await core.askInNote({
+        mindId,
+        words: "propose two changes in Fares",
+        pairingId: claude.pairing.id,
+        conversationId: null,
+      }),
+    );
+    await ended(1);
+    const beforeDecision = (await core.noteConversation(convMixed))[0];
+    expect(beforeDecision?.noteChanges?.[0]).toMatchObject({
+      mindId: otherId,
+      changed: 0,
+      waiting: 2,
+    });
+    await otherClient.settled();
+    const pendingTwo = (await import("../../src/shared/proposals")).pendingProposals(
+      otherClient.blocks,
+    );
+    expect(pendingTwo).toHaveLength(2);
+    otherClient.doc.transact(() => {
+      decideProposals(otherClient.blocks, (ref) => ref.id === pendingTwo[0]?.id, "accept");
+      decideProposals(otherClient.blocks, (ref) => ref.id === pendingTwo[1]?.id, "reject");
+    });
+    await otherClient.settled();
+    const afterMixed = (await core.noteConversation(convMixed))[0];
+    expect(afterMixed?.noteChanges?.[0]).toMatchObject({
+      mindId: otherId,
+      changed: 1,
+      accepted: 1,
+      waiting: 0,
+    });
+
+    // 2. Propose 1 waiting change in another Note and reject it -> reload reports changed: 0, waiting: 0.
+    const convReject = convOf(
+      await core.askInNote({
+        mindId,
+        words: "propose one change to reject",
+        pairingId: claude.pairing.id,
+        conversationId: null,
+      }),
+    );
+    await ended(2);
+    await otherClient.settled();
+    otherClient.doc.transact(() => {
+      decideProposals(otherClient.blocks, () => true, "reject");
+    });
+    await otherClient.settled();
+    const afterReject = (await core.noteConversation(convReject))[0];
+    expect(afterReject?.noteChanges?.[0]).toMatchObject({
+      mindId: otherId,
+      changed: 0,
+      waiting: 0,
+    });
+    expect(afterReject?.noteChanges?.[0]?.accepted).toBeUndefined();
+
+    // 3. Pre-migration-178 single-turn conversation (note_changes '[]') touching another Note
+    //    derives a name-and-Open card with no count (never attributing proposals by connection/time).
+    writeMind(otherClient, [note(FERRY), note(FARES)]);
+    await otherClient.settled();
+    const convLegacy = convOf(
+      await core.askInNote({
+        mindId,
+        words: "propose two changes for legacy reopen",
+        pairingId: claude.pairing.id,
+        conversationId: null,
+      }),
+    );
+    await ended(3);
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      db.run("UPDATE own_ai_turns SET note_changes = '[]' WHERE conversation_id = ?", [convLegacy]);
+    } finally {
+      db.close();
+    }
+    const reopenedLegacy = (await core.noteConversation(convLegacy))[0];
+    expect(reopenedLegacy?.noteChanges).toHaveLength(1);
+    expect(reopenedLegacy?.noteChanges?.[0]).toMatchObject({
+      mindId: otherId,
+      title: "Fares",
+      changed: 0,
+      waiting: 0,
+      requests: [],
+    });
+  });
+
+  // protects=upgrading a migration-177 database never matches proposals by connection, time, or order: two single-turn conversations on the same AI connection touching the same other Note each show name and Open with no count (whether pending, accepted, or rejected), and a multi-turn v177 conversation shows no derived other-Note card at all; fails_when=two conversations cross-claim proposals and show wrong waiting counts, accepted v177 proposals lose their card on restart, or a multi-turn v177 conversation guesses a turn
+  it("upgrades a migration-177 database without cross-claiming proposals, losing accepted cards, or guessing turns", async () => {
+    const { migrations } = await import("../../src/core/storage/migrations");
+    const { migrate } = await import("../../src/core/storage/migrate");
+    const { ensureWorkspace } = await import("../../src/core/workspace");
+    const { AGENT_FLOW_SENDS, HOSTED_FLOW_SENDS } = await import("../../src/core/agents");
+    const { recordProposalRequest, decideProposals } = await import("../../src/shared/proposals");
+    const dataDir = await createTempDataFolder();
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    migrate(
+      db,
+      migrations.filter((m) => m.version <= 177),
+    );
+    const t0 = "2026-11-28T09:00:00.000Z";
+    const t1 = "2026-11-28T09:05:00.000Z";
+    const t2 = "2026-11-28T09:10:00.000Z";
+    const t3 = "2026-11-28T09:15:00.000Z";
+    ensureWorkspace(db, () => t0);
+    db.transaction(() => {
+      db.run(
+        `INSERT INTO library_groups (id, name, description, created_at, updated_at)
+         VALUES ('f-177', 'Harbour', '', ?, ?)`,
+        [t0, t0],
+      );
+      db.run(
+        `INSERT INTO agent_pairings (id, name, folder_ids, client, propose, created_at, updated_at)
+         VALUES ('p-177', 'Claude Code', '["f-177"]', 'claude-code', 1, ?, ?)`,
+        [t0, t0],
+      );
+      db.run(
+        `INSERT INTO data_flow_consents
+           (id, flow, service_id, service_name, decision, data_kinds, chosen, created_at, updated_at)
+         VALUES
+           ('c-177-ag', 'agents', 'agent:p-177', 'Claude Code', 'accepted', ?, 1, ?, ?),
+           ('c-177-ho', 'hosted-agents', 'agent:p-177', 'Claude Code', 'accepted', ?, 1, ?, ?)`,
+        [JSON.stringify(AGENT_FLOW_SENDS), t0, t0, JSON.stringify(HOSTED_FLOW_SENDS), t0, t0],
+      );
+      db.run(
+        `INSERT INTO device_settings (id, key, value, created_at, updated_at)
+         VALUES ('ds-177-ag', 'agentsEnabled', 'true', ?, ?)`,
+        [t0, t0],
+      );
+      db.run(
+        `INSERT INTO minds (id, title, auto_title, folder_id, created_at, updated_at)
+         VALUES
+           ('m-ask', 'Harbour notes', '', 'f-177', ?, ?),
+           ('m-other-pending', 'Ferry timetable', '', 'f-177', ?, ?),
+           ('m-other-accepted', 'Berth schedule', '', 'f-177', ?, ?),
+           ('m-other-rejected', 'Tide chart', '', 'f-177', ?, ?),
+           ('m-other-multi', 'Cargo log', '', 'f-177', ?, ?)`,
+        [t0, t0, t0, t0, t0, t0, t0, t0, t0, t0],
+      );
+      db.run(
+        `INSERT INTO own_ai_conversations
+           (id, mind_id, pairing_id, session_id, anew, created_at, updated_at)
+         VALUES
+           ('conv-one', 'm-ask', 'p-177', 'sess-one', 0, ?, ?),
+           ('conv-two', 'm-ask', 'p-177', 'sess-two', 0, ?, ?),
+           ('conv-acc', 'm-ask', 'p-177', 'sess-acc', 0, ?, ?),
+           ('conv-rej', 'm-ask', 'p-177', 'sess-rej', 0, ?, ?),
+           ('conv-multi', 'm-ask', 'p-177', 'sess-multi', 0, ?, ?)`,
+        [t0, t1, t1, t2, t2, t2, t2, t2, t0, t3],
+      );
+      db.run(
+        `INSERT INTO own_ai_turns
+           (id, conversation_id, mind_id, mind_title, request, selection, reply, outcome, changed_count, created_at, updated_at)
+         VALUES
+           ('turn-one', 'conv-one', 'm-ask', 'Harbour notes', 'Edit timetable 1', '', 'Proposed change 1.', 'landed', 0, ?, ?),
+           ('turn-two', 'conv-two', 'm-ask', 'Harbour notes', 'Edit timetable 2', '', 'Proposed change 2.', 'landed', 0, ?, ?),
+           ('turn-acc', 'conv-acc', 'm-ask', 'Harbour notes', 'Edit berth schedule', '', 'Proposed berth change.', 'landed', 0, ?, ?),
+           ('turn-rej', 'conv-rej', 'm-ask', 'Harbour notes', 'Edit tide chart', '', 'Proposed tide change.', 'landed', 0, ?, ?),
+           ('turn-m1', 'conv-multi', 'm-ask', 'Harbour notes', 'First turn', '', 'First reply.', 'landed', 0, ?, ?),
+           ('turn-m2', 'conv-multi', 'm-ask', 'Harbour notes', 'Second turn', '', 'Second reply.', 'landed', 0, ?, ?)`,
+        [t0, t1, t1, t2, t2, t2, t2, t2, t0, t1, t2, t3],
+      );
+      db.run(
+        `INSERT INTO own_ai_conversation_notes
+           (id, conversation_id, mind_id, mind_title, touched_at, created_at, updated_at)
+         VALUES
+           ('cn-1', 'conv-one', 'm-ask', 'Harbour notes', ?, ?, ?),
+           ('cn-2', 'conv-one', 'm-other-pending', 'Ferry timetable', ?, ?, ?),
+           ('cn-3', 'conv-two', 'm-ask', 'Harbour notes', ?, ?, ?),
+           ('cn-4', 'conv-two', 'm-other-pending', 'Ferry timetable', ?, ?, ?),
+           ('cn-5', 'conv-acc', 'm-ask', 'Harbour notes', ?, ?, ?),
+           ('cn-6', 'conv-acc', 'm-other-accepted', 'Berth schedule', ?, ?, ?),
+           ('cn-7', 'conv-rej', 'm-ask', 'Harbour notes', ?, ?, ?),
+           ('cn-8', 'conv-rej', 'm-other-rejected', 'Tide chart', ?, ?, ?),
+           ('cn-9', 'conv-multi', 'm-ask', 'Harbour notes', ?, ?, ?),
+           ('cn-10', 'conv-multi', 'm-other-multi', 'Cargo log', ?, ?, ?)`,
+        [
+          t0,
+          t0,
+          t0,
+          t1,
+          t1,
+          t1,
+          t1,
+          t1,
+          t1,
+          t2,
+          t2,
+          t2,
+          t2,
+          t2,
+          t2,
+          t2,
+          t2,
+          t2,
+          t2,
+          t2,
+          t2,
+          t2,
+          t2,
+          t2,
+          t0,
+          t0,
+          t0,
+          t3,
+          t3,
+          t3,
+        ],
+      );
+    });
+    db.close();
+
+    // First boot upgrades v177 -> v178; seed two pending proposals in m-other-pending (one per conv)
+    // and one proposal in m-other-accepted that the User accepts, plus one in m-other-multi.
+    const run = runner(async () => ({ kind: "finished", reply: "Done." }));
+    const core1 = startCore(dataDir, { ownAi: run.adapter, agents: await agentsAdapter(dataDir) });
+    try {
+      const pendingClient = await connectToMind(core1, "m-other-pending");
+      pendingClient.doc.transact(() => {
+        const p1 = new Y.XmlElement("paragraph");
+        p1.setAttribute("id", "b-p1");
+        const t = new Y.XmlText();
+        t.insert(0, "Ferry at 07:55.", {
+          proposalInsert: { id: "prop-1", request: "req-v177-1" },
+        });
+        p1.insert(0, [t]);
+        const p2 = new Y.XmlElement("paragraph");
+        p2.setAttribute("id", "b-p2");
+        const tTwo = new Y.XmlText();
+        tTwo.insert(0, "Ferry at 09:10.", {
+          proposalInsert: { id: "prop-2", request: "req-v177-2" },
+        });
+        p2.insert(0, [tTwo]);
+        pendingClient.blocks.insert(0, [p1, p2]);
+        recordProposalRequest(pendingClient.doc, "req-v177-1", {
+          source: "outside-agent",
+          agent: "Claude Code",
+          pairingId: "p-177",
+          createdAt: t1,
+        });
+        recordProposalRequest(pendingClient.doc, "req-v177-2", {
+          source: "outside-agent",
+          agent: "Claude Code",
+          pairingId: "p-177",
+          createdAt: t2,
+        });
+      });
+      await pendingClient.settled();
+
+      const accClient = await connectToMind(core1, "m-other-accepted");
+      accClient.doc.transact(() => {
+        const p = new Y.XmlElement("paragraph");
+        p.setAttribute("id", "b-acc");
+        const tx = new Y.XmlText();
+        tx.insert(0, "Berth 4 confirmed.", {
+          proposalInsert: { id: "prop-acc", request: "req-v177-acc" },
+        });
+        p.insert(0, [tx]);
+        accClient.blocks.insert(0, [p]);
+        recordProposalRequest(accClient.doc, "req-v177-acc", {
+          source: "outside-agent",
+          agent: "Claude Code",
+          pairingId: "p-177",
+          createdAt: t2,
+        });
+      });
+      await accClient.settled();
+      // User accepts the proposal before restarting.
+      accClient.doc.transact(() => {
+        decideProposals(accClient.blocks, () => true, "accept");
+      });
+      await accClient.settled();
+
+      const rejClient = await connectToMind(core1, "m-other-rejected");
+      rejClient.doc.transact(() => {
+        const p = new Y.XmlElement("paragraph");
+        p.setAttribute("id", "b-rej");
+        const tx = new Y.XmlText();
+        tx.insert(0, "High tide at 14:15.", {
+          proposalInsert: { id: "prop-rej", request: "req-v177-rej" },
+        });
+        p.insert(0, [tx]);
+        rejClient.blocks.insert(0, [p]);
+        recordProposalRequest(rejClient.doc, "req-v177-rej", {
+          source: "outside-agent",
+          agent: "Claude Code",
+          pairingId: "p-177",
+          createdAt: t2,
+        });
+      });
+      await rejClient.settled();
+      rejClient.doc.transact(() => {
+        decideProposals(rejClient.blocks, () => true, "reject");
+      });
+      await rejClient.settled();
+
+      const multiClient = await connectToMind(core1, "m-other-multi");
+      multiClient.doc.transact(() => {
+        const p = new Y.XmlElement("paragraph");
+        p.setAttribute("id", "b-m");
+        const tx = new Y.XmlText();
+        tx.insert(0, "Cargo note.", {
+          proposalInsert: { id: "prop-m", request: "req-v177-m" },
+        });
+        p.insert(0, [tx]);
+        multiClient.blocks.insert(0, [p]);
+        recordProposalRequest(multiClient.doc, "req-v177-m", {
+          source: "outside-agent",
+          agent: "Claude Code",
+          pairingId: "p-177",
+          createdAt: t3,
+        });
+      });
+      await multiClient.settled();
+    } finally {
+      await core1.close();
+    }
+
+    // Restart after upgrade + Accept: verify every rule.
+    const core2 = startCore(dataDir, { ownAi: run.adapter, agents: await agentsAdapter(dataDir) });
+    try {
+      // 1. Two conversations on the same AI connection: neither claims 2 waiting (no count at all).
+      const convOneTurns = await core2.noteConversation("conv-one");
+      const convTwoTurns = await core2.noteConversation("conv-two");
+      expect(convOneTurns[0]?.noteChanges).toEqual([
+        expect.objectContaining({
+          mindId: "m-other-pending",
+          title: "Ferry timetable",
+          changed: 0,
+          added: 0,
+          removed: 0,
+          tablesAdded: 0,
+          tablesRemoved: 0,
+          waiting: 0,
+          requests: [],
+        }),
+      ]);
+      expect(convTwoTurns[0]?.noteChanges).toEqual([
+        expect.objectContaining({
+          mindId: "m-other-pending",
+          title: "Ferry timetable",
+          changed: 0,
+          added: 0,
+          removed: 0,
+          tablesAdded: 0,
+          tablesRemoved: 0,
+          waiting: 0,
+          requests: [],
+        }),
+      ]);
+
+      // 2. Accepted and rejected v177 proposals both keep their card on restart (name and Open, no count).
+      const convAccTurns = await core2.noteConversation("conv-acc");
+      expect(convAccTurns[0]?.noteChanges).toEqual([
+        expect.objectContaining({
+          mindId: "m-other-accepted",
+          title: "Berth schedule",
+          changed: 0,
+          added: 0,
+          removed: 0,
+          tablesAdded: 0,
+          tablesRemoved: 0,
+          waiting: 0,
+          requests: [],
+        }),
+      ]);
+      const convRejTurns = await core2.noteConversation("conv-rej");
+      expect(convRejTurns[0]?.noteChanges).toEqual([
+        expect.objectContaining({
+          mindId: "m-other-rejected",
+          title: "Tide chart",
+          changed: 0,
+          added: 0,
+          removed: 0,
+          tablesAdded: 0,
+          tablesRemoved: 0,
+          waiting: 0,
+          requests: [],
+        }),
+      ]);
+
+      // 3. Multi-turn v177 conversation has no turn_id on own_ai_conversation_notes -> no card at all.
+      const convMultiTurns = await core2.noteConversation("conv-multi");
+      expect(convMultiTurns).toHaveLength(2);
+      expect(convMultiTurns[0]?.noteChanges).toBeUndefined();
+      expect(convMultiTurns[1]?.noteChanges).toBeUndefined();
+
+      // Same check through noteTurnsForMind (partial slice of turns): multi-turn still gets no card.
+      const byMind = await core2.noteTurnsForMind("m-ask");
+      expect(byMind.find((each) => each.id === "turn-m1")?.noteChanges).toBeUndefined();
+      expect(byMind.find((each) => each.id === "turn-m2")?.noteChanges).toBeUndefined();
+      expect(byMind.find((each) => each.id === "turn-acc")?.noteChanges?.[0]).toMatchObject({
+        mindId: "m-other-accepted",
+        title: "Berth schedule",
+        changed: 0,
+        waiting: 0,
+        requests: [],
+      });
+    } finally {
+      await core2.close();
+    }
+  });
+
+  // protects=when the AI edits a Note and restores it to zero net change before finishing, both the live finished event and the reloaded turn keep the card with zero counts (so the UI shows the Note's name and Open) without falsely counting accepted proposals on reload; fails_when=finishNoteChanges drops the zero-net card or reload counts the applied-then-restored request as accepted
+  it("keeps a zero-net Note card live and across reload when a draft is restored before finishing", async () => {
+    let targetMindId = "";
+    const run = runner(async (agent) => {
+      await rewrite(agent, targetMindId, [[FARES, "Temporary draft text."]]);
+      await rewrite(agent, targetMindId, [["Temporary draft text.", FARES]]);
+      return { kind: "finished", reply: "Restored the paragraph as it was." };
+    });
+    const { core, mindId, claude, ended } = await written(run.adapter);
+    targetMindId = mindId;
+
+    const liveEnds: NoteTurnEvent[] = [];
+    core.on("agents.noteTurn", (event) => {
+      if (event.state !== "working") liveEnds.push(event);
+    });
+
+    const convId = convOf(
+      await core.askInNote({
+        mindId,
+        words: "draft then restore",
+        pairingId: claude.pairing.id,
+        conversationId: null,
+      }),
+    );
+    await ended(1);
+
+    const liveEnd = liveEnds[0];
+    expect(liveEnd?.noteChanges).toHaveLength(1);
+    expect(liveEnd?.noteChanges?.[0]).toMatchObject({
+      mindId,
+      changed: 0,
+      added: 0,
+      removed: 0,
+      tablesAdded: 0,
+      tablesRemoved: 0,
+      waiting: 0,
+      waitingRequests: [],
+    });
+
+    const reloaded = (await core.noteConversation(convId))[0];
+    expect(reloaded?.changedCount).toBe(0);
+    expect(reloaded?.noteChanges).toHaveLength(1);
+    expect(reloaded?.noteChanges?.[0]).toMatchObject({
+      mindId,
+      changed: 0,
+      added: 0,
+      removed: 0,
+      tablesAdded: 0,
+      tablesRemoved: 0,
+      waiting: 0,
+      waitingRequests: [],
+    });
+    expect(reloaded?.noteChanges?.[0]?.accepted).toBeUndefined();
+  });
+
   // protects=a database written by main's pre-#3731 schema (migration 167, one conversation per Note) upgrades cleanly with zero data loss: deleted turns stay scrubbed, untitled Notes use auto_title, #3765 new_after/anew boundaries split into separate conversations, every pre-upgrade conversation appears in History with its Note, latestNoteConversation finds it, and continuing across another Note resumes the session (#3731); fails_when=deleted turns regain Note titles, new_after turns stay merged, untitled Notes get empty titles, or continuing across another Note fails
   it("upgrades a pre-#3731 per-Note database with zero data loss and splits new_after conversations", async () => {
-    const { migrations, migrate } = await import("../../src/core/storage/migrations");
+    const { migrations } = await import("../../src/core/storage/migrations");
+    const { migrate } = await import("../../src/core/storage/migrate");
     const { ensureWorkspace } = await import("../../src/core/workspace");
     const { AGENT_FLOW_SENDS, HOSTED_FLOW_SENDS } = await import("../../src/core/agents");
     const dataDir = await createTempDataFolder();
@@ -8982,7 +12840,8 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
   // protects=migration 170 gives every split legacy segment a new id with anew=1, purges the shared legacy folder once at start-up (retrying on failure and never repeating once done), keeps unsplit legacy conversations on their original id and session, and isolates per-folder deletion on disk in both deletion orders (#3731); fails_when=the shared legacy folder stays on disk, the one-time purge repeats or skips retries, an unsplit conversation loses its id, or deleting one split entry removes the other's folder
   it("purges the shared legacy folder once on split, retries on failure, and isolates split deletion on disk in both orders", async () => {
     const { existsSync, mkdirSync, rmSync, writeFileSync } = await import("node:fs");
-    const { migrations, migrate } = await import("../../src/core/storage/migrations");
+    const { migrations } = await import("../../src/core/storage/migrations");
+    const { migrate } = await import("../../src/core/storage/migrate");
     const { ensureWorkspace } = await import("../../src/core/workspace");
     const { AGENT_FLOW_SENDS, HOSTED_FLOW_SENDS } = await import("../../src/core/agents");
 
@@ -11907,12 +15766,12 @@ describe("the names a run reads after its own change, in a Note's conversation (
     expect(shown).toEqual([FIVE[0], "Charlie sails at six.", "Delta sails at seven.", FIVE[4]]);
   });
 
-  // protects=a paragraph put in the place of a Block that takes no name (code, a formula, a rule) keeps its name, taken out, so the next call by that name writes in its place and no paragraph of the User's after it is touched (#3970); fails_when=the name passes to the next paragraph and the call rewrites the User's words there
+  // protects=a code block, formula, or rule put in a paragraph's place takes its name so the next call by that name writes in its place and no paragraph of the User's after it is touched (#3970, #4033); fails_when=the name passes to the next paragraph and the call rewrites the User's words there
   it.each([
-    ["code", "```\nlet speed = 12\n```"],
-    ["a formula", "$$\nv = d / t\n$$"],
-    ["a rule", "---"],
-  ])("keeps the name of a paragraph put in the place of %s", async (_, kind) => {
+    ["code", "```\nlet speed = 12\n```", "```"],
+    ["a formula", "$$\nv = d / t\n$$", "$$"],
+    ["a rule", "---", "---"],
+  ])("gives %s put in a paragraph's place that paragraph's name", async (_, kind, opener) => {
     const talk = await conversations();
     const reads: string[][] = [];
     const results: Result[] = [];
@@ -11931,7 +15790,7 @@ describe("the names a run reads after its own change, in a Note's conversation (
     expect(results[0]?.moved).toBeUndefined();
     expect(reads[0]?.filter((line) => line.startsWith("¶"))).toEqual([
       `¶1 ${FIVE[0]}`,
-      `¶2${removed}`,
+      `¶2${translate("en", "agents.mind.yours")} ${opener}`,
       `¶3 ${FIVE[2]}`,
       `¶4 ${FIVE[3]}`,
     ]);
@@ -11998,7 +15857,7 @@ describe("the names a run reads after its own change, in a Note's conversation (
 
   // protects=every name a run holds from what it was told (its first read, a result's lastParagraph, moved) either reaches the Block those words described or is refused in plain words, over seeded random sequences of rewrites, rewrites into several paragraphs, replacements by a heading and a list or by code, a formula or a rule, additions, removals, the window applying mid-run and between requests, and reads again; checked against a model of what the run was told and of the Note once its changes are accepted (#3970); fails_when=a change by a told name lands in another Block, touches a paragraph it didn't name, or a told name lands although its Block is gone
   it("lands every name the run was told where it meant, or refuses it, over random sequences", async () => {
-    type Kind = "paragraph" | "heading" | "item" | "unnamed";
+    type Kind = "paragraph" | "heading" | "item" | "whole";
     interface Entry {
       text: string;
       kind: Kind;
@@ -12013,14 +15872,14 @@ describe("the names a run reads after its own change, in a Note's conversation (
       ...Array<"rewrite">(5).fill("rewrite"),
       ...Array<"several">(2).fill("several"),
       ...Array<"heading">(2).fill("heading"),
-      ...Array<"unnamed">(2).fill("unnamed"),
+      ...Array<"nonProse">(2).fill("nonProse"),
       ...Array<"add">(3).fill("add"),
       ...Array<"remove">(3).fill("remove"),
       "apply",
       "end",
       "read",
     ] as const;
-    const UNNAMED = [
+    const NON_PROSE = [
       {
         text: (k: number) => `\`\`\`\nlet x${k} = 1\n\`\`\``,
         shown: (k: number) => `let x${k} = 1`,
@@ -12062,7 +15921,7 @@ describe("the names a run reads after its own change, in a Note's conversation (
       let stopped = false;
       const fail = (step: string, words: string) =>
         failures.push(`sequence ${sequence}, ${step}: ${words} (after ${trace.join("; ")})`);
-      const named = () => doc.filter((entry) => entry.kind !== "unnamed" && !entry.gone);
+      const named = () => doc.filter((entry) => !entry.gone);
       const shown = () =>
         doc.flatMap((entry) =>
           entry.removed || entry.gone || entry.shown === null ? [] : [entry.shown],
@@ -12136,6 +15995,7 @@ describe("the names a run reads after its own change, in a Note's conversation (
             apply = () => {
               entry.text = text;
               entry.shown = text;
+              if (entry.kind === "whole") entry.kind = "paragraph";
               entry.removed = false;
             };
           } else if (op === "several" && !entry.removed) {
@@ -12144,6 +16004,7 @@ describe("the names a run reads after its own change, in a Note's conversation (
             apply = () => {
               entry.text = first;
               entry.shown = first;
+              if (entry.kind === "whole") entry.kind = "paragraph";
               insertAfter(entry, added(second, entry.kind === "item" ? "item" : "paragraph"));
             };
           } else if (op === "heading" && entry.kind === "paragraph" && !entry.removed) {
@@ -12155,14 +16016,14 @@ describe("the names a run reads after its own change, in a Note's conversation (
               entry.kind = "heading";
               insertAfter(entry, added(item, "item"));
             };
-          } else if (op === "unnamed" && entry.kind === "paragraph" && !entry.removed) {
-            const kind = rand.pick(UNNAMED);
+          } else if (op === "nonProse" && entry.kind === "paragraph" && !entry.removed) {
+            const kind = rand.pick(NON_PROSE);
             change = { paragraph: `¶${n}`, text: kind.text(k) };
             apply = () => {
-              // What the run added and has put something else in place of is gone, as taken back.
-              if (entry.ai && !entry.applied) entry.gone = true;
-              else entry.removed = true;
-              insertAfter(entry, { ...added("", "unnamed"), shown: kind.shown(k) });
+              entry.text = kind.text(k);
+              entry.shown = kind.shown(k);
+              entry.kind = "whole";
+              entry.removed = false;
             };
           } else if (op === "add" && entry.kind !== "item") {
             const text = `Line ${k} is added.`;

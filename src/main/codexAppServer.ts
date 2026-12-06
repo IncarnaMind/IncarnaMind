@@ -3,6 +3,8 @@
  * as newline-delimited JSON-RPC on its input and output, and the handshake that opens it.
  */
 import type { Writable } from "node:stream";
+import type { OwnAiModel } from "../core/adapters";
+import { object } from "./agentCommand";
 
 /** `codex` started as its app-server, talking on its input and output. */
 export const APP_SERVER_ARGS = ["app-server", "--listen", "stdio://"] as const;
@@ -21,12 +23,18 @@ export const appServerLine = (message: Record<string, unknown>) => `${JSON.strin
  * message that answers each; answers to its own requests; notifications.
  */
 export function appServerWriter<T>(stdin: Writable) {
+  let observe: ((message: Record<string, unknown>) => void) | undefined;
   let last = 0;
   const waiting = new Map<number, (message: Record<string, unknown>) => T | undefined>();
   const write = (message: Record<string, unknown>) => {
-    if (stdin.writable) stdin.write(appServerLine(message));
+    if (!stdin.writable) return;
+    observe?.(message);
+    stdin.write(appServerLine(message));
   };
   return {
+    observe(listener?: typeof observe) {
+      observe = listener;
+    },
     request(
       method: string,
       params: Record<string, unknown>,
@@ -55,4 +63,47 @@ export function appServerWriter<T>(stdin: Writable) {
       return { value: then(message) };
     },
   };
+}
+
+const text = (value: unknown) => (typeof value === "string" ? value : "");
+
+/**
+ * Codex's approval policy as a mode: its name, "granular" for one set rule by rule; on its own
+ * request, with no sandbox, "dangerFullAccess", since then nothing it does needs asking for.
+ */
+export function codexModeOf(result: Record<string, unknown>): string | null {
+  const policy = result.approvalPolicy;
+  if (
+    object(result.sandbox).type === "dangerFullAccess" &&
+    (policy === "on-request" || policy === "on-failure")
+  ) {
+    return "dangerFullAccess";
+  }
+  // A reviewer of Codex's own decides in the User's place: nothing reaches them.
+  if (
+    policy !== "never" &&
+    text(result.approvalsReviewer) !== "" &&
+    result.approvalsReviewer !== "user"
+  ) {
+    return text(result.approvalsReviewer);
+  }
+  if (typeof policy === "string") return policy;
+  return policy !== null && typeof policy === "object" ? (Object.keys(policy)[0] ?? null) : null;
+}
+
+/** The models Codex offers, as `model/list` gives them; its hidden ones aren't. */
+export function codexModelsOf(result: Record<string, unknown>): OwnAiModel[] {
+  const data = Array.isArray(result.data) ? result.data.map(object) : [];
+  return data.flatMap((each) => {
+    const model = text(each.model);
+    if (model === "" || each.hidden === true) return [];
+    return [
+      {
+        value: model,
+        resolvedModel: model,
+        displayName: text(each.displayName) || model,
+        description: text(each.description),
+      },
+    ];
+  });
 }

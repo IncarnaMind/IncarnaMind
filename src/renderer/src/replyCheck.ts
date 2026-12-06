@@ -5,8 +5,14 @@
  */
 import { useMemo } from "react";
 import { create } from "zustand";
-import type { AgentPairing, NoteCitation, OwnAiCheckProblem, ReplyCheckEnd } from "../../core/api";
-import { runnerName } from "./askedAgent";
+import type {
+  AgentPairing,
+  NoteCitation,
+  OwnAiCheckProblem,
+  OwnAiCheckStart,
+  ReplyCheckEnd,
+} from "../../core/api";
+import { ownCheckProblemKey, runnerName } from "./askedAgent";
 import { core } from "./core";
 import { type CheckButtonView, checkButtonOf } from "./editor/checkButtonState";
 import { type CheckRow, checkRows } from "./editor/healthCounts";
@@ -27,10 +33,8 @@ export interface ReplyCheckRunState {
 
 export const useReplyChecks = create<{
   byTurn: Readonly<Record<string, ReplyCheckRunState>>;
-  everyResultByTurn: Readonly<Record<string, boolean>>;
 }>(() => ({
   byTurn: {},
-  everyResultByTurn: {},
 }));
 
 let listening = false;
@@ -69,11 +73,11 @@ function listen(): void {
   core.on("agents.replyCheck", onReplyCheckEnd);
 }
 
-/** Starts checking a cited Note conversation reply through the User's own AI. */
-export async function startReplyCheck(turnId: string, pairingId?: string): Promise<boolean> {
+/** What starting a reply's check on the User's own AI did (#3889): whether it is running now. */
+export function heardReplyStart(turnId: string, started: OwnAiCheckStart | null): boolean {
   listen();
-  const started = await core.checkReplyWithOwnAi(turnId, pairingId);
-  if (started.kind === "link") {
+  if (started?.kind === "stopped") return false;
+  if (started === null || started.kind === "link") {
     useReplyChecks.setState((state) => ({
       byTurn: {
         ...state.byTurn,
@@ -99,9 +103,6 @@ export async function startReplyCheck(turnId: string, pairingId?: string): Promi
   return started.kind === "started";
 }
 
-/** Stops an active check on `turnId`. */
-export const stopReplyCheck = (turnId: string): Promise<void> => core.stopReplyCheck(turnId);
-
 /** Clears a failed reply-check notice so the reply returns to its standing check state. */
 export function dismissReplyCheckProblem(turnId: string): void {
   useReplyChecks.setState((state) => {
@@ -109,16 +110,6 @@ export function dismissReplyCheckProblem(turnId: string): void {
     const { [turnId]: _gone, ...rest } = state.byTurn;
     return { byTurn: rest };
   });
-}
-
-export function useReplyEveryResult(turnId: string | undefined): boolean {
-  return useReplyChecks((state) => (turnId ? state.everyResultByTurn[turnId] === true : false));
-}
-
-export function setReplyEveryResult(turnId: string, every: boolean): void {
-  useReplyChecks.setState((state) => ({
-    everyResultByTurn: { ...state.everyResultByTurn, [turnId]: every },
-  }));
 }
 
 export interface ReplyCheckViewState {
@@ -178,7 +169,7 @@ export function useReplyCheckView({
   const failed = run?.state === "failed";
   const why =
     failed && run
-      ? t(`agents.ownCheck.problem.${run.problem ?? "failed"}`, {
+      ? t(ownCheckProblemKey(run.problem ?? "failed", run.pairing?.client ?? null), {
           agent,
           found: run.versions?.found ?? "",
           lowest: run.versions?.lowest ?? "",

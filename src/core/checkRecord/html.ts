@@ -2,9 +2,8 @@ import { citedLocation, type LiveDocument } from "../../shared/citations";
 import { differenceText, figurePlaceText, sourceValueText } from "../../shared/figureSchedule";
 import { translate } from "../../shared/i18n";
 import { unreadRecordLines } from "../../shared/unreadFiles";
-import type { FigureScheduleRow } from "../api";
+import { escapeHtml } from "../exports/escapeHtml";
 import { figureReason, statusWord } from "../exports/figureScheduleBook";
-import { escapeHtml } from "../exports/printHtml";
 import type { Language } from "../language";
 import type { CheckRecord } from "./index";
 import {
@@ -23,6 +22,7 @@ import {
 import type { RecordCiteItem, RecordDocument, RecordItem, SentencePartItem } from "./read";
 import { shapeOf } from "./shapes";
 import { recordCiteTranslatorFor } from "./strings";
+import type { RecordFigureRow } from "./wallGate";
 
 const shortHash = (sha256: string) => `${sha256.slice(0, 4)}…${sha256.slice(-4)}`;
 
@@ -133,10 +133,13 @@ export function renderRecordHtml(record: CheckRecord): string {
       [t(record.localMode ? "checkRecord.summary.on" : "checkRecord.summary.off")],
     ],
     [t("checkRecord.summary.models"), lines(record.models)],
-    ...(record.unread.length === 0
+    ...(record.unread.length + (record.unreadUnnamed ?? 0) === 0
       ? []
       : [
-          [t("unread.heading"), unreadRecordLines(record.unread, t)] as [string, readonly string[]],
+          [t("unread.heading"), unreadRecordLines(record.unread, t, record.unreadUnnamed ?? 0)] as [
+            string,
+            readonly string[],
+          ],
         ]),
     [t("checkRecord.summary.sentences"), [count(record.sentences)]],
     [t("checkRecord.summary.citations"), [count(record.citations)]],
@@ -201,9 +204,9 @@ const FIGURE_SHAPES: Readonly<Record<string, RecordItem["result"]>> = {
   "own-view": "ownView",
 };
 
-/** The Figure schedule's rows, as its workbook has them (#1932). */
+/** The Figure schedule's rows, as its workbook has them (#1932), already wall-gated in `build`. */
 function renderFigures(
-  rows: readonly FigureScheduleRow[],
+  rows: readonly RecordFigureRow[],
   language: Language,
   documents: readonly LiveDocument[],
 ): string {
@@ -213,22 +216,23 @@ function renderFigures(
     `<td><div>${escapeHtml(main || "—")}</div>${under ? `<div class="record-label">${escapeHtml(under)}</div>` : ""}</td>`;
   const body = rows
     .map((row) => {
+      const withheld = "withheldDocument" in row;
       const unchecked = row.shown.state === "not-checked" || row.shown.state === "checking";
-      const citation = unchecked ? null : (row.sourceInput?.citation ?? row.source ?? null);
+      const hideSource = unchecked || withheld;
+      const citation = hideSource ? null : (row.sourceInput?.citation ?? row.source ?? null);
       const shape = shapeOf(FIGURE_SHAPES[row.shown.state] ?? "unsupported");
+      const reasonText = hideSource ? "" : figureReason(row, language);
       return `<tr>${[
         `<td>${row.number}</td>`,
         cell(`${row.calculated ? "= " : ""}${row.reading.chars}`, figurePlaceText(row, language)),
-        cell(unchecked ? "" : (sourceValueText(row) ?? "")),
+        cell(hideSource ? "" : (sourceValueText(row) ?? "")),
         cell(
-          citation?.documentName ?? "",
+          withheld ? (row.withheldDocument ?? "") : (citation?.documentName ?? ""),
           citation ? (citedLocation(citation, t, documents) ?? "") : "",
         ),
-        cell(unchecked ? "" : (differenceText(row, language) ?? "")),
+        cell(hideSource ? "" : (differenceText(row, language) ?? "")),
         `<td><div><span class="record-shape">${shape}</span><b>${escapeHtml(t(statusWord(row)))}</b></div>${
-          unchecked
-            ? ""
-            : `<div class="record-label">${escapeHtml(figureReason(row, language))}</div>`
+          reasonText ? `<div class="record-label">${escapeHtml(reasonText)}</div>` : ""
         }</td>`,
         cell(personCheck(row.signOff, (moment) => recordTime(moment, language, t), t) ?? ""),
       ].join("")}</tr>`;

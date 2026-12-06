@@ -1,8 +1,11 @@
 name: CI
 
 # Every pull request: typecheck, lint, the unit tests, and the smoke specs it adds or changes.
+# Every push to main: typecheck, lint and all the unit tests.
 # Nightly (nightly.yml) and a release (release.yml) run this file with every smoke spec.
 on:
+  push:
+    branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     # A change to ADRs or pictures only runs nothing. Every other document runs: unit tests read
@@ -23,8 +26,8 @@ env:
   ONNXRUNTIME_NODE_INSTALL: skip
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  group: ci-${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main') || github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
 
 jobs:
   typecheck:
@@ -36,6 +39,20 @@ jobs:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Read the file length baseline on the pull request base
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          base=$(mktemp -d "$RUNNER_TEMP/file-length-base.XXXXXX")
+          if git cat-file -e HEAD^1:scripts/file-length-baseline.json; then
+            mkdir "$base/scripts"
+            git show HEAD^1:scripts/file-length-baseline.json > "$base/scripts/file-length-baseline.json"
+          else
+            git archive HEAD^1 src | tar -x -C "$base"
+          fi
+          printf 'FILE_LENGTH_BASE_DIR=%s\n' "$base" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -44,8 +61,8 @@ jobs:
       - run: npm run typecheck && npm run lint
 
   # Eight shards that run at once: as one job the unit tests take about an hour. A pull
-  # request runs the tests its changes reach in Vitest's import graph; the nightly run and a
-  # release run them all.
+  # request runs the tests its changes reach in Vitest's import graph by default. Each push
+  # to main, nightly run and release runs them all.
   unit:
     name: Unit tests (${{ matrix.shard }}/8)
     if: github.event.pull_request.draft != true
@@ -97,11 +114,32 @@ jobs:
             npm test -- tests/shared/keyedMarkReaders.test.ts
           fi
 
+  main-failure-summary:
+    name: Pull requests since the last green CI on main
+    needs: [typecheck, unit]
+    if: failure() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS_SHA: ${{ github.event.before }}
+        run: node scripts/summarize-main-ci-failure.mjs
+
   # A pull request's own specs (scripts/smoke-shard.mjs); every spec when the nightly run or a
   # release calls this file.
   smoke-plan:
     name: Smoke specs to run
-    if: github.event.pull_request.draft != true
+    if: github.event.pull_request.draft != true && (github.event_name != 'push' || github.ref != 'refs/heads/main')
     runs-on: ubuntu-latest
     outputs:
       specs: ${{ steps.plan.outputs.specs }}

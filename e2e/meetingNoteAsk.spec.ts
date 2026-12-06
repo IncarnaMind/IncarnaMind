@@ -190,10 +190,12 @@ for (const language of ["en", "zh-CN"] as const) {
       await nextRun("explain");
       await send(window, words.question);
       await expect(window.getByTestId("note-ask-pill-open")).toHaveText(words.answer);
-      // Beside the control the box keeps its rows (#3900), and the meeting's tip over the control
+      // Beside the control the box keeps its rows (#3900), and the meeting's line over the control
       // stands above the box, taller than the control, with nothing over it.
       await expectInputRows(window.getByTestId("note-ask-box"));
-      const tip = window.getByTestId("meeting-foot-tip");
+      const tip = window.locator(".meeting-foot-card", {
+        has: window.getByTestId("meeting-capture-line"),
+      });
       await expect(tip).toBeVisible();
       expect(boxBottom(await boxOf(tip))).toBeLessThanOrEqual(
         (await boxOf(window.getByTestId("note-ask-box"))).y,

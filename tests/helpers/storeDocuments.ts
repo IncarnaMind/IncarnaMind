@@ -40,6 +40,7 @@ export const documentOf = (id: string, over: Partial<Document> = {}): Document =
   importedAs: null,
   handedBy: null,
   citedBy: null,
+  textEncoding: null,
   createdAt: "",
   updatedAt: "",
   ...over,

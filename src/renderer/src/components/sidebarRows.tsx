@@ -45,9 +45,9 @@ export const rowClass = (
 ) =>
   `group relative flex h-7 shrink-0 items-center rounded-md text-ui select-none has-[.row-main:focus-visible]:outline-2 has-[.row-main:focus-visible]:-outline-offset-2 has-[.row-main:focus-visible]:outline-accent ${
     selected && oneOfMany
-      ? "bg-accent-wash text-ink [--row-bg:var(--color-accent-wash)]"
+      ? "bg-accent-wash text-ink [--row-bg:var(--color-accent-wash)] [&>.row-main]:[--color-ink-meta:var(--color-ink-secondary)]"
       : selected
-        ? "bg-press text-ink [--row-bg:var(--color-press)]"
+        ? "bg-press text-ink [--row-bg:var(--color-press)] [&>.row-main]:[--color-ink-meta:var(--color-ink-secondary)]"
         : dragged
           ? rowTones[tone]
           : `${rowTones[tone]} hover:bg-row-hover has-[:focus-visible]:bg-row-hover has-[.row-main:active]:hover:bg-press`

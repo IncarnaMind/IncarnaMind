@@ -28,7 +28,7 @@ import { contradictionWatchOf } from "../../shared/contradictionWatch";
 import { mindCheckOf, observeMindCheck } from "../../shared/mindCheck";
 import { isClaim } from "../../shared/sentences";
 import { forgetAsked } from "./askedAgent";
-import { askToCheck } from "./askYourAi";
+import { askToCheck } from "./askToCheck";
 import {
   claimCheckHold,
   isCheckHoldOwned,

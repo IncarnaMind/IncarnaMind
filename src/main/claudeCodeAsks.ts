@@ -181,6 +181,9 @@ export function actionOf(
   return name === "" ? null : { kind: "other", value: name };
 }
 
+/** Claude Code's own tools that read nothing outside the conversation itself (#4050). */
+export const CLAUDE_CODE_CONVERSATION_ONLY_TOOLS: ReadonlySet<string> = new Set(["ToolSearch"]);
+
 /** Whether a call is one of IncarnaMind's own Tools, which never ask. */
 export const oursIn = (server: string) => (name: unknown) =>
   typeof name === "string" && (name === `mcp__${server}` || name.startsWith(`mcp__${server}__`));

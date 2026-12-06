@@ -31,12 +31,12 @@ describe("The panel's line after the assistant applied a change (#1559)", () => 
     [
       { ...row({ changed: 2 }), filled: false },
       "Changed 2 paragraphs in “Q3”",
-      "已修改“Q3”中的 2 段",
+      "已修改“Q3”中的 2 个段落",
     ],
     [
       { ...row({ changed: 1 }), filled: false },
       "Changed 1 paragraph in “Q3”",
-      "已修改“Q3”中的 1 段",
+      "已修改“Q3”中的 1 个段落",
     ],
     [
       { ...row({ wrote: 2 }), filled: false },
@@ -240,7 +240,7 @@ describe("Whole paragraphs removed, said as removed on the card and the line (#2
       row({ changed: 2, removed: { paragraphs: 1, sentences: 3, start: "Parking" } }),
       "Changed 2 paragraphs in “Q3”",
       "Changed 2 paragraphs",
-      "已修改“Q3”中的 2 段",
+      "已修改“Q3”中的 2 个段落",
       "修改了 2 个段落",
     ],
   ])("%o", (counts, card, line, zhCard, zhLine) => {
@@ -272,7 +272,7 @@ describe("One exact replacement, said by its old and new words (#3284)", () => {
       row({ changed: 2, swapped: { old: "a", now: "b", count: 2 } }),
       "Changed 2 paragraphs in “Q3”",
       "Changed 2 paragraphs",
-      "已修改“Q3”中的 2 段",
+      "已修改“Q3”中的 2 个段落",
       "修改了 2 个段落",
     ],
   ])("%o", (counts, card, line, zhCard, zhLine) => {

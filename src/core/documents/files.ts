@@ -73,6 +73,19 @@ const KINDS: ReadonlyMap<string, DocumentKind> = new Map(
 export const kindOf = (path: string): DocumentKind | undefined =>
   KINDS.get(extname(path).toLowerCase());
 
+/**
+ * Why a file no kind IncarnaMind reads is named for is skipped (#4032): its name has no
+ * extension, or spaces after one IncarnaMind reads, or it is another kind.
+ */
+export function unknownKindReason(
+  path: string,
+): "no-extension" | "extension-spaces" | "unsupported-type" {
+  const name = basename(path);
+  const trimmed = name.trimEnd();
+  if (trimmed !== name && KINDS.has(extname(trimmed).toLowerCase())) return "extension-spaces";
+  return extname(trimmed) === "" ? "no-extension" : "unsupported-type";
+}
+
 /** The file name without its extension, or the whole name if that leaves nothing. */
 export const nameFromPath = (path: string) =>
   basename(path, extname(path)).trim() || basename(path);

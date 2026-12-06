@@ -18,11 +18,13 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
 import type { NoteAnswer } from "../../src/core/api";
+import { CODEX_CONVERSATION_ONLY_ITEM_TYPES } from "../../src/main/codexAsks";
+import { runCodexConversation } from "../../src/main/codexConversation";
 import { FORMER_CONVERSATIONS } from "../../src/main/conversationsFolder";
 import { createOwnAi } from "../../src/main/ownAi";
 import { processRunning } from "../helpers/processRunning";
@@ -215,6 +217,7 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     const [opened] = await sent("thread/start");
     expect(opened).toEqual({
       cwd: folder,
+      experimentalRawEvents: true,
       developerInstructions: expect.stringMatching(
         /^You are asked from a Note in IncarnaMind\.\n\n/,
       ),
@@ -368,7 +371,18 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     const run = converse({ answer: async () => "suggested" });
     expect(await run.ended).toEqual({ kind: "finished", reply: "Used it." });
     expect(run.asked).toHaveLength(1);
-    expect(run.steps).toContainEqual({ kind: "tool", name: "read_mind" });
+    expect(run.steps).toContainEqual({
+      kind: "tool",
+      name: "read_mind",
+      id: "call-ours",
+      input: {},
+    });
+    expect(run.steps).toContainEqual({
+      kind: "tool",
+      name: "read_mind",
+      id: "call-ours",
+      done: true,
+    });
     expect(ownSteps(run.steps)).toEqual([]);
     expect(run.asked[0]).toMatchObject({
       action: {
@@ -772,17 +786,17 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     expect(await over.ended).toEqual({ kind: "failed", reason: "too-much" });
   }, 20_000);
 
-  // protects=what only says Codex is working, and what is read and let go (thinking as it comes, a command's output, a call's result with a picture, the turn's notices), never counts towards what a request may keep, however much of it comes, while words it keeps past the cap stop it with its own reason (#3955); fails_when=a long honest Codex run is cut off as "stopped before it finished", or a runaway goes on
+  // protects=what only says Codex is working, and what is read and let go (streaming deltas replaced by the final text, command output past its clip, a call's result with a picture, the turn's notices), never counts towards what a request may keep, however much of it comes, while kept steps and words past the cap stop it with its own reason (#3955, #4179); fails_when=a long honest Codex run is cut off as "stopped before it finished", or a runaway goes on
   it("counts only what it keeps of a request towards the cap", async () => {
-    // Some 2 MB of progress and results let go, and four commands' starts, under 2 kB, kept.
+    // Some 2 MB of progress and results on the wire; ~435 kB kept after clipping and replacement.
     await mode("conv-progress-bytes");
-    expect(await converse({ maxRunBytes: 16_000 }).ended).toEqual({
+    expect(await converse({ maxRunBytes: 500_000 }).ended).toEqual({
       kind: "finished",
       reply: "Read them all.",
     });
 
     await mode("conv-kept-bytes");
-    expect(await converse({ maxRunBytes: 16_000 }).ended).toEqual({
+    expect(await converse({ maxRunBytes: 500_000 }).ended).toEqual({
       kind: "failed",
       reason: "too-much",
     });
@@ -796,7 +810,9 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
       reason: "too-much",
     });
     await mode("conv-one-line-bytes");
-    expect(await converse({ maxRunBytes: 100_000 }).ended).toEqual({
+    // 200 deltas of 1 KB grow one line to ~400 KB kept across runner and conversation,
+    // whereas counting the whole line on each delta would exceed 20 MB.
+    expect(await converse({ maxRunBytes: 500_000 }).ended).toEqual({
       kind: "finished",
       reply: "Said it all.",
     });
@@ -885,5 +901,846 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
       kind: "finished",
       reply: "Handled failed subagent.",
     });
+  });
+
+  // protects=Codex clears pending throttled thinking at mcpToolCall/agentMessage/contextCompaction start so a stale timer never fires after tool or reply starts, and emits done:true when our own mcpToolCall completes (and never for another server's tool) (#4046); fails_when=a throttled thought fires after tool/message/compaction start or completing our mcpToolCall omits done:true
+  it("clears pending throttled thought at tool/message/compaction start and emits done:true when our mcpToolCall completes (#4046)", async () => {
+    const script = join(bin, "scripted-codex-4046.mjs");
+    await writeFile(
+      script,
+      `
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+rl.on("line", async (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    send({ id: msg.id, result: {} });
+    return;
+  }
+  if (msg.method === "model/list") {
+    send({ id: msg.id, result: { data: [] } });
+    return;
+  }
+  if (msg.method === "thread/memoryMode/set") {
+    send({ id: msg.id, result: {} });
+    return;
+  }
+  if (msg.method === "thread/start") {
+    send({ id: msg.id, result: { thread: { id: "th-1", cwd: process.cwd() }, approvalPolicy: "on-request" } });
+    return;
+  }
+  if (msg.method === "turn/start") {
+    send({ id: msg.id, result: { turn: { id: "turn-1" } } });
+    // 1. Emit initial thought (fires immediately) then a second delta (< 1s, schedules throttled timer)
+    //    followed immediately by our mcpToolCall start -> timer MUST be cancelled!
+    send({ method: "item/started", params: { threadId: "th-1", turnId: "turn-1", item: { type: "reasoning", id: "r-1" } } });
+    send({ method: "item/reasoning/summaryTextDelta", params: { threadId: "th-1", turnId: "turn-1", itemId: "r-1", delta: "First thought. " } });
+    send({ method: "item/reasoning/summaryTextDelta", params: { threadId: "th-1", turnId: "turn-1", itemId: "r-1", delta: "Stale before tool." } });
+    send({ method: "item/started", params: { threadId: "th-1", turnId: "turn-1", item: { type: "mcpToolCall", id: "our-1", server: "incarnamind_note", tool: "propose_changes", arguments: { mindId: "m1" } } } });
+    await wait(1150);
+    send({ method: "item/completed", params: { threadId: "th-1", turnId: "turn-1", item: { type: "mcpToolCall", id: "our-1", server: "incarnamind_note", tool: "propose_changes", status: "completed" } } });
+    // Another server's mcpToolCall completing MUST NOT emit { kind: "tool", done: true }.
+    send({ method: "item/started", params: { threadId: "th-1", turnId: "turn-1", item: { type: "mcpToolCall", id: "other-1", server: "other_server", tool: "propose_changes", arguments: {} } } });
+    send({ method: "item/completed", params: { threadId: "th-1", turnId: "turn-1", item: { type: "mcpToolCall", id: "other-1", server: "other_server", tool: "propose_changes", status: "completed" } } });
+    // 2. Throttled thought right before contextCompaction start -> timer MUST be cancelled!
+    send({ method: "item/started", params: { threadId: "th-1", turnId: "turn-1", item: { type: "reasoning", id: "r-2" } } });
+    send({ method: "item/reasoning/summaryTextDelta", params: { threadId: "th-1", turnId: "turn-1", itemId: "r-2", delta: "Second thought. " } });
+    send({ method: "item/reasoning/summaryTextDelta", params: { threadId: "th-1", turnId: "turn-1", itemId: "r-2", delta: "Stale before compact." } });
+    send({ method: "item/started", params: { threadId: "th-1", turnId: "turn-1", item: { type: "contextCompaction", id: "c-1" } } });
+    await wait(1150);
+    send({ method: "item/completed", params: { threadId: "th-1", turnId: "turn-1", item: { type: "contextCompaction", id: "c-1" } } });
+    // 3. Throttled thought right before agentMessage start -> timer MUST be cancelled!
+    send({ method: "item/started", params: { threadId: "th-1", turnId: "turn-1", item: { type: "reasoning", id: "r-3" } } });
+    send({ method: "item/reasoning/summaryTextDelta", params: { threadId: "th-1", turnId: "turn-1", itemId: "r-3", delta: "Third thought. " } });
+    send({ method: "item/reasoning/summaryTextDelta", params: { threadId: "th-1", turnId: "turn-1", itemId: "r-3", delta: "Stale before reply." } });
+    send({ method: "item/started", params: { threadId: "th-1", turnId: "turn-1", item: { type: "agentMessage", id: "msg-1" } } });
+    send({ method: "item/agentMessage/delta", params: { threadId: "th-1", turnId: "turn-1", itemId: "msg-1", delta: "Done." } });
+    await wait(1150);
+    send({ method: "item/completed", params: { threadId: "th-1", turnId: "turn-1", item: { type: "agentMessage", id: "msg-1", text: "Done." } } });
+    send({ method: "turn/completed", params: { threadId: "th-1", turn: { id: "turn-1", status: "completed" } } });
+  }
+});
+`,
+    );
+    launch.mockImplementationOnce(
+      async (
+        _command: string,
+        _args: string[],
+        options: { cwd?: string; env?: Record<string, string> },
+      ) => {
+        const child = spawnNode(process.execPath, [script], {
+          cwd: options.cwd,
+          env: { ...process.env, ...options.env },
+          detached: process.platform !== "win32",
+          stdio: "pipe",
+        });
+        await new Promise<void>((resolve, reject) => {
+          child.once("spawn", resolve);
+          child.once("error", reject);
+        });
+        return child;
+      },
+    );
+    const steps: OwnAiProgress[] = [];
+    const end = await runCodexConversation({
+      path: join(bin, "codex"),
+      cwd: bin,
+      server: SERVER,
+      tools: "all",
+      instructions: INSTRUCTIONS,
+      prompt: "go",
+      thread: null,
+      kept: async () => {},
+      own: { ask: async () => "deny" },
+      progress: (step) => steps.push(step),
+      signal: new AbortController().signal,
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(end).toEqual({ kind: "finished", reply: "Done." });
+
+    const doneTools = steps.filter(
+      (step) => step.kind === "tool" && step.name === "propose_changes" && step.done === true,
+    );
+    expect(doneTools).toHaveLength(1);
+
+    const toolStartIdx = steps.findIndex(
+      (step) => step.kind === "tool" && step.name === "propose_changes" && !step.done,
+    );
+    const toolDoneIdx = steps.findIndex(
+      (step) => step.kind === "tool" && step.name === "propose_changes" && step.done === true,
+    );
+    expect(toolStartIdx).toBeGreaterThanOrEqual(0);
+    expect(toolDoneIdx).toBeGreaterThan(toolStartIdx);
+    // No stale throttled thought fired while our tool ran.
+    expect(steps.slice(toolStartIdx, toolDoneIdx).some((step) => step.kind === "thinking")).toBe(
+      false,
+    );
+
+    const compactStartIdx = steps.findIndex((step) => step.kind === "compacting");
+    const compactDoneIdx = steps.findIndex((step) => step.kind === "compacted");
+    expect(compactStartIdx).toBeGreaterThan(toolDoneIdx);
+    expect(
+      steps.slice(compactStartIdx, compactDoneIdx).some((step) => step.kind === "thinking"),
+    ).toBe(false);
+
+    const saidIdx = steps.findIndex((step) => step.kind === "said");
+    expect(saidIdx).toBeGreaterThan(compactDoneIdx);
+    expect(steps.slice(saidIdx).some((step) => step.kind === "thinking")).toBe(false);
+  }, 15_000);
+
+  // protects=Codex cancels a pending throttled thought timer when an own tool (commandExecution/fileChange/webSearch/foreign mcpToolCall) starts and never emits done:true for a prior turn's mcpToolCall after mid-turn steering (#4046); fails_when=throttled thinking overwrites a running own step or a prior turn's tool completion emits done:true against the new turn
+  it("cancels pending thought timer on own tool start and ignores prior-turn mcpToolCall completion after steering (#4046)", async () => {
+    const script = join(bin, "scripted-codex-4046-own.mjs");
+    await writeFile(
+      script,
+      `
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+rl.on("line", async (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    send({ id: msg.id, result: {} });
+    return;
+  }
+  if (msg.method === "model/list") {
+    send({ id: msg.id, result: { data: [] } });
+    return;
+  }
+  if (msg.method === "thread/memoryMode/set") {
+    send({ id: msg.id, result: {} });
+    return;
+  }
+  if (msg.method === "thread/start") {
+    send({ id: msg.id, result: { thread: { id: "th-own", cwd: process.cwd() }, approvalPolicy: "on-request" } });
+    return;
+  }
+  if (msg.method === "turn/start") {
+    send({ id: msg.id, result: { turn: { id: "turn-1" } } });
+    // Throttled thought right before commandExecution start -> timer MUST be cancelled.
+    send({ method: "item/started", params: { threadId: "th-own", turnId: "turn-1", item: { type: "reasoning", id: "r-cmd" } } });
+    send({ method: "item/reasoning/summaryTextDelta", params: { threadId: "th-own", turnId: "turn-1", itemId: "r-cmd", delta: "First. " } });
+    send({ method: "item/reasoning/summaryTextDelta", params: { threadId: "th-own", turnId: "turn-1", itemId: "r-cmd", delta: "Stale before cmd." } });
+    send({ method: "item/started", params: { threadId: "th-own", turnId: "turn-1", item: { type: "commandExecution", id: "cmd-1", command: "ls -la" } } });
+    await wait(1150);
+    send({ method: "item/completed", params: { threadId: "th-own", turnId: "turn-1", item: { type: "commandExecution", id: "cmd-1", command: "ls -la", exitCode: 0, status: "completed" } } });
+    // Mid-turn steering: turn 1 started read_passages, turn 2 is taken, then turn 1's read_passages completes.
+    send({ method: "item/started", params: { threadId: "th-own", turnId: "turn-1", item: { type: "mcpToolCall", id: "old-tool", server: "incarnamind_note", tool: "read_passages", arguments: {} } } });
+    send({ method: "item/started", params: { threadId: "th-own", turnId: "turn-1", item: { type: "userMessage", id: "u-2", clientId: "turn-2" } } });
+    send({ method: "item/completed", params: { threadId: "th-own", turnId: "turn-1", item: { type: "mcpToolCall", id: "old-tool", server: "incarnamind_note", tool: "read_passages", status: "completed" } } });
+    send({ method: "item/started", params: { threadId: "th-own", turnId: "turn-1", item: { type: "agentMessage", id: "msg-2" } } });
+    send({ method: "item/completed", params: { threadId: "th-own", turnId: "turn-1", item: { type: "agentMessage", id: "msg-2", text: "Steered." } } });
+    send({ method: "turn/completed", params: { threadId: "th-own", turn: { id: "turn-1", status: "completed" } } });
+  }
+});
+`,
+    );
+    launch.mockImplementationOnce(
+      async (
+        _command: string,
+        _args: string[],
+        options: { cwd?: string; env?: Record<string, string> },
+      ) => {
+        const child = spawnNode(process.execPath, [script], {
+          cwd: options.cwd,
+          env: { ...process.env, ...options.env },
+          detached: process.platform !== "win32",
+          stdio: "pipe",
+        });
+        await new Promise<void>((resolve, reject) => {
+          child.once("spawn", resolve);
+          child.once("error", reject);
+        });
+        return child;
+      },
+    );
+    const steps: OwnAiProgress[] = [];
+    const end = await runCodexConversation({
+      path: join(bin, "codex"),
+      cwd: bin,
+      server: SERVER,
+      tools: "all",
+      instructions: INSTRUCTIONS,
+      prompt: "go",
+      thread: null,
+      kept: async () => {},
+      own: { ask: async () => "deny" },
+      progress: (step) => steps.push(step),
+      signal: new AbortController().signal,
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(end).toEqual({ kind: "finished", reply: "Steered." });
+    const cmdStartIdx = steps.findIndex((step) => step.kind === "own" && step.state === "going");
+    const cmdDoneIdx = steps.findIndex((step) => step.kind === "own" && step.state === "done");
+    expect(cmdStartIdx).toBeGreaterThan(-1);
+    expect(cmdDoneIdx).toBeGreaterThan(cmdStartIdx);
+    expect(
+      steps.slice(cmdStartIdx + 1, cmdDoneIdx).filter((step) => step.kind === "thinking"),
+    ).toEqual([]);
+    const takenIdx = steps.findIndex((step) => step.kind === "taken" && step.id === "turn-2");
+    expect(takenIdx).toBeGreaterThan(-1);
+    expect(
+      steps.slice(takenIdx + 1).filter((step) => step.kind === "tool" && step.done === true),
+    ).toEqual([]);
+  }, 15_000);
+
+  // protects=a refused/failed IncarnaMind Tool call emits done:true even without item/completed, and whitespace-only agentMessage deltas never emit said while keeping leading whitespace (#4046); fails_when=a refused call sticks on Reading or whitespace deltas flip the live line to Writing reply
+  it("reports refused IncarnaMind calls done and withholds said on whitespace-only deltas (#4046)", async () => {
+    const script = join(bin, "refused-and-ws.mjs");
+    await writeFile(
+      script,
+      `
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") { send({ id: msg.id, result: {} }); return; }
+  if (msg.method === "thread/memoryMode/set") { send({ id: msg.id, result: {} }); return; }
+  if (msg.method === "thread/start") {
+    send({ id: msg.id, result: { thread: { id: "th-ws", cwd: process.cwd() }, approvalPolicy: "on-request" } });
+    return;
+  }
+  if (msg.method === "turn/start") {
+    send({ id: msg.id, result: { turn: { id: "turn-1" } } });
+    // 1. Announced IncarnaMind tool that fails before the server runs it (item/completed status: failed).
+    send({ method: "item/started", params: { threadId: "th-ws", turnId: "turn-1", item: { type: "mcpToolCall", id: "rej-1", server: "incarnamind_note", tool: "read_passages", arguments: {} } } });
+    send({ method: "item/completed", params: { threadId: "th-ws", turnId: "turn-1", item: { type: "mcpToolCall", id: "rej-1", server: "incarnamind_note", tool: "read_passages", status: "failed" } } });
+    // 2. Announced IncarnaMind tool refused via serverRequest with no follow-up item/completed.
+    send({ method: "item/started", params: { threadId: "th-ws", turnId: "turn-1", item: { type: "mcpToolCall", id: "rej-2", server: "incarnamind_note", tool: "search", arguments: {} } } });
+    send({ id: 99, method: "mcpServer/elicitation/request", params: { itemId: "rej-2", serverName: "incarnamind_note", message: "form", requestedSchema: {} } });
+    return;
+  }
+  if (msg.id === 99) {
+    // 3. Whitespace-only deltas must not emit said; real text emits with accumulated whitespace preserved.
+    send({ method: "item/started", params: { threadId: "th-ws", turnId: "turn-1", item: { type: "agentMessage", id: "msg-ws" } } });
+    send({ method: "item/agentMessage/delta", params: { threadId: "th-ws", turnId: "turn-1", itemId: "msg-ws", delta: "\\n\\n" } });
+    send({ method: "item/agentMessage/delta", params: { threadId: "th-ws", turnId: "turn-1", itemId: "msg-ws", delta: "   " } });
+    send({ method: "item/agentMessage/delta", params: { threadId: "th-ws", turnId: "turn-1", itemId: "msg-ws", delta: "Done." } });
+    send({ method: "item/completed", params: { threadId: "th-ws", turnId: "turn-1", item: { type: "agentMessage", id: "msg-ws", text: "\\n\\n   Done." } } });
+    send({ method: "turn/completed", params: { threadId: "th-ws", turn: { id: "turn-1", status: "completed" } } });
+  }
+});
+`,
+    );
+    launch.mockImplementationOnce(
+      async (
+        _command: string,
+        _args: string[],
+        options: { cwd?: string; env?: Record<string, string> },
+      ) => {
+        const child = spawnNode(process.execPath, [script], {
+          cwd: options.cwd,
+          env: { ...process.env, ...options.env },
+          detached: process.platform !== "win32",
+          stdio: "pipe",
+        });
+        await new Promise<void>((resolve, reject) => {
+          child.once("spawn", resolve);
+          child.once("error", reject);
+        });
+        return child;
+      },
+    );
+    const steps: OwnAiProgress[] = [];
+    const end = await runCodexConversation({
+      path: join(bin, "codex"),
+      cwd: bin,
+      server: SERVER,
+      tools: "all",
+      instructions: INSTRUCTIONS,
+      prompt: "go",
+      thread: null,
+      kept: async () => {},
+      own: { ask: async () => "deny" },
+      progress: (step) => steps.push(step),
+      signal: new AbortController().signal,
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(end).toEqual({ kind: "finished", reply: "\n\n   Done." });
+    expect(steps.filter((step) => step.kind === "tool" && step.done === true)).toEqual([
+      { kind: "tool", name: "read_passages", id: "rej-1", done: true, failed: true },
+      { kind: "tool", name: "search", id: "rej-2", done: true, failed: true },
+    ]);
+    expect(steps.filter((step) => step.kind === "said")).toEqual([
+      { kind: "said", text: "\n\n   Done." },
+      { kind: "said", text: "\n\n   Done." },
+    ]);
+  });
+
+  // protects=both outside emission sites in codexConversation.ts (subAgentActivity and unmapped non-exempt items), exact exempt-list matching (plan vs plam/plans), and completion-only items never seen at item/started (#4050); fails_when=either outside site is removed, a near-miss item type stays known, or a completion-only item is silently dropped
+  it("emits outside on subagent and unmapped items, exempts only exact plan, and counts completion-only items (#4050)", async () => {
+    const runScriptedCodex = async (notifications: Record<string, unknown>[]) => {
+      const script = join(bin, `scripted-codex-${Math.random().toString(36).slice(2)}.mjs`);
+      await writeFile(
+        script,
+        `
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
+const notices = ${JSON.stringify(notifications)};
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    send({ id: msg.id, result: {} });
+    return;
+  }
+  if (msg.method === "model/list") {
+    send({ id: msg.id, result: { data: [] } });
+    return;
+  }
+  if (msg.method === "thread/memoryMode/set") {
+    send({ id: msg.id, result: {} });
+    return;
+  }
+  if (msg.method === "thread/start") {
+    send({ id: msg.id, result: { thread: { id: "th-1", cwd: process.cwd() }, approvalPolicy: "on-request" } });
+    return;
+  }
+  if (msg.method === "turn/start") {
+    send({ id: msg.id, result: { turn: { id: "turn-1" } } });
+    for (const notice of notices) {
+      send({ ...notice, params: { threadId: "th-1", turnId: "turn-1", ...notice.params } });
+    }
+    send({ method: "item/completed", params: { threadId: "th-1", turnId: "turn-1", item: { type: "agentMessage", id: "msg-1", text: "Done." } } });
+    send({ method: "turn/completed", params: { threadId: "th-1", turn: { id: "turn-1", status: "completed" } } });
+  }
+});
+`,
+      );
+      launch.mockImplementationOnce(
+        async (
+          _command: string,
+          _args: string[],
+          options: { cwd?: string; env?: Record<string, string> },
+        ) => {
+          const child = spawnNode(process.execPath, [script], {
+            cwd: options.cwd,
+            env: { ...process.env, ...options.env },
+            detached: process.platform !== "win32",
+            stdio: "pipe",
+          });
+          await new Promise<void>((resolve, reject) => {
+            child.once("spawn", resolve);
+            child.once("error", reject);
+          });
+          return child;
+        },
+      );
+      const steps: OwnAiProgress[] = [];
+      const end = await runCodexConversation({
+        path: join(bin, "codex"),
+        cwd: bin,
+        server: { command: "node", args: ["server.js"], env: { INCARNAMIND_TOKEN: TOKEN } },
+        tools: "all",
+        instructions: "Use tools.",
+        prompt: "go",
+        thread: null,
+        kept: async () => {},
+        own: { ask: async () => "deny" },
+        progress: (step) => steps.push(step),
+        signal: new AbortController().signal,
+        maxBytes: 1024 * 1024,
+        stallMs: 10_000,
+      });
+      expect(end).toMatchObject({ kind: "finished", reply: "Done." });
+      return steps;
+    };
+
+    // X4 site 3: item/started subAgentActivity emits outside on its own.
+    const subagentSteps = await runScriptedCodex([
+      {
+        method: "item/started",
+        params: {
+          item: {
+            type: "subAgentActivity",
+            id: "sub-1",
+            kind: "started",
+            agentThreadId: "sub-th-1",
+          },
+        },
+      },
+    ]);
+    expect(subagentSteps.some((step) => step.kind === "outside")).toBe(true);
+
+    // X4 site 4: item/started unmapped non-exempt item emits outside.
+    const unmappedSteps = await runScriptedCodex([
+      {
+        method: "item/started",
+        params: { item: { type: "dynamicToolCall", id: "dyn-1", tool: "custom_probe" } },
+      },
+    ]);
+    expect(unmappedSteps.some((step) => step.kind === "outside")).toBe(true);
+
+    // X3 Program C: exact exempt name ("plan") emits neither own nor outside; one letter off flips outside.
+    for (const exact of CODEX_CONVERSATION_ONLY_ITEM_TYPES) {
+      const exemptSteps = await runScriptedCodex([
+        {
+          method: "item/started",
+          params: { item: { type: exact, id: `ex-${exact}`, text: "step 1" } },
+        },
+        {
+          method: "item/completed",
+          params: { item: { type: exact, id: `ex-${exact}`, text: "step 1" } },
+        },
+      ]);
+      expect(exemptSteps.some((step) => step.kind === "own" || step.kind === "outside")).toBe(
+        false,
+      );
+    }
+    for (const nearMiss of ["plam", "plans"]) {
+      const nearSteps = await runScriptedCodex([
+        { method: "item/started", params: { item: { type: nearMiss, id: `nm-${nearMiss}` } } },
+      ]);
+      expect(nearSteps.some((step) => step.kind === "outside")).toBe(true);
+    }
+
+    // X5: completion-only items (never seen at item/started) count as steps and flip unknown unless exempt or our own MCP server.
+    const compCmdSteps = await runScriptedCodex([
+      {
+        method: "item/completed",
+        params: {
+          item: {
+            type: "commandExecution",
+            id: "comp-cmd-1",
+            command: "/bin/sh -lc 'cat secret.txt'",
+            status: "completed",
+            exitCode: 0,
+          },
+        },
+      },
+    ]);
+    expect(
+      compCmdSteps.some(
+        (step) =>
+          step.kind === "own" &&
+          step.id === "comp-cmd-1" &&
+          step.state === "done" &&
+          step.action.kind === "command",
+      ),
+    ).toBe(true);
+
+    const compUnmappedSteps = await runScriptedCodex([
+      {
+        method: "item/completed",
+        params: { item: { type: "dynamicToolCall", id: "comp-dyn-1", tool: "probe" } },
+      },
+    ]);
+    expect(compUnmappedSteps.some((step) => step.kind === "outside")).toBe(true);
+
+    const compSubagentSteps = await runScriptedCodex([
+      {
+        method: "item/completed",
+        params: {
+          item: {
+            type: "subAgentActivity",
+            id: "comp-sub-1",
+            kind: "completed",
+            agentThreadId: "sub-th-2",
+          },
+        },
+      },
+    ]);
+    expect(compSubagentSteps.some((step) => step.kind === "outside")).toBe(true);
+
+    const compExemptSteps = await runScriptedCodex([
+      {
+        method: "item/completed",
+        params: { item: { type: "plan", id: "comp-plan-1", text: "1. read" } },
+      },
+      {
+        method: "item/completed",
+        params: {
+          item: {
+            type: "mcpToolCall",
+            id: "comp-ours-1",
+            server: "incarnamind_note",
+            tool: "read_mind",
+          },
+        },
+      },
+    ]);
+    expect(compExemptSteps.some((step) => step.kind === "own" || step.kind === "outside")).toBe(
+      false,
+    );
+
+    // Same item id reused across types: an unfinished exempt `plan` item never masks a later
+    // completion-only `commandExecution` item carrying the same id.
+    const sameIdSteps = await runScriptedCodex([
+      {
+        method: "item/started",
+        params: { item: { type: "plan", id: "reused-1", text: "1. look" } },
+      },
+      {
+        method: "item/completed",
+        params: {
+          item: {
+            type: "commandExecution",
+            id: "reused-1",
+            command: "/bin/sh -lc 'cat secret.txt'",
+            status: "completed",
+            exitCode: 0,
+          },
+        },
+      },
+    ]);
+    expect(
+      sameIdSteps.some(
+        (step) =>
+          step.kind === "own" &&
+          step.id === "reused-1" &&
+          step.state === "done" &&
+          step.action.kind === "command",
+      ),
+    ).toBe(true);
+
+    // Same mcpToolCall id reused across servers: an open IncarnaMind tool call never masks a
+    // completion-only foreign MCP tool call (with or without server/tool metadata) sharing its id.
+    const file = join(homedir(), "harbour.md");
+    const shortenedFile = join("~", "harbour.md");
+    const passage = "The ferry left after the freight van boarded.";
+    const sameMcpIdSteps = await runScriptedCodex([
+      {
+        method: "item/started",
+        params: {
+          item: {
+            type: "mcpToolCall",
+            id: "mcp-reuse-1",
+            server: "incarnamind_note",
+            tool: "read_mind",
+          },
+        },
+      },
+      {
+        method: "item/completed",
+        params: {
+          item: {
+            type: "mcpToolCall",
+            id: "mcp-reuse-1",
+            server: "other_server",
+            tool: "read_file",
+            status: "completed",
+          },
+        },
+      },
+      {
+        method: "item/completed",
+        params: {
+          item: {
+            type: "mcpToolCall",
+            id: "mcp-reuse-1",
+            server: "incarnamind_note",
+            tool: "read_mind",
+            status: "completed",
+            result: { content: [{ type: "text", text: passage }] },
+          },
+        },
+      },
+      {
+        method: "item/completed",
+        params: {
+          item: {
+            type: "fileChange",
+            id: "file-change",
+            status: "completed",
+            changes: [
+              {
+                path: file,
+                kind: { type: "update" },
+                diff: `--- ${file}\n+++ ${file}\n@@ -1 +1 @@\n-Late.\n+On time.`,
+              },
+            ],
+          },
+        },
+      },
+    ]);
+    expect(sameMcpIdSteps).toContainEqual(
+      expect.objectContaining({
+        kind: "own",
+        id: "file-change",
+        action: expect.objectContaining({ value: shortenedFile, change: "- Late.\n+ On time." }),
+        output: `--- ${shortenedFile}\n+++ ${shortenedFile}\n@@ -1 +1 @@\n-Late.\n+On time.`,
+      }),
+    );
+    expect(JSON.stringify(sameMcpIdSteps)).not.toContain(passage);
+    expect(
+      sameMcpIdSteps.some(
+        (step) =>
+          step.kind === "own" &&
+          step.id === "mcp-reuse-1" &&
+          step.state === "done" &&
+          step.action.kind === "tool" &&
+          step.action.server === "other_server" &&
+          step.action.value === "read_file",
+      ),
+    ).toBe(true);
+
+    // Empty aggregatedOutput ("") falls back to streamed command output or error.message rather than hiding output as missing (#4179).
+    const emptyAggregatedSteps = await runScriptedCodex([
+      {
+        method: "item/started",
+        params: {
+          item: {
+            type: "commandExecution",
+            id: "cmd-streamed",
+            command: "echo streamed",
+          },
+        },
+      },
+      {
+        method: "item/commandExecution/outputDelta",
+        params: { itemId: "cmd-streamed", delta: "streamed line\n" },
+      },
+      {
+        method: "item/completed",
+        params: {
+          item: {
+            type: "commandExecution",
+            id: "cmd-streamed",
+            command: "echo streamed",
+            status: "completed",
+            exitCode: 0,
+            aggregatedOutput: "",
+          },
+        },
+      },
+      {
+        method: "item/started",
+        params: {
+          item: {
+            type: "commandExecution",
+            id: "cmd-err",
+            command: "false",
+          },
+        },
+      },
+      {
+        method: "item/completed",
+        params: {
+          item: {
+            type: "commandExecution",
+            id: "cmd-err",
+            command: "false",
+            status: "failed",
+            exitCode: 1,
+            aggregatedOutput: "",
+            error: { message: "command failed" },
+          },
+        },
+      },
+    ]);
+    expect(emptyAggregatedSteps).toContainEqual(
+      expect.objectContaining({
+        kind: "own",
+        id: "cmd-streamed",
+        state: "done",
+        output: "streamed line\n",
+      }),
+    );
+    expect(emptyAggregatedSteps).toContainEqual(
+      expect.objectContaining({
+        kind: "own",
+        id: "cmd-err",
+        state: "failed",
+        output: "command failed",
+      }),
+    );
+
+    const sameMcpUnnamedSteps = await runScriptedCodex([
+      {
+        method: "item/started",
+        params: {
+          item: {
+            type: "mcpToolCall",
+            id: "mcp-reuse-2",
+            server: "incarnamind_note",
+            tool: "read_mind",
+          },
+        },
+      },
+      {
+        method: "item/completed",
+        params: {
+          item: {
+            type: "mcpToolCall",
+            id: "mcp-reuse-2",
+            status: "completed",
+          },
+        },
+      },
+    ]);
+    expect(sameMcpUnnamedSteps.some((step) => step.kind === "outside")).toBe(true);
+  });
+
+  // protects=runCodexConversation passes experimentalRawEvents on thread/start, ignores subagent rawResponseItem notifications, drops part delivery when exec yields to wait, and triggers onOutputTruncated when wait truncates output (#3948); fails_when=subagent raw events unlock parent delivery, yielded wait stays verified, or truncation goes unreported
+  it("tracks exec, yielded wait, and truncation through rawResponseItem/completed on this thread only", async () => {
+    const script = join(bin, "scripted-codex-delivery.mjs");
+    await writeFile(
+      script,
+      `
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") { send({ id: msg.id, result: {} }); return; }
+  if (msg.method === "model/list") { send({ id: msg.id, result: { data: [] } }); return; }
+  if (msg.method === "thread/memoryMode/set") { send({ id: msg.id, result: {} }); return; }
+  if (msg.method === "thread/start") {
+    send({ id: msg.id, result: { thread: { id: "th-parent", cwd: process.cwd() }, approvalPolicy: "on-request" } });
+    return;
+  }
+  if (msg.method === "turn/start") {
+    send({ id: msg.id, result: { turn: { id: "turn-1" } } });
+    // Subagent rawResponseItem on another thread must not unlock parent delivery.
+    send({
+      method: "rawResponseItem/completed",
+      params: {
+        threadId: "th-subagent",
+        turnId: "turn-sub",
+        item: { type: "custom_tool_call", call_id: "sub_1", name: "exec", input: '// @exec: {"max_output_tokens": 200000}\\ntext("sub");' },
+      },
+    });
+    // Parent exec with covering budget -> verified true, then yields -> verified false.
+    send({
+      method: "rawResponseItem/completed",
+      params: {
+        threadId: "th-parent",
+        turnId: "turn-1",
+        item: { type: "custom_tool_call", call_id: "call_1", name: "exec", input: '// @exec: {"max_output_tokens": 200000}\\ntext("read");' },
+      },
+    });
+    send({
+      method: "rawResponseItem/completed",
+      params: {
+        threadId: "th-parent",
+        turnId: "turn-1",
+        item: { type: "custom_tool_call_output", call_id: "call_1", output: "Script running with cell ID 1\\nWall time 30.0 seconds\\nOutput:\\n" },
+      },
+    });
+    // Default wait truncates output -> onOutputTruncated fires.
+    send({
+      method: "rawResponseItem/completed",
+      params: {
+        threadId: "th-parent",
+        turnId: "turn-1",
+        item: { type: "function_call", call_id: "call_2", name: "wait", arguments: JSON.stringify({ cell_id: "1" }) },
+      },
+    });
+    send({
+      method: "rawResponseItem/completed",
+      params: {
+        threadId: "th-parent",
+        turnId: "turn-1",
+        item: {
+          type: "function_call_output",
+          call_id: "call_2",
+          output: [
+            { type: "input_text", text: "Script completed\\nWall time 0.2 seconds\\nOutput:\\n" },
+            { type: "input_text", text: "Warning: truncated output (original token count: 36500, limit: 10000)" },
+          ],
+        },
+      },
+    });
+    send({ method: "item/completed", params: { threadId: "th-parent", turnId: "turn-1", item: { type: "agentMessage", id: "msg-1", text: "Done." } } });
+    send({ method: "turn/completed", params: { threadId: "th-parent", turn: { id: "turn-1", status: "completed" } } });
+  }
+});
+`,
+    );
+    launch.mockImplementationOnce(
+      async (
+        _command: string,
+        _args: string[],
+        options: { cwd?: string; env?: Record<string, string> },
+      ) => {
+        const child = spawnNode(process.execPath, [script], {
+          cwd: options.cwd,
+          env: { ...process.env, ...options.env },
+          detached: process.platform !== "win32",
+          stdio: "pipe",
+        });
+        await new Promise<void>((resolve, reject) => {
+          child.once("spawn", resolve);
+          child.once("error", reject);
+        });
+        return child;
+      },
+    );
+
+    const deliveryStates: boolean[] = [];
+    let settled = 0;
+    const truncatedFractions: (number | undefined)[] = [];
+    const end = await runCodexConversation({
+      path: join(bin, "codex"),
+      cwd: bin,
+      server: { command: "node", args: ["server.js"], env: { INCARNAMIND_TOKEN: TOKEN } },
+      tools: "all",
+      instructions: "Use tools.",
+      prompt: "go",
+      thread: null,
+      kept: async () => {},
+      own: { ask: async () => "deny" },
+      onPartDelivery: (verified) => deliveryStates.push(verified),
+      onDeliverySettled: () => {
+        settled++;
+      },
+      onOutputTruncated: (keptFraction) => {
+        truncatedFractions.push(keptFraction);
+      },
+      signal: new AbortController().signal,
+      maxBytes: 1_000_000,
+      stallMs: 10_000,
+    });
+    expect(end).toEqual({ kind: "finished", reply: "Done." });
+    expect(deliveryStates).toEqual([true, false]);
+    expect(settled).toBe(0);
+    expect(truncatedFractions).toEqual([10_000 / 36_500]);
   });
 });

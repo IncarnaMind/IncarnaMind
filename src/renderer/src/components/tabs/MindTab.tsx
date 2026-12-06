@@ -10,6 +10,7 @@ import {
   type ReviewShown,
   WordPageContext,
 } from "../../editor/mindContext";
+import { useDraftScrollFollow } from "../../editor/useDraftScrollFollow";
 import { useT } from "../../i18n";
 import { assistantTabOf } from "../../layoutSlice";
 import { useWritingProperties } from "../../mindStyles";
@@ -25,7 +26,7 @@ import { NoteFootAsk } from "../assistant/NoteFootAsk";
 import { ExampleLine } from "../ExampleLine";
 import { ExportResultLine } from "../ExportResultLine";
 import { useIsExample } from "../GettingStarted";
-import { PlusLineIcon } from "../icons";
+import { MoveDownIcon, PlusLineIcon } from "../icons";
 import { MakeSkillCard } from "../MakeSkillCard";
 import { MeetingInMind } from "../MeetingInMind";
 import { MindEditor } from "../MindEditor";
@@ -53,6 +54,8 @@ export function MindTab({ mindId }: { mindId: string }) {
   const [sheetSlot, setSheetSlot] = useState<HTMLElement | null>(null);
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
   const scrollbar = useScrollbarRoom(scroller);
+  const { showGoToWriting, goToWriting } = useDraftScrollFollow(scroller, mindId);
+  const t = useT();
   const [outlineButton, setOutlineButton] = useState<HTMLElement | null>(null);
   const [outline, setOutline] = useState<HTMLElement | null>(null);
   const [onPaper, setOnPaper] = useState(false);
@@ -164,6 +167,18 @@ export function MindTab({ mindId }: { mindId: string }) {
             {meetingFoot && <MeetingSheet mindId={mind.id} />}
             <div className={`mind-foot-slot ${besidePill ? "mind-foot-slot--over-pill" : ""}`}>
               <div ref={setCount} className="mind-foot-count" />
+              {showGoToWriting && (
+                <button
+                  type="button"
+                  data-testid="go-to-writing"
+                  className="mind-go-to-writing"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={goToWriting}
+                >
+                  <MoveDownIcon className="size-3.5 shrink-0" />
+                  <span>{t("noteDraft.goToWriting")}</span>
+                </button>
+              )}
               <div ref={setBadge} className="mind-foot-badge" />
             </div>
           </div>

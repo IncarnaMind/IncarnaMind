@@ -126,6 +126,7 @@ import {
 } from "./claimCheck";
 import { createFirstReading, type DecisionReader } from "./decisionFirst";
 import { createFastPaths } from "./fastPaths";
+import { withFileChecks } from "./fileChecks";
 import {
   type CheckDraw,
   type CheckShare,
@@ -230,21 +231,15 @@ export const READ_WAIT_MS = 120_000;
 export interface ChecksOptions
   extends Pick<
     VerifyOptions,
-    | "requireFolder"
-    | "addFile"
-    | "filePath"
     | "document"
     | "onStatus"
     | "readText"
     | "readUnits"
     | "readTables"
     | "readSlides"
+    | "readWordBlocks"
     | "readScanned"
-    | "createMind"
-    | "wordRefusal"
-    | "importWord"
-    | "wordWritten"
-    | "discardWordMind"
+    | "createCheck"
     | "recordAiUse"
     | "unread"
     | "timers"
@@ -256,6 +251,10 @@ export interface ChecksOptions
   libraryState(): string;
   content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings"> &
     Partial<Pick<MindContent, "cachedStateHolds">>;
+  /** Files' checks, each kept with its version, not in a Note (#4170): read and written by target id. */
+  fileTarget?: {
+    content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings">;
+  };
   /** Note conversation replies checked through the same outside-agent checker (#3889). */
   replyTarget?: {
     content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings"> &
@@ -511,7 +510,12 @@ const withQuoted = ({ quoted, ...why }: UnsupportedReason): UnsupportedReason =>
 /** A result written onto its mark. */
 function withJudgment(check: ClaimCheckBasis, result: ClaimJudgment, at: string): ClaimCheckBasis {
   // A mark holds no key without a value: with one, Tie out figures never saw its checks end.
-  const { recordCites: _earlier, readDocuments: _gone, ...rest } = check;
+  const {
+    recordCites: _earlier,
+    readDocuments: _gone,
+    detailDocumentId: _detailDoc,
+    ...rest
+  } = check;
   const basis: ClaimCheckBasis =
     result.readDocuments === undefined ? rest : { ...rest, readDocuments: result.readDocuments };
   const common = {
@@ -528,6 +532,7 @@ function withJudgment(check: ClaimCheckBasis, result: ClaimJudgment, at: string)
           state: "not-checked",
           reason: result.reason,
           detail: result.detail,
+          ...(result.detailDocumentId ? { detailDocumentId: result.detailDocumentId } : {}),
           evidence: null,
           says: null,
           unsupported: null,
@@ -570,11 +575,17 @@ function withResult(
   // Verify anchors a whole row to its first cell (#1368); its contextual claim has different offsets.
   if (result.parts && sourceText !== check.text) {
     const evidence = result.parts.flatMap((part) => part.evidence);
+    const readBeyondEvidence = [
+      ...new Set(result.parts.flatMap((part) => part.readBeyondEvidence ?? [])),
+    ];
     // A row's correction names words of its contextual claim, not of the cell it is anchored to.
     let anchored = result;
     if (anchored.verdict !== "not-checked") {
       const { correction: _row, ...judged } = anchored;
       anchored = judged;
+    }
+    if (readBeyondEvidence.length > 0) {
+      anchored = { ...anchored, readBeyondEvidence };
     }
     const everyQuote = result.parts.some((part) => part.restsOnEveryQuote);
     result = {
@@ -721,7 +732,9 @@ function chooseInput(value: unknown): ChooseRecordCiteSourceInput {
   };
 }
 
-export function createChecks(options: ChecksOptions) {
+export function createChecks(given: ChecksOptions) {
+  const files = given.fileTarget?.content;
+  const options = files ? { ...given, content: withFileChecks(given.content, files) } : given;
   const { content, chat } = options;
   /** A Note's own title; an Answer's sentences have none. */
   const titleOf = (targetId: string) =>
@@ -1792,6 +1805,7 @@ export function createChecks(options: ChecksOptions) {
         return [
           {
             passageId,
+            documentId: source.documentId,
             documentName: source.documentName,
             location,
             text: source.text,
@@ -1957,9 +1971,20 @@ export function createChecks(options: ChecksOptions) {
       agentLibraryVersion?: string | null,
       share?: CheckShare,
       runKey?: string,
+      sessionReadIds?: readonly string[] | null,
     ) =>
       withScopeMind(mindId, () =>
-        judgedOutside.land(mindId, reach, agent, task, judged, agentLibraryVersion, share, runKey),
+        judgedOutside.land(
+          mindId,
+          reach,
+          agent,
+          task,
+          judged,
+          agentLibraryVersion,
+          share,
+          runKey,
+          sessionReadIds,
+        ),
       ),
     finalizeUnkeptOutside: (mindId: string, share?: CheckShare, runKey?: string) =>
       withScopeMind(mindId, () => judgedOutside.finalizeUnkept(mindId, share, runKey)),

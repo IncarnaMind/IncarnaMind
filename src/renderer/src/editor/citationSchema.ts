@@ -9,6 +9,8 @@ import { citationIds } from "./citationIds";
 export interface CitationOptions {
   /** Draws the Citation: its badge, and what clicking it does. */
   view: NodeViewRenderer | null;
+  /** When true, every pasted Citation gets a fresh id even if the original is no longer in the doc (#4059, R3). */
+  underWall?: () => boolean;
 }
 
 /**
@@ -37,23 +39,37 @@ const ID_KEY = "data-citation-id";
 
 export const citationCopiesKey = new PluginKey("citationCopies");
 
-/** The slice without the ids of Citations `doc` still holds: a copy is a Citation of its own. */
-function withoutRepeatedIds(slice: Slice, doc: ProseMirrorNode, type: NodeType): Slice {
-  const held = new Set<string>();
-  doc.descendants((node) => {
-    if (node.type === type && typeof node.attrs.id === "string") held.add(node.attrs.id);
-  });
-  if (held.size === 0) return slice;
+/** The slice without Citation ids: repeated ones when `doc` is given, or every id when `doc` is null (#4059, R3). */
+function withoutRepeatedIds(slice: Slice, doc: ProseMirrorNode | null, type: NodeType): Slice {
+  let held: Set<string> | null = null;
+  if (doc !== null) {
+    held = new Set<string>();
+    doc.descendants((node) => {
+      if (node.type === type && typeof node.attrs.id === "string") held?.add(node.attrs.id);
+    });
+    if (held.size === 0) return slice;
+  }
   const strip = (fragment: Fragment): Fragment => {
     const nodes: ProseMirrorNode[] = [];
     fragment.forEach((node) => {
-      if (node.type === type && typeof node.attrs.id === "string" && held.has(node.attrs.id))
+      if (
+        node.type === type &&
+        typeof node.attrs.id === "string" &&
+        (held === null || held.has(node.attrs.id))
+      ) {
         nodes.push(type.create({ ...node.attrs, id: undefined }, node.content, node.marks));
-      else nodes.push(node.isLeaf ? node : node.copy(strip(node.content)));
+      } else {
+        nodes.push(node.isLeaf ? node : node.copy(strip(node.content)));
+      }
     });
     return Fragment.from(nodes);
   };
   return new Slice(strip(slice.content), slice.openStart, slice.openEnd);
+}
+
+/** Strips every Citation id in `slice`, so each pasted Citation gets a fresh id under a wall (#4059, R3). */
+export function withoutCitationIds(slice: Slice, type: NodeType): Slice {
+  return withoutRepeatedIds(slice, null, type);
 }
 
 /**
@@ -129,6 +145,26 @@ export const Citation = Node.create<CitationOptions>({
       },
       // Only a claim check sets it, so a Citation without one stores nothing.
       verdict: { ...dataAttribute("verdict"), default: undefined },
+      verdictDocuments: {
+        default: undefined,
+        parseHTML: (element: HTMLElement) => {
+          const raw = element.getAttribute("data-verdict-documents");
+          if (raw === null) return undefined;
+          try {
+            const ids: unknown = JSON.parse(raw);
+            return Array.isArray(ids) &&
+              ids.every((id): id is string => typeof id === "string" && id !== "")
+              ? ids
+              : undefined;
+          } catch {
+            return undefined;
+          }
+        },
+        renderHTML: (attributes: Record<string, unknown>) =>
+          Array.isArray(attributes.verdictDocuments) && attributes.verdictDocuments.length > 0
+            ? { "data-verdict-documents": JSON.stringify(attributes.verdictDocuments) }
+            : {},
+      },
       // Only an Answer whose quoted words weren't found (#483), or ran on past the cited page
       // (#2504), sets it, as JSON in the HTML.
       quotedWords: {
@@ -163,13 +199,17 @@ export const Citation = Node.create<CitationOptions>({
 
   addProseMirrorPlugins() {
     const type = this.type;
+    const underWall = this.options.underWall;
     return [
       new Plugin({
         key: citationCopiesKey,
         props: {
-          // A Citation moved keeps its id, and the User's mark with it; a copy beside it doesn't.
+          // A Citation moved keeps its id, and the User's mark with it; a copy beside it, or any
+          // paste under a wall (#4059, R3), gets a fresh id.
           transformPasted: (slice, view) =>
-            view.dragging?.move ? slice : withoutRepeatedIds(slice, view.state.doc, type),
+            view.dragging?.move
+              ? slice
+              : withoutRepeatedIds(slice, underWall?.() ? null : view.state.doc, type),
         },
       }),
       citationIds(type),

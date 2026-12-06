@@ -1,6 +1,3 @@
-import { DataFromNewerVersionError } from "../errors";
-import type { Database } from "./database";
-
 /**
  * Schema migrations. The `schema_migrations` table records each one applied, so
  * a migration with a lower number that lands after a higher one (tickets built
@@ -3797,6 +3794,139 @@ export const migrations: readonly Migration[] = [
   },
   {
     version: 176,
+    description: "Record the text encoding each text Document was decoded with (#4032)",
+    sql: `
+      -- Encoding label used to build a text/Markdown/CSV/HTML Document's Passages (#4032).
+      -- NULL when none is recorded; the viewer then decodes in default order (BOM UTF-16, strict
+      -- UTF-8, strict GB18030, else lossy UTF-8) so it always shows the same text as Passages.
+      ALTER TABLE documents ADD COLUMN text_encoding TEXT;
+    `,
+  },
+  {
+    version: 177,
+    description:
+      "Add monotonic Passage numbers on agent_passage_handles for short Citation handles (#4065)",
+    sql: `
+      -- Monotonic per-pairing Passage number (P in [:P.Sxx]) on agent_passage_handles, unique
+      -- across all rows (including soft-deleted) so a retired Passage number never aliases a new
+      -- Passage. Rows migrated from 175 keep number NULL and continue resolving via handle.
+      ALTER TABLE agent_passage_handles ADD COLUMN number INTEGER;
+      CREATE UNIQUE INDEX agent_passage_handles_by_number
+        ON agent_passage_handles (pairing_id, number)
+        WHERE number IS NOT NULL;
+    `,
+  },
+  {
+    version: 178,
+    description:
+      "Persist per-Note changes (own Note and others, request ids, and touched Block ids) on own-AI turns",
+    sql: `
+      ALTER TABLE own_ai_turns ADD COLUMN note_changes TEXT NOT NULL DEFAULT '[]';
+    `,
+  },
+  {
+    version: 182,
+    description:
+      "Record AI-made Notes, Canvases, Word files and handed files with per-version provenance",
+    sql: `
+      -- Local per-version provenance for what the User's AI made or changed: Notes written/changed
+      -- in a Note's conversation turn (with a read-only state snapshot), plus model and
+      -- conversation links for Canvas versions, Word file versions (save_as_word) and handed file
+      -- versions (hand_over_file). Sync-ready: UUID ids, ISO 8601 UTC timestamps, soft deletes via
+      -- deleted_at, and no foreign keys.
+      CREATE TABLE ai_outputs (
+        id TEXT PRIMARY KEY NOT NULL,
+        kind TEXT NOT NULL,
+        target_id TEXT NOT NULL,
+        version_number INTEGER,
+        title TEXT NOT NULL DEFAULT '',
+        pairing_id TEXT NOT NULL,
+        agent TEXT NOT NULL DEFAULT '',
+        model TEXT,
+        conversation_id TEXT,
+        turn_id TEXT,
+        created_note INTEGER NOT NULL DEFAULT 0,
+        changed_count INTEGER NOT NULL DEFAULT 0,
+        waiting_count INTEGER NOT NULL DEFAULT 0,
+        first_block_id TEXT,
+        request_ids TEXT NOT NULL DEFAULT '[]',
+        saved_path TEXT,
+        snapshot BLOB,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT
+      ) STRICT;
+      CREATE INDEX ai_outputs_by_updated ON ai_outputs (updated_at DESC) WHERE deleted_at IS NULL;
+      CREATE INDEX ai_outputs_by_turn ON ai_outputs (turn_id) WHERE deleted_at IS NULL;
+      CREATE INDEX ai_outputs_by_target ON ai_outputs (kind, target_id, version_number)
+        WHERE deleted_at IS NULL;
+      CREATE INDEX ai_outputs_by_conversation ON ai_outputs (conversation_id)
+        WHERE deleted_at IS NULL;
+    `,
+  },
+  {
+    version: 183,
+    description:
+      "Persist failed/unsent turn problem details, result metadata, and seen timestamps on own_ai_turns",
+    sql: `
+      ALTER TABLE own_ai_turns ADD COLUMN problem_detail TEXT;
+      ALTER TABLE own_ai_turns ADD COLUMN result_meta TEXT;
+      ALTER TABLE own_ai_turns ADD COLUMN seen_at TEXT;
+      UPDATE own_ai_turns
+        SET seen_at = updated_at
+        WHERE outcome IN ('landed', 'stopped', 'failed', 'unsent') AND seen_at IS NULL;
+      CREATE INDEX own_ai_turns_unseen
+        ON own_ai_turns (mind_id, updated_at)
+        WHERE deleted_at IS NULL
+          AND seen_at IS NULL
+          AND outcome IN ('landed', 'stopped', 'failed', 'unsent');
+    `,
+  },
+  {
+    version: 184,
+    description:
+      "Store Note-conversation run steps, active duration, and Document read coverage (#3977)",
+    sql: `
+      -- Persisted run steps, active duration (excluding question wait), true Document reading
+      -- coverage, and read Document versions for resumed-session awareness on own_ai_turns (#3977).
+      ALTER TABLE own_ai_turns ADD COLUMN steps TEXT NOT NULL DEFAULT '[]';
+      ALTER TABLE own_ai_turns ADD COLUMN worked_ms INTEGER;
+      ALTER TABLE own_ai_turns ADD COLUMN reading TEXT;
+      ALTER TABLE own_ai_turns ADD COLUMN read_versions TEXT NOT NULL DEFAULT '[]';
+      ALTER TABLE own_ai_turns ADD COLUMN compacted INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
+    version: 185,
+    description: "Keep the recoverable cause of a refused Note write (#3970)",
+    sql: `
+      ALTER TABLE agent_activity ADD COLUMN write_problem TEXT;
+    `,
+  },
+  {
+    version: 186,
+    description: "Keep a file's or a Canvas's check with it and its version, not in a Note (#4170)",
+    sql: `
+      -- One check a version of a Document or a Canvas: a Yjs document holding its lines with their
+      -- check marks and the check's settings, as a Note's holds them. A version checked before
+      -- this kept its results in a Note of its own, which stays where it is. A Document's version
+      -- is its content hash, a Canvas's its version number.
+      CREATE TABLE file_checks (
+        id TEXT PRIMARY KEY NOT NULL,
+        item_kind TEXT NOT NULL CHECK (item_kind IN ('document', 'canvas')),
+        item_id TEXT NOT NULL,
+        version TEXT NOT NULL,
+        doc BLOB NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT
+      ) STRICT;
+      CREATE UNIQUE INDEX file_checks_version
+        ON file_checks (item_kind, item_id, version) WHERE deleted_at IS NULL;
+    `,
+  },
+  {
+    version: 187,
     description:
       "Each Passage's own non-overlapping keywords, so search counts and shows repeated overlap sentences once (#3989)",
     sql: `
@@ -3821,85 +3951,3 @@ export const migrations: readonly Migration[] = [
     `,
   },
 ];
-
-/**
- * Brings the database up to the latest schema: every migration in the list that
- * isn't recorded as applied runs, in version order, in one transaction. A database
- * recording a migration this build doesn't know was written by a newer version of
- * IncarnaMind, and is refused. `ran` hears each version as it runs, before the
- * transaction commits.
- */
-export function migrate(
-  db: Database,
-  list: readonly Migration[] = migrations,
-  ran?: (version: number) => void,
-): void {
-  list.forEach((migration, index) => {
-    const previous = list[index - 1];
-    if (previous && migration.version <= previous.version) {
-      throw new Error(
-        `Migration ${migration.version} comes after ${previous.version}: versions must increase.`,
-      );
-    }
-  });
-
-  const applied = appliedVersions(db, list);
-  const known = new Set(list.map((migration) => migration.version));
-  const unknown = [...applied].filter((version) => !known.has(version));
-  if (unknown.length > 0) {
-    throw new DataFromNewerVersionError(Math.max(...unknown));
-  }
-
-  const pending = list.filter((migration) => !applied.has(migration.version));
-  if (pending.length === 0) return;
-
-  db.transaction(() => {
-    for (const migration of pending) {
-      db.exec(migration.sql);
-      db.run("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)", [
-        migration.version,
-        new Date().toISOString(),
-      ]);
-      ran?.(migration.version);
-    }
-    // Kept for tools that read it: the highest migration applied.
-    const highest = db.get<{ v: number }>("SELECT max(version) AS v FROM schema_migrations")?.v;
-    db.exec(`PRAGMA user_version = ${highest ?? 0}`);
-  });
-}
-
-/**
- * The versions recorded as applied. Creates the bookkeeping table on first use.
- * It is local to this device and never synced, so the sync-ready rules don't apply.
- *
- * Databases from before the table existed recorded only their highest version in
- * `PRAGMA user_version`: every listed migration up to it counts as applied.
- */
-function appliedVersions(db: Database, list: readonly Migration[]): Set<number> {
-  const exists = db.get(
-    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'",
-  );
-  if (!exists) {
-    db.transaction(() => {
-      db.exec(
-        "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY NOT NULL, applied_at TEXT NOT NULL) STRICT",
-      );
-      const legacy = db.get<{ user_version: number }>("PRAGMA user_version")?.user_version ?? 0;
-      const at = new Date().toISOString();
-      for (const migration of list) {
-        if (migration.version > legacy) break;
-        db.run("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)", [
-          migration.version,
-          at,
-        ]);
-      }
-      // A legacy database at a version this build doesn't list was written by a newer build.
-      if (legacy > (list.at(-1)?.version ?? 0)) {
-        db.run("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)", [legacy, at]);
-      }
-    });
-  }
-  return new Set(
-    db.all<{ version: number }>("SELECT version FROM schema_migrations").map((row) => row.version),
-  );
-}

@@ -174,7 +174,7 @@ const call = async <T>(
 };
 
 const words = (text: string) => text.replace(/\s+/g, " ").trim();
-const withoutHandles = (text: string) => text.replace(/\[cite:[a-z0-9]+\.\d+\] /g, "");
+const withoutHandles = (text: string) => text.replace(/\[:\d+\.\d+[a-z]{2}\] /g, "");
 /** A part's words of one Document: its one text with handles, or its Passages. */
 const partText = (document: Part["documents"][number]) =>
   withoutHandles(
@@ -186,7 +186,7 @@ const partHeld = (document: Part["documents"][number]) =>
     ? (document.passages ?? []).map((passage) => passage.passageId)
     : [
         ...new Set(
-          [...document.text.matchAll(/\[cite:([a-z0-9]+)\.\d+\]/g)].map((at) => at[1] ?? ""),
+          [...document.text.matchAll(/\[:(\d+)\.\d+[a-z]{2}\]/g)].map((at) => at[1] ?? ""),
         ),
       ];
 
@@ -360,7 +360,7 @@ async function readOnToEnd(
       from,
       ...(cited && { cited }),
     });
-    expectKeptWhole(on.text);
+    expectKeptWhole(on.text, PART_BYTES);
     texts.push(...on.out.passages.map((each) => withoutHandles(each.text)));
     from = on.out.next;
   }
@@ -466,7 +466,7 @@ describe("writing from many Documents in few rounds (#3970)", () => {
       expect(quotes).toEqual(written.figures);
       for (const quote of quotes) expect(written.text).toContain(quote);
       for (const sentence of entry.sentences ?? []) {
-        expect(sentence.cite).toMatch(/^\[cite:[a-z0-9]{6}\.\d+\]$/);
+        expect(sentence.cite).toMatch(/^\[:\d+\.\d+[a-z]{2}\]$/);
       }
       expect(entry.missing).toEqual(written.figures.length === 3 ? undefined : [PHRASES[2]]);
     }
@@ -489,7 +489,7 @@ describe("writing from many Documents in few rounds (#3970)", () => {
 
   // protects=pages of a phrase search join with no gap or repeat, each within the bound; fails_when=a Document is skipped or shown twice between pages
   it("pages a phrase search by Document when the sentences don't fit one answer", async () => {
-    const { agent, folder, documents } = await reports(37);
+    const { agent, folder, documents } = await reports(50);
     const shown: string[] = [];
     let pages = 0;
     for (let from: number | undefined = 0; from !== undefined; pages += 1) {
@@ -525,9 +525,7 @@ describe("writing from many Documents in few rounds (#3970)", () => {
       });
       for (const document of read.out.documents) {
         expect(document.passages).toBeUndefined();
-        for (const found of (document.text ?? "").matchAll(
-          /(\[cite:[a-z0-9]+\.\d+\]) ([^[\n]+)/g,
-        )) {
+        for (const found of (document.text ?? "").matchAll(/(\[:\d+\.\d+[a-z]{2}\]) ([^[\n]+)/g)) {
           const sentence = (found[2] ?? "").trim();
           if (sentence.length > 40) {
             handed.push({ handle: found[1] ?? "", sentence, documentId: document.documentId });
@@ -941,7 +939,7 @@ describe("writing from many Documents in few rounds (#3970)", () => {
 
   // protects=a phrase search pages on by whole Document while a Document on an earlier page leaves and another arrives: no next page is refused, none is told twice, the one that arrived is told (#3970); fails_when=the next page is refused once the Documents before it changed, or a Document is skipped or repeated
   it("pages a phrase search on while Documents before the next page leave or arrive", async () => {
-    const { core, agent, folder } = await reports(37);
+    const { core, agent, folder } = await reports(50);
     const phrases = ["the harbour office counted", "the duty manager noted"];
     const first = await call<Found>(agent, "search", { phrases, folderIds: [folder.id] });
     expect(first.out.nextFrom).toBeDefined();
@@ -963,7 +961,7 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     }
     expect(new Set(told).size).toBe(told.length);
     expect(told).toContain(arrived.id);
-    expect(told).toHaveLength(38);
+    expect(told).toHaveLength(51);
     await agent.close();
   });
 
@@ -1906,7 +1904,7 @@ describe("writing from many Documents in few rounds (#3970)", () => {
       "search with phrases",
     ]);
     for (const [tool, text] of largest) {
-      expectKeptWhole(text, tool === "read_passages by Folder" ? PART_BYTES : RESULT_BYTES);
+      expectKeptWhole(text, tool.startsWith("read_passages") ? PART_BYTES : RESULT_BYTES);
     }
     // A part is filled toward the bound, not left half empty.
     expect(Buffer.byteLength(largest.get("read_passages by Folder") ?? "")).toBeGreaterThan(

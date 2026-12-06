@@ -1,0 +1,111 @@
+/** The one Check's public types (#4170), apart from ../../api for its length. */
+import type {
+  ChatModelChoice,
+  FindClaimsResult,
+  OwnAiCheckStart,
+  VerifyClaimsResult,
+} from "../../api";
+
+/**
+ * Something one Check reads (#4170): a Note; a version of a Document, the current one when
+ * `contentHash` is left out; a version of a Canvas; or a reply in a Note's conversation.
+ */
+export type CheckItem =
+  | { kind: "note"; mindId: string }
+  | { kind: "file"; documentId: string; contentHash?: string }
+  | { kind: "canvas"; canvasId: string; version: number }
+  | { kind: "reply"; turnId: string };
+
+/**
+ * The text a Canvas shows once its scripts have run, as the window reads it from the page, a line
+ * at a time (#4170). `charts`: the charts it draws, whose figures aren't read.
+ */
+export interface CanvasPageText {
+  lines: { text: string; heading: boolean }[];
+  charts: number;
+}
+
+/** The version of a file or a Canvas a check is of (#4170). */
+export type CheckedItemVersion =
+  | { kind: "file"; documentId: string; contentHash: string }
+  | { kind: "canvas"; canvasId: string; version: number };
+
+export interface CheckItemInput {
+  item: CheckItem;
+  /** A Canvas's text, to make its version's check of the first time it is checked. */
+  page?: CanvasPageText;
+  /** Chosen by the caller, so `cancelCheck` can stop the run IncarnaMind's own model makes. */
+  requestId?: string;
+  /** Check against every Document, not the item's Folder. */
+  allDocuments?: boolean;
+  /** The model to use; none, or null, the default chat model. */
+  model?: ChatModelChoice | null;
+  /** The User's own AI to run it on, in place of the first that can. */
+  pairingId?: string;
+}
+
+/** What making a file's check document did (#4170). */
+export type FileCheckMade =
+  /** The version's check holds the file's text, a paragraph to a Block: its claims can be checked. */
+  | { ok: true; targetId: string; documentId: string }
+  /** A workbook's sheet or range holds more typed-in numbers or checkable items than one check takes (#3278, #3920). */
+  | { ok: false; reason: "too-many"; typed: number; most: number; kind?: "items" }
+  /** The range isn't one ("B2:M40"), or the sheet isn't in the workbook (#3278). */
+  | { ok: false; reason: "range" }
+  /** The file can't be read, needs a password, or holds no text (a scan nothing could read, a deck of pictures). */
+  | { ok: false; reason: "unreadable" | "password-protected" | "no-text" };
+
+/** What a file's check run did: its claims checked, or why it didn't run. */
+export type FileCheckResult =
+  | VerifyClaimsResult
+  | Exclude<FindClaimsResult, { kind: "found" }>
+  | {
+      kind: "not-asked";
+      reason: "not-ready" | "consent-needed" | "local-mode" | "beyond-reach" | "no-documents";
+    };
+
+/**
+ * Who checks an item, as `checkItem` decided (#4170): IncarnaMind's own model when one is set up,
+ * else the User's own AI in the background, else the connected AI, asked by the window.
+ */
+export type CheckItemStart =
+  /**
+   * IncarnaMind's own model. For a file, `result` once its run ended; a Note's run is the window's
+   * to start, with its questions before a paid run (`checkMind`), as is a reply's.
+   */
+  | { kind: "app"; targetId: string; result: FileCheckResult | null }
+  /** The User's own AI, in the background, with nothing opened in its app. */
+  | { kind: "own-ai"; targetId: string; start: OwnAiCheckStart }
+  /** No model is set up and no AI of the User's runs in the background: the window asks one. */
+  | { kind: "ask"; targetId: string }
+  /** The file's check couldn't be made: nothing was checked. */
+  | { kind: "refused"; made: Exclude<FileCheckMade, { ok: true }> };
+
+/** Where an item's check stands, as every list shows it (#4170). */
+export interface CheckItemState {
+  item: CheckItem;
+  /** Where its result is kept; null for a file version or a reply never checked. */
+  targetId: string | null;
+  kind: "not-checked" | "checking" | "checked";
+  /** Its claims checked so far, and all of them, while `checking`. */
+  done: number;
+  total: number;
+  /** The sentences a check found that need a look. */
+  look: number;
+  /** The newest result's time, ISO 8601 UTC. */
+  checkedAt: string | null;
+}
+
+/** A file's or a Canvas's version's check document (#4170). */
+export interface CheckDoc {
+  targetId: string;
+  of: CheckedItemVersion;
+  /** The whole Yjs document, as one update. */
+  state: Uint8Array;
+}
+
+/** A file's or a Canvas's check changed: its results, or the lines it holds (#4170). */
+export interface CheckDocChanged {
+  targetId: string;
+  of: CheckedItemVersion;
+}

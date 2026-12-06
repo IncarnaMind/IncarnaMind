@@ -1,6 +1,7 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import type { Document } from "../../../core/api";
 import { commands } from "../commands/registry";
+import { core } from "../core";
 import { canOpenFix, documentFix } from "../documentFix";
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
@@ -8,6 +9,7 @@ import { ViewerMessage } from "../viewer/ViewerMessage";
 import { quietButtonClass } from "./library/LibrarySection";
 import { actionParts, MetaLine } from "./MetaLine";
 import type { ProblemAction } from "./ProblemLine";
+import { useOfficeConverter } from "./SkippedFilesLine";
 
 /**
  * A Document that needs attention, in one place (#763): why in plain words,
@@ -31,7 +33,30 @@ export function DocumentFix({
 }) {
   const t = useT();
   const fix = documentFix(document);
+  const [converting, setConverting] = useState(false);
+  const [convertFailed, setConvertFailed] = useState(false);
+  // An older Office file under a newer one's name converts as a skipped one does (#4032).
+  const canConvert = fix?.convert !== undefined && document.fileStatus === "available";
+  const convertible = useOfficeConverter(canConvert) && canConvert;
   if (!fix) return <>{fallback}</>;
+  const convert = async () => {
+    if (converting) return;
+    setConverting(true);
+    setConvertFailed(false);
+    try {
+      const result = await core.convertWithOffice(document.path);
+      if (result.outcome !== "added") setConvertFailed(true);
+    } catch (error) {
+      setConvertFailed(true);
+      useAppStore.getState().reportError(error);
+    } finally {
+      setConverting(false);
+    }
+  };
+  const reason =
+    convertible && fix.convert
+      ? t("skipped.next.convert", { ext: `.${fix.convert}` })
+      : t(fix.reason, fix.params);
   const open = () =>
     void commands
       .run("document.openExternally", {
@@ -48,6 +73,14 @@ export function DocumentFix({
     void useAppStore.getState().retryDocument(document.id);
   };
   const actions: ProblemAction[] = [];
+  if (convertible) {
+    actions.push({
+      label: t(converting ? "skipped.converting" : "skipped.convert"),
+      testId: view ? "viewer-fix-convert" : "library-fix-convert",
+      disabled: converting,
+      onClick: () => void convert(),
+    });
+  }
   if (canOpenFix(document)) {
     actions.push({
       label: t("library.fix.open"),
@@ -74,16 +107,30 @@ export function DocumentFix({
       onClick: retry,
     });
   }
+  const failedLine = convertFailed && (
+    <span data-testid="library-fix-convert-failed">{t("skipped.convert.failed")}</span>
+  );
   if (view) {
     return (
       <ViewerMessage tone="error" action={actions[0]} also={actions[1]}>
-        <span title={message || undefined}>{t(fix.reason)}</span>
+        <span title={message || undefined}>{reason}</span>
+        {failedLine && <> {failedLine}</>}
       </ViewerMessage>
     );
   }
+  const showDot = document.status === "failed" && document.failure?.reason !== "pages-unread";
   return (
     <div data-testid="library-fix" className="pl-6 text-ui leading-5 text-ink-meta">
-      <p data-testid="library-fix-reason">{t(fix.reason)}</p>
+      <p data-testid="library-fix-reason">
+        {showDot && (
+          <span
+            aria-hidden="true"
+            className="mr-1.5 mb-px inline-block size-1.5 rounded-full bg-attention align-middle"
+          />
+        )}
+        {reason}
+      </p>
+      {failedLine && <p>{failedLine}</p>}
       {actions.length > 0 && (
         <MetaLine
           parts={actionParts(
@@ -93,6 +140,7 @@ export function DocumentFix({
                 type="button"
                 data-testid={action.testId}
                 onClick={action.onClick}
+                disabled={action.disabled}
                 className={quietButtonClass}
               >
                 {action.label}

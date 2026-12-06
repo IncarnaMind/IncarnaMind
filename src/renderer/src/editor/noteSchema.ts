@@ -129,6 +129,8 @@ export interface NoteSchemaOptions {
   answerView?: NodeViewRenderer;
   /** Draws Citations, e.g. as badges that open the cited page. */
   citationView?: NodeViewRenderer;
+  /** Whether a kept-inside wall is active outside this Note, so pasted Citations always get fresh ids (#4059, R3). */
+  underWall?: () => boolean;
   /** Draws calculated figures and their numbered markers. */
   calculatedFigureView?: NodeViewRenderer;
   /** Draws the mark where a figure couldn't be calculated, with its tip (#2577). */
@@ -158,6 +160,8 @@ export interface NoteSchemaOptions {
   tableOfContentsView?: NodeViewRenderer;
   /** Draws a picture pasted into the Note, with the alt text the User writes (#1937). */
   pictureView?: NodeViewRenderer;
+  /** Draws an inline picture imported from Word, with corner resize handles when selected. */
+  inlineImageView?: NodeViewRenderer;
 }
 
 /**
@@ -190,6 +194,7 @@ export function noteExtensions({
   questionView,
   answerView,
   citationView,
+  underWall,
   calculatedFigureView,
   missingNumberView,
   missingNumberWords = () => translate("en", "missingNumber.words"),
@@ -203,6 +208,7 @@ export function noteExtensions({
   pageBreakView,
   tableOfContentsView,
   pictureView,
+  inlineImageView,
 }: NoteSchemaOptions = {}): Extensions {
   const onClick = onEditMath && ((_node: unknown, pos: number) => onEditMath(pos));
   const CodeBlock = CodeBlockLowlight.extend({
@@ -246,7 +252,7 @@ export function noteExtensions({
     TableCell,
     Question.configure({ view: questionView ?? null }),
     Answer.configure({ view: answerView ?? null }),
-    Citation.configure({ view: citationView ?? null }),
+    Citation.configure({ view: citationView ?? null, ...(underWall && { underWall }) }),
     CalculatedFigure.configure({ view: calculatedFigureView ?? null }),
     MissingNumber.configure({ view: missingNumberView ?? null, words: missingNumberWords }),
     FigureTableRoles,
@@ -264,7 +270,7 @@ export function noteExtensions({
     ComparisonCell.configure({ view: comparisonViews?.cell ?? null }),
     WordAtom.configure({ view: wordAtomView ?? null }),
     WordBlock.configure({ view: wordBlockView ?? null }),
-    InlineImage,
+    InlineImage.configure({ view: inlineImageView ?? null }),
     PageBreak.configure({ view: pageBreakView ?? null }),
     WordLookAttribute,
     WordRun,

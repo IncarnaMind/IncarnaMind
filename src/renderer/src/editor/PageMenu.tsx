@@ -27,6 +27,7 @@ import {
 } from "../components/ui";
 import { useSubmenu } from "../components/usePopoverMenu";
 import { files } from "../core";
+import { openDocumentBeside } from "../documentBeside";
 import { requestExportMenu } from "../exportMenuRequest";
 import { showFileLabelKey } from "../fileInfo";
 import { moveIntoFolder } from "../folderDrag";
@@ -36,7 +37,6 @@ import { useMindSource } from "../mindSources";
 import { useMindStylePanel } from "../mindStylePanel";
 import { useReviewables, useReviewPanes } from "../reviewPane";
 import { allExamples, useAppStore } from "../store";
-import { openDocumentBeside } from "../verify";
 import { LookMenuItems } from "./LookMenu";
 import { MindSourceFoot } from "./MindSourceFoot";
 import { MindCountsLine } from "./WordCount";
