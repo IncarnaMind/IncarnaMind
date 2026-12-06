@@ -344,6 +344,7 @@ describe("the line that says the User has more than the agent was given (#3544)"
       reef.id,
     ]);
     expect(structured<Searched>(results[1])).toEqual({
+      note: "No Document searched holds “zebra” and “crossing”.",
       passages: [],
       page: 1,
       more: false,
