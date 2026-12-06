@@ -958,16 +958,16 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(await readFile(kept, "utf8")).toBe("not valid json");
   });
 
-  // protects=what only says OpenCode is working, and what is read and let go (thinking as it comes, a call's end with the picture it returned, a running call's updates that each replace the last), never counts towards what a request may keep, however much of it comes, while a call it keeps past the cap stops it with its own reason, as on Claude Code and Codex (#3955); fails_when=a long honest OpenCode run is cut off as "stopped before it finished", or a runaway goes on
+  // protects=what only says OpenCode is working, and what is read and let go (a call's picture, output past its clip, a running call's updates that each replace the last), never counts towards what a request may keep, however much of it comes, while kept steps and a call past the cap stop it with its own reason, as on Claude Code and Codex (#3955, #4179); fails_when=a long honest OpenCode run is cut off as "stopped before it finished", or a runaway goes on
   it("counts only what it keeps of a request towards the cap", async () => {
     await mode("conv-progress-bytes");
-    expect(await converse({ maxRunBytes: 32_000 }).ended).toEqual({
+    expect(await converse({ maxRunBytes: 480_000 }).ended).toEqual({
       kind: "finished",
       reply: "Read them all.",
     });
 
     await mode("conv-kept-bytes");
-    expect(await converse({ maxRunBytes: 32_000 }).ended).toEqual({
+    expect(await converse({ maxRunBytes: 480_000 }).ended).toEqual({
       kind: "failed",
       reason: "too-much",
     });

@@ -993,6 +993,174 @@ describe("general ACP adapter (#4049)", () => {
     expect(inProgressSteps.some((step) => step.kind === "outside")).toBe(true);
   });
 
+  // protects=an ACP title preview that turns out to be one of IncarnaMind's own Tools emits a dropped preview before the Tool's own step, a completed preview that never gets a kind still settles as done, and growing tool output stops the run at maxBytes (#4179); fails_when=the preview lingers beside our Tool, a kind-less preview stays going, or tool output bypasses maxBytes
+  it("drops previews promoted to our Tool, settles kind-less previews as done, and stops when tool output exceeds maxBytes (#4179)", async () => {
+    const run = async (updates: Record<string, unknown>[], maxBytes = 1024 * 1024) => {
+      const steps: OwnAiProgress[] = [];
+      const end = await runAcpConversation(GENERIC_PROGRAM, {
+        path: "generic-acp",
+        cwd: dir,
+        server: { command: "node", args: ["server.js"], env: {} },
+        instructions: "Use tools.",
+        prompt: `updates:${JSON.stringify(updates)}`,
+        session: "gen-sess-1",
+        kept: async () => {},
+        own: { ask: async () => "deny" },
+        progress: (step) => steps.push(step),
+        signal: new AbortController().signal,
+        maxBytes,
+        stallMs: 10_000,
+      });
+      return { end, steps };
+    };
+
+    // Case 1: preview starts with only a title, then turns out to be our direct Tool (in_progress and completed paths).
+    const promoted = await run([
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "tc-ours-1",
+        title: "Reading note",
+        status: "pending",
+      },
+      {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "tc-ours-1",
+        status: "in_progress",
+        _meta: { toolName: "mcp__incarnamind_note__read_mind" },
+        rawInput: { mindId: "m-1" },
+      },
+      { sessionUpdate: "tool_call_update", toolCallId: "tc-ours-1", status: "completed" },
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "tc-ours-2",
+        title: "Searching",
+        status: "pending",
+      },
+      {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "tc-ours-2",
+        status: "completed",
+        _meta: { toolName: "mcp__incarnamind_note__search" },
+      },
+    ]);
+    expect(promoted.end).toEqual({ kind: "finished", reply: "ok" });
+    expect(promoted.steps.filter((step) => step.kind === "tool")).toEqual([
+      { kind: "tool", name: "read_mind", id: "tc-ours-1", input: { mindId: "m-1" } },
+      { kind: "tool", name: "read_mind", id: "tc-ours-1", done: true },
+      { kind: "tool", name: "search", id: "tc-ours-2", done: true },
+    ]);
+    expect(promoted.steps.filter((step) => step.kind === "own")).toEqual([
+      {
+        kind: "own",
+        id: "tc-ours-1",
+        action: { kind: "other", value: "Reading note" },
+        state: "going",
+        preview: true,
+      },
+      {
+        kind: "own",
+        id: "tc-ours-1",
+        action: { kind: "other", value: "Reading note" },
+        state: "dropped",
+        preview: true,
+      },
+      {
+        kind: "own",
+        id: "tc-ours-2",
+        action: { kind: "other", value: "Searching" },
+        state: "going",
+        preview: true,
+      },
+      {
+        kind: "own",
+        id: "tc-ours-2",
+        action: { kind: "other", value: "Searching" },
+        state: "dropped",
+        preview: true,
+      },
+    ]);
+
+    // Case 2: a title-only preview that completes without a kind (or where actionOfTool returns null) settles as done (#4179).
+    const kindless = await run([
+      { sessionUpdate: "tool_call", toolCallId: "tc-kindless", title: "Step", status: "pending" },
+      {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "tc-kindless",
+        status: "completed",
+        rawOutput: "finished",
+      },
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "tc-null-action",
+        title: "Reading",
+        kind: "read",
+        status: "pending",
+      },
+      {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "tc-null-action",
+        status: "completed",
+        rawOutput: "contents",
+      },
+    ]);
+    expect(kindless.end).toEqual({ kind: "finished", reply: "ok" });
+    expect(kindless.steps.filter((step) => step.kind === "own")).toEqual([
+      {
+        kind: "own",
+        id: "tc-kindless",
+        action: { kind: "other", value: "Step" },
+        state: "going",
+        preview: true,
+      },
+      {
+        kind: "own",
+        id: "tc-kindless",
+        action: { kind: "other", value: "Step" },
+        state: "done",
+        output: "finished",
+      },
+      {
+        kind: "own",
+        id: "tc-null-action",
+        action: { kind: "other", value: "Reading" },
+        state: "going",
+        preview: true,
+      },
+      {
+        kind: "own",
+        id: "tc-null-action",
+        action: { kind: "other", value: "Reading" },
+        state: "done",
+        preview: true,
+        output: "contents",
+      },
+    ]);
+
+    // Case 3: growing tool output alone trips maxBytes.
+    const chunk = "y".repeat(2_000);
+    await expect(
+      run(
+        [
+          {
+            sessionUpdate: "tool_call",
+            toolCallId: "tc-out-1",
+            title: "tool-1",
+            status: "completed",
+            rawOutput: chunk,
+          },
+          {
+            sessionUpdate: "tool_call",
+            toolCallId: "tc-out-2",
+            title: "tool-2",
+            status: "completed",
+            rawOutput: chunk,
+          },
+        ],
+        3_000,
+      ),
+    ).rejects.toThrow("more than IncarnaMind keeps");
+  });
+
   // protects=OpenCode, Qwen Code and Kimi Code keep empty conversation-only exempt lists (todowrite/todo_write are not exempt), and the ACP adapter exempts only exact configured names while near-misses, subagents, and child-session calls stay non-exempt (#4050); fails_when=any ACP program exempts its own tools or the ACP adapter exempts a near-miss/subagent/child-session tool
   it("keeps ACP programs' exempt lists empty and marks only exact configured ACP tools conversationOnly (#4050)", async () => {
     expect(OPENCODE_CONVERSATION_ONLY_TOOLS.size).toBe(0);

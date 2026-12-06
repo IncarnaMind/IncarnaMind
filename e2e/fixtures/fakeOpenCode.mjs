@@ -878,7 +878,7 @@ async function runPrompt(promptMode, promptText) {
         sessionUpdate: "tool_call_update",
         toolCallId,
         status: "in_progress",
-        rawInput: { filePath: "notes.md", content: "k".repeat(40_000) },
+        rawInput: { filePath: "notes.md", content: "k".repeat(100_000) },
       });
       sendUpdate({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
     }
@@ -1032,12 +1032,7 @@ async function runPrompt(promptMode, promptText) {
           kind: "read",
           name: "read",
           rawInput,
-          content: [
-            {
-              type: "content",
-              content: { type: "text", text: "p".repeat(big ? 120_000 : 20_000) },
-            },
-          ],
+          _meta: { detail: "p".repeat(big ? 120_000 : 20_000) },
         },
         options: STANDARD_OPTIONS,
       });

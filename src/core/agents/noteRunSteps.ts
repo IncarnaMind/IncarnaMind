@@ -29,6 +29,13 @@ export function createNoteRunSteps() {
     classified(step: NoteStep) {
       titleOnly.delete(step);
     },
+    dropTitled(steps: NoteStep[], step: OwnStep): boolean {
+      if (!titleOnly.has(step)) return false;
+      titleOnly.delete(step);
+      const at = steps.indexOf(step);
+      if (at !== -1) steps.splice(at, 1);
+      return true;
+    },
     thought(steps: NoteStep[], progress: Extract<OwnAiProgress, { kind: "thinking" }>) {
       const { id, text, startedAt, completedAt } = progress;
       if (id === undefined) return;
@@ -119,7 +126,7 @@ export function createNoteRunSteps() {
     hasRecordedCall(steps: readonly NoteStep[], tool: AgentToolName) {
       return steps.some((step) => step.kind === "call" && step.tool === tool && recorded.has(step));
     },
-    settle(steps: NoteStep[]) {
+    settle(steps: NoteStep[], as: "stopped" | "failed" = "stopped") {
       for (const step of [...steps]) {
         if (step.kind === "call" && step.tool === "hand_over_file" && !recorded.has(step)) {
           discardCall(steps, step);
@@ -134,8 +141,27 @@ export function createNoteRunSteps() {
           step.completedAt = Date.now();
           delete step.going;
         }
-        if ((step.kind === "call" || step.kind === "own") && step.going) {
-          step.stopped = true;
+        if (step.kind === "call" && step.going) {
+          if (as === "failed") {
+            if (step.done === undefined) step.done = false;
+          } else {
+            step.stopped = true;
+          }
+          delete step.going;
+        }
+        if (step.kind === "own" && step.going) {
+          if (as === "failed") {
+            if (
+              step.by !== "deny" &&
+              step.by !== "refused" &&
+              step.by !== "stopped" &&
+              step.by !== "closed"
+            ) {
+              step.failed = true;
+            }
+          } else {
+            step.stopped = true;
+          }
           delete step.going;
         }
       }

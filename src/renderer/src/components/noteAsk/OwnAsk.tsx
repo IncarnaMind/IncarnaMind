@@ -2775,12 +2775,12 @@ export function OwnStepText({
 }) {
   const t = useT();
   const tense = by && NOT_RUN.has(by) ? "didnt" : going ? "doing" : "did";
-  const [before = "", after = ""] = t(`ownAsk.${tense}.${action.kind}` as MessageKey, {
-    value: SLOT,
-    server: visible(action.server ?? ""),
-  }).split(SLOT);
+  const value = visible(action.value).trim() === "" ? "" : visible(action.value);
+  const [before = "", after = ""] = t(
+    `ownAsk.${tense}.${action.kind}${value ? "" : ".any"}` as MessageKey,
+    { value: SLOT, server: visible(action.server ?? "") },
+  ).split(SLOT);
   const answered = by ? t(`ownAsk.by.${by}` as MessageKey) : null;
-  const value = visible(action.value);
   return (
     <span
       data-testid="own-step"
@@ -2789,7 +2789,7 @@ export function OwnStepText({
       title={`${before}${value}${after}${answered ? ` · ${answered}` : ""}`}
     >
       {before && <span className="own-step-fixed">{before}</span>}
-      <code className="own-step-code own-ask-text">{value}</code>
+      {value && <code className="own-step-code own-ask-text">{value}</code>}
       {after && <span className="own-step-fixed">{after}</span>}
       {answered && <span className="own-step-fixed own-step-by">{` · ${answered}`}</span>}
     </span>

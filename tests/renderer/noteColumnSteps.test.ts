@@ -1877,7 +1877,72 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     expect(
       rendered[1]?.querySelector('[data-testid="note-column-reading-toggle"]')?.textContent,
     ).toBe("Read 1 of 4 Documents · 1 in part · 2 not read");
+    // A stopped turn's coverage line sits above "Stopped.", matching the reply case (#4179).
+    const orderIn = (turnEl: Element | undefined) =>
+      [
+        ...(turnEl?.querySelectorAll(
+          '[data-testid="note-column-reading"], [data-testid="note-column-interrupted"]',
+        ) ?? []),
+      ].map((el) => el.getAttribute("data-testid"));
+    expect(orderIn(rendered[1])).toEqual(["note-column-reading", "note-column-interrupted"]);
+
+    await renderTurns([
+      makeTurn("stopped-with-reply", {
+        outcome: "stopped",
+        reply: "Partial answer before stop.",
+        workedMs: 4_000,
+        steps: [{ kind: "call", tool: "read_passages", summary: "Stopped R1.md", done: true }],
+        reading: stoppedAndEmpty[1]?.reading,
+      }),
+    ]);
+    const withReply = container.querySelector('[data-testid="note-column-turn"]') ?? undefined;
+    expect(orderIn(withReply)).toEqual(["note-column-reading", "note-column-interrupted"]);
   });
+
+  // protects=an empty own change step (such as a reopened persisted change) never shows a bare "Changing " / "Changed " line, in EN or zh-CN (#4179); fails_when=empty change renders trailing space or omits the noun
+  test.each([
+    {
+      language: "en" as const,
+      expected: ["Changing a file", "Changed a file", "Didn’t change a file · denied"],
+      bare: ["Changing ", "Changed ", "Didn’t change "],
+    },
+    {
+      language: "zh-CN" as const,
+      expected: ["正在修改文件", "修改了文件", "未修改文件 · 已拒绝"],
+      bare: ["正在修改 ", "修改了 ", "未修改 "],
+    },
+  ])(
+    "renders plain wording instead of bare Changing/Changed for empty change steps in $language",
+    async (want) => {
+      setLanguage(want.language);
+      const turn = makeTurn("turn-empty-change", {
+        outcome: "stopped",
+        workedMs: 4_000,
+        steps: [
+          { kind: "own", action: { kind: "change", value: "" }, stopped: true },
+          { kind: "own", action: { kind: "change", value: "" } },
+          { kind: "own", action: { kind: "change", value: "" }, by: "deny" },
+        ],
+      });
+      await renderTurns([turn]);
+      const toggle = container.querySelector(
+        '[data-testid="note-column-steps-toggle"]',
+      ) as HTMLButtonElement | null;
+      await act(async () => {
+        toggle?.click();
+      });
+      const rows = [
+        ...(container.querySelectorAll(
+          '[data-testid="note-column-steps-list"] [data-testid="own-step"]',
+        ) as unknown as Iterable<HTMLElement>),
+      ];
+      expect(rows.map((row) => row.textContent)).toEqual(want.expected);
+      for (const row of rows) {
+        for (const bad of want.bare) expect(row.textContent).not.toBe(bad);
+        expect(row.querySelector("code")).toBeNull();
+      }
+    },
+  );
 
   // protects=a finished reply shows the shared Note card for own-Note and other-Note changes across reload, keeps waiting counts live and strictly turn-scoped (dropping as the User accepts/rejects and saying what changed at zero), deduplicates per Note, opens at the first application's surviving Block else Note top (never the old cursor), handles removals, disables when deleted, and follows docs/agents/zh-CN.md 个段落; fails_when=an older turn inherits another turn's waiting proposals after reload, other-Note cards vanish after reload, waiting count stays static, Open overwrites first change or leaves old cursor, removals drop the card, or Chinese uses bare 段
   test("renders the shared Note card for own-Note and other-Note changes across reload, keeps waiting counts live and turn-scoped, jumps to the first surviving changed Block or Note top, and shows removal and Chinese 个段落 wording", async () => {
