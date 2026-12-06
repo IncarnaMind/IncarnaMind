@@ -124,6 +124,27 @@ describe("phrase gap in languages written without spaces (#3989)", () => {
     ).toEqual(["公司向全体股东分红每10股派发2.5元。"]);
   });
 
+  // protects=Chinese phrase queries with an omitted figure or prefix still match when Intl.Segmenter merges the numeral+classifier or prefix+word into one segment (一起, 一年, 三年, 三项, 十元, 高达, 三个月, 两次); fails_when=heldInOrder requires startsWord across phrase word boundaries so trailing characters inside merged segments miss
+  it("matches Chinese phrases when a numeral+classifier or prefix+word segments together", () => {
+    const pairs: [string, readonly string[]][] = [
+      [
+        "安全委员会审查了起事故",
+        ["安全委员会审查了一起事故。", "安全委员会审查了南通的一起事故。"],
+      ],
+      ["合同期限为年", ["合同期限为一年。", "合同期限为三年。"]],
+      ["公司完成了项收购计划", ["公司今年完成了三项收购计划。"]],
+      ["每股派发元", ["每股派发十元。"]],
+      ["持股比例达", ["股东持股比例高达30%。"]],
+      ["合同期限为月", ["合同期限为三个月。"]],
+      ["公司完成了次收购", ["公司今年完成了两次收购。"]],
+    ];
+    for (const [query, positives] of pairs) {
+      for (const positive of positives) {
+        expect(matched(query, [positive]), `${query} -> ${positive}`).toEqual([positive]);
+      }
+    }
+  });
+
   it("allows word gaps in Japanese and Thai while keeping English gap unchanged", () => {
     expect(
       matched("安全委員会が件の事故を審査した", [

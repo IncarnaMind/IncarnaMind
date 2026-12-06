@@ -587,6 +587,29 @@ describe("an agent reading a Document", () => {
         expect(byFile.isError).toBeFalsy();
         expect((byFile.structuredContent as Read).documentId).toBe(harbour.id);
 
+        // 1b. Exact Document name with from: "start" / "0" reads from start instead of fromInvalid,
+        // and walled/unknown names with from: "start" still return byte-identical not-found refusals.
+        for (const args of [
+          { documentId: "Harbour report", from: "start" },
+          { documentId: "Harbour report.md", from: "0" },
+        ]) {
+          const namedStart = await agent.callTool({ name: "read_passages", arguments: args });
+          expect(namedStart.isError).toBeFalsy();
+          expect((namedStart.structuredContent as Read).documentId).toBe(harbour.id);
+        }
+        const walledStart = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: "Secret Budget", from: "start" },
+        });
+        const unknownStart = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: "Does Not Exist", from: "start" },
+        });
+        expect(walledStart.isError).toBe(true);
+        expect(unknownStart.isError).toBe(true);
+        expect(resultText(walledStart)).toBe(resultText(unknownStart));
+        expect(resultText(walledStart)).not.toContain("Secret Budget");
+
         // 2. Two named Documents in one call via documentIds (display name + unrenamed filename).
         const pair = await agent.callTool({
           name: "read_passages",

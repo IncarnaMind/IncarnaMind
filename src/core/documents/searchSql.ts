@@ -6,11 +6,15 @@ import { OWN_INDEX_CURRENT_SINCE } from "./processing";
  * falling back to `passages_fts` for the Documents `upgradeKeywordIndex` hasn't reached yet (#3989).
  */
 
-/** Whether any live Document still waits for `upgradeKeywordIndex` to populate `passages_own_fts`. */
+/** Whether any live Document with live Passages still waits for `upgradeKeywordIndex` to populate `passages_own_fts`. */
 export const hasLegacyOwn = (db: Database): boolean =>
-  db.get(`SELECT 1 FROM documents WHERE deleted_at IS NULL AND keywords_version < ? LIMIT 1`, [
-    BigInt(OWN_INDEX_CURRENT_SINCE),
-  ]) !== undefined;
+  db.get(
+    `SELECT 1 FROM documents d
+     WHERE d.deleted_at IS NULL AND d.keywords_version < ?
+       AND EXISTS (SELECT 1 FROM passages p WHERE p.document_id = d.id AND p.deleted_at IS NULL)
+     LIMIT 1`,
+    [BigInt(OWN_INDEX_CURRENT_SINCE)],
+  ) !== undefined;
 
 /** `rankedPage`'s `texts`: each matching Passage and its score; ?7 is the own-index version. */
 export const rankedTextsSql = (legacy: boolean, scoped: (column: string) => string): string =>

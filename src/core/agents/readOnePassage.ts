@@ -243,7 +243,6 @@ export function createReadOnePassage(tools: PassageReadTools) {
         const rawFrom = typeof input?.from === "number" ? String(input.from) : input?.from;
         const startAlias =
           inDocument !== undefined &&
-          reach.has(inDocument) &&
           typeof rawFrom === "string" &&
           (rawFrom.trim() === "" || START_FROM_ALIASES.test(rawFrom.trim()));
         const { result, read } =

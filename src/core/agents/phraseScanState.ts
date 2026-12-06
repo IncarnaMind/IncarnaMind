@@ -94,11 +94,7 @@ export function planScan<S, D extends { id: string; contentHash?: string }>(
       fresh.push(document);
       continue;
     }
-    if (
-      document.contentHash !== undefined &&
-      prior.version !== undefined &&
-      prior.version !== document.contentHash
-    ) {
+    if (document.contentHash !== undefined && prior.version !== document.contentHash) {
       scanned.delete(document.id);
       cached.delete(document.id);
       dirty = true;
@@ -109,9 +105,7 @@ export function planScan<S, D extends { id: string; contentHash?: string }>(
     const hit = cached.get(document.id);
     if (
       hit !== undefined &&
-      (document.contentHash === undefined ||
-        hit.version === undefined ||
-        hit.version === document.contentHash)
+      (document.contentHash === undefined || hit.version === document.contentHash)
     ) {
       kept.set(document.id, { document, hits: hit.hits });
     } else {

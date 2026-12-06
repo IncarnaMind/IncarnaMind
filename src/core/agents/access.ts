@@ -300,7 +300,7 @@ import {
   type PartSegment,
   planParts,
 } from "./readParts";
-import { createReadManyPassages } from "./readPassageIds";
+import { createReadManyPassages, readStartingRef } from "./readPassageIds";
 import {
   AgentRefusedError,
   MAX_PATH_CHARS,
@@ -5815,9 +5815,9 @@ export function createAgentAccess(
     const told = new Set(toldBefore);
     const scannedNow = new Map<string, ScannedPhraseDoc>(scannedBefore);
     if (could !== null) {
-      for (const [id, prior] of scannedNow) {
-        if (!could.has(id) && prior.held.length > 0) {
-          scannedNow.set(id, { held: [] });
+      for (const id of scannedNow.keys()) {
+        if (!could.has(id)) {
+          scannedNow.delete(id);
           cachedHitsBefore.delete(id);
           scannedDirty = true;
         }
@@ -10600,28 +10600,13 @@ export function createAgentAccess(
     input: AgentReadInput | undefined,
   ): CallStarting => {
     if (!input) return {};
-    const passageId = [input.passageId, input.from, input.passageIds?.[0]].find(
-      (each) => typeof each === "string",
-    );
-    let ref: AgentReadNamedRef | null = null;
-    if (typeof passageId === "string") ref = { passageId };
-    else if (typeof input.documentId === "string") ref = { documentId: input.documentId };
-    else if (Array.isArray(input.documentIds)) {
-      const ids = input.documentIds.filter(
-        (id): id is string => typeof id === "string" && id !== "",
-      );
-      if (ids.length > 0) ref = { documentIds: ids };
-    } else if (typeof input.folderId === "string") {
-      ref = { folderId: input.folderId };
-    } else if (typeof input.plan === "string") {
-      const kept = planNamed(input.plan.trim());
-      if (kept) {
-        ref =
-          "folderId" in kept.asked
-            ? { folderId: kept.asked.folderId }
-            : { documentIds: kept.asked.documentIds };
-      }
-    }
+    const ref = readStartingRef(input, (plan) => {
+      const kept = planNamed(plan);
+      if (!kept) return null;
+      return "folderId" in kept.asked
+        ? { folderId: kept.asked.folderId }
+        : { documentIds: kept.asked.documentIds };
+    });
     if (!ref) return {};
     const found = resolveReadNamed(pairing, ref, false);
     if (!found) return {};

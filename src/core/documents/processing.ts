@@ -47,7 +47,7 @@ import { readWebPage, SAVED_PICTURE } from "./formats/web";
 import { readWorkbook, workbookSheets } from "./formats/xlsx";
 import { isPackageKind, packageSizeError } from "./formats/zip";
 import { joinCjkLineWraps } from "./lineWrap";
-import { keywordRows, withOwnKeywords } from "./ownText";
+import { buildPassagesWithKeywords, keywordRows } from "./ownText";
 import { type BuiltPassage, buildPassages } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
 import { documentTitle } from "./title";
@@ -907,7 +907,7 @@ async function processBytes(
     const firstPages = extracted.units.slice(0, REFERENCE_PAGES).map((unit) => unit.text);
     const pages = laidOutPages(kind, extracted.units, extracted.keptBreaks);
     const { pageCount, unread, parts, unreadable = [] } = extracted;
-    const passages = withOwnKeywords(buildPassages(pages));
+    const passages = buildPassagesWithKeywords(pages);
     if (passages.length === 0) {
       // A scan none of whose pages could be read: it has text to find, once they can be.
       const processed: Processed = unread

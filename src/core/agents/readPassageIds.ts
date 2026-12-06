@@ -5,7 +5,14 @@
 
 import { notReadSummary } from "../documents/notRead";
 import type { WindowedPassage } from "../documents/search";
-import type { AdmittedPairing, AgentReadInput, AgentReadResult, Done } from "./access";
+import type {
+  AdmittedPairing,
+  AgentReadInput,
+  AgentReadNamedRef,
+  AgentReadResult,
+  Done,
+} from "./access";
+import type { RunCallRead } from "./readCoverage";
 import type {
   AgentReadManyPassagesResult,
   createReadOnePassage,
@@ -19,7 +26,7 @@ export function createReadManyPassages(
   one: ReturnType<typeof createReadOnePassage>,
 ) {
   const { deps, t, bound, maxAround: MAX_AROUND, clip, scopeOf, readCall } = tools;
-  const { passageInScope, partialFor, partOf } = tools;
+  const { passageInScope, partialFor, passagesFrom, partOf } = tools;
   const fitWhile = <R extends object>(total: number, build: (count: number) => R) =>
     fitWhileBound(total, build, bound);
   const { formatReadPassage, readSinglePassage } = one;
@@ -96,7 +103,35 @@ export function createReadManyPassages(
       })),
     );
     const allDocIds = grouped.map((group) => group.documentId);
-    const notRead = notReadSummary(partialFor(allDocIds));
+    const partialById = new Map(partialFor(allDocIds).map((each) => [each.id, each]));
+    const notReadFor = (docIds: readonly string[]) =>
+      notReadSummary(
+        docIds.flatMap((id) => {
+          const partial = partialById.get(id);
+          return partial ? [partial] : [];
+        }),
+      );
+    const readRecordFor = (
+      documentId: string,
+      passages: readonly WindowedPassage[],
+    ): RunCallRead | null => {
+      const first = passages[0];
+      const last = passages.at(-1);
+      if (!first || !last) return null;
+      return {
+        documentId,
+        contentHash: first.contentHash,
+        totalParts: last.position + 1 + passagesFrom(documentId, last.position + 1),
+        ...(partialById.has(documentId) && { incomplete: true }),
+        parts: passages.map((each) => ({
+          position: each.position,
+          start: 0,
+          end: each.text.length,
+          requiredStart: 0,
+          requiredEnd: each.text.length,
+        })),
+      };
+    };
     const leftFor = (omitted: number) =>
       omitted > 0
         ? t(omitted === 1 ? "agents.read.passageIdsLeft.one" : "agents.read.passageIdsLeft.other", {
@@ -106,6 +141,7 @@ export function createReadManyPassages(
 
     if (grouped.length === 1 && grouped[0]) {
       const only = grouped[0];
+      const notRead = notReadFor([only.documentId]);
       const buildOne = (count: number): AgentReadResult => {
         const kept = orderedEntries.slice(0, count);
         const firstKept = kept[0]?.passage;
@@ -152,12 +188,18 @@ export function createReadManyPassages(
             ...(overflowLeft !== undefined && { left: overflowLeft }),
           }
         : fitted.result;
+      const readRecord = sliced
+        ? sliced.read
+        : readRecordFor(
+            only.documentId,
+            orderedEntries.slice(0, fitted.count).map((each) => each.passage),
+          );
       return {
         result,
         count: result.passages.length,
         documentIds: [only.documentId],
         summary: only.document.trim(),
-        ...(sliced && { reads: [sliced.read] }),
+        ...(readRecord && { reads: [readRecord] }),
       };
     }
 
@@ -180,6 +222,7 @@ export function createReadManyPassages(
         doc.passages.push(item.formatted);
       }
       const leftLine = leftFor(orderedEntries.length - kept.length);
+      const shownNotRead = notReadFor([...docs.keys()]);
       return {
         documents: [...docs.values()].map((doc) => ({
           ...doc,
@@ -191,7 +234,7 @@ export function createReadManyPassages(
           ),
         })),
         ...(leftLine !== undefined && { left: leftLine }),
-        ...(notRead !== null && { notRead }),
+        ...(shownNotRead !== null && { notRead: shownNotRead }),
       };
     };
     const fitted = fitWhile(orderedEntries.length, buildMany);
@@ -220,6 +263,12 @@ export function createReadManyPassages(
     }
     const result = fitted.result;
     const shownDocIds = result.documents.map((doc) => doc.documentId);
+    const keptEntries = orderedEntries.slice(0, fitted.count);
+    const reads = shownDocIds.flatMap((docId) => {
+      const passages = keptEntries.filter((e) => e.documentId === docId).map((e) => e.passage);
+      const record = readRecordFor(docId, passages);
+      return record ? [record] : [];
+    });
     const summary = result.documents
       .slice(0, 2)
       .map((doc) => doc.document.trim())
@@ -229,9 +278,31 @@ export function createReadManyPassages(
       count: result.documents.reduce((sum, doc) => sum + doc.passages.length, 0),
       documentIds: shownDocIds,
       summary,
+      ...(reads.length > 0 && { reads }),
     };
   };
 
   return (input: AgentReadInput): Promise<AgentReadResult | AgentReadManyPassagesResult> =>
     readCall(input, (pairing) => readMany(pairing, input));
+}
+
+const nonEmptyIds = (list: unknown): string[] =>
+  Array.isArray(list) ? list.filter((id): id is string => typeof id === "string" && id !== "") : [];
+
+/** Target reference for the live step before a `read_passages` call finishes (#3989). */
+export function readStartingRef(
+  input: AgentReadInput,
+  planRef: (plan: string) => AgentReadNamedRef | null,
+): AgentReadNamedRef | null {
+  const passageId = [input.passageId, input.from].find((each) => typeof each === "string");
+  if (typeof passageId === "string") return { passageId };
+  const passageIds = nonEmptyIds(
+    input.passageIds ?? (Array.isArray(input.passageId) ? input.passageId : undefined),
+  );
+  if (passageIds.length > 0) return { passageIds };
+  if (typeof input.documentId === "string") return { documentId: input.documentId };
+  const documentIds = nonEmptyIds(input.documentIds);
+  if (documentIds.length > 0) return { documentIds };
+  if (typeof input.folderId === "string") return { folderId: input.folderId };
+  return typeof input.plan === "string" ? planRef(input.plan.trim()) : null;
 }

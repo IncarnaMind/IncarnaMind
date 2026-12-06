@@ -186,6 +186,19 @@ export function phrasesFrom<T>(given: readonly T[], textOf: (each: T) => string)
   return { phrases: [...phrases.values()], whole, inPart: false };
 }
 
+/** Gap units between `tokens[before]` and `tokens[at]`, counting any skipped prefix or suffix inside a segment. */
+function gapUnits(tokens: readonly WordToken[], before: number, at: number): number {
+  if (at === before + 1) return 0;
+  const prev = tokens[before];
+  const token = tokens[at];
+  if (!prev || !token) return Number.POSITIVE_INFINITY;
+  if (prev.segment === token.segment) return WORD_UNIT;
+  let gap = Math.max(0, token.wordStart - prev.wordEnd);
+  if (!prev.endsWord) gap += WORD_UNIT;
+  if (!token.startsWord) gap += WORD_UNIT;
+  return gap;
+}
+
 /**
  * Whether `tokens` hold each of `phrase` in order, at most `MAX_GAP` words between different words
  * of the phrase, while characters of the same multi-character CJK word stay together (or split
@@ -207,25 +220,19 @@ function heldInOrder(tokens: readonly WordToken[], phrase: Phrase): boolean {
       }
       while (from < reached.length) {
         const candidate = reached[from];
-        const prev = candidate !== undefined ? tokens[candidate] : undefined;
-        if (!prev || Math.max(0, token.wordStart - prev.wordEnd) <= maxUnits) break;
+        if (
+          candidate === undefined ||
+          candidate >= at ||
+          gapUnits(tokens, candidate, at) <= maxUnits
+        ) {
+          break;
+        }
         from += 1;
       }
       if (!tight) {
         const before = reached[from];
-        if (before !== undefined && before < at) {
-          if (token.startsWord) {
-            next.push(at);
-          } else {
-            for (let k = from; k < reached.length; k += 1) {
-              const candidate = reached[k];
-              if (candidate === undefined || candidate >= at) break;
-              if (at === candidate + 1) {
-                next.push(at);
-                break;
-              }
-            }
-          }
+        if (before !== undefined && before < at && gapUnits(tokens, before, at) <= maxUnits) {
+          next.push(at);
         }
         continue;
       }
@@ -235,9 +242,7 @@ function heldInOrder(tokens: readonly WordToken[], phrase: Phrase): boolean {
         const prev = tokens[before];
         if (
           at === before + 1 ||
-          (prev?.endsWord &&
-            token.startsWord &&
-            Math.max(0, token.wordStart - prev.wordEnd) <= MAX_SPLIT_WORD_GAP)
+          (prev?.endsWord && token.startsWord && gapUnits(tokens, before, at) <= MAX_SPLIT_WORD_GAP)
         ) {
           next.push(at);
           break;

@@ -1,5 +1,75 @@
 import { keywordText } from "./keywords";
-import { repeatedStart } from "./passages";
+import {
+  type BuiltPassage,
+  groupOf,
+  layOut,
+  PASSAGE_PARAMETERS,
+  type PageText,
+  type PassageParameters,
+  repeatedStart,
+  textRanges,
+} from "./passages";
+
+/** A built Passage with the text it adds past what it repeats of the Passage before it (#3989). */
+export interface BuiltPassageWithOwn extends BuiltPassage {
+  ownText: string;
+}
+
+/**
+ * Like `buildPassages`, also returning each Passage's own text from exact sheet-scoped `textRanges`
+ * offsets so a repeated prefix across workbook sheet boundaries is never trimmed (#3989).
+ */
+export function buildPassagesWithOwn(
+  pages: readonly PageText[],
+  parameters: PassageParameters = PASSAGE_PARAMETERS,
+): BuiltPassageWithOwn[] {
+  const { maxTokens, overlapTokens, windowSize, windowStep } = parameters;
+  const groups: PageText[][] = [];
+  for (const page of pages) {
+    const current = groups.at(-1);
+    if (current && groupOf(current[0] as PageText) === groupOf(page)) current.push(page);
+    else groups.push([page]);
+  }
+  const spans = groups.flatMap((group) => {
+    const { text, pageAt } = layOut(group);
+    const ranges = textRanges(text, maxTokens, overlapTokens);
+    return ranges.map(({ start, end }, index) => {
+      const ownFrom = Math.max(start, ranges[index - 1]?.end ?? 0);
+      return {
+        pageFrom: pageAt(start)?.page ?? null,
+        pageTo: pageAt(end - 1)?.page ?? null,
+        text: text.slice(start, end).trim(),
+        ownText: text.slice(ownFrom, end).trim(),
+      };
+    });
+  });
+  const window: number[] = [];
+  return spans.map((span, position) => {
+    window.push(position);
+    if (window.length > windowSize) window.splice(0, windowStep);
+    return {
+      position,
+      ...span,
+      windowFrom: window[0] ?? 0,
+      windowTo: position,
+    };
+  });
+}
+
+/** Builds a Document's Passages with full and non-overlapping keywords from exact range offsets. */
+export function buildPassagesWithKeywords(
+  pages: readonly PageText[],
+  parameters: PassageParameters = PASSAGE_PARAMETERS,
+): (BuiltPassage & { keywords: string; ownKeywords: string })[] {
+  return buildPassagesWithOwn(pages, parameters).map(({ ownText, ...passage }) => {
+    const keywords = keywordText(passage.text);
+    return {
+      ...passage,
+      keywords,
+      ownKeywords: ownText === passage.text ? keywords : keywordText(ownText),
+    };
+  });
+}
 
 /** The text a stored Passage adds past what it repeats of the Passage before it (#3989). */
 export function ownTextAfter(previous: string | undefined, text: string): string {
