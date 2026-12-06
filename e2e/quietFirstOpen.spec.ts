@@ -1,16 +1,13 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, type Page, test } from "@playwright/test";
-import type { CoreBridge } from "../src/core/api";
+import { expect, test } from "@playwright/test";
 import { allItem, allItems, notesInAll, openAll } from "./all";
 import {
-  acceptPlainTextKeys,
   assistantAnswers,
   createDataFolder,
   expectHomeInFront,
   launchApp,
   leaveFirstOpen,
-  makeTagOnDocument,
   newMind,
   noteCheck,
   openExample,
@@ -20,7 +17,6 @@ import {
   savedPath,
   setLanguage,
   setWindowSize,
-  taggingWaitsForAModel,
   useLocalChatModel,
   useOutputLocation,
 } from "./app";
@@ -170,140 +166,6 @@ test("a file the first open can't take still says so in the footer, though its o
   await expect(skipped).toBeVisible();
   await expect(skipped).toHaveAttribute("title", /Archive\.zip/);
   await expect(sidebar.getByTestId("tagging-waiting")).toHaveCount(0);
-  await app.close();
-});
-
-const taggingOf = (window: Page) =>
-  window.evaluate(async () => {
-    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    return (await bridge.listDocuments()).map((each) => ({
-      name: each.name,
-      tagging: each.tagging,
-    }));
-  });
-
-test("the examples alone keep the footer quiet, but the User's own file waiting for a Tagging model says so, and a saved model clears it (#1128)", async () => {
-  const notes = join(sources, "Harbour notes.md");
-  await writeFile(notes, "# Harbour notes\n\nThe harbour master publishes the tide tables.\n");
-  const { app, window } = await launchApp(dataDir, { examples: true, fakeChat: true });
-  await openExample(window);
-  await setWindowSize(app, window, 1440, 900);
-  // With no model and no AI nothing asks for one (#3767): Tags wait for a model Local mode refuses.
-  await taggingWaitsForAModel(window);
-  const sidebar = window.getByTestId("sidebar");
-  const line = sidebar.getByTestId("tagging-waiting");
-  const assistant = window.getByTestId("assistant");
-  await expect(assistant).toBeHidden();
-
-  // The examples need no model, so their Tags waiting for one is no news.
-  await expect
-    .poll(async () => {
-      const documents = await taggingOf(window);
-      return (
-        documents.length > 0 &&
-        documents.every((each) => each.tagging === "waiting-for-provider" || each.tagging === "off")
-      );
-    })
-    .toBe(true);
-  await expect(sidebar.getByTestId("sidebar-status")).toHaveCount(0);
-
-  await window.getByTestId("add-documents-input").setInputFiles([notes]);
-  // Before a Tag exists, the footer says nothing (#1942); with one, it asks for the model.
-  await expect(line).toHaveCount(0);
-  await makeTagOnDocument(window, "Harbour notes");
-  await expect(line).toBeVisible();
-  await expect(line.getByTestId("status-label")).toHaveText("Tags need an AI model");
-  await expect(assistant).toBeHidden();
-
-  const choose = line.getByTestId("tagging-waiting-setup");
-  await expect(choose).toHaveText("Choose…");
-  await setLanguage(window, "zh-CN");
-  await expect(line.getByTestId("status-label")).toHaveText("打标签需要 AI 模型");
-  await expect(choose).toHaveText("选择…");
-  for (const [width, height] of [
-    [900, 700],
-    [1440, 900],
-  ] as const) {
-    await setWindowSize(app, window, width, height);
-    const within = await sidebar.boundingBox();
-    const button = await choose.boundingBox();
-    expect(within && button && button.x + button.width <= within.x + within.width).toBe(true);
-  }
-
-  await choose.focus();
-  await window.keyboard.press("Enter");
-  await expect(window.getByTestId("settings")).toHaveAttribute("data-page", "ai");
-  await window.keyboard.press("Escape");
-  await expect(window.getByTestId("settings")).toBeHidden();
-
-  await useLocalChatModel(window);
-  await expect(line).toHaveCount(0);
-  await expect
-    .poll(
-      async () => (await taggingOf(window)).find((each) => each.name === "Harbour notes")?.tagging,
-    )
-    .toBe("tagged");
-  await app.close();
-});
-
-test("Tagging stopped for the User's own files shows in the footer on the first open, with Resume (#1129)", async () => {
-  const notes = join(sources, "Harbour notes.md");
-  await writeFile(notes, "# Harbour notes\n\nThe harbour master publishes the tide tables.\n");
-  const { app, window } = await launchApp(dataDir, { examples: true, fakeChat: true });
-  await openExample(window);
-  await setWindowSize(app, window, 1440, 900);
-  await useLocalChatModel(window);
-  await window.evaluate(async () => {
-    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    await bridge.setTaggingWithAi(null, false);
-  });
-  const sidebar = window.getByTestId("sidebar");
-  const assistant = window.getByTestId("assistant");
-  await expect(assistant).toBeHidden();
-  await window.getByTestId("add-documents-input").setInputFiles([notes]);
-  // A Tag of the User's own: only then is Tags named (#1942).
-  await makeTagOnDocument(window, "Harbour notes");
-  const row = sidebar.getByTestId("tagging-stopped");
-  await expect(row).toContainText("Tagging stopped");
-  await expect(assistant).toBeHidden();
-  await row.getByTestId("tagging-resume").focus();
-  await window.keyboard.press("Enter");
-  await expect(row).toHaveCount(0);
-  await expect
-    .poll(
-      async () => (await taggingOf(window)).find((each) => each.name === "Harbour notes")?.tagging,
-    )
-    .toBe("tagged");
-  await app.close();
-});
-
-test("Tagging paused by a rate limit shows in the footer on the first open, with Retry", async () => {
-  const limited = join(sources, "Harbour notes.md");
-  await writeFile(limited, "# Harbour notes\n\nThe invoice server was rate-limited.\n");
-  const { app, window } = await launchApp(dataDir, { examples: true, fakeChat: true });
-  await openExample(window);
-  await setWindowSize(app, window, 1440, 900);
-  await acceptPlainTextKeys(window);
-  await window.evaluate(async () => {
-    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    await bridge.saveChatProvider({ kind: "openai", apiKey: "sk-test", modelId: "gpt-6-luna" });
-    await bridge.saveLibrarySettings({
-      ...(await bridge.getLibrary()).settings,
-      automatic: true,
-      turnOn: true,
-    });
-  });
-  const sidebar = window.getByTestId("sidebar");
-  const assistant = window.getByTestId("assistant");
-  await expect(assistant).toBeHidden();
-  await window.getByTestId("add-documents-input").setInputFiles([limited]);
-  await makeTagOnDocument(window, "Harbour notes");
-  const row = sidebar.getByTestId("tagging-rate-limited");
-  await expect(row.getByTestId("status-label")).toContainText("Rate limit reached");
-  await expect(assistant).toBeHidden();
-  await row.getByTestId("tagging-rate-limited-retry").focus();
-  await window.keyboard.press("Enter");
-  await expect(row).toHaveCount(0);
   await app.close();
 });
 

@@ -10,6 +10,8 @@ import {
   type AllKind,
   filterFolders,
   foldersWithin,
+  isUnfiled,
+  NO_FOLDER_FILTER,
   shownItems,
   sortedItems,
 } from "../../allItems";
@@ -35,6 +37,7 @@ import { AllHeader } from "./AllHeader";
 import { AllItems } from "./AllItems";
 import { AllLinkedLine } from "./AllLinkedLine";
 import { AllSelectionBar } from "./AllSelectionBar";
+import { kindWords } from "./itemWords";
 import { NothingToRead, useNothingToRead } from "./LinkedFolderState";
 import { useFocusKept } from "./useFocusKept";
 
@@ -82,7 +85,9 @@ function useForgetGoneFolders(folders: readonly { id: string }[]) {
     known.current = now;
     if (gone.length === 0) return;
     useAllView.setState((state) => {
-      const kept = [...state.folderIds].filter((id) => !gone.includes(id));
+      const kept = [...state.folderIds].filter(
+        (id) => id === NO_FOLDER_FILTER || !gone.includes(id),
+      );
       return kept.length === state.folderIds.size ? state : { folderIds: new Set(kept) };
     });
   }, [folders]);
@@ -123,9 +128,12 @@ export function AllPage() {
     return withSubfolders(listed, disk, used, language);
   }, [groups, items, language, unbound, disk]);
   const kinds = useMemo(() => {
+    const collator = new Intl.Collator(language, { numeric: true, sensitivity: "base" });
     const found = new Set<AllKind>(items.map((item) => item.kind));
-    return [...found].sort();
-  }, [items]);
+    return [...found].sort((a, b) =>
+      collator.compare(kindWords(a, false, t), kindWords(b, false, t)),
+    );
+  }, [items, language, t]);
   const within = useMemo(
     () => foldersWithin(view.folderIds, [...groups, ...disk]),
     [view.folderIds, groups, disk],
@@ -145,6 +153,7 @@ export function AllPage() {
       ),
     [items, view.filter, within, view.kinds, view.search, view.sort, opened, language],
   );
+  const hasUnfiled = useMemo(() => items.some(isUnfiled), [items]);
   const [onlyFolder] = view.folderIds.size === 1 ? view.folderIds : [];
   const folder =
     onlyFolder === undefined ? undefined : groups.find((each) => each.id === onlyFolder);
@@ -168,7 +177,7 @@ export function AllPage() {
       onPaste={(event) => pasteLinks(event, folder?.id ?? null)}
       className="@container/all flex min-h-0 min-w-0 flex-1 flex-col bg-sheet"
     >
-      <AllHeader folders={folders} kinds={kinds} />
+      <AllHeader folders={folders} hasUnfiled={hasUnfiled} kinds={kinds} />
       <div
         ref={setScroller}
         data-testid="all-scroller"

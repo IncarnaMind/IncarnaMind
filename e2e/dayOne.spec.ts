@@ -3,16 +3,8 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
+import { allItem, allPage, documentInAll, documentsInAll, openAll } from "./all";
 import {
-  allItem,
-  allPage,
-  documentInAll,
-  documentsInAll,
-  expectDocumentTagging,
-  openAll,
-} from "./all";
-import {
-  acceptPlainTextKeys,
   askInAssistant,
   createDataFolder,
   dismissChatSetup,
@@ -45,14 +37,14 @@ test.afterEach(async () => {
 
 const WORDS = {
   en: {
-    documents: "Documents",
+    added: "Added by you",
     tags: "Tags",
     notes: "Notes",
     examples: "Examples",
     exampleNote: "Draft: credit committee paper",
   },
   "zh-CN": {
-    documents: "文档",
+    added: "我添加的",
     tags: "标签",
     notes: "笔记",
     examples: "示例",
@@ -114,12 +106,12 @@ for (const language of ["en", "zh-CN"] as const) {
     await setLanguage(window, language);
     await addFiles(window, paths);
 
-    // All lists the three, under its Documents filter, and nothing else new: no Linked folders,
+    // All lists the three, under its Added by you filter, and nothing else new: no Linked folders,
     // no Tags.
     await openAll(window);
-    await expect(
-      window.locator('[data-testid="all-filter"][data-value="documents"]'),
-    ).toContainText(words.documents);
+    await expect(window.locator('[data-testid="all-filter"][data-value="added"]')).toContainText(
+      words.added,
+    );
     for (const name of PDFS) {
       await expect(documentInAll(window, name.replace(".pdf", ""))).toHaveCount(1);
     }
@@ -165,12 +157,14 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(answer.getByTestId("answer-added-undo")).toBeVisible();
     const noteTitle = "How do tides rise";
 
-    // Under Documents, All shows the Documents (the added one plus the example's two) and no Note;
-    // under All, the Note and the example.
+    // Under Added by you, All shows the User's Documents and Notes; Made by AI holds none.
     await openAll(window);
-    await window.locator('[data-testid="all-filter"][data-value="documents"]').click();
+    await window.locator('[data-testid="all-filter"][data-value="added"]').click();
     await expect(documentsInAll(window)).toHaveCount(3);
     await expect(documentInAll(window, "Tides")).toHaveCount(1);
+    await expect(allItem(window, noteTitle)).toHaveCount(1);
+    await expect(allItem(window, words.exampleNote)).toHaveCount(1);
+    await window.locator('[data-testid="all-filter"][data-value="ai"]').click();
     await expect(allPage(window).locator('[data-kind="note"]')).toHaveCount(0);
     await window.locator('[data-testid="all-filter"][data-value="all"]').click();
     await expect(allItem(window, noteTitle)).toHaveCount(1);
@@ -235,7 +229,10 @@ test("a Linked folder of the User's own is its Folder only, never the example's,
   // Its Folder, made by linking, is the one Folder All filters by, never the example's (#3613).
   await openAll(window);
   await window.getByTestId("all-filter-button").click();
-  await expect(window.getByTestId("all-filter-folder")).toHaveText(["Contracts · linked"]);
+  await expect(window.getByTestId("all-filter-folder")).toHaveText([
+    "Contracts · linked",
+    "Not in a Folder",
+  ]);
   await window.keyboard.press("Escape");
   // A Linked folder's file is a Document of the User's own, in All (#2376).
   await expect(documentInAll(window, "Lease")).toHaveCount(1);
@@ -243,225 +240,4 @@ test("a Linked folder of the User's own is its Folder only, never the example's,
   // The steps put away, the rest of the shell comes as it did.
   await leaveFirstOpen(window);
   await expect(window.getByTestId("sidebar-all")).toBeVisible();
-});
-
-/** The footer's line for a status, by its label, in the interface's language. */
-const statusLabel = (window: Window, id: string) =>
-  window.getByTestId("sidebar-status").getByTestId(id).getByTestId("status-label");
-
-/** A chat key saved as this device's, automatic tagging on: no model dialog, no Tag. */
-async function tagAutomatically(window: Window, apiKey: string): Promise<string | null> {
-  await acceptPlainTextKeys(window);
-  return window.evaluate(async (key) => {
-    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    const provider = await core.saveChatProvider({
-      kind: "openai",
-      apiKey: key,
-      modelId: "gpt-6-luna",
-    });
-    await core.saveLibrarySettings({
-      ...(await core.getLibrary()).settings,
-      automatic: true,
-      turnOn: true,
-    });
-    return provider.service?.id ?? null;
-  }, apiKey);
-}
-
-test("with no Tag, a failed tagging still reaches the footer, in English and Chinese (#1942)", async () => {
-  test.setTimeout(180_000);
-  const file = join(sources, "Invoice 51.txt");
-  await writeFile(file, "Invoice 51. The invoice server was unreachable.\n");
-  const { app, window } = await launchApp(dataDir, {
-    examples: true,
-    fakeChat: true,
-    home: sources,
-  });
-  await setWindowSize(app, window, 1440, 900);
-  try {
-    await setLanguage(window, "en");
-    await tagAutomatically(window, "sk-test");
-    await window.getByTestId("add-documents-input").setInputFiles([file]);
-    await expectDocumentTagging(window, "Invoice 51", "failed", { timeout: 60_000 });
-    // No Tag of the User's own anywhere: the failure is still the User's to act on.
-    await expect(statusLabel(window, "tagging-failed")).toHaveText("1 Document couldn’t be tagged");
-    await setLanguage(window, "zh-CN");
-    await expect(statusLabel(window, "tagging-failed")).toHaveText("1 个文档未能打标签");
-  } finally {
-    await app.close();
-  }
-});
-
-test("with no Tag, a rate limit still reaches the footer, in English and Chinese (#1942)", async () => {
-  test.setTimeout(180_000);
-  const file = join(sources, "Invoice 61.txt");
-  await writeFile(file, "Invoice 61. The invoice server is rate-limited.\n");
-  const { app, window } = await launchApp(dataDir, {
-    examples: true,
-    fakeChat: true,
-    home: sources,
-  });
-  await setWindowSize(app, window, 1440, 900);
-  try {
-    await setLanguage(window, "en");
-    await tagAutomatically(window, "sk-test");
-    await window.getByTestId("add-documents-input").setInputFiles([file]);
-    await expectDocumentTagging(window, "Invoice 61", "waiting-for-provider", { timeout: 60_000 });
-    await expect(statusLabel(window, "tagging-rate-limited")).toHaveText(/^Rate limit reached/);
-    await setLanguage(window, "zh-CN");
-    await expect(statusLabel(window, "tagging-rate-limited")).toHaveText(/^已达到速率上限/);
-  } finally {
-    await app.close();
-  }
-});
-
-test("with no Tag, a refused key still reaches the footer, in English and Chinese (#1942)", async () => {
-  test.setTimeout(180_000);
-  const file = join(sources, "Invoice 71.txt");
-  await writeFile(file, "Invoice 71. Amount due: 90 EUR.\n");
-  const { app, window } = await launchApp(dataDir, {
-    examples: true,
-    fakeChat: true,
-    home: sources,
-  });
-  await setWindowSize(app, window, 1440, 900);
-  try {
-    await setLanguage(window, "en");
-    // A key the provider doesn't know is refused as a wrong key is (401).
-    await tagAutomatically(window, "sk-refused-a-wrong-key");
-    await window.getByTestId("add-documents-input").setInputFiles([file]);
-    await expectDocumentTagging(window, "Invoice 71", "waiting-for-provider", { timeout: 60_000 });
-    await expect(statusLabel(window, "tagging-key-refused")).toHaveText("The key was refused");
-    await setLanguage(window, "zh-CN");
-    await expect(statusLabel(window, "tagging-key-refused")).toHaveText("密钥被拒绝了");
-  } finally {
-    await app.close();
-  }
-});
-
-test("with no Tag, the question before the first Document goes still reaches the footer, in English and Chinese (#1942, #3353)", async () => {
-  test.setTimeout(180_000);
-  const file = join(sources, "Invoice 81.txt");
-  await writeFile(file, "Invoice 81. Amount due: 150 EUR.\n");
-  const { app, window } = await launchApp(dataDir, {
-    examples: true,
-    fakeChat: true,
-    home: sources,
-  });
-  await setWindowSize(app, window, 1440, 900);
-  try {
-    await setLanguage(window, "en");
-    await acceptPlainTextKeys(window);
-    await window.evaluate(async () => {
-      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      await core.saveChatProvider({ kind: "openai", apiKey: "sk-test", modelId: "gpt-6-luna" });
-    });
-    await window.getByTestId("add-documents-input").setInputFiles([file]);
-    await expectDocumentTagging(window, "Invoice 81", "off", { timeout: 60_000 });
-    await expect(statusLabel(window, "sort-consent")).toHaveText("1 to tag");
-    await setLanguage(window, "zh-CN");
-    await expect(statusLabel(window, "sort-consent")).toHaveText("1 个待打标签");
-  } finally {
-    await app.close();
-  }
-});
-
-test("an example's stored Organize assignment owes no progress on restart (#1942)", async () => {
-  test.setTimeout(240_000);
-  const launch = () => launchApp(dataDir, { examples: true, fakeChat: true, home: sources });
-  const first = await launch();
-  try {
-    // Organize on, with a Folder to file into and a model: a Document waiting to be filed is work.
-    await acceptPlainTextKeys(first.window);
-    await first.window.evaluate(async () => {
-      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      const provider = await core.saveChatProvider({
-        kind: "openai",
-        apiKey: "sk-test",
-        modelId: "gpt-6-luna",
-      });
-      await core.createLibraryGroup({ name: "Invoices", description: "Invoices" });
-      await core.saveLibrarySettings({
-        classifier: {
-          kind: "chat",
-          choice: { providerId: provider.id, modelId: "gpt-6-luna" },
-        },
-        automatic: true,
-        turnOn: true,
-      });
-    });
-    // The example's Documents are copied in as the app starts: wait for the first.
-    const exampleDocuments = () =>
-      first.window.evaluate(async () => {
-        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        const examples = await core.getExamples();
-        if (examples.linkedFolderId === null) return [];
-        return core.listDocuments({ linkedFolderId: examples.linkedFolderId });
-      });
-    await expect
-      .poll(async () => (await exampleDocuments()).length, { timeout: 60_000 })
-      .toBeGreaterThan(0);
-    const [example] = await exampleDocuments();
-    if (!example) throw new Error("The example has no Document.");
-    // As an earlier version left it: waiting to be filed, and never worked on again.
-    const exampleId = await first.window.evaluate(async (id) => {
-      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      // Organize leaves the example's Documents alone, so it has no assignment to put back.
-      const held = (await core.getLibrary()).assignments.find((each) => each.documentId === id);
-      if (held) throw new Error("The example has an assignment already.");
-      await core.restoreAssignment(
-        id,
-        {
-          assignment: {
-            groupId: null,
-            source: "automatic",
-            status: "pending",
-            error: null,
-            model: null,
-          },
-          tagging: null,
-        },
-        { assignment: null, tagging: null },
-      );
-      return id;
-    }, example.id);
-    await first.app.close();
-
-    const again = await launch();
-    await setWindowSize(again.app, again.window, 1440, 900);
-    try {
-      await leaveFirstOpen(again.window);
-      // One of the User's own, which Organize works on after the restart and can't finish: the
-      // model stays unreachable, so the run ends in a failure the footer keeps saying.
-      const own = join(sources, "Note 1.txt");
-      await writeFile(own, "Note 1. The tide server stays unreachable.\n");
-      await again.window.getByTestId("add-documents-input").setInputFiles([own]);
-      // The assignments as the core keeps them, not a line that is up only while Organize works.
-      const assignments = () =>
-        again.window.evaluate(async (exampleOne) => {
-          const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-          const { assignments } = await core.getLibrary();
-          const statusOf = (id: string) =>
-            assignments.find((each) => each.documentId === id)?.status ?? null;
-          const owned = await core.listDocuments({ linkedFolderId: null });
-          return { own: owned.map((each) => statusOf(each.id)), example: statusOf(exampleOne) };
-        }, exampleId);
-      await expect
-        .poll(assignments, { timeout: 60_000 })
-        .toEqual({ own: ["failed"], example: "pending" });
-      // The footer shows Organize's lines, and the example's waiting assignment adds none to them:
-      // its "Organizing" line would sit behind "+N".
-      await expect(statusLabel(again.window, "organization-attention")).toHaveText(
-        "Needs attention",
-      );
-      await expect(
-        again.window.getByTestId("sidebar-status").getByTestId("status-more"),
-      ).toHaveCount(0);
-      await expect(again.window.getByTestId("sidebar")).not.toContainText("Organizing");
-    } finally {
-      await again.app.close();
-    }
-  } finally {
-    await first.app.close().catch(() => undefined);
-  }
 });

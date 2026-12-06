@@ -17,7 +17,7 @@ import { matchName, queryWords } from "./matcher";
 import { isListedDocument } from "./meetingTranscript";
 
 /** The row of filters at the top of All. */
-export const ALL_FILTERS = ["all", "documents", "ai", "meetings"] as const;
+export const ALL_FILTERS = ["all", "added", "ai", "meetings"] as const;
 export type AllFilter = (typeof ALL_FILTERS)[number];
 
 export const ALL_SORTS = ["opened", "changed", "added", "name"] as const;
@@ -79,13 +79,18 @@ const later = (a: string, b: string) => (a > b ? a : b);
  * Notes and meetings, and the Canvases their AI published. What the AI made is marked with the
  * program that made it; a Word file or handed file the AI made is the Document that holds it.
  */
+const createdByAi = (output: AiOutput): boolean =>
+  output.note?.created === true || output.versions.some((each) => each.note?.created === true);
+
 export function allItemsOf(sources: AllSources): AllItem[] {
   const outputsByMind = new Map<string, AiOutput>();
   const outputsByDocument = new Map<string, AiOutput>();
   const fileChecks = new Set<string>();
   for (const output of sources.aiOutputs) {
     if (output.deleted) continue;
-    if (output.kind === "note" && output.note) outputsByMind.set(output.note.mindId, output);
+    if (output.kind === "note" && output.note && createdByAi(output)) {
+      outputsByMind.set(output.note.mindId, output);
+    }
     const documentId = output.file?.documentId;
     if (documentId) outputsByDocument.set(documentId, output);
     if (output.file?.mindId) fileChecks.add(output.file.mindId);
@@ -177,8 +182,8 @@ export function checkItemOf(item: AllItem): CheckItem | null {
 }
 
 export function inFilter(item: AllItem, filter: AllFilter): boolean {
-  if (filter === "documents") return item.ref.kind === "document" && item.added;
-  if (filter === "ai") return item.madeBy !== null;
+  if (filter === "added") return item.kind !== "meeting" && item.madeBy === null;
+  if (filter === "ai") return item.kind !== "meeting" && item.madeBy !== null;
   if (filter === "meetings") return item.kind === "meeting";
   return true;
 }
@@ -214,12 +219,21 @@ export function foldersWithin(
   return within;
 }
 
+/** Filter value matching items that sit in no Folder and no Linked folder. */
+export const NO_FOLDER_FILTER = "__none__";
+
+/** Whether an item sits in no Folder and no Linked folder. */
+export const isUnfiled = (
+  item: Pick<AllItem, "folderId" | "linkedFolderId" | "placeId">,
+): boolean => item.folderId === null && item.linkedFolderId === null && item.placeId === null;
+
 export function shownItems(items: readonly AllItem[], query: AllQuery): AllItem[] {
   const words = queryWords(query.search);
   return items.filter(
     (item) =>
       inFilter(item, query.filter) &&
       (query.folderIds.size === 0 ||
+        (query.folderIds.has(NO_FOLDER_FILTER) && isUnfiled(item)) ||
         (item.folderId !== null && query.folderIds.has(item.folderId)) ||
         (item.linkedFolderId !== null && query.folderIds.has(item.linkedFolderId)) ||
         (item.placeId !== null && query.folderIds.has(item.placeId))) &&
@@ -270,12 +284,14 @@ export function isStarterFolder(group: Pick<LibraryGroup, "name" | "description"
  * The Folders the filter offers: the User's own and Linked folders, in name order. A starter Folder
  * shows once something is in it; empty, it is hidden, never deleted (#4169).
  */
-export function filterFolders<G extends Pick<LibraryGroup, "id" | "name" | "description">>(
-  groups: readonly G[],
-  items: readonly Pick<AllItem, "folderId">[],
-  language: string,
-): G[] {
-  const used = new Set(items.map((item) => item.folderId));
+export function filterFolders<
+  G extends Pick<LibraryGroup, "id" | "name" | "description"> & { parentId?: string | null },
+>(groups: readonly G[], items: readonly Pick<AllItem, "folderId">[], language: string): G[] {
+  const parentOf = new Map(groups.map((group) => [group.id, group.parentId ?? null]));
+  const used = new Set<string>();
+  for (const item of items) {
+    for (let at = item.folderId; at !== null; at = parentOf.get(at) ?? null) used.add(at);
+  }
   const collator = new Intl.Collator(language, { numeric: true, sensitivity: "base" });
   return groups
     .filter((group) => used.has(group.id) || !isStarterFolder(group))

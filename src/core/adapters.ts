@@ -1433,6 +1433,11 @@ export interface CoreAdapters {
    */
   readingHeldUntil?: Promise<void>;
   /**
+   * Overrides the frozen-Tags switch (`BACKGROUND_TAGGING` in `core.ts`, #4169). The app passes
+   * nothing so background tagging never runs; tests of the kept tagging engine pass `true`.
+   */
+  backgroundTagging?: boolean;
+  /**
    * Where the built-in reranking model's files come from. Defaults to the
    * pinned Hugging Face revision; tests give no files for a fake that needs none.
    */

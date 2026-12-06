@@ -7,7 +7,7 @@ import { InlineName } from "../InlineName";
 import { ObjectMenu } from "../ObjectMenu";
 import { draggedRowClass } from "../sidebarRows";
 import { AllCiteAs } from "./AllCiteAs";
-import { CheckChip, DocumentState, RecordingDot } from "./AllParts";
+import { AllKindMark, CheckChip, DocumentState, RecordingDot } from "./AllParts";
 import { AllPreview } from "./AllPreview";
 import type { CheckWords } from "./itemWords";
 import { metaLine, renameLabel } from "./itemWords";
@@ -53,7 +53,8 @@ export const AllCard = memo(function AllCard({ item, check, at, now, snippet }: 
         } ${row.dragged ? draggedRowClass : ""}`}
       >
         <AllPreview item={item} snippet={snippet} />
-        <div className="flex min-w-0 items-start gap-1 px-3 pt-2 pb-2.5">
+        <div className="flex min-w-0 items-start gap-2 px-3 pt-2 pb-2.5">
+          <AllKindMark kind={item.kind} size="card" />
           <div className="flex min-w-0 flex-1 flex-col">
             {row.rename.renaming ? (
               <InlineName
@@ -73,7 +74,7 @@ export const AllCard = memo(function AllCard({ item, check, at, now, snippet }: 
                 onClick={row.select.onClick}
                 {...onMiddleClick(() => openItem(item.ref))}
                 onKeyDown={row.rename.nameProps.onKeyDown}
-                className="min-w-0 truncate rounded-sm text-left text-ui text-ink after:absolute after:inset-0 after:content-['']"
+                className="min-w-0 truncate rounded-sm text-left text-ui leading-[22px] text-ink after:absolute after:inset-0 after:content-['']"
               >
                 {name}
               </button>

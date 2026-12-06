@@ -10,7 +10,7 @@ import { AllFilterMenu } from "./AllFilterMenu";
 
 const FILTER_KEYS = {
   all: "all.filter.all",
-  documents: "all.filter.documents",
+  added: "all.filter.added",
   ai: "all.filter.ai",
   meetings: "all.filter.meetings",
 } as const satisfies Record<AllFilter, string>;
@@ -98,9 +98,11 @@ function SearchField() {
  */
 export function AllHeader({
   folders,
+  hasUnfiled,
   kinds,
 }: {
   folders: readonly FilterFolder[];
+  hasUnfiled: boolean;
   kinds: readonly AllKind[];
 }) {
   const t = useT();
@@ -139,7 +141,7 @@ export function AllHeader({
         </div>
         <div className="ml-auto flex items-center gap-1 pb-1">
           <SearchField />
-          <AllFilterMenu folders={folders} kinds={kinds} />
+          <AllFilterMenu folders={folders} hasUnfiled={hasUnfiled} kinds={kinds} />
           <button
             type="button"
             data-testid="all-view-toggle"

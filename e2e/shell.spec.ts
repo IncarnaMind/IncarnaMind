@@ -3,7 +3,6 @@ import { basename, dirname, join, resolve } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge, LinkedFolder } from "../src/core/api";
 import { offeredSettingsPages } from "../src/renderer/src/settingsPages";
-import { expectDocumentTagging, openAll, sidebarFolder } from "./all";
 import {
   useLocalChatModel as connectLocalChatModel,
   coreOf,
@@ -14,7 +13,6 @@ import {
   newMind,
   removeDataFolder,
   showSourceLocations,
-  taggingWaitsForAModel,
 } from "./app";
 
 /*
@@ -155,64 +153,6 @@ test("sidebar rows share one text edge, Home, Search, All, each Folder, New Fold
     .toBe("rgba(0, 0, 0, 0)");
   await screenshot(window, "sidebar");
   await screenshot(window, "sidebar-only", sidebar);
-  await app.close();
-});
-
-test("the status footer doesn't move the sidebar's rows when tagging starts or stops", async () => {
-  const paper = join(sources, "Report on attention.txt");
-  await writeFile(paper, "A report on attention in language models.\n");
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
-  await dismissChatSetup(window);
-  await taggingWaitsForAModel(window);
-  await newMind(window);
-  await nameMind(window, "Field notes");
-  // An empty Linked folder: its own Folder is listed, with nothing in it to tag.
-  await mkdir(join(sources, "Projects"));
-  await linkFolder(window, join(sources, "Projects"));
-  await openAll(window);
-  await expect(sidebarFolder(window, "Projects")).toBeVisible();
-
-  const rowsArea = window.getByTestId("sidebar-rows");
-  const footer = window.getByTestId("sidebar-footer");
-  const status = window.getByTestId("sidebar-status");
-  const watched = [
-    window.getByTestId("sidebar-all"),
-    window.getByTestId("sidebar-folders").getByRole("heading"),
-    sidebarFolder(window, "Projects"),
-    window.getByTestId("sidebar-conversations").getByRole("heading"),
-  ];
-  const layout = async () => ({
-    rows: await Promise.all(watched.map(async (each) => (await boxOf(each)).y)),
-    tree: await boxOf(rowsArea),
-    footer: await boxOf(footer),
-    status: await boxOf(status),
-  });
-  await expect(watched[1] as Locator).toBeVisible();
-  const before = await layout();
-
-  // Local mode refuses the one chat model: the Document is ready, and tagging waits. The footer
-  // says so.
-  // Added by the core, not through the picker, whose step puts an undo line in the footer.
-  await (await coreOf(window)).evaluate(async (core, file) => core.addDocuments([file]), paper);
-  await expectDocumentTagging(window, "Report", "waiting-for-provider");
-  // Tags are named only once a Tag exists (#1942), so the User gives this one one first.
-  await (await coreOf(window)).evaluate(async (core) => {
-    const [document] = (await core.listDocuments()).filter((each) =>
-      each.name.startsWith("Report"),
-    );
-    const tag = await core.createTag({ name: "Reports", description: "" });
-    if (document) await core.addTagToDocuments([document.id], tag.id);
-  });
-  await expect(status.getByTestId("tagging-waiting")).toBeVisible();
-  await screenshot(window, "sidebar-tagging-waits", window.getByTestId("sidebar"));
-  // The plain words keep the row one 28px line (#763), so the footer keeps its height.
-  expect(await layout()).toEqual(before);
-
-  // A model on this computer: tagging starts, then stops. Nothing above the footer moves.
-  await connectLocalChatModel(window);
-  await expectDocumentTagging(window, "Report", "tagged");
-  await expect(status.locator("[role]")).toHaveCount(0);
-  expect(await layout()).toEqual(before);
   await app.close();
 });
 

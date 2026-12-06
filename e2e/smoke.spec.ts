@@ -386,7 +386,7 @@ test("a Linked folder is a Folder: its files, from every depth, are in it, apart
     await openAll(window);
     await showAllAs(window, "list");
     const looseItem = documentInAll(window, "Loose notes");
-    await expect(looseItem.getByTestId("all-folder")).toHaveText("Not in a Folder");
+    await expect(looseItem.getByTestId("all-folder")).toHaveText("");
 
     // "Link a folder…" links a folder once the User confirms in the link dialog. Its Folder holds
     // its files, from its top and from its folders.
@@ -399,7 +399,7 @@ test("a Linked folder is a Folder: its files, from every depth, are in it, apart
     // The file added on its own stays in no Folder.
     await expect(looseItem).toHaveCount(0);
     await window.getByTestId("all-folder-line").getByTestId("all-folder-clear").click();
-    await expect(looseItem.getByTestId("all-folder")).toHaveText("Not in a Folder");
+    await expect(looseItem.getByTestId("all-folder")).toHaveText("");
     await expect(documentInAll(window, "Paper").getByTestId("all-folder")).toHaveText(
       "Library · linked",
     );

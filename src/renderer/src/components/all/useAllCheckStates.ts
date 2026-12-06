@@ -33,6 +33,7 @@ export function useAllCheckStates(drawn: readonly AllItem[]): ReadonlyMap<string
   const signature = entries.map(({ key, check }) => itemSignature(key, check)).join("|");
   const latest = useRef(entries);
   latest.current = entries;
+  const loadedOnce = useRef(false);
 
   useEffect(() => {
     if (signature === "") return;
@@ -68,7 +69,12 @@ export function useAllCheckStates(drawn: readonly AllItem[]): ReadonlyMap<string
       timer = setTimeout(read, READ_AGAIN_MS);
     };
 
-    read();
+    if (!loadedOnce.current) {
+      loadedOnce.current = true;
+      read();
+    } else {
+      schedule();
+    }
     const offs = [
       core.on("checkDoc.changed", (changed) => {
         const key =

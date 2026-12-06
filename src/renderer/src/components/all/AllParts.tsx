@@ -10,7 +10,6 @@ const TONES: Record<CheckWords["tone"], string> = {
   checked: "bg-success-wash text-success",
   checking: "bg-chip text-ink-secondary",
   look: "bg-warning-wash text-warning",
-  none: "bg-chip text-ink-secondary",
 };
 
 /** An item's Check state, as a small chip: green when checked, amber when something needs a look. */
@@ -20,11 +19,36 @@ export function CheckChip({ check }: { check: CheckWords | null }) {
     <span
       data-testid="all-check"
       data-tone={check.tone}
-      className={`shrink-0 rounded-sm px-1.5 text-small leading-[18px] whitespace-nowrap ${TONES[check.tone]}`}
+      className={`inline-flex shrink-0 items-center gap-1 rounded-sm px-1.5 text-small leading-[18px] whitespace-nowrap ${TONES[check.tone]}`}
     >
+      {check.tone === "checking" && (
+        <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-accent" />
+      )}
       {check.text}
     </span>
   );
+}
+
+type KindMarkTone = "word" | "deck" | "workbook" | "page" | "meeting" | "note" | "file";
+
+const KIND_MARK_CLASS: Record<KindMarkTone, string> = {
+  word: "bg-kind-word text-kind-word-ink",
+  deck: "bg-kind-deck text-kind-deck-ink",
+  workbook: "bg-kind-workbook text-kind-workbook-ink",
+  page: "bg-kind-page text-kind-page-ink",
+  meeting: "bg-kind-meeting text-kind-meeting-ink",
+  note: "bg-kind-note text-kind-note-ink",
+  file: "bg-kind-file text-kind-file-ink",
+};
+
+export function kindMarkTone(kind: AllKind): KindMarkTone {
+  if (kind === "docx") return "word";
+  if (kind === "pptx") return "deck";
+  if (kind === "xlsx") return "workbook";
+  if (kind === "page") return "page";
+  if (kind === "meeting") return "meeting";
+  if (kind === "note") return "note";
+  return "file";
 }
 
 /** An item's kind as an icon: a Note, a meeting, a page, a deck, a workbook, a Word file, a PDF or a file. */
@@ -36,6 +60,25 @@ export function AllKindIcon({ kind, ...props }: IconProps & { kind: AllKind }) {
     return <ArtifactKindIcon kind="file" fileKind={kind} {...props} />;
   }
   return <DocumentLineIcon kind={kind} {...props} />;
+}
+
+/** One small coloured mark per kind in All: a line icon on a pale rounded tile of the same hue. */
+export function AllKindMark({ kind, size }: { kind: AllKind; size: "card" | "row" }) {
+  const tone = kindMarkTone(kind);
+  const box =
+    size === "card"
+      ? "all-kind-tile--card size-[22px] rounded-[6px]"
+      : "all-kind-tile--row size-[26px] rounded-[7px]";
+  return (
+    <span
+      aria-hidden="true"
+      data-testid="all-kind-mark"
+      data-kind-tone={tone}
+      className={`grid shrink-0 place-items-center ${box} ${KIND_MARK_CLASS[tone]}`}
+    >
+      <AllKindIcon kind={kind} aria-hidden="true" />
+    </span>
+  );
 }
 
 /** A Document's state while it is read, or why it can't be ("Couldn't read", "File missing"), and Not cited. */

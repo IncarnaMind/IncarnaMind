@@ -143,28 +143,51 @@ test("every kind of item is in All, said by its kind and its maker, and opens in
     ];
     for (const name of everything) await expect(allItem(window, name, false).first()).toBeVisible();
 
-    // A grid card says its kind, then its maker or "added by you"; what an AI made shows its Check.
+    // A grid card says its kind, then its maker or "added by you"; never-checked items show no Check chip.
     const meta = (name: string) => allItem(window, name, false).first().getByTestId("all-meta");
     await expect(meta("Tide tables")).toContainText("PDF · added by you");
     await expect(meta("Harbour review")).toContainText("Deck · Claude Code");
     await expect(meta("Harbour roadmap")).toContainText("Page · Claude Code");
     await expect(meta("Harbour standup")).toContainText("Meeting");
-    await expect(allItem(window, "Tide tables").getByTestId("all-check")).toHaveCount(0);
-    await expect(allItem(window, "Budget plan").getByTestId("all-check")).toHaveText("Not checked");
-    await expect(allItem(window, "Harbour roadmap").getByTestId("all-check")).toHaveText(
-      "Not checked",
-    );
-    await expect(allItem(window, "Harbour review").getByTestId("all-check")).toHaveText(
-      "Not checked",
-    );
+    for (const unchecked of ["Tide tables", "Budget plan", "Harbour roadmap", "Harbour review"]) {
+      await expect(allItem(window, unchecked).getByTestId("all-check")).toHaveCount(0);
+    }
 
+    // Every kind shows its small coloured mark before its name, with the card's meta aligned to the name.
+    const expectedTones: Record<string, string> = {
+      "Harbour letter": "word",
+      "Harbour review": "deck",
+      "Harbour costs": "workbook",
+      "Harbour roadmap": "page",
+      "Harbour standup": "meeting",
+      "Budget plan": "note",
+      "Tide tables": "file",
+      "Pier notes": "file",
+    };
+    for (const [name, tone] of Object.entries(expectedTones)) {
+      await expect(
+        allItem(window, name, false).first().getByTestId("all-kind-mark"),
+      ).toHaveAttribute("data-kind-tone", tone);
+    }
+    const card = allItem(window, "Harbour letter", false).first();
+    const [openBox, metaBox] = await Promise.all([
+      card.getByTestId("all-open").boundingBox(),
+      card.getByTestId("all-meta").boundingBox(),
+    ]);
+    expect(metaBox?.x).toBeCloseTo(openBox?.x ?? -1, 0);
+
+    // Added by you, Made by AI and Meetings partition every item cleanly.
     const filter = (value: string) =>
       page.locator(`[data-testid="all-filter"][data-value="${value}"]`).click();
-    await filter("documents");
-    await expect(allItems(window)).toHaveCount(2);
+    await filter("added");
+    await expect(allItems(window)).toHaveCount(3);
+    await expect(allItem(window, "Tide tables", false)).toBeVisible();
+    await expect(allItem(window, "Pier notes", false)).toBeVisible();
+    await expect(allItem(window, "Budget plan", false)).toBeVisible();
     await filter("ai");
     await expect(allItems(window)).toHaveCount(5);
     await expect(allItem(window, "Pier notes", false)).toHaveCount(0);
+    await expect(allItem(window, "Budget plan", false)).toHaveCount(0);
     await filter("meetings");
     await expect(allItems(window)).toHaveCount(1);
     await expect(allItem(window, "Harbour standup", false)).toBeVisible();
@@ -258,6 +281,19 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(bar.getByRole("status")).toHaveText(t("all.selected", { count: "2" }));
       await window.keyboard.press("Escape");
       await expect(bar).toHaveCount(0);
+
+      // ⌘A selects every item shown; Escape clears; Shift+ArrowDown extends selection from focus.
+      await opener("Alpha two").focus();
+      await window.keyboard.press("ControlOrMeta+a");
+      await expect(bar.getByRole("status")).toHaveText(t("all.selected", { count: "3" }));
+      await window.keyboard.press("Escape");
+      await expect(bar).toHaveCount(0);
+      await opener("Alpha two").focus();
+      await window.keyboard.press("Shift+ArrowDown");
+      await expect(bar.getByRole("status")).toHaveText(t("all.selected", { count: "2" }));
+      await window.keyboard.press("Escape");
+      await expect(bar).toHaveCount(0);
+
       await opener("Beta").click({ modifiers: ["ControlOrMeta"] });
       await opener("Gamma").click({ modifiers: ["ControlOrMeta"] });
       await bar.getByTestId("all-selection-move").click();
@@ -297,9 +333,10 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 }
 
-test("2,000 Documents: All draws only what is in sight, and one search reaches any of them", async () => {
+test("2,000 Documents and 500 Notes: All draws only what is in sight, and one search reaches any of them", async () => {
   test.setTimeout(360_000);
   const count = 2_000;
+  const noteCount = 500;
   for (let at = 0; at < count; at++) {
     await writeFile(join(sources, `Note ${at}.md`), `# Note ${at}\n\nHarbour tides, note ${at}.\n`);
   }
@@ -308,6 +345,11 @@ test("2,000 Documents: All draws only what is in sight, and one search reaches a
     await setWindowSize(app, window, 1100, 800);
     await dismissChatSetup(window);
     const core = await coreOf(window);
+    await core.evaluate(async (core, total) => {
+      for (let at = 0; at < total; at++) {
+        await core.createMind({ title: `Journal ${at}` });
+      }
+    }, noteCount);
     await core.evaluate((core, path) => core.addLinkedFolder(path), sources);
     await expect
       .poll(
@@ -331,6 +373,14 @@ test("2,000 Documents: All draws only what is in sight, and one search reaches a
     await window.keyboard.press("End");
     await expect(allPage(window).locator("[data-all-open]:focus")).toHaveCount(1);
 
+    await searchAll(window, "Journal 499");
+    const foundNote = allItem(window, "Journal 499");
+    await expect(foundNote).toHaveCount(1);
+    await foundNote.getByTestId("all-open").press("Enter");
+    await expect(selectedTab(window)).toHaveAttribute("data-kind", "mind");
+    await expect(selectedTab(window)).toHaveAccessibleName("Journal 499");
+
+    await openAll(window);
     await searchAll(window, "Note 1999");
     const found = allItem(window, /^Note 1999(\.md)?$/);
     await expect(found).toHaveCount(1);
@@ -409,19 +459,33 @@ for (const language of ["en", "zh-CN"] as const) {
       await setLanguage(window, language);
       const section = window.getByTestId("sidebar-conversations");
       await expect(section).toHaveAccessibleName(translate(language, "sidebar.conversations"));
+      const scroller = section.getByTestId("sidebar-conversations-scroller");
       const rows = section.getByTestId("sidebar-conversation");
-      await expect(rows).toHaveCount(200);
       const open = (row: Locator) => row.getByTestId("sidebar-conversation-open");
       await expect(open(rows.first())).toHaveText("Harbour note 199");
-      await expect(open(rows.last())).toHaveText("Draft the tide summary 0");
+      expect(await rows.count()).toBeLessThan(100);
 
-      // The last one is reached by scrolling, and opens its Note.
-      await open(rows.nth(150)).scrollIntoViewIfNeeded();
-      await open(rows.nth(150)).click();
+      // Scrolling to the bottom reaches the oldest conversation, named by its first request.
+      await scroller.evaluate((el) => {
+        el.scrollTop = el.scrollHeight;
+      });
+      await expect(rows.filter({ hasText: "Draft the tide summary 0" })).toBeVisible();
+
+      // Scrolling to the middle reaches Harbour note 49 and opens its Note.
+      await scroller.evaluate((el) => {
+        el.scrollTop = 150 * 28;
+      });
+      const middle = rows.filter({ hasText: "Harbour note 49" });
+      await expect(middle).toBeVisible();
+      await open(middle).click();
       await expect(selectedTab(window)).toHaveAttribute("data-kind", "mind");
       await expect(selectedTab(window)).toHaveAccessibleName("Harbour note 49");
 
-      // ⋯ renames it.
+      // Back to the top: ⋯ renames it.
+      await scroller.evaluate((el) => {
+        el.scrollTop = 0;
+      });
+      await expect(open(rows.first())).toHaveText("Harbour note 199");
       const row = rows.first();
       await row.hover();
       await row.getByTestId("sidebar-conversation-more").click();
@@ -435,7 +499,6 @@ for (const language of ["en", "zh-CN"] as const) {
       await open(rows.first()).focus();
       await window.keyboard.press("ControlOrMeta+Backspace");
       await window.getByTestId("confirm-delete-note-conversation").click();
-      await expect(rows).toHaveCount(199);
       await expect(open(rows.first())).toHaveText("Harbour note 198");
       await searchAll(window, "Harbour note 199");
       await expect(allItem(window, "Harbour note 199")).toBeVisible();
@@ -516,16 +579,44 @@ for (const language of ["en", "zh-CN"] as const) {
       await pointAndClick(window, fileCheck);
       await expect(fileCheck).toHaveAttribute("data-state", "look", { timeout: 30_000 });
 
+      // One Note checked live, held mid-run so core.checkStates reports "checking".
+      const liveNoteId = await writeNote(window, "Live check memo", [
+        { text: "Harbours publish the times of high water every 12 months." },
+        { text: "Spring tides happen at new moon and at full moon." },
+      ]);
+      await (await coreOf(window)).evaluate(
+        (core, mindId) =>
+          core.changeLayout("main", {
+            type: "open",
+            item: { kind: "mind", mindId },
+            preview: false,
+            focus: true,
+          }),
+        liveNoteId,
+      );
+      await app.evaluate(() => {
+        const slow = (globalThis as { incarnamindSlowCheck?: { hold: boolean } })
+          .incarnamindSlowCheck;
+        if (slow) slow.hold = true;
+      });
+      await checkNote(window);
+      await expect(window.getByTestId("note-check").first()).toHaveAttribute(
+        "data-state",
+        "checking",
+        { timeout: 30_000 },
+      );
+
       const expectStates = async () => {
         await expect(allItem(window, "Tides").getByTestId("all-check")).toHaveCount(0);
-        const draftChip = allItem(window, "Draft memo").getByTestId("all-check");
-        await expect(draftChip).toHaveText(t("all.check.notChecked"));
-        await expect(draftChip).toHaveAttribute("data-tone", "none");
+        await expect(allItem(window, "Draft memo").getByTestId("all-check")).toHaveCount(0);
+        const liveChip = allItem(window, "Live check memo").getByTestId("all-check");
+        await expect(liveChip).toHaveText(t("all.check.checking", { done: 0, total: 2 }));
+        await expect(liveChip).toHaveAttribute("data-tone", "checking");
         const verifiedChip = allItem(window, "Verified memo").getByTestId("all-check");
         await expect(verifiedChip).toHaveText(t("all.check.checked"));
         await expect(verifiedChip).toHaveAttribute("data-tone", "checked");
         const reportChip = allItem(window, "Harbour report").getByTestId("all-check");
-        await expect(reportChip).toHaveText(t("all.check.look.one"));
+        await expect(reportChip).toHaveText(t("all.check.look", { count: 1 }));
         await expect(reportChip).toHaveAttribute("data-tone", "look");
       };
 
@@ -534,8 +625,208 @@ for (const language of ["en", "zh-CN"] as const) {
       await expectStates();
       await showAllAs(window, "list");
       await expectStates();
+      // Loose items leave the Folder column empty.
+      await expect(allItem(window, "Tides").getByTestId("all-folder")).toHaveText("");
+      await expect(allItem(window, "Draft memo").getByTestId("all-folder")).toHaveText("");
+
+      await app.evaluate(() => {
+        const slow = (globalThis as { incarnamindSlowCheck?: { hold: boolean; release(): void } })
+          .incarnamindSlowCheck;
+        if (slow) {
+          slow.hold = false;
+          slow.release();
+        }
+      });
+      await expect(allItem(window, "Live check memo").getByTestId("all-check")).toHaveText(
+        t("all.check.checked"),
+        { timeout: 30_000 },
+      );
     } finally {
       await app.close();
     }
   });
 }
+
+test("Filter and sort: format filter lists only formats present and all four sort orders work", async () => {
+  test.setTimeout(120_000);
+  const { app, window } = await launchApp(dataDir, { home });
+  try {
+    await setWindowSize(app, window, 1100, 800);
+    await dismissChatSetup(window);
+    const pdf = join(sources, "Alpha report.pdf");
+    const md = join(sources, "Beta notes.md");
+    const docx = join(sources, "Gamma letter.docx");
+    await writeFile(pdf, buildPdf([{ lines: ["Alpha report"] }]));
+    await writeFile(md, "# Beta notes\n\nSome markdown.\n");
+    await writeFile(docx, wordFile({ body: "<w:p><w:r><w:t>Gamma letter</w:t></w:r></w:p>" }));
+    await addDocuments(window, [pdf, md, docx]);
+    await (await coreOf(window)).evaluate(async (core) => {
+      const folder = await core.createLibraryGroup({ name: "Clients", description: "" });
+      await core.createMind({ title: "Delta memo", headed: true, folderId: folder.id });
+    });
+
+    const page = await openAll(window);
+    await showAllAs(window, "list");
+    await expect(allItems(window)).toHaveCount(4);
+
+    await page.getByTestId("all-filter-button").click();
+    const menu = window.getByTestId("all-filter-menu");
+    await expect(menu).toBeVisible();
+
+    // Folder filter includes Not in a Folder and narrows to loose items only.
+    const noFolder = menu.locator('[data-testid="all-filter-folder"][data-value="__none__"]');
+    await expect(noFolder).toHaveText("Not in a Folder");
+    await noFolder.click();
+    await expect(allItems(window)).toHaveCount(3);
+    await expect(allItem(window, "Delta memo")).toHaveCount(0);
+    await menu.getByTestId("all-filter-clear").click();
+    await expect(allItems(window)).toHaveCount(4);
+
+    // All four sort orders are present.
+    const sorts = await menu
+      .getByTestId("all-sort")
+      .evaluateAll((els) => els.map((each) => each.getAttribute("data-value")));
+    expect(sorts).toEqual(["opened", "changed", "added", "name"]);
+
+    // Format lists only the formats present (never absent ones like CSV, HTML or PowerPoint).
+    const formats = await menu
+      .getByTestId("all-filter-kind")
+      .evaluateAll((els) => els.map((each) => each.getAttribute("data-value")));
+    expect(formats.sort()).toEqual(["docx", "markdown", "note", "pdf"]);
+
+    await menu.locator('[data-testid="all-filter-kind"][data-value="pdf"]').click();
+    await expect(allItems(window)).toHaveCount(1);
+    await expect(allItem(window, "Alpha report")).toBeVisible();
+
+    await menu.locator('[data-testid="all-filter-kind"][data-value="docx"]').click();
+    await expect(allItems(window)).toHaveCount(2);
+    await expect(allItem(window, "Gamma letter")).toBeVisible();
+
+    await menu.getByTestId("all-filter-clear").click();
+    await expect(allItems(window)).toHaveCount(4);
+
+    // Sort by name puts Alpha, Beta, Delta, Gamma in order; switching to each other sort updates checked state.
+    for (const sort of ["name", "added", "changed", "opened"] as const) {
+      const choice = menu.locator(`[data-testid="all-sort"][data-value="${sort}"]`);
+      await choice.click();
+      await expect(choice).toHaveAttribute("aria-checked", "true");
+      if (sort === "name") {
+        const names = await allItems(window).getByTestId("all-open").allTextContents();
+        expect(names).toEqual(["Alpha report", "Beta notes", "Delta memo", "Gamma letter"]);
+      }
+    }
+    await window.keyboard.press("Escape");
+  } finally {
+    await app.close();
+  }
+});
+
+test("a failed or still-processing Document shows its status on grid and list, and Retry in its menu works from both", async () => {
+  test.setTimeout(120_000);
+  const brokenOne = join(sources, "Broken grid.pdf");
+  const brokenTwo = join(sources, "Broken list.pdf");
+  const validPdf = buildPdf([{ lines: ["Repaired harbour document"] }]);
+  await writeFile(brokenOne, Buffer.from("not a valid pdf"));
+  await writeFile(brokenTwo, Buffer.from("also not a valid pdf"));
+
+  const { app, window } = await launchApp(dataDir, { home });
+  try {
+    await setWindowSize(app, window, 1100, 800);
+    await dismissChatSetup(window);
+    await (await coreOf(window)).evaluate(
+      (core, paths) => core.addDocuments(paths),
+      [brokenOne, brokenTwo],
+    );
+    await expect
+      .poll(
+        async () =>
+          (await coreOf(window)).evaluate(
+            async (core) =>
+              (await core.listDocuments()).filter((each) => each.status === "failed").length,
+          ),
+        { timeout: 20_000 },
+      )
+      .toBe(2);
+
+    await openAll(window);
+    await showAllAs(window, "grid");
+    const gridCard = allItem(window, "Broken grid");
+    await expect(gridCard.getByTestId("document-status")).toContainText("Failed");
+    await showAllAs(window, "list");
+    const listRow = allItem(window, "Broken list");
+    await expect(listRow.getByTestId("document-status")).toContainText("Failed");
+
+    // Watch document.status so we observe Retry queueing each failed Document from grid and list.
+    await window.evaluate(() => {
+      const w = globalThis as unknown as {
+        incarnamind: CoreBridge;
+        __retried?: string[];
+      };
+      w.__retried = [];
+      w.incarnamind.on("document.status", (event) => {
+        if (event.status === "queued") w.__retried?.push(event.id);
+      });
+    });
+    const docs = await (await coreOf(window)).evaluate((core) => core.listDocuments());
+    const gridId = docs.find((each) => each.name === "Broken grid")?.id;
+    const listId = docs.find((each) => each.name === "Broken list")?.id;
+    expect(gridId).toBeTruthy();
+    expect(listId).toBeTruthy();
+
+    await showAllAs(window, "grid");
+    await gridCard.hover();
+    await pointAndClick(window, gridCard.getByTestId("document-file-menu"));
+    const gridMenu = window.getByTestId("document-file-actions").filter({ visible: true });
+    await expect(gridMenu.getByTestId("document.retry")).toBeVisible();
+    await pointAndClick(window, gridMenu.getByTestId("document.retry"));
+    await expect
+      .poll(() =>
+        window.evaluate(() => (globalThis as unknown as { __retried?: string[] }).__retried ?? []),
+      )
+      .toContain(gridId);
+
+    await showAllAs(window, "list");
+    await listRow.hover();
+    await pointAndClick(window, listRow.getByTestId("document-file-menu"));
+    const listMenu = window.getByTestId("document-file-actions").filter({ visible: true });
+    await expect(listMenu.getByTestId("document.retry")).toBeVisible();
+    await pointAndClick(window, listMenu.getByTestId("document.retry"));
+    await expect
+      .poll(() =>
+        window.evaluate(() => (globalThis as unknown as { __retried?: string[] }).__retried ?? []),
+      )
+      .toContain(listId);
+  } finally {
+    await app.close();
+  }
+
+  // A still-processing Document shows its reading status on both grid card and list row.
+  const processingDir = await createDataFolder();
+  const pendingPdf = join(sources, "Reading harbour.pdf");
+  await writeFile(pendingPdf, validPdf);
+  const held = await launchApp(processingDir, { home, holdReading: true });
+  try {
+    await setWindowSize(held.app, held.window, 1100, 800);
+    await dismissChatSetup(held.window);
+    await (await coreOf(held.window)).evaluate(
+      (core, path) => core.addDocuments([path]),
+      pendingPdf,
+    );
+    await openAll(held.window);
+    await showAllAs(held.window, "grid");
+    await expect(
+      allItem(held.window, "Reading harbour").getByTestId("document-status"),
+    ).toBeVisible({
+      timeout: 15_000,
+    });
+    await showAllAs(held.window, "list");
+    await expect(
+      allItem(held.window, "Reading harbour").getByTestId("document-status"),
+    ).toBeVisible({
+      timeout: 15_000,
+    });
+  } finally {
+    await held.app.close();
+    await removeDataFolder(processingDir);
+  }
+});

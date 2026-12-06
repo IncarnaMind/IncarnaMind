@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import type { LibraryGroup } from "../../../core/api";
 import { useUnboundLinked } from "../allLinked";
 import { onlyFolderOf, showAllOf, useAllView } from "../allView";
+import { useCanvases } from "../canvases";
 import { useDropTarget } from "../dragDrop";
 import { folderTarget } from "../folderDrag";
 import { useT } from "../i18n";
@@ -39,13 +40,24 @@ export function useSidebarFolders(): SidebarFolder[] {
   const groups = useAppStore((state) => state.library?.groups) ?? NO_GROUPS;
   const assignments = useAppStore((state) => state.library?.assignments) ?? NO_ASSIGNMENTS;
   const minds = useAppStore((state) => state.minds);
+  const canvases = useCanvases((state) => state.canvases);
   const documents = useAppStore((state) => state.documents);
   const linkedFolders = useAppStore((state) => state.linkedFolders);
   const opened = useOpened((state) => state.opened);
   const unbound = useUnboundLinked();
   return useMemo(
-    () => sidebarFolders({ groups, unbound, linkedFolders, minds, documents, assignments, opened }),
-    [groups, unbound, linkedFolders, minds, documents, assignments, opened],
+    () =>
+      sidebarFolders({
+        groups,
+        unbound,
+        linkedFolders,
+        minds,
+        canvases,
+        documents,
+        assignments,
+        opened,
+      }),
+    [groups, unbound, linkedFolders, minds, canvases, documents, assignments, opened],
   );
 }
 

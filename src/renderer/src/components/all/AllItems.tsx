@@ -1,20 +1,53 @@
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type AllItem, openedOrChanged } from "../../allItems";
+import { useMindNoteStates } from "../../home";
 import { useT } from "../../i18n";
 import { useSelectionOrder } from "../../selection";
 import { useAppStore } from "../../store";
+import { useWindowed } from "../../useWindowed";
 import { AllCard } from "./AllCard";
 import { AllRow, LIST_COLUMNS } from "./AllRow";
 import { checkWords, placeWords } from "./itemWords";
 import { useAllCheckStates } from "./useAllCheckStates";
 import { useAllKeys } from "./useAllKeys";
-import { useWindowed } from "./useWindowed";
 
 const CARD_HEIGHT = 152;
 const GRID_GAP = 14;
 const GRID = { minWidth: 200, gap: GRID_GAP } as const;
 const ROW_HEIGHT = 40;
 const LIST_HEAD = 32;
+const SETTLE_MS = 150;
+
+type DrawnMind = { id: string; folderId: string | null };
+
+/** Drawn Notes settled after scrolling stops, so scrolling past hundreds of Notes decodes none. */
+function useSettledMinds(drawn: readonly AllItem[]): readonly DrawnMind[] {
+  const current = useMemo(
+    () =>
+      drawn.flatMap((each) =>
+        each.ref.kind === "mind" && each.madeBy === null
+          ? [{ id: each.ref.id, folderId: each.folderId }]
+          : [],
+      ),
+    [drawn],
+  );
+  const signature = current.map((each) => `${each.id}:${each.folderId ?? ""}`).join("|");
+  const [settled, setSettled] = useState<readonly DrawnMind[]>(current);
+  const latest = useRef(current);
+  latest.current = current;
+  const initialized = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: signature tracks the drawn Note ids and Folders.
+  useEffect(() => {
+    if (!initialized.current) {
+      initialized.current = true;
+      setSettled(latest.current);
+      return;
+    }
+    const timer = setTimeout(() => setSettled(latest.current), SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [signature]);
+  return settled;
+}
 
 /**
  * All's items, as a grid of cards or a list of rows: only those in view are drawn, so a Library of
@@ -64,13 +97,18 @@ export function AllItems({
   const rows = Array.from({ length: Math.max(0, view.to - view.from) }, (_, i) => view.from + i);
   const drawn = shown.slice(view.from * columns, view.to * columns);
   const checkStates = useAllCheckStates(drawn);
-  const props = (item: AllItem) => ({
-    item,
-    check: checkWords(item, checkStates.get(item.key), t),
-    at: openedOrChanged(item, opened),
-    now,
-    snippet: item.ref.kind === "mind" ? snippets.get(item.ref.id) : undefined,
-  });
+  const noteStates = useMindNoteStates(useSettledMinds(drawn));
+  const props = (item: AllItem) => {
+    const writer = item.ref.kind === "mind" ? (noteStates.get(item.ref.id)?.writer ?? null) : null;
+    const shownItem = item.madeBy === null && writer !== null ? { ...item, madeBy: writer } : item;
+    return {
+      item: shownItem,
+      check: checkWords(shownItem, checkStates.get(item.key), t),
+      at: openedOrChanged(shownItem, opened),
+      now,
+      snippet: item.ref.kind === "mind" ? snippets.get(item.ref.id) : undefined,
+    };
+  };
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: the arrows, Enter, F2 and ⌘⌫ go to the item focused in it.

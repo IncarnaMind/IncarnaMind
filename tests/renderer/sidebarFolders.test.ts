@@ -92,4 +92,40 @@ describe("the sidebar's Folders (#4169)", () => {
     });
     expect(holding.map((row) => row.id)).toEqual(["s1"]);
   });
+
+  test("a starter Folder holding only a Canvas, or only items in a subfolder, still shows", () => {
+    const starter = (id: string) =>
+      groupOf(id, {
+        name: translate("en", "library.preset.reports"),
+        description: translate("en", "library.preset.reports.description"),
+      });
+
+    const withCanvas = sidebarFolders({
+      ...none,
+      groups: [groupOf("Clients", { updatedAt: "2026-11-02T09:00:00.000Z" }), starter("s1")],
+      canvases: [{ id: "c1", folderId: "s1", updatedAt: "2026-11-05T09:00:00.000Z" }],
+    });
+    expect(withCanvas.map((row) => row.id)).toEqual(["s1", "Clients"]);
+
+    const withSubfolderDoc = sidebarFolders({
+      ...none,
+      groups: [starter("s1"), groupOf("sub", { parentId: "s1" })],
+      assignments: [{ documentId: "d1", groupId: "sub" }],
+    });
+    expect(withSubfolderDoc.map((row) => row.id)).toEqual(["s1"]);
+
+    const withSubfolderMind = sidebarFolders({
+      ...none,
+      groups: [starter("s1"), groupOf("sub", { parentId: "s1" })],
+      minds: [{ id: "m1", folderId: "sub", updatedAt: "2026-11-01T09:00:00.000Z" }],
+    });
+    expect(withSubfolderMind.map((row) => row.id)).toEqual(["s1"]);
+
+    const withSubfolderCanvas = sidebarFolders({
+      ...none,
+      groups: [starter("s1"), groupOf("sub", { parentId: "s1" })],
+      canvases: [{ id: "c1", folderId: "sub", updatedAt: "2026-11-01T09:00:00.000Z" }],
+    });
+    expect(withSubfolderCanvas.map((row) => row.id)).toEqual(["s1"]);
+  });
 });

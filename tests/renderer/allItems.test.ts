@@ -15,6 +15,7 @@ import {
   checkItemOf,
   filterFolders,
   foldersWithin,
+  NO_FOLDER_FILTER,
   shownItems,
   sortedItems,
 } from "../../src/renderer/src/allItems";
@@ -217,28 +218,145 @@ describe("All lists every item once (#4169)", () => {
 });
 
 describe("All's filters and sort", () => {
+  const noteOutput = (mindId: string, created: boolean, versionsCreated = created): AiOutput => ({
+    id: `note:${mindId}`,
+    kind: "note",
+    name: mindId,
+    pairingId: "pairing",
+    client: null,
+    program: "Claude Code",
+    model: null,
+    createdAt: "2026-11-05T09:00:00.000Z",
+    conversation: null,
+    deleted: false,
+    versions: [
+      {
+        id: `v1:${mindId}`,
+        version: 1,
+        name: mindId,
+        createdAt: "2026-11-05T09:00:00.000Z",
+        pairingId: "pairing",
+        client: null,
+        program: "Claude Code",
+        model: null,
+        conversation: null,
+        turnId: `t1:${mindId}`,
+        note: {
+          mindId,
+          turnId: `t1:${mindId}`,
+          created: versionsCreated,
+          changedCount: 1,
+          waitingCount: 0,
+          firstBlockId: null,
+          requests: [],
+          hasSnapshot: false,
+        },
+      },
+    ],
+    note: {
+      mindId,
+      turnId: `t1:${mindId}`,
+      created,
+      changedCount: 1,
+      waitingCount: 0,
+      firstBlockId: null,
+      requests: [],
+      hasSnapshot: false,
+    },
+  });
   const items = allItemsOf(
     sources({
       documents: [
-        documentOf("a", { name: "Annual report" }),
-        documentOf("h", { name: "Handed deck", kind: "pptx", handedBy: "Claude Code" }),
+        documentOf("a", {
+          name: "Annual report",
+          kind: "pdf",
+          createdAt: "2026-10-01T00:00:00.000Z",
+          modifiedAt: "2026-11-10T00:00:00.000Z",
+        }),
+        documentOf("w", {
+          name: "Harbour page",
+          kind: "web",
+          createdAt: "2026-11-12T00:00:00.000Z",
+        }),
+        documentOf("h", {
+          name: "Handed deck",
+          kind: "pptx",
+          handedBy: "Claude Code",
+          createdAt: "2026-11-04T00:00:00.000Z",
+        }),
         documentOf("t", { kind: "transcript", meetingMindId: "m" }),
       ],
-      minds: [mindOf("n", { title: "Budget", folderId: "sub" }), mindOf("m", { title: "Standup" })],
+      minds: [
+        mindOf("n", {
+          title: "Budget",
+          folderId: "sub",
+          createdAt: "2026-10-02T00:00:00.000Z",
+          updatedAt: "2026-11-01T00:00:00.000Z",
+        }),
+        mindOf("edited", {
+          title: "Edited by AI",
+          createdAt: "2026-10-03T00:00:00.000Z",
+          updatedAt: "2026-11-02T00:00:00.000Z",
+        }),
+        mindOf("aiNote", {
+          title: "AI created note",
+          createdAt: "2026-10-04T00:00:00.000Z",
+          updatedAt: "2026-11-03T00:00:00.000Z",
+        }),
+        mindOf("aiEditedLater", {
+          title: "AI created then edited",
+          createdAt: "2026-10-05T00:00:00.000Z",
+          updatedAt: "2026-11-04T00:00:00.000Z",
+        }),
+        mindOf("m", {
+          title: "Standup",
+          createdAt: "2026-10-06T00:00:00.000Z",
+          updatedAt: "2026-11-05T00:00:00.000Z",
+        }),
+      ],
       meetings: [{ mindId: "m", recordedMs: 60_000 }],
-      canvases: [canvasOf("p", { title: "Roadmap" })],
-      aiOutputs: [handed("h", "pptx")],
+      canvases: [
+        canvasOf("p", {
+          title: "Roadmap",
+          createdAt: "2026-11-06T00:00:00.000Z",
+          updatedAt: "2026-11-06T00:00:00.000Z",
+        }),
+      ],
+      aiOutputs: [
+        handed("h", "pptx"),
+        noteOutput("edited", false, false),
+        noteOutput("aiNote", true, true),
+        noteOutput("aiEditedLater", false, true),
+      ],
       documentFolders: new Map([["a", "f"]]),
     }),
   );
   const keys = (shown: AllItem[]) => shown.map((item) => item.key).sort();
   const query: AllQuery = { filter: "all", folderIds: new Set(), kinds: new Set(), search: "" };
 
-  test("Documents are what the User added; Made by AI is what any AI made; Meetings are meetings", () => {
-    expect(keys(shownItems(items, { ...query, filter: "documents" }))).toEqual(["document:a"]);
-    expect(keys(shownItems(items, { ...query, filter: "ai" }))).toEqual(["canvas:p", "document:h"]);
-    expect(keys(shownItems(items, { ...query, filter: "meetings" }))).toEqual(["mind:m"]);
+  test("Added by you, Made by AI and Meetings partition every item; a Note the User created and an AI changed stays Added by you", () => {
+    const addedKeys = keys(shownItems(items, { ...query, filter: "added" }));
+    const aiKeys = keys(shownItems(items, { ...query, filter: "ai" }));
+    const meetingKeys = keys(shownItems(items, { ...query, filter: "meetings" }));
+    expect(addedKeys).toEqual(["document:a", "document:w", "mind:edited", "mind:n"]);
+    expect(aiKeys).toEqual(["canvas:p", "document:h", "mind:aiEditedLater", "mind:aiNote"]);
+    expect(meetingKeys).toEqual(["mind:m"]);
+    expect([...addedKeys, ...aiKeys, ...meetingKeys].sort()).toEqual(keys(items));
     expect(shownItems(items, query)).toHaveLength(items.length);
+  });
+
+  test("the format filter shows only items matching the chosen formats", () => {
+    expect(keys(shownItems(items, { ...query, kinds: new Set(["pdf"]) }))).toEqual(["document:a"]);
+    expect(keys(shownItems(items, { ...query, kinds: new Set(["pdf", "pptx"]) }))).toEqual([
+      "document:a",
+      "document:h",
+    ]);
+    expect(keys(shownItems(items, { ...query, kinds: new Set(["note"]) }))).toEqual([
+      "mind:aiEditedLater",
+      "mind:aiNote",
+      "mind:edited",
+      "mind:n",
+    ]);
   });
 
   test("a Folder shows what is in it and in the Folders inside it", () => {
@@ -272,9 +390,19 @@ describe("All's filters and sort", () => {
     expect(keys(shownItems(chinese, { ...query, search: "yusuan" }))).toEqual(["mind:z"]);
   });
 
-  test("last opened sorts what was opened first, then by when the rest changed; name sorts by name", () => {
+  test("all four sort orders: last opened, changed, added, and name", () => {
     const opened = new Map([["mind:m", "2026-12-01T00:00:00.000Z"]]);
     expect(sortedItems(items, "opened", opened, "en")[0]?.key).toBe("mind:m");
+    expect(
+      sortedItems(items, "changed", opened, "en")
+        .slice(0, 2)
+        .map((item) => item.key),
+    ).toEqual(["document:w", "document:a"]);
+    expect(
+      sortedItems(items, "added", opened, "en")
+        .slice(0, 2)
+        .map((item) => item.key),
+    ).toEqual(["document:w", "canvas:p"]);
     expect(sortedItems(items, "name", opened, "en").map((item) => item.name)).toEqual(
       [...items.map((item) => item.name)].sort((a, b) => a.localeCompare(b)),
     );
@@ -296,7 +424,7 @@ describe("the Folders All offers", () => {
     ).toEqual(["o", "s"]);
   });
 
-  test("a row's Folder is said by name, a Linked folder's marked, none as Not in a Folder", () => {
+  test("a row's Folder is said by name, a Linked folder's marked, and empty when in no Folder", () => {
     const groups = [
       { id: "o", name: "Clients", boundFolderId: null },
       { id: "l", name: "Downloads", boundFolderId: "bound" },
@@ -304,7 +432,7 @@ describe("the Folders All offers", () => {
     expect(folderWords("o", groups, en)).toBe("Clients");
     expect(folderWords("l", groups, en)).toBe("Downloads · linked");
     expect(folderWords("l", groups, zh)).toBe("Downloads · 已关联");
-    expect(folderWords(null, groups, en)).toBe(translate("en", "library.unsorted"));
+    expect(folderWords(null, groups, en)).toBe("");
   });
 
   // A Linked folder's subfolders aren't the sidebar's Folders: All names them as the place (#4169).
@@ -321,7 +449,7 @@ describe("the Folders All offers", () => {
     { id: "g", name: "Interviews", boundFolderId: "root" },
   ];
 
-  test("a file in a Linked folder's subfolder says the way down to it; in its own Folder, its Folder", () => {
+  test("a file in a Linked folder's subfolder says the way down to it; in its own Folder, its Folder; loose is empty", () => {
     expect(placeWords({ folderId: "g", placeId: "debrief" }, groups, byId, en)).toBe(
       "Interviews · linked › 2025 Spring › Debrief",
     );
@@ -334,9 +462,7 @@ describe("the Folders All offers", () => {
     expect(placeWords({ folderId: null, placeId: "spring" }, groups, byId, zh)).toBe(
       "Interviews · 已关联 › 2025 Spring",
     );
-    expect(placeWords({ folderId: null, placeId: null }, groups, byId, en)).toBe(
-      translate("en", "library.unsorted"),
-    );
+    expect(placeWords({ folderId: null, placeId: null }, groups, byId, en)).toBe("");
   });
 
   test("Filter and sort offers a Linked folder's subfolders under it, only those that hold something", () => {
@@ -376,74 +502,105 @@ describe("an item's Check state from core.checkStates (#4169, #4170)", () => {
     });
   });
 
-  test("says Checked, Checking n of m, how many need a look, or Not checked, in English and Chinese", () => {
+  test("says Checked, Checking n of m, or n to look at in English and Chinese, and nothing when never checked", () => {
     if (!note) throw new Error("no Note");
     expect(checkWords(note, state({ kind: "checked", done: 3, total: 3 }), en)).toEqual({
       tone: "checked",
       text: "Checked",
     });
-    expect(checkWords(note, state({ kind: "checking", done: 2, total: 5 }), en)).toEqual({
-      tone: "checking",
-      text: "Checking 2 of 5",
+    expect(checkWords(note, state({ kind: "checked", done: 3, total: 3 }), zh)).toEqual({
+      tone: "checked",
+      text: "已核对",
     });
-    expect(checkWords(note, state({ kind: "checking", done: 2, total: 5 }), zh)).toEqual({
+    expect(checkWords(note, state({ kind: "checking", done: 3, total: 12 }), en)).toEqual({
       tone: "checking",
-      text: "正在核对 2/5",
+      text: "Checking 3 of 12",
+    });
+    expect(checkWords(note, state({ kind: "checking", done: 3, total: 12 }), zh)).toEqual({
+      tone: "checking",
+      text: "正在核对 3/12",
     });
     expect(checkWords(note, state({ kind: "checking", done: 0, total: 0 }), en)).toEqual({
       tone: "checking",
       text: "Checking…",
     });
-    expect(checkWords(note, state({ kind: "checked", done: 4, total: 4, look: 3 }), en)).toEqual({
+    expect(checkWords(note, state({ kind: "checked", done: 4, total: 4, look: 2 }), en)).toEqual({
       tone: "look",
-      text: "3 need a look",
+      text: "2 to look at",
     });
-    expect(checkWords(note, state({ kind: "checked", done: 2, total: 2, look: 1 }), en)?.text).toBe(
-      "1 needs a look",
-    );
-    expect(checkWords(note, state({ kind: "not-checked" }), zh)?.text).toBe(
-      zh("all.check.notChecked"),
-    );
+    expect(checkWords(note, state({ kind: "checked", done: 4, total: 4, look: 2 }), zh)).toEqual({
+      tone: "look",
+      text: "2 处需要看",
+    });
+    expect(checkWords(note, state({ kind: "not-checked" }), en)).toBeNull();
     expect(checkWords(note, undefined, en)).toBeNull();
   });
 
-  test("an added Document shows nothing when unchecked, and its Check state once checked", () => {
-    if (!userFile) throw new Error("no Document");
-    expect(checkWords(userFile, state({ kind: "not-checked" }), en)).toBeNull();
-    expect(checkWords(userFile, state({ kind: "checking", done: 1, total: 3 }), en)).toEqual({
-      tone: "checking",
-      text: "Checking 1 of 3",
-    });
-    expect(checkWords(userFile, state({ kind: "checked", done: 3, total: 3 }), en)).toEqual({
-      tone: "checked",
-      text: "Checked",
-    });
-    expect(
-      checkWords(userFile, state({ kind: "checked", done: 3, total: 3, look: 2 }), en),
-    ).toEqual({
-      tone: "look",
-      text: "2 need a look",
-    });
-  });
-
-  test("a Canvas or handed file shows Not checked before any check has run", () => {
-    if (!page) throw new Error("no Page");
-    expect(checkWords(page, state({ kind: "not-checked" }), en)).toEqual({
-      tone: "none",
-      text: "Not checked",
-    });
-    const output = handed("h", "pptx");
-    const item = only(
+  test("no item shows a chip when never checked, and every kind shows its active Check state", () => {
+    if (!userFile || !page) throw new Error("missing items");
+    const handedItem = only(
       allItemsOf(
         sources({
           documents: [documentOf("h", { kind: "pptx", handedBy: "Claude Code" })],
-          aiOutputs: [output],
+          aiOutputs: [handed("h", "pptx")],
         }),
       ),
     );
-    expect(checkWords(item, state({ kind: "not-checked" }), en)).toEqual({
-      tone: "none",
-      text: "Not checked",
+    for (const item of [userFile, page, handedItem]) {
+      expect(checkWords(item, state({ kind: "not-checked" }), en)).toBeNull();
+      expect(checkWords(item, state({ kind: "checking", done: 1, total: 3 }), en)).toEqual({
+        tone: "checking",
+        text: "Checking 1 of 3",
+      });
+      expect(checkWords(item, state({ kind: "checked", done: 3, total: 3 }), en)).toEqual({
+        tone: "checked",
+        text: "Checked",
+      });
+      expect(checkWords(item, state({ kind: "checked", done: 3, total: 3, look: 2 }), en)).toEqual({
+        tone: "look",
+        text: "2 to look at",
+      });
+    }
+  });
+
+  test("Not in a Folder filters unfiled items alone or alongside a Folder, and starter Folders holding subfolder items show", () => {
+    const items = allItemsOf(
+      sources({
+        documents: [
+          documentOf("filed", { name: "Filed" }),
+          documentOf("loose", { name: "Loose" }),
+          documentOf("linked", { name: "Linked", linkedFolderId: "lf1" }),
+        ],
+        minds: [mindOf("m1", { title: "Loose note" })],
+        documentFolders: new Map([["filed", "sub"]]),
+      }),
+    );
+    const onlyLoose = shownItems(items, {
+      filter: "all",
+      folderIds: new Set([NO_FOLDER_FILTER]),
+      kinds: new Set(),
+      search: "",
     });
+    expect(onlyLoose.map((each) => each.name).sort()).toEqual(["Loose", "Loose note"]);
+
+    const looseOrSub = shownItems(items, {
+      filter: "all",
+      folderIds: new Set([NO_FOLDER_FILTER, "sub"]),
+      kinds: new Set(),
+      search: "",
+    });
+    expect(looseOrSub.map((each) => each.name).sort()).toEqual(["Filed", "Loose", "Loose note"]);
+
+    const starter = {
+      id: "starter",
+      name: translate("en", "library.preset.reports"),
+      description: translate("en", "library.preset.reports.description"),
+      parentId: null,
+    };
+    const child = { id: "sub", name: "Sub", description: "", parentId: "starter" };
+    expect(filterFolders([starter, child], items, "en").map((each) => each.id)).toEqual([
+      "starter",
+      "sub",
+    ]);
   });
 });

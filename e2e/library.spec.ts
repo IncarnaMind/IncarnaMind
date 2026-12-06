@@ -17,13 +17,10 @@ import {
 import {
   acceptPlainTextKeys,
   addDocuments,
-  closeSettings,
   coreOf,
   createDataFolder,
   dismissChatSetup,
-  expectReadyDocuments,
   launchApp,
-  openSettings,
   pointAndClick,
   removeDataFolder,
   setLanguage,
@@ -200,56 +197,6 @@ test("a scan with no text waits for its page images to be allowed with a cloud m
         return (await core.listDataFlows()).find((each) => each.flow.id === "scan-images")?.consent;
       }),
     ).toBe("accepted");
-  } finally {
-    await app.close();
-  }
-});
-
-test("with a cloud model and no Folder, the footer asks before the first Document goes, at 900 px, and its no keeps the switch off (#3353)", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
-  try {
-    await setWindowSize(app, window, 900, 800);
-    await acceptPlainTextKeys(window);
-    await (await coreOf(window)).evaluate(async (core) => {
-      await core.saveChatProvider({
-        kind: "openai",
-        apiKey: "sk-not-a-real-key",
-        modelId: "gpt-6-luna",
-      });
-    });
-    const first = join(sources, "Research notes.txt");
-    await writeFile(first, "Research report about membrane separation and filtration.");
-    await addDocuments(window, [first]);
-
-    const row = window.getByTestId("sort-consent");
-    const allow = row.getByTestId("sort-consent-allow");
-    const no = row.getByRole("button", { name: "Don’t allow" });
-    await expect(row.getByTestId("status-label")).toHaveText("1 to tag", { timeout: 30_000 });
-    await expect(allow).toHaveText("Allow OpenAI");
-    const footer = await window.getByTestId("sidebar-status").boundingBox();
-    for (const control of [allow, no]) {
-      const box = await control.boundingBox();
-      expect(box && footer && box.x + box.width <= footer.x + footer.width + 0.5).toBe(true);
-    }
-    await setLanguage(window, "zh-CN");
-    await expect(row.getByTestId("status-label")).toHaveText("1 个待打标签");
-    await expect(allow).toHaveText("允许 OpenAI");
-    await setLanguage(window, "en");
-
-    // The no: the switch is off, and a Document added after waits with nothing asking.
-    await pointAndClick(window, no);
-    await expect(row).toHaveCount(0);
-    const second = join(sources, "Field notes.txt");
-    await writeFile(second, "Field notes on the pilot plant's second filtration stage.");
-    await window.getByTestId("add-documents-input").setInputFiles([second]);
-    await expectReadyDocuments(window, 2);
-    await expect(row).toHaveCount(0);
-    const settings = await openSettings(window, "ai");
-    await expect(
-      settings.getByRole("switch", { name: /^Sort and tag new Documents as they arrive/ }),
-    ).not.toBeChecked();
-    await expect(settings.getByTestId("tagging-automatic-asks")).toHaveCount(0);
-    await closeSettings(window);
   } finally {
     await app.close();
   }

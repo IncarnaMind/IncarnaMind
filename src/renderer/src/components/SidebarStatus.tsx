@@ -17,8 +17,6 @@ import { organizeHeld, organizes, organizesNewDocuments } from "../../../shared/
 import { mindName } from "../../../shared/naming";
 import { agentNoteWords, dismissAgentNote, openAgentNote, useAgentNotes } from "../agentNotes";
 import { allowAndSort, keepSortingOff } from "../allowSorting";
-import { attentionIds } from "../attention";
-import { commands } from "../commands/registry";
 import { core } from "../core";
 import { Popover } from "../editor/Popover";
 import { alreadyAddedLine, savedOutsideLine, skippedNamesLine } from "../fileNoticeLines";
@@ -44,7 +42,6 @@ import { pageImagesSent } from "../taggingDestination";
 import { planLimitLine, taggingProblem, taggingProblemService } from "../taggingProblem";
 import { failedTagging, retryTagging } from "../taggingRetry";
 import { taggingSends } from "../taggingSends";
-import { placesText, resumeTagging, stoppedDocumentPlaces, taggingPlaces } from "../taggingStop";
 import { textRecognitionStatus, useTextRecognition } from "../textRecognition";
 import {
   canTryAgain,
@@ -468,14 +465,6 @@ function useStatuses(): Status[] {
     });
   }, [ownDocuments, library]);
   const organizing = organizes(library);
-  const reviewedAttention = useAppStore((state) => state.reviewedAttention);
-  const needingAttention = attentionIds(ownDocuments, library?.assignments ?? []);
-  const needingAttentionKey = needingAttention.join("\n");
-  // A Document that stops needing attention is forgotten, so a later failure shows again.
-  useEffect(() => {
-    const live = needingAttentionKey === "" ? [] : needingAttentionKey.split("\n");
-    useAppStore.getState().keepReviewedAttention(new Set(live));
-  }, [needingAttentionKey]);
   const organizesNew = organizesNewDocuments(library);
   const capturing = useCapturing();
   const counts = useAppStore(
@@ -607,9 +596,8 @@ function useStatuses(): Status[] {
   // Tags row says where it is turned on; the foot says nothing is missing (#3764).
   const ownAiOnly = useOwnAiOnly();
   const taggingWaits = counts.waitingForTagger > 0;
-  const tagging = !organizesNew && counts.tagging > 0;
   const organizingNow = organizing && liveStates.some(({ state }) => state.run === "working");
-  const taggingService = useTaggingService("tagging", taggingWaits || tagging);
+  const taggingService = useTaggingService("tagging", taggingWaits);
   const organizingService = useTaggingService("classification", organizingNow);
   const taggingNeedsOk =
     taggingWaits && taggingService.route.where === "cloud" && taggingService.allowed === false
@@ -634,21 +622,6 @@ function useStatuses(): Status[] {
     : refusedService.route.where === "cloud"
       ? refusedService.route.service
       : null;
-  const places = useAppStore(
-    useShallow((state) =>
-      tagging || organizingNow ? taggingPlaces(state.documents, state.library) : [],
-    ),
-  );
-  const stoppedPlaces = useAppStore(
-    useShallow((state) =>
-      ownsATag(state)
-        ? stoppedDocumentPlaces(
-            state.documents.filter((each) => isOwnDocument(each, allExamples(state))),
-            state.library,
-          )
-        : [],
-    ),
-  );
   // A scan without text goes to Organize as pictures of its pages.
   const readingScans = useAppStore(
     (state) =>
@@ -665,15 +638,6 @@ function useStatuses(): Status[] {
   );
   const pageReader = useTaggingService("scan-images", readingScans);
   const pageImages = pageImagesSent(readingScans, pageReader);
-  const stop = {
-    label: t("tagging.stop"),
-    testId: "tagging-stop",
-    title: t("tagging.stop.title", { places: placesText(places, library, t, language) }),
-    run: () =>
-      void commands
-        .run("tagging.stop")
-        .catch((error: unknown) => useAppStore.getState().reportError(error)),
-  };
   // The dialog shows how the pages typed in it go; the rest are said here.
   const fetchingPages = useWebPages(
     (state) => state.fetching.filter((key) => outsideDialog(state, key)).length,
@@ -1055,24 +1019,6 @@ function useStatuses(): Status[] {
     });
   }
 
-  if (stoppedPlaces.length > 0) {
-    statuses.push({
-      testId: "tagging-stopped",
-      tone: "waiting",
-      short: t("status.taggingStopped"),
-      full: t("tagging.stoppedIn", { places: placesText(stoppedPlaces, library, t, language) }),
-      needsYou: true,
-      action: {
-        label: t("tagging.resume"),
-        testId: "tagging-resume",
-        run: () =>
-          void resumeTagging(stoppedPlaces).catch((error: unknown) =>
-            useAppStore.getState().reportError(error),
-          ),
-      },
-    });
-  }
-
   if (model?.state === "downloading") {
     const { downloaded, total, figure } = downloadProgress(model, t);
     statuses.push({
@@ -1116,8 +1062,8 @@ function useStatuses(): Status[] {
     statuses.push({ testId: "web-pages-fetching", tone: "progress", short: text, full: text });
   }
 
-  // While a Meeting records, Documents wait to be read, and tagging waits too (#135).
-  if (capturing && (counts.processing > 0 || counts.tagging > 0)) {
+  // While a Meeting records, Documents wait to be read (#135).
+  if (capturing && counts.processing > 0) {
     statuses.push({
       testId: "reading-paused",
       tone: "info",
@@ -1142,44 +1088,8 @@ function useStatuses(): Status[] {
     statuses.push({ testId: "processing-status", tone: "progress", short: text, full: text });
   }
 
-  if (!capturing && tagging) {
-    const service =
-      taggingService.route.where === "cloud" ? taggingService.route.service.name : null;
-    const text = service
-      ? counts.tagging === 1
-        ? t("status.taggingWith.one", { service })
-        : t("status.taggingWith.other", { count: counts.tagging, service })
-      : counts.tagging === 1
-        ? t("status.tagging.one")
-        : t("status.tagging.other", { count: counts.tagging });
-    statuses.push({
-      testId: "tagging-status",
-      tone: "progress",
-      short: text,
-      full: text,
-      sends: taggingService.known
-        ? (taggingSends(taggingService.route, t) ?? undefined)
-        : undefined,
-      action: stop,
-    });
-  }
-
   if (organizing && library) {
     const pending = liveStates.filter(({ state }) => state.run === "working").length;
-    const attention = needingAttention.filter((id) => !reviewedAttention.has(id)).length;
-    if (attention)
-      statuses.push({
-        testId: "organization-attention",
-        tone: "waiting",
-        alerts: true,
-        short: t("library.needsAttention"),
-        full: t(attention === 1 ? "library.waiting.one" : "library.waiting", { count: attention }),
-        action: {
-          label: t("library.review"),
-          testId: "organization-attention-review",
-          run: () => useAppStore.getState().reviewAttention(),
-        },
-      });
     if (pending) {
       const service =
         organizingService.route.where === "cloud" ? organizingService.route.service.name : null;
@@ -1201,7 +1111,6 @@ function useStatuses(): Status[] {
               scans: pageImages ? pageReader.route : null,
             }) ?? undefined)
           : undefined,
-        action: stop,
       });
     }
   }

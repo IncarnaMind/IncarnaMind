@@ -2396,7 +2396,7 @@ export function createCore(adapters: CoreAdapters): Core {
         throw error;
       }
     },
-    taggingOn: (id) => library.settings().automatic && !library.taggingStoppedFor(id),
+    taggingOn: (id) => library.taggingOn(id),
     tagByRun: (ids, signal, runId) =>
       libraryOrganizer.tag(
         { documentIds: [...ids] },
@@ -4499,7 +4499,7 @@ export function createCore(adapters: CoreAdapters): Core {
       organizeReview.proposeTags(run, proposals);
     },
     enabled: () => !organizesNewDocuments(),
-    automatic: () => library.settings().automatic,
+    automatic: () => library.backgroundTagging(),
     organizing: (id) => organizing() && library.isOrganizing(id),
     stopped: (id) => library.taggingStoppedFor(id),
     canRun: async () => {
@@ -4602,6 +4602,7 @@ export function createCore(adapters: CoreAdapters): Core {
   let isExampleDocument: (documentId: string) => boolean = () => false;
   const library = createLibrary({
     db,
+    backgroundTagging: () => adapters.backgroundTagging === true,
     offeredTags: tagsOfferedTo,
     tags,
     tagged: announceTagged,
@@ -5192,7 +5193,7 @@ export function createCore(adapters: CoreAdapters): Core {
     settings: () => library.settings(),
     language: () => settings.get().language,
     isExampleDocument: (id) => isExampleDocument(id),
-    taggingOn: (id) => library.settings().automatic && !library.taggingStoppedFor(id),
+    taggingOn: (id) => library.taggingOn(id),
     wallOf: (folderId) => library.wallOf(folderId),
     embedding: embedding.model,
     organizeService: (chosen) => {

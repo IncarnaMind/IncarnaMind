@@ -235,15 +235,14 @@ test("with no model and no AI connected, the footer never asks for a model to ta
   await leaveFirstOpen(window);
   const notice = window.getByTestId("sidebar-footer").getByTestId("tagging-waiting");
 
-  // The examples are ready and their tagging waits for a model, but they need none: no notice.
-  await expectDocumentTagging(window, "Northwind Retail", "waiting-for-provider", {
+  // Background tagging is off while Tags are frozen (#4169): no model is asked for.
+  await expectDocumentTagging(window, "Northwind Retail", "off", {
     timeout: 30_000,
   });
   await expect(notice).toHaveCount(0);
 
-  // A Document of one's own with no model, and no Tag anywhere: nothing names Tags yet.
   await window.getByTestId("add-documents-input").setInputFiles([own]);
-  await expectDocumentTagging(window, "Harbour notes", "waiting-for-provider");
+  await expectDocumentTagging(window, "Harbour notes", "off");
   await expect(notice).toHaveCount(0);
 
   // A Tag of the User's own: the notice comes.
@@ -439,26 +438,6 @@ test("with a model set up, a first checked Citation from the User's own file tak
   } finally {
     await app.close();
   }
-});
-
-test("on the quiet first open the question before the first Document goes still shows, with Allow, in the footer (#1027, #3353)", async () => {
-  const invoice = join(sources, "Invoice 41.txt");
-  await writeFile(invoice, "Invoice 41. Amount due: 120 EUR.\n");
-  const { app, window } = await launchApp(dataDir, { examples: true, fakeChat: true });
-  await openExample(window);
-  await acceptPlainTextKeys(window);
-  await window.evaluate(async () => {
-    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    await core.saveChatProvider({ kind: "openai", apiKey: "sk-test", modelId: "gpt-6-luna" });
-  });
-  await expect(window.getByTestId("assistant")).toBeHidden();
-  await window.getByTestId("add-documents-input").setInputFiles([invoice]);
-  await expectDocumentTagging(window, "Invoice 41", "off");
-  const question = window.getByTestId("sidebar").getByTestId("sort-consent");
-  await expect(question).toContainText("1 to tag");
-  await question.getByTestId("sort-consent-allow").click();
-  await expectDocumentTagging(window, "Invoice 41", "tagged", { timeout: 15_000 });
-  await app.close();
 });
 
 test("scrolled to the end, the example's last line sits above the Ask pill, and the page fades out above it (#1027)", async () => {

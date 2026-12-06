@@ -6,7 +6,6 @@ import { openDatabase } from "../src/core/storage";
 import { migrations } from "../src/core/storage/migrations";
 import { allPage, documentInAll, documentsInAll, openAll, openDocumentFromAll } from "./all";
 import {
-  acceptPlainTextKeys,
   addDocuments,
   createDataFolder,
   dismissChatSetup,
@@ -647,65 +646,4 @@ test("a meeting two walls keep apart from its Transcript stays where it is, and 
   await expect(again.window.getByTestId("meetings-left-apart")).toHaveCount(0);
   expect(await tagsOf(again.window)).toEqual(["Harbour", "港口"].sort());
   await again.app.close();
-});
-
-test("with a cloud tagging model, a dropped Document waits for Allow, which proposes its Tags, and the meeting's Transcript gets none", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
-  await dismissChatSetup(window);
-  await acceptPlainTextKeys(window);
-  await setWindowSize(app, window, 1440, 900);
-  await window.evaluate(async () => {
-    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    const provider = await bridge.saveChatProvider({
-      kind: "deepseek",
-      apiKey: "sk-test-not-a-real-key",
-      modelId: "deepseek-flash",
-    });
-    await bridge.createLibraryGroup({ name: "Research", description: "" });
-    const library = await bridge.getLibrary();
-    await bridge.saveLibrarySettings({
-      ...library.settings,
-      classifier: {
-        kind: "chat",
-        choice: { providerId: provider.id, modelId: "deepseek-flash" },
-      },
-    });
-  });
-
-  const { meeting } = await recordAndStop(window);
-  const transcriptId = meeting.transcript?.documentId as string;
-
-  const path = join(sources, "Research notes.txt");
-  await writeFile(path, "Research report about membrane separation and water filtration.");
-  await addDocuments(window, [path]);
-  const consent = window.getByTestId("sort-consent");
-  await expect(consent).toBeVisible({ timeout: 15_000 });
-  await expect(consent).toContainText("1 to organize");
-  await expect(consent.getByTestId("sort-consent-allow")).toHaveText("Allow DeepSeek");
-  const before = await (await core(window)).evaluate(async (bridge) => bridge.listDocuments());
-  expect(before.find((each) => each.name === "Research notes")?.tagging).toBe("off");
-  expect(before.find((each) => each.id === transcriptId)?.tagging).not.toBe("tagged");
-
-  await pointAndClick(window, consent.getByTestId("sort-consent-allow"));
-  await expect(consent).toHaveCount(0, { timeout: 15_000 });
-  // Its Tags wait in the Review until the User confirms them (#2339).
-  const waiting = async () =>
-    (await core(window)).evaluate(async (bridge) =>
-      (await bridge.getOrganizeReview()).items.map((item) => ({
-        documentId: item.documentId,
-        tags: item.tags.map((tag) => tag.name),
-      })),
-    );
-  await expect
-    .poll(async () => (await waiting()).flatMap((item) => item.tags), { timeout: 30_000 })
-    .toContain("Report");
-  const after = await (await core(window)).evaluate(async (bridge) => bridge.listDocuments());
-  const afterDoc = after.find((each) => each.name === "Research notes");
-  expect(afterDoc?.tagging).toBe("tagged");
-  expect(afterDoc?.tags).toEqual([]);
-  const transcript = after.find((each) => each.id === transcriptId);
-  expect(transcript?.tagging).not.toBe("tagged");
-  expect(transcript?.tags).toEqual([]);
-  expect((await waiting()).some((item) => item.documentId === transcriptId)).toBe(false);
-  await app.close();
 });

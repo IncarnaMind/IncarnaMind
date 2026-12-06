@@ -2,9 +2,10 @@ import { useMemo } from "react";
 import { useAiOutputsStore, useAiOutputsSubscription } from "./aiOutputsStore";
 import { type AllItem, allItemsOf } from "./allItems";
 import { useCanvases } from "./canvases";
-import { useMindNoteStates } from "./home";
 import { useMeetings } from "./meetings";
 import { useAppStore } from "./store";
+
+const NO_WRITERS: ReadonlyMap<string, string> = new Map();
 
 /** Every item the User has, as All lists them. */
 export function useAllItems(): readonly AllItem[] {
@@ -19,16 +20,17 @@ export function useAllItems(): readonly AllItem[] {
     () => new Map(assignments?.map((each) => [each.documentId, each.groupId])),
     [assignments],
   );
-  const readings = useMindNoteStates(minds);
-  const writers = useMemo(() => {
-    const found = new Map<string, string>();
-    for (const [mindId, reading] of readings) {
-      if (reading.writer) found.set(mindId, reading.writer);
-    }
-    return found;
-  }, [readings]);
   return useMemo(
-    () => allItemsOf({ documents, minds, canvases, aiOutputs, meetings, writers, documentFolders }),
-    [documents, minds, canvases, aiOutputs, meetings, writers, documentFolders],
+    () =>
+      allItemsOf({
+        documents,
+        minds,
+        canvases,
+        aiOutputs,
+        meetings,
+        writers: NO_WRITERS,
+        documentFolders,
+      }),
+    [documents, minds, canvases, aiOutputs, meetings, documentFolders],
   );
 }

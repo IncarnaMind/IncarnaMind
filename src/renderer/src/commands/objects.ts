@@ -573,11 +573,7 @@ export const tagCommands: readonly Command[] = [
     group: "open",
     appliesTo: ["tag"],
     reversible: true,
-    run(ctx) {
-      // Its Documents, in the Library: the Tag filter the Library and the sidebar share.
-      store().setTagFilter(idsOf(ctx, "tag").slice(0, 1));
-      store().openLibrary();
-    },
+    run: (ctx) => manageTag(ctx, "edit"),
   },
   {
     id: "tag.colour",

@@ -402,8 +402,9 @@ export function createLibrary(options: {
   pageImages(id: string, contentHash: string, signal: AbortSignal): Promise<DocumentPageImage[]>;
   /** The pause a rate limit puts on all Tagging (see ../tags/rateLimit). */
   rateLimit: Pick<RateLimitPause, "pausedUntil" | "pause" | "succeeded" | "refusal" | "refuse">;
-  /**
-   * Whether a Document belongs to the examples', which Organize leaves where
+  /** Whether background tagging is on in this build; off while Tags are frozen (#4169). */
+  backgroundTagging?(): boolean;
+  /** Whether a Document belongs to the examples', which Organize leaves where
    * they are: never filed into the User's Folders, never given Tags of its own
    * (#1942). Asked at each use, since the examples are made after the Library.
    */
@@ -494,8 +495,15 @@ export function createLibrary(options: {
    * without being turned on there. One whose consent they took back is never asked about: they
    * turn it on again in Settings.
    */
+  const bgTagging = () => options.backgroundTagging?.() === true;
   const asksFor = (saved: ReturnType<typeof savedSettings>): ExternalService[] => {
     if (saved.automatic === false) return [];
+    if (
+      !bgTagging() &&
+      (groups().length === 0 || !organizeModelOf({ ...saved, automatic: saved.automatic ?? false }))
+    ) {
+      return [];
+    }
     const since = sinceOf(saved);
     return sendsNow(saved).filter(
       (service) => since[service.id] === undefined && !options.consentTakenBack(service),
@@ -1196,10 +1204,13 @@ export function createLibrary(options: {
       const excerpt = organizeExcerpt(read);
       // The kinds and the User's own Tags it is about, never every Tag made so far (#2339),
       // judged on what is read of it: a scan's first pages while the rest is read.
-      const tagDefinitions = [
-        ...kindDefinitions(offeredKinds(db)),
-        ...(options.offeredTags([id], own, new Map([[id, excerpt.text]])).offered.get(id) ?? []),
-      ];
+      const tagDefinitions = bgTagging()
+        ? [
+            ...kindDefinitions(offeredKinds(db)),
+            ...(options.offeredTags([id], own, new Map([[id, excerpt.text]])).offered.get(id) ??
+              []),
+          ]
+        : [];
       const result = await classifier.organize(
         definitions,
         tagDefinitions,
@@ -1498,6 +1509,8 @@ export function createLibrary(options: {
   return {
     settings: getSettings,
     chosenSettings,
+    backgroundTagging: () => bgTagging() && getSettings().automatic,
+    taggingOn: (id: string) => bgTagging() && getSettings().automatic && !taggingStoppedFor(id),
     asksFor: () => asksFor(savedSettings()),
     /**
      * Organize uses this model, as if the User had chosen it, until the returned function is

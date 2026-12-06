@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { NoteConversationSummary } from "../../../core/api";
 import { conversationRows } from "../conversationRows";
 import { useT } from "../i18n";
@@ -14,6 +14,7 @@ import { useRequests } from "../requests";
 import { useAppStore } from "../store";
 import { isTreeDeleteKey, TREE_ROW } from "../treeKeys";
 import { useRename } from "../useRename";
+import { useWindowed } from "../useWindowed";
 import { InlineName } from "./InlineName";
 import { MoreLineIcon } from "./icons";
 import {
@@ -129,6 +130,8 @@ function ConversationRow({
   );
 }
 
+const ROW_HEIGHT = 28;
+
 /**
  * Conversations (#4169): each Note's conversation with the User's own AI, newest first by its last
  * request, named by its Note. Pressing one opens its Note with the conversation open; its ⋯
@@ -139,11 +142,16 @@ export function SidebarConversations() {
   const list = useNoteConversations((state) => state.list);
   const loaded = useNoteConversations((state) => state.loaded);
   const minds = useAppStore((state) => state.minds);
-  const scroller = useRef<HTMLDivElement>(null);
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
+  const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
     void refreshNoteConversations().catch(useAppStore.getState().reportError);
   }, []);
   const rows = conversationRows(list, minds, t("noteColumn.title"));
+  const count = rows.length;
+  const lines = useCallback(() => count, [count]);
+  const view = useWindowed(scroller, body, lines, ROW_HEIGHT, null);
+  const drawn = rows.slice(view.from, view.to);
   return (
     <section
       data-testid="sidebar-conversations"
@@ -152,18 +160,22 @@ export function SidebarConversations() {
     >
       <h2 className="mt-3.5 mb-1 px-2 text-small text-ink-meta">{t("sidebar.conversations")}</h2>
       <div
-        ref={scroller}
-        className="thin-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto pb-3"
+        ref={setScroller}
+        data-testid="sidebar-conversations-scroller"
+        className="thin-scrollbar relative flex min-h-0 flex-1 flex-col overflow-y-auto pb-3"
       >
-        {rows.map(({ conversation, mindId, name }) => (
-          <ConversationRow
-            key={conversation.id}
-            conversation={conversation}
-            mindId={mindId}
-            name={name}
-          />
-        ))}
-        {loaded && rows.length === 0 && (
+        <div ref={body} className="relative shrink-0" style={{ height: count * ROW_HEIGHT }}>
+          {drawn.map(({ conversation, mindId, name }, offset) => (
+            <div
+              key={conversation.id}
+              className="absolute inset-x-0"
+              style={{ top: (view.from + offset) * ROW_HEIGHT }}
+            >
+              <ConversationRow conversation={conversation} mindId={mindId} name={name} />
+            </div>
+          ))}
+        </div>
+        {loaded && count === 0 && (
           <p data-testid="sidebar-conversations-empty" className="px-2 text-small text-ink-meta">
             {t("sidebar.conversations.empty")}
           </p>

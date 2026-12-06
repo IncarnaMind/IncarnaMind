@@ -1,4 +1,4 @@
-import type { Document, LibraryGroup, LinkedFolder, Mind } from "../../core/api";
+import type { Canvas, Document, LibraryGroup, LinkedFolder, Mind } from "../../core/api";
 import { isStarterFolder } from "./allItems";
 
 /** A row of the sidebar's Folders: an own Folder, a Linked folder's Folder, or a Linked folder filed as none. */
@@ -15,6 +15,7 @@ export interface Sources {
   unbound: readonly { linked: Pick<LinkedFolder, "id" | "createdAt" | "path">; name: string }[];
   linkedFolders: readonly Pick<LinkedFolder, "folderId" | "path">[];
   minds: readonly Pick<Mind, "id" | "folderId" | "updatedAt">[];
+  canvases?: readonly Pick<Canvas, "id" | "folderId" | "updatedAt">[];
   documents: readonly Pick<Document, "id" | "linkedFolderId">[];
   assignments: readonly { documentId: string; groupId: string | null }[];
   opened: ReadonlyMap<string, string>;
@@ -32,6 +33,7 @@ export function sidebarFolders({
   unbound,
   linkedFolders,
   minds,
+  canvases = [],
   documents,
   assignments,
   opened,
@@ -48,14 +50,22 @@ export function sidebarFolders({
   for (const group of groups) bump(topOf(group.id), group.updatedAt);
   for (const mind of minds) {
     if (mind.folderId === null) continue;
-    holding.add(mind.folderId);
-    bump(topOf(mind.folderId), later(opened.get(`mind:${mind.id}`), mind.updatedAt));
+    const top = topOf(mind.folderId);
+    holding.add(top);
+    bump(top, later(opened.get(`mind:${mind.id}`), mind.updatedAt));
+  }
+  for (const canvas of canvases) {
+    if (canvas.folderId === null) continue;
+    const top = topOf(canvas.folderId);
+    holding.add(top);
+    bump(top, later(opened.get(`canvas:${canvas.id}`), canvas.updatedAt));
   }
   for (const { documentId, groupId } of assignments) {
     if (groupId === null) continue;
-    holding.add(groupId);
+    const top = topOf(groupId);
+    holding.add(top);
     const at = opened.get(`document:${documentId}`);
-    if (at) bump(topOf(groupId), at);
+    if (at) bump(top, at);
   }
   const unboundIds = new Set(unbound.map((each) => each.linked.id));
   for (const { linked } of unbound) bump(linked.id, linked.createdAt);

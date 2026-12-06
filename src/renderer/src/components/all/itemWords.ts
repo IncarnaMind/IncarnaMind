@@ -52,14 +52,14 @@ export function metaLine(item: AllItem, at: string, now: Date, language: Languag
     .join(" · ");
 }
 
-/** The Folder an item is in, a Linked folder's marked so; "Not in a Folder" when it is in none. */
+/** The Folder an item is in, a Linked folder's marked so; empty when it is in none. */
 export function folderWords(
   folderId: string | null,
   groups: readonly Pick<LibraryGroup, "id" | "name" | "boundFolderId">[],
   t: Say,
 ): string {
   const group = folderId === null ? undefined : groups.find((each) => each.id === folderId);
-  if (!group) return t("library.unsorted");
+  if (!group) return "";
   return group.boundFolderId ? t("all.linked", { folder: group.name }) : group.name;
 }
 
@@ -91,20 +91,18 @@ export function placeWords(
   return [head, ...names].join(" › ");
 }
 
-export type CheckWords = { tone: "checked" | "checking" | "look" | "none"; text: string };
+export type CheckWords = { tone: "checked" | "checking" | "look"; text: string };
 
 /**
- * An item's Check state from `core.checkStates` (#4169, #4170): "Checked", "3 need a look",
- * "Checking 2 of 5", or "Not checked". None for an unchecked Document the User added, or while
- * its state is still being read.
+ * An item's Check state from `core.checkStates` (#4169, #4170): "Checked", "2 to look at", or
+ * "Checking 3 of 12". None for an item never checked, or while its state is still being read.
  */
 export function checkWords(
-  item: AllItem,
+  _item: AllItem,
   state: CheckItemState | undefined,
   t: Say,
 ): CheckWords | null {
-  if (!state) return null;
-  if (item.added && state.kind === "not-checked") return null;
+  if (!state || state.kind === "not-checked") return null;
   if (state.kind === "checking") {
     return {
       tone: "checking",
@@ -114,15 +112,8 @@ export function checkWords(
           : t("all.check.checking.uncounted"),
     };
   }
-  if (state.kind === "checked") {
-    if (state.look > 0) {
-      return {
-        tone: "look",
-        text:
-          state.look === 1 ? t("all.check.look.one") : t("all.check.look", { count: state.look }),
-      };
-    }
-    return { tone: "checked", text: t("all.check.checked") };
+  if (state.look > 0) {
+    return { tone: "look", text: t("all.check.look", { count: state.look }) };
   }
-  return { tone: "none", text: t("all.check.notChecked") };
+  return { tone: "checked", text: t("all.check.checked") };
 }

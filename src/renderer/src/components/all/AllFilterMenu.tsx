@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ALL_SORTS, type AllKind, type AllSort } from "../../allItems";
+import { ALL_SORTS, type AllKind, type AllSort, NO_FOLDER_FILTER } from "../../allItems";
 import type { FilterFolder } from "../../allPlaces";
 import { useAllView } from "../../allView";
 import { useT } from "../../i18n";
@@ -65,9 +65,11 @@ function Choice({
  */
 export function AllFilterMenu({
   folders,
+  hasUnfiled,
   kinds,
 }: {
   folders: readonly FilterFolder[];
+  hasUnfiled: boolean;
   kinds: readonly AllKind[];
 }) {
   const t = useT();
@@ -115,7 +117,7 @@ export function AllFilterMenu({
                 {t(SORT_KEYS[sort])}
               </Choice>
             ))}
-            {folders.length > 0 && (
+            {(folders.length > 0 || hasUnfiled || view.folderIds.has(NO_FOLDER_FILTER)) && (
               <>
                 <div className={menuRuleClass} />
                 <p className={menuTitleClass}>{t("all.filterSort.folder")}</p>
@@ -132,6 +134,17 @@ export function AllFilterMenu({
                     {folder.boundFolderId ? t("all.linked", { folder: folder.name }) : folder.name}
                   </Choice>
                 ))}
+                {(hasUnfiled || view.folderIds.has(NO_FOLDER_FILTER)) && (
+                  <Choice
+                    role="menuitemcheckbox"
+                    testId="all-filter-folder"
+                    value={NO_FOLDER_FILTER}
+                    checked={view.folderIds.has(NO_FOLDER_FILTER)}
+                    onChoose={() => view.toggleFolder(NO_FOLDER_FILTER)}
+                  >
+                    {t("library.unsorted")}
+                  </Choice>
+                )}
               </>
             )}
             {kinds.length > 1 && (

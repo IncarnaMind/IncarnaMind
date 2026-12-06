@@ -8,13 +8,13 @@ import { ObjectMenu } from "../ObjectMenu";
 import { draggedRowClass } from "../sidebarRows";
 import type { ItemShown } from "./AllCard";
 import { AllCiteAs } from "./AllCiteAs";
-import { AllKindIcon, CheckChip, DocumentState, RecordingDot } from "./AllParts";
+import { AllKindMark, CheckChip, DocumentState, RecordingDot } from "./AllParts";
 import { renameLabel } from "./itemWords";
 import { useAllRow } from "./useAllRow";
 
 /** The list's columns, the header's and every row's alike. */
 export const LIST_COLUMNS =
-  "grid grid-cols-[20px_minmax(0,1fr)_minmax(0,160px)_minmax(0,136px)_96px_28px] items-center gap-2.5 @max-[640px]/all:grid-cols-[20px_minmax(0,1fr)_minmax(0,136px)_96px_28px]";
+  "grid grid-cols-[26px_minmax(0,1fr)_minmax(0,160px)_minmax(0,136px)_96px_28px] items-center gap-2.5 @max-[640px]/all:grid-cols-[26px_minmax(0,1fr)_minmax(0,136px)_96px_28px]";
 
 /** One item of the list: its kind and name, its Folder, its Check state, when it was opened, and ⋯. */
 export const AllRow = memo(function AllRow({
@@ -54,7 +54,7 @@ export const AllRow = memo(function AllRow({
               : "hover:bg-row-hover has-[:focus-visible]:bg-row-hover"
         } ${row.dragged ? draggedRowClass : ""}`}
       >
-        <AllKindIcon kind={item.kind} aria-hidden="true" className="shrink-0 text-ink-meta" />
+        <AllKindMark kind={item.kind} size="row" />
         {row.rename.renaming ? (
           <InlineName
             value={item.name}
@@ -82,10 +82,10 @@ export const AllRow = memo(function AllRow({
         <span
           data-testid="all-folder"
           dir="rtl"
-          title={folder}
+          title={folder || undefined}
           className="min-w-0 truncate text-left text-small text-ink-meta @max-[640px]/all:hidden"
         >
-          <bdi dir="ltr">{folder}</bdi>
+          {folder ? <bdi dir="ltr">{folder}</bdi> : null}
         </span>
         <span className="flex min-w-0 items-center gap-1.5">
           <CheckChip check={check} />
