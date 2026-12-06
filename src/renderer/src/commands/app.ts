@@ -9,7 +9,6 @@ import { blockAt } from "../editor/noteKeymap";
 import { openOrigin } from "../editor/originActions";
 import { openFigureSchedule, tieOutFigures } from "../figures";
 import { useFindSources } from "../findSources";
-import { useHistory } from "../history";
 import { translateNow } from "../i18n";
 import { canStartSkillDraft, startSkillFromMind } from "../makeSkill";
 import { checkFromAssistant, showCheckCard } from "../mindCheck";
@@ -307,20 +306,6 @@ const appCommands: readonly Command[] = [
         `article[data-mind-id="${mindId}"] [data-testid="references-style"]`,
       );
       useCitationStylePicker.getState().show(mindId, button);
-    },
-  },
-  {
-    id: "mind.history",
-    label: "history.command",
-    menuLabel: "history.menu",
-    keywords: ["history.keywords"],
-    group: "main",
-    // Opening it changes nothing; its Restore is taken back with Undo.
-    reversible: true,
-    when: (ctx) => onlyOne(ctx) && mindShown(ctx) !== null,
-    run: (ctx) => {
-      const mindId = mindShown(ctx);
-      if (mindId) useHistory.getState().open(mindId);
     },
   },
   {

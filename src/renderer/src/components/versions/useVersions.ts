@@ -5,6 +5,7 @@ import { core } from "../../core";
 import { languageNow } from "../../i18n";
 import { useAppStore } from "../../store";
 import { makeInTurn, useUndo } from "../../undo";
+import { forget as forgetDeckHandVersions } from "../../viewer/slides/handVersions";
 import { versionTitle } from "./versionLabels";
 
 export interface ViewingVersion {
@@ -127,7 +128,11 @@ export async function putBackItemVersion(
   numbered: boolean,
   onDone?: () => void,
 ): Promise<void> {
+  const afterPutBack = () => {
+    if (target.kind === "document") forgetDeckHandVersions(target.id);
+  };
   const result = await core.putBackVersion(target, version.id);
+  afterPutBack();
   const at = new Date();
   const lang = languageNow();
   const checkedLeftOut = result.checkedLeftOut ?? 0;
@@ -146,10 +151,12 @@ export async function putBackItemVersion(
     undo: async () => {
       const undone = await core.putBackVersion(target, beforeId);
       beforeId = undone.beforeVersionId;
+      afterPutBack();
     },
     redo: async () => {
       const redone = await core.putBackVersion(target, restoredId);
       beforeId = redone.beforeVersionId;
+      afterPutBack();
     },
   });
   onDone?.();
