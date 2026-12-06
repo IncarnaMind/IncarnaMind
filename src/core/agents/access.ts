@@ -330,7 +330,7 @@ import {
   safeSlice,
   sizesAdded,
 } from "./resultBound";
-import { acceptCoreProposals, reviseRequestFor, withReviseRequest } from "./reviseProposal";
+import * as revise from "./reviseProposal";
 import {
   addCoveredRange,
   buildSheetFramingPlan,
@@ -9468,7 +9468,7 @@ export function createAgentAccess(
    */
   const namingOf = (own: boolean, mindId?: string): NamedOptions => ({
     title: true,
-    ownPending: withReviseRequest(ownPending, reviseRequestFor(grant, mindId)),
+    ownPending: revise.withReviseRequest(ownPending, revise.reviseRequestFor(grant, mindId)),
     ...(own && {
       users: { wrote: t("agents.mind.usersWrote"), changed: t("agents.mind.usersChanged") },
     }),
@@ -13232,7 +13232,7 @@ export function createAgentAccess(
         let pairing = readmit();
         // A copy of a Note the agent wrote is the User's: its `own` check stays scoped to its own.
         let own = wrote(pairing, mind.id);
-        const reviseReq = reviseRequestFor(grant, mind.id);
+        const reviseReq = revise.reviseRequestFor(grant, mind.id);
         // Outside-app changes apply at once to any Note (AI-written or User-written, #3839);
         // a Note's input writing into another User Note or revising a waiting change keeps waiting for review.
         const immediate = !reviseReq && (own || grant === undefined);
@@ -13661,20 +13661,15 @@ export function createAgentAccess(
           const before = countedBy(blocks, requestOwn);
           const proposed = proposeNamed(blocks, note, placed, {
             request,
-            made: {
-              source: "outside-agent",
-              agent: pairing.name,
-              pairingId: pairing.id,
-              createdAt: deps.now(),
-              ...(!reviseReq &&
-                ((askedHere && front) || (own && madeFor !== null)) && {
-                  requested: "edit" as const,
-                  instruction: (front ?? madeFor)?.words,
-                }),
-              ...(mode === "held" && { held: true as const }),
-              ...(mode === "editor-stage" && { staging: true as const }),
-              ...(fromFixAsk && { fixAsk: true as const }),
-            },
+            made: revise.outsideAgentMade(
+              pairing,
+              deps.now(),
+              !reviseReq && ((askedHere && front) || (own && madeFor !== null))
+                ? (front ?? madeFor)?.words
+                : undefined,
+              mode,
+              fromFixAsk,
+            ),
             cited: (token) => tokens.get(token)?.cited ?? null,
             notFound: t("agents.answer.notFound"),
             visuals,
@@ -13682,7 +13677,7 @@ export function createAgentAccess(
             ...(mode === "core-accept" && { checkpoint: () => deps.checkpoint(mind.id) }),
             ...(mode === "editor-stage" && { allowEmptyTab: true }),
             ...((askedHere || reviseReq !== undefined) && {
-              own: withReviseRequest(requestOwn, reviseReq),
+              own: revise.withReviseRequest(requestOwn, reviseReq),
             }),
           });
           const kinds = changeKinds(blocks, mine);
@@ -13692,7 +13687,7 @@ export function createAgentAccess(
               : null;
           const resolved =
             mode === "core-accept"
-              ? acceptCoreProposals(blocks, mine, request, pairing.name, deps.now(), summary)
+              ? revise.acceptCoreProposals(blocks, mine, request, pairing.name, deps.now(), summary)
               : [];
           const aiUse =
             mode === "core-accept" && blocks.doc && resolved.length > 0

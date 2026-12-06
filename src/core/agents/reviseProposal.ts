@@ -50,6 +50,26 @@ export const withReviseRequest = (
   reviseReq: string | undefined,
 ): ReadonlySet<string> => (reviseReq ? new Set([...base, reviseReq]) : base);
 
+/** Builds the `made` metadata for an outside-agent proposal batch, keeping revisions un-auto-applied. */
+export function outsideAgentMade(
+  pairing: { id: string; name: string },
+  createdAt: string,
+  instruction: string | undefined,
+  mode: "standard" | "held" | "core-accept" | "editor-stage",
+  fromFixAsk: boolean,
+) {
+  return {
+    source: "outside-agent" as const,
+    agent: pairing.name,
+    pairingId: pairing.id,
+    createdAt,
+    ...(instruction !== undefined && { requested: "edit" as const, instruction }),
+    ...(mode === "held" && { held: true as const }),
+    ...(mode === "editor-stage" && { staging: true as const }),
+    ...(fromFixAsk && { fixAsk: true as const }),
+  };
+}
+
 /** Accepts proposals in core and records a persisted applied-change marker in `MIND_SETTINGS_FIELD`. */
 export function acceptCoreProposals(
   blocks: Y.XmlFragment,
