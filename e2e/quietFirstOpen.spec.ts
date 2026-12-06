@@ -44,7 +44,8 @@ test("a first open shows Home with no assistant and a slim sidebar, and the exam
   await expect(window.getByRole("tab")).toHaveCount(1);
   await expect(window.getByTestId("assistant")).toBeHidden();
 
-  await expect(sidebar.getByTestId("open-library")).toHaveCount(0);
+  await expect(sidebar.getByTestId("open-library")).toBeVisible();
+  await expect(sidebar.getByTestId("library-row-count")).toHaveText("0");
   await expect(sidebar.getByTestId("folders-section")).toHaveCount(0);
   await expect(sidebar.getByTestId("sidebar-tags")).toHaveCount(0);
   await expect(sidebar.getByTestId("not-in-a-folder-title")).toHaveText("Examples");
@@ -109,11 +110,12 @@ test("the first file of the User's own ends the quiet first open (#3791)", async
   await setWindowSize(app, window, 1440, 900);
   await expect(window.getByTestId("claim-mark")).toHaveCount(1, { timeout: 30_000 });
   const library = window.getByTestId("sidebar").getByTestId("open-library");
-  await expect(library).toHaveCount(0);
+  await expect(library).toBeVisible();
+  await expect(window.getByTestId("sidebar").getByTestId("library-row-count")).toHaveText("0");
   await window
     .getByTestId("add-documents-input")
     .setInputFiles([join(sources, "Harbour notes.md")]);
-  await expect(library).toBeVisible();
+  await expect(window.getByTestId("sidebar").getByTestId("library-row-count")).toHaveText("1");
   await app.close();
 });
 

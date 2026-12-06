@@ -13,16 +13,10 @@ import {
   newMind,
   removeDataFolder,
   setLanguage,
+  setSidebarShown,
   setWindowSize,
   textBoxOf,
 } from "./app";
-
-/*
- * The sidebar foot's one line (#1016): a closed tab takes the undo line's slot
- * and style, its name cut in the middle so "· Undo" and "· Reopen" stay whole,
- * and the newest line replaces the one before. Set INCARNAMIND_SCREENSHOTS to
- * a folder to keep screenshots of each step.
- */
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 
@@ -41,16 +35,14 @@ const LONG_NAME = "Quarterly review of harbour dues and the wider coastal levy p
 
 const WORDS = {
   en: {
-    renamed: { start: "Renamed to “", end: "”" },
-    closed: { start: "Closed “", end: "”" },
+    renamed: "Renamed to “",
     undo: "Undo",
-    reopen: "Reopen",
+    noGroup: "There’s no group 2.",
   },
   "zh-CN": {
-    renamed: { start: "已重命名为“", end: "”" },
-    closed: { start: "已关闭“", end: "”" },
+    renamed: "已重命名为“",
     undo: "撤销",
-    reopen: "重新打开",
+    noGroup: "还没有第 2 栏。",
   },
 } as const;
 
@@ -73,10 +65,10 @@ function linesOf(target: Locator): Promise<number> {
   });
 }
 
-async function expectWholeLine(window: Page, full: string, actionTestId: string): Promise<void> {
+async function expectWholeLine(window: Page, full: string): Promise<void> {
   const line = window.getByTestId("undo-line");
   const message = line.getByTestId("undo-message");
-  const action = line.getByTestId(actionTestId);
+  const action = line.getByTestId("undo-action");
   const said = (await message.textContent()) ?? "";
   expect(said).toContain("…");
   expect(said).not.toContain(full);
@@ -104,7 +96,7 @@ async function expectWholeLine(window: Page, full: string, actionTestId: string)
 }
 
 for (const language of ["en", "zh-CN"] as const) {
-  test(`${language}: a closed tab takes the undo line's one slot, Reopen whole, clear of the status row, at 1,440 and 1,100 px`, async () => {
+  test(`${language}: closing a tab leaves the sidebar foot alone at 1,440 and 1,100 px`, async () => {
     test.setTimeout(180_000);
     const { app, window } = await launchApp(dataDir);
     try {
@@ -134,25 +126,17 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(field).toBeVisible();
         await field.fill(LONG_NAME);
         await field.press("Enter");
-        await expect(message).toContainText(words.renamed.start);
+        await expect(message).toContainText(words.renamed);
         await expect(line.getByTestId("undo-action")).toHaveText(words.undo);
+        const renameMessage = await message.textContent();
         await motionSettled(window);
-        await expectWholeLine(window, LONG_NAME, "undo-action");
+        await expectWholeLine(window, LONG_NAME);
 
         await window.locator('[role="tab"][aria-selected="true"]').getByTestId("tab-close").click();
         open -= 1;
         await expect(tabs).toHaveCount(open);
-        await expect(message).toContainText(words.closed.start);
-        await expect(message).toContainText(words.closed.end);
-        await expect(line.getByTestId("tab-notice-reopen")).toHaveText(words.reopen);
-        await expect(window.getByTestId("undo-message")).toHaveCount(1);
-        await motionSettled(window);
-        await expectWholeLine(window, LONG_NAME, "tab-notice-reopen");
-        if (SCREENSHOTS) {
-          await window
-            .getByTestId("sidebar")
-            .screenshot({ path: join(SCREENSHOTS, `foot-closed-${language}-${width}.png`) });
-        }
+        await expect(message).toHaveText(renameMessage ?? "");
+        await expect(line.getByTestId("undo-action")).toHaveText(words.undo);
 
         const [lineBox, statusBox, footerBox] = await Promise.all([
           boxOf(line),
@@ -163,15 +147,8 @@ for (const language of ["en", "zh-CN"] as const) {
         expect(overlaps(lineBox, footerBox)).toBe(false);
         expect(lineBox.y + lineBox.height).toBeLessThanOrEqual(statusBox.y + 0.5);
 
-        await line.getByTestId("tab-notice-reopen").click();
-        open += 1;
-        await expect(tabs).toHaveCount(open);
-        await expect(frontMindName(window)).toHaveText(LONG_NAME);
-        await expect(line.getByTestId("undo-message")).toHaveCount(0);
-
-        await window.locator('[role="tab"][aria-selected="true"]').getByTestId("tab-close").click();
-        open -= 1;
-        await expect(line.getByTestId("tab-notice-reopen")).toBeVisible();
+        await window.keyboard.press("Escape");
+        await expect(line).toBeEmpty();
         await window.keyboard.press("ControlOrMeta+Shift+t");
         open += 1;
         await expect(tabs).toHaveCount(open);
@@ -179,15 +156,41 @@ for (const language of ["en", "zh-CN"] as const) {
 
         await window.locator('[role="tab"][aria-selected="true"]').getByTestId("tab-close").click();
         open -= 1;
-        await expect(line.getByTestId("tab-notice-reopen")).toBeVisible();
-        await window.keyboard.press("Escape");
-        await expect(line.getByTestId("undo-message")).toHaveCount(0);
         await expect(tabs).toHaveCount(open);
-
+        await expect(line).toBeEmpty();
+        if (SCREENSHOTS) {
+          await motionSettled(window);
+          await window
+            .getByTestId("sidebar")
+            .screenshot({ path: join(SCREENSHOTS, `foot-closed-${language}-${width}.png`) });
+        }
         await window.keyboard.press("ControlOrMeta+Shift+t");
         open += 1;
         await expect(tabs).toHaveCount(open);
       }
+    } finally {
+      await app.close();
+    }
+  });
+
+  test(`${language}: a tab notice keeps its 10-second expiry between the sidebar and the pill`, async () => {
+    const { app, window } = await launchApp(dataDir);
+    try {
+      await dismissChatSetup(window);
+      await setLanguage(window, language);
+      await window.clock.install();
+      await window.keyboard.press("ControlOrMeta+2");
+      const foot = window.getByTestId("undo-line");
+      const pill = window.getByTestId("undo-pill");
+      await expect(foot).toContainText(WORDS[language].noGroup);
+      await window.clock.fastForward(6000);
+      await setSidebarShown(window, false);
+      await expect(pill).toContainText(WORDS[language].noGroup);
+      await window.clock.fastForward(2000);
+      await setSidebarShown(window, true);
+      await expect(foot).toContainText(WORDS[language].noGroup);
+      await window.clock.fastForward(2500);
+      await expect(foot).toBeEmpty({ timeout: 1000 });
     } finally {
       await app.close();
     }

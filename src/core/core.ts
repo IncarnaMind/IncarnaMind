@@ -12,7 +12,7 @@ import { isCitationStyleId, withRecentStyle } from "../shared/citationStyles";
 import { citedLocation, parseQuotedWords, quoteNotAtItsPlace } from "../shared/citations";
 import type { DrawnPage } from "../shared/citedPage";
 import { foundElsewhere } from "../shared/claimChecks";
-import { displayName } from "../shared/documentNames";
+import { displayName, fileNameOf } from "../shared/documentNames";
 import {
   chosenExportMarks,
   exportMarksOf,
@@ -41,6 +41,7 @@ import {
 } from "../shared/meetingHelp";
 import { meetingSummaryModelRoute } from "../shared/meetingSummary";
 import { bibliographyShown } from "../shared/mindBibliography";
+import { mindCheckOf } from "../shared/mindCheck";
 import {
   chosenCitationStyle,
   citationStyleIn,
@@ -61,11 +62,12 @@ import {
 import { missingNumberWords } from "../shared/missingNumbers";
 import { sameName } from "../shared/names";
 import { mindName, numberedName } from "../shared/naming";
-import { noteWriterOf, recordNoteWriter } from "../shared/noteWriter";
+import { noteWriterOf } from "../shared/noteWriter";
 import { paperFor } from "../shared/printDocument";
 import {
   cleanStagedProposals,
   decisionsOn,
+  pendingProposals,
   proposalRequestOf,
   resolveProposals,
   restoreRevised,
@@ -76,12 +78,14 @@ import { RESEARCH_TASK } from "../shared/research";
 import { folderScope, hasSearchScope, NO_SCOPE, type ScopeKind } from "../shared/searchScope";
 import { SPEAKER_ME, SPEAKER_THEM } from "../shared/speakers";
 import { cueTarget } from "../shared/units";
+import { isOlderOffice, newerFormatOf } from "../shared/unreadFiles";
 import { readVerification, verificationOf, writeVerification } from "../shared/verification";
 import { wordFileOf } from "../shared/wordFiles";
 import { wordFontsOf, wordLookOf } from "../shared/wordLook";
 import { logActivity, silentLogger } from "./activityLog";
 import type { CoreAdapters } from "./adapters";
 import { createAgentFiles, type StoredHandedFile } from "./agentFiles";
+import { checkNoteOfVersion } from "./agentFiles/earlierCheckNotes";
 import { createHandOver, type HandedMarks, handedCopyAt } from "./agentFiles/handOver";
 import { dropTakenBackCopies } from "./agentFiles/kept";
 import {
@@ -95,7 +99,7 @@ import {
 import { createAgentAsk, type HandedFileAsked } from "./agents/ask";
 import { replyTargetId, replyTurnIdOf } from "./agents/askedChecks";
 import { createFileCiting } from "./agents/citedFiles";
-import { NOTE_CONVERSATION_CLIENTS } from "./agents/clients";
+import { isNoteConversationClient, NOTE_CONVERSATION_CLIENTS } from "./agents/clients";
 import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
 import { createNoteCheckShares } from "./agents/noteCheckShares";
@@ -109,22 +113,33 @@ import {
 } from "./agents/ownAiConversations";
 import { createOwnChanges } from "./agents/ownChanges";
 import { createOwnAiChecks } from "./agents/ownRun";
+import { isEmptyNoteForFirstWrite } from "./agents/proposals";
 import { createAgentSetup } from "./agents/setup";
 import { createSkillFiles, NO_SKILL_FILES } from "./agents/skillFiles";
 import { createAgentSorting } from "./agents/sorting";
 import { withTabFences } from "./agents/tabs";
 import { textTitleOf, wordItemOf } from "./agents/wordFiles";
 import type { AgentReach } from "./agents/workings";
+import { createAiOutputs } from "./aiOutputs";
 import { createAiUse } from "./aiUse";
 import { createAiUseStatement } from "./aiUseStatement";
 import { createAnnotations } from "./annotations";
 import { createAiSdkAnswerEngine, createAnswers } from "./answers";
 import { createAskedChanges } from "./answers/applyAsked";
 import { createChecks } from "./answers/checks";
+import { createCheckItems } from "./answers/checks/checkItems";
 import { createDecisionChoice } from "./answers/checks/decisionChoice";
+import {
+  checkedVersionOf,
+  createFileChecks,
+  fileCheckIdOf,
+  withFileChecks,
+} from "./answers/checks/fileChecks";
+import { createFileCheckTargets, exportCheckCommentsOf } from "./answers/checks/fileCheckTargets";
+import { createFileShapes } from "./answers/checks/fileShapes";
 import { createReplyContent } from "./answers/checks/replyContent";
 import { CLAIM_TIME_LIMIT_MS } from "./answers/checks/runCheck";
-import { checkedSentences, keepsAView } from "./answers/checks/sentences";
+import { checkedSentences, everySentence, keepsAView } from "./answers/checks/sentences";
 import { judgedNow, readingOf } from "./answers/checks/standing";
 import { AFTER_NEW_VERSION_MS } from "./answers/checks/watch";
 import {
@@ -155,6 +170,8 @@ import type { LiveTranscript } from "./answers/liveTranscript";
 import {
   type AddDocumentsResult,
   type AddedToNote,
+  AGENT_CLIENT_IDS,
+  type AgentClientId,
   type AgentOpened,
   type AgentPairing,
   type AnnotationColour,
@@ -238,6 +255,16 @@ import { createCanvases } from "./canvases";
 import { describeModel } from "./chatModelNames";
 import { createCheckpoints } from "./checkpoints";
 import { createCheckRecord } from "./checkRecord";
+import {
+  candidatesOfPart,
+  canShowPassage,
+  createWallGate,
+  evaluateSentenceMarkWall,
+  markReadSet,
+  NO_READING_REASONS,
+  soleCandidates,
+  withheldDocumentLabel,
+} from "./checkRecord/wallGate";
 import { createCitationStyles } from "./citationStyles";
 import { type CitedPages, type CitedPlace, createCitedPages } from "./citedPages";
 import { COMPARISON_TASK, createComparisons } from "./comparisons";
@@ -270,11 +297,11 @@ import {
   parseListOptions,
 } from "./documents";
 import { createEvidence, parseCheckedDocument, passageResult } from "./documents/evidence";
-import { pdfIsLocked, pdfOpensWith, pdfTablePages } from "./documents/extract";
+import { pdfIsLocked, pdfOpensWith } from "./documents/extract";
 import { hashBytes, isGone, kindOf, statIdentity } from "./documents/files";
 import { openWordPackage } from "./documents/formats/docxPackage";
 import { readPageSetup } from "./documents/formats/docxPages";
-import { extractPptx } from "./documents/formats/pptx";
+import { contentKindOf } from "./documents/formats/sniff";
 import { readVtt } from "./documents/formats/vtt";
 import { openPackage } from "./documents/formats/zip";
 import { createOwnFiles } from "./documents/ownFiles";
@@ -322,8 +349,10 @@ import { createExamples } from "./examples";
 import { createLocalExecutor } from "./execution";
 import { createExports, ExportChangedError, type ExportsDependencies } from "./exports";
 import { createAgentWordFiles, type NoteReader } from "./exports/agentWordFiles";
+import { withholdWalledTextFigures } from "./exports/citations";
 import { createComparisonExport } from "./exports/comparisonExport";
 import { figureScheduleBook } from "./exports/figureScheduleBook";
+import { gatedFigureText, withheldFootnoteText } from "./exports/figures";
 import { exportLabels } from "./exports/labels";
 import { createExportLedger, ownFileOf } from "./exports/ledger";
 import { isPictureFile, renderMarkdown } from "./exports/markdown";
@@ -336,7 +365,7 @@ import { createFirstRun } from "./firstRun";
 import { turnOnAtFirstStart } from "./firstStart";
 import { createFolders, folderIdFor } from "./folders";
 import { LANGUAGE_NAMES, LANGUAGES, systemRegion } from "./language";
-import { createLayouts } from "./layout";
+import { createLayouts, parseLayoutChange } from "./layout";
 import { CLASSIFICATION_FLOW_SENDS, createLibrary, SCAN_IMAGES_FLOW_SENDS } from "./library";
 import { automaticGroupClassifier } from "./library/automatic";
 import { createBatches } from "./library/batches";
@@ -532,14 +561,9 @@ import { createCommandSteps } from "./tools/commands/steps";
 import { createWebSearch, WEB_SEARCH_SENDS } from "./tools/web";
 import { createPublicFetch } from "./tools/web/fetcher";
 import { createCloudTranscription } from "./transcription/cloud/routes";
-import {
-  createTranscriptionModel,
-  KEEPS_UP,
-  QWEN3_ASR_0_6B,
-  TRANSCRIPTION_SPEED,
-} from "./transcription/model";
-import { inScript } from "./transcription/script";
+import { createTranscriptionModel, KEEPS_UP, QWEN3_ASR_0_6B } from "./transcription/model";
 import { createSpeakerModel } from "./transcription/speakerModel";
+import { transcriptionSpeeds } from "./transcription/speeds";
 import { inToldSpelling, wordsInToldSpelling } from "./transcription/spelling";
 import { createUnsavedChanges, unsavedReason } from "./unsavedChanges";
 import { createUsageData } from "./usageData";
@@ -935,6 +959,16 @@ export function createCore(adapters: CoreAdapters): Core {
       if (!result.ok) activity.testFailed(what, result.error.kind);
       return result;
     };
+  let fileHasUncheckedText: (mindId: string) => boolean = () => true;
+  const aiOutputs = createAiOutputs({
+    db,
+    now,
+    newId: () => crypto.randomUUID(),
+    changed: () => {
+      if (!lifetime.signal.aborted) events.emit("aiOutputs.changed", null);
+    },
+    hasUncheckedText: (mindId) => fileHasUncheckedText(mindId),
+  });
   const minds = createMinds(db, now);
   // Pages outside agents publish (#3406), kept with their versions; the host draws them.
   const canvases = createCanvases({
@@ -942,7 +976,10 @@ export function createCore(adapters: CoreAdapters): Core {
     ...(adapters.canvasFiles && { files: adapters.canvasFiles }),
     now,
     newId: () => crypto.randomUUID(),
-    changed: (list) => events.emit("canvases.changed", list),
+    changed: (list) => {
+      events.emit("canvases.changed", list);
+      aiOutputs.notify();
+    },
     markerWords: (cited) => {
       const t: Translate = (key, params) => translate(settings.get().language, key, params);
       const live = new Map(documents.names().map((document) => [document.id, document]));
@@ -993,7 +1030,9 @@ export function createCore(adapters: CoreAdapters): Core {
       return canvases.get(linked.id) ? { kind: "canvas", canvasId: linked.id } : null;
     }
     const mindId = linked?.kind === "file" ? newestHandedNote(linked.id) : linked?.id;
-    return mindId && mindExists(mindId) ? { kind: "mind", mindId } : null;
+    return mindId && (mindExists(mindId) || checkTargets.exists(mindId))
+      ? { kind: "mind", mindId }
+      : null;
   };
   /** A Mind's name while the User can read it now; null once it is deleted or newer than this version. */
   const readableMindName = (mindId: string): string | null => {
@@ -1036,6 +1075,7 @@ export function createCore(adapters: CoreAdapters): Core {
   const mindsChanged = () => {
     agentsMindsChanged();
     events.emit("minds.changed", listedMinds());
+    aiOutputs.notify();
   };
   function renameJoinedTranscripts(mind: Mind): void {
     const transcripts = documents.rows().filter((each) => each.meetingMindId === mind.id);
@@ -1066,6 +1106,24 @@ export function createCore(adapters: CoreAdapters): Core {
     changed: (state) => events.emit("minds.unsaved", state),
   });
   let retainCheckEvidence: ((mindId: string) => void) | null = null;
+  const fileChecks = createFileChecks({
+    db,
+    now,
+    newId: () => crypto.randomUUID(),
+    changed: (check) =>
+      events.emit("checkDoc.changed", { targetId: check.targetId, of: checkedVersionOf(check) }),
+  });
+  const checkTargets = createFileCheckTargets({
+    fileChecks,
+    document: (documentId) => documents.getMany([documentId])[0] ?? null,
+    filePath: (documentId) => documents.filePath(documentId),
+    noteWordPackage: (mindId) => wordImports.packageOf(mindId),
+    folderOf: (documentId) => library.folderOfDocument(documentId),
+    peekNote: (mindId, look) => content.peek(mindId, look),
+    peekReply: (targetId, look) => replyContent.read(targetId, look),
+    noteTitle: (mindId) => mindName(minds.get(mindId)),
+    canvas: (canvasId) => canvases.get(canvasId),
+  });
   const content = createMindContent(
     db,
     now,
@@ -1164,7 +1222,9 @@ export function createCore(adapters: CoreAdapters): Core {
     db,
     now,
     content,
-    requireMind: (mindId) => void minds.get(mindId),
+    requireMind: (mindId) => {
+      if (fileCheckIdOf(mindId) === null) minds.get(mindId);
+    },
     changed: (status) => events.emit("aiUse.changed", status),
     reportError: (error) => console.error(error),
   });
@@ -1196,6 +1256,7 @@ export function createCore(adapters: CoreAdapters): Core {
     !capture ? "none" : capture.systemAudio ? "both" : "microphone",
     () => adapters.systemUserName?.() || accountName(),
     adapters.sandboxProblem ?? null,
+    adapters.transcriber !== undefined,
   );
   try {
     if (ensureWorkspace(db, now).made) {
@@ -2083,8 +2144,12 @@ export function createCore(adapters: CoreAdapters): Core {
   };
   // The fingerprints of the files IncarnaMind writes (#80).
   const ownFiles = createOwnFiles(db, now);
-  const folderOfNote = (mindId: string | null): string | null =>
-    mindId !== null && mindExists(mindId) ? minds.get(mindId).folderId : null;
+  const folderOfNote = (mindId: string | null): string | null => {
+    if (mindId === null) return null;
+    // A file's check reads from the file's own Folder (#4170).
+    if (fileCheckIdOf(mindId) !== null) return checkTargets.folderOf(mindId);
+    return mindExists(mindId) ? minds.get(mindId).folderId : null;
+  };
   /** The Folder of a Question's place, as the web tools take it; null once the place is deleted. */
   const folderOfPlace = (place: AnswerPlace): string | null => {
     try {
@@ -2127,7 +2192,7 @@ export function createCore(adapters: CoreAdapters): Core {
       return [...new Set([...own, ...(examples.documentsOf(mindId) ?? [])])];
     }
     if (own.length === 0) return null;
-    if (mindId === null || exampleNote) return own;
+    if (mindId === null || exampleNote || fileCheckIdOf(mindId) !== null) return own;
     // A Note the User wrote against an example is their own work, so what it cites stays in its
     // reach, for its checks, Answers and assistant alike (#3083).
     const cited: CitedUnits[] = [];
@@ -2156,6 +2221,7 @@ export function createCore(adapters: CoreAdapters): Core {
     walledDocuments,
     deletedWall,
     walledFolderName,
+    hasWallOutside,
     turnWall,
     walledFolder,
     mayRecheckIn,
@@ -2441,7 +2507,11 @@ export function createCore(adapters: CoreAdapters): Core {
         await outputs.remove(file.path, fingerprintOf(exported.data)).catch(() => undefined);
         throw error;
       }
-      await rememberExportChoices(exported, oneOff);
+      await rememberExportChoices(
+        exported,
+        oneOff,
+        format === "docx" ? written.markAiText === true : null,
+      );
       recordExport(written);
       return { file, marking: settled };
     },
@@ -3393,21 +3463,58 @@ export function createCore(adapters: CoreAdapters): Core {
       documents.pageTexts(documentId, contentHash, from, to),
   };
 
+  const wallFigureWritingFor = (mindId: string) => {
+    if (!hasWallOutside(mindId)) return null;
+    const { language } = settings.get();
+    const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+      translate(language, key, params);
+    return {
+      gate: createWallGate({
+        documents: documents.names(),
+        keptInside: (documentId) =>
+          mayRecheckIn(mindId, documentId) ? null : (walledFolderName(documentId) ?? ""),
+        hasWall: true,
+      }),
+      withheldLabel: (folder: string) => withheldDocumentLabel(folder, t),
+      partsSeparator: t("export.parts.separator"),
+    };
+  };
+  const gatedAutoTitle = (mind: Mind): string => {
+    if (mind.title !== "" || mind.autoTitle === "") return mind.autoTitle;
+    const wallWriting = wallFigureWritingFor(mind.id);
+    if (!wallWriting) return mind.autoTitle;
+    return content.peek(mind.id, (fragment) =>
+      firstLineOf(fragment, {
+        figureText: (element) => gatedFigureText(element, wallWriting),
+      }),
+    );
+  };
+
   function readFigureSchedule(mindId: string) {
     const mind = minds.get(mindId);
     const scope = content.readSettings(mind.id, mindScopeIn);
+    const language = settings.get().language;
+    const wallWriting = wallFigureWritingFor(mind.id);
     return content.read(mind.id, (blocks) => {
+      const resolvedTitle =
+        wallWriting && mind.title === ""
+          ? mind.autoTitle !== ""
+            ? firstLineOf(blocks, {
+                figureText: (element) => gatedFigureText(element, wallWriting),
+              })
+            : ""
+          : mindName(mind);
       return figureSchedule({
         mindId: mind.id,
-        name: mindName(mind) || translate(settings.get().language, "mind.untitled"),
-        title: mindName(mind),
+        name: resolvedTitle || translate(language, "mind.untitled"),
+        title: resolvedTitle,
         basis: fingerprintOfBlocks(blocks),
         blocks,
         versions: versionsFor(mind.id),
         folderId: mind.folderId,
         scope,
         personId: settings.get().user.personId,
-        language: settings.get().language,
+        language,
         keptInside: (documentId) =>
           mayRecheckIn(mind.id, documentId) ? null : (walledFolderName(documentId) ?? documentId),
         documents: scheduleDocuments,
@@ -3528,82 +3635,24 @@ export function createCore(adapters: CoreAdapters): Core {
           ]),
       ),
     content,
+    fileTarget: { content: fileChecks.content },
     requireMind: (mindId) => {
-      writableMind(mindId);
+      if (fileCheckIdOf(mindId) === null) writableMind(mindId);
+      else if (!checkTargets.exists(mindId))
+        throw new NotFoundError({ key: "error.check.notFound" });
     },
-    requireFolder: (folderId) => void library.folder(folderId),
-    async addFile(path, folderId) {
-      const fresh = new Set<string>();
-      const added = await addDocuments(
-        [path],
-        folderId === null ? {} : { groupId: folderId },
-        (documentId) => fresh.add(documentId),
-      );
-      const [document] = added.documents;
-      // Someone else's file, checked: not proof of its own claims. One the Library already had keeps the User's choice.
-      return document && fresh.has(document.id)
-        ? documents.setNotCited(document.id, true)
-        : (document ?? null);
-    },
-    filePath: (documentId) => documents.filePath(documentId),
+    createCheck: (documentId, contentHash) => fileChecks.create(documentId, contentHash).targetId,
     document: (documentId) => documents.get(documentId),
     onStatus: (listener) => events.on("document.status", listener),
     readText: (documentId) => documents.readText(documentId),
     readUnits: (documentId) => documents.readUnits(documentId),
     readScanned: (documentId) => documents.readScannedText(documentId),
-    async readTables(documentId) {
-      if (documents.get(documentId).kind !== "pdf") return new Map();
-      try {
-        const bytes = await readFile(await documents.filePath(documentId));
-        return await pdfTablePages(bytes, await pdfPasswords.of(documentId));
-      } catch (error) {
-        // Its text, as read for the Library, still makes the Mind: only the tables' layout is lost.
-        (adapters.log ?? silentLogger).warn("verify.tables_unread", {
-          documentId,
-          message: error instanceof Error ? error.message : String(error),
-        });
-        return new Map();
-      }
-    },
-    async readSlides(documentId) {
-      if (documents.get(documentId).kind !== "pptx") return null;
-      try {
-        const bytes = await readFile(await documents.filePath(documentId));
-        return (await extractPptx(bytes)).slides;
-      } catch (error) {
-        // Its text, as read for the Library, still makes the Mind: only the slides' shape is lost.
-        (adapters.log ?? silentLogger).warn("verify.slides_unread", {
-          documentId,
-          message: error instanceof Error ? error.message : String(error),
-        });
-        return null;
-      }
-    },
-    // Named so it doesn't share its Document's name in ⌘K and the sidebar.
-    createMind: (title, folderId) =>
-      makeMind({
-        title: translate(settings.get().language, "verify.mindTitle", { name: title }),
-        kind: DEFAULT_MIND_KIND,
-        folderId,
-      }),
-    wordRefusal: async (path) => (await wordImports.check(path)).refusal,
-    async importWord({ path, folderId, documentId, name }) {
-      const imported = await wordImports.import(
-        { path, origin: "someone-else", folderId },
-        {
-          documentId,
-          title: translate(settings.get().language, "verify.mindTitle", { name }),
-        },
-      );
-      return imported.ok ? { ok: true, mind: imported.mind } : imported;
-    },
-    wordWritten: (mindId) => wordImports.written(mindId),
-    async discardWordMind(mindId) {
-      if (wordImports.isClosed() || minds.locate(mindId)?.deletedAt !== null) return;
-      removeMind(mindId);
-      recentlyDeleted.deletePermanently([{ kind: "mind", id: mindId }]);
-      await wordImports.dropPurged();
-    },
+    ...createFileShapes({
+      document: (documentId) => documents.get(documentId),
+      filePath: (documentId) => documents.filePath(documentId),
+      pdfPassword: (documentId) => pdfPasswords.of(documentId),
+      log: adapters.log ?? silentLogger,
+    }),
     watch: {
       minds: () => minds.list().map((mind) => ({ id: mind.id, folderId: mind.folderId })),
       documentVersions,
@@ -3617,21 +3666,15 @@ export function createCore(adapters: CoreAdapters): Core {
     ...(adapters.contradictionWatch?.sortTimeLimit && {
       sortTimeLimit: adapters.contradictionWatch.sortTimeLimit,
     }),
-    mindFolder: (mindId) => minds.get(mindId).folderId,
-    mindTitle: (mindId) => mindName(minds.get(mindId)),
+    mindFolder: (mindId) =>
+      fileCheckIdOf(mindId) === null ? minds.get(mindId).folderId : folderOfNote(mindId),
+    mindTitle: checkTargets.title,
     walledFolder,
     walledDocument,
     walledFolderName,
     searchedScope,
-    originalOf: (mindId) => {
-      const original = wordImports.originalOf(mindId);
-      const duplicated = minds.duplicatedFrom(mindId);
-      if (duplicated === null) return original;
-      return {
-        ...original,
-        ownNoteMindIds: [duplicated, ...(original?.ownNoteMindIds ?? [])],
-      };
-    },
+    originalOf: (mindId) =>
+      checkTargets.originalOf(mindId, wordImports.originalOf(mindId), minds.duplicatedFrom(mindId)),
     defaultModel: () => settings.get().user.chatModel,
     modelInUse: (own) => chat.modelInUse(own),
     recordAiUse: (inputs) => recordAllAiUse(inputs),
@@ -3877,15 +3920,19 @@ export function createCore(adapters: CoreAdapters): Core {
     ...(adapters.pictures && { pictures: adapters.pictures }),
     wordPackage: (mindId) => notes.wordPackage?.(mindId) ?? wordImports.packageOf(mindId),
     author: () => settings.get().author,
+    keptInside: (mindId, documentId) =>
+      mayRecheckIn(mindId, documentId) ? null : (walledFolderName(documentId) ?? ""),
+    hasWall: (mindId) => hasWallOutside(mindId),
     log: adapters.log ?? silentLogger,
     now,
   });
-  const exportDependencies = exportDependenciesOf(storedNotes);
+  const exportDependencies = exportDependenciesOf(checkTargets.exportNotes(storedNotes));
   const mindExports = createExports(exportDependencies);
   const comparisonExport = createComparisonExport(exportDependencies);
   const checkRecord = createCheckRecord({
-    mind: (mindId) => minds.get(mindId),
-    read: (mindId, look) => content.peek(mindId, look),
+    mind: (mindId) =>
+      (typeof mindId === "string" && checkTargets.mind(mindId)) || minds.get(mindId),
+    read: (mindId, look) => checkTargets.peek(mindId, look),
     providers: () => chat.list(),
     documents: () => documents.list(),
     libraryVersion: userLibraryVersion,
@@ -3906,10 +3953,11 @@ export function createCore(adapters: CoreAdapters): Core {
     printer: adapters.printer ?? null,
     paper: systemPaper,
     now,
-    figures: (mindId) => readFigureSchedule(mindId).rows,
+    figures: (mindId) => (fileCheckIdOf(mindId) === null ? readFigureSchedule(mindId).rows : []),
     personId: () => settings.get().user.personId,
     keptInside: (mindId, documentId) =>
       mayRecheckIn(mindId, documentId) ? null : (walledFolderName(documentId) ?? ""),
+    hasWall: (mindId) => hasWallOutside(mindId),
   });
   const verificationOfNote = (mindId: string) =>
     content.read(mindId, (blocks) => (blocks.doc ? verificationOf(blocks.doc) : null));
@@ -3952,13 +4000,14 @@ export function createCore(adapters: CoreAdapters): Core {
    * it was.
    */
   async function rememberExportChoices(
-    exported: Pick<MindExportPreview, "markAiText" | "citationPlace">,
+    exported: Pick<MindExportPreview, "citationPlace">,
     named: MarkAiTextChoice | null,
+    chosenMarkAiText: boolean | null,
   ): Promise<void> {
     const preferences = settings.get().user.exportOptions;
     const markAiText =
-      named === null && exported.markAiText !== null && preferences.docx.markAiText === null
-        ? exported.markAiText
+      named === null && chosenMarkAiText !== null && preferences.docx.markAiText === null
+        ? chosenMarkAiText
           ? "mark"
           : "leave"
         : null;
@@ -4030,31 +4079,60 @@ export function createCore(adapters: CoreAdapters): Core {
     mindId: string,
     footnote: (attributes: Record<string, unknown>) => Footnote,
   ): string => {
-    const mind = minds.get(mindId);
+    const mind = checkTargets.mind(mindId) ?? minds.get(mindId);
     const { language } = settings.get();
+    const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+      translate(language, key, params);
+    const wallWriting = hasWallOutside(mind.id)
+      ? {
+          gate: createWallGate({
+            documents: documents.names(),
+            keptInside: (documentId) =>
+              mayRecheckIn(mind.id, documentId) ? null : (walledFolderName(documentId) ?? ""),
+            hasWall: true,
+          }),
+          withheldLabel: (folder: string) => withheldDocumentLabel(folder, t),
+          partsSeparator: t("export.parts.separator"),
+        }
+      : null;
     // Someone's changes from a Word file read as changes, as the assistant reads them (#734).
-    const { blocks, titled } = content.peek(mind.id, (fragment) => {
+    const { blocks, title } = checkTargets.peek(mind.id, (fragment) => {
       // A Note's first tab starts at its first Block (#3414): the heading after it opens it.
       const [start, next] = fragment.toArray();
       const first =
         start instanceof Y.XmlElement && start.nodeName === NOTE_TAB_NODE ? next : start;
+      const isTitled = first instanceof Y.XmlElement && first.nodeName === "heading";
+      const resolvedTitle = isTitled
+        ? ""
+        : mind.title ||
+          (wallWriting
+            ? mind.autoTitle !== ""
+              ? firstLineOf(fragment, {
+                  figureText: (element) => gatedFigureText(element, wallWriting),
+                })
+              : ""
+            : mind.autoTitle);
       return {
         blocks: readBlocks(fragment, {
           includeQuestions: true,
           footnote,
+          ...(wallWriting && {
+            withheldFootnote: (element) => withheldFootnoteText(element, wallWriting),
+          }),
           trimBeforeCitation: true,
           ...(fragment.doc && wordFileOf(fragment.doc)
             ? { review: theirChangesReading(fragment.doc) }
             : {}),
         }),
-        titled: first instanceof Y.XmlElement && first.nodeName === "heading",
+        title: resolvedTitle,
       };
     });
-    // A heading that opens the Note is its title already: it is read once (#3371).
-    const title = titled ? "" : mind.title || mind.autoTitle;
+    const safeBlocks = wallWriting ? withholdWalledTextFigures(blocks, wallWriting) : blocks;
     // Each tab starts as the agent writes one (#3414), and the title is in the first tab.
-    const parts = withTabFences(blocks, (n) => translate(language, "noteTabs.defaultTitle", { n }));
-    const inTab = title !== "" && blocks[0]?.kind === "tab";
+    const parts = withTabFences(safeBlocks, (n) =>
+      translate(language, "noteTabs.defaultTitle", { n }),
+    );
+    const inTab = title !== "" && safeBlocks[0]?.kind === "tab";
     if (inTab) {
       const text = { kind: "text", text: title, marks: NO_MARKS } as const;
       parts.splice(1, 0, { kind: "heading", level: 1, content: [text] });
@@ -4958,7 +5036,7 @@ export function createCore(adapters: CoreAdapters): Core {
     localOnly: () => embedding.localOnly(),
     http: createSourceHttp(pace, paceTimers),
     urls: adapters.referenceLookup,
-    content,
+    content: withFileChecks(content, fileChecks.content),
     db,
     now,
     progress: (event) => events.emit("referenceCheck.progress", event),
@@ -5772,6 +5850,7 @@ export function createCore(adapters: CoreAdapters): Core {
     changed: meetingsChanged,
   });
   const transcriber = adapters.transcriber;
+  const speeds = transcriptionSpeeds(settings);
   const transcriptionModel =
     transcriber &&
     createTranscriptionModel({
@@ -5779,11 +5858,11 @@ export function createCore(adapters: CoreAdapters): Core {
       transcriber,
       sources: modelSources,
       ...(adapters.transcriptionModelSource && { source: adapters.transcriptionModelSource }),
-      speed: () => {
-        const value = settings.readDeviceValue(TRANSCRIPTION_SPEED);
-        return isRecord(value) ? (value as Record<string, number>) : {};
+      speed: speeds.read,
+      emitStatus: (status) => {
+        events.emit("transcriptionModel.status", status);
+        meetingsChanged();
       },
-      emitStatus: () => meetingsChanged(),
       log: adapters.log ?? silentLogger,
     });
   // Where meeting audio is transcribed (#141): this computer, or the cloud service the User chose.
@@ -5819,6 +5898,8 @@ export function createCore(adapters: CoreAdapters): Core {
       partsOf: (meetingId) => listParts(meetingFolder(dataDir, meetingId)),
       log: adapters.log ?? silentLogger,
     });
+  let loadedInScript: typeof import("./transcription/script").inScript | null = null;
+  let scriptLoad: Promise<boolean> | null = null;
   const transcripts =
     transcriber &&
     transcriptionModel &&
@@ -5862,13 +5943,7 @@ export function createCore(adapters: CoreAdapters): Core {
         listMeetings?.().find((each) => each.id === meetingId)?.audio.deletedAt != null,
       decoded: (modelId, decodeMs, audioSeconds) =>
         timings.step("transcribe", modelId, decodeMs, audioSeconds),
-      recordSpeed: (modelId, ratio) => {
-        const value = settings.readDeviceValue(TRANSCRIPTION_SPEED);
-        settings.writeDeviceValue(TRANSCRIPTION_SPEED, {
-          ...(isRecord(value) ? value : {}),
-          [modelId]: ratio,
-        });
-      },
+      recordSpeed: speeds.record,
       health: captureHealth,
       memo: (meetingId) => isMemo(db, meetingId),
       wordsOf: (meetingId, first) =>
@@ -5885,11 +5960,31 @@ export function createCore(adapters: CoreAdapters): Core {
           },
           first,
         ),
-      lineText: (text, words) =>
-        inScript(inToldSpelling(text, words), settings.get().chineseScript, words),
+      prepareLineText: () => {
+        if (loadedInScript) return Promise.resolve(true);
+        scriptLoad ??= import("./transcription/script")
+          .then((mod) => {
+            loadedInScript = mod.inScript;
+            return true;
+          })
+          .catch((error: unknown) => {
+            scriptLoad = null;
+            (adapters.log ?? silentLogger).warn("transcript.scriptLoadFailed", {
+              error: error instanceof Error ? error.name : "unknown",
+            });
+            return false;
+          });
+        return scriptLoad;
+      },
+      lineText: (text, words) => {
+        const spelled = inToldSpelling(text, words);
+        return loadedInScript
+          ? loadedInScript(spelled, settings.get().chineseScript, words)
+          : spelled;
+      },
       lineWords: (text, heard, words) =>
         wordsInToldSpelling(text, heard, words).map((word) =>
-          inScript(word, settings.get().chineseScript, words),
+          loadedInScript ? loadedInScript(word, settings.get().chineseScript, words) : word,
         ),
       purgedPaths: () =>
         db
@@ -6878,7 +6973,11 @@ export function createCore(adapters: CoreAdapters): Core {
     dataDir,
     now,
     newId: () => crypto.randomUUID(),
-    addHanded: (id, name, file, kind) => documents.addHanded(id, name, file, kind),
+    addHanded: (id, name, file, kind) => {
+      const added = documents.addHanded(id, name, file, kind);
+      aiOutputs.notify();
+      return added;
+    },
     readAgain: (path) => documents.checkNow(path),
     placeOf: (path) => documents.placeOf(path),
     filedIn: (documentId) => library.folderOfDocument(documentId),
@@ -6929,10 +7028,13 @@ export function createCore(adapters: CoreAdapters): Core {
       const liveDocuments = documentIds.filter((id) => liveDocument(id) !== undefined);
       if (liveDocuments.length > 0) documents.delete(liveDocuments, at);
       const liveMinds = new Set(minds.list().map((mind) => mind.id));
-      for (const mindId of mindIds) if (liveMinds.has(mindId)) removeMind(mindId, at);
+      for (const mindId of mindIds) {
+        if (fileCheckIdOf(mindId) !== null) fileChecks.discard(mindId);
+        else if (liveMinds.has(mindId)) removeMind(mindId, at);
+      }
       const refs = [
         ...documentIds.map((id) => ({ kind: "document", id })),
-        ...mindIds.map((id) => ({ kind: "mind", id })),
+        ...mindIds.filter((id) => fileCheckIdOf(id) === null).map((id) => ({ kind: "mind", id })),
       ];
       if (refs.length > 0) recentlyDeleted.deletePermanently(refs);
       // A Word file's check Note keeps the package it was read from, as an imported Note does.
@@ -6957,10 +7059,16 @@ export function createCore(adapters: CoreAdapters): Core {
     announceDocument: (documentId) => documents.announce(documentId),
     rename: (documentId, name) => void documents.rename(documentId, name),
     assign: (documentId, folderId) => void library.assign(documentId, folderId),
-    verify: (input) => inFlow("verify", () => checks.verifyLibraryDocument(input)),
+    makeCheck: (input) => inFlow("verify", () => checks.makeCheck(input)),
     checkUnasked: (mindId, options) => inFlow("verify", () => checks.checkUnasked(mindId, options)),
-    mindTitle: (mindId) => minds.get(mindId).title,
+    mindTitle: (mindId) => (fileCheckIdOf(mindId) === null ? minds.get(mindId).title : ""),
     noteAt: (mindId) => {
+      // A version's check kept with the file has no name, Folder or words of its own to change.
+      if (fileCheckIdOf(mindId) !== null) {
+        return fileChecks.ofTarget(mindId)
+          ? { title: "", folderId: null, content: "", kept: false }
+          : null;
+      }
       const note = minds.list().find((each) => each.id === mindId);
       if (!note) return null;
       return {
@@ -6972,17 +7080,6 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     nameMind: (mindId, title) => minds.rename(mindId, title),
     notesChanged: () => mindsChanged(),
-    recordWriter: (mindId, writer) =>
-      content.edit(mindId, (blocks) => {
-        if (blocks.doc) {
-          recordNoteWriter(blocks.doc, {
-            source: "outside-agent",
-            ...writer,
-            createdAt: now(),
-            mindId,
-          });
-        }
-      }),
     marks: (mindId, reach) => {
       const { needLook, ...marks } = handedMarks(mindId, reach);
       return { ...marks, needLook: needLook.map(({ checkId: _, ...claim }) => claim) };
@@ -7231,6 +7328,30 @@ export function createCore(adapters: CoreAdapters): Core {
       )
       .join("");
 
+  fileHasUncheckedText = (mindId: string): boolean => {
+    if (lifetime.signal.aborted) return false;
+    try {
+      return checkTargets.peek(mindId, (fragment) => {
+        const sentences = everySentence(fragment);
+        if (sentences.length === 0) return false;
+        const run = fragment.doc ? mindCheckOf(fragment.doc) : null;
+        if (run && run.stop === null) {
+          return (
+            (run.unchecked?.length ?? 0) > 0 ||
+            (run.uncheckedBlocks?.length ?? 0) > 0 ||
+            run.unexamined.length > 0
+          );
+        }
+        const marked = checkedSentences(fragment);
+        if (marked.length === 0) return true;
+        const markedElements = new Set(marked.map((each) => each.element));
+        return sentences.some((sentence) => !markedElements.has(sentence.element));
+      });
+    } catch {
+      return false;
+    }
+  };
+
   /**
    * What a handed-over file's check Note shows whoever reaches `reach` (null: the User): its
    * claims that need a look, where each is, its formulas, and the results that no longer stand
@@ -7243,7 +7364,7 @@ export function createCore(adapters: CoreAdapters): Core {
     const say = (key: MessageKey, params?: MessageParams) =>
       translate(settings.get().language, key, params);
     const kind = handedFiles.ofMind(mindId)?.file.kind;
-    return content.peek(mindId, (fragment) => {
+    return checkTargets.peek(mindId, (fragment) => {
       const verification = fragment.doc ? verificationOf(fragment.doc) : null;
       const pages = verification?.pages ?? {};
       // A workbook's tables each come under their sheet's name.
@@ -7261,11 +7382,13 @@ export function createCore(adapters: CoreAdapters): Core {
       }
       const reading = readingOf(fragment, {
         versions: reach === null ? versionsFor(mindId) : documentVersions(),
-        folderId: minds.get(mindId).folderId,
+        folderId: folderOfNote(mindId),
         scope: fragment.doc ? mindScopeOf(fragment.doc) : null,
         reach,
-        title: mindName(minds.get(mindId)),
+        title: checkTargets.title(mindId),
       });
+      const liveDocs = documents.list();
+      const allLiveInReach = reach === null || liveDocs.every((doc) => reach.has(doc.id));
       let supported = 0;
       let checking = 0;
       let judged = 0;
@@ -7298,6 +7421,15 @@ export function createCore(adapters: CoreAdapters): Core {
         const page = typeof id === "string" ? pages[id] : undefined;
         const sheet = typeof id === "string" ? sheets.get(id) : undefined;
         const row = element.parent instanceof Y.XmlElement ? element.parent.parent : null;
+        const fixedNoReading =
+          shown.state === "not-checked" &&
+          shown.reason !== null &&
+          NO_READING_REASONS.has(shown.reason);
+        const readSet = markReadSet(fragment.doc, check, liveDocs, fixedNoReading);
+        const rawSays =
+          shown.state === "needs-recheck"
+            ? null
+            : (check.says ?? check.unsupported?.reason ?? null);
         needLook.push({
           where:
             kind === "xlsx" && sheet
@@ -7315,22 +7447,10 @@ export function createCore(adapters: CoreAdapters): Core {
                   .join(" | ")
               : sentence,
           result,
-          says:
-            shown.state === "needs-recheck"
-              ? null
-              : (check.says ?? check.unsupported?.reason ?? null),
-          // The Documents its result rests on: what it says is told only to an agent that reaches them.
-          documents: [
-            ...new Set(
-              [
-                check.evidence?.documentId,
-                ...check.versions.map((each) => each.documentId),
-                ...(check.parts ?? []).flatMap((part) =>
-                  (part.evidence ?? []).map((each) => each.documentId),
-                ),
-              ].filter((id): id is string => typeof id === "string"),
-            ),
-          ],
+          says: readSet.unknown && !allLiveInReach ? null : rawSays,
+          // Every Document the mark's reason rests on: what it says is told only to an agent that reaches them.
+          documents: readSet.documentIds,
+          ...(readSet.unknown && { readSetUnknown: true as const }),
           checkId: check.id,
         });
       }
@@ -7477,7 +7597,15 @@ export function createCore(adapters: CoreAdapters): Core {
       citedFiles: () => documents.citedFiles(),
       notCited: (passageId) => documents.citationSource(passageId)?.notCited ?? false,
       recheck: (input) => recheckCitation(documents, input),
-      minds: () => listedMinds().filter((mind) => isKnownKind(mind.kind)),
+      minds: () =>
+        listedMinds()
+          .filter((mind) => isKnownKind(mind.kind))
+          .map((mind) =>
+            mind.title === "" && mind.autoTitle !== ""
+              ? { ...mind, autoTitle: gatedAutoTitle(mind) }
+              : mind,
+          ),
+      fileCheckTarget: checkTargets.mind,
       exampleNotes: () => examples.made().mindIds,
       exampleDocuments: (mindId) => examples.documentsOf(mindId),
       duplicatedFrom: (mindId) => minds.duplicatedFrom(mindId),
@@ -7495,10 +7623,21 @@ export function createCore(adapters: CoreAdapters): Core {
           };
         });
       },
+      documentFileNames: (documentIds) => {
+        const files = new Map<string, string>();
+        for (const document of documents.getMany(documentIds)) {
+          if (document.web) continue;
+          const file = fileNameOf(document.path);
+          if (file.length > document.name.length + 1 && file.startsWith(`${document.name}.`)) {
+            files.set(document.id, file);
+          }
+        }
+        return files;
+      },
       unreadPartial: (documentIds) => documents.unreadPartial(documentIds),
       withoutPassages: (documentIds) => documents.withoutPassages(documentIds),
       liveDocuments: () => documents.names(),
-      mindBlocks: (mindId, look) => content.peek(mindId, look),
+      mindBlocks: checkTargets.peek,
       editMind: (mindId, change) => content.edit(mindId, change),
       editOwnMind: (mindId, change) => agentChanges.write(mindId, change),
       checkpoint: (mindId) => {
@@ -7507,6 +7646,7 @@ export function createCore(adapters: CoreAdapters): Core {
       recordAiUse: (inputs) => recordAllAiUse(inputs),
       noteChanged: (change) => events.emit("agents.noteChanged", change),
       ...(adapters.agents?.openNoteEditor && { openNoteEditor: adapters.agents.openNoteEditor }),
+      ...(adapters.agents?.beforeCall && { beforeCall: adapters.agents.beforeCall }),
       mindMarkdown: agentMarkdown,
       createMind: (title, folderId) => makeMind(parseCreateMindInput({ title, folderId })),
       answer: (question, documentIds, signal) =>
@@ -7520,7 +7660,17 @@ export function createCore(adapters: CoreAdapters): Core {
       checkSheets: (mindId, documentIds, libVersion) =>
         checks.checkSheetsOutside(mindId, documentIds, libVersion),
       sheetDelivery: checks.sheetDeliveryOutside,
-      landJudged: (mindId, documentIds, agent, task, judged, libVersion, share, runKey) =>
+      landJudged: (
+        mindId,
+        documentIds,
+        agent,
+        task,
+        judged,
+        libVersion,
+        share,
+        runKey,
+        sessionReadIds,
+      ) =>
         checks.landJudgedOutside(
           mindId,
           documentIds,
@@ -7530,6 +7680,7 @@ export function createCore(adapters: CoreAdapters): Core {
           libVersion,
           share,
           runKey,
+          sessionReadIds,
         ),
       finalizeUnkept: (mindId, share, runKey) =>
         checks.finalizeUnkeptOutside(mindId, share, runKey),
@@ -7541,6 +7692,7 @@ export function createCore(adapters: CoreAdapters): Core {
         checks.markTooLongOutside(mindId, documentIds, agent, task, ns, libVersion, share),
       checkRecord: (mindId, reach, libVersion) =>
         checkRecord.build(mindId, reach, libVersion ?? null),
+      allowFixQuote: (pairingId, mindId, sentence) => allowFixQuote(pairingId, mindId, sentence),
       show: (place) => events.emit("agents.citationShown", place),
       opened: (opened) => events.emit("agents.opened", opened),
       canvases,
@@ -7548,6 +7700,10 @@ export function createCore(adapters: CoreAdapters): Core {
       handedAt: (pairingId, path) => handedFiles.atPath(pairingId, path),
       handedNote: newestHandedNote,
       handedFileOfMind: (mindId) => handedFiles.ofMind(mindId)?.file.id ?? null,
+      handedPairing: (targetId) =>
+        fileCheckIdOf(targetId) === null
+          ? null
+          : (handedFiles.ofMind(targetId)?.file.pairingId ?? null),
       handOver: (input) => handOver.handOver(input),
       handedCheck: (mindId, waitMs, reach, signal) =>
         handOver.handedCheck(mindId, waitMs, reach, signal),
@@ -7575,6 +7731,7 @@ export function createCore(adapters: CoreAdapters): Core {
             id: doc.id,
             name: doc.name,
             kind: doc.kind,
+            contentHash: doc.contentHash,
             currentFolderIds: folder ? [folder] : [],
             handed: handed ? { pairingId: handed.pairingId } : null,
           };
@@ -7605,7 +7762,12 @@ export function createCore(adapters: CoreAdapters): Core {
     onFixAskLanded: recordFixAskLanded,
     reportError: (error) => console.error(error),
   });
-  agentsLocalModeChanged = () => agents.localModeChanged();
+  agentsLocalModeChanged = () => {
+    agents.localModeChanged();
+    if (embedding.localOnly()) {
+      void ownAiConversations.closeWarm().catch((error: unknown) => console.error(error));
+    }
+  };
   agentsModelChanged = (ready) => agents.modelChanged(ready);
   agentsMindsChanged = () => agents.mindsChanged();
   agents.start().catch((error: unknown) => console.error(error));
@@ -7954,7 +8116,8 @@ export function createCore(adapters: CoreAdapters): Core {
   const hostedHeldBack = (pairing: AgentPairing, mindId: string) => {
     // Local mode pauses every pairing, so it comes before the reach it takes away.
     if (embedding.localOnly()) return "local-mode" as const;
-    if (!agents.askable(mindId).some((each) => each.id === pairing.id)) return "access" as const;
+    if (!agents.askable(mindId, undefined, { hosted: true }).some((each) => each.id === pairing.id))
+      return "access" as const;
     // An acceptance from before the flow grew still counts for what was allowed then.
     return consent.allows("hosted-agents", serviceOf(pairing)) ? null : ("taken-back" as const);
   };
@@ -7975,6 +8138,7 @@ export function createCore(adapters: CoreAdapters): Core {
     };
   };
   const hostedTitleOf = (mindId: string) => {
+    if (fileCheckIdOf(mindId) !== null) return checkTargets.title(mindId);
     const mind = minds.list().find((each) => each.id === mindId);
     return (mind && mindName(mind)) || translate(settings.get().language, "mind.untitled");
   };
@@ -8009,50 +8173,11 @@ export function createCore(adapters: CoreAdapters): Core {
   const noteCheckShares = createNoteCheckShares();
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
-    askable: (mindId) => agents.askable(mindId),
-    checkGrant: (
-      pairingId,
-      mindId,
-      stopped,
-      share,
-      called,
-      onRepeated,
-      runPrefix,
-      stoppedFor,
-      onShareTask,
-    ) =>
-      agents.checkGrant(
-        pairingId,
-        mindId,
-        stopped,
-        share,
-        called,
-        onRepeated,
-        runPrefix,
-        stoppedFor,
-        onShareTask,
-      ),
+    ...(adapters.requestTraces && { requestTraces: adapters.requestTraces }),
+    askable: (mindId) => agents.askable(mindId, undefined, { hosted: true }),
+    checkGrant: agents.checkGrant,
     acquireShare: (mindId) => noteCheckShares.acquire(mindId),
-    replyCheckGrant: (
-      pairingId,
-      turnId,
-      scopeMindId,
-      stopped,
-      called,
-      onRepeated,
-      runPrefix,
-      stoppedFor,
-    ) =>
-      agents.replyCheckGrant(
-        pairingId,
-        turnId,
-        scopeMindId,
-        stopped,
-        called,
-        onRepeated,
-        runPrefix,
-        stoppedFor,
-      ),
+    replyCheckGrant: agents.replyCheckGrant,
     ensureReachable: () => agents.ensureReachable(),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
     heldBack: hostedHeldBack,
@@ -8081,22 +8206,142 @@ export function createCore(adapters: CoreAdapters): Core {
     clock: () => (adapters.now?.() ?? new Date()).getTime(),
     usageEnabled: () => usageData.isSending(),
     onCheckRun: (fields) => usageData.record({ event: "check_run", fields }),
+    onPreflightInvalidated: (client) => ownAiConversations.invalidatePreflight(client),
     lifetime: lifetime.signal,
     log: adapters.log ?? silentLogger,
   });
   onUsageDisabled.push(() => checks.clearUsage());
   onUsageDisabled.push(() => ownAiChecks.clearUsage());
+  const checkItems = createCheckItems({
+    fileChecks,
+    document: (documentId) => documents.get(documentId),
+    makeCheck: (input) => checks.makeCheck(input),
+    canvas: (canvasId) => canvases.get(canvasId),
+    checkTarget: (request, signal) =>
+      withWholeTableRelease(() => checks.checkTarget(request, { signal })),
+    noModelSetUp: async () => {
+      const readiness = await chat.readiness(undefined, "checks");
+      return !readiness.ready && readiness.reason === "no-provider";
+    },
+    cancel: (requestId) => checks.cancel(requestId),
+    runningBuiltIn: () => checks.runningChecks(),
+    ownAi: {
+      check: (targetId, pairingId) => ownAiChecks.check(targetId, pairingId),
+      checkReply: async (turnId, pairingId) => {
+        const turn = ownAiConversations.turnForCheck(turnId);
+        if (!turn || turn.citations.length === 0) {
+          throw new InvalidInputError({ key: "error.agent.askRequest" });
+        }
+        return ownAiChecks.checkReply(turn, pairingId);
+      },
+      stop: (targetId) => ownAiChecks.stop(targetId),
+      stopReply: (turnId) => ownAiChecks.stopReply(turnId),
+      running: () => ownAiChecks.runningChecks(),
+    },
+    marksOf: (targetId) => {
+      try {
+        const marks = handedMarks(targetId, null);
+        const at = checkTargets.peek(targetId, (fragment) =>
+          checkedSentences(fragment).reduce<string | null>(
+            (newest, { check }) =>
+              check.state !== "checking" && (newest === null || check.checkedAt > newest)
+                ? check.checkedAt
+                : newest,
+            null,
+          ),
+        );
+        return { checking: marks.checking, judged: marks.judged, look: marks.needLook.length, at };
+      } catch (error) {
+        if (error instanceof NotFoundError) return null;
+        throw error;
+      }
+    },
+    noteOfVersion: (documentId, contentHash) => {
+      const mindId = checkNoteOfVersion(db, documentId, contentHash);
+      return mindId !== null && mindExists(mindId) ? mindId : null;
+    },
+    noteState: (mindId) => content.state(mindId),
+    checksFile: (mindId) =>
+      mindExists(mindId) &&
+      content.peek(
+        mindId,
+        (fragment) => fragment.doc !== null && verificationOf(fragment.doc) !== null,
+      ),
+  });
+  const allowFixQuote = (
+    pairingId: string,
+    mindId: string,
+    sentence: Parameters<NonNullable<Parameters<typeof createAgentAsk>[0]["allowFixQuote"]>>[2],
+  ): boolean => {
+    const liveDocs = documents.list();
+    const readable = agents.reads(
+      pairingId,
+      { folderIds: [], documentIds: liveDocs.map((each) => each.id) },
+      mindId,
+    );
+    const gate = createWallGate({
+      documents: liveDocs,
+      reach: new Set(readable.documentIds),
+      keptInside: (documentId) =>
+        mayRecheckIn(mindId, documentId) ? null : (walledFolderName(documentId) ?? ""),
+      hasWall: hasWallOutside(mindId),
+    });
+    if (gate.seesAllDocuments) return true;
+    if (!sentence.checkId) return false;
+    return checkTargets.peek(mindId, (fragment) => {
+      const marked = checkedSentences(fragment).find((each) => each.check.id === sentence.checkId);
+      if (!marked) return false;
+      const markWall = evaluateSentenceMarkWall(fragment.doc, marked.check, gate);
+      if (markWall.withholdReason || markWall.candidatesBlocked) return false;
+      if (!marked.citations.every((cite) => canShowPassage(cite, gate))) return false;
+      const wanted = sentence.quote?.trim().replace(/\s+/g, " ") ?? "";
+      if (wanted === "") return true;
+      const solePart = marked.check.parts?.length === 1 ? (marked.check.parts[0] ?? null) : null;
+      const currentQuotes: string[] = [];
+      const pushQuote = (raw: unknown) => {
+        if (typeof raw !== "string") return;
+        const normalized = raw.trim().replace(/\s+/g, " ");
+        if (normalized !== "") currentQuotes.push(normalized);
+      };
+      pushQuote(marked.check.evidence?.quote);
+      pushQuote(marked.check.unsupported?.quoted?.quote);
+      for (const part of marked.check.parts ?? []) {
+        for (const candidate of candidatesOfPart(part)) pushQuote(candidate.citation.quote);
+      }
+      for (const candidate of soleCandidates(marked.check, solePart)) {
+        pushQuote(candidate.citation.quote);
+      }
+      const citeQuotes = marked.citations
+        .map((cite) => cite.quote)
+        .filter((value): value is string => typeof value === "string" && value.trim() !== "");
+      for (const quote of citeQuotes) pushQuote(quote);
+      if (citeQuotes.length > 1) pushQuote(citeQuotes.join(" "));
+      return currentQuotes.some(
+        (candidate) =>
+          candidate === wanted || (wanted.length >= 200 && candidate.startsWith(wanted)),
+      );
+    });
+  };
   const ownAiConversations = createOwnAiConversations({
     runner: adapters.ownAi,
+    ...(adapters.requestTraces && { requestTraces: adapters.requestTraces }),
     db,
-    askable: (mindId) => agents.askable(mindId),
+    askable: (mindId) => agents.askable(mindId, undefined, { hosted: true }),
+    allowFixQuote,
+    isHostedEnabled: (pairing) =>
+      consent.status("hosted-agents", serviceOf(pairing)) === "accepted",
+    isHostedTakenBack: (pairing) => consent.takenBack("hosted-agents", serviceOf(pairing)),
+    isTickedOnly: (pairing) => agents.settings().tickedOnly?.includes(pairing.id) === true,
     conversationGrant: (pairingId, front, hears) =>
       agents.conversationGrant(pairingId, front, hears),
+    conversationLease: (pairingId, scope) => agents.conversationLease(pairingId, scope),
     ensureReachable: () => agents.ensureReachable(),
     citationsOf: (pairingId, tokens, stored, mindId) =>
       agents.citationsOf(pairingId, tokens, stored, mindId),
     persistReplyCitations: (pairingId, reply, mindId) =>
       agents.persistReplyCitations(pairingId, reply, mindId),
+    previewReplyCitations: (pairingId, reply, mindId, cache) =>
+      agents.previewReplyCitations(pairingId, reply, mindId, cache),
     stopReplyChecks: (turnIds) => {
       for (const turnId of turnIds) ownAiChecks.stopReply(turnId);
     },
@@ -8104,24 +8349,125 @@ export function createCore(adapters: CoreAdapters): Core {
       for (const turnId of turnIds) retention.release("check-result", replyTargetId(turnId));
     },
     readNamed: (pairingId, ref) => agents.readNamed(pairingId, ref),
-    noteFolderParts: (pairingId, mindId) => agents.noteFolderParts(pairingId, mindId),
+    askScope: (pairingId, mindId, explicitScope) => {
+      const heldTranscripts = noteTranscripts(db);
+      const otherTranscriptIds = new Set(
+        heldTranscripts.filter((each) => each.mindId !== mindId).map((each) => each.documentId),
+      );
+      const excludeOtherTranscripts = (
+        ids: readonly string[],
+        explicitDocIds?: readonly string[],
+      ) => {
+        const explicitlyNamed = explicitDocIds ? new Set(explicitDocIds) : null;
+        return ids.filter((id) => !otherTranscriptIds.has(id) || explicitlyNamed?.has(id) === true);
+      };
+      if (explicitScope && hasSearchScope(explicitScope)) {
+        return {
+          documentIds: excludeOtherTranscripts(
+            resolveScope(explicitScope, mindId) ?? [],
+            explicitScope.documentIds,
+          ),
+          explicit: true,
+        };
+      }
+      const chosen = content.readSettings(mindId, mindScopeIn);
+      if (chosen !== null) {
+        return hasSearchScope(chosen)
+          ? {
+              documentIds: excludeOtherTranscripts(
+                resolveScope(chosen, mindId) ?? [],
+                chosen.documentIds,
+              ),
+              explicit: true,
+            }
+          : null;
+      }
+      const exampleDocs = examples.documentsOf(mindId);
+      if (exampleDocs && exampleDocs.length > 0) {
+        return { documentIds: exampleDocs, explicit: false };
+      }
+      const mind = minds.list().find((each) => each.id === mindId);
+      if (mind && mind.folderId !== null) {
+        const inFolder = excludeOtherTranscripts(
+          agents.folderDocuments(pairingId, [mind.folderId], mindId),
+        );
+        if (inFolder.length > 0) return { documentIds: inFolder, explicit: false };
+      }
+      const ownTranscript = heldTranscripts.find((each) => each.mindId === mindId)?.documentId;
+      if (ownTranscript) return { documentIds: [ownTranscript], explicit: false };
+      return null;
+    },
+    folderDocumentIds: (pairingId, mindId, folderIds) => {
+      const transcriptIds = new Set(noteTranscripts(db).map((each) => each.documentId));
+      return agents
+        .folderDocuments(pairingId, folderIds, mindId)
+        .filter((id) => !transcriptIds.has(id));
+    },
+    liveDocuments: (pairingId, mindId, documentIds) => {
+      const readable = new Map<string, { id: string; name: string; contentHash: string }>();
+      const unreadable = new Map<
+        string,
+        { documentId: string; name: string; reason: "processing" | "failed" | "no-text" }
+      >();
+      if (documentIds.length === 0) return { readable, unreadable };
+      const reachable = agents.reads(pairingId, { folderIds: [], documentIds }, mindId).documentIds;
+      if (reachable.length === 0) return { readable, unreadable };
+      for (const doc of documents.getMany(reachable)) {
+        const isReadable =
+          doc.fileStatus !== "missing" &&
+          (doc.status === "ready" ||
+            doc.status === "embedding" ||
+            doc.status === "waiting-for-model");
+        if (isReadable) {
+          readable.set(doc.id, { id: doc.id, name: doc.name, contentHash: doc.contentHash });
+        } else {
+          const reason =
+            doc.status === "no-text"
+              ? "no-text"
+              : doc.status === "queued" || doc.status === "extracting"
+                ? "processing"
+                : "failed";
+          unreadable.set(doc.id, { documentId: doc.id, name: doc.name, reason });
+        }
+      }
+      return { readable, unreadable };
+    },
+    noteFolderParts: (pairingId, mindId, startedVersion, deliveryVerified) =>
+      agents.noteFolderParts(pairingId, mindId, startedVersion, deliveryVerified),
+    draftTarget: (pairingId, mindId, front, version) =>
+      agents.draftTarget(pairingId, mindId, front, version),
     consented: (pairing) => hostedConsent(pairing, HOSTED_FLOW_SENDS),
     heldBack: hostedHeldBack,
     onReachChange: onHostedReachChange,
     turned: (turn) => events.emit("agents.noteTurn", turn),
+    drafted: (draft) => events.emit("agents.noteDraft", draft),
     moded: (conversationId, mindId) => events.emit("agents.noteMode", { conversationId, mindId }),
+    modeled: (conversationId, mindId) =>
+      events.emit("agents.noteModel", { conversationId, mindId }),
     changed: (conversationId) =>
       events.emit(
         "agents.noteConversationsChanged",
         conversationId === undefined ? {} : { conversationId },
       ),
     titleOf: hostedOwnTitleOf,
+    noteEmpty: (mindId) =>
+      minds.list().some((each) => each.id === mindId) &&
+      content.peek(mindId, isEmptyNoteForFirstWrite),
     noteStatus: hostedNoteStatus,
+    mindBlocks: (mindId, look) => content.peek(mindId, look),
     agentName: (pairingId) =>
       agents.settings().pairings.find((each) => each.id === pairingId)?.name ?? "Claude Code",
+    agentClient: (pairingId) => {
+      const client = agents.settings().pairings.find((each) => each.id === pairingId)?.client;
+      return typeof client === "string" && (AGENT_CLIENT_IDS as readonly string[]).includes(client)
+        ? (client as AgentClientId)
+        : null;
+    },
     liveMeeting: liveMeetingOf,
     language: () => LANGUAGE_NAMES[settings.get().language],
     checksWritten: () => settings.get().user.checkAssistantWrites,
+    checkThisNote: ownAiChecks.checkFromConversation,
+    checkInProgress: ownAiChecks.checkInProgress,
     acquireShare: (mindId, numbering) => noteCheckShares.acquire(mindId, numbering),
     checkProgress: (mindId, share) => checks.progressOutside(mindId, share),
     finalizeUnkept: (mindId, share, runPrefix) =>
@@ -8131,20 +8477,57 @@ export function createCore(adapters: CoreAdapters): Core {
     usageEnabled: () => usageData.isSending(),
     onTurnEnded: (fields) => usageData.record({ event: "ai_request_ended", fields }),
     onCheckRun: (fields) => usageData.record({ event: "check_run", fields }),
+    outputs: aiOutputs,
+    noteSnapshot: (mindId) => {
+      try {
+        const raw = content.storedState(mindId);
+        const copy = new Y.Doc();
+        try {
+          Y.applyUpdate(copy, raw);
+          const blocks = copy.getXmlFragment(MIND_CONTENT_FIELD);
+          const isStaged = (ref: { request: string }) => {
+            const made = proposalRequestOf(copy, ref.request);
+            return made?.source === "outside-agent" && made.staging === true;
+          };
+          if (pendingProposals(blocks).some(isStaged)) {
+            resolveProposals(blocks, isStaged, "accept");
+            return Y.encodeStateAsUpdate(copy);
+          }
+          return raw;
+        } finally {
+          copy.destroy();
+        }
+      } catch {
+        return null;
+      }
+    },
     lifetime: lifetime.signal,
     log: adapters.log ?? silentLogger,
     ...(adapters.ownAiQuietMs !== undefined && { quietMs: adapters.ownAiQuietMs }),
+    ...(adapters.ownAiTellMs !== undefined && { tellMs: adapters.ownAiTellMs }),
   });
   onUsageDisabled.push(() => ownAiConversations.clearUsage());
   replyTurns = ownAiConversations;
   ownAiRunsOn = (mindId) => ownAiConversations.runsOn(mindId);
+  const invalidateClientPreflight = (client?: string | null) => {
+    if (client === undefined || client === null) {
+      ownAiConversations.invalidatePreflight();
+      return;
+    }
+    if (isNoteConversationClient(client)) {
+      ownAiConversations.invalidatePreflight(client);
+    }
+  };
   const claudeCodeInstall = createClaudeCodeInstallController({
     installer: adapters.claudeCodeInstaller,
     consent,
     localOnly: () => embedding.localOnly(),
     clients: () => agentSetup.clients(),
     onChanged: (next) => events.emit("claudeCodeInstall.changed", next),
-    onClientsChanged: () => events.emit("agents.changed", agents.settings()),
+    onClientsChanged: () => {
+      ownAiConversations.invalidatePreflight("claude-code");
+      events.emit("agents.changed", agents.settings());
+    },
     lifetime: lifetime.signal,
     log: adapters.log ?? silentLogger,
   });
@@ -8152,20 +8535,32 @@ export function createCore(adapters: CoreAdapters): Core {
     void claudeCodeInstall.onLocalOnlyChanged();
   };
   // A connection's conversations go with the connection, and with its consent to start it (ADR-0034).
-  const forgetConversations = (pairingId: string) =>
-    ownAiConversations
-      .forgetPairing(pairingId)
-      .catch((error: unknown) =>
-        console.error("A Note's conversation couldn't be deleted:", error),
-      );
-  agents.watch({ connected: () => undefined, disconnected: forgetConversations });
+  agents.watch({
+    connected: () => undefined,
+    disconnected: async (pairingId, disconnectOptions) => {
+      ownAiConversations.invalidatePreflight();
+      await Promise.all([
+        disconnectOptions?.keepConversations
+          ? ownAiConversations.stopPairing(pairingId)
+          : ownAiConversations.forgetPairing(pairingId),
+        adapters.requestTraces?.removePairing(pairingId),
+      ]);
+    },
+  });
   events.on("dataFlows.changed", () => {
     const pairings = agents.settings().pairings;
+    for (const pairing of pairings) {
+      if (!consent.allows("hosted-agents", serviceOf(pairing))) {
+        invalidateClientPreflight(pairing.client);
+      }
+    }
     for (const pairingId of ownAiConversations.pairingsWithConversations()) {
       const pairing = pairings.find((each) => each.id === pairingId);
       if (pairing && consent.allows("hosted-agents", serviceOf(pairing))) continue;
-      void forgetConversations(pairingId);
+      void ownAiConversations.stopPairing(pairingId);
     }
+    void agents.syncListening();
+    events.emit("agents.changed", agents.settings());
   });
   ownAiConversations
     .dropPurged()
@@ -8225,7 +8620,8 @@ export function createCore(adapters: CoreAdapters): Core {
         whereOf: (checkId) => (checkId === null ? null : (wheres.get(checkId) ?? null)),
       };
     },
-    minds: () => minds.list(),
+    allowFixQuote,
+    mind: (mindId) => minds.list().find((each) => each.id === mindId) ?? checkTargets.mind(mindId),
     keepRequest: (request) => agents.keepRequest(request),
     askedToCheck: (pairingId, mindId) => agents.askedToCheck(pairingId, mindId),
     openLink: adapters.agents?.openLink ?? null,
@@ -8296,6 +8692,24 @@ export function createCore(adapters: CoreAdapters): Core {
     ".pptm": "pptx",
     ".dps": "pptx",
     ".odp": "pptx",
+  };
+
+  /**
+   * The newer format a Word, Excel or PowerPoint 97–2003 file under a newer one's name converts
+   * to (#4032), told from its bytes; null for any other file, or one that can't be read.
+   */
+  const olderOfficeTarget = async (path: string): Promise<"docx" | "xlsx" | "pptx" | null> => {
+    let bytes: Uint8Array;
+    try {
+      bytes = new Uint8Array(await readFile(path));
+    } catch (error) {
+      (adapters.log ?? silentLogger).warn("documents.convert.unreadable", {
+        code: (error as NodeJS.ErrnoException).code ?? "unknown",
+      });
+      return null;
+    }
+    const kind = contentKindOf(bytes);
+    return kind && isOlderOffice(kind) ? newerFormatOf(kind) : null;
   };
 
   /** A file path a call gave: an absolute path, as `addDocuments` takes. */
@@ -8441,7 +8855,7 @@ export function createCore(adapters: CoreAdapters): Core {
     }),
     convertWithOffice: async (pathInput) => {
       const path = filePathOf(pathInput);
-      const target = CONVERTIBLE[extname(path).toLowerCase()];
+      const target = CONVERTIBLE[extname(path).toLowerCase()] ?? (await olderOfficeTarget(path));
       if (!target) return { outcome: "problem", problem: "unsupported" };
       const copy = await convertedCopy(path, target);
       if ("problem" in copy) return { outcome: "problem", problem: copy.problem };
@@ -8641,7 +9055,8 @@ export function createCore(adapters: CoreAdapters): Core {
     listNoteConversations: async () => noteConversations.list(),
     getSettings: async () => settings.get(),
     getLayout: async (windowId) => layouts.get(windowId),
-    changeLayout: async (windowId, change) => layouts.change(windowId, change),
+    changeLayout: async (windowId, change) =>
+      layouts.change(windowId, checkTargets.tabOf(parseLayoutChange(change))),
     updateSettings: async (patch) => {
       // Each chat model chosen (default, quick tasks, images) must be on a saved provider.
       const user = isRecord(patch) && isRecord(patch.user) ? patch.user : {};
@@ -9355,15 +9770,17 @@ export function createCore(adapters: CoreAdapters): Core {
       editAsks.get(input.requestId)?.(input.accept === true);
     },
     checkSentences: (input) => inFlow(input.action, () => checks.checkSentences(input)),
-    cancelCheck: async (requestId) => checks.cancel(requestId),
+    cancelCheck: async (requestId) => {
+      checkItems.cancel(requestId);
+      checks.cancel(requestId);
+    },
     checkClaim: (input) => inFlow("check-claim", () => checks.checkClaim(input)),
     chooseRecordCiteSource: (input) =>
       inFlow("check-claim", () => checks.chooseRecordCiteSource(input)),
-    verifyDocument: (input) =>
-      inFlow("verify", () => withWholeTableRelease(() => checks.verifyDocument(input))),
-    findClaims: (input) => inFlow("verify", () => checks.findClaims(input)),
-    verifyClaims: (input) =>
-      inFlow("verify", () => withWholeTableRelease(() => checks.verifyClaims(input))),
+    checkItem: (input) => inFlow("verify", () => checkItems.checkItem(input)),
+    stopItemCheck: async (item) => checkItems.stopItemCheck(item),
+    checkStates: async (items) => checkItems.checkStates(items),
+    readCheckDoc: async (item) => checkItems.readCheckDoc(item),
     planContradictionCheck: (mindId) => checks.planContradictionCheck(mindId),
     checkContradictions: (input) =>
       inFlow("contradictions", () =>
@@ -9374,17 +9791,28 @@ export function createCore(adapters: CoreAdapters): Core {
     holdMindCheck: async (input) => checks.holdMindCheck(input),
     waitForCheckDocuments: (input) => checks.waitForCheckDocuments(input),
     findMindClaims: (input) => inFlow("check-mind", () => checks.findMindClaims(input)),
-    checkMind: (input) =>
-      inFlow("check-mind", () => withWholeTableRelease(() => checks.checkMind(input))),
+    checkMind: async (input) => {
+      const result = await inFlow("check-mind", () =>
+        withWholeTableRelease(() => checks.checkMind(input)),
+      );
+      if (
+        !lifetime.signal.aborted &&
+        typeof input?.mindId === "string" &&
+        handedFiles.ofMind(input.mindId)
+      ) {
+        aiOutputs.notify();
+      }
+      return result;
+    },
     libraryListsVersion: async (mindId) => userLibraryVersion(mindId),
     getFigureSchedule: async (mindId) => readFigureSchedule(mindId),
     getFigureScheduleChange: async (mindId, since) => figureScheduleChangeFor(mindId, since),
     judgedWithNow: async (mindId) => {
-      const mind = minds.get(mindId);
-      return content.peek(mind.id, (fragment) => ({
-        mindId: mind.id,
+      const title = checkTargets.title(mindId);
+      return checkTargets.peek(mindId, (fragment) => ({
+        mindId,
         basis: fingerprintOfBlocks(fragment),
-        lines: Object.fromEntries(judgedNow(fragment, mindName(mind))),
+        lines: Object.fromEntries(judgedNow(fragment, title)),
       }));
     },
     documentsAddedSinceChecks: async (mindId) => checks.documentsAddedSinceChecks(mindId),
@@ -9729,6 +10157,7 @@ export function createCore(adapters: CoreAdapters): Core {
         documents.dropPurged(),
         canvases.dropPurged(),
         ownAiConversations.dropPurged(),
+        ...purged.map((mindId) => adapters.requestTraces?.remove(mindId)),
       ]);
       await keptDecks.dropGone(documentLive);
       transcripts?.dropPurged();
@@ -10074,7 +10503,7 @@ export function createCore(adapters: CoreAdapters): Core {
     printMind: async (mindId) =>
       mindExports.print(mindId, optionsFor("pdf", settings.get().user.exportOptions)),
     exportMind: async (mindId, options) => {
-      const exported = await mindExports.export(mindId, options);
+      const exported = await mindExports.export(mindId, options, exportCheckCommentsOf(options));
       // The host saves these bytes as a file: IncarnaMind's, wherever it goes. Noting so is
       // never needed for the file itself: a copy saved while storage refuses every write (#1119)
       // still goes out.
@@ -10138,7 +10567,7 @@ export function createCore(adapters: CoreAdapters): Core {
     saveMindExport: async (mindId, options) => {
       // The export reads the Note before its first await, so this is the text the file holds,
       // whatever the User writes while it is made.
-      const read = typeof mindId === "string" ? content.storedState(mindId) : null;
+      const read = checkTargets.noteStateOf(mindId, content.storedState);
       const {
         fileName,
         fromWord: _,
@@ -10147,7 +10576,7 @@ export function createCore(adapters: CoreAdapters): Core {
         word,
         files,
         ...counts
-      } = await mindExports.export(mindId, options);
+      } = await mindExports.export(mindId, options, exportCheckCommentsOf(options));
       const saved = await saveExport(
         fileName,
         data,
@@ -10165,7 +10594,11 @@ export function createCore(adapters: CoreAdapters): Core {
       }
       exportLedger.saved({ mindId, path: saved.file.path, format: options.format }, data);
       const sentKept = read === null || keepSent(mindId, options, saved.file.name, read);
-      await rememberExportChoices(counts, null);
+      await rememberExportChoices(
+        counts,
+        null,
+        options.format === "docx" ? options.markAiText === true : null,
+      );
       return { ...saved, ...counts, word, sentKept };
     },
     saveCheckRecord: async (mindId) => {
@@ -10200,11 +10633,18 @@ export function createCore(adapters: CoreAdapters): Core {
       const schedule = readFigureSchedule(mindId);
       if (schedule.progress) throw new InvalidInputError({ key: "error.figure.checking" });
       const providers = await chat.list();
+      const liveDocs = documents.list();
       const book = figureScheduleBook(schedule, {
         language: settings.get().language,
         documents: documents.names(),
         modelName: (model) =>
           describeModel(providers, model.providerId, model.modelId)?.name ?? model.modelId,
+        gate: createWallGate({
+          documents: liveDocs,
+          keptInside: (documentId) =>
+            mayRecheckIn(mindId, documentId) ? null : (walledFolderName(documentId) ?? ""),
+          hasWall: hasWallOutside(mindId),
+        }),
       });
       const bytes = writeXlsx(book, deflateRawSync, { author: "IncarnaMind", created: now() });
       const name = translate(settings.get().language, "figures.exportName", {
@@ -10488,10 +10928,9 @@ export function createCore(adapters: CoreAdapters): Core {
       return listed;
     },
     getTranscriptionModel: async () => transcriptionModel?.status() ?? null,
+    downloadTranscriptionModel: async () => transcriptionModel?.retry(),
     getTranscriptionSpeed: async () => {
-      const speed = settings.readDeviceValue(TRANSCRIPTION_SPEED);
-      const ratio =
-        transcriptionModel && isRecord(speed) ? speed[transcriptionModel.definition.id] : undefined;
+      const ratio = transcriptionModel && speeds.read()[transcriptionModel.definition.id];
       return { keepsUp: typeof ratio === "number" ? ratio <= KEEPS_UP : null };
     },
     removeTranscriptionKey: async (route) => {
@@ -10648,12 +11087,28 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     getAgents: async () => agents.settings(),
     setAgentsEnabled: (enabled) => agents.setEnabled(enabled),
+    setOwnAiProgram: async (client, enabled) => {
+      const { settings: next, newlyConnected } = await agents.setOwnAiProgram(client, enabled);
+      invalidateClientPreflight(client);
+      if (newlyConnected) recordAiConnected(client);
+      await dataFlowsChanged();
+      if (!enabled) {
+        const clientPairings = next.pairings.filter((each) => each.client === client);
+        await Promise.all(clientPairings.map((each) => ownAiConversations.stopPairing(each.id)));
+      }
+      return next;
+    },
     connectAgent: async (input) => {
       const connected = await agents.connect(input);
+      invalidateClientPreflight(connected.pairing.client);
       recordAiConnected(connected.pairing.client);
       return connected;
     },
-    updateAgent: async (pairingId, input) => agents.update(pairingId, input),
+    updateAgent: async (pairingId, input) => {
+      const updated = await agents.update(pairingId, input);
+      invalidateClientPreflight(updated.client);
+      return updated;
+    },
     disconnectAgent: (pairingId) => agentSetup.disconnect(pairingId),
     replaceAgentSkill: (pairingId) => agentSetup.replaceSkill(pairingId),
     agentNeedsRepair: (pairingId) => agentSetup.needsRepair(pairingId),
@@ -10663,12 +11118,17 @@ export function createCore(adapters: CoreAdapters): Core {
       const hasBinary =
         adapters.claudeCodeInstaller !== undefined &&
         (await adapters.claudeCodeInstaller.findBinary()) !== null;
-      if (!hasBinary) return listed;
-      const marked = listed.map((client) =>
-        client.id === "claude-code"
-          ? { ...client, installed: true, noteConversationReady: true }
-          : client,
-      );
+      const checkBlocked = adapters.ownAi?.sealedCheckBlocked;
+      const qwenBlocked = checkBlocked ? await checkBlocked("qwen-code") : null;
+      const marked = listed.map((client) => {
+        if (client.id === "claude-code" && hasBinary) {
+          return { ...client, installed: true, noteConversationReady: true };
+        }
+        if (client.id === "qwen-code" && qwenBlocked !== null) {
+          return { ...client, sealedCheckBlocked: qwenBlocked };
+        }
+        return client;
+      });
       return [
         ...marked.filter((each) => each.installed),
         ...marked.filter((each) => !each.installed),
@@ -10677,14 +11137,21 @@ export function createCore(adapters: CoreAdapters): Core {
     getClaudeCodeInstallAvailability: () => claudeCodeInstall.availability(),
     getClaudeCodeInstallState: async () => claudeCodeInstall.state(),
     installClaudeCode: () => claudeCodeInstall.install(),
-    openClaudeCodeSignIn: () => claudeCodeInstall.openSignIn(),
-    checkClaudeCodeAuth: () => claudeCodeInstall.checkAuth(),
+    openClaudeCodeSignIn: () => {
+      ownAiConversations.invalidatePreflight("claude-code");
+      return claudeCodeInstall.openSignIn();
+    },
+    checkClaudeCodeAuth: () => {
+      ownAiConversations.invalidatePreflight("claude-code");
+      return claudeCodeInstall.checkAuth();
+    },
     cancelClaudeCodeInstall: () => claudeCodeInstall.cancel(),
     resetClaudeCodeInstall: () => claudeCodeInstall.reset(),
     previewAgentSetup: async (client) => agentSetup.preview(client),
     setUpAgent: async (input) => {
       const before = new Set(agents.settings().pairings.map((each) => each.id));
       const out = await agentSetup.setUp(input);
+      invalidateClientPreflight(out.pairing.client);
       if (!before.has(out.pairing.id)) recordAiConnected(out.pairing.client);
       return out;
     },
@@ -10700,6 +11167,10 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     listAgentsToAsk: async (mindId, documentId) =>
       agents.askable(typeof mindId === "string" && mindId !== "" ? mindId : null, documentId),
+    listNoteAgents: async (mindId) =>
+      ownAiConversations.hostedCandidates(
+        typeof mindId === "string" && mindId !== "" ? mindId : null,
+      ),
     askAgent: (input) => agentAsk.ask(input),
     checkWithOwnAi(mindId, pairingId) {
       if (
@@ -10793,6 +11264,19 @@ export function createCore(adapters: CoreAdapters): Core {
       return ownAiConversations.now(conversationId);
     },
     noteRunningTurns: async () => ownAiConversations.runningTurns(),
+    noteUnseenTurns: async () => ownAiConversations.unseenTurns(),
+    markNoteTurnsSeen: async (target) => {
+      if (
+        !isRecord(target) ||
+        (target.mindId !== undefined && typeof target.mindId !== "string") ||
+        (target.turnId !== undefined && typeof target.turnId !== "string") ||
+        (!target.mindId && !target.turnId)
+      ) {
+        throw new InvalidInputError({ key: "error.agent.askRequest" });
+      }
+      ownAiConversations.markSeen(target);
+    },
+    noteDrafts: async () => ownAiConversations.noteDrafts(),
     noteConversation: async (conversationId) => {
       if (typeof conversationId !== "string")
         throw new InvalidInputError({ key: "error.agent.askRequest" });
@@ -10828,8 +11312,18 @@ export function createCore(adapters: CoreAdapters): Core {
       ) {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       }
-      const { models, ...rest } = ownAiConversations.models(mindId, conversationId);
+      const { models, ...rest } = await ownAiConversations.models(mindId, conversationId);
       return { models: [...models], ...rest };
+    },
+    chooseNoteModel: async (mindId, conversationId, model) => {
+      if (
+        typeof mindId !== "string" ||
+        (conversationId !== null && typeof conversationId !== "string") ||
+        (model !== null && typeof model !== "string")
+      ) {
+        throw new InvalidInputError({ key: "error.agent.askRequest" });
+      }
+      await ownAiConversations.chooseModel(mindId, conversationId, model);
     },
     chooseNoteMode: async (mindId, conversationId, mode) => {
       if (
@@ -10958,6 +11452,8 @@ export function createCore(adapters: CoreAdapters): Core {
     serveCanvas: (host, path) => canvases.served(host, path),
     listAgentRequests: async (mindId) =>
       typeof mindId === "string" ? agents.requestsFor(mindId) : [],
+    listAiOutputs: async () => aiOutputs.list(),
+    readAiOutputNoteSnapshot: async (versionId) => aiOutputs.readNoteSnapshot(versionId),
     getAgentLaunch: (pairingId) => agents.launch(pairingId),
     listAgentActivity: async (pairingId) => agents.activity(pairingId),
     reconcileDocuments: () => documents.linkedFolders.sync(),
@@ -10995,6 +11491,7 @@ export function createCore(adapters: CoreAdapters): Core {
     close: () => {
       if (lifetime.signal.aborted) return;
       lifetime.abort();
+      checkItems.close();
       candidateReviews.close();
       // What a Meeting has captured is saved before anything else stops, a line left unsent too.
       for (const meetingId of [...quickNoteDrafts.keys()]) keepUnsentLine(meetingId);
@@ -11007,6 +11504,7 @@ export function createCore(adapters: CoreAdapters): Core {
       // Notes being filled in are left as they were: the next start says so.
       meetingFill.close();
       // Outside agents can't reach the core while it closes.
+      void ownAiConversations.closeWarm().catch((error: unknown) => console.error(error));
       void agents.close().catch((error: unknown) => console.error(error));
       // First, so stopping the Answers below starts no background work.
       citedPages.close();

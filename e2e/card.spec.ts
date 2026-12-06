@@ -232,8 +232,7 @@ test("the + menu in the sidebar header offers New note, Add Documents…, New Fo
   ]);
   const mod = process.platform === "darwin" ? "⌘" : "Ctrl+";
   await expect(items.nth(0)).toContainText(`${mod}T`);
-  // The one way in has no key of its own: ⌘O still opens the file picker, and ⌘K finds this.
-  await expect(items.nth(1)).not.toContainText(`${mod}O`);
+  await expect(items.nth(1)).toContainText(`${mod}O`);
   await expect(items.first()).toBeFocused();
   await expect(plus).toHaveAttribute("aria-expanded", "true");
   if (SCREENSHOTS) await window.screenshot({ path: join(SCREENSHOTS, "shell-menu-en.png") });

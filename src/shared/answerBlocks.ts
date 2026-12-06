@@ -28,10 +28,16 @@ import { withAnalysisPictures } from "./analysisPictures";
 import { withAnalysisTables } from "./analysisTables";
 import { citationAttributesOf, citationNode, type NodeJSON, withCitations } from "./blockJson";
 import { calculatedFigureNode, figureShownText } from "./calculatedFigures";
+import {
+  citedAttributesCover,
+  dedupeCoveredCitations,
+  placeCitationsInBlocks,
+} from "./citationStop";
 import { citedSentences } from "./citedSentences";
 import { withFigures } from "./figureMarkers";
 import { figureRunId } from "./figureRuns";
 import { inlineLayout, inlineRange, projectedContent } from "./inlineText";
+import { isLibraryDocumentId } from "./libraryFacts";
 import { withMissingNumbers } from "./missingNumbers";
 import { withoutFraming } from "./noteBlocks";
 import { printedValue } from "./printedFigures";
@@ -68,7 +74,9 @@ export function answerBlocks(
     answer,
     streaming ? undefined : () => undefined,
   );
-  return asGenerated(closeUpCitations(streaming ? figured : withMissingNumbers(figured)));
+  return asGenerated(
+    placeCitationsInBlocks(streaming ? figured : withMissingNumbers(figured)).blocks,
+  );
 }
 
 export function withCalculatedFigures(
@@ -206,6 +214,9 @@ export function withAnswerChecks(
         excluded: [],
         checkedAt: check.checkedAt,
         ...(answer.id !== undefined && { fromAnswer: answer.id }),
+        ...(check.readBeyondEvidence !== undefined && {
+          readBeyondEvidence: check.readBeyondEvidence,
+        }),
         ...(check.citedOnly && { citedOnly: true }),
       },
     };
@@ -298,6 +309,8 @@ interface CarriedCheck {
   /** The judgement read only the sentence's Citations, never the rest of the Answer's scope. */
   citedOnly: boolean;
   versions: CheckedVersion[];
+  /** Non-Library Document ids read in the batch/look beyond `versions` (#4050); absent on older Answers. */
+  readBeyondEvidence?: string[];
   checkedAt: string;
 }
 
@@ -334,7 +347,12 @@ function carriedChecks(
       .map((marker) => byMarker.get(marker))
       .filter((citation): citation is MarkedCitation => citation !== undefined);
   const identitiesOf = (citations: readonly MarkedCitation[]): CitationIdentity[] =>
-    citations.map((citation) => ({
+    dedupeCoveredCitations(citations, (cover, target) =>
+      citedAttributesCover(
+        cover as unknown as Record<string, unknown>,
+        target as unknown as Record<string, unknown>,
+      ),
+    ).map((citation) => ({
       passageId: citation.passageId ?? "",
       quote: citation.quote ?? "",
       contentHash: citation.contentHash ?? "",
@@ -399,6 +417,19 @@ function judgementOf(
         ]),
     ).values(),
   ];
+  const versionIds = new Set(versions.map((each) => each.documentId));
+  const trackedBatch = deciding.verdictDocuments !== undefined;
+  const readBeyondEvidence = trackedBatch
+    ? [
+        ...new Set(
+          judged.flatMap((citation) =>
+            (citation.verdictDocuments ?? []).filter(
+              (id) => id !== "" && !isLibraryDocumentId(id) && !versionIds.has(id),
+            ),
+          ),
+        ),
+      ]
+    : undefined;
   const state = contradicted ? "contradicted" : unsupported ? "unsupported" : "supported";
   const { unstated } = deciding;
   return {
@@ -419,6 +450,7 @@ function judgementOf(
     citedOnly: !judged.some((citation) => citation.searchedScope),
     // Every judged Citation's version: a Document changed after the judgement asks again.
     versions,
+    ...(readBeyondEvidence !== undefined && { readBeyondEvidence }),
     // The deciding Citation's own judgement time, not a later sentence's.
     checkedAt: deciding.judgedAt ?? checkedAt,
   };
@@ -464,35 +496,6 @@ export function shownRanges(
   });
   const shown = new Set(markersIn(swapped + text.slice(at)));
   return ranges.map((_, index) => shown.has(STAND_IN + index));
-}
-
-/** A space between two Citations, or between a Citation and the punctuation after it, is not kept (#612). */
-const PUNCTUATION_AFTER = /^[ \t]+(?=[.,;:!?)\]。，、；：！？）])/u;
-
-/**
- * Citations side by side stand together and punctuation touches the Citation
- * before it, whatever spaces the model wrote around the markers.
- */
-function closeUpCitations(blocks: readonly NodeJSON[]): NodeJSON[] {
-  return blocks.map((block) => {
-    if (!block.content || block.type === "codeBlock") return block;
-    const siblings = block.content;
-    const content: NodeJSON[] = [];
-    siblings.forEach((child, index) => {
-      if (child.type !== "text" || !child.text) {
-        content.push(...closeUpCitations([child]));
-        return;
-      }
-      if (content.at(-1)?.type !== CITATION_NODE) {
-        content.push(child);
-        return;
-      }
-      const text = child.text.replace(PUNCTUATION_AFTER, "");
-      const betweenCitations = text.trim() === "" && siblings[index + 1]?.type === CITATION_NODE;
-      if (!betweenCitations) content.push({ ...child, text });
-    });
-    return { ...block, content };
-  });
 }
 
 /**

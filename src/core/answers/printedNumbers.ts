@@ -20,7 +20,7 @@ import {
   type FormulaInput,
   sameNumber,
 } from "../../shared/formula";
-import { tableCellRanges, tableStart } from "../../shared/markdownTables";
+import { hasTablePipe, tableCellRanges, tableStart } from "../../shared/markdownTables";
 import { type PrintedValue, printedValues } from "../../shared/printedFigures";
 import type { AnswerAnalysis, CalculatedFigure } from "../api";
 import type { Language } from "../language";
@@ -158,7 +158,7 @@ function proseFigures(text: string, language: Language): Figure[] {
       ? "head"
       : table === "head"
         ? "delimiter"
-        : table && line.includes("|")
+        : table && hasTablePipe(line)
           ? "body"
           : null;
     if (table === "head" || table === "delimiter") return;

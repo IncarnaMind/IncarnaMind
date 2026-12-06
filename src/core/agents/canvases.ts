@@ -17,7 +17,6 @@ import {
   type RefusedFile,
   type StoredCanvas,
 } from "../canvases";
-import { tokensOutsideText } from "../canvases/markers";
 import { networkReferences } from "../canvases/references";
 import type { AdmittedPairing } from "./access";
 import { AgentRefusedError, MAX_PATH_CHARS, NotReachedError, text, whole } from "./refusals";
@@ -95,6 +94,9 @@ interface Done<T> {
   result: T;
   count: number | null;
   documentIds: string[];
+  disclosedDocumentIds?: string[];
+  canvasId?: string;
+  canvasVersion?: number;
 }
 
 export interface CanvasToolContext {
@@ -121,7 +123,7 @@ export interface CanvasToolContext {
   cited(
     pairing: AdmittedPairing,
     html: string,
-  ): { token: string; citation: CanvasCitation | null }[];
+  ): Promise<{ token: string; citation: CanvasCitation | null }[]>;
   /** The pairing as it is admitted now: what the User grants may change while a call waits. */
   again(): AdmittedPairing;
 }
@@ -202,7 +204,10 @@ export function createCanvasTools(context: CanvasToolContext) {
     if (!pairing.propose) throw new AgentRefusedError("read-only", t("agents.problem.read-only"));
   };
 
-  const refusals = (refused: readonly RefusedFile[], html: string | null): CanvasRefusal[] => [
+  const refusals = async (
+    refused: readonly RefusedFile[],
+    html: string | null,
+  ): Promise<CanvasRefusal[]> => [
     ...refused.map(({ path, why }) => ({
       item: path,
       reason: t(`agents.canvas.refused.${why}`, {
@@ -218,10 +223,12 @@ export function createCanvasTools(context: CanvasToolContext) {
       item: address,
       reason: t("agents.canvas.refused.network"),
     })),
-    ...(html === null ? [] : tokensOutsideText(html)).map((token) => ({
-      item: `[cite:${token}]`,
-      reason: t("agents.canvas.refused.notInText"),
-    })),
+    ...(html === null ? [] : (await import("../canvases/markers")).tokensOutsideText(html)).map(
+      (token) => ({
+        item: `[cite:${token}]`,
+        reason: t("agents.canvas.refused.notInText"),
+      }),
+    ),
   ];
 
   const unavailable = (error: unknown): never => {
@@ -233,8 +240,8 @@ export function createCanvasTools(context: CanvasToolContext) {
 
   const names = (files: readonly CanvasFileRecord[]) => files.map((file) => file.name);
 
-  const citationsOf = (pairing: AdmittedPairing, html: string) => {
-    const cited = context.cited(pairing, html);
+  const citationsOf = async (pairing: AdmittedPairing, html: string) => {
+    const cited = await context.cited(pairing, html);
     return {
       kept: cited.flatMap(({ citation }) => (citation ? [citation] : [])),
       told: cited.map(({ token, citation }) => ({
@@ -254,7 +261,7 @@ export function createCanvasTools(context: CanvasToolContext) {
         const paths = pathsOf(input?.files);
         const folder = context.placeToWriteIn(pairing, input?.folderId);
         withinHourlyLimit(pairing);
-        const citations = citationsOf(pairing, html);
+        const citations = await citationsOf(pairing, html);
         const { canvas, files, refused } = await deps.canvases
           .publish({
             title,
@@ -288,10 +295,13 @@ export function createCanvasTools(context: CanvasToolContext) {
             version: canvas.version,
             files: names(files),
             citations: citations.told,
-            refused: refusals(refused, html),
+            refused: await refusals(refused, html),
           },
           count: 1,
           documentIds: [],
+          disclosedDocumentIds: [...new Set(citations.kept.map((c) => c.documentId))],
+          canvasId: canvas.id,
+          canvasVersion: canvas.version,
         };
       });
     },
@@ -338,6 +348,7 @@ export function createCanvasTools(context: CanvasToolContext) {
           result: fitWhile(CANVAS_PAGE_CHARS, part, bound).result,
           count: 1,
           documentIds: [],
+          disclosedDocumentIds: [...new Set(version.citations.map((c) => c.documentId))],
         };
       });
     },
@@ -359,7 +370,7 @@ export function createCanvasTools(context: CanvasToolContext) {
           throw new AgentRefusedError("invalid", t("agents.canvas.nothing"));
         }
         withinHourlyLimit(pairing);
-        const citations = html === undefined ? null : citationsOf(pairing, html);
+        const citations = html === undefined ? null : await citationsOf(pairing, html);
         const updated = await deps.canvases
           .update(canvas.id, basedOn, {
             paths,
@@ -396,10 +407,13 @@ export function createCanvasTools(context: CanvasToolContext) {
             version: updated.canvas.version,
             files: names(updated.files),
             citations: citations?.told ?? [],
-            refused: refusals(updated.refused, html ?? null),
+            refused: await refusals(updated.refused, html ?? null),
           },
           count: 1,
           documentIds: [],
+          disclosedDocumentIds: [...new Set((citations?.kept ?? []).map((c) => c.documentId))],
+          canvasId: canvas.id,
+          canvasVersion: updated.canvas.version,
         };
       });
     },

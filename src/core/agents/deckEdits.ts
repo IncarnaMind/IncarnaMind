@@ -19,7 +19,8 @@ import type { DeckChange, DeckCitationRecord } from "../exports/pptxPatch/deckCh
 import type { ShapeBox } from "../exports/pptxPatch/shapeEdit";
 import type { AdmittedPairing } from "./access";
 import type { AgentCitation } from "./citations";
-import { CITATION_OR_HANDLE_EXACT, CITATION_OR_HANDLE_TAG } from "./inlineCitations";
+import { extractCitationToken, rewriteInlineQuoteTags, sentenceRefTag } from "./inlineCitations";
+import type { RunCallRead } from "./readCoverage";
 import { AgentRefusedError } from "./refusals";
 import {
   DEFAULT_RESULT_BOUND,
@@ -56,6 +57,7 @@ export interface DeckDocumentInfo {
   id: string;
   name: string;
   kind: string;
+  contentHash?: string;
 }
 
 export interface DeckEditToolContext {
@@ -66,9 +68,14 @@ export interface DeckEditToolContext {
     tool: AgentToolName,
     summary: string,
     effects: Effect[],
-    run: (
-      pairing: AdmittedPairing,
-    ) => Promise<{ result: T; count: number; documentIds: string[]; summary?: string }>,
+    run: (pairing: AdmittedPairing) => Promise<{
+      result: T;
+      count: number;
+      documentIds: string[];
+      disclosedDocumentIds?: string[];
+      reads?: readonly RunCallRead[];
+      summary?: string;
+    }>,
   ): Promise<T>;
   /** Re-reads the pairing after an await to confirm reach and write grant still stand. */
   recheck(pairingId: string, needsWrite: boolean): AdmittedPairing;
@@ -164,9 +171,7 @@ function validateBoxesInSlide(
 }
 
 function extractToken(raw: string): string {
-  const trimmed = raw.trim();
-  const match = CITATION_OR_HANDLE_EXACT.exec(trimmed);
-  return match?.[1] ?? trimmed;
+  return extractCitationToken(raw);
 }
 
 function toDeckCitation(cited: AgentCitation, t: DeckEditToolContext["t"]): DeckCitationRecord {
@@ -253,7 +258,7 @@ function boundDeckResult(
   fromShape: number,
   t: DeckEditToolContext["t"],
   bound: ResultBound = DEFAULT_RESULT_BOUND,
-): Record<string, unknown> {
+): { result: Record<string, unknown>; shapeClipped: boolean } {
   const [headSlide, ...tailSlides] = slides;
   const effectiveSlides =
     fromShape > 0 && headSlide
@@ -282,7 +287,7 @@ function boundDeckResult(
   };
   const fitted = fitWhile(effectiveSlides.length, buildWhole, bound);
   const [first, ...afterFirst] = effectiveSlides;
-  if (fitted.count > 0 || !first) return fitted.result;
+  if (fitted.count > 0 || !first) return { result: fitted.result, shapeClipped: false };
 
   const restSlides = afterFirst.map((each) => each.slide);
   const nextSlides = restSlides.length > 500 ? restSlides.slice(0, 500) : restSlides;
@@ -316,7 +321,7 @@ function boundDeckResult(
     };
   };
   const byShapes = fitWhile(first.shapes.length, (shapeCount) => buildSlide(shapeCount), bound);
-  if (byShapes.count > 0) return byShapes.result;
+  if (byShapes.count > 0) return { result: byShapes.result, shapeClipped: false };
 
   // A single shape (or speaker notes) alone exceeds the bound: clip its text/rows/notes so it fits.
   const firstShape = first.shapes[0];
@@ -363,12 +368,15 @@ function boundDeckResult(
       ],
     };
   };
-  return fitWhile(bound.bytes, buildClipped, bound).result;
+  return { result: fitWhile(bound.bytes, buildClipped, bound).result, shapeClipped: true };
 }
 
+const MINTED_CITE_TAG = /\[cite:([a-z0-9]{8})\]/g;
+
 /**
- * Strips inline `[cite:...]` tokens from paragraphs while collecting them alongside any explicit
- * `citations` array, resolving each token only when minted for this pairing and still in reach.
+ * Strips inline `[cite:...]` and `[:P.Sxx]` tags (including malformed or slipped handles) from
+ * paragraphs while collecting them alongside any explicit `citations` array, resolving each token
+ * only when minted for this pairing and still in reach.
  */
 function resolveChangeCitations(
   context: DeckEditToolContext,
@@ -378,9 +386,22 @@ function resolveChangeCitations(
   unfound: string[],
 ): { cleaned: string[]; citations: DeckCitationRecord[] } {
   const tokens: string[] = [];
-  const cleaned = paragraphs.map((paragraph) =>
+  const malformed: string[] = [];
+  const scanned = rewriteInlineQuoteTags(paragraphs, (tag) => {
+    if (tag.kind === "sentence") {
+      tokens.push(extractCitationToken(tag.raw));
+    } else if (tag.kind === "sentence-list") {
+      for (const ref of tag.refs) {
+        tokens.push(extractCitationToken(sentenceRefTag(ref)));
+      }
+    } else {
+      malformed.push(tag.raw);
+    }
+    return null;
+  });
+  const cleaned = scanned.map((paragraph) =>
     paragraph
-      .replace(CITATION_OR_HANDLE_TAG, (_full, token: string) => {
+      .replace(MINTED_CITE_TAG, (_full, token: string) => {
         tokens.push(token);
         return "";
       })
@@ -403,6 +424,11 @@ function resolveChangeCitations(
     const resolved = context.resolveCitation(pairing, token);
     if (resolved) citations.push(toDeckCitation(resolved, context.t));
     else unfound.push(token);
+  }
+  for (const raw of malformed) {
+    if (seen.has(raw)) continue;
+    seen.add(raw);
+    unfound.push(raw);
   }
   return { cleaned, citations };
 }
@@ -504,7 +530,7 @@ export function createDeckEditTools(context: DeckEditToolContext) {
         const afterParse = context.recheck(pairing.id, false);
         context.documentInScope(afterParse, doc.id);
         const masked = maskSlideCitations(structure.slides, context, afterParse);
-        const result = boundDeckResult(
+        const { result, shapeClipped } = boundDeckResult(
           {
             documentId: doc.id,
             name: doc.name,
@@ -521,11 +547,45 @@ export function createDeckEditTools(context: DeckEditToolContext) {
           context.t,
           context.bound ?? DEFAULT_RESULT_BOUND,
         );
-        const keptSlides = Array.isArray(result.slides) ? result.slides.length : 0;
+        const resultSlides = Array.isArray(result.slides)
+          ? (result.slides as DeckSlideSummary[])
+          : [];
+        const keptSlides = resultSlides.length;
+        const shapeTruncated = fromShape > 0 || result.nextShape !== undefined || shapeClipped;
+        const deliveredSlides = shapeTruncated
+          ? []
+          : resultSlides.map((slide) => ({
+              position: slide.slide - 1,
+              start: 0,
+              end: 1,
+              requiredStart: 0,
+              requiredEnd: 1,
+            }));
+        const read: RunCallRead | undefined =
+          doc.contentHash && structure.slideCount > 0
+            ? {
+                documentId: doc.id,
+                contentHash: doc.contentHash,
+                totalParts: structure.slideCount,
+                ...(deliveredSlides.length === structure.slideCount && { whole: true }),
+                ...(shapeTruncated && { incomplete: true }),
+                parts: deliveredSlides,
+              }
+            : undefined;
+        const hydratedDocIds = new Set<string>();
+        for (const slide of masked) {
+          for (const shape of slide.shapes) {
+            for (const cite of shape.citations ?? []) {
+              if (!cite.restricted && cite.documentId) hydratedDocIds.add(cite.documentId);
+            }
+          }
+        }
         return {
           summary: doc.name,
           count: keptSlides,
           documentIds: [doc.id],
+          ...(read && { reads: [read] }),
+          ...(hydratedDocIds.size > 0 && { disclosedDocumentIds: [...hydratedDocIds] }),
           result,
         };
       });
@@ -752,10 +812,26 @@ export function createDeckEditTools(context: DeckEditToolContext) {
               result = fitWhile(unfoundCitations.length, (u) => buildProposed(0, u), bound).result;
             }
           }
+          const citedDocIds = new Set<string>();
+          for (const change of changes) {
+            if ("citations" in change && change.citations) {
+              for (const cite of change.citations) {
+                if (cite.documentId) citedDocIds.add(cite.documentId);
+              }
+            }
+            if (change.kind === "chartSeries" && change.pointCitations) {
+              for (const entry of change.pointCitations) {
+                for (const cite of entry.citations) {
+                  if (cite.documentId) citedDocIds.add(cite.documentId);
+                }
+              }
+            }
+          }
           return {
             summary: doc.name,
             count: proposal.items.length,
             documentIds: [doc.id],
+            ...(citedDocIds.size > 0 && { disclosedDocumentIds: [...citedDocIds] }),
             result,
           };
         },

@@ -10,6 +10,7 @@ import {
   type AgentClientId,
   type AgentPairing,
   type AgentSetupResult,
+  type OwnAiCheckProblem,
 } from "../../../../core/api";
 import type { Language } from "../../../../core/language";
 import { clientInSentence, clientTitle } from "../../../../shared/agentNames";
@@ -111,7 +112,13 @@ export function setupWords(client: AgentClient, t: Translate): string {
 }
 
 /** What an agent is, in a line under its name. */
-export function kindWords(client: Pick<AgentClient, "id" | "chat">, t: Translate): string {
+export function kindWords(
+  client: Pick<AgentClient, "id" | "chat" | "name" | "sealedCheckBlocked">,
+  t: Translate,
+): string {
+  if (client.sealedCheckBlocked === "managed-settings") {
+    return t("agents.connect.background.managedSettings", { agent: clientInSentence(client, t) });
+  }
   if (client.id === "other") return t("agents.kind.other");
   if (client.id === "codex") return t("agents.kind.codex");
   return t(client.chat ? "agents.kind.chat" : "agents.kind.code");
@@ -184,7 +191,9 @@ export function activityWords(activity: AgentActivity, t: Translate): string {
       ? t("agents.activity.read_request.none")
       : t(`agents.activity.${activity.tool}`, { text });
   if (activity.outcome !== "done") {
-    const reason = t(`agents.reason.${activity.problem ?? "failed"}`);
+    const reason = activity.writeProblem
+      ? t(`noteColumn.writeProblem.${activity.writeProblem}`)
+      : t(`agents.reason.${activity.problem ?? "failed"}`);
     return `${what} · ${t(
       activity.outcome === "refused" ? "agents.activity.refused" : "agents.activity.failed",
       { reason },
@@ -214,3 +223,47 @@ export const helpUrl = (client: AgentClientId | string, language: Language) =>
   `https://github.com/IncarnaMind/IncarnaMind/blob/main/docs/${
     language === "zh-CN" ? "agents.zh-CN.md" : "agents.md"
   }#${(AGENT_CLIENT_IDS as readonly string[]).includes(client) ? client : "other"}`;
+
+/**
+ * Translation key for a background check problem, accounting for per-client sign-in vs. API-key
+ * wording (Qwen Code never prompts to sign in; ADR-0026, ADR-0037) and counts.
+ */
+export function ownCheckProblemKey(
+  problem: OwnAiCheckProblem | "unavailable",
+  client: string | null,
+  options: { background?: boolean; count?: number } = {},
+) {
+  const { background = true, count } = options;
+  const sealedApiKeyClient = client === "qwen-code";
+  const sealedAcpClient = client === "qwen-code" || client === "opencode";
+  if (problem === "signed-out") {
+    if (sealedApiKeyClient) {
+      return background
+        ? ("agents.ownCheck.problem.signed-out.apiKey" as const)
+        : ("agents.asked.problem.signed-out.apiKey" as const);
+    }
+    if (client !== "claude-code") return "agents.ownCheck.problem.signed-out.other" as const;
+  }
+  if (problem === "service" && sealedAcpClient) {
+    return background
+      ? ("agents.ownCheck.problem.service.apiKey" as const)
+      : ("agents.ownCheck.problem.failed" as const);
+  }
+  if (problem === "isolation" && sealedAcpClient) {
+    return background
+      ? ("agents.ownCheck.problem.isolation.sealed" as const)
+      : ("agents.asked.problem.isolation.apiKey" as const);
+  }
+  if (problem === "timeout" && !background) return "agents.asked.problem.timeout" as const;
+  if ((problem === "evidence-unkept" || problem === "partly-checked") && count === 1) {
+    return `agents.ownCheck.problem.${problem}.one` as const;
+  }
+  if (
+    (problem === "evidence-unkept" || problem === "partly-checked") &&
+    count !== undefined &&
+    count > 1
+  ) {
+    return `agents.ownCheck.problem.${problem}.many` as const;
+  }
+  return `agents.ownCheck.problem.${problem}` as const;
+}

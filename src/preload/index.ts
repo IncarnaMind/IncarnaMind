@@ -40,6 +40,7 @@ import {
   type PanelCommand,
   type PanelState,
 } from "../shared/meetingPanel";
+import { NOTE_TURN_STREAM_READY } from "../shared/noteTurnStream";
 import {
   PERMISSION_GUIDE_ARGUMENT,
   PERMISSION_GUIDE_BRIDGE_KEY,
@@ -91,6 +92,7 @@ const bridge: CoreBridge = {
     }
     const entry = listener as (payload: unknown) => void;
     set.add(entry);
+    if (event === "agents.noteTurn" && set.size === 1) send(NOTE_TURN_STREAM_READY);
     return () => {
       set.delete(entry);
     };
@@ -132,7 +134,6 @@ const files: FilesBridge = {
   pickDocumentsOrFolder: () => invoke(FILES_CHANNELS.pickDocumentsOrFolder),
   pickReferenceFile: () => invoke(FILES_CHANNELS.pickReferenceFile),
   pickWordFile: () => invoke(FILES_CHANNELS.pickWordFile),
-  pickFileToVerify: () => invoke(FILES_CHANNELS.pickFileToVerify),
   showLinkedFolder: (linkedFolderId) => invoke(FILES_CHANNELS.showLinkedFolder, linkedFolderId),
   runsWithoutSandbox: () => invoke(FILES_CHANNELS.runsWithoutSandbox),
   takeUnexpectedEnd: () => invoke(FILES_CHANNELS.takeUnexpectedEnd),
@@ -161,6 +162,7 @@ const files: FilesBridge = {
   },
   onMeetingHelp: (listener) => listen<GeneralHelpKind>(FILES_CHANNELS.meetingHelp, listener),
   onCanvasFrame: (listener) => listen<CanvasFrameNews>(FILES_CHANNELS.canvasFrame, listener),
+  askCanvas: (host, ask) => invoke(FILES_CHANNELS.askCanvas, host, ask),
   globalKeysFree: (keys) => invoke(FILES_CHANNELS.globalKeysFree, keys),
   windowKeys: (forms) => send(FILES_CHANNELS.windowKeys, forms),
   showMeetingPanel: (shown) => send(FILES_CHANNELS.showMeetingPanel, shown),

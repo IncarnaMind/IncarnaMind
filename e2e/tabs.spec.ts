@@ -168,19 +168,23 @@ test("tabs close, reopen, move and switch by mouse and keyboard; a deleted Mind'
   await tabNamed(window, "Beta").click({ button: "middle" });
   await expect(titlesOf(window)).toHaveText(["Alpha", "Gamma"]);
   await expect(activeTab(window)).toContainText("Gamma");
-  // ⌘W (Ctrl+W) closes the shown tab, and not the window, and says so with Reopen.
+  await window.keyboard.press("Escape");
+  const line = window.getByTestId("undo-line");
+  await expect(line).toBeEmpty();
+
   await window.keyboard.press("ControlOrMeta+w");
   await expect(titlesOf(window)).toHaveText(["Alpha"]);
   await expect(activeTab(window)).toContainText("Alpha");
   expect(window.isClosed()).toBe(false);
-  const line = window.getByTestId("undo-line");
-  await expect(line.getByTestId("undo-message")).toHaveText("Closed “Gamma”");
-  // ⇧⌘T reopens it where it was; the line's Reopen does the same.
+  await expect(line).toBeEmpty();
   await window.keyboard.press("ControlOrMeta+Shift+t");
   await expect(titlesOf(window)).toHaveText(["Alpha", "Gamma"]);
   await expect(activeTab(window)).toContainText("Gamma");
-  await window.keyboard.press("ControlOrMeta+w");
-  await line.getByTestId("tab-notice-reopen").click();
+  await pointAndClick(window, tabNamed(window, "Alpha"), { button: "right" });
+  await pointAndClick(window, window.getByTestId("tab.closeOthers"));
+  await expect(titlesOf(window)).toHaveText(["Alpha"]);
+  await expect(line).toBeEmpty();
+  await window.keyboard.press("ControlOrMeta+Shift+t");
   await expect(titlesOf(window)).toHaveText(["Alpha", "Gamma"]);
 
   // Deleting a Mind closes its tab.
@@ -197,6 +201,9 @@ test("tabs close, reopen, move and switch by mouse and keyboard; a deleted Mind'
   await expect(window.getByTestId("mind-none-open")).toBeVisible();
   await expect(window.getByTestId("mind-pane")).toHaveCount(0);
   await expect(window.getByTestId("export-mind")).toHaveCount(0);
+  await window.getByTestId("group-menu").click();
+  await window.getByRole("menuitem", { name: /Reopen closed tab/ }).click();
+  await expect(titlesOf(window)).toHaveText(["Alpha"]);
   await app.close();
 });
 

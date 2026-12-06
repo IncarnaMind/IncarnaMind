@@ -7,6 +7,7 @@ import { AnnotationsPanel } from "../../components/AnnotationsPanel";
 import { useT } from "../../i18n";
 import { useNoAiConnected } from "../../ownAiPanel";
 import { useAppStore, type ViewerTarget } from "../../store";
+import { takeContentFocus } from "../../tabFocus";
 import { AnnotationAreas } from "../../viewer/AnnotationAreas";
 import { AnnotationExportLine } from "../../viewer/AnnotationExportLine";
 import { AreaModeContext, AreaOverlay, RegionHighlight } from "../../viewer/areaSelection";
@@ -217,6 +218,10 @@ export function DocumentTab({ tab }: { tab: LayoutTab }) {
   // A reader is a function: kept as one, not called as an update.
   const lendReader = useCallback((lent: SelectionReader | null) => setReader(() => lent), []);
   useKeepOnReading(section, tab.id, tab.preview);
+  useEffect(() => {
+    if (!section) return;
+    return takeContentFocus(tab.id, () => section.focus({ preventScroll: true }));
+  }, [section, tab.id]);
   // Below 760 the list takes the page's place; a pane that a resize narrows past it closes, keeping the page.
   const wide = useRef(false);
   useEffect(() => {

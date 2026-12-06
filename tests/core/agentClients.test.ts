@@ -7,9 +7,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentLaunch } from "../../src/core";
 import {
   AGENT_CLIENT_DEFINITIONS,
+  asksOutsideNote,
   clientDefinition,
+  clientWaitsForToolsListed,
   codexTable,
   isCommandInstalled,
+  isCommandLineProgram,
   isInexactNumber,
   isInstalled,
   isNoteConversationClient,
@@ -172,7 +175,13 @@ describe("the agents IncarnaMind is set up in", () => {
   // protects=every command-line AI whose Note conversation needs no set-up is declared once in clients.ts, matches HOSTED_CLIENTS, carries an install URL, and distinguishes its CLI command from a desktop app; fails_when=a Note-conversation CLI is missing noteConversation or installUrl, HOSTED_CLIENTS drifts from clients.ts, or ChatGPT.app alone counts as the Codex CLI
   it("declares every Note-conversation CLI capability in clients.ts and distinguishes CLI commands from desktop apps", async () => {
     const noteCli = AGENT_CLIENT_DEFINITIONS.filter((each) => each.noteConversation === true);
-    expect(noteCli.map((each) => each.id)).toEqual(["claude-code", "codex", "opencode"]);
+    expect(noteCli.map((each) => each.id)).toEqual([
+      "claude-code",
+      "codex",
+      "opencode",
+      "qwen-code",
+      "kimi-code",
+    ]);
     expect(NOTE_CONVERSATION_CLIENTS).toEqual(noteCli.map((each) => each.id));
     expect(HOSTED_CLIENTS).toEqual(noteCli.map((each) => each.id));
     for (const client of AGENT_CLIENT_DEFINITIONS) {
@@ -418,5 +427,39 @@ describe("IncarnaMind's entry read back from a settings file, in each format", (
     ).toEqual({ command: null, socket: null });
     expect(writtenEntry("codex-toml", 'model = "gpt-6-luna"\n', "")).toBeNull();
     expect(writtenEntry("mcp-servers-json", JSON.stringify({ mcpServers: {} }), "")).toBeNull();
+  });
+
+  it("declares waitsForToolsListed and command-line program flags from client definitions (#4049)", () => {
+    expect(clientWaitsForToolsListed("qwen-code")).toBe(true);
+    expect(clientWaitsForToolsListed("gemini-cli")).toBe(false);
+    expect(clientWaitsForToolsListed("claude-code")).toBe(false);
+    expect(clientWaitsForToolsListed("codex")).toBe(false);
+    expect(clientWaitsForToolsListed("opencode")).toBe(true);
+    expect(clientWaitsForToolsListed(null)).toBe(false);
+
+    expect(isCommandLineProgram("kimi-code")).toBe(true);
+    expect(isCommandLineProgram("cursor")).toBe(true);
+    expect(isCommandLineProgram("cline")).toBe(true);
+    expect(isCommandLineProgram("gemini-cli")).toBe(true);
+    expect(isCommandLineProgram("qwen-code")).toBe(true);
+    expect(isCommandLineProgram("claude-desktop")).toBe(false);
+    expect(isCommandLineProgram("workbuddy")).toBe(false);
+    expect(isCommandLineProgram("codex")).toBe(false);
+    expect(isCommandLineProgram("other")).toBe(false);
+
+    expect(asksOutsideNote("claude-code")).toBe(false);
+    expect(asksOutsideNote("codex")).toBe(false);
+    expect(asksOutsideNote("opencode")).toBe(false);
+    expect(asksOutsideNote("qwen-code")).toBe(false);
+    expect(asksOutsideNote("kimi-code")).toBe(false);
+    expect(asksOutsideNote("claude-desktop")).toBe(false);
+    expect(asksOutsideNote("workbuddy")).toBe(false);
+    expect(asksOutsideNote("other")).toBe(true);
+    expect(asksOutsideNote("goose")).toBe(true);
+    expect(asksOutsideNote(null)).toBe(true);
+    expect(asksOutsideNote(undefined)).toBe(false);
+    expect(asksOutsideNote("gemini-cli")).toBe(true);
+    expect(asksOutsideNote("cursor")).toBe(true);
+    expect(asksOutsideNote("cline")).toBe(true);
   });
 });

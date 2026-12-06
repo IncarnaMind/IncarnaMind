@@ -48,7 +48,6 @@ export const groupsMerged = () => {
 
 /** A line about the tabs, shown in the sidebar foot's one slot. */
 export type TabNotice =
-  | { kind: "closed"; item: TabItem; count: number }
   | { kind: "maxGroups" }
   | { kind: "noGroup"; group: number; shortcut: string }
   | { kind: "pinned"; item: TabItem }
@@ -273,6 +272,7 @@ export function sameTabItem(a: TabItem | null, b: TabItem | null): boolean {
       return b.kind === "canvas" && a.canvasId === b.canvasId;
     case "library":
     case "home":
+    case "artifacts":
       return true;
   }
 }

@@ -2,7 +2,6 @@ import { describe, expect, test } from "vitest";
 import {
   type CheckButtonInput,
   checkButtonOf,
-  verifyButtonOf,
 } from "../../src/renderer/src/editor/checkButtonState";
 import type { NoteState } from "../../src/renderer/src/noteState";
 import { translate } from "../../src/shared/i18n";
@@ -329,77 +328,6 @@ for (const language of ["en", "zh-CN"] as const) {
     // protects=#3794: a Note with no sentence a check is for shows no button; fails_when=a Note with nothing to check reads Check
     test("nothing to check: no button", () => {
       expect(checkButtonOf(input({ state: null }), t, language)).toBeNull();
-    });
-
-    // protects=#3794: on a Note made from someone else's file, the claims found and not yet checked are its Check's number; fails_when=the claims found read as nothing to check
-    test("someone else's file: the claims to check", () => {
-      const view = verifyButtonOf({ ...input(), toCheck: 24, marked: 0 }, t, language);
-      expect(view).toMatchObject({ kind: "check", words: words.check, count: "24" });
-      const found = verifyButtonOf(
-        {
-          ...input({ state: { ...NOT_CHECKED, kind: "needs-look", look: 2, tone: "warning" } }),
-          toCheck: 0,
-          marked: 24,
-        },
-        t,
-        language,
-      );
-      expect(found).toMatchObject({ kind: "look", short: "2" });
-    });
-
-    // protects=#3986: on a Note made from someone else's file, figures asking for a new check keep the check's verdict without its ✓, as an ordinary Note's sentences do (#3840), and its tooltip counts them as Home's row does; fails_when=the button shows the green ✓ while a figure asks for a new check
-    test("someone else's file: figures asking for a new check, never under the ✓", () => {
-      const clean: NoteState = {
-        ...NOT_CHECKED,
-        kind: "checked",
-        tone: "success",
-        mark: "checked",
-        toCheck: 0,
-        notChecked: 0,
-      };
-      expect(
-        verifyButtonOf({ ...input({ state: clean }), toCheck: 0, marked: 46 }, t, language),
-      ).toMatchObject({ kind: "checked", tone: "success", mark: "checked" });
-      const asking = verifyButtonOf(
-        {
-          ...input({ state: { ...NOT_CHECKED, mark: "recheck", toCheck: 3, notChecked: 3 } }),
-          toCheck: 0,
-          marked: 46,
-        },
-        t,
-        language,
-      );
-      expect(asking).toMatchObject({
-        kind: "checked",
-        words: words.checked,
-        title: `${translate(language, "verify.checked", { count: "46" })} · ${translate(language, "verify.notChecked", { count: "3" })}`,
-        tone: "neutral",
-        mark: "notChecked",
-      });
-      const left = verifyButtonOf(
-        {
-          ...input({ state: { ...NOT_CHECKED, toCheck: 1, notChecked: 1 } }),
-          toCheck: 0,
-          marked: 46,
-        },
-        t,
-        language,
-      );
-      expect(left).toMatchObject({
-        kind: "said",
-        words: translate(language, "verify.notChecked", { count: "1" }),
-        tone: "neutral",
-      });
-      const caveat = verifyButtonOf(
-        {
-          ...input({ state: { ...clean, tone: "neutral", mark: "notChecked", cantCheck: 1 } }),
-          toCheck: 0,
-          marked: 46,
-        },
-        t,
-        language,
-      );
-      expect(caveat).toMatchObject({ kind: "checked", tone: "neutral", mark: "notChecked" });
     });
   });
 }

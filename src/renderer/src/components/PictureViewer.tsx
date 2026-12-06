@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { writeClipboardImage } from "../clipboard";
 import { files } from "../core";
 import { useT } from "../i18n";
 import { enterFrom, exitToward, useFade } from "../motion";
@@ -240,7 +241,7 @@ export function PictureViewer() {
   const copy = useCallback(async () => {
     try {
       const blob = await picturePng();
-      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+      await writeClipboardImage(blob);
       useNotices.getState().confirm("info.copied");
     } catch (error) {
       useAppStore.getState().reportError(error);

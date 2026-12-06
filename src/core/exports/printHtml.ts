@@ -31,9 +31,12 @@ import {
 import { tabHeading } from "../noteTabs";
 import { changedContent, changeEnding, changeSpans } from "../shownChanges";
 import { markRun } from "./citations";
+import { escapeHtml } from "./escapeHtml";
 import type { ExportLabels } from "./labels";
 import { latexToMathMl } from "./math";
 import { noteChecks } from "./noteChecks";
+
+export { escapeHtml };
 
 export type PrintLabels = ExportLabels;
 
@@ -48,17 +51,6 @@ export interface CitationWriter {
   note(footnote: Footnote): string;
   marker(footnote: Footnote, number: number): string;
 }
-
-const ESCAPES: Readonly<Record<string, string>> = {
-  "&": "&amp;",
-  "<": "&lt;",
-  ">": "&gt;",
-  '"': "&quot;",
-  "'": "&#39;",
-};
-
-export const escapeHtml = (text: string) =>
-  text.replace(/[&<>"']/g, (char) => ESCAPES[char] ?? char);
 
 type LinkTest = (href: string | null | undefined) => href is string;
 
@@ -283,6 +275,7 @@ class PrintWriter {
   private citationMarker(item: Extract<Inline, { kind: "citation" }>, adjacent: boolean): string {
     const subject = {
       documentId: item.work.documentId,
+      documentName: item.work.documentName ?? null,
       contentHash: item.work.contentHash ?? null,
       location: item.work.location,
       unverified: item.footnote.unverified,

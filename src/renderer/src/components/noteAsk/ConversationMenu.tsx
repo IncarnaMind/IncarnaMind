@@ -69,21 +69,22 @@ export function ConversationMenu({
   const summary = useNoteConversations((state) =>
     conversationId ? state.list.find((each) => each.id === conversationId) : undefined,
   );
+  const ask = useNoteAsks((state) =>
+    conversationId !== null
+      ? state.byConversation[conversationId]
+      : ((pairingId ? state.pendingByPairing[pairingId] : undefined) ??
+        state.pendingByPairing[mindId]),
+  );
   // Not while the core holds a run of the conversation: a request working, its AI waiting on the
   // User, or one sent meanwhile still to be answered.
-  const working = useNoteAsks((state) =>
-    isGoing(
-      conversationId !== null
-        ? state.byConversation[conversationId]
-        : ((pairingId ? state.pendingByPairing[pairingId] : undefined) ??
-            state.pendingByPairing[mindId]),
-    ),
-  );
-  const title =
-    conversationId === null
-      ? t("noteColumn.new")
-      : summary
-        ? noteConversationTitle(summary, t("noteColumn.title"))
+  const working = isGoing(ask);
+  const liveTitle = working ? ask?.asked.words.trim() : "";
+  const title = summary
+    ? noteConversationTitle(summary, t("noteColumn.title"))
+    : liveTitle
+      ? liveTitle
+      : conversationId === null
+        ? t("noteColumn.new")
         : t("noteColumn.title");
   const whyNotNew = working
     ? t("noteColumn.newBusy")

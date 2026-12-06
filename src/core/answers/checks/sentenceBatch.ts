@@ -40,6 +40,7 @@ export interface BatchCall {
 
 export interface BatchPassage {
   passageId: string;
+  documentId?: string;
   documentName: string;
   /** "p. 4", "rows 1–40"; null when it has no place to name. */
   location: string | null;

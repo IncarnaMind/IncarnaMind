@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { useAgentsToAskRead, useNoModel, useReadAgentsToAsk } from "../../askYourAi";
 import { useExports } from "../../exports";
 import { useHomeView, useMindNoteStates, useOwnMinds } from "../../home";
@@ -35,9 +35,19 @@ export function HomePane() {
   // Nothing of their own yet: Home's next step is adding files, or asking about them (#3767).
   const starting = next?.kind === "add" || next?.kind === "ask";
   const scroller = useRef<HTMLDivElement>(null);
+  const focusedOnOpen = useRef(false);
   useLayoutEffect(() => {
     if (scroller.current) scroller.current.scrollTop = useHomeView.getState().scrollTop;
   }, []);
+  useEffect(() => {
+    if (focusedOnOpen.current || agents === null) return;
+    focusedOnOpen.current = true;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body && active !== document.documentElement) return;
+    scroller.current
+      ?.querySelector<HTMLElement>('[data-testid="home-ask-input"], [data-testid="home-add-files"]')
+      ?.focus({ preventScroll: true });
+  }, [agents]);
   // ⌘A takes the list the focus is in: Recent or the Folders.
   useSelectionOrder("home", () => {
     const list = document.activeElement?.closest("[aria-multiselectable]");

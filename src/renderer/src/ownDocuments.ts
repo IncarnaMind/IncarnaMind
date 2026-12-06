@@ -1,7 +1,6 @@
 import { useMemo } from "react";
 import type { Document } from "../../core/api";
 import { useCanvases } from "./canvases";
-import { useFirstOpen } from "./firstOpen";
 import { isListedDocument } from "./meetingTranscript";
 import { firstOpenOf } from "./nudges";
 import {
@@ -110,18 +109,7 @@ export function useOnlyExamples(): boolean {
   );
 }
 
-/**
- * Whether the sidebar names the Library. It waits while the workspace holds only examples or the
- * first open's steps show and the User has nothing of their own; once they have a Document or a
- * Note, it is there, where Recently deleted and every file are (#2376, #3819).
- */
+/** The Library stays reachable from the sidebar from the first start. */
 export function useLibraryShown(): boolean {
-  const firstOpen = useFirstOpen();
-  const onlyExamples = useOnlyExamples();
-  const documents = useOwnDocuments();
-  const hasOwnNote = useAppStore((state) => {
-    const examples = new Set(exampleMindIds(state));
-    return state.minds.some((mind) => !examples.has(mind.id));
-  });
-  return documents.length > 0 || hasOwnNote || (!firstOpen && !onlyExamples);
+  return true;
 }

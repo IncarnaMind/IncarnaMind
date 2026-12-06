@@ -31,6 +31,9 @@ export const RECENTLY_DELETED = "recently-deleted";
 /** How many Documents a section lists before "Show all N". */
 export const FIRST_ROWS = 8;
 
+/** How many matches a narrowed section draws at once before "Show all N", keeping search fast on large Libraries. */
+export const NARROWING_FIRST_ROWS = 50;
+
 export interface LibrarySection {
   /** The Folder's id, or `NOT_IN_A_FOLDER`. */
   key: string;

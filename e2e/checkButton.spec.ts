@@ -584,67 +584,44 @@ test.describe("with the User's own AI", () => {
         await expect(pill).toHaveAttribute("data-state", "landed", { timeout: 30_000 });
         const undo = pill.getByTestId("note-ask-undo");
         await expect(undo).toBeVisible();
-        const undoAt = await undo.boundingBox();
         const onLine = noteCheckOnLine(window);
         const inStrip = noteCheck(window);
-        // The Check comes once the sentences are counted, never moving Undo from under the pointer.
-        await expect(onLine).toHaveAttribute("data-state", "check");
-        expect((await undo.boundingBox())?.x ?? 0).toBeCloseTo(undoAt?.x ?? 0, 0);
+        // Only the header strip carries the Note's Check button; the bottom pill never competes.
+        await expect(onLine).toHaveCount(0);
+        await expect(inStrip).toHaveAttribute("data-state", "check");
         await atEachSize(app, window, `line-check-${language}`, async () => {
-          // The same dark Check, on the line beside Undo, as in the strip.
-          for (const each of [onLine, inStrip]) {
-            await expect(each).toHaveAttribute("data-state", "check");
-            await expect(each.locator(".note-check-count")).toHaveText("2");
-            await expect(each.locator(".note-check-words")).toHaveText(words.check);
-          }
+          await expect(onLine).toHaveCount(0);
+          await expect(inStrip).toHaveAttribute("data-state", "check");
+          await expect(inStrip.locator(".note-check-count")).toHaveText("2");
+          await expect(inStrip.locator(".note-check-words")).toHaveText(words.check);
           const ink = await tokenColor(window, "--color-ink");
           expect(
-            await onLine.evaluate((element) => getComputedStyle(element).backgroundColor),
+            await inStrip.evaluate((element) => getComputedStyle(element).backgroundColor),
           ).toBe(ink);
-          const a = await undo.boundingBox();
-          const b = await onLine.boundingBox();
-          if (!a || !b) throw new Error("Undo or the line's Check isn't drawn.");
-          // In one row, the Check just before Undo.
-          expect(Math.abs(a.y + a.height / 2 - (b.y + b.height / 2))).toBeLessThan(4);
-          expect(b.x + b.width).toBeLessThan(a.x);
-          expect(await hittable(onLine)).toBe(true);
+          expect(await hittable(inStrip)).toBe(true);
         });
 
-        // One press on the line checks, with no card first: it says so, with Stop, there and above.
+        // One press on the header Check checks with no card first, showing Stop while running.
         await nextRun("wait");
-        await pointAndClick(window, onLine);
-        await expect(onLine).toHaveAttribute("data-state", "checking");
+        await pointAndClick(window, inStrip);
         await expect(inStrip).toHaveAttribute("data-state", "checking");
         await expect(window.getByTestId("check-card")).toHaveCount(0);
-        const lineStop = window.getByTestId("note-check-line").getByTestId("note-check-stop");
-        await expect(lineStop).toHaveAccessibleName(words.stop);
+        const stripStop = window.getByTestId("note-controls").getByTestId("note-check-stop");
+        await expect(stripStop).toHaveAccessibleName(words.stop);
         await atEachSize(app, window, `line-checking-${language}`, async () => {
-          expect(await hittable(lineStop)).toBe(true);
+          expect(await hittable(stripStop)).toBe(true);
         });
-        await pointAndClick(window, lineStop);
-        await expect(onLine).toHaveAttribute("data-state", "check");
+        await pointAndClick(window, stripStop);
+        await expect(inStrip).toHaveAttribute("data-state", "check");
 
-        // Checked: what it found, on the line, and its card opens from there.
+        // Checked: what it found shows on the header Check button, and its card opens below it.
         await nextRun("check");
-        await pointAndClick(window, onLine);
-        await expect(onLine).toHaveAttribute("data-state", "look", { timeout: 30_000 });
-        await expect(inStrip).toHaveAttribute("data-state", "look");
-        await expect(onLine.locator(".note-check-words")).toHaveText(words.look);
-        await expect(undo).toBeVisible();
-        await atEachSize(app, window, `line-look-${language}`, async () => {
-          expect(await hittable(onLine)).toBe(true);
-        });
-        await pointAndClick(window, onLine);
-        const card = window.getByTestId("check-card");
-        await expect(card).toBeVisible();
-        await expect(onLine).toHaveAttribute("aria-expanded", "true");
-        const from = await onLine.boundingBox();
-        const box = await card.boundingBox();
-        if (!from || !box) throw new Error("The line's Check or its card isn't drawn.");
-        expect(box.y + box.height).toBeLessThanOrEqual(from.y + 0.5);
-        await shot(window, `line-look-card-${language}-1440`);
-        // Pressed in the strip, the card opens there instead.
         await pointAndClick(window, inStrip);
+        await expect(inStrip).toHaveAttribute("data-state", "look", { timeout: 30_000 });
+        await expect(inStrip.locator(".note-check-words")).toHaveText(words.look);
+        await expect(undo).toBeVisible();
+        await pointAndClick(window, inStrip);
+        const card = window.getByTestId("check-card");
         await expect(card).toBeVisible();
         const top = await card.boundingBox();
         const above = await inStrip.boundingBox();

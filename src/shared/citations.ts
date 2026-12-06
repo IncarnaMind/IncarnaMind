@@ -52,6 +52,9 @@ export function citationAttributesOf(node: Record<string, unknown>): Partial<Cit
   const count = (value: unknown) => (typeof value === "number" ? value : null);
   const check = CITATION_CHECKS.find((each) => each === node.check);
   const verdict = text(node.verdict);
+  const verdictDocuments = Array.isArray(node.verdictDocuments)
+    ? node.verdictDocuments.filter((id): id is string => typeof id === "string" && id !== "")
+    : null;
   const yourNoteAt = text(node.yourNoteAt);
   const unsure = Array.isArray(node.unsure)
     ? node.unsure.filter((word): word is string => typeof word === "string")
@@ -74,6 +77,7 @@ export function citationAttributesOf(node: Record<string, unknown>): Partial<Cit
     ...(node.pageChecked === true && { pageChecked: true }),
     ...(unsure && unsure.length > 0 && { unsure }),
     ...(verdict !== null && { verdict }),
+    ...(verdictDocuments && verdictDocuments.length > 0 && { verdictDocuments }),
     ...(node.foundByCheck === true && { foundByCheck: true }),
   };
 }
@@ -609,6 +613,7 @@ export function newVersionCitation(
     unsure: now.unsure ?? null,
     quotedWords: notFound,
     verdict: null,
+    verdictDocuments: null,
     keptOver: null,
   };
 }
@@ -707,6 +712,7 @@ export function citationSource(
 /** What a Citation's footnote is about: the Document and version quoted, the place, and its check. */
 export interface FootnoteSubject {
   documentId: string | null;
+  documentName?: string | null;
   contentHash: string | null;
   location: CitationLocation | null;
   /** The note carries the "[unverified]" marker: a verified Citation can't share it. */
@@ -725,7 +731,13 @@ export interface FootnoteSubject {
  */
 export function footnoteSubjectKey(subject: FootnoteSubject): string {
   return [
-    subject.contentHash ? `content:${subject.contentHash}` : `document:${subject.documentId ?? ""}`,
+    subject.contentHash
+      ? `content:${subject.contentHash}`
+      : subject.documentId
+        ? `document:${subject.documentId}`
+        : subject.documentName
+          ? `name:${subject.documentName}`
+          : "document:",
     subject.location ? JSON.stringify(subject.location) : "",
     subject.unverified ? "unverified" : "verified",
     subject.link ?? "",

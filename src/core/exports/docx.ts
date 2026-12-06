@@ -36,12 +36,20 @@ import {
   tableLayout,
 } from "../mindText";
 import { tabHeading } from "../noteTabs";
-import { HEADER_AND_FOOTER_DISTANCE, MARGIN, PAPER } from "../pageDefaults";
+import {
+  EMU_PER_PIXEL,
+  EMU_PER_TWIP,
+  emuToPixels,
+  HEADER_AND_FOOTER_DISTANCE,
+  MARGIN,
+  PAPER,
+} from "../pageDefaults";
 import { changeKey, isBlank, markRun } from "./citations";
 import type { ExportLabels } from "./labels";
 import { latexToOmml, MATH_NAMESPACE } from "./math";
 import { noteChecks } from "./noteChecks";
 import { changedElement, formatChanges } from "./paragraphFormat";
+import { piecesOf } from "./pieces";
 import {
   FOOTER_CONTENT_TYPE,
   FOOTER_RELATIONSHIP,
@@ -74,7 +82,9 @@ import {
   WordIds,
   XML_DECLARATION,
 } from "./wordml";
-import { type Piece, Review, type ReviewChoices, trackBlocks, trackInline } from "./wordReview";
+import { Review, type ReviewChoices, trackBlocks, trackInline } from "./wordReview";
+
+export { piecesOf };
 
 export interface DocxOptions {
   /** The Mind's name, as the file's Title property (`dc:title`); the page has no title line. Empty: none. */
@@ -152,9 +162,6 @@ const TODO_TEXT = 420;
 const TODO_STEP = 360;
 /** Word has no to-do: one is a paragraph that starts with this box and a tab. */
 const BOX = { open: "\u2610", done: "\u2612" } as const;
-/** EMUs (DrawingML's unit) per twip, and per CSS pixel at 96 dpi. */
-const EMU_PER_TWIP = 635;
-const EMU_PER_PIXEL = 9525;
 
 /** The headings a table of contents names: every one, when the Blocks hold such a Block. */
 export function tableOfContentsHeadings(blocks: readonly Block[]): HeadingEntry[] {
@@ -195,6 +202,7 @@ export function renderDocx(
   commented: FailedSentence[];
   checkComments: number;
   footnotes: number;
+  aiTextMarked: boolean;
   /** Comments whose words were all deleted: a new .docx has no range to keep them on (#328). */
   lostComments: MindComment[];
 } {
@@ -317,6 +325,7 @@ export function renderDocx(
     commented: review?.commentedSentences() ?? [],
     checkComments: review?.checkComments() ?? 0,
     footnotes: writer.footnoteCount,
+    aiTextMarked: review?.hasAiTextMarks() ?? false,
     lostComments: review?.lostComments ?? [],
   };
 }
@@ -1167,6 +1176,7 @@ export class DocxWriter {
     // others refer to, nor one that refers to another.
     const subject = {
       documentId: work.documentId,
+      documentName: work.documentName ?? null,
       contentHash: work.contentHash ?? null,
       location: work.location,
       unverified: citation.unverified,
@@ -1283,7 +1293,9 @@ export class DocxWriter {
     let cx = Math.round(width * EMU_PER_PIXEL);
     let cy = Math.round(height * EMU_PER_PIXEL);
     if (cx > maxWidth) {
-      cy = Math.round((cy * maxWidth) / cx);
+      if (emuToPixels(cx) > emuToPixels(maxWidth)) {
+        cy = Math.round((cy * maxWidth) / cx);
+      }
       cx = maxWidth;
     }
     const drawing = this.target.ids.take("drawing");
@@ -1299,43 +1311,6 @@ export class DocxWriter {
 }
 
 const isWebLink = (href: string) => /^(https?:|mailto:)/i.test(href);
-
-/**
- * The pieces of text in Blocks, in the order the writer writes them, for
- * finding AI text's passages and the sentences to comment on (`Review.mark`):
- * text is the AI's or the User's; what a change still waiting adds, a
- * Citation, a chart's values and the Bibliography are neither.
- */
-export function* piecesOf(blocks: readonly Block[]): Generator<Piece> {
-  for (const block of blocks) {
-    if (block.inserted) continue;
-    switch (block.kind) {
-      case "paragraph":
-      case "heading":
-      case "question":
-        for (const inline of block.content) {
-          if (inline.kind !== "text" || inline.inserted) continue;
-          const authorship = inline.ai ? "ai" : inline.text.trim() === "" ? "neither" : "own";
-          yield {
-            key: inline,
-            authorship,
-            sentence: inline.sentenceCheck,
-            ...(inline.marks.comments && { comments: inline.marks.comments }),
-          };
-        }
-        break;
-      case "list":
-        for (const item of block.items) yield* piecesOf(item);
-        break;
-      case "quote":
-        yield* piecesOf(block.content);
-        break;
-      case "table":
-        for (const row of block.rows) for (const cell of row) yield* piecesOf(cell.content);
-        break;
-    }
-  }
-}
 
 // ---------------------------------------------------------------------------
 // Paragraphs and runs

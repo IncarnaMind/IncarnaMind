@@ -449,7 +449,6 @@ function SavedSentence({ result, withFile }: { result: SavedResult; withFile: Sa
   const parts: SavedWithFile = [
     ...chosen.map((text) => ({ testId: "export-chosen", text })),
     ...withFile,
-    ...beforeUnread.map((text) => ({ testId: "export-unchecked", text })),
     ...(unread === null
       ? []
       : [
@@ -483,13 +482,14 @@ function SavedSentence({ result, withFile }: { result: SavedResult; withFile: Sa
       : []),
     ...(fromFile ? [{ testId: "export-file-comments", text: fromFile }] : []),
   ];
-  // Only Word and PDF have a choice to change: a Word file always has the marking, a Numbered PDF
-  // the place of its Citations. Markdown, HTML, a share page and a source pack have neither.
   const canChange =
-    canChangeExport(result.format) &&
-    (result.markAiText !== null || result.citationPlace !== null || result.numbered);
+    canChangeExport(result.format, result.mindId) &&
+    (result.format === "docx" ||
+      result.markAiText !== null ||
+      result.citationPlace !== null ||
+      result.numbered);
   return (
-    <p
+    <div
       role="status"
       data-testid="export-done"
       title={result.path}
@@ -502,14 +502,25 @@ function SavedSentence({ result, withFile }: { result: SavedResult; withFile: Sa
             })
       }
       className={`flex min-w-0 items-start gap-2 text-ui leading-5 text-ink-secondary ${
-        parts.length > 0 ? "grow basis-75" : ""
+        parts.length > 0 || beforeUnread.length > 0 ? "grow basis-75" : ""
       }`}
     >
       <CheckLineIcon className="mt-0.5 shrink-0 text-ink" />
-      <SavedName name={name} withCsv={result.withCsv} folder={folder} withFile={parts}>
-        {canChange && result.changing === undefined && <ChangePart mindId={result.mindId} />}
-      </SavedName>
-    </p>
+      <div className="min-w-0 grow">
+        <SavedName name={name} withCsv={result.withCsv} folder={folder} withFile={parts}>
+          {canChange && result.changing === undefined && <ChangePart mindId={result.mindId} />}
+        </SavedName>
+        {beforeUnread.length > 0 && (
+          <p className="mt-0.5 flex flex-wrap gap-x-2 text-small leading-[18px] text-ink-meta">
+            {beforeUnread.map((text) => (
+              <span key={text} data-testid="export-unchecked">
+                {text}
+              </span>
+            ))}
+          </p>
+        )}
+      </div>
+    </div>
   );
 }
 

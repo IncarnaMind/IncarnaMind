@@ -3,7 +3,6 @@ import type { MessageKey, MessageParams } from "../../../shared/i18n";
 import {
   type NoteState,
   type NoteStateMark,
-  notCheckedOf,
   noteStateParts,
   noteStateShowsUnread,
   noteStateUnreadWords,
@@ -200,101 +199,4 @@ function leftParts(state: NoteState, t: Translate, language: Language): string[]
     ),
     ...(unread === null ? [] : [unread]),
   ];
-}
-
-export interface VerifyButtonInput extends Omit<CheckButtonInput, "wholeCheck"> {
-  /** The claims waiting for Check: those found and not yet checked, or else the sentences to check. */
-  toCheck: number;
-  /** The claims a check has marked. */
-  marked: number;
-}
-
-/** The same button on a Note made to check someone else's file (#97), which counts its claims. */
-export function verifyButtonOf(
-  input: VerifyButtonInput,
-  t: Translate,
-  language: Language,
-): CheckButtonView | null {
-  const format = (value: number) => new Intl.NumberFormat(language).format(value);
-  if (input.running || input.asked)
-    return checkButtonOf({ ...input, state: null, wholeCheck: false }, t, language);
-  const base = {
-    short: null,
-    fresh: input.justChecked,
-    widest: widestRunningWords(input.toCheck + input.marked, t, language),
-  };
-  if (input.toCheck > 0) {
-    return {
-      ...base,
-      kind: "check",
-      words: t("mindCheck.command"),
-      count: format(input.toCheck),
-      title: t(input.toCheck === 1 ? "verify.check.one" : "verify.check", {
-        count: format(input.toCheck),
-      }),
-      tone: "neutral",
-      mark: "check",
-    };
-  }
-  if (input.marked === 0) {
-    return input.waiting
-      ? {
-          ...base,
-          kind: "said",
-          words: t("health.label"),
-          count: null,
-          title: "",
-          tone: "neutral",
-          mark: "notChecked",
-        }
-      : null;
-  }
-  const checked = t(input.marked === 1 ? "verify.checked.one" : "verify.checked", {
-    count: format(input.marked),
-  });
-  // What needs a look, what isn't checked and the ✓ are the Note's state, which Home's row reads
-  // too, so the two can't say otherwise (#3986).
-  const { state } = input;
-  const left = state ? notCheckedOf(state) : 0;
-  const notChecked = t("verify.notChecked", { count: format(left) });
-  const lookCount = state?.look ?? 0;
-  if (lookCount > 0) {
-    const look = t(lookCount === 1 ? "verify.needLook.one" : "verify.needLook", {
-      count: format(lookCount),
-    });
-    return {
-      ...base,
-      kind: "look",
-      words: look,
-      count: null,
-      short: format(lookCount),
-      title: [checked, look, ...(left > 0 ? [notChecked] : [])].join(" · "),
-      tone: "warning",
-      mark: "unsupported",
-    };
-  }
-  if (left > 0) {
-    // Figures asking for a new check keep the check's verdict without its ✓, as an ordinary
-    // Note's sentences do (#3840).
-    const asking = state?.mark === "recheck";
-    return {
-      ...base,
-      kind: asking ? "checked" : "said",
-      words: asking ? t("health.state.checked.noTime") : notChecked,
-      count: null,
-      title: `${checked} · ${notChecked}`,
-      tone: "neutral",
-      mark: "notChecked",
-    };
-  }
-  const clean = state?.tone === "success";
-  return {
-    ...base,
-    kind: "checked",
-    words: t("health.state.checked.noTime"),
-    count: null,
-    title: checked,
-    tone: clean ? "success" : "neutral",
-    mark: clean ? "checked" : (state?.mark ?? "notChecked"),
-  };
 }

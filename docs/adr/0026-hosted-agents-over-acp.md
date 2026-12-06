@@ -1,5 +1,5 @@
 ---
-status: proposed (2026-10-31)
+status: accepted (2026-12-05); proposed 2026-10-31
 ---
 
 # The assistant can run on the User's own agent, over the Agent Client Protocol
@@ -219,3 +219,7 @@ A Note's conversation now runs on the User's own OpenCode (`>= 2.4.2`) over nati
 5. **Card answers (`allow_always` opacity):** keeping decision 5, OpenCode cards offer **Deny** and **Allow once** only (`reject_once` / `allow_once`). OpenCode ACP's `allow_always` carries no rule pattern or scope and persists a global rule in `opencode.db`, so IncarnaMind omits it.
 
 Background Checks and every other hosted run of this record remain unchanged: OpenCode does not run background Checks.
+
+## Addendum, 2026-12-05: the User's own AI is the one path
+
+Since 2026-11-21 IncarnaMind runs no model of its own by default. The User's own AI writes, through IncarnaMind's Tools or a Note's conversation, and IncarnaMind shows and checks what it writes. The built-in Run engine and its assistant take no new work. So the opening paragraph's "Our Run engine stays the default" no longer holds: the agent the User already has is the default and the only path, and the first run offers to connect one.

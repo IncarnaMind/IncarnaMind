@@ -94,7 +94,7 @@ function structured<T>(result: unknown): T {
 }
 
 function handleBefore(text: string, needle: string): string {
-  const regex = /\[cite:[a-z2-9]{6}\.\d+\]/g;
+  const regex = /\[:[^\]]+\]/g;
   let last = "";
   let match = regex.exec(text);
   while (match !== null) {

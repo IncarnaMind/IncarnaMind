@@ -8,7 +8,8 @@
  * its renderer. Permissions, downloads, navigation, redirects, new windows and webviews of its own
  * are refused; a website it tries to open is only offered to the User. A Canvas past its memory is
  * stopped. Its one way out is `CANVAS_CHANNEL`, from its preload, each message checked by its
- * sender, its frame's address and its shape before the window hears it; nothing is ever sent in.
+ * sender, its frame's address and its shape before the window hears it. The one way in is to its
+ * preload, for its check: the window asks it for its text, or to show a sentence (./canvasAsks).
  */
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
@@ -339,7 +340,7 @@ export async function serveCanvases(core: Core, options: CanvasOptions): Promise
       dropped(guest, read.dropped);
       return;
     }
-    log.info("canvas.citationAsked");
+    log.info(read.message.kind === "cite" ? "canvas.citationAsked" : "canvas.textRead");
     tell(event.sender, { host, ...read.message });
   });
 }
@@ -377,6 +378,9 @@ export function allowCanvases(
       disableDialogs: true,
       navigateOnDragDrop: false,
       spellcheck: false,
+      // Opaque white base for the guest WebContents so unstyled Canvases render on white paper in
+      // both themes while Chromium still paints its dark canvas for dark color-scheme documents.
+      transparent: false,
       devTools: !app.isPackaged,
       autoplayPolicy: "document-user-activation-required",
       // A DNS prefetch hint would look a name up through the User's resolver, past every proxy.

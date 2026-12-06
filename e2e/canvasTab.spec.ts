@@ -297,3 +297,299 @@ test("a Canvas says it is not checked against the User's files, follows the wind
     await app.close();
   }
 });
+
+type Rgb = { r: number; g: number; b: number };
+
+/** RGB of one CSS pixel from a `scale: "css"` screenshot of `window`. */
+async function pixelAt(window: Page, png: Buffer, x: number, y: number): Promise<Rgb> {
+  return window.evaluate(
+    async ({ base64, px, py }) => {
+      const bytes = Uint8Array.from(atob(base64), (each) => each.charCodeAt(0));
+      const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+      const canvas = document.createElement("canvas");
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("No 2D context");
+      ctx.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      const [r = 0, g = 0, b = 0] = ctx.getImageData(Math.round(px), Math.round(py), 1, 1).data;
+      return { r, g, b };
+    },
+    { base64: png.toString("base64"), px: x, py: y },
+  );
+}
+
+/** WCAG 2.x relative luminance of an sRGB colour (0..255 channels). */
+function luminance({ r, g, b }: Rgb): number {
+  const channel = (v: number) => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+}
+
+function contrastRatio(a: Rgb, b: Rgb): number {
+  const la = luminance(a);
+  const lb = luminance(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+function parseRgb(css: string): Rgb {
+  const match = css.match(/rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)/);
+  if (!match) throw new Error(`Unparsed RGB: ${css}`);
+  return { r: Number(match[1]), g: Number(match[2]), b: Number(match[3]) };
+}
+
+async function setAppearance(page: Page, appearance: "light" | "dark"): Promise<void> {
+  await page.evaluate(
+    (value) =>
+      (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
+        device: { appearance: value },
+      }),
+    appearance,
+  );
+  await expect(page.locator("html")).toHaveAttribute("data-theme", appearance);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (wantDark) => window.matchMedia("(prefers-color-scheme: dark)").matches === wantDark,
+        appearance === "dark",
+      ),
+    )
+    .toBe(true);
+}
+
+test("Canvas pages stay readable (4.5:1) across themes for unstyled, styled, colour-scheme and late-scripted pages while the app header follows the theme", async () => {
+  test.setTimeout(180_000);
+  const { app, window } = await launchApp(dataDir, { home, sandboxed: true, systemColours: true });
+  try {
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1300, 780);
+    const agent = await connectCanvasAgent(window);
+
+    const cases = [
+      {
+        name: "unstyled",
+        title: "Kestrel Bay ferry delays",
+        html: `<!doctype html><meta charset="utf-8"><h1>Kestrel Bay ferry delays</h1><p>The 07:40 crossing leaves late most weekdays.</p>`,
+      },
+      {
+        name: "explicit-bg",
+        title: "Night sailing schedule",
+        html: `<!doctype html><meta charset="utf-8"><style>html, body { margin: 0; padding: 24px; background: #142238; color: #f4f6f8; font: 15px/1.5 system-ui, sans-serif; }</style><h1>Night sailing schedule</h1><p>Explicit dark slate background.</p>`,
+      },
+      {
+        name: "meta-light-dark",
+        title: "Adaptive harbour notice",
+        html: `<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="light dark"><h1>Adaptive harbour notice</h1><p>Uses meta color-scheme with no CSS background.</p>`,
+      },
+      {
+        name: "root-dark-only",
+        title: "Dark scheme report",
+        html: `<!doctype html><meta charset="utf-8"><style>:root { color-scheme: dark; }</style><h1>Dark scheme report</h1><p>Uses root color-scheme dark with no CSS background.</p>`,
+      },
+      {
+        name: "media-dark",
+        title: "Media dark with colour scheme",
+        html: `<!doctype html><meta charset="utf-8"><style>:root { color-scheme: light dark; } @media (prefers-color-scheme: dark) { body { color: #eee; } }</style><h1>Media dark with colour scheme</h1><p>Uses prefers-color-scheme with color-scheme: light dark and no CSS background.</p>`,
+      },
+      {
+        name: "late-script-bg",
+        title: "Scripted background",
+        html: `<!doctype html><meta charset="utf-8"><h1>Scripted background</h1><p>Background applied after load.</p><script>setTimeout(() => { document.body.style.background = "#142238"; document.body.style.color = "#f4f6f8"; window.lateReady = true; }, 120);</script>`,
+        waitReady: "window.lateReady === true",
+      },
+      {
+        name: "bare-media-color-only",
+        title: "Bare media colour only",
+        html: `<!doctype html><meta charset="utf-8"><style>@media (prefers-color-scheme: dark) { body { color: #eee; } }</style><h1>Bare media colour only</h1><p>Sets light text without background or color-scheme (browser-identical white canvas).</p>`,
+        browserIdenticalWhiteInDark: true,
+      },
+    ] as const;
+
+    const published: {
+      name: string;
+      title: string;
+      id: string;
+      waitReady?: string;
+      browserIdenticalWhiteInDark?: true;
+    }[] = [];
+    for (const item of cases) {
+      const id = await publishCanvas(agent, item.title, item.html);
+      published.push({
+        name: item.name,
+        title: item.title,
+        id,
+        ...("waitReady" in item ? { waitReady: item.waitReady } : {}),
+        ...("browserIdenticalWhiteInDark" in item
+          ? { browserIdenticalWhiteInDark: item.browserIdenticalWhiteInDark }
+          : {}),
+      });
+    }
+
+    const measureHeading = async (canvasId: string, url: string) => {
+      await inCanvas(
+        app,
+        url,
+        "new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
+      );
+      await motionSettled(window);
+      const heading = (await inCanvas(
+        app,
+        url,
+        `(() => {
+          const h1 = document.querySelector("h1");
+          const range = document.createRange();
+          range.selectNodeContents(h1);
+          const textBox = range.getBoundingClientRect();
+          const h1Box = h1.getBoundingClientRect();
+          return {
+            color: getComputedStyle(h1).color,
+            x: Math.min(textBox.right + 24, h1Box.right - 8),
+            y: textBox.top + textBox.height / 2,
+          };
+        })()`,
+      )) as { color: string; x: number; y: number } | null;
+      if (!heading) throw new Error("Missing heading metrics in Canvas");
+      const png = await window.screenshot({ scale: "css" });
+      const headerBox = await window.getByTestId("canvas-unchecked").boundingBox();
+      const frameBox = await window
+        .locator(
+          `[data-testid="canvas-view"][data-canvas-id="${canvasId}"] [data-testid="canvas-frame"]`,
+        )
+        .boundingBox();
+      if (!headerBox || !frameBox) throw new Error("Missing canvas header or frame");
+      const headerBg = await pixelAt(
+        window,
+        png,
+        headerBox.x + headerBox.width - 12,
+        headerBox.y + headerBox.height / 2,
+      );
+      const behindHeading = await pixelAt(
+        window,
+        png,
+        frameBox.x + heading.x,
+        frameBox.y + heading.y,
+      );
+      const fg = parseRgb(heading.color);
+      return {
+        fg,
+        behindHeading,
+        contrast: contrastRatio(fg, behindHeading),
+        headerBg,
+      };
+    };
+
+    const openCase = async (item: (typeof published)[number]) => {
+      const row = window.locator(`[data-testid="canvas-row"][data-canvas-id="${item.id}"]`);
+      await pointAndClick(window, row.getByTestId("canvas-list-item"));
+      const url = await showCanvasTab(window, item.id);
+      await expect
+        .poll(() => inCanvas(app, url, "document.querySelector('h1')?.textContent ?? null"))
+        .toBe(item.title);
+      if (item.waitReady) {
+        await expect.poll(() => inCanvas(app, url, item.waitReady ?? "true")).toBe(true);
+      }
+      return url;
+    };
+
+    // Light theme across all cases.
+    await setAppearance(window, "light");
+    for (const item of published) {
+      const url = await openCase(item);
+      await expect
+        .poll(() => inCanvas(app, url, "matchMedia('(prefers-color-scheme: dark)').matches"))
+        .toBe(false);
+      // Poll so the OOPIF `<webview>` has composited its painted frame before asserting contrast.
+      await expect
+        .poll(
+          async () => {
+            const m = await measureHeading(item.id, url);
+            return m.headerBg.r >= 240 && m.contrast >= 4.5;
+          },
+          { message: `${item.name} light header & >= 4.5:1 contrast` },
+        )
+        .toBe(true);
+      const m = await measureHeading(item.id, url);
+      if (item.name === "unstyled") {
+        expect(m.behindHeading.r).toBeGreaterThanOrEqual(245);
+        expect(m.behindHeading.g).toBeGreaterThanOrEqual(245);
+        expect(m.behindHeading.b).toBeGreaterThanOrEqual(245);
+        await shot(window, "unstyled-en-light-1300");
+      } else if (item.name === "explicit-bg") {
+        expect(m.behindHeading.r).toBeLessThanOrEqual(35);
+        await shot(window, "styled-en-light-1300");
+      } else if (item.name === "root-dark-only") {
+        expect(m.behindHeading.r).toBeLessThanOrEqual(40);
+        await shot(window, "root-dark-only-en-light-1300");
+      }
+    }
+
+    // Dark theme across all cases.
+    await setAppearance(window, "dark");
+    for (const item of published) {
+      const url = await openCase(item);
+      await expect
+        .poll(() => inCanvas(app, url, "matchMedia('(prefers-color-scheme: dark)').matches"))
+        .toBe(true);
+      if (item.browserIdenticalWhiteInDark) {
+        // Browser-identical: without color-scheme: dark or a CSS background, Chromium paints white.
+        await expect
+          .poll(
+            async () => {
+              const m = await measureHeading(item.id, url);
+              return m.headerBg.r <= 55 && m.behindHeading.r >= 245 && m.fg.r >= 230;
+            },
+            { message: `${item.name} dark keeps browser-identical white canvas` },
+          )
+          .toBe(true);
+        continue;
+      }
+      await expect
+        .poll(
+          async () => {
+            const m = await measureHeading(item.id, url);
+            const expectedSurface =
+              item.name === "unstyled"
+                ? m.behindHeading.r >= 245 && m.behindHeading.g >= 245 && m.behindHeading.b >= 245
+                : item.name === "explicit-bg" || item.name === "late-script-bg"
+                  ? m.behindHeading.r <= 35 && m.behindHeading.b >= 45
+                  : m.behindHeading.r <= 40;
+            return m.headerBg.r <= 55 && m.contrast >= 4.5 && expectedSurface;
+          },
+          { message: `${item.name} dark header, surface & >= 4.5:1 contrast` },
+        )
+        .toBe(true);
+      if (item.name === "unstyled") {
+        await shot(window, "unstyled-en-dark-1300");
+      } else if (item.name === "explicit-bg") {
+        await shot(window, "styled-en-dark-1300");
+      } else if (item.name === "meta-light-dark") {
+        await shot(window, "meta-light-dark-en-dark-1300");
+      } else if (item.name === "root-dark-only") {
+        await shot(window, "root-dark-only-en-dark-1300");
+      }
+    }
+
+    // Narrow & Chinese stills on unstyled Canvas.
+    const unstyled = published[0];
+    if (unstyled) {
+      await openCase(unstyled);
+      await setWindowSize(app, window, 900, 660);
+      await shot(window, "unstyled-en-dark-900");
+      await setLanguage(window, "zh-CN");
+      await shot(window, "unstyled-zh-dark-900");
+      await setWindowSize(app, window, 1300, 780);
+      await shot(window, "unstyled-zh-dark-1300");
+      await setAppearance(window, "light");
+      await shot(window, "unstyled-zh-light-1300");
+      await setWindowSize(app, window, 900, 660);
+      await shot(window, "unstyled-zh-light-900");
+    }
+
+    await agent.close();
+  } finally {
+    await app.close();
+  }
+});

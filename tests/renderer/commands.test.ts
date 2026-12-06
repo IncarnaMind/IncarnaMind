@@ -185,6 +185,8 @@ describe("Output location", () => {
 const TAKE_TURNS = new Set([
   "meeting.previousView table.columnLeft",
   "meeting.nextView table.columnRight",
+  // A Mind's find while a Note tab is focused, else a PDF viewer's while its tab is focused.
+  "mind.find viewer.find",
   // A find's matches while its bar is open, else the quotes of a chip (#3654).
   "mind.findNext citation.nextQuote",
   "mind.findPrevious citation.previousQuote",
@@ -221,6 +223,39 @@ describe("Quick note in ⌘K (#2925)", () => {
       expect(quickNote.when?.(NOWHERE)).toBe(offered);
     } finally {
       useAppStore.setState({ settings });
+    }
+  });
+});
+
+describe("Citation numbers in ⌘K (#4155)", () => {
+  test("says what pressing it does, in English and Chinese, and switches the User's setting", async () => {
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    const { settings, updateSettings } = useAppStore.getState();
+    const asked: unknown[] = [];
+    const shown = (citationNumbers: boolean) =>
+      useAppStore.setState({
+        settings: { user: { citationNumbers } } as typeof settings,
+        updateSettings: async (patch) => {
+          asked.push(patch);
+        },
+      });
+    try {
+      const command = all.find((each) => each.id === "mind.citationNumbers");
+      if (!command) throw new Error("No Citation numbers command.");
+      shown(false);
+      expect(labelOf(command, NOWHERE, translator("en"))).toBe("Show citation numbers");
+      expect(labelOf(command, NOWHERE, translator("zh-CN"))).toBe("显示引用编号");
+      await command.run(NOWHERE);
+      shown(true);
+      expect(labelOf(command, NOWHERE, translator("en"))).toBe("Hide citation numbers");
+      expect(labelOf(command, NOWHERE, translator("zh-CN"))).toBe("隐藏引用编号");
+      await command.run(NOWHERE);
+      expect(asked).toEqual([
+        { user: { citationNumbers: true } },
+        { user: { citationNumbers: false } },
+      ]);
+    } finally {
+      useAppStore.setState({ settings, updateSettings });
     }
   });
 });

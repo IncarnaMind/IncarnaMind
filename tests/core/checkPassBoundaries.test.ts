@@ -562,7 +562,11 @@ describe("where a check of every sentence again begins and ends (#3948)", () => 
         for (const text of note) expect(after.get(text)).toBe("own-view");
         if (handed) {
           expect(late.task).toBe(handed.task);
-          expect(late.sentences).toEqual(handed.sentences);
+          // The late page also carries its notice inside the same result bound (#3941), so it may
+          // hold fewer of the held sentences, never others.
+          const lateSentences = late.sentences ?? [];
+          expect(lateSentences.length).toBeGreaterThan(0);
+          expect(lateSentences).toEqual((handed.sentences ?? []).slice(0, lateSentences.length));
         }
       } finally {
         await agent.close();

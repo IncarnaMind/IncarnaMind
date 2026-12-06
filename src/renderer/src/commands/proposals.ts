@@ -144,8 +144,6 @@ export const proposalCommands: readonly Command[] = [
     ["applied"],
     (line) => line.kind === "applied" && line.kept !== null,
   ),
-  appliedCommand("edit.applyHeld", "command.edit.applyHeld", "apply", ["held"]),
-  appliedCommand("edit.discardHeld", "command.edit.discardHeld", "discard", ["held"]),
   {
     id: "proposal.accept",
     label: "command.proposal.accept",

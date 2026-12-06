@@ -21,6 +21,8 @@ import {
   type NoteSelectionBlock,
 } from "../api";
 import type { CheckReportUsage } from "../ownAiUsage";
+import type { OwnAiNoteCheck } from "./ownRun";
+import type { RunCallDeclaredScope, RunCallRead } from "./readCoverage";
 
 export { ASKED_CHECK_MS };
 
@@ -63,6 +65,7 @@ export const replyTurnIdOf = (targetId: string): string | null =>
  */
 export interface CheckRun {
   kind: "check";
+  requestTrace?(): import("./requestTrace").RequestTrace | undefined;
   mindId: string;
   /** Present when checking a Note-input reply turn rather than a Note (#3889). */
   reply?: { turnId: string; scopeMindId: string };
@@ -97,11 +100,13 @@ export interface CheckRun {
 }
 
 /**
- * Every Tool of the connection: a Note's conversation runs the command line with its own tools, so
- * a file it made reaches the Library by its path, as from the agent the User runs themselves
- * (#3653).
+ * Every Tool a Note's conversation needs (#3653, #4043): includes `hand_over_file` so a file the
+ * run made reaches the Library by its path, and omits `read_request` because each turn already
+ * carries the User's request and the Note's `mindId` (never a queued external handoff).
  */
-export const CONVERSATION_TOOLS = AGENT_TOOLS;
+export const CONVERSATION_TOOLS: readonly AgentToolName[] = AGENT_TOOLS.filter(
+  (tool) => tool !== "read_request",
+);
 
 /** The words selected in one top-level Block of the Note, by the plain text kept around them. */
 export type SelectedInBlock = NoteSelectionBlock;
@@ -114,6 +119,10 @@ export type SelectedInBlock = NoteSelectionBlock;
 export interface ConversationRun extends ConversationHears {
   kind: "conversation";
   tools: readonly AgentToolName[];
+  /** Version reported at `initialize` when the run also set the program's output limit (#4043). */
+  programVersion?(): string | null;
+  /** Whether the active delivery path is verified to carry a larger part without cutting it (#3948). */
+  partDeliveryVerified?(): boolean;
   /**
    * The Note asked from, the words selected in it, and what the User typed; and the real path of
    * the conversation's own folder, the only place a file by its path is taken from (null: none is).
@@ -128,16 +137,33 @@ export interface ConversationRun extends ConversationHears {
   };
 }
 
+/** What the server already knows a Tool call names as it starts, from its own input. */
+export interface CallStarting {
+  summary?: string;
+  readBatch?: NoteReadBatch;
+  documentIds?: readonly string[];
+}
+
 /** What a conversation's run hears of its own calls, and only its own (#3627). */
 export interface ConversationHears {
+  requestTrace?(): import("./requestTrace").RequestTrace | undefined;
   /**
    * Each call of the run as IncarnaMind starts it, once it is let in. What it returns hears the
    * rest of that call, for the request the run was on as it started: the AI may take a request
    * sent meanwhile before the call ends (#3765).
    */
-  calling?(tool: AgentToolName): CallHears;
+  calling?(tool: AgentToolName, starting?: CallStarting): CallHears;
   /** A call refused before it started, as its activity row records it. */
   called?(call: RunCall): void;
+  /** Records Document ids shown to this conversation through our Tools (#4050). */
+  noteDocumentsRead?(documentIds: readonly string[]): void;
+  /** Marks this conversation's read set as unknown (safe side under a wall, #4050). */
+  markReadsUnknown?(): void;
+  /**
+   * Document ids shown to this conversation so far in this session, or null when the session
+   * resumed with earlier reads unknown (#4050).
+   */
+  sessionReads?(): readonly string[] | null;
   /**
    * Begins the key of every check run this conversation's reports record under, so the turn's end
    * finalizes its own unkept evidence and no other check's (#4057).
@@ -166,6 +192,8 @@ export interface CallHears {
   signal?: AbortSignal;
   /** Whether it stopped because its Note is no longer shared with this AI, not by the User's Stop. */
   unshared?(): boolean;
+  /** Starts or joins the Check for the Note this request came from. */
+  checkThisNote?(): OwnAiNoteCheck;
   /** The call ended, however it ended. */
   ended(): void;
   /**
@@ -184,17 +212,51 @@ export interface CallHears {
   onShareTask?(mindId: string, task: string): void;
   /** Called when a check in this turn hits a repeated whole-call refusal (#4057). */
   onCheckRepeated?(mindId: string, detail?: RepeatedRefusalDetail): void;
+  /** Signals that `propose_changes` is about to commit `requestId` into `mindId` (#4046). */
+  landingDraft?(mindId: string, requestId: string, callId?: string): void;
+  /** Clears the matching streamed draft for `mindId` when `propose_changes` fails or is refused (#4046). */
+  clearDraft?(mindId: string, callId?: string): void;
+  /** Live bounded-set read count when the turn has unread Documents in scope (#3977). */
+  coverageStatus?(): { read: number; total: number } | null;
 }
 
 /** A call of a run, as its activity row records it, and any file it saved or handed over. */
 export type RunCall = Pick<
   AgentActivity,
-  "tool" | "summary" | "outcome" | "problem" | "count" | "effects" | "documentIds"
+  "tool" | "summary" | "outcome" | "problem" | "writeProblem" | "count" | "effects" | "documentIds"
 > & {
   saved?: AgentSavedFile;
   checkReport?: CheckReportUsage;
   handed?: AgentHandedFileInfo;
   readBatch?: NoteReadBatch;
+  /** Continuation and restart cursors for a `read_passages` call, used if delivery is cut (#3948). */
+  readCursor?: { next?: string; restart?: string };
+  nothingLeft?: true;
+  /** Exact Document coverage delivered by read Tools during this call (#3977). */
+  reads?: readonly RunCallRead[];
+  /** Confirmed Folder or Document list declared by the AI through this call (#3977). */
+  declared?: RunCallDeclaredScope;
+  /** True when a multi-purpose Tool (`run_analysis`, `list_minds`) actually touched Documents (#3977). */
+  touchedDocuments?: boolean;
+  /** Proposal request id, counts, and touched Block ids of a `propose_changes` call, for Note cards and Open. */
+  changeRequest?: string;
+  /** Earlier owned requests whose Proposals are still pending and now wait with this call. */
+  heldRequests?: { request: string; count: number }[];
+  changeCounts?: {
+    changed: number;
+    added: number;
+    removed: number;
+    tables: number;
+    tablesRemoved: number;
+  };
+  changeFilled?: true;
+  blockIds?: string[];
+  /** Published or updated Canvas id and version (`publish_canvas`, `update_canvas`). */
+  canvasId?: string;
+  canvasVersion?: number;
+  /** Saved or handed agent file id and version (`save_as_word`, `hand_over_file`). */
+  fileId?: string;
+  fileVersion?: number;
 };
 
 /** A request of changes in the front Note that applies at once, and what it changed, as its line counts. */

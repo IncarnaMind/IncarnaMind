@@ -7,6 +7,7 @@
  */
 import { citesPassage } from "../../../shared/citedNow";
 import { leftOutByAssistant, partsWrittenBy } from "../../../shared/claimParts";
+import { isLibraryDocumentId } from "../../../shared/libraryFacts";
 import { citationLocation } from "../../../shared/locations";
 import type {
   CitationAttributes,
@@ -38,6 +39,8 @@ export interface LookResult {
    */
   unsupported: { covered: string | null; uncovered: string | null; missing: string[] } | null;
   found: FoundPassage[];
+  /** Document ids read by the scope look, for check-record walling (#4050). */
+  readDocuments?: readonly string[];
 }
 
 type Decided = Pick<
@@ -73,6 +76,30 @@ function partsOf(result: ClaimCheckResult, sentence: string): Decided[] {
       ...(result.kept && { kept: result.kept }),
     },
   ];
+}
+
+function lookReadDocuments(result: ClaimCheckResult): string[] {
+  const ids = new Set<string>();
+  const add = (id: string | null | undefined) => {
+    if (typeof id === "string" && id !== "" && !isLibraryDocumentId(id)) ids.add(id);
+  };
+  for (const version of result.versions) add(version.documentId);
+  for (const id of result.readBeyondEvidence ?? []) add(id);
+  for (const doc of result.readDocuments ?? []) add(doc.documentId);
+  if (result.verdict !== "not-checked") {
+    add(result.evidence?.documentId);
+    add(result.unsupported?.quoted?.documentId);
+    for (const row of result.working?.rows ?? []) add(row.citation.documentId);
+  }
+  for (const part of result.parts ?? []) {
+    for (const version of part.versions) add(version.documentId);
+    for (const id of part.readBeyondEvidence ?? []) add(id);
+    for (const doc of part.readDocuments ?? []) add(doc.documentId);
+    for (const citation of part.evidence) add(citation.documentId);
+    add(part.unsupported?.quoted?.documentId);
+    for (const row of part.working?.rows ?? []) add(row.citation.documentId);
+  }
+  return [...ids];
 }
 
 /**
@@ -111,11 +138,13 @@ export function lookResult(
           return [{ span: part.span, citation }];
         }),
   );
+  const readDocuments = lookReadDocuments(result);
+  const read = readDocuments.length > 0 ? { readDocuments } : {};
   if (result.verdict === "supported") {
-    return { check: "found", verdict: null, unsupported: null, found };
+    return { check: "found", verdict: null, unsupported: null, found, ...read };
   }
   if (result.verdict === "contradicted") {
-    return { check: "contradicted", verdict: result.says, unsupported: null, found };
+    return { check: "contradicted", verdict: result.says, unsupported: null, found, ...read };
   }
   const { reason = null, covered = null, uncovered = null } = result.unsupported ?? {};
   const whole = sentence.trim().replace(/[.。]$/u, "");
@@ -129,5 +158,6 @@ export function lookResult(
     verdict: reason,
     unsupported: { covered, uncovered, missing },
     found,
+    ...read,
   };
 }

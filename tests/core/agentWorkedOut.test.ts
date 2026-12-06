@@ -252,6 +252,76 @@ describe("an outside agent has a figure worked out by IncarnaMind (#3363)", () =
     await buildAgentShim();
   }, 60_000);
 
+  it("checks totals and rates written in a Note table from cited inputs", async () => {
+    const { core, agent, mindId, coast } = await paired();
+    const passage = await passageOf(agent, "fares spring", "Harbour");
+    const [spring = "", autumn = ""] = await citesOf(agent, passage, [SPRING, AUTUMN]);
+    const { version } = structured<{ version: string }>(
+      await agent.callTool({
+        name: "read_mind",
+        arguments: { mindId, named: true, from: "¶0", to: "¶0" },
+      }),
+    );
+    const proposed = structured<{ status: string; found: number }>(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId,
+          version,
+          changes: [
+            {
+              paragraph: "¶end+",
+              text: [
+                "| Measure | Figure |",
+                "| --- | --- |",
+                `| Spring and autumn fares | £2,000,000 ${spring} ${autumn} |`,
+                `| Autumn share of the two periods | 37.5% ${spring} ${autumn} |`,
+              ].join("\n"),
+            },
+          ],
+        },
+      }),
+    );
+    expect(proposed).toMatchObject({ status: "applied", found: 2, citations: [] });
+
+    const given = await task(agent, mindId);
+    const results = [
+      faresWorking(spring, autumn),
+      {
+        ...faresWorking(spring, autumn),
+        expression: "autumn / (spring + autumn) * 100",
+        figure: "37.5%",
+      },
+    ].map((working) => {
+      const sentence = given.sentences.find(({ text }) => text === working.figure);
+      if (sentence === undefined) throw new Error(`Missing table cell ${working.figure}`);
+      return { n: sentence.n, verdict: "supported", working };
+    });
+    const reported = structured<Reported>(
+      await agent.callTool({
+        name: "report_check",
+        arguments: { mindId, task: given.task, results },
+      }),
+    );
+    expect(reported).toMatchObject({ marked: 2, unconfirmed: [] });
+    expect(await marks(core, mindId, coast.id)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          text: "£2,000,000",
+          state: "supported",
+          workedOut: "1,250,000 + 750,000 = £2,000,000",
+          quotes: [SPRING, AUTUMN],
+        }),
+        expect.objectContaining({
+          text: "37.5%",
+          state: "supported",
+          workedOut: expect.stringContaining("= 37.5%"),
+          quotes: [SPRING, AUTUMN],
+        }),
+      ]),
+    );
+  });
+
   // protects=a figure over a whole data file, and a sum of figures two Passages give, are marked as the check's own worked-out marks are, with the agent named as the judge; fails_when=the mark rests on a quote that doesn't state the figure, loses its working, or isn't Supported on a run IncarnaMind confirmed
   it("marks a verdict that rests on a run made in this check, or on the agent's own working", async () => {
     const { core, agent, mindId, coast } = await paired();
@@ -520,7 +590,7 @@ describe("an outside agent has a figure worked out by IncarnaMind (#3363)", () =
       ).replaceAll(cite, "…");
     said.push(await byCite(theirs));
     expect(said.at(-1)).toBe(await byCite("[cite:zzzzzzzz]"));
-    expect(said.at(-1)).toMatch(/give the \[cite:…\] of a quote you can read now/);
+    expect(said.at(-1)).toMatch(/give the \[:…\] or \[cite:…\] of a quote you can read now/);
     expect(runtime.jobs).toHaveLength(0);
 
     const listed = await run(

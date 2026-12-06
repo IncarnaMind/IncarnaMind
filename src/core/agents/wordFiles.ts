@@ -50,7 +50,8 @@ export interface AgentWordFile extends AgentHandedFile {
 /** An agent's Markdown as Blocks under its title, as `create_mind` writes a Note of it. */
 export interface DraftBlocks {
   nodes: NodeJSON[];
-  citations: AgentCheckedCitation[];
+  /** Computes checked Citations and Citation advice once against live scope after awaits (#4033). */
+  finalizeCitations(): { citations: AgentCheckedCitation[]; disclosedDocumentIds: string[] };
   refused: VisualLeftOut[];
   /** The Documents its Citations cite. */
   documentIds: string[];
@@ -171,14 +172,21 @@ export function createWordFileTool(context: WordFileToolContext) {
             const saved = await inWords(() => context.saveWordFile(source, fileName, data));
             const file: AgentSavedFile | undefined =
               saved.kind === "saved" ? saved.file : undefined;
+            const finalized = draft?.finalizeCitations() ?? {
+              citations: [],
+              disclosedDocumentIds: [],
+            };
             return {
               also: {
-                citations: draft?.citations ?? [],
+                citations: finalized.citations,
                 refused: draft?.refused ?? [],
                 saved: file?.path ?? null,
                 notSaved: saved.kind === "not-saved" ? saved.why : null,
               },
               ...(file && { saved: file }),
+              ...(finalized.disclosedDocumentIds.length > 0 && {
+                disclosedDocumentIds: finalized.disclosedDocumentIds,
+              }),
             };
           };
           const write = async (source: WordSource, at: string) => {

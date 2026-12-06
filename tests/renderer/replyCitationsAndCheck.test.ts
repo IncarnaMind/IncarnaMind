@@ -44,11 +44,9 @@ function domDocument() {
 
 const page = domDocument();
 const recordedAiUse: unknown[] = [];
-let checkReplyResult: unknown = { kind: "link" };
 const bridge = {
   on: () => () => undefined,
   recheckCitation: async () => ({ check: "found", reason: null }),
-  checkReplyWithOwnAi: async () => checkReplyResult,
   recordAiUse: async (entries: unknown[]) => {
     recordedAiUse.push(...entries);
   },
@@ -102,7 +100,7 @@ const { noteHealth } = await import("../../src/renderer/src/editor/healthCounts"
 const { noteExtensions } = await import("../../src/renderer/src/editor/noteSchema");
 const { noteStateOf } = await import("../../src/renderer/src/noteState");
 const { putReplyInNote } = await import("../../src/renderer/src/putReplyInNote");
-const { dismissReplyCheckProblem, startReplyCheck, useReplyChecks } = await import(
+const { dismissReplyCheckProblem, heardReplyStart, useReplyChecks } = await import(
   "../../src/renderer/src/replyCheck"
 );
 const { evaluateReplyCheck, parseReplyContent, replyBlocksToInsert } = await import(
@@ -177,36 +175,46 @@ function makeCheckedReplyDoc(
     for (const item of verdicts) {
       for (const child of fragment.toArray()) {
         if (!(child instanceof Y.XmlElement)) continue;
+        const pieces: { node: Y.XmlText; start: number; length: number }[] = [];
+        let combined = "";
         for (const inner of child.toArray()) {
           if (!(inner instanceof Y.XmlText)) continue;
           const text = inner.toString();
-          const at = text.indexOf(item.sentence);
-          if (at < 0) continue;
-          inner.format(at, item.sentence.length, {
-            [`${CLAIM_CHECK_MARK}--${item.id.slice(0, 8)}`]: {
-              id: item.id,
-              state: item.verdict,
-              reason: null,
-              says: item.explanation,
-              text: item.sentence,
-              evidence: {
-                passageId: FOUND_CITATION.citation.passageId,
-                documentId: REPORT.id,
-                documentName: REPORT_NAME,
-                contentHash: REPORT.contentHash,
-                pageFrom: 1,
-                pageTo: 1,
-                location: null,
-                quote: FOUND_CITATION.quote,
-                check: "found",
-                checkReason: null,
-              },
-              checkedAt: "2026-11-28T10:00:00.000Z",
-              scope: { folderId: FOLDER_ID, chosen: null, widened: false },
-              versions: [{ documentId: REPORT.id, contentHash: REPORT.contentHash }],
-              outside: true,
+          pieces.push({ node: inner, start: combined.length, length: text.length });
+          combined += text;
+        }
+        const at = combined.indexOf(item.sentence);
+        if (at < 0) continue;
+        const end = at + item.sentence.length;
+        const format = {
+          [`${CLAIM_CHECK_MARK}--${item.id.slice(0, 8)}`]: {
+            id: item.id,
+            state: item.verdict,
+            reason: null,
+            says: item.explanation,
+            text: item.sentence,
+            evidence: {
+              passageId: FOUND_CITATION.citation.passageId,
+              documentId: REPORT.id,
+              documentName: REPORT_NAME,
+              contentHash: REPORT.contentHash,
+              pageFrom: 1,
+              pageTo: 1,
+              location: null,
+              quote: FOUND_CITATION.quote,
+              check: "found",
+              checkReason: null,
             },
-          });
+            checkedAt: "2026-11-28T10:00:00.000Z",
+            scope: { folderId: FOLDER_ID, chosen: null, widened: false },
+            versions: [{ documentId: REPORT.id, contentHash: REPORT.contentHash }],
+            outside: true,
+          },
+        };
+        for (const piece of pieces) {
+          const from = Math.max(at, piece.start);
+          const to = Math.min(end, piece.start + piece.length);
+          if (to > from) piece.node.format(from - piece.start, to - from, format);
         }
       }
     }
@@ -572,11 +580,16 @@ describe("Put it in the Note (#3889)", () => {
     expect(appliedLineIn(editor.state)?.kind).toBe("applied");
 
     const states: string[] = [];
+    const seenIds = new Set<string>();
     let citations = 0;
     editor.state.doc.descendants((node) => {
       if (node.type.name === CITATION_NODE) citations += 1;
       for (const mark of node.marks) {
-        if (mark.type.name === CLAIM_CHECK_MARK) states.push(String(mark.attrs.state));
+        if (mark.type.name !== CLAIM_CHECK_MARK) continue;
+        const id = typeof mark.attrs.id === "string" ? mark.attrs.id : "";
+        if (id && seenIds.has(id)) continue;
+        if (id) seenIds.add(id);
+        states.push(String(mark.attrs.state));
       }
     });
     expect(citations).toBe(1);
@@ -588,9 +601,8 @@ describe("Put it in the Note (#3889)", () => {
     expect(evaluateEditor(editor, doc).health.contradicted).toHaveLength(0);
   });
 
-  test("records an unavailable problem when checkReplyWithOwnAi returns link (#3889)", async () => {
-    checkReplyResult = { kind: "link" };
-    const started = await startReplyCheck("turn-unavailable");
+  test("records an unavailable problem when no AI of the User's can check the reply (#3889)", () => {
+    const started = heardReplyStart("turn-unavailable", { kind: "link" });
     expect(started).toBe(false);
     expect(useReplyChecks.getState().byTurn["turn-unavailable"]).toEqual({
       state: "failed",
@@ -767,5 +779,30 @@ describe("Put it in the Note (#3889)", () => {
       ),
     );
     expect(host.querySelector('[data-testid="claim-check-again"]')).toBeNull();
+  });
+
+  test("parsed reply places after-stop Citations before digit-starting sentences and leaves zero spaces between joined same-page markers before punctuation", () => {
+    const distinct: NoteCitation[] = ["q1", "q2", "q3", "q4", "q5"].map((token, idx) => {
+      const quote = `Distinct ferry fact ${idx + 1}.`;
+      return {
+        ...FOUND_CITATION,
+        token,
+        quote,
+        citation: {
+          ...FOUND_CITATION.citation,
+          quote,
+        },
+      };
+    });
+    const reply =
+      "Bays lack insulated air-locks. [cite:q1] 46 legacy probes caused charges [cite:q1] [cite:q2] [cite:q3] [cite:q4] [cite:q5] .";
+    const parsed = parseReplyContent(reply, distinct, null);
+    const para = parsed.blocks[0]?.content ?? [];
+    const rendered = para
+      .map((node) => (node.type === "text" ? node.text : `[${String(node.attrs?.quote)}]`))
+      .join("");
+    expect(rendered).toBe(
+      "Bays lack insulated air-locks[Distinct ferry fact 1.]. 46 legacy probes caused charges[Distinct ferry fact 1.][Distinct ferry fact 2.][Distinct ferry fact 3.][Distinct ferry fact 4.][Distinct ferry fact 5.].",
+    );
   });
 });

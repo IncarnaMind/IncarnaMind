@@ -21,7 +21,8 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
-import type { NoteAnswer } from "../../src/core/api";
+import { createStreamedDrafts } from "../../src/core/agents/streamedDrafts";
+import type { NoteAnswer, NoteDraftEvent } from "../../src/core/api";
 import { runClaudeCodeTurn } from "../../src/main/claudeCode";
 import { FORMER_CONVERSATIONS } from "../../src/main/conversationsFolder";
 import { keptBytes } from "../../src/main/keptBytes";
@@ -423,8 +424,8 @@ describe("whether Claude Code can run a check", () => {
     ]);
   });
 
-  // protects=the sign-in is asked before each request, and the version only until it has passed, again once Claude Code is replaced, as an update replaces it, too old said as before (#3677); fails_when=each request starts Claude Code for its version too, the sign-in is taken as given, or an update to a version too old goes unseen
-  it("asks the version only again once Claude Code is replaced, and the sign-in each time", async () => {
+  // protects=version and sign-in checks run once per program and are remembered until invalidated (a sign-in or binary failure, a program change, or app restart), so ordinary turns spawn no preflight subprocesses; fails_when=repeated status calls keep spawning `--version` or `auth status`, or invalidation fails to catch a sign-out or too-old binary
+  it("remembers a ready status once, and rechecks sign-in and version after invalidation", async () => {
     const folder = await mkdtemp(join(tmpdir(), "own-ai-version-"));
     onTestFinished(() => rm(folder, { recursive: true, force: true }));
     const binary = join(folder, "claude");
@@ -433,6 +434,12 @@ describe("whether Claude Code can run a check", () => {
     useClaude();
     const own = createOwnAi({ command: binary });
     await expect(own.status("claude-code")).resolves.toEqual({ kind: "ready" });
+    await expect(own.status("claude-code")).resolves.toEqual({ kind: "ready" });
+    expect(launch.mock.calls.map(([, args]) => args.join(" "))).toEqual([
+      "--version",
+      "auth status",
+    ]);
+    own.invalidatePreflight?.("claude-code");
     useClaude({ signedIn: false });
     await expect(own.status("claude-code")).resolves.toEqual({ kind: "signed-out" });
     await writeFile(binary, "#!/bin/sh\n# another version\n");
@@ -445,6 +452,7 @@ describe("whether Claude Code can run a check", () => {
     expect(launch.mock.calls.map(([, args]) => args.join(" "))).toEqual([
       "--version",
       "auth status",
+      "--version",
       "auth status",
       "--version",
     ]);
@@ -2032,8 +2040,9 @@ describe("what Claude Code asks in a Note's conversation, and does with its own 
       ]);
       expect(warn).toHaveBeenCalledWith(
         expect.stringContaining("couldn't wait on the User"),
-        "The database is closing.",
+        "Error",
       );
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("The database is closing.");
     } finally {
       warn.mockRestore();
     }
@@ -3087,6 +3096,7 @@ describe("what Claude Code asks in a Note's conversation, and does with its own 
         id: "toolu_1",
         action: { kind: "command", value: COMMAND.input.command, description: "Count" },
         state: "done",
+        output: "ok",
       },
     ]);
   });
@@ -4013,7 +4023,7 @@ describe("a run that goes quiet, and one that says what it does (#3677)", () => 
     });
   });
 
-  // protects=the words of what the AI thinks, the Passage of the quote it writes and the paragraph of the change it writes reach IncarnaMind as they stream, a call's input once whole, and none more often than once a second (#3677); fails_when=the line stands on "Thinking", "Checking quotes" or "Writing the change" while the stream carries what the AI is at, or changes faster than it can be read
+  // protects=the words of what the AI thinks, the Passage of the quote it writes and the paragraph of the change it writes reach IncarnaMind as they stream, a call's input once whole, and thinking settles when its block ends; fails_when=the line stands on "Thinking", "Checking quotes" or "Writing the change" while the stream carries what the AI is at, or the same thought is published on separate rows
   it("says what the AI thinks and writes as its stream carries it", async () => {
     const steps: unknown[] = [];
     const part = (event: unknown) => ({ type: "stream_event", event });
@@ -4056,9 +4066,15 @@ describe("a run that goes quiet, and one that says what it does (#3677)", () => 
     // The thought's last sentence came within the second: it is told as its thinking ends, before
     // the call it led to.
     expect(steps.filter((step) => (step as { kind: string }).kind !== "heard")).toEqual([
-      { kind: "thinking", text: "" },
-      { kind: "thinking", text: thought },
-      { kind: "thinking", text: `${thought} Then the quotes.` },
+      { kind: "thinking", text: "", id: expect.any(String), startedAt: expect.any(Number) },
+      { kind: "thinking", text: thought, id: expect.any(String), startedAt: expect.any(Number) },
+      {
+        kind: "thinking",
+        text: `${thought} Then the quotes.`,
+        id: expect.any(String),
+        startedAt: expect.any(Number),
+        completedAt: expect.any(Number),
+      },
       { kind: "tool", name: "cite" },
       { kind: "quoting", passageId: "p-one" },
       {
@@ -4067,12 +4083,25 @@ describe("a run that goes quiet, and one that says what it does (#3677)", () => 
         input: { citations: [{ passageId: "p-one", quote: "the kickoff call" }] },
       },
       { kind: "tool", name: "propose_changes" },
+      {
+        kind: "draft",
+        callId: "call-1-2",
+        mindId: "m1",
+        version: "v1",
+        changes: [
+          {
+            index: 0,
+            paragraph: "¶0+",
+            textDelta: "# Onboarding\n\nData migration was hard",
+          },
+        ],
+      },
       { kind: "writing", tool: "propose_changes", text: "Data migration was hard" },
     ]);
   });
 
-  // protects=words of a thought held back by the once-a-second limit are told once it allows, though nothing more comes: a summary streams in bursts seconds apart (#3677); fails_when=the line stands on a thought's first words, cut mid-sentence, until the next burst
-  it("tells the rest of a burst of thought once the limit allows, though no more comes", async () => {
+  // protects=partial sentences stream before the thought settles; fails_when=a delta is withheld until the next sentence or the final frame
+  it("streams a thought before the sentence or message ends", async () => {
     const steps: unknown[] = [];
     const part = (event: unknown) => ({ type: "stream_event", event });
     const delta = (thinking: string) =>
@@ -4093,9 +4122,21 @@ describe("a run that goes quiet, and one that says what it does (#3677)", () => 
     });
     await ask((step) => steps.push(step));
     expect(steps.filter((step) => (step as { kind: string }).kind !== "heard")).toEqual([
-      { kind: "thinking", text: "" },
-      { kind: "thinking", text: "I'm sorting what each clinic said." },
-      { kind: "thinking", text: whole },
+      { kind: "thinking", text: "", id: expect.any(String), startedAt: expect.any(Number) },
+      {
+        kind: "thinking",
+        text: "I'm sorting what each clinic said. Then I'll",
+        id: expect.any(String),
+        startedAt: expect.any(Number),
+      },
+      { kind: "thinking", text: whole, id: expect.any(String), startedAt: expect.any(Number) },
+      {
+        kind: "thinking",
+        text: whole,
+        id: expect.any(String),
+        startedAt: expect.any(Number),
+        completedAt: expect.any(Number),
+      },
     ]);
   });
 });
@@ -4436,20 +4477,20 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     });
   });
 
-  // protects=of results joined past the reply's length, the last is kept whole and the earlier give way; fails_when=the last words, the answer the User waited for, are the ones cut
-  it("keeps the last result's words whole when the joined reply is too long", async () => {
+  // protects=results joined across background work are all kept whole past 4,000 characters without silently dropping earlier words; fails_when=earlier results or the final answer are clipped or dropped
+  it("keeps every joined result whole past 4,000 characters", async () => {
     const lines = await background([
       ...COMMAND_ENDED,
-      resultOf("b".repeat(2_000), { origin: ANSWERED_COMMAND }),
+      resultOf("b".repeat(6_000), { origin: ANSWERED_COMMAND }),
     ]);
     const first = lines[7];
-    lines[7] = { ...first, message: { ...first.message, result: "a".repeat(3_000) } };
+    lines[7] = { ...first, message: { ...first.message, result: "a".repeat(8_000) } };
     useClaude({ run: replaying(lines) });
     const run = await converse();
     expect(run.end).toEqual({
       kind: "finished",
-      reply: "b".repeat(2_000),
-      newest: "b".repeat(2_000),
+      reply: `${"a".repeat(8_000)}\n\n${"b".repeat(6_000)}`,
+      newest: "b".repeat(6_000),
     });
   });
 
@@ -4653,11 +4694,19 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
     }`);
     expect(lines.end).toEqual({ kind: "failed", reason: "too-much" });
 
+    // One line growing to 60 kB across 60 deltas counts once (~60 kB < 100 kB, vs ~1.8 MB if each
+    // delta counted the whole line); a single unbounded line past 100 kB still trips the cap.
     const line =
       await checked(`part({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
-    for (let n = 0; n < 300; n++)
+    for (let n = 0; n < 60; n++)
       part({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "w".repeat(1000) } });`);
     expect(line.end).toEqual({ kind: "finished", reply: "Checked." });
+
+    const oversizedLine =
+      await checked(`part({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
+    for (let n = 0; n < 150; n++)
+      part({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "w".repeat(1000) } });`);
+    expect(oversizedLine.end).toEqual({ kind: "failed", reason: "too-much" });
 
     // 25 lines of 3,000 characters, each then whole in its message: each counts once, 77 kB.
     const whole = await checked(`for (let n = 0; n < 25; n++) {
@@ -4692,7 +4741,18 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
       part({ type: "content_block_stop", index: 0 });
       say({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_whole", content: "found" }] } });`);
     expect(whole.end).toEqual({ kind: "finished", reply: "Checked." });
-    expect(whole.steps).toContainEqual({ kind: "tool", name: "search", input: { query } });
+    expect(whole.steps).toContainEqual({
+      kind: "tool",
+      name: "search",
+      id: "toolu_whole",
+      input: { query },
+    });
+    expect(whole.steps).toContainEqual({
+      kind: "tool",
+      name: "search",
+      id: "toolu_whole",
+      done: true,
+    });
 
     // The same, with its block's end before its whole message: the input still counts once.
     const ended = await checked(`
@@ -4704,12 +4764,16 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
       say({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_ended", content: "found" }] } });`);
     expect(ended.end).toEqual({ kind: "finished", reply: "Checked." });
     expect(ended.steps.filter((step) => step.kind === "tool" && step.input)).toEqual([
-      { kind: "tool", name: "search", input: { query } },
+      { kind: "tool", name: "search", id: "toolu_ended", input: { query } },
     ]);
   });
 
   /** A request in a Note's conversation whose Claude Code prints the lines `printing` makes, then its result. */
-  const asked = async (printing: string, maxRunBytes = CAP) => {
+  const asked = async (
+    printing: string,
+    maxRunBytes = CAP,
+    progress?: (step: OwnAiProgress) => void,
+  ) => {
     useClaude({
       run: `
         const lines = require("node:readline").createInterface({ input: process.stdin });
@@ -4725,7 +4789,7 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
           if (v.type !== "user" || !first) return;
           first = false;
           say({ ...v, isReplay: true });
-          say(${JSON.stringify(init(["Bash", "mcp__incarnamind__read_mind"]))});
+          say(${JSON.stringify(init(["Bash", "Read", "mcp__incarnamind__read_mind", "mcp__incarnamind__read_passages"]))});
           ${printing}
           say({ type: "result", subtype: "success", is_error: false, result: "Done." });
         });
@@ -4740,6 +4804,7 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
       own: { ask: async () => "deny" },
       instructions: INSTRUCTIONS,
       prompt: "In their note “Tides” (mindId: m1), the User's request: shorter",
+      progress,
       conversation: {
         key: "5e1a7c3b-9d2f-4b8e-a6c0-1f3e5d7b9a2c",
         sessionId: "7c3e5a1b-2d4f-4e6a-8b0c-9d1f3a5c7e2b",
@@ -4748,6 +4813,67 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
       signal: new AbortController().signal,
     });
   };
+
+  // protects=Tool steps show shortened Paths and app labels; fails_when=a home path or raw Passage appears in the emitted steps
+  it("shortens paths in Read and Bash previews and omits raw Passage results", async () => {
+    const path = join(homedir(), "Documents", "harbour.txt");
+    const short = join("~", "Documents", "harbour.txt");
+    const passage = "Freight boarded in two groups. 货车分两批登船。";
+    const steps: OwnAiProgress[] = [];
+    const calls = [
+      { id: "file", name: "Read", input: { file_path: path }, output: [{ text: `Read ${path}` }] },
+      { id: "shell", name: "Bash", input: { command: "pwd" }, output: `位置：${path}` },
+      {
+        id: "passages",
+        name: "mcp__incarnamind__read_passages",
+        input: { documentId: "doc-1" },
+        output: [{ text: passage }],
+      },
+    ];
+    const end = await asked(
+      `for (const { id, name, input, output } of ${JSON.stringify(calls)}) {
+        say({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } });
+        say({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: output }] } });
+      }`,
+      CAP,
+      (step) => steps.push(step),
+    );
+    expect(end).toEqual({ kind: "finished", reply: "Done." });
+    expect(steps).toContainEqual(
+      expect.objectContaining({ kind: "own", id: "file", state: "done", output: `Read ${short}` }),
+    );
+    expect(steps).toContainEqual(
+      expect.objectContaining({
+        kind: "own",
+        id: "shell",
+        state: "done",
+        output: `位置：${short}`,
+      }),
+    );
+    expect(steps).toContainEqual({
+      kind: "tool",
+      id: "passages",
+      name: "read_passages",
+      done: true,
+    });
+    expect(JSON.stringify(steps)).not.toContain(JSON.stringify(homedir()).slice(1, -1));
+    expect(JSON.stringify(steps)).not.toContain(passage);
+  });
+
+  // protects=a run stops at maxRunBytes when only kept tool outputs grow across uncounted tool_result lines (#4179); fails_when=tool outputs bypass keptBytes and the run finishes past its byte limit
+  it("stops a run at its byte limit when only tool output grows (#4179)", async () => {
+    const chunk = "x".repeat(4_000);
+    const calls = ["out-1", "out-2", "out-3", "out-4"];
+    const end = await asked(
+      `for (const id of ${JSON.stringify(calls)}) {
+        say({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "Bash", input: { command: "echo hi" } }] } });
+        say({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: ${JSON.stringify(chunk)} }] } });
+      }`,
+      12_000,
+      () => {},
+    );
+    expect(end).toEqual({ kind: "failed", reason: "too-much" });
+  });
 
   /**
    * The lines of a summary of 20 Documents on Claude Code 2.1.332 that the old count cut off at
@@ -4918,5 +5044,390 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
         `say({ type: "system", subtype: "background_tasks_changed", tasks: Array.from({ length: 2000 }, (_, n) => ({ task_id: "task-" + String(n).padStart(36, "0") })) });`,
       ),
     ).toEqual({ kind: "failed", reason: "too-much" });
+  }, 30_000);
+
+  // protects=starting a non-IncarnaMind tool_use (such as Bash) cancels any pending throttled thinking timer so Thinking never overwrites the running command (#4046); fails_when=a throttled thought fires after Bash starts
+  it("cancels pending throttled thought when a non-IncarnaMind tool_use starts (#4046)", async () => {
+    const steps: OwnAiProgress[] = [];
+    useClaude({
+      run: `
+        const lines = require("node:readline").createInterface({ input: process.stdin });
+        const say = (value) => console.log(JSON.stringify(value));
+        const part = (event) => say({ type: "stream_event", event });
+        const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        let first = true;
+        lines.on("line", async (line) => {
+          const v = JSON.parse(line);
+          if (v.type === "control_request") {
+            say({ type: "control_response", response: { subtype: "success", request_id: v.request_id,
+              response: { models: [], ...${HOOKS_TAKEN} } } });
+            return;
+          }
+          if (v.type !== "user" || !first) return;
+          first = false;
+          say({ ...v, isReplay: true });
+          say(${JSON.stringify(init(["Bash", "mcp__incarnamind__read_mind"]))});
+          part({ type: "message_start", message: {} });
+          part({ type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } });
+          part({ type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "First sentence." } });
+          await wait(30);
+          part({ type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: " Stale before Bash." } });
+          // Non-IncarnaMind tool_use starts without a prior thinking content_block_stop
+          part({ type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "toolu_bash", name: "Bash", input: {} } });
+          say({ type: "assistant", message: { content: [{ type: "tool_use", id: "toolu_bash", name: "Bash", input: { command: "ls" } }] } });
+          await wait(1150);
+          say({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_bash", content: "ok" }] } });
+          say({ type: "result", subtype: "success", is_error: false, result: "Done." });
+        });`,
+    });
+    const conversations = await mkdtemp(join(tmpdir(), "own-ai-bash-"));
+    onTestFinished(() => rm(conversations, { recursive: true, force: true }));
+    const ownAi = createOwnAi({ conversations });
+    const end = await ownAi.run({
+      client: "claude-code",
+      server: SERVER,
+      tools: "all",
+      instructions: INSTRUCTIONS,
+      prompt: "In their note “Tides” (mindId: m1), the User's request: run ls",
+      conversation: {
+        key: "5e1a7c3b-9d2f-4b8e-a6c0-1f3e5d7b9a2c",
+        sessionId: "7c3e5a1b-2d4f-4e6a-8b0c-9d1f3a5c7e2b",
+        resume: false,
+      },
+      own: { ask: async () => "once" },
+      progress: (step) => steps.push(step),
+      signal: new AbortController().signal,
+    });
+    expect(end).toEqual({ kind: "finished", reply: "Done." });
+    const ownIdx = steps.findIndex((step) => step.kind === "own" && step.state === "going");
+    const doneIdx = steps.findIndex((step) => step.kind === "own" && step.state === "done");
+    expect(ownIdx).toBeGreaterThan(-1);
+    expect(doneIdx).toBeGreaterThan(ownIdx);
+    expect(steps.slice(ownIdx + 1, doneIdx).filter((step) => step.kind === "thinking")).toEqual([]);
+  });
+
+  // protects=a streamed IncarnaMind Tool call whose tool_result arrives after client-side rejection emits done:true so the live line returns to Thinking (#4046); fails_when=tool_result ignores IncarnaMind Tools and leaves the line stuck on Reading
+  it("reports an IncarnaMind Tool done when its tool_result arrives after rejection (#4046)", async () => {
+    const steps: OwnAiProgress[] = [];
+    useClaude({
+      run: `
+        const lines = require("node:readline").createInterface({ input: process.stdin });
+        const say = (value) => console.log(JSON.stringify(value));
+        const part = (event) => say({ type: "stream_event", event });
+        let first = true;
+        lines.on("line", (line) => {
+          const v = JSON.parse(line);
+          if (v.type === "control_request") {
+            say({ type: "control_response", response: { subtype: "success", request_id: v.request_id,
+              response: { models: [], ...${HOOKS_TAKEN} } } });
+            return;
+          }
+          if (v.type !== "user" || !first) return;
+          first = false;
+          say({ ...v, isReplay: true });
+          say(${JSON.stringify(init(["mcp__incarnamind__read_passages"]))});
+          part({ type: "message_start", message: {} });
+          part({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_rej", name: "mcp__incarnamind__read_passages", input: {} } });
+          part({ type: "content_block_stop", index: 0 });
+          say({ type: "assistant", message: { content: [{ type: "tool_use", id: "toolu_rej", name: "mcp__incarnamind__read_passages", input: {} }] } });
+          say({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_rej", is_error: true, content: "Invalid input" }] } });
+          say({ type: "result", subtype: "success", is_error: false, result: "Done." });
+        });`,
+    });
+    const conversations = await mkdtemp(join(tmpdir(), "own-ai-rej-"));
+    onTestFinished(() => rm(conversations, { recursive: true, force: true }));
+    const ownAi = createOwnAi({ conversations });
+    const end = await ownAi.run({
+      client: "claude-code",
+      server: SERVER,
+      tools: "all",
+      instructions: INSTRUCTIONS,
+      prompt: "In their note “Tides” (mindId: m1), the User's request: read",
+      conversation: {
+        key: "5e1a7c3b-9d2f-4b8e-a6c0-1f3e5d7b9a2d",
+        sessionId: "7c3e5a1b-2d4f-4e6a-8b0c-9d1f3a5c7e2c",
+        resume: false,
+      },
+      own: { ask: async () => "once" },
+      progress: (step) => steps.push(step),
+      signal: new AbortController().signal,
+    });
+    expect(end).toEqual({ kind: "finished", reply: "Done." });
+    expect(steps.filter((step) => step.kind === "tool")).toEqual([
+      { kind: "tool", name: "read_passages", id: "toolu_rej" },
+      { kind: "tool", name: "read_passages", id: "toolu_rej", input: {} },
+      { kind: "tool", name: "read_passages", id: "toolu_rej", done: true, failed: true },
+    ]);
+  });
+
+  // protects=whitespace-only text_delta chunks never emit said (Writing reply), while leading whitespace is preserved once non-whitespace text arrives (#4046); fails_when=a newline or space delta flips the live line to Writing reply
+  it("withholds said progress for whitespace-only text deltas while keeping reply whitespace (#4046)", async () => {
+    const steps: OwnAiProgress[] = [];
+    const part = (event: unknown) => ({ type: "stream_event", event });
+    useClaude({
+      run: session([
+        init(),
+        part({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }),
+        part({
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: "\n\n" },
+        }),
+        part({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "   " } }),
+        part({
+          type: "content_block_start",
+          index: 1,
+          content_block: {
+            type: "tool_use",
+            id: "toolu_s",
+            name: "mcp__incarnamind__search",
+            input: {},
+          },
+        }),
+        part({ type: "content_block_start", index: 2, content_block: { type: "text", text: "" } }),
+        part({
+          type: "content_block_delta",
+          index: 2,
+          delta: { type: "text_delta", text: "\n\n" },
+        }),
+        part({
+          type: "content_block_delta",
+          index: 2,
+          delta: { type: "text_delta", text: "Done." },
+        }),
+        done,
+      ]),
+    });
+    const end = await createOwnAi().run({
+      client: "claude-code",
+      server: SERVER,
+      tools: ["search"],
+      instructions: INSTRUCTIONS,
+      prompt: "Check.",
+      progress: (step) => steps.push(step),
+      signal: new AbortController().signal,
+    });
+    expect(end).toEqual({
+      kind: "finished",
+      reply: "Checked.",
+    });
+    expect(steps.filter((step) => step.kind === "said")).toEqual([
+      { kind: "said", text: "\n\nDone." },
+    ]);
+  });
+
+  // protects=ownAi.ts emits outside when a Claude Code tool_use returns null from actionOf and marks only exact CLAUDE_CODE_CONVERSATION_ONLY_TOOLS (ToolSearch) conversationOnly while TodoWrite, one-letter-off names, and Task/Agent stay non-exempt (#4050); fails_when=the outside emission line is removed, ToolSearch loses conversationOnly, or TodoWrite/near-miss/subagent is exempted
+  it("emits outside on unmapped Claude Code tool_use and exempts only exact ToolSearch (#4050)", async () => {
+    useClaude({
+      run: `
+        const lines = require("node:readline").createInterface({ input: process.stdin });
+        const say = (value) => console.log(JSON.stringify(value));
+        let first = true;
+        lines.on("line", (line) => {
+          const v = JSON.parse(line);
+          if (v.type === "control_request") {
+            say({ type: "control_response", response: { subtype: "success", request_id: v.request_id,
+              response: { models: [], ...${HOOKS_TAKEN} } } });
+            return;
+          }
+          if (v.type !== "user" || !first) return;
+          first = false;
+          say({ ...v, isReplay: true });
+          say(${JSON.stringify(init(["Bash", "Read", "TodoWrite", "ToolSearch", "Task", "mcp__incarnamind__read_mind"]))});
+          const raw = typeof v.message?.content === "string" ? v.message.content : "";
+          const calls = JSON.parse(raw);
+          for (const call of calls) {
+            say({ type: "assistant", message: { content: [{ type: "tool_use", id: call.id, name: call.name, input: call.input }] } });
+            say({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: call.id, content: "ok" }] } });
+          }
+          say({ type: "result", subtype: "success", is_error: false, result: "Done." });
+        });
+      `,
+    });
+    const conversations = await mkdtemp(join(tmpdir(), "own-ai-x3x4-"));
+    onTestFinished(() => rm(conversations, { recursive: true, force: true }));
+    let runSeq = 0;
+    const runTools = async (
+      calls: { id: string; name: string; input: Record<string, unknown> }[],
+    ) => {
+      runSeq += 1;
+      const steps: OwnAiProgress[] = [];
+      const end = await createOwnAi({ conversations, maxRunBytes: CAP }).run({
+        client: "claude-code",
+        server: SERVER,
+        tools: "all",
+        own: { ask: async () => "deny" },
+        instructions: INSTRUCTIONS,
+        prompt: JSON.stringify(calls),
+        conversation: {
+          key: `5e1a7c3b-9d2f-4b8e-a6c0-1f3e5d7b9a${String(runSeq).padStart(2, "0")}`,
+          sessionId: `7c3e5a1b-2d4f-4e6a-8b0c-9d1f3a5c7e${String(runSeq).padStart(2, "0")}`,
+          resume: false,
+        },
+        progress: (step) => steps.push(step),
+        signal: new AbortController().signal,
+      });
+      expect(end).toEqual({ kind: "finished", reply: "Done." });
+      return steps;
+    };
+
+    // X4 site 5: Read with empty input -> actionOf returns null -> emits { kind: "outside" }.
+    const unmappedSteps = await runTools([{ id: "tu-unmapped", name: "Read", input: {} }]);
+    expect(unmappedSteps.some((step) => step.kind === "outside")).toBe(true);
+
+    // Exact exempt name (ToolSearch) carries conversationOnly: true on both going and done.
+    for (const exact of ["ToolSearch"]) {
+      const steps = await runTools([{ id: `tu-${exact}`, name: exact, input: {} }]);
+      const ownSteps = steps.filter((step) => step.kind === "own");
+      expect(ownSteps.map((s) => s.state)).toEqual(["going", "done"]);
+      expect(ownSteps.every((s) => s.conversationOnly === true)).toBe(true);
+      expect(steps.some((step) => step.kind === "outside")).toBe(false);
+    }
+
+    // TodoWrite, one letter off, Task, and Agent stay non-exempt (no conversationOnly).
+    for (const nonExempt of ["TodoWrite", "ToolSearc", "ToolSearchs", "Task", "Agent"]) {
+      const steps = await runTools([{ id: `tu-${nonExempt}`, name: nonExempt, input: {} }]);
+      const nonExemptSteps = steps.filter(
+        (step) => step.kind === "outside" || (step.kind === "own" && !step.conversationOnly),
+      );
+      expect(nonExemptSteps.length).toBeGreaterThan(0);
+      expect(steps.some((s) => s.kind === "own" && s.conversationOnly === true)).toBe(false);
+    }
+  }, 30_000);
+
+  // protects=successive streamed propose_changes messages without a provider id receive distinct invented callIds within a run so closing/landing the first never drops the second's deltas, while provider ids stay verbatim (#4046); fails_when=ownAi reuses call-0 across messages lacking block.id
+  it("invents distinct draft callIds for successive no-id messages at index 0 while preserving provider ids (#4046)", async () => {
+    const firstInput = JSON.stringify({
+      mindId: "mind-1",
+      version: "v1",
+      changes: [{ paragraph: "¶end+", text: "First streamed paragraph." }],
+    });
+    const secondInput = JSON.stringify({
+      mindId: "mind-1",
+      version: "v2",
+      changes: [{ paragraph: "¶end+", text: "Second streamed paragraph." }],
+    });
+    const thirdInput = JSON.stringify({
+      mindId: "mind-1",
+      version: "v3",
+      changes: [{ paragraph: "¶end+", text: "Third streamed paragraph." }],
+    });
+
+    useClaude({
+      run: `
+        const lines = require("node:readline").createInterface({ input: process.stdin });
+        const say = (value) => console.log(JSON.stringify(value));
+        const part = (event) => say({ type: "stream_event", event });
+        const streamCall = (raw, id) => {
+          part({ type: "message_start", message: {} });
+          part({
+            type: "content_block_start",
+            index: 0,
+            content_block: {
+              type: "tool_use",
+              ...(id !== undefined ? { id } : {}),
+              name: "mcp__incarnamind__propose_changes",
+              input: {},
+            },
+          });
+          part({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: raw } });
+          part({ type: "content_block_stop", index: 0 });
+        };
+        let first = true;
+        lines.on("line", (line) => {
+          const v = JSON.parse(line);
+          if (v.type === "control_request") {
+            say({ type: "control_response", response: { subtype: "success", request_id: v.request_id,
+              response: { models: [], ...${HOOKS_TAKEN} } } });
+            return;
+          }
+          if (v.type !== "user" || !first) return;
+          first = false;
+          say({ ...v, isReplay: true });
+          say(${JSON.stringify(init(["mcp__incarnamind__propose_changes"]))});
+          streamCall(${JSON.stringify(firstInput)});
+          streamCall(${JSON.stringify(secondInput)});
+          streamCall(${JSON.stringify(thirdInput)}, "toolu_real_3");
+          say({ type: "result", subtype: "success", is_error: false, result: "Done." });
+        });
+      `,
+    });
+
+    const conversations = await mkdtemp(join(tmpdir(), "own-ai-noid-drafts-"));
+    onTestFinished(() => rm(conversations, { recursive: true, force: true }));
+    const draftSteps: Extract<OwnAiProgress, { kind: "draft" }>[] = [];
+    const end = await createOwnAi({ conversations, maxRunBytes: CAP }).run({
+      client: "claude-code",
+      server: SERVER,
+      tools: "all",
+      own: { ask: async () => "deny" },
+      instructions: INSTRUCTIONS,
+      prompt: "Write three paragraphs in succession.",
+      conversation: {
+        key: "5e1a7c3b-9d2f-4b8e-a6c0-1f3e5d7b9a99",
+        sessionId: "7c3e5a1b-2d4f-4e6a-8b0c-9d1f3a5c7e99",
+        resume: false,
+      },
+      progress: (step) => {
+        if (step.kind === "draft") draftSteps.push(step);
+      },
+      signal: new AbortController().signal,
+    });
+    expect(end).toEqual({ kind: "finished", reply: "Done." });
+    expect(draftSteps).toHaveLength(3);
+
+    const [firstStep, secondStep, thirdStep] = draftSteps;
+    if (!firstStep || !secondStep || !thirdStep) throw new Error("Expected three draft steps.");
+    expect(firstStep.callId).toBeTruthy();
+    expect(secondStep.callId).toBeTruthy();
+    expect(secondStep.callId).not.toBe(firstStep.callId);
+    expect(thirdStep.callId).toBe("toolu_real_3");
+
+    // Feed message 1 and message 2 through the draft store: landing message 1 closes its id,
+    // yet message 2 still streams and lands while a late replay of message 1 stays dropped.
+    const events: NoteDraftEvent[] = [];
+    const store = createStreamedDrafts((event) => events.push(event));
+    const resolveTarget = () => ({
+      emptyNote: false,
+      hasSelection: false,
+      resolveAnchor: () => ({ kind: "end" as const }),
+      modeFor: () => "apply" as const,
+    });
+
+    const firstApplied = store.applyDelta({
+      conversationId: "conv-1",
+      callId: firstStep.callId,
+      mindId: firstStep.mindId,
+      version: firstStep.version,
+      changes: firstStep.changes,
+      resolveTarget,
+    });
+    expect(firstApplied).toBe(true);
+    expect(store.landing("conv-1", firstStep.mindId, "req-1")).toBe(true);
+
+    // Closed id stays closed on replay.
+    expect(
+      store.applyDelta({
+        conversationId: "conv-1",
+        callId: firstStep.callId,
+        mindId: firstStep.mindId,
+        version: firstStep.version,
+        changes: firstStep.changes,
+        resolveTarget,
+      }),
+    ).toBe(false);
+
+    // Message 2's distinct invented id streams and lands cleanly.
+    const secondApplied = store.applyDelta({
+      conversationId: "conv-1",
+      callId: secondStep.callId,
+      mindId: secondStep.mindId,
+      version: secondStep.version,
+      changes: secondStep.changes,
+      resolveTarget,
+    });
+    expect(secondApplied).toBe(true);
+    expect(store.landing("conv-1", secondStep.mindId, "req-2")).toBe(true);
+    expect(events.filter((e) => e.kind === "landing")).toHaveLength(2);
   }, 30_000);
 });

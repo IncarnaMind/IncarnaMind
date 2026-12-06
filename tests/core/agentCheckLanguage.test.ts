@@ -595,7 +595,7 @@ describe("a check of a reply in the Note's conversation, written in another lang
           );
           const text = passages.map((each) => each.text).join("\n");
           const handle = (words: string) =>
-            text.match(new RegExp(`(\\[cite:[a-z0-9]{6}\\.\\d+\\])\\s*[^\\n]*${words}`))?.[1] ?? "";
+            text.match(new RegExp(`(\\[:\\d+\\.\\d+[a-z]{2}\\])\\s*[^\\n]*${words}`))?.[1] ?? "";
           return {
             kind: "finished",
             reply: `小潮的潮差是一个月中最大的。 ${handle("潮差")} 大潮每月出现两次。 ${handle("两次")}`,
@@ -634,9 +634,13 @@ describe("a check of a reply in the Note's conversation, written in another lang
     await expect.poll(() => turns.some((each) => each.state !== "working")).toBe(true);
     const turn = turns.find((each) => each.state !== "working");
     expect(turn?.citations).toHaveLength(2);
-    await core.checkReplyWithOwnAi(turn?.turnId ?? "");
+    // The reply's Check is the one press every item has (#4170).
+    const reply = { kind: "reply", turnId: turn?.turnId ?? "" } as const;
+    expect(await core.checkStates([reply])).toMatchObject([{ kind: "not-checked" }]);
+    await core.checkItem({ item: reply });
     await expect.poll(() => ends.length).toBe(1);
     expect(ends[0]?.outcome).toBe("landed");
+    expect(await core.checkStates([reply])).toMatchObject([{ kind: "checked", total: 2, look: 1 }]);
 
     expect(reports[0]).toMatchObject({
       marked: 2,

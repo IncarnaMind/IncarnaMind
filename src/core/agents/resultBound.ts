@@ -7,6 +7,8 @@ import { estimateTokens, tokenParts, tokensOfParts } from "../answers/context";
 export interface ResultBound {
   readonly tokens: number;
   readonly bytes: number;
+  /** Maximum lines a host keeps of one Tool result without truncating (#4043). */
+  readonly maxLines?: number;
   /** Tokens counted at their most, as `ceilingOfParts` counts them, in place of the estimate. */
   readonly ceiling?: true;
   /**
@@ -27,6 +29,68 @@ export const DEFAULT_RESULT_BOUND: ResultBound = {
   tokens: RESULT_TOKENS,
   bytes: RESULT_BYTES,
 };
+
+/**
+ * OpenCode's per-run `tool_output` limits (#4043): one source of truth shared with
+ * `src/main/opencode.ts` and the started part bound below. Above `max_bytes`, OpenCode cuts a
+ * one-line JSON result to "showing 0 lines of 1".
+ */
+export const OPENCODE_TOOL_OUTPUT = {
+  max_bytes: 307_200,
+  max_lines: 20_000,
+} as const;
+
+export const OPENCODE_PART_HEADROOM_BYTES = 19_200;
+
+/**
+ * Lowest OpenCode version verified on the real binary through the ACP User path to honour
+ * `tool_output` (`max_bytes` and `max_lines`; introduced in OpenCode 1.14.23, #4043).
+ */
+export const MIN_OPENCODE_TOOL_OUTPUT_VERSION = "2.4.2";
+
+const OPENCODE_STARTED_PART_BOUND: ResultBound = {
+  tokens: Number.POSITIVE_INFINITY,
+  bytes: OPENCODE_TOOL_OUTPUT.max_bytes - OPENCODE_PART_HEADROOM_BYTES,
+  maxLines: OPENCODE_TOOL_OUTPUT.max_lines,
+};
+
+/**
+ * Part bound for a Note conversation started on Codex once the active delivery path is verified
+ * (`tool_output_token_limit: 200_000` direct MCP call, or `exec` script with covering
+ * `max_output_tokens` and no yielded `wait`; #3948).
+ */
+export const CODEX_STARTED_PART_BOUND: ResultBound = {
+  tokens: 144_000,
+  bytes: 288_000,
+  ceiling: true,
+};
+
+/**
+ * Minimum `exec` `max_output_tokens` required to cover `CODEX_STARTED_PART_BOUND` (288,000 bytes / 4
+ * = 72,000 Codex tokens plus wrapper headroom; #3948).
+ */
+export const CODEX_MIN_EXEC_OUTPUT_TOKENS = 80_000;
+
+const CANONICAL_SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+
+function parseStableSemver(version: string | null | undefined): [number, number, number] | null {
+  if (typeof version !== "string") return null;
+  const match = CANONICAL_SEMVER.exec(version);
+  if (!match) return null;
+  const parts: [number, number, number] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  return parts.every(Number.isSafeInteger) ? parts : null;
+}
+
+/** Whether an OpenCode version reported at ACP `initialize` is verified to honour `tool_output`. */
+export function opencodeHonoursToolOutput(version: string | null | undefined): boolean {
+  const parsed = parseStableSemver(version);
+  const floor = parseStableSemver(MIN_OPENCODE_TOOL_OUTPUT_VERSION);
+  if (!parsed || !floor) return false;
+  for (let i = 0; i < 3; i++) {
+    if (parsed[i] !== floor[i]) return (parsed[i] ?? 0) > (floor[i] ?? 0);
+  }
+  return true;
+}
 
 /** What a host keeps whole of any Tool result, and of a part of many Documents' text (#3970). */
 interface HostLimits {
@@ -55,14 +119,21 @@ const HOST_LIMITS: Readonly<Record<string, HostLimits>> = {
     started: { tokens: 144_000, bytes: 288_000, ceiling: true, declaredChars: 300_000 },
   },
   // Past `tool_output_token_limit`, 10,000 tokens counted as UTF-8 bytes / 4, the middle of a
-  // result is cut out, and the model is given less than it is sent even under it (#3941): only
-  // the default is known to hold.
-  codex: { result: DEFAULT_RESULT_BOUND, parts: DEFAULT_RESULT_BOUND },
-  // The first 51,200 bytes of a result are kept and the rest cut off (#3941); its model's tokens
-  // are not counted against a limit of their own.
+  // result is cut out, and Codex 0.170.0 caps default `exec` and yielded `wait` at 10,000 tokens
+  // (~40 kB; #3941, #3948). Outside runs and unverified Codex paths keep `DEFAULT_RESULT_BOUND`;
+  // started Codex conversations use `CODEX_STARTED_PART_BOUND` only when delivery is verified.
+  codex: {
+    result: DEFAULT_RESULT_BOUND,
+    parts: DEFAULT_RESULT_BOUND,
+    started: CODEX_STARTED_PART_BOUND,
+  },
+  // By default the first 51,200 bytes and 2,000 lines of a result are kept (#3941); when
+  // IncarnaMind starts OpenCode with `OPENCODE_TOOL_OUTPUT` and ACP `initialize` reports a
+  // verified version, parts scale with `OPENCODE_STARTED_PART_BOUND` (#4043).
   opencode: {
     result: DEFAULT_RESULT_BOUND,
     parts: { tokens: Number.POSITIVE_INFINITY, bytes: 48_000 },
+    started: OPENCODE_STARTED_PART_BOUND,
   },
 };
 
@@ -72,12 +143,25 @@ export function resultBoundFor(client: string | null | undefined): ResultBound {
 }
 
 /**
- * The bound of a part of many Documents' text for the connected AI program (#3970); `started`:
+ * The bound of a part of Documents' text for the connected AI program (#3970); `started`:
  * IncarnaMind started it for a Note's conversation, rather than the User in their own terminal.
+ * `startedVersion`: OpenCode's version reported at `initialize` (#4043). `deliveryVerified`:
+ * Codex's active delivery path is verified to carry the larger part without `exec`/`wait` cutting
+ * it (#3948).
  */
-export function partBoundFor(client: string | null | undefined, started = false): ResultBound {
+export function partBoundFor(
+  client: string | null | undefined,
+  started = false,
+  startedVersion?: string | null,
+  deliveryVerified = false,
+): ResultBound {
   const limits = client ? HOST_LIMITS[client] : undefined;
-  return (started ? limits?.started : undefined) ?? limits?.parts ?? resultBoundFor(client);
+  const useStarted =
+    started &&
+    limits?.started !== undefined &&
+    (client !== "opencode" || opencodeHonoursToolOutput(startedVersion)) &&
+    (client !== "codex" || deliveryVerified);
+  return (useStarted ? limits?.started : undefined) ?? limits?.parts ?? resultBoundFor(client);
 }
 
 /**
@@ -95,20 +179,43 @@ export function tokensFor(text: string, bound?: ResultBound): number {
   return ceilingOfParts(wide, other, ascii);
 }
 
+/** Counts lines in `text` without counting an empty trailing line after a final `\n`. */
+export function countLines(text: string): number {
+  if (text === "") return 0;
+  let count = 1;
+  for (
+    let index = text.indexOf("\n");
+    index !== -1 && index < text.length - 1;
+    index = text.indexOf("\n", index + 1)
+  ) {
+    count++;
+  }
+  return count;
+}
+
 const encoder = new TextEncoder();
 
-/** A result's size as `bound` counts it: tokens, UTF-8 bytes and characters. */
+/** A result's size as `bound` counts it: tokens, UTF-8 bytes, characters and lines. */
 export function resultSize(
   result: object,
   bound?: ResultBound,
-): { tokens: number; bytes: number; chars: number } {
+): { tokens: number; bytes: number; chars: number; lines: number } {
   const text = JSON.stringify(result);
-  return { tokens: tokensFor(text, bound), bytes: encoder.encode(text).length, chars: text.length };
+  return {
+    tokens: tokensFor(text, bound),
+    bytes: encoder.encode(text).length,
+    chars: text.length,
+    lines: countLines(text),
+  };
 }
 
 export function resultFits(result: object, bound: ResultBound = DEFAULT_RESULT_BOUND): boolean {
-  const { tokens, bytes } = resultSize(result, bound);
-  return tokens <= bound.tokens && bytes <= bound.bytes;
+  const { tokens, bytes, lines } = resultSize(result, bound);
+  return (
+    tokens <= bound.tokens &&
+    bytes <= bound.bytes &&
+    (bound.maxLines === undefined || lines <= bound.maxLines)
+  );
 }
 
 /** A JSON text's size in counts that add up exactly when JSON texts are joined end to end. */
@@ -158,6 +265,7 @@ export function joinedFits(
   sizes: readonly JsonSize[],
   bound: ResultBound = DEFAULT_RESULT_BOUND,
 ): boolean {
+  if (bound.maxLines !== undefined && bound.maxLines < 1) return false;
   const joined = sizesAdded(sizes);
   return joinedTokens([joined], bound) <= bound.tokens && joined.bytes <= bound.bytes;
 }

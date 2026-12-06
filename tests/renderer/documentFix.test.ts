@@ -121,3 +121,152 @@ describe("A Document's fix (#763)", () => {
     expect(canOpenFix(doc())).toBe(false);
   });
 });
+
+describe("An odd file's fix says what it is and what to do (#4032)", () => {
+  const misnamed = (contentKind: DocumentFailure["contentKind"], kind: Document["kind"]) =>
+    doc({
+      kind,
+      status: "failed",
+      failure: { reason: "misnamed", message: "", contentKind },
+    });
+
+  test("a file with no text says so in the words true of its kind, and only a scan or picture offers Read it again", () => {
+    const noText = (kind: Document["kind"]) => documentFix(doc({ kind, status: "no-text" }));
+    expect(noText("text")).toEqual({ reason: "library.fix.noText", open: true, retry: null });
+    expect(noText("markdown")).toMatchObject({ reason: "library.fix.noText", retry: null });
+    expect(noText("xlsx")).toEqual({ reason: "library.fix.emptySheets", open: true, retry: null });
+    expect(noText("pptx")).toEqual({
+      reason: "library.fix.emptyPictures",
+      open: true,
+      retry: null,
+    });
+    expect(noText("pdf")).toMatchObject({ reason: "library.fix.scan", retry: "readAgain" });
+    expect(noText("image")).toMatchObject({ reason: "library.fix.pictureNoText" });
+    expect(en("library.fix.noText")).toBe("There’s no text in it");
+    expect(zh("library.fix.noText")).toBe("里面没有文字");
+    expect(en("library.fix.emptySheets")).toBe("Its sheets have no cells with anything in them");
+    expect(zh("library.fix.emptySheets")).toBe("工作表中没有任何内容");
+    expect(en("library.fix.emptyPictures")).toBe("No text in it; text inside pictures isn’t read");
+    expect(zh("library.fix.emptyPictures")).toBe("里面没有文字；图片中的文字不会读取");
+  });
+
+  test("a file of another kind under its name says which kind and the name to give it", () => {
+    const fix = documentFix(misnamed("pdf", "markdown"));
+    expect(fix).toEqual({
+      reason: "library.fix.misnamed",
+      params: { kind: "PDF", extension: ".pdf" },
+      open: false,
+      retry: null,
+    });
+    expect(en("library.fix.misnamed", fix?.params)).toBe(
+      "It’s a PDF file: rename it to end in .pdf, then add it",
+    );
+    expect(zh("library.fix.misnamed", fix?.params)).toBe(
+      "这是 PDF 文件：请把扩展名改为 .pdf，然后再添加",
+    );
+    expect(documentFix(misnamed("docx", "xlsx"))?.params).toEqual({
+      kind: "Word",
+      extension: ".docx",
+    });
+  });
+
+  test("an older Office file under a newer name offers to save it as the newer format", () => {
+    expect(documentFix(misnamed("doc", "docx"))).toEqual({
+      reason: "skipped.next.docx",
+      open: true,
+      retry: null,
+      convert: "docx",
+    });
+    expect(documentFix(misnamed("xls", "xlsx"))).toMatchObject({ convert: "xlsx" });
+    expect(documentFix(misnamed("ppt", "pptx"))).toMatchObject({ convert: "pptx" });
+  });
+
+  test("binary data under a text name, and a text whose characters may be wrong", () => {
+    expect(documentFix(failed("binary", { kind: "text" }))).toEqual({
+      reason: "library.fix.binary",
+      open: true,
+      retry: null,
+    });
+    expect(en("library.fix.binary")).toBe("This file holds binary data, not text");
+    expect(zh("library.fix.binary")).toBe("这个文件是二进制数据，不是文字");
+    const unsure = doc({
+      kind: "text",
+      linkedFolderId: null,
+      textEncoding: "windows-1252",
+      unreadParts: { hiddenSheets: [], rowsCut: [], sheetsNotRead: [], characters: true },
+    });
+    expect(documentFix(unsure)).toEqual({
+      reason: "library.fix.characters",
+      open: false,
+      retry: null,
+    });
+    expect(en("library.fix.characters")).toBe(
+      "Some characters couldn’t be read: save it as UTF-8 and add it again",
+    );
+    expect(zh("library.fix.characters")).toBe(
+      "有些字符未能读取：请另存为 UTF-8 编码，然后重新添加",
+    );
+    const linkedUnsure = doc({
+      kind: "text",
+      linkedFolderId: "linked-folder-1",
+      textEncoding: "windows-1252",
+      unreadParts: { hiddenSheets: [], rowsCut: [], sheetsNotRead: [], characters: true },
+    });
+    expect(documentFix(linkedUnsure)).toEqual({
+      reason: "library.fix.charactersLinked",
+      open: false,
+      retry: null,
+    });
+    expect(en("library.fix.charactersLinked")).toBe(
+      "Some characters couldn’t be read: save it as UTF-8",
+    );
+    expect(zh("library.fix.charactersLinked")).toBe("有些字符未能读取：请另存为 UTF-8 编码");
+    const utf8Damaged = doc({
+      kind: "text",
+      linkedFolderId: null,
+      textEncoding: "utf-8",
+      unreadParts: { hiddenSheets: [], rowsCut: [], sheetsNotRead: [], characters: true },
+    });
+    expect(documentFix(utf8Damaged)).toEqual({
+      reason: "library.fix.characters",
+      open: false,
+      retry: null,
+    });
+    const guessedAdded = doc({
+      kind: "text",
+      linkedFolderId: null,
+      textEncoding: "windows-1252",
+      unreadParts: { hiddenSheets: [], rowsCut: [], sheetsNotRead: [], encoding: "windows-1252" },
+    });
+    expect(documentFix(guessedAdded)).toEqual({
+      reason: "library.fix.encoding",
+      params: { encoding: "Windows-1252" },
+      open: false,
+      retry: null,
+    });
+    expect(en("library.fix.encoding", { encoding: "Windows-1252" })).toBe(
+      "Read as Windows-1252. If the letters look wrong, save it as UTF-8 and add it again.",
+    );
+    expect(zh("library.fix.encoding", { encoding: "Windows-1252" })).toBe(
+      "已按 Windows-1252 读取，如果文字显示有误，请另存为 UTF-8 编码，然后重新添加",
+    );
+    const guessedLinked = doc({
+      kind: "text",
+      linkedFolderId: "linked-folder-1",
+      textEncoding: "windows-1251",
+      unreadParts: { hiddenSheets: [], rowsCut: [], sheetsNotRead: [], encoding: "windows-1251" },
+    });
+    expect(documentFix(guessedLinked)).toEqual({
+      reason: "library.fix.encodingLinked",
+      params: { encoding: "Windows-1251" },
+      open: false,
+      retry: null,
+    });
+    expect(en("library.fix.encodingLinked", { encoding: "Windows-1251" })).toBe(
+      "Read as Windows-1251. If the letters look wrong, save it as UTF-8.",
+    );
+    expect(zh("library.fix.encodingLinked", { encoding: "Windows-1251" })).toBe(
+      "已按 Windows-1251 读取，如果文字显示有误，请另存为 UTF-8 编码",
+    );
+  });
+});

@@ -13,7 +13,16 @@ import type {
   UsageDataSender,
   UsageEventMessage,
 } from "../../src/core/adapters";
-import { CONVERSATION_CHECK_PAGE_SENTENCES } from "../../src/core/agents/access";
+import {
+  type AgentThisNoteCheck,
+  CONVERSATION_CHECK_PAGE_SENTENCES,
+} from "../../src/core/agents/access";
+import {
+  AGENT_CLIENT_DEFINITIONS,
+  isSealedCheckClient,
+  NOTE_CONVERSATION_CLIENTS,
+  type NoteConversationClientId,
+} from "../../src/core/agents/clients";
 import { createNoteCheckShares, createTurnChecks } from "../../src/core/agents/noteCheckShares";
 import { createOwnAiChecks } from "../../src/core/agents/ownRun";
 import {
@@ -84,6 +93,7 @@ interface ReportResult {
   marked: number;
   unconfirmed: number[];
   unreported: number[];
+  changed?: number[];
   next: string | null;
   task?: string;
   how?: string;
@@ -156,12 +166,14 @@ async function setupNote(
     sentenceCount,
     client: agentClient = "opencode",
     extraReportLines = [],
+    extraNoteLines = [],
     paddedSectionChars = 0,
     captureUsage = false,
   }: {
     sentenceCount: number;
-    client?: "claude-code" | "codex" | "opencode";
+    client?: NoteConversationClientId;
     extraReportLines?: string[];
+    extraNoteLines?: string[];
     paddedSectionChars?: number;
     captureUsage?: boolean;
   },
@@ -221,8 +233,7 @@ async function setupNote(
   }
   await core.setAgentsEnabled(true);
   await core.connectAgent({
-    name:
-      agentClient === "codex" ? "Codex" : agentClient === "opencode" ? "OpenCode" : "Claude Code",
+    name: AGENT_CLIENT_DEFINITIONS.find(({ id }) => id === agentClient)?.name ?? agentClient,
     client: agentClient,
     folderIds: [harbour.id],
     propose: true,
@@ -236,7 +247,9 @@ async function setupNote(
   const mindClient = await connectToMind(core, mind.id);
   writeMind(
     mindClient,
-    Array.from({ length: sentenceCount }, (_, i) => note(sentenceFor(i + 1))),
+    [...Array.from({ length: sentenceCount }, (_, i) => sentenceFor(i + 1)), ...extraNoteLines].map(
+      (sentence) => note(sentence),
+    ),
   );
   await mindClient.settled();
   const turns: NoteTurnEvent[] = [];
@@ -261,6 +274,7 @@ async function setupNote(
   };
   return {
     ...started,
+    folderId: harbour.id,
     mindId: mind.id,
     mindClient,
     turns,
@@ -296,7 +310,7 @@ async function loadDocCites(agent: Agent, cache: Map<string, string>): Promise<v
         }),
       );
       for (const passage of read.passages) {
-        const regex = /(\[cite:[^\]]+\])\s*([^\n[]+)/g;
+        const regex = /(\[:\d+\.\d+[a-z]{2}\]|\[cite:[^\]]+\])\s*([^\n[]+)/g;
         let match = regex.exec(passage.text);
         while (match) {
           const token = match[1];
@@ -319,7 +333,7 @@ async function citeForSentence(
 ): Promise<string> {
   for (const ref of sentence.passages ?? []) {
     const text = passages?.find((p) => p.ref === ref)?.text ?? "";
-    const match = text.match(/\[cite:[^\]]+\]/);
+    const match = text.match(/\[:\d+\.\d+[a-z]{2}\]|\[cite:[^\]]+\]/);
     if (match) return match[0];
   }
   if (citeCache) {
@@ -365,7 +379,7 @@ async function reportBatch(
 describe("Note conversation shared check hand-overs (#4057)", () => {
   beforeAll(buildAgentShim);
 
-  for (const client of ["claude-code", "codex", "opencode"] as const) {
+  for (const client of NOTE_CONVERSATION_CLIENTS) {
     it(`hands out every sentence through report_check without Passages in one turn (${client})`, async () => {
       let checkMindCalls = 0;
       let batchesReported = 0;
@@ -410,7 +424,10 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
         const final = await ended(1);
         expect(final?.state).toBe("landed");
         expect(final?.reply).toBe("All 260 sentences are supported.");
-        expect(runs).toHaveLength(1);
+        expect(runs.map((run) => run.client)).toEqual([client]);
+        expect(await core.noteConversation(convOf(start))).toMatchObject([
+          { reply: "All 260 sentences are supported." },
+        ]);
         expect(checkMindCalls).toBe(1);
         expect(batchesReported).toBeGreaterThanOrEqual(2);
         expect(sawAskAgainInstruction).toBe(false);
@@ -422,6 +439,7 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
           );
         expect(checkingDoings.length).toBeGreaterThan(0);
         expect(checkingDoings.every((d) => d.total === 260)).toBe(true);
+        expect(checkingDoings.some((d) => d.done > 0 && d.done < 260)).toBe(true);
         const view = await counts();
         expect(view.supported).toBe(260);
         expect(view.notChecked).toBe(0);
@@ -431,7 +449,16 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
     });
   }
 
-  it("finishes a compound request in one turn through the hand-over", async () => {
+  it.each(NOTE_CONVERSATION_CLIENTS)("keeps the compound Answer (%s)", async (client) => {
+    const problems = [
+      "The harbour handled 90 million passengers.",
+      "The bridge reopened in April.",
+      "The ferry ran past midnight.",
+    ];
+    const reply = [
+      "The three worst problems have no evidence in the Folder:",
+      ...problems.map((problem, index) => `${index + 1}. ${problem}`),
+    ].join("\n");
     const { adapter, runs } = runner(async (agent, request) => {
       const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
       const cites = new Map<string, string>();
@@ -441,41 +468,53 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
       let task = first.task;
       let sentences = first.sentences;
       let passages = first.passages;
+      expect(sentences.length).toBeLessThan(100);
       while (sentences.length > 0) {
-        const reported = await reportBatch(agent, mindId, task, sentences, passages, cites);
+        const results = [];
+        for (const sentence of sentences) {
+          results.push(
+            problems.includes(sentence.text)
+              ? { n: sentence.n, verdict: "not found" }
+              : {
+                  n: sentence.n,
+                  verdict: "supported",
+                  cites: [await citeForSentence(agent, sentence, passages, cites)],
+                },
+          );
+        }
+        const reported = structured<ReportResult>(
+          await agent.callTool({ name: "report_check", arguments: { mindId, task, results } }),
+        );
+        expect(reported.marked).toBe(sentences.length);
         task = reported.task ?? "";
         sentences = reported.sentences ?? [];
         passages = reported.passages;
       }
-      return {
-        kind: "finished",
-        reply:
-          "Worst three problems:\n1. None found\n2. All 30 crossings matched\n3. Ready to send",
-      };
+      return { kind: "finished", reply };
     });
     const { core, mindId, ended, counts, cleanup } = await setupNote(adapter, {
-      sentenceCount: 30,
-      client: "claude-code",
+      sentenceCount: 100,
+      client,
+      extraNoteLines: problems,
     });
     try {
-      await core.askInNote({
+      const start = await core.askInNote({
         mindId,
         words: "Check this Note, then list the three worst problems.",
       });
       const final = await ended(1);
       expect(final?.state).toBe("landed");
-      expect(final?.reply).toContain("Worst three problems:");
-      expect(runs).toHaveLength(1);
+      expect(final?.reply).toBe(reply);
+      expect(runs.map((run) => run.client)).toEqual([client]);
+      expect(await core.noteConversation(convOf(start))).toMatchObject([{ reply }]);
       const view = await counts();
-      expect(view.supported).toBe(30);
+      expect(view).toEqual({ supported: 100, notChecked: 0 });
     } finally {
       cleanup();
     }
   });
 
-  it("hands back unreported sentences first on the next page and never falls through to a direct task", async () => {
-    let redoNext: string | null = null;
-    let redoFirstText = "";
+  it.each(NOTE_CONVERSATION_CLIENTS)("returns a partial batch (%s)", async (client) => {
     const { adapter, runs } = runner(async (agent, request) => {
       const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
       const cites = new Map<string, string>();
@@ -483,9 +522,8 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
         await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
       );
       expect(first.sentences.length).toBeGreaterThanOrEqual(16);
-      // Report only the first 8 sentences of batch 1, leaving the rest of batch 1 unreported.
       const partialCount = 8;
-      const skippedInFirst = first.sentences.length - partialCount;
+      const skipped = first.sentences.slice(partialCount);
       const reported1 = await reportBatch(
         agent,
         mindId,
@@ -495,27 +533,21 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
         cites,
       );
       expect(reported1.marked).toBe(partialCount);
-      expect(reported1.unreported.length).toBe(skippedInFirst);
-      // Unreported sentences come first on the next page, keeping their whole-check numbers (#4057).
-      redoNext = reported1.next;
-      redoFirstText = reported1.sentences?.[0]?.text ?? "";
-      expect(reported1.sentences?.length ?? 0).toBeGreaterThanOrEqual(skippedInFirst);
-      expect(reported1.sentences?.[0]?.n).toBe(partialCount + 1);
-      expect(redoFirstText).toBe(sentenceFor(partialCount + 1));
+      expect(reported1.unreported).toEqual(skipped.map(({ n }) => n));
+      expect(reported1.sentences?.slice(0, skipped.length)).toEqual(skipped);
+      expect(reported1.next).toContain("IncarnaMind holds 8 results of this check");
+      expect(reported1.next).toContain("come first: your report gave them no result.");
       expect(reported1.task).not.toBe(first.task);
-      // Now abandon reported1's task and call check_mind_yourself directly: must give back all
-      // unlanded sentences on the share, never fall through to a direct task.
-      const recovery = structured<DrawnTaskResult>(
-        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
-      );
-      expect(recovery.sentences.length).toBeGreaterThan(0);
-      expect(recovery.sentences[0]?.n).toBe(partialCount + 1);
-      expect(recovery.how).toContain("IncarnaMind holds 8 results of this check");
-      let task = recovery.task;
-      let sentences = recovery.sentences;
-      let passages = recovery.passages;
+      const judged = new Set(first.sentences.slice(0, partialCount).map(({ n }) => n));
+      let task = reported1.task ?? "";
+      let sentences = reported1.sentences ?? [];
+      let passages = reported1.passages;
       let lastReport: ReportResult | null = null;
       while (sentences.length > 0) {
+        for (const { n } of sentences) {
+          expect(judged.has(n)).toBe(false);
+          judged.add(n);
+        }
         const next = await reportBatch(agent, mindId, task, sentences, passages, cites);
         expect(next.marked).toBe(sentences.length);
         lastReport = next;
@@ -539,16 +571,14 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
     });
     const { core, mindId, ended, counts, cleanup } = await setupNote(adapter, {
       sentenceCount: 30,
-      client: "claude-code",
+      client,
     });
     try {
       await core.askInNote({ mindId, words: "Check this Note." });
       const final = await ended(1);
       expect(final?.state).toBe("landed");
       expect(final?.reply).toBe("All 30 sentences landed.");
-      expect(runs).toHaveLength(1);
-      expect(redoNext).toContain("IncarnaMind holds 8 results of this check");
-      expect(redoNext).toContain("come first: your report gave them no result.");
+      expect(runs.map((run) => run.client)).toEqual([client]);
       const view = await counts();
       expect(view.supported).toBe(30);
       expect(view.notChecked).toBe(0);
@@ -829,8 +859,9 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
     }
   });
 
-  it("keeps checked marks on Stop in the middle and lets the Check control check only what is left", async () => {
+  it.each(NOTE_CONVERSATION_CLIENTS)("keeps completed marks after Stop (%s)", async (client) => {
     const afterFirstBatch = gate();
+    const completed = new Set<string>();
     const btnDrawn = new Set<string>();
     const { adapter, runs } = runner(async (agent, request) => {
       const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
@@ -840,7 +871,17 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
         const first = structured<DrawnTaskResult>(
           await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
         );
-        await reportBatch(agent, mindId, first.task, first.sentences, first.passages, cites);
+        const reported = await reportBatch(
+          agent,
+          mindId,
+          first.task,
+          first.sentences,
+          first.passages,
+          cites,
+        );
+        expect(reported.marked).toBe(first.sentences.length);
+        expect(reported.sentences?.length).toBeGreaterThan(0);
+        for (const { text } of first.sentences) completed.add(text);
         afterFirstBatch.reached();
         await new Promise<void>((resolve) => {
           if (request.signal.aborted) resolve();
@@ -863,9 +904,9 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
       }
       return { kind: "finished", reply: "Checked the rest." };
     });
-    const { core, mindId, checkEnds, ended, counts, cleanup } = await setupNote(adapter, {
+    const { core, folderId, mindId, checkEnds, ended, counts, cleanup } = await setupNote(adapter, {
       sentenceCount: 260,
-      client: "claude-code",
+      client,
     });
     try {
       const start = await core.askInNote({ mindId, words: "Check this Note." });
@@ -873,15 +914,24 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
       await core.stopInNote(convOf(start));
       const stopped = await ended(1);
       expect(stopped?.state).toBe("stopped");
-      expect(runs).toHaveLength(1);
+      expect(runs.map((run) => run.client)).toEqual([client]);
       const mid = await counts();
-      expect(mid.supported).toBeGreaterThan(0);
+      expect(mid.supported).toBe(completed.size);
       expect(mid.notChecked).toBe(260 - mid.supported);
-      // Now press Check: it must check ONLY the remaining not-checked sentences.
+      if (!isSealedCheckClient(client)) {
+        expect(await core.checkWithOwnAi(mindId)).toEqual({ kind: "link" });
+        await core.connectAgent({
+          name: "Claude Code",
+          client: "claude-code",
+          folderIds: [folderId],
+          propose: true,
+        });
+      }
       const started = await core.checkWithOwnAi(mindId);
       expect(started.kind).toBe("started");
       await expect.poll(() => checkEnds.length, { timeout: 15_000 }).toBe(1);
       expect(btnDrawn.size).toBe(mid.notChecked);
+      expect([...btnDrawn].some((sentence) => completed.has(sentence))).toBe(false);
       const after = await counts();
       expect(after.supported).toBe(260);
       expect(after.notChecked).toBe(0);
@@ -890,14 +940,15 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
     }
   });
 
-  it("handles User edits between hand-overs without re-judging unchanged sentences", async () => {
+  it.each(NOTE_CONVERSATION_CLIENTS)("checks edits between hand-overs (%s)", async (client) => {
     const editedSentence = "Harbour crossing 2 carried 99,999 passengers in 2025.";
+    const editedHeldSentence = "Harbour crossing 100 carried 99,100 passengers in 2025.";
     const addedSentence = "Harbour crossing 999 carried 10,999 passengers in 2025.";
     const afterFirstBatch = gate();
     const edited = gate();
     const seen = new Map<string, number>();
 
-    const { adapter } = runner(async (agent, request) => {
+    const { adapter, runs } = runner(async (agent, request) => {
       const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
       const cites = new Map<string, string>();
       const first = structured<DrawnTaskResult>(
@@ -912,53 +963,24 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
         first.passages,
         cites,
       );
+      const heldEdits = firstReported.sentences?.filter(
+        ({ text }) => text === sentenceFor(100) || text === sentenceFor(101),
+      );
+      expect(heldEdits).toHaveLength(2);
       afterFirstBatch.reached();
       await edited.shut;
-      // After the User edits, report_check's held batch may be invalidated by edits; call
-      // check_mind_yourself again to pick up the edited, added, and remaining sentences.
       let task = firstReported.task ?? "";
       let sentences = firstReported.sentences ?? [];
       let passages = firstReported.passages;
-      while (sentences.length > 0) {
-        const res = await agent.callTool({
-          name: "report_check",
-          arguments: {
-            mindId,
-            task,
-            results: await Promise.all(
-              sentences.map(async (s) => ({
-                n: s.n,
-                verdict: "supported",
-                cites: [await citeForSentence(agent, s, passages, cites)],
-              })),
-            ),
-          },
-        });
-        const r = res as { isError?: boolean; structuredContent?: ReportResult };
-        if (r.isError) {
-          const fresh = structured<DrawnTaskResult>(
-            await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
-          );
-          task = fresh.task;
-          sentences = fresh.sentences;
-          passages = fresh.passages;
-          continue;
-        }
-        for (const s of sentences) seen.set(s.text, (seen.get(s.text) ?? 0) + 1);
-        task = r.structuredContent?.task ?? "";
-        sentences = r.structuredContent?.sentences ?? [];
-        passages = r.structuredContent?.passages;
-      }
-      // One follow-up check_mind_yourself picks up edited + added sentences if not yet drawn.
-      const tail = structured<DrawnTaskResult>(
-        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
-      );
-      task = tail.task;
-      sentences = tail.sentences;
-      passages = tail.passages;
+      const staleTask = task;
       while (sentences.length > 0) {
         for (const s of sentences) seen.set(s.text, (seen.get(s.text) ?? 0) + 1);
         const next = await reportBatch(agent, mindId, task, sentences, passages, cites);
+        if (task === staleTask) {
+          expect(next.changed).toEqual(heldEdits?.map(({ n }) => n));
+          expect(next.marked).toBe(sentences.length - 2);
+          expect(next.next).not.toMatch(/call check_mind_yourself|ask again/i);
+        }
         task = next.task ?? "";
         sentences = next.sentences ?? [];
         passages = next.passages;
@@ -968,23 +990,25 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
 
     const { core, mindId, mindClient, ended, counts, cleanup } = await setupNote(adapter, {
       sentenceCount: 260,
-      client: "claude-code",
-      extraReportLines: [editedSentence, addedSentence],
+      client,
+      extraReportLines: [editedSentence, editedHeldSentence, addedSentence],
     });
     try {
       await core.askInNote({ mindId, words: "Check this Note." });
       await afterFirstBatch.at;
       mindClient.doc.transact(() => {
         const fragment = mindClient.doc.getXmlFragment(MIND_CONTENT_FIELD);
-        const second = fragment.get(1);
-        if (second instanceof Y.XmlElement) {
-          const child = second.get(0);
-          if (child instanceof Y.XmlText) {
-            child.delete(0, child.length);
-            child.insert(0, editedSentence);
-          }
+        for (const [index, sentence] of [
+          [1, editedSentence],
+          [99, editedHeldSentence],
+        ] as const) {
+          const block = fragment.get(index);
+          const content = block instanceof Y.XmlElement ? block.get(0) : undefined;
+          if (!(content instanceof Y.XmlText)) throw new Error(`Expected a sentence at ${index}`);
+          content.delete(0, content.length);
+          content.insert(0, sentence);
         }
-        fragment.delete(2, 1);
+        fragment.delete(100, 1);
         const extra = new Y.XmlElement("paragraph");
         extra.setAttribute("id", "added-between-handovers");
         extra.insert(0, [new Y.XmlText(addedSentence)]);
@@ -994,8 +1018,11 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
       edited.open();
       const final = await ended(1);
       expect(final?.state).toBe("landed");
-      expect(seen.get(sentenceFor(1))).toBe(1);
+      expect(runs.map((run) => run.client)).toEqual([client]);
+      expect(seen.size).toBe(263);
+      expect(new Set(seen.values())).toEqual(new Set([1]));
       expect(seen.get(editedSentence)).toBe(1);
+      expect(seen.get(editedHeldSentence)).toBe(1);
       expect(seen.get(addedSentence)).toBe(1);
       const view = await counts();
       expect(view.supported).toBe(260);
@@ -3290,7 +3317,7 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
         const token = res.passages
           .map((p) => p.text)
           .join("\n")
-          .match(/(\[cite:[^\]]+\])\s*Harbour crossing 1/)?.[1];
+          .match(/(\[:\d+\.\d+[a-z]{2}\]|\[cite:[^\]]+\])\s*Harbour crossing 1/)?.[1];
         if (!token) throw new Error("Missing crossing 1 cite");
         return token;
       };
@@ -3513,4 +3540,357 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
       }
     }
   }, 30_000);
+
+  // protects=reporting the final sentence via report_check never emits a working event naming report_check before switching to thinking (#4046); fails_when=the last report_check call emits doing.tool==="report_check"
+  it("never emits a working event naming report_check when reporting the final sentence (#4046)", async () => {
+    const afterLastReport = gate();
+    const release = gate();
+    const { adapter } = runner(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
+      const cites = new Map<string, string>();
+      const first = structured<DrawnTaskResult>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      expect(first.sentences).toHaveLength(2);
+      const [s1, s2] = first.sentences;
+      if (!s1 || !s2) throw new Error("Expected 2 sentences");
+      const r1 = await reportBatch(agent, mindId, first.task, [s1], first.passages, cites);
+      await reportBatch(
+        agent,
+        mindId,
+        r1.task ?? first.task,
+        r1.sentences ?? [s2],
+        r1.passages,
+        cites,
+      );
+      afterLastReport.reached();
+      await release.shut;
+      return { kind: "finished", reply: "Checked both." };
+    });
+    const { core, mindId, turns, ended, cleanup } = await setupNote(adapter, {
+      sentenceCount: 2,
+      client: "claude-code",
+    });
+    try {
+      await core.askInNote({ mindId, words: "Check this Note." });
+      await afterLastReport.at;
+      await expect
+        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+        .toEqual({ kind: "thinking" });
+      release.open();
+      await ended(1);
+      const reportCheckDoings = turns
+        .filter((turn) => turn.state === "working")
+        .map((turn) => turn.doing)
+        .filter((doing) => doing?.kind === "call" && doing.tool === "report_check");
+      expect(reportCheckDoings).toEqual([]);
+    } finally {
+      release.open();
+      cleanup();
+    }
+  }, 30_000);
+});
+
+describe("Whole-Note Check from the conversation (#4036)", () => {
+  beforeAll(buildAgentShim);
+
+  it.each(["conversation", "button"] as const)(
+    "shares one Check started by the %s",
+    async (first) => {
+      const held = gate();
+      const results: unknown[] = [];
+      const { adapter, runs } = runner(async (agent, request) => {
+        if (request.conversation) {
+          const firstRequest = results.length === 0;
+          results.push(await agent.callTool({ name: "check_this_note", arguments: {} }));
+          if (firstRequest)
+            results.push(await agent.callTool({ name: "check_this_note", arguments: {} }));
+          return { kind: "finished", reply: "8 sentences checked. None needs a look." };
+        }
+        const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
+        const initial = structured<DrawnTaskResult>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+        );
+        expect(initial.passages?.length).toBeGreaterThan(0);
+        let report = await reportBatch(
+          agent,
+          mindId,
+          initial.task,
+          initial.sentences,
+          initial.passages,
+        );
+        held.reached();
+        await held.shut;
+        while (report.task && report.sentences?.length) {
+          report = await reportBatch(agent, mindId, report.task, report.sentences, report.passages);
+        }
+        return { kind: "finished", reply: "Checked." };
+      });
+      const { core, mindId, turns, checkEnds, ended, cleanup, usageEvents } = await setupNote(
+        adapter,
+        {
+          sentenceCount: 8,
+          client: "claude-code",
+          captureUsage: true,
+        },
+      );
+      const buttonProgress: OwnAiCheckProgress[] = [];
+      core.on("agents.ownCheckProgress", (progress) => buttonProgress.push(progress));
+      try {
+        if (first === "button") {
+          expect(await core.checkWithOwnAi(mindId)).toMatchObject({ kind: "started" });
+          await held.at;
+        }
+        const start = await core.askInNote({
+          mindId,
+          words: "Can you make sure everything here is right?",
+        });
+        expect(start.kind).toBe("started");
+        await held.at;
+        await expect
+          .poll(() => turns.at(-1)?.doing)
+          .toMatchObject({
+            kind: "checking",
+            done: buttonProgress.at(-1)?.done,
+            total: 8,
+          });
+        expect(await core.checkWithOwnAi(mindId)).toMatchObject({ kind: "started" });
+        expect(runs).toHaveLength(2);
+        expect((await core.listRunningChecks()).ownAi).toHaveLength(1);
+        expect(
+          await core.askInNote({
+            mindId,
+            conversationId: convOf(start),
+            words: "Check it again.",
+          }),
+        ).toMatchObject({ kind: "sent" });
+        held.open();
+        const final = await ended();
+        const repeated = await ended(2);
+        const result = structured<AgentThisNoteCheck>(results[0]);
+        expect(result).toMatchObject({
+          status: "checked",
+          counts: { supported: 8, notChecked: 0, needLook: 0 },
+        });
+        expect(structured<AgentThisNoteCheck>(results[1])).toEqual(result);
+        expect(structured<AgentThisNoteCheck>(results[2])).toEqual(result);
+        expect(repeated?.reply).toBe(final?.reply);
+        expect(final?.reply).toBe("8 sentences checked. None needs a look.");
+        expect(
+          final?.steps.filter((step) => step.kind === "call" && step.tool === "check_this_note"),
+        ).toHaveLength(1);
+        expect(runs).toHaveLength(3);
+        expect(checkEnds).toMatchObject([{ mindId, outcome: "landed" }]);
+        expect(
+          usageEvents
+            .filter((event) => event.event === "check_run")
+            .map((event) => event.properties),
+        ).toEqual([expect.objectContaining({ started_by: first, outcome: "done" })]);
+      } finally {
+        held.open();
+        cleanup();
+      }
+    },
+  );
+
+  it.each([
+    ["starts a new Check after each edit in the queued request", 2],
+    ["reuses the finished Check for an unchanged queued request", 0],
+  ] as const)("%s", async (_name, additions) => {
+    const firstCheck = gate();
+    const checked: AgentThisNoteCheck[] = [];
+    let requests = 0;
+    let sealedRuns = 0;
+    const { adapter } = runner(async (agent, request) => {
+      if (request.conversation) {
+        if (++requests === 1 || additions === 0) {
+          checked.push(
+            structured<AgentThisNoteCheck>(
+              await agent.callTool({ name: "check_this_note", arguments: {} }),
+            ),
+          );
+        } else {
+          for (let n = 8; n < 8 + additions; n++) {
+            const read = structured<{ version: string }>(
+              await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+            );
+            const proposal = structured<{ status: string }>(
+              await agent.callTool({
+                name: "propose_changes",
+                arguments: {
+                  mindId,
+                  version: read.version,
+                  changes: [{ paragraph: `¶${n}+`, text: sentenceFor(n + 1) }],
+                },
+              }),
+            );
+            expect(proposal.status).toBe("applied");
+            const appliedTurn = () => turns.findLast((turn) => turn.applied.length === n - 7);
+            await expect.poll(appliedTurn).toBeDefined();
+            const turn = appliedTurn();
+            if (!turn) throw new Error("The edit did not reach the Note.");
+            await core.applyAskedChanges({
+              answerId: turn.turnId,
+              mindId,
+              requests: turn.applied.map((change) => change.request),
+            });
+            checked.push(
+              structured<AgentThisNoteCheck>(
+                await agent.callTool({ name: "check_this_note", arguments: {} }),
+              ),
+            );
+          }
+        }
+        return { kind: "finished", reply: "Checked the Note." };
+      }
+      const drawn = structured<DrawnTaskResult>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      if (++sealedRuns === 1) {
+        firstCheck.reached();
+        await firstCheck.shut;
+      }
+      let report = await reportBatch(agent, mindId, drawn.task, drawn.sentences, drawn.passages);
+      while (report.task && report.sentences?.length) {
+        report = await reportBatch(agent, mindId, report.task, report.sentences, report.passages);
+      }
+      return { kind: "finished", reply: "Checked." };
+    });
+    const { core, mindId, turns, ended, counts, cleanup } = await setupNote(adapter, {
+      sentenceCount: 8,
+      client: "claude-code",
+      extraReportLines: [sentenceFor(9), sentenceFor(10)],
+    });
+    try {
+      const first = await core.askInNote({ mindId, words: "Check this Note." });
+      await firstCheck.at;
+      expect(
+        await core.askInNote({
+          mindId,
+          conversationId: convOf(first),
+          words: additions
+            ? "Add the remaining crossings and check the whole Note."
+            : "Check it again.",
+        }),
+      ).toMatchObject({ kind: "sent" });
+      firstCheck.open();
+      expect((await ended(2))?.state).toBe("landed");
+      expect(checked).toMatchObject(
+        (additions ? [8, 9, 10] : [8, 8]).map((supported) => ({
+          status: "checked",
+          counts: { supported, notChecked: 0, needLook: 0 },
+        })),
+      );
+      expect(sealedRuns).toBe(1 + additions);
+      expect(await counts()).toEqual({ supported: 8 + additions, notChecked: 0 });
+    } finally {
+      firstCheck.open();
+      cleanup();
+    }
+  });
+
+  it("stops the shared Check from the conversation and keeps the marks that landed", async () => {
+    const held = gate();
+    const { adapter } = runner(async (agent, request) => {
+      if (request.conversation) {
+        await agent.callTool({ name: "check_this_note", arguments: {} });
+        return { kind: "finished", reply: "" };
+      }
+      const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
+      const initial = structured<DrawnTaskResult>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      await reportBatch(agent, mindId, initial.task, initial.sentences, initial.passages);
+      held.reached();
+      await new Promise<void>((resolve) =>
+        request.signal.addEventListener("abort", () => resolve(), { once: true }),
+      );
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, checkEnds, ended, counts, cleanup } = await setupNote(adapter, {
+      sentenceCount: 8,
+      client: "claude-code",
+    });
+    try {
+      const start = await core.askInNote({ mindId, words: "Check this Note." });
+      await held.at;
+      await core.stopInNote(convOf(start));
+      expect((await ended())?.state).toBe("stopped");
+      await expect.poll(() => checkEnds).toMatchObject([{ mindId, outcome: "stopped" }]);
+      expect(await counts()).toEqual({ supported: 3, notChecked: 5 });
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("keeps a button Check running when a conversation that joined it closes", async () => {
+    const held = gate();
+    const { adapter, runs } = runner(async (agent, request) => {
+      if (request.conversation) {
+        await agent.callTool({ name: "check_this_note", arguments: {} });
+        return { kind: "finished", reply: "" };
+      }
+      const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
+      const initial = structured<DrawnTaskResult>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      await reportBatch(agent, mindId, initial.task, initial.sentences, initial.passages);
+      held.reached();
+      await Promise.race([
+        held.shut,
+        new Promise<void>((resolve) => {
+          if (request.signal.aborted) resolve();
+          else request.signal.addEventListener("abort", () => resolve(), { once: true });
+        }),
+      ]);
+      return { kind: "finished", reply: "" };
+    });
+    const { core, folderId, mindId, turns, checkEnds, counts, cleanup } = await setupNote(adapter, {
+      sentenceCount: 8,
+      client: "claude-code",
+    });
+    const join = async (pairingId: string) => {
+      const start = await core.askInNote({
+        mindId,
+        pairingId,
+        conversationId: null,
+        words: "Check this Note.",
+      });
+      expect(start.kind).toBe("started");
+      const conversationId = convOf(start);
+      await expect
+        .poll(() => turns.findLast((turn) => turn.conversationId === conversationId)?.doing)
+        .toMatchObject({ kind: "checking", done: 3, total: 8 });
+      return conversationId;
+    };
+    try {
+      const button = await core.checkWithOwnAi(mindId);
+      if (button.kind !== "started") throw new Error("The button Check did not start.");
+      await held.at;
+      const other = await core.connectAgent({
+        name: "Codex",
+        client: "codex",
+        folderIds: [folderId],
+        propose: true,
+      });
+      const deleted = await join(other.pairing.id);
+      await core.deleteNoteConversation(deleted);
+      expect((await core.listRunningChecks()).ownAi).toMatchObject([{ mindId }]);
+      const disconnected = await join(other.pairing.id);
+      await core.disconnectAgent(other.pairing.id);
+      await expect
+        .poll(() => turns.findLast((turn) => turn.conversationId === disconnected))
+        .toMatchObject({ state: "failed", problem: "access" });
+      expect((await core.listRunningChecks()).ownAi).toMatchObject([{ mindId }]);
+      expect(checkEnds).toEqual([]);
+      const stopped = await join(button.pairing.id);
+      await core.stopInNote(stopped);
+      await expect.poll(() => checkEnds).toMatchObject([{ mindId, outcome: "stopped" }]);
+      expect(await counts()).toEqual({ supported: 3, notChecked: 5 });
+      expect(runs.filter((run) => !run.conversation)).toHaveLength(1);
+    } finally {
+      held.open();
+      cleanup();
+    }
+  });
 });

@@ -58,7 +58,7 @@ const EXCEPTIONS: readonly Exception[] = [
   {
     why: "Says what leaves the computer, to whom and when: ADR-0022 keeps every fact, and only repetition goes",
     pattern:
-      /^(consent\.data|privacy\.traffic|providers\.sends|status\.sends|agents\.connect\b|agents\.connectAll\.(body|reads)|setupPage\.ai\.consent\.)/,
+      /^(consent\.data|privacy\.traffic|providers\.sends|status\.sends|agents\.connect\b|agents\.connectAll\.(body|reads)|agents\.programs\.consent\.|setupPage\.ai\.consent\.)/,
   },
   {
     why: "Says what leaves the computer, to whom and when: ADR-0022 keeps every fact, and only repetition goes",
@@ -85,10 +85,11 @@ const EXCEPTIONS: readonly Exception[] = [
       "meetings.route.consent",
       "meetings.route.waysNote",
       "meetings.screen.picker.body",
+      "meetings.summary.confirm",
       "meetings.summary.disclosure",
-      "meetings.words.body",
-      "meetings.words.bodyHere",
       "meetings.words.waiting",
+      "privacy.meetings.words",
+      "privacy.meetings.wordsHere",
       "privacy.skills.body",
       "providers.sendsLine",
       "setup.sorting.sendsWhenOn",

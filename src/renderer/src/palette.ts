@@ -646,6 +646,16 @@ function noteShowing(blockId: string, timeoutMs = 5_000) {
   });
 }
 
+/** Whether Enter opens this item in a preview tab that the next Document replaces. */
+export function opensInPreview(item: PaletteItem | undefined): boolean {
+  if (!item) return false;
+  return (
+    (item.kind === "object" && item.ref.kind === "document") ||
+    (item.kind === "passage" && item.mindId === null) ||
+    item.kind === "annotation"
+  );
+}
+
 /**
  * Does what choosing an item does: opens what it names, runs its command on
  * what ⌘K acts on, or asks. `inTab` (⌘↵) opens a Document in a tab of its own.
@@ -675,7 +685,7 @@ export async function runItem(
       }
       store.openDocument(
         { documentId: item.documentId, ...atPassage(item) },
-        { as: inTab ? "here" : "list" },
+        { as: inTab ? "here" : "list", focus: true },
       );
       return;
     case "annotation":
@@ -687,7 +697,7 @@ export async function runItem(
             pageTo: item.pageTo ?? item.pageFrom,
           }),
         },
-        { as: inTab ? "here" : "list" },
+        { as: inTab ? "here" : "list", focus: true },
       );
       {
         const tab = viewerTabOf(item.documentId);

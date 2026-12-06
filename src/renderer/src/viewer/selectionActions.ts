@@ -29,6 +29,7 @@ import { setTextOrigin } from "../../../shared/textOrigins";
 import { type AddTarget, addInEditor } from "../addToNote";
 import { askFirstAgent } from "../askYourAi";
 import { citationAttributesOf } from "../citedSelection";
+import { writeClipboardHtml } from "../clipboard";
 import { focusComposer } from "../commands/assistant";
 import { readMindHandle } from "../commands/handles";
 import { holdsQuote, NO_MIND, useComposer } from "../composer";
@@ -312,12 +313,10 @@ export async function copySelectionWithCitation(selection: ViewerSelection): Pro
     const holder = document.createElement("div");
     holder.append(DOMSerializer.fromSchema(schema).serializeFragment(fragment));
     addFootnotes(holder, fragment, context);
-    await navigator.clipboard.write([
-      new ClipboardItem({
-        "text/html": new Blob([wordFootnoteHtml(holder.innerHTML)], { type: "text/html" }),
-        "text/plain": new Blob([copiedText(fragment, schema, context)], { type: "text/plain" }),
-      }),
-    ]);
+    await writeClipboardHtml(
+      wordFootnoteHtml(holder.innerHTML),
+      copiedText(fragment, schema, context),
+    );
     useNotices.getState().confirm("viewer.selection.copied");
   } catch (error) {
     useAppStore.getState().reportError(error);
@@ -437,14 +436,10 @@ export async function copyRange(selection: RangeSelection): Promise<void> {
     const holder = document.createElement("div");
     holder.append(DOMSerializer.fromSchema(noteSchema).serializeFragment(fragment));
     addFootnotes(holder, fragment, context);
-    await navigator.clipboard.write([
-      new ClipboardItem({
-        "text/plain": new Blob([`${tsv}\n\n${translateNow("citedSource.title")}\n[1] ${source}`], {
-          type: "text/plain",
-        }),
-        "text/html": new Blob([wordFootnoteHtml(holder.innerHTML)], { type: "text/html" }),
-      }),
-    ]);
+    await writeClipboardHtml(
+      wordFootnoteHtml(holder.innerHTML),
+      `${tsv}\n\n${translateNow("citedSource.title")}\n[1] ${source}`,
+    );
     useNotices.getState().confirm("viewer.selection.copiedTsv");
   } catch (error) {
     useAppStore.getState().reportError(error);

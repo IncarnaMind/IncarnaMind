@@ -81,4 +81,79 @@ describe("what a run counts of the steps a Note's conversation keeps (#3955)", (
       }),
     ).toBe(10 + "call x".length + ENTRY);
   });
+
+  // protects=each own step's output and each thought's text count once by id, replace earlier counts for the same id rather than adding, yield to a whole message that covers them, and clear on reset (#4179); fails_when=step output or thought text goes uncounted, double-counts on replacement, or survives reset
+  it("counts kept step output and thought text once per id, replacing earlier counts", () => {
+    const action = { kind: "command", value: "ls" } as const;
+    const once = `a${JSON.stringify(action)}`.length + ENTRY;
+    expect(
+      count((kept) => {
+        kept.told({ kind: "own", id: "a", action, state: "going" });
+        kept.told({ kind: "own", id: "a", action, state: "done", output: "hello" });
+      }),
+    ).toBe(once + 5);
+    expect(
+      count((kept) => {
+        kept.told({ kind: "own", id: "a", action, state: "done", output: "hello" });
+        kept.told({ kind: "own", id: "a", action, state: "done", output: "hello world" });
+      }),
+    ).toBe(once + 11);
+    expect(
+      count((kept) => {
+        kept.told({ kind: "own", id: "a", action, state: "done", output: "hello world" });
+        kept.told({ kind: "own", id: "a", action, state: "done", output: "hi" });
+      }),
+    ).toBe(once + 2);
+    expect(
+      count((kept) => {
+        kept.told({ kind: "thinking", id: "t1", text: "ab" });
+        kept.told({ kind: "thinking", id: "t1", text: "abcdef" });
+        kept.told({ kind: "thinking", id: "t2", text: "xy" });
+      }),
+    ).toBe(6 + ENTRY + 2 + ENTRY);
+    expect(
+      count((kept) => {
+        kept.told({ kind: "thinking", id: "t1", text: "abcd" });
+        kept.read(100, () => {
+          kept.told({ kind: "thinking", id: "t1", text: "abcd", completedAt: 1 });
+        });
+      }),
+    ).toBe(100);
+    expect(
+      count((kept) => {
+        kept.told({ kind: "own", id: "a", action, state: "done", output: "hello" });
+        kept.told({ kind: "thinking", id: "t1", text: "abcd" });
+        kept.reset();
+      }),
+    ).toBe(0);
+  });
+
+  // protects=a classified action replaces its earlier title preview's byte count, a dropped preview releases its action and output charges, and a whole message covering an own step isn't double-counted when the step finishes (#4179); fails_when=preview classification hides larger action bytes, dropped previews leak bytes, or done double-counts a whole-message action
+  it("replaces preview action bytes on classification, releases them on drop, and avoids double-counting whole messages", () => {
+    const preview = { kind: "other", value: "Bash" } as const;
+    const classified = { kind: "command", value: "python3 ".padEnd(200, "x") } as const;
+    const classifiedBytes = `a${JSON.stringify(classified)}`.length + ENTRY;
+    expect(
+      count((kept) => {
+        kept.told({ kind: "own", id: "a", action: preview, state: "going", preview: true });
+        kept.told({ kind: "own", id: "a", action: classified, state: "going" });
+        kept.told({ kind: "own", id: "a", action: classified, state: "going" });
+      }),
+    ).toBe(classifiedBytes);
+    expect(
+      count((kept) => {
+        kept.told({ kind: "own", id: "a", action: preview, state: "going", preview: true });
+        kept.told({ kind: "own", id: "a", action: preview, state: "dropped", preview: true });
+      }),
+    ).toBe(0);
+    expect(
+      count((kept) => {
+        kept.told({ kind: "own", id: "a", action: preview, state: "going", preview: true });
+        kept.read(500, () => {
+          kept.told({ kind: "own", id: "a", action: classified, state: "going" });
+        });
+        kept.told({ kind: "own", id: "a", action: classified, state: "done", output: "ok" });
+      }),
+    ).toBe(502);
+  });
 });

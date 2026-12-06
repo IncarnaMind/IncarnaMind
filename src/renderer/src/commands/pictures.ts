@@ -1,6 +1,11 @@
 import type { Editor } from "@tiptap/core";
 import { noteHolding } from "../editor/noteKeymap";
 import { mindEditor } from "../editor/openEditors";
+import {
+  PICTURE_RESIZE_LARGE_STEP,
+  resizeSelectedPicture,
+  selectedResizablePicture,
+} from "../editor/pictureResize";
 // The Pictures extension's own commands (`choosePicture`) are typed where it declares them.
 import type {} from "../editor/pictures";
 import {
@@ -75,6 +80,76 @@ export const pictureCommands: readonly Command[] = [
       const editor = noteOf(ctx);
       const at = editor && selectedPictureAt(editor);
       if (editor && at !== null) openPictureFromEditor(editor, at);
+    },
+  },
+  {
+    id: "picture.larger",
+    label: "editor.picture.larger",
+    keywords: ["editor.picture.resizeKeywords"],
+    group: "edit",
+    appliesTo: ["block", "mind"],
+    assistant: false,
+    reversible: true,
+    when(ctx) {
+      const editor = noteOf(ctx);
+      return editor !== null && selectedResizablePicture(editor) !== null;
+    },
+    run(ctx) {
+      const editor = noteOf(ctx);
+      if (editor) resizeSelectedPicture(editor, { kind: "step", delta: PICTURE_RESIZE_LARGE_STEP });
+    },
+  },
+  {
+    id: "picture.smaller",
+    label: "editor.picture.smaller",
+    keywords: ["editor.picture.resizeKeywords"],
+    group: "edit",
+    appliesTo: ["block", "mind"],
+    assistant: false,
+    reversible: true,
+    when(ctx) {
+      const editor = noteOf(ctx);
+      return editor !== null && selectedResizablePicture(editor) !== null;
+    },
+    run(ctx) {
+      const editor = noteOf(ctx);
+      if (editor) {
+        resizeSelectedPicture(editor, { kind: "step", delta: -PICTURE_RESIZE_LARGE_STEP });
+      }
+    },
+  },
+  {
+    id: "picture.fitWidth",
+    label: "editor.picture.fitWidth",
+    keywords: ["editor.picture.resizeKeywords"],
+    group: "edit",
+    appliesTo: ["block", "mind"],
+    assistant: false,
+    reversible: true,
+    when(ctx) {
+      const editor = noteOf(ctx);
+      return editor !== null && selectedResizablePicture(editor) !== null;
+    },
+    run(ctx) {
+      const editor = noteOf(ctx);
+      if (editor) resizeSelectedPicture(editor, { kind: "fit" });
+    },
+  },
+  {
+    id: "picture.actualSize",
+    label: "editor.picture.actualSize",
+    keywords: ["editor.picture.resizeKeywords"],
+    group: "edit",
+    appliesTo: ["block", "mind"],
+    assistant: false,
+    reversible: true,
+    when(ctx) {
+      const editor = noteOf(ctx);
+      return editor !== null && selectedResizablePicture(editor) !== null;
+    },
+    run(ctx) {
+      const editor = noteOf(ctx);
+      if (editor) resizeSelectedPicture(editor, { kind: "actual" });
     },
   },
   {

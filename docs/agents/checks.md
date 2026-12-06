@@ -4,7 +4,7 @@ The machinery behind [`testing.md`](testing.md). Read the section you need when 
 
 ## What CI runs on a pull request
 
-`.github/workflows/ci.yml` runs on every pull request, except one that changes only ADRs (`docs/adr/`) or pictures (`docs/images/`). Every other document counts as code: unit tests read the READMEs, `CONTEXT.md` and the guides in `docs/` as text. A draft runs nothing until it is marked ready, and a push to `main` runs nothing. There is no merge queue: the sign-off check is the only required check, and the others report.
+`.github/workflows/ci.yml` runs on every pull request, except one that changes only ADRs (`docs/adr/`) or pictures (`docs/images/`). Every other document counts as code: unit tests read the READMEs, `CONTEXT.md` and the guides in `docs/` as text. A draft runs nothing until it is marked ready. The sign-off check is the only required check. There is no merge queue.
 
 | Check | What it runs |
 |---|---|
@@ -15,6 +15,11 @@ The machinery behind [`testing.md`](testing.md). Read the section you need when 
 
 - Both test jobs are split into shards balanced by how long each file takes. Refresh `tests/durations.json` with `node scripts/unitDurations.ts <run id>` from a green nightly run, and `e2e/durations.json` from a green run's log, when files are added or slow down. A unit test file the table doesn't know yet counts by its size.
 - CI runs the smoke specs with two workers, each on its own virtual display, because windows on one display take the keyboard focus from each other and share a clipboard. Locally and on macOS a run has one worker: keep `--workers=1` when you run a spec by hand.
+- The file length baseline sets ceilings for files already over the standard limit. CI checks it against the pull request's base. A file can shrink without a baseline edit. Run `npm run lint:update-file-length-baseline` separately to lower ceilings and remove entries for deleted files or files back within the standard limit.
+
+## What CI runs on `main`
+
+Every push to `main` runs typecheck, lint and all eight unit test shards. A failed run's summary links the pull requests merged since the last successful push run. If there is no earlier green run, the summary covers the current push.
 
 ## Nightly
 

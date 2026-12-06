@@ -20,6 +20,7 @@ import { checkGenerate, checkReply, isCheckRun, type Plan, sentenceOf } from "..
 import { answerEnded, shownPassages } from "../helpers/citations";
 import { createTempDataFolder, nextTurn, startCore, tickingClock } from "../helpers/core";
 import { addAndProcess, waitForProcessing, writeSourceFile } from "../helpers/documents";
+import { checkFile } from "../helpers/fileChecks";
 import { checkClock } from "../helpers/heldClock";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { question, readMind, writeMind } from "../helpers/minds";
@@ -29,7 +30,6 @@ import {
   scriptedModel,
   scriptedModels,
 } from "../helpers/models";
-import { verifyWordFile } from "../helpers/verifiedWord";
 import { wordFile, paragraph as wordParagraph } from "../helpers/word";
 
 const LIMIT_MS = 60_000;
@@ -111,7 +111,9 @@ interface World {
   folderId: string;
   office: Document;
   /** The Note the flow checks, or the one it wrote. */
-  note: { mindId: string; client: MindClient };
+  note: { mindId: string; client: Pick<MindClient, "doc" | "blocks" | "settled"> };
+  /** The file a flow checks, once its set-up added it. */
+  file?: string;
   /** The claims' results, for a flow that lands none in a Note. */
   results: (ClaimCheckResult | null)[];
   /** How the assistant's Answer ends: a cap reached before the write stops its last turn too. */
@@ -173,7 +175,7 @@ const allClaims = (example: Example) => ({
 });
 
 /** Resolves once the Note's last background watch record is a newer one than `before`. */
-async function watched(client: MindClient, before: string | null) {
+async function watched(client: Pick<MindClient, "doc">, before: string | null) {
   await vi.waitFor(
     () => {
       const run = contradictionWatchOf(client.doc);
@@ -198,8 +200,9 @@ const FLOWS: readonly Flow[] = [
     },
   },
   {
-    name: "Verify",
+    name: "Check a file",
     inTurn: false,
+    asksFirst: "sort",
     async setUp(world) {
       const { core, example } = world;
       const path = join(await createTempDataFolder(), example.names.report);
@@ -207,14 +210,14 @@ const FLOWS: readonly Flow[] = [
         path,
         wordFile({ body: example.claims.map((claim) => wordParagraph(claim)).join("") }),
       );
-      const made = await verifyWordFile(core, path);
-      world.note = { mindId: made.mind.id, client: made.client };
-      expect(
-        await core.findClaims({ requestId: crypto.randomUUID(), mindId: made.mind.id }),
-      ).toEqual({ kind: "found", claims: 3 });
+      const [document] = await addAndProcess(core, [path]);
+      if (!document) throw new Error("The report wasn't added.");
+      world.file = document.id;
     },
-    async run({ core, note }) {
-      await core.verifyClaims({ requestId: crypto.randomUUID(), mindId: note.mindId });
+    async run(world) {
+      const { client } = await checkFile(world.core, world.file ?? "");
+      if (!client) throw new Error("The report's check wasn't made.");
+      world.note = { mindId: client.targetId, client };
     },
   },
   {
@@ -840,7 +843,10 @@ async function newOffice(world: World, line: string) {
 }
 
 /** The Note's last background watch, once it is the one that checked and found these. */
-async function lastWatch(client: MindClient, found: { checked: number; contradicted: number }) {
+async function lastWatch(
+  client: Pick<MindClient, "doc">,
+  found: { checked: number; contradicted: number },
+) {
   await vi.waitFor(() => expect(contradictionWatchOf(client.doc)).toMatchObject(found), {
     timeout: 20_000,
   });
@@ -951,7 +957,7 @@ describe.each([EN, ZH])("a Check for contradictions beside a watch ($language)",
   }
 
   /** Resolves once the Note's last watch is a background one: it names the Document that started it. */
-  const backgroundEnded = (client: MindClient) =>
+  const backgroundEnded = (client: Pick<MindClient, "doc">) =>
     vi.waitFor(() => expect(contradictionWatchOf(client.doc)?.documentName).toBeTruthy(), {
       timeout: 20_000,
     });

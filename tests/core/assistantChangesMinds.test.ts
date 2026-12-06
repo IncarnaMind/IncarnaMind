@@ -2875,7 +2875,7 @@ describe("A line a reply without names adds beside one of the User's is said to 
       reply: [FEES[0], "停车每月100元，月底前交。", FEES[2]],
       after: [FEES[0], "停车每月100元，月底前交。", FEES[2]],
       told: "Changed 1 place in “Q3 review”",
-      card: "已修改“Q3 review”中的 1 段",
+      card: "已修改“Q3 review”中的 1 个段落",
       line: "修改了 1 个段落",
     },
   ] as const)("$case", async (each) => {

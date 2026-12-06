@@ -150,6 +150,11 @@ const {
 }: { useMenuEditLine: (editor: Editor, mindId: string, readOnly: boolean) => void } = await import(
   menuLinePath
 );
+const noteFootAskPath = "../../src/renderer/src/components/assistant/NoteFootAsk.tsx";
+const {
+  NoteFootAsk,
+}: { NoteFootAsk: (props: { mindId: string; example?: boolean }) => React.JSX.Element | null } =
+  await import(noteFootAskPath);
 const { AppliedEditLine, appliedLineIn } = await import(
   "../../src/renderer/src/editor/appliedEditLine"
 );
@@ -951,5 +956,62 @@ describe("the line about words handed over (#3612)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("the Note's handoff line (#4049)", () => {
+  async function mountFoot(agent: AgentPairing, language: "en" | "zh-CN") {
+    const previousSettings = useAppStore.getState().settings;
+    user("own AI");
+    bridge.readers.set(`${MIND}/`, [agent]);
+    bridge.readers.set("null/", [agent]);
+    const settings = useAppStore.getState().settings;
+    if (!settings) throw new Error("The window has no settings.");
+    useAppStore.setState({ settings: { ...settings, language } });
+    const host = page.createElement("div", {});
+    page.body.append(host);
+    const root = createRoot(host);
+    unmount = async () => {
+      await act(async () => root.unmount());
+      host.remove();
+      useAppStore.setState({ settings: previousSettings });
+    };
+    await act(async () => root.render(createElement(NoteFootAsk, { mindId: MIND })));
+    await act(async () => undefined);
+    return host;
+  }
+
+  test.each([
+    ["Gemini CLI", "gemini-cli", "en", "Ask in Gemini CLI’s window."],
+    ["Cursor", "cursor", "zh-CN", "在 Cursor 窗口中提问。"],
+    ["Goose", "other", "zh-CN", "在 Goose 窗口中提问。"],
+    ["My AI", null, "en", "Ask in My AI’s window."],
+    ["Claude", "claude-desktop", "en", null],
+    ["Claude Code", "claude-code", "en", null],
+    ["Codex", "codex", "en", null],
+    ["OpenCode", "opencode", "en", null],
+    ["Qwen Code", "qwen-code", "en", null],
+    ["Kimi Code", "kimi-code", "en", null],
+  ] as const)(
+    "shows the appropriate foot for %s (%s, %s)",
+    async (name, client, language, line) => {
+      const host = await mountFoot({ ...pairing(name), client }, language);
+      const notice = host.querySelector('[data-testid="note-foot-elsewhere"]');
+      expect(notice?.textContent ?? null).toBe(line);
+      expect(host.querySelector('[data-testid="own-ai-pill-ask"]')).not.toBeNull();
+    },
+  );
+
+  test("the button and keyboard shortcut both hand the Note to Goose", async () => {
+    const goose = { ...pairing("Goose"), client: "other" };
+    const host = await mountFoot(goose, "en");
+    const ask = host.querySelector('[data-testid="own-ai-pill-ask"]');
+    if (!ask) throw new Error("The Note has no Ask button.");
+    await act(async () => ask.click());
+    await act(async () => {
+      await commands.run("composer.focus");
+    });
+    const handoff = { pairingId: goose.id, mindId: MIND, ask: { kind: "note" } };
+    expect(bridge.asked).toEqual([handoff, handoff]);
   });
 });

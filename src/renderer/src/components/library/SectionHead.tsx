@@ -33,7 +33,7 @@ export function SectionHead({
   icon: ReactNode;
   /** The name as shown: a button that folds it too, or a field while it is renamed. */
   name: ReactNode;
-  count: number;
+  count?: number | undefined;
   tip?: string | undefined;
   after?: ReactNode;
   end?: ReactNode;
@@ -75,12 +75,14 @@ export function SectionHead({
       </button>
       <span className="flex shrink-0 text-ink-meta">{icon}</span>
       {name}
-      <span
-        data-testid="library-section-count"
-        className="shrink-0 text-small tabular-nums text-ink-meta"
-      >
-        {formatCount(count, language)}
-      </span>
+      {count !== undefined && (
+        <span
+          data-testid="library-section-count"
+          className="shrink-0 text-small tabular-nums text-ink-meta"
+        >
+          {formatCount(count, language)}
+        </span>
+      )}
       {after}
       <span className="min-w-0 flex-1" />
       {end}

@@ -1,12 +1,6 @@
 import { Extension, getChangedRanges } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import {
-  type EditorState,
-  Plugin,
-  PluginKey,
-  TextSelection,
-  type Transaction,
-} from "@tiptap/pm/state";
+import { type EditorState, Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import {
   ANALYSIS_TABLE_NODE,
@@ -27,6 +21,8 @@ import { FootnoteNumbering } from "../../../shared/footnoteNumbers";
 import { citationLocation } from "../../../shared/locations";
 import { readProposalAttribute } from "../../../shared/proposals";
 import { asOneStep } from "./editorUndo";
+import { stepPastGroups } from "./groupKeys";
+import { hiddenChip } from "./hiddenChipKeys";
 
 /**
  * A Citation in the Mind, with its number: its place among the Mind's
@@ -399,6 +395,8 @@ function numbersOf(
     ...citations.map(({ pos, number, key, shownBy }, place) => {
       const shows = shownBy === place;
       const members = shows ? (keysByLead.get(place) ?? [key]) : [];
+      const previous = place > 0 ? citations[place - 1] : undefined;
+      const followsCitation = previous !== undefined && sideBySide(doc, previous.pos, pos);
       const was = before?.groups.get(key);
       const citationGroup: CitationGroup =
         was?.shows === shows &&
@@ -414,6 +412,7 @@ function numbersOf(
           [NUMBER_ATTRIBUTE]: String(number),
           // In the attributes, so a Citation that joins or leaves a group is drawn again.
           [GROUP_ATTRIBUTE]: shows ? members.join(" ") : "",
+          ...(followsCitation && { class: "node-citation--side-by-side" }),
         },
         { citationNumber: number, citationGroup },
       );
@@ -537,67 +536,13 @@ export function citationNumbersPlugin(
   });
 }
 
-/**
- * What a key does beside a chip that stands for several Citations (#3654). The Citations it hides
- * take no room, so the caret steps over them with the chip, as one, and Shift with an arrow takes
- * the whole chip into the selection; Backspace or Delete removes the chip with every Citation it
- * stands for, wherever in its run they are; beside a hidden one that another chip stands for, they
- * act on the chip beyond it and leave that one to its own. Null where the key does what it always
- * does, as beside a chip of one Citation.
- */
-export function groupKeyStep(state: EditorState, key: string): Transaction | null {
-  const { selection } = state;
-  const widens = key === "Shift-ArrowRight" || key === "Shift-ArrowLeft";
-  if (!selection.empty && !widens) return null;
-  const citations = numbersKey.getState(state)?.citations ?? [];
-  const placeAt = new Map(citations.map((each, place) => [each.pos, place]));
-  const hidden = (pos: number) => {
-    const place = placeAt.get(pos);
-    return place !== undefined && citations[place]?.shownBy !== place;
-  };
-  const shownAt = (pos: number) => {
-    const place = placeAt.get(pos);
-    return place !== undefined && citations[place]?.shownBy === place ? place : null;
-  };
-  const step = key === "ArrowRight" || key === "Shift-ArrowRight" || key === "Delete" ? 1 : -1;
-  const ahead = (pos: number) => (step === 1 ? pos : pos - 1);
-  let at = selection.head;
-  let skipped = false;
-  // The spaces a run of Citations side by side may hold are passed with the hidden ones they lead to.
-  const spaceAt = (pos: number) =>
-    pos >= 0 && pos < state.doc.content.size && state.doc.textBetween(pos, pos + 1) === " ";
-  const skipHidden = () => {
-    for (;;) {
-      let past = at;
-      while (spaceAt(ahead(past))) past += step;
-      if (!hidden(ahead(past))) return;
-      at = past + step;
-      skipped = true;
-    }
-  };
-  skipHidden();
-  if (skipped) {
-    let past = at;
-    while (spaceAt(ahead(past))) past += step;
-    if (shownAt(ahead(past)) !== null) at = past;
-  }
-  const chip = shownAt(ahead(at));
-  if (key === "ArrowRight" || key === "ArrowLeft" || widens) {
-    if (chip !== null) {
-      at += step;
-      skipHidden();
-    }
-    if (!skipped) return null;
-    const anchor = widens ? selection.anchor : at;
-    return state.tr.setSelection(TextSelection.create(state.doc, anchor, at));
-  }
-  if (key !== "Backspace" && key !== "Delete") return null;
-  if (chip === null) return null;
-  const stood = citations.filter((each) => each.shownBy === chip).map((each) => each.pos);
-  if (stood.length === 1 && !skipped) return null;
-  const tr = state.tr;
-  for (const pos of stood.sort((a, b) => b - a)) tr.delete(pos, pos + 1);
-  return tr.scrollIntoView();
+/** What a key does beside a chip of several Citations, or a hidden one (`stepPastGroups`). */
+export function groupKeyStep(
+  state: EditorState,
+  key: string,
+  chipHidden: (pos: number) => boolean = () => false,
+): Transaction | null {
+  return stepPastGroups(state, numberedCitations(state), key, chipHidden);
 }
 
 /**
@@ -619,7 +564,22 @@ const leadSpacesKey = new PluginKey<{ numbers: Numbers | undefined; set: Decorat
 function leadSpacesPlugin(): Plugin {
   const of = (state: EditorState) => {
     const numbers = numbersKey.getState(state);
-    const spaces = (numbers?.citations ?? []).flatMap(({ pos }) => leadSpace(state.doc, pos));
+    const citations = numbers?.citations ?? [];
+    const spaces: Decoration[] = [];
+    for (let place = 0; place < citations.length; place++) {
+      const each = citations[place];
+      if (!each) continue;
+      const previous = place > 0 ? citations[place - 1] : undefined;
+      if (previous !== undefined && sideBySide(state.doc, previous.pos, each.pos)) {
+        if (each.pos > previous.pos + 1) {
+          spaces.push(
+            Decoration.inline(previous.pos + 1, each.pos, { class: "citation-gap-space" }),
+          );
+        }
+        continue;
+      }
+      spaces.push(...leadSpace(state.doc, each.pos));
+    }
     return { numbers, set: DecorationSet.create(state.doc, spaces) };
   };
   return new Plugin({
@@ -650,11 +610,13 @@ export const CitationNumbers = Extension.create<{
 
   addKeyboardShortcuts() {
     const press = (key: string) => () => {
-      const step = groupKeyStep(this.editor.state, key);
+      const { view } = this.editor;
+      const step = groupKeyStep(view.state, key, (pos) => hiddenChip(view, pos));
       if (!step) return false;
-      if (step.docChanged) asOneStep(this.editor, () => this.editor.view.dispatch(step));
-      else this.editor.view.dispatch(step);
-      return true;
+      if (step.docChanged) asOneStep(this.editor, () => view.dispatch(step));
+      else view.dispatch(step);
+      // Past only what isn't seen, the key itself then takes what is.
+      return step.docChanged || (key !== "Backspace" && key !== "Delete");
     };
     return {
       ArrowLeft: press("ArrowLeft"),

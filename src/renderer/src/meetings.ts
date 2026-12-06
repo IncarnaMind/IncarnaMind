@@ -11,6 +11,7 @@ import { errorMessage } from "./errors";
 import { translateNow } from "./i18n";
 import { currentMindIdOf, currentTabOf } from "./layoutSlice";
 import { fillHeldInEditor, letGoOfUndoneFill, undoFillInEditor } from "./meetingFillSteps";
+import { useRequests } from "./requests";
 import { useAppStore } from "./store";
 import { placeOf } from "./taggingStop";
 import { useUndo } from "./undo";
@@ -63,7 +64,7 @@ interface MeetingsState {
   load(): Promise<void>;
   /**
    * "Record a meeting": the Meeting recording now, opened, or else a new Mind in a tab of its
-   * own, in the Folder of the Mind in view, recording at once (#3762).
+   * own, in the Folder of the Mind in view. On the first Record, a sheet opens before it starts.
    */
   record(): Promise<void>;
   /**
@@ -187,7 +188,7 @@ export const useMeetings = create<MeetingsState>()((set, get) => {
     }
   };
 
-  /** A Meeting just made, shown (`show`) and started at once, the first time too (#3762). */
+  /** A Meeting just made, shown (`show`) and started at once (#3762). */
   const startMade = async (meeting: Meeting, show: () => Promise<unknown>) => {
     set((state) => ({ starting: { ...state.starting, [meeting.id]: true } }));
     // The notes come first in a meeting: the text has the cursor, as in a Mind made with ⌘T.
@@ -198,6 +199,61 @@ export const useMeetings = create<MeetingsState>()((set, get) => {
     // would flash it: the Meeting leaves "starting" with its status, or here if the start failed.
     if (meeting.id in get().problems) set(stopStarting(meeting.id));
   };
+
+  let makingMeeting = false;
+  async function recordMeeting(mindId?: string) {
+    const recording = get().meetings.find((each) => each.status === "recording");
+    if (recording) {
+      useAppStore.getState().openMind(recording.mindId);
+      return;
+    }
+    const { settings, layout, minds } = useAppStore.getState();
+    if (!settings || makingMeeting) return;
+    if (settings.meetingAudio === "none") {
+      set({ cantRecord: true });
+      return;
+    }
+    const folderId = folderInView(layout, minds);
+    const make = async () => {
+      if (makingMeeting) return;
+      makingMeeting = true;
+      let created: string | null = null;
+      try {
+        const meeting = await core.createMeeting(
+          mindId ? { mindId } : folderId ? { folderId } : undefined,
+        );
+        created = meeting.id;
+        if (mindId) {
+          // Listed at once, so the Note shows its start or its bar from the next paint.
+          set((state) => ({
+            meetings: [meeting, ...state.meetings.filter((each) => each.id !== meeting.id)],
+          }));
+          await startMade(meeting, async () => undefined);
+        } else {
+          await preloadAgentsToAsk(meeting.mindId);
+          await startMade(meeting, () =>
+            // A tab of its own, as New Mind opens one: never in place of the Mind the User is in.
+            useAppStore.getState().changeLayout({
+              type: "open",
+              item: { kind: "mind", mindId: meeting.mindId },
+              where: { in: "group" },
+            }),
+          );
+        }
+      } catch (error) {
+        useAppStore.getState().reportError(error);
+        if (created) set({ ...stopStarting(created)(get()), startToFocus: null });
+      } finally {
+        makingMeeting = false;
+      }
+    };
+    const requests = useRequests.getState();
+    if (!settings.device.meetingNoticeAccepted) {
+      if (!requests.firstRecording) requests.ask({ firstRecording: () => void make() });
+      return;
+    }
+    await make();
+  }
 
   return {
     meetings: [],
@@ -220,64 +276,8 @@ export const useMeetings = create<MeetingsState>()((set, get) => {
       }
     },
 
-    async record() {
-      const recording = get().meetings.find((each) => each.status === "recording");
-      if (recording) {
-        useAppStore.getState().openMind(recording.mindId);
-        return;
-      }
-      const { settings, layout, minds } = useAppStore.getState();
-      if (!settings) return;
-      if (settings.meetingAudio === "none") {
-        set({ cantRecord: true });
-        return;
-      }
-      let created: string | null = null;
-      try {
-        const folderId = folderInView(layout, minds);
-        const meeting = await core.createMeeting(folderId ? { folderId } : undefined);
-        created = meeting.id;
-        await preloadAgentsToAsk(meeting.mindId);
-        await startMade(meeting, () =>
-          // A tab of its own, as New Mind opens one: never in place of the Mind the User is in.
-          useAppStore.getState().changeLayout({
-            type: "open",
-            item: { kind: "mind", mindId: meeting.mindId },
-            where: { in: "group" },
-          }),
-        );
-      } catch (error) {
-        useAppStore.getState().reportError(error);
-        if (created) set({ ...stopStarting(created)(get()), startToFocus: null });
-      }
-    },
-
-    async recordIn(mindId) {
-      const recording = get().meetings.find((each) => each.status === "recording");
-      if (recording) {
-        useAppStore.getState().openMind(recording.mindId);
-        return;
-      }
-      const { settings } = useAppStore.getState();
-      if (!settings) return;
-      if (settings.meetingAudio === "none") {
-        set({ cantRecord: true });
-        return;
-      }
-      let created: string | null = null;
-      try {
-        const meeting = await core.createMeeting({ mindId });
-        created = meeting.id;
-        // Listed at once, so the Note shows its start or its bar from the next paint.
-        set((state) => ({
-          meetings: [meeting, ...state.meetings.filter((each) => each.id !== meeting.id)],
-        }));
-        await startMade(meeting, async () => undefined);
-      } catch (error) {
-        useAppStore.getState().reportError(error);
-        if (created) set({ ...stopStarting(created)(get()), startToFocus: null });
-      }
-    },
+    record: () => recordMeeting(),
+    recordIn: recordMeeting,
 
     async recordMemo() {
       const recording = get().meetings.find((each) => each.status === "recording");
