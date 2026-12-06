@@ -2135,19 +2135,19 @@ function emptyLines(blocks: Y.XmlFragment): Y.XmlElement[] | null {
 }
 
 /**
- * Whether a Note holds no title, no body content, and no waiting changes — only blank lines
- * (empty paragraphs or an empty opening heading) — so a first add-only write needs no prior read
- * (#4033).
+ * Whether a Note holds no body content and no waiting changes — either blank lines only or a
+ * single opening title heading plus blank lines — so a first add-only write needs no prior read
+ * (#4033, #4161).
  */
-export function isEmptyNoteForFirstWrite(blocks: Y.XmlFragment, title = ""): boolean {
-  if (title.trim() !== "") return false;
-  if (pendingProposals(blocks).length > 0) return false;
-  for (const child of blocks.toArray()) {
-    if (!(child instanceof Y.XmlElement)) return false;
-    if (!isEmptyLine(child)) return false;
-  }
-  return true;
-}
+export const isEmptyNoteForFirstWrite = (blocks: Y.XmlFragment): boolean =>
+  pendingProposals(blocks).length === 0 &&
+  blocks
+    .toArray()
+    .every(
+      (child, index) =>
+        child instanceof Y.XmlElement &&
+        ((index === 0 && child.nodeName === "heading") || isEmptyLine(child)),
+    );
 
 /**
  * What is added to a Note of empty lines takes their place, as text written into an empty document

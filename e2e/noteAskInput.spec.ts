@@ -20,6 +20,7 @@ import {
   createDataFolder,
   dismissChatSetup,
   expectReadyDocuments,
+  expectRoundButton,
   frontMind,
   launchApp,
   motionSettled,
@@ -165,6 +166,7 @@ for (const lang of LANGUAGES) {
       const input = group.getByTestId("note-ask-input");
       const box = group.getByTestId("note-ask-box");
       const send = group.getByTestId("note-ask-send");
+      await expectRoundButton(box, "note-ask-send", "note-ask-input");
 
       // 1. Per-Note unsent draft across Note switches.
       await pointAndClick(window, input);
@@ -281,7 +283,9 @@ for (const lang of LANGUAGES) {
       const panel = group.getByTestId("note-ask-panel");
       await expect(panel).toBeVisible();
       await expect(panel.getByTestId("note-column-held")).toBeVisible();
+      await expect(box.getByTestId("note-ask-stop")).toBeVisible();
       await motionSettled(window);
+      await expectRoundButton(box, "note-ask-stop", "note-ask-input");
 
       for (const width of [1440, 900]) {
         await setWindowSize(app, window, width, width === 900 ? 760 : 900);
