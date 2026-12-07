@@ -109,18 +109,17 @@ export function paletteFocusOf(
 /** Like `mindShown`, but null while the targeted tab is showing a read-only older version. */
 export function mindLiveShown(ctx: CommandContext): string | null {
   const target = ctx.selection[0] ?? ctx.focus;
+  if (target?.kind === "mind" && !ctx.tabId) return target.id;
   const tabId =
     target?.kind === "tab"
       ? target.id
-      : (ctx.tabId ?? (!target ? currentTabOf(useAppStore.getState().layout)?.id : undefined));
-  if (tabId) {
-    const tab = findTab(useAppStore.getState().layout, tabId);
-    if (tab?.item.kind !== "mind") return null;
-    const viewing = useVersionView.getState().byTab[tab.id];
-    if (viewing && viewing.target.kind === "mind" && viewing.target.id === tab.item.mindId) {
-      return null;
-    }
-    return tab.item.mindId;
+      : (ctx.tabId ?? currentTabOf(useAppStore.getState().layout)?.id);
+  if (!tabId) return null;
+  const tab = findTab(useAppStore.getState().layout, tabId);
+  if (tab?.item.kind !== "mind") return null;
+  const viewing = useVersionView.getState().byTab[tab.id];
+  if (viewing && viewing.target.kind === "mind" && viewing.target.id === tab.item.mindId) {
+    return null;
   }
-  return target?.kind === "mind" ? target.id : null;
+  return tab.item.mindId;
 }

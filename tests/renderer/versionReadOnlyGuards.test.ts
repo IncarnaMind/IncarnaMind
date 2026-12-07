@@ -269,6 +269,7 @@ describe("Read-only version view guards (SlidesView proposals & MindTab Check)",
             numbered: boolean,
             total: number,
           ): void;
+          close(tabId: string): void;
         };
       };
     };
@@ -378,5 +379,17 @@ describe("Read-only version view guards (SlidesView proposals & MindTab Check)",
       surface: "sidebar",
     };
     expect(commands.get("mind.check")?.when?.(sidebarCtx)).toBe(true);
+
+    // Non-mind/non-tab focus (e.g. a figure chip or document ref inside a Note) falls back to the front tab:
+    // blocked while viewing history, enabled again once back on the live Note.
+    const otherFocusCtx = {
+      selection: [],
+      focus: { kind: "document", id: "doc-1" },
+    };
+    expect(commands.get("mind.checks")?.when?.(otherFocusCtx)).toBe(false);
+    await act(async () => {
+      useVersionView.getState().close("tab-mind-1");
+    });
+    expect(commands.get("mind.checks")?.when?.(otherFocusCtx)).toBe(true);
   });
 });
