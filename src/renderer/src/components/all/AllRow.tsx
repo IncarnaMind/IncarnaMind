@@ -15,15 +15,16 @@ import {
   DocumentState,
   RecordingDot,
 } from "./AllParts";
-import { fitPathSegments, renameLabel } from "./itemWords";
+import {
+  fitPathSegments,
+  LIST_COLUMNS,
+  listColumnsClass,
+  renameLabel,
+  SEGMENT_SEP,
+} from "./itemWords";
 import { useAllRow } from "./useAllRow";
 
-/** The list's columns: Name gets the room first; Check narrows when no row shows a mark (#4226). */
-export const LIST_COLUMNS =
-  "grid grid-cols-[26px_minmax(0,1fr)_minmax(0,148px)_minmax(0,96px)_112px_28px] items-center gap-2.5 @max-[640px]/all:grid-cols-[26px_minmax(0,1fr)_minmax(0,96px)_112px_28px]";
-
-export const LIST_COLUMNS_QUIET =
-  "grid grid-cols-[26px_minmax(0,1fr)_minmax(0,148px)_52px_112px_28px] items-center gap-2.5 @max-[640px]/all:grid-cols-[26px_minmax(0,1fr)_52px_112px_28px]";
+export { LIST_COLUMNS, listColumnsClass, SEGMENT_SEP };
 
 let measureContext: CanvasRenderingContext2D | null = null;
 function measureSmallText(text: string, font: string): number {
@@ -35,7 +36,7 @@ function measureSmallText(text: string, font: string): number {
   return measureContext.measureText(text).width;
 }
 
-function FolderPathCell({ segments, full }: { segments: readonly string[]; full: string }) {
+function FolderPathCell({ joined, full }: { joined: string; full: string }) {
   const ref = useRef<HTMLSpanElement>(null);
   const [width, setWidth] = useState(0);
   const [font, setFont] = useState("400 12px -apple-system, BlinkMacSystemFont, sans-serif");
@@ -52,15 +53,18 @@ function FolderPathCell({ segments, full }: { segments: readonly string[]; full:
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
+  const segments = joined ? joined.split(SEGMENT_SEP) : [];
   const shown = fitPathSegments(segments, width, (text) => measureSmallText(text, font));
   return (
+    /* Whole leading segments drop first; a single long segment cuts from its start (`dir="rtl"`) with `<bdi>` isolation (#1507, #4226). */
     <span
       ref={ref}
       data-testid="all-folder"
+      dir="rtl"
       title={full || undefined}
       className="min-w-0 truncate text-left text-small text-ink-meta @max-[640px]/all:hidden"
     >
-      {shown || null}
+      {shown ? <bdi dir="ltr">{shown}</bdi> : null}
     </span>
   );
 }
@@ -72,13 +76,15 @@ export const AllRow = memo(function AllRow({
   at,
   wasOpened,
   now,
-  folderSegments,
+  folderJoined,
   folderFull,
+  showFolder = true,
   columnsClass = LIST_COLUMNS,
 }: ItemShown & {
   wasOpened: boolean;
-  folderSegments: readonly string[];
+  folderJoined: string;
   folderFull: string;
+  showFolder?: boolean;
   columnsClass?: string;
 }) {
   const t = useT();
@@ -86,9 +92,10 @@ export const AllRow = memo(function AllRow({
   const element = useRef<HTMLDivElement>(null);
   const row = useAllRow(item, () => element.current);
   const name = item.name || t("mind.untitled");
+  const relTime = timeAgo(new Date(at), now, language, t);
   const when = wasOpened
-    ? timeAgo(new Date(at), now, language, t)
-    : t("all.addedAt", { when: timeAgo(new Date(item.addedAt), now, language, t) });
+    ? relTime
+    : t(item.changedAt > item.addedAt ? "all.changedAt" : "all.addedAt", { when: relTime });
   return (
     <>
       {/* biome-ignore lint/a11y/useSemanticElements: a row of a list that selects as the sidebar does, not a table row. */}
@@ -141,7 +148,7 @@ export const AllRow = memo(function AllRow({
             <DocumentQuietLabels item={item} />
           </span>
         )}
-        <FolderPathCell segments={folderSegments} full={folderFull} />
+        {showFolder && <FolderPathCell joined={folderJoined} full={folderFull} />}
         <span data-testid="all-check-cell" className="flex min-w-0 items-center gap-1.5">
           <CheckChip check={check} />
           <DocumentState item={item} />

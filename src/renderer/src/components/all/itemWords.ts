@@ -196,6 +196,27 @@ export function fitPathSegments(
   return segments.length > 1 ? `… › ${segments.at(-1)}` : (segments[0] ?? "");
 }
 
+/** The list's columns: decided from the whole list so scrolling never shifts Name or Folder (#4226). */
+export const LIST_COLUMNS =
+  "grid grid-cols-[26px_minmax(0,1fr)_minmax(0,148px)_minmax(0,96px)_112px_28px] items-center gap-2.5 @max-[640px]/all:grid-cols-[26px_minmax(0,1fr)_minmax(0,96px)_112px_28px]";
+
+export const LIST_COLUMNS_QUIET =
+  "grid grid-cols-[26px_minmax(0,1fr)_minmax(0,148px)_52px_112px_28px] items-center gap-2.5 @max-[640px]/all:grid-cols-[26px_minmax(0,1fr)_52px_112px_28px]";
+
+const LIST_COLUMNS_NO_FOLDER =
+  "grid grid-cols-[26px_minmax(0,1fr)_minmax(0,96px)_112px_28px] items-center gap-2.5";
+
+const LIST_COLUMNS_NO_FOLDER_QUIET =
+  "grid grid-cols-[26px_minmax(0,1fr)_52px_112px_28px] items-center gap-2.5";
+
+export function listColumnsClass(showFolder: boolean, wideCheck: boolean): string {
+  if (showFolder) return wideCheck ? LIST_COLUMNS : LIST_COLUMNS_QUIET;
+  return wideCheck ? LIST_COLUMNS_NO_FOLDER : LIST_COLUMNS_NO_FOLDER_QUIET;
+}
+
+/** Unit separator for passing folder segments as a single primitive string so `memo` stays effective. */
+export const SEGMENT_SEP = "\u001f";
+
 export type CheckWords = { tone: "checked" | "checking" | "look"; text: string };
 
 /**

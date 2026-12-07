@@ -617,15 +617,32 @@ test("a right-click opens the menu at the pointer, the ⋯ at its button, and th
     await motionSettled(window);
     const box = await menu.boundingBox();
     if (!box) throw new Error("The menu isn't laid out.");
-    expect(Math.abs(point.x - box.x)).toBeLessThan(4);
-    expect(Math.abs(point.y - box.y)).toBeLessThan(4);
+    // Placed so the pointer sits cleanly inside the menu past its 8 px rounded corner (#4226).
+    expect(point.x - box.x).toBeGreaterThanOrEqual(8);
+    expect(point.x - box.x).toBeLessThanOrEqual(16);
+    expect(point.y - box.y).toBeGreaterThanOrEqual(8);
+    expect(point.y - box.y).toBeLessThanOrEqual(16);
   };
 
-  const point = await rightClick(window, hit);
-  await expect(menu).toBeVisible();
-  await nearBy(point);
-  await window.keyboard.press("Escape");
-  await expect(menu).toBeHidden();
+  // Must stay open after release for short (0 ms, 80 ms) and long (250 ms) right-click holds (#4226).
+  for (const holdMs of [0, 80, 250]) {
+    const targetBox = await hit.boundingBox();
+    if (!targetBox) throw new Error("Hit target not laid out.");
+    const point = {
+      x: targetBox.x + Math.min(48, targetBox.width / 2),
+      y: targetBox.y + targetBox.height / 2,
+    };
+    await window.mouse.move(point.x, point.y, { steps: 4 });
+    await window.mouse.down({ button: "right" });
+    if (holdMs > 0) await window.waitForTimeout(holdMs);
+    await window.mouse.up({ button: "right" });
+    await expect(menu).toBeVisible();
+    await window.waitForTimeout(500);
+    await expect(menu).toBeVisible();
+    await nearBy(point);
+    await window.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+  }
 
   // The ⋯ opens it under the button, not at the last pointer.
   await mind.hover();

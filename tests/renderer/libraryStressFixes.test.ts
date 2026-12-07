@@ -1,47 +1,92 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { Sheet } from "../../src/core/documents/formats/grid";
 import type { SheetLayout } from "../../src/core/documents/formats/sheetLayout";
-import { fitPathSegments, placeSegments } from "../../src/renderer/src/components/all/itemWords";
+import { allItemsOf, openedOrChanged, sortedItems } from "../../src/renderer/src/allItems";
+import {
+  fitPathSegments,
+  listColumnsClass,
+  placeSegments,
+} from "../../src/renderer/src/components/all/itemWords";
+import { POINTER_INSET_PX } from "../../src/renderer/src/components/usePopoverMenu";
 import {
   AUTO_FIT_MAX_WIDTH,
   autoFitUnstatedColumns,
 } from "../../src/renderer/src/viewer/sheetAutoFit";
 import { translate } from "../../src/shared/i18n";
 import { messages as enAll } from "../../src/shared/i18n/en/all";
-import { messages as enSidebar } from "../../src/shared/i18n/en/sidebar";
 import { messages as zhAll } from "../../src/shared/i18n/zh-CN/all";
-import { messages as zhSidebar } from "../../src/shared/i18n/zh-CN/sidebar";
-
-const ROOT = join(__dirname, "../..");
+import { documentOf } from "../helpers/storeDocuments";
 
 describe("Library stress pass defect regressions (#4226)", () => {
-  test("PDF page text host blends with multiply so scaling during resize never blanks cited text", () => {
-    const css = readFileSync(join(ROOT, "src/renderer/src/viewer/viewer.css"), "utf8");
-    const pageRule = css.match(/\.viewer-page\s*\{[^}]*\}/);
-    const textHostRule = css.match(/\.pdf-page-text\s*\{[^}]*\}/);
-    expect(pageRule?.[0] ?? "").toMatch(/isolation:\s*isolate/);
-    expect(textHostRule?.[0] ?? "").toMatch(/mix-blend-mode:\s*multiply/);
+  test("right-click menu pointer inset clears the 8 px rounded corner", () => {
+    expect(POINTER_INSET_PX).toBeGreaterThanOrEqual(8);
   });
 
-  test("AllFilterMenu scrolls its folder list in its own bounded region without a conflicting max-h utility", () => {
-    const source = readFileSync(
-      join(ROOT, "src/renderer/src/components/all/AllFilterMenu.tsx"),
-      "utf8",
-    );
-    expect(source).not.toMatch(/\$\{menuClass\}[^"`]*max-h-\[70vh\]/);
-    expect(source).toContain('data-testid="all-filter-folders"');
-    expect(source).toMatch(/all-filter-folders[\s\S]{0,160}overflow-y-auto/);
-  });
-
-  test("All page Chinese strings and sidebar New folder label are consistent", () => {
+  test("All page Chinese strings and Added/Changed labels stay consistent", () => {
     expect(zhAll["all.filter.added"]).toBe(zhAll["all.addedByYou"]);
     expect(zhAll["all.filter.added"]).toBe("你添加的");
-    expect(enSidebar["sidebar.newFolder"]).toBe("New folder");
-    expect(zhSidebar["sidebar.newFolder"]).toBe("新建文件夹");
     expect(enAll["all.addedAt"]).toBe("Added {when}");
     expect(zhAll["all.addedAt"]).toBe("{when}添加");
+    expect(enAll["all.changedAt"]).toBe("Changed {when}");
+    expect(zhAll["all.changedAt"]).toBe("{when}修改");
+  });
+
+  test("Last opened sort and never-opened cell obey one timestamp rule (openedOrChanged)", () => {
+    const items = allItemsOf({
+      documents: [
+        // Added earlier, changed later: both sort and cell use changedAt (2026-11-15) when never opened.
+        documentOf("changed-later", {
+          name: "Changed later",
+          kind: "pdf",
+          createdAt: "2026-10-01T00:00:00.000Z",
+          modifiedAt: "2026-11-15T00:00:00.000Z",
+        }),
+        documentOf("added-mid", {
+          name: "Added mid",
+          kind: "pdf",
+          createdAt: "2026-11-10T00:00:00.000Z",
+          modifiedAt: "2026-11-10T00:00:00.000Z",
+        }),
+      ],
+      minds: [],
+      canvases: [],
+      aiOutputs: [],
+      meetings: [],
+      writers: new Map(),
+      documentFolders: new Map(),
+    });
+    const opened = new Map<string, string>();
+    const ordered = sortedItems(items, "opened", opened, "en");
+    expect(ordered.map((item) => item.key)).toEqual([
+      "document:changed-later",
+      "document:added-mid",
+    ]);
+    const [first, second] = ordered;
+    expect(first).toBeDefined();
+    expect(second).toBeDefined();
+    if (first && second) {
+      expect(openedOrChanged(first, opened)).toBe("2026-11-15T00:00:00.000Z");
+      expect(openedOrChanged(second, opened)).toBe("2026-11-10T00:00:00.000Z");
+    }
+    // Once opened, its opened timestamp takes precedence for both cell and sort.
+    opened.set("document:added-mid", "2026-12-01T00:00:00.000Z");
+    const afterOpen = sortedItems(items, "opened", opened, "en");
+    expect(afterOpen.map((item) => item.key)).toEqual([
+      "document:added-mid",
+      "document:changed-later",
+    ]);
+  });
+
+  test("listColumnsClass omits the Folder track when empty under a filter and chooses Check width stably", () => {
+    const withFolderWide = listColumnsClass(true, true);
+    const withFolderQuiet = listColumnsClass(true, false);
+    const noFolderWide = listColumnsClass(false, true);
+    const noFolderQuiet = listColumnsClass(false, false);
+    expect(withFolderWide).toContain("148px");
+    expect(withFolderQuiet).toContain("52px");
+    expect(noFolderWide).not.toContain("148px");
+    expect(noFolderQuiet).not.toContain("148px");
+    expect(noFolderQuiet).toContain("52px");
   });
 
   test("placeSegments strips the already-filtered Folder or Linked folder prefix and keeps full tooltip path", () => {
@@ -151,10 +196,10 @@ describe("Library stress pass defect regressions (#4226)", () => {
       measure: (text) => text.length * 8,
     });
 
-    expect(columnSizes.get(0)).toBe(15 * 8 + 12 + 8); // "Coastal ecology", ignoring row 3 banner & row 500
-    expect(columnSizes.get(1)).toBe(80); // explicit stated width kept exact
-    expect(columnSizes.get(2)).toBe(AUTO_FIT_MAX_WIDTH); // capped at 320 px
-    expect(columnSizes.get(3)).toBeUndefined(); // horizontally merged cell skipped
-    expect(columnSizes.get(4)).toBe(16 * 8 + 12 + 8); // rightmost column still fits
+    expect(columnSizes.get(0)).toBe(15 * 8 + 12 + 8);
+    expect(columnSizes.get(1)).toBe(80);
+    expect(columnSizes.get(2)).toBe(AUTO_FIT_MAX_WIDTH);
+    expect(columnSizes.get(3)).toBeUndefined();
+    expect(columnSizes.get(4)).toBe(16 * 8 + 12 + 8);
   });
 });

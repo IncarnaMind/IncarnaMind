@@ -123,7 +123,7 @@ export function AllFilterMenu({
                 <p className={menuTitleClass}>{t("all.filterSort.folder")}</p>
                 <div
                   data-testid="all-filter-folders"
-                  className="thin-scrollbar max-h-[min(240px,35vh)] overflow-y-auto"
+                  className="thin-scrollbar max-h-[min(200px,28vh)] overflow-y-auto"
                 >
                   {folders.map((folder) => (
                     <Choice
@@ -158,18 +158,23 @@ export function AllFilterMenu({
               <>
                 <div className={menuRuleClass} />
                 <p className={menuTitleClass}>{t("all.filterSort.format")}</p>
-                {kinds.map((kind) => (
-                  <Choice
-                    key={kind}
-                    role="menuitemcheckbox"
-                    testId="all-filter-kind"
-                    value={kind}
-                    checked={view.kinds.has(kind)}
-                    onChoose={() => view.toggleKind(kind)}
-                  >
-                    {kindWords(kind, false, t)}
-                  </Choice>
-                ))}
+                <div
+                  data-testid="all-filter-kinds"
+                  className="thin-scrollbar max-h-[min(180px,24vh)] overflow-y-auto"
+                >
+                  {kinds.map((kind) => (
+                    <Choice
+                      key={kind}
+                      role="menuitemcheckbox"
+                      testId="all-filter-kind"
+                      value={kind}
+                      checked={view.kinds.has(kind)}
+                      onChoose={() => view.toggleKind(kind)}
+                    >
+                      {kindWords(kind, false, t)}
+                    </Choice>
+                  ))}
+                </div>
               </>
             )}
             {active > 0 && (

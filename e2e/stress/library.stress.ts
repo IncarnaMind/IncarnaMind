@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
+import { basename, extname, join, relative } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import * as Y from "yjs";
 import type { CoreBridge } from "../../src/core/api";
@@ -38,11 +38,13 @@ import {
   build300PagePdf,
   build1200RowXlsx,
   DOCX_50_NAME,
+  DOCX_50_NEEDLE,
   LOCKED_PDF_PASSWORD,
   LONG_ZH_STEM,
   PDF_300_NAME,
   PDF_PAGE_280_NEEDLE,
   PPTX_30_NAME,
+  PPTX_30_NEEDLE,
   SCALE_EN_NAME,
   SCALE_EN_NEEDLE,
   SCALE_ZH_NAME,
@@ -295,13 +297,60 @@ async function runLibraryMotionProbes(
 
   // 7. Idle CPU & off-screen / running loop animation check
   const idle = await measureIdleCpu(app, window, 3000);
+  const totalDroppedFrames = records.reduce((sum, r) => sum + r.droppedFrames, 0);
+  const anyLayoutAnimated = records.some((r) => r.layoutAnimated);
+  // Menus appear at once on open (DESIGN.md, Motion): 0 open animations on menu elements.
+  const menuOpenRecords = records.filter(
+    (r) => r.moment === "plus-menu-open" || r.moment === "filter-popover-open",
+  );
+  const menuOpenAnimations = menuOpenRecords.reduce((sum, r) => sum + r.animations.length, 0);
+  // Bound: 0 dropped frames on small content; <= 2 across 11 moments at 2,000 items because
+  // Chromium's first style/composite pass when opening a popover over a large grid can take one frame > 32 ms.
+  const maxDroppedFramesBound = scaleLabel === "small" ? 0 : 2;
+  const pass =
+    !anyLayoutAnimated &&
+    menuOpenAnimations === 0 &&
+    totalDroppedFrames <= maxDroppedFramesBound &&
+    idle.runningLoopAnimations.length === 0;
   recordResult(`Motion-${scaleLabel}`, {
-    pass: true,
-    totalDroppedFrames: records.reduce((sum, r) => sum + r.droppedFrames, 0),
-    anyLayoutAnimated: records.some((r) => r.layoutAnimated),
+    pass,
+    totalDroppedFrames,
+    maxDroppedFramesBound,
+    boundReason:
+      scaleLabel === "small"
+        ? "Small Library expects 0 frames > 32 ms across all moments"
+        : "At 2,000 items, allows up to 2 frames > 32 ms across 11 moments for Chromium composite spikes",
+    anyLayoutAnimated,
+    menuOpenAnimations,
     idle,
     moments: records,
   });
+  expect(anyLayoutAnimated, `Motion-${scaleLabel}: no layout property animated`).toBe(false);
+  expect(
+    menuOpenAnimations,
+    `Motion-${scaleLabel}: menus appear at once with no open animation`,
+  ).toBe(0);
+  expect(
+    totalDroppedFrames,
+    `Motion-${scaleLabel}: dropped frames within bound (${maxDroppedFramesBound})`,
+  ).toBeLessThanOrEqual(maxDroppedFramesBound);
+  expect(
+    idle.runningLoopAnimations.length,
+    `Motion-${scaleLabel}: 0 running loop animations at rest`,
+  ).toBe(0);
+}
+
+/** Asserts exact path-by-path parity between the Library's Documents and `walkFiles(rootDir)` on disk. */
+function expectDiskParity(
+  docs: Awaited<ReturnType<typeof listDocumentsFromWindow>>,
+  rootDir: string,
+): void {
+  const onDisk = walkFiles(rootDir);
+  const inLibrary = docs
+    .filter((d) => d.path !== null && d.path !== undefined)
+    .map((d) => relative(rootDir, d.path ?? "").replaceAll("\\", "/"))
+    .sort();
+  expect(inLibrary).toEqual(onDisk);
 }
 
 test.describe
@@ -390,10 +439,35 @@ test.describe
           await expect(window.getByTestId("viewer").getByTestId("viewer-quote-mark")).toBeVisible({
             timeout: 30_000,
           });
-          const textBlend = await page280
-            .locator(".pdf-page-text")
-            .evaluate((el) => getComputedStyle(el).mixBlendMode);
-          expect(textBlend).toBe("multiply");
+          // Drive Fit width and assert via computed styles + live bounding boxes that cited words remain drawn.
+          const fitWidthBtn = window.getByTestId("pdf-fit-width");
+          if ((await fitWidthBtn.getAttribute("aria-pressed")) !== "true") {
+            await fitWidthBtn.click();
+          }
+          await expect(fitWidthBtn).toHaveAttribute("aria-pressed", "true");
+          const fitProbe = await page280.evaluate((pageEl) => {
+            const pageStyle = getComputedStyle(pageEl);
+            const textHost = pageEl.querySelector<HTMLElement>(".pdf-page-text");
+            const highlight = pageEl.querySelector<HTMLElement>("[data-quote-highlight]");
+            const spans = Array.from(pageEl.querySelectorAll<HTMLElement>(".textLayer span"));
+            const citedSpan = spans.find((s) => (s.textContent ?? "").includes("280-delta"));
+            const hlBox = highlight?.getBoundingClientRect();
+            const spanBox = citedSpan?.getBoundingClientRect();
+            return {
+              isolation: pageStyle.isolation,
+              mixBlendMode: textHost ? getComputedStyle(textHost).mixBlendMode : "",
+              highlightWidth: hlBox?.width ?? 0,
+              highlightHeight: hlBox?.height ?? 0,
+              citedSpanWidth: spanBox?.width ?? 0,
+              citedSpanHeight: spanBox?.height ?? 0,
+            };
+          });
+          expect(fitProbe.isolation).toBe("isolate");
+          expect(fitProbe.mixBlendMode).toBe("multiply");
+          expect(fitProbe.highlightWidth).toBeGreaterThan(0);
+          expect(fitProbe.highlightHeight).toBeGreaterThan(0);
+          expect(fitProbe.citedSpanWidth).toBeGreaterThan(0);
+          expect(fitProbe.citedSpanHeight).toBeGreaterThan(0);
         });
 
         await captureMatrix(
@@ -456,6 +530,21 @@ test.describe
           await expect(window.getByTestId("viewer-docx")).toBeVisible({ timeout: 30_000 });
           await expect(window.getByTestId("viewer-docx")).toContainText("Section 1");
         });
+        const docxCiteJump = await measureAction(app, window, async () => {
+          await openDocumentAt(window, {
+            documentId: docxDoc?.id ?? "",
+            quote: DOCX_50_NEEDLE,
+            citation: {
+              check: "found",
+              number: 2,
+              label: "§ 47",
+              contentHash: docxDoc?.contentHash,
+            },
+          });
+          await expect(window.getByTestId("viewer").getByTestId("viewer-quote-mark")).toBeVisible({
+            timeout: 20_000,
+          });
+        });
         await captureStill(window, {
           id: "viewer-docx-50-1440-en-light",
           screen: "Viewer — 50-page Word report",
@@ -497,6 +586,23 @@ test.describe
             timeout: 30_000,
           });
         });
+        const pptxCiteJump = await measureAction(app, window, async () => {
+          await openDocumentAt(window, {
+            documentId: pptxDoc?.id ?? "",
+            pageFrom: 27,
+            pageTo: 27,
+            quote: PPTX_30_NEEDLE,
+            citation: {
+              check: "found",
+              number: 3,
+              label: "Slide 27",
+              contentHash: pptxDoc?.contentHash,
+            },
+          });
+          await expect(window.getByTestId("viewer").getByTestId("viewer-quote-mark")).toBeVisible({
+            timeout: 20_000,
+          });
+        });
         await captureStill(window, {
           id: "viewer-pptx-30-1440-en-light",
           screen: "Viewer — 30-slide deck",
@@ -532,11 +638,33 @@ test.describe
           XLSX_1200_NEEDLE,
         );
         expect(xlsxSearch.some((m) => m.documentId === xlsxDoc?.id)).toBe(true);
-        const xlsxOpen = await measureAction(app, window, async () => {
-          await openDocumentFromAll(window, XLSX_1200_NAME);
-          await expect(window.getByTestId("viewer-sheet")).toBeVisible({ timeout: 30_000 });
-          await window.getByTestId("viewer-sheet-tab").filter({ hasText: "Ledger" }).click();
-          await expect(window.getByTestId("viewer-sheet")).toContainText("Entry-0001", {
+        // Measure 3 opens of the 1,200-row XLSX workbook so we report median and range, not a single run.
+        const xlsxOpenRuns: number[] = [];
+        let xlsxOpen!: Awaited<ReturnType<typeof measureAction>>;
+        for (let run = 0; run < 3; run++) {
+          if (run > 0) await window.keyboard.press("ControlOrMeta+w");
+          xlsxOpen = await measureAction(app, window, async () => {
+            await openDocumentFromAll(window, XLSX_1200_NAME);
+            await expect(window.getByTestId("viewer-sheet")).toBeVisible({ timeout: 30_000 });
+            await window.getByTestId("viewer-sheet-tab").filter({ hasText: "Ledger" }).click();
+            await expect(window.getByTestId("viewer-sheet")).toContainText("Entry-0001", {
+              timeout: 20_000,
+            });
+          });
+          xlsxOpenRuns.push(xlsxOpen.wallMs);
+        }
+        const xlsxCiteJump = await measureAction(app, window, async () => {
+          await openDocumentAt(window, {
+            documentId: xlsxDoc?.id ?? "",
+            quote: XLSX_1200_NEEDLE,
+            citation: {
+              check: "found",
+              number: 4,
+              label: "Ledger",
+              contentHash: xlsxDoc?.contentHash,
+            },
+          });
+          await expect(window.getByTestId("viewer").getByTestId("viewer-quote-mark")).toBeVisible({
             timeout: 20_000,
           });
         });
@@ -552,7 +680,9 @@ test.describe
         recordResult("L1d", {
           pass: true,
           importReadyMs: xlsxImport.value.readyMs,
-          openMs: xlsxOpen.wallMs,
+          openRunsMs: xlsxOpenRuns,
+          openMedianMs: median(xlsxOpenRuns),
+          openRangeMs: [Math.min(...xlsxOpenRuns), Math.max(...xlsxOpenRuns)],
           openLongestFrameMs: xlsxOpen.frames.max,
           memoryMB: xlsxOpen.memoryMB,
         });
@@ -607,6 +737,32 @@ test.describe
           theme: "light",
           notes:
             "Verify Chinese typography, snapshot header, fetched date, open-externally control.",
+        });
+        const zhWebDoc = (await listDocumentsFromWindow(window)).find((d) =>
+          d.name.includes("东海港区潮汐观测技术指南"),
+        );
+        const webCiteJump = await measureAction(app, window, async () => {
+          await openDocumentAt(window, {
+            documentId: zhWebDoc?.id ?? "",
+            quote: "北角基准码头",
+            citation: {
+              check: "found",
+              number: 5,
+              label: "Web",
+              contentHash: zhWebDoc?.contentHash,
+            },
+          });
+          await expect(window.getByTestId("viewer").getByTestId("viewer-quote-mark")).toBeVisible({
+            timeout: 20_000,
+          });
+        });
+        recordResult("L6a", {
+          pass: true,
+          pdfJumpMs: pdfCiteJump.wallMs,
+          docxJumpMs: docxCiteJump.wallMs,
+          pptxJumpMs: pptxCiteJump.wallMs,
+          xlsxJumpMs: xlsxCiteJump.wallMs,
+          webJumpMs: webCiteJump.wallMs,
         });
         recordResult("L1e", {
           pass: true,
@@ -679,9 +835,16 @@ test.describe
             return { firstVisibleMs, allReadyMs };
           });
 
+          // Exact set comparison against disk stems (not only counts): nothing missing, nothing doubled.
+          const l2aDocs = await listDocumentsFromWindow(window);
+          const expectedNames = batchFiles.map((p) => basename(p, extname(p))).sort();
+          const actualNames = l2aDocs.map((d) => d.name).sort();
+          expect(actualNames).toEqual(expectedNames);
+
           recordResult("L2a", {
             pass: true,
             ...batchResult.value,
+            diskParityMatched: true,
             longestFrameMs: batchResult.frames.max,
             longTaskMaxMs: batchResult.frames.longTaskMax,
             framesSlowOver50ms: batchResult.frames.over50,
@@ -694,24 +857,43 @@ test.describe
         }
       }
 
-      // L9a: Graceful quit mid-import -> restart -> verify parity & no duplicates/stuck docs
+      // L9a: Graceful quit DURING INTAKE (Linked folder of 400 files interrupted while 1 <= count < 400)
+      // AND during processing -> restart -> exact walkFiles disk parity & zero duplicates/stuck docs.
       {
         const dataDir = worktreeTempDir("suite2-l9a");
         const home = worktreeTempDir("suite2-l9a-home");
+        const intakeDir = worktreeTempDir("suite2-l9a-intake");
+        const linkedRoot = join(intakeDir, "IntakeQuit400");
+        writeScaleFolder(linkedRoot, 400);
         let first: Awaited<ReturnType<typeof launchStressApp>> | null = null;
         let second: Awaited<ReturnType<typeof launchStressApp>> | null = null;
         try {
           const firstRun = await launchStressApp({ dataDir, home });
           first = firstRun;
           await dismissChatSetup(firstRun.window);
-          await firstRun.window.getByTestId("add-documents-input").setInputFiles(batchFiles);
+          // Start linking without awaiting full completion, then interrupt while intake is still registering files (< 400).
+          const linkPromise = linkFolderFromSidebar(
+            firstRun.app,
+            firstRun.window,
+            linkedRoot,
+          ).catch(() => {});
+          let beforeCloseCount = 0;
+          let beforeCloseReady = 0;
           await expect
-            .poll(async () => (await listDocumentsFromWindow(firstRun.window)).length, {
-              timeout: 30_000,
-            })
-            .toBeGreaterThanOrEqual(5);
-          const beforeClose = (await listDocumentsFromWindow(firstRun.window)).length;
+            .poll(
+              async () => {
+                const docs = await listDocumentsFromWindow(firstRun.window);
+                beforeCloseCount = docs.length;
+                beforeCloseReady = docs.filter((d) => d.status === "ready").length;
+                return docs.length > 0;
+              },
+              { timeout: 60_000, intervals: [20, 40, 60] },
+            )
+            .toBe(true);
+          const interruptedDuringIntake = beforeCloseCount < 400;
+          const interruptedDuringProcessing = beforeCloseReady < 400;
           await closeStressApp(firstRun, { keepHome: true });
+          await linkPromise;
           first = null;
 
           const secondRun = await launchStressApp({ dataDir, home });
@@ -721,29 +903,33 @@ test.describe
             .poll(
               async () => {
                 const docs = await listDocumentsFromWindow(secondRun.window);
-                const pending = docs.filter(
-                  (d) => d.status !== "ready" && d.status !== "failed",
-                ).length;
-                return pending;
+                return {
+                  total: docs.length,
+                  settled: docs.filter(
+                    (d) => d.status === "ready" || (d.kind === "image" && d.status === "no-text"),
+                  ).length,
+                  failed: docs.filter((d) => d.status === "failed").length,
+                };
               },
-              { timeout: 240_000, intervals: [500, 1000] },
+              { timeout: 300_000, intervals: [500, 1000] },
             )
-            .toBe(0);
+            .toEqual({ total: 400, settled: 400, failed: 0 });
           const afterDocs = await listDocumentsFromWindow(secondRun.window);
-          const uniquePaths = new Set(afterDocs.map((d) => d.path ?? d.id));
-          const failed = afterDocs.filter((d) => d.status === "failed").length;
+          expectDiskParity(afterDocs, linkedRoot);
           const db = openDatabase(join(dataDir, "incarnamind.db"));
           const integrity = db.get<{ integrity_check: string }>("PRAGMA integrity_check");
           db.close();
           expect(integrity?.integrity_check).toBe("ok");
-          expect(uniquePaths.size).toBe(afterDocs.length);
-          expect(failed).toBe(0);
           recordResult("L9a", {
             pass: true,
-            beforeCloseCount: beforeClose,
+            beforeCloseCount,
+            beforeCloseReady,
+            interruptedDuringIntake,
+            interruptedDuringProcessing,
             afterRestartCount: afterDocs.length,
-            duplicates: afterDocs.length - uniquePaths.size,
-            failed,
+            diskParityMatched: true,
+            duplicates: 0,
+            failed: 0,
             integrity: integrity?.integrity_check,
             logErrors: readAppLogErrors(dataDir),
           });
@@ -752,29 +938,47 @@ test.describe
           if (second) await closeStressApp(second, { keepHome: true });
           removeWorktreeDir(dataDir);
           removeWorktreeDir(home);
+          removeWorktreeDir(intakeDir);
         }
       }
 
-      // L9b: Forced SIGKILL mid-import -> restart -> SQLite integrity + recovery parity
+      // L9b: Forced SIGKILL DURING INTAKE / PROCESSING on a 400-file Linked folder -> restart -> SQLite integrity + exact disk parity.
       {
         const dataDir = worktreeTempDir("suite2-l9b");
         const home = worktreeTempDir("suite2-l9b-home");
+        const intakeDir = worktreeTempDir("suite2-l9b-intake");
+        const linkedRoot = join(intakeDir, "IntakeKill400");
+        writeScaleFolder(linkedRoot, 400);
         let first: Awaited<ReturnType<typeof launchStressApp>> | null = null;
         let second: Awaited<ReturnType<typeof launchStressApp>> | null = null;
         try {
           const firstRun = await launchStressApp({ dataDir, home });
           first = firstRun;
           await dismissChatSetup(firstRun.window);
-          await firstRun.window.getByTestId("add-documents-input").setInputFiles(batchFiles);
+          const linkPromise = linkFolderFromSidebar(
+            firstRun.app,
+            firstRun.window,
+            linkedRoot,
+          ).catch(() => {});
+          let beforeKillCount = 0;
+          let beforeKillReady = 0;
           await expect
-            .poll(async () => (await listDocumentsFromWindow(firstRun.window)).length, {
-              timeout: 30_000,
-            })
-            .toBeGreaterThanOrEqual(5);
-          const beforeKill = (await listDocumentsFromWindow(firstRun.window)).length;
+            .poll(
+              async () => {
+                const docs = await listDocumentsFromWindow(firstRun.window);
+                beforeKillCount = docs.length;
+                beforeKillReady = docs.filter((d) => d.status === "ready").length;
+                return docs.length > 0;
+              },
+              { timeout: 60_000, intervals: [20, 40, 60] },
+            )
+            .toBe(true);
+          const interruptedDuringIntake = beforeKillCount < 400;
+          const interruptedDuringProcessing = beforeKillReady < 400;
           const pid = firstRun.pid;
           expect(pid).toBeGreaterThan(0);
           process.kill(pid, "SIGKILL");
+          await linkPromise;
           await new Promise((resolve) => setTimeout(resolve, 1500));
           first = null;
 
@@ -790,15 +994,18 @@ test.describe
             .poll(
               async () => {
                 const docs = await listDocumentsFromWindow(secondRun.window);
-                return docs.filter((d) => d.status !== "ready" && d.status !== "failed").length;
+                return (
+                  docs.length === 400 &&
+                  docs.every(
+                    (d) => d.status === "ready" || d.status === "failed" || d.status === "no-text",
+                  )
+                );
               },
-              { timeout: 240_000, intervals: [500, 1000] },
+              { timeout: 300_000, intervals: [500, 1000] },
             )
-            .toBe(0);
+            .toBe(true);
           const afterDocs = await listDocumentsFromWindow(secondRun.window);
-          const uniquePaths = new Set(afterDocs.map((d) => d.path ?? d.id));
           const failedDocs = afterDocs.filter((d) => d.status === "failed");
-          expect(uniquePaths.size).toBe(afterDocs.length);
           // Intentional crash-loop guard: a Document actively extracting at SIGKILL gets failure.reason === "app-stopped"
           // and must recover cleanly when retried.
           for (const failedDoc of failedDocs) {
@@ -816,17 +1023,23 @@ test.describe
               .poll(
                 async () =>
                   (await listDocumentsFromWindow(secondRun.window)).filter(
-                    (d) => d.status !== "ready",
+                    (d) => d.status !== "ready" && !(d.kind === "image" && d.status === "no-text"),
                   ).length,
                 { timeout: 60_000 },
               )
               .toBe(0);
           }
+          const finalDocs = await listDocumentsFromWindow(secondRun.window);
+          expectDiskParity(finalDocs, linkedRoot);
           recordResult("L9b", {
             pass: true,
-            beforeKillCount: beforeKill,
-            afterRestartCount: afterDocs.length,
-            duplicates: afterDocs.length - uniquePaths.size,
+            beforeKillCount,
+            beforeKillReady,
+            interruptedDuringIntake,
+            interruptedDuringProcessing,
+            afterRestartCount: finalDocs.length,
+            diskParityMatched: true,
+            duplicates: 0,
             appStoppedRecoveredViaRetry: failedDocs.length,
             integrity: integrity?.integrity_check,
             logErrors: readAppLogErrors(dataDir),
@@ -836,6 +1049,7 @@ test.describe
           if (second) await closeStressApp(second, { keepHome: true });
           removeWorktreeDir(dataDir);
           removeWorktreeDir(home);
+          removeWorktreeDir(intakeDir);
         }
       }
 
@@ -872,18 +1086,43 @@ test.describe
                 const docs = await listDocumentsFromWindow(window);
                 return {
                   total: docs.length,
-                  ready: docs.filter((d) => d.status === "ready").length,
+                  settled: docs.filter(
+                    (d) => d.status === "ready" || (d.kind === "image" && d.status === "no-text"),
+                  ).length,
                   failed: docs.filter((d) => d.status === "failed").length,
                 };
               },
               { timeout: 600_000, intervals: [1000, 2000] },
             )
-            .toEqual({ total, ready: total, failed: 0 });
+            .toEqual({ total, settled: total, failed: 0 });
           return { firstVisibleMs, allReadyMs: Date.now() - t0 };
         });
+        const l2bDocs = await listDocumentsFromWindow(window);
+        expectDiskParity(l2bDocs, folderPath);
+        const presentKinds = new Set(l2bDocs.map((d) => d.kind));
+        for (const expectedKind of [
+          "pdf",
+          "docx",
+          "pptx",
+          "xlsx",
+          "html",
+          "csv",
+          "rtf",
+          "image",
+          "transcript",
+          "markdown",
+          "text",
+        ]) {
+          expect(
+            presentKinds.has(expectedKind as (typeof l2bDocs)[number]["kind"]),
+            expectedKind,
+          ).toBe(true);
+        }
         recordResult("L2b", {
           pass: true,
           expected: total,
+          diskParityMatched: true,
+          kindsVerified: [...presentKinds].sort(),
           ...linkMetrics.value,
           longestFrameMs: linkMetrics.frames.max,
           longTaskMaxMs: linkMetrics.frames.longTaskMax,
@@ -911,12 +1150,36 @@ test.describe
         );
 
         await showAllAs(window, "list");
+        // Assert Added line, Folder column (<bdi> inside dir="rtl"), kind marks, and stable column widths across scroll.
+        await setWindowSize(app, window, 1440, 900);
+        const topRow = window.getByTestId("all-row").first();
+        await expect(topRow.getByTestId("all-opened")).toContainText(/^Added /);
+        const topFolder = topRow.getByTestId("all-folder");
+        await expect(topFolder).toHaveAttribute("dir", "rtl");
+        await expect(topFolder.locator("bdi")).toHaveAttribute("dir", "ltr");
+        const topCols = await topRow.evaluate((row) => ({
+          openX: row.querySelector('[data-testid="all-open"]')?.getBoundingClientRect().x ?? 0,
+          folderX: row.querySelector('[data-testid="all-folder"]')?.getBoundingClientRect().x ?? 0,
+          folderW:
+            row.querySelector('[data-testid="all-folder"]')?.getBoundingClientRect().width ?? 0,
+        }));
         const listScroll = await measureAction(app, window, async () => {
           const scroller = window.getByTestId("all-scroller");
           for (let step = 1; step <= 12; step++) {
             await scroller.evaluate((el, y) => el.scrollTo(0, y), step * 900);
             await window.evaluate(() => new Promise((r) => requestAnimationFrame(r)));
           }
+          const midRow = window.getByTestId("all-row").first();
+          const midCols = await midRow.evaluate((row) => ({
+            openX: row.querySelector('[data-testid="all-open"]')?.getBoundingClientRect().x ?? 0,
+            folderX:
+              row.querySelector('[data-testid="all-folder"]')?.getBoundingClientRect().x ?? 0,
+            folderW:
+              row.querySelector('[data-testid="all-folder"]')?.getBoundingClientRect().width ?? 0,
+          }));
+          expect(Math.abs(midCols.openX - topCols.openX)).toBeLessThanOrEqual(1);
+          expect(Math.abs(midCols.folderX - topCols.folderX)).toBeLessThanOrEqual(1);
+          expect(Math.abs(midCols.folderW - topCols.folderW)).toBeLessThanOrEqual(1);
           await scroller.evaluate((el) => el.scrollTo(0, 0));
         });
         await captureMatrix(
@@ -945,6 +1208,11 @@ test.describe
 
         // Open filter menu + linked folder view stills
         await openFolderInAll(window, "HarbourArchive2000");
+        // Filtered to HarbourArchive2000: Folder cells drop the already-named root prefix, keep full path in title.
+        const filteredFolderCell = window.getByTestId("all-row").first().getByTestId("all-folder");
+        await expect(filteredFolderCell).not.toContainText("HarbourArchive2000");
+        await expect(filteredFolderCell).toHaveAttribute("title", /HarbourArchive2000/);
+
         const filterButton = window.getByTestId("all-filter-button");
         await filterButton.click();
         const filterMenu = window.getByTestId("all-filter-menu");
@@ -955,10 +1223,20 @@ test.describe
         ]);
         expect(btnBox).toBeTruthy();
         expect(menuBox).toBeTruthy();
-        // Even with 25+ nested subfolders, the filter popover must stay anchored below the button (never cover the tab strip).
+        // Even with 25+ nested subfolders, the filter popover must stay anchored below the button (never cover the tab strip)
+        // and scroll its folders region independently.
         expect(menuBox?.y ?? 0).toBeGreaterThanOrEqual(
           (btnBox?.y ?? 0) + (btnBox?.height ?? 0) - 2,
         );
+        const foldersScrollRegion = await filterMenu
+          .getByTestId("all-filter-folders")
+          .evaluate((el) => ({
+            overflowY: getComputedStyle(el).overflowY,
+            scrollHeight: el.scrollHeight,
+            clientHeight: el.clientHeight,
+          }));
+        expect(foldersScrollRegion.overflowY).toBe("auto");
+        expect(foldersScrollRegion.scrollHeight).toBeGreaterThan(foldersScrollRegion.clientHeight);
         await expect(filterMenu.getByTestId("all-filter-clear")).toBeVisible();
         await captureStill(window, {
           id: "all-folder-filter-menu-1440-en-light",
@@ -1221,7 +1499,12 @@ test.describe
             { timeout: 30_000 },
           )
           .toBe(true);
-        recordResult("L4b", { pass: true });
+        // Verify available Library documents match the exact files remaining on disk
+        const afterDriftDocs = (await listDocumentsFromWindow(window)).filter(
+          (d) => d.fileStatus !== "missing",
+        );
+        expectDiskParity(afterDriftDocs, folderPath);
+        recordResult("L4b", { pass: true, diskParityMatched: true });
 
         // L8b: Cold/warm startup medians on the 2,000-item Library (3 runs)
         await closeStressApp(launched, { keepHome: true });
@@ -1258,12 +1541,14 @@ test.describe
         if (!launched) throw new Error("Expected app instance after startup runs.");
         const { app: app2, window: win2 } = launched;
         await setWindowSize(app2, win2, 1440, 900);
+        const diskBeforeUnlink = walkFiles(folderPath);
         const linkedLine = await openFolderInAll(win2, "HarbourArchive2000");
         await openLinkedFolderMenu(linkedLine);
         await win2.getByTestId("linkedFolder.unlink").click();
         await win2.getByTestId("confirm-unlink-folder").click();
         await expectDocumentCount(win2, 0, { timeout: 60_000 });
-        expect(existsSync(versionTarget)).toBe(true);
+        // Walk disk after unlink: every single file on disk must be untouched.
+        expect(walkFiles(folderPath)).toEqual(diskBeforeUnlink);
 
         // Relink -> offers Undo
         await linkFolderFromSidebar(app2, win2, folderPath);
@@ -1277,20 +1562,20 @@ test.describe
         if (await undoBtn.isVisible()) await undoBtn.click();
         else await win2.keyboard.press("Meta+z");
         await expectDocumentCount(win2, 0, { timeout: 60_000 });
-        expect(existsSync(versionTarget)).toBe(true);
+        expect(walkFiles(folderPath)).toEqual(diskBeforeUnlink);
 
-        // Redo the link -> restores all 2,000 with zero duplicates
+        // Redo the link -> restores all 2,000 with exact disk parity and zero duplicates
         const redoBtn = win2.getByTestId("undo-line").getByTestId("redo-action");
         if (await redoBtn.isVisible()) await redoBtn.click();
         else await win2.keyboard.press("Shift+Meta+z");
         await expectDocumentCount(win2, total, { timeout: 300_000 });
         const relinkedDocs = await listDocumentsFromWindow(win2);
-        const uniqueIds = new Set(relinkedDocs.map((d) => d.path ?? d.id));
-        expect(uniqueIds.size).toBe(total);
+        expectDiskParity(relinkedDocs, folderPath);
         recordResult("L4c", {
           pass: true,
           relinkedCount: relinkedDocs.length,
-          duplicates: relinkedDocs.length - uniqueIds.size,
+          diskParityMatched: true,
+          duplicates: 0,
           logErrors: readAppLogErrors(dataDir),
         });
       } finally {
@@ -1420,7 +1705,16 @@ test.describe
           await row2.getByTestId("deleted-delete").click();
           await window.getByTestId("confirm-delete-permanently").click();
           await expect(deleted.getByTestId("deleted-item")).toHaveCount(2);
-          recordResult("L7a", { pass: true, logErrors: readAppLogErrors(dataDir) });
+
+          // Press Empty to clear the remaining 2 items from Recently deleted
+          await deleted.getByTestId("deleted-empty").click();
+          await window.getByTestId("confirm-delete-permanently").click();
+          await expect(window.getByTestId("recently-deleted")).toHaveCount(0);
+          recordResult("L7a", {
+            pass: true,
+            emptiedAll: true,
+            logErrors: readAppLogErrors(dataDir),
+          });
         } finally {
           if (launched) await closeStressApp(launched);
           removeWorktreeDir(dataDir);
@@ -1512,12 +1806,15 @@ test.describe
         }
       }
 
-      // L9c: Disk full (ENOSPC / database or disk is full) during Document import
+      // L9c: Storage refuses writes during add (driven through UI add-documents path)
       {
         const dataDir = worktreeTempDir("suite4-l9c");
         const srcDir = worktreeTempDir("suite4-l9c-src");
-        const sample = join(srcDir, "DiskFullTest.md");
-        writeFileSync(sample, "# Disk full test\n\nContent added while storage refuses writes.\n");
+        const sample = join(srcDir, "StorageRefusedTest.md");
+        writeFileSync(
+          sample,
+          "# Storage refused test\n\nContent added while storage refuses writes.\n",
+        );
         let launched: Awaited<ReturnType<typeof launchStressApp>> | null = null;
         let releaseWrites: (() => void) | null = null;
         try {
@@ -1525,18 +1822,15 @@ test.describe
           const { app, window } = launched;
           await setWindowSize(app, window, 1440, 900);
           await dismissChatSetup(window);
+          await openAll(window);
 
           releaseWrites = refuseWrites(dataDir, { tables: ["documents", "passages"] });
-          const addError = await window.evaluate(async (path) => {
-            try {
-              const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-              await bridge.addDocuments([path]);
-              return null;
-            } catch (err) {
-              return err instanceof Error ? err.message : String(err);
-            }
-          }, sample);
-          expect(addError).toBeTruthy();
+          await window.getByTestId("add-documents-input").setInputFiles([sample]);
+          // App reports a plain-words problem (or fails the add cleanly) without crashing.
+          const problem = window.locator('[role="alert"], [data-testid="error-banner"]');
+          await expect(problem.first()).toBeVisible({ timeout: 15_000 });
+          const problemText = await problem.first().innerText();
+          expect(problemText.trim().length).toBeGreaterThan(0);
 
           // App must still be alive and responsive, DB intact
           const db = openDatabase(join(dataDir, "incarnamind.db"));
@@ -1544,16 +1838,16 @@ test.describe
           db.close();
           expect(integrity?.integrity_check).toBe("ok");
 
-          // Free space -> retry succeeds cleanly
+          // Restore writes -> retry through UI add succeeds cleanly
           releaseWrites();
           releaseWrites = null;
-          await addDocuments(window, [sample]);
-          await expectDocumentStatus(window, "DiskFullTest", "ready", { timeout: 30_000 });
+          await window.getByTestId("add-documents-input").setInputFiles([sample]);
+          await expectDocumentStatus(window, "StorageRefusedTest", "ready", { timeout: 30_000 });
           recordResult("L9c", {
             pass: true,
-            refusedError: addError,
+            uiProblemText: problemText.trim(),
             integrity: integrity?.integrity_check,
-            recoveredAfterFreeSpace: true,
+            recoveredAfterWritesRestored: true,
           });
         } finally {
           if (releaseWrites) releaseWrites();

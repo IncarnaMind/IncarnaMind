@@ -17,6 +17,8 @@ import { useFocusReturn } from "./useFocusReturn";
 
 const GAP_PX = 4;
 const EDGE_PX = 8;
+/** Pointer right-click menus place the pointer at least this far inside so it clears the 8 px rounded corner and never light-dismisses on release (#4226). */
+export const POINTER_INSET_PX = 10;
 /** The top band's height, which a menu over the window buttons stays below. */
 const BAND_PX = 44;
 /** Less room than this beside a row, and a scrolling menu would show too little to use. */
@@ -77,6 +79,7 @@ function place(
 ): Box | null {
   const point = pointOf(button);
   const atPoint = point !== null;
+  const atPointer = point !== null && point.above === point.y;
   const box = point
     ? new DOMRect(point.x, point.above, 0, point.y - point.above)
     : button?.getBoundingClientRect();
@@ -95,12 +98,15 @@ function place(
     : align === "end" && !atPoint
       ? { left: box.right - width, top: box.top, bottom: box.bottom }
       : box;
-  // At the pointer the menu overlaps it by 1px, so letting go of the button lands inside the menu
-  // and doesn't dismiss it.
-  const gap = atPoint ? -1 : GAP_PX;
+  // At the pointer, overlap by POINTER_INSET_PX (> 8 px corner radius) so the pointerup of the
+  // opening right-click always hit-tests inside the popover, even after a 250 ms hold (#4226).
+  const gap = atPointer ? -POINTER_INSET_PX : atPoint ? 0 : GAP_PX;
+  const minLeft = atPointer
+    ? Math.min(EDGE_PX, Math.max(0, anchor.left - POINTER_INSET_PX))
+    : EDGE_PX;
   const left = Math.max(
-    EDGE_PX,
-    Math.min(anchor.left - (atPoint ? 1 : 0), window.innerWidth - width - EDGE_PX),
+    minLeft,
+    Math.min(anchor.left - (atPointer ? POINTER_INSET_PX : 0), window.innerWidth - width - EDGE_PX),
   );
   const below = anchor.bottom + gap;
   // The window buttons are covered by a menu that reaches them, so it stays under the band (#1517).

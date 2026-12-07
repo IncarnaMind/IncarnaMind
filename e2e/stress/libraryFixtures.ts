@@ -440,8 +440,22 @@ export function writeScaleFolder(
       continue;
     }
     const kind =
-      i < 24
-        ? ((["pdf", "docx", "pptx", "xlsx", "html", "csv", "md", "txt"] as const)[i % 8] ?? "md")
+      i < 26
+        ? ((
+            [
+              "pdf",
+              "docx",
+              "pptx",
+              "xlsx",
+              "html",
+              "csv",
+              "rtf",
+              "png",
+              "vtt",
+              "md",
+              "txt",
+            ] as const
+          )[i % 11] ?? "md")
         : i % 50 === 0
           ? "pdf"
           : i % 25 === 0
@@ -491,6 +505,15 @@ export function writeScaleFolder(
       );
     } else if (kind === "csv") {
       writeFileSync(file, `Item,Value,Note\n${stem},${i},"${body}"\n`);
+    } else if (kind === "rtf") {
+      writeFileSync(file, `{\\rtf1\\ansi ${stem}\\par ${body}}`);
+    } else if (kind === "png") {
+      writeFileSync(file, tinyPng(64, 48, i % 5));
+    } else if (kind === "vtt") {
+      writeFileSync(
+        file,
+        `WEBVTT\n\n00:00:01.000 --> 00:00:05.000\nSpeaker 1: ${stem} — ${body}\n`,
+      );
     } else if (kind === "txt") {
       writeFileSync(file, `${stem}\n\n${body}\n`);
     } else {

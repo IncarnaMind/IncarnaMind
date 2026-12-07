@@ -28,6 +28,7 @@ export const messages = {
   "all.kind.page": "页面",
   "all.kind.workbook": "工作簿",
   "all.addedAt": "{when}添加",
+  "all.changedAt": "{when}修改",
   "all.addedByYou": "你添加的",
   "all.linked": "{folder} · 已关联",
   "all.meeting.minutes": "{count} 分钟",

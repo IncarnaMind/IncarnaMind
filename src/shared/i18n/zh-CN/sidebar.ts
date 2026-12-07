@@ -11,7 +11,6 @@ export const messages = {
   "sidebar.hide": "隐藏侧边栏",
 
   "sidebar.label": "侧边栏",
-  "sidebar.newFolder": "新建文件夹",
   "sidebar.newMind": "新建笔记",
   "sidebar.notes": "笔记",
   "sidebar.plus": "新建或添加",

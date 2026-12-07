@@ -8,7 +8,7 @@ import { useAppStore } from "../../store";
 import { useWindowed } from "../../useWindowed";
 import { AllCard } from "./AllCard";
 import { documentHasStatus } from "./AllParts";
-import { AllRow, LIST_COLUMNS, LIST_COLUMNS_QUIET } from "./AllRow";
+import { AllRow, listColumnsClass, SEGMENT_SEP } from "./AllRow";
 import { checkWords, placeSegments } from "./itemWords";
 import { useAllCheckStates } from "./useAllCheckStates";
 import { useAllKeys } from "./useAllKeys";
@@ -105,12 +105,27 @@ export function AllItems({
   const drawn = shown.slice(view.from * columns, view.to * columns);
   const checkStates = useAllCheckStates(drawn);
   const noteStates = useMindNoteStates(useSettledMinds(drawn));
-  const anyCheckMark = drawn.some((item) => {
-    if (checkWords(item, checkStates.get(item.key), t) !== null) return true;
-    if (item.ref.kind === "document" && documentHasStatus(docsById.get(item.ref.id))) return true;
-    return item.kind === "meeting";
-  });
-  const columnsClass = anyCheckMark ? LIST_COLUMNS : LIST_COLUMNS_QUIET;
+  // Decided from the whole list so scrolling never shifts Name or Folder (#4226).
+  const anyCheckMark = useMemo(
+    () =>
+      shown.some((item) => {
+        if (!item.added) return true;
+        if (item.kind === "meeting") return true;
+        if (item.ref.kind === "document" && documentHasStatus(docsById.get(item.ref.id)))
+          return true;
+        return false;
+      }),
+    [shown, docsById],
+  );
+  const showFolderColumn = useMemo(
+    () =>
+      activeFolderId === null ||
+      shown.some(
+        (item) => placeSegments(item, groups, disk, t, activeFolderId).segments.length > 0,
+      ),
+    [activeFolderId, shown, groups, disk, t],
+  );
+  const columnsClass = listColumnsClass(showFolderColumn, anyCheckMark);
   const props = (item: AllItem) => {
     const writer = item.ref.kind === "mind" ? (noteStates.get(item.ref.id)?.writer ?? null) : null;
     const shownItem = item.madeBy === null && writer !== null ? { ...item, madeBy: writer } : item;
@@ -169,14 +184,18 @@ export function AllItems({
           >
             <span />
             <span>{t("all.column.name")}</span>
-            <span className="@max-[640px]/all:hidden">{t("all.column.folder")}</span>
+            {showFolderColumn && (
+              <span className="@max-[640px]/all:hidden">{t("all.column.folder")}</span>
+            )}
             <span>{t("all.column.check")}</span>
             <span className="text-right">{t("all.column.opened")}</span>
             <span />
           </div>
           <div className="relative" style={{ height: total * ROW_HEIGHT }}>
             {drawn.map((item, offset) => {
-              const place = placeSegments(item, groups, disk, t, activeFolderId);
+              const place = showFolderColumn
+                ? placeSegments(item, groups, disk, t, activeFolderId)
+                : { segments: [], full: "" };
               return (
                 <div
                   key={item.key}
@@ -186,8 +205,9 @@ export function AllItems({
                   <AllRow
                     {...props(item)}
                     wasOpened={opened.has(item.key)}
-                    folderSegments={place.segments}
+                    folderJoined={place.segments.join(SEGMENT_SEP)}
                     folderFull={place.full}
+                    showFolder={showFolderColumn}
                     columnsClass={columnsClass}
                   />
                 </div>

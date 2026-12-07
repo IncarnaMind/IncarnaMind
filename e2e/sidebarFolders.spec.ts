@@ -64,7 +64,7 @@ test("the Folders list under All, the one used last first; pressing one shows Al
     const section = window.getByTestId("sidebar-folders");
     await expect(section.getByRole("heading")).toHaveText("Folders");
     await expect(rowNames(window)).toHaveText(["Research", "Clients"], { timeout: 10_000 });
-    await expect(section.getByTestId("sidebar-folder-new")).toHaveText("New folder");
+    await expect(section.getByTestId("sidebar-folder-new")).toHaveText("New Folder");
 
     // A Note opened from Clients makes Clients the Folder used last.
     await openFromAll(window, "Harbour plan");
