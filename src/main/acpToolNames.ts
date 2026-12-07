@@ -123,7 +123,7 @@ export function matchesPriorDirectTool(
   } else if (priorTitle !== "" && title !== "" && title !== priorTitle) {
     return false;
   }
-  return stableJson(object(rawTool.rawInput)) === stableJson(object(priorTool.rawInput));
+  return stableJson(rawTool.rawInput ?? {}) === stableJson(priorTool.rawInput ?? {});
 }
 
 /** Reads Gemini CLI's structured `_meta["gemini-cli"].mcp` identity when present (#4049). */

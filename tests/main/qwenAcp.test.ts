@@ -311,6 +311,19 @@ describe("acpAsks and Qwen steering", () => {
         prior,
       ),
     ).toBe(false);
+    // Distinct non-object rawInput values (array/string vs {}) must never compare equal.
+    expect(
+      isDirectOurAcpServer(
+        {
+          toolCallId: "call-2",
+          kind: "other",
+          title: "propose_changes (incarnamind-note MCP Server)",
+          rawInput: ["different"],
+        },
+        "incarnamind-note",
+        { ...prior, rawInput: {} },
+      ),
+    ).toBe(false);
     // Single-underscore callIds without explicit name/_meta and foreign servers never match.
     expect(
       directOurAcpTool(

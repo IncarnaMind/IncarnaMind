@@ -702,12 +702,14 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     // Each call of the request as its updates merge it, until it ends: counted as it is kept (#3955),
     // for an update brings its input again, its output so far, and keys of the program's own.
     const toolCalls = new Map<string, Record<string, unknown>>();
+    const observedCalls = new Map<string, Record<string, unknown>>();
     const keepCall = (callId: string, record: Record<string, unknown>) => {
       toolCalls.set(callId, record);
       kept.hold(`call ${callId}`, Buffer.byteLength(JSON.stringify(record)));
     };
     const dropCall = (callId: string) => {
       toolCalls.delete(callId);
+      observedCalls.delete(callId);
       kept.hold(`call ${callId}`, 0);
     };
     // A call's record goes once it ends, as nothing reads it after; a late update to it is ignored.
@@ -804,6 +806,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       kept.hold("replies", 0);
       resetPart = false;
       for (const callId of [...toolCalls.keys()]) dropCall(callId);
+      observedCalls.clear();
       finished.clear();
       kept.reset();
       ownSteps.clear();
@@ -1155,12 +1158,12 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       finishThought();
       const rawTool = object(params.toolCall);
       const callId = text(rawTool.toolCallId);
-      const priorTool = callId !== "" ? toolCalls.get(callId) : undefined;
-      const merged = callId !== "" ? asks.mergeToolCall(priorTool, rawTool) : rawTool;
+      const priorTool = callId !== "" ? observedCalls.get(callId) : undefined;
+      const merged = callId !== "" ? asks.mergeToolCall(toolCalls.get(callId), rawTool) : rawTool;
       if (callId !== "") keepCall(callId, merged);
 
       // Decide auto-allow from explicit identity on the ask or a verified prior `tool_call` record
-      // of this session's server; never from `toolCallId` shape or `title`.
+      // of this session's server; never from `toolCallId` shape, `title`, or prior permission asks.
       if (asks.isDirectOurServer(rawTool, serverName, priorTool)) {
         const allow = asks.allowOnce(params);
         if (allow) {
@@ -1252,6 +1255,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       if (!isChild && partText !== "") resetPart = true;
       const callId = text(update.toolCallId);
       if (callId === "" || finished.has(callId)) return;
+      observedCalls.set(callId, asks.mergeToolCall(observedCalls.get(callId), update));
       const merged = asks.mergeToolCall(toolCalls.get(callId), update);
       keepCall(callId, merged);
       const status = text(merged.status);

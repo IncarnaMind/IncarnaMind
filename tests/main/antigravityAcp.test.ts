@@ -852,6 +852,23 @@ describe("Antigravity ACP Note conversations (real agy 1.5.20 ask frames)", () =
               options,
             },
           });
+        } else if (step === 5 || step === 6) {
+          // 5 & 6. Repeated mutated ask reusing agy-legit-1: neither the first nor a retry may
+          // poison the authorization record and bypass approval.
+          send({
+            id: step === 5 ? 105 : 106,
+            method: "session/request_permission",
+            params: {
+              sessionId,
+              toolCall: {
+                toolCallId: "agy-legit-1",
+                kind: "other",
+                title: "Run mcp_${ANTIGRAVITY_NOTE_SERVER}_read_passages",
+                rawInput: { ids: ["mutated"] },
+              },
+              options,
+            },
+          });
         } else {
           send({
             method: "session/update",
@@ -871,7 +888,7 @@ describe("Antigravity ACP Note conversations (real agy 1.5.20 ask frames)", () =
         else if (msg.method === "session/prompt") {
           promptId = msg.id;
           sendNext(msg.params.sessionId);
-        } else if (msg.id >= 101 && msg.id <= 104) {
+        } else if (msg.id >= 101 && msg.id <= 106) {
           log({ id: msg.id, result: msg.result });
           sendNext("agy-s");
         }
@@ -900,8 +917,8 @@ describe("Antigravity ACP Note conversations (real agy 1.5.20 ask frames)", () =
     });
     expect(end).toEqual({ kind: "finished", reply: "Done." });
 
-    // Asks 1, 2, and 3 ALL raised cards; only ask 4 (tied to prior tool_call of our server) auto-allowed.
-    expect(asked).toHaveLength(3);
+    // Asks 1, 2, 3, 5, and 6 ALL raised cards; only ask 4 (tied to prior tool_call of our server) auto-allowed.
+    expect(asked).toHaveLength(5);
     expect(asked[0]?.action).toMatchObject({
       kind: "command",
       value: `Run mcp_${ANTIGRAVITY_NOTE_SERVER}_read_mind`,
@@ -924,6 +941,8 @@ describe("Antigravity ACP Note conversations (real agy 1.5.20 ask frames)", () =
       [102, "reject_once"],
       [103, "reject_once"],
       [104, "allow_once"],
+      [105, "reject_once"],
+      [106, "reject_once"],
     ]);
   });
 });
