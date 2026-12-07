@@ -76,6 +76,7 @@ interface PasteWordsEntry {
  * screen's words, from its documentation (src/core/agents/clients.ts).
  */
 const PASTE_WORDS: Partial<Record<AgentClientId, PasteWordsEntry>> = {
+  "cursor-cli": { key: "agents.done.paste.cursor-cli" },
   devin: { key: "agents.done.paste.devin" },
   zed: { key: "agents.done.paste.zed" },
   trae: { key: "agents.done.paste.trae" },

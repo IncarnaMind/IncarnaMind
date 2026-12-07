@@ -30,6 +30,10 @@ const CLIENT_WORDS: Readonly<Record<string, Partial<Record<DataKind, MessageKey>
     "note-requests": "consent.data.note-requests.antigravity",
     "own-ai-context": "consent.data.own-ai-context.antigravity",
   },
+  "cursor-cli": {
+    "note-requests": "consent.data.note-requests.cursor-cli",
+    "own-ai-context": "consent.data.own-ai-context.cursor-cli",
+  },
 };
 
 /**

@@ -67,6 +67,11 @@ One setting serves both. Click **Connect**: IncarnaMind adds itself to Codex's s
 
 Click **Connect**. Cursor opens and asks to install IncarnaMind: click **Install**.
 
+<a id="cursor-cli"></a>
+### Cursor CLI
+
+Click **Connect**. Note conversations attach IncarnaMind automatically over ACP (`cursor-agent acp` or `agent acp`, 2026.12.04 or later) with a per-session server (`incarnamind_note`). Because Cursor CLI strips hosted-run environment markers and always starts enabled entries from `~/.cursor/mcp.json`, Note conversations stop if `~/.cursor/mcp.json` still lists an enabled `incarnamind` entry; remove or disable it there before asking in a Note ([docs](https://cursor.com/docs/cli/overview)).
+
 <a id="vscode"></a>
 ### VS Code
 
