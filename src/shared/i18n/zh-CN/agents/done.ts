@@ -8,6 +8,8 @@ export const messages = {
   "agents.done.link": "已打开{agent}：在其中点击“安装”完成连接。",
   "agents.done.paste.codebuddy":
     "在 CodeBuddy 中点击设置按钮，进入 MCP 标签页，添加 MCP，粘贴后保存。",
+  "agents.done.paste.copilot-cli":
+    "在 GitHub Copilot CLI 中：把它加到 ~/.copilot/mcp-config.json 的 mcpServers 下。",
   "agents.done.paste.devin":
     "在 Devin Desktop 中：Customize › MCPs › This computer，把它加到 mcpServers 下。",
   "agents.done.paste.kilo-code":

@@ -74,6 +74,11 @@ Claude 安装用的文件会一直保留到 Claude 连接成功，不必着急�
 
 配合 GitHub Copilot 使用。点击“连接”：IncarnaMind 会把自己添加到 Copilot 自己的 MCP 设置 `~/.copilot/mcp-config.json` 中（VS Code 的 [MCP 配置页面](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) 指定新设置使用这个文件），并先让你看到要添加的内容。与 VS Code 的配置文件设置不同，这个文件不会同步到你的其他电脑。在 Copilot Chat 的智能体模式中使用 IncarnaMind。连接后可立即点击“撤销”恢复原样。
 
+<a id="copilot-cli"></a>
+### GitHub Copilot CLI
+
+点击“连接”。笔记对话会通过 ACP 自动连接 IncarnaMind，不会改动 `~/.copilot/mcp-config.json`。如果也在笔记外使用 GitHub Copilot CLI，可将复制的设置粘贴到 `~/.copilot/mcp-config.json` 的 `mcpServers` 下（[文档](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server)）。
+
 <a id="opencode"></a>
 ### OpenCode
 

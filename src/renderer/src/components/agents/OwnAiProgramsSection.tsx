@@ -60,6 +60,8 @@ function consentLineFor(client: AgentClient, label: string, t: ReturnType<typeof
       return t("agents.programs.consent.kimi");
     case "antigravity":
       return t("agents.programs.consent.antigravity");
+    case "copilot-cli":
+      return t("agents.programs.consent.copilotCli");
     default:
       return t("agents.connect.reads.all", { agent: label });
   }

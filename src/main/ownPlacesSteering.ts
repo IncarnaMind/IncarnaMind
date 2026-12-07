@@ -30,6 +30,7 @@ export const steeringLists = (
   opencodeConfigFile: string | undefined,
   opencodeDb: string | undefined,
   kimiHome: string,
+  copilotHome: string,
 ): [Steered, SteeringNames][] => [
   [
     "claude-code",
@@ -153,6 +154,23 @@ export const steeringLists = (
       own: () => [join(home, ".gemini")],
       named: new RegExp(
         [String.raw`gemini\.md|\.gemini(?:$|[^\w.-])`, String.raw`\bagy\s+acp\b`].join("|"),
+        "i",
+      ),
+    },
+  ],
+  [
+    "copilot-cli",
+    {
+      files: new Set(["copilot-instructions.md"]),
+      folders: new Set([".copilot"]),
+      near: ["copilot-instructions.md", ".copilot"],
+      own: () => [...new Set([copilotHome, join(home, ".copilot")])],
+      named: new RegExp(
+        [
+          String.raw`copilot-instructions\.md|\.copilot(?:$|[^\w.-])`,
+          String.raw`\bcopilot\s+(?:mcp|config|login|plugin|skill|instruction)\b`,
+          asPattern(copilotHome),
+        ].join("|"),
         "i",
       ),
     },

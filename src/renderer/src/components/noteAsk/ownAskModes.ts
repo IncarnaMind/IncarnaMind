@@ -10,6 +10,7 @@ export const STEERED: Record<
   "qwen-code": "Qwen Code",
   "kimi-code": "Kimi Code",
   antigravity: "Antigravity",
+  "copilot-cli": "GitHub Copilot CLI",
 };
 
 /**
@@ -32,6 +33,7 @@ export const ASKS_NOTHING: ReadonlySet<string> = new Set([
 /** Modes that skip file-edit asks only for a specific program, never globally (#4049). */
 const PROGRAM_UNASKING_MODES: Readonly<Record<string, ReadonlySet<string>>> = {
   antigravity: new Set(["accept-edits"]),
+  "copilot-cli": new Set(["on"]),
 };
 
 /** Whether `mode` skips asks (globally, or for `client` specifically). */

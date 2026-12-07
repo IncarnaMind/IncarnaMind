@@ -72,6 +72,11 @@ Click **Connect**. Cursor opens and asks to install IncarnaMind: click **Install
 
 With GitHub Copilot. Click **Connect**: IncarnaMind adds itself to Copilot's own MCP settings, `~/.copilot/mcp-config.json`, the file VS Code's [MCP configuration page](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) gives for new setups, and shows you first what it adds. Unlike VS Code's profile settings, this file isn't synced to your other computers. Use IncarnaMind from Copilot Chat in agent mode. Right after connecting, **Undo** takes the change back.
 
+<a id="copilot-cli"></a>
+### GitHub Copilot CLI
+
+Click **Connect**. Note conversations attach IncarnaMind automatically over ACP without changing `~/.copilot/mcp-config.json`. If you also use GitHub Copilot CLI outside a Note, paste the copied settings under `mcpServers` in `~/.copilot/mcp-config.json` ([docs](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server)).
+
 <a id="opencode"></a>
 ### OpenCode
 

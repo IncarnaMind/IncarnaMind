@@ -30,18 +30,9 @@ import type {
 } from "./api";
 import type { Language } from "./language";
 
-interface OneOf<V extends string> {
-  readonly kind: "one-of";
-  readonly values: readonly V[];
-}
-
-interface Count {
-  readonly kind: "count";
-}
-
-interface Flag {
-  readonly kind: "flag";
-}
+type OneOf<V extends string> = { readonly kind: "one-of"; readonly values: readonly V[] };
+type Count = { readonly kind: "count" };
+type Flag = { readonly kind: "flag" };
 
 export type UsageField = OneOf<string> | Count | Flag;
 
@@ -219,6 +210,7 @@ export const AI_PROGRAMS = [
   "codex",
   "cursor",
   "vscode",
+  "copilot-cli",
   "opencode",
   "openclaw",
   "antigravity",

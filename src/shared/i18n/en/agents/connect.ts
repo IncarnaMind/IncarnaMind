@@ -12,6 +12,8 @@ export const messages = {
     "Checks run Codex in the background on your ChatGPT plan or API key.",
   "agents.connect.background.codex.details":
     "Only while no AI model is set up here: nothing opens, no chat is added, and it may use only IncarnaMind, which stops it at anything else.",
+  "agents.connect.background.copilotCli":
+    "Note requests run GitHub Copilot CLI in the note’s conversation; ask for a check there.",
   "agents.connect.background.details":
     "Only while no AI model is set up here: nothing opens and no chat is added. A check works only through IncarnaMind; in a note’s conversation it also uses its own tools, as its own settings allow.",
   "agents.connect.background.kimi":
