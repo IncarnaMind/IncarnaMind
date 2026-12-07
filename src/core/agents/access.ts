@@ -331,6 +331,7 @@ import {
   sizesAdded,
 } from "./resultBound";
 import * as revise from "./reviseProposal";
+import { createSearchResultBuilder, prioritizePartials, searchPageMore } from "./searchNotes";
 import {
   addCoveredRange,
   buildSheetFramingPlan,
@@ -442,14 +443,14 @@ export interface AgentReadInput {
   part?: number;
   /** The plan part 1 or `list_minds` gave: each part after the first is read from it (#3970). */
   plan?: string;
-  /** Read around this Passage. */
-  passageId?: string;
+  /** Read around this Passage, or a list of Passages (#3989). */
+  passageId?: string | string[];
   /** Or read these specific Passages in one bounded call (#3989). */
   passageIds?: string[];
   /** Or read this Document from its start, whole or its first part (`READ_PART_TOKENS`). */
   documentId?: string;
   /** Or read on from this Passage, a part's `next`, in a part as large. */
-  from?: string;
+  from?: string | number;
   /** Passages before `passageId` to read too; more than `MAX_AROUND` reads `MAX_AROUND`. */
   before?: number;
   /** Passages after `passageId` to read too; more than `MAX_AROUND` reads `MAX_AROUND`. */
@@ -1670,11 +1671,15 @@ export interface AgentAccessDeps {
    */
   documentsIn(folderIds: readonly string[]): string[];
   /**
-   * Monotonic store write counter: when unchanged between two checks of a call, the Folders and
-   * Documents a pairing reaches haven't changed in SQLite, avoiding a second 10,000-Document scope
-   * scan while still checking `admit` (#3989).
+   * Monotonic stamp of SQLite writes that can change reach: when unchanged between two checks of a
+   * call, the Folders and Documents a pairing reaches haven't changed in SQLite (#3989).
    */
-  reachVersion?(): number;
+  reachVersion?(): number | string;
+  /**
+   * When every live Document is an open, searchable source with no walls, examples, missing files
+   * or Note Transcripts, returns their count without building a 10,000-id scope array (#3989).
+   */
+  allOpenDocumentCount?(): number | null;
   /** Every live Transcript that belongs to a Note (#2528). */
   noteTranscripts(): readonly NoteTranscript[];
   /** Indexes confirmed words in these live Meeting Transcripts, returning any whose text changed; undefined when none are live. */
@@ -1695,7 +1700,7 @@ export interface AgentAccessDeps {
   searchPage(
     query: string,
     documentIds: () => readonly string[],
-    options: { perDocument?: number; offset: number; count: number },
+    options: { perDocument?: number; offset: number; count: number; allOpen?: () => boolean },
   ): Promise<SearchPage>;
   /**
    * The Documents among these that could hold one of the phrases, each given by its words; null
@@ -1777,6 +1782,8 @@ export interface AgentAccessDeps {
   withoutPassages?(
     documentIds: readonly string[],
   ): { id: string; name: string; status: DocumentStatus }[];
+  /** Every live Document with no Passages to read, without passing a 10,000-id scope array (#3989). */
+  allWithoutPassages?(): { id: string; name: string; status: DocumentStatus }[];
   /** The live Documents' names: what a Citation is shown with, when its Document was renamed since. */
   liveDocuments(): readonly LiveDocument[];
   /** Reads a Mind's Blocks, leaving it unloaded if it was. */
@@ -3994,23 +4001,28 @@ export function createAgentAccess(
   };
 
   const partialFor = (
-    documentIds: readonly string[],
+    documentIds?: readonly string[],
   ): { id: string; name: string; notRead: string }[] =>
     deps.unreadPartial
       ? deps.unreadPartial(documentIds).map(({ id, name, notRead }) => ({ id, name, notRead }))
-      : deps
-          .documentsNamed(documentIds)
-          .flatMap((doc) =>
-            doc.notRead ? [{ id: doc.id, name: doc.name, notRead: doc.notRead }] : [],
-          );
+      : documentIds
+        ? deps
+            .documentsNamed(documentIds)
+            .flatMap((doc) =>
+              doc.notRead ? [{ id: doc.id, name: doc.name, notRead: doc.notRead }] : [],
+            )
+        : [];
 
   /**
    * The Documents among these with no Passages to read, and why in a word: a Document still being
    * read, one that failed and one with no text are never read as one that lacks what is asked
    * (#3970).
    */
-  const unreadOf = (documentIds: readonly string[]): Unread[] =>
-    (deps.withoutPassages?.(documentIds) ?? []).map((each) => ({
+  const unreadOf = (documentIds?: readonly string[]): Unread[] =>
+    (documentIds === undefined
+      ? (deps.allWithoutPassages?.() ?? [])
+      : (deps.withoutPassages?.(documentIds) ?? [])
+    ).map((each) => ({
       id: each.id,
       name: each.name,
       why: BEING_READ.has(each.status) ? "reading" : each.status === "failed" ? "failed" : "noText",
@@ -10703,31 +10715,41 @@ export function createAgentAccess(
             : SEARCH_PAGE_SIZE * (page - 1);
         let activePairing = pairing;
         let reachAtStart = deps.reachVersion?.();
-        let documentIds = scopeOf(activePairing, input?.folderIds);
-        const refresh = deps.refreshLiveTranscripts(documentIds);
-        if (refresh) {
-          await refresh;
-          activePairing = deps.admit(pairingId);
-          reachAtStart = deps.reachVersion?.();
-          const current = new Set(scopeOf(activePairing, input?.folderIds));
-          documentIds = documentIds.filter((id) => current.has(id));
-        }
         const declaredFolders = (input?.folderIds ?? []).filter(
           (each): each is string => typeof each === "string",
         );
         const declared: RunCallDeclaredScope | undefined =
           declaredFolders.length > 0 ? { folderIds: [...new Set(declaredFolders)] } : undefined;
-        if (documentIds.length === 0) {
+        let allOpenCount =
+          sharesAll(activePairing) &&
+          (input?.folderIds === undefined || input.folderIds.length === 0) &&
+          deps.allOpenDocumentCount
+            ? deps.allOpenDocumentCount()
+            : null;
+        let documentIds: string[] = [];
+        if (allOpenCount === null) {
+          documentIds = scopeOf(activePairing, input?.folderIds);
+          const refresh = deps.refreshLiveTranscripts(documentIds);
+          if (refresh) {
+            await refresh;
+            activePairing = deps.admit(pairingId);
+            reachAtStart = deps.reachVersion?.();
+            const current = new Set(scopeOf(activePairing, input?.folderIds));
+            documentIds = documentIds.filter((id) => current.has(id));
+          }
+        }
+        const scopeTotal = allOpenCount ?? documentIds.length;
+        if (scopeTotal === 0) {
           const line = notShared();
           const examplesLine = hasUnlentExamples(deps, activePairing)
             ? t("agents.read.examplesNotShared")
             : null;
           return {
             result: {
+              note: t("agents.search.emptyScope"),
               passages: [],
               page,
               more: false,
-              note: t("agents.search.emptyScope"),
               ...(line !== null && { notShared: line }),
               ...(examplesLine !== null && { examplesNote: examplesLine }),
             },
@@ -10739,32 +10761,36 @@ export function createAgentAccess(
         // A search over a page of Documents or fewer reads inside them: every matching Passage.
         // Over more, a result for each Document, so the Documents that share most of a name or
         // its words don't fill the pages with one Document's Passages (#3989).
-        const byDocument = documentIds.length > SEARCH_PAGE_SIZE;
+        const byDocument = scopeTotal > SEARCH_PAGE_SIZE;
         // What the agent reaches may change while the search waits: it counts and tells only what
         // the agent reaches once the search can start (#3412). When no store write occurred
         // meanwhile, reuse the scope just computed instead of scanning 10,000 Documents twice (#3989).
         let granted = activePairing;
-        let reach = new Set<string>(documentIds);
+        let reach: Set<string> | null = allOpenCount !== null ? null : new Set<string>(documentIds);
+        const reachStillUnchanged = () => {
+          const versionNow = deps.reachVersion?.();
+          granted = deps.admit(pairingId);
+          return (
+            reachAtStart !== undefined &&
+            versionNow === reachAtStart &&
+            granted.folderIds.length === activePairing.folderIds.length &&
+            granted.folderIds.every((id, index) => id === activePairing.folderIds[index])
+          );
+        };
         const searched = await deps.searchPage(
           words,
           () => {
-            const versionNow = deps.reachVersion?.();
-            granted = deps.admit(pairingId);
-            if (
-              reachAtStart !== undefined &&
-              versionNow === reachAtStart &&
-              granted.folderIds.length === activePairing.folderIds.length &&
-              granted.folderIds.every((id, index) => id === activePairing.folderIds[index])
-            ) {
-              return documentIds;
-            }
-            reach = new Set(scopeOf(granted, input?.folderIds));
-            return documentIds.filter((id) => reach.has(id));
+            if (reachStillUnchanged()) return documentIds;
+            allOpenCount = null;
+            const nextIds = scopeOf(granted, input?.folderIds);
+            reach = new Set(nextIds);
+            return documentIds.length > 0 ? documentIds.filter((id) => reach?.has(id)) : nextIds;
           },
           {
             ...(byDocument && { perDocument: SEARCH_PASSAGES_PER_RESULT }),
             offset: start,
             count: SEARCH_PAGE_SIZE,
+            ...(allOpenCount !== null && { allOpen: () => reachStillUnchanged() }),
           },
         );
         const terms = keywordTerms(words);
@@ -10773,7 +10799,7 @@ export function createAgentAccess(
         const results: { passages: AgentPassage[]; matched: number }[] = [];
         let previousPassage: WindowedPassage | undefined;
         for (const passage of searched.passages) {
-          if (!reach.has(passage.documentId)) continue;
+          if (reach !== null && !reach.has(passage.documentId)) continue;
           let ownStart = 0;
           if (passage.matches && passage.position > 0) {
             const before =
@@ -10797,82 +10823,46 @@ export function createAgentAccess(
             results.push({ passages: [told], matched: passage.matched });
           }
         }
-        // `more` on a result's last Passage: how many of its Document's matching ones it doesn't
-        // show. A Passage hybrid search gives for its meaning alone isn't one of them.
         const matching = new Set(
           searched.passages.filter((each) => each.matches).map((each) => each.passageId),
         );
-        const shownOf = (
-          result: { passages: AgentPassage[]; matched: number },
-          count = result.passages.length,
-        ): AgentPassage[] => {
-          const kept = result.passages.slice(0, count);
-          const last = kept.at(-1);
-          const more = result.matched - kept.filter((each) => matching.has(each.passageId)).length;
-          return byDocument && last && more > 0 ? [...kept.slice(0, -1), { ...last, more }] : kept;
-        };
+        const shownOf = (result: { passages: AgentPassage[]; matched: number }, count?: number) =>
+          searchPageMore(result, matching, byDocument, count);
         const passages = results.flatMap((result) => result.passages);
         // Told with every page: only the agent can tell whether its Passages answer the User.
         const line = holdsMore(deps, granted) ? t("agents.notShared") : null;
-        const orderedIds = [...new Set([...passages.map((each) => each.documentId), ...reach])];
-        const partials = partialFor(orderedIds);
+        const allOpenMode = reach === null && allOpenCount !== null;
+        const scopeSet = reach ?? new Set<string>();
+        const searchedNow = allOpenMode
+          ? []
+          : documentIds.length > 0
+            ? documentIds.filter((id) => scopeSet.has(id))
+            : [...scopeSet];
+        const shownDocIds = passages.map((each) => each.documentId);
+        const partials = allOpenMode
+          ? prioritizePartials(partialFor(undefined), shownDocIds)
+          : partialFor([...new Set([...shownDocIds, ...scopeSet])]);
         const partial = notReadSummary(partials);
-        const searchedNow = documentIds.filter((id) => reach.has(id));
-        const unread = unreadOf(searchedNow);
-        const unreadSaid = unreadLine(unread, searchedNow.length);
-        const hasMorePages = searched.results > start + SEARCH_PAGE_SIZE;
-        const past =
-          start === 0 || start < searched.results
-            ? null
-            : input?.from !== undefined
-              ? t(
-                  searched.results === 1
-                    ? "agents.search.fromPastEnd.one"
-                    : "agents.search.fromPastEnd.other",
-                  { from: start, count: searched.results },
-                )
-              : t("agents.search.pastEnd", {
-                  page,
-                  last: Math.max(1, Math.ceil(searched.results / SEARCH_PAGE_SIZE)),
-                });
-        const buildSearch = (
-          kept: AgentPassage[],
-          keptResults: number,
-          omitted: number,
-          clippedId?: string,
-        ): AgentSearchResult => {
-          const nextFrom =
-            omitted > 0 || (input?.from !== undefined && hasMorePages)
-              ? start + keptResults
-              : undefined;
-          return {
-            passages: kept,
-            page,
-            more: hasMorePages || omitted > 0,
-            ...(nextFrom !== undefined && { nextFrom }),
-            matched: { passages: searched.matchedPassages, documents: searched.matchedDocuments },
-            ...(searched.unmatched.length > 0 && { unmatched: searched.unmatched }),
-            ...(past !== null && { note: past }),
-            ...(line !== null && { notShared: line }),
-            ...(partial !== null && { notRead: partial }),
-            ...(unreadSaid !== null && { unread: unreadSaid }),
-            ...(omitted > 0 || clippedId !== undefined
-              ? {
-                  left: joinLeft(
-                    clippedId !== undefined
-                      ? t("agents.search.clipped", { passageId: clippedId })
-                      : undefined,
-                    omitted > 0 && nextFrom !== undefined
-                      ? t(omitted === 1 ? "agents.search.left.one" : "agents.search.left.other", {
-                          count: omitted,
-                          from: nextFrom,
-                        })
-                      : undefined,
-                  ),
-                }
-              : {}),
-          };
-        };
+        const unread = unreadOf(allOpenMode ? undefined : searchedNow);
+        const unreadSaid = unreadLine(
+          unread,
+          allOpenMode ? (allOpenCount ?? 0) : searchedNow.length,
+        );
+        const buildSearch = createSearchResultBuilder({
+          searched,
+          terms,
+          page,
+          start,
+          hasFrom: input?.from !== undefined,
+          pageSize: SEARCH_PAGE_SIZE,
+          byDocument,
+          notShared: line,
+          partial,
+          unread: unreadSaid,
+          language: deps.language(),
+          t,
+          joinLeft,
+        });
         // Fewer results on a page before fewer Passages in one, and a Passage clipped last.
         const fitted = fitWhile(results.length, (count) =>
           buildSearch(
