@@ -1219,22 +1219,52 @@ describe("ACP conversation-mode permission handler (#4049)", () => {
       const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n");
       const rl = createInterface({ input: process.stdin });
       const initMode = process.env.INIT_MODE || "default";
+      let promptId = null;
       rl.on("line", (line) => {
         if (!line.trim()) return;
         const msg = JSON.parse(line);
         if (msg.method === "initialize") {
           send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: {}, agentInfo: { version: "1.0.0" } } });
         } else if (msg.method === "session/new") {
+          const modeLabel = process.env.INIT_MODE_NAME || "";
+          const modeOptions = modeLabel
+            ? [{ value: initMode, name: modeLabel }]
+            : [initMode];
           send({
             id: msg.id,
             result: {
               sessionId: "s-own",
-              modes: { currentModeId: initMode },
-              configOptions: [{ id: "mode", category: "mode", currentValue: initMode }],
+              modes: {
+                currentModeId: initMode,
+                ...(modeLabel ? { availableModes: [{ id: initMode, name: modeLabel }] } : {}),
+              },
+              configOptions: [
+                { id: "mode", category: "mode", currentValue: initMode, options: modeOptions },
+              ],
             },
           });
         } else if (msg.method === "session/prompt") {
+          promptId = msg.id;
+          if (process.env.SEND_ASK === "1") {
+            send({
+              id: 777,
+              method: "session/request_permission",
+              params: {
+                sessionId: "s-own",
+                toolCall: {
+                  toolCallId: "own-ask-1",
+                  name: "run_shell_command",
+                  kind: "execute",
+                  rawInput: { command: "echo hi" },
+                },
+                options: ${JSON.stringify(STD_OPTIONS)},
+              },
+            });
+            return;
+          }
           send({ id: msg.id, result: { stopReason: "end_turn" } });
+        } else if (msg.id === 777) {
+          send({ id: promptId, result: { stopReason: "end_turn" } });
         }
       });
       `,
@@ -1244,9 +1274,26 @@ describe("ACP conversation-mode permission handler (#4049)", () => {
       label: string;
       base: AcpProgram<AcpConversationRun>;
       initMode: string;
+      modeName?: string;
+      sendAsk?: boolean;
       expected: string;
     }[] = [
       { label: "qwen-yolo", base: QWEN_ACP_PROGRAM, initMode: "yolo", expected: "yolo" },
+      {
+        label: "qwen-auto-real-default",
+        base: QWEN_ACP_PROGRAM,
+        initMode: "auto",
+        modeName: "Auto",
+        sendAsk: true,
+        expected: "Auto",
+      },
+      {
+        label: "qwen-auto-custom-name",
+        base: QWEN_ACP_PROGRAM,
+        initMode: "auto",
+        modeName: "Auto (Safe)",
+        expected: "Auto (Safe)",
+      },
       {
         label: "qwen-auto-edit",
         base: QWEN_ACP_PROGRAM,
@@ -1259,7 +1306,7 @@ describe("ACP conversation-mode permission handler (#4049)", () => {
         label: "antigravity-auto",
         base: ANTIGRAVITY_ACP_PROGRAM,
         initMode: "auto",
-        expected: "auto",
+        expected: "Auto",
       },
       {
         label: "antigravity-accept-edits",
@@ -1271,12 +1318,17 @@ describe("ACP conversation-mode permission handler (#4049)", () => {
 
     for (const c of cases) {
       const modes: string[] = [];
+      const asked: OwnAiAsk[] = [];
       const program: AcpProgram<AcpConversationRun> = {
         ...c.base,
         prepareRun: async () => ({
           kind: "ready",
           args: [],
-          env: { INIT_MODE: c.initMode },
+          env: {
+            INIT_MODE: c.initMode,
+            ...(c.modeName ? { INIT_MODE_NAME: c.modeName } : {}),
+            ...(c.sendAsk ? { SEND_ASK: "1" } : {}),
+          },
           mcpServers: [],
           instructions: { kind: "delivered" },
         }),
@@ -1293,13 +1345,19 @@ describe("ACP conversation-mode permission handler (#4049)", () => {
         progress: (step) => {
           if (step.kind === "mode") modes.push(step.mode);
         },
-        own: { ask: async () => "deny" },
+        own: {
+          ask: async (card) => {
+            asked.push(card);
+            return "deny";
+          },
+        },
         signal: AbortSignal.timeout(10_000),
         maxBytes: 1024 * 1024,
         stallMs: 10_000,
       });
       expect(end, c.label).toEqual({ kind: "finished", reply: "" });
       expect(modes, c.label).toEqual([c.expected]);
+      if (c.sendAsk) expect(asked.length, `${c.label} must still show a card`).toBe(1);
     }
   });
 

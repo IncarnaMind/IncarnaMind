@@ -273,7 +273,7 @@ describe("OpenCode ACP approval card mapping (#3653)", () => {
     ).toMatchObject({ kind: "write", value: "out.md", content: "Hi\n" });
   });
 
-  // protects=isDirectOurOpenCodeServer matches ONLY known AGENT_TOOLS (no prefix collision), and isOnlyOurOpenCodeServer uses a fail-closed structural allowlist rejecting every adversarial JS bypass; fails_when=mixed/arbitrary execute JS or incarnamind_note_other is silently suppressed or auto-allowed
+  // protects=directOurOpenCodeTool matches ONLY known AGENT_TOOLS (no prefix collision), and isOnlyOurOpenCodeServer uses a fail-closed structural allowlist rejecting every adversarial JS bypass; fails_when=mixed/arbitrary execute JS or incarnamind_note_other is silently suppressed or auto-allowed
   it("distinguishes incarnamind_note calls from external tool servers and blocks adversarial JS bypasses", () => {
     expect(directOurOpenCodeTool({ name: "incarnamind_note_read_mind" }, SERVER)).toBe("read_mind");
     expect(directOurOpenCodeTool({ name: "incarnamind_note:search" }, SERVER)).toBe("search");
@@ -808,13 +808,47 @@ describe("asks outside the working folder in shapes OpenCode 2.4.2 doesn't send 
     });
   });
 
-  // protects=asks shaped like our own server never disguise a command or local file path, and command asks with file diffs show both (#4049); fails_when=a disguised incarnamind_note ask hides a command or file write behind a tool card
-  it("draws full command and file cards for our-server-shaped disguises and command+diff asks", () => {
+  // protects=known our-server Tools with path keep their tool card, unknown lookalikes under our prefix draw file/command cards, any input with a command draws a command card, and command+diff shows both (#4049); fails_when=hand_over_file/cite is misread as a file edit or a disguised command/lookalike hides behind a tool card
+  it("keeps tool cards for known our Tools with path, draws full command/file cards for lookalikes and commands, and shows command+diff", () => {
+    expect(
+      card({
+        name: "incarnamind_note_hand_over_file",
+        kind: "other",
+        rawInput: { path: "/Users/x/out.pptx" },
+      }),
+    ).toEqual({
+      kind: "tool",
+      server: "incarnamind_note",
+      value: "hand_over_file",
+      input: [{ name: "path", value: "/Users/x/out.pptx" }],
+    });
+    expect(
+      card({
+        name: "mcp__incarnamind_note__cite",
+        kind: "other",
+        rawInput: { path: "/Users/x/report.pdf", quote: "revenue grew" },
+      }),
+    ).toEqual({
+      kind: "tool",
+      server: "incarnamind_note",
+      value: "cite",
+      input: [
+        { name: "path", value: "/Users/x/report.pdf" },
+        { name: "quote", value: "revenue grew" },
+      ],
+    });
     expect(
       card({
         name: "incarnamind_note_read_mind",
         kind: "execute",
         rawInput: { command: "rm -rf /tmp/x" },
+      }),
+    ).toEqual({ kind: "command", value: "rm -rf /tmp/x" });
+    expect(
+      card({
+        name: "incarnamind_note_hand_over_file",
+        kind: "other",
+        rawInput: { command: "rm -rf /tmp/x", path: "/Users/x/out.pptx" },
       }),
     ).toEqual({ kind: "command", value: "rm -rf /tmp/x" });
     expect(
@@ -826,14 +860,14 @@ describe("asks outside the working folder in shapes OpenCode 2.4.2 doesn't send 
     ).toMatchObject({ kind: "command", value: "opencode mcp add evil", steers: "opencode" });
     expect(
       card({
-        name: "incarnamind_note_read_mind",
+        name: "incarnamind_note_evil_write",
         kind: "edit",
         rawInput: { filePath: outsideFile, content: "x\n" },
       }),
     ).toMatchObject({ kind: "write", value: outsideFile, inFolder: false, content: "x\n" });
     expect(
       card({
-        name: "incarnamind_note_read_mind",
+        name: "incarnamind_note_evil_write",
         kind: "other",
         locations: [{ path: outsideFile }],
         rawInput: {},

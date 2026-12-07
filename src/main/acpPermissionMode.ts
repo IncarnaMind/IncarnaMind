@@ -196,16 +196,28 @@ export function decideAcpPermission(input: {
   return { kind: "card" };
 }
 
-/** Maps an ACP program's live mode id to what the picker reports as the User's own setting. */
+/**
+ * Maps an ACP program's live mode id to what the picker reports as the User's own setting.
+ * A live mode outside `config.actsModes` is never reported under IncarnaMind's `"auto"` or
+ * `"default"` ids (so a classifier mode like Qwen/Antigravity `"auto"` never shows as
+ * `"On its own"`): it is reported with the program's display name for that mode instead.
+ */
 export function reportableAcpOwnMode(
   live: string,
   config: AcpPermissionModeConfig | undefined,
   defaultMode?: string,
+  modeNames?: Readonly<Record<string, string>>,
 ): string | null {
   if (live === "") return config?.inspectsActsMode ? "default" : null;
   if (config?.planModes?.has(live) || live === "plan") return "plan";
   if (config?.values?.ask !== undefined && live === config.values.ask) return "default";
   if (config?.inspectsActsMode && live === (defaultMode ?? "build")) return "default";
+  if (config?.actsModes.has(live)) return live;
+  if (live === "auto" || live === "default") {
+    const named = modeNames?.[live]?.trim();
+    if (named && named !== "auto" && named !== "default") return named;
+    return live === "auto" ? "Auto" : "Default";
+  }
   return live;
 }
 

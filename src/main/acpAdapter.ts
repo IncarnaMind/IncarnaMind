@@ -414,6 +414,7 @@ export interface AcpLoadedSessionState {
   ownMode: string;
   modeMutated: boolean;
   modeSelector: AcpModeSelector;
+  modeNames: Readonly<Record<string, string>>;
   currentModel: string;
   modelConfigId: string | null;
   models: readonly OwnAiModel[];
@@ -843,6 +844,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     let lastReportedMode: string | null = null;
     let lastInspectedDisplay: string | null = null;
     let sessionOwnMode = "";
+    let sessionModeNames: Readonly<Record<string, string>> = {};
     let initialModeReady = run.modes?.start === undefined;
     let modeSeq = 0;
     let pendingModeCheck: Promise<void> = Promise.resolve();
@@ -859,7 +861,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       );
     };
     const reportableOwnMode = (live: string) =>
-      reportableAcpOwnMode(live, program.permissionModes, program.defaultMode);
+      reportableAcpOwnMode(live, program.permissionModes, program.defaultMode, sessionModeNames);
     const modeController = createAcpModeController({
       getRpc: () => rpc,
       getSessionId: () => sessionId,
@@ -910,7 +912,11 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         })
         .then((result) => {
           if (seq !== modeSeq || signal.aborted) return;
-          const displayMode = typeof result === "object" && result !== null ? result.mode : result;
+          const rawDisplay = typeof result === "object" && result !== null ? result.mode : result;
+          const displayMode =
+            typeof rawDisplay === "string"
+              ? (reportableOwnMode(rawDisplay) ?? rawDisplay)
+              : rawDisplay;
           const allowsActs =
             typeof result === "object" && result !== null
               ? result.acts
@@ -1121,6 +1127,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       const parsed = parseConfig(result);
       const explicitMode = readLiveMode(result);
       sessionOwnMode = explicitMode;
+      sessionModeNames = parsed.modeNames;
       modeSelector = parseAcpModeSelector(result, program.permissionModes?.selector);
       if (explicitMode !== "") permissionState.observeLiveMode(explicitMode);
       warm?.loadedSessions.set(id, {
@@ -1130,6 +1137,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         ownMode: explicitMode,
         modeMutated: false,
         modeSelector,
+        modeNames: parsed.modeNames,
         currentModel: parsed.currentModel,
         modelConfigId: parsed.modelConfigId,
         models: parsed.models,
@@ -1545,6 +1553,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       if (alreadyLoaded && alreadyLoaded.cwd === run.cwd) {
         sessionId = run.session;
         sessionOwnMode = alreadyLoaded.ownMode;
+        sessionModeNames = alreadyLoaded.modeNames;
         modeSelector = alreadyLoaded.modeSelector;
         if (alreadyLoaded.explicitMode !== "") {
           permissionState.observeLiveMode(alreadyLoaded.explicitMode);

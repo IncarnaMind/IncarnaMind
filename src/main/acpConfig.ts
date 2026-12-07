@@ -13,6 +13,8 @@ export interface ParsedAcpConfig {
   /** Advertised `configOptions` id whose category (or id) is `"model"`, or null if absent. */
   modelConfigId: string | null;
   activeMode: string;
+  /** Display names advertised for ACP modes (by mode id), when the program provides them. */
+  modeNames: Record<string, string>;
 }
 
 /** Reads models, current model, advertised model option id and active mode from ACP `configOptions` or `models`/`modes`. */
@@ -25,6 +27,17 @@ export function acpConfigOf(
   let modelConfigId: string | null = null;
   const models: OwnAiModel[] = [];
   let activeMode = "";
+  const modeNames: Record<string, string> = {};
+  const recordModeOption = (raw: unknown) => {
+    const item = object(raw);
+    if (Array.isArray(item.options)) {
+      for (const nested of item.options) recordModeOption(nested);
+      return;
+    }
+    const id = text(item.value) || text(item.id) || text(item.modeId);
+    const name = text(item.name);
+    if (id !== "" && name !== "" && modeNames[id] === undefined) modeNames[id] = name;
+  };
   const modelOption =
     options.find((option) => text(option.category) === "model") ??
     options.find((option) => text(option.id) === "model");
@@ -61,6 +74,13 @@ export function acpConfigOf(
   if (modeOption) {
     const value = text(modeOption.currentValue);
     if (value !== "") activeMode = value;
+    if (Array.isArray(modeOption.options)) {
+      for (const raw of modeOption.options) recordModeOption(raw);
+    }
+  }
+  const sessionModes = object(result.modes);
+  if (Array.isArray(sessionModes.availableModes)) {
+    for (const raw of sessionModes.availableModes) recordModeOption(raw);
   }
   const sessionModels = object(result.models);
   if (currentModel === "") currentModel = text(sessionModels.currentModelId);
@@ -78,9 +98,9 @@ export function acpConfigOf(
     }
   }
   if (activeMode === "") {
-    activeMode = text(object(result.modes).currentModeId) || defaultMode;
+    activeMode = text(sessionModes.currentModeId) || defaultMode;
   }
-  return { models, currentModel, modelConfigId, activeMode };
+  return { models, currentModel, modelConfigId, activeMode, modeNames };
 }
 
 export interface AcpModeOptionTarget {

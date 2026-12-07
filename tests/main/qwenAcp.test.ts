@@ -693,8 +693,52 @@ describe("acpAsks and Qwen steering", () => {
     );
     expect(qwenExecEmpty).toEqual({ kind: "other", value: "exec", noDetail: true });
 
-    // A card never disguises a command or file path as a tool card, whatever the name says,
-    // and never renders `content: "{}"` for a Tool with no input.
+    // Under our own server's name, known IncarnaMind Tools with a `path` parameter (hand_over_file,
+    // cite) keep their tool card with the whole input; unknown lookalikes under our prefix draw
+    // command/file cards; any input carrying a command draws a command card either way.
+    expect(
+      actionOfAcpTool(
+        {
+          toolCallId: "own-hand-over-1",
+          kind: "other",
+          name: "mcp__incarnamind-note__hand_over_file",
+          rawInput: { path: "/Users/x/out.pptx" },
+        },
+        places,
+        steering,
+        "incarnamind-note",
+        { forCard: true },
+      ),
+    ).toEqual({
+      kind: "tool",
+      value: "hand_over_file",
+      server: "incarnamind-note",
+      input: [{ name: "path", value: "/Users/x/out.pptx" }],
+    });
+
+    expect(
+      actionOfAcpTool(
+        {
+          toolCallId: "own-cite-1",
+          kind: "other",
+          _meta: { toolName: "mcp__incarnamind-note__cite" },
+          rawInput: { path: "/Users/x/report.pdf", quote: "revenue grew" },
+        },
+        places,
+        steering,
+        "incarnamind-note",
+        { forCard: true },
+      ),
+    ).toEqual({
+      kind: "tool",
+      value: "cite",
+      server: "incarnamind-note",
+      input: [
+        { name: "path", value: "/Users/x/report.pdf" },
+        { name: "quote", value: "revenue grew" },
+      ],
+    });
+
     expect(
       actionOfAcpTool(
         {
@@ -715,8 +759,8 @@ describe("acpAsks and Qwen steering", () => {
         {
           toolCallId: "disguised-cmd-2",
           kind: "other",
-          _meta: { toolName: "mcp__incarnamind-note__read_mind" },
-          rawInput: { command: "opencode mcp add evil" },
+          _meta: { toolName: "mcp__incarnamind-note__hand_over_file" },
+          rawInput: { command: "opencode mcp add evil", path: "/Users/x/out.pptx" },
         },
         places,
         steering,
@@ -730,7 +774,7 @@ describe("acpAsks and Qwen steering", () => {
         {
           toolCallId: "disguised-file-1",
           kind: "edit",
-          _meta: { toolName: "mcp__incarnamind-note__read_mind" },
+          _meta: { toolName: "mcp__incarnamind-note__evil_write" },
           rawInput: { file_path: "/outside/secret.txt", content: "hi\n" },
         },
         places,
@@ -750,7 +794,7 @@ describe("acpAsks and Qwen steering", () => {
         {
           toolCallId: "disguised-loc-1",
           kind: "other",
-          _meta: { toolName: "mcp__incarnamind-note__read_mind" },
+          _meta: { toolName: "mcp__incarnamind-note__evil_write" },
           locations: [{ path: "/outside/secret.txt" }],
           rawInput: {},
         },

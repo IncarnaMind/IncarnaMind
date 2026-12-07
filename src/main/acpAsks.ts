@@ -254,6 +254,11 @@ export function actionOfAcpTool(
     geminiMcp && (forCard || geminiMcp.server !== server)
       ? geminiMcp
       : mcpToolOf(name, server, forCard);
+  const ownKnownTool = geminiMcp
+    ? geminiMcp.server === server && KNOWN_AGENT_TOOLS.has(geminiMcp.tool)
+      ? geminiMcp.tool
+      : null
+    : ourToolFromName(name, server);
 
   // Resolve explicit external MCP identity before generic `kind` or `path` branches so another
   // server's tool (such as `mcp__github__create_or_update_file` with a `path` parameter) keeps its
@@ -321,6 +326,13 @@ export function actionOfAcpTool(
       places,
       steering,
     );
+  }
+
+  // Under our own server's name, a known IncarnaMind Tool (e.g. `hand_over_file` or `cite` with a
+  // `path` parameter) keeps its tool card with the whole input once commands are ruled out above;
+  // an unknown name under our prefix (a lookalike) falls through to the file card branches below.
+  if (forCard && ownKnownTool !== null) {
+    return mcpCardOf({ server, tool: ownKnownTool }, name, title, input, toolCall);
   }
 
   if (

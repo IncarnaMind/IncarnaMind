@@ -195,3 +195,57 @@ test("ACP mode picker (Qwen Code): direct copy, On its own answers shell ask wit
     await app.close();
   }
 });
+
+test("ACP mode picker (Qwen Code): starting in Qwen's classifier 'auto' mode shows 'Auto' (not 'On its own'), ticks neither choice, and shows a card on asks", async () => {
+  test.setTimeout(120_000);
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    extraEnv: {
+      INCARNAMIND_TEST_OWN_QWEN: join(bin, "qwen"),
+      INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode"),
+      INCARNAMIND_TEST_QWEN_INIT_MODE: "auto",
+    },
+  });
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    const mindId = await setupQwenNote(window);
+
+    // 1. First request starts in Qwen's real default ("auto" classifier) with no pick made.
+    let before = (await outcomesOf(window, mindId)).length;
+    await send(window, "reply", "Say hello");
+    const consent = window.getByTestId("consent-dialog");
+    await expect(consent).toBeVisible({ timeout: 20_000 });
+    await pointAndClick(window, consent.getByTestId("consent-allow"));
+    await ended(window, mindId, before);
+
+    // Pill shows Qwen's own mode name ("Auto"), NEVER "On its own".
+    const pill = group(window).getByTestId("note-ask-mode-choice");
+    await expect(pill).toBeVisible({ timeout: 15_000 });
+    await expect(pill).toHaveText("Auto");
+    await expect(pill).not.toHaveText("On its own");
+
+    // Opening the menu ticks "Auto · Your setting" and ticks NEITHER of IncarnaMind's two rows.
+    await pointAndClick(window, pill);
+    const menu = window.getByTestId("note-ask-modes");
+    await expect(menu).toBeVisible();
+    await expect(menu.getByTestId("note-ask-mode-yours")).toHaveAttribute("aria-checked", "true");
+    await expect(menu.getByTestId("note-ask-mode-yours")).toContainText("Auto");
+    await expect(menu.getByTestId("note-ask-mode-default")).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+    await expect(menu.getByTestId("note-ask-mode-auto")).toHaveAttribute("aria-checked", "false");
+    await pointAndClick(window, menu.getByTestId("note-ask-mode-yours"));
+
+    // 2. An ask arriving in Qwen's "auto" mode still raises a card for the User.
+    before = (await outcomesOf(window, mindId)).length;
+    await send(window, "shell-ask", "Run the shell command");
+    const shellCard = group(window).getByTestId("own-ask-card");
+    await expect(shellCard).toBeVisible({ timeout: 20_000 });
+    await expect(shellCard).toContainText("echo run-1");
+    await pointAndClick(window, shellCard.getByRole("button", { name: "Deny" }));
+    await ended(window, mindId, before);
+  } finally {
+    await app.close();
+  }
+});

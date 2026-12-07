@@ -88,9 +88,18 @@ process.on("exit", () => {
   }
 });
 
-let currentMode = "default";
+let currentMode = process.env.INCARNAMIND_TEST_QWEN_INIT_MODE || "default";
 let promptId = null;
 let askSeq = 0;
+
+const MODE_OPTIONS = [
+  { value: "default", name: "Default" },
+  { value: "auto", name: "Auto" },
+  { value: "auto-edit", name: "Auto Edit" },
+  { value: "yolo", name: "YOLO" },
+  { value: "plan", name: "Plan" },
+];
+const AVAILABLE_MODES = MODE_OPTIONS.map(({ value, name }) => ({ id: value, name }));
 
 const STD_OPTIONS = [
   { optionId: "allow-once", kind: "allow_once", name: "Allow once" },
@@ -145,13 +154,13 @@ rl.on("line", (line) => {
           currentModelId: "qwen3.5-plus",
           availableModels: [{ modelId: "qwen3.5-plus", name: "Qwen 3.5 Plus" }],
         },
-        modes: { currentModeId: currentMode },
+        modes: { currentModeId: currentMode, availableModes: AVAILABLE_MODES },
         configOptions: [
           {
             id: "mode",
             category: "mode",
             currentValue: currentMode,
-            options: ["default", "auto-edit", "yolo", "plan"],
+            options: MODE_OPTIONS,
           },
         ],
       },
@@ -169,7 +178,7 @@ rl.on("line", (line) => {
             id: "mode",
             category: "mode",
             currentValue: currentMode,
-            options: ["default", "auto-edit", "yolo", "plan"],
+            options: MODE_OPTIONS,
           },
         ],
       },

@@ -490,7 +490,9 @@ export function actionOfOpenCodeTool(
   }
 
   if (
-    (name === "execute" || title === "execute" || (forCard && kind === "other")) &&
+    (name === "execute" ||
+      title === "execute" ||
+      (forCard && directOwn === null && kind === "other")) &&
     typeof input.code === "string"
   ) {
     const code = input.code;
@@ -536,6 +538,13 @@ export function actionOfOpenCodeTool(
       places,
       steering,
     );
+  }
+
+  // Under our own server's name, a known IncarnaMind Tool (e.g. `hand_over_file` or `cite` with a
+  // `path` parameter) keeps its tool card with the whole input once commands are ruled out above;
+  // an unknown name under our prefix (a lookalike) falls through to the file card branches below.
+  if (forCard && directOwn !== null) {
+    return { kind: "tool", value: directOwn, server, input: inputEntriesOf(input) };
   }
 
   // OpenCode 2.4.2 names an ask by its tool when one is attached; a standalone `external_directory`
@@ -609,10 +618,6 @@ export function actionOfOpenCodeTool(
 
   if (externalDirectory || (forCard && filePath !== "")) {
     return fileToolAction("edit", toolCall, places, steering);
-  }
-
-  if (forCard && directOwn !== null) {
-    return { kind: "tool", value: directOwn, server, input: inputEntriesOf(input) };
   }
 
   if (forCard && rawMcp) {
