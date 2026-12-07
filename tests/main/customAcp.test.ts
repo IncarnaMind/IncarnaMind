@@ -759,6 +759,31 @@ createInterface({ input: process.stdin }).on("line", (line) => {
             },
           });
         } else if (msg.id === 71) {
+          send({
+            method: "session/update",
+            params: {
+              sessionId: "s-q",
+              update: {
+                sessionUpdate: "tool_call_update",
+                toolCallId: "q-from-update",
+                kind: "question",
+                title: "Confirm deployment target?",
+              },
+            },
+          });
+          send({
+            id: 72,
+            method: "session/request_permission",
+            params: {
+              sessionId: "s-q",
+              toolCall: { toolCallId: "q-from-update" },
+              options: [
+                { optionId: "allow_once", kind: "allow_once", name: "Allow" },
+                { optionId: "reject_once", kind: "reject_once", name: "Deny" },
+              ],
+            },
+          });
+        } else if (msg.id === 72) {
           send({ id: promptId, result: { stopReason: "end_turn" } });
         }
       });`,
@@ -788,7 +813,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       stallMs: 10_000,
     });
     expect(emittedModes).toEqual(["auto"]);
-    expect(asksQuestion.map((q) => q.step)).toEqual(["interaction_1"]);
+    expect(asksQuestion.map((q) => q.step)).toEqual(["interaction_1", "q-from-update"]);
 
     // 3. In `plan` mode, even with IncarnaMind in Acts, fails closed to a card.
     const planBin = await writeFakeProgram(dir, "custom-plan.mjs", makeModeProbe("plan"));
@@ -1059,6 +1084,214 @@ rl.on("line", (line) => {
       expect(cleared.result.kind).toBe("cleared");
       expect((await core.noteModels(mind.id, null)).mode).toBeNull();
     } finally {
+      await core.close();
+    }
+  });
+
+  it("clears custom ACP mode picks before stopping running pairings so a request started during the stop gets a card", async () => {
+    const dir = await makeTempDir("incarnamind-custom-stop-race-");
+    const startedFlag = join(dir, "prog-a-started.flag");
+    const cancelFlag = join(dir, "prog-a-cancel.flag");
+    const releaseFlag = join(dir, "prog-a-release.flag");
+    const waitForFile = async (file: string) => {
+      const deadline = Date.now() + 8_000;
+      while (Date.now() < deadline) {
+        try {
+          await readFile(file, "utf8");
+          return;
+        } catch {
+          await new Promise((r) => setTimeout(r, 15));
+        }
+      }
+      throw new Error(`Timed out waiting for ${file}`);
+    };
+    const connectMcpSnippet = (name: string) => `
+      import { spawn } from "node:child_process";
+      import { createInterface } from "node:readline";
+      const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\\n");
+      let mcpChild = null;
+      const connectMcp = (servers) => {
+        const target = Array.isArray(servers) ? servers.find((s) => s && typeof s.command === "string") : null;
+        if (!target || mcpChild) return;
+        const env = { ...process.env };
+        for (const pair of Array.isArray(target.env) ? target.env : []) {
+          if (pair && typeof pair.name === "string" && typeof pair.value === "string") env[pair.name] = pair.value;
+        }
+        mcpChild = spawn(target.command, Array.isArray(target.args) ? target.args : [], { env, stdio: ["pipe", "pipe", "ignore"] });
+        let init = false;
+        createInterface({ input: mcpChild.stdout }).on("line", (line) => {
+          try {
+            const msg = JSON.parse(line);
+            if (!init && msg.id === 1 && msg.result) {
+              init = true;
+              mcpChild.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\\n");
+              mcpChild.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }) + "\\n");
+            }
+          } catch {}
+        });
+        mcpChild.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: ${JSON.stringify(name)}, version: "1.0.0" } } }) + "\\n");
+      };
+      process.on("exit", () => { try { mcpChild?.kill(); } catch {} });
+    `;
+    const binA = await writeFakeProgram(
+      dir,
+      "prog-a-hold.mjs",
+      `import { existsSync, writeFileSync } from "node:fs";
+      ${connectMcpSnippet("ProgA")}
+      let promptId = null;
+      let holding = false;
+      const waitRelease = () => {
+        if (existsSync(${JSON.stringify(releaseFlag)})) {
+          if (promptId !== null) send({ id: promptId, result: { stopReason: "cancelled" } });
+          process.exit(0);
+        }
+        setTimeout(waitRelease, 15);
+      };
+      process.on("SIGTERM", () => {
+        if (!holding) process.exit(0);
+        writeFileSync(${JSON.stringify(cancelFlag)}, "1");
+        waitRelease();
+      });
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          send({ id: msg.id, result: { protocolVersion: 1, agentInfo: { name: "ProgA", version: "1.0.0" }, agentCapabilities: {} } });
+        } else if (msg.method === "session/new") {
+          connectMcp(msg.params?.mcpServers);
+          send({ id: msg.id, result: { sessionId: "s-a" } });
+        } else if (msg.method === "session/cancel") {
+          writeFileSync(${JSON.stringify(cancelFlag)}, "1");
+          if (holding) waitRelease();
+        } else if (msg.method === "session/prompt") {
+          promptId = msg.id;
+          const text = msg.params?.prompt?.[0]?.text ?? "";
+          if (text.includes("HOLD_OPEN")) {
+            holding = true;
+            writeFileSync(${JSON.stringify(startedFlag)}, "1");
+          } else {
+            send({ method: "session/update", params: { sessionId: "s-a", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ProgA:ok" } } } });
+            send({ id: promptId, result: { stopReason: "end_turn" } });
+          }
+        }
+      });`,
+    );
+    const binB = await writeFakeProgram(
+      dir,
+      "prog-b-ask.mjs",
+      `${connectMcpSnippet("ProgB")}
+      let promptId = null;
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          send({ id: msg.id, result: { protocolVersion: 1, agentInfo: { name: "ProgB", version: "1.0.0" }, agentCapabilities: {} } });
+        } else if (msg.method === "session/new") {
+          connectMcp(msg.params?.mcpServers);
+          send({ id: msg.id, result: { sessionId: "s-b" } });
+        } else if (msg.method === "session/prompt") {
+          promptId = msg.id;
+          send({
+            id: 92,
+            method: "session/request_permission",
+            params: {
+              sessionId: "s-b",
+              toolCall: { toolCallId: "sh-b", name: "shell", kind: "execute", rawInput: { command: "echo b" } },
+              options: [
+                { optionId: "allow_once", kind: "allow_once", name: "Allow" },
+                { optionId: "reject_once", kind: "reject_once", name: "Deny" },
+              ],
+            },
+          });
+        } else if (msg.id === 92) {
+          const outcome = msg.result?.outcome?.optionId ?? "none";
+          send({ method: "session/update", params: { sessionId: "s-b", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ProgB:" + outcome } } } });
+          send({ id: promptId, result: { stopReason: "end_turn" } });
+        }
+      });`,
+    );
+    const runner = createOwnAi({
+      command: null,
+      codexCommand: null,
+      opencodeCommand: null,
+      qwenCommand: null,
+      kimiCommand: null,
+      antigravityCommand: null,
+      geminiCommand: null,
+      gooseCommand: null,
+      conversations: join(dir, "convs"),
+      acpScratchRoot: dir,
+    });
+    const { core } = await startAgentsCore(replyingModel(), { ownAi: runner });
+    try {
+      await core.setAgentsEnabled(true);
+      const folder = await core.createLibraryGroup({ name: "RaceFolder", description: "" });
+      const mind1 = await core.createMind({ title: "Note 1", folderId: folder.id });
+      const mind2 = await core.createMind({ title: "Note 2", folderId: folder.id });
+      const setA = await core.setCustomAcpCommand(`"${binA}"`);
+      expect(setA.result.kind).toBe("ready");
+      const pairingId = setA.settings.pairings.find((p) => p.client === "custom-acp")?.id ?? "";
+      await core.updateAgent(pairingId, { folderIds: [folder.id] });
+
+      const waitConv = (convId: string, denyCards: boolean) =>
+        new Promise<{ reply: string; sawCard: boolean }>((resolve) => {
+          let sawCard = false;
+          const answered = new Set<string>();
+          const off = core.on("agents.noteTurn", (event) => {
+            if (event.conversationId !== convId) return;
+            for (const q of event.questions ?? []) {
+              if (answered.has(q.id)) continue;
+              answered.add(q.id);
+              sawCard = true;
+              if (denyCards) void core.answerInNote(event.conversationId, q.id, "deny");
+            }
+            if (event.state === "landed" || event.state === "failed" || event.state === "stopped") {
+              off();
+              resolve({ reply: event.reply, sawCard });
+            }
+          });
+        });
+
+      // Give Note 2 a saved "On its own" pick on program A.
+      await core.chooseNoteMode(mind2.id, null, "auto");
+      const first2 = await core.askInNote({ mindId: mind2.id, words: "Warm up Note 2" });
+      expect(first2.kind).toBe("started");
+      const conv2 = first2.kind === "started" ? first2.conversationId : "";
+      await waitConv(conv2, false);
+      expect((await core.noteModels(mind2.id, conv2)).mode).toBe("auto");
+
+      // Hold a separate conversation on Note 1 open on program A so stopClientPairings awaits while
+      // we switch to program B.
+      const hold1 = await core.askInNote({
+        mindId: mind1.id,
+        conversationId: null,
+        words: "HOLD_OPEN",
+      });
+      expect(hold1.kind).toBe("started");
+      if (hold1.kind === "started") expect(hold1.conversationId).not.toBe(conv2);
+      await waitForFile(startedFlag);
+
+      const switchPromise = core.setCustomAcpCommand(`"${binB}"`);
+      await waitForFile(cancelFlag);
+
+      // While stopClientPairings is still waiting on Note 1, send a request on Note 2.
+      // It must NOT inherit program A's "auto" pick and must show a card on program B.
+      const waitB = waitConv(conv2, true);
+      const duringStop = await core.askInNote({
+        mindId: mind2.id,
+        conversationId: conv2,
+        words: "During stop",
+      });
+      expect(duringStop.kind).toBe("started");
+      const resB = await waitB;
+      await writeFile(releaseFlag, "1");
+      const switched = await switchPromise;
+      expect(switched.result.kind).toBe("ready");
+
+      expect(resB.sawCard).toBe(true);
+      expect(resB.reply).toContain("ProgB:reject_once");
+    } finally {
+      await writeFile(releaseFlag, "1").catch(() => undefined);
       await core.close();
     }
   });

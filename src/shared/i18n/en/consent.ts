@@ -53,7 +53,7 @@ export const messages = {
   "consent.data.own-ai-context":
     "In a note’s conversation, what Claude Code adds by its own settings: your CLAUDE.md files, its memory, your skills, and what your own servers, connectors, commands, files and web pages give it, as its settings allow",
   "consent.data.own-ai-context.antigravity":
-    "In a note’s conversation, what Antigravity adds by its own settings: your GEMINI.md and AGENTS.md files, skills, and what your own tool servers, commands, files and web pages give it, as its settings allow. In “On its own”, Antigravity starts with --dangerously-skip-permissions and IncarnaMind answers remaining asks itself",
+    "In a note’s conversation, what Antigravity adds by its own settings: your GEMINI.md and AGENTS.md files, skills, and what your own tool servers, commands, files and web pages give it, as its settings allow. When started in “On its own”, Antigravity runs with --dangerously-skip-permissions and IncarnaMind answers standard one-time permission asks itself (questions still ask you, and other asks or Plan mode do not auto-allow)",
   "consent.data.own-ai-context.codex":
     "In a note’s conversation, what Codex adds by its own settings: your AGENTS.md in its own folder, your skills, and what your own servers, apps, commands, files and web pages give it, as its settings allow. Its memories are off here",
   "consent.data.own-ai-context.gemini-cli":
@@ -61,7 +61,7 @@ export const messages = {
   "consent.data.own-ai-context.goose":
     "In a note’s conversation, what Goose adds by its own settings: your .goosehints files, extensions, and what your own tool servers, commands, files and web pages give it, as its settings allow",
   "consent.data.own-ai-context.custom-acp":
-    "In a note’s conversation, what the program you chose adds by its own settings: your instructions, skills, tool servers, commands, files and web pages, as its settings allow. In “On its own”, IncarnaMind answers its permission asks itself",
+    "In a note’s conversation, what the program you chose adds by its own settings: your instructions, skills, tool servers, commands, files and web pages, as its settings allow. In “On its own”, IncarnaMind answers standard one-time permission asks itself (questions still ask you, and other asks or Plan mode do not auto-allow)",
   "consent.data.own-ai-context.kimi-code":
     "In a note’s conversation, what Kimi Code adds by its own settings: your AGENTS.md files, skills, and what your own tool servers, commands, files and web pages give it, as its settings allow",
   "consent.data.own-ai-context.opencode":

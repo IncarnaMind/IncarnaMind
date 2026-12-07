@@ -345,7 +345,7 @@ test("ACP mode picker (program with no modes): On its own answers asks with 0 ca
         await bridge.updateAgent(pairing.id, { folderIds: [folder.id], propose: true });
         return folder.id;
       },
-      { file: docPath, cmd: customBin },
+      { file: docPath, cmd: JSON.stringify(customBin) },
     );
     await expectReadyDocuments(window, 1);
     const mindId = await writeNote(

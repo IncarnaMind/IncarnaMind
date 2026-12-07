@@ -176,8 +176,8 @@ export async function applyCustomAcpCommand(
     const { settings: next } = await deps.agents.setOwnAiProgram("custom-acp", false);
     deps.invalidateClientPreflight("custom-acp");
     await deps.dataFlowsChanged();
-    await stopClientPairings(deps, next, "custom-acp");
     resetClientModes(deps, beforeSettings, next, "custom-acp");
+    await stopClientPairings(deps, next, "custom-acp");
     return { result: { kind: "cleared" }, settings: { ...next, customAcpCommand: null } };
   }
   const savedCommand = readCustomAcpCommand(deps.settings);
@@ -207,13 +207,17 @@ export async function applyCustomAcpCommand(
     true,
     safeName,
   );
+  // Clear mode picks before activating the new command or waiting on stopClientPairings so a
+  // request admitted during the stop never inherits the previous program's "On its own" pick.
+  if (savedCommand !== probed.command) {
+    resetClientModes(deps, beforeSettings, next, "custom-acp");
+  }
   // Persist and activate the command only after the pairing succeeded.
   deps.settings.writeDeviceValue(CUSTOM_ACP_COMMAND_KEY, probed.command);
   deps.runner.setCustomAcpCommand?.(probed.command);
   deps.invalidateClientPreflight("custom-acp");
   if (savedCommand !== probed.command) {
     await stopClientPairings(deps, next, "custom-acp");
-    resetClientModes(deps, beforeSettings, next, "custom-acp");
   }
   if (newlyConnected) deps.recordAiConnected("custom-acp");
   await deps.dataFlowsChanged();

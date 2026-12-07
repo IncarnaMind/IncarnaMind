@@ -66,6 +66,8 @@ export interface AcpPermissionState {
   observeInspectedMode(forMode: string, allowsActs: boolean): void;
   isLiveActsConfirmed(): boolean;
   isFullAccessConfirmed(): boolean;
+  /** False once a launch-flagged Acts process stops holding confirmed full access (never sends another prompt). */
+  canSendPromptWithLaunchFlag(): boolean;
 }
 
 export interface AcpModeRpcWriter {
@@ -114,6 +116,9 @@ export function createAcpPermissionState(
   initialMode: string | undefined,
 ): AcpPermissionState {
   const planModes = config?.planModes ?? DEFAULT_PLAN_MODES;
+  const launchedWithActsFlag =
+    config?.actsUsesLaunchFlag === true && normalizeAcpConversationMode(initialMode) === "acts";
+  let actsFlagRetired = false;
   let chosen: AcpConversationPermission = "ask";
   let latestPick: AcpConversationPermission = normalizeAcpConversationMode(initialMode);
   let pickVersion = initialMode !== undefined ? 1 : 0;
@@ -131,6 +136,10 @@ export function createAcpPermissionState(
     }
     return config.actsModes.has(liveMode);
   };
+  const isFullAccessConfirmed = (): boolean => {
+    if (chosen !== "acts" || unanswered || inPlanMode || planModes.has(liveMode)) return false;
+    return acpAnswersRequests(config) ? true : isLiveActsConfirmed();
+  };
 
   return {
     chosen: () => chosen,
@@ -140,6 +149,7 @@ export function createAcpPermissionState(
     beginPick(mode) {
       pickVersion += 1;
       latestPick = normalizeAcpConversationMode(mode);
+      if (launchedWithActsFlag && latestPick !== "acts") actsFlagRetired = true;
       // Never auto-answer while a new mode write (including re-selecting Acts) has no reply yet.
       chosen = "ask";
       return pickVersion;
@@ -159,11 +169,15 @@ export function createAcpPermissionState(
       return "confirmed";
     },
     rejectPick(expectedVersion) {
-      if (expectedVersion === pickVersion && chosen === "acts") chosen = "ask";
+      if (expectedVersion === pickVersion) {
+        if (chosen === "acts") chosen = "ask";
+        if (launchedWithActsFlag) actsFlagRetired = true;
+      }
     },
     markUnanswered() {
       unanswered = true;
       if (chosen === "acts") chosen = "ask";
+      if (launchedWithActsFlag) actsFlagRetired = true;
     },
     observeLiveMode(mode) {
       if (mode === "") return;
@@ -174,9 +188,13 @@ export function createAcpPermissionState(
         inspectedAllowsActs = false;
       }
       if (!config?.selector) inPlanMode = planModes.has(mode);
+      if (launchedWithActsFlag && planModes.has(mode)) actsFlagRetired = true;
     },
     observeInteractionMode(mode) {
-      if (mode !== "") inPlanMode = planModes.has(mode);
+      if (mode !== "") {
+        inPlanMode = planModes.has(mode);
+        if (launchedWithActsFlag && inPlanMode) actsFlagRetired = true;
+      }
     },
     observeInspectedMode(forMode, allowsActs) {
       if (forMode === "" || forMode !== liveMode) return;
@@ -184,16 +202,18 @@ export function createAcpPermissionState(
       inspectedAllowsActs = allowsActs;
     },
     isLiveActsConfirmed,
-    isFullAccessConfirmed: () => {
-      if (chosen !== "acts" || unanswered || inPlanMode || planModes.has(liveMode)) return false;
-      return acpAnswersRequests(config) ? true : isLiveActsConfirmed();
-    },
+    isFullAccessConfirmed,
+    canSendPromptWithLaunchFlag: () =>
+      !launchedWithActsFlag || (!actsFlagRetired && isFullAccessConfirmed()),
   };
 }
 
 /** Whether an incoming permission request is actually a question for the User (never auto-answered). */
-function isQuestionPermission(params: Record<string, unknown>): boolean {
-  const toolCall = object(params.toolCall);
+function isQuestionPermission(
+  params: Record<string, unknown>,
+  mergedToolCall?: Record<string, unknown>,
+): boolean {
+  const toolCall = mergedToolCall ?? object(params.toolCall);
   if (text(toolCall.toolCallId).startsWith("interaction_")) return true;
   if (text(toolCall.kind).toLowerCase() === "question") return true;
   if (text(params.kind).toLowerCase() === "question") return true;
@@ -211,11 +231,12 @@ export function decideAcpPermission(input: {
   canAnswer: boolean;
   state: AcpPermissionState;
   params: Record<string, unknown>;
+  toolCall?: Record<string, unknown>;
 }): AcpPermissionDecision {
   if (!input.canAnswer) {
     return { kind: "respond", response: { outcome: { outcome: "cancelled" } } };
   }
-  if (isQuestionPermission(input.params)) {
+  if (isQuestionPermission(input.params, input.toolCall)) {
     return { kind: "card" };
   }
   if (input.state.isFullAccessConfirmed()) {
