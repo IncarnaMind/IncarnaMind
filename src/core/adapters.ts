@@ -1809,6 +1809,11 @@ export type OwnAiFailure =
    * be replaced safely, so the turn did not start (#4049).
    */
   | "unsafe-settings"
+  /**
+   * The program's own settings still list a standing IncarnaMind server that this program won't
+   * let IncarnaMind suppress per run, so the turn did not start (#4049).
+   */
+  | "standing-server"
   /** The agent's stream showed something other than its words, its reasoning and the allowed Tools. */
   | "outside"
   /** A line of the agent's stream couldn't be read. */

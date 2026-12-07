@@ -19,6 +19,7 @@ import {
   resolveOwnAiPrompt,
 } from "../core/adapters";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
+import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import { acpToolOutput, createAcpTitlePreviews } from "./acpStepPreviews";
 import { acpWriter } from "./acpWriter";
 import {
@@ -695,7 +696,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     } else {
       child = await processes.spawn(run.path, [...prepared.args], {
         cwd: run.cwd,
-        env: prepared.env,
+        env: { ...prepared.env, [HOSTED_RUN_ENV]: "1" },
         processGroup: true,
       });
       const closed = new Promise((resolve) =>
@@ -1972,6 +1973,11 @@ async function forgetUnkeptSession<TRun extends AcpConversationRun>(
     .catch((error: unknown) => console.warn(`Could not keep the id of ${agent}'s session:`, error));
 }
 
+/**
+ * Per-session MCP server name for Note conversations over ACP (#4049): intentionally distinct from
+ * the standing user server name (`SERVER_KEY` = `"incarnamind"`) so a call arriving under the
+ * standing server's name is never auto-allowed without a permission card.
+ */
 /** Builds an ACP v1 stdio `mcpServers` entry for IncarnaMind's per-run grant server. */
 export function acpStdioMcpServer(name: string, server: AgentLaunch): Record<string, unknown> {
   return {
@@ -2023,7 +2029,7 @@ export async function runAcpSealedCheck(
 
     const child = await processes.spawn(run.path, [...prepared.args], {
       cwd: prepared.cwd,
-      env: prepared.env,
+      env: { ...prepared.env, [HOSTED_RUN_ENV]: "1" },
       replaceEnv: prepared.replaceEnv ?? true,
       processGroup: true,
     });

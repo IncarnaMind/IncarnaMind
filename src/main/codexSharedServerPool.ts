@@ -12,6 +12,7 @@
  */
 import { dirname } from "node:path";
 import type { OwnAiEnd, OwnAiModel } from "../core/adapters";
+import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import { openPersistentJsonProcess, processes, wholeTree } from "./agentCommand";
 import { APP_SERVER_ARGS, appServerWriter } from "./codexAppServer";
 import {
@@ -110,7 +111,11 @@ export function createCodexSharedServerPool(
       const child = await processes.spawn(
         request.path,
         [...APP_SERVER_ARGS, "-c", "check_for_update_on_startup=false"],
-        { cwd: dirname(request.cwd), env: { ...request.server.env }, processGroup: true },
+        {
+          cwd: dirname(request.cwd),
+          env: { ...request.server.env, [HOSTED_RUN_ENV]: "1" },
+          processGroup: true,
+        },
       );
       const closed = new Promise((resolve) => child.once("close", resolve));
       const tree = wholeTree(child, closed, request.processes);

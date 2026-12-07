@@ -16,6 +16,9 @@ import { noteReadText } from "../../../../shared/noteRead";
 import { isCjk } from "../../../../shared/text";
 import type { useT } from "../../i18n";
 import { visible } from "../../visibleText";
+import { ASKS_NOTHING, STEERED } from "./ownAskModes";
+
+export { ASKS_NOTHING };
 
 type Translate = ReturnType<typeof useT>;
 
@@ -236,14 +239,6 @@ export function doingOf(
   if (doing.summary === "" && started) return t(started);
   return t(key, { summary: doing.summary, agent: ask.agent });
 }
-
-const STEERED: Record<NonNullable<NoteAction["steers"]>, string> = {
-  "claude-code": "Claude Code",
-  codex: "Codex",
-  opencode: "OpenCode",
-  "qwen-code": "Qwen Code",
-  "kimi-code": "Kimi Code",
-};
 
 /**
  * What a card says of a file one of the command-line AIs reads as its own: the AI it steers, by
@@ -506,22 +501,3 @@ export const saidInReply = (said: string, reply: string): boolean => {
   const words = said.trim();
   return words !== "" && reply !== "" && `\n\n${reply}`.includes(`\n\n${words}`);
 };
-
-/**
- * The modes of the AI's own that ask nothing (#3653): Claude Code's auto mode and the one that skips
- * every question, Codex's, and OpenCode ("never") when write, edit or shell runs unasked.
- */
-export const ASKS_NOTHING: ReadonlySet<string> = new Set([
-  "auto",
-  "autoEdit",
-  "auto_edit",
-  "auto-edit",
-  "bypassPermissions",
-  "yolo",
-  // Codex's approval policy (reused by OpenCode when write, edit or shell runs unasked), Codex's
-  // full access, and a reviewer of its own that decides in the User's place.
-  "never",
-  "dangerFullAccess",
-  "auto_review",
-  "guardian_subagent",
-]);

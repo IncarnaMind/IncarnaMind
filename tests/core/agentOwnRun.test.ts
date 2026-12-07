@@ -15,6 +15,7 @@ import type { AgentLaunch, OwnAiCheckEnd } from "../../src/core/api";
 import { openDatabase } from "../../src/core/storage";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
+import { HOSTED_SESSION_ARG } from "../../src/shared/agentSocket";
 import { claimCheckShown } from "../../src/shared/claimChecks";
 import { translate } from "../../src/shared/i18n";
 import { setMindScope } from "../../src/shared/mindScope";
@@ -270,9 +271,10 @@ describe("a Check run on the User's own Claude Code in the background (#3606)", 
     );
     expect(request?.prompt).not.toContain(SPRING);
     // The same launcher as a written connection's (from an AppImage, the script in the data folder),
+    // tagged with --hosted-session so it stays active when INCARNAMIND_HOSTED_RUN=1 suppresses standing shims,
     // with a grant of its own in place of the pairing's token.
     expect(request?.server.command).toBe(claude.launch.command);
-    expect(request?.server.args).toEqual(claude.launch.args);
+    expect(request?.server.args).toEqual([...claude.launch.args, HOSTED_SESSION_ARG]);
     expect(request?.server.env.INCARNAMIND_AGENT_SOCKET).toBe(
       claude.launch.env.INCARNAMIND_AGENT_SOCKET,
     );

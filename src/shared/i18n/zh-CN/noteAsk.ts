@@ -161,6 +161,8 @@ export const messages = {
   "noteAsk.problem.service": "{agent} 未完成就停止了。",
   "noteAsk.problem.signed-out": "{agent} 尚未在这台电脑上登录。",
   "noteAsk.problem.stalled": "{agent} 三分钟没有回应，已停止。",
+  "noteAsk.problem.standing-server":
+    "{agent} 的设置里已有常驻的 IncarnaMind 服务。请先在那里移除它，然后重试。",
   "noteAsk.problem.taken-back": "{agent} 已停止：已在“设置 › 隐私”中关闭后台运行。",
   "noteAsk.problem.timeout": "{agent} 超过 15 分钟仍未完成，已停止。",
   "noteAsk.problem.too-long":
