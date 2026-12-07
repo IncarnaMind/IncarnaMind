@@ -77,6 +77,7 @@ import {
   CONVERSATION_KEY,
   CUSTOM_ACP_SESSIONS,
   createMover,
+  GEMINI_SESSIONS,
   GOOSE_SESSIONS,
   isOwnFolder,
   KIMI_SESSIONS,
@@ -89,6 +90,8 @@ import {
   removeEmpty,
   SESSION_RECORD_DIRS,
 } from "./conversationsFolder";
+import { findGemini, geminiStatus, geminiVersion } from "./gemini";
+import { GEMINI_ACP_PROGRAM, runGeminiConversation } from "./geminiAcp";
 import { findGoose, gooseStatus, gooseVersion } from "./goose";
 import { GOOSE_ACP_PROGRAM, runGooseConversation } from "./gooseAcp";
 import { keptBytes, told } from "./keptBytes";
@@ -403,6 +406,7 @@ export function createOwnAi({
   qwenCommand = "qwen",
   kimiCommand = "kimi",
   antigravityCommand = "agy",
+  geminiCommand = "gemini",
   gooseCommand = "goose",
   customAcpCommand = null,
   conversations,
@@ -429,6 +433,7 @@ export function createOwnAi({
   qwenCommand?: string | null;
   kimiCommand?: string | null;
   antigravityCommand?: string | null;
+  geminiCommand?: string | null;
   gooseCommand?: string | null;
   customAcpCommand?: string | null;
   conversations?: string;
@@ -1309,6 +1314,7 @@ export function createOwnAi({
     "qwen-code": ["QWEN_HOME", "QWEN_CONFIG_DIR"],
     "kimi-code": ["KIMI_CODE_HOME"],
     antigravity: [],
+    "gemini-cli": ["GEMINI_CLI_HOME", "GEMINI_CLI_SYSTEM_SETTINGS_PATH", "GEMINI_RESTRICTED_MODE"],
     goose: ["GOOSE_PROVIDER", "GOOSE_MODEL", "GOOSE_MODE"],
     "custom-acp": [],
   };
@@ -1389,6 +1395,10 @@ export function createOwnAi({
           ? null
           : ((await findAntigravity(antigravityCommand)) ??
               (await fallbackResolve(antigravityCommand)));
+      case "gemini-cli":
+        return geminiCommand === null
+          ? null
+          : ((await findGemini(geminiCommand)) ?? (await fallbackResolve(geminiCommand)));
       case "goose":
         return gooseCommand === null
           ? null
@@ -1505,6 +1515,7 @@ export function createOwnAi({
   const qwen = () => resolveClientPath("qwen-code");
   const kimi = () => resolveClientPath("kimi-code");
   const antigravity = () => resolveClientPath("antigravity");
+  const gemini = () => resolveClientPath("gemini-cli");
   const goose = () => resolveClientPath("goose");
   if (keptIn && codexCommand !== null) void recordsMoved.then(() => sweepThreads());
   if (keptIn && opencodeCommand !== null) void recordsMoved.then(() => sweepOpenCodeSessions());
@@ -1514,6 +1525,7 @@ export function createOwnAi({
     "qwen-code": QWEN_ACP_PROGRAM.permissionModes,
     "kimi-code": KIMI_ACP_PROGRAM.permissionModes,
     antigravity: ANTIGRAVITY_ACP_PROGRAM.permissionModes,
+    "gemini-cli": GEMINI_ACP_PROGRAM.permissionModes,
     goose: GOOSE_ACP_PROGRAM.permissionModes,
   };
 
@@ -1600,6 +1612,7 @@ export function createOwnAi({
       await purgeLocalRecords(QWEN_SESSIONS, "Qwen Code");
       await purgeLocalRecords(KIMI_SESSIONS, "Kimi Code");
       await purgeLocalRecords(ANTIGRAVITY_SESSIONS, "Antigravity");
+      await purgeLocalRecords(GEMINI_SESSIONS, "Gemini CLI");
       await purgeLocalRecords(GOOSE_SESSIONS, "Goose");
       await purgeLocalRecords(CUSTOM_ACP_SESSIONS, "Custom ACP");
       const opencodeSessions = await opencodeSessionsOf(key).catch((error: unknown) => {
@@ -1772,6 +1785,7 @@ export function createOwnAi({
         if (client === "qwen-code") return simpleStatus(qwen, qwenStatus);
         if (client === "kimi-code") return simpleStatus(kimi, kimiStatus);
         if (client === "antigravity") return simpleStatus(antigravity, antigravityStatus);
+        if (client === "gemini-cli") return simpleStatus(gemini, geminiStatus);
         if (client === "goose") return simpleStatus(goose, gooseStatus);
         if (client === "custom-acp") return customAcp.status();
         if (client !== "claude-code") {
@@ -1833,11 +1847,13 @@ export function createOwnAi({
           antigravityVersion,
           runAntigravityConversation,
         ],
+        "gemini-cli": ["Gemini CLI", GEMINI_SESSIONS, gemini, geminiVersion, runGeminiConversation],
         goose: ["Goose", GOOSE_SESSIONS, goose, gooseVersion, runGooseConversation],
       } as const;
       if (
         request.client === "kimi-code" ||
         request.client === "antigravity" ||
+        request.client === "gemini-cli" ||
         request.client === "goose"
       ) {
         const [agent, records, find, ver, runFn] = noteOnly[request.client];

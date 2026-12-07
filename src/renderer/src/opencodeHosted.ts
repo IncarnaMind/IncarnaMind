@@ -16,6 +16,9 @@ export function consentPurposeKey(flow: ConsentRequest["flow"]): MessageKey {
     if (flow.service.agentClient === "antigravity") {
       return "consent.flow.hosted-agents.purpose.antigravity";
     }
+    if (flow.service.agentClient === "gemini-cli") {
+      return "consent.flow.hosted-agents.purpose.gemini";
+    }
     if (flow.service.agentClient === "goose") {
       return "consent.flow.hosted-agents.purpose.goose";
     }

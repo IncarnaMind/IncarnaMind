@@ -15,6 +15,19 @@ import { cp, lstat, mkdir, readdir, readlink, rename, rm, rmdir } from "node:fs/
 import nodePath from "node:path";
 import { clearFormerOpenCodeInstructions } from "./opencodeInstructions";
 import { sameFile } from "./sameFile";
+import { SESSION_RECORD_DIRS } from "./sessionRecordDirs";
+
+export {
+  ANTIGRAVITY_SESSIONS,
+  CODEX_THREADS,
+  CUSTOM_ACP_SESSIONS,
+  GEMINI_SESSIONS,
+  GOOSE_SESSIONS,
+  KIMI_SESSIONS,
+  OPENCODE_SESSIONS,
+  QWEN_SESSIONS,
+  SESSION_RECORD_DIRS,
+} from "./sessionRecordDirs";
 
 /** The folder inside the data folder that held the conversations' folders before #3959. */
 export const FORMER_CONVERSATIONS = "Own AI conversations";
@@ -27,29 +40,6 @@ const KEPT_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
 
 /** IncarnaMind's records, beside the conversations' folders, of what their runs left running. */
 export const RUNNING = ".running";
-/** The same of each conversation's threads in Codex. */
-export const CODEX_THREADS = ".codex-threads";
-/** The same of each conversation's sessions in OpenCode. */
-export const OPENCODE_SESSIONS = ".opencode-sessions";
-/** The same of each conversation's sessions in Qwen Code. */
-export const QWEN_SESSIONS = ".qwen-sessions";
-/** The same of each conversation's sessions in Kimi Code. */
-export const KIMI_SESSIONS = ".kimi-sessions";
-/** The same of each conversation's sessions in Antigravity. */
-export const ANTIGRAVITY_SESSIONS = ".antigravity-sessions";
-/** The same of each conversation's sessions in Goose. */
-export const GOOSE_SESSIONS = ".goose-sessions";
-/** The same of each conversation's sessions in a user-configured ACP program. */
-export const CUSTOM_ACP_SESSIONS = ".custom-acp-sessions";
-export const SESSION_RECORD_DIRS = [
-  CODEX_THREADS,
-  OPENCODE_SESSIONS,
-  QWEN_SESSIONS,
-  KIMI_SESSIONS,
-  ANTIGRAVITY_SESSIONS,
-  GOOSE_SESSIONS,
-  CUSTOM_ACP_SESSIONS,
-] as const;
 const RECORDS: readonly string[] = [RUNNING, ...SESSION_RECORD_DIRS];
 /** A file of IncarnaMind's records of a conversation, by its key: its own, or one a move kept beside it. */
 export const RECORD = /^([A-Za-z0-9-]{1,64})(?: \(moved(?: \d+)?\))?\.json$/;
