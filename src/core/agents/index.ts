@@ -219,9 +219,7 @@ export interface AgentsOptions {
   /** Where the shim reaches the app (see ./socket). */
   socketPath: string;
   launcher: AgentLauncher;
-  isHostedDescendant?:
-    | ((peer: AgentPeerProcess) => Promise<boolean | HostedDescendantResult>)
-    | undefined;
+  isHostedDescendant?: ((peer: AgentPeerProcess) => Promise<HostedDescendantResult>) | undefined;
   /** This build's version, as the server names itself to agents. */
   version: string;
   /** What the calls read (see ./access). */
@@ -1110,7 +1108,12 @@ export function createAgents(options: AgentsOptions) {
             peer,
             isHostedDescendant: options.isHostedDescendant,
             createBase: () => createAgentAccess(accessDeps, pairing.id),
-            reason: () => options.access.say("agents.problem.hostedStanding"),
+            reason: (verdict) =>
+              options.access.say(
+                verdict === "hosted"
+                  ? "agents.problem.hostedStanding"
+                  : "agents.problem.hostedIndeterminate",
+              ),
             isCurrent: () => Boolean(findPairing(pairing.id)) && isCurrentToken(pairing.id, token),
             isLive: () => !closed && Boolean(connections.get(pairing.id)?.size),
             onConnected: () => notifyConnected(pairing.id),

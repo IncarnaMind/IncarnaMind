@@ -57,6 +57,8 @@ export const createHostedStandingRefusalAccess = (
     },
   });
 
+export type HostedStandingRefusalVerdict = "hosted" | "indeterminate";
+
 /**
  * Guards a standing pairing connection whose process-tree check was indeterminate at handshake
  * while a hosted run was live (#4049): serializes re-checks before Tool calls, refuses while
@@ -66,7 +68,7 @@ export const createHostedStandingRefusalAccess = (
 export const createRecheckingHostedStandingAccess = (
   base: AgentAccess,
   recheck: () => Promise<HostedDescendantResult>,
-  reason: () => string,
+  reason: (verdict: HostedStandingRefusalVerdict) => string,
   onUnlocked?: () => void,
 ): AgentAccess => {
   let settled: "hosted" | "outside" | null = null;
@@ -103,7 +105,7 @@ export const createRecheckingHostedStandingAccess = (
       return async (...args: unknown[]) => {
         const verdict = await resolveVerdict();
         if (verdict !== "outside") {
-          throw new AgentRefusedError("off", reason());
+          throw new AgentRefusedError("off", reason(verdict));
         }
         const fn = base[key] as (...params: unknown[]) => unknown;
         return fn.apply(base, args);
@@ -116,22 +118,18 @@ export const createRecheckingHostedStandingAccess = (
 export async function guardHostedStandingAccess(
   base: AgentAccess,
   peer: AgentPeerProcess | undefined,
-  isHostedDescendant:
-    | ((peer: AgentPeerProcess) => Promise<boolean | HostedDescendantResult>)
-    | undefined,
-  reason: () => string,
+  isHostedDescendant: ((peer: AgentPeerProcess) => Promise<HostedDescendantResult>) | undefined,
+  reason: (verdict: HostedStandingRefusalVerdict) => string,
   onUnlocked?: () => void,
 ): Promise<{ access: AgentAccess; hostedStandingRefused: boolean }> {
   if (!peer || !isHostedDescendant) return { access: base, hostedStandingRefused: false };
-  const check = async (): Promise<HostedDescendantResult> => {
-    const raw = await isHostedDescendant(peer);
-    if (raw === true) return "hosted";
-    if (raw === false) return "outside";
-    return raw;
-  };
+  const check = (): Promise<HostedDescendantResult> => isHostedDescendant(peer);
   const verdict = await check();
   if (verdict === "hosted") {
-    return { access: createHostedStandingRefusalAccess(base, reason), hostedStandingRefused: true };
+    return {
+      access: createHostedStandingRefusalAccess(base, () => reason("hosted")),
+      hostedStandingRefused: true,
+    };
   }
   if (verdict === "indeterminate") {
     return {
@@ -150,11 +148,9 @@ export async function guardHostedStandingAccess(
 export async function openGuardedStanding(params: {
   pairingId: string;
   peer: AgentPeerProcess | undefined;
-  isHostedDescendant:
-    | ((peer: AgentPeerProcess) => Promise<boolean | HostedDescendantResult>)
-    | undefined;
+  isHostedDescendant: ((peer: AgentPeerProcess) => Promise<HostedDescendantResult>) | undefined;
   createBase: () => AgentAccess;
-  reason: () => string;
+  reason: (verdict: HostedStandingRefusalVerdict) => string;
   isCurrent: () => boolean;
   isLive: () => boolean;
   onConnected: () => void;

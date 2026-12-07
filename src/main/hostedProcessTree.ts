@@ -9,6 +9,7 @@
  */
 import { type ChildProcess, execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import crossSpawn from "cross-spawn";
 import type { AgentPeerProcess, HostedDescendantResult } from "../core/adapters";
 import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 
@@ -20,7 +21,7 @@ const activeHostedPids = new Set<number>();
 const isValidPid = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 1;
 
-/** Registers a live hosted AI child PID until it closes or errors, when marked by `INCARNAMIND_HOSTED_RUN=1`. */
+/** Registers a live hosted AI child PID until it exits, closes, or errors, when marked by `INCARNAMIND_HOSTED_RUN=1`. */
 export function registerHostedChild(
   child: Pick<ChildProcess, "pid" | "once">,
   env?: Readonly<Record<string, string | undefined>>,
@@ -32,15 +33,53 @@ export function registerHostedChild(
   const cleanup = () => {
     activeHostedPids.delete(pid);
   };
+  child.once("exit", cleanup);
   child.once("close", cleanup);
   child.once("error", cleanup);
 }
 
+/** Spawns a child via `cross-spawn` and registers its PID if marked with `INCARNAMIND_HOSTED_RUN=1`. */
+export function spawnTrackedChild(
+  command: string,
+  args: readonly string[],
+  env: Readonly<Record<string, string>>,
+  options: { cwd?: string; processGroup?: boolean },
+): Promise<ChildProcess> {
+  return new Promise<ChildProcess>((resolve, reject) => {
+    let child: ChildProcess;
+    try {
+      child = crossSpawn(command, [...args], {
+        cwd: options.cwd,
+        env,
+        stdio: "pipe",
+        windowsHide: true,
+        detached: options.processGroup === true && process.platform !== "win32",
+      });
+    } catch (error) {
+      reject(error);
+      return;
+    }
+    const onError = (error: Error) => {
+      child.off("spawn", onSpawn);
+      reject(error);
+    };
+    const onSpawn = () => {
+      child.off("error", onError);
+      // Later errors go to the caller's listeners; an unheard one mustn't crash the app.
+      child.on("error", () => undefined);
+      registerHostedChild(child, env);
+      resolve(child);
+    };
+    child.once("error", onError);
+    child.once("spawn", onSpawn);
+  });
+}
+
 /**
- * Pure ancestor classification for testing and cross-platform reuse.
+ * Pure ancestor classification against a succeeded process snapshot.
  * Returns `"hosted"` if any ancestor is in `hostedPids`, `"outside"` if the chain reaches init/root
- * (PID <= 1) or `stopPid` without hitting `hostedPids`, or `"indeterminate"` if a parent lookup
- * fails, cycles, or exceeds `MAX_ANCESTOR_DEPTH` while hosted runs are active.
+ * (PID <= 1), `stopPid`, or an exited parent absent from the snapshot (common on Windows desktop
+ * chains after logon), or `"indeterminate"` on cycles or chains exceeding `MAX_ANCESTOR_DEPTH`.
  */
 export function classifyHostedAncestor(
   startPid: number,
@@ -58,7 +97,7 @@ export function classifyHostedAncestor(
     if (visited.has(current)) return "indeterminate";
     visited.add(current);
     const parent = parentOf(current);
-    if (parent === null || parent === undefined) return "indeterminate";
+    if (parent === null || parent === undefined) return "outside";
     if (parent <= 1) return "outside";
     if (!Number.isSafeInteger(parent)) return "indeterminate";
     current = parent;
@@ -119,7 +158,9 @@ async function linuxClassifyHostedAncestor(
       if (parent === null) return "indeterminate";
       if (parent <= 1) return "outside";
       current = parent;
-    } catch {
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      if (code === "ENOENT" || code === "ESRCH") return "outside";
       return "indeterminate";
     }
   }
@@ -173,7 +214,7 @@ export async function isInHostedProcessTree(
           'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId)" }',
         ])
       : await readSnapshot("ps", ["-eo", "pid=,ppid="]);
-  if (!table) return "indeterminate";
+  if (!table || table.size === 0) return "indeterminate";
   return classifyHostedAncestor(start, (pid) => table.get(pid) ?? null, activeHostedPids);
 }
 

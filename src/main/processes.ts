@@ -16,9 +16,8 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { userInfo } from "node:os";
 import { join } from "node:path";
-import crossSpawn from "cross-spawn";
 import type { ProcessLauncher } from "../core";
-import { registerHostedChild } from "./hostedProcessTree";
+import { spawnTrackedChild } from "./hostedProcessTree";
 
 export type Environment = Record<string, string>;
 
@@ -331,39 +330,15 @@ export function readLoginShellEnvironment(options: LoginShellOptions = {}): Prom
 export function createProcessLauncher(environment: () => Promise<Environment>): ProcessLauncher {
   return {
     async spawn(command, args, options = {}) {
-      const env: Environment = options.replaceEnv
-        ? { ...options.env }
-        : {
-            ...Object.fromEntries(
-              Object.entries(await environment()).filter(([n]) => !options.omitEnv?.(n)),
-            ),
-            ...options.env,
-          };
-      return new Promise<ChildProcess>((resolve, reject) => {
-        let child: ChildProcess;
-        try {
-          child = crossSpawn(command, [...args], {
-            cwd: options.cwd,
-            env,
-            stdio: "pipe",
-            windowsHide: true,
-            detached: options.processGroup === true && process.platform !== "win32",
-          });
-        } catch (error) {
-          return reject(error);
-        }
-        const onError = (error: Error) => {
-          child.off("spawn", onSpawn);
-          reject(error);
-        };
-        const onSpawn = () => {
-          child.off("error", onError);
-          child.on("error", () => undefined);
-          registerHostedChild(child, env);
-          resolve(child);
-        };
-        child.once("error", onError).once("spawn", onSpawn);
-      });
+      const { omitEnv, replaceEnv } = options;
+      let env: Environment;
+      if (replaceEnv) {
+        env = { ...options.env };
+      } else {
+        const inherited = Object.entries(await environment()).filter(([name]) => !omitEnv?.(name));
+        env = { ...Object.fromEntries(inherited), ...options.env };
+      }
+      return spawnTrackedChild(command, args, env, options);
     },
   };
 }

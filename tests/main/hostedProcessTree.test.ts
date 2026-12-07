@@ -125,10 +125,17 @@ describe("hosted process-tree standing-server defence (#4049)", () => {
     expect(
       classifyHostedAncestor(400, (pid) => table.get(pid) ?? null, new Set([100]), 999999),
     ).toBe("outside");
-    // Missing intermediate parent (999 absent from snapshot) is indeterminate while hosted runs exist.
+    // In a succeeded snapshot, an exited parent (999 absent from snapshot) ends the chain as "outside".
     expect(
       classifyHostedAncestor(500, (pid) => table.get(pid) ?? null, new Set([100]), 999999),
-    ).toBe("indeterminate");
+    ).toBe("outside");
+    // Windows-shaped desktop chain where explorer's parent exited after logon (450 absent): outside.
+    const windowsTable = parseProcessParentTable(
+      "600 500\n500 450\n700 600\n800 700\n900 800\n1234 4\n4 0\n",
+    );
+    expect(
+      classifyHostedAncestor(800, (pid) => windowsTable.get(pid) ?? null, new Set([1234]), 999999),
+    ).toBe("outside");
     expect(hasHostedAncestor(300, (pid) => table.get(pid) ?? null, new Set([100]), 999999)).toBe(
       true,
     );
@@ -146,6 +153,27 @@ describe("hosted process-tree standing-server defence (#4049)", () => {
     expect(classifyHostedAncestor(10, (pid) => cyclic.get(pid) ?? null, new Set(), 999999)).toBe(
       "outside",
     );
+  });
+
+  it("drops a hosted child PID as soon as it exits, before inherited streams close", async () => {
+    if (process.platform === "win32") return;
+    const launcher = createProcessLauncher(
+      async () => ({ ...process.env }) as Record<string, string>,
+    );
+    const child = await launcher.spawn("/bin/sh", ["-c", "sleep 2 & exit 0"], {
+      env: { [HOSTED_RUN_ENV]: "1" },
+    });
+    const pid = child.pid;
+    expect(typeof pid).toBe("number");
+    const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+    const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
+    await exited;
+    // PID is already unregistered on exit even though the background sleep still holds stdio open.
+    expect(pid !== undefined && hostedProcessTreeForTests.has(pid)).toBe(false);
+    expect(hostedProcessTreeForTests.size()).toBe(0);
+    child.stdout?.destroy();
+    child.stderr?.destroy();
+    await closed;
   });
 
   it("recovers an indeterminate standing connection when re-check confirms outside, removing the key-bearing install bundle and notifying listeners once", async () => {
@@ -205,10 +233,11 @@ describe("hosted process-tree standing-server defence (#4049)", () => {
       const launch = await core.getAgentLaunch(pairing.id);
       const client = await legacyAgentClient(launch);
       try {
-        // Handshake was indeterminate: bundle stays on disk and Tool calls refuse.
+        // Handshake was indeterminate: bundle stays on disk and Tool calls refuse with the "couldn't tell" text.
         expect(checks).toBe(1);
         const refused = await client.callTool({ name: "list_minds", arguments: {} });
-        expect(JSON.stringify(refused)).toMatch(/standing connection inside a hosted/i);
+        expect(JSON.stringify(refused)).toMatch(/couldn’t tell where this request came from/i);
+        expect(JSON.stringify(refused)).not.toMatch(/came from a chat or check/i);
         expect(JSON.stringify(refused)).not.toContain("Board Memo");
         expect(await readdir(tempDir)).toContain(bundleName);
 
@@ -316,15 +345,15 @@ describe("hosted process-tree standing-server defence (#4049)", () => {
         gateRelease("hosted");
 
         const [firstResult, secondResult] = await Promise.all([first, second]);
-        expect(JSON.stringify(firstResult)).toMatch(/standing connection inside a hosted/i);
-        expect(JSON.stringify(secondResult)).toMatch(/standing connection inside a hosted/i);
+        expect(JSON.stringify(firstResult)).toMatch(/came from a chat or check/i);
+        expect(JSON.stringify(secondResult)).toMatch(/came from a chat or check/i);
         expect(JSON.stringify(firstResult)).not.toContain("Board Memo");
         expect(JSON.stringify(secondResult)).not.toContain("Board Memo");
         expect(checks - checksBefore).toBe(1);
 
         // Hosted is final: a later Tool call stays refused without re-checking even though state is now "outside".
         const thirdResult = await client.callTool({ name: "list_minds", arguments: {} });
-        expect(JSON.stringify(thirdResult)).toMatch(/standing connection inside a hosted/i);
+        expect(JSON.stringify(thirdResult)).toMatch(/came from a chat or check/i);
         expect(JSON.stringify(thirdResult)).not.toContain("Board Memo");
         expect(checks - checksBefore).toBe(1);
         expect(await readdir(tempDir)).toContain(bundleName);
@@ -389,7 +418,7 @@ describe("hosted process-tree standing-server defence (#4049)", () => {
 
       // 1. Direct child of a hosted run (env marker stripped): standing token is refused.
       const directHosted = await runStrippingHost(launcher, standingLaunch, { hosted: true });
-      expect(JSON.stringify(directHosted)).toMatch(/standing connection inside a hosted/i);
+      expect(JSON.stringify(directHosted)).toMatch(/came from a chat or check/i);
       expect(JSON.stringify(directHosted)).not.toContain("Board Memo");
 
       // 2. Grandchild through a shell wrapper inside a hosted run (env stripped): also refused.
@@ -398,7 +427,7 @@ describe("hosted process-tree standing-server defence (#4049)", () => {
           hosted: true,
           viaShell: true,
         });
-        expect(JSON.stringify(nestedHosted)).toMatch(/standing connection inside a hosted/i);
+        expect(JSON.stringify(nestedHosted)).toMatch(/came from a chat or check/i);
         expect(JSON.stringify(nestedHosted)).not.toContain("Board Memo");
       }
 
