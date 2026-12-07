@@ -37,6 +37,8 @@ export const messages = {
   "agents.problem.documentChanged":
     "“{document}” changed since you began reading it. Read it again from its start.",
   "agents.problem.failed": "Something went wrong in IncarnaMind. Try again.",
+  "agents.problem.hostedStanding":
+    "This request came through a standing connection inside a hosted conversation or check. Use that session’s own IncarnaMind server instead.",
   "agents.problem.invalid": "IncarnaMind couldn’t read that request.",
   "agents.problem.local-mode":
     "Agents are paused: “Keep everything on this computer” is on. Turn it off in Settings → Privacy.",

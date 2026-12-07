@@ -34,3 +34,24 @@ export const createTurnGatedAccess = (
     },
   });
 };
+
+/**
+ * Refuses every Tool call on a standing pairing connection that arrived from inside an
+ * IncarnaMind-hosted AI run's process tree (#4049), pointing the agent at that session's own server.
+ */
+export const createHostedStandingRefusalAccess = (
+  base: AgentAccess,
+  reason: () => string,
+): AgentAccess =>
+  new Proxy({} as AgentAccess, {
+    get(_target, prop) {
+      if (prop === "resultBound") return base.resultBound;
+      if (prop === "partBound") return base.partBound;
+      if (prop === "allowedTools") return base.allowedTools;
+      if (prop === "requestTrace") return undefined;
+      if (prop === "then" || typeof prop === "symbol") return undefined;
+      return () => {
+        throw new AgentRefusedError("off", reason());
+      };
+    },
+  });

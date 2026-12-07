@@ -28,7 +28,7 @@ import {
   keyIdInput,
   serverProofInput,
 } from "../../shared/agentSocket";
-import type { Logger } from "../adapters";
+import type { AgentPeerProcess, Logger } from "../adapters";
 import type { CheckShare } from "../answers/checks/judgedOutside";
 import {
   AGENT_TOOLS,
@@ -103,7 +103,7 @@ import {
   isWindowsPipe,
   listenForAgents,
 } from "./socket";
-import { createTurnGatedAccess } from "./turnGatedAccess";
+import { createHostedStandingRefusalAccess, createTurnGatedAccess } from "./turnGatedAccess";
 import { createAgentWorkings } from "./workings";
 
 export { type AgentAccess, AgentRefusedError } from "./access";
@@ -219,6 +219,7 @@ export interface AgentsOptions {
   /** Where the shim reaches the app (see ./socket). */
   socketPath: string;
   launcher: AgentLauncher;
+  isHostedDescendant?(peer: AgentPeerProcess): Promise<boolean>;
   /** This build's version, as the server names itself to agents. */
   version: string;
   /** What the calls read (see ./access). */
@@ -1076,12 +1077,13 @@ export function createAgents(options: AgentsOptions) {
   const challenge = async (
     shimNonce: string,
     keyId: string,
+    peer?: AgentPeerProcess,
   ): Promise<AgentChallengeSession | null> => {
     const appNonce = randomBytes(32).toString("base64url");
     const serverInput = serverProofInput(shimNonce, appNonce);
     const candidates: Array<{
       token: string;
-      open: () => OpenedAgentConnection | null;
+      open: () => Promise<OpenedAgentConnection | null> | OpenedAgentConnection | null;
     }> = [];
     for (const [key, grant] of grants.entries()) {
       if (keyIdOf(grant.token) !== keyId) continue;
@@ -1090,11 +1092,7 @@ export function createAgents(options: AgentsOptions) {
         open: () => {
           const active = grants.get(key);
           if (!active) return null;
-          return {
-            pairingId: active.pairingId,
-            access: active.access(),
-            grant: key,
-          };
+          return { pairingId: active.pairingId, access: active.access(), grant: key };
         },
       });
     }
@@ -1104,11 +1102,18 @@ export function createAgents(options: AgentsOptions) {
       if (keyIdOf(token) !== keyId) continue;
       candidates.push({
         token,
-        open: () => {
+        open: async () => {
           if (!findPairing(pairing.id) || !isCurrentToken(pairing.id, token)) return null;
+          const base = createAgentAccess(accessDeps, pairing.id);
+          const hostedStandingRefused = Boolean(peer && (await options.isHostedDescendant?.(peer)));
           return {
             pairingId: pairing.id,
-            access: createAgentAccess(accessDeps, pairing.id),
+            access: hostedStandingRefused
+              ? createHostedStandingRefusalAccess(base, () =>
+                  options.access.say("agents.problem.hostedStanding"),
+                )
+              : base,
+            ...(hostedStandingRefused && { hostedStandingRefused: true }),
             isCurrent: () => isCurrentToken(pairing.id, token),
           };
         },
@@ -1121,7 +1126,7 @@ export function createAgents(options: AgentsOptions) {
       proofs,
       verify: async (clientProofHex: string) => {
         const clientInput = clientProofInput(appNonce, shimNonce);
-        let matched: (() => OpenedAgentConnection | null) | null = null;
+        let matched: (typeof candidates)[number]["open"] | null = null;
         for (const entry of candidates) {
           if (equalHex(clientProofHex, hmacHex(entry.token, clientInput)) && matched === null) {
             matched = entry.open;
@@ -1167,7 +1172,7 @@ export function createAgents(options: AgentsOptions) {
           challenge,
           modelReady,
           version: options.version,
-          paired: (pairingId, connection, grant, handshakeVersion) => {
+          paired: (pairingId, connection, grant, handshakeVersion, hostedStandingRefused) => {
             const granted = grant === undefined ? null : grants.get(grant);
             // A grant that ended or a pairing disconnected while its connection opened lets it do nothing.
             if (
@@ -1190,7 +1195,7 @@ export function createAgents(options: AgentsOptions) {
               }
               if (pairingId !== null) connectionsChanged();
             });
-            if (pairingId === null) return;
+            if (pairingId === null || hostedStandingRefused) return;
             if (grant === undefined && handshakeVersion !== undefined) {
               markHandshakeVersion(pairingId, handshakeVersion);
             }

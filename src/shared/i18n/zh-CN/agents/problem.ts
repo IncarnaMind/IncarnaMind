@@ -35,6 +35,8 @@ export const messages = {
     "这次对话已经包含用户的请求，这里不提供 read_request。",
   "agents.problem.documentChanged": "你开始读取后，“{document}”有了改动。请从开头重新读取。",
   "agents.problem.failed": "IncarnaMind 出了点问题。再试一次。",
+  "agents.problem.hostedStanding":
+    "这个请求来自托管对话或核对中的常驻连接。请改用该会话自带的 IncarnaMind 服务器。",
   "agents.problem.invalid": "IncarnaMind 无法读取这个请求。",
   "agents.problem.local-mode":
     "智能体已暂停：已开启“所有内容都留在这台电脑上”。要继续，请在“设置 → 隐私”中关闭。",
