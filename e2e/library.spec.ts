@@ -145,6 +145,7 @@ test("a Document waiting for Ollama says why in the interface language, in its i
     const path = join(sources, "Tides.txt");
     await writeFile(path, "Spring tides happen at new moon and at full moon.");
     await addDocuments(window, [path]);
+    await (await coreOf(window)).evaluate((core) => core.classifyDocuments());
     await openAll(window);
     const info = await infoOf(window, documentInAll(window, "Tides"));
     const organized = info.getByTestId("info-organize");
@@ -179,6 +180,16 @@ test("a scan with no text waits for its page images to be allowed with a cloud m
     const scan = join(sources, "Scanned receipt.pdf");
     await writeFile(scan, buildPdf([{ image: true }]));
     await window.getByTestId("add-documents-input").setInputFiles([scan]);
+    await expect
+      .poll(() =>
+        window.evaluate(async () => {
+          const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          return (await core.listDocuments()).find((each) => each.name === "Scanned receipt")
+            ?.status;
+        }),
+      )
+      .toBe("no-text");
+    await (await coreOf(window)).evaluate((core) => core.classifyDocuments());
     await openAll(window);
     const info = await infoOf(window, documentInAll(window, "Scanned receipt"));
     const organize = info.getByTestId("info-organize");
