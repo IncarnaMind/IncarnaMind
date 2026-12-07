@@ -635,7 +635,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       ? program.background.create({
           ...(run.settleMs !== undefined && { settleMs: run.settleMs }),
           canSettle: () => going.size === 0 && questions.size === 0,
-          onSettle: () => settled.abort(),
+          onSettle: () => modeController.restoreOnEnd(null, () => settled.abort()),
         })
       : NOOP_BACKGROUND;
     disposeHelpers = () => helpers.dispose();
@@ -661,7 +661,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     const failAsync = (end: OwnAiEnd) => {
       if (failedAsync !== null) return;
       failedAsync = end;
-      cancelAndEnd();
+      modeController.restoreOnEnd(null, cancelAndEnd);
     };
 
     // A question kept while it waits on the User: it counts until it is let go (#3955).
@@ -742,7 +742,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             ) {
               warm.lastTurnGracefulStop = true;
             }
-            return { kind: "failed", reason: "other" };
+            return endTurn({ kind: "failed", reason: "other" });
           }
           finishThought();
           const stopReason = text(object(message.result).stopReason);
@@ -764,7 +764,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
                   ? { kind: "finished", reply, endedAtAsk: true }
                   : { kind: "failed", reason: "other" };
             denied = false;
-            if (!next) return end;
+            if (!next) return endTurn(end);
             progress?.({ kind: "answered", end });
             sendPrompt(next.prompt, next.id);
             return undefined;
@@ -778,9 +778,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           }
           const after = helpers.onEndTurn();
           denied = false;
-          if (after === "done") {
-            return { kind: "finished", reply };
-          }
+          if (after === "done") return endTurn({ kind: "finished", reply });
           const interim = reply.trim();
           if (interim !== "") {
             replies.push(interim);
@@ -867,6 +865,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       getSessionId: () => sessionId,
       getSelector: () => modeSelector,
       getOwnMode: () => sessionOwnMode,
+      childGone: childGone.signal,
       config: program.permissionModes,
       state: permissionState,
       extractMode: readLiveMode,
@@ -876,14 +875,15 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         const cached = warm?.loadedSessions.get(activeSession);
         if (cached) cached.modeMutated = true;
       },
-      onModeChanged: (activeSession, nextMode, signal) => {
+      onModeChanged: (activeSession, nextMode, signal, teardown) => {
         const cached = warm?.loadedSessions.get(activeSession);
         if (cached) {
           cached.activeMode = nextMode;
           cached.explicitMode = nextMode;
-          cached.modeMutated = cached.ownMode !== "" ? nextMode !== cached.ownMode : true;
+          if (!teardown)
+            cached.modeMutated = cached.ownMode !== "" ? nextMode !== cached.ownMode : true;
         }
-        void queueModeCheck(nextMode, signal);
+        if (!teardown) void queueModeCheck(nextMode, signal);
       },
       onModeConfirmed: (confirmedMode) => {
         if (
@@ -902,6 +902,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         progress?.({ kind: "modeRefused", mode: refusedMode, reason }),
     });
     stopHearingModes = () => modeController.stop();
+    const endTurn = (end: OwnAiEnd) => modeController.restoreOnEnd(end, () => settled.abort());
 
     const queueModeCheck = (nextMode: string, signal: AbortSignal): Promise<void> => {
       if (!prepared.inspectMode || nextMode === "" || nextMode === lastObservedMode) {
@@ -1169,6 +1170,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       const canAnswer =
         sessionId !== null &&
         !gracefullyStopping &&
+        !modeController.isRestoringOnEnd() &&
         !loadingSession &&
         !waitingForTools &&
         !run.signal.aborted &&
@@ -1678,7 +1680,8 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     };
     const abortReason = () =>
       run.signal.reason ?? new DOMException("The request was stopped.", "AbortError");
-    const onWarmAbort = () => {
+    const abortHard = () => modeController.restoreOnEnd(null, () => hardStop.abort(abortReason()));
+    const onRunAbort = () => {
       const isUserStop = run.stopSignal ? run.stopSignal.aborted : true;
       if (
         !warm ||
@@ -1690,7 +1693,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         gracefullyStopping
       ) {
         cancelSession();
-        hardStop.abort(abortReason());
+        abortHard();
         return;
       }
       gracefullyStopping = true;
@@ -1698,17 +1701,12 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       cancelSession();
       stopGraceTimer = setTimeout(() => {
         stopGraceTimer = undefined;
-        hardStop.abort(abortReason());
+        abortHard();
       }, run.stopGraceMs ?? DEFAULT_ACP_STOP_GRACE_MS);
     };
-    if (warm) {
-      if (run.signal.aborted) {
-        hardStop.abort(abortReason());
-      } else {
-        run.signal.addEventListener("abort", onWarmAbort, { once: true });
-      }
-    }
-    const turnSignal = AbortSignal.any([warm ? hardStop.signal : run.signal, settled.signal]);
+    if (run.signal.aborted) hardStop.abort(abortReason());
+    else run.signal.addEventListener("abort", onRunAbort, { once: true });
+    const turnSignal = AbortSignal.any([hardStop.signal, settled.signal]);
 
     const turnHandlers = {
       signal: turnSignal,
@@ -1725,7 +1723,13 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       counted: () => false,
       stallMs: run.stallMs,
       busy: () => {
-        if (waitingForTools || questions.size > 0 || helpers.hasOpenShell()) return true;
+        if (
+          waitingForTools ||
+          questions.size > 0 ||
+          helpers.hasOpenShell() ||
+          modeController.isRestoringOnEnd()
+        )
+          return true;
         const since = performance.now() - (run.stepMs ?? STEP_MS);
         return [...going.values()].some((at) => at > since);
       },
@@ -1823,27 +1827,26 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       },
     };
 
-    const runPromise = warm
-      ? warm.proc
-          .runTurn<OwnAiEnd>(turnHandlers)
-          .then((result) => {
+    const runPromise = (
+      warm
+        ? warm.proc.runTurn<OwnAiEnd>(turnHandlers).then((result) => {
             if (gracefullyStopped) throw abortReason();
             return result;
           })
-          .finally(() => {
-            clearStopGrace();
-            run.signal.removeEventListener("abort", onWarmAbort);
-          })
-      : (() => {
-          if (!child) throw new Error(`${agent} process was not started.`);
-          return readJsonLines<OwnAiEnd>(child, {
-            agent,
-            end: cancelAndEnd,
-            ...turnHandlers,
-          });
-        })();
+        : child
+          ? readJsonLines<OwnAiEnd>(child, { agent, end: cancelAndEnd, ...turnHandlers })
+          : Promise.reject(new Error(`${agent} process was not started.`))
+    ).finally(() => {
+      clearStopGrace();
+      run.signal.removeEventListener("abort", onRunAbort);
+    });
 
     return await runPromise.catch((error: unknown) => {
+      const restoredEnd = modeController.pendingEnd();
+      if (restoredEnd !== null && settled.signal.aborted && error === settled.signal.reason) {
+        if (gracefullyStopped) throw abortReason();
+        return restoredEnd;
+      }
       if (
         error instanceof StalledError &&
         !run.signal.aborted &&

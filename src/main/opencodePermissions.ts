@@ -90,7 +90,11 @@ export function effectiveActionEffect(
   let effect: OpenCodePermissionEffect | null = null;
   let narrowAsk = false;
   for (const rule of permissions) {
-    if (!names.some((each) => wildcardMatch(rule.action, each))) continue;
+    if (
+      !names.some((each) => (each === "*" ? rule.action === "*" : wildcardMatch(rule.action, each)))
+    ) {
+      continue;
+    }
     if (rule.resource === "*") {
       effect = rule.effect;
       narrowAsk = false;

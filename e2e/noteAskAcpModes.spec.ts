@@ -263,8 +263,9 @@ test("ACP mode picker (Qwen Code): starting in Qwen's classifier 'auto' mode sho
       result: { outcome: { optionId: "reject-once" } },
     });
 
-    // 3. Pick "On its own" (yolo), then return to "Your setting" ("Auto"): Qwen must return to
-    // its own "auto" mode (never "yolo") and raise a card on the next shell ask.
+    // 3. Pick "On its own" (yolo), finish the turn, then while idle return to "Your setting":
+    // turn end wrote Qwen's own "auto" mode back to the session, so the resumed next request
+    // sees "auto" (never "yolo") and raises a card on the next shell ask.
     await pointAndClick(window, pill);
     await pointAndClick(window, menu.getByTestId("note-ask-mode-auto"));
     await expect(pill).toHaveText("On its own");
@@ -275,6 +276,9 @@ test("ACP mode picker (Qwen Code): starting in Qwen's classifier 'auto' mode sho
     expect((await readAnswers()).at(-1)).toMatchObject({
       mode: "yolo",
       result: { outcome: { optionId: "allow-once" } },
+    });
+    expect(JSON.parse(await readFile(join(bin, "session-modes.json"), "utf8"))).toEqual({
+      "qwen-s-1": "auto",
     });
 
     await pointAndClick(window, pill);

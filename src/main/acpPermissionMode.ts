@@ -65,6 +65,9 @@ export interface AcpModeRpcWriter {
 export interface AcpModeController {
   apply(mode: string, pickVersion: number, signal: AbortSignal, restore?: boolean): Promise<void>;
   restoreOwnMode(ownMode: string, signal: AbortSignal): Promise<boolean>;
+  restoreOnEnd(end: OwnAiEnd | null, onFallback: () => void): OwnAiEnd | undefined;
+  pendingEnd(): OwnAiEnd | null;
+  isRestoringOnEnd(): boolean;
   startHearing(
     modes:
       | { start?: string; hear(listener: (mode: string, restore?: boolean) => void): () => void }
@@ -225,6 +228,77 @@ export function reportableAcpOwnMode(
     return live === "auto" ? "Auto" : "Default";
   }
   return live;
+}
+
+const MODE_WRITE_TIMEOUT_MS = 10_000;
+
+export interface AcpModeWriteOutcome {
+  status: "confirmed" | "rejected" | "unanswered";
+  explicit: string;
+}
+
+export function acpModeWriteRequest(
+  sessionId: string,
+  selector: AcpModeSelector,
+  value: string,
+): {
+  method: "session/set_config_option" | "session/set_mode";
+  params: Record<string, unknown>;
+} | null {
+  if (selector.modeConfigId !== null) {
+    return {
+      method: "session/set_config_option",
+      params: { sessionId, configId: selector.modeConfigId, value },
+    };
+  }
+  if (selector.hasModesState) {
+    return { method: "session/set_mode", params: { sessionId, modeId: value } };
+  }
+  return null;
+}
+
+export function sendAcpModeWrite(options: {
+  rpc: AcpModeRpcWriter;
+  sessionId: string;
+  selector: AcpModeSelector;
+  target: string;
+  signal: AbortSignal;
+  extractMode(result: Record<string, unknown>): string;
+  onReply?(outcome: AcpModeWriteOutcome): OwnAiEnd | undefined;
+}): Promise<AcpModeWriteOutcome> {
+  const { rpc, sessionId, selector, target, signal } = options;
+  const req = acpModeWriteRequest(sessionId, selector, target);
+  if (!req) return Promise.resolve({ status: "rejected", explicit: "" });
+  return new Promise<AcpModeWriteOutcome>((resolve) => {
+    let done = false;
+    const finish = (status: AcpModeWriteOutcome["status"], explicit = "") => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+      resolve({ status, explicit });
+    };
+    const onAbort = () => finish("unanswered");
+    const timer = setTimeout(() => finish("unanswered"), MODE_WRITE_TIMEOUT_MS);
+    timer.unref?.();
+    signal.addEventListener("abort", onAbort, { once: true });
+    rpc.request(req.method, req.params, (reply) => {
+      if (done) return undefined;
+      if (reply.error !== undefined) {
+        finish("rejected");
+        return options.onReply?.({ status: "rejected", explicit: "" });
+      }
+      const result = object(reply.result);
+      const explicit = options.extractMode(result);
+      const confirmed =
+        explicit !== ""
+          ? explicit === target
+          : req.method === "session/set_mode" && !Array.isArray(result.configOptions);
+      const status: AcpModeWriteOutcome["status"] = confirmed ? "confirmed" : "unanswered";
+      finish(status, explicit);
+      return options.onReply?.({ status, explicit });
+    });
+  });
 }
 
 export { createAcpModeController } from "./acpModeControl";

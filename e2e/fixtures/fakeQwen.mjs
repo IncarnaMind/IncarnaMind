@@ -1,7 +1,7 @@
 // Stands in for the User's Qwen Code command line in E2E smoke tests of the ACP mode picker and
 // permission cards (#4049): `--version` and `--acp` (newline-delimited JSON-RPC 2.0 on stdio).
 import { spawn } from "node:child_process";
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -88,9 +88,28 @@ process.on("exit", () => {
   }
 });
 
-let currentMode = process.env.INCARNAMIND_TEST_QWEN_INIT_MODE || "default";
+const initMode = process.env.INCARNAMIND_TEST_QWEN_INIT_MODE || "default";
+let currentMode = initMode;
+let currentSessionId = "qwen-s-1";
 let promptId = null;
 let askSeq = 0;
+
+const readSessionModes = () => {
+  const path = beside("session-modes.json");
+  if (!path) return {};
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return {};
+  }
+};
+const saveSessionMode = (sessionId, mode) => {
+  const path = beside("session-modes.json");
+  if (!path) return;
+  const all = readSessionModes();
+  all[sessionId] = mode;
+  writeFileSync(path, JSON.stringify(all));
+};
 
 const MODE_OPTIONS = [
   { value: "default", name: "Default" },
@@ -144,12 +163,25 @@ rl.on("line", (line) => {
     });
     return;
   }
-  if (msg.method === "session/new" || msg.method === "session/load") {
+  if (
+    msg.method === "session/new" ||
+    msg.method === "session/load" ||
+    msg.method === "session/resume"
+  ) {
     connectMcp(msg.params?.mcpServers);
+    if (msg.method === "session/new") {
+      currentSessionId = "qwen-s-1";
+      currentMode = initMode;
+      saveSessionMode(currentSessionId, currentMode);
+    } else {
+      currentSessionId = String(msg.params?.sessionId || "qwen-s-1");
+      const stored = readSessionModes()[currentSessionId];
+      currentMode = typeof stored === "string" && stored !== "" ? stored : initMode;
+    }
     send({
       id: msg.id,
       result: {
-        sessionId: "qwen-s-1",
+        sessionId: currentSessionId,
         models: {
           currentModelId: "qwen3.5-plus",
           availableModels: [{ modelId: "qwen3.5-plus", name: "Qwen 3.5 Plus" }],
@@ -176,6 +208,7 @@ rl.on("line", (line) => {
       return;
     }
     currentMode = String(msg.params?.value ?? currentMode);
+    saveSessionMode(String(msg.params?.sessionId || currentSessionId), currentMode);
     appendBeside("mode-changes.jsonl", { method: msg.method, mode: currentMode });
     send({
       id: msg.id,
@@ -194,6 +227,7 @@ rl.on("line", (line) => {
   }
   if (msg.method === "session/set_mode") {
     currentMode = String(msg.params?.modeId ?? currentMode);
+    saveSessionMode(String(msg.params?.sessionId || currentSessionId), currentMode);
     appendBeside("mode-changes.jsonl", { method: msg.method, mode: currentMode });
     send({ id: msg.id, result: {} });
     return;

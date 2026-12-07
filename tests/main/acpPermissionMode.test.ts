@@ -1881,6 +1881,27 @@ describe("ACP conversation-mode permission handler (#4049)", () => {
     ];
     expect(effectiveActionEffect(clearedByExactStar, "bash")).toBe("allow");
     expect(opencodeAllowsAllActs(clearedByExactStar)).toBe(true);
+
+    // Baseline "*" lookup must take only exact rule.action === "*", never "?" or "**".
+    const questionMarkBaseline = [
+      { action: "edit", resource: "*", effect: "allow" as const },
+      { action: "write", resource: "*", effect: "allow" as const },
+      { action: "bash", resource: "*", effect: "allow" as const },
+      { action: "shell", resource: "*", effect: "allow" as const },
+      { action: "?", resource: "*", effect: "allow" as const },
+    ];
+    expect(effectiveActionEffect(questionMarkBaseline, "*")).toBeNull();
+    expect(opencodeAllowsAllActs(questionMarkBaseline)).toBe(false);
+
+    const doubleStarBaseline = [
+      { action: "edit", resource: "*", effect: "allow" as const },
+      { action: "write", resource: "*", effect: "allow" as const },
+      { action: "bash", resource: "*", effect: "allow" as const },
+      { action: "shell", resource: "*", effect: "allow" as const },
+      { action: "**", resource: "*", effect: "allow" as const },
+    ];
+    expect(effectiveActionEffect(doubleStarBaseline, "*")).toBeNull();
+    expect(opencodeAllowsAllActs(doubleStarBaseline)).toBe(false);
   });
 
   it("marks warm sessions mutated on unconfirmed mode writes/updates and cancels replacement during pool.close (#4049)", async () => {
@@ -2063,5 +2084,224 @@ describe("ACP conversation-mode permission handler (#4049)", () => {
     expect(run2End).toEqual({ kind: "failed", reason: "other" });
     const pidsAfterClose = (await readFile(spawnLog, "utf8")).trim().split("\n").filter(Boolean);
     expect(pidsAfterClose.length).toBe(1);
+  });
+
+  it("writes the session's own mode back when a turn ends, stops, or fails so later cold resumes stay in the User's own mode (#4049)", async () => {
+    const dir = await makeTempDir("acp-end-restore-");
+    const cwd = join(dir, "conv");
+    await mkdir(cwd, { recursive: true });
+    const sessionModeFile = join(dir, "session-modes.json");
+    const cli = await writeMockAcpCli(
+      dir,
+      `
+      import { readFileSync, writeFileSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      const file = ${JSON.stringify(sessionModeFile)};
+      const readAll = () => {
+        try { return JSON.parse(readFileSync(file, "utf8")); } catch { return {}; }
+      };
+      const save = (sid, mode) => {
+        const all = readAll();
+        all[sid] = mode;
+        writeFileSync(file, JSON.stringify(all));
+      };
+      const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n");
+      const opts = [
+        { value: "default", name: "Default" },
+        { value: "auto", name: "Auto" },
+        { value: "yolo", name: "YOLO" },
+      ];
+      let sid = "s-persist";
+      let currentMode = "auto";
+      let promptId = null;
+      const rl = createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true }, agentInfo: { version: "0.29.5" } } });
+        } else if (msg.method === "session/new") {
+          sid = process.env.SID || "s-persist";
+          currentMode = "auto";
+          save(sid, currentMode);
+          send({
+            id: msg.id,
+            result: {
+              sessionId: sid,
+              modes: { currentModeId: currentMode, availableModes: opts.map(({ value, name }) => ({ id: value, name })) },
+              configOptions: [{ id: "mode", category: "mode", currentValue: currentMode, options: opts }],
+            },
+          });
+        } else if (msg.method === "session/load") {
+          sid = msg.params.sessionId;
+          currentMode = readAll()[sid] || "auto";
+          send({
+            id: msg.id,
+            result: {
+              sessionId: sid,
+              modes: { currentModeId: currentMode, availableModes: opts.map(({ value, name }) => ({ id: value, name })) },
+              configOptions: [{ id: "mode", category: "mode", currentValue: currentMode, options: opts }],
+            },
+          });
+        } else if (msg.method === "session/set_config_option") {
+          currentMode = msg.params.value;
+          save(sid, currentMode);
+          send({
+            id: msg.id,
+            result: { configOptions: [{ id: "mode", category: "mode", currentValue: currentMode, options: opts }] },
+          });
+        } else if (msg.method === "session/prompt") {
+          promptId = msg.id;
+          const behavior = process.env.BEHAVIOR || "ok";
+          if (behavior === "error") {
+            send({ id: promptId, error: { code: -32000, message: "boom" } });
+            return;
+          }
+          if (behavior === "hang-for-stop") {
+            send({
+              method: "session/update",
+              params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "RUNNING" } } },
+            });
+            return;
+          }
+          if (behavior === "ask-if-not-yolo" && currentMode !== "yolo") {
+            send({
+              id: 751,
+              method: "session/request_permission",
+              params: {
+                sessionId: sid,
+                toolCall: { toolCallId: "shell-resume", name: "run_shell_command", kind: "execute", rawInput: { command: "echo hi" } },
+                options: ${JSON.stringify(STD_OPTIONS)},
+              },
+            });
+            return;
+          }
+          send({ id: promptId, result: { stopReason: "end_turn" } });
+        } else if (msg.id === 751) {
+          send({ id: promptId, result: { stopReason: "end_turn" } });
+        }
+      });
+      `,
+    );
+
+    const makeProgram = (env: Record<string, string>): AcpProgram<AcpConversationRun> => ({
+      ...QWEN_ACP_PROGRAM,
+      prepareRun: async () => ({
+        kind: "ready",
+        args: [],
+        env,
+        mcpServers: [],
+        instructions: { kind: "delivered" },
+      }),
+    });
+
+    // 1. Turn 1 in "On its own" (yolo) -> ends -> session on disk restored to "auto" ->
+    // cold resume Turn 2 with no pick reports "Auto" and raises a card (0 auto-approvals).
+    const end1 = await runAcpConversation(makeProgram({ SID: "s-yolo", BEHAVIOR: "ok" }), {
+      path: cli,
+      cwd,
+      server: DUMMY_SERVER,
+      instructions: "Instructions.",
+      prompt: "Turn 1",
+      session: null,
+      kept: async () => {},
+      modes: { start: "auto", hear: () => () => {} },
+      own: { ask: async () => "deny" },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(end1).toEqual({ kind: "finished", reply: "" });
+    expect(JSON.parse(await readFile(sessionModeFile, "utf8"))["s-yolo"]).toBe("auto");
+
+    const askedResume: OwnAiAsk[] = [];
+    const modesResume: string[] = [];
+    const end2 = await runAcpConversation(
+      makeProgram({ SID: "s-yolo", BEHAVIOR: "ask-if-not-yolo" }),
+      {
+        path: cli,
+        cwd,
+        server: DUMMY_SERVER,
+        instructions: "Instructions.",
+        prompt: "Turn 2",
+        session: "s-yolo",
+        kept: async () => {},
+        modes: { hear: () => () => {} },
+        progress: (step) => {
+          if (step.kind === "mode") modesResume.push(step.mode);
+        },
+        own: {
+          ask: async (card) => {
+            askedResume.push(card);
+            return "deny";
+          },
+        },
+        signal: AbortSignal.timeout(10_000),
+        maxBytes: 1024 * 1024,
+        stallMs: 10_000,
+      },
+    );
+    expect(end2).toEqual({ kind: "finished", reply: "" });
+    expect(modesResume).toEqual(["Auto"]);
+    expect(askedResume.map((c) => c.step)).toEqual(["shell-resume"]);
+
+    // 2. Turn 1 in "Asks first" ("default") when own mode is "auto" -> ends -> restored to "auto".
+    await runAcpConversation(makeProgram({ SID: "s-asks", BEHAVIOR: "ok" }), {
+      path: cli,
+      cwd,
+      server: DUMMY_SERVER,
+      instructions: "Instructions.",
+      prompt: "Turn asks",
+      session: null,
+      kept: async () => {},
+      modes: { start: "default", hear: () => () => {} },
+      own: { ask: async () => "deny" },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(JSON.parse(await readFile(sessionModeFile, "utf8"))["s-asks"]).toBe("auto");
+
+    // 3. Turn 1 in "On its own" fails with JSON-RPC error -> still restores "auto".
+    const endErr = await runAcpConversation(makeProgram({ SID: "s-err", BEHAVIOR: "error" }), {
+      path: cli,
+      cwd,
+      server: DUMMY_SERVER,
+      instructions: "Instructions.",
+      prompt: "Turn error",
+      session: null,
+      kept: async () => {},
+      modes: { start: "auto", hear: () => () => {} },
+      own: { ask: async () => "deny" },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(endErr.kind).toBe("failed");
+    expect(JSON.parse(await readFile(sessionModeFile, "utf8"))["s-err"]).toBe("auto");
+
+    // 4. Turn 1 in "On its own" is Stopped mid-turn -> still restores "auto" before exit.
+    const stopController = new AbortController();
+    await expect(
+      runAcpConversation(makeProgram({ SID: "s-stop", BEHAVIOR: "hang-for-stop" }), {
+        path: cli,
+        cwd,
+        server: DUMMY_SERVER,
+        instructions: "Instructions.",
+        prompt: "Turn stop",
+        session: null,
+        kept: async () => {},
+        modes: { start: "auto", hear: () => () => {} },
+        progress: (step) => {
+          if (step.kind === "said" && step.text.includes("RUNNING")) stopController.abort();
+        },
+        own: { ask: async () => "deny" },
+        signal: stopController.signal,
+        stopSignal: stopController.signal,
+        maxBytes: 1024 * 1024,
+        stallMs: 10_000,
+      }),
+    ).rejects.toThrow();
+    expect(JSON.parse(await readFile(sessionModeFile, "utf8"))["s-stop"]).toBe("auto");
   });
 });

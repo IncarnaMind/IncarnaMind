@@ -1,84 +1,19 @@
 /**
  * Serialized ACP session mode-write controller for startup and mid-turn switches (#4049).
  */
+import type { OwnAiEnd } from "../core/adapters";
 import type { AcpModeSelector } from "./acpConfig";
 import {
   type AcpModeController,
   type AcpModeRpcWriter,
   type AcpPermissionModeConfig,
   type AcpPermissionState,
+  acpModeWriteRequest,
   normalizeAcpConversationMode,
+  sendAcpModeWrite,
 } from "./acpPermissionMode";
-import { object } from "./agentCommand";
 
-const MODE_WRITE_TIMEOUT_MS = 10_000;
-
-function acpModeWriteRequest(
-  sessionId: string,
-  selector: AcpModeSelector,
-  value: string,
-): {
-  method: "session/set_config_option" | "session/set_mode";
-  params: Record<string, unknown>;
-} | null {
-  if (selector.modeConfigId !== null) {
-    return {
-      method: "session/set_config_option",
-      params: { sessionId, configId: selector.modeConfigId, value },
-    };
-  }
-  if (selector.hasModesState) {
-    return { method: "session/set_mode", params: { sessionId, modeId: value } };
-  }
-  return null;
-}
-
-interface ModeWriteOutcome {
-  status: "confirmed" | "rejected" | "unanswered";
-  explicit: string;
-}
-
-function sendModeWrite(options: {
-  rpc: AcpModeRpcWriter;
-  sessionId: string;
-  selector: AcpModeSelector;
-  target: string;
-  signal: AbortSignal;
-  extractMode(result: Record<string, unknown>): string;
-}): Promise<ModeWriteOutcome> {
-  const { rpc, sessionId, selector, target, signal } = options;
-  const req = acpModeWriteRequest(sessionId, selector, target);
-  if (!req) return Promise.resolve({ status: "rejected", explicit: "" });
-  return new Promise<ModeWriteOutcome>((resolve) => {
-    let done = false;
-    const finish = (status: ModeWriteOutcome["status"], explicit = "") => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      signal.removeEventListener("abort", onAbort);
-      resolve({ status, explicit });
-    };
-    const onAbort = () => finish("unanswered");
-    const timer = setTimeout(() => finish("unanswered"), MODE_WRITE_TIMEOUT_MS);
-    timer.unref?.();
-    signal.addEventListener("abort", onAbort, { once: true });
-    rpc.request(req.method, req.params, (reply) => {
-      if (done) return undefined;
-      if (reply.error !== undefined) {
-        finish("rejected");
-        return undefined;
-      }
-      const result = object(reply.result);
-      const explicit = options.extractMode(result);
-      const confirmed =
-        explicit !== ""
-          ? explicit === target
-          : req.method === "session/set_mode" && !Array.isArray(result.configOptions);
-      finish(confirmed ? "confirmed" : "unanswered", explicit);
-      return undefined;
-    });
-  });
-}
+const RESTORE_ON_END_MS = 1_500;
 
 function writeModeOnce(options: {
   rpc: AcpModeRpcWriter;
@@ -95,6 +30,7 @@ function writeModeOnce(options: {
   reportOwnMode?(live: string): string | null;
   waitInspection?(signal: AbortSignal): Promise<void>;
   onModeWriteStart?(): void;
+  onModeRestored?(): void;
   onModeChanged?(nextMode: string): void;
   onModeConfirmed?(confirmedMode: string): void;
   onModeRefused?(mode: string, reason: string): void;
@@ -163,7 +99,7 @@ function writeModeOnce(options: {
   }
   options.onModeWriteStart?.();
   const liveVersionBeforeWrite = state.liveModeVersion();
-  return sendModeWrite({
+  return sendAcpModeWrite({
     rpc,
     sessionId,
     selector,
@@ -176,6 +112,7 @@ function writeModeOnce(options: {
       if (result.explicit !== "" || state.liveModeVersion() === liveVersionBeforeWrite) {
         state.observeLiveMode(result.explicit || target);
         options.onModeChanged?.(result.explicit || target);
+        if (restoringOwn && state.liveMode() === ownMode) options.onModeRestored?.();
       }
       finishConfirm();
       return;
@@ -196,18 +133,33 @@ export function createAcpModeController(options: {
   getSessionId(): string | null;
   getSelector(): AcpModeSelector;
   getOwnMode?(): string;
+  childGone?: AbortSignal;
   config: AcpPermissionModeConfig | undefined;
   state: AcpPermissionState;
   extractMode(result: Record<string, unknown>): string;
   reportOwnMode?(live: string): string | null;
   waitInspection?(signal: AbortSignal): Promise<void>;
   onModeWriteStart?(sessionId: string): void;
-  onModeChanged?(sessionId: string, nextMode: string, signal: AbortSignal): void;
+  onModeChanged?(
+    sessionId: string,
+    nextMode: string,
+    signal: AbortSignal,
+    teardown?: boolean,
+  ): void;
   onModeConfirmed?(confirmedMode: string): void;
   onModeRefused?(mode: string, reason: string): void;
 }): AcpModeController {
   let writeChain: Promise<void> = Promise.resolve();
   let stopHearing: (() => void) | null = null;
+  let modeWritten = false;
+  let restoringOnEnd = false;
+  let endValue: OwnAiEnd | null = null;
+  let endFallback: (() => void) | null = null;
+  const noop = () => undefined;
+  const unhear = () => {
+    stopHearing?.();
+    stopHearing = null;
+  };
 
   const apply = (
     mode: string,
@@ -233,9 +185,13 @@ export function createAcpModeController(options: {
         extractMode: options.extractMode,
         ...(options.reportOwnMode && { reportOwnMode: options.reportOwnMode }),
         ...(options.waitInspection && { waitInspection: options.waitInspection }),
-        ...(options.onModeWriteStart && {
-          onModeWriteStart: () => options.onModeWriteStart?.(sessionId),
-        }),
+        onModeWriteStart: () => {
+          modeWritten = true;
+          options.onModeWriteStart?.(sessionId);
+        },
+        onModeRestored: () => {
+          modeWritten = false;
+        },
         onModeChanged: (nextMode) => options.onModeChanged?.(sessionId, nextMode, signal),
         ...(options.onModeConfirmed && { onModeConfirmed: options.onModeConfirmed }),
         ...(options.onModeRefused && { onModeRefused: options.onModeRefused }),
@@ -245,40 +201,105 @@ export function createAcpModeController(options: {
     return task;
   };
 
-  const restoreOwnMode = (ownMode: string, signal: AbortSignal): Promise<boolean> => {
-    const task = writeChain.then(async (): Promise<boolean> => {
-      if (signal.aborted || ownMode === "") return false;
-      if (options.state.liveMode() === ownMode) return true;
-      const rpc = options.getRpc();
-      const sessionId = options.getSessionId();
-      if (!rpc || sessionId === null) return false;
-      const liveVersionBeforeWrite = options.state.liveModeVersion();
-      const result = await sendModeWrite({
-        rpc,
-        sessionId,
-        selector: options.getSelector(),
-        target: ownMode,
-        signal,
-        extractMode: options.extractMode,
-      });
-      if (result.status !== "confirmed") return false;
-      if (result.explicit !== "" || options.state.liveModeVersion() === liveVersionBeforeWrite) {
-        options.state.observeLiveMode(result.explicit || ownMode);
-        options.onModeChanged?.(sessionId, result.explicit || ownMode, signal);
-        return true;
-      }
-      return false;
+  const sendRestore = async (
+    ownMode: string,
+    signal: AbortSignal,
+    teardown: boolean,
+    onDoneReply?: () => OwnAiEnd | undefined,
+  ): Promise<boolean> => {
+    if (signal.aborted || ownMode === "") return false;
+    const rpc = options.getRpc();
+    const sessionId = options.getSessionId();
+    if (!rpc || sessionId === null) return false;
+    const liveVersionBeforeWrite = options.state.liveModeVersion();
+    let updated = false;
+    await sendAcpModeWrite({
+      rpc,
+      sessionId,
+      selector: options.getSelector(),
+      target: ownMode,
+      signal,
+      extractMode: options.extractMode,
+      onReply: (result) => {
+        if (
+          result.status === "confirmed" &&
+          (result.explicit !== "" || options.state.liveModeVersion() === liveVersionBeforeWrite)
+        ) {
+          const next = result.explicit || ownMode;
+          options.state.observeLiveMode(next);
+          options.onModeChanged?.(sessionId, next, signal, teardown);
+          updated = true;
+        }
+        return onDoneReply?.();
+      },
     });
-    writeChain = task.then(
-      () => undefined,
-      () => undefined,
+    return updated;
+  };
+
+  const restoreOwnMode = (ownMode: string, signal: AbortSignal): Promise<boolean> => {
+    const task = writeChain.then(() =>
+      ownMode !== "" && options.state.liveMode() === ownMode
+        ? true
+        : sendRestore(ownMode, signal, false),
     );
+    writeChain = task.then(noop, noop);
     return task;
+  };
+
+  const restoreOnEnd = (end: OwnAiEnd | null, onFallback: () => void): OwnAiEnd | undefined => {
+    if (restoringOnEnd) {
+      if (end === null) {
+        const prev = endFallback;
+        endFallback = () => {
+          prev?.();
+          onFallback();
+        };
+      }
+      return undefined;
+    }
+    const ownMode = options.getOwnMode?.() ?? "";
+    const rpc = options.getRpc();
+    const sessionId = options.getSessionId();
+    const gone = options.childGone;
+    if (
+      !modeWritten ||
+      ownMode === "" ||
+      !rpc ||
+      sessionId === null ||
+      gone?.aborted ||
+      !acpModeWriteRequest(sessionId, options.getSelector(), ownMode)
+    ) {
+      if (end !== null) return end;
+      onFallback();
+      return undefined;
+    }
+    restoringOnEnd = true;
+    modeWritten = false;
+    endValue = end;
+    endFallback = onFallback;
+    unhear();
+    const timeout = AbortSignal.timeout(RESTORE_ON_END_MS);
+    const restoreSignal = gone ? AbortSignal.any([timeout, gone]) : timeout;
+    let deliveredSync = false;
+    const task = writeChain.then(() =>
+      sendRestore(ownMode, restoreSignal, true, () => {
+        if (endValue === null) return undefined;
+        deliveredSync = true;
+        return endValue;
+      }),
+    );
+    writeChain = task.then(noop, noop).finally(() => {
+      if (!deliveredSync) endFallback?.();
+    });
+    return undefined;
   };
 
   return {
     apply,
     restoreOwnMode,
+    restoreOnEnd,
+    pendingEnd: () => endValue,
+    isRestoringOnEnd: () => restoringOnEnd,
     startHearing(modes, signal) {
       if (stopHearing !== null || !modes) return;
       stopHearing = modes.hear((nextMode, restore = false) => {
@@ -286,9 +307,6 @@ export function createAcpModeController(options: {
         void apply(nextMode, ver, signal, restore);
       });
     },
-    stop() {
-      stopHearing?.();
-      stopHearing = null;
-    },
+    stop: unhear,
   };
 }
