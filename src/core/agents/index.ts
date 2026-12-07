@@ -24,6 +24,7 @@ import {
   AGENT_SOCKET_ENV,
   AGENT_TOKEN_ENV,
   clientProofInput,
+  HOSTED_SESSION_ARG,
   keyIdInput,
   serverProofInput,
 } from "../../shared/agentSocket";
@@ -663,9 +664,11 @@ export function createAgents(options: AgentsOptions) {
     return null;
   };
 
-  const launchFor = (token: string): AgentLaunch => ({
+  const launchFor = (token: string, hostedSession = false): AgentLaunch => ({
     command: options.launcher.command,
-    args: [...options.launcher.args],
+    args: hostedSession
+      ? [...options.launcher.args, HOSTED_SESSION_ARG]
+      : [...options.launcher.args],
     env: {
       ...options.launcher.env,
       [AGENT_SOCKET_ENV]: options.socketPath,
@@ -923,7 +926,7 @@ export function createAgents(options: AgentsOptions) {
       markToolsListed,
     });
     return {
-      launch: launchFor(token),
+      launch: launchFor(token, true),
       waitForToolsListed,
       end: async () => {
         grants.delete(key);
@@ -991,7 +994,7 @@ export function createAgents(options: AgentsOptions) {
     });
     return {
       id,
-      launch: launchFor(token),
+      launch: launchFor(token, true),
       waitForToolsListed,
       beginTurn(front: ConversationRun["front"], hears: ConversationHears = {}) {
         if (closedLease) {

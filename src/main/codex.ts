@@ -18,6 +18,7 @@ import { join } from "node:path";
 import type { OwnAiFailure, OwnAiProgress, OwnAiStatus } from "../core/adapters";
 import { traceError } from "../core/agents/requestTrace";
 import type { AgentLaunch } from "../core/api";
+import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import {
   findOnPath,
   MAX_LINE_BYTES,
@@ -883,8 +884,8 @@ async function execute(
   providerLaunch: ProviderLaunch,
 ): Promise<CodexEnd> {
   const childEnv = providerLaunch.useTempCodexHome
-    ? { ...run.server.env, CODEX_HOME: folder.codexHome }
-    : { ...run.server.env };
+    ? { ...run.server.env, [HOSTED_RUN_ENV]: "1", CODEX_HOME: folder.codexHome }
+    : { ...run.server.env, [HOSTED_RUN_ENV]: "1" };
   const child = await processes
     .spawn(
       run.path,

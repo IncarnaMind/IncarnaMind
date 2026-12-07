@@ -103,6 +103,7 @@ import {
 } from "./opencodeAcp";
 import { extractOwnAiLimit, mergeOwnAiLimit } from "./ownAiLimit";
 import { modelsIn } from "./ownAiModels";
+import { executeSimpleAcpCheck, executeSimpleAcpOwn } from "./ownAiSimpleAcp";
 import { waitOf, workingTime } from "./ownAiWorkingTime";
 import {
   codexHomeOf,
@@ -1153,8 +1154,26 @@ export function createOwnAi({
     }
   };
 
-  async function runSimpleAcpOwn(
-    agent: "Qwen Code" | "Kimi Code",
+  const simpleAcpRuntime = () => ({
+    runMs,
+    maxRunBytes,
+    stallMs,
+    settleMs,
+    ...(acpToolsReadyMs !== undefined && { acpToolsReadyMs }),
+    ...(acpToolsSettleMs !== undefined && { acpToolsSettleMs }),
+    ...(acpStepMs !== undefined && { acpStepMs }),
+    ...(acpScratchRoot !== undefined && { acpScratchRoot }),
+    ...(noted !== undefined && { noted }),
+    ...(keptIn !== undefined && { keptIn }),
+    folderReady,
+    readSessions: (records: string, what: string, key: string) =>
+      recordFiles(records, key).then((files) => idsIn(files, what)),
+    keepSession: keepAcpSession,
+    keepOpenCodeSession,
+  });
+
+  const runSimpleAcpOwn = (
+    agent: string,
     records: string,
     what: string,
     runnerFn: typeof runQwenConversation,
@@ -1163,124 +1182,29 @@ export function createOwnAi({
     version: string,
     conversation: NonNullable<Parameters<OwnAiRunner["run"]>[0]["conversation"]>,
     own: NonNullable<Parameters<OwnAiRunner["run"]>[0]["own"]>,
-  ): ReturnType<OwnAiRunner["run"]> {
-    const ready = await folderReady(conversation.key);
-    if (ready.kind === "failed") return ready;
-    const cwd = ready.folder;
-    let session: string | null = null;
-    try {
-      session = conversation.resume
-        ? ((await idsIn(await recordFiles(records, conversation.key), what)).at(-1) ?? null)
-        : null;
-    } catch (error) {
-      console.warn(`A request of a Note's conversation on ${agent} couldn't continue:`, error);
-      return { kind: "failed", reason: "other" };
-    }
-    if (conversation.resume && session === null) {
-      return { kind: "failed", reason: "lost-conversation" };
-    }
-    let waiting = 0;
-    const worked = workingTime(runMs, () => waiting > 0);
-    const signal = AbortSignal.any([request.signal, worked.signal]);
-    const asking: typeof own = {
-      ...own,
-      ask: (question, until) => {
-        waiting++;
-        return own.ask(question, until).finally(() => {
-          waiting--;
-        });
-      },
-    };
-    try {
-      const acpArgs = {
-        path,
-        version,
-        cwd,
-        server: request.server,
-        ...(request.waitForToolsListed && { waitForToolsListed: request.waitForToolsListed }),
-        ...(acpToolsReadyMs !== undefined && { toolsReadyMs: acpToolsReadyMs }),
-        ...(acpToolsSettleMs !== undefined && { toolsSettleMs: acpToolsSettleMs }),
-        ...(acpScratchRoot !== undefined && { scratchRoot: acpScratchRoot }),
-        instructions: request.instructions,
-        prompt: request.prompt,
-        ...(request.deliverPrompt && { deliverPrompt: request.deliverPrompt }),
-        session,
-        kept: (id: string) => keepAcpSession(records, what, conversation.key, id),
-        own: asking,
-        ...(request.model && { model: request.model }),
-        ...(request.listModels && { listModels: true }),
-        ...(request.progress && { progress: request.progress }),
-        ...(request.started && { started: request.started }),
-        signal,
-        stopSignal: request.signal,
-        maxBytes: maxRunBytes,
-        stallMs,
-        ...(acpStepMs !== undefined && { stepMs: acpStepMs }),
-        settleMs,
-        ...(noted && { processes: noted }),
-      };
-      return await runnerFn(acpArgs);
-    } catch (error) {
-      if (request.signal.aborted) throw error;
-      if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
-      if (signal.aborted) return { kind: "failed", reason: "timeout" };
-      if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
-      request.trace?.current()?.record("error", traceError(error));
-      console.warn(
-        `A request of a Note's conversation on ${agent} failed:`,
-        error instanceof Error ? error.name : "unknown",
-      );
-      return { kind: "failed", reason: "other" };
-    } finally {
-      worked.end();
-    }
-  }
+    sessionScope?: string,
+  ): ReturnType<OwnAiRunner["run"]> =>
+    executeSimpleAcpOwn(
+      simpleAcpRuntime(),
+      agent,
+      records,
+      what,
+      runnerFn,
+      request,
+      path,
+      version,
+      conversation,
+      own,
+      sessionScope,
+    );
 
-  async function runSimpleAcpCheck(
+  const runSimpleAcpCheck = (
     agent: "Qwen Code" | "OpenCode",
     runnerFn: typeof runQwenSealedCheck | typeof runOpenCodeSealedCheck,
     request: Parameters<OwnAiRunner["run"]>[0],
     path: string,
-  ): ReturnType<OwnAiRunner["run"]> {
-    if (request.tools === "all") return { kind: "failed", reason: "unsupported" };
-    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(runMs)]);
-    try {
-      return await runnerFn({
-        path,
-        server: request.server,
-        tools: request.tools,
-        instructions: request.instructions,
-        prompt: request.prompt,
-        ...(request.trace && { trace: request.trace }),
-        ...(acpScratchRoot !== undefined && { scratchRoot: acpScratchRoot }),
-        ...(request.waitForToolsListed && { waitForToolsListed: request.waitForToolsListed }),
-        ...(acpToolsReadyMs !== undefined && { toolsReadyMs: acpToolsReadyMs }),
-        ...(acpToolsSettleMs !== undefined && { toolsSettleMs: acpToolsSettleMs }),
-        ...(request.progress && { progress: request.progress }),
-        ...(request.started && { started: request.started }),
-        signal,
-        maxBytes: maxRunBytes,
-        stallMs,
-        ...(acpStepMs !== undefined && { stepMs: acpStepMs }),
-        ...(noted && { processes: noted }),
-        ...(agent === "OpenCode" &&
-          keptIn !== undefined && {
-            onUndeletedSession: (id: string) => keepOpenCodeSession(randomUUID(), id),
-          }),
-      });
-    } catch (error) {
-      if (request.signal.aborted) throw error;
-      if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
-      if (signal.aborted) return { kind: "failed", reason: "timeout" };
-      if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
-      request.trace?.current()?.record("error", traceError(error));
-      console.warn(
-        `A check run on ${agent} failed:`,
-        error instanceof Error ? error.name : "unknown",
-      );
-      return { kind: "failed", reason: "other" };
-    }
-  }
+  ): ReturnType<OwnAiRunner["run"]> =>
+    executeSimpleAcpCheck(simpleAcpRuntime(), agent, runnerFn, request, path);
 
   async function runOnQwen(
     request: Parameters<OwnAiRunner["run"]>[0],
@@ -1313,24 +1237,35 @@ export function createOwnAi({
     return runSimpleAcpCheck("Qwen Code", runQwenSealedCheck, request, path);
   }
 
-  async function runOnKimi(
+  async function runNoteOnlyAcp(
+    client: OwnAiClient,
+    agent: string,
+    records: string,
+    findPath: () => Promise<string | null>,
+    checkVersion: (
+      path: string,
+      signal: AbortSignal,
+    ) => Promise<{ kind: string; version?: string }>,
+    runnerFn: typeof runKimiConversation,
     request: Parameters<OwnAiRunner["run"]>[0],
   ): ReturnType<OwnAiRunner["run"]> {
     if (!request.conversation || !request.own) return { kind: "failed", reason: "unsupported" };
-    const path = await kimi();
+    const path = await findPath();
     if (path === null) return { kind: "failed", reason: "missing" };
-    let version = preflight.versionOf("kimi-code") ?? "";
+    let version = preflight.versionOf(client) ?? "";
     if (version === "") {
-      const checked = await kimiVersion(path, request.signal);
-      if (checked.kind !== "ok") return { kind: "failed", reason: "unsupported" };
+      const checked = await checkVersion(path, request.signal);
+      if (checked.kind !== "ok" || !checked.version) {
+        return { kind: "failed", reason: "unsupported" };
+      }
       version = checked.version;
-      preflight.rememberVersion("kimi-code", version);
+      preflight.rememberVersion(client, version);
     }
     return runSimpleAcpOwn(
-      "Kimi Code",
-      KIMI_SESSIONS,
-      "sessions in Kimi Code",
-      runKimiConversation,
+      agent,
+      records,
+      `sessions in ${agent}`,
+      runnerFn,
       request,
       path,
       version,
@@ -1851,7 +1786,17 @@ export function createOwnAi({
       if (request.client === "codex") return runOnCodex(request);
       if (request.client === "opencode") return runOnOpenCode(request);
       if (request.client === "qwen-code") return runOnQwen(request);
-      if (request.client === "kimi-code") return runOnKimi(request);
+      if (request.client === "kimi-code") {
+        return runNoteOnlyAcp(
+          "kimi-code",
+          "Kimi Code",
+          KIMI_SESSIONS,
+          kimi,
+          kimiVersion,
+          runKimiConversation,
+          request,
+        );
+      }
       if (request.client !== "claude-code") {
         const unhandled: never = request.client;
         return unhandled;

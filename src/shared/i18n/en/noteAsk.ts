@@ -171,6 +171,8 @@ export const messages = {
   "noteAsk.problem.service": "{agent} stopped before it finished.",
   "noteAsk.problem.signed-out": "{agent} isn’t signed in on this computer.",
   "noteAsk.problem.stalled": "{agent} didn’t answer for three minutes, so it stopped.",
+  "noteAsk.problem.standing-server":
+    "{agent} has a standing IncarnaMind entry in its settings. Remove it there, then try again.",
   "noteAsk.problem.taken-back":
     "{agent} stopped: running it in the background was turned off in Settings › Privacy.",
   "noteAsk.problem.timeout": "{agent} took longer than 15 minutes, so it stopped.",

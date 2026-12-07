@@ -14,6 +14,7 @@ export const PROBLEM_OF: Record<OwnAiFailure, OwnAiCheckProblem> = {
   "check-unsupported": "check-unsupported",
   "managed-settings": "managed-settings",
   "unsafe-settings": "failed",
+  "standing-server": "failed",
   outside: "outside",
   unreadable: "unreadable",
   service: "service",
