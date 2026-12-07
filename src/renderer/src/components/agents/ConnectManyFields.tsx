@@ -202,6 +202,7 @@ export function ConnectManyFields({
   const opencode = selectedClients.find((client) => client.id === "opencode");
   const qwenCode = selectedClients.find((client) => client.id === "qwen-code");
   const kimiCode = selectedClients.find((client) => client.id === "kimi-code");
+  const antigravity = selectedClients.find((client) => client.id === "antigravity");
 
   return (
     <>
@@ -282,6 +283,11 @@ export function ConnectManyFields({
       {kimiCode && (
         <p data-testid="connect-many-background-kimi" className={dialogTextClass}>
           {t("agents.connect.background.kimi")}
+        </p>
+      )}
+      {antigravity && (
+        <p data-testid="connect-many-background-antigravity" className={dialogTextClass}>
+          {t("agents.connect.background.antigravity")}
         </p>
       )}
       <p className={dialogTextClass}>{t("agents.connectAll.eachOwn")}</p>

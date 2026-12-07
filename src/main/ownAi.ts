@@ -47,6 +47,8 @@ import {
   StalledError,
   short,
 } from "./agentCommand";
+import { antigravityStatus, antigravityVersion, findAntigravity } from "./antigravity";
+import { runAntigravityConversation } from "./antigravityAcp";
 import { createClaudeStreamedThinking } from "./claude-streamed-thinking";
 import { resolveCommandInFolders, resolveCommandOnPath } from "./claudeBinary";
 import {
@@ -70,6 +72,7 @@ import { runCodexConversation } from "./codexConversation";
 import { createCodexSharedServerPool } from "./codexSharedServerPool";
 import { deleteCodexThreads } from "./codexThreads";
 import {
+  ANTIGRAVITY_SESSIONS,
   CODEX_THREADS,
   CONVERSATION_KEY,
   createMover,
@@ -375,6 +378,7 @@ export function createOwnAi({
   opencodeCommand = "opencode",
   qwenCommand = "qwen",
   kimiCommand = "kimi",
+  antigravityCommand = "agy",
   conversations,
   formerConversations,
   runMs = RUN_MS,
@@ -398,6 +402,7 @@ export function createOwnAi({
   opencodeCommand?: string | null;
   qwenCommand?: string | null;
   kimiCommand?: string | null;
+  antigravityCommand?: string | null;
   conversations?: string;
   formerConversations?: string;
   /** How long each request may take before it is stopped. */
@@ -490,7 +495,13 @@ export function createOwnAi({
     });
     return move;
   };
-  const RECORD_STORES = [CODEX_THREADS, OPENCODE_SESSIONS, QWEN_SESSIONS, KIMI_SESSIONS] as const;
+  const RECORD_STORES = [
+    CODEX_THREADS,
+    OPENCODE_SESSIONS,
+    QWEN_SESSIONS,
+    KIMI_SESSIONS,
+    ANTIGRAVITY_SESSIONS,
+  ] as const;
   /** IncarnaMind's records the data folder kept, moved out first: each request needs its own. */
   const recordsMoved = (async () => {
     for (const records of [RUNNING, ...RECORD_STORES]) await within(moveMs, moveOf(records));
@@ -1316,6 +1327,7 @@ export function createOwnAi({
     opencode: ["OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT"],
     "qwen-code": ["QWEN_HOME", "QWEN_CONFIG_DIR"],
     "kimi-code": ["KIMI_CODE_HOME"],
+    antigravity: [],
   };
   /** Custom-provider env key names Codex readiness depended on; tracked by presence only (never values). */
   const codexWatchedEnvKeys = new Set<string>();
@@ -1389,6 +1401,11 @@ export function createOwnAi({
         return kimiCommand === null
           ? null
           : ((await findKimi(kimiCommand)) ?? (await fallbackResolve(kimiCommand)));
+      case "antigravity":
+        return antigravityCommand === null
+          ? null
+          : ((await findAntigravity(antigravityCommand)) ??
+              (await fallbackResolve(antigravityCommand)));
     }
   };
   const opencodeModeCache = new Map<string, typeof OPENCODE_UNASKED_MODE | null>();
@@ -1492,6 +1509,7 @@ export function createOwnAi({
   const opencode = () => resolveClientPath("opencode");
   const qwen = () => resolveClientPath("qwen-code");
   const kimi = () => resolveClientPath("kimi-code");
+  const antigravity = () => resolveClientPath("antigravity");
   if (keptIn && codexCommand !== null) void recordsMoved.then(() => sweepThreads());
   if (keptIn && opencodeCommand !== null) void recordsMoved.then(() => sweepOpenCodeSessions());
 
@@ -1572,6 +1590,7 @@ export function createOwnAi({
       };
       await purgeLocalRecords(QWEN_SESSIONS, "Qwen Code");
       await purgeLocalRecords(KIMI_SESSIONS, "Kimi Code");
+      await purgeLocalRecords(ANTIGRAVITY_SESSIONS, "Antigravity");
       const opencodeSessions = await opencodeSessionsOf(key).catch((error: unknown) => {
         console.warn("Could not read a conversation's OpenCode sessions to delete them:", error);
         return null;
@@ -1740,6 +1759,11 @@ export function createOwnAi({
           if (path === null) return { status: { kind: "missing" } };
           return kimiStatus(path, undefined, noted, acpScratchRoot);
         }
+        if (client === "antigravity") {
+          const path = resolvedPath ?? (await antigravity());
+          if (path === null) return { status: { kind: "missing" } };
+          return antigravityStatus(path, undefined, noted, acpScratchRoot);
+        }
         if (client !== "claude-code") {
           const unhandled: never = client;
           return { status: unhandled };
@@ -1794,6 +1818,17 @@ export function createOwnAi({
           kimi,
           kimiVersion,
           runKimiConversation,
+          request,
+        );
+      }
+      if (request.client === "antigravity") {
+        return runNoteOnlyAcp(
+          "antigravity",
+          "Antigravity",
+          ANTIGRAVITY_SESSIONS,
+          antigravity,
+          antigravityVersion,
+          runAntigravityConversation,
           request,
         );
       }
