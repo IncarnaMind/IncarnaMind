@@ -1604,4 +1604,38 @@ describe("Goose CLI over ACP v1 (#4049)", () => {
     );
     expect(reportableAcpOwnMode("chat", GOOSE_ACP_PROGRAM.permissionModes)).toBe("plan");
   });
+
+  it("resolves waitForToolsListed immediately when discovery or listing already occurred, and pins GOOSE_PATH_ROOT in probeGooseAcp", async () => {
+    const { createGrantReadiness } = await import("../../src/core/agents/agentTransport");
+    const gooseReady = createGrantReadiness(true);
+    gooseReady.observe("discovered");
+    await expect(gooseReady.waitForToolsListed(AbortSignal.timeout(200))).resolves.toBeUndefined();
+
+    const strictReady = createGrantReadiness(false);
+    strictReady.observe("discovered");
+    await expect(strictReady.waitForToolsListed(AbortSignal.timeout(50))).rejects.toThrow();
+    strictReady.observe("listed");
+    await expect(strictReady.waitForToolsListed(AbortSignal.timeout(200))).resolves.toBeUndefined();
+
+    const dir = await makeTempDir();
+    const envDump = join(dir, "probe-env.json");
+    const probeBin = await writeFakeGoose(
+      dir,
+      `import { writeFileSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      writeFileSync(${JSON.stringify(envDump)}, JSON.stringify({ GOOSE_PATH_ROOT: process.env.GOOSE_PATH_ROOT, HOME: process.env.HOME }));
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } }) + "\\n");
+        }
+      });`,
+    );
+    expect(await probeGooseAcp(probeBin, AbortSignal.timeout(5_000), undefined, dir)).toBe(true);
+    const dumped = JSON.parse(await readFile(envDump, "utf8")) as {
+      GOOSE_PATH_ROOT: string;
+      HOME: string;
+    };
+    expect(dumped.GOOSE_PATH_ROOT).toBe(dumped.HOME);
+  });
 });

@@ -3736,14 +3736,18 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return;
       }
       if (step.kind === "answered") {
-        if (shouldRecheckOwnAiPreflight(step.end)) invalidatePreflight(client);
+        const answered =
+          step.end.kind === "finished" && grant.discoverOnlyUnlisted?.() === true
+            ? ({ kind: "failed", reason: "tools-unavailable" } as const)
+            : step.end;
+        if (shouldRecheckOwnAiPreflight(answered)) invalidatePreflight(client);
         if (current)
           close(
             current,
-            answeredOf(current, step.end),
-            step.end.kind === "finished" ? step.end.reply.trim() : "",
-            step.end.kind === "finished" && step.end.endedAtAsk === true,
-            step.end.kind === "finished" ? step.end.newest : undefined,
+            answeredOf(current, answered),
+            answered.kind === "finished" ? answered.reply.trim() : "",
+            answered.kind === "finished" && answered.endedAtAsk === true,
+            answered.kind === "finished" ? answered.newest : undefined,
           );
         return;
       }

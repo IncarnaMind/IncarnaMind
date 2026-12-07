@@ -85,6 +85,7 @@ export async function probeGooseAcp(
       cwd: probeHome,
       env: {
         ...isolatedHomeEnv(probeHome, probeTmp),
+        GOOSE_PATH_ROOT: probeHome,
         GOOSE_MODE: "approve",
         GOOSE_DISABLE_KEYRING: "1",
       },

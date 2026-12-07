@@ -51,6 +51,7 @@ export function createGrantReadiness(acceptsDiscover: boolean): GrantReadiness {
     },
     waitForToolsListed(signal) {
       if (signal.aborted) return Promise.reject(signal.reason);
+      if (toolsListed || (acceptsDiscover && discovered)) return Promise.resolve();
       return new Promise<void>((resolve, reject) => {
         const onAbort = () => {
           listedWaiters.delete(onListed);
