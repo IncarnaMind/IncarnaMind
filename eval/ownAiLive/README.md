@@ -6,7 +6,7 @@ One runnable script per program to compare Note conversations inside IncarnaMind
 2. **Three-point summary written into the Note**
 3. **Check of that Note**
 
-Every script answers ask cards with **Allow once**, records every ask's **raw ACP wire frame** (`session/request_permission` and its response) to `raw-asks.jsonl`, and prints one summary table (plus writes `report.md` and `report.json`).
+Every script answers ask cards with **Allow once** (or cancels the ask if a program offers no `allow_once` option, so it never selects `allow_always`), records every ask's **raw ACP wire frame** (`session/request_permission` and its response) to `raw-asks.jsonl`, and prints one summary table (plus writes `report.md` and `report.json`).
 
 ## Privacy & isolation
 
@@ -16,7 +16,7 @@ Every script answers ask cards with **Allow once**, records every ask's **raw AC
 
 ## One-command usage
 
-Start with Antigravity and Goose, then the other four:
+Run these commands from the repository root. Once the program pull requests (#4203–#4207) are merged, all six scripts run end-to-end from `main` in both live and `--dry-run` modes (before a program's PR merges, run that script on its branch or pass `--app` pointing at a build that includes it). Start with Antigravity and Goose, then the other four:
 
 ```sh
 # Antigravity CLI (agy acp)

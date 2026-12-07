@@ -8,8 +8,8 @@
  * reads that folder, relays stdin/stdout/stderr untouched, and records every raw ACP ask frame
  * (`session/request_permission`) plus JSON-RPC request/tool counters to JSONL files.
  */
-import { spawn } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
+import crossSpawn from "cross-spawn";
 
 function parseConfigAndArgs(argv) {
   let configPath = process.env.INCARNAMIND_LIVE_TAP_CONFIG ?? "";
@@ -67,10 +67,11 @@ if (config.programHome) {
 delete childEnv.INCARNAMIND_LIVE_TAP_CONFIG;
 delete childEnv.INCARNAMIND_LIVE_TAP_MODE;
 
-const child = spawn(config.command, targetArgs, {
+const child = crossSpawn(config.command, targetArgs, {
   env: childEnv,
   stdio: ["pipe", "pipe", "pipe"],
 });
+child.stdin?.on("error", () => {});
 
 const pendingAskIds = new Set();
 

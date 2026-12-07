@@ -1,6 +1,8 @@
-import { spawn } from "node:child_process";
+import crossSpawn from "cross-spawn";
 import { LIVE_CASES, type LiveShapeCase, type PromptLang } from "./fixtures";
 import type { AskRecord, RunRow } from "./table";
+
+const CANCEL_GRACE_MS = 5_000;
 
 interface StandaloneOptions {
   /** Executable wire-tap shim command for the program. */
@@ -22,7 +24,7 @@ interface AcpJsonRpcMessage {
   error?: { code?: number; message?: string };
 }
 
-function pickAllowOnceOption(options: unknown): { optionId: string; label: string } {
+function pickAllowOnceOption(options: unknown): { optionId: string; label: string } | null {
   if (Array.isArray(options)) {
     for (const item of options) {
       if (item && typeof item === "object") {
@@ -32,19 +34,8 @@ function pickAllowOnceOption(options: unknown): { optionId: string; label: strin
         }
       }
     }
-    for (const item of options) {
-      if (item && typeof item === "object") {
-        const record = item as Record<string, unknown>;
-        if (typeof record.optionId === "string") {
-          return {
-            optionId: record.optionId,
-            label: typeof record.kind === "string" ? record.kind : record.optionId,
-          };
-        }
-      }
-    }
   }
-  return { optionId: "allow-once", label: "allow_once" };
+  return null;
 }
 
 function asObject(value: unknown): Record<string, unknown> | null {
@@ -53,9 +44,32 @@ function asObject(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+async function waitWithTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+): Promise<
+  { status: "resolved"; value: T } | { status: "rejected"; error: unknown } | { status: "timeout" }
+> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise.then(
+        (value) => ({ status: "resolved" as const, value }),
+        (error: unknown) => ({ status: "rejected" as const, error }),
+      ),
+      new Promise<{ status: "timeout" }>((resolve) => {
+        timer = setTimeout(() => resolve({ status: "timeout" }), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 class StandaloneAcpClient {
   private readonly child;
   private nextId = 1;
+  private closedReason: string | null = null;
   private readonly pending = new Map<
     string,
     {
@@ -73,10 +87,16 @@ class StandaloneAcpClient {
   } | null = null;
 
   constructor(command: string, args: readonly string[], cwd: string) {
-    this.child = spawn(command, [...args], {
+    this.child = crossSpawn(command, [...args], {
       cwd,
       env: { ...process.env, INCARNAMIND_LIVE_TAP_MODE: "standalone" },
       stdio: ["pipe", "pipe", "pipe"],
+    });
+    this.child.on("error", (error) => {
+      this.failAll(`Standalone ACP spawn failed: ${error.message}`);
+    });
+    this.child.stdin.on("error", (error) => {
+      this.failAll(`Standalone ACP stdin error: ${error.message}`);
     });
     let buffer = "";
     this.child.stdout.on("data", (chunk: Buffer) => {
@@ -95,15 +115,25 @@ class StandaloneAcpClient {
     this.child.on("close", (code, signal) => {
       const detail = this.stderrChunks.join("").trim().slice(0, 300);
       const reason = `Standalone ACP exited (code=${code ?? "null"}, signal=${signal ?? "none"})${detail ? `: ${detail}` : ""}`;
-      for (const entry of this.pending.values()) entry.reject(new Error(reason));
-      this.pending.clear();
+      this.failAll(reason);
     });
   }
 
-  private write(msg: unknown): void {
-    if (!this.child.stdin.destroyed) {
-      this.child.stdin.write(`${JSON.stringify(msg)}\n`);
+  private failAll(reason: string): void {
+    this.closedReason ??= reason;
+    for (const entry of this.pending.values()) entry.reject(new Error(this.closedReason));
+    this.pending.clear();
+  }
+
+  private write(msg: unknown): boolean {
+    if (this.closedReason || this.child.stdin.destroyed || this.child.stdin.writableEnded) {
+      this.failAll(this.closedReason ?? "Standalone ACP stdin is closed");
+      return false;
     }
+    this.child.stdin.write(`${JSON.stringify(msg)}\n`, (error) => {
+      if (error) this.failAll(`Standalone ACP stdin write failed: ${error.message}`);
+    });
+    return true;
   }
 
   private onLine(line: string): void {
@@ -119,12 +149,21 @@ class StandaloneAcpClient {
       const toolCall = asObject(params?.toolCall);
       const title = typeof toolCall?.title === "string" ? toolCall.title : "permission";
       const chosen = pickAllowOnceOption(params?.options);
-      this.activeTurn?.asks.push({ title, answer: chosen.label });
-      this.write({
-        jsonrpc: "2.0",
-        id: parsed.id,
-        result: { outcome: { outcome: "selected", optionId: chosen.optionId } },
-      });
+      if (chosen) {
+        this.activeTurn?.asks.push({ title, answer: chosen.label });
+        this.write({
+          jsonrpc: "2.0",
+          id: parsed.id,
+          result: { outcome: { outcome: "selected", optionId: chosen.optionId } },
+        });
+      } else {
+        this.activeTurn?.asks.push({ title, answer: "cancelled" });
+        this.write({
+          jsonrpc: "2.0",
+          id: parsed.id,
+          result: { outcome: { outcome: "cancelled" } },
+        });
+      }
       return;
     }
 
@@ -161,35 +200,40 @@ class StandaloneAcpClient {
     }
   }
 
-  request(
+  private sendRequest(
+    method: string,
+    params: Record<string, unknown>,
+  ): { key: string; promise: Promise<Record<string, unknown>> } {
+    const id = this.nextId++;
+    const key = String(id);
+    if (this.closedReason) {
+      return { key, promise: Promise.reject(new Error(this.closedReason)) };
+    }
+    const promise = new Promise<Record<string, unknown>>((resolve, reject) => {
+      this.pending.set(key, { resolve, reject });
+      this.write({ jsonrpc: "2.0", id, method, params });
+    });
+    return { key, promise };
+  }
+
+  async request(
     method: string,
     params: Record<string, unknown>,
     timeoutMs: number,
   ): Promise<Record<string, unknown>> {
-    const id = this.nextId++;
-    const key = String(id);
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(key);
-        reject(
-          new Error(`Timed out after ${(timeoutMs / 1000).toFixed(0)} s waiting for ${method}`),
-        );
-      }, timeoutMs);
-      this.pending.set(key, {
-        resolve: (value) => {
-          clearTimeout(timer);
-          resolve(value);
-        },
-        reject: (error) => {
-          clearTimeout(timer);
-          reject(error);
-        },
-      });
-      this.write({ jsonrpc: "2.0", id, method, params });
-    });
+    const { key, promise } = this.sendRequest(method, params);
+    const outcome = await waitWithTimeout(promise, timeoutMs);
+    if (outcome.status === "resolved") return outcome.value;
+    if (outcome.status === "rejected") throw outcome.error;
+    this.pending.delete(key);
+    throw new Error(`Timed out after ${(timeoutMs / 1000).toFixed(0)} s waiting for ${method}`);
   }
 
-  async runPrompt(sessionId: string, testCase: LiveShapeCase, timeoutMs: number): Promise<RunRow> {
+  async runPrompt(
+    sessionId: string,
+    testCase: LiveShapeCase,
+    timeoutMs: number,
+  ): Promise<{ row: RunRow; settled: boolean }> {
     const startedAt = Date.now();
     this.activeTurn = {
       startedAt,
@@ -199,34 +243,48 @@ class StandaloneAcpClient {
       asks: [],
     };
     const errors: string[] = [];
-    try {
-      await this.request(
-        "session/prompt",
-        {
-          sessionId,
-          prompt: [{ type: "text", text: testCase.standalonePrompt }],
-        },
-        timeoutMs,
-      );
-    } catch (error) {
-      errors.push(error instanceof Error ? error.message : String(error));
-    }
+    let settled = true;
+    const { key, promise } = this.sendRequest("session/prompt", {
+      sessionId,
+      prompt: [{ type: "text", text: testCase.standalonePrompt }],
+    });
+    const outcome = await waitWithTimeout(promise, timeoutMs);
     const turn = this.activeTurn;
     this.activeTurn = null;
     const totalSec = (Date.now() - startedAt) / 1000;
+
+    if (outcome.status === "rejected") {
+      errors.push(outcome.error instanceof Error ? outcome.error.message : String(outcome.error));
+    } else if (outcome.status === "timeout") {
+      errors.push(`Timed out after ${(timeoutMs / 1000).toFixed(0)} s waiting for session/prompt`);
+      if (this.write({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId } })) {
+        const cancelled = await waitWithTimeout(promise, CANCEL_GRACE_MS);
+        if (cancelled.status === "timeout") {
+          this.pending.delete(key);
+          settled = false;
+        }
+      } else {
+        this.pending.delete(key);
+        settled = false;
+      }
+    }
+
     return {
-      mode: "standalone",
-      lang: testCase.lang,
-      shape: testCase.shape,
-      label: testCase.label,
-      firstWordsSec: turn.firstWordsSec,
-      totalSec,
-      requests: turn.toolCalls > 0 ? `1 prompt / ${turn.toolCalls} tools` : "1 prompt",
-      noteSummary: "—",
-      checkCounts: null,
-      asks: turn.asks,
-      errors,
-      replyPreview: turn.reply.trim().slice(0, 200),
+      settled,
+      row: {
+        mode: "standalone",
+        lang: testCase.lang,
+        shape: testCase.shape,
+        label: testCase.label,
+        firstWordsSec: turn.firstWordsSec,
+        totalSec,
+        requests: turn.toolCalls > 0 ? `1 prompt / ${turn.toolCalls} tools` : "1 prompt",
+        noteSummary: "—",
+        checkCounts: null,
+        asks: turn.asks,
+        errors,
+        replyPreview: turn.reply.trim().slice(0, 200),
+      },
     };
   }
 
@@ -261,7 +319,13 @@ export async function runStandaloneSequence(options: StandaloneOptions): Promise
       if (!sessionId) throw new Error("session/new returned no sessionId");
 
       for (const testCase of cases) {
-        rows.push(await client.runPrompt(sessionId, testCase, options.timeoutMs));
+        const { row, settled } = await client.runPrompt(sessionId, testCase, options.timeoutMs);
+        rows.push(row);
+        if (!settled) {
+          throw new Error(
+            `Timed-out prompt did not settle within ${(CANCEL_GRACE_MS / 1000).toFixed(0)} s after session/cancel`,
+          );
+        }
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

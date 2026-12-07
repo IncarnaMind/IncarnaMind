@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { mkdir, readdir, stat } from "node:fs/promises";
-import { delimiter, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { _electron as electron } from "@playwright/test";
 import type {
   AgentClientId,
@@ -43,9 +43,17 @@ async function resolveAppTarget(appPath: string): Promise<ResolvedLaunch> {
       if (!preferred) throw new Error(`No executable found inside ${macosDir}`);
       return { executablePath: join(macosDir, preferred), entryArgs: [] };
     }
-    // Built Electron directory (e.g. repo root or `out/` with `out/main/index.js`)
-    if (existsSync(join(full, "out/main/index.js")) || existsSync(join(full, "main/index.js"))) {
+    // Built Electron directory: repo root (`out/main/index.js`) or `out/` directly.
+    if (existsSync(join(full, "out/main/index.js"))) {
       return { entryArgs: [full] };
+    }
+    const outMain = join(full, "main/index.js");
+    if (existsSync(outMain)) {
+      const parent = dirname(full);
+      if (basename(full) === "out" && existsSync(join(parent, "package.json"))) {
+        return { entryArgs: [parent] };
+      }
+      return { entryArgs: [outMain] };
     }
     throw new Error(`Unsupported app directory: ${full}`);
   }
@@ -79,30 +87,36 @@ export async function openAppHost(options: AppHostOptions): Promise<LiveCoreHost
     env,
   });
 
-  const page = await app.firstWindow();
-  await page.waitForFunction(
-    () => Boolean((globalThis as unknown as { incarnamind?: unknown }).incarnamind),
-    { timeout: 60_000 },
-  );
-  await page.evaluate(async () => {
-    const bridge = (globalThis as unknown as { incarnamind: { getSettings(): Promise<unknown> } })
-      .incarnamind;
-    await bridge.getSettings();
-  });
-
   const listeners = new Set<(event: NoteTurnEvent) => void>();
-  await page.exposeFunction("__incarnamindLiveNoteTurn", (event: NoteTurnEvent) => {
-    for (const listener of listeners) listener(event);
-  });
-  await page.evaluate(() => {
-    const win = globalThis as unknown as {
-      incarnamind: { on(name: string, fn: (payload: unknown) => void): () => void };
-      __incarnamindLiveNoteTurn: (payload: unknown) => void;
-    };
-    win.incarnamind.on("agents.noteTurn", (payload) => {
-      win.__incarnamindLiveNoteTurn(payload);
+  let page: Awaited<ReturnType<typeof app.firstWindow>>;
+  try {
+    page = await app.firstWindow();
+    await page.waitForFunction(
+      () => Boolean((globalThis as unknown as { incarnamind?: unknown }).incarnamind),
+      { timeout: 60_000 },
+    );
+    await page.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: { getSettings(): Promise<unknown> } })
+        .incarnamind;
+      await bridge.getSettings();
     });
-  });
+
+    await page.exposeFunction("__incarnamindLiveNoteTurn", (event: NoteTurnEvent) => {
+      for (const listener of listeners) listener(event);
+    });
+    await page.evaluate(() => {
+      const win = globalThis as unknown as {
+        incarnamind: { on(name: string, fn: (payload: unknown) => void): () => void };
+        __incarnamindLiveNoteTurn: (payload: unknown) => void;
+      };
+      win.incarnamind.on("agents.noteTurn", (payload) => {
+        win.__incarnamindLiveNoteTurn(payload);
+      });
+    });
+  } catch (error) {
+    await app.close().catch(() => undefined);
+    throw error;
+  }
 
   async function callBridge<T>(method: string, args: unknown[] = []): Promise<T> {
     return page.evaluate(
