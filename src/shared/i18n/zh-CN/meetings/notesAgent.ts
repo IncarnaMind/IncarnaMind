@@ -2,7 +2,7 @@ import type { messages as english } from "../../en/meetings/notesAgent";
 
 export const messages = {
   "meetings.notesAgent.default": "优先使用 IncarnaMind 配置的模型",
-  "meetings.notesAgent.detail": "选择自己的 AI 后，会后点开整理请求，在那个应用里发送。",
+  "meetings.notesAgent.detail": "用自己的 AI 时，会后在对应应用中发送整理请求。",
   "meetings.notesAgent.disconnected": "已断开连接的 AI",
   "meetings.notesAgent.disconnectedNamed": "{ai}（未连接）",
   "meetings.notesAgent.needsAccess": "{agent} 需要能读取会议笔记和转写稿各自所在的文件夹。",

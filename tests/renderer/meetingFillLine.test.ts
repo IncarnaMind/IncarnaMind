@@ -706,10 +706,14 @@ describe("The Transcript line of a stopped Meeting whose transcription stopped (
   test.each([
     [
       "en",
-      "Transcription stopped before the end. Your recording is kept. · Try again",
-      "Transcription stopped. · Try again",
+      "Transcription stopped before the end. Recording ended, audio kept — Try again transcribes what was missed. · Try again",
+      "Transcription stopped and recording ended; audio wasn’t kept. · Try again",
     ],
-    ["zh-CN", "转写中途停止，录音已保留。· 重试", "转写已停止。· 重试"],
+    [
+      "zh-CN",
+      "转写中途停止，录制已结束且保留了录音。重试会补全漏掉的部分。· 重试",
+      "转写已停止，录制已结束且未保留录音。· 重试",
+    ],
   ] as const)("in %s, deleting its audio turns the line plain", async (language, kept, deleted) => {
     actions.language.current = language;
     const base = meetingOf(fillOf({ state: "waiting" }));

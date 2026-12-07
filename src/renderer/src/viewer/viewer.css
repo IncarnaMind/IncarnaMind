@@ -18,6 +18,14 @@
     right: 16px;
     z-index: 30;
   }
+  ::highlight(transcript-find) {
+    background-color: var(--color-find);
+    color: inherit;
+  }
+  ::highlight(transcript-find-current) {
+    background-color: var(--color-find-current);
+    color: inherit;
+  }
   .viewer-area-drawing {
     position: absolute;
     z-index: 20;
@@ -417,7 +425,13 @@
   }
   .transcript-sentence--partial,
   .transcript-turn--partial .transcript-text {
-    @apply text-ink-secondary;
+    @apply italic text-ink-meta;
+  }
+  .transcript-sentence--partial::after,
+  .transcript-turn--partial .transcript-text::after {
+    content: " …";
+    font-style: normal;
+    opacity: 0.7;
   }
   /*
    * A column for the turn's actions keeps them beside the words when shown on pointer or focus.

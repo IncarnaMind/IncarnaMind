@@ -1014,7 +1014,8 @@ describe("the meeting's control and sheet after #3762's review", () => {
     await show();
     await click("meeting-foot-transcript");
     const foot = () => find("meeting-sheet-foot");
-    expect(foot().querySelector('[data-testid="meeting-sheet-more"]')).toBeNull();
+    // Even while filling, ⋯ holds Copy transcript when lines exist.
+    expect(foot().querySelector('[data-testid="meeting-sheet-more"]')).not.toBeNull();
     await act(async () =>
       useMeetings.setState({
         meetings: [
@@ -1142,7 +1143,7 @@ describe("the meeting's control and sheet after #3762's review", () => {
     ["en", 60_000, "recording", "Microphone and computer sound"],
     ["en", 60_000, "denied", null],
     ["en", 60_000, "off", "Microphone only"],
-    ["zh-CN", 2_000, "recording", "告诉所有人你正在录音。"],
+    ["zh-CN", 2_000, "recording", "告诉所有人你正在录制。"],
     ["zh-CN", 60_000, "recording", "麦克风和电脑声音"],
     ["zh-CN", 60_000, "off", "仅麦克风"],
   ] as const)(

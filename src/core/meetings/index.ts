@@ -76,6 +76,7 @@ import { parseFolderChoice } from "../minds";
 import type { Database } from "../storage";
 import {
   listParts,
+  loudness,
   MAX_RECORDING_MS,
   meetingFolder,
   msOf,
@@ -132,14 +133,6 @@ const OPEN: ReadonlySet<MeetingSourceState> = new Set(["starting", "recording", 
 const SWEEP_INTERVAL_MS = 60_000;
 
 const LEVEL_EVERY_MS = 100;
-
-/** Loudness from 0 to 1 for samples: their RMS on a scale where quiet speech is about a third. */
-function loudness(samples: Int16Array): number {
-  let sum = 0;
-  for (const sample of samples) sum += sample * sample;
-  const rms = Math.sqrt(sum / Math.max(1, samples.length)) / 32768;
-  return Math.min(1, Math.sqrt(rms * 8));
-}
 
 type EndedBy = "pause" | "stop" | "sleep" | "interrupted";
 
@@ -1387,6 +1380,8 @@ export function createMeetings(options: MeetingsOptions) {
         changed();
         throw error;
       }
+      if (before.paused_by === "interrupted")
+        transcripts?.markInterruption(row.id, period.offsetMs, "interrupted");
       log.info("meeting.resumed", { meetingId: row.id, afterStop: stopped });
       changed();
       return toMeeting(rowOf(row.id));
@@ -1968,6 +1963,8 @@ export function createMeetings(options: MeetingsOptions) {
       };
       save(row.id, { periods: JSON.stringify([...periods, period]) });
       begin(rowOf(row.id), period);
+      if (periods.at(-1)?.endedBy === "sleep")
+        transcripts?.markInterruption(row.id, period.offsetMs, "sleep");
       log.info("meeting.awake", { meetingId: row.id });
       changed();
     },

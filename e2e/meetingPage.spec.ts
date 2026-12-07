@@ -91,7 +91,7 @@ const WORDS = {
     transcript: "转写稿",
     show: /^显示转写稿（.+）$/,
     hide: /^隐藏转写稿（.+）$/,
-    tell: "告诉所有人你正在录音。",
+    tell: "告诉所有人你正在录制。",
     besideTip: "在右侧一栏中打开转写稿",
     soon: "第一句话转写后即可显示转写稿",
     showNotes: "显示笔记",

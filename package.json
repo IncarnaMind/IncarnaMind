@@ -97,7 +97,12 @@
     "eval:live:custom-acp": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./eval/ownAiLive/tsLoader.mjs eval/ownAiLive/customAcp.ts",
     "eval:live:gemini": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./eval/ownAiLive/tsLoader.mjs eval/ownAiLive/geminiCli.ts",
     "eval:live:cursor": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./eval/ownAiLive/tsLoader.mjs eval/ownAiLive/cursorCli.ts",
-    "eval:live:copilot": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./eval/ownAiLive/tsLoader.mjs eval/ownAiLive/copilotCli.ts"
+    "eval:live:copilot": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./eval/ownAiLive/tsLoader.mjs eval/ownAiLive/copilotCli.ts",
+    "stress:meetings": "playwright test -c e2e/stress/meetings/playwright.config.ts meetingsCore.stress.ts",
+    "stress:meetings:duration": "playwright test -c e2e/stress/meetings/playwright.config.ts meetingsDuration.stress.ts",
+    "stress:meetings:ui": "playwright test -c e2e/stress/meetings/playwright.config.ts meetingsUi.stress.ts",
+    "stress:meetings:motion": "playwright test -c e2e/stress/meetings/playwright.config.ts meetingsMotion.stress.ts",
+    "stress:meetings:goose": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./eval/ownAiLive/tsLoader.mjs e2e/stress/meetings/meetingsGoose.ts"
   },
   "dependencies": {
     "@ai-sdk/alibaba": "2.0.65",

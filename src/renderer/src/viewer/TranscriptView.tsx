@@ -10,21 +10,14 @@ import {
   useState,
 } from "react";
 import type { Document, Meeting } from "../../../core/api";
-import {
-  type GapReason,
-  listedGaps,
-  readVtt,
-  type Transcript,
-  type TranscriptGap,
-  transcriptUnits,
-} from "../../../core/documents/formats/vtt";
-import { paddedClockTime } from "../../../shared/clock";
+import { type Transcript, transcriptUnits } from "../../../core/documents/formats/vtt";
+import { clockTime } from "../../../shared/clock";
 import type { MessageKey } from "../../../shared/i18n";
 import { partsOf, speakerName, type TranscriptLine, withLineSplit } from "../../../shared/speakers";
 import { TURN_PAUSE_MS } from "../../../shared/transcriptTurns";
 import { timeAt } from "../../../shared/wordTimes";
 import { transcriptHandle, useHandle, useViewerHandle } from "../commands/handles";
-import { MicOffLineIcon } from "../components/icons";
+import { MicOffLineIcon, SearchLineIcon } from "../components/icons";
 import { MetaLine } from "../components/MetaLine";
 import { LineAction, ProblemLine } from "../components/ProblemLine";
 import { Popover } from "../editor/Popover";
@@ -39,9 +32,9 @@ import { addLineToNote } from "../transcriptNotes";
 import { useTranscriptPlayer } from "../transcriptPlayer";
 import { useCitedArea } from "./citedArea";
 import { citedPlaceGone, citedPlaceGoneLine } from "./citedPlace";
-import { loadDocumentBytes, MissingDocumentError } from "./documentBytes";
 import { markQuote, textNodes, unmarkQuote } from "./domQuote";
 import { FileStates } from "./FileStates";
+import { PdfFindBar } from "./PdfFindBar";
 import { CitationMark, marginRoom, markTopFor, quoteMarkOf, quoteTone } from "./quoteMark";
 import { CURRENT_QUOTE, markEachQuote, QuoteStepsLine, useQuoteSteps } from "./quoteSteps";
 import { TranscriptHeadLine } from "./TranscriptHeadLine";
@@ -49,64 +42,33 @@ import { TranscriptPlayerBar } from "./TranscriptPlayerBar";
 import { TranscriptSpeakerReview } from "./TranscriptSpeakerReview";
 import { TranscriptTurn } from "./TranscriptTurn";
 import { markTranscriptExcerpt, useTranscriptActionSelection } from "./transcriptActionSelection";
-import { fileLineOf, lineId, type PartRow, type TurnRow, turnRowsOf } from "./transcriptTurnRows";
-import { piecesBetween, wordPieces } from "./transcriptWords";
-import type { LoadedFile } from "./useDocumentFile";
+import {
+  EMPTY_LINES,
+  GAP_REASONS,
+  lineBeside,
+  NO_LINES,
+  NOT_SAID,
+  quoteLinesAt,
+  type SheetTranscriptActions,
+  speakerButtonOf,
+  useMicPausedVisible,
+  useSheetTranscriptActions,
+  useTranscriptFile,
+  wordBeside,
+} from "./transcriptDom";
+import { useTranscriptFind } from "./transcriptFind";
+import {
+  fileLineOf,
+  lineId,
+  type PartRow,
+  turnHasLine,
+  useTranscriptRows,
+} from "./transcriptTurnRows";
 import { ViewerFrameContext, ViewerHeader } from "./ViewerHeader";
 import { ViewerMessage } from "./ViewerMessage";
 
 /** Within this of the bottom, the view follows new lines as they come. */
 const FOLLOW_PX = 48;
-
-const GAP_REASONS: Record<Exclude<GapReason, "muted">, MessageKey> = {
-  restarted: "transcript.gap.restarted",
-  sleep: "transcript.gap.sleep",
-  interrupted: "transcript.gap.interrupted",
-  lost: "transcript.gap.lost",
-  uncaptured: "transcript.gap.uncaptured",
-  permission: "transcript.gap.permission",
-  stalled: "transcript.gap.stalled",
-  cloud: "transcript.gap.cloud",
-};
-
-const read = (bytes: Uint8Array): Transcript => readVtt(new TextDecoder().decode(bytes));
-
-const NO_LINES: Transcript = { cues: [], gaps: [] };
-
-/**
- * The Transcript's file, read again whenever `version` changes, the last read
- * kept on screen meanwhile: a Meeting's lines arrive every few seconds. Before
- * its first line there is no file, and it has no lines.
- */
-function useTranscriptFile(
-  documentId: string | null,
-  version: string,
-): { loaded: LoadedFile<Transcript>; reload(): void } {
-  const [loaded, setLoaded] = useState<LoadedFile<Transcript>>(
-    documentId ? { kind: "loading" } : { kind: "ready", value: NO_LINES },
-  );
-  const [attempt, setAttempt] = useState(0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `version` says when to read again
-  useEffect(() => {
-    if (!documentId) return;
-    const controller = new AbortController();
-    loadDocumentBytes(documentId, controller.signal)
-      .then((bytes) => {
-        if (!controller.signal.aborted) setLoaded({ kind: "ready", value: read(bytes) });
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return;
-        if (error instanceof MissingDocumentError) setLoaded({ kind: "missing" });
-        else
-          setLoaded({
-            kind: "failed",
-            message: error instanceof Error ? error.message : String(error),
-          });
-      });
-    return () => controller.abort();
-  }, [documentId, version, attempt]);
-  return { loaded, reload: () => setAttempt((count) => count + 1) };
-}
 
 /**
  * A Transcript (#136): its lines, each with its time, and its speaker once
@@ -150,6 +112,8 @@ export function TranscriptView({ document, target }: { document: Document; targe
  * that something to show where the header would have. `onReview`: this view's own Review
  * speakers…, while it can open the review here, else null.
  */
+export type { SheetTranscriptActions };
+
 export function MeetingTranscriptView({
   meeting,
   document,
@@ -158,6 +122,8 @@ export function MeetingTranscriptView({
   bare = false,
   onAdded,
   onReview,
+  onSheetActions,
+  onMicPausedVisible,
 }: {
   meeting: Meeting;
   document: Document | undefined;
@@ -166,6 +132,8 @@ export function MeetingTranscriptView({
   bare?: boolean;
   onAdded?: (said: MessageKey | null) => void;
   onReview?: (review: SpeakerReviewOpener | null) => void;
+  onSheetActions?: (actions: SheetTranscriptActions | null) => void;
+  onMicPausedVisible?: (visible: boolean) => void;
 }) {
   const t = useT();
   const documentId = meeting.transcript?.documentId ?? null;
@@ -183,6 +151,8 @@ export function MeetingTranscriptView({
       bare={bare}
       onAdded={onAdded}
       onReview={onReview}
+      onSheetActions={onSheetActions}
+      onMicPausedVisible={onMicPausedVisible}
     />
   );
   // While the call records, the words being said stay in view as its first line is filed.
@@ -208,62 +178,8 @@ export function MeetingTranscriptView({
   );
 }
 
-type Row =
-  | { kind: "turn"; turn: TurnRow }
-  | { kind: "gap"; gap: TranscriptGap }
-  | { kind: "microphone"; fromMs: number };
-
 /** How long "Added to the note" shows in the header. */
 const ADDED_SHOWN_MS = 3000;
-
-/** The word before or after the caret, or the line's first or last when it has none. */
-function wordBeside(
-  list: HTMLElement,
-  line: HTMLElement,
-  at: number | null,
-  direction: 1 | -1,
-): HTMLElement | null {
-  if (at === null) {
-    const own = [...line.querySelectorAll<HTMLElement>("[data-word]")];
-    return (direction === 1 ? own[0] : own.at(-1)) ?? null;
-  }
-  const words = [...list.querySelectorAll<HTMLElement>("[data-word]")];
-  const index = words.findIndex(
-    (word) => word.closest("[data-line]") === line && Number(word.dataset.at) === at,
-  );
-  return index < 0 ? null : (words[index + direction] ?? null);
-}
-
-/** The Speaker button of the turn a line is in. */
-const speakerButtonOf = (line: Element | null | undefined) =>
-  line?.closest("[data-turn]")?.querySelector<HTMLButtonElement>("[data-speaker-button]") ?? null;
-
-/** The line after or before this one, in this turn or the next: gaps and Speakers aren't lines. */
-function lineBeside(
-  list: HTMLElement,
-  from: Element,
-  direction: "next" | "previous",
-): HTMLElement | null {
-  const all = [...list.querySelectorAll<HTMLElement>("[data-line]")];
-  const index = all.indexOf(from as HTMLElement);
-  return index < 0 ? null : (all[index + (direction === "next" ? 1 : -1)] ?? null);
-}
-
-function quoteLinesAt(
-  body: HTMLElement,
-  { startMs, endMs, part, excerpt }: NonNullable<ViewerTarget["transcriptCue"]>,
-  quote: string,
-) {
-  const selector = part
-    ? `[data-start="${startMs}"][data-end="${endMs}"]`
-    : `[data-cue-start="${startMs}"][data-cue-end="${endMs}"]`;
-  const lines = Array.from(body.querySelectorAll<HTMLElement>(selector));
-  if (!part || excerpt) return lines;
-  const exact = lines.filter((line) => line.textContent === quote);
-  return exact.length === 1 ? exact : [];
-}
-
-const NOT_SAID: NonNullable<Meeting["transcript"]>["partials"] = [];
 
 /** A Transcript view's own Review speakers…: it opens the review in that view. */
 export interface SpeakerReviewOpener {
@@ -279,6 +195,8 @@ function TranscriptContent({
   bare = false,
   onAdded,
   onReview,
+  onSheetActions,
+  onMicPausedVisible,
 }: {
   document: Document | null;
   transcript: Transcript;
@@ -288,6 +206,8 @@ function TranscriptContent({
   bare?: boolean;
   onAdded?: (said: MessageKey | null) => void;
   onReview?: (review: SpeakerReviewOpener | null) => void;
+  onSheetActions?: (actions: SheetTranscriptActions | null) => void;
+  onMicPausedVisible?: (visible: boolean) => void;
 }) {
   const t = useT();
   const language = useLanguage();
@@ -322,60 +242,15 @@ function TranscriptContent({
     if (meetingId) void useMeetings.getState().setMicrophonePaused(meetingId, false);
   };
   const speakers = document?.speakers ?? null;
-  const pieces = useMemo(
-    () => new Map(transcript.cues.map((cue) => [cue, wordPieces(cue.text, language)])),
-    [transcript, language],
-  );
-  const parts = useMemo<PartRow[]>(
-    () =>
-      transcript.cues.flatMap((cue) =>
-        partsOf(speakers, fileLineOf(cue)).map((part, index, all) => ({
-          id: lineId(part.startMs, part.endMs, cue.speaker),
-          part,
-          cue,
-          pieces: piecesBetween(
-            pieces.get(cue) ?? [],
-            part.at,
-            all[index + 1]?.at ?? cue.text.length,
-          ),
-        })),
-      ),
-    [transcript, speakers, pieces],
+  const { parts, turns, rows } = useTranscriptRows(
+    transcript,
+    speakers,
+    language,
+    microphonePausedAtMs,
+    rest?.line ?? null,
   );
   const partsRef = useRef(parts);
   partsRef.current = parts;
-  const breaks = useMemo(
-    () => [
-      ...listedGaps(transcript.gaps).map((gap) => gap.fromMs),
-      ...(microphonePausedAtMs === null ? [] : [microphonePausedAtMs]),
-    ],
-    [transcript, microphonePausedAtMs],
-  );
-  const turns = useMemo(
-    () => turnRowsOf(parts, speakers, breaks, rest?.line ?? null),
-    [parts, speakers, breaks, rest],
-  );
-  const rows = useMemo<Row[]>(
-    () =>
-      [
-        ...turns.map((turn): Row & { at: number } => ({ kind: "turn", turn, at: turn.startMs })),
-        ...listedGaps(transcript.gaps).map((gap): Row & { at: number } => ({
-          kind: "gap",
-          gap,
-          at: gap.fromMs,
-        })),
-        ...(microphonePausedAtMs === null
-          ? []
-          : [
-              {
-                kind: "microphone" as const,
-                fromMs: microphonePausedAtMs,
-                at: microphonePausedAtMs,
-              },
-            ]),
-      ].sort((a, b) => a.at - b.at),
-    [turns, transcript, microphonePausedAtMs],
-  );
   // Words being said join the last turn when it is their Speaker's and goes on: else they show
   // as a turn of their own after it.
   const lastTurn = rows.at(-1)?.kind === "turn" ? turns.at(-1) : undefined;
@@ -530,9 +405,6 @@ function TranscriptContent({
   const focusLine = useCallback((id: string) => {
     list.current?.querySelector<HTMLElement>(`[data-line="${CSS.escape(id)}"]`)?.focus();
   }, []);
-  /** Where the caret is in the line, if it is in it. */
-  const caretIn = (row: PartRow) =>
-    caretRef.current?.line === row.id ? caretRef.current.at : null;
   /** Splits there unless it is the part's first word: who speaks the rest is asked at once. */
   const splitAt = useCallback(
     async (row: PartRow, at: number) => {
@@ -672,66 +544,106 @@ function TranscriptContent({
     focusedLine.current?.focus({ preventScroll: true });
   });
 
-  const onFocusRow = (row: PartRow) => {
+  const addLineRef = useRef(addLine);
+  addLineRef.current = addLine;
+  const addActionRef = useRef(addAction);
+  addActionRef.current = addAction;
+  const onAddRow = useCallback((row: PartRow) => {
+    void addLineRef.current(row);
+  }, []);
+  const onAddActionRow = useCallback((row: PartRow) => {
+    void addActionRef.current(row);
+  }, []);
+  const pauseFollowing = useCallback(() => {
+    following.current = false;
+    setAtEnd(false);
+  }, []);
+  const find = useTranscriptFind({
+    owner,
+    container: scroller,
+    list,
+    parts,
+    tabId: frame?.tabId,
+    onNavigate: pauseFollowing,
+  });
+  const onCopied = useCallback(() => setAdded("meetings.foot.copied"), []);
+  useSheetTranscriptActions({
+    cues: transcript.cues,
+    speakers,
+    t,
+    openFind: find.openFind,
+    onCopied,
+    onSheetActions,
+  });
+  useMicPausedVisible(scroller, list, microphonePausedAtMs !== null, onMicPausedVisible);
+  const splitAtRef = useRef(splitAt);
+  splitAtRef.current = splitAt;
+  const onFocusRow = useCallback((row: PartRow) => {
     setActive(row.id);
     activeId.current = row.id;
     focusedLine.current =
       list.current?.querySelector<HTMLElement>(`[data-line="${CSS.escape(row.id)}"]`) ?? null;
     if (caretRef.current && caretRef.current.line !== row.id) setCaret(null);
-  };
+  }, []);
 
-  const onWord = (row: PartRow, at: number) => {
-    if (nameable) setCaret({ line: row.id, at });
-    if (!playable || !heard(row)) return;
-    playFrom(timeAt(row.cue, at));
-  };
+  const onWord = useCallback(
+    (row: PartRow, at: number) => {
+      if (nameable) setCaret({ line: row.id, at });
+      if (!playable || !heard(row)) return;
+      playFrom(timeAt(row.cue, at));
+    },
+    [heard, nameable, playFrom, playable],
+  );
 
-  const onLineKey = (event: KeyboardEvent<HTMLElement>, row: PartRow) => {
-    if (event.target !== event.currentTarget || event.nativeEvent.isComposing) return;
-    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-    const at = caretIn(row);
-    const player = useTranscriptPlayer.getState();
-    const playing = player.playback?.owner === owner;
-    if (event.key === " " && playing) {
-      event.preventDefault();
-      void player.toggle();
-    } else if (event.key === "Escape" && (playing || at !== null)) {
-      event.preventDefault();
-      if (playing) player.stop();
-      else setCaret(null);
-    } else if ((event.key === "ArrowRight" || event.key === "ArrowLeft") && nameable) {
-      const direction = event.key === "ArrowRight" ? 1 : -1;
-      const word = list.current && wordBeside(list.current, event.currentTarget, at, direction);
-      const line = word?.closest<HTMLElement>("[data-line]");
-      if (!word || !line?.dataset.line) return;
-      event.preventDefault();
-      // Focus first: a line focused drops a caret in another, and this one goes there after.
-      if (line !== event.currentTarget) line.focus();
-      setCaret({ line: line.dataset.line, at: Number(word.dataset.at) });
-      word.scrollIntoView({ block: "nearest" });
-    } else if (event.key === "Enter") {
-      event.preventDefault();
-      if (at !== null) void splitAt(row, at);
-      else void addLine(row);
-    } else if (event.key === "F2" && nameable) {
-      const button = speakerButtonOf(event.currentTarget);
-      if (!button) return;
-      event.preventDefault();
-      button.click();
-    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      const next =
-        list.current &&
-        lineBeside(
-          list.current,
-          event.currentTarget,
-          event.key === "ArrowDown" ? "next" : "previous",
-        );
-      if (!next) return;
-      event.preventDefault();
-      next.focus();
-      next.scrollIntoView({ block: "nearest" });
-    }
-  };
+  const onLineKey = useCallback(
+    (event: KeyboardEvent<HTMLElement>, row: PartRow) => {
+      if (event.target !== event.currentTarget || event.nativeEvent.isComposing) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      const at = caretRef.current?.line === row.id ? caretRef.current.at : null;
+      const player = useTranscriptPlayer.getState();
+      const playing = player.playback?.owner === owner;
+      if (event.key === " " && playing) {
+        event.preventDefault();
+        void player.toggle();
+      } else if (event.key === "Escape" && (playing || at !== null)) {
+        event.preventDefault();
+        if (playing) player.stop();
+        else setCaret(null);
+      } else if ((event.key === "ArrowRight" || event.key === "ArrowLeft") && nameable) {
+        const direction = event.key === "ArrowRight" ? 1 : -1;
+        const word = list.current && wordBeside(list.current, event.currentTarget, at, direction);
+        const line = word?.closest<HTMLElement>("[data-line]");
+        if (!word || !line?.dataset.line) return;
+        event.preventDefault();
+        // Focus first: a line focused drops a caret in another, and this one goes there after.
+        if (line !== event.currentTarget) line.focus();
+        setCaret({ line: line.dataset.line, at: Number(word.dataset.at) });
+        word.scrollIntoView({ block: "nearest" });
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        if (at !== null) void splitAtRef.current(row, at);
+        else void addLineRef.current(row);
+      } else if (event.key === "F2" && nameable) {
+        const button = speakerButtonOf(event.currentTarget);
+        if (!button) return;
+        event.preventDefault();
+        button.click();
+      } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        const next =
+          list.current &&
+          lineBeside(
+            list.current,
+            event.currentTarget,
+            event.key === "ArrowDown" ? "next" : "previous",
+          );
+        if (!next) return;
+        event.preventDefault();
+        next.focus();
+        next.scrollIntoView({ block: "nearest" });
+      }
+    },
+    [nameable, owner],
+  );
 
   // Opened at a Citation: the quote washed in the cited lines; the view goes there,
   // once for each open request: lines arriving afterwards don't pull the view back.
@@ -888,6 +800,16 @@ function TranscriptContent({
               })}
             </span>
           )}
+          <button
+            type="button"
+            data-testid="transcript-find-button"
+            aria-label={t("viewer.find.label")}
+            title={t("viewer.find.label")}
+            onClick={find.open ? find.closeFind : find.openFind}
+            className="viewer-icon-button"
+          >
+            <SearchLineIcon />
+          </button>
           {aside}
         </ViewerHeader>
       )}
@@ -904,6 +826,7 @@ function TranscriptContent({
       )}
       <QuoteStepsLine stepper={stepper} />
       <div className="relative flex min-h-0 flex-1 flex-col">
+        {find.open && <PdfFindBar {...find.barProps} />}
         {reviewable && nameable && meetingId && (
           <TranscriptSpeakerReview
             meetingId={meetingId}
@@ -968,20 +891,22 @@ function TranscriptContent({
                       key={`t${row.turn.id}`}
                       turn={row.turn}
                       meetingId={meetingId}
-                      focused={active ?? firstId}
+                      focused={
+                        turnHasLine(row.turn, active ?? firstId) ? (active ?? firstId) : undefined
+                      }
                       hintId={hintId}
                       nameable={nameable}
-                      lines={lines}
+                      lines={nameable ? lines : EMPTY_LINES}
                       speakers={speakers}
                       playable={playableRow}
-                      caret={caret}
+                      caret={caret && turnHasLine(row.turn, caret.line) ? caret : null}
                       rest={rest?.line === row.turn.id ? rest : null}
                       saying={row.turn === lastTurn && goesOn ? goesOn : null}
                       onFocus={onFocusRow}
                       onKeyDown={onLineKey}
                       onWord={onWord}
-                      onAdd={(each) => void addLine(each)}
-                      onAddAction={canAddAction ? (each) => void addAction(each) : undefined}
+                      onAdd={onAddRow}
+                      onAddAction={canAddAction ? onAddActionRow : undefined}
                       focusLine={focusLine}
                     />
                   ) : row.kind === "microphone" ? (
@@ -991,13 +916,13 @@ function TranscriptContent({
                       data-quote-skip=""
                       className="transcript-gap"
                     >
-                      <span className="transcript-time">{paddedClockTime(row.fromMs)}</span>
+                      <span className="transcript-time">{clockTime(row.fromMs)}</span>
                       <MetaLine
                         as="div"
                         parts={[
                           <span key="since">
                             <MicOffLineIcon className="mr-1.5 inline align-[-2px]" />
-                            {t("meetings.mic.pausedSince", { time: paddedClockTime(row.fromMs) })}
+                            {t("meetings.mic.pausedSince", { time: clockTime(row.fromMs) })}
                           </span>,
                           <LineAction
                             key="resume"
@@ -1018,14 +943,14 @@ function TranscriptContent({
                       data-quote-skip=""
                       className="transcript-gap"
                     >
-                      <span className="transcript-time">{paddedClockTime(row.gap.fromMs)}</span>
+                      <span className="transcript-time">{clockTime(row.gap.fromMs)}</span>
                       <span>
                         {row.gap.reason === "muted" ? (
                           <>
                             <MicOffLineIcon className="mr-1.5 inline align-[-2px]" />
                             {t("meetings.mic.pausedSpan", {
-                              from: paddedClockTime(row.gap.fromMs),
-                              to: paddedClockTime(row.gap.toMs),
+                              from: clockTime(row.gap.fromMs),
+                              to: clockTime(row.gap.toMs),
                             })}
                           </>
                         ) : row.gap.toMs > row.gap.fromMs ? (
@@ -1048,7 +973,7 @@ function TranscriptContent({
                     aria-live="polite"
                     className="transcript-turn transcript-turn--partial"
                   >
-                    <span className="transcript-time">{paddedClockTime(partial.startMs)}</span>
+                    <span className="transcript-time">{clockTime(partial.startMs)}</span>
                     <div className="min-w-0">
                       {partial.speaker && (
                         <p data-testid="transcript-speaker" className="transcript-speaker">

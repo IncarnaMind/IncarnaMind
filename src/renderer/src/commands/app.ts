@@ -483,7 +483,9 @@ const appCommands: readonly Command[] = [
     shortcut: { keys: "CmdOrCtrl+F" },
     group: "main",
     reversible: true,
-    when: (ctx) => mindLiveShown(ctx) !== null,
+    when: (ctx) =>
+      mindLiveShown(ctx) !== null &&
+      activeViewerHandle("find", useAppStore.getState().layout) === null,
     run: (ctx) => {
       const mindId = mindLiveShown(ctx);
       if (mindId) useMindTools.getState().showFind(mindId);

@@ -10,6 +10,7 @@ const mockState = vi.hoisted(() => ({
   language: "en" as Language,
   meetingSummaryRoute: null as string | null,
   meetingNotesAgentId: null as string | null,
+  chatModel: null as { providerId: string; modelId: string } | null,
   agents: [] as AgentPairing[] | null,
   disconnectedNames: {} as Record<string, string>,
   updateSettings: vi.fn(async (_patch: unknown) => undefined),
@@ -28,6 +29,9 @@ vi.mock("../../src/renderer/src/store", () => ({
         device: {
           meetingSummaryRoute: mockState.meetingSummaryRoute,
           meetingNotesAgentId: mockState.meetingNotesAgentId,
+        },
+        user: {
+          chatModel: mockState.chatModel,
         },
       },
       chatReadiness: null,
@@ -140,6 +144,7 @@ describe("MeetingSummarySetting", () => {
 
     mockState.meetingSummaryRoute = null;
     mockState.meetingNotesAgentId = null;
+    mockState.chatModel = null;
     await act(async () => {
       root?.render(createElement(MeetingSummarySetting));
     });
@@ -161,6 +166,7 @@ describe("MeetingSummarySetting", () => {
     mockState.agents = [codex, claude];
     mockState.meetingSummaryRoute = null;
     mockState.meetingNotesAgentId = null;
+    mockState.chatModel = null;
 
     await act(async () => {
       root?.render(createElement(MeetingSummarySetting));
@@ -219,5 +225,38 @@ describe("MeetingNotesAgentSetting", () => {
     expect(option.textContent).toBe("Codex (not connected)");
     expect(option.hasAttribute("disabled")).toBe(true);
     expect(byTestId("meeting-notes-agent-connect-ai")).toBeNull();
+  });
+
+  test("profile with connected AI and no app model shows the connected AI name with no mechanism copy", async () => {
+    mockState.agents = [
+      pairing("goose-id", "Goose", "goose"),
+      pairing("claude-id", "Claude Code", "claude-code"),
+    ];
+    mockState.meetingNotesAgentId = null;
+    mockState.chatModel = null;
+
+    await act(async () => {
+      root?.render(createElement(MeetingNotesAgentSetting));
+    });
+    const select = byTestId("meeting-notes-agent") as HTMLSelectElement;
+    expect(select.value).toBe("goose-id");
+    const labels = [...select.querySelectorAll("option")].map((o) => o.textContent);
+    expect(labels).toEqual(["Goose", "Claude Code"]);
+    expect(container.textContent).not.toContain("open the request");
+  });
+
+  test("profile with an app model configured and a connected AI shows the app model first with connected AIs listed", async () => {
+    mockState.agents = [pairing("goose-id", "Goose", "goose")];
+    mockState.meetingNotesAgentId = null;
+    mockState.chatModel = { providerId: "anthropic", modelId: "claude-sonnet-4-5" };
+
+    await act(async () => {
+      root?.render(createElement(MeetingNotesAgentSetting));
+    });
+    const select = byTestId("meeting-notes-agent") as HTMLSelectElement;
+    expect(select.value).toBe("");
+    const labels = [...select.querySelectorAll("option")].map((o) => o.textContent);
+    expect(labels).toEqual(["claude-sonnet-4-5", "Goose"]);
+    expect(container.textContent).not.toContain("open the request");
   });
 });

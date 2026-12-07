@@ -1,6 +1,7 @@
 import { useId } from "react";
 import { useAgentPairings, useDisconnectedAgentNames } from "../../agentNote";
 import { useT } from "../../i18n";
+import { useModelNames } from "../../modelNames";
 import { useAppStore } from "../../store";
 import { PopUpSelect } from "../settings/PopUpButton";
 import { SettingsRow } from "../settings/SettingsGroup";
@@ -9,30 +10,37 @@ import { buttonStyle } from "../ui";
 export function MeetingNotesAgentSetting() {
   const id = useId();
   const t = useT();
+  const nameOf = useModelNames();
   const pairings = useAgentPairings();
   const disconnectedNames = useDisconnectedAgentNames();
   const selected = useAppStore((state) => state.settings?.device.meetingNotesAgentId);
+  const chatModel = useAppStore((state) => state.settings?.user?.chatModel ?? null);
   const update = useAppStore((state) => state.updateSettings);
   const openSettings = useAppStore((state) => state.openSettings);
   if (!selected && !pairings?.length) return null;
+  const hasAppModel = chatModel !== null;
+  const appModelLabel =
+    (chatModel ? nameOf(chatModel.modelId, chatModel.providerId).name : "") ||
+    t("meetings.notesAgent.default");
   const disconnected = Boolean(selected && !pairings?.some((agent) => agent.id === selected));
   const disconnectedName = selected ? disconnectedNames[selected] : undefined;
   const noConnectedAi = disconnected && pairings !== null && pairings.length === 0;
+  const effectiveValue = selected ?? (hasAppModel ? "" : (pairings?.[0]?.id ?? ""));
   return (
     <SettingsRow
       label={t("meetings.notesAgent.setting")}
-      detail={t("meetings.notesAgent.detail")}
       htmlFor={id}
       control={
         <>
           <PopUpSelect
             id={id}
-            value={selected ?? ""}
+            data-testid="meeting-notes-agent"
+            value={effectiveValue}
             onChange={(event) =>
               void update({ device: { meetingNotesAgentId: event.target.value || null } })
             }
           >
-            <option value="">{t("meetings.notesAgent.default")}</option>
+            {hasAppModel && <option value="">{appModelLabel}</option>}
             {disconnected && selected && (
               <option value={selected} disabled>
                 {disconnectedName

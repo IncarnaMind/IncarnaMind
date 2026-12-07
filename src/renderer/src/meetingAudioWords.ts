@@ -99,12 +99,12 @@ export function stoppedBeforeEndSaid(
       return t("meetings.transcript.stoppedBeforeEnd");
     case "today":
     case "tomorrow":
-      if (stay.passed) return t("meetings.transcript.engineStopped");
+      if (stay.passed) return t("meetings.transcript.engineStoppedNoAudio");
       return stay.kind === "today"
         ? t("meetings.transcript.stoppedBeforeEndToday", { time: stay.time })
         : t("meetings.transcript.stoppedBeforeEndTomorrow", { time: stay.time });
     default:
-      return t("meetings.transcript.engineStopped");
+      return t("meetings.transcript.engineStoppedNoAudio");
   }
 }
 
