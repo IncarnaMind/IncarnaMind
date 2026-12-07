@@ -80,8 +80,10 @@ export function fitCardMeta(widths: {
   time: number;
   badge: number;
   gap: number;
+  /** Only a Check chip wraps to a second line; transient Document statuses stay on one line so cards never shift height. */
+  allowWrap?: boolean;
 }): CardMetaLayout {
-  const { available, identity, time, badge, gap } = widths;
+  const { available, identity, time, badge, gap, allowWrap = true } = widths;
   if (available <= 0) return "full";
   const slack = 0.5;
   if (badge <= 0) {
@@ -89,7 +91,7 @@ export function fitCardMeta(widths: {
   }
   if (identity + time + gap + badge <= available + slack) return "full";
   if (identity + gap + badge <= available + slack) return "no-time";
-  return "wrap";
+  return allowWrap ? "wrap" : "no-time";
 }
 
 /** The Folder an item is in, a Linked folder's marked so; empty when it is in none. */

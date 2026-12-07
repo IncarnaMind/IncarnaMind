@@ -615,6 +615,9 @@ describe("an item's Check state from core.checkStates (#4169, #4170)", () => {
     expect(fitCardMeta({ available: 160, identity: 108, time: 56, badge: 72, gap: 8 })).toBe(
       "wrap",
     );
+    expect(
+      fitCardMeta({ available: 160, identity: 108, time: 56, badge: 72, gap: 8, allowWrap: false }),
+    ).toBe("no-time");
     expect(fitCardMeta({ available: 200, identity: 120, time: 56, badge: 0, gap: 8 })).toBe("full");
     expect(fitCardMeta({ available: 160, identity: 120, time: 56, badge: 0, gap: 8 })).toBe(
       "no-time",

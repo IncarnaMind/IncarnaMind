@@ -34,7 +34,7 @@ export interface ItemShown {
 const META_GAP = 8;
 
 /** Picks full, no-time, or two-line chip layout from the card's actual width so kind and maker are never cut (#4169). */
-function useCardMetaFit(textKey: string) {
+function useCardMetaFit(textKey: string, allowWrap: boolean) {
   const boxRef = useRef<HTMLDivElement>(null);
   const identityRef = useRef<HTMLSpanElement>(null);
   const timeRef = useRef<HTMLSpanElement>(null);
@@ -61,6 +61,7 @@ function useCardMetaFit(textKey: string) {
         time: m.time,
         badge: m.badge,
         gap: META_GAP,
+        allowWrap,
       });
       setState((prev) =>
         prev.key === textKey && prev.mode === next ? prev : { key: textKey, mode: next },
@@ -75,7 +76,7 @@ function useCardMetaFit(textKey: string) {
     const observer = new ResizeObserver(() => apply(box.clientWidth));
     observer.observe(box);
     return () => observer.disconnect();
-  }, [textKey]);
+  }, [textKey, allowWrap]);
 
   return { boxRef, identityRef, timeRef, badgeRef, mode, measuring };
 }
@@ -103,7 +104,7 @@ export const AllCard = memo(function AllCard({ item, check, at, now, snippet }: 
     document?.progress ?? "",
     recording ? "rec" : "",
   ].join("|");
-  const fit = useCardMetaFit(textKey);
+  const fit = useCardMetaFit(textKey, check !== null);
   const showTime = fit.mode === "full" && time.length > 0;
   return (
     <>

@@ -207,7 +207,7 @@
       @apply hidden;
     }
   }
-  @container viewer (width < 760px) {
+  @container viewer (width < 680px) {
     .viewer-header--check .viewer-annotations-toggle {
       @apply hidden;
     }

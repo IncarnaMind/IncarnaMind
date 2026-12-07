@@ -4,23 +4,24 @@
  */
 import { useAppStore } from "./store";
 
-/** How many frames All has to draw the Folder's line after it is opened. */
-const FRAMES = 10;
+/** How long All has to draw the Folder's line after opening asynchronously over IPC. */
+const DEADLINE_MS = 2_000;
 
 export function openFolderMenu(folderId: string): void {
   useAppStore.getState().openLibrary(folderId);
   const key = CSS.escape(`folder:${folderId}`);
-  const tryOpen = (left: number) => {
+  const deadline = performance.now() + DEADLINE_MS;
+  const tryOpen = () => {
     const button = document.querySelector<HTMLButtonElement>(
       `[data-testid="all-folder-line"] [data-object-menu="${key}"]`,
     );
-    if (button) {
+    if (button && button.getBoundingClientRect().width > 0) {
       button.scrollIntoView({ block: "nearest" });
       button.click();
       return;
     }
-    if (left > 0) requestAnimationFrame(() => tryOpen(left - 1));
+    if (performance.now() < deadline) requestAnimationFrame(tryOpen);
     else console.warn(`The Folder ${folderId} isn't in All, so its menu couldn't open.`);
   };
-  tryOpen(FRAMES);
+  tryOpen();
 }
