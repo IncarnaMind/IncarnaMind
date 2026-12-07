@@ -5,8 +5,9 @@
  * stays one self-contained file.
  */
 
-export const HOSTED_RUN_ENV = "INCARNAMIND_HOSTED_RUN";
-export const HOSTED_SESSION_ARG = "--hosted-session";
+import { HOSTED_RUN_ENV, HOSTED_SESSION_ARG } from "../shared/agentSocket";
+
+export { HOSTED_RUN_ENV, HOSTED_SESSION_ARG };
 
 const SUPPRESSED_IN_HOSTED_RUN =
   "IncarnaMind's standing connection is disabled during a note conversation or check. Use the session server attached to this run instead. / 在笔记对话或核对运行期间，常驻的 IncarnaMind 连接已停用，请改用本次会话附加的服务。";

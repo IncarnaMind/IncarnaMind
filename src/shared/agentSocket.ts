@@ -63,7 +63,13 @@ export interface AgentHandshake {
 /** What the app reads from the shim's first line: a v2 challenge nonce + keyId or a legacy v1 token. */
 export type AgentOpening =
   | { version: typeof AGENT_HANDSHAKE_VERSION; token: string }
-  | { version: typeof AGENT_CHALLENGE_VERSION; nonce: string; keyId: string };
+  | {
+      version: typeof AGENT_CHALLENGE_VERSION;
+      nonce: string;
+      keyId: string;
+      pid?: number;
+      ppid?: number;
+    };
 
 /** What the shim reads from the app's second line: a challenge with server proofs, or an unknown-pairing refusal. */
 export type AgentServerReply =
@@ -86,8 +92,26 @@ export function handshakeLine(token: string): string {
   return `${JSON.stringify(handshake)}\n`;
 }
 
-export function challengeLine(nonce: string, keyId: string): string {
-  return `${JSON.stringify({ incarnamind: AGENT_CHALLENGE_VERSION, nonce, keyId })}\n`;
+export function challengeLine(
+  nonce: string,
+  keyId: string,
+  peer?: { pid?: number; ppid?: number },
+): string {
+  const pid =
+    typeof peer?.pid === "number" && Number.isSafeInteger(peer.pid) && peer.pid > 0
+      ? peer.pid
+      : undefined;
+  const ppid =
+    typeof peer?.ppid === "number" && Number.isSafeInteger(peer.ppid) && peer.ppid > 0
+      ? peer.ppid
+      : undefined;
+  return `${JSON.stringify({
+    incarnamind: AGENT_CHALLENGE_VERSION,
+    nonce,
+    keyId,
+    ...(pid !== undefined && { pid }),
+    ...(ppid !== undefined && { ppid }),
+  })}\n`;
 }
 
 export function serverChallengeLine(nonce: string, proofs: readonly string[]): string {
@@ -113,7 +137,7 @@ export function parseOpeningLine(line: string): AgentOpening | null {
   try {
     const value: unknown = JSON.parse(line);
     if (typeof value !== "object" || value === null) return null;
-    const { incarnamind, token, nonce, keyId } = value as Record<string, unknown>;
+    const { incarnamind, token, nonce, keyId, pid, ppid } = value as Record<string, unknown>;
     if (
       incarnamind === AGENT_CHALLENGE_VERSION &&
       typeof nonce === "string" &&
@@ -121,10 +145,16 @@ export function parseOpeningLine(line: string): AgentOpening | null {
       typeof keyId === "string" &&
       KEY_ID_HEX_RE.test(keyId)
     ) {
+      const validPid =
+        typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0 ? pid : undefined;
+      const validPpid =
+        typeof ppid === "number" && Number.isSafeInteger(ppid) && ppid > 0 ? ppid : undefined;
       return {
         version: AGENT_CHALLENGE_VERSION,
         nonce,
         keyId,
+        ...(validPid !== undefined && { pid: validPid }),
+        ...(validPpid !== undefined && { ppid: validPpid }),
       };
     }
     if (incarnamind === AGENT_HANDSHAKE_VERSION && typeof token === "string" && token !== "") {
