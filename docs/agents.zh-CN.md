@@ -69,6 +69,11 @@ Claude 安装用的文件会一直保留到 Claude 连接成功，不必着急�
 
 点击“连接”。Cursor 会打开并询问是否安装 IncarnaMind：点击“安装”。
 
+<a id="cursor-cli"></a>
+### Cursor CLI
+
+点击“连接”。笔记对话会通过 ACP（`cursor-agent acp` 或 `agent acp`，2026.12.04 或更高版本）自动附加本次会话的服务（`incarnamind_note`）。由于 Cursor CLI 会清除托管运行的环境变量并始终启动 `~/.cursor/mcp.json` 中启用的条目，如果 `~/.cursor/mcp.json` 里仍有启用的 `incarnamind` 条目，笔记对话会先停止；请先在那里移除或停用它再在笔记中提问（[文档](https://cursor.com/docs/cli/overview)）。
+
 <a id="vscode"></a>
 ### VS Code
 

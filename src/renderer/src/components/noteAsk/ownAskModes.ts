@@ -10,6 +10,7 @@ export const STEERED: Record<
   "qwen-code": "Qwen Code",
   "kimi-code": "Kimi Code",
   antigravity: "Antigravity",
+  "cursor-cli": "Cursor CLI",
 };
 
 /**

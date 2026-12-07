@@ -178,6 +178,7 @@ describe("the agents IncarnaMind is set up in", () => {
     expect(noteCli.map((each) => each.id)).toEqual([
       "claude-code",
       "codex",
+      "cursor-cli",
       "opencode",
       "antigravity",
       "qwen-code",
@@ -440,6 +441,7 @@ describe("IncarnaMind's entry read back from a settings file, in each format", (
 
     expect(isCommandLineProgram("kimi-code")).toBe(true);
     expect(isCommandLineProgram("cursor")).toBe(true);
+    expect(isCommandLineProgram("cursor-cli")).toBe(true);
     expect(isCommandLineProgram("cline")).toBe(true);
     expect(isCommandLineProgram("gemini-cli")).toBe(true);
     expect(isCommandLineProgram("qwen-code")).toBe(true);
@@ -453,6 +455,7 @@ describe("IncarnaMind's entry read back from a settings file, in each format", (
 
     expect(asksOutsideNote("claude-code")).toBe(false);
     expect(asksOutsideNote("codex")).toBe(false);
+    expect(asksOutsideNote("cursor-cli")).toBe(false);
     expect(asksOutsideNote("opencode")).toBe(false);
     expect(asksOutsideNote("qwen-code")).toBe(false);
     expect(asksOutsideNote("kimi-code")).toBe(false);

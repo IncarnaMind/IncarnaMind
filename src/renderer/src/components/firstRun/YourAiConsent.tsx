@@ -55,6 +55,7 @@ export function YourAiConsent({
   const qwenCode = connects.find((client) => client.id === "qwen-code");
   const kimiCode = connects.some((client) => client.id === "kimi-code");
   const antigravity = connects.some((client) => client.id === "antigravity");
+  const cursorCli = connects.some((client) => client.id === "cursor-cli");
   const said = one
     ? t(propose ? "setupPage.ai.consent.one.write" : "setupPage.ai.consent.one", { agent })
     : t(propose ? "setupPage.ai.consent.many.write" : "setupPage.ai.consent.many", { agents });
@@ -124,6 +125,11 @@ export function YourAiConsent({
       {antigravity && (
         <p data-testid="setup-consent-background-antigravity" className={dialogTextClass}>
           {t("agents.connect.background.antigravity")}
+        </p>
+      )}
+      {cursorCli && (
+        <p data-testid="setup-consent-background-cursor-cli" className={dialogTextClass}>
+          {t("agents.connect.background.cursorCli")}
         </p>
       )}
       {installs && <InstallDisclosure testId="setup-consent-install" />}

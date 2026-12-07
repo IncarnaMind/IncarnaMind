@@ -6,6 +6,7 @@ export interface TestOwnAiCommands {
   qwenCommand?: string;
   kimiCommand?: string;
   antigravityCommand?: string;
+  cursorCliCommand?: string;
 }
 
 export function readTestOwnAiCommands(
@@ -21,6 +22,9 @@ export function readTestOwnAiCommands(
     ...(env.INCARNAMIND_TEST_OWN_KIMI && { kimiCommand: env.INCARNAMIND_TEST_OWN_KIMI }),
     ...(env.INCARNAMIND_TEST_OWN_ANTIGRAVITY && {
       antigravityCommand: env.INCARNAMIND_TEST_OWN_ANTIGRAVITY,
+    }),
+    ...(env.INCARNAMIND_TEST_OWN_CURSOR_CLI && {
+      cursorCliCommand: env.INCARNAMIND_TEST_OWN_CURSOR_CLI,
     }),
   };
 }

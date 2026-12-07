@@ -13425,6 +13425,7 @@ export const AGENT_CLIENT_IDS = [
   "claude-code",
   "codex",
   "cursor",
+  "cursor-cli",
   "vscode",
   "opencode",
   "openclaw",

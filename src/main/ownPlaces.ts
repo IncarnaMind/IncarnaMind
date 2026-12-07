@@ -39,6 +39,8 @@ export interface Places {
   opencodeDb?: string;
   /** Kimi Code's home folder (`KIMI_CODE_HOME`, else `~/.kimi-code`). */
   kimiHome?: string;
+  /** Cursor CLI's home folder (`~/.cursor`). */
+  cursorHome?: string;
 }
 
 // On Windows the system's own resolver also gives a short 8.3 name (CLAUDE~1) its long one.
@@ -565,6 +567,10 @@ export const opencodeDbOf = (
 export const kimiHomeOf = (environment: Readonly<Record<string, string | undefined>>) =>
   environment.KIMI_CODE_HOME || join(environment.HOME || homedir(), ".kimi-code");
 
+/** Cursor CLI's home folder: `~/.cursor`. */
+export const cursorHomeOf = (environment: Readonly<Record<string, string | undefined>>) =>
+  join(environment.HOME || homedir(), ".cursor");
+
 export const expandHome = (value: string, home: string): string =>
   value === "~"
     ? home
@@ -584,6 +590,7 @@ function allSteering(
   opencodeConfigFile: string | undefined,
   opencodeDb: string | undefined,
   kimiHome: string,
+  cursorHome: string,
 ) {
   const lists = steeringLists(
     home,
@@ -593,6 +600,7 @@ function allSteering(
     opencodeConfigFile,
     opencodeDb,
     kimiHome,
+    cursorHome,
   ).map(([agent, names]) => [agent, steeringOf(names)] as const);
   const steering = (path: string, cwd: string) => {
     const found = lists.map(([agent, each]) => [agent, each.steering(path, cwd)] as const);
@@ -630,6 +638,7 @@ export function agentSteering(places: Places) {
   const opencodeConfigFile = places.opencodeConfigFile?.trim() || undefined;
   const opencodeDb = places.opencodeDb?.trim() || undefined;
   const kimiHome = places.kimiHome || join(home, ".kimi-code");
+  const cursorHome = places.cursorHome || join(home, ".cursor");
   const at = [
     home,
     codexHome,
@@ -638,6 +647,7 @@ export function agentSteering(places: Places) {
     opencodeConfigFile ?? "",
     opencodeDb ?? "",
     kimiHome,
+    cursorHome,
   ].join("\u0000");
   const found = kept.get(at);
   if (found) return found;
@@ -649,6 +659,7 @@ export function agentSteering(places: Places) {
     opencodeConfigFile,
     opencodeDb,
     kimiHome,
+    cursorHome,
   );
   kept.set(at, steering);
   return steering;

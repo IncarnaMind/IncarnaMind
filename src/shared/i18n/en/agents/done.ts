@@ -6,6 +6,8 @@ export const messages = {
   "agents.done.link": "Opened {agent}: click Install there to finish.",
   "agents.done.paste.codebuddy":
     "In CodeBuddy, open CodeBuddy Settings › MCP, click Add MCP, paste it and save.",
+  "agents.done.paste.cursor-cli":
+    "In Cursor CLI, add it under mcpServers in ~/.cursor/mcp.json if you also use it outside a note.",
   "agents.done.paste.devin":
     "In Devin Desktop: Customize › MCPs › This computer; add it under mcpServers.",
   "agents.done.paste.kilo-code":

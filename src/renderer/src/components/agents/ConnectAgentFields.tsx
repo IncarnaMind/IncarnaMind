@@ -165,6 +165,11 @@ export function ConnectAgentFields({
           {t("agents.connect.background.antigravity")}
         </p>
       )}
+      {client.id === "cursor-cli" && (
+        <p data-testid="connect-agent-background" className={dialogTextClass}>
+          {t("agents.connect.background.cursorCli")}
+        </p>
+      )}
       {client.id === "other" && (
         <label className="flex flex-col gap-1">
           <span className={fieldLabelClass}>{t("agents.connect.name")}</span>

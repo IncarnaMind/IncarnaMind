@@ -242,6 +242,23 @@ const CLIENT_DEFINITIONS = [
     skills: [SHARED_SKILLS, [".cursor", "skills"], [".claude", "skills"], [".codex", "skills"]],
   },
   {
+    // https://cursor.com/docs/cli/overview: standalone CLI (`cursor-agent` / `agent`), separate
+    // from Cursor's desktop editor launcher (`cursor`). Kept manual so connecting Cursor CLI never
+    // silently overwrites a separate desktop Cursor pairing in `~/.cursor/mcp.json`; Note
+    // conversations attach a per-session server over ACP without editing that file.
+    id: "cursor-cli",
+    name: "Cursor CLI",
+    otherNames: ["Cursor", "cursor-agent"],
+    setup: "manual",
+    noteConversation: true,
+    installUrl: "https://cursor.com/cli",
+    commands: ["cursor-agent", "agent"],
+    homePrograms: ["cursor-agent", "cursor-agent.exe", "agent", "agent.exe"].map(
+      (bin) => [".local", "bin", bin] as const,
+    ),
+    skills: [SHARED_SKILLS, [".cursor", "skills"], [".claude", "skills"], [".codex", "skills"]],
+  },
+  {
     // https://code.visualstudio.com/docs/agents/reference/mcp-configuration: Copilot's own file,
     // which "doesn't synchronize configuration across machines" and is the one the page gives for
     // new configurations. Not `code --add-mcp` or its install link: they write the profile's

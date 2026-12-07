@@ -30,6 +30,7 @@ export const steeringLists = (
   opencodeConfigFile: string | undefined,
   opencodeDb: string | undefined,
   kimiHome: string,
+  cursorHome: string,
 ): [Steered, SteeringNames][] => [
   [
     "claude-code",
@@ -153,6 +154,23 @@ export const steeringLists = (
       own: () => [join(home, ".gemini")],
       named: new RegExp(
         [String.raw`gemini\.md|\.gemini(?:$|[^\w.-])`, String.raw`\bagy\s+acp\b`].join("|"),
+        "i",
+      ),
+    },
+  ],
+  [
+    "cursor-cli",
+    {
+      files: new Set([".cursorrules"]),
+      folders: new Set([".cursor"]),
+      near: [".cursorrules", ".cursor"],
+      own: () => [...new Set([cursorHome, join(home, ".cursor")])],
+      named: new RegExp(
+        [
+          String.raw`\.cursorrules|\.cursor(?:$|[^\w.-])`,
+          String.raw`\b(?:cursor-agent|agent)\s+(?:mcp|login|logout|plugin)\b`,
+          asPattern(cursorHome),
+        ].join("|"),
         "i",
       ),
     },
