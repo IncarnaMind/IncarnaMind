@@ -2,6 +2,7 @@ import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   createDataFolder,
@@ -14,7 +15,6 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
 } from "./app";
 
 /*
@@ -153,14 +153,7 @@ for (const [language, words] of Object.entries(LANGUAGES) as [
         { files: paths, folder: words.folder },
       );
       await expectReadyDocuments(window, paths.length);
-      const folderRow = sidebarFolder(window, words.folder).getByTestId("folder-row");
-      if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-        await pointAndClick(window, folderRow);
-      }
-      await pointAndClick(
-        window,
-        window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-      );
+      await openFromAllByKey(window, `mind:${mindId}`);
       await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
       const group = window.locator('[data-testid="tab-group"][data-focused]');
       const input = group.getByTestId("note-ask-input");

@@ -17,7 +17,7 @@ import { BLOCK_ID_ATTRIBUTE, MIND_CONTENT_FIELD } from "../../src/core/api";
 import { AGENT_SOCKET_ENV, AGENT_TOKEN_ENV, handshakeLine } from "../../src/shared/agentSocket";
 import { writeFixtures } from "./fixtures";
 import {
-  SHOTS as AUDIT_SHOTS,
+  allItemNamed,
   answerOpenDialog,
   busy,
   cdp,
@@ -142,7 +142,7 @@ async function armUntil(window: Page, kind: string, arg = "") {
           titled() &&
           (document.querySelector('[data-testid="viewer-text"]')?.textContent?.length ?? 0) > 50,
         libraryShown: () =>
-          document.querySelectorAll('[data-testid="library-document"]').length > 0,
+          document.querySelectorAll('[data-testid="all-card"], [data-testid="all-row"]').length > 0,
         selectorShown: () => document.querySelector(a) !== null,
         selectorGone: () => document.querySelector(a) === null,
         pdfZoomed: () => {
@@ -890,8 +890,8 @@ test("B3 2,000 Documents: linking, the sidebar, the Library, Organize, and a war
           actionsWhileIndexing.settings?.push(await done());
           await window.keyboard.press("Escape");
           await expect(window.getByTestId("settings")).toBeHidden();
-          done = await armUntil(window, "selectorShown", '[data-testid="library"]');
-          await click(window, window.getByTestId("open-library"));
+          done = await armUntil(window, "selectorShown", '[data-testid="all-page"]');
+          await click(window, window.getByTestId("sidebar-all"));
           actionsWhileIndexing.library?.push(await done());
           done = await armUntil(window, "selectorShown", '[data-testid="mind-editor"]');
           await click(window, window.getByTestId("library-tab").getByTestId("tab-close"));
@@ -924,7 +924,9 @@ test("B3 2,000 Documents: linking, the sidebar, the Library, Organize, and a war
       "speed.scale.dom",
       await window.evaluate(() => ({
         domNodes: document.querySelectorAll("*").length,
-        sidebarRows: document.querySelectorAll('[data-testid="document-list-item"]').length,
+        allItemsDrawn: document.querySelectorAll(
+          '[data-testid="all-card"], [data-testid="all-row"]',
+        ).length,
         tabStopsInSidebar: document.querySelectorAll(
           '[data-testid="sidebar"] button, [data-testid="sidebar"] [tabindex="0"]',
         ).length,
@@ -970,38 +972,16 @@ test("B3 2,000 Documents: linking, the sidebar, the Library, Organize, and a war
     });
     await shot(window, "B25-long-mind-2000");
 
-    // Scroll the sidebar's tree with the wheel.
-    const tree = window.getByTestId("sidebar-tree");
-    await glide(window, tree);
-    const stopScroll = await startFrames(window);
-    const m2 = await cdpMetrics(session);
-    for (let i = 0; i < 80; i++) {
-      await window.mouse.wheel(0, 140);
-      await window.waitForTimeout(16);
-    }
-    await window.waitForTimeout(300);
-    record("speed.scale.sidebarScroll", {
-      ...(await stopScroll()),
-      mainThread: busy(m2, await cdpMetrics(session)),
-    });
-
-    // Sweep the pointer down 40 rows (hover states).
-    const box = await tree.boundingBox();
-    if (box) {
-      const stopHover = await startFrames(window);
-      await window.mouse.move(box.x + 60, box.y + 40);
-      await window.mouse.move(box.x + 60, box.y + box.height - 40, { steps: 60 });
-      record("speed.scale.sidebarHover", await stopHover());
-    }
-
-    // The Library: open it, scroll it, search it.
+    // All: open it, scroll it, search it.
     const lib = await armUntil(window, "libraryShown");
-    await click(window, window.getByTestId("open-library"));
+    await click(window, window.getByTestId("sidebar-all"));
     const libraryOpenMs = await lib();
     await window.waitForTimeout(800);
     await shot(window, "B23-library-2000");
-    const libraryRows = await window.getByTestId("library-document").count();
-    const scroller = window.getByTestId("library").locator(".overflow-y-auto").first();
+    const libraryRows = await window
+      .locator('[data-testid="all-card"], [data-testid="all-row"]')
+      .count();
+    const scroller = window.getByTestId("all-scroller");
     await glide(window, scroller);
     const stopLib = await startFrames(window);
     for (let i = 0; i < 40; i++) {
@@ -1010,8 +990,7 @@ test("B3 2,000 Documents: linking, the sidebar, the Library, Organize, and a war
     }
     await window.waitForTimeout(300);
     const libraryScroll = await stopLib();
-    const search = window.getByTestId("library-search");
-    await click(window, search);
+    await click(window, window.getByTestId("all-search-button"));
     await takeKeyLatency(window);
     for (const ch of "harbour tide") {
       await window.keyboard.type(ch);
@@ -1026,90 +1005,6 @@ test("B3 2,000 Documents: linking, the sidebar, the Library, Organize, and a war
     await window.keyboard.press("ControlOrMeta+a");
     await window.keyboard.press("Backspace");
 
-    // Organize (the fake model classifies): does the UI stall while it runs?
-    const organize = window
-      .getByTestId("library")
-      .getByRole("button", { name: "Organize", exact: true })
-      .first();
-    if ((await organize.count()) && (await organize.isEnabled())) {
-      const stopLag2 = await startMainLag(app.app);
-      const stopIpc2 = await startIpcProbe(window);
-      const stopOrg = await startFrames(window);
-      const started = Date.now();
-      await click(window, organize);
-      // Every second until it's done (up to 20 minutes: on a big library it has taken
-      // minutes): how long the renderer takes to give one frame, how many Documents are
-      // organized, and the renderer's memory; a screenshot at first, and a scroll as a person
-      // reading would. The core answers from the main process, which stays responsive.
-      const timeline: {
-        atMs: number;
-        frameMs: number;
-        organized: number | null;
-        rendererMB: number | null;
-        screenshotMs?: number | null;
-      }[] = [];
-      let organized = false;
-      const organizingProfile = await profile(
-        session,
-        async () => {
-          for (let i = 0; !organized && Date.now() - started < 20 * 60_000; i++) {
-            const t0 = Date.now();
-            await window.evaluate(
-              () => new Promise((resolve) => requestAnimationFrame(() => resolve(0))),
-            );
-            const frameMs = Date.now() - t0;
-            const counts = await window.evaluate(async () => {
-              const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-              const library = await bridge.getLibrary();
-              const busy = library.assignments.filter(
-                (a) => a.status === "pending" || a.status === "classifying",
-              ).length;
-              return { busy, organized: library.assignments.length - busy };
-            });
-            organized = counts.busy === 0;
-            const used = await memory(app.app);
-            const point: (typeof timeline)[number] = {
-              atMs: t0 - started,
-              frameMs,
-              organized: counts.organized,
-              rendererMB: used.byType.Tab ?? null,
-            };
-            if (i < 3) {
-              const t1 = Date.now();
-              point.screenshotMs = await window
-                .screenshot({ path: join(AUDIT_SHOTS, `B24-organizing-${i}.png`), timeout: 15_000 })
-                .then(() => Date.now() - t1)
-                .catch(() => null);
-            }
-            if (i === 5) {
-              for (let k = 0; k < 30; k++) {
-                await window.mouse.wheel(0, k % 2 ? -200 : 200);
-                await window.waitForTimeout(100);
-              }
-            }
-            timeline.push(point);
-            if (!organized) await window.waitForTimeout(1000);
-          }
-        },
-        15,
-      );
-      const rendererFrames = await stopOrg();
-      const stalls = timeline.map((point) => point.frameMs);
-      record("speed.scale.organize", {
-        finished: organized,
-        ms: Date.now() - started,
-        worstFrameMs: Math.max(0, ...stalls),
-        stalledMs: stalls.filter((ms) => ms > 1000).reduce((sum, ms) => sum + ms, 0),
-        peakRendererMB: Math.max(0, ...timeline.map((point) => point.rendererMB ?? 0)),
-        rendererFrames,
-        mainProcessLag: await stopLag2(),
-        ipcRoundTrip: await stopIpc2(),
-        timeline,
-        profile: organizingProfile,
-      });
-    } else {
-      record("speed.scale.organize", { skipped: "Organize button not available" });
-    }
     record("speed.memory.afterLibrary", await memory(app.app));
     await close(app);
 
@@ -1118,7 +1013,10 @@ test("B3 2,000 Documents: linking, the sidebar, the Library, Organize, and a war
     for (let i = 0; i < RUNS; i++) {
       const { launched, result } = await timedLaunch(dataDir, "plus-menu", true);
       const rowsShown = Date.now();
-      await expect(launched.window.getByTestId("document-list-item").first()).toBeVisible({
+      await launched.window.getByTestId("sidebar-all").click();
+      await expect(
+        launched.window.locator('[data-testid="all-card"], [data-testid="all-row"]').first(),
+      ).toBeVisible({
         timeout: 60_000,
       });
       warm.push({
@@ -1160,12 +1058,8 @@ test("B4 the viewer: a 300-page PDF, a 50k-cell sheet, a Word file with images (
     await click(window, window.getByTestId("plus-menu"));
     await click(window, window.getByTestId("plus-new-mind"));
     const session = await cdp(window);
-    const rowOf = (name: string) =>
-      window
-        .getByTestId("document-list-item")
-        .filter({ has: window.getByTestId("row-text").getByText(name, { exact: true }) })
-        .first()
-        .getByTestId("open-document");
+    const rowOf = async (name: string) =>
+      (await allItemNamed(window, name)).getByTestId("all-open");
 
     const cases: [string, string, string][] = [
       ["pdf300", fixtures.names.bigPdf, "pdfPainted"],
@@ -1180,10 +1074,10 @@ test("B4 the viewer: a 300-page PDF, a 50k-cell sheet, a Word file with images (
       for (let i = 0; i < RUNS; i++) {
         // Start from another Document, so each open is a real switch.
         const from = key === "markdown" ? fixtures.names.csv : fixtures.names.txt;
-        await click(window, rowOf(from));
+        await click(window, await rowOf(from));
         await expect(window.getByTestId("viewer-title")).toContainText(from);
         await window.waitForTimeout(500);
-        await glide(window, rowOf(name));
+        await glide(window, await rowOf(name));
         const done = await armUntil(window, condition, name);
         const m0 = await cdpMetrics(session);
         await window.mouse.down();
@@ -1196,7 +1090,7 @@ test("B4 the viewer: a 300-page PDF, a 50k-cell sheet, a Word file with images (
     }
 
     // Scrolling the 300-page PDF, and zooming it.
-    await click(window, rowOf(fixtures.names.bigPdf));
+    await click(window, await rowOf(fixtures.names.bigPdf));
     await expect(window.getByTestId("pdf-scroller")).toBeVisible();
     await window.waitForTimeout(1500);
     const scroller = window.getByTestId("pdf-scroller");
@@ -1237,7 +1131,7 @@ test("B4 the viewer: a 300-page PDF, a 50k-cell sheet, a Word file with images (
     results.pdfPinch = await stopPinch();
 
     // Scrolling the 50k-cell sheet.
-    await click(window, rowOf(fixtures.names.bigXlsx));
+    await click(window, await rowOf(fixtures.names.bigXlsx));
     await expect(window.locator('[data-testid="viewer-grid"]')).toBeVisible();
     await window.waitForTimeout(800);
     const grid = window.locator('[data-testid="viewer-grid"]').first();
@@ -1255,7 +1149,7 @@ test("B4 the viewer: a 300-page PDF, a 50k-cell sheet, a Word file with images (
     await shot(window, "B32-sheet-scrolled");
 
     // The Word file with images: scroll, and how big its text is drawn.
-    await click(window, rowOf(fixtures.names.imageDocx));
+    await click(window, await rowOf(fixtures.names.imageDocx));
     await expect(window.locator('[data-testid="viewer-docx"][data-rendered="yes"]')).toBeVisible({
       timeout: 20_000,
     });

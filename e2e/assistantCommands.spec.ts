@@ -4,6 +4,7 @@ import { type ElectronApplication, expect, type Locator, type Page, test } from 
 import type { Editor } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
+import { allItem, openAll } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
@@ -151,10 +152,7 @@ test("renaming by date, moving into a new Folder and tagging each happen at once
   await expect(window.getByTestId("undo-line")).toContainText("Renamed 2 Documents");
   await screenshot(window, "commands-renamed-en");
   expect((await library(window)).names).toContain(`${added} Northwind invoice March`);
-  const sidebar = window.getByTestId("sidebar");
-  await expect(sidebar).toContainText(`${added} Northwind invoice March`);
   await undoFrom(window, card);
-  await expect(sidebar).not.toContainText(`${added} Northwind invoice March`);
   await expect.poll(async () => (await library(window)).names).toEqual([...DOCUMENTS].sort());
   await expect(card.getByTestId("command-changes-undone")).toHaveText("Undone");
 
@@ -163,7 +161,7 @@ test("renaming by date, moving into a new Folder and tagging each happen at once
   await expect(movedCard.getByTestId("command-changes-title")).toHaveText(
     "Made “Real estate” and moved 2 Documents into it",
   );
-  await expect(window.getByTestId("sidebar")).toContainText("Real estate");
+  await expect(window.getByTestId("sidebar-folders")).toContainText("Real estate");
   await pointAndClick(window, movedCard.getByTestId("command-changes-undo"));
   await expect.poll(async () => (await library(window)).folders).not.toContain("Real estate");
   await expect(movedCard.getByTestId("command-changes-undone")).toBeVisible();
@@ -199,7 +197,8 @@ test("a delete the assistant starts asks first, naming what goes, and Don't dele
   await expect(answer.getByTestId("command-changes-unrun")).toHaveText(
     "Not allowed, so nothing changed",
   );
-  await expect(window.getByTestId("mind-row").filter({ hasText: "Deal notes" })).toBeVisible();
+  await openAll(window);
+  await expect(allItem(window, "Deal notes")).toBeVisible();
   await app.close();
 });
 
@@ -726,16 +725,6 @@ test("put the documents about rent together proposes them for Rent, the reply's 
   expect(await proposedOf(window)).toEqual({ Rent: ["Harbour Street", "Scan 0042"] });
   expect(await foldersOf(window)).toEqual({});
   await screenshot(window, "commands-organized-en");
-
-  await pointAndClick(window, changes.getByTestId("command-changes-review"));
-  const review = window.getByTestId("organize-review");
-  await expect(review).toBeVisible();
-  const rent = review.getByTestId("organize-review-card").filter({
-    has: window.getByTestId("organize-review-card-name").filter({ hasText: /(^|› )Rent$/ }),
-  });
-  await expect
-    .poll(async () => (await rent.getByTestId("organize-review-name").allTextContents()).sort())
-    .toEqual(["Harbour Street", "Scan 0042"]);
 
   await pointAndClick(window, changes.getByTestId("command-changes-undo"));
   await expect(changes.getByTestId("command-changes-undone")).toBeVisible();

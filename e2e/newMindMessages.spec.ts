@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { expectNoteCount } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -75,6 +76,6 @@ test("a new Mind is taken back by deleting it, which offers Undo", async () => {
   await expect(tabs).toHaveCount(0);
   await expect(window.getByTestId("undo-message")).toContainText("Recently deleted");
   await pointAndClick(window, window.getByTestId("undo-action"));
-  await expect(window.getByTestId("sidebar").getByTestId("mind-row")).toHaveCount(1);
+  await expectNoteCount(window, 1);
   await app.close();
 });

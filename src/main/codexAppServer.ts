@@ -6,6 +6,8 @@ import type { Writable } from "node:stream";
 import type { OwnAiModel } from "../core/adapters";
 import { object } from "./agentCommand";
 
+export { HOSTED_RUN_ENV } from "../shared/agentSocket";
+
 /** `codex` started as its app-server, talking on its input and output. */
 export const APP_SERVER_ARGS = ["app-server", "--listen", "stdio://"] as const;
 

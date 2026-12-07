@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openFirstNote } from "./all";
 import {
   addDocuments,
   addToNote,
@@ -288,7 +289,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
     // After a restart: the table and what was written in it.
     const second = await launchApp(dataDir);
-    await second.window.getByTestId("mind-list-item").click();
+    await openFirstNote(second.window);
     const reopened = second.window.getByTestId("mind-editor").locator("table");
     await expect(reopened.locator("tr")).toHaveCount(3);
     expect(await tableText(reopened)).toEqual(written);
@@ -509,7 +510,7 @@ test("an Answer written as a Markdown table shows as a table, with its Citation 
   await first.app.close();
 
   const second = await launchApp(dataDir, { fakeChat: true });
-  await second.window.getByTestId("mind-list-item").click();
+  await openFirstNote(second.window);
   const reopened = second.window.getByTestId("mind-editor").locator("table");
   await expect(reopened.locator("td").first().getByTestId("citation")).toHaveAttribute(
     "data-check",

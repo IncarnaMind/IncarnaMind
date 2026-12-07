@@ -70,7 +70,7 @@ describe("a selection of Documents", () => {
   test("is offered what applies to every one, and not what opens or renames one", () => {
     const ids = idsIn(buildMenu("document", { ...ctx, here }));
     expect(ids).toEqual(
-      expect.arrayContaining(["document.ask", "document.startMind", "document.tags"]),
+      expect.arrayContaining(["document.ask", "document.startMind", "document.delete"]),
     );
     for (const one of [
       "document.open",

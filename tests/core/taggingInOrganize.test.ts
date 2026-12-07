@@ -9,10 +9,17 @@ import type { LanguageModelV4CallOptions } from "@ai-sdk/provider";
 import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test, vi } from "vitest";
 import type { Core, Document, SaveChatProviderInput } from "../../src/core";
-import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
+import {
+  createTempDataFolder,
+  enableBackgroundTaggingForTests,
+  queryDatabase,
+  startCore,
+} from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { scriptedModels } from "../helpers/models";
 import { tagNamesOf } from "../helpers/tags";
+
+enableBackgroundTaggingForTests();
 
 const ANTHROPIC: SaveChatProviderInput = {
   kind: "anthropic",

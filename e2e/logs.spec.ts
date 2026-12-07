@@ -1,6 +1,7 @@
 import { readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
+import { expectDocumentStatus } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -29,9 +30,8 @@ test("Settings opens the logs folder, whose log says what happened without the U
   await window
     .getByTestId("add-documents-input")
     .setInputFiles([join(sources, "Merger plan.md"), join(sources, "Broken.pdf")]);
-  const items = window.getByTestId("document-list-item");
-  await expect(items.filter({ hasText: "Merger plan" })).toHaveAttribute("data-status", "ready");
-  await expect(items.filter({ hasText: "Broken" })).toHaveAttribute("data-status", "failed");
+  await expectDocumentStatus(window, "Merger plan");
+  await expectDocumentStatus(window, "Broken", "failed");
   // An error nothing in the window caught, quoting the User's text.
   await window.evaluate(() => {
     setTimeout(() => {

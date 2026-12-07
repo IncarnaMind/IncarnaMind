@@ -4,6 +4,7 @@ import { expect, type Page, test } from "@playwright/test";
 import type { ConversationAnswer } from "../src/core/api";
 import { translate } from "../src/shared/i18n";
 import { xlsxOf } from "../tests/helpers/office";
+import { expectDocumentStatus } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
@@ -119,9 +120,7 @@ async function launchWithSheets(language: "en" | "zh-CN" = "en", width = 1600, s
     join(sources, "Marketing 2026.xlsx"),
   ]);
   for (const name of ["Sales 2026", "Regions", "Marketing 2026"]) {
-    await expect(
-      window.getByTestId("document-list-item").filter({ hasText: name }).first(),
-    ).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
+    await expectDocumentStatus(window, name, "ready", { timeout: 30_000 });
   }
   await newMind(window);
   return launched;

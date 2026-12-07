@@ -98,6 +98,7 @@ const CONSENT_FACTS = [
   "agents.connect.background.kimi",
   "agents.connect.background.antigravity",
   "agents.connect.background.gemini",
+  "agents.connect.background.goose",
   "agents.connect.background.managedSettings",
   // One-press Claude Code install disclosure, browser sign-in security fact, and plan fallback (#3638).
   "agents.install.disclosure",
@@ -149,6 +150,8 @@ const CONSENT_FACTS = [
   "agents.programs.consent.kimi",
   "agents.programs.consent.antigravity",
   "agents.programs.consent.gemini",
+  "agents.programs.consent.goose",
+  "agents.programs.consent.customAcp",
 ];
 
 describe("The Settings pages", () => {

@@ -1,0 +1,216 @@
+import { existsSync } from "node:fs";
+import { mkdir, readdir, stat } from "node:fs/promises";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { _electron as electron } from "@playwright/test";
+import type {
+  AgentClientId,
+  AgentPairing,
+  Document,
+  MindContentSnapshot,
+  NoteAnswer,
+  NoteRequestInput,
+  NoteRequestStart,
+  NoteTurnEvent,
+} from "../../src/core/api";
+import type { ProgramSpec } from "./fixtures";
+import type { LiveCoreHost } from "./hostTypes";
+
+export interface AppHostOptions {
+  appPath: string;
+  spec: ProgramSpec;
+  dataDir: string;
+  appHome: string;
+  tapBinDir: string;
+  tapCommand: string;
+}
+
+interface ResolvedLaunch {
+  executablePath?: string;
+  entryArgs: string[];
+}
+
+async function resolveAppTarget(appPath: string): Promise<ResolvedLaunch> {
+  const full = resolve(appPath);
+  const info = await stat(full);
+  if (info.isDirectory()) {
+    // macOS .app bundle
+    if (full.endsWith(".app")) {
+      const macosDir = join(full, "Contents", "MacOS");
+      const entries = await readdir(macosDir);
+      const preferred =
+        entries.find((name) => name === "IncarnaMind") ??
+        entries.find((name) => !name.startsWith("."));
+      if (!preferred) throw new Error(`No executable found inside ${macosDir}`);
+      return { executablePath: join(macosDir, preferred), entryArgs: [] };
+    }
+    // Built Electron directory: repo root (`out/main/index.js`) or `out/` directly.
+    if (existsSync(join(full, "out/main/index.js"))) {
+      return { entryArgs: [full] };
+    }
+    const outMain = join(full, "main/index.js");
+    if (existsSync(outMain)) {
+      const parent = dirname(full);
+      if (basename(full) === "out" && existsSync(join(parent, "package.json"))) {
+        return { entryArgs: [parent] };
+      }
+      return { entryArgs: [outMain] };
+    }
+    throw new Error(`Unsupported app directory: ${full}`);
+  }
+  return { executablePath: full, entryArgs: [] };
+}
+
+export async function openAppHost(options: AppHostOptions): Promise<LiveCoreHost> {
+  const { appPath, spec, dataDir, appHome, tapBinDir, tapCommand } = options;
+  await Promise.all([mkdir(dataDir, { recursive: true }), mkdir(appHome, { recursive: true })]);
+
+  const target = await resolveAppTarget(appPath);
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined) env[key] = value;
+  }
+  env.HOME = appHome;
+  if (process.platform === "win32") env.USERPROFILE = appHome;
+  // Bypass login-shell PATH rewrites (e.g. macOS path_helper) so packaged builds resolve tapBinDir first.
+  if (process.platform !== "win32") env.SHELL = "/usr/bin/false";
+  env.PATH = `${tapBinDir}${delimiter}${env.PATH ?? ""}`;
+  env.INCARNAMIND_DATA_DIR = dataDir;
+  env.INCARNAMIND_TEST_NO_FOCUS = "1";
+  env.INCARNAMIND_LIVE_TAP_MODE = "note";
+  if (spec.testEnvVar) {
+    env[spec.testEnvVar] = tapCommand;
+  }
+
+  const app = await electron.launch({
+    ...(target.executablePath ? { executablePath: target.executablePath } : {}),
+    args: ["--use-mock-keychain", ...target.entryArgs],
+    env,
+  });
+
+  const listeners = new Set<(event: NoteTurnEvent) => void>();
+  let page: Awaited<ReturnType<typeof app.firstWindow>>;
+  try {
+    page = await app.firstWindow();
+    await page.waitForFunction(
+      () => Boolean((globalThis as unknown as { incarnamind?: unknown }).incarnamind),
+      { timeout: 60_000 },
+    );
+    await page.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: { getSettings(): Promise<unknown> } })
+        .incarnamind;
+      await bridge.getSettings();
+    });
+
+    await page.exposeFunction("__incarnamindLiveNoteTurn", (event: NoteTurnEvent) => {
+      for (const listener of listeners) listener(event);
+    });
+    await page.evaluate(() => {
+      const win = globalThis as unknown as {
+        incarnamind: { on(name: string, fn: (payload: unknown) => void): () => void };
+        __incarnamindLiveNoteTurn: (payload: unknown) => void;
+      };
+      win.incarnamind.on("agents.noteTurn", (payload) => {
+        win.__incarnamindLiveNoteTurn(payload);
+      });
+    });
+  } catch (error) {
+    await app.close().catch(() => undefined);
+    throw error;
+  }
+
+  async function callBridge<T>(method: string, args: unknown[] = []): Promise<T> {
+    return page.evaluate(
+      async ({ m, a }) => {
+        const bridge = (
+          globalThis as unknown as {
+            incarnamind: Record<string, (...params: unknown[]) => Promise<unknown>>;
+          }
+        ).incarnamind;
+        const fn = bridge[m];
+        if (typeof fn !== "function") {
+          throw new Error(`window.incarnamind.${m} is not available in this build.`);
+        }
+        return fn(...a);
+      },
+      { m: method, a: args },
+    ) as Promise<T>;
+  }
+
+  return {
+    async addDocuments(paths) {
+      const result = await callBridge<{ documents: { id: string }[] }>("addDocuments", [paths]);
+      return result.documents.map((doc) => doc.id);
+    },
+    listDocuments: () => callBridge<Document[]>("listDocuments"),
+    async createFolder(name) {
+      const folder = await callBridge<{ id: string }>("createLibraryGroup", [
+        { name, description: "Northwind live eval" },
+      ]);
+      return folder.id;
+    },
+    assignDocumentGroup: (documentId, folderId) =>
+      callBridge<void>("assignDocumentGroup", [documentId, folderId]),
+    async setAgentsEnabled(enabled) {
+      await callBridge<unknown>("setAgentsEnabled", [enabled]);
+    },
+    async setOwnAiProgram(client: AgentClientId, enabled: boolean) {
+      await callBridge<unknown>("setOwnAiProgram", [client, enabled]);
+    },
+    async setCustomAcpCommand(command: string) {
+      await callBridge<unknown>("setCustomAcpCommand", [command]);
+    },
+    listNoteAgents: (mindId) => callBridge<AgentPairing[]>("listNoteAgents", [mindId]),
+    async createMind(title, folderId) {
+      const mind = await callBridge<{ id: string }>("createMind", [{ title, folderId }]);
+      return mind.id;
+    },
+    askInNote: (input: NoteRequestInput) => callBridge<NoteRequestStart>("askInNote", [input]),
+    answerInNote: (conversationId: string, questionId: string, answer: NoteAnswer) =>
+      callBridge<void>("answerInNote", [conversationId, questionId, answer]),
+    noteTurnNow: (conversationId: string) =>
+      callBridge<NoteTurnEvent | null>("noteTurnNow", [conversationId]),
+    async readMindSnapshot(mindId: string): Promise<MindContentSnapshot | null> {
+      const serialized = await page.evaluate(async (id) => {
+        const bridge = (
+          globalThis as unknown as {
+            incarnamind: { readMindContents(ids: string[]): Promise<MindContentSnapshot[]> };
+          }
+        ).incarnamind;
+        const list = await bridge.readMindContents([id]);
+        const first = list[0];
+        if (!first) return null;
+        return {
+          ...first,
+          state: Array.from(first.state),
+        };
+      }, mindId);
+      if (!serialized) return null;
+      return {
+        ...serialized,
+        state: Uint8Array.from(serialized.state),
+      };
+    },
+    async applyMindUpdate(mindId: string, update: Uint8Array): Promise<void> {
+      await page.evaluate(
+        async ({ id, bytes }) => {
+          const bridge = (
+            globalThis as unknown as {
+              incarnamind: { applyMindUpdate(mindId: string, data: Uint8Array): Promise<void> };
+            }
+          ).incarnamind;
+          await bridge.applyMindUpdate(id, Uint8Array.from(bytes));
+        },
+        { id: mindId, bytes: Array.from(update) },
+      );
+    },
+    async onNoteTurn(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    async close() {
+      await app.close();
+    },
+  };
+}

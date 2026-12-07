@@ -9,6 +9,7 @@ import {
   type ReferenceServices,
   startReferenceServices,
 } from "../tests/helpers/referenceServices";
+import { openDocumentFromAll } from "./all";
 import {
   addDocuments,
   createDataFolder,
@@ -116,10 +117,7 @@ async function verifyPaper(width: number) {
     join(sources, "Memory paper.pdf"),
     join(sources, "Reading notes.md"),
   ]);
-  await pointAndClick(
-    window,
-    window.getByTestId("document-list-item").filter({ hasText: "Memory paper" }),
-  );
+  await openDocumentFromAll(window, "Memory paper");
   // One press checks the paper (#4170); its card holds the references line.
   const check = window.getByTestId("file-check").getByTestId("note-check");
   await pointAndClick(window, check);

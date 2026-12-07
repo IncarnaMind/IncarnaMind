@@ -6,6 +6,7 @@ import { WorkbookBuilder } from "../tests/helpers/financeWorkbooks";
 import { buildPdf } from "../tests/helpers/pdf";
 import { plainDeck } from "../tests/helpers/pptx";
 import { paragraph, wordFile } from "../tests/helpers/word";
+import { openDocumentFromAll } from "./all";
 import {
   addDocuments,
   createDataFolder,
@@ -121,12 +122,9 @@ async function launch(files: Record<string, Uint8Array | string>, language: "en"
   return running;
 }
 
-/** Opens the Document named so from the sidebar, and returns its Check button. */
+/** Opens the Document named so from All, and returns its Check button. */
 async function openFile(window: Page, name: string): Promise<Locator> {
-  await pointAndClick(
-    window,
-    window.getByTestId("document-list-item").filter({ hasText: name }).first(),
-  );
+  await openDocumentFromAll(window, name);
   const check = window.getByTestId("file-check").getByTestId("note-check");
   await expect(check).toBeVisible();
   return check;

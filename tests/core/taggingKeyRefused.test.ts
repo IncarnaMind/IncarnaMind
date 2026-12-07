@@ -7,13 +7,15 @@
 import { APICallError } from "ai";
 import { describe, expect, test, vi } from "vitest";
 import type { Core, Document } from "../../src/core";
-import { createTempDataFolder, startCore } from "../helpers/core";
+import { createTempDataFolder, enableBackgroundTaggingForTests, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { heldClock } from "../helpers/heldClock";
 import { proposedFor } from "../helpers/library";
 import { scriptedModels } from "../helpers/models";
 import { scriptedChat } from "../helpers/scriptedChat";
 import { waitForTagging } from "../helpers/tags";
+
+enableBackgroundTaggingForTests();
 
 const LOCAL = { kind: "ollama", modelId: "local-model" } as const;
 

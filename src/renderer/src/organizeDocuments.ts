@@ -80,7 +80,7 @@ async function run(
     await organize({ ...(target.ids && { documentIds: [...target.ids] }), ...sent });
     return;
   }
-  if (library.groups.length === 0) app.openLibrary("starters");
+  if (library.groups.length === 0) app.openLibrary();
   else await organizeEach(target.ids ?? looseDocumentIds(app), null, sent);
 }
 

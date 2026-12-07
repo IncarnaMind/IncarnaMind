@@ -14,6 +14,7 @@ export const messages = {
     "只在没设置 AI 模型时这样运行：不打开窗口，也不新增对话。核对只通过 IncarnaMind 工作；在笔记的对话里，它还会按自己的设置使用自己的工具。",
   "agents.connect.background.gemini":
     "笔记请求在笔记的对话里运行 Gemini CLI；可以直接在对话里让它核对。",
+  "agents.connect.background.goose": "笔记请求在笔记的对话里运行 Goose；可以直接在对话里让它核对。",
   "agents.connect.background.kimi":
     "笔记请求在笔记的对话里运行 Kimi Code；可以直接在对话里让它核对。",
   "agents.connect.background.managedSettings":

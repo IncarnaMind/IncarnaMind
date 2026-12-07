@@ -84,7 +84,13 @@ function equalHex(a: string, b: string): boolean {
 }
 
 const challengeLine = (nonce: string, keyId: string): string =>
-  `${JSON.stringify({ incarnamind: AGENT_CHALLENGE_VERSION, nonce, keyId })}\n`;
+  `${JSON.stringify({
+    incarnamind: AGENT_CHALLENGE_VERSION,
+    nonce,
+    keyId,
+    pid: process.pid,
+    ppid: process.ppid,
+  })}\n`;
 
 const clientProofLine = (proof: string): string =>
   `${JSON.stringify({ incarnamind: AGENT_CHALLENGE_VERSION, proof })}\n`;

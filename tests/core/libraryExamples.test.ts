@@ -3,13 +3,15 @@ import { describe, expect, test, vi } from "vitest";
 import type { ConversationAnswer, Core } from "../../src/core";
 import { askAssistant } from "../helpers/assistant";
 import { answerEnded } from "../helpers/citations";
-import { createTempDataFolder, startCore } from "../helpers/core";
+import { createTempDataFolder, enableBackgroundTaggingForTests, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { classifierModel, proposedFor } from "../helpers/library";
 import { connectToMind } from "../helpers/mindClient";
 import { editMind, note, question, writeMind } from "../helpers/minds";
 import type { ModelCall } from "../helpers/models";
 import { scriptedModel, scriptedModels } from "../helpers/models";
+
+enableBackgroundTaggingForTests();
 
 /** The example Documents the app ships. */
 const EXAMPLES = resolve(__dirname, "../../resources/examples");

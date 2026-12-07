@@ -11,12 +11,12 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { part, unzip } from "../tests/helpers/docx";
 import { para, pptxOf, sp, txBody, xfrm } from "../tests/helpers/pptx";
+import { openDocumentFromAll } from "./all";
 import {
   addDocuments,
   createDataFolder,
   dismissChatSetup,
   launchApp,
-  pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
@@ -91,8 +91,7 @@ async function openDeck(language: "en" | "zh-CN", initialRules: Record<string, s
   await dismissChatSetup(window);
   if (language === "zh-CN") await setLanguage(window, "zh-CN");
   await addDocuments(window, [path]);
-  const item = window.getByTestId("document-list-item").filter({ hasText: "Harbour plan" });
-  await pointAndClick(window, item.getByTestId("open-document"));
+  await openDocumentFromAll(window, "Harbour plan");
   const viewer = window.getByTestId("viewer");
   await expect(viewer.getByTestId("viewer-slides")).toHaveAttribute("data-drawn", "yes");
   const first = viewer.getByTestId("viewer-slide-editor").first();

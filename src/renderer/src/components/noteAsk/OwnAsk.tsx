@@ -1382,8 +1382,6 @@ function useFit(
     const drawn = note ? scroller.closest<HTMLElement>(".note-ask-box") : null;
     let most = scroller.clientHeight;
     let scrollerMax = scroller.clientHeight;
-    // The height of the box the card is in, were no Details open.
-    let shut: number | null = null;
     const words = purpose.current;
     if (note && drawn) {
       // It opens upward from the Note's input: its foot stays put as it grows.
@@ -1401,7 +1399,6 @@ function useFit(
       setStyle(scroller, "--own-ask-least", `${leastWithOpen}px`);
       setStyle(scroller, "--own-ask-limit", `${Math.floor(most)}px`);
       scrollerMax = Math.min(Math.max(window.innerHeight * 0.4, leastWithOpen), Math.floor(most));
-      shut = Math.min(Math.max(window.innerHeight * 0.4, least(need)), Math.floor(most));
       // Its fade ends at the Note's top, never over the tabs above it.
       const above = drawn.getBoundingClientRect().top - note.getBoundingClientRect().top;
       setStyle(
@@ -1565,13 +1562,14 @@ function useFit(
         : fit.tight;
     if (tight > fit.tight) now.took = most;
     const cap = Number.parseFloat(getComputedStyle(scroller).maxHeight);
-    const view =
-      opened > 0 && shut !== null ? shut : Number.isFinite(cap) ? cap : scroller.clientHeight;
+    const view = Number.isFinite(cap) ? cap : scroller.clientHeight;
     const minRoom = command ? minCommandBox : (tight >= 1 ? 2 : 3) * line + 12;
     const room = shown
-      ? Math.round(
-          Math.max(minRoom, Math.min(Math.ceil(12 * line + padY), view - head - foot - rest)),
-        )
+      ? opened > 0 && fit.room !== null
+        ? fit.room
+        : Math.round(
+            Math.max(minRoom, Math.min(Math.ceil(12 * line + padY), view - head - foot - rest)),
+          )
       : null;
     // Its box as it is drawn from outside: over the Note, `most` stays as the box grows; elsewhere
     // the box's own height, which a scrollbar under the card can't change.

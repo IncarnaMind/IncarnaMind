@@ -50,7 +50,7 @@ beforeEach(async () => {
   container = document.createElement("div", {});
   document.body.append(container);
   root = createRoot(container);
-  const sectionPath = "../../src/renderer/src/components/DocumentsSection.tsx";
+  const sectionPath = "../../src/renderer/src/components/DocumentLabels.tsx";
   const section: { DocumentStatusLabel: ComponentType<{ item: Document }> } = await import(
     sectionPath
   );

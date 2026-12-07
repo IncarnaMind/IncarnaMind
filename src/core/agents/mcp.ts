@@ -35,6 +35,7 @@ import {
   serverUnknownPairingLine,
 } from "../../shared/agentSocket";
 import { DOCUMENT_KINDS } from "../../shared/libraryFacts";
+import type { AgentPeerProcess } from "../adapters";
 import type { AgentToolName } from "../api";
 import {
   type AgentAccess,
@@ -43,7 +44,7 @@ import {
   MAX_CHANGE_CHARS,
   MAX_DRAFT_CHARS,
 } from "./access";
-import { observeAgentTransport } from "./agentTransport";
+import { type AgentToolsListOutcome, observeAgentTransport } from "./agentTransport";
 import { OWN_VERDICT_WORDS } from "./ownCheck";
 import {
   DEFAULT_RESULT_BOUND,
@@ -1460,6 +1461,8 @@ export interface OpenedAgentConnection {
   pairingId: string | null;
   access: AgentAccess;
   grant?: string;
+  /** True when a standing token arrived from inside a live hosted run's process tree (#4049). */
+  hostedStandingRefused?: boolean;
   /** Returns false if the pairing's key was rotated or revoked while the handshake was in flight. */
   isCurrent?(): boolean;
 }
@@ -1483,7 +1486,11 @@ export function serveConnection(
     /** `grant`: the key of the run grant the token is, if it is one (legacy v1 handshake). */
     open(token: string): Promise<OpenedAgentConnection>;
     /** Prepares a v2 mutual HMAC challenge for the shim's nonce and keyId (ADR-0036); returns null when keyId matches no live pairing or grant. */
-    challenge?(shimNonce: string, keyId: string): Promise<AgentChallengeSession | null>;
+    challenge?(
+      shimNonce: string,
+      keyId: string,
+      peer?: AgentPeerProcess,
+    ): Promise<AgentChallengeSession | null>;
     /** Whether IncarnaMind has an AI model of its own ready now, read at each connection. */
     modelReady(): Promise<boolean>;
     version: string;
@@ -1493,9 +1500,10 @@ export function serveConnection(
       connection: ServedConnection,
       grant?: string,
       handshakeVersion?: 1 | 2,
+      hostedStandingRefused?: boolean,
     ): void;
-    /** Called after a grant connection finishes sending a `tools/list` result (#3966). */
-    toolsListed?(grant: string): void;
+    /** Called after a grant connection finishes answering `tools/list` or `server/discover` (#3966, #4049). */
+    toolsListed?(grant: string, outcome: AgentToolsListOutcome): void;
     reportError(error: unknown): void;
     oversized?: OversizedResult;
     handshakeTimeoutMs?: number;
@@ -1540,7 +1548,7 @@ export function serveConnection(
           grantKey !== undefined
             ? observeAgentTransport(
                 rawTransport,
-                () => options.toolsListed?.(grantKey),
+                (outcome) => options.toolsListed?.(grantKey, outcome),
                 opened.access.requestTrace,
               )
             : rawTransport;
@@ -1581,6 +1589,7 @@ export function serveConnection(
           },
           opened.grant,
           handshakeVersion,
+          opened.hostedStandingRefused,
         );
         // A change between the read above and the connection being registered reached nobody: read
         // again now that it would, and keep what an event said since if one came first.
@@ -1670,7 +1679,14 @@ export function serveConnection(
     }
     phase = "sending-challenge";
     buffer = rest;
-    options.challenge(opening.nonce, opening.keyId).then(
+    const peer: AgentPeerProcess | undefined =
+      opening.pid !== undefined || opening.ppid !== undefined
+        ? {
+            ...(opening.pid !== undefined && { pid: opening.pid }),
+            ...(opening.ppid !== undefined && { ppid: opening.ppid }),
+          }
+        : undefined;
+    options.challenge(opening.nonce, opening.keyId, peer).then(
       (prepared) => {
         if (socket.destroyed) return;
         if (prepared === null) {

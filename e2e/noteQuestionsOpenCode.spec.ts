@@ -1,8 +1,9 @@
-import { chmod, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, readdir, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { processRunning } from "../tests/helpers/processRunning";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   agentsToConnect,
@@ -20,7 +21,6 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   writeNote,
 } from "./app";
 
@@ -80,14 +80,7 @@ async function harbourNotes(window: Page): Promise<string> {
     [{ text: "The early ferry crossing runs late most weekdays." }],
     { folderId },
   );
-  const folderRow = sidebarFolder(window, "Kestrel Bay").getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-    await pointAndClick(window, folderRow);
-  }
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
+  await openFromAllByKey(window, `mind:${mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
   return mindId;
 }
@@ -295,6 +288,8 @@ test("on the User's own OpenCode: first-request consent in OpenCode's words; Den
     await fromConversationMenu(window, panel, "conversation-new");
     await fromConversationMenu(window, panel, "note-ask-fold");
     before = (await outcomesOf(window, mindId)).length;
+    const unaskedAt = new Date(Date.now() + 2000);
+    await utimes(join(bin, "opencode"), unaskedAt, unaskedAt);
     await send(window, "conv-unasked", "Count them unasked");
     await ended(window, mindId, before);
     before = (await outcomesOf(window, mindId)).length;
@@ -326,10 +321,9 @@ test("on the User's own OpenCode: first-request consent in OpenCode's words; Den
     await expect(ocRow).not.toContainText("Claude Code");
 
     // Return to the Note in zh-CN: verify Chinese asks-nothing banner and Chinese card answers/steering.
-    await pointAndClick(
-      window,
-      window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-    );
+    await window.keyboard.press("Escape");
+    await expect(window.getByTestId("settings")).toBeHidden();
+    await openFromAllByKey(window, `mind:${mindId}`);
     await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
     await expect(group(window).getByTestId("note-ask-panel").getByTestId("own-mode")).toHaveText(
       "OpenCode 设为从不询问，所以在这里它不问你就会操作。",
@@ -349,7 +343,7 @@ test("on the User's own OpenCode: first-request consent in OpenCode's words; Den
     );
     await expect(card.getByTestId("own-ask-show")).toHaveText("显示详情");
     await expect(card).toContainText("这个文件会改变 OpenCode 以后的行为。");
-    expect(await answersOf(card)).toEqual(["拒绝", "允许一次"]);
+    await expect.poll(() => answersOf(card)).toEqual(["拒绝", "允许一次"]);
     await pointAndClick(window, card.getByTestId("own-ask-deny"));
     await ended(window, mindId, before);
   } finally {

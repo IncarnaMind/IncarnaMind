@@ -8,9 +8,11 @@ import {
   useLocalChatModel as connectLocalChatModel,
   createDataFolder,
   dismissChatSetup,
+  documentIdOf,
   expectReadyDocuments,
   launchApp,
   newMind,
+  openDocumentAt,
   paletteFound,
   pointAndClick,
   removeDataFolder,
@@ -61,10 +63,8 @@ async function paperBesideMind({ model = true, name = "Rate cuts", width = 1440 
   await expectReadyDocuments(window, 1);
   await newMind(window);
   await window.keyboard.type("Margins");
-  await pointAndClick(
-    window,
-    window.getByTestId("document-list-item").getByTestId("open-document"),
-  );
+  // Beside the Note, as from a Citation in it.
+  await openDocumentAt(window, { documentId: await documentIdOf(window, name) });
   const layer = (page: number) =>
     window.getByTestId("viewer").locator(`[data-page-number="${page}"] .textLayer`);
   await expect(layer(2)).toContainText(REPEATED);
@@ -73,6 +73,7 @@ async function paperBesideMind({ model = true, name = "Rate cuts", width = 1440 
 
 async function select(window: Page, layer: ReturnType<Page["locator"]>, words: string) {
   const all = words.split(" ");
+  await layer.getByText(all.slice(0, 2).join(" ")).first().scrollIntoViewIfNeeded();
   await slideSelect(window, layer, all.slice(0, 2).join(" "), {
     line: layer,
     words: all.slice(-2).join(" "),
@@ -166,6 +167,7 @@ test("with no AI, the selected words offer no Ask, by the menu, ⌘/ or ⌘K, an
     0,
   );
   await window.keyboard.press("Escape");
+  await expect(window.getByTestId("palette-search")).toHaveCount(0);
 
   await select(window, layer(1), "Grocers studied across the eleven chains");
   await window.keyboard.press("ControlOrMeta+j");

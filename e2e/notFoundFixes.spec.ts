@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import { type MessageKey, type MessageParams, translate } from "../src/shared/i18n";
+import { openDocumentFromAll } from "./all";
 import {
   addDocuments,
   capture,
@@ -88,7 +89,9 @@ async function checkSentence(window: Page, editor: Locator, claim: string): Prom
   const written = (await noteText(editor)) !== "";
   const marks = window.getByTestId("claim-mark");
   const before = await marks.count();
-  await pointAndClick(window, editor.locator(":scope > p").last());
+  const lastParagraph = editor.locator(":scope > p").last();
+  if (written) await lastParagraph.click({ position: { x: 4, y: 8 } });
+  else await pointAndClick(window, lastParagraph);
   // At the Note's end, wherever in the last line the click put the caret: ⌘↓ on a Mac, Ctrl+End
   // elsewhere, as each system's text fields take it.
   await expect(async () => {
@@ -345,13 +348,7 @@ test("closing the Document's tab ends the wait: opened again, it offers no Use a
     window.getByRole("tab").filter({ hasText: "Harbour times" }).getByTestId("tab-close"),
   );
   await expect(line).toHaveCount(0);
-  await pointAndClick(
-    window,
-    window
-      .getByTestId("document-list-item")
-      .filter({ hasText: "Harbour times" })
-      .getByTestId("open-document"),
-  );
+  await openDocumentFromAll(window, "Harbour times");
   await expect(window.getByTestId("viewer-text").filter({ visible: true })).toContainText(
     "12 months",
   );

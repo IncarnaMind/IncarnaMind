@@ -77,6 +77,15 @@ import type { UsageEventName, UsageValue } from "./usageEvents";
 export type { LogFields, Logger, LogValue } from "./logger";
 export type { OpenNoteAcceptInput, OpenNoteAcceptResult, OpenNoteEditor, OpenNotePrepareResult };
 
+/** Process ids reported by an `agentShim` v2 handshake so the host can check its process tree (#4049). */
+export interface AgentPeerProcess {
+  pid?: number;
+  ppid?: number;
+}
+
+/** Whether an incoming `agentShim` sits inside a live hosted run, outside, or could not be classified. */
+export type HostedDescendantResult = "hosted" | "outside" | "indeterminate";
+
 export interface Paths {
   /**
    * The app data folder. It holds the SQLite database, the secrets file,
@@ -1375,6 +1384,8 @@ export interface CoreAdapters {
     version?: string;
     /** The shim's script, built (`out/main/agentShim.js`): Claude's install file carries a copy. */
     shimScript?: string;
+    /** Classifies whether an incoming `agentShim` process sits inside a live hosted AI run's process tree (#4049). */
+    isHostedDescendant?(peer: AgentPeerProcess): Promise<HostedDescendantResult>;
     /**
      * Where apps are installed, to tell which agents are on this computer: macOS's Applications
      * folders, Windows' program folders, Linux's folders of launchers. Defaults, on macOS, to the
@@ -1432,6 +1443,11 @@ export interface CoreAdapters {
    * is recorded, so a smoke test can press Check while the Documents are still being read.
    */
   readingHeldUntil?: Promise<void>;
+  /**
+   * Overrides the frozen-Tags switch (`BACKGROUND_TAGGING` in `core.ts`, #4169). The app passes
+   * nothing so background tagging never runs; tests of the kept tagging engine pass `true`.
+   */
+  backgroundTagging?: boolean;
   /**
    * Where the built-in reranking model's files come from. Defaults to the
    * pinned Hugging Face revision; tests give no files for a fake that needs none.
@@ -2057,6 +2073,13 @@ export interface OwnAiRunner {
    * `client` (leaving it to Note conversations only), without starting the program (#4049).
    */
   sealedCheckBlocked?(client: OwnAiClient): Promise<"managed-settings" | null>;
+  /** Updates the active command for the User's custom ACP v1 program ("Another program…"; #4049). */
+  setCustomAcpCommand?(command: string | null): void;
+  /** Probes `command` via ACP `initialize` to verify ACP v1 & per-session server support. */
+  probeCustomAcp?(
+    command: string,
+    signal?: AbortSignal,
+  ): Promise<import("./api").CustomAcpProbeResult>;
   /**
    * The real path a kept conversation's working folder has, by its key; null, or absent, where
    * the runner keeps none.

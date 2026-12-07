@@ -16,6 +16,8 @@ export const messages = {
     "Only while no AI model is set up here: nothing opens and no chat is added. A check works only through IncarnaMind; in a note’s conversation it also uses its own tools, as its own settings allow.",
   "agents.connect.background.gemini":
     "Note requests run Gemini CLI in the note’s conversation; ask for a check there.",
+  "agents.connect.background.goose":
+    "Note requests run Goose in the note’s conversation; ask for a check there.",
   "agents.connect.background.kimi":
     "Note requests run Kimi Code in the note’s conversation; ask for a check there.",
   "agents.connect.background.managedSettings":

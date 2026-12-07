@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { translate } from "../src/shared/i18n";
+import { documentInAll, documentsInAll, openAll, openFolderInAll, sidebarFolder } from "./all";
 import {
   confirmLink,
   createDataFolder,
@@ -15,14 +16,14 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
 } from "./app";
 
 /*
  * A linked folder is a Folder like any other (#3613): linking a folder on disk makes a Folder
- * bound to it at once, its files filed in it as they arrive, in the one list of Folders with a
- * mark that says where it is on disk. Its menu has its folder's actions, Unlink… in Delete's place,
- * and File as one Folder to turn the filing off and on. Set INCARNAMIND_SCREENSHOTS to a folder to
+ * bound to it at once, its files filed in it as they arrive, in the sidebar's one list of Folders
+ * with a mark that says where it is on disk (#4169). Pressed, All shows its files; the menu of its
+ * line there has its folder's actions, Unlink… in Delete's place, and File as one Folder to turn
+ * the filing off and on. Set INCARNAMIND_SCREENSHOTS to a folder to
  * also save stills there.
  */
 
@@ -114,7 +115,7 @@ for (const language of ["en", "zh-CN"] as const) {
   const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
     translate(language, key, params);
 
-  // protects=linking a folder makes a Folder bound to it at once, its files filed in it, in the one list of Folders with its mark, no separate list and no read-only label; its menu turns the filing off and on with Undo, and removing a Document there says the file stays (#3613); fails_when=the files land in Not in a Folder, a separate list or "read-only" shows, the Folder has no mark, or the menu lacks File as one Folder
+  // protects=linking a folder makes a Folder bound to it at once, its files filed in it, in the sidebar's one list of Folders with its mark, no separate list and no read-only label; its menu turns the filing off and on with Undo, and removing a Document there says the file stays (#3613, #4169); fails_when=the files aren't in its Folder, a separate list or "read-only" shows, the Folder has no mark, or the menu lacks File as one Folder
   test(`a new User links a folder and gets a Folder (${language})`, async () => {
     test.setTimeout(150_000);
     const work = join(disk, "Interviews");
@@ -137,22 +138,20 @@ for (const language of ["en", "zh-CN"] as const) {
         .toEqual([{ name: "Interviews", keepInside: false }]);
 
       const folder = sidebarFolder(window, "Interviews");
+      await openAll(window);
       await expect(folder.getByTestId("folder-bound")).toBeVisible();
-      await expect(folder.getByTestId("document-list-item")).toHaveCount(5);
-      await expect(window.getByTestId("not-in-a-folder")).toHaveCount(0);
       await expect(window.getByTestId("linked-folders-section")).toHaveCount(0);
       await expect(
         window.getByText(language === "en" ? "read-only" : "只读", { exact: true }),
       ).toHaveCount(0);
-      await expect(folder.getByTestId("browse-count").first()).toHaveText("6");
+      const line = await openFolderInAll(window, "Interviews");
+      await expect(line).toContainText(t("all.linked", { folder: "Interviews" }));
+      // Its subfolders' files too, each with its place.
+      await expect(documentsInAll(window)).toHaveCount(6);
       await shot(window, `s1-wide-${language}`);
-      await window.getByTestId("open-library").click();
-      await expect(window.getByTestId("library").getByTestId("folder-bound")).toBeVisible();
-      await shot(window, `s1-library-wide-${language}`);
 
-      await folder.getByTestId("folder-row").hover();
-      await folder.getByTestId("folder-menu").click();
-      const menu = folder.getByTestId("folder-actions");
+      await line.getByTestId("folder-menu").click();
+      const menu = window.getByTestId("folder-actions").filter({ visible: true });
       await expect(menu.getByTestId("linkedFolder.fileAsFolder")).toBeVisible();
       await expect(menu.getByTestId("linkedFolder.unlink")).toBeVisible();
       await expect(menu.getByTestId("folder.delete")).toHaveCount(0);
@@ -164,11 +163,8 @@ for (const language of ["en", "zh-CN"] as const) {
       await shot(window, `info-${language}`);
       await window.keyboard.press("Escape");
 
-      const document = folder
-        .getByTestId("document-list-item")
-        .filter({ hasText: "Participant 02" });
-      await openDocumentMenu(document);
-      const remove = window.getByTestId("document.delete");
+      await openDocumentMenu(documentInAll(window, "Participant 02"));
+      const remove = window.getByTestId("document.delete").filter({ visible: true });
       await expect(remove).toHaveText(t("documents.removeAction"));
       await shot(window, `doc-menu-${language}`);
       await remove.click();
@@ -177,22 +173,28 @@ for (const language of ["en", "zh-CN"] as const) {
       );
       await shot(window, `doc-removed-${language}`);
       await window.keyboard.press("ControlOrMeta+z");
-      await expect(folder.getByTestId("document-list-item")).toHaveCount(5);
+      await expect(documentsInAll(window)).toHaveCount(6);
 
-      await folder.getByTestId("folder-row").hover();
-      await folder.getByTestId("folder-menu").click();
-      await folder.getByTestId("folder-actions").getByTestId("linkedFolder.fileAsFolder").click();
+      await line.getByTestId("folder-menu").click();
+      await window
+        .getByTestId("folder-actions")
+        .filter({ visible: true })
+        .getByTestId("linkedFolder.fileAsFolder")
+        .click();
       await expect.poll(() => boundFolders(window)).toEqual([]);
-      const row = window.getByTestId("linked-folder-row");
-      await expect(row).toHaveCount(1);
       await expect(window.getByTestId("undo-message")).toHaveText(
         t("undo.fileAsFolder.off", { name: "Interviews" }),
       );
+      // Filed as none, it is still in the list, marked, and All shows it from there.
+      await expect(folder.getByTestId("folder-bound")).toBeVisible();
       await shot(window, `off-${language}`);
-      await row.hover();
-      await row.getByTestId("linked-folder-menu").click();
+      const linkedLine = await openFolderInAll(window, "Interviews");
+      await linkedLine.getByTestId("linked-folder-menu").click();
       await expect(
-        row.getByTestId("linked-folder-actions").getByTestId("linkedFolder.fileAsFolder"),
+        window
+          .getByTestId("linked-folder-actions")
+          .filter({ visible: true })
+          .getByTestId("linkedFolder.fileAsFolder"),
       ).toBeVisible();
       await shot(window, `off-menu-${language}`);
       await window.keyboard.press("Escape");
@@ -208,7 +210,7 @@ for (const language of ["en", "zh-CN"] as const) {
     }
   });
 
-  // protects=a User with their own Folders who links two folders sees one list of Folders, each linked one with its mark and its state at the row's end (#3613); fails_when=the linked folders show in a list of their own
+  // protects=a User with their own Folders who links two folders sees one list of Folders, each linked one with its mark, and its state on its line in All (#3613, #4169); fails_when=the linked folders show in a list of their own
   test(`own Folders and two linked folders, one list (${language})`, async () => {
     test.setTimeout(150_000);
     await writeTree(join(disk, "Interviews"), INTERVIEWS);
@@ -239,28 +241,26 @@ for (const language of ["en", "zh-CN"] as const) {
       );
       await expectReadyDocuments(window, 9);
       await expect.poll(async () => (await boundFolders(window)).length).toBe(2);
+      await openAll(window);
       for (const name of ["Thesis", "Admin", "Interviews", "Field notes"]) {
         await expect(sidebarFolder(window, name)).toBeVisible();
       }
-      for (const name of ["Thesis", "Field notes"]) {
-        await sidebarFolder(window, name).getByTestId("folder-row").click();
+      for (const name of ["Interviews", "Field notes"]) {
+        await expect(sidebarFolder(window, name).getByTestId("folder-bound")).toBeVisible();
       }
-      await expect(window.getByTestId("library-folders").getByTestId("folder-status")).toHaveCount(
-        0,
-      );
+      for (const name of ["Thesis", "Admin"]) {
+        await expect(sidebarFolder(window, name).getByTestId("folder-bound")).toHaveCount(0);
+      }
       await rest(window);
       await shot(window, `s2-wide-${language}`);
-      await window.getByTestId("open-library").click();
-      await shot(window, `s2-library-wide-${language}`);
       await core.evaluate(async (each) => {
         const field = (await each.listLinkedFolders()).find((one) =>
           one.path.endsWith("Field notes"),
         );
         if (field) await each.setLinkedFolderPaused(field.id, true);
       });
-      await expect(
-        sidebarFolder(window, "Field notes").getByTestId("folder-status"),
-      ).toHaveAttribute("data-state", "paused");
+      const line = await openFolderInAll(window, "Field notes");
+      await expect(line.getByTestId("folder-status")).toHaveAttribute("data-state", "paused");
       await shot(window, `s2-paused-${language}`);
       await setWindowSize(app, window, 900, 700);
       await rest(window);
@@ -290,16 +290,21 @@ for (const language of ["en", "zh-CN"] as const) {
     const { app, window } = running;
     try {
       await setWindowSize(app, window, 1440, 900);
-      const folder = sidebarFolder(window, "Field notes");
-      await expect(folder.locator('[data-state="unavailable"]').first()).toBeVisible({
+      await openAll(window);
+      await expect(sidebarFolder(window, "Field notes")).toBeVisible({ timeout: 15_000 });
+      const line = await openFolderInAll(window, "Field notes");
+      await expect(line.getByTestId("folder-status")).toHaveAttribute("data-state", "unavailable", {
         timeout: 15_000,
       });
-      await folder.getByTestId("folder-row").click();
       await rest(window);
       await shot(window, `s3-wide-${language}`);
-      await folder.getByTestId("folder-row").hover();
-      await folder.getByTestId("folder-menu").click();
-      await expect(folder.getByTestId("linkedFolder.locate")).toBeVisible();
+      await line.getByTestId("folder-menu").click();
+      await expect(
+        window
+          .getByTestId("folder-actions")
+          .filter({ visible: true })
+          .getByTestId("linkedFolder.locate"),
+      ).toBeVisible();
       await shot(window, `s3-menu-${language}`);
       await window.keyboard.press("Escape");
       await sidebarShots(app, window, `s3-${language}`);

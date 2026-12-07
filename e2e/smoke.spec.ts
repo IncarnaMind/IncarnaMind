@@ -4,6 +4,15 @@ import { expect, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
+  allItem,
+  documentInAll,
+  documentsInAll,
+  fromAllItemMenu,
+  notesInAll,
+  openAll,
+  showAllAs,
+} from "./all";
+import {
   acceptPlainTextKeys,
   addDocuments,
   createDataFolder,
@@ -16,7 +25,7 @@ import {
   linkFolderFromSidebar,
   nameMind,
   newMind,
-  openDocumentMenu,
+  openLinkedFolder,
   openProviderRow,
   openSettings,
   removeDataFolder,
@@ -34,26 +43,25 @@ test.afterEach(async () => {
   await removeDataFolder(dataDir);
 });
 
-test("a Mind created before quitting is still there after reopening the app", async () => {
-  // First run: create a Mind. It appears in the sidebar and opens in the centre.
+test("a Note created before quitting is still there after reopening the app", async () => {
+  // First run: create a Note. It opens in the centre and All lists it.
   const first = await launchApp(dataDir);
   await dismissChatSetup(first.window);
   await newMind(first.window);
-
-  const created = first.window.getByTestId("mind-list-item");
-  await expect(created).toHaveCount(1);
-  const mindId = await created.getAttribute("data-mind-id");
+  const mindId = await first.window.getByTestId("mind-pane").getAttribute("data-mind-id");
   expect(mindId).toBeTruthy();
-  await expect(first.window.getByTestId("mind-pane")).toHaveAttribute("data-mind-id", `${mindId}`);
   await expect(first.window.getByTestId("mind-editor")).toBeVisible();
+  const created = await notesInAll(first.window);
+  await expect(created).toHaveCount(1);
+  await expect(created).toHaveAttribute("data-item", `mind:${mindId}`);
   await first.app.close();
 
-  // Second run on the same data folder: the Mind is listed and opens.
+  // Second run on the same data folder: the Note is listed and opens.
   const second = await launchApp(dataDir);
-  const restored = second.window.getByTestId("mind-list-item");
+  const restored = await notesInAll(second.window);
   await expect(restored).toHaveCount(1);
-  await expect(restored).toHaveAttribute("data-mind-id", `${mindId}`);
-  await restored.click();
+  await expect(restored).toHaveAttribute("data-item", `mind:${mindId}`);
+  await restored.getByTestId("all-open").click();
   await expect(second.window.getByTestId("mind-pane")).toHaveAttribute("data-mind-id", `${mindId}`);
   await expect(second.window.getByTestId("mind-editor")).toBeVisible();
   await second.app.close();
@@ -72,11 +80,11 @@ test("what was typed in a Mind, and its title, are still there after reopening t
   await first.window.keyboard.press("Enter");
   await first.window.keyboard.type(paragraphs[1] ?? "");
   await expect(editor.locator("p")).toHaveText(paragraphs);
-  await expect(first.window.getByTestId("mind-list-item")).toHaveText("Field notes");
+  await expect((await notesInAll(first.window)).getByTestId("all-open")).toHaveText("Field notes");
   await first.app.close();
 
   const second = await launchApp(dataDir);
-  const item = second.window.getByTestId("mind-list-item");
+  const item = (await notesInAll(second.window)).getByTestId("all-open");
   await expect(item).toHaveText("Field notes");
   await item.click();
   await expect(frontMindName(second.window)).toHaveText("Field notes");
@@ -84,43 +92,41 @@ test("what was typed in a Mind, and its title, are still there after reopening t
   await second.app.close();
 });
 
-test("the sidebar lists the most recently edited Mind first, and a deleted Mind leaves it", async () => {
+test("All lists the Note last opened or edited first, and a deleted Note leaves it", async () => {
   const first = await launchApp(dataDir);
   const { window } = first;
   await dismissChatSetup(window);
-  const items = window.getByTestId("mind-list-item");
+  const names = async () => (await notesInAll(window)).getByTestId("all-open");
+  const tab = (title: string) => window.getByTestId("mind-tab").filter({ hasText: title });
   for (const title of ["Older", "Newer"]) {
     await newMind(window);
     await nameMind(window, title);
-    await expect(items.first()).toHaveText(title);
   }
-  await expect(items).toHaveText(["Newer", "Older"]);
+  await expect(await names()).toHaveText(["Newer", "Older"]);
 
-  // Editing the older Mind moves it to the top.
-  await items.filter({ hasText: "Older" }).click();
+  // Editing the older Note moves it to the top.
+  await tab("Older").click();
   await window.getByTestId("mind-editor").click();
   await window.keyboard.type("An edit");
-  await expect(items).toHaveText(["Older", "Newer"]);
+  await expect(await names()).toHaveText(["Older", "Newer"]);
 
-  // Deleting it asks nothing and removes it from the sidebar and closes its tab: the
-  // other open Mind shows instead.
-  const olderId = await items.filter({ hasText: "Older" }).getAttribute("data-mind-id");
-  const older = window.getByTestId("mind-row").filter({ hasText: "Older" });
-  await older.hover();
-  await older.getByTestId("mind-menu").click();
-  await older.getByTestId("mind.delete").click();
-  await expect(items).toHaveText(["Newer"]);
+  // Deleting it from its ⋯ in All asks nothing, takes it out of All and closes its tab.
+  const olderId = await tab("Older").getAttribute("data-mind-id");
+  await fromAllItemMenu(window, allItem(window, "Older"), "mind.delete");
+  await expect(await names()).toHaveText(["Newer"]);
   await expect(window.getByTestId("mind-tab").getByTestId("tab-title")).toHaveText(["Newer"]);
-  await expect(window.getByTestId("mind-pane")).not.toHaveAttribute("data-mind-id", `${olderId}`);
+  await expect(window.locator(`[data-testid="mind-pane"][data-mind-id="${olderId}"]`)).toHaveCount(
+    0,
+  );
   await first.app.close();
 
   // It stays deleted after a restart.
   const second = await launchApp(dataDir);
-  await expect(second.window.getByTestId("mind-list-item")).toHaveText(["Newer"]);
+  await expect((await notesInAll(second.window)).getByTestId("all-open")).toHaveText(["Newer"]);
   await second.app.close();
 });
 
-test("added files are processed, show as ready in the sidebar, and can be deleted", async () => {
+test("added files are processed, show as ready in All, and can be deleted", async () => {
   // The User's own files live outside the data folder.
   const sources = await createDataFolder();
   try {
@@ -137,10 +143,12 @@ test("added files are processed, show as ready in the sidebar, and can be delete
     await dismissChatSetup(window);
     await window.getByTestId("add-documents-input").setInputFiles([notes, report]);
 
-    const items = window.getByTestId("document-list-item");
+    await openAll(window);
+    await showAllAs(window, "list");
+    const items = documentsInAll(window);
     await expect(items).toHaveCount(2);
-    const notesItem = items.filter({ hasText: "Reading notes" });
-    const reportItem = items.filter({ hasText: "Report" });
+    const notesItem = documentInAll(window, "Reading notes");
+    const reportItem = documentInAll(window, "Report");
     await expect(notesItem).toHaveAttribute("data-status", "ready");
     await expect(reportItem).toHaveAttribute("data-status", "ready");
     // A ready Document says nothing of its state (#2870).
@@ -149,11 +157,14 @@ test("added files are processed, show as ready in the sidebar, and can be delete
 
     // After a restart both are still there. Deleting one (from its menu) asks nothing and removes it.
     const second = await launchApp(dataDir);
-    const restored = second.window.getByTestId("document-list-item");
+    await openAll(second.window);
+    const restored = documentsInAll(second.window);
     await expect(restored).toHaveCount(2);
-    const doomed = restored.filter({ hasText: "Reading notes" });
-    await openDocumentMenu(doomed);
-    await doomed.getByTestId("document.delete").click();
+    await fromAllItemMenu(
+      second.window,
+      documentInAll(second.window, "Reading notes"),
+      "document.delete",
+    );
     await expect(restored).toHaveCount(1);
     await expect(restored).toHaveAttribute("data-status", "ready");
     await second.app.close();
@@ -357,7 +368,7 @@ test("the window opens at the size and place it was left at", async () => {
   await second.app.close();
 });
 
-test("a Linked folder is a Folder in the one list of Folders: its files, from every depth, are in it, apart from those added on their own (#3613)", async () => {
+test("a Linked folder is a Folder: its files, from every depth, are in it, apart from those added on their own (#3613)", async () => {
   const sources = await createDataFolder();
   try {
     const library = join(await realpath(sources), "Library");
@@ -369,30 +380,29 @@ test("a Linked folder is a Folder in the one list of Folders: its files, from ev
 
     const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
-    const notInAFolder = window.getByTestId("not-in-a-folder").getByTestId("document-list-item");
 
-    // A file added on its own, with no Linked folder yet: its row in the Documents, and no Folder.
+    // A file added on its own, with no Linked folder yet: in no Folder.
     await addDocuments(window, [loose]);
-    const looseItem = notInAFolder.filter({ hasText: "Loose notes" });
-    await expect(looseItem).toHaveAttribute("data-depth", "0");
-    await expect(window.getByTestId("folders-section")).toHaveCount(0);
+    await openAll(window);
+    await showAllAs(window, "list");
+    const looseItem = documentInAll(window, "Loose notes");
+    await expect(looseItem.getByTestId("all-folder")).toHaveText("");
 
-    // "Link a folder…" links a folder once the User confirms in the link dialog. Its Folder comes,
-    // with the mark, open with its files, flat, from its top and from its folders.
+    // "Link a folder…" links a folder once the User confirms in the link dialog. Its Folder holds
+    // its files, from its top and from its folders.
     await linkFolderFromSidebar(app, window, library);
     await showSourceLocations(window);
-    const root = linkedFolderRow(window, "Library");
-    await expect(root.getByTestId("folder-bound")).toBeVisible();
-    const folder = window.getByTestId("library-folder").filter({ has: root });
-    await expect(
-      folder.getByTestId("document-list-item").filter({ hasText: "Paper" }),
-    ).toHaveAttribute("data-depth", "1");
-    await expect(
-      folder.getByTestId("document-list-item").filter({ hasText: "Plan" }),
-    ).toHaveAttribute("data-depth", "1");
-    // The file added on its own stays in Not in a Folder.
-    await expect(looseItem).toBeVisible();
-    await expect(notInAFolder).toHaveCount(1);
+    await openLinkedFolder(window, "Library");
+    await expect(linkedFolderRow(window, "Library")).toBeVisible();
+    await expect(documentInAll(window, "Paper")).toBeVisible();
+    await expect(documentInAll(window, "Plan")).toBeVisible();
+    // The file added on its own stays in no Folder.
+    await expect(looseItem).toHaveCount(0);
+    await window.getByTestId("all-folder-line").getByTestId("all-folder-clear").click();
+    await expect(looseItem.getByTestId("all-folder")).toHaveText("");
+    await expect(documentInAll(window, "Paper").getByTestId("all-folder")).toHaveText(
+      "Library · linked",
+    );
     await app.close();
   } finally {
     await removeDataFolder(sources);

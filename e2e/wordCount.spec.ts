@@ -3,6 +3,7 @@ import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { PARAGRAPHS } from "../src/main/fakeChat/paragraphs";
 import { countFor, countText } from "../src/shared/wordCount";
+import { openFirstNote } from "./all";
 import {
   askInAssistant,
   createDataFolder,
@@ -159,7 +160,7 @@ test("a target shows progress, is kept for the Mind, and can be removed", async 
 
   // After a restart the Mind still has both, and still shows its count.
   const second = await launchApp(dataDir);
-  await second.window.getByTestId("mind-list-item").click();
+  await openFirstNote(second.window);
   await expect(second.window.getByTestId("mind-count-button")).toHaveText("19 / 20 characters");
 
   await second.window.getByTestId("mind-count-button").click();

@@ -4,8 +4,8 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge, Meeting } from "../src/core/api";
 import { openDatabase } from "../src/core/storage";
 import { migrations } from "../src/core/storage/migrations";
+import { allPage, documentInAll, documentsInAll, openAll, openDocumentFromAll } from "./all";
 import {
-  acceptPlainTextKeys,
   addDocuments,
   createDataFolder,
   dismissChatSetup,
@@ -13,7 +13,6 @@ import {
   motionSettled,
   openMoreMenu,
   pointAndClick,
-  pointAt,
   recordMeeting,
   removeDataFolder,
   saveProvider,
@@ -89,7 +88,7 @@ async function recordAndStop(window: Page): Promise<{ meeting: Meeting; title: s
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-test("a meeting's Transcript has no row; a ⌘K hit inside it is the Note's and opens the Transcript beside it there; its menu can't move, tag or delete it alone, in English and Chinese", async () => {
+test("a meeting's Transcript has no item in All; a ⌘K hit inside it is the Note's and opens the Transcript beside it there; its menu can't move, tag or delete it alone, in English and Chinese", async () => {
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   // With no model and no AI there is no assistant (#3767).
@@ -101,31 +100,12 @@ test("a meeting's Transcript has no row; a ⌘K hit inside it is the Note's and 
   const { meeting: recorded, title } = await recordAndStop(window);
   const transcriptId = recorded.transcript?.documentId as string;
 
-  // No row of its own: the sidebar and the Library list the User's Document, and only it.
-  const rows = window.getByTestId("document-list-item");
-  await expect(rows).toHaveCount(1);
-  await expect(rows.first()).toContainText("tide-tables");
-  await pointAndClick(window, window.getByTestId("open-library"));
-  const library = window.getByTestId("library");
-  await expect(library.getByTestId("library-document")).toHaveCount(1);
-  await expect(library.getByTestId("library-document").first()).toContainText("tide-tables");
-  await expect(library).not.toContainText("Transcript");
+  // No item of its own: All lists the User's Document, and of the meeting only its Note.
+  await openAll(window);
+  await expect(documentsInAll(window)).toHaveCount(1);
+  await expect(documentsInAll(window).first()).toContainText("tide-tables");
+  await expect(allPage(window)).not.toContainText("Transcript");
   await shot(window, "one-item-library-en");
-  // The Library's search finds the words said in the meeting as its Note's, under Notes.
-  const librarySearch = window.getByTestId("library-search");
-  await librarySearch.fill("eighteenth");
-  const meetingsFound = library.getByTestId("library-meetings");
-  await expect(meetingsFound.getByRole("heading")).toHaveText("Notes");
-  await expect(meetingsFound.getByTestId("library-meeting-hit")).toHaveCount(1);
-  await expect(meetingsFound.getByTestId("library-meeting-hit")).toContainText(
-    new RegExp(`^${escaped(title)} · Transcript, \\d{2}:\\d{2}`),
-  );
-  // Its right-click menu is its Note's.
-  const hit = meetingsFound.getByTestId("library-meeting-hit");
-  const hitMore = await transcriptRows(window, hit, meetingsFound.getByTestId("mind-actions"));
-  await expect(hitMore.getByRole("menuitem", { name: "Don’t cite the Transcript" })).toBeVisible();
-  await window.keyboard.press("Escape");
-  await librarySearch.fill("");
 
   // ⌘K: the words said in the meeting are the Note's hit, with when they were said.
   await window.keyboard.press("ControlOrMeta+k");
@@ -158,7 +138,7 @@ test("a meeting's Transcript has no row; a ⌘K hit inside it is the Note's and 
     transcript.boundingBox(),
   ]);
   if (!note || !beside) throw new Error("The Note or its Transcript isn't drawn.");
-  expect(beside.x).toBeGreaterThanOrEqual(note.x + note.width - 1);
+  expect(beside.x + beside.width <= note.x + 1 || note.x + note.width <= beside.x + 1).toBe(true);
   await expect(transcript.locator("[data-quote-highlight]").first()).toBeInViewport();
   await shot(window, "one-item-opened-en");
 
@@ -238,12 +218,6 @@ test("a meeting's Transcript has no row; a ⌘K hit inside it is the Note's and 
   await window.keyboard.press("Escape");
   await window.keyboard.press("ControlOrMeta+a");
   await window.keyboard.press("Backspace");
-  await pointAndClick(window, window.getByTestId("open-library"));
-  await librarySearch.fill("eighteenth");
-  await expect(meetingsFound.getByRole("heading")).toHaveText("笔记");
-  await expect(meetingsFound.getByTestId("library-meeting-hit")).toContainText(
-    new RegExp(`^${escaped(title)} · 转写稿 \\d{2}:\\d{2}`),
-  );
 
   // A renamed Note takes its Transcript's name with it, and Don't cite says the current name (#2579).
   const renamed = "Weekly tide review";
@@ -636,25 +610,22 @@ test("a meeting two walls keep apart from its Transcript stays where it is, and 
     async (bridge, id) => (await bridge.listDocuments()).find((each) => each.id === id)?.name ?? "",
     documentId,
   );
-  // It takes a Tag as any Document does, from its row in the Library, in English and in Chinese.
-  await pointAndClick(window, window.getByTestId("open-library"));
-  const apartRow = window
-    .getByTestId("library")
-    .getByTestId("library-document")
-    .filter({ hasText: documentName });
-  await expect(apartRow).toHaveCount(1);
+  // All lists it once, as a Document; it takes a Tag as any Document does, from its viewer's
+  // header, in English and in Chinese.
+  await openAll(window);
+  await expect(documentInAll(window, documentName)).toHaveCount(1);
+  await openDocumentFromAll(window, documentName);
   const tagIt = async (name: string) => {
-    await pointAt(window, apartRow);
-    await pointAndClick(window, apartRow.getByTestId("document-tags-menu"));
+    await pointAndClick(window, apartHeader.getByTestId("document-tags-menu"));
     await expect(window.getByTestId("tag-picker-input")).toBeFocused();
     await window.keyboard.type(name);
     await window.keyboard.press("Enter");
     await window.keyboard.press("Escape");
-    await expect(apartRow.getByTestId("document-tags")).toContainText(name);
+    await expect(apartHeader.getByTestId("document-tags")).toContainText(name);
   };
   await tagIt("Harbour");
   await setLanguage(window, "zh-CN");
-  await expect(apartRow.getByTestId("document-tags-menu")).toHaveAttribute("aria-label", /标签/);
+  await expect(apartHeader.getByTestId("document-tags-menu")).toHaveAttribute("aria-label", /标签/);
   await tagIt("港口");
   await expect(window.getByTestId("tag-picker-input")).toHaveCount(0);
   await motionSettled(window);
@@ -675,65 +646,4 @@ test("a meeting two walls keep apart from its Transcript stays where it is, and 
   await expect(again.window.getByTestId("meetings-left-apart")).toHaveCount(0);
   expect(await tagsOf(again.window)).toEqual(["Harbour", "港口"].sort());
   await again.app.close();
-});
-
-test("with a cloud tagging model, a dropped Document waits for Allow, which proposes its Tags, and the meeting's Transcript gets none", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
-  await dismissChatSetup(window);
-  await acceptPlainTextKeys(window);
-  await setWindowSize(app, window, 1440, 900);
-  await window.evaluate(async () => {
-    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    const provider = await bridge.saveChatProvider({
-      kind: "deepseek",
-      apiKey: "sk-test-not-a-real-key",
-      modelId: "deepseek-flash",
-    });
-    await bridge.createLibraryGroup({ name: "Research", description: "" });
-    const library = await bridge.getLibrary();
-    await bridge.saveLibrarySettings({
-      ...library.settings,
-      classifier: {
-        kind: "chat",
-        choice: { providerId: provider.id, modelId: "deepseek-flash" },
-      },
-    });
-  });
-
-  const { meeting } = await recordAndStop(window);
-  const transcriptId = meeting.transcript?.documentId as string;
-
-  const path = join(sources, "Research notes.txt");
-  await writeFile(path, "Research report about membrane separation and water filtration.");
-  await addDocuments(window, [path]);
-  const consent = window.getByTestId("sort-consent");
-  await expect(consent).toBeVisible({ timeout: 15_000 });
-  await expect(consent).toContainText("1 to organize");
-  await expect(consent.getByTestId("sort-consent-allow")).toHaveText("Allow DeepSeek");
-  const before = await (await core(window)).evaluate(async (bridge) => bridge.listDocuments());
-  expect(before.find((each) => each.name === "Research notes")?.tagging).toBe("off");
-  expect(before.find((each) => each.id === transcriptId)?.tagging).not.toBe("tagged");
-
-  await pointAndClick(window, consent.getByTestId("sort-consent-allow"));
-  await expect(consent).toHaveCount(0, { timeout: 15_000 });
-  // Its Tags wait in the Review until the User confirms them (#2339).
-  const waiting = async () =>
-    (await core(window)).evaluate(async (bridge) =>
-      (await bridge.getOrganizeReview()).items.map((item) => ({
-        documentId: item.documentId,
-        tags: item.tags.map((tag) => tag.name),
-      })),
-    );
-  await expect
-    .poll(async () => (await waiting()).flatMap((item) => item.tags), { timeout: 30_000 })
-    .toContain("Report");
-  const after = await (await core(window)).evaluate(async (bridge) => bridge.listDocuments());
-  const afterDoc = after.find((each) => each.name === "Research notes");
-  expect(afterDoc?.tagging).toBe("tagged");
-  expect(afterDoc?.tags).toEqual([]);
-  const transcript = after.find((each) => each.id === transcriptId);
-  expect(transcript?.tagging).not.toBe("tagged");
-  expect(transcript?.tags).toEqual([]);
-  expect((await waiting()).some((item) => item.documentId === transcriptId)).toBe(false);
-  await app.close();
 });

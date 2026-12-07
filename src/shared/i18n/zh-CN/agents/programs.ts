@@ -1,6 +1,23 @@
 import type { messages as english } from "../../en/agents/programs";
 
 export const messages = {
+  "agents.customAcp.add": "添加…",
+  "agents.customAcp.change": "更改命令",
+  "agents.customAcp.checking": "正在检查…",
+  "agents.customAcp.commandLabel": "以 ACP 模式启动该程序的命令",
+  "agents.customAcp.detail": "使用任何支持 ACP 的命令行 AI。",
+  "agents.customAcp.placeholder": "mytool acp",
+  "agents.customAcp.problem.empty": "请输入启动该程序的命令。",
+  "agents.customAcp.problem.failed": "无法启动这个程序进行检查。",
+  "agents.customAcp.problem.missing": "未在这台电脑上找到“{program}”。",
+  "agents.customAcp.problem.noAcp": "这个程序没有按 ACP 方式回应。",
+  "agents.customAcp.problem.noSessionServer": "这个程序不支持按会话接入 IncarnaMind 的服务器。",
+  "agents.customAcp.problem.shell-syntax": "请输入单个命令和参数，不要包含 Shell 运算符。",
+  "agents.customAcp.problem.unterminated-quote": "请闭合命令中的引号。",
+  "agents.customAcp.problem.wrongProtocol": "这个程序使用 ACP {found}，IncarnaMind 需要 ACP v1。",
+  "agents.customAcp.remove": "移除",
+  "agents.customAcp.title": "其他程序…",
+  "agents.customAcp.use": "检查并使用",
   "agents.programs.checksOnly": "仅用于核对",
   "agents.programs.consent.antigravity":
     "笔记请求在笔记的对话里运行 Antigravity；可以直接在对话里让它核对。它可以读取你的文档并写入或编辑笔记，读取的内容会发给它的 AI 模型。",
@@ -10,6 +27,10 @@ export const messages = {
     "核对和笔记请求在后台运行 Codex，用你的 ChatGPT 订阅或 API 密钥。它可以读取你的文档和笔记、写入或编辑笔记，读取的内容会发给它的 AI 模型。",
   "agents.programs.consent.gemini":
     "笔记请求在笔记的对话里运行 Gemini CLI；可以直接在对话里让它核对。它可以读取你的文档并写入或编辑笔记，读取的内容会发给它的 AI 模型。Gemini CLI 会在它自己的文件夹（~/.gemini，或 GEMINI_CLI_HOME 指向的文件夹）里保留会话文件，在这里删除对话不会清除它们。",
+  "agents.programs.consent.goose":
+    "笔记请求在笔记的对话里运行 Goose；可以直接在对话里让它核对。它可以读取你的文档并写入或编辑笔记，读取的内容会发给它的 AI 模型。",
+  "agents.programs.consent.customAcp":
+    "你选择了这个程序。笔记请求会在笔记的对话里运行它；可以直接在对话里让它核对。它可以读取你的文档并写入或编辑笔记，读取的内容会发给它的 AI 模型。",
   "agents.programs.consent.kimi":
     "笔记请求在笔记的对话里运行 Kimi Code；可以直接在对话里让它核对。它可以读取你的文档并写入或编辑笔记，读取的内容会发给它的 AI 模型。",
   "agents.programs.consent.opencode":

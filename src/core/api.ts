@@ -1,6 +1,11 @@
 import type { NodeJSON } from "../shared/blockJson";
 import type { NoteReadBatch } from "../shared/noteRead";
 import type { NoteConversationClientId } from "./agents/clientDefinitions";
+import type {
+  CustomAcpInvalidReason,
+  CustomAcpProbeResult,
+  CustomAcpSetResult,
+} from "./agents/customAcpTypes";
 import type { NoteStep } from "./agents/noteStep";
 import type {
   DeckProposal,
@@ -92,6 +97,7 @@ export type {
 } from "./organizeReview/types";
 export type { DecisionHost } from "./providers/catalog/decisions";
 export type { TagKind } from "./tags/kinds";
+export type { CustomAcpInvalidReason, CustomAcpProbeResult, CustomAcpSetResult };
 
 import type {
   CheckDoc,
@@ -4478,13 +4484,12 @@ export interface AgentOpened {
 /** At most this many groups sit side by side. */
 export const MAX_TAB_GROUPS = 3;
 
-/** What a tab shows. The Library has one tab per window. */
+/** What a tab shows. All (`library`) and Home have one tab per window. */
 export type TabItem =
   | { kind: "mind"; mindId: string }
   | { kind: "figures"; mindId: string }
   | { kind: "library" }
   | { kind: "home" }
-  | { kind: "artifacts" }
   | { kind: "document"; documentId: string }
   | { kind: "canvas"; canvasId: string };
 
@@ -13337,6 +13342,8 @@ export interface AgentSettings {
   tickedOnly?: string[];
   /** Names of previously connected pairings that were disconnected, keyed by pairing id. */
   disconnectedNames?: Record<string, string>;
+  /** Saved command for "Another program…" (custom ACP v1 CLI) on this device (#4049). */
+  customAcpCommand?: string | null;
 }
 
 /** What Disconnect left behind (#3430). */
@@ -13439,8 +13446,10 @@ export const AGENT_CLIENT_IDS = [
   "codebuddy",
   "qwen-code",
   "kimi-code",
+  "goose",
   "workbuddy",
   "minimax-code",
+  "custom-acp",
   "other",
 ] as const;
 
@@ -17243,6 +17252,8 @@ export interface CoreApi extends VersionsApi {
    * IncarnaMind; unticking takes that consent away without touching any optional external setup.
    */
   setOwnAiProgram(client: AgentClientId, enabled: boolean): Promise<AgentSettings>;
+  /** Probes and saves (or clears when null/blank) the command for "Another program…" (#4049). */
+  setCustomAcpCommand(command: string | null): Promise<CustomAcpSetResult>;
   /**
    * Pairs a new agent, and records the User's consent to its data flow: call
    * it only once the User has confirmed what the agent will be able to read
@@ -18366,6 +18377,7 @@ const methods: Record<CoreApiMethod, true> = {
   getAgents: true,
   setAgentsEnabled: true,
   setOwnAiProgram: true,
+  setCustomAcpCommand: true,
   connectAgent: true,
   updateAgent: true,
   disconnectAgent: true,

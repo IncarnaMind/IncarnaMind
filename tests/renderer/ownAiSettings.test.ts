@@ -74,8 +74,6 @@ const {
 }: {
   useAgentsRead(): { settings: AgentSettings | null; failed: boolean; retry(): void };
 } = await import(yourAiPath);
-const menuPath = "../../src/renderer/src/components/AddDocumentsMenu.tsx";
-const { AddDocumentsMenu }: { AddDocumentsMenu: ComponentType } = await import(menuPath);
 
 const NO_MODEL: ChatReadiness = { ready: false, reason: "no-provider" };
 const MODEL = {
@@ -265,19 +263,6 @@ describe("every route to a page that is held back", () => {
     expect(offered(command("skills"), context)).toBe(false);
     user(MODEL);
     for (const held of HELD_BACK) expect(offered(command(held), context), held).toBe(true);
-  });
-
-  test("the Library's Connect an app is offered only while Connectors is listed", async () => {
-    user(NO_MODEL);
-    const container = await shown(createElement(AddDocumentsMenu));
-    const connect = () => container.querySelector('[data-testid="library-connect-app"]');
-    expect(connect()).toBeNull();
-    await act(async () => user(NO_MODEL, true));
-    expect(connect()).not.toBeNull();
-    await act(async () => user(NO_MODEL, false));
-    expect(connect()).toBeNull();
-    await act(async () => user(MODEL));
-    expect(connect()).not.toBeNull();
   });
 });
 

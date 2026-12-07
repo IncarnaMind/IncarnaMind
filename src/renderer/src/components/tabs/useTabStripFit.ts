@@ -278,7 +278,16 @@ export function useTabStripFit(
       clearTimeout(wheelTimer);
       wheelTimer = setTimeout(() => {
         wheelTimer = undefined;
-        place(false, true);
+        const atEnd =
+          element.scrollWidth > element.clientWidth + 1 &&
+          element.scrollLeft + element.clientWidth >= element.scrollWidth - 1;
+        const keep =
+          element.scrollLeft <= 1
+            ? 0
+            : atEnd
+              ? element.querySelectorAll(':scope > [role="tab"]').length - 1
+              : -1;
+        place(false, true, keep);
       }, WHEEL_QUIET_MS);
     };
     // Scrolls that aren't the wheel's (a focus, a script, a screen reader) settle on whole tabs

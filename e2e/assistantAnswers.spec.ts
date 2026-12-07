@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openFromAll } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
@@ -242,10 +243,7 @@ test("an Answer goes to another Mind through the ▾, and to a new Mind as chang
   expect(await noteJSON(editor)).toBe(before);
 
   // In the other Mind, at its end, with its link back.
-  await pointAndClick(
-    window,
-    window.getByTestId("mind-list-item").filter({ hasText: "Chapter 2 outline" }),
-  );
+  await openFromAll(window, "Chapter 2 outline", false);
   const chapter = window.getByTestId("mind-editor");
   await expect
     .poll(() => blocksOf(chapter))
@@ -300,10 +298,7 @@ test("an Answer goes to another Mind through the ▾, and to a new Mind as chang
   await expect(tab).toHaveCount(0);
 
   // Deleted, the conversation's link says so.
-  await pointAndClick(
-    window,
-    window.getByTestId("mind-list-item").filter({ hasText: "Chapter 2 outline" }),
-  );
+  await openFromAll(window, "Chapter 2 outline", false);
   await window.evaluate(async () => {
     const bridge = (
       globalThis as unknown as {
@@ -359,7 +354,7 @@ test("with no Mind in focus, Add to note opens the ▾, and adds through it", as
   await mindWithNotes(window, "Reading notes: tides");
   const answer = await askInAssistant(window, "When do spring tides happen?");
   // The Library in front: no Mind in focus.
-  await pointAndClick(window, window.getByTestId("open-library"));
+  await pointAndClick(window, window.getByTestId("sidebar-all"));
   await pointAt(window, answer.getByTestId("assistant-answer-text"));
   const add = answer.getByTestId("answer-add");
   await expect(add).toHaveAttribute("title", "Choose a note to add it to");

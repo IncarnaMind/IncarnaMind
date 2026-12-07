@@ -2,12 +2,12 @@ import { expect, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import * as Y from "yjs";
 import type { CoreBridge } from "../src/core/api";
+import { openFromAll } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
   launchApp,
   menuCommands,
-  pointAndClick,
   removeDataFolder,
   slideToHandle,
 } from "./app";
@@ -86,10 +86,7 @@ test("a chart's menu, opened without a pointer, is the chart's: its cursor is on
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await mindWithChartThenTable(window);
-  await pointAndClick(
-    window,
-    window.getByTestId("mind-list-item").filter({ hasText: "Leaf and table" }),
-  );
+  await openFromAll(window, "Leaf and table", false);
   const editor = window.getByTestId("mind-editor");
   const chart = editor.getByTestId("chart");
   const table = editor.locator("table");

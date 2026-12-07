@@ -5,6 +5,7 @@ import type { CoreBridge } from "../src/core/api";
 import { withoutTrailingMarks } from "../src/shared/naming";
 import { footnotesOf, paragraphsOf, part, unzip } from "../tests/helpers/docx";
 import { buildPdf } from "../tests/helpers/pdf";
+import { documentInAll, openAll, openDocumentFromAll } from "./all";
 import {
   addDocuments,
   addToNote,
@@ -470,7 +471,7 @@ test("maths exports to .docx as Word equations, which a Word viewer shows as equ
 
   // Opened as a Document, the Word viewer draws them as equations.
   await addDocuments(window, [target]);
-  await window.getByTestId("open-document").click();
+  await openDocumentFromAll(window, /./);
   const viewer = window.getByTestId("viewer");
   const docx = viewer.getByTestId("viewer-docx");
   await expect(docx).toHaveAttribute("data-rendered", "yes");
@@ -602,19 +603,19 @@ test("an export saved into a Linked folder is IncarnaMind's file: its viewer say
   // The Linked folder picks the export up, beside the User's own file, both in its Folder.
   await showSourceLocations(window);
   await openLinkedFolder(window, "Papers");
-  const items = window.getByTestId("library-folders").getByTestId("document-list-item");
-  const exported = items.filter({ hasText: "Tides" });
-  const moon = items.filter({ hasText: "Moon" });
+  const exported = documentInAll(window, "Tides");
+  const moon = documentInAll(window, "Moon");
   await expect(exported).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
   await expect(moon).toHaveAttribute("data-status", "ready");
 
   // The User's file says nothing; the export's viewer says checks don't count it.
   const viewer = window.getByTestId("viewer");
   const line = viewer.getByTestId("viewer-own-file");
-  await moon.getByTestId("open-document").click();
+  await moon.getByTestId("all-open").click();
   await expect(viewer.getByTestId("viewer-title")).toHaveText("Moon");
   await expect(line).toHaveCount(0);
-  await exported.getByTestId("open-document").click();
+  await openAll(window);
+  await exported.getByTestId("all-open").click();
   await expect(viewer.getByTestId("viewer-title")).toHaveText("Tides");
   await expect(line).toHaveText(
     "IncarnaMind wrote this file, so checks don’t count it as evidence · Count it",
@@ -630,22 +631,27 @@ test("an export saved into a Linked folder is IncarnaMind's file: its viewer say
   await expect(line).toBeVisible();
 
   // Its menu shows the choice both ways.
+  const openTidesTab = () => window.getByRole("tab").filter({ hasText: "Tides" }).last().click();
+  await openAll(window);
   const countItem = exported.getByTestId("document.countAsEvidence");
   const leaveOutItem = exported.getByTestId("document.leaveOutOfEvidence");
   await openDocumentMenu(exported);
   await expect(countItem).toHaveText("Count as evidence");
   await countItem.click();
+  await openTidesTab();
   await expect(line).toHaveCount(0);
+  await openAll(window);
   await openDocumentMenu(exported);
   await expect(leaveOutItem).toHaveText("Don’t count as evidence");
   await leaveOutItem.click();
-  await expect(line).toBeVisible();
   await expect(undo.getByTestId("undo-message")).toHaveText("“Tides” no longer counts as evidence");
   // The User's own file has no such choice.
   await openDocumentMenu(moon);
   await expect(moon.getByTestId("document.countAsEvidence")).toHaveCount(0);
   await expect(moon.getByTestId("document.leaveOutOfEvidence")).toHaveCount(0);
   await window.keyboard.press("Escape");
+  await openTidesTab();
+  await expect(line).toBeVisible();
 
   // In Chinese, at the narrowest window, the line wraps by word inside the viewer.
   await bridge(window).language("zh-CN");
@@ -670,6 +676,7 @@ test("an export saved into a Linked folder is IncarnaMind's file: its viewer say
   await expect(leaveOut).not.toBeChecked();
   await closeSettings(window);
   await expect(line).toHaveCount(0);
+  await openAll(window);
   await openDocumentMenu(exported);
   await expect(exported.getByTestId("document.countAsEvidence")).toHaveCount(0);
   await expect(exported.getByTestId("document.leaveOutOfEvidence")).toHaveCount(0);
@@ -677,8 +684,7 @@ test("an export saved into a Linked folder is IncarnaMind's file: its viewer say
   await (await coreOf(window)).evaluate((core) =>
     core.createLibraryGroup({ name: "Reports", description: "" }),
   );
-  await editFolderInLibrary(window, "Reports");
-  const library = window.getByTestId("library");
+  const library = await editFolderInLibrary(window, "Reports");
   const counts = library.getByTestId("folder-counts-own-files");
   await expect(counts).toBeChecked();
   await expect(counts).toBeDisabled();

@@ -466,7 +466,8 @@ describe("⌘K's actions", () => {
     expect(everything.length).toBeGreaterThan(15);
     expect(everything).toContain("command:deleted.empty");
     expect(list(["recently", "deleted"])).toContain("command:deleted.show");
-    expect(list(["open", "the", "library"])[0]).toBe("command:library.open");
+    expect(list(["open", "all"])[0]).toBe("command:library.open");
+    expect(list(["library"])).toContain("command:library.open");
   });
 });
 

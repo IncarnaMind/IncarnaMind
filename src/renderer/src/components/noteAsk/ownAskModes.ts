@@ -11,6 +11,8 @@ export const STEERED: Record<
   "kimi-code": "Kimi Code",
   antigravity: "Antigravity",
   "gemini-cli": "Gemini CLI",
+  goose: "Goose",
+  "custom-acp": "Another program",
 };
 
 /**
@@ -28,6 +30,7 @@ export const ASKS_NOTHING: ReadonlySet<string> = new Set([
   "dangerFullAccess",
   "auto_review",
   "guardian_subagent",
+  "smart_approve",
 ]);
 
 /** Modes that skip file-edit asks only for a specific program, never globally (#4049). */

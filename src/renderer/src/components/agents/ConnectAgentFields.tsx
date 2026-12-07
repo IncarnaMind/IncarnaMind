@@ -170,6 +170,11 @@ export function ConnectAgentFields({
           {t("agents.connect.background.gemini")}
         </p>
       )}
+      {client.id === "goose" && (
+        <p data-testid="connect-agent-background" className={dialogTextClass}>
+          {t("agents.connect.background.goose")}
+        </p>
+      )}
       {client.id === "other" && (
         <label className="flex flex-col gap-1">
           <span className={fieldLabelClass}>{t("agents.connect.name")}</span>

@@ -29,7 +29,7 @@ import { focusComposer } from "./commands/assistant";
 import { placeAt } from "./commands/edit";
 import { citationHandle, noteHandle, paletteOpen } from "./commands/handles";
 import { placeHere } from "./commands/here";
-import { menuKeysLabel, objectAt } from "./commands/keymap";
+import { amongSelectedRows, menuKeysLabel, objectAt } from "./commands/keymap";
 import {
   COMMAND_GROUPS,
   type Command,
@@ -110,9 +110,7 @@ function acting(
  */
 export function contextAt(active: Element | null): CommandContext {
   const { surface, items, picked } = useSelection.getState();
-  // By the list's own mark: the Figure schedule holds a selection without being a command surface.
-  const list = active?.closest<HTMLElement>("[data-surface]")?.dataset.surface;
-  if (surface !== null && items.length > 0 && list === surface) {
+  if (surface !== null && items.length > 0 && amongSelectedRows(active, surface)) {
     return acting(items.length === 1 ? items[0] : undefined, active, {
       selection: items,
       focus: null,

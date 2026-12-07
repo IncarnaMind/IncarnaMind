@@ -3,6 +3,14 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import {
+  allItemByKey,
+  documentInAll,
+  documentsInAll,
+  openAll,
+  openDocumentFromAll,
+  openFolderInAll,
+} from "./all";
+import {
   addDocuments,
   askInAssistant,
   coreOf,
@@ -423,7 +431,7 @@ test("finds every kind by name, a Chinese name by its pinyin, a name with a typo
   ).toContainText("Which carriers end in 2027?");
 });
 
-test("runs a command on the Documents selected in the sidebar, taken back with Undo", async () => {
+test("runs a command on the Documents selected in All, taken back with Undo", async () => {
   const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1280, 760);
   await dismissChatSetup(window);
@@ -432,13 +440,16 @@ test("runs a command on the Documents selected in the sidebar, taken back with U
   const files = ["Alpha.txt", "Beta.txt", "Gamma.txt"].map((name) => join(sources, name));
   for (const file of files) await writeFile(file, `Notes in ${file}.`);
   await addDocuments(window, files);
-  const rows = window.getByTestId("sidebar").getByTestId("document-list-item");
+  await openAll(window);
+  const rows = documentsInAll(window);
   await expect(rows).toHaveCount(3);
-  await pointAndClick(window, rows.nth(0).getByTestId("open-document"));
-  await pointAndClick(window, rows.nth(2).getByTestId("open-document"), {
+  await pointAndClick(window, documentInAll(window, "Alpha").getByTestId("all-open"), {
     modifiers: ["ControlOrMeta"],
   });
-  await expect(rows.nth(2).getByRole("treeitem")).toHaveAttribute("aria-selected", "true");
+  await pointAndClick(window, documentInAll(window, "Gamma").getByTestId("all-open"), {
+    modifiers: ["ControlOrMeta"],
+  });
+  await expect(window.getByTestId("all-selection").getByRole("status")).toHaveText("2 selected");
 
   await openPalette(window);
   await window.keyboard.type("delete");
@@ -580,8 +591,8 @@ test("while the words inside are still being searched for, the Ask row is not li
 /** What ⌘K lists for each kind in focus whatever else is in the registry: the rest is read from its ">" list. */
 const OFFERED = {
   mind: ["mind.moveTo", "mind.rename", "mind.exportMenu"],
-  document: ["document.moveTo", "document.tags", "document.rename"],
-  folder: ["folder.open", "folder.organize", "folder.sort", "folder.rename"],
+  document: ["document.moveTo", "document.rename"],
+  folder: ["folder.rename", "folder.moveTo"],
 } as const;
 
 /** Offered whatever is in focus, and found by name too (#1245, #1190). */
@@ -621,16 +632,17 @@ test.describe("every command is found by its name, for the object in focus, and 
       });
       await setLanguage(window, language);
 
-      const row = (kind: keyof typeof OFFERED) =>
-        window
-          .locator(`[data-object-menu="${kind}:${ids[kind]}"]`)
-          .first()
-          .locator("xpath=ancestor::*[@data-object-row][1]")
-          .locator("[data-row-main], [data-tree-row]")
-          .first();
+      // A Note and a Document as items of All, and a Folder as the line of the Folder All shows.
+      const row = async (kind: keyof typeof OFFERED) => {
+        if (kind !== "folder") {
+          await openAll(window);
+          return allItemByKey(window, `${kind}:${ids[kind]}`).getByTestId("all-open");
+        }
+        return (await openFolderInAll(window, "Finance")).getByTestId("folder-menu");
+      };
 
       for (const kind of ["mind", "document", "folder"] as const) {
-        await row(kind).focus();
+        await (await row(kind)).focus();
         await openPalette(window);
         // Nothing typed: Recent, then six actions at most, in the menus' order.
         await expect(group(window, "actions")).toBeVisible();
@@ -822,7 +834,7 @@ test("Rename, Move to… and Tags… run from ⌘K on the Mind or Document in fr
   await expect(window.getByTestId("undo-message")).toContainText("Finance");
 
   // A Document in front: Tags… opens its picker and Move to… the Folder picker.
-  await pointAndClick(window, window.getByTestId("open-document").first());
+  await openDocumentFromAll(window, /./);
   await expect(window.getByTestId("viewer-header")).toBeVisible();
   await openPalette(window);
   await window.keyboard.type("tags");

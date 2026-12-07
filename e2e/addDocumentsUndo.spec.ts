@@ -1,6 +1,7 @@
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import { expectDocumentCount } from "./all";
 import {
   coreOf,
   createDataFolder,
@@ -104,12 +105,12 @@ test("adding Documents offers Undo, ⌘Z takes out what was added, the change be
       .toEqual({ label: "Undo Add Documents", enabled: true });
     await window.keyboard.press("ControlOrMeta+z");
     await expect.poll(() => library(window)).toEqual([]);
-    await expect(window.getByTestId("document-list-item")).toHaveCount(0);
+    await expectDocumentCount(window, 0);
     await expect.poll(() => undoMenuItem(app)).toEqual({ label: "Undo New Folder", enabled: true });
 
     await window.keyboard.press("ControlOrMeta+Shift+z");
     await expect.poll(() => library(window)).toEqual(added);
-    await expect(window.getByTestId("document-list-item")).toHaveCount(3);
+    await expectDocumentCount(window, 3);
     await expect(window.getByTestId("undo-line")).toContainText("Added 3 Documents");
   } finally {
     await app.close();

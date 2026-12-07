@@ -13,6 +13,19 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants, lstatSync, realpathSync } from "node:fs";
 import { cp, lstat, mkdir, open, readdir, readlink, rename, rm, rmdir } from "node:fs/promises";
 import nodePath from "node:path";
+import { SESSION_RECORD_DIRS } from "./sessionRecordDirs";
+
+export {
+  ANTIGRAVITY_SESSIONS,
+  CODEX_THREADS,
+  CUSTOM_ACP_SESSIONS,
+  GEMINI_SESSIONS,
+  GOOSE_SESSIONS,
+  KIMI_SESSIONS,
+  OPENCODE_SESSIONS,
+  QWEN_SESSIONS,
+  SESSION_RECORD_DIRS,
+} from "./sessionRecordDirs";
 
 /** The folder inside the data folder that held the conversations' folders before #3959. */
 export const FORMER_CONVERSATIONS = "Own AI conversations";
@@ -25,27 +38,7 @@ const KEPT_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
 
 /** IncarnaMind's records, beside the conversations' folders, of what their runs left running. */
 export const RUNNING = ".running";
-/** The same of each conversation's threads in Codex. */
-export const CODEX_THREADS = ".codex-threads";
-/** The same of each conversation's sessions in OpenCode. */
-export const OPENCODE_SESSIONS = ".opencode-sessions";
-/** The same of each conversation's sessions in Qwen Code. */
-export const QWEN_SESSIONS = ".qwen-sessions";
-/** The same of each conversation's sessions in Kimi Code. */
-export const KIMI_SESSIONS = ".kimi-sessions";
-/** The same of each conversation's sessions in Antigravity. */
-export const ANTIGRAVITY_SESSIONS = ".antigravity-sessions";
-/** The same of each conversation's sessions in Gemini CLI. */
-export const GEMINI_SESSIONS = ".gemini-sessions";
-const SESSION_RECORDS: ReadonlySet<string> = new Set([
-  CODEX_THREADS,
-  OPENCODE_SESSIONS,
-  QWEN_SESSIONS,
-  KIMI_SESSIONS,
-  ANTIGRAVITY_SESSIONS,
-  GEMINI_SESSIONS,
-]);
-const RECORDS: readonly string[] = [RUNNING, ...SESSION_RECORDS];
+const RECORDS: readonly string[] = [RUNNING, ...SESSION_RECORD_DIRS];
 /** A file of IncarnaMind's records of a conversation, by its key: its own, or one a move kept beside it. */
 export const RECORD = /^([A-Za-z0-9-]{1,64})(?: \(moved(?: \d+)?\))?\.json$/;
 /** A conversation's folder, by its key: its own, or one a move kept beside it. */
@@ -170,9 +163,8 @@ async function kindOf(path: string): Promise<Kind> {
 /** The conversation `at` in the conversations' folder `root` is of: by its folder, or the file of its records it is. */
 function conversationAt(root: string, at: string): string | null {
   const [first = "", second] = nodePath.relative(root, at).split(nodePath.sep);
-  if (SESSION_RECORDS.has(first)) {
+  if ((SESSION_RECORD_DIRS as readonly string[]).includes(first))
     return second === undefined ? null : (RECORD.exec(second)?.[1] ?? null);
-  }
   return CONVERSATION.exec(first)?.[1] ?? null;
 }
 

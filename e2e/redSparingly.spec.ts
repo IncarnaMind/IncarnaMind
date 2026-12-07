@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, type Locator, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { notesInAll, openAll, openAllItemMenu, openFolderInAll } from "./all";
 import {
   acceptPlainTextKeys,
   useLocalChatModel as connectLocalChatModel,
@@ -15,7 +16,6 @@ import {
   removeDataFolder,
   setLanguage,
   showSettingsPage,
-  sidebarFolder,
 } from "./app";
 
 /*
@@ -118,10 +118,7 @@ test("Delete in a menu is red and last, Rename stays ink; the button that delete
   try {
     await dismissChatSetup(window);
     await newMind(window);
-    const mind = window.getByTestId("mind-row").first();
-    await mind.hover();
-    await mind.getByTestId("mind-menu").click();
-    const menu = mind.getByTestId("mind-actions");
+    const menu = await openAllItemMenu(window, (await notesInAll(window)).first());
     const remove = menu.getByTestId("mind.delete");
     await expect(remove).toHaveCSS("color", RED);
     await expect(remove.locator("svg")).toHaveCSS("color", RED);
@@ -129,11 +126,9 @@ test("Delete in a menu is red and last, Rename stays ink; the button that delete
     expect((await menuCommands(menu)).slice(-2)).toEqual(["—", "mind.delete"]);
     await menu.getByTestId("mind.delete").click();
 
-    await pointAndClick(window, window.getByTestId("open-library"));
-    const head = window.getByTestId("deleted-section-head");
-    if ((await head.getAttribute("data-open")) === "false") {
-      await pointAndClick(window, head.getByTestId("deleted-heading"));
-    }
+    await openAll(window);
+    const head = window.getByTestId("deleted-heading");
+    if ((await head.getAttribute("aria-expanded")) !== "true") await pointAndClick(window, head);
     await window
       .getByTestId("recently-deleted")
       .getByTestId("deleted-item")
@@ -170,9 +165,8 @@ test("a link that can't be fetched puts the attention dot on the sidebar's statu
         description: "",
       }),
     );
-    const folder = sidebarFolder(window, "Reading");
-    await folder.getByTestId("folder-row").click();
-    await folder.getByTestId("folder-row").focus();
+    const folder = await openFolderInAll(window, "Reading");
+    await folder.getByTestId("folder-menu").focus();
     await window.evaluate((pasted) => {
       const data = new DataTransfer();
       data.setData("text/plain", pasted);

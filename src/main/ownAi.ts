@@ -75,8 +75,10 @@ import {
   ANTIGRAVITY_SESSIONS,
   CODEX_THREADS,
   CONVERSATION_KEY,
+  CUSTOM_ACP_SESSIONS,
   createMover,
   GEMINI_SESSIONS,
+  GOOSE_SESSIONS,
   isOwnFolder,
   KIMI_SESSIONS,
   OPENCODE_SESSIONS,
@@ -86,9 +88,12 @@ import {
   RUNNING,
   realFolder,
   removeEmpty,
+  SESSION_RECORD_DIRS,
 } from "./conversationsFolder";
 import { findGemini, geminiStatus, geminiVersion } from "./gemini";
 import { GEMINI_ACP_PROGRAM, runGeminiConversation } from "./geminiAcp";
+import { findGoose, gooseStatus, gooseVersion } from "./goose";
+import { GOOSE_ACP_PROGRAM, runGooseConversation } from "./gooseAcp";
 import { keptBytes, told } from "./keptBytes";
 import { findKimi, kimiStatus, kimiVersion } from "./kimi";
 import { KIMI_ACP_PROGRAM, runKimiConversation } from "./kimiAcp";
@@ -109,7 +114,11 @@ import {
 } from "./opencodeAcp";
 import { extractOwnAiLimit, mergeOwnAiLimit } from "./ownAiLimit";
 import { modelsIn } from "./ownAiModels";
-import { executeSimpleAcpCheck, executeSimpleAcpOwn } from "./ownAiSimpleAcp";
+import {
+  createCustomAcpController,
+  executeNoteOnlyAcp,
+  executeSimpleAcpCheck,
+} from "./ownAiSimpleAcp";
 import { waitOf, workingTime } from "./ownAiWorkingTime";
 import {
   codexHomeOf,
@@ -322,10 +331,11 @@ export function createOwnAiWhenPlaced(
 ): OwnAiRunner {
   let placed: OwnAiRunner | null = null;
   let unplaced: OwnAiRunner | null = null;
+  let customCommand: string | null = options.customAcpCommand ?? null;
   const withFolder = (): OwnAiRunner | null => {
     if (placed) return placed;
     try {
-      placed = createOwnAi({ ...options, ...places() });
+      placed = createOwnAi({ ...options, customAcpCommand: customCommand, ...places() });
     } catch (error) {
       console.warn("The folder of the Notes' conversations couldn't be found:", {
         code: errorCode(error),
@@ -337,7 +347,7 @@ export function createOwnAiWhenPlaced(
   const any = (): OwnAiRunner => {
     const runner = withFolder();
     if (runner) return runner;
-    unplaced ??= createOwnAi(options);
+    unplaced ??= createOwnAi({ ...options, customAcpCommand: customCommand });
     return unplaced;
   };
   // At once, where it can: what a crash left running is ended at start, as before.
@@ -364,6 +374,13 @@ export function createOwnAiWhenPlaced(
           unplaced?.hasWarm?.(client, conversationKey, leaseKey),
       ),
     sealedCheckBlocked: (client) => any().sealedCheckBlocked?.(client) ?? Promise.resolve(null),
+    setCustomAcpCommand: (nextCommand) => {
+      customCommand = nextCommand;
+      placed?.setCustomAcpCommand?.(nextCommand);
+      unplaced?.setCustomAcpCommand?.(nextCommand);
+    },
+    probeCustomAcp: (nextCommand, signal) =>
+      any().probeCustomAcp?.(nextCommand, signal) ?? Promise.resolve({ kind: "failed" }),
     async run(request) {
       if (!request.conversation) return any().run(request);
       const runner = withFolder();
@@ -390,6 +407,8 @@ export function createOwnAi({
   kimiCommand = "kimi",
   antigravityCommand = "agy",
   geminiCommand = "gemini",
+  gooseCommand = "goose",
+  customAcpCommand = null,
   conversations,
   formerConversations,
   runMs = RUN_MS,
@@ -415,6 +434,8 @@ export function createOwnAi({
   kimiCommand?: string | null;
   antigravityCommand?: string | null;
   geminiCommand?: string | null;
+  gooseCommand?: string | null;
+  customAcpCommand?: string | null;
   conversations?: string;
   formerConversations?: string;
   /** How long each request may take before it is stopped. */
@@ -507,17 +528,9 @@ export function createOwnAi({
     });
     return move;
   };
-  const RECORD_STORES = [
-    CODEX_THREADS,
-    OPENCODE_SESSIONS,
-    QWEN_SESSIONS,
-    KIMI_SESSIONS,
-    ANTIGRAVITY_SESSIONS,
-    GEMINI_SESSIONS,
-  ] as const;
   /** IncarnaMind's records the data folder kept, moved out first: each request needs its own. */
   const recordsMoved = (async () => {
-    for (const records of [RUNNING, ...RECORD_STORES]) await within(moveMs, moveOf(records));
+    for (const records of [RUNNING, ...SESSION_RECORD_DIRS]) await within(moveMs, moveOf(records));
   })();
   void recordsMoved
     .then(async () => {
@@ -541,7 +554,7 @@ export function createOwnAi({
           recordsMoved.then(() => true),
         )) && (await within(left(), moveOf(key)));
       if (moved) {
-        for (const store of RECORD_STORES) {
+        for (const store of SESSION_RECORD_DIRS) {
           if ((await gone(join(from, store, `${key}.json`))) !== true) {
             moved = await within(
               left(),
@@ -553,7 +566,7 @@ export function createOwnAi({
       }
       const places = [
         join(from, key),
-        ...RECORD_STORES.map((store) => join(from, store, `${key}.json`)),
+        ...SESSION_RECORD_DIRS.map((store) => join(from, store, `${key}.json`)),
       ];
       // Working with some of its files left behind would leave them out of the conversation.
       if (!moved || !(await Promise.all(places.map(gone))).every((each) => each === true)) {
@@ -1197,30 +1210,31 @@ export function createOwnAi({
     keepOpenCodeSession,
   });
 
-  const runSimpleAcpOwn = (
+  const runNoteOnlyAcp = (
+    client: OwnAiClient,
     agent: string,
     records: string,
-    what: string,
-    runnerFn: typeof runQwenConversation,
+    findPath: () => Promise<string | null>,
+    checkVersion: (
+      path: string,
+      signal: AbortSignal,
+    ) => Promise<{ kind: string; version?: string }>,
+    runConversation: typeof runKimiConversation,
     request: Parameters<OwnAiRunner["run"]>[0],
-    path: string,
-    version: string,
-    conversation: NonNullable<Parameters<OwnAiRunner["run"]>[0]["conversation"]>,
-    own: NonNullable<Parameters<OwnAiRunner["run"]>[0]["own"]>,
-    sessionScope?: string,
   ): ReturnType<OwnAiRunner["run"]> =>
-    executeSimpleAcpOwn(
+    executeNoteOnlyAcp(
       simpleAcpRuntime(),
-      agent,
-      records,
-      what,
-      runnerFn,
+      {
+        client,
+        agent,
+        records,
+        findPath,
+        checkVersion,
+        versionOf: (c) => preflight.versionOf(c),
+        rememberVersion: (c, v) => preflight.rememberVersion(c, v),
+        runConversation,
+      },
       request,
-      path,
-      version,
-      conversation,
-      own,
-      sessionScope,
     );
 
   const runSimpleAcpCheck = (
@@ -1251,43 +1265,6 @@ export function createOwnAi({
     return runSimpleAcpCheck("Qwen Code", runQwenSealedCheck, request, path);
   }
 
-  async function runNoteOnlyAcp(
-    client: OwnAiClient,
-    agent: string,
-    records: string,
-    findPath: () => Promise<string | null>,
-    checkVersion: (
-      path: string,
-      signal: AbortSignal,
-    ) => Promise<{ kind: string; version?: string }>,
-    runnerFn: typeof runKimiConversation,
-    request: Parameters<OwnAiRunner["run"]>[0],
-  ): ReturnType<OwnAiRunner["run"]> {
-    if (!request.conversation || !request.own) return { kind: "failed", reason: "unsupported" };
-    const path = await findPath();
-    if (path === null) return { kind: "failed", reason: "missing" };
-    let version = preflight.versionOf(client) ?? "";
-    if (version === "") {
-      const checked = await checkVersion(path, request.signal);
-      if (checked.kind !== "ok" || !checked.version) {
-        return { kind: "failed", reason: "unsupported" };
-      }
-      version = checked.version;
-      preflight.rememberVersion(client, version);
-    }
-    return runSimpleAcpOwn(
-      agent,
-      records,
-      `sessions in ${agent}`,
-      runnerFn,
-      request,
-      path,
-      version,
-      request.conversation,
-      request.own,
-    );
-  }
-
   // A run's folder that outlived its app holds what Codex logged of a Note or an ACP run's scratch files.
   sweepCodexRuns().catch((error: unknown) =>
     console.warn("Could not look for Codex runs' folders left behind:", error),
@@ -1300,6 +1277,12 @@ export function createOwnAi({
   );
   // What a conversation's run started, noted while it ran, still running after a crash (#3653).
   const noted = keptIn ? join(keptIn, RUNNING) : undefined;
+  const customAcp = createCustomAcpController(customAcpCommand, {
+    extraSearchFolders,
+    noted,
+    acpScratchRoot,
+    onInvalidate: () => invalidateClient("custom-acp"),
+  });
   void recordsMoved.then(async () => {
     // One noted before its conversations moved stays where they were if it couldn't move.
     const from = await former;
@@ -1332,6 +1315,8 @@ export function createOwnAi({
     "kimi-code": ["KIMI_CODE_HOME"],
     antigravity: [],
     "gemini-cli": ["GEMINI_CLI_HOME", "GEMINI_CLI_SYSTEM_SETTINGS_PATH"],
+    goose: ["GOOSE_PROVIDER", "GOOSE_MODEL", "GOOSE_MODE"],
+    "custom-acp": [],
   };
   /** Custom-provider env key names Codex readiness depended on; tracked by presence only (never values). */
   const codexWatchedEnvKeys = new Set<string>();
@@ -1414,6 +1399,12 @@ export function createOwnAi({
         return geminiCommand === null
           ? null
           : ((await findGemini(geminiCommand)) ?? (await fallbackResolve(geminiCommand)));
+      case "goose":
+        return gooseCommand === null
+          ? null
+          : ((await findGoose(gooseCommand)) ?? (await fallbackResolve(gooseCommand)));
+      case "custom-acp":
+        return customAcp.findPath();
     }
   };
   const opencodeModeCache = new Map<string, OpenCodePermissionState>();
@@ -1490,18 +1481,16 @@ export function createOwnAi({
     void closeWarmPools(client, undefined, { idleOnly: true });
   };
   type ClientSnapshot =
-    | { kind: "found"; path: string; fingerprint: string; fresh: boolean }
+    | { kind: "found"; path: string; fingerprint: string; fresh: boolean; customGen: number }
     | { kind: "missing"; wasKnown: boolean };
   const syncClientSnapshot = async (client: OwnAiClient): Promise<ClientSnapshot> => {
+    const startCustomGen = customAcp.gen();
+    const stale = () => client === "custom-acp" && customAcp.gen() !== startCustomGen;
     const wasKnown = preflight.fingerprintOf(client) !== null || everFoundOnDisk.has(client);
     const [envKey, path] = await Promise.all([launchEnvKey(client), findRawPath(client)]);
-    if (path === null) {
-      if (wasKnown || preflight.versionOf(client) !== null) invalidateClient(client);
-      else preflight.syncFingerprint(client, null);
-      return { kind: "missing", wasKnown };
-    }
-    const statId = await binaryStatId(path);
-    if (statId === null) {
+    const statId = stale() || path === null ? null : await binaryStatId(path);
+    if (stale()) return { kind: "missing", wasKnown: false };
+    if (path === null || statId === null) {
       if (wasKnown || preflight.versionOf(client) !== null) invalidateClient(client);
       else preflight.syncFingerprint(client, null);
       return { kind: "missing", wasKnown };
@@ -1511,11 +1500,12 @@ export function createOwnAi({
     const prev = preflight.fingerprintOf(client);
     if (prev !== null && prev !== fingerprint) invalidateClient(client);
     const fresh = preflight.syncFingerprint(client, fingerprint);
-    return { kind: "found", path, fingerprint, fresh };
+    return { kind: "found", path, fingerprint, fresh, customGen: startCustomGen };
   };
   const resolveClientPath = async (client: OwnAiClient): Promise<string | null> => {
     const snap = await syncClientSnapshot(client);
-    if (snap.kind === "missing") return null;
+    if (snap.kind === "missing" || (client === "custom-acp" && customAcp.gen() !== snap.customGen))
+      return null;
     preflight.rememberFingerprint(client, snap.fingerprint);
     return preflight.resolvePath(client, async () => snap.path);
   };
@@ -1526,6 +1516,7 @@ export function createOwnAi({
   const kimi = () => resolveClientPath("kimi-code");
   const antigravity = () => resolveClientPath("antigravity");
   const gemini = () => resolveClientPath("gemini-cli");
+  const goose = () => resolveClientPath("goose");
   if (keptIn && codexCommand !== null) void recordsMoved.then(() => sweepThreads());
   if (keptIn && opencodeCommand !== null) void recordsMoved.then(() => sweepOpenCodeSessions());
 
@@ -1535,6 +1526,7 @@ export function createOwnAi({
     "kimi-code": KIMI_ACP_PROGRAM.permissionModes,
     antigravity: ANTIGRAVITY_ACP_PROGRAM.permissionModes,
     "gemini-cli": GEMINI_ACP_PROGRAM.permissionModes,
+    goose: GOOSE_ACP_PROGRAM.permissionModes,
   };
 
   const runner: OwnAiRunner = {
@@ -1545,6 +1537,10 @@ export function createOwnAi({
         : ["default"],
 
     invalidatePreflight: invalidateClient,
+
+    setCustomAcpCommand: customAcp.setCommand,
+
+    probeCustomAcp: customAcp.probe,
 
     closeWarm: closeWarmPools,
 
@@ -1619,6 +1615,8 @@ export function createOwnAi({
       await purgeLocalRecords(KIMI_SESSIONS, "Kimi Code");
       await purgeLocalRecords(ANTIGRAVITY_SESSIONS, "Antigravity");
       await purgeLocalRecords(GEMINI_SESSIONS, "Gemini CLI");
+      await purgeLocalRecords(GOOSE_SESSIONS, "Goose");
+      await purgeLocalRecords(CUSTOM_ACP_SESSIONS, "Custom ACP");
       const opencodeSessions = await opencodeSessionsOf(key).catch((error: unknown) => {
         console.warn("Could not read a conversation's OpenCode sessions to delete them:", error);
         return null;
@@ -1790,6 +1788,8 @@ export function createOwnAi({
         if (client === "kimi-code") return simpleStatus(kimi, kimiStatus);
         if (client === "antigravity") return simpleStatus(antigravity, antigravityStatus);
         if (client === "gemini-cli") return simpleStatus(gemini, geminiStatus);
+        if (client === "goose") return simpleStatus(goose, gooseStatus);
+        if (client === "custom-acp") return customAcp.status();
         if (client !== "claude-code") {
           const unhandled: never = client;
           return { status: unhandled };
@@ -1815,7 +1815,11 @@ export function createOwnAi({
         }
         return { status: { kind: "unknown" } };
       });
-      if (snap.kind === "found" && result.kind === "ready") {
+      if (
+        snap.kind === "found" &&
+        result.kind === "ready" &&
+        (client !== "custom-acp" || customAcp.gen() === snap.customGen)
+      ) {
         let fingerprint = snap.fingerprint;
         if (watchedKeyAdded) {
           const [envKey, statId] = await Promise.all([
@@ -1846,15 +1850,19 @@ export function createOwnAi({
           runAntigravityConversation,
         ],
         "gemini-cli": ["Gemini CLI", GEMINI_SESSIONS, gemini, geminiVersion, runGeminiConversation],
+        goose: ["Goose", GOOSE_SESSIONS, goose, gooseVersion, runGooseConversation],
       } as const;
       if (
         request.client === "kimi-code" ||
         request.client === "antigravity" ||
-        request.client === "gemini-cli"
+        request.client === "gemini-cli" ||
+        request.client === "goose"
       ) {
         const [agent, records, find, ver, runFn] = noteOnly[request.client];
         return runNoteOnlyAcp(request.client, agent, records, find, ver, runFn, request);
       }
+      if (request.client === "custom-acp")
+        return customAcp.run(simpleAcpRuntime(), preflight.versionOf("custom-acp") ?? "", request);
       if (request.client !== "claude-code") {
         const unhandled: never = request.client;
         return unhandled;
