@@ -179,6 +179,7 @@ async function noteOf(window: Page, sentences: readonly string[]) {
   await pointAndClick(window, editor);
   await window.keyboard.type(sentences.join(" "));
   await expect(editor).toContainText(sentences.at(-1) ?? "");
+  await expect(noteCheck(window)).toHaveAttribute("data-state", "check");
 }
 
 async function launchWithTides(language: "en" | "zh-CN") {

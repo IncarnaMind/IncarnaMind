@@ -184,7 +184,8 @@ export function checkButtonOf(
 
   // Out of date after an edit (previously checked, 0 need a look, new/edited sentences wait):
   // one-press primary "Check again" brings the check up to date without lying "Checked".
-  if (input.wholeCheck && state.notChecked > 0) {
+  // Retryable failed checks from the run itself (e.g. no-evidence) are not edits and do not loop.
+  if (input.wholeCheck && state.notChecked > (state.unsettledFailed ?? 0)) {
     return {
       ...base,
       kind: "check",
@@ -215,9 +216,14 @@ export function checkButtonOf(
     };
   }
 
-  // All supported (or checked with sentences that can be cited): quiet neutral pill, no colour.
-  if (state.kind === "checked" || state.kind === "not-yet-cited") {
-    const unsettled = state.cantCheck + state.notRecalculated > 0;
+  // All supported (or checked with sentences that can be cited / non-edit unsettled checks): quiet neutral pill, no colour.
+  if (
+    state.kind === "checked" ||
+    state.kind === "not-yet-cited" ||
+    (input.wholeCheck && state.kind === "not-checked")
+  ) {
+    const unsettled =
+      state.kind !== "checked" || state.cantCheck + state.notRecalculated + state.notChecked > 0;
     const words = t("health.state.checked.noTime");
     return {
       ...base,
@@ -229,14 +235,14 @@ export function checkButtonOf(
     };
   }
 
-  const words = parts[0] ?? t("mindCheck.command");
+  const words = parts[0] ?? t("health.label");
   return {
     ...base,
-    kind: "unavailable",
-    words: t("mindCheck.command"),
+    kind: "said",
+    words,
     title: titled(words),
-    tone: "neutral",
-    mark: "check",
+    tone: state.tone === "warning" || state.tone === "error" ? "warning" : "neutral",
+    mark: state.mark,
   };
 }
 

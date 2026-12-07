@@ -1,8 +1,32 @@
 import * as Y from "yjs";
-import { referenceBlockIds } from "../../../shared/referenceList";
+import { isReferenceHeading, referenceBlockIds } from "../../../shared/referenceList";
 import { INLINE_NODE } from "../../../shared/sentences";
-import { verificationOf } from "../../../shared/verification";
+import { type Verification, verificationOf } from "../../../shared/verification";
 import { BLOCK_ID_ATTRIBUTE, CHART_NODE } from "../../api";
+
+/** Reads `verificationOf(doc)` at most once across a single sentence-collection pass. */
+export function verificationReader(doc: Y.Doc | null): () => Verification | null {
+  let cached: Verification | null | undefined;
+  return () => {
+    if (cached === undefined) cached = doc ? verificationOf(doc) : null;
+    return cached;
+  };
+}
+
+/** Whether `doc` is a per-cell verified workbook, reading `verificationOf(doc)` at most once. */
+export function perCellWorkbookReader(
+  doc: Y.Doc | null,
+  readVerification = verificationReader(doc),
+): () => boolean {
+  let cached: boolean | undefined;
+  return () => {
+    if (cached === undefined) {
+      const workbook = readVerification()?.workbook;
+      cached = workbook?.typedBlocks !== undefined && workbook.cells !== undefined;
+    }
+    return cached;
+  };
+}
 
 /**
  * The id of the top-level Block a sentence is in: its own paragraph's, or the table's or list's
@@ -20,12 +44,23 @@ export function topLevelBlockId(sentence: { element: Y.XmlElement; blockId: stri
  * claim checking so bibliography entries are never counted or checked as body claims.
  */
 export function referenceBlocksOf(
-  doc: Y.Doc | null,
+  readVerification: () => Verification | null,
   allBlocks: readonly { element: Y.XmlElement }[],
   textOf: (element: Y.XmlElement) => string,
 ): ReadonlySet<string> | null {
-  if (!doc || verificationOf(doc) === null) return null;
-  const blocks = allBlocks.flatMap(({ element }) => {
+  const headingAt = allBlocks.findIndex(({ element }) => {
+    if (
+      element.nodeName === CHART_NODE ||
+      (element.parent instanceof Y.XmlElement && element.parent.nodeName === "tableCell")
+    ) {
+      return false;
+    }
+    return isReferenceHeading(textOf(element).replaceAll(INLINE_NODE, " "));
+  });
+  if (headingAt < 0) return null;
+  const verification = readVerification();
+  if (verification === null || verification.workbook !== undefined) return null;
+  const blocks = allBlocks.slice(headingAt).flatMap(({ element }) => {
     const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
     if (typeof id !== "string" || element.nodeName === CHART_NODE) return [];
     return [

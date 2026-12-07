@@ -293,6 +293,10 @@ function referenceEntriesWithBlocks(blocks: readonly ListBlock[]): {
 export const checkableReferences = (blocks: readonly ListBlock[]): ListedReference[] =>
   referenceEntriesWithBlocks(blocks).entries.filter((entry) => isCheckable(entry.text));
 
+/** Whether a Block's text is a reference-list heading such as "References" or "参考文献". */
+export const isReferenceHeading = (text: string): boolean =>
+  HEADING.test(text.replace(/\s+/g, " ").trim());
+
 /** Block ids belonging to a detected reference list (heading + entries), empty when none exists. */
 export const referenceBlockIds = (blocks: readonly ListBlock[]): Set<string> =>
   referenceEntriesWithBlocks(blocks).blockIds;

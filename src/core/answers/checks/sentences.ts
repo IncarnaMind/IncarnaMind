@@ -80,7 +80,12 @@ import {
   tableCellContext,
   withAboveNow,
 } from "./figureOccurrences";
-import { referenceBlocksOf, topLevelBlockId } from "./referenceBlocks";
+import {
+  perCellWorkbookReader,
+  referenceBlocksOf,
+  topLevelBlockId,
+  verificationReader,
+} from "./referenceBlocks";
 import type { WorkbookCells } from "./verifyTables";
 
 const BREAK = "hardBreak";
@@ -415,17 +420,6 @@ const citationsIn = (element: Y.XmlElement, from: number, to: number) =>
 const isTableCellParagraph = (element: Y.XmlElement): boolean =>
   element.parent instanceof Y.XmlElement && element.parent.nodeName === "tableCell";
 
-function perCellWorkbookReader(doc: Y.Doc | null): () => boolean {
-  let cached: boolean | undefined;
-  return () => {
-    if (cached === undefined) {
-      const workbook = doc ? verificationOf(doc)?.workbook : undefined;
-      cached = workbook?.typedBlocks !== undefined && workbook.cells !== undefined;
-    }
-    return cached;
-  };
-}
-
 /** The sentences a mark from `from` to `to` lies on, and their words as a check reads them. */
 function sentenceOfMark(frame: ReturnType<typeof claimFrame>, from: number, to: number) {
   const touched = frame.spans.filter((span) => span.from < to && span.to > from);
@@ -633,9 +627,10 @@ export function everySentence(
   { headings = false }: { headings?: boolean } = {},
 ): SelectedSentence[] {
   const figures = figuresByBlock(blocks);
-  const isPerCellWorkbook = perCellWorkbookReader(blocks.doc);
+  const readVerification = verificationReader(blocks.doc);
+  const isPerCellWorkbook = perCellWorkbookReader(blocks.doc, readVerification);
   const allBlocks = textBlocks(blocks, { charts: true });
-  const referenceBlocks = referenceBlocksOf(blocks.doc, allBlocks, textOf);
+  const referenceBlocks = referenceBlocksOf(readVerification, allBlocks, textOf);
   return allBlocks.flatMap(({ element, busy }) => {
     const blockId = element.getAttribute(BLOCK_ID_ATTRIBUTE);
     if (busy || typeof blockId !== "string" || referenceBlocks?.has(blockId)) return [];

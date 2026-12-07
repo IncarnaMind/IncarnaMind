@@ -84,6 +84,8 @@ export interface NoteState {
   toCheck: number;
   /** The sentences the card's not-checked row counts, which a Note that needs a look names too (#3358). */
   notChecked: number;
+  /** Retryable failed checks inside `notChecked` (e.g. no-evidence), not caused by a later edit. */
+  unsettledFailed?: number;
 }
 
 /**
@@ -124,6 +126,10 @@ export function noteStateOf(
     canBeCited: health.notYetCited.length + health.citable.length,
     toCheck: health.toCheck.length,
     notChecked: rowCount("toCheck"),
+    unsettledFailed: Math.max(
+      0,
+      health.failed.length - health.uncheckable.length - health.notRecalculated.length,
+    ),
   };
   const waiting: NoteStateMark = health.recheck.length > 0 ? "recheck" : "notChecked";
   // Never the green while a sentence is Supported, not yet cited: the state names them (#3019).
@@ -671,17 +677,12 @@ export async function decodeHomeSnapshot(
         filedAnswers: parsed.filedAnswers,
       };
     };
-    return {
-      doc,
-      hasTables,
-      read,
-      readSync,
-      dispose() {
-        if (disposed) return;
-        disposed = true;
-        doc.destroy();
-      },
+    const dispose = () => {
+      if (disposed) return;
+      disposed = true;
+      doc.destroy();
     };
+    return { doc, hasTables, read, readSync, dispose };
   } catch (error) {
     if (!disposed) {
       disposed = true;

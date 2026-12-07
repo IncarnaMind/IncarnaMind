@@ -157,7 +157,12 @@ describe("a long Note's check on the User's own Claude Code, as it ends (#3946)"
     expect(late).toEqual([true, true, true]);
     expect((await marks()).map(([, state]) => state)).toEqual(Array(3).fill("supported"));
     const view = await noteCheckView(core, mindId);
-    expect(view.button).toMatchObject({ kind: "check", words: "Check", count: "57" });
+    expect(view.button).toMatchObject({
+      kind: "check",
+      words: "Check",
+      count: null,
+      title: expect.stringContaining("57"),
+    });
     expect(view.card).toMatchObject({ kind: "not-checked", sentences: 57 });
   });
 
@@ -187,7 +192,11 @@ describe("a long Note's check on the User's own Claude Code, as it ends (#3946)"
     try {
       const view = await noteCheckView(reopened, mindId);
       expect(view.marks).toHaveLength(3);
-      expect(view.button).toMatchObject({ kind: "check", count: "57" });
+      expect(view.button).toMatchObject({
+        kind: "check",
+        count: null,
+        title: expect.stringContaining("57"),
+      });
       expect(view.card).toMatchObject({ kind: "not-checked", sentences: 57 });
     } finally {
       reopened.close();
@@ -223,7 +232,11 @@ describe("a long Note's check on the User's own Claude Code, as it ends (#3946)"
     expect(run.runs).toHaveLength(4);
     expect((await marks()).filter(([, state]) => state === "supported")).toHaveLength(57);
     const view = await noteCheckView(core, mindId);
-    expect(view.button).toMatchObject({ kind: "check", count: "3" });
+    expect(view.button).toMatchObject({
+      kind: "check",
+      count: null,
+      title: expect.stringContaining("3"),
+    });
     expect(view.card).toMatchObject({ kind: "not-checked", sentences: 3 });
   });
 
@@ -255,7 +268,11 @@ describe("a long Note's check on the User's own Claude Code, as it ends (#3946)"
     expect(run.runs).toHaveLength(4);
     const view = await noteCheckView(core, mindId);
     expect(view.marks).toHaveLength(6);
-    expect(view.button).toMatchObject({ kind: "check", count: "54" });
+    expect(view.button).toMatchObject({
+      kind: "check",
+      count: null,
+      title: expect.stringContaining("54"),
+    });
     expect(view.card).toMatchObject({ kind: "not-checked", sentences: 54 });
   });
 
@@ -280,7 +297,11 @@ describe("a long Note's check on the User's own Claude Code, as it ends (#3946)"
     expect(run.runs).toHaveLength(2);
     const view = await noteCheckView(core, mindId);
     expect(view.marks).toHaveLength(3);
-    expect(view.button).toMatchObject({ kind: "check", count: "17" });
+    expect(view.button).toMatchObject({
+      kind: "check",
+      count: null,
+      title: expect.stringContaining("17"),
+    });
   });
 
   // protects=a run whose check reached its time limit is told so on its next call, that what it reported stands and nothing more is taken; fails_when=the AI is told "The User stopped this request" though the User stopped nothing
@@ -336,7 +357,11 @@ describe("a long Note's check on the User's own Claude Code, as it ends (#3946)"
     expect(run.runs).toHaveLength(8);
     const view = await noteCheckView(core, mindId);
     expect(view.marks).toHaveLength(24);
-    expect(view.button).toMatchObject({ kind: "check", count: "36" });
+    expect(view.button).toMatchObject({
+      kind: "check",
+      count: null,
+      title: expect.stringContaining("36"),
+    });
     expect(view.card).toMatchObject({ kind: "not-checked", sentences: 36 });
   });
 

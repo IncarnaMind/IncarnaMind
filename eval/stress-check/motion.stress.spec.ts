@@ -312,34 +312,60 @@ test.describe("Motion Audit for Check Screens (#4226)", () => {
           await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindA);
 
           // 1. Check run & Marks arriving
-          await measureMoment(window, "check-marks-arriving", cfg.scale, false, async () => {
-            await pointAndClick(window, noteCheck(window));
-            await expect(noteCheck(window)).not.toHaveAttribute("data-state", "checking", {
-              timeout: 180_000,
-            });
-          });
+          const marksSample = await measureMoment(
+            window,
+            "check-marks-arriving",
+            cfg.scale,
+            false,
+            async () => {
+              await pointAndClick(window, noteCheck(window));
+              await expect(noteCheck(window)).not.toHaveAttribute("data-state", "checking", {
+                timeout: 180_000,
+              });
+            },
+          );
+          expect(marksSample.layoutViolations, "check-marks-arriving layout animations").toEqual(
+            [],
+          );
 
           // 2. Claim card popover open + close
           const contradicted = window
             .locator('[data-testid="claim-mark"][data-check="contradicted"]')
             .first();
-          await measureMoment(window, "claim-card-open", cfg.scale, false, async () => {
-            await pointAndClick(window, contradicted);
-            await expect(window.getByTestId("claim-card")).toBeVisible();
-          });
+          const claimCardSample = await measureMoment(
+            window,
+            "claim-card-open",
+            cfg.scale,
+            false,
+            async () => {
+              await pointAndClick(window, contradicted);
+              await expect(window.getByTestId("claim-card")).toBeVisible();
+            },
+          );
+          expect(claimCardSample.layoutViolations, "claim-card-open layout animations").toEqual([]);
           await window.keyboard.press("Escape");
 
           // 3. Check summary card open + close
-          await measureMoment(window, "check-summary-card-open", cfg.scale, false, async () => {
-            await pointAndClick(window, noteCheck(window));
-            await expect(window.getByTestId("check-card")).toBeVisible();
-          });
+          const checkCardSample = await measureMoment(
+            window,
+            "check-summary-card-open",
+            cfg.scale,
+            false,
+            async () => {
+              await pointAndClick(window, noteCheck(window));
+              await expect(window.getByTestId("check-card")).toBeVisible();
+            },
+          );
+          expect(
+            checkCardSample.layoutViolations,
+            "check-summary-card-open layout animations",
+          ).toEqual([]);
           await window.keyboard.press("Escape");
 
           // 4. Tab switch away and back -> must NOT replay Check Mark animations!
           await openFromAllByKey(window, `mind:${mindB}`);
           await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindB);
-          await measureMoment(
+          const tabSwitchSample = await measureMoment(
             window,
             "tab-switch-back-to-checked-note",
             cfg.scale,
@@ -349,29 +375,63 @@ test.describe("Motion Audit for Check Screens (#4226)", () => {
               await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindA);
             },
           );
+          expect(tabSwitchSample.layoutViolations, "tab-switch layout animations").toEqual([]);
+          expect(
+            tabSwitchSample.animations.filter((a) => a.target.includes("claim-mark")),
+            "tab switch must not replay claim-mark animations",
+          ).toEqual([]);
 
           // 5. Export dialog & Share dialog & Export result line
           await setOutputLocation(window, out);
-          await measureMoment(window, "export-dialog-open", cfg.scale, false, async () => {
-            await openExportOptions(window);
-            await expect(window.getByTestId("export-dialog")).toBeVisible();
-          });
+          const exportDialogSample = await measureMoment(
+            window,
+            "export-dialog-open",
+            cfg.scale,
+            false,
+            async () => {
+              await openExportOptions(window);
+              await expect(window.getByTestId("export-dialog")).toBeVisible();
+            },
+          );
+          expect(
+            exportDialogSample.layoutViolations,
+            "export-dialog-open layout animations",
+          ).toEqual([]);
           await window.keyboard.press("Escape");
 
-          await measureMoment(window, "share-dialog-open", cfg.scale, false, async () => {
-            await openShareSheet(window);
-            await expect(window.getByTestId("share-dialog")).toBeVisible();
-          });
+          const shareDialogSample = await measureMoment(
+            window,
+            "share-dialog-open",
+            cfg.scale,
+            false,
+            async () => {
+              await openShareSheet(window);
+              await expect(window.getByTestId("share-dialog")).toBeVisible();
+            },
+          );
+          expect(shareDialogSample.layoutViolations, "share-dialog-open layout animations").toEqual(
+            [],
+          );
           await window.keyboard.press("Escape");
 
-          await measureMoment(window, "export-result-line", cfg.scale, false, async () => {
-            await exportFromMenu(window, "docx");
-            await expect(window.getByTestId("export-result")).toBeVisible();
-          });
+          const exportResultSample = await measureMoment(
+            window,
+            "export-result-line",
+            cfg.scale,
+            false,
+            async () => {
+              await exportFromMenu(window, "docx");
+              await expect(window.getByTestId("export-result")).toBeVisible();
+            },
+          );
+          expect(
+            exportResultSample.layoutViolations,
+            "export-result-line layout animations",
+          ).toEqual([]);
 
           // 6. Reduced motion mode: Claim card popover must NOT animate transform/scale, fade only
           await window.emulateMedia({ reducedMotion: "reduce" });
-          await measureMoment(
+          const reducedSample = await measureMoment(
             window,
             "claim-card-open-reduced-motion",
             cfg.scale,
@@ -381,6 +441,11 @@ test.describe("Motion Audit for Check Screens (#4226)", () => {
               await expect(window.getByTestId("claim-card")).toBeVisible();
             },
           );
+          expect(reducedSample.layoutViolations, "reduced-motion layout animations").toEqual([]);
+          expect(
+            reducedSample.animations.filter((a) => a.properties.includes("transform")),
+            "reduced-motion claim card must not animate transform",
+          ).toEqual([]);
           await window.keyboard.press("Escape");
           await window.emulateMedia({ reducedMotion: "no-preference" });
 
@@ -404,6 +469,7 @@ test.describe("Motion Audit for Check Screens (#4226)", () => {
             idleCpuPct: idleCpu.totalCpuPct,
             activePids: idleCpu.activePids,
           });
+          expect(idleAnimations, "no animations may keep running at rest").toEqual([]);
         } finally {
           await app.close();
         }

@@ -215,7 +215,8 @@ for (const [language, width, height] of [
     // Not checked yet: the card says so and how many sentences against what, and has no Check of
     // its own: the Note's button, in sight above it, is the one press.
     await expect(button).toHaveAttribute("data-state", "check");
-    await expect(button).toHaveAccessibleName(`${t("mindCheck.command")} 6`);
+    await expect(button).toHaveAccessibleName(t("mindCheck.command"));
+    await expect(button).toHaveAttribute("title", t("health.toCheck", { count: "6" }));
     const card = await checkCard(window);
     await expect(card).toHaveAccessibleName(t("health.label"));
     const head = card.getByTestId("check-card-head");

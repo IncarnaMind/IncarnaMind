@@ -1065,6 +1065,7 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
             document.querySelectorAll('[data-testid="claim-mark"]:not([data-check="checking"])')
               .length,
         );
+        expect(landedBeforeKill).toBeGreaterThan(0);
         // Simulate abrupt quit / crash by killing the Electron process directly by PID
         const pid = first.app.process().pid!;
         process.kill(pid, "SIGKILL");

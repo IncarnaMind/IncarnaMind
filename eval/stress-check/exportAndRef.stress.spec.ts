@@ -598,6 +598,25 @@ test.describe("Check stress suite: Reference Check, Export, Word Round-Trip & Sh
           await expect(mobileCard).toBeVisible();
           const mobileBox = await mobileCard.boundingBox();
           expect(mobileBox && mobileBox.width <= 375).toBe(true);
+          await page.close();
+
+          // Share with Citation cards OFF: saves plain HTML with no embedded cards
+          await openShareSheet(window);
+          const sheetOff = window.getByTestId("share-dialog");
+          await expect(sheetOff).toBeVisible();
+          const cardsToggle = sheetOff.getByTestId("export-citation-cards");
+          await pointAndClick(window, cardsToggle);
+          await expect(cardsToggle).not.toBeChecked();
+          await expect(sheetOff.getByTestId("share-contents")).toHaveCount(0);
+          await pointAndClick(window, sheetOff.getByTestId("share-save"));
+          await expect(sheetOff).toBeHidden();
+          const doneOff = window.getByTestId("export-result").getByTestId("export-done");
+          await expect(doneOff).toContainText(".html", { timeout: 30_000 });
+          const savedOffPath = (await doneOff.getAttribute("title")) ?? "";
+          expect(savedOffPath).toBeTruthy();
+          const pageOff = await openSavedPage(app, savedOffPath);
+          await expect(pageOff.locator(".card")).toHaveCount(0);
+          await pageOff.close();
 
           recordMetric({
             caseId: `case-21-share-page-100-${lang}`,
@@ -607,6 +626,7 @@ test.describe("Check stress suite: Reference Check, Export, Word Round-Trip & Sh
             cspBlockedFetch: fetchResult === "refused",
             externalRequests: reqs.filter((url) => !url.startsWith("file:")).length,
             mobileWidthFits: Boolean(mobileBox && mobileBox.width <= 375),
+            cardsOffVerified: true,
             pass: true,
           });
         } finally {

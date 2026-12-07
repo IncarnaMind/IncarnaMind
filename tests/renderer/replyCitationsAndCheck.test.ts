@@ -333,8 +333,18 @@ describe("reply Citations & Check evaluation (#3889)", () => {
       tZh,
       "zh-CN",
     );
-    expect(en).toMatchObject({ kind: "check", words: "Check", count: "1" });
-    expect(zh).toMatchObject({ kind: "check", words: "核对", count: "1" });
+    expect(en).toMatchObject({
+      kind: "check",
+      words: "Check",
+      count: null,
+      title: expect.stringContaining("1"),
+    });
+    expect(zh).toMatchObject({
+      kind: "check",
+      words: "核对",
+      count: null,
+      title: expect.stringContaining("1"),
+    });
 
     // Unknown synthetic not-found Citation stays "not-found" (never downgraded to "document-removed").
     const unknownState = citationState(UNKNOWN_NOT_FOUND.citation, [REPORT], []);
@@ -538,7 +548,8 @@ describe("Put it in the Note (#3889)", () => {
     expect(evaluateEditor(editor, doc).button).toMatchObject({
       kind: "check",
       words: "Check",
-      count: "1",
+      count: null,
+      title: expect.stringContaining("1"),
     });
     expect(recordedAiUse).toHaveLength(1);
 

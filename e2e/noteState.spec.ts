@@ -203,12 +203,12 @@ for (const language of ["en", "zh-CN"] as const) {
     expect(time).not.toBe("");
     await window.keyboard.press("Escape");
     await expect(checkedCard).toHaveCount(0);
-    // The green is the success token, on the button's mark.
+    // All supported stays quiet neutral ink (colour is only for what needs a look).
     expect(
       await button(window)
         .locator(".note-check-mark")
         .evaluate((element) => getComputedStyle(element).color),
-    ).toBe(await tokenColor(window, "--color-success"));
+    ).toBe(await tokenColor(window, "--color-ink-secondary"));
     await screenshot(window, `note-state-${language}-900-checked`);
 
     await goHome(window);
