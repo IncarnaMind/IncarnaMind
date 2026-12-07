@@ -375,12 +375,11 @@ import {
   pacedBy,
   withPageReader,
 } from "./library/classifier";
-import { libraryLists, libraryVersion } from "./library/lists";
+import { libraryLists, libraryVersion, removeEmptyFolders } from "./library/lists";
 import { createLibraryOrganizer } from "./library/organizeLibrary";
 import { documentCitedPages, documentPageImages } from "./library/pageImages";
 import type { PlanRequest } from "./library/plan";
 import { createPlanPace, type Plan } from "./library/planPace";
-import { removeEmptyFolders } from "./library/removeEmptyFolders";
 import { createTagging } from "./library/tagging";
 import type { LibrarySettings, TaggingClassifier } from "./library/types";
 import { keyMarks } from "./markKeys";
