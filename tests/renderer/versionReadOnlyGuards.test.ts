@@ -420,5 +420,19 @@ describe("Read-only version view guards (SlidesView proposals & MindTab Check)",
     });
     expect(commands.get("mind.checks")?.when?.(otherFocusCtx)).toBe(true);
     expect(mindLiveShown(frontMindFocusNoTab)).toBe("mind-1");
+
+    // editFromComposer refuses when the editor is not editable (e.g. suspended behind an old version).
+    const editWithAiPath = "../../src/renderer/src/editWithAi";
+    const { editFromComposer } = (await import(editWithAiPath)) as {
+      editFromComposer(
+        editor: { isDestroyed: boolean; isEditable: boolean },
+        mindId: string,
+        doc: unknown,
+        instruction: string,
+      ): boolean;
+    };
+    expect(
+      editFromComposer({ isDestroyed: false, isEditable: false }, "mind-1", {}, "Rewrite"),
+    ).toBe(false);
   });
 });

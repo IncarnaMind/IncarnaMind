@@ -12,7 +12,9 @@ import {
   type ReviewShown,
   WordPageContext,
 } from "../../editor/mindContext";
+import { mindEditor } from "../../editor/openEditors";
 import { useDraftScrollFollow } from "../../editor/useDraftScrollFollow";
+import { stopEditing } from "../../editWithAi";
 import { useT } from "../../i18n";
 import { assistantTabOf } from "../../layoutSlice";
 import { useWritingProperties } from "../../mindStyles";
@@ -97,6 +99,11 @@ export function MindTab({ mindId }: { mindId: string }) {
     viewing !== null &&
     viewing.target.kind === "mind" &&
     viewing.target.id === mindId;
+  useEffect(() => {
+    if (!viewingThis) return;
+    const editor = mindEditor(mindId);
+    if (editor && !editor.isDestroyed) stopEditing(editor, mindId);
+  }, [viewingThis, mindId]);
   if (!mind) return null;
 
   return (
