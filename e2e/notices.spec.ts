@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { allItem, allPage, fromFolderMenu, openAll, openFolderInAll } from "./all";
 import {
   addDocuments,
   coreOf,
@@ -10,8 +11,6 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
-  tagDocument,
 } from "./app";
 
 /*
@@ -40,20 +39,25 @@ async function screenshot(window: Page, name: string): Promise<void> {
   await window.screenshot({ path: join(SCREENSHOTS, `${name}.png`) });
 }
 
-/** A Document in the Library, whose row is open on the Library's page. */
-async function libraryWithADocument(window: Page): Promise<Locator> {
+/** A Document, shown in All. */
+async function aDocumentInAll(window: Page): Promise<Locator> {
   const path = join(sources, "Tides.txt");
   await writeFile(path, "Spring tides happen at new moon and at full moon.\n");
   await addDocuments(window, [path]);
-  await window.getByTestId("open-library").click();
-  return window.getByTestId("library-document");
+  await openAll(window);
+  return allItem(window, "Tides");
 }
 
 /** Renames the Document to a name the core refuses as too long. */
-async function renameTooLong(window: Page, row: Locator, length = 501): Promise<void> {
-  await row.locator("[data-row-main]").focus();
+async function renameTooLong(
+  window: Page,
+  row: Locator,
+  length = 501,
+  letter = "x",
+): Promise<void> {
+  await row.getByTestId("all-open").focus();
   await window.keyboard.press("F2");
-  await row.getByRole("textbox").fill("x".repeat(length));
+  await allPage(window).getByTestId("all-rename").fill(letter.repeat(length));
   await window.keyboard.press("Enter");
 }
 
@@ -67,9 +71,12 @@ async function stubClipboard(window: Page): Promise<void> {
   });
 }
 
-/** Copy path on the first Document in the sidebar, by its key, as a person would. */
+/** Copy path on the Document in All, by its key, as a person would. */
 async function copyPath(window: Page): Promise<void> {
-  await window.getByTestId("document-list-item").first().getByTestId("open-document").focus();
+  await openAll(window);
+  const clear = allPage(window).getByTestId("all-folder-clear");
+  if (await clear.isVisible()) await clear.click();
+  await allItem(window, "Tides").getByTestId("all-open").focus();
   await window.keyboard.press("ControlOrMeta+Alt+c");
 }
 
@@ -79,7 +86,7 @@ test("an error from the core says it in plain words, with what was tried and wha
     await setWindowSize(app, window, 1100, 700);
     await dismissChatSetup(window);
     await stubClipboard(window);
-    const row = await libraryWithADocument(window);
+    const row = await aDocumentInAll(window);
     await renameTooLong(window, row);
 
     const notice = window.getByTestId("error-notice");
@@ -131,20 +138,15 @@ test("Esc closes the newest notice, an error or a confirmation, one at a time; t
     await (await coreOf(window)).evaluate((core) =>
       core.createLibraryGroup({ name: "Finance", description: "Invoices" }),
     );
-    const row = await libraryWithADocument(window);
+    const row = await aDocumentInAll(window);
 
     // Two different failures: both stay, the older above.
     await renameTooLong(window, row);
     const notices = window.getByTestId("error-notice");
     await expect(notices).toHaveCount(1);
-    await sidebarFolder(window, "Finance").getByTestId("folder-row").click({ button: "right" });
-    await window.getByTestId("folder.open").click();
-    const name = window
-      .getByTestId("library")
-      .getByTestId("library-section-name")
-      .filter({ hasText: "Finance" });
-    await name.dblclick();
-    await window.getByTestId("library-section-rename").fill("x".repeat(101));
+    const line = await openFolderInAll(window, "Finance");
+    await fromFolderMenu(window, "folder.rename");
+    await line.getByRole("textbox").fill("x".repeat(101));
     await window.keyboard.press("Enter");
     await expect(notices).toHaveCount(2);
     await expect(notices.first().getByTestId("error-notice-message")).toContainText(TOO_LONG);
@@ -175,7 +177,7 @@ test("Esc closes a menu before it closes a notice", async () => {
   try {
     await setWindowSize(app, window, 1100, 700);
     await dismissChatSetup(window);
-    const row = await libraryWithADocument(window);
+    const row = await aDocumentInAll(window);
     await renameTooLong(window, row);
     const notice = window.getByTestId("error-notice");
     await expect(notice).toHaveCount(1);
@@ -206,22 +208,9 @@ for (const { width, label } of [
       await setWindowSize(app, window, width, 700);
       await setLanguage(window, "zh-CN");
       await dismissChatSetup(window);
-      // The Tags view shows once there is a Document to tag. The core's message names the Tag that
-      // is in the way: 100 characters with no space.
-      const path = join(sources, "Tides.txt");
-      await writeFile(path, "Spring tides happen at new moon and at full moon.\n");
-      await addDocuments(window, [path]);
-      const long = "月".repeat(100);
-      await (await coreOf(window)).evaluate(async (core, name) => {
-        await core.createTag({ name });
-        await core.createTag({ name: "Moons" });
-      }, long);
-      await tagDocument(window, "Tides", "Moons");
-      // A new Tag named what another is: the core refuses it, and its message names the Tag in the way.
-      await window.getByTestId("tags-toggle").hover();
-      await window.getByTestId("tags-add").click();
-      await window.getByTestId("sidebar-tag-new-name").fill(long);
-      await window.keyboard.press("Enter");
+      // A name of 501 characters with no space: the core refuses it.
+      const row = await aDocumentInAll(window);
+      await renameTooLong(window, row, 501, "月");
 
       const notice = window.getByTestId("error-notice");
       const message = notice.getByTestId("error-notice-message");
@@ -229,8 +218,7 @@ for (const { width, label } of [
       await expect(notice.getByTestId("error-notice-dismiss")).toHaveText("关闭");
       const details = notice.getByTestId("error-notice-details");
       await details.getByText("详情").click();
-      // Whatever its length, the whole of it is under Details.
-      await expect(details).toContainText(long);
+      await expect(details).toContainText("500");
       await screenshot(window, `notice-zh-long-${width}`);
 
       // It sits inside the window and its words stay inside it.
@@ -257,7 +245,7 @@ for (const width of [900, 1600]) {
       await setWindowSize(app, window, width, 700);
       await setLanguage(window, "zh-CN");
       await dismissChatSetup(window);
-      const row = await libraryWithADocument(window);
+      const row = await aDocumentInAll(window);
       await renameTooLong(window, row, 600);
 
       // The core's own sentence in the interface language (#627): nothing it says is English.
@@ -285,20 +273,24 @@ for (const width of [900, 1600]) {
   });
 }
 
-test("Esc closes an error notice while the focus is in the empty Library search field", async () => {
+test("Esc closes All's empty search field first, then the error notice behind it", async () => {
   const { app, window } = await launchApp(dataDir);
   try {
     await setWindowSize(app, window, 1100, 700);
     await dismissChatSetup(window);
-    const row = await libraryWithADocument(window);
+    const row = await aDocumentInAll(window);
     await renameTooLong(window, row);
     const notice = window.getByTestId("error-notice");
     await expect(notice).toHaveCount(1);
 
-    // The search is empty, so the field leaves Esc to the notice behind it.
-    const search = window.getByTestId("library-search");
-    await search.focus();
+    // The empty field is the innermost thing, so the first Esc closes it and the next the notice.
+    await window.getByTestId("all-search-button").click();
+    const search = window.getByTestId("all-search");
+    await expect(search).toBeFocused();
     await expect(search).toHaveValue("");
+    await window.keyboard.press("Escape");
+    await expect(search).toHaveCount(0);
+    await expect(notice).toHaveCount(1);
     await window.keyboard.press("Escape");
     await expect(notice).toHaveCount(0);
   } finally {

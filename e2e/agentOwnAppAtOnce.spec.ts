@@ -8,6 +8,7 @@ import type { AgentLaunch, CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { translate } from "../src/shared/i18n";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
@@ -533,11 +534,8 @@ for (const language of ["en", "zh-CN"] as const) {
         );
         expect(checkpointsWhileHeld).toBe(checkpointsBefore);
 
-        // Reopen closed Note from sidebar -> held changes use Change Card + foot bar, no held line or top bar!
-        await pointAndClick(
-          window,
-          window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-        );
+        // Reopen closed Note from All -> held changes use Change Card + foot bar, no held line or top bar!
+        await openFromAllByKey(window, `mind:${mindId}`);
         await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
         await expect(frontMind(window).getByTestId("applied-line")).toHaveCount(0);
         await expect(window.getByTestId("proposals-bar")).toHaveCount(0);

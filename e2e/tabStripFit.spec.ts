@@ -4,6 +4,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import { SHOW_ALL_PX } from "../src/renderer/src/components/tabs/useTabStripFit";
 import { TYPE_AHEAD_MS } from "../src/renderer/src/components/usePopoverMenu";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openDocumentFromAll, openFromAll } from "./all";
 import {
   addDocuments,
   useLocalChatModel as connectLocalChatModel,
@@ -11,6 +12,7 @@ import {
   dismissChatSetup,
   documentIdOf,
   launchApp,
+  motionSettled,
   nameMind,
   newMind,
   openDocumentAt,
@@ -890,6 +892,7 @@ for (const language of LANGUAGES) {
       await expect.poll(() => unreachable(window), { message: at }).toEqual([]);
 
       // The wheel reaches the last tab and comes back to the first.
+      await motionSettled(window);
       const list = mindsList(window);
       const box = await list.boundingBox();
       if (!box) throw new Error("The strip isn't visible.");
@@ -897,6 +900,12 @@ for (const language of LANGUAGES) {
       await window.mouse.wheel(0, 2000);
       await expect.poll(() => wholeInView(list, "last"), { message: at }).toBe(true);
       await expectResting(window, `wheeled to the end at ${at}`, { shownInView: false });
+      const backBox = await list.boundingBox();
+      if (backBox) {
+        await window.mouse.move(backBox.x + backBox.width / 2, backBox.y + backBox.height / 2, {
+          steps: 4,
+        });
+      }
       await window.mouse.wheel(0, -2000);
       await expect.poll(() => wholeInView(list, "first"), { message: at }).toBe(true);
       await expectResting(window, `wheeled to the start at ${at}`, { shownInView: false });
@@ -1270,7 +1279,7 @@ for (const language of LANGUAGES) {
     });
     expect(hidden).toBeGreaterThanOrEqual(0);
     const hiddenName = mindTitles[hidden] ?? "";
-    await window.getByTestId("mind-list-item").filter({ hasText: hiddenName }).first().click();
+    await openFromAll(window, hiddenName, false);
     await expect(shownTab(window).getByTestId("tab-title")).toHaveText(hiddenName);
     await expectResting(window, "a Mind opened from the sidebar");
 
@@ -1291,8 +1300,8 @@ for (const language of LANGUAGES) {
     await expect.poll(() => scrollOf(list)).toBeGreaterThan(0);
     await expectResting(window, "scrolled a little", { shownInView: false });
 
-    // A Document opened from the sidebar beside the Minds, its tab hidden or not, is in view too.
-    await window.getByTestId("document-list-item").filter({ hasText: REPORT[language] }).click();
+    // A Document opened from All beside the Minds, its tab hidden or not, is in view too.
+    await openDocumentFromAll(window, REPORT[language]);
     await expect(window.getByTestId("document-tab")).toHaveCount(1);
     await expectResting(window, "a Document opened");
     await openDocumentAt(window, { documentId: report, ...OPENS_PDF });

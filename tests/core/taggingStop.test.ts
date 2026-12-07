@@ -8,10 +8,17 @@ import { writeFile } from "node:fs/promises";
 import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test, vi } from "vitest";
 import type { Core, Document } from "../../src/core";
-import { createTempDataFolder, startCore, turnOnAutomaticTagging } from "../helpers/core";
+import {
+  createTempDataFolder,
+  enableBackgroundTaggingForTests,
+  startCore,
+  turnOnAutomaticTagging,
+} from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { scriptedModels } from "../helpers/models";
 import { waitForTagging } from "../helpers/tags";
+
+enableBackgroundTaggingForTests();
 
 const ANTHROPIC = {
   kind: "anthropic",

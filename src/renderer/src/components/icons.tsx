@@ -52,13 +52,11 @@ import {
   FilePlus,
   FileSearch,
   FileSpreadsheet,
-  Files,
   FileText,
   FileType,
   Folder,
   FolderOpen,
   FolderPlus,
-  GalleryVerticalEnd,
   GripHorizontal,
   GripVertical,
   Hash,
@@ -71,6 +69,7 @@ import {
   Languages,
   Laptop,
   Layers,
+  LayoutGrid,
   LayoutTemplate,
   Link,
   List,
@@ -226,7 +225,6 @@ export const AlignJustifyIcon = line(TextAlignJustify);
 export const AlignLeftIcon = line(TextAlignStart);
 export const AlignRightIcon = line(TextAlignEnd);
 export const AreaIcon = line(SquareDashed);
-export const ArtifactsLineIcon = line(Files);
 export const AskArrowIcon = line(ArrowUp);
 export const AskIcon = line(Play, true);
 export const AtLineIcon = line(AtSign);
@@ -275,10 +273,10 @@ export const InfoLineIcon = line(Info);
 export const KeyLineIcon = line(KeyRound);
 export const LineSpacingIcon = line(ListChevronsUpDown);
 /** A stack, as a chat app draws its collections: the bookshelf reads as bars at 16px. */
-export const LibraryLineIcon = line(GalleryVerticalEnd);
+export const GridLineIcon = line(LayoutGrid);
+export const ListLineIcon = line(List);
 export const LinkLineIcon = line(Link);
 export const LockLineIcon = line(Lock);
-export const LooseDocumentsLineIcon = line(Files);
 export const MergeLineIcon = line(Merge);
 export const MicLineIcon = line(Mic);
 export const MicOffLineIcon = line(MicOff);

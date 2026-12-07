@@ -10,7 +10,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
-import { translate } from "../src/shared/i18n";
+import { expectDocumentTagging } from "./all";
 import {
   addDocuments,
   askInAssistant,
@@ -22,7 +22,6 @@ import {
   newMind,
   openProviderRow,
   openSettings,
-  pointAndClick,
   removeDataFolder,
   saveProvider,
   setLanguage,
@@ -129,41 +128,11 @@ test("a provider chosen with a key is the consent for what runs by itself, so no
   await screenshot(window, "choosing-line-provider-en");
   await closeSettings(window);
 
-  // Tags are on, but ask before the first Document goes (#2308, #3353): Settings › AI's switch
-  // says what goes and that it asks first, and the footer asks with the first Document, saying
-  // what goes. After its Allow, a Document is tagged without asking.
-  const jobs = (await openSettings(window, "ai")).getByTestId("ai-jobs");
-  const turnOn = jobs.getByTestId("tagging-automatic-organize");
-  await expect(jobs.getByTestId("tagging-automatic-sends")).toContainText(
-    "OpenAI receives the name",
-  );
-  await expect(turnOn).toBeChecked();
-  await expect(jobs.getByTestId("tagging-automatic-asks")).toHaveText(
-    "OpenAI isn’t allowed yet: IncarnaMind asks you before the first Document goes.",
-  );
-  await closeSettings(window);
+  // Background tagging is off while Tags are frozen (#4169): adding a Document asks nothing and
+  // sends no tagging request.
   await addDocuments(window, [await invoice("Invoice 40")]);
-  const allow = window.getByTestId("sort-consent").getByTestId("sort-consent-allow");
-  await expect(allow).toHaveText("Allow OpenAI");
-  await pointAndClick(window, allow);
-  await expect(
-    window.getByTestId("document-list-item").filter({ hasText: "Invoice 40" }),
-  ).toHaveAttribute("data-tagging", "tagged", { timeout: 15_000 });
-  const models = await openSettings(window, "ai");
-  const tagging = models.getByTestId("ai-jobs");
-  const automatic = tagging.getByRole("switch", {
-    name: /^Sort and tag new Documents as they arrive/,
-  });
-  await expect(automatic).toBeChecked();
-  await expect(tagging.getByTestId("tagging-automatic-sends")).toHaveText(
-    translate("en", "setup.sorting.sendsWhenOn", { service: "OpenAI" }),
-  );
-  await closeSettings(window);
-
-  // A Document added since is tagged without asking.
-  await window.getByTestId("add-documents-input").setInputFiles([await invoice("Invoice 41")]);
-  const first = window.getByTestId("document-list-item").filter({ hasText: "Invoice 41" });
-  await expect(first).toHaveAttribute("data-tagging", "tagged", { timeout: 15_000 });
+  await expectDocumentTagging(window, "Invoice 40", "off");
+  await expect(window.getByTestId("sort-consent")).toHaveCount(0);
 
   // A Question is answered without asking.
   await newMind(window);
@@ -172,17 +141,16 @@ test("a provider chosen with a key is the consent for what runs by itself, so no
   expect(await consentAsked()).toEqual([]);
 
   // Settings › Privacy: OpenAI says once that it was allowed when it was chosen, for the uses that
-  // run by themselves, and Tags when they were turned on. Organize asks when it first runs, and
-  // page images are a flow of their own that still asks.
+  // run by themselves. Organize asks when it first runs, and page images are a flow of their own.
   const settings = await openSettings(window, "privacy");
   const service = settings.getByTestId("data-service");
   await expect(service).toHaveCount(1);
-  await expect(service).toHaveAttribute("data-consent", "accepted");
+  await expect(service).toHaveAttribute("data-consent", "partly");
   await expect(service.getByTestId("data-service-decision")).toContainText(
-    /^Allowed when you chose OpenAI, /,
+    "Some uses aren’t allowed yet",
   );
   await service.getByTestId("data-service-decision-details").click();
-  for (const flow of ["chat", "edits", "checks", "suggestions", "tagging"]) {
+  for (const flow of ["chat", "edits", "checks", "suggestions"]) {
     await expect(service.locator(`[data-testid="data-flow"][data-flow-id="${flow}"]`)).toHaveCount(
       1,
     );
@@ -193,52 +161,22 @@ test("a provider chosen with a key is the consent for what runs by itself, so no
   ).toHaveCount(0);
   await screenshot(window, "privacy-chosen-en");
 
-  // Stopping OpenAI stops tagging too: the next Document waits, and nothing asks again (#3353).
+  // Stopping OpenAI revokes consent, and Allow restores it.
   await service.getByTestId("data-service-revoke").click();
   await expect(service).toHaveAttribute("data-consent", "not-asked");
-  await closeSettings(window);
-  await window.getByTestId("add-documents-input").setInputFiles([await invoice("Invoice 42")]);
-  const second = window.getByTestId("document-list-item").filter({ hasText: "Invoice 42" });
-  await expect(second).toHaveAttribute("data-status", "ready");
-  await expect(second).toHaveAttribute("data-tagging", "off");
-  await expect(window.getByTestId("sort-consent")).toHaveCount(0);
-  await expect(window.getByTestId("tagging-waiting")).toHaveCount(0);
-
-  // Settings › AI is where it is turned on again, with its line: a Document added after is tagged.
-  const again = (await openSettings(window, "ai")).getByTestId("ai-jobs");
-  const switchAgain = again.getByTestId("tagging-automatic-organize");
-  await expect(switchAgain).not.toBeChecked();
-  await expect(again.getByTestId("tagging-automatic-asks")).toHaveCount(0);
-  await pointAndClick(window, switchAgain);
-  await expect(switchAgain).toBeChecked();
-  await closeSettings(window);
-  await window.getByTestId("add-documents-input").setInputFiles([await invoice("Invoice 44")]);
-  await expect(
-    window.getByTestId("document-list-item").filter({ hasText: "Invoice 44" }),
-  ).toHaveAttribute("data-tagging", "tagged", { timeout: 15_000 });
-  await expect(second).toHaveAttribute("data-tagging", "off");
-  expect(await consentAsked()).toEqual([]);
-
-  // Allowed for Tags alone, the service says some uses aren't allowed yet; Allow allows the rest.
-  const reopened = (await openSettings(window, "privacy")).getByTestId("data-service");
-  await expect(reopened).toHaveAttribute("data-consent", "partly");
-  await expect(reopened.getByTestId("data-service-decision")).toContainText(
-    "Some uses aren’t allowed yet",
-  );
-  await reopened.getByTestId("data-service-allow").click();
-  await expect(reopened).toHaveAttribute("data-consent", "accepted");
+  await service.getByTestId("data-service-allow").click();
+  await expect(service).toHaveAttribute("data-consent", "accepted");
   await app.close();
 });
 
-test("before a model is chosen, a new Document's tagging waits, no line asks for a model, and nothing asks", async () => {
+test("before a model is chosen, a new Document's tagging stays off, no line asks for a model, and nothing asks", async () => {
   const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await dismissChatSetup(window);
   const consentAsked = await recordConsentRequests(window);
 
   await addDocuments(window, [await invoice("Invoice 43")]);
 
-  const item = window.getByTestId("document-list-item").filter({ hasText: "Invoice 43" });
-  await expect(item).toHaveAttribute("data-tagging", "waiting-for-provider");
+  await expectDocumentTagging(window, "Invoice 43", "off");
   await makeTagOnDocument(window, "Invoice 43");
   // With no model and no AI, the sidebar has no Tags line (#3767).
   await expect(window.getByTestId("tagging-waiting")).toHaveCount(0);

@@ -160,6 +160,7 @@ export type TestAdapters = Omit<Partial<CoreAdapters>, "paths"> & { paths?: Part
 
 const unwatched: WatchFolder = () => ({ close() {} });
 let watching = false;
+let backgroundTagging = false;
 
 /**
  * For a test file about what changes on disk by itself: its cores watch their folders for real.
@@ -168,6 +169,14 @@ let watching = false;
  */
 export function watchFoldersForReal(): void {
   watching = true;
+}
+
+/**
+ * For a test file of the kept background-tagging engine, which is off by default while Tags are
+ * frozen (#4169).
+ */
+export function enableBackgroundTaggingForTests(): void {
+  backgroundTagging = true;
 }
 
 /**
@@ -186,6 +195,7 @@ export function startCore(dataDir: string, overrides: TestAdapters = {}): Core {
   }
   const core = createCore({
     build: "tests",
+    ...(backgroundTagging && { backgroundTagging: true }),
     systemLanguages: () => ["en-US"],
     systemUserName: () => "Priya Raman",
     keychain: createMemoryKeychain(),

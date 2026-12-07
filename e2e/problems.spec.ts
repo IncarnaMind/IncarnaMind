@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { expectDocumentCount, expectDocumentFileStatus, openDocumentFromAll } from "./all";
 import {
   addDocuments,
   assistantAnswers,
@@ -225,18 +226,16 @@ test("a Document whose file moved says so in the viewer with Locate file…, whi
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await addDocuments(window, [original]);
-  const item = window.getByTestId("document-list-item");
-  const documentId = await documentIdOf(window, "Amendment No. 2");
-  await item.getByTestId("open-document").click();
+  await openDocumentFromAll(window, "Amendment No. 2");
   await expect(window.getByTestId("viewer-text")).toContainText("The fee is due");
 
   // The file is moved away: opened again, the viewer says so, in place.
   await mkdir(join(sources, "Archive"));
   const moved = join(sources, "Archive", "Amendment 2 (signed).md");
   await rename(original, moved);
-  await expect(item).toHaveAttribute("data-file-status", "missing", { timeout: 15_000 });
+  await expectDocumentFileStatus(window, "Amendment No. 2", "missing", { timeout: 15_000 });
   await window.getByTestId("document-tab").getByTestId("tab-close").click();
-  await item.getByTestId("open-document").click();
+  await openDocumentFromAll(window, "Amendment No. 2");
   const gone = window.getByTestId("viewer-removed");
   await expect(gone).toHaveAttribute("data-reason", "missing");
   const line = gone.getByTestId("viewer-problem");
@@ -255,7 +254,7 @@ test("a Document whose file moved says so in the viewer with Locate file…, whi
   await window.keyboard.press("Enter");
   const result = gone.getByTestId("viewer-locate-result");
   await expect(result).toContainText("Not the file for “Amendment No. 2”");
-  await expect(item).toHaveCount(2);
+  await expectDocumentCount(window, 2);
   await expect(gone.getByTestId("viewer-locate-file")).toBeVisible();
   await screenshot(window, "viewer-file-not-this-en");
 
@@ -264,12 +263,9 @@ test("a Document whose file moved says so in the viewer with Locate file…, whi
   await gone.getByTestId("viewer-locate-file").click();
   await expect(window.getByTestId("viewer-removed")).toHaveCount(0);
   await expect(window.getByTestId("viewer-text")).toContainText("The fee is due");
-  await expect(window.locator(`[data-document-id="${documentId}"]`).first()).toHaveAttribute(
-    "data-file-status",
-    "available",
-  );
+  await expectDocumentFileStatus(window, "Amendment No. 2", "available");
   // The same Document, not a new one: Citations to it still open.
-  await expect(item).toHaveCount(2);
+  await expectDocumentCount(window, 2);
   await app.close();
 });
 
@@ -279,13 +275,12 @@ test("a Document that is gone says so in the viewer and in Chinese; one that can
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await addDocuments(window, [original]);
-  const item = window.getByTestId("document-list-item");
   const documentId = await documentIdOf(window, "Lease");
   await bridge(window).settings("zh-CN");
 
   await rm(original);
-  await expect(item).toHaveAttribute("data-file-status", "missing", { timeout: 15_000 });
-  await item.getByTestId("open-document").click();
+  await expectDocumentFileStatus(window, "Lease", "missing", { timeout: 15_000 });
+  await openDocumentFromAll(window, "Lease");
   const line = window.getByTestId("viewer-removed").getByTestId("viewer-problem");
   await expect(line).toContainText("“Lease”的文件已不在原文件夹中");
   await expect(line.getByRole("button")).toHaveText("定位文件…");

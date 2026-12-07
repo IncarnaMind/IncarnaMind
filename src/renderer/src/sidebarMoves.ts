@@ -42,11 +42,14 @@ export function moveFromMenu(
   surface: SelectSurface = "sidebar",
 ): void {
   // Once the menu has closed and given the focus back, so the picker opens beside the button.
-  requestAnimationFrame(() =>
+  requestAnimationFrame(() => {
+    // A hover-only ⋯ button isn't where keyboard focus should land once Move to… closes.
+    const main = row?.querySelector<HTMLElement>("[data-row-main]");
+    if (main && document.activeElement?.matches("[data-object-menu]")) main.focus();
     useSidebarMove
       .getState()
-      .show(row?.querySelector<HTMLElement>("[data-object-menu]") ?? null, object, surface),
-  );
+      .show(row?.querySelector<HTMLElement>("[data-object-menu]") ?? null, object, surface);
+  });
 }
 
 // In the window: the rows of a sidebar slid away still have boxes, off to its left.

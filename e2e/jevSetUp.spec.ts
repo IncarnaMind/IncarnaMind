@@ -69,13 +69,6 @@ const library = (window: Page) =>
 /** The rows that would set a sorting model up from the picker, which offers none (#3767). */
 const setUpRows = (picker: Locator) => picker.locator("option[value^='set-up:']");
 
-/** Whether the element fits inside `container` sideways, as the layout holds at any width. */
-async function fitsIn(element: Locator, container: Locator): Promise<boolean> {
-  const [inner, outer] = await Promise.all([element.boundingBox(), container.boundingBox()]);
-  if (!inner || !outer) throw new Error("Not on screen.");
-  return inner.x >= outer.x - 0.5 && inner.x + inner.width <= outer.x + outer.width + 0.5;
-}
-
 async function launch(language: "en" | "zh-CN", width: number, height: number) {
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
@@ -115,12 +108,7 @@ for (const [language, width, height] of [
       await expect(row.getByTestId("jev-form")).toHaveCount(0);
       await picker.selectOption({ label: "TypeSafe Jev" });
       await expect(picker.locator("option:checked")).toHaveText("TypeSafe Jev");
-      // Choosing it allows nothing by itself: the switch asks before the first Document goes (#3353).
-      await expect(settings.getByTestId("tagging-automatic-organize")).toBeChecked();
-      await expect(settings.getByTestId("tagging-automatic-asks")).toHaveText(
-        translate(language, "ai.organize.automatic.asks", { service: "TypeSafe Jev" }),
-      );
-      expect(await fitsIn(settings.getByTestId("tagging-automatic-asks"), settings)).toBe(true);
+      await expect(settings.getByTestId("ai-organize-automatic")).toHaveCount(0);
       expect((await library(window)).classifier).toEqual({ kind: "jev" });
     } finally {
       await app.close();
@@ -157,12 +145,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
       await picker.selectOption({ label: "d1-ultra · Liquid AI" });
       await expect(picker.locator("option:checked")).toHaveText("d1-ultra · Liquid AI");
-      // As for Jev, choosing here allows nothing: the switch asks before the first Document goes.
-      await expect(settings.getByTestId("tagging-automatic-organize")).toBeChecked();
-      await expect(settings.getByTestId("tagging-automatic-asks")).toHaveText(
-        translate(language, "ai.organize.automatic.asks", { service: "Liquid AI" }),
-      );
-      expect(await fitsIn(settings.getByTestId("tagging-automatic-asks"), settings)).toBe(true);
+      await expect(settings.getByTestId("ai-organize-automatic")).toHaveCount(0);
       const liquidKey = providers.locator('[data-testid="sorting-key-row"][data-host="liquid"]');
       await expect(liquidKey).toContainText("Liquid AI");
       await expect(liquidKey).toContainText(translate(language, "ai.uses.organize"));

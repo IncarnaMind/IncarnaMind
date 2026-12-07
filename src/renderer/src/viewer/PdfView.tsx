@@ -313,7 +313,6 @@ export function PdfView({
           {banner}
           <DocumentFix
             document={document}
-            view
             message={loaded.message}
             reload={reopen}
             fallback={

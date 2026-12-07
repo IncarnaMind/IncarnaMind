@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   catchCopies,
@@ -18,7 +19,6 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   slideSelect,
   toggleConversationFromPageMenu,
   urlsOpened,
@@ -117,14 +117,7 @@ async function connected(window: Page): Promise<{ folderId: string; pairingId: s
 }
 
 async function open(window: Page, mindId: string) {
-  const folderRow = sidebarFolder(window, "Kestrel Bay").getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-    await pointAndClick(window, folderRow);
-  }
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
+  await openFromAllByKey(window, `mind:${mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
 
@@ -496,12 +489,20 @@ test("with only built-in examples, the sidebar count is 0 and the AI receives ex
         const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
         return (await bridge.createMind({})).id;
       });
-      await pointAndClick(
-        window,
-        window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-      );
+      await openFromAllByKey(window, `mind:${mindId}`);
       await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
-      await expect(window.getByTestId("library-row-count")).toHaveText("0");
+      await expect
+        .poll(() =>
+          window.evaluate(async () => {
+            const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            const examples = await bridge.getExamples();
+            const exampleFolder = examples?.linkedFolderId ?? null;
+            return (await bridge.listDocuments()).filter(
+              (each) => exampleFolder === null || each.linkedFolderId !== exampleFolder,
+            ).length;
+          }),
+        )
+        .toBe(0);
       const group = window.locator('[data-testid="tab-group"][data-focused]');
       await nextRun("examples-check");
       await pointAndClick(window, group.getByTestId("note-ask-input"));

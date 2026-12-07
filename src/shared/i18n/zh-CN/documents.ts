@@ -2,14 +2,9 @@ import type { messages as english } from "../en/documents";
 
 export const messages = {
   "documents.add": "添加文档",
-  "documents.add.connect": "连接应用…",
-  "documents.add.files": "添加文档…",
   "documents.add.filesOrFolder": "添加文档…",
-  "documents.add.findSources": "查找资料…",
   "documents.add.keywords": "导入 上传 文件 PDF Word 本机",
-  "documents.add.linkFolder": "关联文件夹…",
   "documents.add.linkFolder.keywords": "同步 文件夹 关联 保持同步",
-  "documents.add.webPage": "网页…",
   "documents.alreadyAdded": "这些文件已在 IncarnaMind 中，未重复添加：{names}",
   "documents.ask": "就此文档提问",
   "documents.copy.open": "用默认应用打开",

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import { ALL_SHARED_ID } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
+import { documentInAll, openAll } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
@@ -240,15 +241,10 @@ for (const cfg of MATRIX) {
         );
       }
 
-      // 4.1 from Library: open Library, focus a Document row, press Enter -> viewer focuses,
-      // press ⌘W -> viewer closes and focus returns to that Library row.
-      await pointAndClick(window, window.getByTestId("open-library"));
-      const library = window.getByTestId("library");
-      await expect(library).toBeVisible();
-      const shortRow = library
-        .getByTestId("library-document")
-        .filter({ hasText: "Autumn sailing consultation" })
-        .locator("[data-row-main]");
+      // 4.1 from All: open All, focus a Document, press Enter -> viewer focuses,
+      // press ⌘W -> viewer closes and focus returns to that Document in All.
+      await openAll(window);
+      const shortRow = documentInAll(window, "Autumn sailing consultation").getByTestId("all-open");
       await shortRow.focus();
       await window.keyboard.press("Enter");
       await expect(viewer).toBeVisible();
@@ -609,6 +605,7 @@ for (const lang of ["en", "zh-CN"] as const) {
       await expect(pdfFindCount).toContainText(lang === "zh-CN" ? "1 / 3" : "1 of 3");
 
       await pointAndClick(window, rightEditor);
+      await expect(rightEditor).toBeFocused();
       await window.keyboard.press("ControlOrMeta+f");
       const noteFindField = window.getByTestId("find-field");
       const noteFindCount = window.getByTestId("find-count");

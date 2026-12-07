@@ -2398,7 +2398,7 @@ export function createCore(adapters: CoreAdapters): Core {
         throw error;
       }
     },
-    taggingOn: (id) => library.settings().automatic && !library.taggingStoppedFor(id),
+    taggingOn: (id) => library.taggingOn(id),
     tagByRun: (ids, signal, runId) =>
       libraryOrganizer.tag(
         { documentIds: [...ids] },
@@ -4421,7 +4421,7 @@ export function createCore(adapters: CoreAdapters): Core {
    * Organize tags and files new Documents itself only while it does so automatically; otherwise
    * automatic tagging tags them, and they wait for Organize to be moved. Automatic covers tagging only.
    */
-  const organizesNewDocuments = () => organizing() && library.settings().automatic;
+  const organizesNewDocuments = () => organizing() && library.backgroundTagging();
   // Ollama's decision models run only on this computer, as when one is picked by hand: elsewhere
   // they would get Document text with no consent asked.
   const decisionModelElsewhere = (classifier: TaggingClassifier) =>
@@ -4501,7 +4501,7 @@ export function createCore(adapters: CoreAdapters): Core {
       organizeReview.proposeTags(run, proposals);
     },
     enabled: () => !organizesNewDocuments(),
-    automatic: () => library.settings().automatic,
+    automatic: () => library.backgroundTagging(),
     organizing: (id) => organizing() && library.isOrganizing(id),
     stopped: (id) => library.taggingStoppedFor(id),
     canRun: async () => {
@@ -4604,6 +4604,7 @@ export function createCore(adapters: CoreAdapters): Core {
   let isExampleDocument: (documentId: string) => boolean = () => false;
   const library = createLibrary({
     db,
+    backgroundTagging: () => adapters.backgroundTagging === true,
     offeredTags: tagsOfferedTo,
     tags,
     tagged: announceTagged,
@@ -5194,7 +5195,7 @@ export function createCore(adapters: CoreAdapters): Core {
     settings: () => library.settings(),
     language: () => settings.get().language,
     isExampleDocument: (id) => isExampleDocument(id),
-    taggingOn: (id) => library.settings().automatic && !library.taggingStoppedFor(id),
+    taggingOn: (id) => library.taggingOn(id),
     wallOf: (folderId) => library.wallOf(folderId),
     embedding: embedding.model,
     organizeService: (chosen) => {
@@ -7535,6 +7536,7 @@ export function createCore(adapters: CoreAdapters): Core {
       agentSocketPath(dataDir, process.platform, { runtimeDir: adapters.agents?.runtimeDir }),
     // Without a host's launcher there is no shim to start; tests and the evaluation give theirs.
     launcher: adapters.agents?.launcher ?? { command: process.execPath, args: [] },
+    isHostedDescendant: adapters.agents?.isHostedDescendant,
     version: adapters.agents?.version ?? "0.0.0",
     access: {
       sorting: createAgentSorting(
@@ -10358,6 +10360,7 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     // Both mark them pending before anything is awaited, so saying it again finds none.
     backOnline: async () => {
+      if (!library.backgroundTagging()) return;
       const ids = tagger.unreached();
       const held = organizesNewDocuments() ? ids.filter((id) => library.isOrganizing(id)) : [];
       if (held.length > 0) library.classify(held);

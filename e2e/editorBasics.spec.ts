@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
+import { documentInAll, openAll, openFirstNote } from "./all";
 import {
   addDocuments,
   afterEditorFocus,
@@ -20,6 +21,7 @@ import {
   setLanguage,
   setWindowSize,
   slideSelect,
+  splitFromTabMenu,
   urlsOpened,
   useLocalChatModel,
   wordsBox,
@@ -222,6 +224,8 @@ test('"/" finds the new items by their Chinese names, their pinyin and their ini
   await window.keyboard.press("Enter");
   await window.keyboard.press("Enter");
   await window.keyboard.type("/bg");
+  await window.keyboard.press("Enter");
+  await expect(window.getByTestId("table-grid-picker")).toBeVisible();
   await window.keyboard.press("Enter");
   await expect(editor.locator("table")).toHaveCount(1);
 });
@@ -641,7 +645,7 @@ test('"@" in a Note puts in a Document chip that opens the viewer, by mouse or k
     // After a restart the chips are there, and still open.
     await first.app.close();
     const second = await launchApp(dataDir);
-    await second.window.getByTestId("mind-list-item").click();
+    await openFirstNote(second.window);
     const reopened = second.window.getByTestId("mind-editor").getByTestId("document-chip");
     await expect(reopened).toHaveText(["Tides", "Moons"]);
     await reopened.nth(1).hover();
@@ -663,7 +667,7 @@ test('"@" in a Note puts in a Document chip that opens the viewer, by mouse or k
   }
 });
 
-test("a Document dragged from the sidebar onto the composer joins the Question's scope, once", async () => {
+test("a Document dragged from All onto the composer beside it joins the Question's scope, once", async () => {
   const sources = await realpath(await createDataFolder());
   try {
     await writeFile(join(sources, "Tides.txt"), "Spring tides happen at new moon.");
@@ -675,10 +679,13 @@ test("a Document dragged from the sidebar onto the composer joins the Question's
     await setWindowSize(app, window, 1280, 760);
     await addDocuments(window, [join(sources, "Tides.txt"), join(sources, "Moons.txt")]);
     await newMind(window);
-    const composer = window.getByTestId("composer");
+    // All beside the Note, as a split puts it: the Note on the left, All on the right.
+    await splitFromTabMenu(window);
+    await openAll(window);
+    const composer = window.getByTestId("composer").filter({ visible: true });
     const chips = composer.getByTestId("scope-chip");
     const before = await chips.count();
-    const row = window.getByTestId("open-document").filter({ hasText: "Tides" });
+    const row = documentInAll(window, "Tides").getByTestId("all-open");
     const drag = async (lights: boolean) => {
       const from = await row.boundingBox();
       const to = await composer.boundingBox();

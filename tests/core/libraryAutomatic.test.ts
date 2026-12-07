@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { automaticGroupClassifier } from "../../src/core/library/automatic";
 import { pdfNeedsPageImages } from "../../src/core/library/routing";
-import { createTempDataFolder, startCore } from "../helpers/core";
+import { createTempDataFolder, enableBackgroundTaggingForTests, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { startFakeJev } from "../helpers/jev";
 import { buildPdf } from "../helpers/pdf";
+
+enableBackgroundTaggingForTests();
 
 const MODELS = ["tev1:4b", "tev1:0.8b", "clef-flash:latest"];
 const groups = [

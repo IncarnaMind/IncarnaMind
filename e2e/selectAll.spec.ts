@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import { translate } from "../src/shared/i18n";
+import { documentsInAll, openAll } from "./all";
 import {
   addDocuments,
   clickEditItem,
@@ -137,7 +138,7 @@ for (const language of ["en", "zh-CN"] as const) {
 }
 
 for (const route of ["menu", "keyboard"] as const) {
-  test(`${route} Select All in the Library selects every row and no page text (#1350)`, async () => {
+  test(`${route} Select All in All selects every item and no page text (#1350)`, async () => {
     const sources = await createDataFolder();
     const { app, window } = await launchApp(dataDir);
     try {
@@ -147,10 +148,9 @@ for (const route of ["menu", "keyboard"] as const) {
       const paths = ["Tides", "Currents", "Waves"].map((name) => join(sources, `${name}.txt`));
       for (const path of paths) await writeFile(path, "The sea.\n");
       await addDocuments(window, paths);
-      await window.getByTestId("open-library").click();
-      const library = window.getByTestId("library");
-      const rows = library.getByTestId("library-document");
-      const bar = library.getByTestId("library-selection");
+      await openAll(window);
+      const rows = documentsInAll(window);
+      const bar = window.getByTestId("all-selection");
       await expect(rows).toHaveCount(3);
       const everyRowSelected = async () => {
         for (const row of await rows.all()) {
@@ -159,15 +159,18 @@ for (const route of ["menu", "keyboard"] as const) {
       };
       const textSelected = () => window.evaluate(() => globalThis.getSelection()?.toString() ?? "");
 
-      // A row is ticked, as in the issue, and its checkbox holds the focus.
-      await pointAndClick(window, rows.first().getByTestId("library-select"));
+      // One item is chosen by ⌘-click, and its name holds the focus.
+      await rows
+        .first()
+        .getByTestId("all-open")
+        .click({ modifiers: ["ControlOrMeta"] });
       await chooseSelectAll(app, window, route);
       await expect(bar).toContainText("3 selected");
       await everyRowSelected();
       expect(await textSelected()).toBe("");
 
-      // The bar's own Select All holds the focus, as Tab reaches it: ⌘A is still the rows'.
-      await library.getByTestId("library-select-all").focus();
+      // The bar's own Move holds the focus, as Tab reaches it: ⌘A is still the items'.
+      await bar.getByTestId("all-selection-move").focus();
       await chooseSelectAll(app, window, route);
       await expect(bar).toContainText("3 selected");
       await everyRowSelected();
@@ -178,7 +181,7 @@ for (const route of ["menu", "keyboard"] as const) {
     }
   });
 
-  test(`${route} Select All in a row's name field selects its text, and on a row every row (#1518)`, async () => {
+  test(`${route} Select All in an item's name field selects its text, and on an item every item (#1518)`, async () => {
     const sources = await createDataFolder();
     const { app, window } = await launchApp(dataDir);
     try {
@@ -187,27 +190,27 @@ for (const route of ["menu", "keyboard"] as const) {
       const paths = ["Tides", "Currents", "Waves"].map((name) => join(sources, `${name}.txt`));
       for (const path of paths) await writeFile(path, "The sea.\n");
       await addDocuments(window, paths);
-      const sidebar = window.getByTestId("sidebar");
-      const rows = sidebar.getByTestId("document-list-item");
-      const selected = sidebar.getByTestId("sidebar-selection");
+      await openAll(window);
+      const rows = documentsInAll(window);
+      const selected = window.getByTestId("all-selection");
 
-      // The field sits in the list, where ⌘A otherwise selects rows.
-      await rows.first().getByTestId("open-document").focus();
+      // The field sits in the list, where ⌘A otherwise selects items.
+      await rows.first().getByTestId("all-open").focus();
       await window.keyboard.press("F2");
-      const field = sidebar.locator("input:focus");
+      const field = window.getByTestId("all-rename");
       await expect(field).toBeFocused();
       await window.keyboard.press("End");
       await window.keyboard.type(" 文件");
       await selectAllIn(app, window, route, field);
-      await expect(selected).toHaveText("");
+      await expect(selected).toHaveCount(0);
       await window.keyboard.type("采购 caigou");
       await expect(field).toHaveValue("采购 caigou");
       await window.keyboard.press("Enter");
       await expect(rows.filter({ hasText: "采购 caigou" })).toHaveCount(1);
 
-      await rows.first().getByTestId("open-document").focus();
+      await rows.first().getByTestId("all-open").focus();
       await chooseSelectAll(app, window, route);
-      await expect(selected).toHaveText("3 selected · Esc clears");
+      await expect(selected).toContainText("3 selected");
     } finally {
       await app.close();
       await removeDataFolder(sources);

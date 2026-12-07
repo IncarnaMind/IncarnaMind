@@ -18,10 +18,12 @@ import { decisionModelTagger, jevState, tagQuestions } from "../../src/core/tags
 import { TAG_KINDS } from "../../src/core/tags/kinds";
 import { TAGGING_FLOW_SENDS } from "../../src/core/tags/tagger";
 import { TAGGING_FIELDS } from "../../src/core/tags/taggingFields";
-import { createTempDataFolder, startCore } from "../helpers/core";
+import { createTempDataFolder, enableBackgroundTaggingForTests, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { startFakeJev } from "../helpers/jev";
 import { waitForTagging } from "../helpers/tags";
+
+enableBackgroundTaggingForTests();
 
 type CallOptions = Parameters<MockLanguageModelV4["doGenerate"]>[0];
 

@@ -12,6 +12,7 @@ import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { MAX_NOTE_ASK_CHARS } from "../src/shared/noteAsk";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   checkNote,
@@ -27,7 +28,6 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   writeNote,
 } from "./app";
 
@@ -132,14 +132,7 @@ async function setupOwnAi(window: Page): Promise<{ folderId: string }> {
 }
 
 async function openNote(window: Page, mindId: string) {
-  const folderRow = sidebarFolder(window, "Kestrel Bay").getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-    await pointAndClick(window, folderRow);
-  }
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
+  await openFromAllByKey(window, `mind:${mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
 

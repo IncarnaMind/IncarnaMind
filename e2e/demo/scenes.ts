@@ -84,19 +84,21 @@ async function hook({ window, hand, script }: Take): Promise<void> {
   await hand.zoomOut();
 }
 
-/** Scene 1: both linked folders read; Organize sorts the new Documents, and one click files them. */
+/** Scene 1: both linked folders read; All lists every new Document, each with the Folder it is in. */
 async function organize(take: Take): Promise<void> {
   const { window, hand, workspace } = take;
   // The Chinese run's check more often flags a sentence of the draft, and the film settles it
   // on camera; the Chinese holds are shorter so the film stays at sixty seconds with or
   // without that beat.
   const hold = take.script.language === "zh-CN" ? 3400 : 3700;
-  const library = window.getByTestId("library");
+  const all = window.getByTestId("all-page");
   await hand.cut(async () => {
     await window.keyboard.press("Escape");
     if ((await window.getByTestId("claim-card").count()) > 0) await leaveText(window);
-    await window.getByTestId("open-library").click();
-    await expect(library).toBeVisible();
+    await window.getByTestId("sidebar-all").click();
+    await expect(all).toBeVisible();
+    const toggle = window.getByTestId("all-view-toggle");
+    if ((await toggle.getAttribute("data-shown")) !== "list") await toggle.click();
     // Every Document is read, whichever few the page lists first.
     await expect
       .poll(() =>
@@ -107,24 +109,9 @@ async function organize(take: Take): Promise<void> {
       )
       .toBe(workspace.documentCount);
   }, PARK);
-  await hand.hold(800);
-  await hand.click(library.getByTestId("library-organize"));
-  await hand.cut(async () => {
-    await expect(library.getByTestId("library-organizing")).toHaveCount(0, { timeout: 300_000 });
-    await expect(library.getByTestId("library-suggested").first()).toBeVisible({
-      timeout: 60_000,
-    });
-  });
   await hand.hold(hold);
-  // One click takes every suggestion: the Documents move into the Folders and take the Tags.
-  await hand.click(library.getByTestId("library-review-accept-all"));
-  await hand.cut(async () => {
-    await expect(library.getByTestId("library-suggested")).toHaveCount(0, { timeout: 60_000 });
-    await expect(library.getByTestId("library-organizing")).toHaveCount(0);
-  });
-  await hand.hold(1800);
-  // The two new files the story turns on, now in their Folder with their Tags. A row's name is
-  // cut with an ellipsis, so the row is found by the Document's own id, not by what it shows.
+  // The two new files the story turns on. A row's name is cut with an ellipsis, so the row is
+  // found by the Document's own id, not by what it shows.
   const ids = await window.evaluate(async (wanted) => {
     const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
     const documents = await bridge.listDocuments();
@@ -133,9 +120,7 @@ async function organize(take: Take): Promise<void> {
     );
   }, workspace.research.names);
   const rowName = (id: string) =>
-    window.locator(
-      `[data-testid="library-document"][data-document-id="${id}"] [data-testid="library-document-name"]`,
-    );
+    all.locator(`[data-testid="all-row"][data-item="document:${id}"] [data-testid="all-open"]`);
   await take.still("sort", ids.map(rowName));
 }
 

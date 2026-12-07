@@ -6,6 +6,7 @@ import { formatShortDate } from "../src/shared/dates";
 import { translate } from "../src/shared/i18n";
 import { savedPageSource } from "../src/shared/webSource";
 import { buildPdf } from "../tests/helpers/pdf";
+import { expectDocumentStatus } from "./all";
 import {
   addDocuments,
   createDataFolder,
@@ -260,8 +261,7 @@ test.describe("a web page the User saved", () => {
       await dialog.getByTestId("add-web-page-addresses").fill(address);
       await dialog.getByTestId("add-web-page-confirm").click();
       await expect(dialog).toBeHidden();
-      const row = window.getByTestId("document-list-item").filter({ hasText: OPINION_TITLE });
-      await expect(row).toHaveAttribute("data-status", "ready");
+      await expectDocumentStatus(window, OPINION_TITLE);
       await newMind(window);
       await findSupportFor(window, [HELD], "A supplier");
       const marks = window.getByTestId("claim-mark");

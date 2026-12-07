@@ -93,6 +93,11 @@
       @apply sr-only;
     }
   }
+  @container viewer (width < 790px) {
+    .viewer-header--check .viewer-keep > span {
+      @apply sr-only;
+    }
+  }
   /* The Document's Tags after its name: chips while there is room, then "+N", then only their button. */
   .viewer-tags {
     @apply shrink-0;
@@ -141,6 +146,11 @@
       @apply sr-only;
     }
   }
+  @container viewer (width < 730px) {
+    .viewer-header--check .viewer-meta {
+      @apply sr-only;
+    }
+  }
   .viewer-page-input {
     @apply h-6 shrink-0 rounded-sm border border-rule bg-sheet px-1 text-center text-ink tabular-nums;
 
@@ -176,14 +186,39 @@
       min-width: 0;
     }
   }
+  @container viewer (width < 870px) {
+    .viewer-header--check {
+      @apply gap-px;
+    }
+    .viewer-header--check .viewer-divider {
+      @apply mx-0.5;
+    }
+    .viewer-header--check .viewer-keep {
+      @apply mx-0.5 px-1.5;
+    }
+    .viewer-header--check .viewer-zoom-level {
+      @apply sr-only;
+      min-width: 0;
+    }
+  }
   /* Fifth, after the page count and before the dividers: then it is in the ⋯ menu too. */
   @container viewer (width < 590px) {
     .viewer-annotations-toggle {
       @apply hidden;
     }
   }
+  @container viewer (width < 680px) {
+    .viewer-header--check .viewer-annotations-toggle {
+      @apply hidden;
+    }
+  }
   @container viewer (width < 600px) {
     .viewer-page-count {
+      @apply sr-only;
+    }
+  }
+  @container viewer (width < 770px) {
+    .viewer-header--check .viewer-page-count {
       @apply sr-only;
     }
   }
@@ -195,10 +230,23 @@
       @apply hidden;
     }
   }
-  /* Once the Tags leave the bar (below 630px), the name's room no longer keeps theirs. */
+  @container viewer (width < 750px) {
+    .viewer-header--check .viewer-divider {
+      @apply hidden;
+    }
+    .viewer-header--check .version-chip {
+      @apply hidden;
+    }
+  }
+  /* Once the Tags leave the bar (below 630px, or 800px with Check), the Tags slot needs no minimum width. */
   @container viewer (width < 630px) {
     .viewer-name-area {
-      @apply min-w-18;
+      @apply min-w-0;
+    }
+  }
+  @container viewer (width < 800px) {
+    .viewer-header--check .viewer-name-area {
+      @apply min-w-0;
     }
   }
 
@@ -1118,6 +1166,17 @@
       overflow: visible;
     }
     .viewer-header .viewer-tags > :not([popover]) {
+      @apply hidden;
+    }
+  }
+  @container viewer (width < 800px) {
+    .viewer-header--check .viewer-tags {
+      width: 0;
+      min-width: 0;
+      gap: 0;
+      overflow: visible;
+    }
+    .viewer-header--check .viewer-tags > :not([popover]) {
       @apply hidden;
     }
   }

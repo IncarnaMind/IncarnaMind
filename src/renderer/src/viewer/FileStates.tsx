@@ -60,7 +60,6 @@ export function FileStates<T>({
           {lines}
           <DocumentFix
             document={document}
-            view
             message=""
             reload={reload}
             fallback={
@@ -78,7 +77,6 @@ export function FileStates<T>({
           {lines}
           <DocumentFix
             document={document}
-            view
             message={loaded.message}
             reload={reload}
             fallback={

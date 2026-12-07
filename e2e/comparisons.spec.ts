@@ -4,6 +4,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
 import { readWorkbook } from "../src/core/documents/formats/xlsx";
+import { documentsInAll, openAll } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
@@ -865,11 +866,12 @@ test("the Documents selected in the Library are offered as the scope, and start 
   await useLocalChatModel(window);
   await addLibrary(window, 8);
 
-  await window.getByTestId("open-library").click();
-  const library = window.getByTestId("library");
-  const selectBoxes = library.getByTestId("library-select");
-  for (const index of [1, 3, 4]) await pointAndClick(window, selectBoxes.nth(index));
-  await expect(library.getByTestId("library-selection")).toBeVisible();
+  await openAll(window);
+  const documents = documentsInAll(window).getByTestId("all-open");
+  for (const index of [1, 3, 4]) {
+    await documents.nth(index).click({ modifiers: ["ControlOrMeta"] });
+  }
+  await expect(window.getByTestId("all-selection")).toContainText("3");
 
   const sheet = await openSheetFromPlusMenu(window);
   const source = sheet.getByTestId("compare-sheet-source");
@@ -2758,7 +2760,9 @@ test("a cell opens its Citation, checks hand edits, protects reviewed cells in b
   await expect(first.locator(".comparison-cell-flags")).toContainText("✓");
   // The pointer rests where Fill row again was, which can be over a Citation of the row: its card
   // peeks over the table's header. A person reads the undo line, and the card goes.
-  await window.getByTestId("undo-message").hover();
+  const undoBox = await window.getByTestId("undo-message").boundingBox();
+  if (undoBox)
+    await window.mouse.move(undoBox.x + undoBox.width / 2, undoBox.y + undoBox.height / 2);
   await expect(window.getByTestId("citation-card")).toHaveCount(0);
 
   await pointAndClick(window, table.getByTestId("comparison-table-menu"));

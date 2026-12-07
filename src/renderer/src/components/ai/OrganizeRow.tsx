@@ -1,31 +1,21 @@
 import { type CSSProperties, useId, useState } from "react";
-import type { LibrarySettings, TaggingModels } from "../../../../core/api";
-import { formatTime } from "../../../../shared/dates";
-import { listOf } from "../../../../shared/i18n/join";
-import { sortingSwitchOn } from "../../../../shared/libraryModels";
 import { useAgentAlone } from "../../agentNote";
 import { core } from "../../core";
 import { errorMessage } from "../../errors";
-import { useLanguage, useT } from "../../i18n";
+import { useT } from "../../i18n";
 import { useOwnAiOnly } from "../../ownAiPanel";
 import { useSettingsTarget } from "../../settingsTarget";
-import { useAppStore } from "../../store";
-import { placesText, stoppedPlaces, tagWithAi } from "../../taggingStop";
-import { useUndo } from "../../undo";
 import { ProblemLine } from "../ProblemLine";
 import type { useSorting } from "../providers/SortingChoice";
-import type { SortingOption } from "../providers/sortingOptions";
 import { SettingsRow, SettingsSwitch } from "../settings/SettingsGroup";
 import { useTaggingService } from "../useTaggingService";
 import { useSortingPicker } from "./SortingPicker";
 
 const TAGGING = ["tagging"] as const;
-const TURN_ON = ["turn-on-tagging"] as const;
 
 /**
  * Settings › AI › Organize and Tags: the one model for Organize, Tags and meeting hints, among
- * those already set up, and its options under it: sorting and tagging new Documents as they
- * arrive, and reading scans as page images.
+ * those already set up, and reading scans as page images under it.
  */
 export function OrganizeRows({
   id,
@@ -49,15 +39,9 @@ export function OrganizeRows({
 
   const failed = picker.failed;
   const optionsShown = library !== null && !failed && current !== null && !current.unresolved;
-  const switchId = `${id}-automatic`;
   const reached = useSettingsTarget<HTMLDivElement>(TAGGING, true, () =>
     document.getElementById(id)?.focus(),
   );
-  // Its switch shows once what sorts now is known: until then, the target waits for it.
-  useSettingsTarget<HTMLDivElement>(TURN_ON, optionsShown, () =>
-    document.getElementById(switchId)?.focus(),
-  );
-  const models = read.state === "ready" ? read.data : null;
   const hints = current && !current.unresolved ? current.decisionModel : null;
   return (
     <>
@@ -80,14 +64,7 @@ export function OrganizeRows({
       >
         {picker.below}
       </SettingsRow>
-      {optionsShown && library && current && (
-        <OrganizeOptions
-          switchId={switchId}
-          settings={library.settings}
-          option={current}
-          models={models}
-        />
-      )}
+      {optionsShown && <PageImagesRow />}
     </>
   );
 }
@@ -97,116 +74,6 @@ const optionRow = {
   className: "pl-6",
   style: { "--row-inset": "40px" } as CSSProperties,
 };
-
-/**
- * The Organize and Tags row's options, under it. Turning on sorting new Documents as they arrive
- * is the consent for the service the line names (ADR-0022, #2308); so is reading scans as page
- * images, for the service that reads them.
- */
-function OrganizeOptions({
-  switchId,
-  settings,
-  option,
-  models,
-}: {
-  switchId: string;
-  settings: LibrarySettings;
-  option: SortingOption | null;
-  models: TaggingModels | null;
-}) {
-  const t = useT();
-  const language = useLanguage();
-  const library = useAppStore((state) => state.library);
-  const [problem, setProblem] = useState<string | null>(null);
-  const on = library ? sortingSwitchOn(library) : settings.automatic;
-  const asks = library?.asksFor ?? [];
-  const save = async (next: Partial<LibrarySettings> & { turnOn?: boolean }) => {
-    setProblem(null);
-    try {
-      await core.saveLibrarySettings({ ...settings, ...next });
-      await useAppStore.getState().refreshLibrary();
-    } catch (failure) {
-      setProblem(errorMessage(failure, t));
-    }
-  };
-  const resolved = option && !option.unresolved ? option : null;
-  // In Local mode nothing goes to a cloud model, so the line says that rather than where it would.
-  const sends = !resolved
-    ? null
-    : !resolved.provider
-      ? t("tagging.automatic.local")
-      : models?.localMode
-        ? t("tagging.localMode")
-        : t("setup.sorting.sendsWhenOn", { service: resolved.provider });
-  const stopped = stoppedPlaces(library);
-  return (
-    <>
-      <SettingsRow
-        {...optionRow}
-        data-testid="ai-organize-automatic"
-        label={t("ai.organize.automatic")}
-        htmlFor={switchId}
-        detail={
-          <>
-            {sends && <p data-testid="tagging-automatic-sends">{sends}</p>}
-            {asks.length > 0 && (
-              <p data-testid="tagging-automatic-asks">
-                {t("ai.organize.automatic.asks", {
-                  service: listOf(
-                    asks.map((each) => each.name),
-                    language,
-                  ),
-                })}
-              </p>
-            )}
-            <p>{t("ai.organize.automatic.line")}</p>
-            {models?.planPausedUntil && (
-              <p data-testid="tagging-plan-paused">
-                {t("tagging.plan.paused", { time: formatTime(models.planPausedUntil, language) })}
-              </p>
-            )}
-            {stopped.length > 0 && (
-              <p data-testid="tagging-stopped">
-                {t("tagging.stoppedIn", { places: placesText(stopped, library, t, language) })}{" "}
-                <button
-                  type="button"
-                  data-testid="tagging-restart"
-                  onClick={() =>
-                    void tagWithAi(stopped).then(
-                      (change) => useUndo.getState().push(change),
-                      (failure: unknown) => setProblem(errorMessage(failure, t)),
-                    )
-                  }
-                  className="text-accent underline-offset-2 hover:text-accent-strong hover:underline"
-                >
-                  {t("folder.tagWithAi")}
-                </button>
-              </p>
-            )}
-          </>
-        }
-        control={
-          <input
-            id={switchId}
-            type="checkbox"
-            role="switch"
-            data-testid="tagging-automatic-organize"
-            aria-checked={on}
-            checked={on}
-            disabled={!resolved}
-            onChange={(event) =>
-              void save({ automatic: event.target.checked, turnOn: event.target.checked })
-            }
-            className="switch"
-          />
-        }
-      >
-        {problem && <ProblemLine>{problem}</ProblemLine>}
-      </SettingsRow>
-      <PageImagesRow />
-    </>
-  );
-}
 
 /**
  * Reading a scan with no text sends its first pages as pictures to the service that reads images

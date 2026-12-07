@@ -5,6 +5,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { AgentLaunch, CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import { openFromAll } from "./all";
 import {
   acceptPlainTextKeys,
   catchCopies,
@@ -88,7 +89,7 @@ async function openNote(window: Page, folderId: string): Promise<string> {
     { text: SECOND },
     { text: THIRD },
   ]);
-  await pointAndClick(window, window.getByTestId("mind-list-item").filter({ hasText: TITLE }));
+  await openFromAll(window, TITLE, false);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
   await window.evaluate(
     async (place) => {

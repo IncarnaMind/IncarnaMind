@@ -144,7 +144,7 @@ test("the sidebar, the overlays and the assistant fail alone; the assistant's co
   await expect(assistantAnswers(window)).toHaveCount(1);
   await screenshot(window, "sidebar-failed");
   await failed(window, "sidebar").getByTestId("panel-reload").click();
-  await expect(window.getByTestId("sidebar-tree")).toBeVisible();
+  await expect(window.getByTestId("sidebar-all")).toBeVisible();
 
   await fail(window, "assistant");
   const notice = failed(window, "assistant");

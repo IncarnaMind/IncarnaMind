@@ -25,6 +25,7 @@ import { openDatabase } from "../../src/core/storage";
 import {
   createMemoryKeychain,
   createTempDataFolder,
+  enableBackgroundTaggingForTests,
   manualClock,
   NO_MODEL_FILES,
   queryDatabase,
@@ -43,6 +44,8 @@ import {
 } from "../helpers/documents";
 import { buildPdf } from "../helpers/pdf";
 import { proposedTagNamesOf, waitForTagging } from "../helpers/tags";
+
+enableBackgroundTaggingForTests();
 
 const OLLAMA: SaveChatProviderInput = { kind: "ollama", modelId: "local-model" };
 const ANTHROPIC: SaveChatProviderInput = {

@@ -1,7 +1,16 @@
-import { realpath, rm, writeFile } from "node:fs/promises";
+import { realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import {
+  allItem,
+  allPage,
+  expectNoteCount,
+  openAll,
+  openFolderInAll,
+  searchAll,
+  showAllAs,
+} from "./all";
 import {
   assistantAnswers,
   useLocalChatModel as connectLocalChatModel,
@@ -15,7 +24,6 @@ import {
   linkFolderFromSidebar,
   newMind,
   pointAndClick,
-  pointAt,
   removeDataFolder,
   saveProvider,
   setWindowSize,
@@ -23,13 +31,10 @@ import {
 } from "./app";
 
 /*
- * From the Library into writing (#59, #240): + Filter's year, format, status
- * and Folder filters, with counts, narrow the page; the selection's "Ask about
- * these N Documents" scopes the composer's next Question to exactly the
- * Documents chosen, a Folder's "Ask about this Folder" to the Folder, and its
- * "New note here" starts a Mind that searches it. Only one test asks, with the
- * scripted model. Set INCARNAMIND_SCREENSHOTS to a folder to also save
- * screenshots there.
+ * From All into writing (#59, #240, #4169): the selection's "Ask about these N Documents" scopes
+ * the composer's next Question to exactly the Documents chosen, a Folder's "Ask about this Folder"
+ * to the Folder, and its "New note here" starts a Mind that searches it. Only one test asks, with
+ * the scripted model. Set INCARNAMIND_SCREENSHOTS to a folder to also save screenshots there.
  */
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
@@ -64,8 +69,8 @@ async function screenshot(window: Page, name: string): Promise<void> {
 }
 
 /**
- * Links the fixtures from the sidebar, makes the Folder and files every
- * Document but the CSV in it, as the User did before. Returns the Library.
+ * Links the fixtures from the sidebar, makes the Folder and files every Document but the CSV in
+ * it, as the User did before, then shows All as a list.
  */
 async function libraryWithFolder(app: Parameters<typeof linkFolderFromSidebar>[0], window: Page) {
   await linkFolderFromSidebar(app, window, sources);
@@ -83,52 +88,38 @@ async function libraryWithFolder(app: Parameters<typeof linkFolderFromSidebar>[0
       .map((doc) => doc.id);
     await core.moveToFolder({ documentIds, folderId: folder.id });
   }, FOLDER);
-  await window.getByTestId("open-library").click();
-  const library = window.getByTestId("library");
-  await expect(library.getByTestId("library-section")).toHaveCount(2);
-  return library;
+  await openAll(window);
+  await showAllAs(window, "list");
 }
 
-/** + Filter, then one of the filters: its options, in the same menu. */
-async function addFilter(window: Page, library: Locator, facet: string) {
-  await pointAndClick(window, library.getByTestId("library-add-filter"));
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="library-filter-kind"][data-facet="${facet}"]`),
-  );
-  const menu = window.getByTestId("library-add-filter-menu");
-  await expect(menu.getByTestId("library-filter-option").first()).toBeVisible();
-  return menu;
+/** Chooses Documents in All by ⌘-click, then asks about them from the right-click menu of one. */
+async function askAboutChosen(window: Page, names: readonly string[], label: string) {
+  for (const name of names) {
+    await pointAndClick(window, allItem(window, name).getByTestId("all-open"), {
+      modifiers: ["ControlOrMeta"],
+    });
+  }
+  await pointAndClick(window, allItem(window, names[0] ?? "").getByTestId("all-open"), {
+    button: "right",
+  });
+  const ask = window
+    .getByTestId("document-file-actions")
+    .filter({ visible: true })
+    .getByTestId("document.ask");
+  await expect(ask).toHaveText(label);
+  await ask.click();
 }
 
-/** A chosen filter's chip, opened: its options. */
-async function openChip(window: Page, library: Locator, facet: string) {
-  await pointAndClick(
-    window,
-    library
-      .locator(`[data-testid="library-filter"][data-facet="${facet}"]`)
-      .getByTestId("library-filter-chip"),
-  );
-  const menu = window.locator(`[data-testid="library-filter-menu"][data-facet="${facet}"]`);
-  await expect(menu).toBeVisible();
-  return menu;
-}
-
-const optionsOf = (menu: Locator) =>
-  menu
-    .getByTestId("library-filter-option")
-    .evaluateAll((items) =>
-      items.map((item) => [
-        item.querySelector(".truncate")?.textContent,
-        Number(item.getAttribute("data-count")),
-        item.getAttribute("aria-checked") === "true",
-      ]),
-    );
+const folderMenu = async (window: Page) => {
+  const line = await openFolderInAll(window, FOLDER);
+  await line.getByTestId("folder-menu").click();
+  return window.getByTestId("folder-actions").filter({ visible: true });
+};
 
 /** The open Mind's composer, where the Question is written, its Search scope as chips. */
 const composerOf = (window: Page) => window.getByTestId("composer");
 
-test("filters by year, format, status and Folder with counts, and asks about the Documents chosen or the Folder", async () => {
+test("asks about the Documents chosen in All, or about a Folder from its ⋯", async () => {
   const { app, window } = await launchApp(dataDir);
   try {
     await dismissChatSetup(window);
@@ -141,99 +132,20 @@ test("filters by year, format, status and Folder with counts, and asks about the
     await window.keyboard.type("Tide notes");
     await window.keyboard.press("Enter");
     await window.keyboard.type("Notes on the tides.");
-    const library = await libraryWithFolder(app, window);
-    // A file removed from the folder: its Document is missing, and stays in its Folder.
-    await rm(join(sources, "Undated memo.txt"));
-    await expect
-      .poll(
-        () =>
-          window.evaluate(
-            async () =>
-              (
-                await (
-                  globalThis as unknown as { incarnamind: CoreBridge }
-                ).incarnamind.listDocuments()
-              ).filter((each) => each.fileStatus === "missing").length,
-          ),
-        { timeout: 15_000 },
-      )
-      .toBe(1);
-    const rows = library.getByTestId("library-document");
-    await expect(rows).toHaveCount(5);
+    await libraryWithFolder(app, window);
+    await openFolderInAll(window, FOLDER);
+    const documents = allPage(window).locator('[data-testid="all-row"][data-item^="document:"]');
+    await expect(documents).toHaveCount(4);
 
-    // The Folder filter: the Folders, then Not in a Folder, each with its count.
-    let menu = await addFilter(window, library, "folder");
-    expect(await optionsOf(menu)).toEqual([
-      [FOLDER, 4, false],
-      ["Not in a Folder", 1, false],
-    ]);
-    await menu.getByRole("menuitemcheckbox", { name: `${FOLDER}, 4 Documents` }).click();
-    await window.keyboard.press("Escape");
-    await expect(rows).toHaveCount(4);
-    await expect(library.getByTestId("library-section")).toHaveCount(1);
-
-    // Each filter counts its options among what the others keep: newest year first, then no date.
-    menu = await addFilter(window, library, "year");
-    expect(await optionsOf(menu)).toEqual([
-      ["2023", 2, false],
-      ["2021", 1, false],
-      ["No date", 1, false],
-    ]);
-    await menu.getByRole("menuitemcheckbox", { name: "2023, 2 Documents" }).click();
-    await window.keyboard.press("Escape");
-    await expect(rows).toHaveCount(2);
-    await expect(library.locator('[data-testid="library-filter"][data-facet="year"]')).toHaveText(
-      "Year: 2023",
+    // Chosen, the Question searches exactly those Documents.
+    const chosen = ["Harbour notes", "Estuary survey"];
+    const shownIds = await Promise.all(
+      chosen.map(async (name) =>
+        ((await allItem(window, name).getAttribute("data-item")) ?? "").slice("document:".length),
+      ),
     );
-    menu = await addFilter(window, library, "format");
-    expect(await optionsOf(menu)).toEqual([
-      ["CSV", 0, false],
-      ["Markdown", 1, false],
-      ["Plain text", 1, false],
-    ]);
-    await window.keyboard.press("Escape");
-    menu = await addFilter(window, library, "status");
-    expect(await optionsOf(menu)).toEqual([
-      ["Available", 2, false],
-      ["Missing", 0, false],
-    ]);
-    await window.keyboard.press("Escape");
+    await askAboutChosen(window, chosen, "Ask about these 2 Documents");
 
-    // Options of one filter add up; the chip says how many more it keeps.
-    menu = await openChip(window, library, "year");
-    await menu.getByRole("menuitemcheckbox", { name: "No date, 1 Document" }).click();
-    await window.keyboard.press("Escape");
-    await expect(rows).toHaveCount(3);
-    await expect(library.locator('[data-testid="library-filter"][data-facet="year"]')).toHaveText(
-      "Year: 2023 +1",
-    );
-    menu = await addFilter(window, library, "status");
-    await menu.getByRole("menuitemcheckbox", { name: "Missing, 1 Document" }).click();
-    await window.keyboard.press("Escape");
-    await expect(rows).toHaveCount(1);
-    await expect(rows).toContainText("Undated memo");
-    await screenshot(window, "library-filters");
-
-    // × drops each, and the page is whole again.
-    const remove = library.getByTestId("library-filter-remove");
-    while ((await remove.count()) > 0) await pointAndClick(window, remove.first());
-    await expect(rows).toHaveCount(5);
-
-    // Chosen, the Question searches exactly those Documents, and the bar says how many.
-    menu = await addFilter(window, library, "year");
-    await menu.getByRole("menuitemcheckbox", { name: "2023, 2 Documents" }).click();
-    await window.keyboard.press("Escape");
-    await expect(rows).toHaveCount(2);
-    const shownIds = await rows.evaluateAll((items) =>
-      items.map((item) => item.getAttribute("data-document-id")),
-    );
-    await rows.first().locator("[data-row-main]").focus();
-    await window.keyboard.press("ControlOrMeta+a");
-    const ask = library.getByTestId("library-selection").locator('[data-command="document.ask"]');
-    await expect(ask).toHaveText("Ask about these 2 Documents");
-    await pointAndClick(window, ask);
-
-    await expect(window.getByTestId("library")).toHaveCount(0);
     await expect(frontMindName(window)).toHaveText("Tide notes");
     const editor = window.getByTestId("mind-editor");
     await expect(editor).toContainText("Notes on the tides.");
@@ -254,17 +166,7 @@ test("filters by year, format, status and Folder with counts, and asks about the
     await screenshot(window, "library-ask-documents");
 
     // The Folder's own ⋯ asks about the Folder, in the same Mind, after the first.
-    await window.getByTestId("open-library").click();
-    const head = library
-      .getByTestId("library-section")
-      .filter({ hasText: FOLDER })
-      .getByTestId("library-section-head");
-    await pointAt(window, head);
-    await pointAndClick(window, head.getByTestId("folder-menu"));
-    await pointAndClick(
-      window,
-      window.getByTestId("folder-actions").filter({ visible: true }).getByTestId("folder.ask"),
-    );
+    await pointAndClick(window, (await folderMenu(window)).getByTestId("folder.ask"));
     await expect(frontMindName(window)).toHaveText("Tide notes");
     await expect(chips).toHaveCount(1);
     await expect(chips).toHaveText(FOLDER);
@@ -273,7 +175,7 @@ test("filters by year, format, status and Folder with counts, and asks about the
     await window.keyboard.type(" Which harbour?");
     await expect(input).toHaveValue("What was observed in 2023? Which harbour?");
     // Only the one Mind: nothing new was made.
-    await expect(window.getByTestId("mind-list-item")).toHaveCount(1);
+    await expectNoteCount(window, 1);
   } finally {
     await app.close();
   }
@@ -283,28 +185,17 @@ test("a Folder's New note here starts a Mind that searches the Folder, and the Q
   const { app, window } = await launchApp(dataDir, { fakeChat: true });
   try {
     await dismissChatSetup(window);
-    const library = await libraryWithFolder(app, window);
-    const head = library
-      .getByTestId("library-section")
-      .filter({ hasText: FOLDER })
-      .getByTestId("library-section-head");
-    const menu = window.getByTestId("folder-actions").filter({ visible: true });
+    await libraryWithFolder(app, window);
 
-    // The Folder's menu and the filters read in Chinese too.
+    // The Folder's menu reads in Chinese too.
     await window.evaluate(() =>
       (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
         user: { language: "zh-CN" },
       }),
     );
-    await pointAt(window, head);
-    await pointAndClick(window, head.getByTestId("folder-menu"));
+    let menu = await folderMenu(window);
     await expect(menu.getByTestId("folder.ask")).toHaveText("就此文件夹提问");
     await expect(menu.getByTestId("folder.newMind")).toHaveText("在此新建笔记");
-    await window.keyboard.press("Escape");
-    await pointAndClick(window, library.getByTestId("library-add-filter"));
-    await expect(
-      window.locator('[data-testid="library-filter-kind"][data-facet="status"]'),
-    ).toHaveText("状态");
     await window.keyboard.press("Escape");
     await window.evaluate(() =>
       (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
@@ -312,10 +203,9 @@ test("a Folder's New note here starts a Mind that searches the Folder, and the Q
       }),
     );
 
-    await pointAt(window, head);
-    await pointAndClick(window, head.getByTestId("folder-menu"));
+    menu = await folderMenu(window);
     await pointAndClick(window, menu.getByTestId("folder.newMind"));
-    await expect(window.getByTestId("library")).toHaveCount(0);
+    await expect(allPage(window)).toBeHidden();
     await enterContent(window);
     await window.keyboard.type("Tides");
     const editor = window.getByTestId("mind-editor");
@@ -341,30 +231,36 @@ test("a Folder's New note here starts a Mind that searches the Folder, and the Q
 
 test("with no Mind yet, asking about many Documents chosen makes one, and their chips fold", async () => {
   for (let index = 1; index <= 10; index++) {
-    await writeFile(join(sources, `Survey ${index}.txt`), `Tide survey number ${index}, 2020.\n`);
+    await writeFile(
+      join(sources, `Sounding ${index}.txt`),
+      `Tide sounding number ${index}, 2020.\n`,
+    );
   }
   const { app, window } = await launchApp(dataDir);
   try {
     await dismissChatSetup(window);
     await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
     // Room for two chips beside "+8 more", with the model's name in the row; a narrower panel folds
-    // further (`composerPlus.spec.ts`). The window is wide enough for the selection bar to keep Ask.
+    // further (`composerPlus.spec.ts`).
     await setWindowSize(app, window, 1700, 660);
     await sizeAssistant(window, 600);
     await linkFolderFromSidebar(app, window, sources);
     await expectReadyDocuments(window, 15);
-    await window.getByTestId("open-library").click();
-    const library = window.getByTestId("library");
-    const menu = await addFilter(window, library, "year");
-    await menu.getByRole("menuitemcheckbox", { name: "2020, 10 Documents" }).click();
-    await window.keyboard.press("Escape");
-    const rows = library.getByTestId("library-document");
+    await openAll(window);
+    await showAllAs(window, "list");
+    await searchAll(window, "Sounding");
+    const rows = allPage(window).getByTestId("all-row");
     await expect(rows).toHaveCount(10);
-    await rows.first().locator("[data-row-main]").focus();
+    await rows.first().getByTestId("all-open").focus();
     await window.keyboard.press("ControlOrMeta+a");
+    await expect(window.getByTestId("all-selection").getByRole("status")).toHaveText("10 selected");
+    await pointAndClick(window, rows.first().getByTestId("all-open"), { button: "right" });
     await pointAndClick(
       window,
-      library.getByRole("button", { name: "Ask about these 10 Documents" }),
+      window
+        .getByTestId("document-file-actions")
+        .filter({ visible: true })
+        .getByRole("menuitem", { name: "Ask about these 10 Documents" }),
     );
 
     await expect(frontMindName(window)).toHaveText("Untitled");
@@ -383,7 +279,7 @@ test("with no Mind yet, asking about many Documents chosen makes one, and their 
     await expect(input).toBeFocused();
     await window.keyboard.type("How high were the tides?");
     await expect(input).toHaveValue("How high were the tides?");
-    await expect(window.getByTestId("mind-list-item")).toHaveCount(1);
+    await expectNoteCount(window, 1);
   } finally {
     await app.close();
   }

@@ -5,6 +5,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import { openFromAll } from "./all";
 import {
   acceptPlainTextKeys,
   boxesOverlap,
@@ -125,10 +126,7 @@ test("an agent's picture swap and corrected chart wait in the User's Note, old s
           ).id,
         made.mindId,
       );
-      await pointAndClick(
-        window,
-        window.getByTestId("mind-list-item").filter({ hasText: "Fuel report (copy)" }),
-      );
+      await openFromAll(window, "Fuel report (copy)", false);
       const copyEditor = window.getByTestId("mind-editor");
       await pointAndClick(window, copyEditor.locator(":scope > p").first());
       await window.keyboard.press("End");

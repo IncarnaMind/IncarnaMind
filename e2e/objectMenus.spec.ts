@@ -4,6 +4,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
 import { contractFile } from "../tests/helpers/wordLookFiles";
+import { allItems, allPage, openAll, openFolderInAll, openFromAll, showAllAs } from "./all";
 import {
   addDocuments,
   addToNote,
@@ -20,6 +21,7 @@ import {
   motionSettled,
   nameMind,
   newMind,
+  openLinkedFolder,
   openLinkedFolderMenu,
   openMoreMenu,
   openPageMenu,
@@ -28,7 +30,6 @@ import {
   setLanguage,
   setWindowSize,
   showSourceLocations,
-  sidebarFolder,
   useLocalChatModel,
 } from "./app";
 
@@ -152,6 +153,30 @@ async function sameFromBothWays(
   return byRightClick;
 }
 
+/** The newest Note in All, its opener and its ⋯. */
+async function noteInAll(window: Page) {
+  await openAll(window);
+  const item = allPage(window).locator('[data-item^="mind:"]').first();
+  return {
+    item,
+    hit: item.getByTestId("all-open"),
+    button: item.getByTestId("mind-menu"),
+    menu: item.getByTestId("mind-actions"),
+  };
+}
+
+/** The first Document in All, its opener and its ⋯. */
+async function documentInAll(window: Page) {
+  await openAll(window);
+  const item = allPage(window).locator('[data-item^="document:"]').first();
+  return {
+    item,
+    hit: item.getByTestId("all-open"),
+    button: item.getByTestId("document-file-menu"),
+    menu: item.getByTestId("document-file-actions"),
+  };
+}
+
 for (const language of ["en", "zh-CN"] as const) {
   test(`a Mind's menu shows every row in a window 800 px tall, Delete last after its rule (${language})`, async () => {
     const { app, window } = await launchApp(dataDir, { fakeChat: true });
@@ -159,9 +184,8 @@ for (const language of ["en", "zh-CN"] as const) {
     await setLanguage(window, language);
     await setWindowSize(app, window, 1280, 800);
     await newMind(window);
-    const mind = window.getByTestId("mind-row").first();
-    await rightClick(window, mind.getByTestId("mind-list-item"));
-    const menu = mind.getByTestId("mind-actions");
+    const { hit, menu } = await noteInAll(window);
+    await rightClick(window, hit);
     const commands = await menuCommands(menu);
     expect(commands.slice(-2)).toEqual(["—", "mind.delete"]);
     await expect(menu.getByTestId("mind.delete")).toBeInViewport({ ratio: 1 });
@@ -181,9 +205,8 @@ test("a menu the window can't hold scrolls and says so: its cut edge shows, the 
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1280, 800);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
-  const document = window.getByTestId("document-list-item").first();
-  await rightClick(window, document.getByTestId("open-document"));
-  const menu = document.getByTestId("document-file-actions");
+  const { hit: documentHit, menu } = await documentInAll(window);
+  await rightClick(window, documentHit);
   await menuCommands(menu);
   await expectReachable(menu);
   // The window's shortest height holds every menu, so a short frame stands in for a taller menu.
@@ -210,7 +233,7 @@ test("a menu the window can't hold scrolls and says so: its cut edge shows, the 
   await app.close();
 });
 
-test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document, a Folder, a Tag, a Linked folder, a tab, an Answer and a Citation", async () => {
+test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document, a Folder, a Linked folder, a tab, an Answer and a Citation", async () => {
   const library = join(sources, "Library");
   await mkdir(library, { recursive: true });
   await writeFile(join(library, "Reading notes.md"), "# Notes\n\nAttention lets a model focus.\n");
@@ -243,14 +266,8 @@ test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document,
   // A Mind: Open, Open in new tab; Duplicate, Check, Tie out figures, Export… (one item, which
   // opens the Export button's menu), History and More ›; Move to… and Rename in one group; then
   // Delete after a rule.
-  const mind = window.getByTestId("mind-row").first();
-  const mindMenu = await sameFromBothWays(
-    window,
-    mind,
-    mind.getByTestId("mind-list-item"),
-    mind.getByTestId("mind-menu"),
-    mind.getByTestId("mind-actions"),
-  );
+  const mind = await noteInAll(window);
+  const mindMenu = await sameFromBothWays(window, mind.item, mind.hit, mind.button, mind.menu);
   expect(mindMenu).toEqual([
     "mind.open",
     "mind.openTab",
@@ -266,14 +283,13 @@ test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document,
     "—",
     "mind.delete",
   ]);
-  await rightClick(window, mind.getByTestId("mind-list-item"));
-  const mindActions = mind.getByTestId("mind-actions");
+  await rightClick(window, mind.hit);
+  const mindActions = mind.menu;
   await menuCommands(mindActions);
   await screenshot(window, "menu-mind");
-  // More ›: the rest, in its own order. Tidy Chinese text is there only for Chinese text; tabs and
-  // outline are offered for every Note the User can edit (#3414).
+  // More ›: the rest, in its own order. Tidy Chinese text is there only for Chinese text, and
+  // outline is offered while the Note's editor is in front (not while All is).
   expect(await menuCommands(await openMoreMenu(window, mindActions))).toEqual([
-    "mind.outline",
     "mind.checkContradictions",
     "mind.useAsSource",
     "skill.fromMind",
@@ -283,14 +299,14 @@ test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document,
   await window.keyboard.press("Escape");
   await window.keyboard.press("Escape");
 
-  // A Document in the sidebar: Open first, its own actions, its file's, Delete last.
-  const document = window.getByTestId("document-list-item").first();
+  // A Document in All: Open first, its own actions, its file's, Delete last.
+  const document = await documentInAll(window);
   const documentMenu = await sameFromBothWays(
     window,
-    document,
-    document.getByTestId("open-document"),
-    document.getByTestId("document-file-menu"),
-    document.getByTestId("document-file-actions"),
+    document.item,
+    document.hit,
+    document.button,
+    document.menu,
   );
   expect(documentMenu).toEqual([
     "document.open",
@@ -305,9 +321,8 @@ test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document,
     "document.moveTo",
     "folder.newWith",
     "—",
-    "document.tags",
-    "—",
     "document.rename",
+    "document.citeAs",
     "—",
     "document.exportAnnotations",
     "document.openExternally",
@@ -317,17 +332,17 @@ test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document,
     "—",
     "document.delete",
   ]);
-  await rightClick(window, document.getByTestId("open-document"));
-  await menuCommands(document.getByTestId("document-file-actions"));
+  await rightClick(window, document.hit);
+  await menuCommands(document.menu);
   await screenshot(window, "menu-document");
   await window.keyboard.press("Escape");
 
-  // A Folder.
-  const folder = sidebarFolder(window, "Finance");
+  // A Folder, on its line while All shows it.
+  const folder = await openFolderInAll(window, "Finance");
   const folderMenu = await sameFromBothWays(
     window,
     folder,
-    folder.getByTestId("folder-row"),
+    folder.getByTestId("all-folder-name"),
     folder.getByTestId("folder-menu"),
     folder.getByTestId("folder-actions"),
   );
@@ -337,10 +352,8 @@ test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document,
     "folder.newMind",
     "folder.addDocuments",
     "folder.newInside",
-    "folder.organize",
     "folder.editDescription",
     "folder.keepInside",
-    "folder.sort",
     "—",
     "folder.moveTo",
     "—",
@@ -351,36 +364,16 @@ test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document,
     "folder.delete",
   ]);
 
-  // A Tag, in the sidebar's Tags section.
-  const tag = window.getByTestId("sidebar-tag").first();
-  const tagMenu = await sameFromBothWays(
-    window,
-    tag,
-    tag.getByTestId("row-text"),
-    tag.getByTestId("tag-menu"),
-    tag.getByTestId("tag-actions"),
-  );
-  expect(tagMenu).toEqual([
-    "tag.open",
-    "—",
-    "tag.colour",
-    "tag.editDescription",
-    "tag.merge",
-    "—",
-    "tag.rename",
-    "—",
-    "tag.delete",
-  ]);
-
   // A Linked folder, its Folder in Folders (#3613): a Folder's menu with its folder's actions, and
   // Unlink… in Delete's place.
   await linkFolderFromSidebar(app, window, library);
   await showSourceLocations(window);
+  await openLinkedFolder(window, "Library");
   const linked = linkedFolderRow(window, "Library");
   const linkedMenu = await sameFromBothWays(
     window,
     linked,
-    linked.getByTestId("row-text"),
+    linked.getByTestId("all-folder-name"),
     linked.getByTestId("folder-menu"),
     linked.getByTestId("folder-actions"),
   );
@@ -391,12 +384,10 @@ test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document,
     "folder.addDocuments",
     "folder.newInside",
     "folder.ask",
-    "folder.organize",
     "folder.editDescription",
     "folder.keepInside",
     "linkedFolder.fileAsFolder",
     "linkedFolder.pause",
-    "folder.sort",
     "—",
     "folder.moveTo",
     "—",
@@ -410,21 +401,23 @@ test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document,
     "linkedFolder.unlink",
   ]);
 
-  // Filed as no Folder, it is a row of its own in Folders, with its folder's menu.
+  // Filed as no Folder, All's filter still offers it, and its line has its folder's menu.
   await (await openLinkedFolderMenu(linked)).getByTestId("linkedFolder.fileAsFolder").click();
-  const own = window.getByTestId("linked-folder-row").locator('[data-root="true"]');
+  await expect(linked).toHaveCount(0);
+  await openFolderInAll(window, "Library");
+  const own = window.getByTestId("all-linked-line");
   await expect(own).toHaveCount(1);
+  await expect(allItems(window)).toHaveCount(1);
   const ownMenu = await sameFromBothWays(
     window,
     own,
-    own.getByTestId("row-text"),
+    own.getByTestId("all-folder-name"),
     own.getByTestId("linked-folder-menu"),
     own.getByTestId("linked-folder-actions"),
   );
   expect(ownMenu).toEqual([
     "linkedFolder.fileAsFolder",
     "linkedFolder.pause",
-    "folder.sort",
     "—",
     "linkedFolder.reveal",
     "file.copyPath",
@@ -436,7 +429,8 @@ test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document,
 
   // A tab: its own actions, then Close and Close other tabs last. The keyboard opens the same menu
   // as the right-click, its ⋯ being out of sight in the tab.
-  const tab = window.getByRole("tab", { selected: true }).first();
+  const tab = window.getByTestId("mind-tab").last();
+  await tab.click();
   await rightClick(window, tab);
   const tabMenu = tab.getByTestId("tab-actions");
   const byRightClick = await menuCommands(tabMenu);
@@ -464,7 +458,7 @@ test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document,
   await expect(tab).toBeFocused();
 
   // An Answer, in its Mind: Copy, Regenerate; then Delete.
-  await window.getByTestId("mind-list-item").filter({ hasText: "Tide questions" }).click();
+  await openFromAll(window, "Tide questions", false);
   const written = window.getByTestId("mind-editor").getByTestId("answer");
   await expect(written).toBeVisible();
   const answerMenu = written.getByTestId("answer-actions");
@@ -478,7 +472,7 @@ test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document,
   await window.keyboard.press("Escape");
 
   // A Citation: Open, Checked by me (a toggle, #1933), then Remove; its card's ⋯ opens the same.
-  await window.getByTestId("mind-list-item").filter({ hasText: "Cited notes" }).click();
+  await openFromAll(window, "Cited notes", false);
   const citation = window.getByTestId("mind-editor").getByTestId("citation");
   const citationMenu = citation.getByTestId("citation-actions");
   await rightClick(window, citation.getByTestId("citation-chip"));
@@ -511,9 +505,7 @@ test("the context-menu key and Shift+F10 open the focused row's menu; arrows mov
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await newMind(window);
-  const mind = window.getByTestId("mind-row").first();
-  const row = mind.getByTestId("mind-list-item");
-  const menu = mind.getByTestId("mind-actions");
+  const { hit: row, menu } = await noteInAll(window);
 
   for (const key of ["ContextMenu", "Shift+F10"]) {
     await row.focus();
@@ -561,10 +553,9 @@ test("each item shows its shortcut as the system writes it, and the labels are i
   await dismissChatSetup(window);
   await setWindowSize(app, window, 900, 700);
   await newMind(window);
-  const mind = window.getByTestId("mind-row").first();
-  const menu = mind.getByTestId("mind-actions");
+  const { hit, menu } = await noteInAll(window);
 
-  await rightClick(window, mind.getByTestId("mind-list-item"));
+  await rightClick(window, hit);
   await expect(menu.getByTestId("mind.moveTo")).toHaveText(/^Move to…(⇧⌘M|Ctrl\+Shift\+M)$/);
   await expect(menu.getByTestId("mind.rename")).toHaveText(/^RenameF2$/);
   await screenshot(window, "menu-mind-narrow");
@@ -575,7 +566,7 @@ test("each item shows its shortcut as the system writes it, and the labels are i
       user: { language: "zh-CN" },
     }),
   );
-  await rightClick(window, mind.getByTestId("mind-list-item"));
+  await rightClick(window, hit);
   await expect(menu.getByRole("menuitem")).toHaveText([
     "打开",
     "在新标签页中打开",
@@ -600,7 +591,6 @@ test("each item shows its shortcut as the system writes it, and the labels are i
   // More ›, in Chinese: the rest, inside the window, each item on one line.
   const more = await openMoreMenu(window, menu);
   await expect(more.getByRole("menuitem")).toHaveText([
-    /^显示标签页和目录(⌥⌘L|Ctrl\+Alt\+L)$/,
     "核对矛盾",
     "作为来源使用",
     "做成技能",
@@ -622,8 +612,7 @@ test("a right-click opens the menu at the pointer, the ⋯ at its button, and th
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1600, 900);
   await newMind(window);
-  const mind = window.getByTestId("mind-row").first();
-  const menu = mind.getByTestId("mind-actions");
+  const { item: mind, hit, button, menu } = await noteInAll(window);
   const nearBy = async (point: { x: number; y: number }) => {
     await motionSettled(window);
     const box = await menu.boundingBox();
@@ -632,7 +621,7 @@ test("a right-click opens the menu at the pointer, the ⋯ at its button, and th
     expect(Math.abs(point.y - box.y)).toBeLessThan(4);
   };
 
-  const point = await rightClick(window, mind.getByTestId("mind-list-item"));
+  const point = await rightClick(window, hit);
   await expect(menu).toBeVisible();
   await nearBy(point);
   await window.keyboard.press("Escape");
@@ -640,7 +629,6 @@ test("a right-click opens the menu at the pointer, the ⋯ at its button, and th
 
   // The ⋯ opens it under the button, not at the last pointer.
   await mind.hover();
-  const button = mind.getByTestId("mind-menu");
   await button.click();
   await motionSettled(window);
   const buttonBox = await button.boundingBox();
@@ -649,8 +637,8 @@ test("a right-click opens the menu at the pointer, the ⋯ at its button, and th
   expect(menuBox.y).toBeGreaterThanOrEqual(buttonBox.y + buttonBox.height - 2);
   await window.keyboard.press("Escape");
 
-  // The keyboard opens it at the focused row.
-  await mind.getByTestId("mind-list-item").focus();
+  // The keyboard opens it at the focused item.
+  await hit.focus();
   await window.keyboard.press("Shift+F10");
   await motionSettled(window);
   const rowBox = await mind.boundingBox();
@@ -670,65 +658,7 @@ async function boxOf(
   return box;
 }
 
-test("the context-menu key opens a sidebar row's menu clear of the window buttons, and above the row when it can't open below", async () => {
-  await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
-  await dismissChatSetup(window);
-  await addDocuments(window, [join(sources, "Tides.pdf")]);
-  // macOS's traffic lights over the sidebar's header, whatever system the test runs on.
-  await window.evaluate(() => {
-    document.documentElement.dataset.titleBar = "inset";
-    delete document.documentElement.dataset.fullScreen;
-  });
-  const buttonsLeft = await window.evaluate(() => {
-    const probe = document.createElement("div");
-    probe.style.cssText = "position:fixed;height:0;width:var(--window-buttons-left)";
-    document.body.append(probe);
-    const width = probe.offsetWidth;
-    probe.remove();
-    return width;
-  });
-  expect(buttonsLeft).toBeGreaterThan(0);
-  const row = window.getByTestId("document-list-item").first();
-  const main = row.getByTestId("open-document");
-  const menu = row.getByTestId("document-file-actions");
-  const height = await window.evaluate(() => globalThis.innerHeight);
-
-  // The row is high in the window and its menu is too tall to open below it: it opens
-  // below the band the buttons sit in, not over them, still at the row's left.
-  await main.focus();
-  await window.keyboard.press("Shift+F10");
-  await expect(menu.getByTestId("document.open")).toBeFocused();
-  await motionSettled(window);
-  const rowBox = await boxOf(row);
-  const high = await boxOf(menu);
-  expect(high.x).toBeLessThan(buttonsLeft);
-  expect(high.y).toBeGreaterThanOrEqual(44);
-  expect(high.y + high.height).toBeLessThanOrEqual(height);
-  expect(Math.abs(high.x - (rowBox.x + 24))).toBeLessThan(8);
-  await window.keyboard.press("Escape");
-  await expect(main).toBeFocused();
-
-  // Low in the window, it opens above the row, not over it.
-  await (await coreOf(window)).evaluate(async (core) => {
-    for (let index = 1; index <= 14; index++) await core.createMind({ title: `Notes ${index}` });
-  });
-  await expect(window.getByTestId("mind-row")).toHaveCount(14);
-  await main.focus();
-  await window.keyboard.press("Shift+F10");
-  await expect(menu.getByTestId("document.open")).toBeFocused();
-  await motionSettled(window);
-  const lowRow = await boxOf(row);
-  const low = await boxOf(menu);
-  expect(lowRow.y).toBeGreaterThan(high.y);
-  expect(low.y).toBeGreaterThanOrEqual(44);
-  expect(low.y + low.height).toBeLessThanOrEqual(lowRow.y + 2);
-  await window.keyboard.press("Escape");
-  await expect(main).toBeFocused();
-  await app.close();
-});
-
-test("the context-menu key opens a Library row's and a tab's menu beside it, with the first item focused, and Esc returns to it", async () => {
+test("the context-menu key opens a row's menu in All and a tab's menu beside it, with the first item focused, and Esc returns to it", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
   const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await dismissChatSetup(window);
@@ -752,10 +682,10 @@ test("the context-menu key opens a Library row's and a tab's menu beside it, wit
   await window.keyboard.press("Escape");
   await expect(tab).toBeFocused();
 
-  await window.getByTestId("open-library").click();
-  const library = window.getByTestId("library");
-  const row = library.locator("[data-document-id]").first();
-  const main = row.locator("[data-row-main]");
+  await openAll(window);
+  await showAllAs(window, "list");
+  const row = allPage(window).locator('[data-item^="document:"]').first();
+  const main = row.getByTestId("all-open");
   const menu = window.getByTestId("document-file-actions").filter({ visible: true });
   await main.focus();
   await window.keyboard.press("Shift+F10");
@@ -808,86 +738,51 @@ async function expectBesideRow(
   await expect(main).toBeFocused();
 }
 
-test("at the default window height and the smallest, the context-menu key opens a row's menu beside the row, scrolling when the room is short, and clear of the window buttons", async () => {
+test("at the default window height and the smallest, the context-menu key opens a row's menu in All beside the row, scrolling when the room is short", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
   const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await dismissChatSetup(window);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
-  await window.evaluate(() => {
-    document.documentElement.dataset.titleBar = "inset";
-    delete document.documentElement.dataset.fullScreen;
-  });
   const sizes = [
     [1600, 660],
     [900, 560],
   ] as const;
-  const row = window.getByTestId("document-list-item").first();
-  const main = row.getByTestId("open-document");
-  const sidebarMenu = row.getByTestId("document-file-actions");
-  const BAND = 44;
-
+  await openAll(window);
+  await showAllAs(window, "list");
+  const row = allPage(window).locator('[data-item^="document:"]').first();
+  const main = row.getByTestId("all-open");
+  const menu = window.getByTestId("document-file-actions").filter({ visible: true });
   for (const [width, height] of sizes) {
     await setWindowSize(app, window, width, height);
-    await expectBesideRow(window, row, main, sidebarMenu, BAND);
+    await expectBesideRow(window, row, main, menu, 8);
   }
-  // The row low in the sidebar: the menu goes above it.
+  // The row low in the window: the menu goes above it.
   await (await coreOf(window)).evaluate(async (core) => {
     for (let index = 1; index <= 14; index++) await core.createMind({ title: `Notes ${index}` });
   });
-  await expect(window.getByTestId("mind-row")).toHaveCount(14);
+  await expect(allPage(window).locator('[data-item^="mind:"]')).toHaveCount(14);
   for (const [width, height] of sizes) {
     await setWindowSize(app, window, width, height);
-    await expectBesideRow(window, row, main, sidebarMenu, BAND);
-  }
-
-  await window.getByTestId("open-library").click();
-  const libraryRow = window.getByTestId("library").locator("[data-document-id]").first();
-  const libraryMain = libraryRow.locator("[data-row-main]");
-  const libraryMenu = window.getByTestId("document-file-actions").filter({ visible: true });
-  for (const [width, height] of sizes) {
-    await setWindowSize(app, window, width, height);
-    await expectBesideRow(window, libraryRow, libraryMain, libraryMenu, 8);
+    await expectBesideRow(window, row, main, menu, 8);
   }
   await app.close();
 });
 
-test("a Document's Tags…, a Folder's Edit description and a Tag's Rename and Delete start the flows the app already has", async () => {
+test("a Folder's Edit description starts the flow the app already has", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
   await (await coreOf(window)).evaluate(async (core) => {
     await core.createLibraryGroup({ name: "Finance", description: "Invoices" });
-    const tag = await core.createTag({ name: "Tides" });
-    const [first] = await core.listDocuments();
-    if (first) await core.addDocumentTag(first.id, tag.id);
   });
 
-  const document = window.getByTestId("document-list-item").first();
-  await rightClick(window, document.getByTestId("open-document"));
-  await document.getByTestId("document.tags").click();
-  await expect(document.getByTestId("document-tags-popover")).toBeVisible();
-  await window.keyboard.press("Escape");
-
-  const folder = sidebarFolder(window, "Finance");
-  await rightClick(window, folder.getByTestId("folder-row"));
-  await folder.getByTestId("folder.editDescription").click();
-  await expect(window.getByTestId("library")).toBeVisible();
-  await expect(window.getByTestId("library").locator("form input").first()).toHaveValue("Finance");
-  await expect(window.getByTestId("library").locator("form textarea")).toHaveValue("Invoices");
-
-  const tag = window.getByTestId("sidebar-tag").filter({ hasText: "Tides" });
-  await rightClick(window, tag.getByTestId("row-text"));
-  await tag.getByTestId("tag.rename").click();
-  // In its row, with no dialog.
-  const dialog = window.getByTestId("tags-dialog");
-  await expect(window.getByTestId("sidebar-tag").getByRole("textbox")).toHaveValue("Tides");
-  await expect(dialog).toBeHidden();
-  await window.keyboard.press("Escape");
-  await expect(window.getByTestId("sidebar-tag").getByRole("textbox")).toHaveCount(0);
-  await rightClick(window, tag.getByTestId("row-text"));
-  await tag.getByTestId("tag.delete").click();
-  await expect(window.getByTestId("undo-message")).toHaveText("Moved “Tides” to Recently deleted");
+  const folder = await openFolderInAll(window, "Finance");
+  await rightClick(window, folder.getByTestId("all-folder-name"));
+  await window.getByTestId("folder-actions").getByTestId("folder.editDescription").click();
+  const form = allPage(window).locator("form");
+  await expect(form.locator("input").first()).toHaveValue("Finance");
+  await expect(form.locator("textarea")).toHaveValue("Invoices");
   await app.close();
 });
 
@@ -897,23 +792,22 @@ test("a menu opens at once while another is closing, and a right-click on anothe
   await setWindowSize(app, window, 1600, 900);
   await newMind(window);
   await newMind(window);
-  const [first, second] = [
-    window.getByTestId("mind-row").nth(0),
-    window.getByTestId("mind-row").nth(1),
-  ];
+  await openAll(window);
+  const notes = allPage(window).locator('[data-item^="mind:"]');
+  const [first, second] = [notes.nth(0), notes.nth(1)];
   const firstMenu = first.getByTestId("mind-actions");
   const secondMenu = second.getByTestId("mind-actions");
 
   // Esc, then at once a right-click on another row: the new menu opens, the old one is gone.
-  await rightClick(window, first.getByTestId("mind-list-item"));
+  await rightClick(window, first.getByTestId("all-open"));
   await expect(firstMenu).toBeVisible();
   await window.keyboard.press("Escape");
-  await rightClick(window, second.getByTestId("mind-list-item"));
+  await rightClick(window, second.getByTestId("all-open"));
   await expect(secondMenu).toBeVisible();
   await expect(firstMenu).toBeHidden();
 
   // With no Esc, a right-click on the row above dismisses it and opens that row's menu at once.
-  await rightClick(window, first.getByTestId("mind-list-item"));
+  await rightClick(window, first.getByTestId("all-open"));
   await expect(firstMenu).toBeVisible();
   await expect(secondMenu).toBeHidden();
 
@@ -926,7 +820,7 @@ test("a menu opens at once while another is closing, and a right-click on anothe
 
   // Esc, then at once Shift+F10 on the other row.
   await window.keyboard.press("Escape");
-  await first.getByTestId("mind-list-item").focus();
+  await first.getByTestId("all-open").focus();
   await window.keyboard.press("Shift+F10");
   await expect(firstMenu).toBeVisible();
   await expect(secondMenu).toBeHidden();
@@ -934,7 +828,7 @@ test("a menu opens at once while another is closing, and a right-click on anothe
 });
 
 for (const language of ["en", "zh-CN"] as const) {
-  test(`the sidebar's, the tab's and the page's Mind menus have one Export… and no format rows, fit at 900px tall without scrolling and end with Delete; Export… opens the Export button's menu (${language})`, async () => {
+  test(`All's, the tab's and the page's Mind menus have one Export… and no format rows, fit at 900px tall without scrolling and end with Delete; Export… opens the Export button's menu (${language})`, async () => {
     const { app, window } = await launchApp(dataDir, { fakeChat: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
@@ -944,16 +838,16 @@ for (const language of ["en", "zh-CN"] as const) {
     await nameMind(window, "Harbour survey");
     await window.getByTestId("mind-editor").click();
     await window.keyboard.type("Spring tides come twice a month.");
-    const row = window.getByTestId("mind-row").first();
-    const tab = window.getByRole("tab", { selected: true }).first();
+    const tab = window.getByTestId("mind-tab").filter({ hasText: "Harbour survey" }).first();
     const exportLabel = language === "en" ? "Export…" : "导出…";
 
     const surfaces: readonly [string, () => Promise<Locator>][] = [
       [
-        "sidebar",
+        "all",
         async () => {
-          await rightClick(window, row.getByTestId("mind-list-item"));
-          return row.getByTestId("mind-actions");
+          const { hit, menu } = await noteInAll(window);
+          await rightClick(window, hit);
+          return menu;
         },
       ],
       [
@@ -963,7 +857,13 @@ for (const language of ["en", "zh-CN"] as const) {
           return tab.getByTestId("tab-actions");
         },
       ],
-      ["page", () => openPageMenu(window)],
+      [
+        "page",
+        async () => {
+          await tab.click();
+          return openPageMenu(window);
+        },
+      ],
     ];
     for (const [name, open] of surfaces) {
       const menu = await open();
@@ -995,7 +895,7 @@ for (const language of ["en", "zh-CN"] as const) {
       // the tab's has one Split to the right with its keys, and none says "Open to the side".
       const texts = await items.allTextContents();
       expect(texts.join("\n"), name).not.toMatch(/Open to the side|在旁边打开|在侧边打开/);
-      if (name === "sidebar") {
+      if (name === "all") {
         expect(texts.slice(0, 2), name).toEqual(
           language === "en" ? ["Open", "Open in new tab"] : ["打开", "在新标签页中打开"],
         );

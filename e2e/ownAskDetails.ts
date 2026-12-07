@@ -111,6 +111,17 @@ const becomes = (card: Locator, open: boolean) =>
  * close it.
  */
 export async function detailsPressedTwice(window: Page, card: Locator): Promise<string[]> {
+  const actions = card.locator(".own-ask-actions");
+  if ((await actions.getAttribute("data-unseen")) !== null) {
+    const frame = card.locator(".own-ask-frame");
+    const shown = card.locator(".own-ask-shown");
+    if ((await frame.count()) > 0 && (await frame.getAttribute("data-more-below")) !== null) {
+      await shown.evaluate((node) => (node as HTMLElement).focus({ preventScroll: true }));
+      await window.keyboard.press("End");
+      await expect(frame).not.toHaveAttribute("data-more-below");
+    }
+    await expect(actions).not.toHaveAttribute("data-unseen");
+  }
   const more = card.getByTestId("own-ask-covers-more");
   await more.evaluate((node) => node.scrollIntoView({ block: "nearest" }));
   const box = await more.boundingBox();

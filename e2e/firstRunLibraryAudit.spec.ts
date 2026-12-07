@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
+import { allItems, allPage, documentInAll, openAll, searchAll, showAllAs } from "./all";
 import {
   acceptPlainTextKeys,
   createDataFolder,
@@ -97,7 +98,7 @@ for (const { language, appearance, width, height } of MATRIX) {
     }
   });
 
-  test(`first-start sidebar keeps Library, labels examples without counting them, unifies Add/Link names, shows one failure status, counts search matches, and explains palette Enter vs Cmd+Enter (${tag})`, async () => {
+  test(`first-start sidebar keeps All, marks examples, unifies Add/Link names, shows one failure status, narrows by search, and explains palette Enter vs Cmd+Enter (${tag})`, async () => {
     test.setTimeout(180_000);
     const { app, window } = await launchApp(dataDir, {
       ...STAND_INS,
@@ -113,7 +114,6 @@ for (const { language, appearance, width, height } of MATRIX) {
 
       const addLabel = language === "en" ? "Add Documents…" : "添加文档…";
       const linkLabel = language === "en" ? "Link a folder…" : "关联文件夹…";
-      const exampleLabel = language === "en" ? "Example" : "示例";
 
       // 1.3: Home uses the single names.
       await expect(window.getByTestId("home-add-files")).toHaveText(addLabel);
@@ -126,32 +126,24 @@ for (const { language, appearance, width, height } of MATRIX) {
       await window.keyboard.press("Escape");
       await expect(window.getByTestId("plus-menu-items")).toBeHidden();
 
-      // 1.1: Library stays in the sidebar from the first start, with 0 own Documents.
+      // 1.1: All is in the sidebar from the first start, the examples in it marked as examples.
       const sidebar = window.getByTestId("sidebar");
-      await expect(sidebar.getByTestId("open-library")).toBeVisible();
-      await expect(sidebar.getByTestId("library-row-count")).toHaveText("0");
+      await expect(sidebar.getByTestId("sidebar-all")).toBeVisible();
+      await openAll(window);
+      await showAllAs(window, "list");
+      const examples = allPage(window).locator("[data-example]");
+      await expect(examples.first()).toBeVisible();
+      await still(window, `1-1-all-first-start-${tag}`);
 
-      await sidebar.getByTestId("open-library").click();
-      const library = window.getByTestId("library");
-      await expect(library).toBeVisible();
-      await expect(library.getByTestId("library-count")).toHaveText("0");
-      const exampleRows = library.getByTestId("library-document");
-      await expect(exampleRows).toHaveCount(2);
-      for (let i = 0; i < 2; i++) {
-        await expect(exampleRows.nth(i).getByTestId("example-chip")).toHaveText(exampleLabel);
-      }
-      await expect(library.getByTestId("library-section-count")).toHaveCount(0);
-      await still(window, `1-1-library-first-start-${tag}`);
-
-      // 1.3: Library Add Documents menu uses the same two names.
-      await library.getByTestId("library-add-documents").click();
-      await expect(window.getByTestId("library-add-files")).toContainText(addLabel);
-      await expect(window.getByTestId("library-link-folder")).toContainText(linkLabel);
-      await still(window, `1-3-library-add-menu-${tag}`);
+      // 1.3: All's + menu uses the same two names.
+      await window.getByTestId("all-add").click();
+      await expect(window.getByTestId("all-add-documents")).toContainText(addLabel);
+      await expect(window.getByTestId("all-link-folder")).toContainText(linkLabel);
+      await still(window, `1-3-all-add-menu-${tag}`);
       await window.keyboard.press("Escape");
-      await expect(window.getByTestId("library-add-documents-items")).toBeHidden();
+      await expect(window.getByTestId("all-add-documents")).toBeHidden();
 
-      // Import 8 valid PDFs + 1 damaged PDF last so the failed row appears at the top.
+      // Import 8 valid PDFs + 1 damaged PDF.
       const files: string[] = [];
       for (let i = 1; i <= 8; i++) {
         const hasMatch = i <= 2;
@@ -167,8 +159,6 @@ for (const { language, appearance, width, height } of MATRIX) {
       await writeFile(broken, "%PDF-1.4\n% truncated damaged file\n");
       files.push(broken);
       await window.getByTestId("add-documents-input").setInputFiles(files);
-      await expect(library.getByTestId("library-count")).toHaveText("9", { timeout: 30_000 });
-      await expect(library.getByTestId("library-problem")).toBeVisible({ timeout: 30_000 });
       await expect
         .poll(
           () =>
@@ -182,34 +172,27 @@ for (const { language, appearance, width, height } of MATRIX) {
         )
         .toBeGreaterThanOrEqual(11);
 
-      // 2.1: Failed row shows one status (what failed + what to do), no duplicate "Failed" label.
-      const brokenRow = library
-        .getByTestId("library-document")
-        .filter({ hasText: "North quay inspection (incomplete)" });
-      await expect(brokenRow.getByTestId("library-fix-reason")).toBeVisible();
-      await expect(brokenRow.getByTestId("library-fix-retry")).toBeVisible();
-      await expect(brokenRow.getByTestId("document-status")).toHaveCount(0);
-      await still(window, `2-1-failed-doc-library-${tag}`);
+      // 2.1: The failed file's item shows one status, what failed in its tooltip.
+      const brokenItem = documentInAll(window, "North quay inspection (incomplete)");
+      await expect(brokenItem).toHaveAttribute("data-status", "failed");
+      await expect(brokenItem.getByTestId("document-status")).toHaveCount(1);
+      await still(window, `2-1-failed-doc-all-${tag}`);
 
-      // 2.2: Search shows "2 of 9" / "9 个中的 2 个" and moves import status out of results.
-      await library.getByTestId("library-search").fill("freight vans");
-      await expect(library.getByTestId("library-document")).toHaveCount(2, { timeout: 15_000 });
-      await expect(library.getByTestId("library-count")).toHaveText(
-        language === "en" ? "2 of 9" : "9 个中的 2 个",
-      );
-      await expect(library.getByTestId("library-problem")).toHaveCount(0);
-      await still(window, `2-2-library-search-${tag}`);
-      await library.getByTestId("library-search-clear").click();
-      await expect(library.getByTestId("library-count")).toHaveText("9");
-      await expect(library.getByTestId("library-problem")).toBeVisible();
+      // 2.2: Search narrows All to the names that match, and clearing it brings every item back.
+      const before = await allItems(window).count();
+      await searchAll(window, "freight log");
+      await expect(allItems(window)).toHaveCount(2, { timeout: 15_000 });
+      await still(window, `2-2-all-search-${tag}`);
+      await window.getByTestId("all-search-clear").click();
+      await expect(allItems(window)).toHaveCount(before);
 
       // 2.3: Link folder dialog primary button is "Link folder" / "关联文件夹".
       const folder = join(sources, "October crossing papers");
       await mkdir(folder);
       await writeFile(join(folder, "Minutes.txt"), "October crossing minutes.\n");
       await interceptOpenDialog(app, folder);
-      await library.getByTestId("library-add-documents").click();
-      await window.getByTestId("library-link-folder").click();
+      await window.getByTestId("all-add").click();
+      await window.getByTestId("all-link-folder").click();
       const linkDialog = window.getByTestId("link-folder-dialog");
       await expect(linkDialog).toBeVisible();
       await expect(linkDialog.getByTestId("link-folder-confirm")).toHaveText(
