@@ -228,9 +228,7 @@ test("an edit that would remove most of what was selected, and can't be mapped o
   const footBar = window.getByTestId("changes-foot-bar");
   await expect(footBar).toBeVisible();
   const changeBar = window.getByTestId("change-bar");
-  await expect(changeBar.getByTestId("change-bar-held")).toHaveText(
-    "Takes text out of your selection",
-  );
+  await expect(changeBar.getByTestId("change-bar-held")).toHaveCount(0);
   // Each paragraph written anew reads whole, its old text one line above it, struck on a click (#1028).
   const was = editor.getByTestId("change-was-line").first();
   await expect(was).toBeVisible();
@@ -241,7 +239,7 @@ test("an edit that would remove most of what was selected, and can't be mapped o
   await motionSettled(window);
   await screenshot(window, "applied-held-en");
   await setLanguage(window, "zh-CN");
-  await expect(changeBar.getByTestId("change-bar-held")).toHaveText("会删掉选中的一部分内容");
+  await expect(changeBar.getByTestId("change-bar-held")).toHaveCount(0);
   await expect(changeBar.getByTestId("change-accept")).toContainText("接受");
   await expect(changeBar.getByTestId("change-reject")).toContainText("拒绝");
   await setLanguage(window, "en");
@@ -337,9 +335,7 @@ test("Apply on an edit held back saves a version first, as an edit that applies 
   await expect(line).toHaveCount(0);
   const footBar = window.getByTestId("changes-foot-bar");
   await expect(footBar).toBeVisible();
-  await expect(window.getByTestId("change-bar").getByTestId("change-bar-held")).toHaveText(
-    "Takes text out of your selection",
-  );
+  await expect(window.getByTestId("change-bar").getByTestId("change-bar-held")).toHaveCount(0);
   const held = await checkpointsOfNewestNote(window);
   await pointAndClick(window, footBar.getByTestId("proposals-accept-all"));
   await expect(paragraphs.first()).toHaveText("Gulls wheel, crying");

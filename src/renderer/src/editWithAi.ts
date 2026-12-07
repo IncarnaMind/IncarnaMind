@@ -25,7 +25,7 @@ import { aiUseOfAccepted, proposalRequestOf } from "../../shared/proposals";
 import { useAnswers } from "./answers";
 import { type Applying, appliedMessage, finishApplying, startApplying } from "./appliedEdits";
 import { core } from "./core";
-
+import { filterNonBusyProposalIds } from "./editor/changeCardFollowUp";
 import { offerEditorUndo } from "./editor/editorUndo";
 import { type EditSelection, quoteOf, selectionForEdit } from "./editor/editSelection";
 import {
@@ -615,31 +615,25 @@ export function resolveProposalsIn(
   outcome: "accept" | "reject",
 ): void {
   if (editor.isDestroyed || ids.length === 0) return;
-  const targeted = (proposal: PendingProposal) => ids === "all" || ids.includes(proposal.id);
-  // A Checkpoint of the Mind before an AI change goes in (#113). Not awaited: the core takes it
-  // before the change this sends next.
-  const accepting =
-    outcome === "accept" &&
-    pendingIn(editor.state).some((proposal) => !proposal.outOfDate && targeted(proposal));
-  if (accepting) {
+  const all = pendingIn(editor.state);
+  const pickedIds = filterNonBusyProposalIds(mindId, all, ids);
+  if (pickedIds.length === 0) return;
+  const targeted = (p: PendingProposal) => pickedIds === "all" || pickedIds.includes(p.id);
+  if (outcome === "accept" && all.some((p) => !p.outOfDate && targeted(p))) {
     core.saveCheckpoint(mindId, "accept").catch(useAppStore.getState().reportError);
   }
-  const picked = pendingIn(editor.state).filter(targeted);
-  // Read before the decision: once it is made the change's words have gone from the text.
+  const picked = all.filter(targeted);
   const before = editor.state.doc;
   const resolved = resolveInEditor(
     editor,
-    ids === "all" ? ids : new Set(ids),
+    pickedIds === "all" ? pickedIds : new Set(pickedIds),
     outcome,
     undefined,
     (doc, done) => keepDecisions(doc, before, done, outcome),
   );
   if (resolved.length === 0) {
-    // Only changes out of date were picked: they can't be accepted, and the User hears why. One
-    // that can't be made again (someone's, or an outside agent's) can only be rejected.
     const theirs =
-      picked.length > 0 &&
-      picked.every((each) => each.theirs || outsideAgentOf(editor, each) !== null);
+      picked.length > 0 && picked.every((p) => p.theirs || outsideAgentOf(editor, p) !== null);
     if (outcome === "accept")
       speak(mindId, t(theirs ? "proposal.cantAccept.theirs" : "proposal.cantAccept"));
     return;
@@ -647,9 +641,7 @@ export function resolveProposalsIn(
   const doc = editorDoc(editor);
   if (outcome === "accept" && doc) {
     const entries = aiUseOfAccepted(doc, mindId, resolved, new Date().toISOString());
-    if (entries.length > 0) {
-      core.recordAiUse(entries).catch(useAppStore.getState().reportError);
-    }
+    if (entries.length > 0) core.recordAiUse(entries).catch(useAppStore.getState().reportError);
   }
   const count = resolved.length;
   const said: Words = (t) =>

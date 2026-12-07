@@ -1,0 +1,159 @@
+/**
+ * Editor decorations for Change Cards (#3655):
+ * 1. Opening or hovering a Change Card marks every Proposal in that card's group in the Note
+ *    (`.proposal-current`), even when the editor selection is elsewhere.
+ * 2. Persisted applied AI changes (`MIND_SETTINGS_FIELD.appliedChange`) stay quietly marked on
+ *    their Blocks (`.applied-change-block`) across typing elsewhere and across reloads.
+ */
+import { type Editor, Extension } from "@tiptap/core";
+import { type EditorState, Plugin, PluginKey } from "@tiptap/pm/state";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import { ySyncPluginKey } from "@tiptap/y-tiptap";
+import type * as Y from "yjs";
+import { BLOCK_ID_ATTRIBUTE, MIND_SETTINGS_FIELD } from "../../../core/api";
+import { appliedChangeRecordOf } from "../../../shared/appliedChangeRecord";
+import { pendingIn } from "./proposalReview";
+
+interface CardMarksState {
+  selectedIds: ReadonlySet<string>;
+  hoveredIds: ReadonlySet<string>;
+  decorations: DecorationSet;
+}
+
+type CardMarksMeta =
+  | { selectedIds: ReadonlySet<string> }
+  | { hoveredIds: ReadonlySet<string> }
+  | { refresh: true };
+
+export const changeCardMarksKey = new PluginKey<CardMarksState>("changeCardMarks");
+
+const EMPTY_IDS: ReadonlySet<string> = new Set();
+
+function yDocOf(state: EditorState): Y.Doc | null {
+  return ySyncPluginKey.getState(state)?.binding?.doc ?? null;
+}
+
+function buildDecorations(
+  state: EditorState,
+  selectedIds: ReadonlySet<string>,
+  hoveredIds: ReadonlySet<string>,
+): DecorationSet {
+  const decorations: Decoration[] = [];
+  if (selectedIds.size > 0 || hoveredIds.size > 0) {
+    for (const proposal of pendingIn(state)) {
+      const marked = selectedIds.has(proposal.id) || hoveredIds.has(proposal.id);
+      if (!marked) continue;
+      for (const range of proposal.ranges) {
+        if (range.from >= range.to) continue;
+        decorations.push(
+          range.node
+            ? Decoration.node(range.from, range.to, { class: "proposal-current" })
+            : Decoration.inline(range.from, range.to, { class: "proposal-current" }),
+        );
+      }
+    }
+  }
+  const applied = appliedChangeRecordOf(yDocOf(state));
+  if (applied && applied.blockIds.length > 0) {
+    const wanted = new Set(applied.blockIds);
+    state.doc.forEach((node, offset) => {
+      const id: unknown = node.attrs[BLOCK_ID_ATTRIBUTE];
+      if (typeof id === "string" && wanted.has(id)) {
+        decorations.push(
+          Decoration.node(offset, offset + node.nodeSize, {
+            class: "applied-change-block",
+            "data-applied-change": applied.id,
+          }),
+        );
+      }
+    });
+  }
+  return decorations.length > 0
+    ? DecorationSet.create(state.doc, decorations)
+    : DecorationSet.empty;
+}
+
+export function changeCardMarksPlugin(): Plugin<CardMarksState> {
+  return new Plugin<CardMarksState>({
+    key: changeCardMarksKey,
+    state: {
+      init: (_config, state) => ({
+        selectedIds: EMPTY_IDS,
+        hoveredIds: EMPTY_IDS,
+        decorations: buildDecorations(state, EMPTY_IDS, EMPTY_IDS),
+      }),
+      apply(tr, value, _oldState, state): CardMarksState {
+        const meta = tr.getMeta(changeCardMarksKey) as CardMarksMeta | undefined;
+        let { selectedIds, hoveredIds } = value;
+        if (meta && "selectedIds" in meta) selectedIds = meta.selectedIds;
+        if (meta && "hoveredIds" in meta) hoveredIds = meta.hoveredIds;
+        if (tr.selectionSet && !meta) {
+          selectedIds = EMPTY_IDS;
+        }
+        if (
+          !meta &&
+          !tr.docChanged &&
+          selectedIds === value.selectedIds &&
+          hoveredIds === value.hoveredIds
+        ) {
+          return value;
+        }
+        return {
+          selectedIds,
+          hoveredIds,
+          decorations: buildDecorations(state, selectedIds, hoveredIds),
+        };
+      },
+    },
+    view(view) {
+      const doc = yDocOf(view.state);
+      if (!doc) return {};
+      const settings = doc.getMap<unknown>(MIND_SETTINGS_FIELD);
+      const onSettings = () => {
+        if (!view.isDestroyed) {
+          view.dispatch(
+            view.state.tr.setMeta(changeCardMarksKey, {
+              refresh: true,
+            } satisfies CardMarksMeta),
+          );
+        }
+      };
+      settings.observe(onSettings);
+      return {
+        destroy() {
+          settings.unobserve(onSettings);
+        },
+      };
+    },
+    props: {
+      decorations: (state) => changeCardMarksKey.getState(state)?.decorations ?? null,
+    },
+  });
+}
+
+export const ChangeCardMarks = Extension.create({
+  name: "changeCardMarks",
+
+  addProseMirrorPlugins() {
+    return [changeCardMarksPlugin()];
+  },
+});
+
+export function setSelectedCardIds(editor: Editor, ids: readonly string[]): void {
+  if (editor.isDestroyed) return;
+  const next = ids.length > 0 ? new Set(ids) : EMPTY_IDS;
+  editor.view.dispatch(
+    editor.state.tr.setMeta(changeCardMarksKey, { selectedIds: next } satisfies CardMarksMeta),
+  );
+}
+
+export function setHoveredCardIds(editor: Editor, ids: readonly string[]): void {
+  if (editor.isDestroyed) return;
+  const next = ids.length > 0 ? new Set(ids) : EMPTY_IDS;
+  editor.view.dispatch(
+    editor.state.tr.setMeta(changeCardMarksKey, { hoveredIds: next } satisfies CardMarksMeta),
+  );
+}
+
+export const selectedCardIdsIn = (state: EditorState): ReadonlySet<string> =>
+  changeCardMarksKey.getState(state)?.selectedIds ?? EMPTY_IDS;

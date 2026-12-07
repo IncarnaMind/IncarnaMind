@@ -533,7 +533,7 @@ for (const language of ["en", "zh-CN"] as const) {
         );
         expect(checkpointsWhileHeld).toBe(checkpointsBefore);
 
-        // Reopen closed Note from sidebar -> held changes use ChangeBar + foot bar, no held line or top bar!
+        // Reopen closed Note from sidebar -> held changes use Change Card + foot bar, no held line or top bar!
         await pointAndClick(
           window,
           window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
@@ -547,15 +547,7 @@ for (const language of ["en", "zh-CN"] as const) {
         const changeBar = window.getByTestId("change-bar");
         await expect(changeBar).toBeVisible();
         await expect(changeBar).toHaveAttribute("data-place", /.+/);
-        if ((await changeBar.getAttribute("data-place")) === "beside") {
-          await expect(changeBar.getByTestId("change-bar-held")).toHaveText(copy.heldNote);
-        } else {
-          await expect(changeBar.getByTestId("change-bar-held")).toHaveCount(0);
-          await expect(changeBar.getByTestId("change-accept")).toHaveAttribute(
-            "title",
-            new RegExp(copy.heldNote),
-          );
-        }
+        await expect(changeBar.getByTestId("change-bar-held")).toHaveText(copy.heldNote);
         await expect(changeBar.getByTestId("change-accept")).toContainText(copy.acceptLabel);
         await expect(changeBar.getByTestId("change-reject")).toContainText(copy.rejectLabel);
 

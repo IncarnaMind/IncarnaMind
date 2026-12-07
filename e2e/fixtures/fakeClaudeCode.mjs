@@ -350,7 +350,9 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
   }
   for (let next = message; next; next = pending.shift()) {
     turns += 1;
-    if (mode === "queue-turn" && turns > 1) await gate(2 * turns - 2);
+    if ((mode === "queue-turn" || mode === "revise-queued") && turns > 1) {
+      await gate(2 * turns - 2);
+    }
     take(next);
     await run(next);
   }
@@ -512,6 +514,34 @@ async function run(message) {
     await gate(2 * turns - 1);
     await agent.close();
     end(answerTo(askedIn(prompt)));
+    return;
+  }
+  if (inNote && (mode === "revise-queued" || mode === "revise")) {
+    const isFollowUp =
+      prompt.includes("Change this proposed edit") || prompt.includes("请修改这处待审阅修订");
+    if (mode === "revise-queued" && !isFollowUp) {
+      sayText(chinese ? "正在查看笔记。" : "Looking over the note.");
+      await gate(1);
+      await agent.close();
+      end(chinese ? "已看完笔记。" : "Checked the note.");
+      return;
+    }
+    sayText(chinese ? "正在按要求修改。" : "Revising the proposed change.");
+    await gate(mode === "revise-queued" ? 3 : 1);
+    const read = await use("read_mind", { mindId, named: true });
+    const replacement = readOr(
+      `${modeFile}.revised`,
+      chinese
+        ? "涨潮与落潮每日各出现两次，港口每天上午发布潮汐时刻。"
+        : "Tides rise and fall twice daily, and harbour staff post times each morning.",
+    );
+    await use("propose_changes", {
+      mindId,
+      version: read.version,
+      changes: [{ paragraph: "¶1", text: replacement }],
+    });
+    await agent.close();
+    end(chinese ? "已更新这处修订。" : "Updated that proposed change.");
     return;
   }
   // Search gives Passages, not Citations: each Passage is cited by a quote copied from its text,

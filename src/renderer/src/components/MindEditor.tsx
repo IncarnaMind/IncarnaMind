@@ -1563,7 +1563,7 @@ function MindEditorView({
         >
           {wordLook && <style>{wordLook.css}</style>}
           {wordLook && <WordTableFades frame={frame} />}
-          {!readOnly && <ProposalBars editor={editor} mindId={mindId} />}
+          {!readOnly && <ProposalBars editor={editor} mindId={mindId} doc={doc} />}
           {typedNone && (
             <p data-testid="my-notes-empty" className="my-notes-empty">
               {t("meetings.mine.empty")}
@@ -1574,7 +1574,7 @@ function MindEditorView({
               <EditorContent editor={editor} />
             </OpinionMenu>
           </BlockHandle>
-          {!readOnly && <ProposalControls editor={editor} mindId={mindId} />}
+          {!readOnly && <ProposalControls editor={editor} mindId={mindId} doc={doc} />}
           {meeting?.kind === "meeting" && (
             <MeetingFillAt editor={editor} doc={doc} meeting={meeting} lineShown={!myNotes} />
           )}

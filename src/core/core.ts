@@ -6,6 +6,7 @@ import { deflateRawSync } from "node:zlib";
 import * as Y from "yjs";
 import { cleanApiKey } from "../shared/apiKey";
 import { readAppLink } from "../shared/appLinks";
+import { APPLIED_CHANGE_KEY } from "../shared/appliedChangeRecord";
 import { meetingTimeAt } from "../shared/blockTimes";
 import { canvasHostOf } from "../shared/canvases";
 import { isCitationStyleId, withRecentStyle } from "../shared/citationStyles";
@@ -8793,7 +8794,9 @@ export function createCore(adapters: CoreAdapters): Core {
       // otherwise race the source's in the merge, and one of the two would win by client id.
       content.editSettings(copy.id, (mindSettings) => {
         for (const key of [...mindSettings.keys()]) mindSettings.delete(key);
-        for (const [key, value] of settingsOfSource) mindSettings.set(key, value);
+        for (const [key, value] of settingsOfSource) {
+          if (key !== APPLIED_CHANGE_KEY) mindSettings.set(key, value);
+        }
       });
       wordImports.copyPackage(source.id, copy.id);
       minds.setDuplicatedFrom(copy.id, source.id);

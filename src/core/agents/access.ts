@@ -67,7 +67,6 @@ import {
   type ChangeKind,
   changeKinds,
   countChanged,
-  decideProposals,
   decisionsOn,
   NODE_CHARACTER,
   outOfDateProposals,
@@ -331,6 +330,7 @@ import {
   safeSlice,
   sizesAdded,
 } from "./resultBound";
+import * as revise from "./reviseProposal";
 import { createSearchResultBuilder, prioritizePartials, searchPageMore } from "./searchNotes";
 import {
   addCoveredRange,
@@ -9478,13 +9478,15 @@ export function createAgentAccess(
    * How a Note is named for an agent: its title as ¶0, and in a Note the agent wrote, what the
    * User wrote there marked as theirs (#3371).
    */
-  const namingOf = (own: boolean): NamedOptions => ({
-    title: true,
-    ownPending,
-    ...(own && {
-      users: { wrote: t("agents.mind.usersWrote"), changed: t("agents.mind.usersChanged") },
-    }),
-  });
+  const namingOf = (
+    own: boolean,
+    mindId?: string,
+    rev?: Parameters<typeof revise.withReviseTarget>[1],
+  ): NamedOptions =>
+    revise.namedOptionsFor(own, ownPending, grant, mindId, rev, {
+      wrote: t("agents.mind.usersWrote"),
+      changed: t("agents.mind.usersChanged"),
+    });
 
   const versionKey = (pairing: AdmittedPairing, mindId: string) => `${pairing.id}\u0000${mindId}`;
 
@@ -12973,7 +12975,7 @@ export function createAgentAccess(
                 count: unchecked,
               });
         if (input?.named === true) {
-          const naming = namingOf(own);
+          const naming = namingOf(own, mind.id);
           const { note, settled } = deps.mindBlocks(mind.id, (blocks) => ({
             note: namedNote(blocks, namedWords(pairing, inScope, cited, live), naming),
             settled: settledOf(blocks, pairing.id, reachesIn(inScope, live)),
@@ -13201,6 +13203,7 @@ export function createAgentAccess(
           grant?.kind === "conversation" && grant.front.mindId === mind.id
             ? { ...grant.front }
             : null;
+        const reviseTarget = madeFor?.reviseProposal ?? null;
         const rawTexts = asked.flatMap((change) => (change.kind === "remove" ? [] : [change.text]));
         const visuals = await visualsFor(rawTexts);
         const inlineFiles = await resolveInlineFileCitations(rawTexts);
@@ -13223,8 +13226,8 @@ export function createAgentAccess(
         // A copy of a Note the agent wrote is the User's: its `own` check stays scoped to its own.
         let own = wrote(pairing, mind.id);
         // Outside-app changes apply at once to any Note (AI-written or User-written, #3839);
-        // a Note's input writing into another User Note keeps waiting for review.
-        const immediate = own || grant === undefined;
+        // a Note's input writing into another User Note or revising a waiting change keeps waiting for review.
+        const immediate = !reviseTarget && (own || grant === undefined);
         // Prepare the open editor only after picture and file-citation waits finish so window
         // tokens are never held across slow file indexing (#3753, #3839).
         const prepared =
@@ -13263,7 +13266,7 @@ export function createAgentAccess(
             grant.front.fixAsk === true &&
             grant.front.mindId === mind.id) ||
           (!grant && deps.fixAskMindOf?.(pairing.id) === mind.id);
-        const naming = namingOf(own);
+        const naming = namingOf(own, mind.id, reviseTarget);
         const key = versionKey(pairing, mind.id);
         const request = deps.newId();
         const mine = (ref: { request: string }) => ref.request === request;
@@ -13620,11 +13623,12 @@ export function createAgentAccess(
             placedAtEndFromRead,
             placedAfterAccepted,
           } = assertVersionAndPlace(blocks);
-          askedHere = mode === "standard" && askedChangeApplies(front, placed, note);
+          askedHere =
+            mode === "standard" && reviseTarget === null && askedChangeApplies(front, placed, note);
           // A change that waits for the User never takes back this run's own, which applies: rejected,
           // it would leave neither.
           const overOwn =
-            mode !== "standard" || askedHere
+            mode !== "standard" || askedHere || reviseTarget !== null
               ? []
               : placed.flatMap((change) =>
                   change.kind === "add" || note.paragraphs[change.at]?.yours === undefined
@@ -13647,33 +13651,34 @@ export function createAgentAccess(
           const before = countedBy(blocks, requestOwn);
           const proposed = proposeNamed(blocks, note, placed, {
             request,
-            made: {
-              source: "outside-agent",
-              agent: pairing.name,
-              pairingId: pairing.id,
-              createdAt: deps.now(),
-              ...(((askedHere && front) || (own && madeFor !== null)) && {
-                requested: "edit" as const,
-                instruction: (front ?? madeFor)?.words,
-              }),
-              ...(mode === "held" && { held: true as const }),
-              ...(mode === "editor-stage" && { staging: true as const }),
-              ...(fromFixAsk && { fixAsk: true as const }),
-            },
+            made: revise.outsideAgentMade(
+              pairing,
+              deps.now(),
+              !reviseTarget && ((askedHere && front) || (own && madeFor !== null))
+                ? (front ?? madeFor)?.words
+                : undefined,
+              mode,
+              fromFixAsk,
+            ),
             cited: (token) => tokens.get(token)?.cited ?? null,
             notFound: t("agents.answer.notFound"),
             visuals,
             newId: deps.newId,
             ...(mode === "core-accept" && { checkpoint: () => deps.checkpoint(mind.id) }),
             ...(mode === "editor-stage" && { allowEmptyTab: true }),
-            ...(askedHere && { own: requestOwn }),
+            ...((askedHere || reviseTarget !== null) && {
+              own: revise.withReviseTarget(requestOwn, reviseTarget),
+            }),
           });
           const kinds = changeKinds(blocks, mine);
           const summary: ProposalSummary | null =
             mode === "core-accept" || mode === "editor-stage"
               ? summarizeProposalChanges(blocks, mine)
               : null;
-          const resolved = mode === "core-accept" ? decideProposals(blocks, mine, "accept") : [];
+          const resolved =
+            mode === "core-accept"
+              ? revise.acceptCoreProposals(blocks, mine, request, pairing.name, deps.now(), summary)
+              : [];
           const aiUse =
             mode === "core-accept" && blocks.doc && resolved.length > 0
               ? aiUseOfAccepted(blocks.doc, mind.id, resolved, deps.now())

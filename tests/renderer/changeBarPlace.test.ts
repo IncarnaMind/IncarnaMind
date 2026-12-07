@@ -6,6 +6,7 @@ import {
   footBarPlace,
   GAP_PX,
   MARGIN_GAP_PX,
+  narrowCardPlace,
   UNDER_GAP_PX,
 } from "../../src/renderer/src/editor/changeBarPlace";
 
@@ -103,5 +104,90 @@ describe("Where the waiting-changes foot bar goes", () => {
     expect(place.x + Math.min(wideBar.width, place.maxWidth)).toBeLessThanOrEqual(
       narrow.right - GAP_PX,
     );
+  });
+});
+
+describe("Where a narrow-window floating Change Card goes (#3655)", () => {
+  const narrowCard = { width: 280, height: 110 };
+
+  test("sits beside the right edge of the text column when there is room clear of check marks", () => {
+    const narrowPage: ChangeBarBox = { left: 40, top: 60, right: 880, bottom: 800 };
+    const change: ChangeBarBox = { left: 80, top: 160, right: 560, bottom: 200 };
+    const place = narrowCardPlace({
+      change,
+      paragraph: change,
+      changedBoxes: [change],
+      checkBoxes: [{ left: 570, top: 160, right: 590, bottom: 180 }],
+      textColumn: { left: 80, right: 560 },
+      page: narrowPage,
+      card: narrowCard,
+      bottomLimit: 720,
+    });
+    expect(place.kind).toBe("beside");
+    expect(place.x).toBeGreaterThanOrEqual(590 + GAP_PX);
+    expect(overlap(cardBox(place, narrowCard), change)).toBe(false);
+  });
+
+  test("sits directly under its paragraph when no room beside and clear of other changes", () => {
+    const narrowPage: ChangeBarBox = { left: 48, top: 60, right: 540, bottom: 800 };
+    const change: ChangeBarBox = { left: 80, top: 150, right: 480, bottom: 200 };
+    const place = narrowCardPlace({
+      change,
+      paragraph: change,
+      changedBoxes: [change],
+      checkBoxes: [],
+      textColumn: { left: 80, right: 480 },
+      page: narrowPage,
+      card: narrowCard,
+      bottomLimit: 700,
+    });
+    expect(place.kind).toBe("under");
+    expect(place.y).toBe(change.bottom + UNDER_GAP_PX);
+    expect(overlap(cardBox(place, narrowCard), change)).toBe(false);
+  });
+
+  test("avoids covering the next changes' lines by docking clear at the foot when room exists", () => {
+    const narrowPage: ChangeBarBox = { left: 48, top: 80, right: 540, bottom: 820 };
+    const p1: ChangeBarBox = { left: 80, top: 150, right: 480, bottom: 205 };
+    const p2: ChangeBarBox = { left: 80, top: 220, right: 480, bottom: 285 };
+    const p3: ChangeBarBox = { left: 80, top: 300, right: 480, bottom: 365 };
+    const p4: ChangeBarBox = { left: 80, top: 380, right: 480, bottom: 445 };
+    const changed = [p1, p2, p3, p4];
+    const place = narrowCardPlace({
+      change: p1,
+      paragraph: p1,
+      changedBoxes: changed,
+      checkBoxes: [],
+      textColumn: { left: 80, right: 480 },
+      page: narrowPage,
+      card: narrowCard,
+      bottomLimit: 690,
+    });
+    const rect = cardBox(place, narrowCard);
+    for (const each of changed) {
+      expect(overlap(rect, each)).toBe(false);
+    }
+    expect(rect.bottom).toBeLessThanOrEqual(690 - GAP_PX);
+  });
+
+  test("when changed text fills the whole viewport, stays clear of the active change and stays inside bounds", () => {
+    const narrowPage: ChangeBarBox = { left: 48, top: 80, right: 540, bottom: 520 };
+    const p1: ChangeBarBox = { left: 80, top: 100, right: 480, bottom: 180 };
+    const p2: ChangeBarBox = { left: 80, top: 190, right: 480, bottom: 290 };
+    const p3: ChangeBarBox = { left: 80, top: 300, right: 480, bottom: 420 };
+    const place = narrowCardPlace({
+      change: p1,
+      paragraph: p1,
+      changedBoxes: [p1, p2, p3],
+      checkBoxes: [],
+      textColumn: { left: 80, right: 480 },
+      page: narrowPage,
+      card: narrowCard,
+      bottomLimit: 450,
+    });
+    const rect = cardBox(place, narrowCard);
+    expect(overlap(rect, p1)).toBe(false);
+    expect(rect.top).toBeGreaterThanOrEqual(narrowPage.top + GAP_PX);
+    expect(rect.bottom).toBeLessThanOrEqual(450 - GAP_PX);
   });
 });
