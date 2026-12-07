@@ -109,6 +109,7 @@ export const messages = {
   "noteAsk.mode.acceptEdits": "自行修改文件",
   "noteAsk.mode.auto": "自主执行",
   "noteAsk.mode.auto.about": "不问你直接做；安全检查会拦下看起来有风险的操作。",
+  "noteAsk.mode.auto.about.direct": "不问你直接做。",
   "noteAsk.mode.bypassPermissions": "全部放行",
   "noteAsk.mode.default": "先询问",
   "noteAsk.mode.default.about": "笔记和资料库之外的事，都先问你。",

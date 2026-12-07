@@ -3794,8 +3794,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           } else if (step.mode !== startedIn && chosenModes.get(conversation.id) === startedIn) {
             // Started in another mode than the one asked, the choice didn't hold.
             chosenModes.delete(conversation.id);
-            refusedModes.set(conversation.id, "other");
+            if (step.mode === "never") {
+              ownModes.set(conversation.id, step.mode);
+              lastOwnMode.set(pairing.id, step.mode);
+            } else {
+              refusedModes.set(conversation.id, "other");
+            }
           }
+        } else if (step.mode === "never" && chosenModes.get(conversation.id) === "default") {
+          chosenModes.delete(conversation.id);
+          ownModes.set(conversation.id, step.mode);
+          lastOwnMode.set(pairing.id, step.mode);
         }
         modeAnswers.get(conversation.id)?.();
         if (mode !== step.mode) {
@@ -5860,6 +5869,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       conversationId?: string | null,
     ): Promise<{
       pairingId: string | null;
+      client?: AgentClientId | null;
       models: readonly OwnAiModel[];
       chosenModel: string | null;
       ran: string | null;
@@ -5934,6 +5944,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         const pending = picks ? pendingModes.get(pairing.id) : undefined;
         return {
           pairingId: pairing.id,
+          ...(client !== "claude-code" && { client }),
           models,
           chosenModel,
           ran: null,
@@ -5953,6 +5964,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         lastOwnMode.get(pairing.id);
       return {
         pairingId: pairing.id,
+        ...(client !== "claude-code" && { client }),
         models,
         chosenModel,
         ran: (targetId && ranOn.get(targetId)) ?? null,

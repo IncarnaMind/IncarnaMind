@@ -89,7 +89,7 @@ export const hasFileEditFields = (
   typeof input.patch === "string" ||
   Array.isArray(input.edits);
 
-function fileWriteAction(
+export function fileWriteAction(
   path: string,
   content: string,
   places: Places,
@@ -232,4 +232,28 @@ export function fileToolAction(
       }),
     ),
   ]);
+}
+
+/** Attaches file-diff details to a command action when a tool call carries both. */
+export function withCommandDiff(action: NoteAction, fileAction: NoteAction | null): NoteAction {
+  if (!fileAction) return action;
+  const rawChange =
+    fileAction.change ??
+    (fileAction.content !== undefined
+      ? fileAction.content.replace(/\n$/, "").replace(/^/gm, "+ ")
+      : "");
+  const change =
+    rawChange === ""
+      ? fileAction.value
+      : rawChange.startsWith(fileAction.value)
+        ? rawChange
+        : `${fileAction.value}\n${rawChange}`;
+  return {
+    ...action,
+    size: fileAction.size ?? { kind: "changes", count: 0 },
+    change,
+    ...(fileAction.inFolder !== undefined && { inFolder: fileAction.inFolder }),
+    ...(!action.steers && fileAction.steers && { steers: fileAction.steers }),
+    ...(fileAction.unsure && { unsure: true }),
+  };
 }

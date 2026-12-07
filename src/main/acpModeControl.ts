@@ -33,6 +33,48 @@ function acpModeWriteRequest(
   return null;
 }
 
+function sendModeWrite(options: {
+  rpc: AcpModeRpcWriter;
+  sessionId: string;
+  selector: AcpModeSelector;
+  target: string;
+  signal: AbortSignal;
+  extractMode(result: Record<string, unknown>): string;
+}): Promise<"confirmed" | "rejected" | "unanswered"> {
+  const { rpc, sessionId, selector, target, signal } = options;
+  const req = acpModeWriteRequest(sessionId, selector, target);
+  if (!req) return Promise.resolve("rejected");
+  return new Promise<"confirmed" | "rejected" | "unanswered">((resolve) => {
+    let done = false;
+    const finish = (outcome: "confirmed" | "rejected" | "unanswered") => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+      resolve(outcome);
+    };
+    const onAbort = () => finish("unanswered");
+    const timer = setTimeout(() => finish("unanswered"), MODE_WRITE_TIMEOUT_MS);
+    timer.unref?.();
+    signal.addEventListener("abort", onAbort, { once: true });
+    rpc.request(req.method, req.params, (reply) => {
+      if (done) return undefined;
+      if (reply.error !== undefined) {
+        finish("rejected");
+        return undefined;
+      }
+      const result = object(reply.result);
+      const explicit = options.extractMode(result);
+      const confirmed =
+        explicit !== ""
+          ? explicit === target
+          : req.method === "session/set_mode" && !Array.isArray(result.configOptions);
+      finish(confirmed ? "confirmed" : "unanswered");
+      return undefined;
+    });
+  });
+}
+
 function writeModeOnce(options: {
   rpc: AcpModeRpcWriter;
   sessionId: string;
@@ -40,27 +82,45 @@ function writeModeOnce(options: {
   config: AcpPermissionModeConfig | undefined;
   state: AcpPermissionState;
   mode: string;
+  ownMode: string;
   pickVersion: number;
   signal: AbortSignal;
   extractMode(result: Record<string, unknown>): string;
   waitInspection?(signal: AbortSignal): Promise<void>;
   onModeChanged?(nextMode: string): void;
-  onModeConfirmed?(canonicalMode: "default" | "auto"): void;
+  onModeConfirmed?(confirmedMode: string): void;
   onModeRefused?(mode: string, reason: string): void;
 }): Promise<void> {
-  const { rpc, sessionId, selector, config, state, mode, pickVersion, signal } = options;
+  const { rpc, sessionId, selector, config, state, mode, ownMode, pickVersion, signal } = options;
   if (signal.aborted) return Promise.resolve();
   const normalized = normalizeAcpConversationMode(mode);
-  const canonical = normalized === "acts" ? "auto" : "default";
-  const target = config?.values?.[normalized];
+  const restoringOwn = mode !== "default" && mode !== "auto" && ownMode !== "" && mode === ownMode;
+  const reported = restoringOwn ? ownMode : normalized === "acts" ? "auto" : "default";
+  const target = restoringOwn ? ownMode : config?.values?.[normalized];
+
+  const finishConfirm = () => {
+    const outcome = state.confirmPick(mode, pickVersion);
+    if (outcome === "superseded") return;
+    if (outcome === "latched" || (normalized === "acts" && !state.isFullAccessConfirmed())) {
+      options.onModeRefused?.("auto", "other");
+      return;
+    }
+    options.onModeConfirmed?.(reported);
+  };
+
+  if (normalized === "acts" && state.isUnanswered()) {
+    state.rejectPick(pickVersion);
+    options.onModeRefused?.("auto", "other");
+    return Promise.resolve();
+  }
+
   if (target === undefined) {
     if (normalized === "acts") {
       if (config?.inspectsActsMode) {
         return Promise.resolve(options.waitInspection?.(signal)).then(() => {
           if (signal.aborted) return;
           if (state.isLiveActsConfirmed()) {
-            state.confirmPick(mode, pickVersion);
-            options.onModeConfirmed?.("auto");
+            finishConfirm();
           } else {
             state.rejectPick(pickVersion);
             options.onModeRefused?.("auto", "auto_mode_settings");
@@ -71,73 +131,43 @@ function writeModeOnce(options: {
       options.onModeRefused?.("auto", "other");
       return Promise.resolve();
     }
-    state.confirmPick(mode, pickVersion);
-    options.onModeConfirmed?.("default");
+    finishConfirm();
     return Promise.resolve();
   }
   if (state.liveMode() === target) {
-    state.confirmPick(mode, pickVersion);
-    options.onModeConfirmed?.(canonical);
+    finishConfirm();
     return Promise.resolve();
   }
-  const req = acpModeWriteRequest(sessionId, selector, target);
-  if (!req) {
+  if (!acpModeWriteRequest(sessionId, selector, target)) {
     if (normalized === "acts") {
       state.rejectPick(pickVersion);
       options.onModeRefused?.("auto", "other");
     } else {
-      state.confirmPick(mode, pickVersion);
-      options.onModeConfirmed?.("default");
+      finishConfirm();
     }
     return Promise.resolve();
   }
-  return new Promise<void>((resolve) => {
-    let done = false;
-    const finish = () => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    };
-    const onAbort = () => {
-      state.markUnanswered();
-      finish();
-    };
-    const timer = setTimeout(() => {
-      state.markUnanswered();
-      options.onModeRefused?.(mode, "other");
-      finish();
-    }, MODE_WRITE_TIMEOUT_MS);
-    timer.unref?.();
-    signal.addEventListener("abort", onAbort, { once: true });
-    rpc.request(req.method, req.params, (reply) => {
-      if (done) return undefined;
-      if (reply.error !== undefined) {
-        state.rejectPick(pickVersion);
-        options.onModeRefused?.(mode, "other");
-        finish();
-        return undefined;
-      }
-      const result = object(reply.result);
-      const explicit = options.extractMode(result);
-      const confirmed =
-        explicit !== ""
-          ? explicit === target
-          : req.method === "session/set_mode" && !Array.isArray(result.configOptions);
-      if (!confirmed) {
-        state.markUnanswered();
-        options.onModeRefused?.(mode, "other");
-        finish();
-        return undefined;
-      }
+  return sendModeWrite({
+    rpc,
+    sessionId,
+    selector,
+    target,
+    signal,
+    extractMode: options.extractMode,
+  }).then((result) => {
+    if (result === "confirmed") {
       state.observeLiveMode(target);
       options.onModeChanged?.(target);
-      state.confirmPick(mode, pickVersion);
-      options.onModeConfirmed?.(canonical);
-      finish();
-      return undefined;
-    });
+      finishConfirm();
+      return;
+    }
+    if (result === "rejected") {
+      state.rejectPick(pickVersion);
+      options.onModeRefused?.(mode, "other");
+      return;
+    }
+    state.markUnanswered();
+    if (!signal.aborted) options.onModeRefused?.(mode, "other");
   });
 }
 
@@ -146,12 +176,13 @@ export function createAcpModeController(options: {
   getRpc(): AcpModeRpcWriter | null;
   getSessionId(): string | null;
   getSelector(): AcpModeSelector;
+  getOwnMode?(): string;
   config: AcpPermissionModeConfig | undefined;
   state: AcpPermissionState;
   extractMode(result: Record<string, unknown>): string;
   waitInspection?(signal: AbortSignal): Promise<void>;
   onModeChanged?(sessionId: string, nextMode: string, signal: AbortSignal): void;
-  onModeConfirmed?(canonicalMode: "default" | "auto"): void;
+  onModeConfirmed?(confirmedMode: string): void;
   onModeRefused?(mode: string, reason: string): void;
 }): AcpModeController {
   let writeChain: Promise<void> = Promise.resolve();
@@ -169,6 +200,7 @@ export function createAcpModeController(options: {
         config: options.config,
         state: options.state,
         mode,
+        ownMode: options.getOwnMode?.() ?? "",
         pickVersion,
         signal,
         extractMode: options.extractMode,
@@ -182,8 +214,36 @@ export function createAcpModeController(options: {
     return task;
   };
 
+  const restoreOwnMode = (ownMode: string, signal: AbortSignal): Promise<boolean> => {
+    const task = writeChain.then(async (): Promise<boolean> => {
+      if (signal.aborted || ownMode === "") return false;
+      if (options.state.liveMode() === ownMode) return true;
+      const rpc = options.getRpc();
+      const sessionId = options.getSessionId();
+      if (!rpc || sessionId === null) return false;
+      const result = await sendModeWrite({
+        rpc,
+        sessionId,
+        selector: options.getSelector(),
+        target: ownMode,
+        signal,
+        extractMode: options.extractMode,
+      });
+      if (result !== "confirmed") return false;
+      options.state.observeLiveMode(ownMode);
+      options.onModeChanged?.(sessionId, ownMode, signal);
+      return true;
+    });
+    writeChain = task.then(
+      () => undefined,
+      () => undefined,
+    );
+    return task;
+  };
+
   return {
     apply,
+    restoreOwnMode,
     startHearing(modes, signal) {
       if (stopHearing !== null || !modes) return;
       stopHearing = modes.hear((nextMode) => {

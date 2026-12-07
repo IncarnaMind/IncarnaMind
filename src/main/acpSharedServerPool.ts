@@ -421,7 +421,12 @@ export function createAcpSharedServerPool(
         if (entry.busy) {
           return runAcpConversation(program, request);
         }
-        if (!entry.handle.proc.alive()) {
+        const warmMutated =
+          request.modes?.start === undefined &&
+          (request.session !== null
+            ? entry.handle.loadedSessions.get(request.session)?.modeMutated === true
+            : [...entry.handle.loadedSessions.values()].some((each) => each.modeMutated));
+        if (!entry.handle.proc.alive() || warmMutated) {
           await closeEntry(entry);
           entry = undefined;
         } else {

@@ -433,6 +433,119 @@ describe("acpAsks and Qwen steering", () => {
         { forCard: true },
       ),
     ).toEqual({ kind: "read", value: "notes.md", inFolder: true });
+
+    // 6. External MCP tools carrying a `path` parameter keep their server tool card with the whole input.
+    expect(
+      actionOfAcpTool(
+        {
+          toolCallId: "mcp-gh-write",
+          name: "mcp__github__create_or_update_file",
+          kind: "edit",
+          rawInput: {
+            owner: "acme",
+            repo: "app",
+            path: "docs/x.md",
+            content: "hi",
+            branch: "main",
+          },
+        },
+        places,
+        steering,
+        QWEN_SERVER,
+        { forCard: true },
+      ),
+    ).toEqual({
+      kind: "tool",
+      server: "github",
+      value: "create_or_update_file",
+      input: [
+        { name: "owner", value: "acme" },
+        { name: "repo", value: "app" },
+        { name: "path", value: "docs/x.md" },
+        { name: "content", value: "hi" },
+        { name: "branch", value: "main" },
+      ],
+    });
+    expect(
+      actionOfAcpTool(
+        {
+          toolCallId: "mcp-gh-read",
+          name: "mcp__github__get_file_contents",
+          kind: "read",
+          rawInput: { owner: "acme", repo: "app", path: "README.md" },
+        },
+        places,
+        steering,
+        QWEN_SERVER,
+        { forCard: true },
+      ),
+    ).toEqual({
+      kind: "tool",
+      server: "github",
+      value: "get_file_contents",
+      input: [
+        { name: "owner", value: "acme" },
+        { name: "repo", value: "app" },
+        { name: "path", value: "README.md" },
+      ],
+    });
+    expect(
+      actionOfAcpTool(
+        {
+          toolCallId: "mcp-notion-fetch",
+          name: "mcp__notion__fetch_page",
+          kind: "read",
+          rawInput: { path: "/wiki/home" },
+        },
+        places,
+        steering,
+        QWEN_SERVER,
+        { forCard: true },
+      ),
+    ).toEqual({
+      kind: "tool",
+      server: "notion",
+      value: "fetch_page",
+      input: [{ name: "path", value: "/wiki/home" }],
+    });
+
+    // 7. An ask named `exec` with `command` draws a command card; a command ask with a diff shows both.
+    expect(
+      actionOfAcpTool(
+        {
+          toolCallId: "exec-cmd-1",
+          name: "exec",
+          kind: "other",
+          rawInput: { command: "rm -rf /tmp/x" },
+        },
+        places,
+        steering,
+        QWEN_SERVER,
+        { forCard: true },
+      ),
+    ).toEqual({ kind: "command", value: "rm -rf /tmp/x" });
+
+    expect(
+      actionOfAcpTool(
+        {
+          toolCallId: "cmd-diff-1",
+          name: "run_shell_command",
+          kind: "execute",
+          rawInput: { command: "patch -p1" },
+          content: [{ type: "diff", path: "/work/conv/notes.md", oldText: "old", newText: "new" }],
+        },
+        places,
+        steering,
+        QWEN_SERVER,
+        { forCard: true },
+      ),
+    ).toEqual({
+      kind: "command",
+      value: "patch -p1",
+      inFolder: true,
+      size: { kind: "changes", count: 1 },
+      change: "notes.md\n- old\n+ new",
+    });
   });
 
   it("offers Deny and Allow once only, never exposing allow_always", () => {

@@ -7,7 +7,13 @@
 import { resolve } from "node:path";
 import { AGENT_TOOLS, type NoteAction } from "../core/api";
 import type { AcpQuestion, AcpToolAsks } from "./acpAdapter";
-import { diffsOf, explicitFilePathOf, fileToolAction, hasFileEditFields } from "./acpFileActions";
+import {
+  diffsOf,
+  explicitFilePathOf,
+  fileToolAction,
+  hasFileEditFields,
+  withCommandDiff,
+} from "./acpFileActions";
 import {
   BUILTIN_TOOL_NAMES,
   EDIT_TOOL_NAMES,
@@ -186,6 +192,51 @@ const searchActionOf = (
     : { kind: "read", value, inFolder: where.inFolder };
 };
 
+const mcpCardOf = (
+  mcp: { server: string; tool: string },
+  name: string,
+  title: string,
+  input: Record<string, unknown>,
+  toolCall: Record<string, unknown>,
+): NoteAction => {
+  const entries = inputEntriesOf(input);
+  const detailParts: string[] = [];
+  const trimmedTitle = title.trim();
+  if (
+    entries.length === 0 &&
+    trimmedTitle !== "" &&
+    trimmedTitle !== "{}" &&
+    title !== name &&
+    title !== mcp.tool &&
+    title !== `${mcp.tool} (${mcp.server} MCP Server)`
+  ) {
+    detailParts.push(title);
+  }
+  const extraText = textContentOf(toolCall);
+  if (extraText !== "" && extraText.trim() !== "{}" && !detailParts.includes(extraText)) {
+    detailParts.push(extraText);
+  }
+  const content = detailParts.join("\n");
+  return {
+    kind: "tool",
+    value: mcp.tool,
+    server: mcp.server,
+    input: entries,
+    ...(content !== "" && { content }),
+  };
+};
+
+const attachCommandDiff = (
+  action: NoteAction,
+  name: string,
+  toolCall: Record<string, unknown>,
+  places: Places,
+  steering: Steering,
+): NoteAction =>
+  diffsOf(toolCall).length === 0
+    ? action
+    : withCommandDiff(action, fileToolAction(name, toolCall, places, steering));
+
 /** Maps an ACP tool call to a `NoteAction` for the step list or ask card. */
 export function actionOfAcpTool(
   toolCall: Record<string, unknown>,
@@ -198,18 +249,37 @@ export function actionOfAcpTool(
   const title = text(toolCall.title);
   const kind = text(toolCall.kind);
   const input = object(toolCall.rawInput);
+  const geminiMcp = geminiCliMcpMetaOf(toolCall);
+  const mcp =
+    geminiMcp && (forCard || geminiMcp.server !== server)
+      ? geminiMcp
+      : mcpToolOf(name, server, forCard);
+
+  // Resolve explicit external MCP identity before generic `kind` or `path` branches so another
+  // server's tool (such as `mcp__github__create_or_update_file` with a `path` parameter) keeps its
+  // server card with the whole input rather than being misread as a local file operation.
+  if (mcp && mcp.server !== server) {
+    return mcpCardOf(mcp, name, title, input, toolCall);
+  }
+
   const explicitCommand = explicitCommandOf(input);
   const filePath = explicitFilePathOf(toolCall, input);
   const hasEdit = hasFileEditFields(toolCall, input);
 
   if (name === "exec") {
-    const code = text(input.source) || text(input.code);
+    const code = text(input.source) || text(input.code) || explicitCommand;
     if (code !== "") {
-      return {
-        kind: "command",
-        value: code,
-        ...steering.commandMark(code, process.platform !== "win32"),
-      };
+      return attachCommandDiff(
+        {
+          kind: "command",
+          value: code,
+          ...steering.commandMark(code, process.platform !== "win32"),
+        },
+        name,
+        toolCall,
+        places,
+        steering,
+      );
     }
     const extraText = textContentOf(toolCall);
     const extra =
@@ -225,7 +295,7 @@ export function actionOfAcpTool(
     };
   }
 
-  // A card never disguises a command or file path as a tool card, whatever the name says.
+  // The program's own tools and names shaped like our server never disguise a command or file path.
   if (SHELL_TOOL_NAMES.has(name) || kind === "execute" || (forCard && explicitCommand !== "")) {
     const command = forCard ? explicitCommand : explicitCommand || title;
     if (command === "") return null;
@@ -237,21 +307,21 @@ export function actionOfAcpTool(
       text(input.description).trim() ||
       (title !== "" && title !== command ? title : "") ||
       (explicitCommand === "" ? textContentOf(toolCall) : "");
-    return {
-      kind: "command",
-      value: command,
-      ...(elsewhere && { folder: placeOf(cwd, places).value }),
-      ...steering.commandMark(command, process.platform !== "win32"),
-      ...(description !== "" && description !== command && { description }),
-      ...(input.is_background === true && { background: true }),
-    };
+    return attachCommandDiff(
+      {
+        kind: "command",
+        value: command,
+        ...(elsewhere && { folder: placeOf(cwd, places).value }),
+        ...steering.commandMark(command, process.platform !== "win32"),
+        ...(description !== "" && description !== command && { description }),
+        ...(input.is_background === true && { background: true }),
+      },
+      name,
+      toolCall,
+      places,
+      steering,
+    );
   }
-
-  const geminiMcp = geminiCliMcpMetaOf(toolCall);
-  const mcp =
-    geminiMcp && (forCard || geminiMcp.server !== server)
-      ? geminiMcp
-      : mcpToolOf(name, server, forCard);
 
   if (
     WRITE_TOOL_NAMES.has(name) ||
@@ -276,35 +346,7 @@ export function actionOfAcpTool(
     return fileToolAction(name, toolCall, places, steering);
   }
 
-  // Resolve explicit MCP identity before pathless generic `kind` branches so an MCP lookup
-  // reporting `kind: "read"` (with a record ID rather than a file path) produces a server card.
-  if (mcp) {
-    const entries = inputEntriesOf(input);
-    const detailParts: string[] = [];
-    const trimmedTitle = title.trim();
-    if (
-      entries.length === 0 &&
-      trimmedTitle !== "" &&
-      trimmedTitle !== "{}" &&
-      title !== name &&
-      title !== mcp.tool &&
-      title !== `${mcp.tool} (${mcp.server} MCP Server)`
-    ) {
-      detailParts.push(title);
-    }
-    const extraText = textContentOf(toolCall);
-    if (extraText !== "" && extraText.trim() !== "{}" && !detailParts.includes(extraText)) {
-      detailParts.push(extraText);
-    }
-    const content = detailParts.join("\n");
-    return {
-      kind: "tool",
-      value: mcp.tool,
-      server: mcp.server,
-      input: entries,
-      ...(content !== "" && { content }),
-    };
-  }
+  if (mcp) return mcpCardOf(mcp, name, title, input, toolCall);
 
   if (WEB_TOOL_NAMES.has(name) || kind === "fetch") {
     const url = text(input.url) || text(input.prompt);

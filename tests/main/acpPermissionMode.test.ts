@@ -10,6 +10,11 @@ import {
   runAcpConversation,
 } from "../../src/main/acpAdapter";
 import { GENERAL_ACP_ASKS } from "../../src/main/acpAsks";
+import {
+  createAcpModeController,
+  createAcpPermissionState,
+} from "../../src/main/acpPermissionMode";
+import { createAcpSharedServerPool } from "../../src/main/acpSharedServerPool";
 import { ANTIGRAVITY_ACP_PROGRAM, ANTIGRAVITY_NOTE_SERVER } from "../../src/main/antigravityAcp";
 import { KIMI_ACP_PROGRAM, KIMI_NOTE_SERVER } from "../../src/main/kimiAcp";
 import { readOpenCodePermissionState } from "../../src/main/opencode";
@@ -514,14 +519,18 @@ describe("ACP conversation-mode permission handler (#4049)", () => {
     const cli = await writeMockAcpCli(
       dir,
       `
-      import { writeFileSync } from "node:fs";
+      import { renameSync, writeFileSync } from "node:fs";
       import { createInterface } from "node:readline";
       const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n");
       const rl = createInterface({ input: process.stdin });
       const scenario = process.env.SCENARIO;
       const recorded = [];
       let promptId = null;
-      const save = () => writeFileSync(${JSON.stringify(logFile)}, JSON.stringify(recorded));
+      const save = () => {
+        const tmp = ${JSON.stringify(`${logFile}.tmp`)};
+        writeFileSync(tmp, JSON.stringify(recorded));
+        renameSync(tmp, ${JSON.stringify(logFile)});
+      };
       rl.on("line", (line) => {
         if (!line.trim()) return;
         const msg = JSON.parse(line);
@@ -588,6 +597,9 @@ describe("ACP conversation-mode permission handler (#4049)", () => {
         } else if (typeof msg.id === "number" && msg.id >= 801 && msg.id <= 804) {
           recorded.push({ id: msg.id, result: msg.result });
           save();
+          if (msg.id === 803 && promptId !== null) {
+            send({ id: promptId, result: { stopReason: "cancelled" } });
+          }
         }
       });
       `,
@@ -1106,11 +1118,53 @@ describe("ACP conversation-mode permission handler (#4049)", () => {
         maxBytes: 1024 * 1024,
         stallMs: 10_000,
       });
-      expect(emittedModes).toEqual(["auto", "default"]);
+      expect(emittedModes).toEqual(["auto", "never"]);
       expect(
         asked.map((c) => c.step),
         "opencode Acts -> Asks",
       ).toEqual(["shell-2"]);
+    }
+
+    // 2b. OpenCode allow-all agent starting with a pick of "Asks first" ("default") keeps "never"
+    // so the unasking label is never dropped, while any ask that arrives still raises a card.
+    {
+      const asked: OwnAiAsk[] = [];
+      const emittedModes: string[] = [];
+      const program: AcpProgram<AcpConversationRun> = {
+        ...OPENCODE_ACP_PROGRAM,
+        prepareRun: async () => ({
+          kind: "ready",
+          args: [],
+          env: { INIT_MODE: "build", TWO_STEP: "0", NO_SET_MODE: "1" },
+          mcpServers: [],
+          instructions: { kind: "delivered" },
+          inspectMode: async () => ({ mode: "never", acts: true }),
+        }),
+      };
+      await runAcpConversation(program, {
+        path: cli,
+        cwd,
+        server: DUMMY_SERVER,
+        instructions: "Instructions.",
+        prompt: "Go.",
+        session: null,
+        kept: async () => {},
+        modes: { start: "default", hear: () => () => {} },
+        progress: (step) => {
+          if (step.kind === "mode") emittedModes.push(step.mode);
+        },
+        own: {
+          ask: async (card) => {
+            asked.push(card);
+            return "once";
+          },
+        },
+        signal: AbortSignal.timeout(10_000),
+        maxBytes: 1024 * 1024,
+        stallMs: 10_000,
+      });
+      expect(emittedModes).toEqual(["never"]);
+      expect(asked.map((c) => c.step)).toEqual(["shell-1"]);
     }
 
     // 3. Classifier modes never confirm Acts: Qwen live `auto` and Antigravity live `auto` both produce a card!
@@ -1151,6 +1205,334 @@ describe("ACP conversation-mode permission handler (#4049)", () => {
         stallMs: 10_000,
       });
       expect(asked.length, `${label} must fail closed to 1 card`).toBe(1);
+    }
+  });
+
+  it("reports each program's real live mode when no mode was picked (#4049)", async () => {
+    const dir = await makeTempDir("acp-live-own-mode-");
+    const cwd = join(dir, "conv");
+    await mkdir(cwd, { recursive: true });
+    const cli = await writeMockAcpCli(
+      dir,
+      `
+      import { createInterface } from "node:readline";
+      const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n");
+      const rl = createInterface({ input: process.stdin });
+      const initMode = process.env.INIT_MODE || "default";
+      rl.on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: {}, agentInfo: { version: "1.0.0" } } });
+        } else if (msg.method === "session/new") {
+          send({
+            id: msg.id,
+            result: {
+              sessionId: "s-own",
+              modes: { currentModeId: initMode },
+              configOptions: [{ id: "mode", category: "mode", currentValue: initMode }],
+            },
+          });
+        } else if (msg.method === "session/prompt") {
+          send({ id: msg.id, result: { stopReason: "end_turn" } });
+        }
+      });
+      `,
+    );
+
+    const cases: {
+      label: string;
+      base: AcpProgram<AcpConversationRun>;
+      initMode: string;
+      expected: string;
+    }[] = [
+      { label: "qwen-yolo", base: QWEN_ACP_PROGRAM, initMode: "yolo", expected: "yolo" },
+      {
+        label: "qwen-auto-edit",
+        base: QWEN_ACP_PROGRAM,
+        initMode: "auto-edit",
+        expected: "auto-edit",
+      },
+      { label: "qwen-default", base: QWEN_ACP_PROGRAM, initMode: "default", expected: "default" },
+      { label: "kimi-auto", base: KIMI_ACP_PROGRAM, initMode: "auto", expected: "auto" },
+      {
+        label: "antigravity-auto",
+        base: ANTIGRAVITY_ACP_PROGRAM,
+        initMode: "auto",
+        expected: "auto",
+      },
+      {
+        label: "antigravity-accept-edits",
+        base: ANTIGRAVITY_ACP_PROGRAM,
+        initMode: "accept-edits",
+        expected: "accept-edits",
+      },
+    ];
+
+    for (const c of cases) {
+      const modes: string[] = [];
+      const program: AcpProgram<AcpConversationRun> = {
+        ...c.base,
+        prepareRun: async () => ({
+          kind: "ready",
+          args: [],
+          env: { INIT_MODE: c.initMode },
+          mcpServers: [],
+          instructions: { kind: "delivered" },
+        }),
+      };
+      const end = await runAcpConversation(program, {
+        path: cli,
+        cwd,
+        server: DUMMY_SERVER,
+        instructions: "Instructions.",
+        prompt: "Go.",
+        session: null,
+        kept: async () => {},
+        modes: { hear: () => () => {} },
+        progress: (step) => {
+          if (step.kind === "mode") modes.push(step.mode);
+        },
+        own: { ask: async () => "deny" },
+        signal: AbortSignal.timeout(10_000),
+        maxBytes: 1024 * 1024,
+        stallMs: 10_000,
+      });
+      expect(end, c.label).toEqual({ kind: "finished", reply: "" });
+      expect(modes, c.label).toEqual([c.expected]);
+    }
+  });
+
+  it("does not reuse a mutated warm pooled Qwen or Kimi process when returning to the User's own setting (#4049)", async () => {
+    const dir = await makeTempDir("acp-warm-reset-");
+    const cwd = join(dir, "conv");
+    await mkdir(cwd, { recursive: true });
+    const spawnLog = join(dir, "spawns.log");
+    const cli = await writeMockAcpCli(
+      dir,
+      `
+      import { appendFileSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      appendFileSync(${JSON.stringify(spawnLog)}, String(process.pid) + "\\n");
+      const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n");
+      const rl = createInterface({ input: process.stdin });
+      let currentMode = "default";
+      let promptId = null;
+      let askSeq = 0;
+      rl.on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true }, agentInfo: { version: "1.0.0" } } });
+        } else if (msg.method === "session/new" || msg.method === "session/load") {
+          send({
+            id: msg.id,
+            result: {
+              sessionId: "s-warm",
+              modes: { currentModeId: currentMode },
+              configOptions: [{ id: "mode", category: "mode", currentValue: currentMode }],
+            },
+          });
+        } else if (msg.method === "session/set_config_option") {
+          currentMode = msg.params.value;
+          send({ id: msg.id, result: { configOptions: [{ id: "mode", category: "mode", currentValue: currentMode }] } });
+        } else if (msg.method === "session/set_mode") {
+          currentMode = msg.params.modeId;
+          send({ id: msg.id, result: {} });
+        } else if (msg.method === "session/prompt") {
+          promptId = msg.id;
+          if (currentMode === "yolo" || currentMode === "auto") {
+            send({ id: promptId, result: { stopReason: "end_turn" } });
+            return;
+          }
+          askSeq += 1;
+          send({
+            id: 900 + askSeq,
+            method: "session/request_permission",
+            params: {
+              sessionId: "s-warm",
+              toolCall: { toolCallId: "shell-" + askSeq, name: "run_shell_command", kind: "execute", rawInput: { command: "echo hi" } },
+              options: ${JSON.stringify(STD_OPTIONS)},
+            },
+          });
+        } else if (typeof msg.id === "number" && msg.id >= 900) {
+          send({ id: promptId, result: { stopReason: "end_turn" } });
+        }
+      });
+      `,
+    );
+
+    const pool = createAcpSharedServerPool();
+    try {
+      for (const [client, base] of [
+        ["qwen-code", QWEN_ACP_PROGRAM],
+        ["kimi-code", KIMI_ACP_PROGRAM],
+      ] as const) {
+        const program: AcpProgram<AcpConversationRun> = {
+          ...base,
+          prepareRun: async () => ({
+            kind: "ready",
+            args: [],
+            env: {},
+            mcpServers: [],
+            instructions: { kind: "delivered" },
+          }),
+        };
+
+        // Turn 1: User picks "On its own" -> mutates pooled session to yolo / auto, 0 cards.
+        const asked1: OwnAiAsk[] = [];
+        const end1 = await pool.run(client, program, {
+          path: cli,
+          cwd,
+          server: DUMMY_SERVER,
+          instructions: "Instructions.",
+          prompt: "Turn 1",
+          session: null,
+          kept: async () => {},
+          modes: { start: "auto", hear: () => () => {} },
+          own: {
+            ask: async (card) => {
+              asked1.push(card);
+              return "once";
+            },
+          },
+          signal: AbortSignal.timeout(10_000),
+          maxBytes: 1024 * 1024,
+          stallMs: 10_000,
+          leaseKey: `lease-${client}`,
+          conversationKey: `conv-${client}`,
+        });
+        expect(end1, `${client} turn 1`).toEqual({ kind: "finished", reply: "" });
+        expect(asked1.length, `${client} turn 1`).toBe(0);
+
+        // Turn 2: User switches back to "Your setting" (no start mode) -> mutated warm process is
+        // NOT reused in yolo/auto; fresh process starts in default and raises a card!
+        const asked2: OwnAiAsk[] = [];
+        const modes2: string[] = [];
+        const end2 = await pool.run(client, program, {
+          path: cli,
+          cwd,
+          server: DUMMY_SERVER,
+          instructions: "Instructions.",
+          prompt: "Turn 2",
+          session: "s-warm",
+          kept: async () => {},
+          modes: { hear: () => () => {} },
+          progress: (step) => {
+            if (step.kind === "mode") modes2.push(step.mode);
+          },
+          own: {
+            ask: async (card) => {
+              asked2.push(card);
+              return "deny";
+            },
+          },
+          signal: AbortSignal.timeout(10_000),
+          maxBytes: 1024 * 1024,
+          stallMs: 10_000,
+          leaseKey: `lease-${client}`,
+          conversationKey: `conv-${client}`,
+        });
+        expect(end2, `${client} turn 2`).toEqual({ kind: "finished", reply: "" });
+        expect(modes2, `${client} turn 2 mode`).toEqual(["default"]);
+        expect(asked2.length, `${client} turn 2 must ask`).toBe(1);
+      }
+      const { readFile } = await import("node:fs/promises");
+      const pids = (await readFile(spawnLog, "utf8")).trim().split("\n");
+      // Two clients × two fresh spawns (mutated warm entry replaced on return to User's setting).
+      expect(pids.length).toBe(4);
+    } finally {
+      await pool.close();
+    }
+  });
+
+  it("never emits auto confirmed when confirmPick stays at ask due to unanswered latch or superseded pick (#4049)", async () => {
+    const config = QWEN_ACP_PROGRAM.permissionModes;
+
+    // 1. Unanswered latch tripped while mode write is in flight -> refuses, never emits "auto".
+    {
+      const state = createAcpPermissionState(config, "default");
+      state.observeLiveMode("default");
+      const confirmed: string[] = [];
+      const refused: { mode: string; reason: string }[] = [];
+      const pendingReplies: Array<(msg: Record<string, unknown>) => void> = [];
+      const controller = createAcpModeController({
+        getRpc: () => ({
+          request: (_method, _params, onReply) => {
+            pendingReplies.push((msg) => {
+              onReply(msg);
+            });
+            return pendingReplies.length;
+          },
+        }),
+        getSessionId: () => "s-latch",
+        getSelector: () => ({ modeConfigId: "mode", hasModesState: true }),
+        config,
+        state,
+        extractMode: (result) => {
+          const opts = Array.isArray(result.configOptions) ? result.configOptions : [];
+          return typeof opts[0]?.currentValue === "string" ? opts[0].currentValue : "";
+        },
+        onModeConfirmed: (mode) => confirmed.push(mode),
+        onModeRefused: (mode, reason) => refused.push({ mode, reason }),
+      });
+
+      const ver = state.beginPick("auto");
+      const done = controller.apply("auto", ver, AbortSignal.timeout(5_000));
+      await Promise.resolve();
+      state.markUnanswered();
+      pendingReplies[0]?.({ result: { configOptions: [{ id: "mode", currentValue: "yolo" }] } });
+      await done;
+
+      expect(confirmed).toEqual([]);
+      expect(refused).toEqual([{ mode: "auto", reason: "other" }]);
+      expect(state.isFullAccessConfirmed()).toBe(false);
+    }
+
+    // 2. Superseded pick: user clicks "auto", then clicks "default" before RPC replies -> "auto" is NEVER confirmed.
+    {
+      const state = createAcpPermissionState(config, "default");
+      state.observeLiveMode("default");
+      const confirmed: string[] = [];
+      const refused: { mode: string; reason: string }[] = [];
+      const replies: Array<(msg: Record<string, unknown>) => void> = [];
+      const controller = createAcpModeController({
+        getRpc: () => ({
+          request: (_method, _params, onReply) => {
+            replies.push((msg) => {
+              onReply(msg);
+            });
+            return replies.length;
+          },
+        }),
+        getSessionId: () => "s-sup",
+        getSelector: () => ({ modeConfigId: "mode", hasModesState: true }),
+        config,
+        state,
+        extractMode: (result) => {
+          const opts = Array.isArray(result.configOptions) ? result.configOptions : [];
+          return typeof opts[0]?.currentValue === "string" ? opts[0].currentValue : "";
+        },
+        onModeConfirmed: (mode) => confirmed.push(mode),
+        onModeRefused: (mode, reason) => refused.push({ mode, reason }),
+      });
+
+      const v1 = state.beginPick("auto");
+      const p1 = controller.apply("auto", v1, AbortSignal.timeout(5_000));
+      await Promise.resolve();
+      const v2 = state.beginPick("default");
+      const p2 = controller.apply("default", v2, AbortSignal.timeout(5_000));
+      // First RPC resolves with yolo, but pick v1 was already superseded by v2 ("default").
+      replies[0]?.({ result: { configOptions: [{ id: "mode", currentValue: "yolo" }] } });
+      await p1;
+      await Promise.resolve();
+      replies[1]?.({ result: { configOptions: [{ id: "mode", currentValue: "default" }] } });
+      await p2;
+
+      expect(confirmed).toEqual(["default"]);
+      expect(refused).toEqual([]);
+      expect(state.chosen()).toBe("ask");
+      expect(state.isFullAccessConfirmed()).toBe(false);
     }
   });
 });

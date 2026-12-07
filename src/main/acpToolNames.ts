@@ -68,6 +68,11 @@ export function mcpToolFromName(
   ] as const) {
     if (!name.startsWith(prefix)) continue;
     const rest = name.slice(prefix.length);
+    if (rest.startsWith(`${ourServer}${sep}`) && rest.length > ourServer.length + sep.length) {
+      return includeOurServer
+        ? { server: ourServer, tool: rest.slice(ourServer.length + sep.length) }
+        : null;
+    }
     const at = rest.indexOf(sep);
     if (at <= 0 || at + sep.length >= rest.length) return null;
     const mcpServer = rest.slice(0, at);

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { NOTE_MODES, type NoteMode } from "../../../../core/api";
+import { type AgentClientId, NOTE_MODES, type NoteMode } from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
 import { core } from "../../core";
 import { useT } from "../../i18n";
@@ -47,11 +47,20 @@ export function NoteModeChoice({
     "Claude Code";
   const menu = usePopoverMenu({ align: "end", side: "above" });
   const [seen, setSeen] = useState<{
+    pairingId: string | null;
+    client: AgentClientId | null;
     mode: string | null;
     chosen: boolean;
     refused: string | null;
     offeredModes: readonly NoteMode[];
-  }>({ mode: null, chosen: false, refused: null, offeredModes: NOTE_MODES });
+  }>({
+    pairingId: null,
+    client: null,
+    mode: null,
+    chosen: false,
+    refused: null,
+    offeredModes: NOTE_MODES,
+  });
   const [reads, setReads] = useState(0);
   // The mode a running request is in, as it names it, and each request's end bring it again.
   const running = useNoteAsks((state) => {
@@ -69,18 +78,41 @@ export function NoteModeChoice({
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again as a run names its mode, as it ends, as one is chosen, and when the active pairing changes.
   useEffect(() => {
     let current = true;
-    core.noteModels(mindId, conversationId).then(({ mode, chosen, refused, offeredModes }) => {
-      if (current) setSeen({ mode, chosen, refused, offeredModes: offeredModes ?? NOTE_MODES });
-    }, useAppStore.getState().reportError);
+    core
+      .noteModels(mindId, conversationId)
+      .then(({ pairingId, client, mode, chosen, refused, offeredModes }) => {
+        if (current) {
+          setSeen({
+            pairingId: pairingId ?? null,
+            client: client ?? null,
+            mode,
+            chosen,
+            refused,
+            offeredModes: offeredModes ?? NOTE_MODES,
+          });
+        }
+      }, useAppStore.getState().reportError);
     return () => {
       current = false;
     };
   }, [mindId, conversationId, activePairingId, running, reads]);
   const mode = seen.mode;
   if (mode === null) return null;
+  const isClaude =
+    seen.pairingId !== null
+      ? seen.client === null || seen.client === "claude-code"
+      : (activePairing?.client ?? "claude-code") === "claude-code";
   const offered = seen.offeredModes;
   const nameOf = (each: string) =>
-    NAMED.has(each) ? t(`noteAsk.mode.${each}` as MessageKey) : each;
+    each === "never"
+      ? t("noteAsk.mode.dontAsk")
+      : NAMED.has(each)
+        ? t(`noteAsk.mode.${each}` as MessageKey)
+        : each;
+  const aboutOf = (each: NoteMode) =>
+    each === "auto" && !isClaude
+      ? t("noteAsk.mode.auto.about.direct")
+      : t(`noteAsk.mode.${each}.about` as MessageKey);
   const choose = (next: NoteMode | null) => {
     menu.close();
     core
@@ -156,7 +188,7 @@ export function NoteModeChoice({
               row(
                 `note-ask-mode-${each}`,
                 nameOf(each),
-                t(`noteAsk.mode.${each}.about` as MessageKey),
+                aboutOf(each),
                 mode === each,
                 () => choose(each),
                 each === "auto" ? refused : null,

@@ -48,7 +48,7 @@ import {
   short,
 } from "./agentCommand";
 import { antigravityStatus, antigravityVersion, findAntigravity } from "./antigravity";
-import { runAntigravityConversation } from "./antigravityAcp";
+import { ANTIGRAVITY_ACP_PROGRAM, runAntigravityConversation } from "./antigravityAcp";
 import { createClaudeStreamedThinking } from "./claude-streamed-thinking";
 import { resolveCommandInFolders, resolveCommandOnPath } from "./claudeBinary";
 import {
@@ -88,7 +88,7 @@ import {
 } from "./conversationsFolder";
 import { keptBytes, told } from "./keptBytes";
 import { findKimi, kimiStatus, kimiVersion } from "./kimi";
-import { runKimiConversation } from "./kimiAcp";
+import { KIMI_ACP_PROGRAM, runKimiConversation } from "./kimiAcp";
 import {
   findOpenCode,
   mergeOpenCodeConfig,
@@ -118,7 +118,13 @@ import {
   opencodeDbOf,
 } from "./ownPlaces";
 import { findQwen, inspectQwenManagedSettings, qwenStatus, qwenVersion } from "./qwen";
-import { QWEN_SERVER, runQwenConversation, runQwenSealedCheck, sweepQwenRuns } from "./qwenAcp";
+import {
+  QWEN_ACP_PROGRAM,
+  QWEN_SERVER,
+  runQwenConversation,
+  runQwenSealedCheck,
+  sweepQwenRuns,
+} from "./qwenAcp";
 import { quotingNow, StreamedWriteParser, writingNow } from "./streamedInput";
 import { createStreamedThinking } from "./streamedThinking";
 import { shortenPlaces, toolOutput, withShortenedToolPaths } from "./toolOutput";
@@ -1522,9 +1528,19 @@ export function createOwnAi({
   if (keptIn && codexCommand !== null) void recordsMoved.then(() => sweepThreads());
   if (keptIn && opencodeCommand !== null) void recordsMoved.then(() => sweepOpenCodeSessions());
 
+  const acpModes: Partial<Record<OwnAiClient, typeof OPENCODE_ACP_PROGRAM.permissionModes>> = {
+    opencode: OPENCODE_ACP_PROGRAM.permissionModes,
+    "qwen-code": QWEN_ACP_PROGRAM.permissionModes,
+    "kimi-code": KIMI_ACP_PROGRAM.permissionModes,
+    antigravity: ANTIGRAVITY_ACP_PROGRAM.permissionModes,
+  };
+
   const runner: OwnAiRunner = {
-    choosesModes: (client) => client !== "codex",
-    offeredModes: (client) => (client === "antigravity" ? ["default"] : NOTE_MODES),
+    choosesModes: (client) => client === "claude-code" || acpModes[client] !== undefined,
+    offeredModes: (client) =>
+      client === "claude-code" || (acpModes[client]?.actsModes.size ?? 0) > 0
+        ? NOTE_MODES
+        : ["default"],
 
     invalidatePreflight: invalidateClient,
 

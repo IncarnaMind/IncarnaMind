@@ -36,12 +36,14 @@ export type AcpPermissionDecision =
   | { readonly kind: "respond"; readonly response: Record<string, unknown> }
   | { readonly kind: "card" };
 
+export type AcpConfirmPickResult = "confirmed" | "superseded" | "latched";
+
 export interface AcpPermissionState {
   chosen(): AcpConversationPermission;
   liveMode(): string;
   isUnanswered(): boolean;
   beginPick(mode: string | undefined): number;
-  confirmPick(mode: string | undefined, expectedVersion: number): void;
+  confirmPick(mode: string | undefined, expectedVersion: number): AcpConfirmPickResult;
   rejectPick(expectedVersion: number): void;
   markUnanswered(): void;
   observeLiveMode(mode: string): void;
@@ -61,6 +63,7 @@ export interface AcpModeRpcWriter {
 
 export interface AcpModeController {
   apply(mode: string, pickVersion: number, signal: AbortSignal): Promise<void>;
+  restoreOwnMode(ownMode: string, signal: AbortSignal): Promise<boolean>;
   startHearing(
     modes: { start?: string; hear(listener: (mode: string) => void): () => void } | undefined,
     signal: AbortSignal,
@@ -124,13 +127,14 @@ export function createAcpPermissionState(
       const superseded = expectedVersion !== pickVersion;
       if (superseded || (normalized === "acts" && latestPick !== "acts")) {
         if (chosen === "acts") chosen = "ask";
-        return;
+        return "superseded";
       }
       if (normalized === "acts" && unanswered) {
         chosen = "ask";
-        return;
+        return "latched";
       }
       chosen = normalized;
+      return "confirmed";
     },
     rejectPick(expectedVersion) {
       if (expectedVersion === pickVersion && chosen === "acts") chosen = "ask";
@@ -190,6 +194,19 @@ export function decideAcpPermission(input: {
     }
   }
   return { kind: "card" };
+}
+
+/** Maps an ACP program's live mode id to what the picker reports as the User's own setting. */
+export function reportableAcpOwnMode(
+  live: string,
+  config: AcpPermissionModeConfig | undefined,
+  defaultMode?: string,
+): string | null {
+  if (live === "") return config?.inspectsActsMode ? "default" : null;
+  if (config?.planModes?.has(live) || live === "plan") return "plan";
+  if (config?.values?.ask !== undefined && live === config.values.ask) return "default";
+  if (config?.inspectsActsMode && live === (defaultMode ?? "build")) return "default";
+  return live;
 }
 
 export { createAcpModeController } from "./acpModeControl";

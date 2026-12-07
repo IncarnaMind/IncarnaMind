@@ -4,12 +4,18 @@
  * only (omitting opaque `allow_always`, which sends no pattern or scope), and maps code-mode
  * `execute` asks to the full untruncated `code`.
  */
-import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { OwnAiAsk } from "../core/adapters";
 import { AGENT_TOOLS, type NoteAction, type NoteAnswer } from "../core/api";
+import {
+  type AcpDiffEntry,
+  diffsOf,
+  fileWriteAction,
+  locationPathsOf,
+  withCommandDiff,
+} from "./acpFileActions";
 import { object } from "./agentCommand";
-import { type agentSteering, elsewhereOnWindows, leadsTo, type Places, placeOf } from "./ownPlaces";
+import { type agentSteering, type Places, placeOf } from "./ownPlaces";
 
 const KNOWN_AGENT_TOOLS = new Set<string>(AGENT_TOOLS);
 const FILE_TOOL_NAMES = new Set([
@@ -247,16 +253,6 @@ export function isOnlyOurOpenCodeServer(
   return true;
 }
 
-function locationPathsOf(toolCall: Record<string, unknown>): string[] {
-  const locations = Array.isArray(toolCall.locations) ? toolCall.locations : [];
-  const paths: string[] = [];
-  for (const each of locations) {
-    const path = text(object(each).path);
-    if (path !== "" && !paths.includes(path)) paths.push(path);
-  }
-  return paths;
-}
-
 function firstLocationPath(toolCall: Record<string, unknown>): string {
   return locationPathsOf(toolCall)[0] ?? "";
 }
@@ -297,51 +293,7 @@ function withExtraLocations(
   };
 }
 
-interface DiffEntry {
-  path: string;
-  oldText: string | null;
-  newText: string;
-}
-
-function diffsOf(toolCall: Record<string, unknown>): DiffEntry[] {
-  const content = Array.isArray(toolCall.content) ? toolCall.content : [];
-  const entries: DiffEntry[] = [];
-  for (const raw of content) {
-    const part = object(raw);
-    if (part.type !== "diff") continue;
-    const path = text(part.path);
-    if (path === "" || typeof part.newText !== "string") continue;
-    entries.push({
-      path,
-      oldText: typeof part.oldText === "string" ? part.oldText : null,
-      newText: part.newText,
-    });
-  }
-  return entries;
-}
-
-function fileWriteAction(
-  path: string,
-  content: string,
-  places: Places,
-  steering: Steering,
-): NoteAction {
-  const cwd = places.folders[0] ?? "";
-  const whole = resolve(cwd, path);
-  const marked = steering.mark(path, cwd);
-  const real = elsewhereOnWindows(whole) ? null : leadsTo(whole);
-  if (real === null) return { kind: "write", ...placeOf(path, places), content, ...marked };
-  const found = existsSync(real);
-  return {
-    kind: found ? "change" : "write",
-    ...placeOf(path, places),
-    size: { kind: found ? "whole" : "new", count: lines(content) },
-    content,
-    ...marked,
-  };
-}
-
-function singleDiffAction(diff: DiffEntry, places: Places, steering: Steering): NoteAction {
+function singleDiffAction(diff: AcpDiffEntry, places: Places, steering: Steering): NoteAction {
   const cwd = places.folders[0] ?? "";
   if (diff.oldText === null) return fileWriteAction(diff.path, diff.newText, places, steering);
   return {
@@ -450,7 +402,7 @@ function fileToolAction(
   return { kind: "change", ...placeOf(path, places), ...marked };
 }
 
-function mcpToolName(name: string): { server: string; tool: string } | null {
+function mcpToolName(name: string, ourServer: string): { server: string; tool: string } | null {
   if (name.startsWith("mcp__")) {
     const rest = name.slice("mcp__".length);
     const at = rest.indexOf("__");
@@ -459,6 +411,11 @@ function mcpToolName(name: string): { server: string; tool: string } | null {
       : null;
   }
   if (BUILTIN_TOOL_NAMES.has(name) || name === "external_directory") return null;
+  for (const sep of [":", ".", "_"]) {
+    if (name.startsWith(`${ourServer}${sep}`) && name.length > ourServer.length + 1) {
+      return { server: ourServer, tool: name.slice(ourServer.length + 1) };
+    }
+  }
   for (const sep of [":", ".", "_"]) {
     const at = name.indexOf(sep);
     if (at > 0 && at + 1 < name.length) {
@@ -492,6 +449,17 @@ function hasWriteOrCommandFields(
   );
 }
 
+const attachCommandDiff = (
+  action: NoteAction,
+  name: string,
+  toolCall: Record<string, unknown>,
+  places: Places,
+  steering: Steering,
+): NoteAction =>
+  diffsOf(toolCall).length === 0
+    ? action
+    : withCommandDiff(action, fileToolAction(name, toolCall, places, steering));
+
 /**
  * Maps an OpenCode ACP tool call to a `NoteAction` for the conversation step list or card.
  * `forCard`: returns `null` when essential fields are missing so an unreadable card is refused.
@@ -507,6 +475,19 @@ export function actionOfOpenCodeTool(
   const title = text(toolCall.title);
   const kind = text(toolCall.kind);
   const input = object(toolCall.rawInput);
+  const directOwn = directOurOpenCodeTool(toolCall, server);
+  const rawMcp = directOwn === null ? mcpToolName(name, server) : null;
+
+  // An identified tool of another MCP server always keeps its server card with the whole input
+  // (never misread as a local file card when it takes a `path` parameter).
+  if (rawMcp && rawMcp.server !== server) {
+    return {
+      kind: "tool",
+      value: rawMcp.tool,
+      server: rawMcp.server,
+      input: inputEntriesOf(input),
+    };
+  }
 
   if (
     (name === "execute" || title === "execute" || (forCard && kind === "other")) &&
@@ -515,12 +496,18 @@ export function actionOfOpenCodeTool(
     const code = input.code;
     if (code === "") return null;
     const description = text(input.description).trim();
-    return {
-      kind: "command",
-      value: code,
-      ...steering.commandMark(code),
-      ...(description !== "" && { description }),
-    };
+    return attachCommandDiff(
+      {
+        kind: "command",
+        value: code,
+        ...steering.commandMark(code),
+        ...(description !== "" && { description }),
+      },
+      name,
+      toolCall,
+      places,
+      steering,
+    );
   }
 
   const explicitCommand = explicitCommandOf(input);
@@ -535,14 +522,20 @@ export function actionOfOpenCodeTool(
     const elsewhere =
       cwd !== "" && !places.folders.some((folder) => resolve(folder) === resolve(cwd));
     const description = text(input.description).trim();
-    return {
-      kind: "command",
-      value: explicitCommand,
-      ...(elsewhere && { folder: placeOf(cwd, places).value }),
-      ...steering.commandMark(explicitCommand),
-      ...(description !== "" && { description }),
-      ...(input.background === true && { background: true }),
-    };
+    return attachCommandDiff(
+      {
+        kind: "command",
+        value: explicitCommand,
+        ...(elsewhere && { folder: placeOf(cwd, places).value }),
+        ...steering.commandMark(explicitCommand),
+        ...(description !== "" && { description }),
+        ...(input.background === true && { background: true }),
+      },
+      name,
+      toolCall,
+      places,
+      steering,
+    );
   }
 
   // OpenCode 2.4.2 names an ask by its tool when one is attached; a standalone `external_directory`
@@ -618,14 +611,17 @@ export function actionOfOpenCodeTool(
     return fileToolAction("edit", toolCall, places, steering);
   }
 
-  const directOwn = forCard ? directOurOpenCodeTool(toolCall, server) : null;
-  if (directOwn !== null) {
+  if (forCard && directOwn !== null) {
     return { kind: "tool", value: directOwn, server, input: inputEntriesOf(input) };
   }
 
-  const mcp = mcpToolName(name);
-  if (mcp && (forCard || mcp.server !== server)) {
-    return { kind: "tool", value: mcp.tool, server: mcp.server, input: inputEntriesOf(input) };
+  if (forCard && rawMcp) {
+    return {
+      kind: "tool",
+      value: rawMcp.tool,
+      server: rawMcp.server,
+      input: inputEntriesOf(input),
+    };
   }
 
   if (forCard) {

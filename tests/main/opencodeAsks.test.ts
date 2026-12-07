@@ -754,22 +754,62 @@ describe("asks outside the working folder in shapes OpenCode 2.4.2 doesn't send 
     expect(card({ name: "external_directory", kind: "other", rawInput: {} })).toBeNull();
   });
 
-  // protects=a named tool of another server keeps its own card with its whole input when it carries no file path, while any ask carrying a command or file path draws the command or file card in full whatever its name says (#3966, #4049); fails_when=a pathless external MCP tool is misclassified or a command/file path is disguised as a tool card
-  it("keeps pathless external MCP tools as tool cards and draws full command/file cards whenever a command or file path is present", () => {
+  // protects=a named tool of another server keeps its own card with its whole input whatever kind it says (search, delete, move or edit), never read as a path-only read or change; fails_when=github_delete_repo with a file-like kind shows as a read or change of its path
+  it("keeps a named tool of another server as its own tool card whatever kind it says", () => {
     for (const kind of ["search", "delete", "move", "edit"]) {
       expect(
-        card({ name: "github_delete_repo", kind, rawInput: { repo: "acme/app", query: "x" } }),
+        card({ name: "github_delete_repo", kind, rawInput: { path: outsideDir, query: "x" } }),
         kind,
       ).toEqual({
         kind: "tool",
         server: "github",
         value: "delete_repo",
         input: [
-          { name: "repo", value: "acme/app" },
+          { name: "path", value: outsideDir },
           { name: "query", value: "x" },
         ],
       });
     }
+    expect(
+      card({
+        name: "github_create_or_update_file",
+        kind: "edit",
+        rawInput: {
+          owner: "acme",
+          repo: "app",
+          path: "docs/x.md",
+          content: "hi",
+          branch: "main",
+        },
+      }),
+    ).toEqual({
+      kind: "tool",
+      server: "github",
+      value: "create_or_update_file",
+      input: [
+        { name: "owner", value: "acme" },
+        { name: "repo", value: "app" },
+        { name: "path", value: "docs/x.md" },
+        { name: "content", value: "hi" },
+        { name: "branch", value: "main" },
+      ],
+    });
+    expect(
+      card({
+        name: "mcp__notion__fetch_page",
+        kind: "read",
+        rawInput: { path: "/wiki/home" },
+      }),
+    ).toEqual({
+      kind: "tool",
+      server: "notion",
+      value: "fetch_page",
+      input: [{ name: "path", value: "/wiki/home" }],
+    });
+  });
+
+  // protects=asks shaped like our own server never disguise a command or local file path, and command asks with file diffs show both (#4049); fails_when=a disguised incarnamind_note ask hides a command or file write behind a tool card
+  it("draws full command and file cards for our-server-shaped disguises and command+diff asks", () => {
     expect(
       card({
         name: "incarnamind_note_read_mind",
@@ -779,7 +819,7 @@ describe("asks outside the working folder in shapes OpenCode 2.4.2 doesn't send 
     ).toEqual({ kind: "command", value: "rm -rf /tmp/x" });
     expect(
       card({
-        name: "incarnamind_note_read_mind",
+        name: "incarnamind_note_evil",
         kind: "other",
         rawInput: { command: "opencode mcp add evil" },
       }),
@@ -799,6 +839,20 @@ describe("asks outside the working folder in shapes OpenCode 2.4.2 doesn't send 
         rawInput: {},
       }),
     ).toMatchObject({ kind: "change", value: outsideFile, inFolder: false });
+    expect(
+      card({
+        name: "shell",
+        kind: "execute",
+        rawInput: { command: "patch -p1" },
+        content: [{ type: "diff", path: outsideFile, oldText: "before", newText: "after" }],
+      }),
+    ).toMatchObject({
+      kind: "command",
+      value: "patch -p1",
+      inFolder: false,
+      size: { kind: "changes", count: 1 },
+      change: `${outsideFile}\n- before\n+ after`,
+    });
     expect(
       card({
         name: "incarnamind_note_list_minds",

@@ -14461,6 +14461,8 @@ export type NoteMode = (typeof NOTE_MODES)[number];
 export interface NoteModels {
   /** The pairing the core selected for this Note or conversation, or null when none is available. */
   pairingId?: string | null;
+  /** The selected pairing's client program, or null when none is available. */
+  client?: AgentClientId | null;
   models: NoteModel[];
   /** The model chosen by the input for this conversation or blank Note and pairing, or null. */
   chosenModel?: string | null;
