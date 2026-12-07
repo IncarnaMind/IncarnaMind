@@ -10,10 +10,11 @@
  * folder. Whatever stops a move, each file is in one place or the other, and the move goes on.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { constants, lstatSync, realpathSync } from "node:fs";
-import { cp, lstat, mkdir, open, readdir, readlink, rename, rm, rmdir } from "node:fs/promises";
+import { lstatSync, realpathSync } from "node:fs";
+import { cp, lstat, mkdir, readdir, readlink, rename, rm, rmdir } from "node:fs/promises";
 import nodePath from "node:path";
 import { clearFormerOpenCodeInstructions } from "./opencodeInstructions";
+import { sameFile } from "./sameFile";
 
 /** The folder inside the data folder that held the conversations' folders before #3959. */
 export const FORMER_CONVERSATIONS = "Own AI conversations";
@@ -388,38 +389,6 @@ async function sameTree(a: string, b: string): Promise<boolean> {
     if (!(await sameTree(nodePath.join(a, name), nodePath.join(b, name)))) return false;
   }
   return true;
-}
-
-/** Opened without waiting, and read only once it is a file, so a pipe put in its place never holds a move. */
-const READ_NOW = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0);
-
-async function sameFile(a: string, b: string): Promise<boolean> {
-  const one = await open(a, READ_NOW);
-  try {
-    const two = await open(b, READ_NOW);
-    try {
-      const [infoOne, infoTwo] = await Promise.all([one.stat(), two.stat()]);
-      if (!infoOne.isFile() || !infoTwo.isFile() || infoOne.size !== infoTwo.size) return false;
-      const left = Buffer.alloc(64 * 1024);
-      const right = Buffer.alloc(64 * 1024);
-      for (let at = 0; at < infoOne.size; ) {
-        const [read, readToo] = await Promise.all([
-          one.read(left, 0, left.length, at),
-          two.read(right, 0, right.length, at),
-        ]);
-        if (read.bytesRead !== readToo.bytesRead || read.bytesRead === 0) return false;
-        if (!left.subarray(0, read.bytesRead).equals(right.subarray(0, readToo.bytesRead))) {
-          return false;
-        }
-        at += read.bytesRead;
-      }
-      return true;
-    } finally {
-      await two.close();
-    }
-  } finally {
-    await one.close();
-  }
 }
 
 /**

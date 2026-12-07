@@ -247,14 +247,9 @@ function runSteps(app: ElectronApplication, window: Page, language: "en" | "zh-C
   };
   /** Room taken from the row's end, as the window's own buttons take it on Windows. */
   const take = (px: number) =>
-    strip.getByTestId("note-controls").evaluate(
-      (element, margin) =>
-        new Promise<void>((resolve) => {
-          element.style.marginLeft = `${margin}px`;
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-        }),
-      px,
-    );
+    strip.getByTestId("note-controls").evaluate((element, margin) => {
+      element.style.marginLeft = `${margin}px`;
+    }, px);
   return { strip, settled, started, stopped, typed, ended, take };
 }
 
@@ -353,7 +348,7 @@ for (const language of ["en", "zh-CN"] as const) {
     try {
       await setWindowSize(app, window, 1600, 900);
       await noteToCheck(window, language);
-      const { settled, started, ended, take } = runSteps(app, window, language);
+      const { strip, settled, started, ended, take } = runSteps(app, window, language);
 
       /** The strip at rest, and again in a run held after the press. */
       const pressed = async () => {
@@ -399,6 +394,7 @@ for (const language of ["en", "zh-CN"] as const) {
         else lo = middle;
       }
       await take(0);
+      await expect.poll(async () => (await besideTheCheck(strip)).tight).toBe(false);
       await ended();
 
       let gaveUpEarly = false;
@@ -447,16 +443,24 @@ for (const language of ["en", "zh-CN"] as const) {
         else lo = middle;
       }
       await take(lo);
+      await expect
+        .poll(async () => (await besideTheCheck(strip)).tabHidden, {
+          message: "every tab is whole beside the resting Check",
+        })
+        .toBe(false);
       const rest = await settled();
-      expect(rest.tabHidden, "every tab is whole beside the resting Check").toBe(false);
       for (const title of await strip.getByTestId("tab-title").all()) {
         await expect(title).toBeInViewport({ ratio: 1 });
       }
 
       // A run takes that room: a tab hides, and nothing right of the Check moves.
       await started();
+      await expect
+        .poll(async () => (await besideTheCheck(strip)).tabHidden, {
+          message: "the room the tabs had at rest was the run's",
+        })
+        .toBe(true);
       const running = await settled();
-      expect(running.tabHidden, "the room the tabs had at rest was the run's").toBe(true);
       expect(running.checkEnd).toBe(rest.checkEnd);
       expect(running.version).toEqual(rest.version);
       expect(running.export).toEqual(rest.export);
