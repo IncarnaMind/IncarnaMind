@@ -114,7 +114,7 @@ function fakeRunner() {
       ) => Promise<Awaited<ReturnType<OwnAiRunner["run"]>>>)
     | null = null;
   const adapter: OwnAiRunner = {
-    choosesModes: (client) => client === "claude-code",
+    choosesModes: (client) => client === "claude-code" || client === "qwen-code",
     installed: async (client) => installedByClient.get(client) ?? true,
     preflightFresh: async (client) => freshByClient.get(client) ?? true,
     status: async (client) => {
@@ -934,5 +934,73 @@ describe("Note composer model and mode sync with core decisions", () => {
     });
     await waitForTurns(2);
     expect(run.runs[1]?.model).toBe("claude-alt");
+  });
+
+  // protects=NoteModeChoice keeps Claude Code's safety-check wording for Claude Code, uses direct wording without that clause for ACP programs, and shows an unchosen non-default live mode (such as Qwen yolo) as the User's setting; fails_when=ACP programs show Claude's safety-check sentence or hide their unchosen live mode
+  it("shows direct On its own wording for ACP programs and names unchosen live modes as the User's setting", async () => {
+    const { core, note, run, waitForTurns, Harness, preloadAgentsToAsk } = await setupComposer();
+    let modeToEmit = "default";
+    run.setOnRun(async (request) => {
+      request.progress?.({ kind: "mode", mode: modeToEmit });
+      return { kind: "finished", reply: `ok-${request.client}` };
+    });
+
+    await core.setOwnAiProgram("claude-code", true);
+    await core.askInNote({ mindId: note.id, words: "Warm Claude" });
+    await waitForTurns(1);
+    await preloadAgentsToAsk(note.id);
+
+    if (!container) throw new Error("Missing container");
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(createElement(Harness, { mindId: note.id, forcedConversationId: null }));
+    });
+    await flush();
+
+    const claudePill = container.querySelector(
+      '[data-testid="note-ask-mode-choice"]',
+    ) as HTMLElement;
+    expect(claudePill).not.toBeNull();
+    const modeMenu = () =>
+      container?.querySelector('[data-testid="note-ask-modes"]') as
+        | (HTMLElement & { showPopover(): void; hidePopover(): void })
+        | null;
+    await act(async () => {
+      modeMenu()?.showPopover();
+    });
+    await flush();
+    expect(container.querySelector('[data-testid="note-ask-mode-auto"]')?.textContent).toContain(
+      "safety check",
+    );
+    await act(async () => {
+      modeMenu()?.hidePopover();
+    });
+
+    // Connect Qwen Code starting in its own `yolo` mode (no pick): shows direct wording without
+    // Claude's safety-check clause and names `yolo · Your setting` ticked.
+    modeToEmit = "yolo";
+    await core.setOwnAiProgram("qwen-code", true);
+    const qwenId = (await core.getAgents()).pairings.find((p) => p.client === "qwen-code")?.id;
+    await core.askInNote({ mindId: note.id, pairingId: qwenId, words: "Warm Qwen" });
+    await waitForTurns(2);
+    run.setInstalled("claude-code", false);
+    run.setInstalled("codex", false);
+    await act(async () => {
+      await preloadAgentsToAsk(note.id);
+    });
+    await flush();
+
+    const qwenPill = container.querySelector('[data-testid="note-ask-mode-choice"]') as HTMLElement;
+    expect(qwenPill.textContent).toContain("yolo");
+    await act(async () => {
+      modeMenu()?.showPopover();
+    });
+    await flush();
+    const qwenAuto = container.querySelector('[data-testid="note-ask-mode-auto"]');
+    expect(qwenAuto?.textContent).toContain("Acts without asking.");
+    expect(qwenAuto?.textContent).not.toContain("safety check");
+    const qwenYours = container.querySelector('[data-testid="note-ask-mode-yours"]');
+    expect(qwenYours?.getAttribute("aria-checked")).toBe("true");
+    expect(qwenYours?.textContent).toContain("yolo");
   });
 });

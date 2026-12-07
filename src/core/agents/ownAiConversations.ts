@@ -68,6 +68,7 @@ import {
   type NoteDraftSnapshot,
   type NoteFixRequest,
   type NoteHeldEdit,
+  type NoteMode,
   type NoteQuestion,
   type NoteReadBatch,
   type NoteRequestInput,
@@ -1094,7 +1095,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   /** The choice before the one a running request was last told, given back if it refuses that one. */
   const modeBefore = new Map<string, string | undefined>();
   /** Tells the conversation's running request of a mode chosen while it runs, by conversation. */
-  const modeHears = new Map<string, (mode: string) => void>();
+  const modeHears = new Map<string, (mode: string, restore?: boolean) => void>();
   /** Why the AI refused the mode chosen for a conversation, by its own code, until another is chosen. */
   const refusedModes = new Map<string, string>();
   /** Ends the wait for the running request's answer to a mode chosen now, by conversation. */
@@ -3793,8 +3794,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           } else if (step.mode !== startedIn && chosenModes.get(conversation.id) === startedIn) {
             // Started in another mode than the one asked, the choice didn't hold.
             chosenModes.delete(conversation.id);
-            refusedModes.set(conversation.id, "other");
+            if (step.mode === "never") {
+              ownModes.set(conversation.id, step.mode);
+              lastOwnMode.set(pairing.id, step.mode);
+            } else {
+              refusedModes.set(conversation.id, "other");
+            }
           }
+        } else if (step.mode === "never" && chosenModes.get(conversation.id) === "default") {
+          chosenModes.delete(conversation.id);
+          ownModes.set(conversation.id, step.mode);
+          lastOwnMode.set(pairing.id, step.mode);
         }
         modeAnswers.get(conversation.id)?.();
         if (mode !== step.mode) {
@@ -4707,16 +4717,19 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       firstMode = true;
       return {
         ...(start !== undefined && { start }),
-        hear(listener: (mode: string) => void) {
+        hear(listener: (mode: string, restore?: boolean) => void) {
           modeHears.set(conversation.id, listener);
           // One chosen in its first moments, before it could hear it, is told now: the User's own
           // setting too, for a run started in a mode chosen before.
           const chosen = chosenModes.get(conversation.id);
-          const wanted =
-            chosen ?? (start === undefined ? undefined : ownModes.get(conversation.id));
-          if (wanted !== undefined && wanted !== (mode ?? start)) {
+          const restoring = chosen === undefined && start !== undefined;
+          const wanted = chosen ?? (restoring ? ownModes.get(conversation.id) : undefined);
+          if (
+            (restoring && (wanted !== undefined || client !== "claude-code")) ||
+            (wanted !== undefined && wanted !== (mode ?? start))
+          ) {
             modeBefore.set(conversation.id, start);
-            listener(wanted);
+            listener(wanted ?? "", restoring);
           }
           return () => {
             if (modeHears.get(conversation.id) === listener) {
@@ -5859,14 +5872,24 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       conversationId?: string | null,
     ): Promise<{
       pairingId: string | null;
+      client?: AgentClientId | null;
       models: readonly OwnAiModel[];
       chosenModel: string | null;
       ran: string | null;
       mode: string | null;
       chosen: boolean;
       refused: string | null;
+      offeredModes?: readonly NoteMode[];
     }> {
-      if (listed.size === 0 && chosenModels.size === 0 && pendingModels.size === 0) {
+      if (
+        listed.size === 0 &&
+        chosenModels.size === 0 &&
+        pendingModels.size === 0 &&
+        ownModes.size === 0 &&
+        chosenModes.size === 0 &&
+        pendingModes.size === 0 &&
+        lastOwnMode.size === 0
+      ) {
         return {
           pairingId: null,
           models: [],
@@ -5909,31 +5932,29 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         existing?.id ??
         (conversationId === undefined ? latestConversationId(mindId, pairing.id) : null);
       const stored = storedModelFor(mindId, conversationId === null ? null : targetId, pairing.id);
-      if (models.length === 0) {
-        return {
-          pairingId: pairing.id,
-          models: [],
-          chosenModel: stored,
-          ran: null,
-          mode: null,
-          chosen: false,
-          refused: null,
-        };
-      }
       const chosenModel =
-        stored !== null && models.some((each) => each.value === stored) ? stored : null;
+        models.length === 0
+          ? stored
+          : stored !== null && models.some((each) => each.value === stored)
+            ? stored
+            : null;
       // An agent whose modes the input doesn't choose (#3765) has a picker of models alone.
       const picks = options.runner?.choosesModes(client) === true;
+      const offeredModes = picks
+        ? (options.runner?.offeredModes?.(client) ?? NOTE_MODES)
+        : undefined;
       if (conversationId === null) {
         const pending = picks ? pendingModes.get(pairing.id) : undefined;
         return {
           pairingId: pairing.id,
+          ...(client !== "claude-code" && { client }),
           models,
           chosenModel,
           ran: null,
           mode: picks ? (pending ?? lastOwnMode.get(pairing.id) ?? null) : null,
           chosen: picks && pending !== undefined,
           refused: null,
+          ...(offeredModes && offeredModes.length < NOTE_MODES.length && { offeredModes }),
         };
       }
       const chosen = picks && targetId ? chosenModes.get(targetId) : undefined;
@@ -5946,12 +5967,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         lastOwnMode.get(pairing.id);
       return {
         pairingId: pairing.id,
+        ...(client !== "claude-code" && { client }),
         models,
         chosenModel,
         ran: (targetId && ranOn.get(targetId)) ?? null,
         mode: picks ? (chosen ?? own ?? null) : null,
         chosen: picks && chosen !== undefined,
         refused: picks ? ((targetId && refusedModes.get(targetId)) ?? null) : null,
+        ...(offeredModes && offeredModes.length < NOTE_MODES.length && { offeredModes }),
       };
     },
 
@@ -6014,10 +6037,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       mode: string | null,
     ): Promise<void> {
       const askable = options.askable(mindId);
+      const offeredFor = (targetClient: OwnAiClient): readonly string[] =>
+        options.runner?.offeredModes?.(targetClient) ?? NOTE_MODES;
       if (conversationId === null) {
         const pairing = await defaultPairing(askable);
         const client = pairing && clientOf(pairing);
         if (!pairing || !client || !options.runner?.choosesModes(client)) return;
+        if (mode !== null && !offeredFor(client).includes(mode)) return;
         if (mode === null) pendingModes.delete(pairing.id);
         else pendingModes.set(pairing.id, mode);
         options.moded(null, mindId);
@@ -6030,6 +6056,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         askable.find((each) => each.id === conversation.pairing_id && canRun(each));
       const client = pairing && clientOf(pairing);
       if (!client || !options.runner?.choosesModes(client)) return;
+      if (mode !== null && !offeredFor(client).includes(mode)) return;
       const before = chosenModes.get(conversation.id);
       refusedModes.delete(conversation.id);
       if (mode === null) chosenModes.delete(conversation.id);
@@ -6038,7 +6065,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const told =
         mode ?? ownModes.get(conversation.id) ?? lastOwnMode.get(conversation.pairing_id);
       const hear = modeHears.get(conversation.id);
-      if (!hear || told === undefined) return;
+      if (!hear || (told === undefined && (mode !== null || client === "claude-code"))) return;
       modeBefore.set(conversation.id, before);
       // A request running now answers at once, switched or not: what the input shows next is true.
       modeAnswers.get(conversation.id)?.();
@@ -6050,7 +6077,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         };
         const timer = setTimeout(done, MODE_ANSWER_MS);
         modeAnswers.set(conversation.id, done);
-        hear(told);
+        hear(told ?? "", mode === null);
       });
     },
 

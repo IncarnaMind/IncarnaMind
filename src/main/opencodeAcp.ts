@@ -35,10 +35,11 @@ import {
   OPENCODE_CHECK_AGENT,
   OPENCODE_STANDALONE_ENV,
   type OPENCODE_UNASKED_MODE,
+  type OpenCodePermissionState,
   openCodeIsolatedCheckEnv,
   openCodeMcpServerFor,
   opencodeVersion,
-  readOpenCodePermissions,
+  readOpenCodePermissionState,
   verifyOpenCodeConfigIsolation,
   verifyOpenCodeSealedPermissions,
 } from "./opencode";
@@ -46,7 +47,6 @@ import {
   actionOfOpenCodeTool,
   allowOnceOfOpenCode,
   directOurOpenCodeTool,
-  isDirectOurOpenCodeServer,
   isOnlyOurOpenCodeServer,
   mergeOpenCodeToolCall,
   openCodeToolName,
@@ -121,7 +121,7 @@ export interface OpenCodeConversation extends AcpConversationRun {
     inheritedConfigContent: string,
     version: string,
     signal: AbortSignal,
-  ): Promise<typeof OPENCODE_UNASKED_MODE | null | undefined>;
+  ): Promise<OpenCodePermissionState | typeof OPENCODE_UNASKED_MODE | null | undefined>;
 }
 
 export function bindOpenCodeTurnCallbacks(
@@ -161,7 +161,7 @@ export function bindOpenCodeTurnCallbacks(
             reportedVersion,
             signal,
           )
-        : readOpenCodePermissions(
+        : readOpenCodePermissionState(
             run.path,
             run.cwd,
             activeAgent,
@@ -310,6 +310,7 @@ export const OPENCODE_ACP_PROGRAM: AcpProgram<OpenCodeConversation> = {
   agent: "OpenCode",
   serverName: SERVER,
   defaultMode: "build",
+  permissionModes: { actsModes: new Set(["never"]), inspectsActsMode: true },
   conversationOnlyTools: OPENCODE_CONVERSATION_ONLY_TOOLS,
   classifyError: classifyOpenCodeError,
   isMissingSession: isMissingOpenCodeSession,
@@ -317,7 +318,6 @@ export const OPENCODE_ACP_PROGRAM: AcpProgram<OpenCodeConversation> = {
     mergeToolCall: mergeOpenCodeToolCall,
     toolNameOf: openCodeToolName,
     directOurTool: directOurOpenCodeTool,
-    isDirectOurServer: isDirectOurOpenCodeServer,
     isOnlyOurServer: isOnlyOurOpenCodeServer,
     actionOfTool: actionOfOpenCodeTool,
     allowOnce: allowOnceOfOpenCode,

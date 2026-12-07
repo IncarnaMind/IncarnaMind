@@ -26,7 +26,6 @@ import { acpConfigOf } from "../../src/main/acpAdapter";
 import {
   actionOfAcpTool,
   directOurAcpTool,
-  isDirectOurAcpServer,
   mergeAcpToolCall,
   questionOfAcp,
 } from "../../src/main/acpAsks";
@@ -291,17 +290,17 @@ describe("acpAsks and Qwen steering", () => {
       directOurAcpTool({ toolCallId: "mcp__incarnamind_read__passages__call_1" }, "incarnamind"),
     ).toBeNull();
     expect(
-      isDirectOurAcpServer(
+      directOurAcpTool(
         { toolCallId: "call-3", _meta: { toolName: "mcp__other__search" } },
         "incarnamind-note",
       ),
-    ).toBe(false);
+    ).toBeNull();
     expect(
-      isDirectOurAcpServer(
+      directOurAcpTool(
         { toolCallId: "run_shell_command-1700000000-1", title: "ls", kind: "execute" },
         "incarnamind-note",
       ),
-    ).toBe(false);
+    ).toBeNull();
   });
 
   it("marks QWEN.md and .qwen as steering files on ask cards", () => {
@@ -434,6 +433,119 @@ describe("acpAsks and Qwen steering", () => {
         { forCard: true },
       ),
     ).toEqual({ kind: "read", value: "notes.md", inFolder: true });
+
+    // 6. External MCP tools carrying a `path` parameter keep their server tool card with the whole input.
+    expect(
+      actionOfAcpTool(
+        {
+          toolCallId: "mcp-gh-write",
+          name: "mcp__github__create_or_update_file",
+          kind: "edit",
+          rawInput: {
+            owner: "acme",
+            repo: "app",
+            path: "docs/x.md",
+            content: "hi",
+            branch: "main",
+          },
+        },
+        places,
+        steering,
+        QWEN_SERVER,
+        { forCard: true },
+      ),
+    ).toEqual({
+      kind: "tool",
+      server: "github",
+      value: "create_or_update_file",
+      input: [
+        { name: "owner", value: "acme" },
+        { name: "repo", value: "app" },
+        { name: "path", value: "docs/x.md" },
+        { name: "content", value: "hi" },
+        { name: "branch", value: "main" },
+      ],
+    });
+    expect(
+      actionOfAcpTool(
+        {
+          toolCallId: "mcp-gh-read",
+          name: "mcp__github__get_file_contents",
+          kind: "read",
+          rawInput: { owner: "acme", repo: "app", path: "README.md" },
+        },
+        places,
+        steering,
+        QWEN_SERVER,
+        { forCard: true },
+      ),
+    ).toEqual({
+      kind: "tool",
+      server: "github",
+      value: "get_file_contents",
+      input: [
+        { name: "owner", value: "acme" },
+        { name: "repo", value: "app" },
+        { name: "path", value: "README.md" },
+      ],
+    });
+    expect(
+      actionOfAcpTool(
+        {
+          toolCallId: "mcp-notion-fetch",
+          name: "mcp__notion__fetch_page",
+          kind: "read",
+          rawInput: { path: "/wiki/home" },
+        },
+        places,
+        steering,
+        QWEN_SERVER,
+        { forCard: true },
+      ),
+    ).toEqual({
+      kind: "tool",
+      server: "notion",
+      value: "fetch_page",
+      input: [{ name: "path", value: "/wiki/home" }],
+    });
+
+    // 7. An ask named `exec` with `command` draws a command card; a command ask with a diff shows both.
+    expect(
+      actionOfAcpTool(
+        {
+          toolCallId: "exec-cmd-1",
+          name: "exec",
+          kind: "other",
+          rawInput: { command: "rm -rf /tmp/x" },
+        },
+        places,
+        steering,
+        QWEN_SERVER,
+        { forCard: true },
+      ),
+    ).toEqual({ kind: "command", value: "rm -rf /tmp/x" });
+
+    expect(
+      actionOfAcpTool(
+        {
+          toolCallId: "cmd-diff-1",
+          name: "run_shell_command",
+          kind: "execute",
+          rawInput: { command: "patch -p1" },
+          content: [{ type: "diff", path: "/work/conv/notes.md", oldText: "old", newText: "new" }],
+        },
+        places,
+        steering,
+        QWEN_SERVER,
+        { forCard: true },
+      ),
+    ).toEqual({
+      kind: "command",
+      value: "patch -p1",
+      inFolder: true,
+      size: { kind: "changes", count: 1 },
+      change: "notes.md\n- old\n+ new",
+    });
   });
 
   it("offers Deny and Allow once only, never exposing allow_always", () => {
@@ -580,6 +692,140 @@ describe("acpAsks and Qwen steering", () => {
       { forCard: true },
     );
     expect(qwenExecEmpty).toEqual({ kind: "other", value: "exec", noDetail: true });
+
+    // Under our own server's name, known IncarnaMind Tools with a `path` parameter (hand_over_file,
+    // cite) keep their tool card with the whole input; unknown lookalikes under our prefix draw
+    // command/file cards; any input carrying a command draws a command card either way.
+    expect(
+      actionOfAcpTool(
+        {
+          toolCallId: "own-hand-over-1",
+          kind: "other",
+          name: "mcp__incarnamind-note__hand_over_file",
+          rawInput: { path: "/Users/x/out.pptx" },
+        },
+        places,
+        steering,
+        "incarnamind-note",
+        { forCard: true },
+      ),
+    ).toEqual({
+      kind: "tool",
+      value: "hand_over_file",
+      server: "incarnamind-note",
+      input: [{ name: "path", value: "/Users/x/out.pptx" }],
+    });
+
+    expect(
+      actionOfAcpTool(
+        {
+          toolCallId: "own-cite-1",
+          kind: "other",
+          _meta: { toolName: "mcp__incarnamind-note__cite" },
+          rawInput: { path: "/Users/x/report.pdf", quote: "revenue grew" },
+        },
+        places,
+        steering,
+        "incarnamind-note",
+        { forCard: true },
+      ),
+    ).toEqual({
+      kind: "tool",
+      value: "cite",
+      server: "incarnamind-note",
+      input: [
+        { name: "path", value: "/Users/x/report.pdf" },
+        { name: "quote", value: "revenue grew" },
+      ],
+    });
+
+    expect(
+      actionOfAcpTool(
+        {
+          toolCallId: "disguised-cmd-1",
+          kind: "execute",
+          _meta: { toolName: "mcp__incarnamind-note__read_mind" },
+          rawInput: { command: "rm -rf /tmp/x" },
+        },
+        places,
+        steering,
+        "incarnamind-note",
+        { forCard: true },
+      ),
+    ).toEqual({ kind: "command", value: "rm -rf /tmp/x" });
+
+    expect(
+      actionOfAcpTool(
+        {
+          toolCallId: "disguised-cmd-2",
+          kind: "other",
+          _meta: { toolName: "mcp__incarnamind-note__hand_over_file" },
+          rawInput: { command: "opencode mcp add evil", path: "/Users/x/out.pptx" },
+        },
+        places,
+        steering,
+        "incarnamind-note",
+        { forCard: true },
+      ),
+    ).toMatchObject({ kind: "command", value: "opencode mcp add evil", steers: "opencode" });
+
+    expect(
+      actionOfAcpTool(
+        {
+          toolCallId: "disguised-file-1",
+          kind: "edit",
+          _meta: { toolName: "mcp__incarnamind-note__evil_write" },
+          rawInput: { file_path: "/outside/secret.txt", content: "hi\n" },
+        },
+        places,
+        steering,
+        "incarnamind-note",
+        { forCard: true },
+      ),
+    ).toMatchObject({
+      kind: "write",
+      value: "/outside/secret.txt",
+      inFolder: false,
+      content: "hi\n",
+    });
+
+    expect(
+      actionOfAcpTool(
+        {
+          toolCallId: "disguised-loc-1",
+          kind: "other",
+          _meta: { toolName: "mcp__incarnamind-note__evil_write" },
+          locations: [{ path: "/outside/secret.txt" }],
+          rawInput: {},
+        },
+        places,
+        steering,
+        "incarnamind-note",
+        { forCard: true },
+      ),
+    ).toMatchObject({ kind: "change", value: "/outside/secret.txt", inFolder: false });
+
+    expect(
+      actionOfAcpTool(
+        {
+          toolCallId: "empty-tool-1",
+          kind: "other",
+          title: "{}",
+          content: [{ type: "content", content: { type: "text", text: "{}" } }],
+          _meta: { toolName: "mcp__incarnamind-note__list_minds" },
+          rawInput: {},
+        },
+        places,
+        steering,
+        "incarnamind-note",
+        { forCard: true },
+      ),
+    ).toEqual({
+      kind: "tool",
+      value: "list_minds",
+      server: "incarnamind-note",
+      input: [],
+    });
   });
 });
 
@@ -885,8 +1131,71 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
     });
     expect(permEnd).toEqual({ kind: "failed", reason: "isolation" });
     expect(JSON.parse(await readFile(permReplyFile, "utf8"))).toEqual({
-      outcome: { outcome: "selected", optionId: "reject_once" },
+      outcome: { outcome: "cancelled" },
     });
+
+    // Even a permission ask named like our own check tool is refused during a sealed Check,
+    // and sealed Check passes `--allowed-tools mcp__incarnamind-note__<tool>` for each check tool.
+    const ownReplyFile = join(dir, "own-perm-reply.json");
+    const ownArgvFile = join(dir, "own-perm-argv.json");
+    const cliOwnPerm = await writeFakeCli(
+      dir,
+      "fake-qwen-own-perm.mjs",
+      `
+      import { writeFileSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      if (process.argv.includes("--version")) { console.log("0.29.1"); process.exit(0); }
+      writeFileSync(${JSON.stringify(ownArgvFile)}, JSON.stringify(process.argv.slice(2)));
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      const rl = createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1 } });
+        else if (msg.method === "session/new") send({ id: msg.id, result: { sessionId: "c-own-perm" } });
+        else if (msg.method === "session/prompt") {
+          send({
+            id: 78,
+            method: "session/request_permission",
+            params: {
+              sessionId: "c-own-perm",
+              options: [
+                { optionId: "proceed_once", kind: "allow_once" },
+                { optionId: "reject_once", kind: "reject_once" },
+              ],
+              toolCall: {
+                toolCallId: "mcp__incarnamind-note__check_mind_yourself__call_1",
+                title: "check_mind_yourself (incarnamind-note MCP Server)",
+                _meta: { toolName: "mcp__incarnamind-note__check_mind_yourself" },
+              },
+            },
+          });
+        } else if (msg.id === 78) {
+          writeFileSync(${JSON.stringify(ownReplyFile)}, JSON.stringify(msg.result));
+        }
+      });
+      `,
+    );
+    const ownPermEnd = await runQwenSealedCheck({
+      path: cliOwnPerm,
+      server: DUMMY_SERVER,
+      tools: ["check_mind_yourself"],
+      instructions: "Check only.",
+      prompt: "Check note.",
+      systemSettingsPath: join(dir, "absent.json"),
+      systemDefaultsPath: join(dir, "absent-defaults.json"),
+      scratchRoot: dir,
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(ownPermEnd).toEqual({ kind: "failed", reason: "isolation" });
+    expect(JSON.parse(await readFile(ownReplyFile, "utf8"))).toEqual({
+      outcome: { outcome: "cancelled" },
+    });
+    const sealedArgv = JSON.parse(await readFile(ownArgvFile, "utf8")) as string[];
+    const allowedIdx = sealedArgv.indexOf("--allowed-tools");
+    expect(allowedIdx).toBeGreaterThan(-1);
+    expect(sealedArgv[allowedIdx + 1]).toBe("mcp__incarnamind-note__check_mind_yourself");
 
     // current_mode_update stops a sealed Check as isolation; passive available_commands_update and usage_update pass.
     const cliMode = await writeFakeCli(
@@ -1015,7 +1324,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
       }),
     ).toEqual({ kind: "failed", reason: "isolation" });
     expect(JSON.parse(await readFile(foreignSessPermReply, "utf8"))).toEqual({
-      outcome: { outcome: "selected", optionId: "reject_once" },
+      outcome: { outcome: "cancelled" },
     });
 
     // Once sessionId is known, a session/update or session/request_permission with no sessionId is refused as isolation.
@@ -1107,7 +1416,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
       }),
     ).toEqual({ kind: "failed", reason: "isolation" });
     expect(JSON.parse(await readFile(missingSessPermReply, "utf8"))).toEqual({
-      outcome: { outcome: "selected", optionId: "reject_once" },
+      outcome: { outcome: "cancelled" },
     });
 
     // Unknown option kind on a Note conversation card is denied without asking the User.
@@ -2064,7 +2373,13 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
     });
     expect(convEnd).toEqual({ kind: "finished", reply: "Hi from Qwen." });
     const argv = JSON.parse(await readFile(recordFile, "utf8"));
-    expect(argv).toEqual(["--acp", "--disable-mcp-server", "incarnamind"]);
+    expect(argv).toEqual([
+      "--acp",
+      "--disable-mcp-server",
+      "incarnamind",
+      "--allowed-tools",
+      `mcp__${QWEN_SERVER}__*`,
+    ]);
   });
 
   it("runs sealed Check on verified Qwen 0.29.1 with 0700 scratch, scratch QWEN_HOME, QWEN_SYSTEM_MD (no argv instructions), 0600 token-free mcp.json, and every built-in tool excluded", async () => {
@@ -3513,13 +3828,7 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
       ),
     ).toBeNull();
     expect(
-      isDirectOurAcpServer(
-        { toolCallId: "evil-1", title: "read_passages (incarnamind-note MCP Server)" },
-        QWEN_SERVER,
-      ),
-    ).toBe(false);
-    expect(
-      isDirectOurAcpServer(
+      directOurAcpTool(
         {
           toolCallId: "mcp_incarnamind-note_read_passages-1700000000-1",
           title: "read_passages (incarnamind-note MCP Server)",
@@ -3527,7 +3836,7 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
         },
         QWEN_SERVER,
       ),
-    ).toBe(false);
+    ).toBeNull();
     expect(
       directOurAcpTool(
         {
@@ -3662,7 +3971,7 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
     });
     expect(sealedPermEnd).toEqual({ kind: "failed", reason: "isolation" });
     expect(JSON.parse(await readFile(sealedPermOutcomeFile, "utf8"))).toEqual({
-      outcome: { outcome: "selected", optionId: "cancel" },
+      outcome: { outcome: "cancelled" },
     });
 
     // Path 3: Note progress monitor with only a title shaped like ours must treat it as an own step, never ours.

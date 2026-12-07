@@ -1948,6 +1948,8 @@ export interface OwnAiRunner {
    * run's `modes`; where it doesn't, the agent keeps the User's own settings for it.
    */
   choosesModes(client: OwnAiClient): boolean;
+  /** Modes offered in the conversation's mode picker when `choosesModes` is true (defaults to `NOTE_MODES`). */
+  offeredModes?(client: OwnAiClient): readonly ("default" | "auto")[];
   status(
     client: OwnAiClient,
     warm?: {
@@ -2040,7 +2042,10 @@ export interface OwnAiRunner {
      * once, which takes it from its next step; one it refuses is heard as a "modeRefused" step.
      * No `start`: the User's own settings for the agent. Nothing is written to those settings.
      */
-    modes?: { start?: string; hear(listener: (mode: string) => void): () => void };
+    modes?: {
+      start?: string;
+      hear(listener: (mode: string, restore?: boolean) => void): () => void;
+    };
     /**
      * Asks the agent, in this run's own process and before the prompt goes, which models it
      * offers: a question it answers itself, with no model call. Heard as a "models" step.

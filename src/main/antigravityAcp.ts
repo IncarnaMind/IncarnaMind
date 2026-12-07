@@ -66,6 +66,12 @@ export const ANTIGRAVITY_ACP_PROGRAM: AcpProgram = {
   serverName: ANTIGRAVITY_NOTE_SERVER,
   asks: GENERAL_ACP_ASKS,
   defaultMode: "default",
+  // Antigravity 1.5.20 `auto` is a classifier mode ("prompt on irreversible actions") and exposes
+  // no full-access ACP session mode, so Acts is never confirmed live over ACP.
+  permissionModes: {
+    values: { ask: "default" },
+    actsModes: new Set(),
+  },
   classifyError: classifyAntigravityError,
   prepareRun: prepareAntigravityRun,
 };

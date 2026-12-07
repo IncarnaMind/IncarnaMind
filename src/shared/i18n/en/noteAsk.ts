@@ -107,6 +107,7 @@ export const messages = {
   "noteAsk.mode.acceptEdits": "Edits on its own",
   "noteAsk.mode.auto": "On its own",
   "noteAsk.mode.auto.about": "Acts without asking; a safety check blocks what looks risky.",
+  "noteAsk.mode.auto.about.direct": "Acts without asking.",
   "noteAsk.mode.bypassPermissions": "Asks nothing",
   "noteAsk.mode.default": "Asks first",
   "noteAsk.mode.default.about": "Asks before anything outside your notes and Library.",

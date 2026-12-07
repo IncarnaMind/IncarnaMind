@@ -84,6 +84,11 @@ export const KIMI_ACP_PROGRAM: AcpProgram = {
   serverName: KIMI_NOTE_SERVER,
   asks: GENERAL_ACP_ASKS,
   defaultMode: "default",
+  // Kimi 2.3.1's `auto` never asks; `yolo` still asks before risky commands.
+  permissionModes: {
+    values: { ask: "default", acts: "auto" },
+    actsModes: new Set(["auto"]),
+  },
   classifyError: classifyKimiError,
   prepareRun: prepareKimiRun,
 };

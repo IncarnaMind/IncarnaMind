@@ -101,6 +101,7 @@ export async function executeSimpleAcpOwn(
         ),
       own: asking,
       ...(request.model && { model: request.model }),
+      ...(request.modes && { modes: request.modes }),
       ...(request.listModels && { listModels: true }),
       ...(request.progress && { progress: request.progress }),
       ...(request.started && { started: request.started }),

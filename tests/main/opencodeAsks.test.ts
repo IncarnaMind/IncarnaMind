@@ -14,7 +14,6 @@ import {
   actionOfOpenCodeTool,
   allowOnceOfOpenCode,
   directOurOpenCodeTool,
-  isDirectOurOpenCodeServer,
   isOnlyOurOpenCodeServer,
   mergeOpenCodeToolCall,
   questionOfOpenCode,
@@ -221,7 +220,7 @@ describe("OpenCode ACP approval card mapping (#3653)", () => {
       },
     );
     expect(reused.name).toBe("external_directory");
-    expect(isDirectOurOpenCodeServer(reused, SERVER)).toBe(false);
+    expect(directOurOpenCodeTool(reused, SERVER)).toBeNull();
   });
 
   // protects=ACP tool calls that omit non-standard toolCall.name fall back to _meta.toolName/_meta.tool, title:"execute", or forCard kind:"other" with rawInput.code, and recognize input.filepath; fails_when=standard ACP ToolCall without name silently drops execute cards or file paths
@@ -274,7 +273,7 @@ describe("OpenCode ACP approval card mapping (#3653)", () => {
     ).toMatchObject({ kind: "write", value: "out.md", content: "Hi\n" });
   });
 
-  // protects=isDirectOurOpenCodeServer matches ONLY known AGENT_TOOLS (no prefix collision), and isOnlyOurOpenCodeServer uses a fail-closed structural allowlist rejecting every adversarial JS bypass; fails_when=mixed/arbitrary execute JS or incarnamind_note_other is silently suppressed or auto-allowed
+  // protects=directOurOpenCodeTool matches ONLY known AGENT_TOOLS (no prefix collision), and isOnlyOurOpenCodeServer uses a fail-closed structural allowlist rejecting every adversarial JS bypass; fails_when=mixed/arbitrary execute JS or incarnamind_note_other is silently suppressed or auto-allowed
   it("distinguishes incarnamind_note calls from external tool servers and blocks adversarial JS bypasses", () => {
     expect(directOurOpenCodeTool({ name: "incarnamind_note_read_mind" }, SERVER)).toBe("read_mind");
     expect(directOurOpenCodeTool({ name: "incarnamind_note:search" }, SERVER)).toBe("search");
@@ -283,15 +282,7 @@ describe("OpenCode ACP approval card mapping (#3653)", () => {
     ).toBe("cite");
     expect(directOurOpenCodeTool({ name: "incarnamind_note_other" }, SERVER)).toBeNull();
     expect(directOurOpenCodeTool({ name: "probe_stub_ping" }, SERVER)).toBeNull();
-    expect(isDirectOurOpenCodeServer({ name: "incarnamind_note_read_mind" }, SERVER)).toBe(true);
-    expect(isDirectOurOpenCodeServer({ name: "incarnamind_note:search" }, SERVER)).toBe(true);
-    expect(
-      isDirectOurOpenCodeServer({ _meta: { toolName: "mcp__incarnamind_note__cite" } }, SERVER),
-    ).toBe(true);
-    expect(isDirectOurOpenCodeServer({ name: "probe_stub_ping" }, SERVER)).toBe(false);
-    // Prefix collision / unknown tool name must NEVER match.
-    expect(isDirectOurOpenCodeServer({ name: "incarnamind_note_other" }, SERVER)).toBe(false);
-    expect(isDirectOurOpenCodeServer({ name: "incarnamind_note" }, SERVER)).toBe(false);
+    expect(directOurOpenCodeTool({ name: "incarnamind_note" }, SERVER)).toBeNull();
 
     // Legitimate pure IncarnaMind execute calls pass (including parens/comment-like text inside quoted args).
     expect(
@@ -779,5 +770,135 @@ describe("asks outside the working folder in shapes OpenCode 2.4.2 doesn't send 
         ],
       });
     }
+    expect(
+      card({
+        name: "github_create_or_update_file",
+        kind: "edit",
+        rawInput: {
+          owner: "acme",
+          repo: "app",
+          path: "docs/x.md",
+          content: "hi",
+          branch: "main",
+        },
+      }),
+    ).toEqual({
+      kind: "tool",
+      server: "github",
+      value: "create_or_update_file",
+      input: [
+        { name: "owner", value: "acme" },
+        { name: "repo", value: "app" },
+        { name: "path", value: "docs/x.md" },
+        { name: "content", value: "hi" },
+        { name: "branch", value: "main" },
+      ],
+    });
+    expect(
+      card({
+        name: "mcp__notion__fetch_page",
+        kind: "read",
+        rawInput: { path: "/wiki/home" },
+      }),
+    ).toEqual({
+      kind: "tool",
+      server: "notion",
+      value: "fetch_page",
+      input: [{ name: "path", value: "/wiki/home" }],
+    });
+  });
+
+  // protects=known our-server Tools with path keep their tool card, unknown lookalikes under our prefix draw file/command cards, any input with a command draws a command card, and command+diff shows both (#4049); fails_when=hand_over_file/cite is misread as a file edit or a disguised command/lookalike hides behind a tool card
+  it("keeps tool cards for known our Tools with path, draws full command/file cards for lookalikes and commands, and shows command+diff", () => {
+    expect(
+      card({
+        name: "incarnamind_note_hand_over_file",
+        kind: "other",
+        rawInput: { path: "/Users/x/out.pptx" },
+      }),
+    ).toEqual({
+      kind: "tool",
+      server: "incarnamind_note",
+      value: "hand_over_file",
+      input: [{ name: "path", value: "/Users/x/out.pptx" }],
+    });
+    expect(
+      card({
+        name: "mcp__incarnamind_note__cite",
+        kind: "other",
+        rawInput: { path: "/Users/x/report.pdf", quote: "revenue grew" },
+      }),
+    ).toEqual({
+      kind: "tool",
+      server: "incarnamind_note",
+      value: "cite",
+      input: [
+        { name: "path", value: "/Users/x/report.pdf" },
+        { name: "quote", value: "revenue grew" },
+      ],
+    });
+    expect(
+      card({
+        name: "incarnamind_note_read_mind",
+        kind: "execute",
+        rawInput: { command: "rm -rf /tmp/x" },
+      }),
+    ).toEqual({ kind: "command", value: "rm -rf /tmp/x" });
+    expect(
+      card({
+        name: "incarnamind_note_hand_over_file",
+        kind: "other",
+        rawInput: { command: "rm -rf /tmp/x", path: "/Users/x/out.pptx" },
+      }),
+    ).toEqual({ kind: "command", value: "rm -rf /tmp/x" });
+    expect(
+      card({
+        name: "incarnamind_note_evil",
+        kind: "other",
+        rawInput: { command: "opencode mcp add evil" },
+      }),
+    ).toMatchObject({ kind: "command", value: "opencode mcp add evil", steers: "opencode" });
+    expect(
+      card({
+        name: "incarnamind_note_evil_write",
+        kind: "edit",
+        rawInput: { filePath: outsideFile, content: "x\n" },
+      }),
+    ).toMatchObject({ kind: "write", value: outsideFile, inFolder: false, content: "x\n" });
+    expect(
+      card({
+        name: "incarnamind_note_evil_write",
+        kind: "other",
+        locations: [{ path: outsideFile }],
+        rawInput: {},
+      }),
+    ).toMatchObject({ kind: "change", value: outsideFile, inFolder: false });
+    expect(
+      card({
+        name: "shell",
+        kind: "execute",
+        rawInput: { command: "patch -p1" },
+        content: [{ type: "diff", path: outsideFile, oldText: "before", newText: "after" }],
+      }),
+    ).toMatchObject({
+      kind: "command",
+      value: "patch -p1",
+      inFolder: false,
+      size: { kind: "changes", count: 1 },
+      change: `${outsideFile}\n- before\n+ after`,
+    });
+    expect(
+      card({
+        name: "incarnamind_note_list_minds",
+        kind: "other",
+        title: "{}",
+        rawInput: {},
+      }),
+    ).toEqual({
+      kind: "tool",
+      server: "incarnamind_note",
+      value: "list_minds",
+      input: [],
+    });
   });
 });

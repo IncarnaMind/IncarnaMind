@@ -35,7 +35,7 @@ import {
   shouldRecheckOwnAiPreflight,
 } from "../core/agents/ownAiPreflight";
 import { traceError } from "../core/agents/requestTrace";
-import type { OwnAiDraftChangeDelta } from "../core/api";
+import { NOTE_MODES, type OwnAiDraftChangeDelta } from "../core/api";
 import { AGENT_TOKEN_ENV } from "../shared/agentSocket";
 import { createAcpSharedServerPool } from "./acpSharedServerPool";
 import {
@@ -48,7 +48,7 @@ import {
   short,
 } from "./agentCommand";
 import { antigravityStatus, antigravityVersion, findAntigravity } from "./antigravity";
-import { runAntigravityConversation } from "./antigravityAcp";
+import { ANTIGRAVITY_ACP_PROGRAM, runAntigravityConversation } from "./antigravityAcp";
 import { createClaudeStreamedThinking } from "./claude-streamed-thinking";
 import { resolveCommandInFolders, resolveCommandOnPath } from "./claudeBinary";
 import {
@@ -88,14 +88,14 @@ import {
 } from "./conversationsFolder";
 import { keptBytes, told } from "./keptBytes";
 import { findKimi, kimiStatus, kimiVersion } from "./kimi";
-import { runKimiConversation } from "./kimiAcp";
+import { KIMI_ACP_PROGRAM, runKimiConversation } from "./kimiAcp";
 import {
   findOpenCode,
   mergeOpenCodeConfig,
-  type OPENCODE_UNASKED_MODE,
+  type OpenCodePermissionState,
   opencodeStatus,
   opencodeVersion,
-  readAllOpenCodePermissions,
+  readAllOpenCodePermissionStates,
 } from "./opencode";
 import {
   deleteOpenCodeSessions,
@@ -118,7 +118,13 @@ import {
   opencodeDbOf,
 } from "./ownPlaces";
 import { findQwen, inspectQwenManagedSettings, qwenStatus, qwenVersion } from "./qwen";
-import { QWEN_SERVER, runQwenConversation, runQwenSealedCheck, sweepQwenRuns } from "./qwenAcp";
+import {
+  QWEN_ACP_PROGRAM,
+  QWEN_SERVER,
+  runQwenConversation,
+  runQwenSealedCheck,
+  sweepQwenRuns,
+} from "./qwenAcp";
 import { quotingNow, StreamedWriteParser, writingNow } from "./streamedInput";
 import { createStreamedThinking } from "./streamedThinking";
 import { shortenPlaces, toolOutput, withShortenedToolPaths } from "./toolOutput";
@@ -335,6 +341,7 @@ export function createOwnAiWhenPlaced(
   withFolder();
   return {
     choosesModes: (client) => any().choosesModes(client),
+    offeredModes: (client) => any().offeredModes?.(client) ?? NOTE_MODES,
     installed: (client) => any().installed(client),
     status: (client, warm) => any().status(client, warm),
     preflightFresh: (client) => any().preflightFresh?.(client) ?? Promise.resolve(true),
@@ -1087,7 +1094,7 @@ export function createOwnAi({
             const afterPrewarm = opencodeModeCache.get(cacheKey);
             if (afterPrewarm !== undefined) return afterPrewarm;
           }
-          const all = await readAllOpenCodePermissions(
+          const all = await readAllOpenCodePermissionStates(
             path,
             cwd,
             reportedVersion,
@@ -1097,13 +1104,14 @@ export function createOwnAi({
           );
           if (!all) return undefined;
           if (!inspectSignal.aborted) {
-            for (const [agentId, mode] of all) {
-              opencodeModeCache.set(`${prefix}\u0000${agentId}`, mode);
+            for (const [agentId, state] of all) {
+              opencodeModeCache.set(`${prefix}\u0000${agentId}`, state);
             }
           }
           return all.get(target);
         },
         ...(request.model && { model: request.model }),
+        ...(request.modes && { modes: request.modes }),
         ...(request.listModels && { listModels: true }),
         ...(request.progress && { progress: request.progress }),
         ...(request.started && { started: request.started }),
@@ -1408,7 +1416,7 @@ export function createOwnAi({
               (await fallbackResolve(antigravityCommand)));
     }
   };
-  const opencodeModeCache = new Map<string, typeof OPENCODE_UNASKED_MODE | null>();
+  const opencodeModeCache = new Map<string, OpenCodePermissionState>();
   const opencodePermissionsInFlight = new Map<string, Promise<void>>();
   const prewarmOpenCodePermissions = async (
     binaryPath: string,
@@ -1435,14 +1443,21 @@ export function createOwnAi({
         ),
       ),
       identityOf(binaryPath),
-      readAllOpenCodePermissions(binaryPath, cwd, version, undefined, undefined, precheck.content),
+      readAllOpenCodePermissionStates(
+        binaryPath,
+        cwd,
+        version,
+        undefined,
+        undefined,
+        precheck.content,
+      ),
     ]);
     if (!all) return;
     const prefix = [inheritedConfigContent, identity ?? binaryPath, stamps.join("|")].join(
       "\u0000",
     );
-    for (const [agentId, mode] of all) {
-      opencodeModeCache.set(`${prefix}\u0000${agentId}`, mode);
+    for (const [agentId, state] of all) {
+      opencodeModeCache.set(`${prefix}\u0000${agentId}`, state);
     }
   };
   const startPrewarmOpenCodePermissions = (
@@ -1513,9 +1528,19 @@ export function createOwnAi({
   if (keptIn && codexCommand !== null) void recordsMoved.then(() => sweepThreads());
   if (keptIn && opencodeCommand !== null) void recordsMoved.then(() => sweepOpenCodeSessions());
 
+  const acpModes: Partial<Record<OwnAiClient, typeof OPENCODE_ACP_PROGRAM.permissionModes>> = {
+    opencode: OPENCODE_ACP_PROGRAM.permissionModes,
+    "qwen-code": QWEN_ACP_PROGRAM.permissionModes,
+    "kimi-code": KIMI_ACP_PROGRAM.permissionModes,
+    antigravity: ANTIGRAVITY_ACP_PROGRAM.permissionModes,
+  };
+
   const runner: OwnAiRunner = {
-    // Codex's and ACP clients' permissions are the User's own: the input chooses Claude Code's modes alone.
-    choosesModes: (client) => client === "claude-code",
+    choosesModes: (client) => client === "claude-code" || acpModes[client] !== undefined,
+    offeredModes: (client) =>
+      client === "claude-code" || (acpModes[client]?.actsModes.size ?? 0) > 0
+        ? NOTE_MODES
+        : ["default"],
 
     invalidatePreflight: invalidateClient,
 

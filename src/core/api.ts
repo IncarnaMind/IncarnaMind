@@ -14460,6 +14460,8 @@ export type NoteMode = (typeof NOTE_MODES)[number];
 export interface NoteModels {
   /** The pairing the core selected for this Note or conversation, or null when none is available. */
   pairingId?: string | null;
+  /** The selected pairing's client program, or null when none is available. */
+  client?: AgentClientId | null;
   models: NoteModel[];
   /** The model chosen by the input for this conversation or blank Note and pairing, or null. */
   chosenModel?: string | null;
@@ -14473,6 +14475,8 @@ export interface NoteModels {
   mode: string | null;
   /** Whether `mode` was chosen by the input rather than the User's own settings for the AI. */
   chosen: boolean;
+  /** Modes offered in the conversation's mode picker (defaults to `NOTE_MODES`). */
+  offeredModes?: readonly NoteMode[];
   /** Why the AI last refused a mode chosen by the input, by its own code; null for none. */
   refused: string | null;
 }

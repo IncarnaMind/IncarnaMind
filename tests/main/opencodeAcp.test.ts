@@ -29,11 +29,12 @@ import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
 import type { AgentAccess } from "../../src/core/agents/access";
 import { serveConnection } from "../../src/core/agents/mcp";
 import { OPENCODE_TOOL_OUTPUT, partBoundFor } from "../../src/core/agents/resultBound";
-import type { NoteAnswer } from "../../src/core/api";
+import { AGENT_TOOLS, type NoteAnswer } from "../../src/core/api";
 import { FORMER_CONVERSATIONS } from "../../src/main/conversationsFolder";
 import {
   isOpenCodeResultTruncated,
   runOpenCodeConversation,
+  runOpenCodeSealedCheck,
   sweepOpenCodeRuns,
 } from "../../src/main/opencodeAcp";
 import { createOwnAi } from "../../src/main/ownAi";
@@ -327,10 +328,13 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       protocol: "legacy",
     });
     expect(config.instructions).toHaveLength(1);
-    expect(config.permissions).toEqual([
-      { action: "incarnamind_note", resource: "*", effect: "allow" },
-      { action: "incarnamind_note_*", resource: "*", effect: "allow" },
-    ]);
+    expect(config.permissions).toEqual(
+      AGENT_TOOLS.map((tool) => ({
+        action: `incarnamind_note_${tool}`,
+        resource: "*",
+        effect: "allow",
+      })),
+    );
     expect(config.share).toBe("disabled");
     expect(config.update).toBe("disable");
 
@@ -494,8 +498,17 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     await mode("conv-our-mcp");
     const mcpRun = converse();
     expect(await mcpRun.ended).toEqual({ kind: "finished", reply: "Used IncarnaMind tools." });
-    expect(mcpRun.asked).toEqual([]);
-    expect(mcpRun.steps.filter((step) => step.kind === "own")).toEqual([]);
+    expect(mcpRun.asked).toEqual([
+      expect.objectContaining({
+        action: {
+          kind: "tool",
+          server: "incarnamind_note",
+          value: "read_mind",
+          input: [{ name: "mindId", value: "m1" }],
+        },
+        suggested: [],
+      }),
+    ]);
 
     await mode("conv-unmapped");
     const unmapped = converse();
@@ -720,10 +733,10 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       kind: "finished",
       reply: "Done, from the real session.",
     });
-    // Foreign-session permission request was refused directly without prompting the User.
+    // Foreign-session permission request was cancelled directly without prompting the User.
     expect(sub.asked).toEqual([]);
     expect(await answers()).toContainEqual({
-      outcome: { outcome: "selected", optionId: "reject" },
+      outcome: { outcome: "cancelled" },
     });
 
     // Stale approval left open when a queued follow-up prompt takes over is aborted and cancelled.
@@ -904,6 +917,72 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
 
     await mode("check-outside-permission");
     expect(await runCheck()).toEqual({ kind: "failed", reason: "isolation" });
+
+    // Even a permission ask named like our own check tool is refused during a sealed Check.
+    const ownToolAskCli = join(bin, "opencode-check-own-ask.mjs");
+    await writeFile(
+      ownToolAskCli,
+      `#!/usr/bin/env node
+import { createInterface } from "node:readline";
+if (process.argv.includes("--version")) { console.log("2.4.2"); process.exit(0); }
+if (process.argv[2] === "debug" && process.argv[3] === "config") { console.log(JSON.stringify({})); process.exit(0); }
+if (process.argv[2] === "debug" && process.argv[3] === "agents") {
+  console.log(JSON.stringify([{
+    id: "incarnamind_check",
+    mode: "primary",
+    permissions: [
+      { action: "*", resource: "*", effect: "deny" },
+      { action: "incarnamind_note_check_mind_yourself", resource: "*", effect: "allow" },
+      { action: "incarnamind_note_report_check", resource: "*", effect: "allow" },
+    ],
+  }]));
+  process.exit(0);
+}
+const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1 } });
+  else if (msg.method === "session/new") send({ id: msg.id, result: { sessionId: "c-own-ask", modes: { currentModeId: "incarnamind_check" } } });
+  else if (msg.method === "session/delete") send({ id: msg.id, result: {} });
+  else if (msg.method === "session/prompt") {
+    send({
+      id: 88,
+      method: "session/request_permission",
+      params: {
+        sessionId: "c-own-ask",
+        options: [
+          { optionId: "once", kind: "allow_once" },
+          { optionId: "deny", kind: "reject_once" },
+        ],
+        toolCall: {
+          toolCallId: "tc-1",
+          name: "incarnamind_note_check_mind_yourself",
+          kind: "other",
+          rawInput: {},
+        },
+      },
+    });
+  } else if (msg.id === 88) {
+    const picked = msg.result?.outcome?.optionId;
+    send({ id: 2, result: { stopReason: picked === "once" ? "end_turn" : "cancelled" } });
+  }
+});
+`,
+    );
+    await chmod(ownToolAskCli, 0o755);
+    expect(
+      await runOpenCodeSealedCheck({
+        path: ownToolAskCli,
+        server: SERVER,
+        tools: ["check_mind_yourself", "report_check"],
+        instructions: INSTRUCTIONS,
+        prompt: "Check it.",
+        signal: AbortSignal.timeout(10_000),
+        maxBytes: 1024 * 1024,
+        stallMs: 10_000,
+      }),
+    ).toEqual({ kind: "failed", reason: "isolation" });
 
     await mode("check-service-error");
     expect(await runCheck()).toEqual({ kind: "failed", reason: "service" });
@@ -1098,9 +1177,9 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(acpMerged.permission).toMatchObject({
       bash: "ask",
       edit: "ask",
-      incarnamind_note: "allow",
-      "incarnamind_note_*": "allow",
+      ...Object.fromEntries(AGENT_TOOLS.map((tool) => [`incarnamind_note_${tool}`, "allow"])),
     });
+    expect("incarnamind_note_*" in (acpMerged.permission ?? {})).toBe(false);
     expect(debugMerged.permission).toEqual(acpMerged.permission);
     expect(acpMerged.provider).toEqual({ custom: { baseURL: "https://custom.example" } });
     expect(debugMerged.provider).toEqual(acpMerged.provider);

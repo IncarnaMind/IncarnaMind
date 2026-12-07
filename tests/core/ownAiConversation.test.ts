@@ -6742,6 +6742,36 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(run.runs[2]?.modes?.start).toBeUndefined();
   });
 
+  // protects=an ACP program that reports modes without listing models still exposes its mode in noteModels, and offeredModes:["default"] restricts chooseNoteMode to Asks first only (#4049); fails_when=empty models hides the mode picker or chooseNoteMode accepts an unoffered "auto" mode
+  it("exposes mode without models and enforces offeredModes in chooseNoteMode", async () => {
+    const run = runner(async (_agent, request) => {
+      request.progress?.({ kind: "mode", mode: request.modes?.start ?? "default" });
+      return { kind: "finished", reply: "Done." };
+    });
+    run.adapter.offeredModes = () => ["default"];
+    const { core, mindId, ended } = await written(run.adapter);
+    const convId = convOf(await core.askInNote({ mindId, words: "first" }));
+    await ended(1);
+    expect(await core.noteModels(mindId, convId)).toMatchObject({
+      models: [],
+      mode: "default",
+      chosen: false,
+      offeredModes: ["default"],
+    });
+    await core.chooseNoteMode(mindId, convId, "auto");
+    expect(await core.noteModels(mindId, convId)).toMatchObject({
+      mode: "default",
+      chosen: false,
+      offeredModes: ["default"],
+    });
+    await core.chooseNoteMode(mindId, convId, "default");
+    expect(await core.noteModels(mindId, convId)).toMatchObject({
+      mode: "default",
+      chosen: true,
+      offeredModes: ["default"],
+    });
+  });
+
   // protects=a reply's Citation is shown as one only when IncarnaMind gave that token to this connection; a made-up token is not; fails_when=a token the agent made up, or one of another connection, reaches the conversation as a Citation
   it("keeps only the reply's Citations IncarnaMind gave this connection", async () => {
     const run = runner(async (agent) => {
