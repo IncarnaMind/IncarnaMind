@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { createCanvas } from "@napi-rs/canvas";
 import { expect, type Page, test } from "@playwright/test";
+import { expectDocumentStatus } from "./all";
 import {
   askInAssistant,
   createDataFolder,
@@ -84,9 +85,7 @@ async function addPage(window: Page): Promise<void> {
   await dialog.getByTestId("add-web-page-addresses").fill(`http://127.0.0.1:${port}/report`);
   await dialog.getByTestId("add-web-page-confirm").click();
   await expect(dialog).toBeHidden({ timeout: 30_000 });
-  await expect(
-    window.getByTestId("document-list-item").filter({ hasText: "Harbour trade in 2026" }),
-  ).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
+  await expectDocumentStatus(window, "Harbour trade in 2026", "ready", { timeout: 30_000 });
 }
 
 test("a chart's text is cited as its section and figure, its card says it was read from a picture, and opening it outlines the chart, in English and Chinese", async () => {

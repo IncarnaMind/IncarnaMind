@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import * as Y from "yjs";
 import { CONTENT_SCHEMA_VERSION, type CoreBridge } from "../src/core/api";
+import { openFromAll } from "./all";
 import {
   blocksUpdate,
   createDataFolder,
@@ -591,10 +592,7 @@ test("find and replace in a Note a newer version wrote: Replace is off, says why
       await core.applyMindUpdate(mind.id, new Uint8Array(bytes));
       await core.closeMind(mind.id);
     }, update);
-    await window
-      .getByTestId("mind-list-item")
-      .filter({ hasText: "From the other computer" })
-      .click();
+    await openFromAll(window, "From the other computer");
     const editor = window.getByTestId("mind-editor");
     await expect(editor).toContainText("tide tide");
     await expect(window.getByTestId("mind-notice-read-only")).toContainText("Read-only");

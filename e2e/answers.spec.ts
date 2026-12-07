@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openFirstNote, openFromAll } from "./all";
 import {
   assistantAnswers,
   createDataFolder,
@@ -71,7 +72,7 @@ test("a Question asked in the assistant gets an Answer that streams in there, an
 
   // Reopened: the conversation it was in comes back (#258), and the Block menu opens it too.
   const second = await launchApp(dataDir, { fakeChat: true });
-  await second.window.getByTestId("mind-list-item").click();
+  await openFirstNote(second.window);
   await expect(second.window.getByTestId("assistant-question")).toContainText(
     "What is IncarnaMind?",
   );
@@ -129,7 +130,7 @@ test("in a Mind written before the assistant, a Question and its Answer are drag
     { note: "Next thought" },
     { heading: "Later" },
   ]);
-  await window.getByTestId("mind-list-item").filter({ hasText: "Written before" }).click();
+  await openFromAll(window, "Written before", false);
   const editor = window.getByTestId("mind-editor");
   const question = editor.getByTestId("question");
   await expect(question.locator(".question-text")).toHaveText("What is IncarnaMind?");
@@ -165,7 +166,7 @@ test("in a Mind written before the assistant, an Answer the User edited is writt
   await mindWrittenBefore(window, "Written before", [
     { question: "What is IncarnaMind?", answer: "A notebook." },
   ]);
-  await window.getByTestId("mind-list-item").filter({ hasText: "Written before" }).click();
+  await openFromAll(window, "Written before", false);
   const editor = window.getByTestId("mind-editor");
   const answer = editor.getByTestId("answer");
   await expect(answer).toContainText("A notebook.");

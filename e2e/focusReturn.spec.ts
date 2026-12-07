@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { allItems, openAll } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -126,8 +127,9 @@ test("Esc out of a ⋯ menu gives the focus back to the row it was opened from, 
     await newMind(window);
     if (language !== "en") await setLanguage(window, language);
 
-    const mind = window.getByTestId("mind-row").first();
-    const row = mind.getByTestId("mind-list-item");
+    await openAll(window);
+    const mind = allItems(window).first();
+    const row = mind.getByTestId("all-open");
     const menu = mind.getByTestId("mind-actions");
     await row.focus();
     await expect(row).toBeFocused();

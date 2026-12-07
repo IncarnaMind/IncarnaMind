@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { buildPdf } from "../tests/helpers/pdf";
+import { expectDocumentCount, expectDocumentStatus, openFromAll } from "./all";
 import {
   addDocuments,
   createDataFolder,
@@ -78,7 +79,7 @@ test("a Contradicted result keeps its mark and card after a change of language a
   // Relaunched: the same.
   const again = await launchApp(dataDir, { fakeChat: true, home: sources });
   await setWindowSize(again.app, again.window, 1440, 900);
-  await again.window.getByTestId("mind-list-item").filter({ hasText: "Memo" }).click();
+  await openFromAll(again.window, "Memo", false);
   const markAgain = again.window.getByTestId("claim-mark");
   await expect(markAgain).toHaveAttribute("data-check", "contradicted");
   await pointAndClick(again.window, markAgain);
@@ -102,7 +103,7 @@ test("an example's Documents a check relies on stay when the language changes, a
   });
   await setWindowSize(app, window, 1440, 900);
   await leaveFirstOpen(window);
-  await expect(window.getByTestId("document-list-item")).toHaveCount(2);
+  await expectDocumentCount(window, 2);
   await useLocalChatModel(window);
   await newMind(window);
   const editor = window.getByTestId("mind-editor");
@@ -136,11 +137,10 @@ test("with the examples kept and All Documents searched, a Contradicted result o
   });
   await setWindowSize(app, window, 1440, 900);
   await leaveFirstOpen(window);
-  await expect(window.getByTestId("document-list-item")).toHaveCount(2);
+  await expectDocumentCount(window, 2);
   await useLocalChatModel(window);
   await window.getByTestId("add-documents-input").setInputFiles([join(sources, "Tides.pdf")]);
-  const tides = window.getByTestId("document-list-item").filter({ hasText: "Tides" });
-  await expect(tides).toHaveAttribute("data-status", "ready");
+  await expectDocumentStatus(window, "Tides");
   await newMind(window);
   const editor = window.getByTestId("mind-editor");
   await editor.click();
@@ -155,7 +155,6 @@ test("with the examples kept and All Documents searched, a Contradicted result o
   await expect(mark).toHaveAttribute("data-check", "contradicted");
 
   await setLanguage(window, "zh-CN");
-  await expect(window.getByTestId("document-list-item").first()).toBeVisible();
   await expect(mark).toHaveAttribute("data-check", "contradicted");
   await pointAndClick(window, mark);
   const card = window.getByTestId("claim-card");

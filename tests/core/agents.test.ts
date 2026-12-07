@@ -1386,16 +1386,12 @@ describe("outside agents", () => {
       [privateFolder.id, userKeptFolder.id].sort(),
     );
     const afterUndoDocs = await core.listDocuments();
+    expect(afterUndoDocs.map((d) => d.id).sort()).toEqual(allDocs.map((d) => d.id).sort());
     expect(afterUndoDocs.every((d) => d.tags.length === 0)).toBe(true);
-    const expectedLooseIds = allDocs
-      .filter((d) => d.id !== walledDoc.id && d.id !== userFiledDoc.id)
-      .map((d) => d.id)
-      .sort();
-    const stillLoose = afterUndo.assignments.filter(
-      (a) => a.documentId !== walledDoc.id && a.documentId !== userFiledDoc.id,
+    const filedAfterUndo = afterUndo.assignments.filter((a) => a.groupId !== null);
+    expect(filedAfterUndo.map((a) => a.documentId).sort()).toEqual(
+      [walledDoc.id, userFiledDoc.id].sort(),
     );
-    expect(stillLoose.map((a) => a.documentId).sort()).toEqual(expectedLooseIds);
-    expect(stillLoose.every((a) => a.groupId === null)).toBe(true);
     expect(afterUndo.assignments.find((a) => a.documentId === walledDoc.id)?.groupId).toBe(
       privateFolder.id,
     );

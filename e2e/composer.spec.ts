@@ -5,6 +5,7 @@ import type { Editor } from "@tiptap/core";
 import * as Y from "yjs";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openFromAll } from "./all";
 import {
   addDocuments,
   askInAssistant,
@@ -699,10 +700,9 @@ test("the model chip chooses the model for one Mind, which remembers it after a 
     // After a restart: each Mind still asks with its own.
     const second = await launchApp(dataDir, { fakeChat: true });
     window = second.window;
-    const minds = window.getByTestId("mind-list-item");
-    await pointAndClick(window, minds.filter({ hasText: "Other model" }));
+    await openFromAll(window, "Other model");
     await expect(window.getByTestId("composer-model")).toHaveText("other-model");
-    await pointAndClick(window, minds.filter({ hasText: "Default model" }));
+    await openFromAll(window, "Default model");
     await expect(window.getByTestId("composer-model")).toHaveText("fake-model");
     // The conversation it showed came back (#258); wait for it before counting Answers here.
     await expect(window.getByTestId("assistant").getByTestId("assistant-question")).toContainText(
@@ -775,10 +775,7 @@ test("a Mind written before opens with its Questions and Answers in the new styl
     }, mindId);
   const beforeState = new Uint8Array(await stored());
 
-  await pointAndClick(
-    window,
-    window.getByTestId("mind-list-item").filter({ hasText: "From before" }),
-  );
+  await openFromAll(window, "From before", false);
   const editor = window.getByTestId("mind-editor");
   const question = editor.getByTestId("question");
   await expect(question.locator(".question-text")).toHaveText("What did the tide tables say?");

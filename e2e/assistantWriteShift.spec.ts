@@ -1,11 +1,11 @@
 import { expect, type Page, test } from "@playwright/test";
+import { openFromAll } from "./all";
 import {
   askInAssistant,
   createDataFolder,
   dismissChatSetup,
   launchApp,
   mindWrittenBefore,
-  pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
@@ -116,7 +116,7 @@ async function writeShift(
     { heading: "Summary" },
     { note: "The quarter was good. Sales rose and the margin held." },
   ]);
-  await pointAndClick(window, window.getByTestId("mind-list-item").filter({ hasText: mindName }));
+  await openFromAll(window, mindName, false);
   const editor = window.locator('[data-testid="mind-editor"]:visible');
   await expect(editor).toContainText("The quarter was good.");
 

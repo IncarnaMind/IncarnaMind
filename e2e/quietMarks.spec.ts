@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
+import { openFirstNote } from "./all";
 import {
   addDocuments,
   checkCard,
@@ -204,7 +205,7 @@ test("after a check only what needs a look is marked; the sentences written befo
   await app.close();
   const restarted = await launchApp(dataDir, { fakeChat: true });
   await setWindowSize(restarted.app, restarted.window, 1440, 900);
-  await pointAndClick(restarted.window, restarted.window.getByTestId("mind-row").first());
+  await openFirstNote(restarted.window);
   await expect(marks(restarted.window)).toHaveCount(4);
   await expect(shownMarks(restarted.window)).toHaveCount(4);
   const card = await checkCard(restarted.window);

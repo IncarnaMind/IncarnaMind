@@ -394,14 +394,14 @@ for (const language of LANGUAGES) {
       expect(gap?.trailing ?? 0).toBeGreaterThanOrEqual(3);
     }
 
-    // Box 12: first request in the example does NOT add Library/Documents or shrink Examples.
-    const sidebar = window.getByTestId("sidebar");
-    await expect(sidebar.getByTestId("not-in-a-folder-title")).toHaveText(
-      say(language, "sidebar.examples"),
-    );
-    await expect(sidebar.getByTestId("library-nav")).toHaveCount(0);
-    await expect(sidebar.getByTestId("examples-section")).toHaveCount(0);
-    const docsBefore = await sidebar.getByTestId("document-list-item").count();
+    // Box 12: first request in the example does NOT add Documents.
+    const documents = () =>
+      window.evaluate(
+        async () =>
+          (await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments())
+            .length,
+      );
+    const docsBefore = await documents();
     expect(docsBefore).toBeGreaterThan(0);
     const input = window.getByTestId("note-ask-input");
     await expect(input).toBeVisible();
@@ -410,12 +410,7 @@ for (const language of LANGUAGES) {
     await expect(window.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
       timeout: 25_000,
     });
-    await expect(sidebar.getByTestId("not-in-a-folder-title")).toHaveText(
-      say(language, "sidebar.examples"),
-    );
-    await expect(sidebar.getByTestId("library-nav")).toHaveCount(0);
-    await expect(sidebar.getByTestId("examples-section")).toHaveCount(0);
-    await expect(sidebar.getByTestId("document-list-item")).toHaveCount(docsBefore);
+    expect(await documents()).toBe(docsBefore);
     await shot(window, `walk-after-first-ask-${language}`);
 
     // Box 13: quit and reopen keeps the Note the User was in in front (not Home).

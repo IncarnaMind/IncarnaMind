@@ -7,6 +7,7 @@ export const messages = {
 
   "reference.citeAs": "引用信息",
   "reference.citeAs.label": "“{name}”的引用信息",
+  "reference.citeAs.menu": "引用信息…",
   "reference.confirm": "确认无误",
   "reference.doi.invalid": "这不是 DOI：DOI 以“10.”开头，中间有斜杠",
   "reference.editHint": "点击或按 Enter 编辑",

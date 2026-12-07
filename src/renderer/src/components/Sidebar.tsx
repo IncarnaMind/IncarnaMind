@@ -1,15 +1,23 @@
-import type { ClipboardEvent } from "react";
+import type { ChangeEvent, ClipboardEvent } from "react";
+import { ADDABLE_FILES_ACCEPT } from "../../../shared/addFilesAction";
 import { useFirstOpen } from "../firstOpen";
 import { useT } from "../i18n";
 import { usePruneSelection } from "../selection";
+import { useAppStore } from "../store";
+import { moveThroughRows } from "../treeKeys";
 import { linksIn, useWebPages } from "../webPages";
 import { CopiedLine } from "./CopiedLine";
-import { DocumentsSection } from "./DocumentsSection";
 import { SettingsLineIcon } from "./icons";
+import { LinkFolderDialog } from "./LinkFolderDialog";
 import { NewMenu } from "./NewMenu";
 import { NudgeSlot } from "./NudgeSlot";
+import { SidebarAll } from "./SidebarAll";
+import { SidebarConversations } from "./SidebarConversations";
+import { SidebarFolders } from "./SidebarFolders";
 import { SidebarHeader } from "./SidebarHeader";
-import { SidebarSelection } from "./SidebarSelection";
+import { SidebarHome } from "./SidebarHome";
+import { SidebarMoveTo } from "./SidebarMoveTo";
+import { SidebarSearch } from "./SidebarSearch";
 import { SidebarStatus } from "./SidebarStatus";
 import { SidebarToggle } from "./SidebarToggle";
 import { rowButtonClass, rowClass, rowIconClass } from "./sidebarRows";
@@ -18,11 +26,10 @@ import { UndoLine } from "./UndoLine";
 /**
  * The sidebar, on the frame: a 44px header like every pane's (the window's
  * title bar starts there, with the app's mark or macOS's traffic lights) with
- * the one "+" menu, then the tree in 28px rows: the Folders, each with its
- * Minds and Documents, and Not in a Folder (see `DocumentsSection`), and a
- * footer with the tagging and processing status above Settings. Every row
- * puts its icon at x 16 and its text at x 40; section labels share the icon
- * column. The undo line, "Moved … · Undo", sits above the footer (see `UndoLine`).
+ * the one "+" menu, then three 28px rows, Home, Search and All (#4169), then the
+ * Folders and the Conversations, each scrolling on its own, and a footer with the processing status above
+ * Settings. Every row puts its icon at x 16 and its text at x 40. The undo line,
+ * "Moved … · Undo", sits above the footer (see `UndoLine`).
  */
 export function Sidebar({ width, onOpenSettings }: { width: number; onOpenSettings(): void }) {
   const t = useT();
@@ -43,14 +50,23 @@ export function Sidebar({ width, onOpenSettings }: { width: number; onOpenSettin
         <NewMenu />
       </SidebarHeader>
 
-      <div className="relative flex min-h-0 flex-1 flex-col">
-        <div
-          data-testid="sidebar-tree"
-          className="thin-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pt-2 pb-3"
-        >
-          <DocumentsSection />
-        </div>
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: ↑ and ↓ move between its rows. */}
+      <div
+        data-testid="sidebar-rows"
+        onKeyDown={(event) => {
+          if (!event.defaultPrevented) moveThroughRows(event);
+        }}
+        className="thin-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pt-2"
+      >
+        <SidebarHome />
+        <SidebarSearch />
+        <SidebarAll />
+        <SidebarFolders />
+        <SidebarConversations />
       </div>
+      <AddFilesInput />
+      <LinkFolderDialog />
+      <SidebarMoveTo />
 
       <NudgeSlot />
       <UndoLine />
@@ -60,7 +76,6 @@ export function Sidebar({ width, onOpenSettings }: { width: number; onOpenSettin
         // Its rule is inset 8px each side, like the header's.
         className="relative flex shrink-0 flex-col p-2 before:absolute before:inset-x-2 before:top-0 before:h-px before:bg-rule before:content-['']"
       >
-        <SidebarSelection />
         <SidebarStatus problemsOnly={firstOpen} />
         <div className={rowClass(false)}>
           <button type="button" onClick={onOpenSettings} className={rowButtonClass}>
@@ -73,9 +88,27 @@ export function Sidebar({ width, onOpenSettings }: { width: number; onOpenSettin
   );
 }
 
+/** Files given straight to the page arrive here, as from the dialog: the smoke tests add them so. */
+function AddFilesInput() {
+  const addPicked = (event: ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(event.target.files ?? []);
+    event.target.value = ""; // so picking the same file again still counts as a change
+    if (picked.length > 0) void useAppStore.getState().addDocuments(picked);
+  };
+  return (
+    <input
+      type="file"
+      multiple
+      accept={ADDABLE_FILES_ACCEPT}
+      data-testid="add-documents-input"
+      className="hidden"
+      onChange={addPicked}
+    />
+  );
+}
+
 /**
- * Links pasted on the sidebar are saved as web pages: in the Folder whose
- * row has the focus, if one has.
+ * Links pasted on the sidebar are saved as web pages, Not in a Folder.
  */
 function pasteLinks(event: ClipboardEvent<HTMLElement>) {
   const target = event.target instanceof HTMLElement ? event.target : null;
@@ -83,6 +116,5 @@ function pasteLinks(event: ClipboardEvent<HTMLElement>) {
   const addresses = linksIn(event.clipboardData);
   if (addresses.length === 0) return;
   event.preventDefault();
-  const folder = target?.closest('[data-testid="library-folder"]')?.getAttribute("data-folder-id");
-  void useWebPages.getState().add(addresses, folder ?? null);
+  void useWebPages.getState().add(addresses, null);
 }

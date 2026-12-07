@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
+import { expectDocumentStatus } from "./all";
 import {
   addDocuments,
   askInAssistant,
@@ -193,9 +194,7 @@ test("on first run, with the examples there, an Answer from the User's own Mind 
   await writeFile(path, "# Store notes\n\nOur gross margin rose to 41% in the third quarter.\n");
   // The examples' Documents are listed too, so the helper's count doesn't hold.
   await window.getByTestId("add-documents-input").setInputFiles([path]);
-  await expect(
-    window.getByTestId("document-list-item").filter({ hasText: "Store notes" }),
-  ).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
+  await expectDocumentStatus(window, "Store notes", "ready", { timeout: 30_000 });
   await newMind(window);
   await window.keyboard.type("Margins");
 
@@ -238,9 +237,7 @@ for (const [language, question, count] of [
     await writeFile(path, `# ${name}\n\nThe rent is 1,450 pounds a month.\n`);
     // The example's Documents are listed too, so the helper's count doesn't hold.
     await window.getByTestId("add-documents-input").setInputFiles([path]);
-    await expect(
-      window.getByTestId("document-list-item").filter({ hasText: name }),
-    ).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
+    await expectDocumentStatus(window, name, "ready", { timeout: 30_000 });
     // Three Documents in the Library in all: the two the example made, and this one.
     await expect
       .poll(async () =>

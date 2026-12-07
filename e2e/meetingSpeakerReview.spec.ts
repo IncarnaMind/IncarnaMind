@@ -10,6 +10,7 @@ import type {
 import { readVtt } from "../src/core/documents/formats/vtt";
 import { paddedClockTime } from "../src/shared/clock";
 import { lineKey } from "../src/shared/speakers";
+import { openFromAllByKey } from "./all";
 import {
   useLocalChatModel as chooseLocalChatModel,
   createDataFolder,
@@ -329,7 +330,7 @@ test("A saved Meeting asks before speaker review and shares its per-line choices
       .getByRole("button", { name: "Keep current speaker" })
       .press("Enter");
     await expect(external.getByRole("listitem").nth(2)).toContainText("Current speaker kept");
-    await expect(window.getByTestId("undo-line")).toContainText("Speaker 2");
+    await expect(window.getByTestId("undo-message")).toContainText("Speaker 2");
     await window.keyboard.press("ControlOrMeta+z");
     const kept = () =>
       window.evaluate(async (id) => {
@@ -373,10 +374,7 @@ test("A saved Meeting asks before speaker review and shares its per-line choices
       await api.restore([{ kind: "mind", id: mindId }], { reopen: true });
     }, meeting.mindId);
     await expect.poll(async () => (await meetings(window)).length).toBe(1);
-    const note = window
-      .getByTestId("mind-list-item")
-      .and(window.locator(`[data-mind-id="${meeting.mindId}"]`));
-    await pointAndClick(window, note);
+    await openFromAllByKey(window, `mind:${meeting.mindId}`);
     const restored = await openMeetingSheet(window);
     await restored.getByRole("button", { name: "复核发言人…" }).press("Enter");
     await expect(restored.getByRole("button", { name: "发送给 Soniox 并复核" })).toBeVisible();

@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { openFirstNote } from "./all";
 import {
   addDocuments,
   addTideConnector,
@@ -612,7 +613,7 @@ async function startWithMinuteHistory() {
   const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await setWindowSize(app, window, 1440, 900);
   await setSilentWaitMs(window, 300);
-  await pointAndClick(window, window.getByTestId("mind-list-item").first());
+  await openFirstNote(window);
   return { app, window };
 }
 

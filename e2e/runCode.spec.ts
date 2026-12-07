@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { translate } from "../src/shared/i18n";
+import { expectDocumentStatus } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
@@ -83,9 +84,7 @@ async function launch(language: "en" | "zh-CN", runtime: string | null) {
   await writeFile(join(sources, "orders.csv"), ORDERS);
   await addDocuments(window, [join(sources, "server.log.txt"), join(sources, "orders.csv")]);
   for (const name of ["server.log", "orders"]) {
-    await expect(
-      window.getByTestId("document-list-item").filter({ hasText: name }).first(),
-    ).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
+    await expectDocumentStatus(window, name, "ready", { timeout: 30_000 });
   }
   await newMind(window);
   return launched;

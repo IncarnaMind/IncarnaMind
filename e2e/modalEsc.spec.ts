@@ -1,9 +1,6 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import { translate } from "../src/shared/i18n";
 import {
-  addDocuments,
   agentsToConnect,
   createDataFolder,
   dismissChatSetup,
@@ -47,17 +44,6 @@ interface DialogCase {
 
 const settingsButton = (language: Language) => (language === "en" ? "Settings" : "设置");
 
-/** A Document's Tags menu names the Tags dialog. */
-async function openTagsDialog(window: Page): Promise<void> {
-  const row = window.getByTestId("document-list-item").first();
-  await row.hover();
-  await pointAndClick(window, row.getByTestId("document-tags-menu"));
-  await pointAndClick(
-    window,
-    row.getByTestId("document-tags-popover").getByTestId("open-tags-dialog"),
-  );
-}
-
 /** The sidebar's + menu, then More, then Add a web page. */
 async function openAddWebPage(window: Page): Promise<void> {
   await pointAndClick(window, window.getByTestId("plus-menu"));
@@ -90,17 +76,6 @@ const CASES: readonly DialogCase[] = [
     afterAsk: async (window) => {
       await expect(window.getByTestId("settings")).toHaveAttribute("data-page", "general");
     },
-  },
-  {
-    name: "Manage Tags",
-    testId: "tags-dialog",
-    prepare: async (window, sources) => {
-      const path = join(sources, "Tides.md");
-      await writeFile(path, "# Tides\n\nSpring tides come twice a month, at new and full moon.\n");
-      await addDocuments(window, [path]);
-    },
-    open: (window) => openTagsDialog(window),
-    ask: (window) => openTagsDialog(window),
   },
   {
     name: "Send feedback",

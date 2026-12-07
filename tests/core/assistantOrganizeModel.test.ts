@@ -13,6 +13,7 @@ import { answerEnded } from "../helpers/citations";
 import {
   createMemoryKeychain,
   createTempDataFolder,
+  enableBackgroundTaggingForTests,
   queryDatabase,
   startCore,
 } from "../helpers/core";
@@ -20,6 +21,8 @@ import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/d
 import { planReply } from "../helpers/library";
 import { type GenerateCall, scriptedModel, scriptedModels } from "../helpers/models";
 import { waitForTagging } from "../helpers/tags";
+
+enableBackgroundTaggingForTests();
 
 /**
  * The assistant's Organize needs no model the Library's Sort doesn't (#2252): for a new User whose

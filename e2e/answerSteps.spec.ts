@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openFirstNote, openFromAll } from "./all";
 import {
   type AnswerWaitForm,
   acceptPlainTextKeys,
@@ -25,7 +26,6 @@ import {
   removeDataFolder,
   setSilentWaitMs,
   setWindowSize,
-  sidebarFolder,
   sizeAssistant,
   slideToHandle,
   watchAnswerWaits,
@@ -94,7 +94,7 @@ const core = (window: Page) => ({
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       await bridge.saveChatProvider({ kind: "anthropic", apiKey: "sk-ant-test", modelId: id });
     }, modelId),
-  /** A Mind, in a Folder if given (its id and name), opened from the sidebar. */
+  /** A Mind, in a Folder if given (its id and name), opened from All. */
   mind: async (title: string, folder: { id: string; name: string } | null = null) => {
     await window.evaluate(
       async ({ name, folderId }) =>
@@ -104,13 +104,7 @@ const core = (window: Page) => ({
         }),
       { name: title, folderId: folder?.id ?? null },
     );
-    if (folder) {
-      const row = sidebarFolder(window, folder.name);
-      if ((await row.getAttribute("data-expanded")) !== "true") {
-        await pointAndClick(window, row.getByTestId("folder-row"));
-      }
-    }
-    await pointAndClick(window, window.getByTestId("mind-list-item").filter({ hasText: title }));
+    await openFromAll(window, title, false);
     await expect(frontMindName(window)).toHaveText(title);
   },
   /** A Folder holding every Document so far. */
@@ -389,7 +383,7 @@ async function startWithMinuteHistory(model?: string) {
   const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await setWindowSize(app, window, 1440, 900);
   await setSilentWaitMs(window, 600);
-  await pointAndClick(window, window.getByTestId("mind-list-item"));
+  await openFirstNote(window);
   return { app, window };
 }
 
@@ -642,10 +636,7 @@ test("the folded line opens by click, Enter and Space, at once, to the reasoning
   if (await window.getByTestId("sidebar-panel").getAttribute("data-hidden")) {
     await window.getByTestId("sidebar-toggle").click();
   }
-  await pointAndClick(
-    window,
-    window.getByTestId("mind-list-item").filter({ hasText: "Moon notes" }),
-  );
+  await openFromAll(window, "Moon notes", false);
   await expect(frontMindName(window)).toHaveText("Moon notes");
   await pointAndClick(window, timeline.getByTestId("answer-step-read"));
   await expect(frontMindName(window)).toHaveText("Lit review: tides");
@@ -786,7 +777,7 @@ test("in Chinese, the line and the timeline; after a restart the steps are still
   const second = await launchApp(dataDir, { fakeChat: true });
   window = second.window;
   await setWindowSize(second.app, window, 1440, 900);
-  await pointAndClick(window, window.getByTestId("mind-list-item"));
+  await openFirstNote(window);
   await (
     await slideToHandle(window, window.getByTestId("mind-editor").locator(":scope > *").first())
   ).click();
@@ -914,7 +905,7 @@ const EXAMPLE_LINES = {
 } as const;
 
 for (const language of ["en", "zh-CN"] as const) {
-  test(`asked from the example's Note once they have Documents, the line counts the User's two as the sidebar does and names no example (${language})`, async () => {
+  test(`asked from the example's Note once they have Documents, the line counts the User's two and names no example (${language})`, async () => {
     test.setTimeout(180_000);
     const words = EXAMPLE_LINES[language];
     const { app, window } = await start({ documents: false, examples: true });
@@ -938,9 +929,17 @@ for (const language of ["en", "zh-CN"] as const) {
     await writeFile(join(sources, "Lease 2026.pdf"), LEASE);
     await writeFile(join(sources, "Tides.pdf"), TIDES);
     await addDocuments(window, [join(sources, "Lease 2026.pdf"), join(sources, "Tides.pdf")]);
-    await expect(
-      window.getByTestId("not-in-a-folder-section").getByTestId("sidebar-section-count"),
-    ).toHaveText("2");
+    await expect
+      .poll(() =>
+        window.evaluate(async () => {
+          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          const { linkedFolderId } = await bridge.getExamples();
+          return (await bridge.listDocuments()).filter(
+            (each) => each.linkedFolderId !== linkedFolderId,
+          ).length;
+        }),
+      )
+      .toBe(2);
 
     const answer = await ask(window, words.question);
 
@@ -1044,12 +1043,12 @@ test("an empty conversation says once what it reads and searches, following focu
   await expect(window.getByTestId("assistant-empty")).toHaveCSS("font-size", "14px");
   await core(window).mind("Beta");
   await expect(reads).toHaveText("Reads “Beta” and All Documents");
-  await pointAndClick(window, window.getByTestId("open-library"));
+  await pointAndClick(window, window.getByTestId("sidebar-all"));
   await expect(reads).toHaveText("Searches All Documents");
   await screenshot(window, "steps-empty-en");
 
   // Asked: the line goes; under the Answer, Write as a note, Add to note (naming the empty Mind) and Copy.
-  await pointAndClick(window, window.getByTestId("mind-list-item").filter({ hasText: "Beta" }));
+  await openFromAll(window, "Beta", false);
   const answer = await ask(window, "When do spring tides happen?");
   await expect(reads).toHaveCount(0);
   await window.mouse.move(10, 10);
@@ -1173,7 +1172,7 @@ test("past twelve Documents, Claude Haiku 5.5 answers a Question asked again in 
   // writes Notes is offered there.
   const askAgainIn = async (title: string, question: string) => {
     await mindWrittenBefore(window, title, [{ question, answer: "Not yet." }]);
-    await pointAndClick(window, window.getByTestId("mind-list-item").filter({ hasText: title }));
+    await openFromAll(window, title, false);
     const editor = window.getByTestId("mind-editor");
     await pointAndClick(window, editor.getByTestId("question").locator(".question-text"));
     await window.keyboard.press("End");

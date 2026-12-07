@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { COMMON_FIELDS, SENDER_FIELDS, USAGE_EVENTS } from "../src/core/usageEvents";
+import { expectNoteCount } from "./all";
 import {
   askInAssistant,
   assistantAnswers,
@@ -112,7 +113,7 @@ test("a release build asks after the first Answer to the User's own Question, se
 
   // Asked once: not again, even after another Answer.
   const second = await launchApp(dataDir, releaseOptions());
-  await expect(second.window.getByTestId("mind-list-item")).toHaveCount(1);
+  await expectNoteCount(second.window, 1);
   await askInAssistant(second.window, "Where does tea come from?");
   await expect(second.window.getByTestId("usage-data-card")).toBeHidden();
   await flushUsageData(second.app);
@@ -177,7 +178,7 @@ test("nothing is sent or kept to send before Send; after it, an example opened c
   // An example opened before the question: its event is neither sent nor kept.
   const examples = await examplesMenu(window);
   await pointAndClick(window, examples.locator('[data-group="meetings"]'));
-  await expect(window.getByTestId("mind-list-item")).toHaveCount(2);
+  await expectNoteCount(window, 2);
   await useLocalChatModel(window);
   await askOwnQuestion(window, card);
   await expect(card).toBeVisible();

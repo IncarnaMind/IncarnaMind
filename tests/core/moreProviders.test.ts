@@ -11,12 +11,19 @@ import { catalogModel } from "../../src/core/providers/catalog";
 import { catalogProvider, endpointOf } from "../../src/core/providers/catalog/providers";
 import { type ChatModelSpec, createAiSdkChatModel } from "../../src/core/providers/models";
 import { askAndFinish, citationsIn, setUpWithDocuments } from "../helpers/citations";
-import { createTempDataFolder, startCore, turnOnAutomaticTagging } from "../helpers/core";
+import {
+  createTempDataFolder,
+  enableBackgroundTaggingForTests,
+  startCore,
+  turnOnAutomaticTagging,
+} from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { fakeProvider, type Loose, type RecordedRequest } from "../helpers/fakeProvider";
 import { replyingModel, scriptedModels } from "../helpers/models";
 import { buildPdf } from "../helpers/pdf";
 import { taggingModel, waitForTagging } from "../helpers/tags";
+
+enableBackgroundTaggingForTests();
 
 afterEach(() => vi.unstubAllGlobals());
 

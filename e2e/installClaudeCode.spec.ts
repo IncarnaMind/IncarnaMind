@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import { expectDocumentStatus } from "./all";
 import {
   acceptPlainTextKeys,
   checkCard,
@@ -168,7 +169,7 @@ test("empty states and Settings › AI offer Install Claude Code, Cancel restore
       (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.addDocuments([file]),
     docPath,
   );
-  await expect(window.getByTestId("document-list-item")).toHaveAttribute("data-status", "ready", {
+  await expectDocumentStatus(window, undefined, "ready", {
     timeout: 15_000,
   });
 

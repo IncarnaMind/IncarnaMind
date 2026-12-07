@@ -3,6 +3,14 @@ import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import {
+  documentInAll,
+  expectDocumentStatus,
+  fromFolderMenu,
+  openAll,
+  openFirstNote,
+  openFolderInAll,
+} from "./all";
+import {
   addDocuments,
   coreOf,
   createDataFolder,
@@ -26,7 +34,6 @@ import {
   setMotionSpeed,
   setWindowSize,
   showSourceLocations,
-  sidebarFolder,
   tabMenu,
 } from "./app";
 
@@ -73,11 +80,13 @@ const deletedMindIds = (window: Page) =>
     (await core.listDeleted()).filter((item) => item.kind === "mind").map((item) => item.id),
   );
 
-const documentRow = (window: Page, name: string) =>
-  window.getByTestId("document-list-item").filter({ hasText: name });
-
 async function documentMenuCommand(window: Page, name: string, command: string): Promise<void> {
-  await pointAndClick(window, documentRow(window, name).getByTestId("document-file-menu"));
+  await openAll(window);
+  const clearFilter = window.getByTestId("all-folder-clear");
+  if (await clearFilter.isVisible()) await clearFilter.click();
+  const row = documentInAll(window, name);
+  await row.hover();
+  await pointAndClick(window, row.getByTestId("document-file-menu"));
   await pointAndClick(
     window,
     window.getByTestId("document-file-actions").filter({ visible: true }).getByTestId(command),
@@ -92,7 +101,7 @@ async function startWithADocument(language: "en" | "zh-CN" = "en") {
   // Added by the core, not through the sidebar's picker, which leaves a step of its own for ⌘Z.
   const path = join(sources, "Tides.txt");
   await (await coreOf(window)).evaluate(async (core, file) => core.addDocuments([file]), path);
-  await expect(window.getByTestId("document-list-item")).toHaveAttribute("data-status", "ready");
+  await expectDocumentStatus(window);
   await read(window, (core) => core.createLibraryGroup({ name: "Finance", description: "" }));
   if (language !== "en") await setLanguage(window, language);
   return running;
@@ -120,11 +129,8 @@ test("Ask about a Document with no Mind to ask in, New note here, ⌘N, + and St
   // With no Mind, asking about a Document makes one.
   await madeQuietly(window, () => documentMenuCommand(window, "Tides", "document.ask"));
 
-  const finance = sidebarFolder(window, "Finance");
-  await madeQuietly(window, async () => {
-    await finance.getByTestId("folder-row").click({ button: "right" });
-    await finance.getByTestId("folder.newMind").click();
-  });
+  await openFolderInAll(window, "Finance");
+  await madeQuietly(window, () => fromFolderMenu(window, "folder.newMind"));
   expect(await read(window, async (core) => (await core.listMinds()).length)).toBe(2);
 
   await madeQuietly(window, () => window.keyboard.press("ControlOrMeta+n"));
@@ -189,7 +195,7 @@ test("a Mind made, then written in, goes to Recently deleted with its text when 
   await leaveText(window);
   await undo(window);
   await expect.poll(() => mindIds(window)).toHaveLength(1);
-  await pointAndClick(window, window.getByTestId("mind-list-item"));
+  await openFirstNote(window);
   await expect(frontMindName(window)).toHaveText("Ferries");
   await expect(window.getByTestId("mind-editor")).toContainText("Ferries run at noon");
 });

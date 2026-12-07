@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { translate } from "../src/shared/i18n";
 import { wordFile, paragraph as wordParagraph } from "../tests/helpers/word";
+import { documentInAll, expectDocumentStatus, expectNoDocument, openAll } from "./all";
 import {
   addDocuments,
   checkCard,
@@ -168,7 +169,8 @@ test("“Ask about this Document” sets the Mind's scope, and one click goes ba
   const input = composer.getByTestId("composer-input");
   const all = composer.getByTestId("composer-scope-all");
   const askAbout = async () => {
-    const row = window.getByTestId("document-list-item").filter({ hasText: "Harbour times" });
+    await openAll(window);
+    const row = documentInAll(window, "Harbour times");
     await openDocumentMenu(row);
     await pointAndClick(window, row.getByTestId("document.ask"));
     await expect(chip).toHaveText("Harbour times");
@@ -256,7 +258,7 @@ test("when the Mind's own scope holds nothing, the check says so and offers all 
       (core, documentId) => core.deleteDocument(documentId),
       id,
     );
-    await expect(window.getByTestId("document-list-item").filter({ hasText: name })).toHaveCount(0);
+    await expectNoDocument(window, name);
   };
   await remove("Harbour times");
 
@@ -329,8 +331,7 @@ test("a Mind imported from a Word file isn't supported by its own file, and the 
     "Draft memo.docx",
     wordFile({ body: wordParagraph(OWN) }),
   );
-  const item = window.getByTestId("document-list-item").filter({ hasText: "Draft memo" });
-  await expect(item).toHaveAttribute("data-status", "ready");
+  await expectDocumentStatus(window, "Draft memo");
   const editor = window.getByTestId("mind-editor");
   const line = editor.locator("p", { hasText: "Harbours publish" });
   await slideSelect(window, line, "Harbours publish", { line, words: "week." });

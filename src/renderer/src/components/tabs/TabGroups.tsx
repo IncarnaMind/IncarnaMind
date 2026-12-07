@@ -17,12 +17,11 @@ import { useShareDialog } from "../../shareDialog";
 import { useAppStore } from "../../store";
 import { forgetTabCloseFocus, resumeTabCloseFocus } from "../../tabFocus";
 import { useGroupsMerged } from "../../useWindowWidth";
-import { ArtifactsPage } from "../artifacts/ArtifactsPage";
+import { AllPage } from "../all/AllPage";
 import { CanvasTab } from "../canvases/CanvasTab";
 import { ExportDialog } from "../ExportDialog";
 import { FigureScheduleTab } from "../figures/FigureScheduleTab";
 import { HomePane } from "../home/HomePane";
-import { LibraryPane } from "../LibraryPane";
 import { ResizeRod } from "../ResizeRod";
 import { ShareDialog } from "../ShareDialog";
 import { DocumentTab } from "./DocumentTab";
@@ -378,11 +377,9 @@ function TabGroup({
             ) : tab.item.kind === "figures" ? (
               <FigureScheduleTab key={`${tab.id}:${tab.item.mindId}`} mindId={tab.item.mindId} />
             ) : tab.item.kind === "library" ? (
-              <LibraryPane />
+              <AllPage />
             ) : tab.item.kind === "home" ? (
               <HomePane />
-            ) : tab.item.kind === "artifacts" ? (
-              <ArtifactsPage />
             ) : tab.item.kind === "canvas" ? (
               <CanvasTab key={`${tab.id}:${tab.item.canvasId}`} canvasId={tab.item.canvasId} />
             ) : (

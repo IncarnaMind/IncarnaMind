@@ -22,7 +22,7 @@ import { ANSWER_PROBLEMS } from "../../src/renderer/src/problems";
 import { type MessageKey, translate } from "../../src/shared/i18n";
 import { checkGenerate, checkReply, type Plan } from "../helpers/checks";
 import { answerEnded, askAndFinish, askNew, setUpWithDocuments } from "../helpers/citations";
-import { createTempDataFolder, startCore } from "../helpers/core";
+import { createTempDataFolder, enableBackgroundTaggingForTests, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { note, question, writeMind } from "../helpers/minds";
 import {
@@ -33,6 +33,8 @@ import {
   scriptedModels,
 } from "../helpers/models";
 import { taggingModel, waitForTagging } from "../helpers/tags";
+
+enableBackgroundTaggingForTests();
 
 const ROOT = join(__dirname, "../..");
 

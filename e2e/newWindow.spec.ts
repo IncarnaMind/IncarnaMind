@@ -5,6 +5,7 @@ import { appLink } from "../src/shared/appLinks";
 import { buildPdf } from "../tests/helpers/pdf";
 import { processRunning } from "../tests/helpers/processRunning";
 import { paragraph, run, tracked, wordFile } from "../tests/helpers/word";
+import { allPage, openAll, openFromAll } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
@@ -105,9 +106,7 @@ async function waitForAppWindow(
 }
 
 async function openSidebarMind(window: Page, title: string): Promise<void> {
-  const row = window.getByTestId("mind-list-item").filter({ hasText: title }).first();
-  await expect(row).toBeVisible();
-  await pointAndClick(window, row);
+  await openFromAll(window, title);
   await expect(frontMindName(window)).toHaveText(title);
 }
 
@@ -222,7 +221,7 @@ test("New Window opens on Home beside the first window, keeps independent tabs/s
 
   // Opens on Home, same Library, takes no tab from Window 1, offset from Window 1.
   await expect(win2.getByTestId("home-scroller")).toBeVisible();
-  await expect(win2.getByTestId("mind-list-item").filter({ hasText: "Alpha" })).toBeVisible();
+  await expect(win2.getByTestId("home-recent").getByText("Alpha")).toBeVisible();
   await expect(frontMindName(win1)).toHaveText("Alpha");
   const info1 = await boundsOf(app, win1Id);
   const info2 = await boundsOf(app, win2Id);
@@ -526,7 +525,8 @@ test("One Note in two windows syncs typing, waiting changes, running Checks with
   // and closing Window 1 (which started it) does NOT stop the recording.
   await recordMeeting(win1);
   const meetingTitle = (await frontMindName(win1).textContent())?.trim() ?? "";
-  await expect(win2.getByTestId("mind-recording")).toHaveCount(1, { timeout: 15_000 });
+  await openAll(win2);
+  await expect(allPage(win2).getByTestId("all-recording")).toHaveCount(1, { timeout: 15_000 });
   const panelCount = await app.evaluate(
     ({ BrowserWindow }) =>
       BrowserWindow.getAllWindows().filter((win) => win.webContents.getURL().includes("panel"))

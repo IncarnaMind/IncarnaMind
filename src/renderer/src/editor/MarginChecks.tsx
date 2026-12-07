@@ -26,8 +26,8 @@ import { ClaimMarkIcon, type ClaimMarkState } from "../components/icons";
 import { useEarlyChecks } from "../earlyChecks";
 import { focusFigure, openFigureSchedule, useFigureFocus } from "../figures";
 import { useT } from "../i18n";
-import { mindFolded } from "../mindColumn";
-import { motionMode, subscribeMotion } from "../motion";
+import { mindColumnWidth } from "../mindColumn";
+import { afterMotion, motionMode, subscribeMotion } from "../motion";
 import { citationStepOpen } from "../nudges";
 import { useAppStore } from "../store";
 import {
@@ -54,7 +54,6 @@ import {
   readsTheSame,
   type ShownClaim,
   setClaimEveryResult,
-  setClaimInline,
   setClaimRooms,
   shownClaims,
 } from "./claimChecks";
@@ -82,6 +81,7 @@ import { positionOf } from "./proposalReview";
 import { isQuietFocus } from "./quietFocus";
 import { scrollMindTo } from "./reviewPick";
 import { useEveryCheckResult } from "./useEveryCheckResult";
+import { useMindFolded } from "./useMindFolded";
 
 /** How long a pointer rests on a mark before its card shows, and how long it may leave before it goes. */
 const SHOW_MS = 120;
@@ -417,16 +417,8 @@ export function MarginChecks({
   const [quotedByKey, setQuotedByKey] = useState<ReadonlyMap<string, QuotedWordsOnPage>>(
     () => new Map(),
   );
-  /** Whether the Mind's column has folded its margins, its checks drawn in the text instead. */
-  const [folded, setFolded] = useState(() => {
-    const column = editor.view.dom.closest(".mind-column");
-    return column ? mindFolded(column.getBoundingClientRect().width) : false;
-  });
-  /** Whether the marks are drawn in the text, followed by the measuring effect (it outlives a render). */
-  const foldedNow = useRef(folded);
-  useEffect(() => {
-    foldedNow.current = folded;
-  }, [folded]);
+  const foldedNow = useRef(false);
+  const folded = useMindFolded(editor, foldedNow);
   /** Each mark's state as last drawn: a change from "checking" is its check finishing. */
   const seen = useRef(new Map<string, ClaimMarkState>());
   /** The entrance delays of the marks that appeared that way, by key and state. */
@@ -439,25 +431,6 @@ export function MarginChecks({
   const widthSnapshots = useRef(
     new Map<string, { claim: ShownClaim; shown: boolean; folded: boolean; mayVary: boolean }>(),
   );
-
-  useEffect(() => {
-    const column = editor.view.dom.closest(".mind-column");
-    if (!column) return;
-    let lastFolded = foldedNow.current;
-    if (!editor.isDestroyed) setClaimInline(editor.view, lastFolded);
-    const measure = () => {
-      const next = mindFolded(column.getBoundingClientRect().width);
-      if (next === lastFolded) return;
-      lastFolded = next;
-      // Before the transaction below, which measures the marks: they must be placed for this fold.
-      foldedNow.current = next;
-      setFolded(next);
-      if (!editor.isDestroyed) setClaimInline(editor.view, next);
-    };
-    const observer = new ResizeObserver(measure);
-    observer.observe(column);
-    return () => observer.disconnect();
-  }, [editor]);
 
   const everyResult = useEveryCheckResult(mind.doc);
   useEffect(() => {
@@ -591,6 +564,7 @@ export function MarginChecks({
   useLayoutEffect(() => {
     let frame = 0;
     let warmBoxesTimer: number | undefined;
+    let stopMotion: (() => void) | null = null;
     /** Whether the next frame measures every mark, rather than those in the `touched` blocks. */
     let all = true;
     /** Whether the next frame reads how the marks show again: the checks or the selection changed. */
@@ -1106,6 +1080,8 @@ export function MarginChecks({
         mark.delay = reveals.current.get(`${mark.key}:${mark.state}`) ?? null;
       applyPositions(next);
       setMarks((drawn) => (sameMarkContent(drawn, next) ? drawn : next));
+      stopMotion?.();
+      stopMotion = afterMotion(() => request());
       if (!keepBoxes && claims.length > 0) {
         clearTimeout(warmBoxesTimer);
         warmBoxesTimer = window.setTimeout(() => {
@@ -1211,7 +1187,7 @@ export function MarginChecks({
     const pane = editor.view.dom.closest(".mind-column");
     let paneWidth: number | null = null;
     const paneResizes = new ResizeObserver(() => {
-      const width = pane?.getBoundingClientRect().width ?? 0;
+      const width = pane ? mindColumnWidth(pane) : 0;
       if (paneWidth === null) {
         paneWidth = width;
         return;
@@ -1291,6 +1267,7 @@ export function MarginChecks({
     return () => {
       cancelAnimationFrame(frame);
       clearTimeout(warmBoxesTimer);
+      stopMotion?.();
       stopEarly();
       stopCards();
       editor.off("transaction", onTransaction);

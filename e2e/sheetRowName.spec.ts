@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { xlsxPackage } from "../tests/helpers/office";
+import { expectDocumentStatus } from "./all";
 import {
   addDocuments,
   askInAssistant,
@@ -146,11 +147,7 @@ for (const width of [1600, 900]) {
     await dismissChatSetup(window);
     await connectLocalChatModel(window);
     await addDocuments(window, [file]);
-    await expect(window.getByTestId("document-list-item").first()).toHaveAttribute(
-      "data-status",
-      "ready",
-      { timeout: 30_000 },
-    );
+    await expectDocumentStatus(window, undefined, "ready", { timeout: 30_000 });
 
     // The scripted model cites the line that shares the most words with a Question that says
     // "each", and that line and the next two when it says "three rows".

@@ -8,6 +8,7 @@ import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { WorkbookBuilder } from "../tests/helpers/financeWorkbooks";
 import { buildPdf } from "../tests/helpers/pdf";
 import { plainDeck } from "../tests/helpers/pptx";
+import { documentInAll, openAll, openDocumentFromAll } from "./all";
 import {
   acceptPlainTextKeys,
   checkAssistantWrites,
@@ -125,12 +126,9 @@ async function claudeCode(window: Page): Promise<Client> {
   return agent;
 }
 
-/** Opens the handed file named so, as the User opens it from the sidebar. */
+/** Opens the handed file named so, as the User opens it from All. */
 async function openHanded(window: Page, name: string): Promise<void> {
-  await pointAndClick(
-    window,
-    window.getByTestId("document-list-item").filter({ hasText: name }).first(),
-  );
+  await openDocumentFromAll(window, name);
 }
 
 /** The prompt a recorded link would have typed in Claude Code. */
@@ -208,7 +206,8 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(typedIn((await urlsOpened(app))[0])).toBe(words.asked);
 
       // The file's row says what it is, and offers to cite it.
-      const file = window.getByTestId("document-list-item").filter({ hasText: "Harbour review" });
+      await openAll(window);
+      const file = documentInAll(window, "Harbour review");
       await expect(file.getByTestId("document-not-cited")).toHaveAttribute(
         "title",
         words.handedHint,

@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
+import { expectDocumentAdded, openAll, searchAll } from "./all";
 import {
   addDocuments,
   confirmLink,
@@ -12,6 +13,7 @@ import {
   leaveText,
   linkedFolderRow,
   newMind,
+  openLinkedFolder,
   pointAndClick,
   removeDataFolder,
   setLanguage,
@@ -92,9 +94,6 @@ async function openPalette(window: Page, query: string): Promise<void> {
 const commandItem = (window: Page, id: string) =>
   palette(window).locator(`[data-key="command:${id}"]`);
 
-const documentItems = (window: Page, name: string) =>
-  window.getByTestId("document-list-item").filter({ hasText: name });
-
 test("⌘K finds Add Documents… and Link a folder… by name, and each opens what its button opens", async () => {
   const { app, window } = await launchApp(dataDir);
   try {
@@ -108,7 +107,7 @@ test("⌘K finds Add Documents… and Link a folder… by name, and each opens w
     await expect(add).toContainText(KEYS);
     await window.keyboard.press("Enter");
     await expect(palette(window)).toBeHidden();
-    await expect(documentItems(window, "Tides")).toHaveCount(1);
+    await expectDocumentAdded(window, "Tides");
 
     await interceptOpenDialog(app, await writeFolder("Carriers"));
     await openPalette(window, "link a folder");
@@ -118,6 +117,7 @@ test("⌘K finds Add Documents… and Link a folder… by name, and each opens w
     await expect(dialog).toBeVisible();
     await expect(dialog.getByTestId("link-folder-files")).toBeVisible();
     await confirmLink(dialog);
+    await openLinkedFolder(window, "Carriers");
     await expect(linkedFolderRow(window, "Carriers")).toBeVisible();
   } finally {
     await app.close();
@@ -136,7 +136,7 @@ test("in Chinese ⌘K finds them by pinyin and by its initials, and each opens w
     await expect(commandItem(window, "documents.add")).toContainText("添加文档…");
     await window.keyboard.press("Enter");
     await expect(palette(window)).toBeHidden();
-    await expect(documentItems(window, "Tides")).toHaveCount(1);
+    await expectDocumentAdded(window, "Tides");
 
     await interceptOpenDialog(app, await writeFolder("Carriers"));
     await openPalette(window, "glwjj");
@@ -163,15 +163,14 @@ test("⌘O opens the picker from the sidebar, a Mind and the Library, and does n
     expect(await takesKeys(window)).toBe(true);
     await expect.poll(() => pickersAsked(app)).toBe(2);
 
-    await window.getByTestId("open-library").click();
-    await expect(window.getByTestId("library-search")).toBeVisible();
-    await window.getByTestId("library-search").click();
-    await expect(window.getByTestId("library-search")).toBeFocused();
+    await searchAll(window, "");
+    await window.getByTestId("all-search").click();
+    await expect(window.getByTestId("all-search")).toBeFocused();
     await window.keyboard.press("ControlOrMeta+o");
     expect(await takesKeys(window)).toBe(true);
     expect(await pickersAsked(app)).toBe(2);
 
-    await window.getByTestId("library-empty-add-files").focus();
+    await window.getByTestId("all-view-toggle").focus();
     await window.keyboard.press("ControlOrMeta+o");
     await expect.poll(() => pickersAsked(app)).toBe(3);
 
@@ -195,7 +194,7 @@ test("⌘O adds the Documents picked", async () => {
     await interceptOpenDialog(app, await writeSource("Rates.txt"));
     await leaveText(window);
     await window.keyboard.press("ControlOrMeta+o");
-    await expect(documentItems(window, "Rates")).toHaveCount(1);
+    await expectDocumentAdded(window, "Rates");
   } finally {
     await app.close();
   }
@@ -205,7 +204,7 @@ for (const { width, language } of [
   { width: 900, language: "en" },
   { width: 1600, language: "zh-CN" },
 ] as const) {
-  test(`the Library's Add menu shows ⌘O beside its first row at ${width}px, in ${language === "en" ? "English" : "Chinese"}, and the row adds Documents`, async () => {
+  test(`All's + menu shows ⌘O beside Add files at ${width}px, in ${language === "en" ? "English" : "Chinese"}, and the row adds Documents`, async () => {
     const { app, window } = await launchApp(dataDir);
     try {
       await setWindowSize(app, window, width, 700);
@@ -213,12 +212,11 @@ for (const { width, language } of [
       await setLanguage(window, language);
       await addDocuments(window, [await writeSource("Seed.txt")]);
       await interceptOpenDialog(app, await writeSource("Tides.txt"));
-      await window.getByTestId("open-library").click();
+      await openAll(window);
 
-      const add = window.getByTestId("library-add-documents");
-      await pointAndClick(window, add);
-      const menu = window.getByTestId("library-add-documents-items");
-      const row = window.getByTestId("library-add-files");
+      await pointAndClick(window, window.getByTestId("all-add"));
+      const menu = window.getByTestId("plus-menu-items").filter({ visible: true });
+      const row = menu.getByTestId("all-add-documents");
       await expect(row).toContainText(KEYS);
       const [menuBox, rowBox] = await Promise.all([menu.boundingBox(), row.boundingBox()]);
       if (!menuBox || !rowBox) throw new Error("The menu isn't showing.");
@@ -226,7 +224,7 @@ for (const { width, language } of [
       expect(rowBox.x + rowBox.width).toBeLessThanOrEqual(menuBox.x + menuBox.width);
 
       await pointAndClick(window, row);
-      await expect(documentItems(window, "Tides")).toHaveCount(1);
+      await expectDocumentAdded(window, "Tides");
     } finally {
       await app.close();
     }
@@ -267,11 +265,11 @@ test("the File menu has Add Documents… on ⌘O and Link a folder…, no other 
       const file = Menu.getApplicationMenu()?.items.find((item) => item.label === "File");
       file?.submenu?.items.find((item) => item.label === "Add Documents…")?.click();
     });
-    await expect(documentItems(window, "Tides")).toHaveCount(1);
+    await expectDocumentAdded(window, "Tides");
 
-    await window.getByTestId("open-library").click();
-    await window.getByTestId("library-search").click();
-    await expect(window.getByTestId("library-search")).toBeFocused();
+    await searchAll(window, "");
+    await window.getByTestId("all-search").click();
+    await expect(window.getByTestId("all-search")).toBeFocused();
     await interceptOpenDialog(app, await writeFolder("Carriers"));
     await app.evaluate(({ Menu }) => {
       const file = Menu.getApplicationMenu()?.items.find((item) => item.label === "File");

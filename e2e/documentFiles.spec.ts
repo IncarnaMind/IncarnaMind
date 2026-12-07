@@ -2,6 +2,7 @@ import { realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { buildPdf } from "../tests/helpers/pdf";
+import { documentsInAll, openAll } from "./all";
 import {
   addDocuments,
   createDataFolder,
@@ -37,7 +38,8 @@ test("Open in default app and Show in folder use the file where the User keeps i
   await interceptOpenPath(app);
   await interceptShowItemInFolder(app);
   const original = await realpath(join(sources, "Report.pdf"));
-  const item = window.getByTestId("document-list-item");
+  await openAll(window);
+  const item = documentsInAll(window);
 
   // Renaming (from its menu) changes the Document's name, never its file.
   await openDocumentMenu(item);

@@ -96,7 +96,20 @@ export function MoveToPicker({
       : [unfiledOption];
   const matching = (query: string): PickerSection<Choice>[] => {
     const words = queryWords(query);
-    if (words.length === 0) return [{ options: [...topLevel, ...treeOptions(groups, "", t)] }];
+    if (words.length === 0) {
+      // Ends with New Folder, untitled, its name typed once it is made (#4169).
+      const blank: PickerOption<Choice>[] = onCreate
+        ? [
+            {
+              id: { newFolder: "" },
+              label: t("menu.newFolder"),
+              data: { "data-new-folder": "true" },
+              icon: <FolderPlusLineIcon className="shrink-0 text-ink-meta" />,
+            },
+          ]
+        : [];
+      return [{ options: [...topLevel, ...treeOptions(groups, "", t), ...blank] }];
+    }
     // "Not in a Folder" (or the top level) is found by typing its words too, and ranked with
     // the Folders: an exact Folder named "Folder" comes before "Not in a Folder".
     const scoreOf = (option: PickerOption<Choice>) =>

@@ -2,25 +2,15 @@ import { moveIntoFolder } from "../folderDrag";
 import { itemsOf, type MoveItems } from "../moves";
 import { nameOfMoved, useSidebarMove } from "../sidebarMoves";
 import { useAppStore } from "../store";
-import { useFolds } from "./LibraryFolders";
 import { MoveToPicker } from "./MoveToPicker";
 
-// The Folder they went into opens, so they stay in sight.
-async function moveThere(items: MoveItems, folderId: string | null): Promise<void> {
-  await moveIntoFolder(items, folderId);
-  if (folderId) useFolds.getState().reveal(folderId);
-}
+const moveThere = (items: MoveItems, folderId: string | null) => moveIntoFolder(items, folderId);
 
-async function moveIntoNew(items: MoveItems, name: string): Promise<void> {
-  const made = await useAppStore.getState().createFolder(items, name);
-  if (made) useFolds.getState().reveal(made);
-}
+const moveIntoNew = (items: MoveItems, name: string) =>
+  useAppStore.getState().createFolder(items, name);
 
-/** A Folder put inside another, or at the top level: the Folder it went into opens, so it stays in sight. */
-async function moveFolderThere(folderId: string, parentId: string | null): Promise<void> {
-  await useAppStore.getState().moveFolder(folderId, parentId);
-  if (parentId) useFolds.getState().reveal(parentId);
-}
+const moveFolderThere = (folderId: string, parentId: string | null) =>
+  useAppStore.getState().moveFolder(folderId, parentId);
 
 export function SidebarMoveTo() {
   const request = useSidebarMove((state) => state.request);

@@ -60,6 +60,7 @@ import { Reply } from "./Reply";
 import { ReplyCheckButton } from "./ReplyCheckButton";
 import { FailedStepsList, GroupedStepsList, StepLine } from "./StepRows";
 import { TurnArtifactCards, useTurnArtifactCards } from "./TurnArtifactCards";
+import { turnAgentName } from "./turnAgent";
 
 type Translate = ReturnType<typeof useT>;
 
@@ -398,7 +399,7 @@ export function NoteConversationBody({
           showNoteLabel={index === 0 || displayedTurns[index - 1]?.mindId !== turn.mindId}
           trail={trails[turn.id]}
           liveAsk={working && ask?.turnId === turn.id ? ask : null}
-          agent={turn.agent ?? agent}
+          agent={turnAgentName(turn, agent)}
           questions={working && ask?.turnId === turn.id ? ask.questions : turn.questions}
           first={turn.id === firstOwn}
           modeLine={turn.id === modeTurn}

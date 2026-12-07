@@ -16,6 +16,7 @@ import { chmod, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   capture,
@@ -30,7 +31,6 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   toggleConversationFromPageMenu,
   writeNote,
 } from "./app";
@@ -111,15 +111,8 @@ async function connectDocs(
   return folderId;
 }
 
-async function openMind(window: Page, folderName: string, mindId: string) {
-  const folderRow = sidebarFolder(window, folderName).getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-    await pointAndClick(window, folderRow);
-  }
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
+async function openMind(window: Page, mindId: string) {
+  await openFromAllByKey(window, `mind:${mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
 
@@ -158,7 +151,7 @@ test("English: Document reply carries Citations (including not-found), checks on
       [{ text: "Draft notes for the quarterly review." }],
       { folderId },
     );
-    await openMind(window, "Kestrel Bay", mindId);
+    await openMind(window, mindId);
 
     const group = window.locator('[data-testid="tab-group"][data-focused]');
     const input = group.getByTestId("note-ask-input");
@@ -349,7 +342,7 @@ test("Simplified Chinese (zh-CN): cited reply, on-press Check, read-only ClaimCa
     const mindId = await writeNote(window, "隼湾笔记", [{ text: "季度汇报草稿。" }], {
       folderId,
     });
-    await openMind(window, "隼湾项目", mindId);
+    await openMind(window, mindId);
 
     const group = window.locator('[data-testid="tab-group"][data-focused]');
     const input = group.getByTestId("note-ask-input");
@@ -461,7 +454,7 @@ test("a reply kept when the run's time ran out with a server still running in th
       [{ text: "Draft notes for the quarterly review." }],
       { folderId },
     );
-    await openMind(window, "Kestrel Bay", mindId);
+    await openMind(window, mindId);
     const group = window.locator('[data-testid="tab-group"][data-focused]');
     const input = group.getByTestId("note-ask-input");
     const handle = group.getByTestId("note-ask-handle-toggle");
@@ -548,7 +541,7 @@ test("while a server it started in the background runs on after its answer, the 
       [{ text: "Draft notes for the quarterly review." }],
       { folderId },
     );
-    await openMind(window, "Kestrel Bay", mindId);
+    await openMind(window, mindId);
     const group = window.locator('[data-testid="tab-group"][data-focused]');
     const input = group.getByTestId("note-ask-input");
     const handle = group.getByTestId("note-ask-handle-toggle");
