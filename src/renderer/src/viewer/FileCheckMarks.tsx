@@ -14,6 +14,7 @@ import { InReplyContext, MindIdContext } from "../editor/mindContext";
 import { useFileCheck } from "../fileCheck";
 import { useCheckEditor, useDocumentFolder } from "./checkEditor";
 import { markText, textNodes } from "./domQuote";
+import { useVersionContentHash } from "./useDocumentFile";
 
 /** How far left of its line a mark stands, and how far apart two on one line stand. */
 const MARK_ROOM = 22;
@@ -89,13 +90,13 @@ function placeMarks(
 
 export function FileCheckMarks({
   documentId,
-  contentHash = null,
+  contentHash,
   root,
   layer,
   drawn,
 }: {
   documentId: string;
-  /** The version shown on screen; null, the current one. */
+  /** The version shown on screen; omits to follow the active historical version (or null for current). */
   contentHash?: string | null;
   /** Where the file's text is drawn. */
   root: RefObject<HTMLElement | null>;
@@ -104,13 +105,15 @@ export function FileCheckMarks({
   /** Changes whenever the view draws its text again: a page, a zoom, a language. */
   drawn: unknown;
 }) {
+  const versionHash = useVersionContentHash();
+  const activeHash = contentHash === undefined ? versionHash : contentHash;
   const item = {
     kind: "file" as const,
     documentId,
-    ...(contentHash !== null && { contentHash }),
+    ...(activeHash !== null && { contentHash: activeHash }),
   };
   const { editor, doc, blocks, targetId, everyResult } = useCheckEditor(
-    useFileCheck(documentId, contentHash),
+    useFileCheck(documentId, activeHash),
     { item, folderId: useDocumentFolder(documentId) },
   );
   const [marks, setMarks] = useState<PlacedMark[]>([]);

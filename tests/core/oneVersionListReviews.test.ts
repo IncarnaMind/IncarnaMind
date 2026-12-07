@@ -527,8 +527,8 @@ describe("PR #4189 review findings: provenance resilience, atomic handed restore
 
     const db = openDatabase(join(dataDir, "incarnamind.db"));
     try {
-      const at1 = "2026-12-06T16:31:00.000Z";
-      const at2 = "2026-12-06T16:32:00.000Z";
+      const at1 = "2026-12-06T16:28:00.000Z";
+      const at2 = "2026-12-06T16:29:00.000Z";
       db.run(
         `INSERT INTO agent_files (id, pairing_id, agent, title, path, kind, document_id, created_at, updated_at)
          VALUES ('af-linked2', ?, 'Claude Code', 'LinkedHandedTwo', ?, 'pptx', ?, ?, ?)`,
@@ -713,5 +713,156 @@ describe("PR #4189 review findings: provenance resilience, atomic handed restore
     expect(result.beforeVersionId).toBeTruthy();
     expect(result.restoredVersionId).toBe(cp1.id);
     expect(readMind(client).textContent).toContain("Version one note text.");
+  });
+
+  test("linked handed deck separates live edits from latest handover, sorts by time, and remaps restore numbers", async () => {
+    const dataDir = await createTempDataFolder();
+    const externalDir = await createTempDataFolder();
+    const core = startCore(dataDir, { now: tickingClock("2026-12-06T19:00:00.000Z") });
+    closers.push(() => core.close());
+
+    const makeDeck = (text: string) =>
+      new Uint8Array(
+        pptxOf({
+          slides: [
+            {
+              shapes: sp({
+                id: 3,
+                name: "Body",
+                spPr: xfrm(914400, 914400, 4572000, 914400),
+                body: txBody(`<a:p><a:r><a:rPr lang="en-GB"/><a:t>${text}</a:t></a:r></a:p>`),
+              }),
+            },
+          ],
+          parts: [
+            {
+              name: "_rels/.rels",
+              data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/></Relationships>',
+            },
+          ],
+        }),
+      );
+    const deckPath = join(externalDir, "ExternalHanded.pptx");
+    const v1Bytes = makeDeck("First handover");
+    const externalEditBytes = makeDeck("Edited in PowerPoint");
+    await writeFile(deckPath, v1Bytes);
+    const [doc] = await addAndProcess(core, [deckPath]);
+    if (!doc) throw new Error("Deck was not added.");
+
+    const connected = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      propose: true,
+    });
+    const v1Rel = "Handed files/af-ext/v1/ExternalHanded.pptx";
+    const { mkdir } = await import("node:fs/promises");
+    await mkdir(join(dataDir, "Handed files/af-ext/v1"), { recursive: true });
+    await writeFile(join(dataDir, v1Rel), v1Bytes);
+
+    const db = openDatabase(join(dataDir, "incarnamind.db"));
+    try {
+      const at1 = "2026-12-06T18:50:00.000Z";
+      db.run(
+        `INSERT INTO agent_files (id, pairing_id, agent, title, path, kind, document_id, created_at, updated_at)
+         VALUES ('af-ext', ?, 'Claude Code', 'ExternalHanded', ?, 'pptx', ?, ?, ?)`,
+        [connected.pairing.id, deckPath, doc.id, at1, at1],
+      );
+      db.run(
+        `INSERT INTO agent_file_versions (id, file_id, number, content_hash, size, file, agent, created_at, updated_at)
+         VALUES ('afv-ext-1', 'af-ext', 1, ?, ?, ?, 'Claude Code', ?, ?)`,
+        [hashBytes(v1Bytes), v1Bytes.byteLength, v1Rel, at1, at1],
+      );
+    } finally {
+      db.close();
+    }
+
+    // 1. User edits the linked deck externally in PowerPoint before any in-app hand edit (no deck_kept yet).
+    await writeFile(deckPath, externalEditBytes);
+    await addAndProcess(core, [deckPath]);
+
+    const afterExternal = await core.listVersions({ kind: "document", id: doc.id });
+    expect(
+      afterExternal.versions.map((v) => ({ id: v.id, current: v.current, number: v.number })),
+    ).toEqual([
+      { id: "current", current: true, number: 2 },
+      { id: "v1", current: false, number: 1 },
+    ]);
+    const readV1 = await core.readVersionContent({ kind: "document", id: doc.id }, "v1");
+    expect(readV1.kind).toBe("file");
+    if (readV1.kind === "file") {
+      expect(hashBytes(readV1.bytes)).toBe(hashBytes(v1Bytes));
+    }
+
+    // 2. Make a hand edit (keeps externalEditBytes as kept:1), then put kept:1 back.
+    // The merged list has current (4), kept before put-back (3), kept externalEditBytes (2), handed v1 (1).
+    // The restore actor on current must point at displayed number 2, not kept-only number 1.
+    const latestDoc = (await core.listDocuments()).find((d) => d.id === doc.id);
+    if (!latestDoc) throw new Error("Missing doc.");
+    const editResult = await core.editDeck({
+      documentId: doc.id,
+      sittingId: null,
+      shown: latestDoc.contentHash,
+      viewer: "test-viewer",
+      edits: [
+        {
+          kind: "text",
+          slide: 1,
+          shape: "3",
+          paragraphs: [
+            {
+              source: 0,
+              runs: [{ source: { paragraph: 0, run: 0 }, text: "In-app deck edit" }],
+            },
+          ],
+        },
+      ],
+    });
+    expect(editResult.kind).toBe("saved");
+    if (editResult.kind !== "saved") throw new Error("Expected saved deck edit.");
+    await vi.waitFor(async () => {
+      const latest = (await core.listDocuments()).find((d) => d.id === doc.id);
+      expect(latest?.contentHash).toBe(editResult.contentHash);
+    });
+
+    const beforePutBack = await core.listVersions({ kind: "document", id: doc.id });
+    const keptRow = beforePutBack.versions.find((v) => v.id.startsWith("kept:"));
+    expect(keptRow?.number).toBe(2);
+    if (!keptRow) throw new Error("Missing kept row.");
+
+    await core.putBackVersion({ kind: "document", id: doc.id }, keptRow.id, {
+      expectedHash: editResult.contentHash,
+    });
+    await vi.waitFor(async () => {
+      const latest = (await core.listDocuments()).find((d) => d.id === doc.id);
+      expect(latest?.contentHash).toBe(hashBytes(externalEditBytes));
+    });
+
+    const afterPutBack = await core.listVersions({ kind: "document", id: doc.id });
+    const currentAfter = afterPutBack.versions[0];
+    expect(currentAfter?.actor.kind).toBe("restore");
+    if (currentAfter?.actor.kind === "restore") {
+      expect(currentAfter.actor.fromNumber).toBe(2);
+    }
+
+    // 3. A newer handed extra sorts above an older kept state by createdAt.
+    const v2Rel = "Handed files/af-ext/v2/ExternalHanded.pptx";
+    const v2Bytes = makeDeck("Later handover");
+    await mkdir(join(dataDir, "Handed files/af-ext/v2"), { recursive: true });
+    await writeFile(join(dataDir, v2Rel), v2Bytes);
+    const db2 = openDatabase(join(dataDir, "incarnamind.db"));
+    try {
+      const laterAt = "2026-12-06T20:00:00.000Z";
+      db2.run(
+        `INSERT INTO agent_file_versions (id, file_id, number, content_hash, size, file, agent, created_at, updated_at)
+         VALUES ('afv-ext-2', 'af-ext', 2, ?, ?, ?, 'Claude Code', ?, ?)`,
+        [hashBytes(v2Bytes), v2Bytes.byteLength, v2Rel, laterAt, laterAt],
+      );
+    } finally {
+      db2.close();
+    }
+    const sorted = await core.listVersions({ kind: "document", id: doc.id });
+    expect(sorted.versions[0]?.id).toBe("current");
+    expect(sorted.versions[1]?.id).toBe("v2");
+    expect(sorted.versions.at(-1)?.id).toBe("v1");
   });
 });

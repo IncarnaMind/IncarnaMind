@@ -150,12 +150,13 @@ export function createVersions(deps: VersionsDeps) {
     handedFile: NonNullable<ReturnType<typeof handed.fileForDocument>>,
   ): ItemVersionList => {
     const kept = deps.keptDecks.of(doc.id);
-    if (kept.length === 0) return handed.listForDocument(doc.id, handedFile);
+    const handedVersions = deps.handedFiles.versions(handedFile.id);
+    if (kept.length === 0 && handedVersions.at(-1)?.contentHash === doc.contentHash) {
+      return handed.listForDocument(doc.id, handedFile);
+    }
     const deckList = docs.list(doc);
     const seenHashes = new Set<string>([doc.contentHash, ...kept.map((k) => k.contentHash)]);
-    const hashById = new Map(
-      deps.handedFiles.versions(handedFile.id).map((ver) => [`v${ver.number}`, ver.contentHash]),
-    );
+    const hashById = new Map(handedVersions.map((ver) => [`v${ver.number}`, ver.contentHash]));
     const extras = handed
       .listForDocument(doc.id, handedFile)
       .versions.filter((ver) => {
@@ -164,11 +165,34 @@ export function createVersions(deps: VersionsDeps) {
       })
       .map((ver) => ({ ...ver, current: false, canPutBack: false }));
     if (extras.length === 0) return deckList;
-    const merged = [...deckList.versions, ...extras];
+    const [currentRow, ...keptRows] = deckList.versions;
+    const historical = [...keptRows, ...extras].sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt),
+    );
+    const head =
+      currentRow && kept.length === 0 && currentRow.actor.kind === "original"
+        ? { ...currentRow, actor: { kind: "user" as const } }
+        : currentRow;
+    const merged = head ? [head, ...historical] : historical;
     const total = merged.length;
+    const oldToNew = new Map<number, number>();
+    merged.forEach((ver, index) => {
+      if (ver.id.startsWith("kept:") && ver.number !== null)
+        oldToNew.set(ver.number, total - index);
+    });
     return {
       ...deckList,
-      versions: merged.map((ver, index) => ({ ...ver, number: total - index })),
+      versions: merged.map((ver, index) => ({
+        ...ver,
+        number: total - index,
+        actor:
+          ver.actor.kind === "restore" && ver.actor.fromNumber !== null
+            ? {
+                ...ver.actor,
+                fromNumber: oldToNew.get(ver.actor.fromNumber) ?? ver.actor.fromNumber,
+              }
+            : ver.actor,
+      })),
     };
   };
 

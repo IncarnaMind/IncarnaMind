@@ -39,7 +39,7 @@ import { withKeys } from "../editor/withShortcut";
 import { translateNow, useT } from "../i18n";
 import { useAppStore, type ViewerTarget } from "../store";
 import { AnnotationNoteLayer } from "./AnnotationNoteLayer";
-import { noteMarkElement } from "./annotationMarks";
+import { placePdfNoteMarks } from "./annotationMarks";
 import { citedPlaceGone, quotesOf } from "./citedPlace";
 import { FileCheckMarks } from "./FileCheckMarks";
 import { LockedPdf } from "./LockedPdf";
@@ -1608,6 +1608,7 @@ const PdfPage = memo(function PdfPage(props: PdfPageProps) {
     setElement,
   } = props;
   const t = useT();
+  const viewingHistory = useContext(VersionBytesContext) !== null;
   const section = useRef<HTMLElement | null>(null);
   const canvasHost = useRef<HTMLDivElement>(null);
   const textHost = useRef<HTMLDivElement>(null);
@@ -1839,27 +1840,19 @@ const PdfPage = memo(function PdfPage(props: PdfPageProps) {
     const pageElement = section.current;
     const host = noteHost.current;
     if (pageElement && host) {
-      host.replaceChildren();
-      const box = pageElement.getBoundingClientRect();
-      for (const annotation of pageHighlights.values()) {
-        // One mark, on the page its words start on: a quote across a page break has parts on both.
-        if ((annotation.pageFrom ?? page) !== page) continue;
-        const anchor = noteAnchors.get(annotation.id);
-        if (!anchor) continue;
-        const rect = anchor.getClientRects()[0] ?? anchor.getBoundingClientRect();
-        const button = noteMarkElement(
-          annotation,
-          anchor.ownerDocument,
+      placePdfNoteMarks(
+        host,
+        pageElement,
+        page,
+        pageWidth,
+        pageHighlights,
+        noteAnchors,
+        (annotation) =>
           translateNow(
             annotation.note === null ? "annotations.addNote" : "annotations.menu.editNote",
           ),
-        );
-        button.classList.add("annotation-note-mark--in-page");
-        // In the page's right margin, level with the words: never over the words after them.
-        button.style.top = `${rect.top - box.top - 2}px`;
-        button.style.left = `${Math.max(0, pageWidth - 20)}px`;
-        host.append(button);
-      }
+        viewingHistory,
+      );
     }
     firstHighlight.current = first;
     if (first) onHighlightShown(page, first);
@@ -1888,6 +1881,7 @@ const PdfPage = memo(function PdfPage(props: PdfPageProps) {
     onFindMatchShown,
     onTextLayer,
     step,
+    viewingHistory,
   ]);
 
   // Places the Citation's mark beside the quote's first line, once the quote is marked.
