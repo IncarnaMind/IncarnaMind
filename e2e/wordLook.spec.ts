@@ -22,6 +22,7 @@ import {
   setLanguage,
   setWindowSize,
   slideSelect,
+  splitFromPageMenu,
   useLocalChatModel,
 } from "./app";
 
@@ -269,7 +270,7 @@ test("two Word Minds side by side each keep their own look", async () => {
   await dismissChatSetup(window);
   await importWordFile(app, window, files, "林晓_简历.docx", resumeFile());
   await importWordFile(app, window, files, "Supply agreement.docx", contractFile());
-  await window.getByTestId("split-group").click();
+  await splitFromPageMenu(window);
   await expect(window.getByRole("region", { name: "Group 2" })).toBeVisible();
   // Split opens the shown Mind beside; the first group goes back to the résumé.
   await window
@@ -464,7 +465,7 @@ test("a Mind written in the app, beside a Word Mind, keeps the app's look and ha
   await window.keyboard.type("Questions for Northwind");
   await window.keyboard.press("Enter");
   await window.keyboard.type("Ask whether prices are fixed for the first year.");
-  await window.getByTestId("split-group").click();
+  await splitFromPageMenu(window);
   const second = window.getByRole("region", { name: "Group 2" });
   await expect(second).toBeVisible();
   const first = window.getByRole("region", { name: "Group 1" });

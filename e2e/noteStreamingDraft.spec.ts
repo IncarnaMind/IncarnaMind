@@ -19,6 +19,7 @@ import {
   setWindowSize,
   sidebarFolder,
   splitFromTabMenu,
+  toggleConversationFromPageMenu,
   writeNote,
 } from "./app";
 
@@ -604,7 +605,7 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
     });
 
     // Fold the conversation before continuing.
-    await pointAndClick(window, focusedGroup.getByTestId("note-ask-conversation-toggle"));
+    await toggleConversationFromPageMenu(window, focusedGroup);
     await expect(panel).toHaveCount(0);
 
     // --- State 6: Waiting mode (streaming into another User-authored Note) ---

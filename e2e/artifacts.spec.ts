@@ -462,49 +462,34 @@ test("Made by AI groups versions into one row per item, supports version switchi
       await setLanguage(window, "en");
     }
 
-    // 12. Side-by-side Note drawer with version switcher (3 of 3 -> 2 of 3 -> 1 of 3), no restore button.
+    // 12. Side-by-side Note drawer shows latest version; version switcher is gone (moved to tab header, #4171).
     await pointAndClick(window, timetableRow);
     const drawer = window.getByTestId("artifact-drawer");
     await expect(drawer).toBeVisible();
     await expect(window.getByTestId("artifact-drawer-backdrop")).toHaveCount(0);
     await expect(timetableRow).toHaveAttribute("data-current", "true");
-    await expect(drawer.getByTestId("artifact-version-label")).toHaveText("3 of 3");
-    await expect(drawer.getByTestId("artifact-version-next")).toBeDisabled();
+    await expect(drawer.getByTestId("artifact-version-switcher")).toHaveCount(0);
     const noteEditor = window.getByTestId("artifact-note-editor");
     await expect(noteEditor).toHaveAttribute("contenteditable", "false");
     await expect(noteEditor).toContainText("30 minutes");
     await expect(noteEditor).toContainText("21:00");
-
-    // Step back to version 2 of 3: shows Turn 2 snapshot without Turn 3's change!
-    await pointAndClick(window, drawer.getByTestId("artifact-version-prev"));
-    await expect(drawer.getByTestId("artifact-version-label")).toHaveText("2 of 3");
-    await expect(noteEditor).toContainText("pier one");
-    await expect(noteEditor).not.toContainText("21:00");
     if (stillsDir) {
       await setTheme(window, "light");
       await captureStill(window, stillsDir, "drawer-note-light-en");
       await setTheme(window, "dark");
       await captureStill(window, stillsDir, "drawer-note-dark-en");
       await setLanguage(window, "zh-CN");
-      await expect(drawer.getByTestId("artifact-version-label")).toHaveText("第 2 版，共 3 版");
       await captureStill(window, stillsDir, "drawer-note-dark-zh");
       await setTheme(window, "light");
       await captureStill(window, stillsDir, "drawer-note-light-zh");
       await setLanguage(window, "en");
     }
 
-    // Step back to version 1 of 3: shows Turn 1 snapshot without Turn 2's line.
-    await pointAndClick(window, drawer.getByTestId("artifact-version-prev"));
-    await expect(drawer.getByTestId("artifact-version-label")).toHaveText("1 of 3");
-    await expect(drawer.getByTestId("artifact-version-prev")).toBeDisabled();
-    await expect(noteEditor).toContainText("07:55");
-    await expect(noteEditor).not.toContainText("pier one");
-
-    // 13. Click Canvas row directly (no close needed) -> switches to Canvas 3 of 3 -> step back to 2 of 3.
+    // 13. Click Canvas row directly (no close needed) -> shows latest Canvas version.
     await pointAndClick(window, claudeCanvasRow);
     await expect(claudeCanvasRow).toHaveAttribute("data-current", "true");
     await expect(timetableRow).not.toHaveAttribute("data-current", "true");
-    await expect(drawer.getByTestId("artifact-version-label")).toHaveText("3 of 3");
+    await expect(drawer.getByTestId("artifact-version-switcher")).toHaveCount(0);
     const previewWebview = window.locator(
       '[data-testid="artifact-canvas-sandbox"] [data-testid="canvas-frame"]',
     );
@@ -514,49 +499,31 @@ test("Made by AI groups versions into one row per item, supports version switchi
     await expect
       .poll(() => inCanvas(app, v3Url, "document.querySelector('p')?.textContent ?? ''"))
       .toContain("Version 3");
-
-    await pointAndClick(window, drawer.getByTestId("artifact-version-prev"));
-    await expect(drawer.getByTestId("artifact-version-label")).toHaveText("2 of 3");
-    await expect
-      .poll(async () => {
-        const nextUrl = (await previewWebview.getAttribute("src")) ?? "";
-        return nextUrl !== "" && nextUrl !== v3Url ? nextUrl : "";
-      })
-      .not.toBe("");
-    const v2Url = (await previewWebview.getAttribute("src")) ?? "";
-    await expect
-      .poll(() => inCanvas(app, v2Url, "document.querySelector('p')?.textContent ?? ''"))
-      .toContain("Version 2");
     if (stillsDir) {
       await setTheme(window, "light");
       await captureStill(window, stillsDir, "drawer-canvas-light-en");
       await setTheme(window, "dark");
       await captureStill(window, stillsDir, "drawer-canvas-dark-en");
       await setLanguage(window, "zh-CN");
-      await expect(drawer.getByTestId("artifact-version-label")).toHaveText("第 2 版，共 3 版");
       await captureStill(window, stillsDir, "drawer-canvas-dark-zh");
       await setTheme(window, "light");
       await captureStill(window, stillsDir, "drawer-canvas-light-zh");
       await setLanguage(window, "en");
     }
 
-    // 14. Click File row directly -> 2 of 2 shows v2 size, 1 of 2 shows v1 size.
+    // 14. Click File row directly -> shows latest file version, no version switcher.
     await pointAndClick(window, deckRow);
     await expect(deckRow).toHaveAttribute("data-current", "true");
-    await expect(drawer.getByTestId("artifact-version-label")).toHaveText("2 of 2");
+    await expect(drawer.getByTestId("artifact-version-switcher")).toHaveCount(0);
     const v2Meta = (await window.getByTestId("artifact-file-meta").textContent()) ?? "";
     expect(v2Meta).toContain("PowerPoint");
     if (stillsDir) {
       await setTheme(window, "light");
       await captureStill(window, stillsDir, "drawer-file-light-en");
       await setLanguage(window, "zh-CN");
-      await expect(drawer.getByTestId("artifact-version-label")).toHaveText("第 2 版，共 2 版");
       await captureStill(window, stillsDir, "drawer-file-light-zh");
       await setLanguage(window, "en");
     }
-    await pointAndClick(window, drawer.getByTestId("artifact-version-prev"));
-    await expect(drawer.getByTestId("artifact-version-label")).toHaveText("1 of 2");
-    await expect(window.getByTestId("artifact-file-meta")).toContainText("PowerPoint");
 
     // 15. Escape closes the drawer cleanly.
     await window.keyboard.press("Escape");
@@ -570,8 +537,6 @@ test("Made by AI groups versions into one row per item, supports version switchi
       await captureStill(window, stillsDir, "narrow-list-light-zh");
       await setLanguage(window, "en");
       await pointAndClick(window, timetableRow);
-      await pointAndClick(window, drawer.getByTestId("artifact-version-prev"));
-      await expect(drawer.getByTestId("artifact-version-label")).toHaveText("2 of 3");
       await expect(window.getByTestId("artifact-note-editor")).toBeVisible();
       await captureStill(window, stillsDir, "narrow-drawer-note-light-en");
       await pointAndClick(window, window.getByTestId("artifact-drawer-close"));
@@ -621,15 +586,15 @@ test("Made by AI groups versions into one row per item, supports version switchi
       "PowerPoint · Version 2",
     );
     await expect(turn2DeckCard.getByTestId("note-column-saved-open")).toHaveText("Open");
-    await expect(turn2DeckCard.getByTestId("note-column-saved-check")).toHaveText("Check");
+    await expect(turn2DeckCard.getByTestId("note-column-saved-check")).toHaveCount(0);
     await expect(turn2DeckCard.getByTestId("note-column-saved-more")).toBeVisible();
-    // Turn 1's Word file card has the same actions in the same order: Open, quiet Check, More menu.
+    // Turn 1's Word file card has Open and More (Check moved into the file's tab header, #4170).
     const turn1WordCard = turns
       .nth(0)
       .locator('[data-testid="note-column-saved"][data-artifact-kind="word"]')
       .first();
     await expect(turn1WordCard.getByTestId("note-column-saved-open")).toHaveText("Open");
-    await expect(turn1WordCard.getByTestId("note-column-saved-check")).toHaveText("Check");
+    await expect(turn1WordCard.getByTestId("note-column-saved-check")).toHaveCount(0);
     await expect(turn1WordCard.getByTestId("note-column-saved-more")).toBeVisible();
 
     // A card goes to the thing's own tab, never to a preview beside it (#4154).

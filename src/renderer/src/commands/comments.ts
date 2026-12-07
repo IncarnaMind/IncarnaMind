@@ -5,7 +5,7 @@ import { editorDoc } from "../editor/proposalReview";
 import { useAppStore } from "../store";
 import { viewerHandleInUse } from "./handles";
 import type { Command, CommandContext } from "./registry";
-import { mindShown, onlyOne } from "./targets";
+import { mindLiveShown, onlyOne } from "./targets";
 
 /** The viewer selection whose note a comment opens, there while its words are selected (#327). */
 const viewerComment = () => {
@@ -15,7 +15,7 @@ const viewerComment = () => {
 
 /** The open editor of the Mind a command names, or the one in front: null when it isn't open. */
 function openNote(ctx: CommandContext): Editor | null {
-  const mindId = mindShown(ctx);
+  const mindId = mindLiveShown(ctx);
   const editor = mindId === null ? null : mindEditor(mindId);
   return editor && !editor.isDestroyed && editor.isEditable ? editor : null;
 }
@@ -45,7 +45,7 @@ export const commentCommands: readonly Command[] = [
     },
     run(ctx) {
       const editor = openNote(ctx);
-      const mindId = mindShown(ctx);
+      const mindId = mindLiveShown(ctx);
       const doc = editor && editorDoc(editor);
       if (editor && mindId && doc && !editor.state.selection.empty) {
         commentOnSelection(editor, mindId, doc);
@@ -68,7 +68,7 @@ export const commentCommands: readonly Command[] = [
       return onlyOne(ctx) && doc !== null && commentIdsOf(doc).size > 0;
     },
     run(ctx) {
-      const mindId = mindShown(ctx);
+      const mindId = mindLiveShown(ctx);
       if (mindId) useCommentsUi.getState().showList(mindId);
     },
   },

@@ -46,6 +46,23 @@ export function openPdf(
   });
 }
 
+/** Opens in-memory PDF bytes (e.g. an earlier version of a handed PDF), copying them before transfer. */
+export function openPdfBytes(
+  pdfjs: PdfJs,
+  bytes: Uint8Array,
+  password?: string,
+): PDFDocumentLoadingTask {
+  return pdfjs.getDocument({
+    data: bytes.slice(),
+    ...(password !== undefined && { password }),
+    cMapUrl: dataUrl("cmaps"),
+    cMapPacked: true,
+    standardFontDataUrl: dataUrl("standard_fonts"),
+    wasmUrl: dataUrl("wasm"),
+    enableXfa: false,
+  });
+}
+
 /** True if loading failed for want of the PDF's password, or a wrong one (#763). */
 export const isPasswordError = (error: unknown): boolean =>
   error instanceof Error && error.name === "PasswordException";

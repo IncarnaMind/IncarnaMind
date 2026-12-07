@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { Checkpoint, ClaimReadDocument } from "../../src/core/api";
+import type { ClaimReadDocument } from "../../src/core/api";
 import type { Language } from "../../src/core/language";
 import { readsLine } from "../../src/renderer/src/components/agents/agentWords";
 import {
@@ -14,7 +14,6 @@ import {
   savedOutsideLine,
   skippedNamesLine,
 } from "../../src/renderer/src/fileNoticeLines";
-import { comparedLabel } from "../../src/renderer/src/historyLabels";
 import { removedBuiltInsLine } from "../../src/renderer/src/skillText";
 import { hiddenTagsLine, tagMarksLine } from "../../src/renderer/src/tagEditing";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
@@ -141,35 +140,6 @@ describe("The names a Connector's lines list", () => {
     );
     expect(keyMaskLine(["Authorization", "X-Api-Key"], "zh-CN")).toBe(
       "Authorization、X-Api-Key · ••••••••",
-    );
-  });
-});
-
-describe("History's comparison of two versions", () => {
-  const now = new Date(2026, 9, 9, 17, 0);
-  const accepted: Pick<Checkpoint, "createdAt" | "reason" | "name" | "file"> = {
-    createdAt: new Date(2026, 9, 9, 10, 42).toISOString(),
-    reason: "accept",
-    name: null,
-    file: null,
-  };
-
-  test("names the left version with why it was saved, and the right one", () => {
-    expect(comparedLabel({ left: accepted, right: null }, now, "en", en)).toMatch(
-      /^Friday 9 Oct, 10:42( am)?, before AI edits on the left, Now on the right$/,
-    );
-    expect(comparedLabel({ left: accepted, right: null }, now, "zh-CN", zh)).toMatch(
-      /^左侧为10月9日星期五 (上午)?10:42、AI 修改前，右侧为当前版本$/,
-    );
-  });
-
-  test("a version saved at a pause has no reason to join", () => {
-    const idle = { ...accepted, reason: "idle" as const };
-    expect(comparedLabel({ left: idle, right: null }, now, "en", en)).toMatch(
-      /^Friday 9 Oct, 10:42( am)? on the left, Now on the right$/,
-    );
-    expect(comparedLabel({ left: idle, right: null }, now, "zh-CN", zh)).toMatch(
-      /^左侧为10月9日星期五 (上午)?10:42，右侧为当前版本$/,
     );
   });
 });

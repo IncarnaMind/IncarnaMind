@@ -21,6 +21,7 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
+  toggleConversationFromPageMenu,
   urlsOpened,
 } from "./app";
 
@@ -254,10 +255,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await shot(window, `card-fix-working-${language}`);
 
       // The request shows in the conversation as the User would have typed it.
-      const toggle = window.locator(
-        '[data-testid="tab-group"][data-focused] [data-testid="note-ask-conversation-toggle"]',
-      );
-      await pointAndClick(window, toggle);
+      await toggleConversationFromPageMenu(window);
       const turn = window.getByTestId("note-column-turn").last();
       await expect(turn.locator(".note-column-bubble")).toHaveText(
         words.request(words.fuel, words.quote),
@@ -286,8 +284,8 @@ for (const language of ["en", "zh-CN"] as const) {
       await pointAndClick(window, askAll);
       await expect(frontMind(window)).toContainText(words.fixedFuel);
       await expect(frontMind(window)).toContainText(words.fixedBooking);
-      if ((await toggle.getAttribute("aria-expanded")) !== "true")
-        await pointAndClick(window, toggle);
+      if ((await window.getByTestId("note-column").count()) === 0)
+        await toggleConversationFromPageMenu(window);
       await expect(
         window.getByTestId("note-column-turn").last().locator(".note-column-bubble"),
       ).toHaveText(words.requestAll(words.fuel, words.quote, words.booking));

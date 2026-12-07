@@ -35,7 +35,7 @@ import { mapOfficeFontNames } from "./officeFontNames";
 import { CitationMark, quoteMarkOf, quoteTone } from "./quoteMark";
 import { isCurrentQuote, markEachQuote, QuoteStepsLine, useQuoteSteps } from "./quoteSteps";
 import { domSelection, useSelectionReader } from "./selectedText";
-import { useDocumentFile } from "./useDocumentFile";
+import { useDocumentFile, useVersionContentHash } from "./useDocumentFile";
 import { ViewerHeader } from "./ViewerHeader";
 import { type DrawnTarget, drawnAt, drawnTargetOf } from "./wordPlaces";
 
@@ -140,7 +140,7 @@ function DocxPages({
   const mark = useMemo(() => quoteMarkOf(target.citation), [target.citation]);
   const comments = useRef<DocxComment[]>([]);
   const t = useT();
-  const fileCheck = useFileCheck(document.id, null);
+  const fileCheck = useFileCheck(document.id, useVersionContentHash());
   const { docx } = loaded;
   // Where the paragraph a Mind's caret was in is among those drawn (#736).
   const [placed, setPlaced] = useState<{ place: string; target: DrawnTarget | null } | null>(null);

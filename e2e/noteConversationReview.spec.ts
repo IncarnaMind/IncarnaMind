@@ -17,6 +17,7 @@ import {
   setLanguage,
   setWindowSize,
   sidebarFolder,
+  toggleConversationFromPageMenu,
   urlsOpened,
   writeNote,
 } from "./app";
@@ -69,7 +70,7 @@ async function ensurePanelOpen(window: Page) {
   const group = window.locator('[data-testid="tab-group"][data-focused]');
   const panel = group.getByTestId("note-ask-panel");
   if ((await panel.count()) === 0) {
-    await pointAndClick(window, group.getByTestId("note-ask-conversation-toggle"));
+    await toggleConversationFromPageMenu(window, group);
   }
   await expect(panel).toBeVisible();
   return panel;
@@ -258,6 +259,13 @@ test("blank conversation B's sign-in failure never leaks into stored conversatio
       timeout: 20_000,
     });
 
+    const panelA = await ensurePanelOpen(running.window);
+    await expect(panelA.getByTestId("note-conversation-body")).toContainText("Question in A");
+
+    // Restart so Claude Code's cached preflight from A (#4088) is cleared before B tests sign-in failure.
+    await running.app.close();
+    running = await launch();
+    await openNoteInFolder(running.window, "Kestrel Bay", noteId);
     const panel = await ensurePanelOpen(running.window);
     await expect(panel.getByTestId("note-conversation-body")).toContainText("Question in A");
 

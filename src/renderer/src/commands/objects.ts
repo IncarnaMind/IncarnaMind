@@ -15,11 +15,10 @@ import { organizeFolder } from "../organizeDocuments";
 import { hiddenForOwnAiNow } from "../ownAiPanel";
 import { useRequests } from "../requests";
 import { hasRowsOfTheirOwn, useAppStore } from "../store";
-import { findTab } from "../tabs";
 import { deleteTag } from "../tagChanges";
 import { stoppedPlaces, tagWithAi } from "../taggingStop";
 import { type Command, type CommandContext, needsHere } from "./registry";
-import { documentsOf, everyDocument, idsOf, onlyOne } from "./targets";
+import { documentsOf, everyDocument, idsOf, liveObjectMindId, onlyOne } from "./targets";
 
 const store = () => useAppStore.getState();
 const reportError = (error: unknown) => store().reportError(error);
@@ -40,10 +39,7 @@ const besideFront = (ctx: CommandContext, kind: "mind" | "document"): boolean =>
 
 /** The Mind a Mind's row, or the tab showing it, stands for. */
 const mindOf = (ctx: CommandContext) => {
-  const target = ctx.selection[0] ?? ctx.focus;
-  const shown = target?.kind === "tab" ? findTab(store().layout, target.id)?.item : undefined;
-  const id =
-    shown?.kind === "mind" ? shown.mindId : target?.kind === "mind" ? target.id : undefined;
+  const id = liveObjectMindId(ctx);
   return store().minds.find((each) => each.id === id);
 };
 const ofMind = (ctx: CommandContext) => mindOf(ctx) !== undefined;

@@ -179,13 +179,13 @@ export function ExportMenu({ mindId, groupId }: { mindId: string; groupId?: stri
         {...menu.buttonProps}
         type="button"
         aria-label={t("export.action")}
+        title={t("export.action")}
         data-testid="export-mind"
         data-format={last}
         aria-busy={saving || undefined}
         className="tab-export"
       >
         <ExportLineIcon />
-        <span>{t("export.action")}</span>
       </button>
       <div
         {...menu.menuProps}

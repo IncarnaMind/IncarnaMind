@@ -2,6 +2,7 @@ import type { BlockOrigin } from "../../../core/api";
 import { MENU_COMMANDS } from "../../../shared/commands";
 import { useChecks } from "../checks";
 import { useCitationStylePicker } from "../citationStylePicker";
+import { useVersionView } from "../components/versions/useVersions";
 import { startContradictionCheck } from "../contradictions";
 import { files } from "../core";
 import { originOf } from "../editor/blockOrigins";
@@ -9,8 +10,8 @@ import { blockAt } from "../editor/noteKeymap";
 import { openOrigin } from "../editor/originActions";
 import { openFigureSchedule, tieOutFigures } from "../figures";
 import { useFindSources } from "../findSources";
-import { useHistory } from "../history";
 import { translateNow } from "../i18n";
+import { currentTabOf } from "../layoutSlice";
 import { canStartSkillDraft, startSkillFromMind } from "../makeSkill";
 import { checkFromAssistant, showCheckCard } from "../mindCheck";
 import { useMindTools } from "../mindTools";
@@ -91,7 +92,7 @@ import { styleCommands } from "./style";
 import { tableCommands } from "./tables";
 import { tabCommands } from "./tabs";
 import { taggingCommands } from "./tagging";
-import { mindInFront, mindShown, onlyOne } from "./targets";
+import { mindLiveShown, onlyOne } from "./targets";
 import { taskCommands } from "./tasks";
 import { viewerSelectionCommands } from "./viewerSelection";
 import { webPageCommands } from "./webPages";
@@ -109,17 +110,21 @@ function originShown(ctx: CommandContext): BlockOrigin | null {
   return block ? originOf(editor.state, block.id) : null;
 }
 
-/** The outline of the Note a menu names, or the one in front, while it is shown (#3414). */
-const outlineHeld = (ctx: CommandContext) => {
-  const mindId = mindShown(ctx);
-  return mindId ? useHeldOutlines.getState()[mindId] : undefined;
+const versionableTab = (ctx: CommandContext) => {
+  const layout = useAppStore.getState().layout;
+  const tab =
+    ctx.focus?.kind === "tab"
+      ? layout?.groups.flatMap((each) => each.tabs).find((each) => each.id === ctx.focus?.id)
+      : currentTabOf(layout);
+  const kind = tab?.item.kind;
+  return kind === "mind" || kind === "canvas" || kind === "document" ? tab : null;
 };
 
-/** The Mind a command acts on: the one a menu names, else the one in front (⌘K, the assistant). */
-function mindOf(ctx: CommandContext): string | null {
-  const targets = ctx.selection.length > 0 ? ctx.selection : ctx.focus ? [ctx.focus] : [];
-  return targets.find((each) => each.kind === "mind")?.id ?? mindInFront();
-}
+/** The outline of the Note a menu names, or the one in front, while it is shown (#3414). */
+const outlineHeld = (ctx: CommandContext) => {
+  const mindId = mindLiveShown(ctx);
+  return mindId ? useHeldOutlines.getState()[mindId] : undefined;
+};
 
 /** The stepper of the focused group's viewer, else of a viewer shown (`QuoteStepper`). */
 const quoteStepsInUse = () => viewerHandleInUse("quoteSteps", useAppStore.getState().layout);
@@ -286,10 +291,11 @@ const appCommands: readonly Command[] = [
     reversible: true,
     // A Mind's row in the sidebar picks for that Mind.
     when: (ctx) =>
-      onlyOne(ctx) && (ctx.here?.["mind.citationStyle"] !== undefined || mindInFront() !== null),
+      onlyOne(ctx) &&
+      (ctx.here?.["mind.citationStyle"] !== undefined || mindLiveShown(ctx) !== null),
     run: (ctx) => {
       if (ctx.here?.["mind.citationStyle"]) return ctx.here["mind.citationStyle"]();
-      const mindId = mindInFront();
+      const mindId = mindLiveShown(ctx);
       if (!mindId) return;
       const button = document.querySelector<HTMLElement>(
         `article[data-mind-id="${mindId}"] [data-testid="references-style"]`,
@@ -298,17 +304,15 @@ const appCommands: readonly Command[] = [
     },
   },
   {
-    id: "mind.history",
-    label: "history.command",
-    menuLabel: "history.menu",
-    keywords: ["history.keywords"],
+    id: "versions.open",
+    label: "versions.command",
+    keywords: ["versions.keywords"],
     group: "main",
-    // Opening it changes nothing; its Restore is taken back with Undo.
     reversible: true,
-    when: (ctx) => onlyOne(ctx) && mindShown(ctx) !== null,
+    when: (ctx) => versionableTab(ctx) !== null,
     run: (ctx) => {
-      const mindId = mindShown(ctx);
-      if (mindId) useHistory.getState().open(mindId);
+      const tab = versionableTab(ctx);
+      if (tab) requestAnimationFrame(() => useVersionView.getState().requestOpen(tab.id));
     },
   },
   {
@@ -325,9 +329,9 @@ const appCommands: readonly Command[] = [
     label: "figures.command",
     group: "main",
     reversible: true,
-    when: (ctx) => onlyOne(ctx) && mindShown(ctx) !== null,
+    when: (ctx) => onlyOne(ctx) && mindLiveShown(ctx) !== null,
     run: (ctx) => {
-      const mindId = mindShown(ctx);
+      const mindId = mindLiveShown(ctx);
       if (mindId) return tieOutFigures(mindId);
     },
   },
@@ -338,9 +342,9 @@ const appCommands: readonly Command[] = [
     label: "figures.title",
     group: "main",
     reversible: true,
-    when: (ctx) => onlyOne(ctx) && mindShown(ctx) !== null,
+    when: (ctx) => onlyOne(ctx) && mindLiveShown(ctx) !== null,
     run: (ctx) => {
-      const mindId = mindShown(ctx);
+      const mindId = mindLiveShown(ctx);
       if (mindId) return openFigureSchedule(mindId);
     },
   },
@@ -353,15 +357,15 @@ const appCommands: readonly Command[] = [
     top: 12,
     // It changes no words: its marks go with Check again, or when the sentence is edited.
     reversible: true,
-    when: (ctx) => onlyOne(ctx) && mindShown(ctx) !== null,
+    when: (ctx) => onlyOne(ctx) && mindLiveShown(ctx) !== null,
     enabled: (ctx) => {
-      const mindId = mindShown(ctx);
+      const mindId = mindLiveShown(ctx);
       return mindId && useChecks.getState().running[mindId]
         ? { reason: "mindCheck.alreadyChecking" }
         : true;
     },
     run: (ctx) => {
-      const mindId = mindShown(ctx);
+      const mindId = mindLiveShown(ctx);
       if (mindId) return checkFromAssistant(mindId, false, ctx.assistant === true);
     },
   },
@@ -371,9 +375,9 @@ const appCommands: readonly Command[] = [
     keywords: ["mindCheck.command.keywords"],
     group: "main",
     reversible: true,
-    when: (ctx) => onlyOne(ctx) && mindShown(ctx) !== null,
+    when: (ctx) => onlyOne(ctx) && mindLiveShown(ctx) !== null,
     run: (ctx) => {
-      const mindId = mindShown(ctx);
+      const mindId = mindLiveShown(ctx);
       if (mindId) return checkFromAssistant(mindId, true, ctx.assistant === true);
     },
   },
@@ -384,9 +388,9 @@ const appCommands: readonly Command[] = [
     group: "main",
     // Opening the card changes nothing.
     reversible: true,
-    when: (ctx) => onlyOne(ctx) && mindShown(ctx) !== null,
+    when: (ctx) => onlyOne(ctx) && mindLiveShown(ctx) !== null,
     run: async (ctx) => {
-      const mindId = mindShown(ctx);
+      const mindId = mindLiveShown(ctx);
       if (!mindId) return;
       await useAppStore.getState().openMind(mindId);
       showCheckCard(mindId);
@@ -400,9 +404,9 @@ const appCommands: readonly Command[] = [
     group: "main",
     // It changes no words: its marks go with Check again, or when the sentence is edited.
     reversible: true,
-    when: (ctx) => onlyOne(ctx) && mindShown(ctx) !== null,
+    when: (ctx) => onlyOne(ctx) && mindLiveShown(ctx) !== null,
     run: (ctx) => {
-      const mindId = mindShown(ctx);
+      const mindId = mindLiveShown(ctx);
       if (mindId) return startContradictionCheck(mindId);
     },
   },
@@ -414,11 +418,11 @@ const appCommands: readonly Command[] = [
     group: "main",
     reversible: true,
     when: (ctx) => {
-      const mindId = mindOf(ctx);
+      const mindId = mindLiveShown(ctx);
       return onlyOne(ctx) && mindId !== null && canStartSkillDraft(mindId);
     },
     run: (ctx) => {
-      const mindId = mindOf(ctx);
+      const mindId = mindLiveShown(ctx);
       if (mindId) return startSkillFromMind(mindId);
     },
   },
@@ -471,7 +475,7 @@ const appCommands: readonly Command[] = [
   {
     id: "mind.outline",
     label: (ctx, t) => {
-      const mindId = mindShown(ctx);
+      const mindId = mindLiveShown(ctx);
       const open = mindId !== null && useNoteOutlines.getState().open.has(mindId);
       return t(open ? "noteTabs.hide" : "noteTabs.show");
     },
@@ -489,9 +493,9 @@ const appCommands: readonly Command[] = [
     shortcut: { keys: "CmdOrCtrl+F" },
     group: "main",
     reversible: true,
-    when: () => mindInFront() !== null,
-    run: () => {
-      const mindId = mindInFront();
+    when: (ctx) => mindLiveShown(ctx) !== null,
+    run: (ctx) => {
+      const mindId = mindLiveShown(ctx);
       if (mindId) useMindTools.getState().showFind(mindId);
     },
   },
@@ -520,9 +524,9 @@ const appCommands: readonly Command[] = [
     shortcut: { keys: "CmdOrCtrl+Alt+F" },
     group: "main",
     reversible: true,
-    when: () => mindInFront() !== null,
-    run: () => {
-      const mindId = mindInFront();
+    when: (ctx) => mindLiveShown(ctx) !== null,
+    run: (ctx) => {
+      const mindId = mindLiveShown(ctx);
       if (mindId) useMindTools.getState().showFind(mindId, { replace: true });
     },
   },

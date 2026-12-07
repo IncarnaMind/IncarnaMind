@@ -38,6 +38,7 @@ import {
   isEnabled,
   labelOf,
 } from "./commands/registry";
+import { paletteFocusOf } from "./commands/targets";
 import { useComposer } from "./composer";
 import { conversationLabel, openConversation } from "./conversations";
 import { figureHandle } from "./editor/figureHandle";
@@ -53,7 +54,6 @@ import { useSelection } from "./selection";
 import { refKey } from "./selectionModel";
 import { moveFromPalette } from "./sidebarMoves";
 import { useAppStore } from "./store";
-import { findTab } from "./tabs";
 import { taskAt } from "./taskFocus";
 import { openTranscriptOfNote } from "./transcripts";
 import { viewerTabOf } from "./viewerTab";
@@ -70,13 +70,6 @@ function objectShown(item: TabItem | undefined): ObjectRef | null {
 /** What the tab in front shows, as an object. */
 export const objectInFront = () => objectShown(currentTabOf(useAppStore.getState().layout)?.item);
 
-/** A tab's Mind or Document is what ⌘K acts on, not the tab: its Rename and Move to… are the object's. */
-function underTab(focus: ObjectRef | null): ObjectRef | null {
-  if (focus?.kind !== "tab") return focus;
-  const shown = objectShown(findTab(useAppStore.getState().layout, focus.id)?.item);
-  return shown ?? focus;
-}
-
 /** Whether words are selected in the Note last written in; a picture or a Block is not text. */
 function textSelected(): boolean {
   const note = noteHandle.current;
@@ -88,7 +81,7 @@ function textSelected(): boolean {
 function acting(
   target: ObjectRef | undefined,
   active: Element | null,
-  on: Pick<CommandContext, "selection" | "focus" | "picked">,
+  on: Pick<CommandContext, "selection" | "focus" | "picked" | "tabId">,
 ): CommandContext {
   const targets = on.selection.length > 0 ? on.selection : on.focus ? [on.focus] : [];
   const moveTo = () => moveFromPalette(targets);
@@ -126,8 +119,8 @@ export function contextAt(active: Element | null): CommandContext {
       ...(picked && { picked: true }),
     });
   }
-  const focus = underTab(objectAt(active)) ?? objectInFront();
-  return acting(focus ?? undefined, active, { selection: [], focus });
+  const { focus, tabId } = paletteFocusOf(objectAt(active), objectShown);
+  return acting(focus ?? undefined, active, { selection: [], focus, ...(tabId && { tabId }) });
 }
 
 interface PaletteState {

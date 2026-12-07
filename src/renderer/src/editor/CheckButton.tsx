@@ -48,7 +48,7 @@ function useHeldWidth(room: RefObject<HTMLElement | null>, held: boolean): numbe
       if (width !== null) setWidth(null);
       return;
     }
-    const now = room.current?.offsetWidth ?? 0;
+    const now = Math.ceil(room.current?.getBoundingClientRect().width ?? 0);
     if (now > (width ?? 0)) setWidth(now);
   });
   return width;

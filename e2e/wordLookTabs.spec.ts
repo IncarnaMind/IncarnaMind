@@ -10,11 +10,11 @@ import {
   focusSettled,
   importWordFile,
   launchApp,
-  pointAndClick,
   removeDataFolder,
   saveProvider,
   setLanguage,
   setWindowSize,
+  splitFromPageMenu,
 } from "./app";
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
@@ -250,7 +250,7 @@ test("a tab that wraps onto another line when the column narrows reaches that li
   await expect.poll(async () => (await offDefaultStop()).off).toBeLessThan(2);
   const wide = (await offDefaultStop()).at;
   // The Mind open beside itself: its column narrows where it is.
-  await pointAndClick(window, window.getByTestId("split-group"));
+  await splitFromPageMenu(window);
   await expect(window.locator('[data-testid="mind-pane"]:visible')).toHaveCount(2);
   await expect.poll(async () => (await offDefaultStop()).at).not.toBe(wide);
   await expect.poll(async () => (await offDefaultStop()).off).toBeLessThan(2);
