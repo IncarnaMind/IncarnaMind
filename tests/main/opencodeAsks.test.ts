@@ -14,7 +14,6 @@ import {
   actionOfOpenCodeTool,
   allowOnceOfOpenCode,
   directOurOpenCodeTool,
-  isDirectOurOpenCodeServer,
   isOnlyOurOpenCodeServer,
   mergeOpenCodeToolCall,
   questionOfOpenCode,
@@ -221,7 +220,7 @@ describe("OpenCode ACP approval card mapping (#3653)", () => {
       },
     );
     expect(reused.name).toBe("external_directory");
-    expect(isDirectOurOpenCodeServer(reused, SERVER)).toBe(false);
+    expect(directOurOpenCodeTool(reused, SERVER)).toBeNull();
   });
 
   // protects=ACP tool calls that omit non-standard toolCall.name fall back to _meta.toolName/_meta.tool, title:"execute", or forCard kind:"other" with rawInput.code, and recognize input.filepath; fails_when=standard ACP ToolCall without name silently drops execute cards or file paths
@@ -283,15 +282,7 @@ describe("OpenCode ACP approval card mapping (#3653)", () => {
     ).toBe("cite");
     expect(directOurOpenCodeTool({ name: "incarnamind_note_other" }, SERVER)).toBeNull();
     expect(directOurOpenCodeTool({ name: "probe_stub_ping" }, SERVER)).toBeNull();
-    expect(isDirectOurOpenCodeServer({ name: "incarnamind_note_read_mind" }, SERVER)).toBe(true);
-    expect(isDirectOurOpenCodeServer({ name: "incarnamind_note:search" }, SERVER)).toBe(true);
-    expect(
-      isDirectOurOpenCodeServer({ _meta: { toolName: "mcp__incarnamind_note__cite" } }, SERVER),
-    ).toBe(true);
-    expect(isDirectOurOpenCodeServer({ name: "probe_stub_ping" }, SERVER)).toBe(false);
-    // Prefix collision / unknown tool name must NEVER match.
-    expect(isDirectOurOpenCodeServer({ name: "incarnamind_note_other" }, SERVER)).toBe(false);
-    expect(isDirectOurOpenCodeServer({ name: "incarnamind_note" }, SERVER)).toBe(false);
+    expect(directOurOpenCodeTool({ name: "incarnamind_note" }, SERVER)).toBeNull();
 
     // Legitimate pure IncarnaMind execute calls pass (including parens/comment-like text inside quoted args).
     expect(

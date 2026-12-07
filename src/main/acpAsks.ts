@@ -1,8 +1,8 @@
 /**
  * General ACP tool-call and permission-card translation for ACP v1 CLIs such as Qwen Code (#4049,
- * ADR-0026, ADR-0034). Recognizes IncarnaMind's Tools from explicit `name`, `_meta.toolName`
- * (`mcp__<server>__<tool>`), and unambiguous double-underscore `toolCallId` prefixes. Offers Deny
- * and Allow once only (omitting opaque `allow_always` rules).
+ * ADR-0026, ADR-0034). Recognizes IncarnaMind's Tools for step attribution and sealed Checks from
+ * explicit `name`, `_meta.toolName` (`mcp__<server>__<tool>`), and unambiguous double-underscore
+ * `toolCallId` prefixes. Offers Deny and Allow once only (omitting opaque `allow_always` rules).
  */
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
@@ -12,6 +12,7 @@ import {
   BUILTIN_TOOL_NAMES,
   EDIT_TOOL_NAMES,
   geminiCliMcpMetaOf,
+  mcpToolFromName,
   READ_TOOL_NAMES,
   SEARCH_TOOL_NAMES,
   SHELL_TOOL_NAMES,
@@ -146,15 +147,6 @@ export function directOurAcpTool(toolCall: Record<string, unknown>, server: stri
     }
   }
   return null;
-}
-
-/**
- * Whether a permission ask directly names a known Tool on our server (`server`). Requires explicit
- * `name`, `_meta.toolName`/`_meta.tool`, or unambiguous double-underscore `mcp__<server>__<tool>`:
- * never matches bare `title`.
- */
-export function isDirectOurAcpServer(toolCall: Record<string, unknown>, server: string): boolean {
-  return directOurAcpTool(toolCall, server) !== null;
 }
 
 function locationPathsOf(toolCall: Record<string, unknown>): string[] {
@@ -358,25 +350,13 @@ function fileToolAction(
   ]);
 }
 
-function foreignMcpOf(name: string, server: string): { server: string; tool: string } | null {
-  if (name.startsWith("mcp__")) {
-    const rest = name.slice("mcp__".length);
-    const at = rest.indexOf("__");
-    if (at > 0 && at + 2 < rest.length) {
-      const mcpServer = rest.slice(0, at);
-      return mcpServer === server ? null : { server: mcpServer, tool: rest.slice(at + 2) };
-    }
+const mcpToolOf = (name: string, server: string, includeOurServer: boolean) => {
+  if (includeOurServer) {
+    const ownTool = ourToolFromName(name, server);
+    if (ownTool !== null) return { server, tool: ownTool };
   }
-  if (name.startsWith("mcp_")) {
-    const rest = name.slice("mcp_".length);
-    const at = rest.indexOf("_");
-    if (at > 0 && at + 1 < rest.length) {
-      const mcpServer = rest.slice(0, at);
-      return mcpServer === server ? null : { server: mcpServer, tool: rest.slice(at + 1) };
-    }
-  }
-  return null;
-}
+  return mcpToolFromName(name, server, includeOurServer);
+};
 
 const inputEntriesOf = (input: Record<string, unknown>) =>
   Object.entries(input).map(([key, value]) => ({
@@ -397,16 +377,23 @@ export function actionOfAcpTool(
   const kind = text(toolCall.kind);
   const input = object(toolCall.rawInput);
 
-  // Resolve explicit external MCP identity before generic `kind` branches so an external lookup
-  // reporting `kind: "read"` (with a record ID rather than a file path) produces a server card.
+  // Resolve explicit MCP identity before generic `kind` branches so an MCP lookup reporting
+  // `kind: "read"` (with a record ID rather than a file path) produces a server card.
   const geminiMcp = geminiCliMcpMetaOf(toolCall);
-  const mcp = geminiMcp && geminiMcp.server !== server ? geminiMcp : foreignMcpOf(name, server);
+  const mcp =
+    geminiMcp && (forCard || geminiMcp.server !== server)
+      ? geminiMcp
+      : mcpToolOf(name, server, forCard);
   if (mcp) {
     const entries = inputEntriesOf(input);
     const detailParts: string[] = [];
-    if (entries.length === 0) {
-      const bare = `${mcp.tool} (${mcp.server} MCP Server)`;
-      if (title !== "" && title !== mcp.tool && title !== bare) detailParts.push(title);
+    if (
+      entries.length === 0 &&
+      title !== "" &&
+      title !== mcp.tool &&
+      title !== `${mcp.tool} (${mcp.server} MCP Server)`
+    ) {
+      detailParts.push(title);
     }
     const extraText = textContentOf(toolCall);
     if (extraText !== "" && !detailParts.includes(extraText)) detailParts.push(extraText);
@@ -606,8 +593,7 @@ export function questionOfAcp(
 export const GENERAL_ACP_ASKS: AcpToolAsks = {
   mergeToolCall: mergeAcpToolCall,
   directOurTool: directOurAcpTool,
-  isDirectOurServer: isDirectOurAcpServer,
-  isOnlyOurServer: isDirectOurAcpServer,
+  isOnlyOurServer: (toolCall, server) => directOurAcpTool(toolCall, server) !== null,
   actionOfTool: actionOfAcpTool,
   allowOnce: allowOnceOfAcp,
   refusal: refusalOfAcp,

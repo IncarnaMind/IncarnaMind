@@ -76,7 +76,14 @@ async function prepareQwenRun(run: AcpConversationRun): Promise<AcpPreparedRun> 
   }
   return {
     kind: "ready",
-    args: ["--acp", "--disable-mcp-server", SERVER_KEY],
+    args: [
+      "--acp",
+      "--disable-mcp-server",
+      SERVER_KEY,
+      // Pre-allow IncarnaMind's per-session server per run without writing `~/.qwen/settings.json`.
+      "--allowed-tools",
+      `mcp__${QWEN_SERVER}__*`,
+    ],
     env: {
       QWEN_USAGE_STATISTICS_ENABLED: "false",
       QWEN_TELEMETRY_ENABLED: "false",
@@ -205,6 +212,10 @@ export const QWEN_ACP_PROGRAM: AcpProgram = {
   serverName: QWEN_SERVER,
   asks: GENERAL_ACP_ASKS,
   defaultMode: "default",
+  permissionModes: {
+    values: { ask: "default", acts: "yolo" },
+    actsModes: new Set(["yolo", "auto"]),
+  },
   classifyError: classifyQwenError,
   prepareRun: prepareQwenRun,
 };

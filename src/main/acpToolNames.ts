@@ -55,3 +55,25 @@ export function geminiCliMcpMetaOf(
   const tool = text(mcp.tool_name) || text(mcp.toolName);
   return server !== "" && tool !== "" ? { server, tool } : null;
 }
+
+/** Parses `mcp__<server>__<tool>` or `mcp_<server>_<tool>`, optionally excluding `ourServer`. */
+export function mcpToolFromName(
+  name: string,
+  ourServer: string,
+  includeOurServer: boolean,
+): { server: string; tool: string } | null {
+  for (const [prefix, sep] of [
+    ["mcp__", "__"],
+    ["mcp_", "_"],
+  ] as const) {
+    if (!name.startsWith(prefix)) continue;
+    const rest = name.slice(prefix.length);
+    const at = rest.indexOf(sep);
+    if (at <= 0 || at + sep.length >= rest.length) return null;
+    const mcpServer = rest.slice(0, at);
+    return !includeOurServer && mcpServer === ourServer
+      ? null
+      : { server: mcpServer, tool: rest.slice(at + sep.length) };
+  }
+  return null;
+}

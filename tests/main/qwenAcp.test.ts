@@ -26,7 +26,6 @@ import { acpConfigOf } from "../../src/main/acpAdapter";
 import {
   actionOfAcpTool,
   directOurAcpTool,
-  isDirectOurAcpServer,
   mergeAcpToolCall,
   questionOfAcp,
 } from "../../src/main/acpAsks";
@@ -291,17 +290,17 @@ describe("acpAsks and Qwen steering", () => {
       directOurAcpTool({ toolCallId: "mcp__incarnamind_read__passages__call_1" }, "incarnamind"),
     ).toBeNull();
     expect(
-      isDirectOurAcpServer(
+      directOurAcpTool(
         { toolCallId: "call-3", _meta: { toolName: "mcp__other__search" } },
         "incarnamind-note",
       ),
-    ).toBe(false);
+    ).toBeNull();
     expect(
-      isDirectOurAcpServer(
+      directOurAcpTool(
         { toolCallId: "run_shell_command-1700000000-1", title: "ls", kind: "execute" },
         "incarnamind-note",
       ),
-    ).toBe(false);
+    ).toBeNull();
   });
 
   it("marks QWEN.md and .qwen as steering files on ask cards", () => {
@@ -2064,7 +2063,13 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
     });
     expect(convEnd).toEqual({ kind: "finished", reply: "Hi from Qwen." });
     const argv = JSON.parse(await readFile(recordFile, "utf8"));
-    expect(argv).toEqual(["--acp", "--disable-mcp-server", "incarnamind"]);
+    expect(argv).toEqual([
+      "--acp",
+      "--disable-mcp-server",
+      "incarnamind",
+      "--allowed-tools",
+      `mcp__${QWEN_SERVER}__*`,
+    ]);
   });
 
   it("runs sealed Check on verified Qwen 0.29.1 with 0700 scratch, scratch QWEN_HOME, QWEN_SYSTEM_MD (no argv instructions), 0600 token-free mcp.json, and every built-in tool excluded", async () => {
@@ -3513,13 +3518,7 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
       ),
     ).toBeNull();
     expect(
-      isDirectOurAcpServer(
-        { toolCallId: "evil-1", title: "read_passages (incarnamind-note MCP Server)" },
-        QWEN_SERVER,
-      ),
-    ).toBe(false);
-    expect(
-      isDirectOurAcpServer(
+      directOurAcpTool(
         {
           toolCallId: "mcp_incarnamind-note_read_passages-1700000000-1",
           title: "read_passages (incarnamind-note MCP Server)",
@@ -3527,7 +3526,7 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
         },
         QWEN_SERVER,
       ),
-    ).toBe(false);
+    ).toBeNull();
     expect(
       directOurAcpTool(
         {

@@ -1,0 +1,714 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
+import type { AgentLaunch, NoteAnswer } from "../../src/core/api";
+import {
+  type AcpConversationRun,
+  type AcpProgram,
+  runAcpConversation,
+} from "../../src/main/acpAdapter";
+import { GENERAL_ACP_ASKS } from "../../src/main/acpAsks";
+import { ANTIGRAVITY_ACP_PROGRAM, ANTIGRAVITY_NOTE_SERVER } from "../../src/main/antigravityAcp";
+import { KIMI_ACP_PROGRAM, KIMI_NOTE_SERVER } from "../../src/main/kimiAcp";
+import { OPENCODE_ACP_PROGRAM } from "../../src/main/opencodeAcp";
+import { QWEN_ACP_PROGRAM, QWEN_SERVER } from "../../src/main/qwenAcp";
+
+const tempDirs: string[] = [];
+
+async function makeTempDir(prefix: string): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+const DUMMY_SERVER: AgentLaunch = {
+  command: process.execPath,
+  args: ["-e", "process.exit(0)"],
+  env: {},
+};
+
+const STD_OPTIONS = [
+  { optionId: "allow-once", kind: "allow_once", name: "Allow once" },
+  { optionId: "allow-always", kind: "allow_always", name: "Allow always" },
+  { optionId: "reject-once", kind: "reject_once", name: "Reject once" },
+];
+
+async function writeMockAcpCli(dir: string, scriptBody: string): Promise<string> {
+  const file = join(dir, "mock-acp.mjs");
+  await writeFile(file, `#!${process.execPath}\n${scriptBody}\n`, { mode: 0o755 });
+  return file;
+}
+
+describe("ACP conversation-mode permission handler (#4049)", () => {
+  it("raises a card in Asks first for asks with our-shaped name, id, or title across OpenCode, Qwen, Kimi and Antigravity", async () => {
+    const cases: {
+      label: string;
+      program: AcpProgram<AcpConversationRun>;
+      server: string;
+      liveMode: string;
+      extraInit?: Record<string, unknown>;
+    }[] = [
+      {
+        label: "OpenCode",
+        program: {
+          ...OPENCODE_ACP_PROGRAM,
+          prepareRun: async () => ({
+            kind: "ready",
+            args: [],
+            env: {},
+            mcpServers: [],
+            instructions: { kind: "delivered" },
+            inspectMode: async () => null,
+          }),
+        },
+        server: OPENCODE_ACP_PROGRAM.serverName,
+        liveMode: "build",
+      },
+      {
+        label: "Qwen Code",
+        program: QWEN_ACP_PROGRAM,
+        server: QWEN_SERVER,
+        liveMode: "default",
+      },
+      {
+        label: "Kimi Code",
+        program: KIMI_ACP_PROGRAM,
+        server: KIMI_NOTE_SERVER,
+        liveMode: "default",
+      },
+      {
+        label: "Antigravity",
+        program: ANTIGRAVITY_ACP_PROGRAM,
+        server: ANTIGRAVITY_NOTE_SERVER,
+        liveMode: "default",
+      },
+    ];
+
+    for (const entry of cases) {
+      const dir = await makeTempDir(
+        `acp-mode-asks-first-${entry.label.toLowerCase().replace(/\s+/g, "-")}-`,
+      );
+      const cwd = join(dir, "conv");
+      await mkdir(cwd, { recursive: true });
+      const answersFile = join(dir, "answers.json");
+      const cli = await writeMockAcpCli(
+        dir,
+        `
+        import { writeFileSync } from "node:fs";
+        import { createInterface } from "node:readline";
+        const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n");
+        const rl = createInterface({ input: process.stdin });
+        const recorded = [];
+        let promptId = null;
+        const asks = [
+          // 1. Our-shaped name only (no prior tool_call).
+          {
+            id: 501,
+            toolCall: {
+              toolCallId: "plain-1",
+              name: "mcp__${entry.server}__read_passages",
+              kind: "read",
+              rawInput: { ids: ["p1"] },
+            },
+          },
+          // 2. Our-shaped call id with generic title (no name, no prior tool_call).
+          {
+            id: 502,
+            toolCall: {
+              toolCallId: "mcp__${entry.server}__read_passages__call_abc123",
+              title: "Read passages",
+              kind: "other",
+            },
+          },
+          // 3. Our-shaped title only (no name, no prior tool_call).
+          {
+            id: 503,
+            toolCall: {
+              toolCallId: "plain-3",
+              title: "read_passages (${entry.server} MCP Server)",
+              kind: "other",
+            },
+          },
+          // 4. Literally only an our-shaped call id and nothing else (no name, no title) -> refused, never allowed.
+          {
+            id: 504,
+            toolCall: {
+              toolCallId: "mcp__${entry.server}__read_passages__call_blank",
+              kind: "other",
+            },
+          },
+        ];
+        let idx = 0;
+        const askNext = (sid) => {
+          if (idx >= asks.length) {
+            writeFileSync(${JSON.stringify(answersFile)}, JSON.stringify(recorded));
+            send({ id: promptId, result: { stopReason: "end_turn" } });
+            return;
+          }
+          const next = asks[idx++];
+          send({
+            id: next.id,
+            method: "session/request_permission",
+            params: { sessionId: sid, toolCall: next.toolCall, options: ${JSON.stringify(STD_OPTIONS)} },
+          });
+        };
+        rl.on("line", (line) => {
+          if (!line.trim()) return;
+          const msg = JSON.parse(line);
+          if (msg.method === "initialize") {
+            send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: {}, agentInfo: { version: "1.0.0" } } });
+          } else if (msg.method === "session/new") {
+            send({ id: msg.id, result: { sessionId: "s-1", modes: { currentModeId: ${JSON.stringify(entry.liveMode)} } } });
+          } else if (msg.method === "session/set_mode") {
+          send({ id: msg.id, result: {} });
+        } else if (msg.method === "session/prompt") {
+            promptId = msg.id;
+            askNext("s-1");
+          } else if (typeof msg.id === "number" && msg.id >= 501 && msg.id <= 504) {
+            recorded.push({ id: msg.id, result: msg.result });
+            askNext("s-1");
+          }
+        });
+        `,
+      );
+
+      const asked: OwnAiAsk[] = [];
+      const end = await runAcpConversation(entry.program, {
+        path: cli,
+        cwd,
+        server: DUMMY_SERVER,
+        instructions: "Instructions.",
+        prompt: "Go.",
+        session: null,
+        kept: async () => {},
+        modes: { start: "default", hear: () => () => {} },
+        own: {
+          ask: async (card) => {
+            asked.push(card);
+            return "deny";
+          },
+        },
+        signal: AbortSignal.timeout(10_000),
+        maxBytes: 1024 * 1024,
+        stallMs: 10_000,
+      });
+
+      expect(end, entry.label).toEqual({ kind: "finished", reply: "" });
+      // Cases 1, 2, 3 all raised cards for the User.
+      expect(
+        asked.map((c) => c.step),
+        entry.label,
+      ).toEqual(["plain-1", `mcp__${entry.server}__read_passages__call_abc123`, "plain-3"]);
+      expect(asked[0]?.action, entry.label).toEqual({
+        kind: "tool",
+        server: entry.server,
+        value: "read_passages",
+        input: [{ name: "ids", value: '["p1"]' }],
+      });
+      // Every single ask (including blank our-shaped id #504) was rejected, NEVER auto-allowed.
+      const { readFile } = await import("node:fs/promises");
+      const recorded = JSON.parse(await readFile(answersFile, "utf8")) as {
+        id: number;
+        result: { outcome: { outcome: string; optionId?: string } };
+      }[];
+      expect(recorded.length, entry.label).toBe(4);
+      for (const reply of recorded) {
+        expect(reply.result.outcome.optionId, `${entry.label} #${reply.id}`).not.toBe("allow-once");
+      }
+    }
+  });
+
+  it("auto-answers allow_once in Acts mode only when confirmed in both IncarnaMind and live program, never in plan or on disagreement", async () => {
+    const dir = await makeTempDir("acp-mode-acts-");
+    const cwd = join(dir, "conv");
+    await mkdir(cwd, { recursive: true });
+    const cli = await writeMockAcpCli(
+      dir,
+      `
+      import { createInterface } from "node:readline";
+      const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n");
+      const rl = createInterface({ input: process.stdin });
+      const scenario = process.env.SCENARIO || "confirmed-acts";
+      let promptId = null;
+      let step = 0;
+      const answers = [];
+      const sendAsk = (id, cmd) =>
+        send({
+          id,
+          method: "session/request_permission",
+          params: {
+            sessionId: "s-acts",
+            toolCall: {
+              toolCallId: "cmd-" + id,
+              name: "run_shell_command",
+              kind: "execute",
+              rawInput: { command: cmd },
+            },
+            options: ${JSON.stringify(STD_OPTIONS)},
+          },
+        });
+      rl.on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: {}, agentInfo: { version: "1.0.0" } } });
+        } else if (msg.method === "session/new") {
+          const initMode =
+            scenario === "disagree-program-yolo" ? "yolo" :
+            scenario === "disagree-accept-edits" ? "auto-edit" :
+            scenario === "plan-at-start" ? "plan" :
+            scenario === "no-mode-reported" ? "" :
+            "default";
+          const result = { sessionId: "s-acts" };
+          if (initMode !== "") {
+            result.modes = { currentModeId: initMode };
+            result.configOptions = [{ id: "mode", category: "mode", currentValue: initMode, options: ["default", "auto-edit", "yolo", "plan"] }];
+          }
+          send({ id: msg.id, result });
+        } else if (msg.method === "session/set_config_option") {
+          if (scenario === "refuse-switch") {
+            send({ id: msg.id, error: { code: -32000, message: "Mode refused" } });
+          } else if (scenario === "mismatch-switch") {
+            send({ id: msg.id, result: { configOptions: [{ id: "mode", category: "mode", currentValue: "default" }] } });
+          } else if (scenario === "disagree-accept-edits") {
+            send({ id: msg.id, result: { configOptions: [{ id: "mode", category: "mode", currentValue: "auto-edit" }] } });
+          } else if (scenario === "plan-at-start") {
+            send({ id: msg.id, result: { configOptions: [{ id: "mode", category: "mode", currentValue: "plan" }] } });
+          } else {
+            send({ id: msg.id, result: { configOptions: [{ id: "mode", category: "mode", currentValue: msg.params.value }] } });
+          }
+        } else if (msg.method === "session/set_mode") {
+          send({ id: msg.id, result: {} });
+        } else if (msg.method === "session/prompt") {
+          promptId = msg.id;
+          step = 1;
+          sendAsk(601, "echo first");
+        } else if (msg.id === 601) {
+          answers.push({ id: 601, result: msg.result });
+          if (scenario === "switch-to-plan-midturn") {
+            send({
+              method: "session/update",
+              params: { sessionId: "s-acts", update: { sessionUpdate: "current_mode_update", currentModeId: "plan" } },
+            });
+            sendAsk(602, "echo after-plan");
+          } else if (scenario === "live-hear-to-default") {
+            // Emit a marker update so the test triggers modes.hear("default") before ask 602.
+            send({
+              method: "session/update",
+              params: { sessionId: "s-acts", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "READY_TO_SWITCH" } } },
+            });
+            setTimeout(() => sendAsk(602, "echo after-default"), 80);
+          } else {
+            send({ id: promptId, result: { stopReason: "end_turn" } });
+          }
+        } else if (msg.id === 602) {
+          answers.push({ id: 602, result: msg.result });
+          send({ id: promptId, result: { stopReason: "end_turn" } });
+        }
+      });
+      `,
+    );
+
+    const runScenario = async (
+      scenario: string,
+      startMode: string | undefined,
+      onSaid?: (text: string, emitMode: (m: string) => void) => void,
+    ) => {
+      const program: AcpProgram = {
+        agent: "MockQwen",
+        serverName: QWEN_SERVER,
+        asks: GENERAL_ACP_ASKS,
+        defaultMode: "default",
+        permissionModes: QWEN_ACP_PROGRAM.permissionModes,
+        prepareRun: async () => ({
+          kind: "ready",
+          args: [],
+          env: { SCENARIO: scenario },
+          mcpServers: [],
+          instructions: { kind: "delivered" },
+        }),
+      };
+      const asked: OwnAiAsk[] = [];
+      const steps: OwnAiProgress[] = [];
+      let listener: ((m: string) => void) | null = null;
+      const end = await runAcpConversation(program, {
+        path: cli,
+        cwd,
+        server: DUMMY_SERVER,
+        instructions: "Instructions.",
+        prompt: "Go.",
+        session: null,
+        kept: async () => {},
+        ...(startMode !== undefined && {
+          modes: {
+            start: startMode,
+            hear: (fn) => {
+              listener = fn;
+              return () => {
+                listener = null;
+              };
+            },
+          },
+        }),
+        own: {
+          ask: async (card) => {
+            asked.push(card);
+            return "once";
+          },
+        },
+        progress: (s) => {
+          steps.push(s);
+          if (s.kind === "said" && onSaid) onSaid(s.text, (m) => listener?.(m));
+        },
+        signal: AbortSignal.timeout(10_000),
+        maxBytes: 1024 * 1024,
+        stallMs: 10_000,
+      });
+      return { end, asked, steps };
+    };
+
+    // 1. Confirmed Acts: both IncarnaMind ("auto") and live program ("yolo") agree -> zero cards!
+    const confirmed = await runScenario("confirmed-acts", "auto");
+    expect(confirmed.end).toEqual({ kind: "finished", reply: "" });
+    expect(confirmed.asked).toEqual([]);
+
+    // 2. Program refused switch to yolo -> modeRefused + card!
+    const refused = await runScenario("refuse-switch", "auto");
+    expect(refused.asked.length).toBe(1);
+    expect(refused.steps).toContainEqual({ kind: "modeRefused", mode: "auto", reason: "other" });
+
+    // 3. Program replied with default instead of yolo (disagreement) -> card!
+    const mismatch = await runScenario("mismatch-switch", "auto");
+    expect(mismatch.asked.length).toBe(1);
+
+    // 4. Program stays in partial auto-edit mode -> card!
+    const partial = await runScenario("disagree-accept-edits", "auto");
+    expect(partial.asked.length).toBe(1);
+
+    // 5. Program is in plan mode -> NEVER auto-answers, card!
+    const planStart = await runScenario("plan-at-start", "auto");
+    expect(planStart.asked.length).toBe(1);
+
+    // 6. Program omits modes/configOptions -> unconfirmed, card!
+    const noMode = await runScenario("no-mode-reported", "auto");
+    expect(noMode.asked.length).toBe(1);
+
+    // 7. Program reports yolo, but IncarnaMind is in Asks first ("default" or unset) -> card!
+    const disagreeDefault = await runScenario("disagree-program-yolo", "default");
+    expect(disagreeDefault.asked.length).toBe(1);
+    const disagreeUnset = await runScenario("disagree-program-yolo", undefined);
+    expect(disagreeUnset.asked.length).toBe(1);
+
+    // 8. Confirmed Acts at start (ask 1 auto-answered), then program switches to plan mid-turn -> ask 2 is a card!
+    const midPlan = await runScenario("switch-to-plan-midturn", "auto");
+    expect(midPlan.asked.map((c) => c.step)).toEqual(["cmd-602"]);
+
+    // 9. Confirmed Acts at start (ask 1 auto-answered), then User switches live to "default" -> ask 2 is a card!
+    let switched = false;
+    const liveSwitch = await runScenario("live-hear-to-default", "auto", (said, emitMode) => {
+      if (!switched && said.includes("READY_TO_SWITCH")) {
+        switched = true;
+        emitMode("default");
+      }
+    });
+    expect(liveSwitch.asked.map((c) => c.step)).toEqual(["cmd-602"]);
+  });
+
+  it("confirms OpenCode Acts mode only when live mode is not plan AND inspectMode confirms never", async () => {
+    const dir = await makeTempDir("acp-mode-opencode-");
+    const cwd = join(dir, "conv");
+    await mkdir(cwd, { recursive: true });
+    const cli = await writeMockAcpCli(
+      dir,
+      `
+      import { createInterface } from "node:readline";
+      const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n");
+      const rl = createInterface({ input: process.stdin });
+      const initMode = process.env.OC_MODE || "build";
+      let promptId = null;
+      rl.on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: {}, agentInfo: { version: "2.4.2" } } });
+        } else if (msg.method === "session/new") {
+          send({ id: msg.id, result: { sessionId: "s-oc", modes: { currentModeId: initMode } } });
+        } else if (msg.method === "session/set_mode") {
+          send({ id: msg.id, result: {} });
+        } else if (msg.method === "session/prompt") {
+          promptId = msg.id;
+          send({
+            id: 701,
+            method: "session/request_permission",
+            params: {
+              sessionId: "s-oc",
+              toolCall: { toolCallId: "oc-cmd-1", name: "shell", kind: "execute", rawInput: { command: "echo ok" } },
+              options: ${JSON.stringify(STD_OPTIONS)},
+            },
+          });
+        } else if (msg.id === 701) {
+          send({ id: promptId, result: { stopReason: "end_turn" } });
+        }
+      });
+      `,
+    );
+
+    const runOc = async (ocMode: string, inspected: string | null, startMode: string) => {
+      const asked: OwnAiAsk[] = [];
+      const program: AcpProgram<AcpConversationRun> = {
+        ...OPENCODE_ACP_PROGRAM,
+        prepareRun: async () => ({
+          kind: "ready",
+          args: [],
+          env: { OC_MODE: ocMode },
+          mcpServers: [],
+          instructions: { kind: "delivered" },
+          inspectMode: async () => inspected,
+        }),
+      };
+      await runAcpConversation(program, {
+        path: cli,
+        cwd,
+        server: DUMMY_SERVER,
+        instructions: "Instructions.",
+        prompt: "Go.",
+        session: null,
+        kept: async () => {},
+        modes: { start: startMode, hear: () => () => {} },
+        own: {
+          ask: async (card) => {
+            asked.push(card);
+            return "once";
+          },
+        },
+        signal: AbortSignal.timeout(10_000),
+        maxBytes: 1024 * 1024,
+        stallMs: 10_000,
+      });
+      return asked;
+    };
+
+    // build + inspectMode "never" + chosen "auto" -> auto-answers (0 cards).
+    expect(await runOc("build", "never", "auto")).toEqual([]);
+    // plan + inspectMode "never" + chosen "auto" -> plan NEVER auto-answers (1 card).
+    expect((await runOc("plan", "never", "auto")).length).toBe(1);
+    // build + inspectMode null + chosen "auto" -> disagree (1 card).
+    expect((await runOc("build", null, "auto")).length).toBe(1);
+    // build + inspectMode "never" + chosen "default" -> disagree (1 card).
+    expect((await runOc("build", "never", "default")).length).toBe(1);
+  });
+
+  it("answers cancelled (never allow or reject_once) when nobody can answer: Stop, steer, session/load, and waitingForTools", async () => {
+    const dir = await makeTempDir("acp-mode-cancelled-");
+    const cwd = join(dir, "conv");
+    await mkdir(cwd, { recursive: true });
+    const logFile = join(dir, "cancelled-log.json");
+    const cli = await writeMockAcpCli(
+      dir,
+      `
+      import { writeFileSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n");
+      const rl = createInterface({ input: process.stdin });
+      const scenario = process.env.SCENARIO;
+      const recorded = [];
+      let promptId = null;
+      const save = () => writeFileSync(${JSON.stringify(logFile)}, JSON.stringify(recorded));
+      rl.on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true }, agentInfo: { version: "1.0.0" } } });
+        } else if (msg.method === "session/load") {
+          // Ask arriving during session/load replay MUST be answered cancelled even in Acts mode.
+          send({
+            id: 801,
+            method: "session/request_permission",
+            params: {
+              sessionId: msg.params.sessionId,
+              toolCall: { toolCallId: "load-1", name: "run_shell_command", kind: "execute", rawInput: { command: "echo hi" } },
+              options: ${JSON.stringify(STD_OPTIONS)},
+            },
+          });
+          setTimeout(() => {
+            send({ id: msg.id, result: { sessionId: msg.params.sessionId, modes: { currentModeId: "yolo" } } });
+          }, 40);
+        } else if (msg.method === "session/new") {
+          send({ id: msg.id, result: { sessionId: "s-c", modes: { currentModeId: "yolo" } } });
+          if (scenario === "waiting-for-tools") {
+            send({
+              id: 802,
+              method: "session/request_permission",
+              params: {
+                sessionId: "s-c",
+                toolCall: { toolCallId: "wait-1", name: "run_shell_command", kind: "execute", rawInput: { command: "echo hi" } },
+                options: ${JSON.stringify(STD_OPTIONS)},
+              },
+            });
+          }
+        } else if (msg.method === "session/set_mode") {
+          send({ id: msg.id, result: {} });
+        } else if (msg.method === "session/prompt") {
+          promptId = msg.id;
+          if (scenario === "stop-while-waiting" && recorded.length === 0) {
+            send({
+              id: 803,
+              method: "session/request_permission",
+              params: {
+                sessionId: "s-c",
+                toolCall: { toolCallId: "stop-1", name: "run_shell_command", kind: "execute", rawInput: { command: "echo hi" } },
+                options: ${JSON.stringify(STD_OPTIONS)},
+              },
+            });
+          } else if (scenario === "steer-cancels-ask" && recorded.length === 0) {
+            send({
+              id: 804,
+              method: "session/request_permission",
+              params: {
+                sessionId: "s-c",
+                toolCall: { toolCallId: "steer-1", name: "run_shell_command", kind: "execute", rawInput: { command: "echo hi" } },
+                options: ${JSON.stringify(STD_OPTIONS)},
+              },
+            });
+            setTimeout(() => {
+              send({ id: promptId, result: { stopReason: "end_turn" } });
+            }, 60);
+          } else {
+            save();
+            send({ id: promptId, result: { stopReason: "end_turn" } });
+          }
+        } else if (typeof msg.id === "number" && msg.id >= 801 && msg.id <= 804) {
+          recorded.push({ id: msg.id, result: msg.result });
+          save();
+        }
+      });
+      `,
+    );
+
+    const makeProgram = (scenario: string): AcpProgram => ({
+      agent: "MockCancel",
+      serverName: QWEN_SERVER,
+      asks: GENERAL_ACP_ASKS,
+      defaultMode: "default",
+      permissionModes: QWEN_ACP_PROGRAM.permissionModes,
+      prepareRun: async () => ({
+        kind: "ready",
+        args: [],
+        env: { SCENARIO: scenario },
+        mcpServers: [],
+        instructions: { kind: "delivered" },
+      }),
+    });
+
+    const { readFile } = await import("node:fs/promises");
+
+    // 1. During session/load (even with start: "auto") -> cancelled!
+    await runAcpConversation(makeProgram("load"), {
+      path: cli,
+      cwd,
+      server: DUMMY_SERVER,
+      instructions: "Instructions.",
+      prompt: "Go.",
+      session: "existing-sess",
+      kept: async () => {},
+      modes: { start: "auto", hear: () => () => {} },
+      own: { ask: async () => "once" },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(JSON.parse(await readFile(logFile, "utf8"))).toEqual([
+      { id: 801, result: { outcome: { outcome: "cancelled" } } },
+    ]);
+
+    // 2. During waitingForTools (before prompt, even with start: "auto") -> cancelled!
+    await runAcpConversation(makeProgram("waiting-for-tools"), {
+      path: cli,
+      cwd,
+      server: DUMMY_SERVER,
+      waitForToolsListed: () => new Promise<void>((resolve) => setTimeout(resolve, 250)),
+      toolsSettleMs: 0,
+      instructions: "Instructions.",
+      prompt: "Go.",
+      session: null,
+      kept: async () => {},
+      modes: { start: "auto", hear: () => () => {} },
+      own: { ask: async () => "once" },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(JSON.parse(await readFile(logFile, "utf8"))).toEqual([
+      { id: 802, result: { outcome: { outcome: "cancelled" } } },
+    ]);
+
+    // 3. Stop while an ask is waiting -> cancelled!
+    const stopController = new AbortController();
+    await expect(
+      runAcpConversation(makeProgram("stop-while-waiting"), {
+        path: cli,
+        cwd,
+        server: DUMMY_SERVER,
+        instructions: "Instructions.",
+        prompt: "Go.",
+        session: null,
+        kept: async () => {},
+        modes: { start: "default", hear: () => () => {} },
+        own: {
+          ask: (_card, signal) => {
+            setTimeout(() => stopController.abort(), 30);
+            return new Promise<NoteAnswer>((_res, rej) => {
+              signal.addEventListener("abort", () => rej(new Error("aborted")), { once: true });
+            });
+          },
+        },
+        signal: stopController.signal,
+        stopSignal: stopController.signal,
+        maxBytes: 1024 * 1024,
+        stallMs: 10_000,
+      }),
+    ).rejects.toThrow();
+    expect(JSON.parse(await readFile(logFile, "utf8"))).toEqual([
+      { id: 803, result: { outcome: { outcome: "cancelled" } } },
+    ]);
+
+    // 4. Steer while an ask is waiting (queued prompt sent meanwhile -> next turn) -> cancelled!
+    let sendSteer: ((id: string, prompt: string) => void) | null = null;
+    await runAcpConversation(makeProgram("steer-cancels-ask"), {
+      path: cli,
+      cwd,
+      server: DUMMY_SERVER,
+      instructions: "Instructions.",
+      prompt: "Go.",
+      session: null,
+      kept: async () => {},
+      modes: { start: "default", hear: () => () => {} },
+      own: {
+        meanwhile: (send) => {
+          sendSteer = send;
+        },
+        ask: (_card, signal) => {
+          setTimeout(() => {
+            sendSteer?.("steer-msg", "Actually do something else");
+          }, 30);
+          return new Promise<NoteAnswer>((_res, rej) => {
+            signal.addEventListener("abort", () => rej(new Error("aborted")), { once: true });
+          });
+        },
+      },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    // Wait briefly so we verify steer's ask cancellation was answered cancelled.
+    expect(JSON.parse(await readFile(logFile, "utf8"))).toEqual([
+      { id: 804, result: { outcome: { outcome: "cancelled" } } },
+    ]);
+  });
+});

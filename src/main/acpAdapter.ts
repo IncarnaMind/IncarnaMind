@@ -20,6 +20,15 @@ import {
 } from "../core/adapters";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
 import { HOSTED_RUN_ENV } from "../shared/agentSocket";
+import { acpConfigOf, explicitModeOf } from "./acpConfig";
+import {
+  type AcpModeSelector,
+  type AcpPermissionModeConfig,
+  createAcpModeController,
+  createAcpPermissionState,
+  decideAcpPermission,
+  parseAcpModeSelector,
+} from "./acpPermissionMode";
 import { acpToolOutput, createAcpTitlePreviews } from "./acpStepPreviews";
 import { acpWriter } from "./acpWriter";
 import {
@@ -47,6 +56,7 @@ import { traceProgram } from "./requestProgramTrace";
 import { createStreamedThinking } from "./streamedThinking";
 import { shortenPlaces, withShortenedToolPaths } from "./toolOutput";
 
+export { acpConfigOf, type ParsedAcpConfig } from "./acpConfig";
 export { acpWriter } from "./acpWriter";
 
 const PROBE_MS = 15_000;
@@ -167,97 +177,6 @@ export function missingAcpSession(error: unknown): boolean {
   return object(error).code === -32002;
 }
 
-export interface ParsedAcpConfig {
-  models: OwnAiModel[];
-  currentModel: string;
-  /** Advertised `configOptions` id whose category (or id) is `"model"`, or null if absent. */
-  modelConfigId: string | null;
-  activeMode: string;
-}
-
-/** Reads models, current model, advertised model option id and active mode from ACP `configOptions` or `models`/`modes`. */
-export function acpConfigOf(
-  result: Record<string, unknown>,
-  defaultMode = "build",
-): ParsedAcpConfig {
-  const options = Array.isArray(result.configOptions) ? result.configOptions.map(object) : [];
-  let currentModel = "";
-  let modelConfigId: string | null = null;
-  const models: OwnAiModel[] = [];
-  let activeMode = "";
-  const modelOption =
-    options.find((option) => text(option.category) === "model") ??
-    options.find((option) => text(option.id) === "model");
-  if (modelOption) {
-    modelConfigId = text(modelOption.id) || "model";
-    currentModel = text(modelOption.currentValue);
-    const list = Array.isArray(modelOption.options) ? modelOption.options : [];
-    const pushModel = (raw: unknown) => {
-      if (typeof raw === "string") {
-        if (raw !== "") {
-          models.push({ value: raw, resolvedModel: raw, displayName: raw, description: "" });
-        }
-        return;
-      }
-      const item = object(raw);
-      if (Array.isArray(item.options)) {
-        for (const nested of item.options) pushModel(nested);
-        return;
-      }
-      const value = text(item.value);
-      if (value === "") return;
-      models.push({
-        value,
-        resolvedModel: value,
-        displayName: text(item.name) || value,
-        description: text(item.description),
-      });
-    };
-    for (const raw of list) pushModel(raw);
-  }
-  const modeOption =
-    options.find((option) => text(option.category) === "mode") ??
-    options.find((option) => text(option.id) === "mode");
-  if (modeOption) {
-    const value = text(modeOption.currentValue);
-    if (value !== "") activeMode = value;
-  }
-  const sessionModels = object(result.models);
-  if (currentModel === "") currentModel = text(sessionModels.currentModelId);
-  if (models.length === 0 && Array.isArray(sessionModels.availableModels)) {
-    for (const raw of sessionModels.availableModels) {
-      const item = object(raw);
-      const value = text(item.modelId) || text(item.id) || text(item.value);
-      if (value === "") continue;
-      models.push({
-        value,
-        resolvedModel: value,
-        displayName: text(item.name) || value,
-        description: text(item.description),
-      });
-    }
-  }
-  if (activeMode === "") {
-    activeMode = text(object(result.modes).currentModeId) || defaultMode;
-  }
-  return { models, currentModel, modelConfigId, activeMode };
-}
-
-/** Reads an explicit permission mode from a `current_mode_update` or `config_option_update`, or `""` if none is present. */
-function explicitModeOf(update: Record<string, unknown>): string {
-  const direct = text(update.currentModeId);
-  if (direct !== "") return direct;
-  const options = Array.isArray(update.configOptions) ? update.configOptions.map(object) : [];
-  const modeOption =
-    options.find((option) => text(option.category) === "mode") ??
-    options.find((option) => text(option.id) === "mode");
-  if (modeOption) {
-    const value = text(modeOption.currentValue);
-    if (value !== "") return value;
-  }
-  return text(object(update.modes).currentModeId);
-}
-
 export interface AcpQuestion extends OwnAiAsk {
   answer(answer: NoteAnswer): Record<string, unknown>;
 }
@@ -269,7 +188,6 @@ export interface AcpToolAsks {
   ): Record<string, unknown>;
   toolNameOf?(toolCall: Record<string, unknown>): string;
   directOurTool(toolCall: Record<string, unknown>, server: string): string | null;
-  isDirectOurServer(toolCall: Record<string, unknown>, server: string): boolean;
   isOnlyOurServer(toolCall: Record<string, unknown>, server: string): boolean;
   actionOfTool(
     toolCall: Record<string, unknown>,
@@ -382,6 +300,7 @@ export interface AcpConversationRun {
     meanwhile?(send: (id: string, prompt: OwnAiPrompt) => void): void;
   };
   model?: string;
+  modes?: { start?: string; hear(listener: (mode: string) => void): () => void };
   listModels?: boolean;
   progress?(step: OwnAiProgress): void;
   started?(): void;
@@ -447,6 +366,8 @@ export interface AcpProgram<TRun extends AcpConversationRun = AcpConversationRun
   modelSetMethod?: "session/set_config_option" | "session/set_model";
   /** Fallback mode id when the session reports none. */
   defaultMode?: string;
+  /** Conversation-mode confirmation and live-switching mapping for this program (#4049). */
+  permissionModes?: AcpPermissionModeConfig;
   /** Exact names of this program's own tools that read nothing outside the conversation (#4050). */
   conversationOnlyTools?: ReadonlySet<string>;
   /** Program-specific error classification (`defaultAcpFailure` by default). */
@@ -516,10 +437,7 @@ export type AcpPreparedSealedCheck =
 export interface AcpSealedCheckProgram {
   agent: string;
   serverName: string;
-  asks: Pick<
-    AcpToolAsks,
-    "mergeToolCall" | "directOurTool" | "isDirectOurServer" | "allowOnce" | "refusal"
-  >;
+  asks: Pick<AcpToolAsks, "mergeToolCall" | "directOurTool" | "allowOnce" | "refusal">;
   classifyError?(error: unknown): OwnAiFailure;
   isMissingSession?(error: unknown): boolean;
   prepareCheck(
@@ -538,6 +456,8 @@ export interface AcpSealedCheckProgram {
 export interface AcpLoadedSessionState {
   cwd: string;
   activeMode: string;
+  explicitMode: string;
+  modeSelector: AcpModeSelector;
   currentModel: string;
   modelConfigId: string | null;
   models: readonly OwnAiModel[];
@@ -604,6 +524,8 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
   const questions = new Map<unknown, AbortController>();
   const thinking = createStreamedThinking(progress);
   let disposeHelpers: (() => void) | null = null;
+  let stopHearingModes: (() => void) | null = null;
+  const teardownRpc: { current: ReturnType<typeof acpWriter<OwnAiEnd>> | null } = { current: null };
   // A session `session/new` opened that the conversation hasn't kept yet: deleted if the run ends
   // before keeping it (or kept for later purge when the program has no `session/delete`), so no
   // session is left untracked in the program's history.
@@ -965,6 +887,27 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     let lastReportedMode: string | null = null;
     let modeSeq = 0;
     let pendingModeCheck: Promise<void> = Promise.resolve();
+    const permissionState = createAcpPermissionState(program.permissionModes, run.modes?.start);
+    let modeSelector: AcpModeSelector = { modeConfigId: null, hasModesState: false };
+    const modeController = createAcpModeController({
+      getRpc: () => rpc,
+      getSessionId: () => sessionId,
+      getSelector: () => modeSelector,
+      config: program.permissionModes,
+      state: permissionState,
+      extractMode: explicitModeOf,
+      onModeChanged: (activeSession, nextMode, signal) => {
+        const cached = warm?.loadedSessions.get(activeSession);
+        if (cached) {
+          cached.activeMode = nextMode;
+          cached.explicitMode = nextMode;
+        }
+        void queueModeCheck(nextMode, signal);
+      },
+      onModeRefused: (refusedMode, reason) =>
+        progress?.({ kind: "modeRefused", mode: refusedMode, reason }),
+    });
+    stopHearingModes = () => modeController.stop();
 
     const queueModeCheck = (nextMode: string, signal: AbortSignal): Promise<void> => {
       if (!prepared.inspectMode || nextMode === "" || nextMode === lastObservedMode) {
@@ -980,6 +923,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         })
         .then((result) => {
           if (seq !== modeSeq || signal.aborted) return;
+          permissionState.observeInspectedMode(result);
           if (result === undefined) {
             if (lastObservedMode === nextMode) lastObservedMode = "";
             return;
@@ -1090,6 +1034,10 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         if (setupSignal.aborted) return;
         if (!hasModelSwitch || !run.model || !rpc) {
           await waitPendingModeChecks(setupSignal);
+          if (run.modes?.start !== undefined) {
+            await modeController.apply(run.modes.start, 1, setupSignal);
+          }
+          modeController.startHearing(run.modes, setupSignal);
           finishPrompt(currentModel);
           return;
         }
@@ -1115,10 +1063,18 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           }
           const switchedMode = explicitModeOf(changedResult);
           if (switchedMode !== "") {
-            if (tracked) tracked.activeMode = switchedMode;
+            permissionState.observeLiveMode(switchedMode);
+            if (tracked) {
+              tracked.activeMode = switchedMode;
+              tracked.explicitMode = switchedMode;
+            }
             void queueModeCheck(switchedMode, setupSignal);
           }
-          void waitPendingModeChecks(setupSignal).then(() => {
+          void waitPendingModeChecks(setupSignal).then(async () => {
+            if (run.modes?.start !== undefined) {
+              await modeController.apply(run.modes.start, 1, setupSignal);
+            }
+            modeController.startHearing(run.modes, setupSignal);
             finishPrompt(nextModel);
           });
           return undefined;
@@ -1143,9 +1099,14 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       stopListeningNewSession?.();
       if (run.session === null) pendingNewSession = id;
       const parsed = parseConfig(result);
+      const explicitMode = explicitModeOf(result);
+      modeSelector = parseAcpModeSelector(result);
+      if (explicitMode !== "") permissionState.observeLiveMode(explicitMode);
       warm?.loadedSessions.set(id, {
         cwd: run.cwd,
         activeMode: parsed.activeMode,
+        explicitMode,
+        modeSelector,
         currentModel: parsed.currentModel,
         modelConfigId: parsed.modelConfigId,
         models: parsed.models,
@@ -1169,13 +1130,18 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       if (!rpc) return;
       const writer = rpc;
       const from = text(params.sessionId);
-      if (
-        gracefullyStopping ||
-        loadingSession ||
-        (!turning && !helpers.isLive()) ||
-        (from !== "" && sessionId !== null && from !== sessionId)
-      ) {
-        writer.respond(id, asks.refusal(params));
+      const canAnswer =
+        sessionId !== null &&
+        !gracefullyStopping &&
+        !loadingSession &&
+        !waitingForTools &&
+        !run.signal.aborted &&
+        !lifecycle.signal.aborted &&
+        (turning || helpers.isLive()) &&
+        (from === "" || from === sessionId);
+      const decision = decideAcpPermission({ canAnswer, state: permissionState, params });
+      if (decision.kind === "respond") {
+        writer.respond(id, decision.response);
         return;
       }
       finishThought();
@@ -1183,15 +1149,6 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       const callId = text(rawTool.toolCallId);
       const merged = callId !== "" ? asks.mergeToolCall(toolCalls.get(callId), rawTool) : rawTool;
       if (callId !== "") keepCall(callId, merged);
-
-      // Decide auto-allow strictly from the incoming ask's own fields, never merged history.
-      if (asks.isDirectOurServer(rawTool, serverName)) {
-        const allow = asks.allowOnce(params);
-        if (allow) {
-          writer.respond(id, allow);
-          return;
-        }
-      }
 
       const finishRefusedDirect = (): boolean => {
         if (callId === "") return false;
@@ -1468,8 +1425,12 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         if (childSession) return;
         const nextMode = explicitModeOf(update);
         if (nextMode !== "") {
+          permissionState.observeLiveMode(nextMode);
           const cached = warm?.loadedSessions.get(sessionId);
-          if (cached) cached.activeMode = nextMode;
+          if (cached) {
+            cached.activeMode = nextMode;
+            cached.explicitMode = nextMode;
+          }
           void queueModeCheck(
             nextMode,
             AbortSignal.any([run.signal, lifecycle.signal, childGone.signal]),
@@ -1560,6 +1521,10 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       const alreadyLoaded = warm?.loadedSessions.get(run.session);
       if (alreadyLoaded && alreadyLoaded.cwd === run.cwd) {
         sessionId = run.session;
+        modeSelector = alreadyLoaded.modeSelector;
+        if (alreadyLoaded.explicitMode !== "") {
+          permissionState.observeLiveMode(alreadyLoaded.explicitMode);
+        }
         if (run.listModels && alreadyLoaded.models.length > 0) {
           progress?.({ kind: "models", models: [...alreadyLoaded.models] });
         }
@@ -1590,7 +1555,11 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           void (async () => {
             if (!(await waitCachedToolsReady())) return;
             await waitPendingModeChecks(setupSignal);
+            if (run.modes?.start !== undefined) {
+              await modeController.apply(run.modes.start, 1, setupSignal);
+            }
             if (setupSignal.aborted) return;
+            modeController.startHearing(run.modes, setupSignal);
             if (alreadyLoaded.currentModel !== "") {
               progress?.({ kind: "model", model: alreadyLoaded.currentModel });
             }
@@ -1629,13 +1598,19 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           if (updated.models.length > 0) alreadyLoaded.models = updated.models;
           const switchedMode = explicitModeOf(changedResult);
           if (switchedMode !== "") {
+            permissionState.observeLiveMode(switchedMode);
             alreadyLoaded.activeMode = switchedMode;
+            alreadyLoaded.explicitMode = switchedMode;
             void queueModeCheck(switchedMode, setupSignal);
           }
           void (async () => {
             if (!(await waitCachedToolsReady())) return;
             await waitPendingModeChecks(setupSignal);
+            if (run.modes?.start !== undefined) {
+              await modeController.apply(run.modes.start, 1, setupSignal);
+            }
             if (setupSignal.aborted) return;
+            modeController.startHearing(run.modes, setupSignal);
             if (nextModel !== "") progress?.({ kind: "model", model: nextModel });
             sendPrompt(
               run.deliverPrompt
@@ -1739,6 +1714,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       },
       begin(stdin: Writable) {
         rpc = warm ? warm.rpc : acpWriter<OwnAiEnd>(stdin);
+        teardownRpc.current = rpc;
         rpc.observe(recording?.send);
         clearRpcTrace = rpc.observe;
         const writer = rpc;
@@ -1910,9 +1886,13 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
   } finally {
     clearRpcTrace?.();
     stopStderr?.();
+    stopHearingModes?.();
     disposeHelpers?.();
     lifecycle.abort();
-    for (const waiting of questions.values()) waiting.abort();
+    for (const [qId, waiting] of questions) {
+      waiting.abort();
+      teardownRpc.current?.respond(qId, { outcome: { outcome: "cancelled" } });
+    }
     questions.clear();
     thinking.finishOpen();
     if (

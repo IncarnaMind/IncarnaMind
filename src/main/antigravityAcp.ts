@@ -66,6 +66,10 @@ export const ANTIGRAVITY_ACP_PROGRAM: AcpProgram = {
   serverName: ANTIGRAVITY_NOTE_SERVER,
   asks: GENERAL_ACP_ASKS,
   defaultMode: "default",
+  permissionModes: {
+    values: { ask: "default", acts: "auto" },
+    actsModes: new Set(["auto", "yolo"]),
+  },
   classifyError: classifyAntigravityError,
   prepareRun: prepareAntigravityRun,
 };

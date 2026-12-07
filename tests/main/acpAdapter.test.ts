@@ -31,7 +31,6 @@ import {
   actionOfOpenCodeTool,
   allowOnceOfOpenCode,
   directOurOpenCodeTool,
-  isDirectOurOpenCodeServer,
   isOnlyOurOpenCodeServer,
   mergeOpenCodeToolCall,
   openCodeToolName,
@@ -346,7 +345,6 @@ const baseProgram = (extraEnv: Record<string, string> = {}): AcpProgram<AcpConve
   asks: {
     mergeToolCall: mergeOpenCodeToolCall,
     directOurTool: directOurOpenCodeTool,
-    isDirectOurServer: isDirectOurOpenCodeServer,
     isOnlyOurServer: isOnlyOurOpenCodeServer,
     actionOfTool: actionOfOpenCodeTool,
     allowOnce: allowOnceOfOpenCode,
@@ -727,7 +725,6 @@ describe("general ACP adapter (#4049)", () => {
       asks: {
         ...GENERIC_PROGRAM.asks,
         directOurTool: singleUnderscoreTool,
-        isDirectOurServer: () => false,
         isOnlyOurServer: () => false,
       },
     };

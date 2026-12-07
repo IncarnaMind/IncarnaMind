@@ -494,8 +494,17 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     await mode("conv-our-mcp");
     const mcpRun = converse();
     expect(await mcpRun.ended).toEqual({ kind: "finished", reply: "Used IncarnaMind tools." });
-    expect(mcpRun.asked).toEqual([]);
-    expect(mcpRun.steps.filter((step) => step.kind === "own")).toEqual([]);
+    expect(mcpRun.asked).toEqual([
+      expect.objectContaining({
+        action: {
+          kind: "tool",
+          server: "incarnamind_note",
+          value: "read_mind",
+          input: [{ name: "mindId", value: "m1" }],
+        },
+        suggested: [],
+      }),
+    ]);
 
     await mode("conv-unmapped");
     const unmapped = converse();
@@ -720,10 +729,10 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       kind: "finished",
       reply: "Done, from the real session.",
     });
-    // Foreign-session permission request was refused directly without prompting the User.
+    // Foreign-session permission request was cancelled directly without prompting the User.
     expect(sub.asked).toEqual([]);
     expect(await answers()).toContainEqual({
-      outcome: { outcome: "selected", optionId: "reject" },
+      outcome: { outcome: "cancelled" },
     });
 
     // Stale approval left open when a queued follow-up prompt takes over is aborted and cancelled.

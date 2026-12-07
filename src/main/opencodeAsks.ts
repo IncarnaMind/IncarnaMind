@@ -130,14 +130,6 @@ export function directOurOpenCodeTool(
   return null;
 }
 
-/** Whether a direct tool name belongs to a known Tool on IncarnaMind's own run server (`incarnamind_note`). */
-export function isDirectOurOpenCodeServer(
-  toolCall: Record<string, unknown>,
-  server: string,
-): boolean {
-  return directOurOpenCodeTool(toolCall, server) !== null;
-}
-
 const FORBIDDEN_CODE_WORDS = [
   "globalThis",
   "window",
@@ -225,7 +217,7 @@ export function isOnlyOurOpenCodeServer(
   toolCall: Record<string, unknown>,
   server: string,
 ): boolean {
-  if (isDirectOurOpenCodeServer(toolCall, server)) return true;
+  if (directOurOpenCodeTool(toolCall, server) !== null) return true;
   const name = toolNameOf(toolCall);
   const title = text(toolCall.title);
   if (name !== "execute" && !(name === "" && title === "execute")) return false;
@@ -623,14 +615,14 @@ export function actionOfOpenCodeTool(
     return fileToolAction("edit", toolCall, places, steering);
   }
 
+  const directOwn = forCard ? directOurOpenCodeTool(toolCall, server) : null;
+  if (directOwn !== null) {
+    return { kind: "tool", value: directOwn, server, input: inputEntriesOf(input) };
+  }
+
   const mcp = mcpToolName(name);
-  if (mcp && mcp.server !== server) {
-    return {
-      kind: "tool",
-      value: mcp.tool,
-      server: mcp.server,
-      input: inputEntriesOf(input),
-    };
+  if (mcp && (forCard || mcp.server !== server)) {
+    return { kind: "tool", value: mcp.tool, server: mcp.server, input: inputEntriesOf(input) };
   }
 
   if (forCard) {

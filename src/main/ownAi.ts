@@ -1104,6 +1104,7 @@ export function createOwnAi({
           return all.get(target);
         },
         ...(request.model && { model: request.model }),
+        ...(request.modes && { modes: request.modes }),
         ...(request.listModels && { listModels: true }),
         ...(request.progress && { progress: request.progress }),
         ...(request.started && { started: request.started }),
