@@ -14,8 +14,8 @@
 import { tmpdir } from "node:os";
 import { dirname } from "node:path";
 import type { OwnAiEnd } from "../core/adapters";
-import { SERVER_KEY } from "../core/agents/clients";
 import type { AgentLaunch } from "../core/api";
+import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import {
   type AcpConversationRun,
   type AcpLoadedSessionState,
@@ -24,6 +24,12 @@ import {
   type AcpWarmServerHandle,
   runAcpConversation,
 } from "./acpAdapter";
+import {
+  ACP_POOL_PROGRAMS,
+  type AcpPoolClient,
+  agentNameOf,
+  staticSpawnSpec,
+} from "./acpPoolPrograms";
 import { acpWriter } from "./acpWriter";
 import {
   MAX_LINE_BYTES,
@@ -33,15 +39,13 @@ import {
   wholeTree,
 } from "./agentCommand";
 import { keptBytes } from "./keptBytes";
-import { KIMI_ACP_PROGRAM } from "./kimiAcp";
 import {
   bindOpenCodeTurnCallbacks,
   OPENCODE_ACP_PROGRAM,
   type OpenCodeConversation,
 } from "./opencodeAcp";
-import { QWEN_ACP_PROGRAM } from "./qwenAcp";
 
-export type AcpPoolClient = "opencode" | "qwen-code" | "kimi-code";
+export { ACP_POOL_PROGRAMS, type AcpPoolClient };
 
 export const WARM_ACP_IDLE_MS = 60_000;
 export const WARM_ACP_STOP_GRACE_MS = 3_000;
@@ -107,34 +111,6 @@ export interface AcpSharedServerPool {
   size(client?: AcpPoolClient): number;
 }
 
-const agentNameOf = (client: AcpPoolClient) =>
-  client === "opencode" ? "OpenCode" : client === "qwen-code" ? "Qwen Code" : "Kimi Code";
-
-const staticSpawnSpec = (
-  client: Exclude<AcpPoolClient, "opencode">,
-): {
-  args: readonly string[];
-  env: Record<string, string>;
-  clientCapabilities: Record<string, unknown>;
-} =>
-  client === "qwen-code"
-    ? {
-        args: ["--acp", "--disable-mcp-server", SERVER_KEY],
-        env: {
-          QWEN_USAGE_STATISTICS_ENABLED: "false",
-          QWEN_TELEMETRY_ENABLED: "false",
-          QWEN_CODE_SKIP_UPDATE_CHECK_ONCE: "true",
-        },
-        clientCapabilities: {},
-      }
-    : {
-        args: ["acp"],
-        env: {
-          KIMI_CODE_TRUST_WORKSPACE: "1",
-        },
-        clientCapabilities: {},
-      };
-
 export function createAcpSharedServerPool(
   options: { idleMs?: number; stopGraceMs?: number } = {},
 ): AcpSharedServerPool {
@@ -199,7 +175,7 @@ export function createAcpSharedServerPool(
     const agent = agentNameOf(params.client);
     const child = await processes.spawn(params.path, [...params.args], {
       cwd: params.spawnCwd,
-      env: params.env,
+      env: { ...params.env, [HOSTED_RUN_ENV]: "1" },
       processGroup: true,
     });
     const closed = new Promise((resolve) => child.once("close", resolve));
@@ -677,9 +653,3 @@ export function createAcpSharedServerPool(
     },
   };
 }
-
-export const ACP_POOL_PROGRAMS = {
-  opencode: OPENCODE_ACP_PROGRAM,
-  "qwen-code": QWEN_ACP_PROGRAM,
-  "kimi-code": KIMI_ACP_PROGRAM,
-} as const;

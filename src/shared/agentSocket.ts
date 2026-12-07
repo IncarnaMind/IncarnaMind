@@ -17,6 +17,27 @@ export const AGENT_TOKEN_ENV = "INCARNAMIND_AGENT_TOKEN";
 /** The environment variable that tells the shim where the app's socket is. */
 export const AGENT_SOCKET_ENV = "INCARNAMIND_AGENT_SOCKET";
 
+/**
+ * Secret-free environment marker set on every AI program IncarnaMind launches for a Note's
+ * conversation or background Check (#4049). A standing `incarnamind` shim that inherits it serves
+ * no Tools at all so only this run's session server can reach IncarnaMind.
+ */
+export const HOSTED_RUN_ENV = "INCARNAMIND_HOSTED_RUN";
+
+/**
+ * CLI argument passed only on IncarnaMind's own per-session grant server so the shim recognizes
+ * it as the session server rather than a standing user entry inside a hosted run (#4049).
+ */
+export const HOSTED_SESSION_ARG = "--hosted-session";
+
+/**
+ * Distinct per-session MCP server name for hosted Note conversations so a call arriving under the
+ * standing Connect pairing's server name (`"incarnamind"`) is never auto-allowed as our session
+ * server (#4049). Uses an underscore rather than a hyphen so hosts that restrict tool prefixes to
+ * `[a-z0-9_]` keep the server name verbatim.
+ */
+export const NOTE_SESSION_SERVER = "incarnamind_note";
+
 /** How a pairing's key shows wherever settings are shown rather than copied. */
 export const HIDDEN_KEY = "•••••••";
 

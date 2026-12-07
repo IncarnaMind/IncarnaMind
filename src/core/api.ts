@@ -13907,6 +13907,8 @@ export type NoteTurnProblem =
   | "bad-config"
   /** A workspace settings folder or file inside the conversation folder was a link or couldn't be replaced safely (#4049). */
   | "unsafe-settings"
+  /** The program's own settings still list a standing IncarnaMind server that can't be suppressed per run (#4049). */
+  | "standing-server"
   /** The conversation's folder couldn't be made (#3959). */
   | "folder"
   /** What the data folder kept of the conversation couldn't be moved out of it, or not yet (#3959). */

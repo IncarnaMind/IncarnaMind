@@ -27,6 +27,7 @@ import { CODEX_CONVERSATION_ONLY_ITEM_TYPES } from "../../src/main/codexAsks";
 import { runCodexConversation } from "../../src/main/codexConversation";
 import { FORMER_CONVERSATIONS } from "../../src/main/conversationsFolder";
 import { createOwnAi } from "../../src/main/ownAi";
+import { HOSTED_RUN_ENV } from "../../src/shared/agentSocket";
 import { processRunning } from "../helpers/processRunning";
 
 const launch = vi.hoisted(() => vi.fn());
@@ -212,7 +213,7 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
       "check_for_update_on_startup=false",
     ]);
     expect(start?.cwd).toBe(folder);
-    expect(start?.env).toEqual(SERVER.env);
+    expect(start?.env).toEqual({ ...SERVER.env, [HOSTED_RUN_ENV]: "1" });
     expect(start?.args.join(" ")).not.toContain(TOKEN);
     const [opened] = await sent("thread/start");
     expect(opened).toEqual({

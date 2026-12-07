@@ -8,38 +8,22 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { AGENT_TOOLS, type NoteAction } from "../core/api";
 import type { AcpQuestion, AcpToolAsks } from "./acpAdapter";
+import {
+  BUILTIN_TOOL_NAMES,
+  EDIT_TOOL_NAMES,
+  geminiCliMcpMetaOf,
+  READ_TOOL_NAMES,
+  SEARCH_TOOL_NAMES,
+  SHELL_TOOL_NAMES,
+  SKILL_TOOL_NAMES,
+  WEB_SEARCH_TOOL_NAMES,
+  WEB_TOOL_NAMES,
+  WRITE_TOOL_NAMES,
+} from "./acpToolNames";
 import { object } from "./agentCommand";
 import { type agentSteering, elsewhereOnWindows, leadsTo, type Places, placeOf } from "./ownPlaces";
 
 const KNOWN_AGENT_TOOLS = new Set<string>(AGENT_TOOLS);
-
-const SHELL_TOOL_NAMES = new Set(["run_shell_command", "shell", "bash"]);
-const WRITE_TOOL_NAMES = new Set(["write_file", "write"]);
-const EDIT_TOOL_NAMES = new Set(["edit", "replace", "notebook_edit", "patch", "apply_patch"]);
-const READ_TOOL_NAMES = new Set(["read_file", "read", "zoom_image", "list_directory", "ls"]);
-const SEARCH_TOOL_NAMES = new Set(["grep_search", "grep", "glob"]);
-const WEB_TOOL_NAMES = new Set(["web_fetch", "webfetch"]);
-const WEB_SEARCH_TOOL_NAMES = new Set(["web_search", "google_web_search", "websearch"]);
-const SKILL_TOOL_NAMES = new Set(["skill", "activate_skill"]);
-const BUILTIN_TOOL_NAMES = new Set([
-  ...SHELL_TOOL_NAMES,
-  ...WRITE_TOOL_NAMES,
-  ...EDIT_TOOL_NAMES,
-  ...READ_TOOL_NAMES,
-  ...SEARCH_TOOL_NAMES,
-  ...WEB_TOOL_NAMES,
-  ...WEB_SEARCH_TOOL_NAMES,
-  ...SKILL_TOOL_NAMES,
-  "agent",
-  "delegate_to_agent",
-  "todo_write",
-  "write_todos",
-  "save_memory",
-  "manage_memory",
-  "search_memory",
-  "ask_user",
-  "ask_user_question",
-]);
 
 const ALLOWED_OPTION_KINDS = new Set([
   "allow_once",
@@ -117,6 +101,7 @@ function ourToolFromName(name: string, server: string): string | null {
   for (const prefix of [
     `mcp__${server}__`,
     `mcp_${server}_`,
+    `${server}__`,
     `${server}_`,
     `${server}.`,
     `${server}:`,
@@ -139,6 +124,12 @@ const CALL_ID_DASHED = /^([a-z][a-z0-9_]*)-\d+-\d+$/;
  * `mcp__<server>__<tool>` call ids. Never matches from `title` alone.
  */
 export function directOurAcpTool(toolCall: Record<string, unknown>, server: string): string | null {
+  const geminiMcp = geminiCliMcpMetaOf(toolCall);
+  if (geminiMcp) {
+    return geminiMcp.server === server && KNOWN_AGENT_TOOLS.has(geminiMcp.tool)
+      ? geminiMcp.tool
+      : null;
+  }
   const explicitName = toolNameOf(toolCall);
   if (explicitName !== "") return ourToolFromName(explicitName, server);
 
@@ -402,7 +393,8 @@ export function actionOfAcpTool(
 
   // Resolve explicit external MCP identity before generic `kind` branches so an external lookup
   // reporting `kind: "read"` (with a record ID rather than a file path) produces a server card.
-  const mcp = foreignMcpOf(name, server);
+  const geminiMcp = geminiCliMcpMetaOf(toolCall);
+  const mcp = geminiMcp && geminiMcp.server !== server ? geminiMcp : foreignMcpOf(name, server);
   if (mcp) {
     const entries = inputEntriesOf(input);
     const detailParts: string[] = [];

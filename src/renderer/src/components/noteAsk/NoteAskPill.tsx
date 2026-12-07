@@ -5,14 +5,12 @@ import type { NoteTurnProblem, NoteUnseenTurn } from "../../../../core/api";
 
 type Translate = ReturnType<typeof useT>;
 
-import { daysAfter } from "../../../../shared/dates";
 import { mindName } from "../../../../shared/naming";
 import { hasUnreadDocuments } from "../../../../shared/readingCoverage";
 import { dismissAgentNote } from "../../agentNotes";
 import { undoAsked, useAskedState } from "../../askedChanges";
 import { useAgentsToAsk } from "../../askYourAi";
 import { openClaudeCodeSignIn } from "../../claudeCodeInstall";
-import { formatResetTime } from "../../cost";
 import { pendingIn } from "../../editor/proposalReview";
 import { useLanguage, useT } from "../../i18n";
 import { showMeetingNoteView, useMeetingNoteView } from "../../meetingViews";
@@ -34,9 +32,12 @@ import { CloseLineIcon, MindLineIcon } from "../icons";
 import { type ProblemAction, ProblemLine } from "../ProblemLine";
 import { useTabPlace } from "../tabs/tabItems";
 import { ReadLabel } from "./NoteReadLabel";
+import { failureProblemText } from "./noteAskProblemText";
 import { useAnnounce, WaitingLine } from "./OwnAsk";
 import { doingOf } from "./ownAskWords";
 import { sendsAgain } from "./sendsAgain";
+
+export { failureProblemText };
 
 /** The seconds appear once a request has run this long, as the User's AI app shows them. */
 const SECONDS_FROM = 3;
@@ -375,37 +376,6 @@ export function OtherNoteActivityLine({
       </button>
     </div>
   );
-}
-
-export function failureProblemText(
-  t: Translate,
-  language: "en" | "zh-CN",
-  ask: Pick<NoteAsk, "problem" | "agent" | "limit" | "versions">,
-): string {
-  if (ask.problem === "read-only") return t("noteAsk.readOnly", { agent: ask.agent });
-  if (ask.problem === "plan-limit") {
-    const limitBase =
-      ask.limit?.kind === "plan"
-        ? t("noteAsk.problem.planLimit.plan", { agent: ask.agent })
-        : ask.limit?.kind === "key"
-          ? t("noteAsk.problem.planLimit.key", { agent: ask.agent })
-          : t("noteAsk.problem.plan-limit", { agent: ask.agent });
-    const resetSuffix =
-      ask.limit?.resetsAt && !Number.isNaN(Date.parse(ask.limit.resetsAt))
-        ? `${language === "zh-CN" ? "" : " "}${t(
-            daysAfter(ask.limit.resetsAt) === 0
-              ? "noteAsk.problem.planLimit.resetsAt"
-              : "noteAsk.problem.planLimit.resetsOn",
-            { time: formatResetTime(ask.limit.resetsAt, language) },
-          )}`
-        : "";
-    return `${limitBase}${resetSuffix}`;
-  }
-  return t(`noteAsk.problem.${ask.problem ?? "failed"}`, {
-    agent: ask.agent,
-    found: ask.versions?.found ?? "",
-    lowest: ask.versions?.lowest ?? "",
-  });
 }
 
 /**

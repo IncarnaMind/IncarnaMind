@@ -19,6 +19,7 @@ import {
 } from "../core/adapters";
 import { SERVER_KEY } from "../core/agents/clients";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
+import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import {
   MAX_LINE_BYTES,
   object,
@@ -210,7 +211,7 @@ export async function runCodexConversation(
     child = await processes.spawn(
       run.path,
       [...APP_SERVER_ARGS, "-c", "check_for_update_on_startup=false"],
-      { cwd: run.cwd, env: { ...run.server.env }, processGroup: true },
+      { cwd: run.cwd, env: { ...run.server.env, [HOSTED_RUN_ENV]: "1" }, processGroup: true },
     );
     const closed = new Promise((resolve) => child?.once("close", resolve));
     tree = wholeTree(child, closed, run.processes);
