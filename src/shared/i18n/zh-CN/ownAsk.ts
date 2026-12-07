@@ -119,6 +119,7 @@ export const messages = {
   "ownAsk.lasting.then": "；",
   "ownAsk.lines": "共 {count} 行",
   "ownAsk.mode.accept-edits": "{agent} 设为不询问就编辑文件，但运行命令仍会先问你。",
+  "ownAsk.mode.asks-next-request": "“先询问”将从下一次请求开始生效。",
   "ownAsk.mode.auto": "{agent} 设为自行判断，所以在这里它不问你就会操作。",
   "ownAsk.mode.auto-edit": "{agent} 设为自动编辑文件，所以在这里它不问你就会操作。",
   "ownAsk.mode.autoEdit": "{agent} 设为自动编辑文件，所以在这里它不问你就会操作。",

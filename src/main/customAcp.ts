@@ -227,6 +227,10 @@ export function createCustomAcpProgram(agent: string, args: readonly string[]): 
     agent,
     serverName: CUSTOM_ACP_NOTE_SERVER,
     asks: GENERAL_ACP_ASKS,
+    permissionModes: {
+      actsModes: new Set(),
+      answersRequestsInActs: true,
+    },
     classifyError: classifyCustomAcpError,
     prepareRun: async (run: AcpConversationRun): Promise<AcpPreparedRun> => ({
       kind: "ready",

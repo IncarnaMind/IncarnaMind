@@ -115,7 +115,10 @@ export interface CustomAcpCoreDeps {
     ): Promise<{ settings: AgentSettings; newlyConnected: boolean }>;
     settings(): AgentSettings;
   };
-  ownAiConversations: { stopPairing(pairingId: string): Promise<void> };
+  ownAiConversations: {
+    stopPairing(pairingId: string): Promise<void>;
+    resetPairingModes?(pairingId: string): void;
+  };
   invalidateClientPreflight(client: AgentClientId): void;
   recordAiConnected(client: AgentClientId): void;
   dataFlowsChanged(): Promise<void>;
@@ -127,6 +130,20 @@ const stopClientPairings = (deps: CustomAcpCoreDeps, next: AgentSettings, client
       .filter((each) => each.client === client)
       .map((each) => deps.ownAiConversations.stopPairing(each.id)),
   );
+
+const resetClientModes = (
+  deps: CustomAcpCoreDeps,
+  before: AgentSettings,
+  after: AgentSettings,
+  client: AgentClientId,
+) => {
+  const ids = new Set(
+    [...before.pairings, ...after.pairings]
+      .filter((each) => each.client === client)
+      .map((each) => each.id),
+  );
+  for (const id of ids) deps.ownAiConversations.resetPairingModes?.(id);
+};
 
 export function createOwnProgramHandlers(deps: CustomAcpCoreDeps) {
   return {
@@ -152,12 +169,15 @@ export async function applyCustomAcpCommand(
   deps: CustomAcpCoreDeps,
   commandInput: unknown,
 ): Promise<CustomAcpSetResult> {
+  const beforeSettings = deps.agents.settings();
   if (commandInput === null || (typeof commandInput === "string" && commandInput.trim() === "")) {
     deps.settings.deleteDeviceValue(CUSTOM_ACP_COMMAND_KEY);
     deps.runner?.setCustomAcpCommand?.(null);
+    resetClientModes(deps, beforeSettings, beforeSettings, "custom-acp");
     const { settings: next } = await deps.agents.setOwnAiProgram("custom-acp", false);
     deps.invalidateClientPreflight("custom-acp");
     await deps.dataFlowsChanged();
+    resetClientModes(deps, beforeSettings, next, "custom-acp");
     await stopClientPairings(deps, next, "custom-acp");
     return { result: { kind: "cleared" }, settings: { ...next, customAcpCommand: null } };
   }
@@ -179,7 +199,10 @@ export async function applyCustomAcpCommand(
   if (probed.kind !== "ready") {
     return {
       result: probed,
-      settings: { ...deps.agents.settings(), customAcpCommand: savedCommand },
+      settings: {
+        ...deps.agents.settings(),
+        customAcpCommand: readCustomAcpCommand(deps.settings),
+      },
     };
   }
   const safeName = sanitizeCustomProgramName(probed.name, probed.program);
@@ -188,10 +211,19 @@ export async function applyCustomAcpCommand(
     true,
     safeName,
   );
+  // Re-read the active command right before writing (with no await between check and write) so
+  // overlapping saves still clear mode picks and stop pairings when the active command flips.
+  const changed = readCustomAcpCommand(deps.settings) !== probed.command;
+  if (changed) {
+    resetClientModes(deps, beforeSettings, next, "custom-acp");
+  }
   // Persist and activate the command only after the pairing succeeded.
   deps.settings.writeDeviceValue(CUSTOM_ACP_COMMAND_KEY, probed.command);
   deps.runner.setCustomAcpCommand?.(probed.command);
   deps.invalidateClientPreflight("custom-acp");
+  if (changed) {
+    await stopClientPairings(deps, next, "custom-acp");
+  }
   if (newlyConnected) deps.recordAiConnected("custom-acp");
   await deps.dataFlowsChanged();
   return {
