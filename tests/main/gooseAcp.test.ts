@@ -1347,8 +1347,17 @@ describe("Goose CLI over ACP v1 (#4049)", () => {
           answeredIds.add(question.id);
           const action = question.action as unknown as Record<string, unknown>;
           askedActions.push(action);
+          // Real Goose 1.61.1 offers all four standard options in its own order.
+          expect(question.options).toEqual([
+            { id: "allow_always", label: "", kind: "allow_always" },
+            { id: "allow_once", label: "", kind: "allow_once" },
+            { id: "reject_once", label: "", kind: "reject_once" },
+            { id: "reject_always", label: "", kind: "reject_always" },
+          ]);
           const decision =
-            action.kind === "tool" && action.server === GOOSE_NOTE_SERVER ? "once" : "deny";
+            action.kind === "tool" && action.server === GOOSE_NOTE_SERVER
+              ? "option:allow_once"
+              : "option:reject_once";
           void core.answerInNote(event.conversationId, question.id, decision);
         }
         if (event.state === "landed" || event.state === "failed" || event.state === "stopped") {

@@ -548,7 +548,7 @@ describe("acpAsks and Qwen steering", () => {
     });
   });
 
-  it("offers Deny and Allow once only, never exposing allow_always", () => {
+  it("offers every answer the program sends verbatim, including allow_always, and refuses unoffered answers", () => {
     const q = questionOfAcp(
       {
         options: [
@@ -569,11 +569,22 @@ describe("acpAsks and Qwen steering", () => {
     );
     expect(q).not.toBeNull();
     expect(q?.suggested).toEqual([]);
+    expect(q?.options).toEqual([
+      { id: "proceed_always", label: "", kind: "allow_always" },
+      { id: "proceed_once", label: "", kind: "allow_once" },
+      { id: "cancel", label: "", kind: "reject_once" },
+    ]);
     expect(q?.action).toMatchObject({ kind: "command", value: "echo hello" });
-    expect(q?.answer("once")).toEqual({
+    expect(q?.answer("option:proceed_always")).toEqual({
+      outcome: { outcome: "selected", optionId: "proceed_always" },
+    });
+    expect(q?.answer("option:proceed_once")).toEqual({
       outcome: { outcome: "selected", optionId: "proceed_once" },
     });
-    expect(q?.answer("deny")).toEqual({
+    expect(q?.answer("option:cancel")).toEqual({
+      outcome: { outcome: "selected", optionId: "cancel" },
+    });
+    expect(q?.answer("option:bogus")).toEqual({
       outcome: { outcome: "selected", optionId: "cancel" },
     });
   });

@@ -37,6 +37,7 @@ import type {
   ExternalService,
   NoteAction,
   NoteAnswer,
+  NoteAskOption,
   NoteSuggested,
   OpenAtLogin,
   SandboxLevel,
@@ -1919,6 +1920,8 @@ export interface OwnAiAsk {
    * this session", #3653): the card's "request" answer, applied whole.
    */
   forRequest?: NoteSuggested[];
+  /** Offered ACP options in the program's order, when the program supplies its own choices (#4049). */
+  options?: NoteAskOption[];
 }
 
 /** A model the User's command-line AI offers, as it lists them itself. */

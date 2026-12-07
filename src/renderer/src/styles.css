@@ -5055,6 +5055,12 @@
       }
     }
   }
+  .own-ask-option-warning {
+    margin: -2px 2px 2px;
+    font-size: var(--text-small);
+    line-height: 1.4;
+    color: var(--color-ink-secondary);
+  }
   @media (max-height: 320px) {
     .note-ask-foot:has(.own-ask-card) {
       padding-block: 0;

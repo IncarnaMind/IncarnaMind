@@ -105,6 +105,7 @@ import {
   rewriteInlineQuoteTags,
   trimIncompleteCitationTail,
 } from "./inlineCitations";
+import { optionAnswerOf, recordedNoteAnswer } from "./noteAskOptions";
 import { CHECKING_TOOLS, createTurnChecks, type NoteCheckShareLease } from "./noteCheckShares";
 import { instructionsOf, type OwnAiLiveMeeting, promptOf } from "./noteRequestPrompt";
 import { createNoteRunSteps } from "./noteRunSteps";
@@ -3039,6 +3040,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // Its answers are the AI's own.
     const questionOf = ({ id, asked }: { id: string; asked: OwnAiAsk }): NoteQuestion => {
       const forRequest = asked.forRequest ?? [];
+      if (asked.options && asked.options.length > 0) {
+        return {
+          id,
+          action: asked.action,
+          answers: asked.options.map((each) => optionAnswerOf(each.id)),
+          options: asked.options,
+          suggested: [],
+          forRequest: [],
+        };
+      }
       return {
         id,
         action: asked.action,
@@ -4123,12 +4134,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               of.waitedMs += Math.max(0, Date.parse(options.now()) - of.askingSince);
               of.askingSince = null;
             }
-            step.by = answer;
-            if (answer === "deny") {
+            const recorded = recordedNoteAnswer(answer, asked.options);
+            step.by = recorded;
+            if (recorded === "deny") {
               delete step.going;
               if (current === of && !keepsDoing(of)) of.doing = remainingDoing(of);
             }
-            settle(id, answer);
+            settle(id, recorded);
             heard();
             tellWorking();
             resolve(answer);

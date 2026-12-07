@@ -184,9 +184,14 @@ export function decideAcpPermission(input: {
   canAnswer: boolean;
   state: AcpPermissionState;
   params: Record<string, unknown>;
+  /** Writes or commands targeting an AI's own instructions/settings always show a card. */
+  steers?: boolean;
 }): AcpPermissionDecision {
   if (!input.canAnswer) {
     return { kind: "respond", response: { outcome: { outcome: "cancelled" } } };
+  }
+  if (input.steers) {
+    return { kind: "card" };
   }
   if (input.state.isFullAccessConfirmed()) {
     const options = Array.isArray(input.params.options) ? input.params.options.map(object) : [];

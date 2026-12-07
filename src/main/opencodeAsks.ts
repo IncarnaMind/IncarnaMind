@@ -1,8 +1,8 @@
 /**
  * What the User's own OpenCode does and asks in a Note's conversation (#3653), read from its ACP
- * `session/update` tool calls and `session/request_permission` prompts. Offers Deny and Allow once
- * only (omitting opaque `allow_always`, which sends no pattern or scope), and maps code-mode
- * `execute` asks to the full untruncated `code`.
+ * `session/update` tool calls and `session/request_permission` prompts. Passes every permission
+ * option OpenCode offers through verbatim (#4049), and maps code-mode `execute` asks to the full
+ * untruncated `code`.
  */
 import { resolve } from "node:path";
 import type { OwnAiAsk } from "../core/adapters";
@@ -14,6 +14,7 @@ import {
   locationPathsOf,
   withCommandDiff,
 } from "./acpFileActions";
+import { answerOfferedOption, offeredOptionsOfAcp } from "./acpOfferedOptions";
 import { object } from "./agentCommand";
 import { type agentSteering, type Places, placeOf } from "./ownPlaces";
 
@@ -39,12 +40,6 @@ const BUILTIN_TOOL_NAMES = new Set([
   "web_search",
   "skill",
   "execute",
-]);
-const ALLOWED_OPTION_KINDS = new Set([
-  "allow_once",
-  "allow_always",
-  "reject_once",
-  "reject_always",
 ]);
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
@@ -672,10 +667,9 @@ export function allowOnceOfOpenCode(
 }
 
 /**
- * Builds the card question for an OpenCode ACP `session/request_permission` request. Omits
- * `allow_always` completely (OpenCode sends no rule pattern or scope and writes a global rule
- * to `opencode.db`), offering Deny and Allow once only. Fails closed when `allow_once` is missing,
- * any option kind is unrecognized, or the tool has no identifiable name/title or required fields.
+ * Builds the card question for an OpenCode ACP `session/request_permission` request, passing every
+ * option OpenCode offers through verbatim in its own order (#4049). Fails closed when options are
+ * invalid, no allow option is offered, or the tool has no identifiable name/title or required fields.
  */
 export function questionOfOpenCode(
   params: Record<string, unknown>,
@@ -684,11 +678,8 @@ export function questionOfOpenCode(
   steering: Steering,
   server: string,
 ): OpenCodeQuestion | null {
-  const options = Array.isArray(params.options) ? params.options.map(object) : [];
-  if (options.some((each) => !ALLOWED_OPTION_KINDS.has(text(each.kind)))) return null;
-  const allowId = optionIdOf(options, "allow_once");
-  if (!allowId) return null;
-  const rejectId = optionIdOf(options, "reject_once");
+  const options = offeredOptionsOfAcp(params);
+  if (!options) return null;
   const action = actionOfOpenCodeTool(mergedToolCall, places, steering, server, { forCard: true });
   if (!action) return null;
   const step = text(mergedToolCall.toolCallId) || null;
@@ -696,11 +687,7 @@ export function questionOfOpenCode(
     step,
     action,
     suggested: [],
-    answer: (given) =>
-      given === "once"
-        ? { outcome: { outcome: "selected", optionId: allowId } }
-        : rejectId
-          ? { outcome: { outcome: "selected", optionId: rejectId } }
-          : { outcome: { outcome: "cancelled" } },
+    options,
+    answer: (given) => answerOfferedOption(options, given),
   };
 }

@@ -20,6 +20,7 @@ import {
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
 import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import { acpConfigOf, explicitModeOf } from "./acpConfig";
+import { acpAnswerOutcome, isSteeringAcpAction } from "./acpOfferedOptions";
 import {
   type AcpModeSelector,
   type AcpPermissionModeConfig,
@@ -1177,15 +1178,17 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         !lifecycle.signal.aborted &&
         (turning || helpers.isLive()) &&
         (from === "" || from === sessionId);
-      const decision = decideAcpPermission({ canAnswer, state: permissionState, params });
+      const rawTool = object(params.toolCall);
+      const callId = text(rawTool.toolCallId);
+      const merged = callId !== "" ? asks.mergeToolCall(toolCalls.get(callId), rawTool) : rawTool;
+      const steers =
+        canAnswer && isSteeringAcpAction(asks.actionOfTool(merged, places, steering, serverName));
+      const decision = decideAcpPermission({ canAnswer, state: permissionState, params, steers });
       if (decision.kind === "respond") {
         writer.respond(id, decision.response);
         return;
       }
       finishThought();
-      const rawTool = object(params.toolCall);
-      const callId = text(rawTool.toolCallId);
-      const merged = callId !== "" ? asks.mergeToolCall(toolCalls.get(callId), rawTool) : rawTool;
       if (callId !== "") keepCall(callId, merged);
 
       const finishRefusedDirect = (): boolean => {
@@ -1197,12 +1200,17 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         return true;
       };
 
-      const question = asks.question(params, merged, places, steering, serverName);
-      if (!question) {
+      const onDenied = (): boolean => {
         denied = true;
         if (callId !== "") going.delete(callId);
+        if (helpers.isLive()) helpers.onAskDenied();
+        return finishRefusedDirect();
+      };
+
+      const question = asks.question(params, merged, places, steering, serverName);
+      if (!question) {
         writer.respond(id, asks.refusal(params));
-        const closedDirect = finishRefusedDirect();
+        const closedDirect = onDenied();
         const step = callId || String(id);
         if (!closedDirect || ownSteps.has(step)) {
           progress?.({
@@ -1215,7 +1223,6 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             state: "refused",
           });
         }
-        if (helpers.isLive()) helpers.onAskDenied();
         return;
       }
 
@@ -1234,12 +1241,9 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         .then(
           (given) => {
             if (questions.get(id) !== waiting || waiting.signal.aborted) return;
-            if (given === "deny") {
-              denied = true;
-              if (callId !== "") going.delete(callId);
-              finishRefusedDirect();
-              if (helpers.isLive()) helpers.onAskDenied();
-            } else if (given === "once" && callId !== "") {
+            const outcome = acpAnswerOutcome(given, question.options);
+            if (outcome === "deny") onDenied();
+            else if (outcome === "allow" && callId !== "") {
               going.set(callId, performance.now());
               helpers.cancelSettle();
             }
@@ -1251,10 +1255,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
               `A question of ${agent}'s couldn't wait on the User, so it was refused:`,
               error instanceof Error ? error.message : String(error),
             );
-            denied = true;
-            if (callId !== "") going.delete(callId);
-            finishRefusedDirect();
-            if (helpers.isLive()) helpers.onAskDenied();
+            onDenied();
             writer.respond(id, answer("deny"));
           },
         )

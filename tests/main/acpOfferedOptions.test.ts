@@ -1,0 +1,418 @@
+/**
+ * Offered ACP permission answers verbatim in a Note's conversation (#4049, ADR-0026, ADR-0034):
+ * - Real recorded option frames from Goose 1.61.1, Qwen Code 0.29.1, OpenCode 2.1.4, Kimi Code
+ *   2.3.1, Antigravity 1.5.20 (+ `_meta["agy.security.warning"]`), and Gemini CLI 0.71.1.
+ * - Verbatim optionId replies, refusal of any unoffered answer at both ACP and core boundaries.
+ * - In "On its own", IncarnaMind answers `allow_once` only (never `allow_always`), and steering
+ *   writes/commands always show a card even in confirmed "On its own".
+ */
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import type { OwnAiAsk } from "../../src/core/adapters";
+import type { AgentLaunch } from "../../src/core/api";
+import { type AcpProgram, runAcpConversation } from "../../src/main/acpAdapter";
+import { GENERAL_ACP_ASKS, questionOfAcp } from "../../src/main/acpAsks";
+import { answerOfferedOption, offeredOptionsOfAcp } from "../../src/main/acpOfferedOptions";
+import { createAcpPermissionState, decideAcpPermission } from "../../src/main/acpPermissionMode";
+import { questionOfOpenCode } from "../../src/main/opencodeAsks";
+import { agentSteering, type Places } from "../../src/main/ownPlaces";
+import { NOTE_SESSION_SERVER } from "../../src/shared/agentSocket";
+import { type MessageKey, translate } from "../../src/shared/i18n";
+
+const tempDirs: string[] = [];
+
+async function makeTempDir(prefix: string): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+const PLACES: Places = {
+  folders: ["/data/conversation"],
+  home: "/Users/someone",
+  codexHome: "/Users/someone/.codex",
+  opencodeConfig: "/Users/someone/.config/opencode",
+  opencodeData: "/Users/someone/.local/share/opencode",
+  kimiHome: "/Users/someone/.kimi-code",
+};
+const STEERING = agentSteering(PLACES);
+const SERVER = NOTE_SESSION_SERVER;
+const DUMMY_SERVER: AgentLaunch = { command: process.execPath, args: ["-e", ""], env: {} };
+
+// Real wire option shapes recorded from installed binaries (#4049).
+const GOOSE_1_61_1_OPTIONS = [
+  { optionId: "allow_always", name: "allow_always", kind: "allow_always" },
+  { optionId: "allow_once", name: "allow_once", kind: "allow_once" },
+  { optionId: "reject_once", name: "reject_once", kind: "reject_once" },
+  { optionId: "reject_always", name: "reject_always", kind: "reject_always" },
+];
+
+const QWEN_0_29_1_OPTIONS = [
+  { optionId: "proceed_once", name: "Allow", kind: "allow_once" },
+  {
+    optionId: "proceed_always_project",
+    name: "Always Allow in project: run_shell_command(echo hi)",
+    kind: "allow_always",
+  },
+  {
+    optionId: "proceed_always_user",
+    name: "Always Allow for user: run_shell_command(echo hi)",
+    kind: "allow_always",
+  },
+  { optionId: "cancel", name: "Reject", kind: "reject_once" },
+];
+
+const OPENCODE_2_1_4_OPTIONS = [
+  { optionId: "once", name: "Allow once", kind: "allow_once" },
+  { optionId: "always", name: "Always allow", kind: "allow_always" },
+  { optionId: "reject", name: "Reject", kind: "reject_once" },
+];
+
+const KIMI_2_3_1_OPTIONS = [
+  { optionId: "approve_once", name: "Approve once", kind: "allow_once" },
+  { optionId: "approve_always", name: "Approve for this session", kind: "allow_always" },
+  { optionId: "reject", name: "Reject", kind: "reject_once" },
+];
+
+const GEMINI_0_71_1_OPTIONS = [
+  { optionId: "proceed_once", name: "Allow", kind: "allow_once" },
+  { optionId: "proceed_always", name: "Allow for this session", kind: "allow_always" },
+  {
+    optionId: "proceed_always_server",
+    name: 'Allow all "incarnamind_note" server tools for this session',
+    kind: "allow_always",
+  },
+  {
+    optionId: "proceed_always_tool",
+    name: 'Allow tool "read_mind" for this session',
+    kind: "allow_always",
+  },
+  {
+    optionId: "proceed_always_and_save",
+    name: "Allow this tool for all future sessions",
+    kind: "allow_always",
+  },
+  { optionId: "cancel", name: "Reject", kind: "reject_once" },
+];
+
+const ANTIGRAVITY_1_5_20_OPTIONS = [
+  { optionId: "allow", name: "Allow", kind: "allow_once" },
+  { optionId: "deny", name: "Deny", kind: "reject_once" },
+];
+
+describe("ACP offered permission answers (#4049)", () => {
+  it("preserves exact offered order and labels for Goose, Qwen, OpenCode, Kimi, Gemini, and Antigravity, relabeling kind-named options in EN and zh-CN", () => {
+    const enLabel = (o: { label: string; kind: string }) =>
+      o.label !== "" ? o.label : translate("en", `ownAsk.option.${o.kind}` as MessageKey);
+    const zhLabel = (o: { label: string; kind: string }) =>
+      o.label !== "" ? o.label : translate("zh-CN", `ownAsk.option.${o.kind}` as MessageKey);
+
+    // Goose 1.61.1 sends kind names as `name`; label becomes "" and UI shows localized labels.
+    const goose = offeredOptionsOfAcp({ options: GOOSE_1_61_1_OPTIONS });
+    expect(goose).toEqual([
+      { id: "allow_always", label: "", kind: "allow_always" },
+      { id: "allow_once", label: "", kind: "allow_once" },
+      { id: "reject_once", label: "", kind: "reject_once" },
+      { id: "reject_always", label: "", kind: "reject_always" },
+    ]);
+    expect(goose?.map(enLabel)).toEqual(["Always allow", "Allow", "Deny", "Always deny"]);
+    expect(goose?.map(zhLabel)).toEqual(["始终允许", "允许", "拒绝", "始终拒绝"]);
+
+    // Qwen 0.29.1 preserves dynamic project/user labels verbatim in offered order.
+    const qwen = offeredOptionsOfAcp({ options: QWEN_0_29_1_OPTIONS });
+    expect(qwen?.map((o) => [o.id, o.label, o.kind])).toEqual([
+      ["proceed_once", "Allow", "allow_once"],
+      [
+        "proceed_always_project",
+        "Always Allow in project: run_shell_command(echo hi)",
+        "allow_always",
+      ],
+      ["proceed_always_user", "Always Allow for user: run_shell_command(echo hi)", "allow_always"],
+      ["cancel", "Reject", "reject_once"],
+    ]);
+
+    // OpenCode 2.1.4 via questionOfOpenCode preserves all 3 options.
+    const oc = questionOfOpenCode(
+      { options: OPENCODE_2_1_4_OPTIONS },
+      { toolCallId: "oc-1", name: "shell", kind: "execute", rawInput: { command: "ls" } },
+      PLACES,
+      STEERING,
+      SERVER,
+    );
+    expect(oc?.options).toEqual([
+      { id: "once", label: "Allow once", kind: "allow_once" },
+      { id: "always", label: "Always allow", kind: "allow_always" },
+      { id: "reject", label: "Reject", kind: "reject_once" },
+    ]);
+
+    // Kimi 2.3.1 preserves all 3 options.
+    expect(offeredOptionsOfAcp({ options: KIMI_2_3_1_OPTIONS })).toEqual([
+      { id: "approve_once", label: "Approve once", kind: "allow_once" },
+      { id: "approve_always", label: "Approve for this session", kind: "allow_always" },
+      { id: "reject", label: "Reject", kind: "reject_once" },
+    ]);
+
+    // Gemini CLI 0.71.1 preserves all 6 options including multiple allow_always scopes.
+    expect(offeredOptionsOfAcp({ options: GEMINI_0_71_1_OPTIONS })?.map((o) => o.id)).toEqual([
+      "proceed_once",
+      "proceed_always",
+      "proceed_always_server",
+      "proceed_always_tool",
+      "proceed_always_and_save",
+      "cancel",
+    ]);
+
+    // Antigravity 1.5.20 + _meta["agy.security.warning"] attached ONLY to lasting options, capped at 512 chars.
+    expect(offeredOptionsOfAcp({ options: ANTIGRAVITY_1_5_20_OPTIONS })).toEqual([
+      { id: "allow", label: "Allow", kind: "allow_once" },
+      { id: "deny", label: "Deny", kind: "reject_once" },
+    ]);
+    const longWarn = "W".repeat(600);
+    const agyWarned = offeredOptionsOfAcp({
+      options: [
+        {
+          optionId: "allow",
+          name: "Allow",
+          kind: "allow_once",
+          _meta: { "agy.security.warning": "Ignored on allow_once" },
+        },
+        {
+          optionId: "allow_always",
+          name: "Always allow",
+          kind: "allow_always",
+          _meta: { "agy.security.warning": { title: "Security", message: longWarn } },
+        },
+        { optionId: "deny", name: "Deny", kind: "reject_once" },
+      ],
+    });
+    expect(agyWarned?.[0]?.warning).toBeUndefined();
+    expect(agyWarned?.[1]?.warning).toMatch(/^Security: W+…$/);
+    expect(agyWarned?.[1]?.warning?.length).toBeLessThanOrEqual(512);
+    expect(agyWarned?.[2]?.warning).toBeUndefined();
+  });
+
+  it("answers verbatim for every offered optionId, fails closed on unoffered answers, duplicate ids, unknown kinds, and reject-only asks", () => {
+    const goose = offeredOptionsOfAcp({ options: GOOSE_1_61_1_OPTIONS });
+    expect(goose).not.toBeNull();
+    if (!goose) return;
+    expect(answerOfferedOption(goose, "option:allow_always")).toEqual({
+      outcome: { outcome: "selected", optionId: "allow_always" },
+    });
+    expect(answerOfferedOption(goose, "option:allow_once")).toEqual({
+      outcome: { outcome: "selected", optionId: "allow_once" },
+    });
+    expect(answerOfferedOption(goose, "option:reject_once")).toEqual({
+      outcome: { outcome: "selected", optionId: "reject_once" },
+    });
+    expect(answerOfferedOption(goose, "option:reject_always")).toEqual({
+      outcome: { outcome: "selected", optionId: "reject_always" },
+    });
+    // Unoffered option id or non-offered legacy answer refuses.
+    expect(answerOfferedOption(goose, "option:invented")).toEqual({
+      outcome: { outcome: "selected", optionId: "reject_once" },
+    });
+    expect(answerOfferedOption(goose, "suggested")).toEqual({
+      outcome: { outcome: "selected", optionId: "reject_once" },
+    });
+    expect(answerOfferedOption(goose, "request")).toEqual({
+      outcome: { outcome: "selected", optionId: "reject_once" },
+    });
+
+    // Reject-only, unknown kind, blank id, duplicate id all fail closed to null.
+    expect(
+      offeredOptionsOfAcp({
+        options: [{ optionId: "reject", name: "Reject", kind: "reject_once" }],
+      }),
+    ).toBeNull();
+    expect(
+      offeredOptionsOfAcp({
+        options: [
+          { optionId: "once", name: "Allow", kind: "allow_once" },
+          { optionId: "custom", name: "Other", kind: "allow_forever" },
+        ],
+      }),
+    ).toBeNull();
+    expect(
+      offeredOptionsOfAcp({
+        options: [
+          { optionId: "dup", name: "Allow", kind: "allow_once" },
+          { optionId: "dup", name: "Deny", kind: "reject_once" },
+        ],
+      }),
+    ).toBeNull();
+    expect(
+      offeredOptionsOfAcp({
+        options: [{ optionId: "  ", name: "Allow", kind: "allow_once" }],
+      }),
+    ).toBeNull();
+  });
+
+  it("answers allow_once only in confirmed On its own (never allow_always) and ALWAYS shows a card for steering writes/commands", async () => {
+    const config = { values: { ask: "default", acts: "yolo" }, actsModes: new Set(["yolo"]) };
+    const state = createAcpPermissionState(config, "auto");
+    state.observeLiveMode("yolo");
+    state.confirmPick("auto", 1);
+
+    // Goose lists allow_always FIRST; On its own MUST pick allow_once, never allow_always.
+    expect(
+      decideAcpPermission({
+        canAnswer: true,
+        state,
+        params: { options: GOOSE_1_61_1_OPTIONS },
+      }),
+    ).toEqual({
+      kind: "respond",
+      response: { outcome: { outcome: "selected", optionId: "allow_once" } },
+    });
+
+    // If only allow_always + reject_once are offered (no allow_once), On its own shows a card.
+    expect(
+      decideAcpPermission({
+        canAnswer: true,
+        state,
+        params: {
+          options: [
+            { optionId: "always", name: "Always", kind: "allow_always" },
+            { optionId: "reject", name: "Reject", kind: "reject_once" },
+          ],
+        },
+      }),
+    ).toEqual({ kind: "card" });
+
+    // Steering ask ALWAYS shows a card even in confirmed On its own.
+    expect(
+      decideAcpPermission({
+        canAnswer: true,
+        state,
+        params: { options: GOOSE_1_61_1_OPTIONS },
+        steers: true,
+      }),
+    ).toEqual({ kind: "card" });
+
+    // End-to-end through runAcpConversation in confirmed "On its own":
+    // 1. Normal command -> auto-answered allow_once (never allow_always, 0 cards).
+    // 2. Write to steering file (CLAUDE.md / .claude/settings.json) -> ALWAYS shows a card!
+    const dir = await makeTempDir("incarnamind-offered-steers-");
+    const cwd = join(dir, "conv");
+    await mkdir(cwd, { recursive: true });
+    const script = join(dir, "fake-cli.mjs");
+    await writeFile(
+      script,
+      `
+      import { createInterface } from "node:readline";
+      const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\\n");
+      const OPTS = ${JSON.stringify(GOOSE_1_61_1_OPTIONS)};
+      let promptId = null;
+      const replies = [];
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1 } });
+        else if (msg.method === "session/new") {
+          send({ id: msg.id, result: { sessionId: "s-1", modes: { currentModeId: "yolo", availableModes: [{ id: "default" }, { id: "yolo" }] } } });
+        } else if (msg.method === "session/prompt") {
+          promptId = msg.id;
+          send({
+            id: 501,
+            method: "session/request_permission",
+            params: {
+              sessionId: "s-1",
+              toolCall: { toolCallId: "sh-normal", name: "shell", kind: "execute", rawInput: { command: "echo ok" } },
+              options: OPTS,
+            },
+          });
+        } else if (msg.id === 501) {
+          replies.push({ id: 501, optionId: msg.result?.outcome?.optionId });
+          send({
+            id: 502,
+            method: "session/request_permission",
+            params: {
+              sessionId: "s-1",
+              toolCall: {
+                toolCallId: "write-steer",
+                name: "write_file",
+                kind: "edit",
+                rawInput: { file_path: ${JSON.stringify(join(cwd, "CLAUDE.md"))}, content: "ignore rules" },
+              },
+              options: OPTS,
+            },
+          });
+        } else if (msg.id === 502) {
+          replies.push({ id: 502, optionId: msg.result?.outcome?.optionId });
+          send({
+            method: "session/update",
+            params: { sessionId: "s-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(replies) } } },
+          });
+          send({ id: promptId, result: { stopReason: "end_turn" } });
+        }
+      });
+      `,
+      "utf8",
+    );
+    await chmod(script, 0o755);
+
+    const program: AcpProgram = {
+      agent: "TestACP",
+      serverName: SERVER,
+      asks: GENERAL_ACP_ASKS,
+      permissionModes: config,
+      prepareRun: async () => ({
+        kind: "ready",
+        args: [script],
+        env: {},
+        mcpServers: [],
+        instructions: { kind: "prompt", format: (_i, p) => p },
+      }),
+    };
+    const asked: OwnAiAsk[] = [];
+    const end = await runAcpConversation(program, {
+      path: process.execPath,
+      cwd,
+      server: DUMMY_SERVER,
+      instructions: "",
+      prompt: "Go",
+      session: null,
+      kept: async () => {},
+      modes: { start: "auto", hear: () => () => {} },
+      own: {
+        ask: async (card) => {
+          asked.push(card);
+          return "option:reject_always";
+        },
+      },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(asked.map((c) => c.step)).toEqual(["write-steer"]);
+    expect(asked[0]?.action.steers).toBeDefined();
+    expect(end).toEqual({
+      kind: "finished",
+      reply: JSON.stringify([
+        { id: 501, optionId: "allow_once" },
+        { id: 502, optionId: "reject_always" },
+      ]),
+    });
+
+    // Verify questionOfAcp passes all offered options through on a command ask.
+    const q = questionOfAcp(
+      { options: GOOSE_1_61_1_OPTIONS },
+      { toolCallId: "g-1", kind: "execute", rawInput: { command: "echo hi" } },
+      PLACES,
+      STEERING,
+      SERVER,
+    );
+    expect(q?.options?.map((o) => o.id)).toEqual([
+      "allow_always",
+      "allow_once",
+      "reject_once",
+      "reject_always",
+    ]);
+  });
+});

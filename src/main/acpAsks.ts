@@ -2,7 +2,7 @@
  * General ACP tool-call and permission-card translation for ACP v1 CLIs such as Qwen Code (#4049,
  * ADR-0026, ADR-0034). Recognizes IncarnaMind's Tools for step attribution and sealed Checks from
  * explicit `name`, `_meta.toolName` (`mcp__<server>__<tool>`), and unambiguous double-underscore
- * `toolCallId` prefixes. Offers Deny and Allow once only (omitting opaque `allow_always` rules).
+ * `toolCallId` prefixes. Passes every permission option the program offers through verbatim.
  */
 import { resolve } from "node:path";
 import { AGENT_TOOLS, type NoteAction } from "../core/api";
@@ -14,6 +14,7 @@ import {
   hasFileEditFields,
   withCommandDiff,
 } from "./acpFileActions";
+import { answerOfferedOption, offeredOptionsOfAcp } from "./acpOfferedOptions";
 import {
   BUILTIN_TOOL_NAMES,
   EDIT_TOOL_NAMES,
@@ -31,13 +32,6 @@ import { object } from "./agentCommand";
 import { type agentSteering, type Places, placeOf } from "./ownPlaces";
 
 const KNOWN_AGENT_TOOLS = new Set<string>(AGENT_TOOLS);
-
-const ALLOWED_OPTION_KINDS = new Set([
-  "allow_once",
-  "allow_always",
-  "reject_once",
-  "reject_always",
-]);
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
@@ -439,9 +433,9 @@ export function allowOnceOfAcp(params: Record<string, unknown>): Record<string, 
 }
 
 /**
- * Builds the card question for an ACP `session/request_permission` request (Deny and Allow once
- * only; never exposes opaque `allow_always`). Fails closed when `allow_once` is missing, an
- * option kind is unrecognized, or the tool action cannot be shown truthfully.
+ * Builds the card question for an ACP `session/request_permission` request, passing every option
+ * the program offers through verbatim in its own order (#4049). Fails closed when options are
+ * invalid, no allow option is offered, or the tool action cannot be shown truthfully.
  */
 export function questionOfAcp(
   params: Record<string, unknown>,
@@ -450,11 +444,8 @@ export function questionOfAcp(
   steering: Steering,
   server: string,
 ): AcpQuestion | null {
-  const options = Array.isArray(params.options) ? params.options.map(object) : [];
-  if (options.some((each) => !ALLOWED_OPTION_KINDS.has(text(each.kind)))) return null;
-  const allowId = optionIdOf(options, "allow_once");
-  if (!allowId) return null;
-  const rejectId = optionIdOf(options, "reject_once");
+  const options = offeredOptionsOfAcp(params);
+  if (!options) return null;
   const action = actionOfAcpTool(mergedToolCall, places, steering, server, { forCard: true });
   if (!action) return null;
   const step = text(mergedToolCall.toolCallId) || null;
@@ -462,12 +453,8 @@ export function questionOfAcp(
     step,
     action,
     suggested: [],
-    answer: (given) =>
-      given === "once"
-        ? { outcome: { outcome: "selected", optionId: allowId } }
-        : rejectId
-          ? { outcome: { outcome: "selected", optionId: rejectId } }
-          : { outcome: { outcome: "cancelled" } },
+    options,
+    answer: (given) => answerOfferedOption(options, given),
   };
 }
 
