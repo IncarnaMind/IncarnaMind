@@ -161,7 +161,7 @@ export const messages = {
   "noteAsk.problem.read-only": "{agent} 只能读取。允许它提出修改吗？",
   "noteAsk.problem.refused": "{agent} 已停止，因为同一份报告无法接受。",
   "noteAsk.problem.restricted-mode":
-    "{agent} 无法启动：你的环境中设置了 GEMINI_RESTRICTED_MODE=true（受限模式）。取消设置 GEMINI_RESTRICTED_MODE（或设为 false）并重启 IncarnaMind。",
+    "{agent} 无法启动：环境中设置了 GEMINI_RESTRICTED_MODE=true。取消设置并重启 IncarnaMind。",
   "noteAsk.problem.service": "{agent} 未完成就停止了。",
   "noteAsk.problem.signed-out": "{agent} 尚未在这台电脑上登录。",
   "noteAsk.problem.signed-out.custom": "{agent} 尚未在这台电脑上登录。请先在终端中登录 {agent}。",
