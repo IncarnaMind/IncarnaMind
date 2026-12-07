@@ -11,7 +11,11 @@
  * request's tool name, call id, title or kind.
  */
 import type { OwnAiEnd } from "../core/adapters";
+import { type AcpModeOptionTarget, type AcpModeSelector, parseAcpModeSelector } from "./acpConfig";
 import { object } from "./agentCommand";
+
+export type { AcpModeSelector };
+export { parseAcpModeSelector };
 
 export type AcpConversationPermission = "ask" | "acts";
 
@@ -22,13 +26,10 @@ export interface AcpPermissionModeConfig {
   readonly actsModes: ReadonlySet<string>;
   /** Plan-only mode ids that never auto-answer (`["plan"]` by default). */
   readonly planModes?: ReadonlySet<string>;
+  /** Dedicated ACP permission selector (e.g. Copilot `permissions` / `allow_all`), separate from `mode`. */
+  readonly selector?: AcpModeOptionTarget;
   /** True when ACP mode id names an agent (e.g. OpenCode `"build"`/`"plan"`) and `inspectMode` confirms Acts. */
   readonly inspectsActsMode?: boolean;
-}
-
-export interface AcpModeSelector {
-  readonly modeConfigId: string | null;
-  readonly hasModesState: boolean;
 }
 
 export type AcpPermissionDecision =
@@ -78,20 +79,6 @@ const text = (value: unknown) => (typeof value === "string" ? value : "");
 /** Normalizes a conversation mode choice (`"auto"` -> `"acts"`, anything else -> `"ask"`). */
 export function normalizeAcpConversationMode(mode: string | undefined): AcpConversationPermission {
   return mode === "auto" ? "acts" : "ask";
-}
-
-/** Reads whether the session advertises a `mode` config option id or legacy `modes` state. */
-export function parseAcpModeSelector(result: Record<string, unknown>): AcpModeSelector {
-  const options = Array.isArray(result.configOptions) ? result.configOptions.map(object) : [];
-  const modeOption =
-    options.find((option) => text(option.category) === "mode") ??
-    options.find((option) => text(option.id) === "mode");
-  const modeConfigId = modeOption ? text(modeOption.id) || "mode" : null;
-  const modes = object(result.modes);
-  const hasModesState =
-    text(modes.currentModeId) !== "" ||
-    (Array.isArray(modes.availableModes) && modes.availableModes.length > 0);
-  return { modeConfigId, hasModesState };
 }
 
 /**

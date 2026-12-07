@@ -889,13 +889,19 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     let pendingModeCheck: Promise<void> = Promise.resolve();
     const permissionState = createAcpPermissionState(program.permissionModes, run.modes?.start);
     let modeSelector: AcpModeSelector = { modeConfigId: null, hasModesState: false };
+    const readLiveMode = (payload: Record<string, unknown>) =>
+      explicitModeOf(
+        payload,
+        program.permissionModes?.selector,
+        program.permissionModes?.planModes,
+      );
     const modeController = createAcpModeController({
       getRpc: () => rpc,
       getSessionId: () => sessionId,
       getSelector: () => modeSelector,
       config: program.permissionModes,
       state: permissionState,
-      extractMode: explicitModeOf,
+      extractMode: readLiveMode,
       onModeChanged: (activeSession, nextMode, signal) => {
         const cached = warm?.loadedSessions.get(activeSession);
         if (cached) {
@@ -1061,7 +1067,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             tracked.currentModel = nextModel;
             if (updated.models.length > 0) tracked.models = updated.models;
           }
-          const switchedMode = explicitModeOf(changedResult);
+          const switchedMode = readLiveMode(changedResult);
           if (switchedMode !== "") {
             permissionState.observeLiveMode(switchedMode);
             if (tracked) {
@@ -1099,8 +1105,8 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       stopListeningNewSession?.();
       if (run.session === null) pendingNewSession = id;
       const parsed = parseConfig(result);
-      const explicitMode = explicitModeOf(result);
-      modeSelector = parseAcpModeSelector(result);
+      const explicitMode = readLiveMode(result);
+      modeSelector = parseAcpModeSelector(result, program.permissionModes?.selector);
       if (explicitMode !== "") permissionState.observeLiveMode(explicitMode);
       warm?.loadedSessions.set(id, {
         cwd: run.cwd,
@@ -1423,7 +1429,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       }
       if (kind === "current_mode_update" || kind === "config_option_update") {
         if (childSession) return;
-        const nextMode = explicitModeOf(update);
+        const nextMode = readLiveMode(update);
         if (nextMode !== "") {
           permissionState.observeLiveMode(nextMode);
           const cached = warm?.loadedSessions.get(sessionId);
@@ -1596,7 +1602,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           const nextModel = updated.currentModel || wanted;
           alreadyLoaded.currentModel = nextModel;
           if (updated.models.length > 0) alreadyLoaded.models = updated.models;
-          const switchedMode = explicitModeOf(changedResult);
+          const switchedMode = readLiveMode(changedResult);
           if (switchedMode !== "") {
             permissionState.observeLiveMode(switchedMode);
             alreadyLoaded.activeMode = switchedMode;

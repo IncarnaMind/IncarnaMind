@@ -83,17 +83,64 @@ export function acpConfigOf(
   return { models, currentModel, modelConfigId, activeMode };
 }
 
+export interface AcpModeOptionTarget {
+  readonly category: string;
+  readonly id: string;
+}
+
+export interface AcpModeSelector {
+  readonly modeConfigId: string | null;
+  readonly hasModesState: boolean;
+}
+
+/** Reads whether the session advertises a permission/mode config option id or legacy `modes` state. */
+export function parseAcpModeSelector(
+  result: Record<string, unknown>,
+  selector?: AcpModeOptionTarget,
+): AcpModeSelector {
+  const options = Array.isArray(result.configOptions) ? result.configOptions.map(object) : [];
+  if (selector) {
+    const permOption =
+      options.find((option) => text(option.category) === selector.category) ??
+      options.find((option) => text(option.id) === selector.id);
+    return {
+      modeConfigId: permOption ? text(permOption.id) || selector.id : null,
+      hasModesState: false,
+    };
+  }
+  const modeOption =
+    options.find((option) => text(option.category) === "mode") ??
+    options.find((option) => text(option.id) === "mode");
+  const modeConfigId = modeOption ? text(modeOption.id) || "mode" : null;
+  const modes = object(result.modes);
+  const hasModesState =
+    text(modes.currentModeId) !== "" ||
+    (Array.isArray(modes.availableModes) && modes.availableModes.length > 0);
+  return { modeConfigId, hasModesState };
+}
+
 /** Reads an explicit permission mode from a `current_mode_update` or `config_option_update`, or `""` if none is present. */
-export function explicitModeOf(update: Record<string, unknown>): string {
-  const direct = text(update.currentModeId);
-  if (direct !== "") return direct;
+export function explicitModeOf(
+  update: Record<string, unknown>,
+  selector?: AcpModeOptionTarget,
+  planModes?: ReadonlySet<string>,
+): string {
   const options = Array.isArray(update.configOptions) ? update.configOptions.map(object) : [];
   const modeOption =
     options.find((option) => text(option.category) === "mode") ??
     options.find((option) => text(option.id) === "mode");
-  if (modeOption) {
-    const value = text(modeOption.currentValue);
-    if (value !== "") return value;
+  const interactionMode =
+    text(update.currentModeId) ||
+    (modeOption ? text(modeOption.currentValue) : "") ||
+    text(object(update.modes).currentModeId);
+  if (selector) {
+    if (interactionMode !== "" && (planModes?.has(interactionMode) || interactionMode === "plan")) {
+      return interactionMode;
+    }
+    const permOption =
+      options.find((option) => text(option.category) === selector.category) ??
+      options.find((option) => text(option.id) === selector.id);
+    return permOption ? text(permOption.currentValue) : "";
   }
-  return text(object(update.modes).currentModeId);
+  return interactionMode;
 }

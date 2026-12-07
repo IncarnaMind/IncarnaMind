@@ -339,12 +339,12 @@ rl.on("line", async (line) => {
     };
     expect(summary).toEqual({
       hostedEnv: "1",
-      ours: "allow_once",
+      ours: "reject_once",
       standing1: "reject_once",
       standing2: "reject_once",
       standing3: "reject_once",
     });
-    // Exactly the three standing-server asks surfaced to the User; our session server ask did not.
-    expect(surfacedAsks).toHaveLength(3);
+    // In "Asks first", every session/request_permission — including our session server — surfaces a card.
+    expect(surfacedAsks).toHaveLength(4);
   });
 });
