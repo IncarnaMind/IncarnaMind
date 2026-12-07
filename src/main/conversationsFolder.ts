@@ -35,12 +35,15 @@ export const QWEN_SESSIONS = ".qwen-sessions";
 export const KIMI_SESSIONS = ".kimi-sessions";
 /** The same of each conversation's sessions in Antigravity. */
 export const ANTIGRAVITY_SESSIONS = ".antigravity-sessions";
+/** The same of each conversation's sessions in Gemini CLI. */
+export const GEMINI_SESSIONS = ".gemini-sessions";
 const SESSION_RECORDS: ReadonlySet<string> = new Set([
   CODEX_THREADS,
   OPENCODE_SESSIONS,
   QWEN_SESSIONS,
   KIMI_SESSIONS,
   ANTIGRAVITY_SESSIONS,
+  GEMINI_SESSIONS,
 ]);
 const RECORDS: readonly string[] = [RUNNING, ...SESSION_RECORDS];
 /** A file of IncarnaMind's records of a conversation, by its key: its own, or one a move kept beside it. */

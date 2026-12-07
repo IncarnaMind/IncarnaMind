@@ -353,6 +353,8 @@ const CLIENT_DEFINITIONS = [
     name: "Gemini CLI",
     otherNames: ["Gemini"],
     setup: "command",
+    noteConversation: true,
+    installUrl: "https://github.com/google-gemini/gemini-cli",
     command: (launch, platform) =>
       [
         "gemini mcp add -s user",
@@ -361,7 +363,10 @@ const CLIENT_DEFINITIONS = [
         ...commandWords(launch, platform),
       ].join(" "),
     commands: ["gemini"],
-    homePrograms: [[".local", "bin", "gemini"]],
+    homePrograms: [
+      [".local", "bin", "gemini"],
+      [".local", "bin", "gemini.exe"],
+    ],
     // https://geminicli.com/docs/cli/skills/ (user skills; the shared alias comes first).
     skills: [SHARED_SKILLS, [".gemini", "skills"]],
   },

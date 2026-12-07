@@ -982,7 +982,7 @@ describe("the Note's handoff line (#4049)", () => {
   }
 
   test.each([
-    ["Gemini CLI", "gemini-cli", "en", "Ask in Gemini CLI’s window."],
+    ["Gemini CLI", "gemini-cli", "en", null],
     ["Cursor", "cursor", "zh-CN", "在 Cursor 窗口中提问。"],
     ["Goose", "other", "zh-CN", "在 Goose 窗口中提问。"],
     ["My AI", null, "en", "Ask in My AI’s window."],

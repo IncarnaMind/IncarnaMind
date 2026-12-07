@@ -96,6 +96,8 @@ Google AI Pro 和 Ultra 订阅用户的接入方式。点击“连接”：Incar
 
 适用于 Gemini Code Assist 标准版和企业版；Google AI Pro 和 Ultra 订阅用户请用上面的 Antigravity。点击“连接”：IncarnaMind 会复制一行命令 `gemini mcp add -s user …`（[文档](https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md)）。把它粘贴到终端中运行，然后重新启动 Gemini CLI；输入 `/mcp` 即可看到 IncarnaMind。
 
+安装了 Gemini CLI `0.71.1` 或更高版本时，你也可以直接在笔记底部向 Gemini CLI 提问。IncarnaMind 会在对话自己的文件夹里运行 `gemini --acp`，在其中写入 `.gemini/settings.json` 以排除常驻的 `incarnamind` 条目（同时通过 `INCARNAMIND_HOSTED_RUN=1` 停用常驻服务），附加本次会话的服务（`incarnamind_note`），并在它在笔记和资料库之外操作前先向你询问。Gemini CLI 不提供隔离后台核对；点击“核对”会在笔记对话中请它核对。
+
 <a id="devin"></a>
 ### Devin Desktop（原 Windsurf）
 

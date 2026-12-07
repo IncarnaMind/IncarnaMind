@@ -2042,11 +2042,12 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       "codex",
       "opencode",
       "antigravity",
+      "gemini-cli",
       "qwen-code",
       "kimi-code",
     ]);
     for (const [name, client] of [
-      ["Gemini CLI", "gemini-cli"],
+      ["Cline", "cline"],
       ["Cursor", "cursor"],
       ["Goose", "other"],
     ] as const) {
@@ -7422,6 +7423,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       "codex",
       "opencode",
       "antigravity",
+      "gemini-cli",
       "qwen-code",
       "kimi-code",
     ]);
