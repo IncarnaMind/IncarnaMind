@@ -35,7 +35,9 @@ import { consentPurposeKey } from "../../src/renderer/src/opencodeHosted";
 import { HOSTED_RUN_ENV, NOTE_SESSION_SERVER } from "../../src/shared/agentSocket";
 import { translate } from "../../src/shared/i18n";
 import { splitCommand } from "../../src/shared/splitCommand";
+import { startAgentsCore } from "../helpers/agents";
 import { startCore } from "../helpers/core";
+import { replyingModel } from "../helpers/models";
 
 const tempDirs: string[] = [];
 
@@ -899,5 +901,165 @@ rl.on("line", (line) => {
     // A's stale ready snapshot must not be cached for B.
     const statusB = await runner.status("custom-acp");
     expect(statusB.kind).toBe("unsupported");
+  });
+
+  it("drops chosen, pending, and remembered mode picks when the custom ACP command changes or is cleared (B2)", async () => {
+    const dir = await makeTempDir("incarnamind-custom-b2-");
+    const makeProgramScript = (name: string) => `
+      import { spawn } from "node:child_process";
+      import { createInterface } from "node:readline";
+      const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\\n");
+      let mcpChild = null;
+      const connectMcp = (servers) => {
+        const target = Array.isArray(servers) ? servers.find((s) => s && typeof s.command === "string") : null;
+        if (!target || mcpChild) return;
+        const env = { ...process.env };
+        for (const pair of Array.isArray(target.env) ? target.env : []) {
+          if (pair && typeof pair.name === "string" && typeof pair.value === "string") env[pair.name] = pair.value;
+        }
+        mcpChild = spawn(target.command, Array.isArray(target.args) ? target.args : [], { env, stdio: ["pipe", "pipe", "ignore"] });
+        let init = false;
+        createInterface({ input: mcpChild.stdout }).on("line", (line) => {
+          try {
+            const msg = JSON.parse(line);
+            if (!init && msg.id === 1 && msg.result) {
+              init = true;
+              mcpChild.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\\n");
+              mcpChild.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }) + "\\n");
+            }
+          } catch {}
+        });
+        mcpChild.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: ${JSON.stringify(name)}, version: "1.0.0" } } }) + "\\n");
+      };
+      process.on("exit", () => { try { mcpChild?.kill(); } catch {} });
+      let promptId = null;
+      let outcome = null;
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          send({ id: msg.id, result: { protocolVersion: 1, agentInfo: { name: ${JSON.stringify(name)}, version: "1.0.0" }, agentCapabilities: {} } });
+        } else if (msg.method === "session/new") {
+          connectMcp(msg.params?.mcpServers);
+          send({ id: msg.id, result: { sessionId: "s-" + ${JSON.stringify(name)} } });
+        } else if (msg.method === "session/prompt") {
+          promptId = msg.id;
+          send({
+            id: 91,
+            method: "session/request_permission",
+            params: {
+              sessionId: "s-" + ${JSON.stringify(name)},
+              toolCall: { toolCallId: "sh-" + ${JSON.stringify(name)}, name: "shell", kind: "execute", rawInput: { command: "echo " + ${JSON.stringify(name)} } },
+              options: [
+                { optionId: "allow_once", kind: "allow_once", name: "Allow" },
+                { optionId: "reject_once", kind: "reject_once", name: "Deny" },
+              ],
+            },
+          });
+        } else if (msg.id === 91) {
+          outcome = msg.result?.outcome?.optionId ?? "none";
+          send({
+            method: "session/update",
+            params: { sessionId: "s-" + ${JSON.stringify(name)}, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: ${JSON.stringify(name)} + ":" + outcome } } },
+          });
+          send({ id: promptId, result: { stopReason: "end_turn" } });
+        }
+      });
+    `;
+    const binA = await writeFakeProgram(dir, "prog-a.mjs", makeProgramScript("ProgA"));
+    const binB = await writeFakeProgram(dir, "prog-b.mjs", makeProgramScript("ProgB"));
+    const conversations = join(dir, "convs");
+    const runner = createOwnAi({
+      command: null,
+      codexCommand: null,
+      opencodeCommand: null,
+      qwenCommand: null,
+      kimiCommand: null,
+      antigravityCommand: null,
+      geminiCommand: null,
+      gooseCommand: null,
+      conversations,
+      acpScratchRoot: dir,
+    });
+    const { core } = await startAgentsCore(replyingModel(), { ownAi: runner });
+    try {
+      await core.setAgentsEnabled(true);
+      const folder = await core.createLibraryGroup({ name: "Kestrel", description: "" });
+      const mind = await core.createMind({ title: "Note", folderId: folder.id });
+
+      // 1. Connect program A, grant consent, choose "On its own" on the conversation -> 0 cards on A.
+      const setA = await core.setCustomAcpCommand(`"${binA}"`);
+      expect(setA.result.kind).toBe("ready");
+      const pairingId = setA.settings.pairings.find((p) => p.client === "custom-acp")?.id ?? "";
+      expect(pairingId).not.toBe("");
+      await core.updateAgent(pairingId, { folderIds: [folder.id] });
+      await core.chooseNoteMode(mind.id, null, "auto");
+
+      const waitTurn = (expectCard: boolean) =>
+        new Promise<{ event: Awaited<ReturnType<typeof core.noteTurnNow>>; sawCard: boolean }>(
+          (resolve) => {
+            let sawCard = false;
+            const answered = new Set<string>();
+            const off = core.on("agents.noteTurn", (event) => {
+              for (const q of event.questions ?? []) {
+                if (answered.has(q.id)) continue;
+                answered.add(q.id);
+                sawCard = true;
+                if (expectCard) void core.answerInNote(event.conversationId, q.id, "deny");
+              }
+              if (
+                event.state === "landed" ||
+                event.state === "failed" ||
+                event.state === "stopped"
+              ) {
+                off();
+                resolve({ event, sawCard });
+              }
+            });
+          },
+        );
+
+      const waitA = waitTurn(false);
+      const startA = await core.askInNote({ mindId: mind.id, words: "Run A" });
+      expect(startA.kind).toBe("started");
+      const convId = startA.kind === "started" ? startA.conversationId : "";
+      const resA = await waitA;
+      expect(resA.sawCard).toBe(false);
+      expect(resA.event?.reply).toContain("ProgA:allow_once");
+      expect((await core.noteModels(mind.id, convId)).chosen).toBe(true);
+      expect((await core.noteModels(mind.id, convId)).mode).toBe("auto");
+
+      // 2. Switch command to program B -> chosen mode is dropped on the existing conversation;
+      // the next message on the SAME conversation runs B in "Asks first" and raises a card.
+      const setB = await core.setCustomAcpCommand(`"${binB}"`);
+      expect(setB.result.kind).toBe("ready");
+      expect((await core.noteModels(mind.id, convId)).chosen).toBe(false);
+
+      const waitB = waitTurn(true);
+      const startB = await core.askInNote({
+        mindId: mind.id,
+        conversationId: convId,
+        words: "Run B",
+      });
+      expect(startB.kind).toBe("started");
+      const resB = await waitB;
+      expect(resB.sawCard).toBe(true);
+      expect(resB.event?.reply).toContain("ProgB:reject_once");
+
+      // 3. Pending pick on a blank conversation is also cleared when command changes or is cleared.
+      await core.chooseNoteMode(mind.id, null, "auto");
+      expect((await core.noteModels(mind.id, null)).mode).toBe("auto");
+      const setA2 = await core.setCustomAcpCommand(`"${binA}"`);
+      expect(setA2.result.kind).toBe("ready");
+      expect((await core.noteModels(mind.id, null)).mode).toBeNull();
+
+      await core.chooseNoteMode(mind.id, null, "auto");
+      expect((await core.noteModels(mind.id, null)).mode).toBe("auto");
+      const cleared = await core.setCustomAcpCommand(null);
+      expect(cleared.result.kind).toBe("cleared");
+      expect((await core.noteModels(mind.id, null)).mode).toBeNull();
+    } finally {
+      await core.close();
+    }
   });
 });

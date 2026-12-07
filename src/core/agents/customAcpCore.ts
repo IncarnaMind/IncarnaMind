@@ -115,7 +115,10 @@ export interface CustomAcpCoreDeps {
     ): Promise<{ settings: AgentSettings; newlyConnected: boolean }>;
     settings(): AgentSettings;
   };
-  ownAiConversations: { stopPairing(pairingId: string): Promise<void> };
+  ownAiConversations: {
+    stopPairing(pairingId: string): Promise<void>;
+    resetPairingModes?(pairingId: string): void;
+  };
   invalidateClientPreflight(client: AgentClientId): void;
   recordAiConnected(client: AgentClientId): void;
   dataFlowsChanged(): Promise<void>;
@@ -127,6 +130,20 @@ const stopClientPairings = (deps: CustomAcpCoreDeps, next: AgentSettings, client
       .filter((each) => each.client === client)
       .map((each) => deps.ownAiConversations.stopPairing(each.id)),
   );
+
+const resetClientModes = (
+  deps: CustomAcpCoreDeps,
+  before: AgentSettings,
+  after: AgentSettings,
+  client: AgentClientId,
+) => {
+  const ids = new Set(
+    [...before.pairings, ...after.pairings]
+      .filter((each) => each.client === client)
+      .map((each) => each.id),
+  );
+  for (const id of ids) deps.ownAiConversations.resetPairingModes?.(id);
+};
 
 export function createOwnProgramHandlers(deps: CustomAcpCoreDeps) {
   return {
@@ -152,6 +169,7 @@ export async function applyCustomAcpCommand(
   deps: CustomAcpCoreDeps,
   commandInput: unknown,
 ): Promise<CustomAcpSetResult> {
+  const beforeSettings = deps.agents.settings();
   if (commandInput === null || (typeof commandInput === "string" && commandInput.trim() === "")) {
     deps.settings.deleteDeviceValue(CUSTOM_ACP_COMMAND_KEY);
     deps.runner?.setCustomAcpCommand?.(null);
@@ -159,6 +177,7 @@ export async function applyCustomAcpCommand(
     deps.invalidateClientPreflight("custom-acp");
     await deps.dataFlowsChanged();
     await stopClientPairings(deps, next, "custom-acp");
+    resetClientModes(deps, beforeSettings, next, "custom-acp");
     return { result: { kind: "cleared" }, settings: { ...next, customAcpCommand: null } };
   }
   const savedCommand = readCustomAcpCommand(deps.settings);
@@ -192,6 +211,10 @@ export async function applyCustomAcpCommand(
   deps.settings.writeDeviceValue(CUSTOM_ACP_COMMAND_KEY, probed.command);
   deps.runner.setCustomAcpCommand?.(probed.command);
   deps.invalidateClientPreflight("custom-acp");
+  if (savedCommand !== probed.command) {
+    await stopClientPairings(deps, next, "custom-acp");
+    resetClientModes(deps, beforeSettings, next, "custom-acp");
+  }
   if (newlyConnected) deps.recordAiConnected("custom-acp");
   await deps.dataFlowsChanged();
   return {

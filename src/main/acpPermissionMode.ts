@@ -1,6 +1,7 @@
 /*
- * Adapted from stablyai/orca (commit c3c201f63604fa1ed98f3463bb3171efc0b93708),
- * licensed under the MIT License. See NOTICE in the repository root.
+ * Adapted from stablyai/orca (commits c3c201f63604fa1ed98f3463bb3171efc0b93708 and
+ * 3a2e4b5f11b61e9a4b871b7d1f3d4f5f21b9a0b4), licensed under the MIT License. See NOTICE in the
+ * repository root.
  */
 /**
  * Conversation-mode permission decisions for ACP v1 Note conversations (#4049, ADR-0034).
@@ -31,15 +32,18 @@ export interface AcpPermissionModeConfig {
   /** True when ACP mode id names an agent (e.g. OpenCode `"build"`/`"plan"`) and `inspectMode` confirms Acts. */
   readonly inspectsActsMode?: boolean;
   /**
-   * True when the program has no confirmable full-access session mode (e.g. Antigravity) and
-   * IncarnaMind answers `allow_once` itself in Acts mode (mirrors Orca's `fullAccessAnswersRequests`).
+   * True when the program has no confirmable full-access session mode (e.g. Antigravity, custom
+   * ACP) and IncarnaMind answers `allow_once` itself in Acts mode (mirrors Orca's
+   * `fullAccessAnswersRequests`). Explicit opt-in: false when absent.
    */
   readonly answersRequestsInActs?: boolean;
+  /** True when Acts mode is enabled by a launch flag (e.g. Antigravity), so switching back mid-run takes effect on the next request. */
+  readonly actsUsesLaunchFlag?: boolean;
 }
 
-/** Whether IncarnaMind answers permission requests itself in Acts mode (no full-access session mode). */
+/** Whether IncarnaMind answers permission requests itself in Acts mode (explicit opt-in). */
 export function acpAnswersRequests(config: AcpPermissionModeConfig | undefined): boolean {
-  return !config || config.answersRequestsInActs === true;
+  return config?.answersRequestsInActs === true;
 }
 
 export type AcpPermissionDecision =
@@ -193,16 +197,15 @@ function isQuestionPermission(params: Record<string, unknown>): boolean {
   if (text(toolCall.toolCallId).startsWith("interaction_")) return true;
   if (text(toolCall.kind).toLowerCase() === "question") return true;
   if (text(params.kind).toLowerCase() === "question") return true;
-  if (text(params.mode).toLowerCase() === "form") return true;
   return false;
 }
 
 /**
  * Decides how IncarnaMind answers an incoming ACP `session/request_permission`:
  * 1. Nobody can answer (Stop, steer, teardown, loading, not ready, wrong session) -> `cancelled`.
- * 2. Question asks (`interaction_*` ids, question kind, form elicitation) -> always a User card.
+ * 2. Question asks (`interaction_*` ids, kind `question`) -> always a User card.
  * 3. Confirmed Acts mode (not plan) with standard options and `allow_once` -> `allow_once`.
- * 4. Otherwise (Asks first, disagreeing state, plan mode, or non-standard options) -> User card.
+ * 4. Otherwise (Asks first, disagreeing state, plan mode, or non-standard options) -> User card or refusal.
  */
 export function decideAcpPermission(input: {
   canAnswer: boolean;

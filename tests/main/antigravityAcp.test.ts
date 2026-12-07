@@ -938,6 +938,7 @@ describe("Antigravity ACP Note conversations (real agy 1.5.20 ask frames)", () =
 
     // 3. Start in "On its own" (WITH flag), switch to "Asks first" mid-turn -> ask 1 is 0 cards, ask 2 is a card.
     const askedToAsk: OwnAiAsk[] = [];
+    const modesToAsk: string[] = [];
     let emit2: ((m: string) => void) | null = null;
     await runAntigravityConversation({
       path: cli,
@@ -957,6 +958,7 @@ describe("Antigravity ACP Note conversations (real agy 1.5.20 ask frames)", () =
         },
       },
       progress: (e) => {
+        if (e.kind === "mode") modesToAsk.push(e.mode);
         if (e.kind === "said" && e.text.includes("NOW_ASK")) emit2?.("default");
       },
       own: {
@@ -970,6 +972,15 @@ describe("Antigravity ACP Note conversations (real agy 1.5.20 ask frames)", () =
       stallMs: 10_000,
     });
     expect(askedToAsk.map((c) => c.step)).toEqual(["shell-b2"]);
+    // Item 2: switching back to "Asks first" mid-run emits a short notice in the conversation.
+    expect(modesToAsk).toContain("asks-next-request");
+    expect(isUnaskingMode("asks-next-request", "antigravity")).toBe(true);
+    expect(translate("en", "ownAsk.mode.asks-next-request")).toBe(
+      "Asks first starts from the next request.",
+    );
+    expect(translate("zh-CN", "ownAsk.mode.asks-next-request")).toBe(
+      "“先询问”将从下一次请求开始生效。",
+    );
 
     // 4. Plan mode NEVER auto-answers even in "On its own".
     const askedPlan: OwnAiAsk[] = [];
@@ -1026,6 +1037,151 @@ describe("Antigravity ACP Note conversations (real agy 1.5.20 ask frames)", () =
     expect(entries.find((e) => e.id === 831)?.result).toEqual({
       outcome: { outcome: "selected", optionId: "deny" },
     });
+  });
+
+  it("refuses On its own in plan mode and keeps showing cards if Antigravity later leaves plan on its own (startup and mid-run)", async () => {
+    const dir = await makeTempDir("incarnamind-agy-b1-");
+    const cwd = join(dir, "conv");
+    await mkdir(cwd, { recursive: true });
+    const cli = await writeFakeCli(
+      dir,
+      "fake-agy-b1.mjs",
+      `
+      import { createInterface } from "node:readline";
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      const OPTS = [
+        { optionId: "allow", kind: "allow_once", name: "Allow" },
+        { optionId: "deny", kind: "reject_once", name: "Deny" },
+      ];
+      let promptId = null;
+      let scenario = "";
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1 } });
+        else if (msg.method === "session/new") {
+          send({
+            id: msg.id,
+            result: {
+              sessionId: "s-b1",
+              modes: {
+                currentModeId: "plan",
+                availableModes: [{ id: "plan", name: "Plan" }, { id: "default", name: "Default" }],
+              },
+            },
+          });
+        } else if (msg.method === "session/prompt") {
+          promptId = msg.id;
+          const text = msg.params?.prompt?.[0]?.text ?? "";
+          scenario = text.includes("MID_RUN") ? "mid" : "start";
+          if (scenario === "mid") {
+            send({
+              method: "session/update",
+              params: {
+                sessionId: "s-b1",
+                update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "PICK_AUTO_NOW" } },
+              },
+            });
+            setTimeout(() => {
+              send({
+                method: "session/update",
+                params: { sessionId: "s-b1", update: { sessionUpdate: "current_mode_update", currentModeId: "default" } },
+              });
+              send({
+                id: 912,
+                method: "session/request_permission",
+                params: {
+                  sessionId: "s-b1",
+                  toolCall: { toolCallId: "shell-after-mid", kind: "execute", rawInput: { CommandLine: "echo mid" } },
+                  options: OPTS,
+                },
+              });
+            }, 60);
+          } else {
+            send({
+              method: "session/update",
+              params: { sessionId: "s-b1", update: { sessionUpdate: "current_mode_update", currentModeId: "default" } },
+            });
+            send({
+              id: 911,
+              method: "session/request_permission",
+              params: {
+                sessionId: "s-b1",
+                toolCall: { toolCallId: "shell-after-start", kind: "execute", rawInput: { CommandLine: "echo start" } },
+                options: OPTS,
+              },
+            });
+          }
+        } else if (msg.id === 911 || msg.id === 912) {
+          send({ id: promptId, result: { stopReason: "end_turn" } });
+        }
+      });
+      `,
+    );
+
+    // Startup: modes.start = "auto" while session/new reports "plan" -> modeRefused,
+    // then current_mode_update to "default" -> shell ask still gets a card.
+    const startAsked: OwnAiAsk[] = [];
+    const startSteps: OwnAiProgress[] = [];
+    await runAntigravityConversation({
+      path: cli,
+      cwd,
+      server: DUMMY_SERVER,
+      instructions: "",
+      prompt: "START_REFUSED",
+      session: null,
+      kept: async () => {},
+      modes: { start: "auto", hear: () => () => {} },
+      progress: (step) => startSteps.push(step),
+      own: {
+        ask: async (card) => {
+          startAsked.push(card);
+          return "deny";
+        },
+      },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(startSteps).toContainEqual({ kind: "modeRefused", mode: "auto", reason: "other" });
+    expect(startAsked.map((c) => c.step)).toEqual(["shell-after-start"]);
+
+    // Mid-run: pick "auto" while in "plan" -> modeRefused, then current_mode_update to "default" -> card.
+    const midAsked: OwnAiAsk[] = [];
+    const midSteps: OwnAiProgress[] = [];
+    let emitMode: ((m: string) => void) | null = null;
+    await runAntigravityConversation({
+      path: cli,
+      cwd,
+      server: DUMMY_SERVER,
+      instructions: "",
+      prompt: "MID_RUN",
+      session: null,
+      kept: async () => {},
+      modes: {
+        hear: (fn) => {
+          emitMode = fn;
+          return () => {
+            emitMode = null;
+          };
+        },
+      },
+      progress: (step) => {
+        midSteps.push(step);
+        if (step.kind === "said" && step.text.includes("PICK_AUTO_NOW")) emitMode?.("auto");
+      },
+      own: {
+        ask: async (card) => {
+          midAsked.push(card);
+          return "deny";
+        },
+      },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(midSteps).toContainEqual({ kind: "modeRefused", mode: "auto", reason: "other" });
+    expect(midAsked.map((c) => c.step)).toEqual(["shell-after-mid"]);
   });
 });
 

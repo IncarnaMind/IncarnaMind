@@ -11,8 +11,10 @@ import {
 } from "../../src/main/acpAdapter";
 import { GENERAL_ACP_ASKS } from "../../src/main/acpAsks";
 import {
+  acpAnswersRequests,
   createAcpModeController,
   createAcpPermissionState,
+  decideAcpPermission,
 } from "../../src/main/acpPermissionMode";
 import { createAcpSharedServerPool } from "../../src/main/acpSharedServerPool";
 import { ANTIGRAVITY_ACP_PROGRAM, ANTIGRAVITY_NOTE_SERVER } from "../../src/main/antigravityAcp";
@@ -2306,5 +2308,120 @@ describe("ACP conversation-mode permission handler (#4049)", () => {
       }),
     ).rejects.toThrow();
     expect(JSON.parse(await readFile(sessionModeFile, "utf8"))["s-stop"]).toBe("auto");
+  });
+
+  it("rejects refused Acts picks in plan mode so leaving plan later still cards, and requires explicit answersRequestsInActs", async () => {
+    // Item 1: acpAnswersRequests is opt-in (false for undefined).
+    expect(acpAnswersRequests(undefined)).toBe(false);
+    const answersConfig = { actsModes: new Set<string>(), answersRequestsInActs: true };
+    expect(acpAnswersRequests(answersConfig)).toBe(true);
+
+    const shellParams = {
+      sessionId: "s-1",
+      toolCall: { toolCallId: "sh-1", name: "run_shell_command", kind: "execute" },
+      options: STD_OPTIONS,
+    };
+
+    // B1 (startup): modes.start = "auto", session starts in "plan" -> modeRefused + rejectPick;
+    // when the program later leaves "plan" by itself ("default"), next shell ask gets a card.
+    const stateStart = createAcpPermissionState(answersConfig, "auto");
+    stateStart.observeLiveMode("plan");
+    const refusedStart: string[] = [];
+    const ctrlStart = createAcpModeController({
+      getRpc: () => ({ request: () => 1 }),
+      getSessionId: () => "s-1",
+      getSelector: () => ({
+        modeConfigId: null,
+        hasModesState: true,
+        currentMode: "plan",
+        modeNames: {},
+      }),
+      config: answersConfig,
+      state: stateStart,
+      extractMode: () => "",
+      onModeRefused: (mode) => refusedStart.push(mode),
+    });
+    const startVer = stateStart.beginPick("auto");
+    await ctrlStart.apply("auto", startVer, new AbortController().signal);
+    expect(refusedStart).toEqual(["auto"]);
+    expect(stateStart.chosen()).toBe("ask");
+    stateStart.observeLiveMode("default");
+    expect(stateStart.isFullAccessConfirmed()).toBe(false);
+    expect(
+      decideAcpPermission({ canAnswer: true, state: stateStart, params: shellParams }),
+    ).toEqual({ kind: "card" });
+
+    // B1 (mid-run): session starts in "plan", mid-run pick "auto" is refused; leaving "plan" later still cards.
+    const stateMid = createAcpPermissionState(answersConfig, undefined);
+    stateMid.observeLiveMode("plan");
+    const refusedMid: string[] = [];
+    const ctrlMid = createAcpModeController({
+      getRpc: () => ({ request: () => 1 }),
+      getSessionId: () => "s-1",
+      getSelector: () => ({
+        modeConfigId: null,
+        hasModesState: true,
+        currentMode: "plan",
+        modeNames: {},
+      }),
+      config: answersConfig,
+      state: stateMid,
+      extractMode: () => "",
+      onModeRefused: (mode) => refusedMid.push(mode),
+    });
+    const listeners: Array<(mode: string, restore?: boolean) => void> = [];
+    ctrlMid.startHearing(
+      {
+        hear: (fn) => {
+          listeners.push(fn);
+          return () => {
+            const idx = listeners.indexOf(fn);
+            if (idx >= 0) listeners.splice(idx, 1);
+          };
+        },
+      },
+      new AbortController().signal,
+    );
+    listeners[0]?.("auto");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(refusedMid).toEqual(["auto"]);
+    expect(stateMid.chosen()).toBe("ask");
+    stateMid.observeLiveMode("default");
+    expect(stateMid.isFullAccessConfirmed()).toBe(false);
+    expect(decideAcpPermission({ canAnswer: true, state: stateMid, params: shellParams })).toEqual({
+      kind: "card",
+    });
+
+    // B3: interaction_ and kind:"question" stay cards in confirmed Acts; dead mode:"form" is not a question.
+    const stateActs = createAcpPermissionState(answersConfig, "auto");
+    stateActs.observeLiveMode("default");
+    stateActs.confirmPick("auto", 1);
+    expect(
+      decideAcpPermission({
+        canAnswer: true,
+        state: stateActs,
+        params: {
+          ...shellParams,
+          toolCall: { toolCallId: "interaction_7", title: "Pick one" },
+        },
+      }),
+    ).toEqual({ kind: "card" });
+    expect(
+      decideAcpPermission({
+        canAnswer: true,
+        state: stateActs,
+        params: {
+          ...shellParams,
+          toolCall: { toolCallId: "q-7", kind: "question", title: "Confirm?" },
+        },
+      }),
+    ).toEqual({ kind: "card" });
+    expect(
+      decideAcpPermission({
+        canAnswer: true,
+        state: stateActs,
+        params: { ...shellParams, mode: "form" },
+      }).kind,
+    ).toBe("respond");
   });
 });

@@ -79,6 +79,7 @@ export const ANTIGRAVITY_ACP_PROGRAM: AcpProgram = {
     values: { ask: "default" },
     actsModes: new Set(),
     answersRequestsInActs: true,
+    actsUsesLaunchFlag: true,
   },
   classifyError: classifyAntigravityError,
   prepareRun: prepareAntigravityRun,
