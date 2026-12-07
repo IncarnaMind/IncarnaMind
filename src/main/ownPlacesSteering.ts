@@ -30,6 +30,7 @@ export const steeringLists = (
   opencodeConfigFile: string | undefined,
   opencodeDb: string | undefined,
   kimiHome: string,
+  geminiHome: string,
 ): [Steered, SteeringNames][] => [
   [
     "claude-code",
@@ -150,9 +151,16 @@ export const steeringLists = (
       files: new Set(["gemini.md"]),
       folders: new Set([".gemini"]),
       near: ["GEMINI.md", ".gemini"],
-      own: () => [join(home, ".gemini")],
+      own: () => [...new Set([geminiHome, join(home, ".gemini")])],
       named: new RegExp(
-        [String.raw`gemini\.md|\.gemini(?:$|[^\w.-])`, String.raw`\bagy\s+acp\b`].join("|"),
+        [
+          String.raw`gemini\.md|\.gemini(?:$|[^\w.-])`,
+          String.raw`\bagy\s+acp\b`,
+          "GEMINI_CLI_HOME",
+          "GEMINI_CLI_SYSTEM_SETTINGS_PATH",
+          String.raw`\bgemini\s+(?:mcp|extensions?|skills?)\b`,
+          asPattern(geminiHome),
+        ].join("|"),
         "i",
       ),
     },

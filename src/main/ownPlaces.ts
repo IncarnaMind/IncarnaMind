@@ -39,6 +39,8 @@ export interface Places {
   opencodeDb?: string;
   /** Kimi Code's home folder (`KIMI_CODE_HOME`, else `~/.kimi-code`). */
   kimiHome?: string;
+  /** Gemini CLI's home folder (`GEMINI_CLI_HOME`, else `~/.gemini`). */
+  geminiHome?: string;
 }
 
 // On Windows the system's own resolver also gives a short 8.3 name (CLAUDE~1) its long one.
@@ -565,6 +567,10 @@ export const opencodeDbOf = (
 export const kimiHomeOf = (environment: Readonly<Record<string, string | undefined>>) =>
   environment.KIMI_CODE_HOME || join(environment.HOME || homedir(), ".kimi-code");
 
+/** Gemini CLI's home folder: `GEMINI_CLI_HOME`, else `~/.gemini`. */
+export const geminiHomeOf = (environment: Readonly<Record<string, string | undefined>>) =>
+  environment.GEMINI_CLI_HOME || join(environment.HOME || homedir(), ".gemini");
+
 export const expandHome = (value: string, home: string): string =>
   value === "~"
     ? home
@@ -584,6 +590,7 @@ function allSteering(
   opencodeConfigFile: string | undefined,
   opencodeDb: string | undefined,
   kimiHome: string,
+  geminiHome: string,
 ) {
   const lists = steeringLists(
     home,
@@ -593,6 +600,7 @@ function allSteering(
     opencodeConfigFile,
     opencodeDb,
     kimiHome,
+    geminiHome,
   ).map(([agent, names]) => [agent, steeringOf(names)] as const);
   const steering = (path: string, cwd: string) => {
     const found = lists.map(([agent, each]) => [agent, each.steering(path, cwd)] as const);
@@ -630,6 +638,7 @@ export function agentSteering(places: Places) {
   const opencodeConfigFile = places.opencodeConfigFile?.trim() || undefined;
   const opencodeDb = places.opencodeDb?.trim() || undefined;
   const kimiHome = places.kimiHome || join(home, ".kimi-code");
+  const geminiHome = places.geminiHome || join(home, ".gemini");
   const at = [
     home,
     codexHome,
@@ -638,6 +647,7 @@ export function agentSteering(places: Places) {
     opencodeConfigFile ?? "",
     opencodeDb ?? "",
     kimiHome,
+    geminiHome,
   ].join("\u0000");
   const found = kept.get(at);
   if (found) return found;
@@ -649,6 +659,7 @@ export function agentSteering(places: Places) {
     opencodeConfigFile,
     opencodeDb,
     kimiHome,
+    geminiHome,
   );
   kept.set(at, steering);
   return steering;

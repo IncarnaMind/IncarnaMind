@@ -17,6 +17,7 @@ const RECHECK_PREFLIGHT_REASONS: ReadonlySet<OwnAiFailure> = new Set([
   "unsupported",
   "check-unsupported",
   "bad-config",
+  "restricted-mode",
   "unreadable",
   "missing",
   "other",

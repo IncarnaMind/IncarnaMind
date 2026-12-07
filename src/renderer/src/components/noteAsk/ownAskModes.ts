@@ -10,6 +10,7 @@ export const STEERED: Record<
   "qwen-code": "Qwen Code",
   "kimi-code": "Kimi Code",
   antigravity: "Antigravity",
+  "gemini-cli": "Gemini CLI",
   goose: "Goose",
   "custom-acp": "Another program",
 };
