@@ -138,6 +138,8 @@ export const messages = {
   "ownAsk.mode.guardian_subagent":
     "{agent} is set to let its reviewer decide, so here it acts without asking you.",
   "ownAsk.mode.never": "{agent} is set never to ask, so here it acts without asking you.",
+  "ownAsk.mode.smart_approve":
+    "{agent} is set to approve actions automatically, so here it acts without asking you.",
   "ownAsk.mode.yolo": "{agent} is set to skip every question, so here it acts without asking you.",
   "ownAsk.newFile.one": "New file · {count} line",
   "ownAsk.newFile.other": "New file · {count} lines",

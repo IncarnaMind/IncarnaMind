@@ -157,4 +157,22 @@ export const steeringLists = (
       ),
     },
   ],
+  [
+    "goose",
+    {
+      files: new Set([".goosehints"]),
+      folders: new Set([".goose"]),
+      near: [".goosehints", ".goose"],
+      own: () => [join(home, ".config", "goose")],
+      named: new RegExp(
+        [
+          String.raw`\.goosehints|\.goose(?:$|[^\w.-])`,
+          String.raw`\.config[\\/]goose(?:$|[^\w.-])`,
+          "GOOSE_MODE",
+          String.raw`\bgoose\s+(?:configure|acp|mcp)\b`,
+        ].join("|"),
+        "i",
+      ),
+    },
+  ],
 ];

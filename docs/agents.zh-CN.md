@@ -141,6 +141,11 @@ Google AI Pro 和 Ultra 订阅用户的接入方式。点击“连接”：Incar
 
 点击“连接”：IncarnaMind 会把自己添加到 Kimi Code 的 MCP 设置 `~/.kimi-code/mcp.json` 中（[文档](https://www.kimi.com/code/docs/kimi-code-cli/customization/mcp.html)），并先让你看到要添加的内容。然后重新启动 Kimi Code。连接后可立即点击“撤销”恢复原样。
 
+<a id="goose"></a>
+### Goose
+
+IncarnaMind 可在笔记的对话里直接以手动批准模式运行 Goose（`goose acp`，1.61.1 或更高版本）。如需在 Goose 自身中使用 IncarnaMind，请运行 `goose configure`，添加命令行扩展，按“技术细节”逐项填写（[文档](https://block.github.io/goose/docs/getting-started/using-extensions)）。
+
 <a id="workbuddy"></a>
 ### WorkBuddy
 
@@ -154,7 +159,7 @@ Google AI Pro 和 Ultra 订阅用户的接入方式。点击“连接”：Incar
 <a id="other"></a>
 ### 其他智能体
 
-任何能启动本地 MCP 服务器的智能体都可以使用。点击“连接”，也可以给它起个名字：IncarnaMind 会复制它的设置，格式是多数智能体采用的 `mcpServers` 形式（`{ "mcpServers": { "incarnamind": { "command", "args", "env" } } }`）。把它粘贴到你的智能体添加 MCP 服务器的地方，然后重新启动。已连接智能体的“技术细节”可以再次复制这些设置；如果智能体要求分别填写命令、参数和环境变量，它也会逐项显示，每项都有自己的“复制”（屏幕上密钥是隐藏的，复制时会包含密钥）。IncarnaMind 不会写入这些智能体的文件。Goose 和 Cherry Studio 也这样连接：两者都要求分别填写命令、参数和环境变量。
+任何能启动本地 MCP 服务器的智能体都可以使用。点击“连接”，也可以给它起个名字：IncarnaMind 会复制它的设置，格式是多数智能体采用的 `mcpServers` 形式（`{ "mcpServers": { "incarnamind": { "command", "args", "env" } } }`）。把它粘贴到你的智能体添加 MCP 服务器的地方，然后重新启动。已连接智能体的“技术细节”可以再次复制这些设置；如果智能体要求分别填写命令、参数和环境变量，它也会逐项显示，每项都有自己的“复制”（屏幕上密钥是隐藏的，复制时会包含密钥）。IncarnaMind 不会写入这些智能体的文件。Cherry Studio 也这样连接，要求分别填写命令、参数和环境变量。
 
 只能在互联网上使用的聊天应用（网页版 ChatGPT 和 Claude、Gemini、Le Chat、Grok、Microsoft 365 Copilot、扣子、元宝）无法连接 IncarnaMind，因为它只服务这台电脑。
 

@@ -43,7 +43,7 @@ import {
   MAX_CHANGE_CHARS,
   MAX_DRAFT_CHARS,
 } from "./access";
-import { observeAgentTransport } from "./agentTransport";
+import { type AgentToolsListOutcome, observeAgentTransport } from "./agentTransport";
 import { OWN_VERDICT_WORDS } from "./ownCheck";
 import {
   DEFAULT_RESULT_BOUND,
@@ -1494,8 +1494,8 @@ export function serveConnection(
       grant?: string,
       handshakeVersion?: 1 | 2,
     ): void;
-    /** Called after a grant connection finishes sending a `tools/list` result (#3966). */
-    toolsListed?(grant: string): void;
+    /** Called after a grant connection finishes answering `tools/list` or `server/discover` (#3966, #4049). */
+    toolsListed?(grant: string, outcome: AgentToolsListOutcome): void;
     reportError(error: unknown): void;
     oversized?: OversizedResult;
     handshakeTimeoutMs?: number;
@@ -1540,7 +1540,7 @@ export function serveConnection(
           grantKey !== undefined
             ? observeAgentTransport(
                 rawTransport,
-                () => options.toolsListed?.(grantKey),
+                (outcome) => options.toolsListed?.(grantKey, outcome),
                 opened.access.requestTrace,
               )
             : rawTransport;

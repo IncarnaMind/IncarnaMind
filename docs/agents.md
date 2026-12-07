@@ -139,6 +139,11 @@ Click **Connect**: IncarnaMind copies one line, `qwen mcp add --scope user …` 
 
 Click **Connect**: IncarnaMind adds itself to Kimi Code's MCP settings, `~/.kimi-code/mcp.json` ([docs](https://www.kimi.com/code/docs/kimi-code-cli/customization/mcp.html)), and shows you first what it adds. Start Kimi Code again. Right after connecting, **Undo** takes the change back.
 
+<a id="goose"></a>
+### Goose
+
+IncarnaMind runs Goose (`goose acp`, 1.61.1 or later) directly inside a Note's conversation in manual approval mode. To also use IncarnaMind from Goose itself, run `goose configure` and add a Command-line Extension using each part under **Details for technical users** ([docs](https://block.github.io/goose/docs/getting-started/using-extensions)).
+
 <a id="workbuddy"></a>
 ### WorkBuddy
 
@@ -152,7 +157,7 @@ Click **Connect**: IncarnaMind copies its settings. In MiniMax Code, open plugin
 <a id="other"></a>
 ### Other agent
 
-Any other agent that can start a local MCP server works. Click **Connect**, and give it a name if you like: IncarnaMind copies its settings, in the `mcpServers` form most agents take (`{ "mcpServers": { "incarnamind": { "command", "args", "env" } } }`). Paste them where your agent adds an MCP server, then restart it. The connected agent's **Details for technical users** copies them again and, if your agent asks for the command, arguments and environment one by one, shows each with its own **Copy** (the key is hidden on screen and included when you copy). IncarnaMind doesn't write into these agents' files. Goose and Cherry Studio connect this way: both ask for the command, the arguments and the environment one by one.
+Any other agent that can start a local MCP server works. Click **Connect**, and give it a name if you like: IncarnaMind copies its settings, in the `mcpServers` form most agents take (`{ "mcpServers": { "incarnamind": { "command", "args", "env" } } }`). Paste them where your agent adds an MCP server, then restart it. The connected agent's **Details for technical users** copies them again and, if your agent asks for the command, arguments and environment one by one, shows each with its own **Copy** (the key is hidden on screen and included when you copy). IncarnaMind doesn't write into these agents' files. Cherry Studio connects this way, asking for the command, the arguments and the environment one by one.
 
 Chat apps that only work on the internet (ChatGPT and Claude on the web, Gemini, Le Chat, Grok, Microsoft 365 Copilot, 扣子, 元宝) can't reach IncarnaMind, which serves only this computer.
 
