@@ -447,6 +447,34 @@ test("Change Cards coexist with Check marks and result card in one margin (no ov
       }
     }
 
+    // Stacked margin cards extend `.mind-editor-frame` so the scroller reaches the last card clear
+    // of the floating foot bar even when the Note itself is shorter than the card stack.
+    const lastCardBottom = Math.max(...cardRects.map((rect) => rect.bottom));
+    const [frameRect] = await rectsOf(window.locator(".mind-editor-frame").first());
+    expect(frameRect, "editor frame covers stacked margin cards").toBeTruthy();
+    if (frameRect) expect(frameRect.bottom).toBeGreaterThanOrEqual(lastCardBottom - 1);
+    const reachLastCard = await window.evaluate(() => {
+      const scroller = document.querySelector<HTMLElement>(".mind-scroller");
+      if (!scroller) return null;
+      const before = scroller.scrollTop;
+      scroller.scrollTop = scroller.scrollHeight;
+      const cardEls = [...document.querySelectorAll<HTMLElement>('[data-testid="change-card"]')];
+      const maxCardBottom = Math.max(...cardEls.map((el) => el.getBoundingClientRect().bottom), 0);
+      const foot = document.querySelector<HTMLElement>('[data-testid="changes-foot-bar"]');
+      const footTop = foot
+        ? foot.getBoundingClientRect().top
+        : document.documentElement.clientHeight;
+      scroller.scrollTop = before;
+      return { maxCardBottom, footTop };
+    });
+    expect(reachLastCard).toBeTruthy();
+    if (reachLastCard) {
+      expect(
+        reachLastCard.maxCardBottom,
+        "last margin card scrolls clear above the floating foot bar",
+      ).toBeLessThanOrEqual(reachLastCard.footTop + 1);
+    }
+
     // Focus change 1: only the focused card's Accept and the foot bar's Accept all are filled;
     // every other card's Accept and Reject stay quiet transparent buttons. Replacement cards
     // omit the "Takes text out of your selection" held note.
@@ -488,7 +516,15 @@ test("Change Cards coexist with Check marks and result card in one margin (no ov
     await settle(window);
 
     await expect(window.getByTestId("change-cards-layer")).toHaveCount(0);
-    await expect(window.getByTestId("changes-foot-bar")).toBeVisible();
+    const footBar = window.getByTestId("changes-foot-bar");
+    await expect(footBar).toBeVisible();
+    // Narrow review bar uses compact stepper ("1/4"), omits "from …", and adds per-change Reject/Accept (#4226).
+    await expect(footBar.getByTestId("changes-foot-position")).toHaveText("1/4");
+    await expect(footBar.getByTestId("changes-foot-from")).toHaveCount(0);
+    await expect(footBar.getByTestId("changes-foot-reject")).toBeVisible();
+    await expect(footBar.getByTestId("changes-foot-accept")).toBeVisible();
+    const [footBarBox] = await rectsOf(footBar);
+    expect(footBarBox && footBarBox.left >= 0 && footBarBox.right <= 900).toBe(true);
     await pointAndClick(window, editor.locator("ins.proposal-insert").first());
     const narrowCard = window.locator(".change-card-narrow");
     await expect(narrowCard).toBeVisible();

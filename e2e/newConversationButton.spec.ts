@@ -281,11 +281,12 @@ for (const language of ["en", "zh-CN"] as const) {
       const stop = group.getByTestId("note-ask-stop");
       await expect(stop).toBeVisible();
       await expect(panel.getByTestId("conversation-name")).toHaveText(copy.second);
-      await expectDimmed(plus, busy);
-      await pointAndClick(window, plus);
-      await expect(panel.getByTestId("conversation-name")).toHaveText(copy.second);
-      await expect(panel.locator(".note-column-bubble")).toHaveText([copy.second]);
-      await expect(stop).toBeVisible();
+      // Starting a new conversation stays enabled while a run is active; the running one shows a
+      // live dot in the sidebar Conversations list and History (#4226).
+      await expectIdle(plus, copy.newName);
+      await expect(
+        window.getByTestId("sidebar-conversations").getByTestId("conversation-live-dot"),
+      ).toHaveCount(1);
 
       await pointAndClick(window, stop);
       await expect(panel.getByTestId("note-column-interrupted")).toBeVisible();
@@ -320,9 +321,12 @@ for (const language of ["en", "zh-CN"] as const) {
       before = (await outcomesOf(window, mindId)).length;
       await send(window, columnInput, copy.count, "ask-command");
       await expect(column.getByTestId("own-ask-card")).toBeVisible({ timeout: 20_000 });
-      await expectDimmed(columnPlus, busy);
-      await pointAndClick(window, columnPlus);
-      await expect(column.getByTestId("own-ask-card")).toBeVisible();
+      await expectIdle(columnPlus, copy.newName);
+      await expect(
+        window
+          .getByTestId("sidebar-conversations")
+          .locator('[data-testid="conversation-live-dot"][data-state="waiting"]'),
+      ).toHaveCount(1);
       await pointAndClick(window, column.getByTestId("own-ask-deny"));
       await ended(window, mindId, before);
       await expectIdle(columnPlus, copy.newName);
@@ -429,7 +433,8 @@ test("the plus and the clock never move as steps, a reply and a card arrive, in 
       await watchRow(window, selector);
       before = (await outcomesOf(window, mindId)).length;
       await send(window, input, copy.second, "long", 0);
-      await expect(scope.getByTestId("conversation-new-button")).toHaveAttribute(
+      await expect(window.getByTestId("note-ask-stop").first()).toBeVisible({ timeout: 20_000 });
+      await expect(scope.getByTestId("conversation-new-button")).not.toHaveAttribute(
         "aria-disabled",
         "true",
       );

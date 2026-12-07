@@ -12,7 +12,7 @@ import {
   selectConversation,
   useNoteConversations,
 } from "../../noteConversations";
-import { focusNoteAsk } from "../../ownAiInNote";
+import { focusNoteAsk, isGoing, useNoteAsks } from "../../ownAiInNote";
 import { useRequests } from "../../requests";
 import { useAppStore } from "../../store";
 import {
@@ -41,7 +41,6 @@ export function NoteHistoryPopover({
   mindId,
   pairingId,
   activeId,
-  working,
   place,
   openedBy = "keyboard",
   onClose,
@@ -50,7 +49,6 @@ export function NoteHistoryPopover({
   mindId: string;
   pairingId: string;
   activeId: string | null;
-  working: boolean;
   place: "column" | "upward";
   openedBy?: "pointer" | "keyboard";
   onClose(): void;
@@ -74,7 +72,6 @@ export function NoteHistoryPopover({
   const others = conversations.filter((each) => !each.notes.some((n) => n.mindId === mindId));
 
   const pick = (conversation: NoteConversationSummary) => {
-    if (working && conversation.id !== activeId) return;
     if (conversation.id !== activeId) selectConversation(conversation.pairingId, conversation.id);
     onClose();
     requestAnimationFrame(() => focusNoteAsk(mindId));
@@ -135,7 +132,7 @@ export function NoteHistoryPopover({
                       key={conversation.id}
                       conversation={conversation}
                       active={conversation.id === activeId}
-                      disabled={working && conversation.id !== activeId}
+                      disabled={false}
                       renaming={renamingId === conversation.id}
                       omitMindId={mindId}
                       onPick={() => pick(conversation)}
@@ -163,7 +160,7 @@ export function NoteHistoryPopover({
                       key={conversation.id}
                       conversation={conversation}
                       active={conversation.id === activeId}
-                      disabled={working && conversation.id !== activeId}
+                      disabled={false}
                       renaming={renamingId === conversation.id}
                       onPick={() => pick(conversation)}
                       onStartRename={() => setRenamingId(conversation.id)}
@@ -206,6 +203,9 @@ function HistoryRow({
   const t = useT();
   const language = useLanguage();
   const minds = useAppStore((state) => state.minds);
+  const liveAsk = useNoteAsks((state) => state.byConversation[conversation.id]);
+  const liveState =
+    liveAsk && isGoing(liveAsk) ? (liveAsk.questions.length > 0 ? "waiting" : "working") : null;
   const menu = usePopoverMenu({ align: "end", focus: "first" });
   const name = noteConversationTitle(conversation, t("noteColumn.title"));
   const [draft, setDraft] = useState(name);
@@ -292,7 +292,15 @@ function HistoryRow({
           className="note-history-row-main"
         >
           <span title={name} className="note-history-row-title">
-            {name}
+            {liveState && (
+              <span
+                data-testid="conversation-live-dot"
+                data-state={liveState}
+                aria-hidden="true"
+                className="conversation-live-dot"
+              />
+            )}
+            <span className="truncate">{name}</span>
           </span>
           <span title={metaLine} className="note-history-row-meta">
             {noteTitles.length > 0 && `${noteTitles.join(separator)} · `}

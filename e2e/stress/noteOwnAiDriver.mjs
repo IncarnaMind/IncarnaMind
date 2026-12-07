@@ -1,0 +1,841 @@
+// Deterministic Claude Code CLI stand-in for Note own-AI stress tests (#4226).
+// Speaks real Claude Code stream-json + partial-messages + MCP stdio protocol.
+// Reads per-Note scenario file "<scenarioDir>/scenario.<mindId>.json" first, falling back to
+// "<scenarioDir>/scenario.json". Supports gated steps, PID recording for SIGKILL, streaming
+// 3,000-word/100-Citation reports, multi-card proposals, queueing, mid-run steering, stop at
+// each stage, and failure modes (signed-out, error, network-drop, ask).
+
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+const args = process.argv.slice(2);
+const scenarioDir = process.env.INCARNAMIND_STRESS_SCENARIO_DIR ?? "";
+
+const readJsonOr = (path, fallback) => {
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return fallback;
+  }
+};
+const readTextOr = (path, fallback) => {
+  try {
+    return readFileSync(path, "utf8").trim() || fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+const globalControl = () => readJsonOr(join(scenarioDir, "control.json"), {});
+
+if (args[0] === "--version") {
+  const ctrl = globalControl();
+  if (ctrl.versionFail) {
+    process.stderr.write("binary broken\n");
+    process.exit(1);
+  }
+  console.log("2.1.331 (Claude Code)");
+  process.exit(0);
+}
+if (args[0] === "auth") {
+  const ctrl = globalControl();
+  if (ctrl.signedOut) {
+    console.log(JSON.stringify({ loggedIn: false }));
+    process.exit(1);
+  }
+  console.log(JSON.stringify({ loggedIn: true }));
+  process.exit(0);
+}
+if (args[0] === "purge") process.exit(0);
+
+const say = (msg) => process.stdout.write(`${JSON.stringify(msg)}\n`);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const gateFile = (key) => join(scenarioDir, `step.${key}`);
+const waitGate = async (key, target) => {
+  while (Number(readTextOr(gateFile(key), "0")) < target) await sleep(35);
+};
+const markStage = (key, stage) => {
+  if (!scenarioDir) return;
+  writeFileSync(join(scenarioDir, `stage.${key}`), `${stage}\n`);
+};
+
+const serverOf = () => {
+  const at = args.indexOf("--mcp-config");
+  return JSON.parse(readFileSync(args[at + 1] ?? "", "utf8")).mcpServers.incarnamind;
+};
+
+const MODELS = [
+  {
+    value: "default",
+    resolvedModel: "claude-sonnet-5-5",
+    displayName: "Default (recommended)",
+    description: "Sonnet 5.5 · Best for everyday tasks",
+  },
+];
+
+let permission = "default";
+const replay = args.includes("--replay-user-messages");
+const pending = [];
+let busy = false;
+let turnCounter = 0;
+const answered = new Map();
+let askSeq = 0;
+
+const askPermission = (request) =>
+  new Promise((resolve) => {
+    const id = `stress-ask-${++askSeq}`;
+    answered.set(id, resolve);
+    say({
+      type: "control_request",
+      request_id: id,
+      request: { subtype: "can_use_tool", ...request },
+    });
+  });
+
+const takeMessage = (msg) => {
+  if (replay) say({ type: "user", message: msg.message, isReplay: true });
+};
+
+const askedWordsOf = (prompt) => {
+  const hit = prompt.match(/the User's request:\s*([\s\S]*?)(?:\n\n|$)/);
+  if (hit) return hit[1].trim();
+  const lines = prompt.trim().split("\n");
+  return lines[lines.length - 1] ?? "";
+};
+
+createInterface({ input: process.stdin }).on("line", async (line) => {
+  let msg;
+  try {
+    msg = JSON.parse(line);
+  } catch {
+    return;
+  }
+  if (msg.type === "control_response") {
+    const resp = msg.response ?? {};
+    answered.get(resp.request_id)?.(resp.response ?? {});
+    answered.delete(resp.request_id);
+    return;
+  }
+  if (msg.type === "control_request") {
+    if (msg.request?.subtype === "initialize") {
+      say({
+        type: "control_response",
+        response: {
+          subtype: "success",
+          request_id: msg.request_id,
+          response: {
+            models: MODELS,
+            current_permission_mode: permission,
+            hooks_applied: true,
+            hook_on_failure_supported: true,
+          },
+        },
+      });
+      return;
+    }
+    if (msg.request?.subtype === "set_permission_mode") {
+      permission = msg.request.mode ?? permission;
+      say({
+        type: "control_response",
+        response: {
+          subtype: "success",
+          request_id: msg.request_id,
+          response: { mode: permission },
+        },
+      });
+      return;
+    }
+    say({
+      type: "control_response",
+      response: {
+        subtype: "success",
+        request_id: msg.request_id,
+        response: { effective: { disableAllHooks: true }, sources: [] },
+      },
+    });
+    return;
+  }
+  if (msg.type !== "user") return;
+  if (busy) {
+    pending.push(msg);
+    return;
+  }
+  busy = true;
+  try {
+    let current = msg;
+    while (current) {
+      takeMessage(current);
+      await runTurn(current);
+      current = pending.shift() ?? null;
+    }
+  } finally {
+    busy = false;
+  }
+});
+
+async function runTurn(message) {
+  turnCounter += 1;
+  const prompt = String(message.message?.content ?? "");
+  const frontMindId = prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+  const scenarioPath =
+    frontMindId && existsSync(join(scenarioDir, `scenario.${frontMindId}.json`))
+      ? join(scenarioDir, `scenario.${frontMindId}.json`)
+      : join(scenarioDir, "scenario.json");
+  const scenario = readJsonOr(scenarioPath, { mode: "plain-reply" });
+  const key = scenario.key || frontMindId || "default";
+
+  // Record PID for SIGKILL tests (N14)
+  if (scenarioDir) {
+    writeFileSync(join(scenarioDir, `pid.${key}`), `${process.pid}\n`);
+    appendFileSync(
+      join(scenarioDir, "turns.log"),
+      `${key}:turn=${turnCounter}:mode=${scenario.mode}\n`,
+    );
+  }
+
+  const sayText = (text) =>
+    say({ type: "assistant", message: { content: [{ type: "text", text }] } });
+  const finish = (result, isError = false) =>
+    say({ type: "result", subtype: isError ? "error" : "success", is_error: isError, result });
+
+  // Fault modes that fail before or without MCP
+  if (scenario.mode === "signed-out") {
+    say({
+      type: "system",
+      subtype: "init",
+      model: "claude-sonnet-5-5",
+      session_id: `stress-${key}`,
+      permissionMode: permission,
+      tools: [],
+      mcp_servers: [],
+    });
+    say({
+      type: "assistant",
+      error: "authentication_failed",
+      message: { content: [{ type: "text", text: "Invalid API key · Please run /login" }] },
+    });
+    say({
+      type: "result",
+      subtype: "success",
+      is_error: true,
+      result: "Invalid API key · Please run /login",
+    });
+    return;
+  }
+  if (scenario.mode === "service-error") {
+    say({
+      type: "system",
+      subtype: "init",
+      model: "claude-sonnet-5-5",
+      session_id: `stress-${key}`,
+      permissionMode: permission,
+      tools: [],
+      mcp_servers: [],
+    });
+    say({
+      type: "result",
+      subtype: "error",
+      is_error: true,
+      result: "API Error: 503 Service temporarily overloaded",
+    });
+    return;
+  }
+  if (scenario.mode === "network-drop") {
+    say({
+      type: "system",
+      subtype: "init",
+      model: "claude-sonnet-5-5",
+      session_id: `stress-${key}`,
+      permissionMode: permission,
+      tools: [],
+      mcp_servers: [],
+    });
+    sayText(scenario.lang === "zh" ? "正在连接服务…" : "Contacting upstream service…");
+    await sleep(120);
+    process.stderr.write("FetchError: request failed, reason: ECONNRESET network disconnected\n");
+    say({
+      type: "result",
+      subtype: "error",
+      is_error: true,
+      result: "Connection error: ECONNRESET (network unreachable)",
+    });
+    return;
+  }
+
+  const agent = new Client({ name: "stress-driver", version: "1.0.0" });
+  await agent.connect(new StdioClientTransport({ ...serverOf(), stderr: "pipe" }));
+  const { tools } = await agent.listTools();
+  say({
+    type: "system",
+    subtype: "init",
+    model: "claude-sonnet-5-5",
+    session_id: `stress-${key}`,
+    permissionMode: permission,
+    tools: tools.map((t) => `mcp__incarnamind__${t.name}`),
+    mcp_servers: [{ name: "incarnamind", status: "connected" }],
+  });
+
+  const callTool = async (name, toolArgs) => {
+    const id = `toolu_${key}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    say({
+      type: "assistant",
+      message: {
+        content: [{ type: "tool_use", id, name: `mcp__incarnamind__${name}`, input: toolArgs }],
+      },
+    });
+    const res = await agent.callTool({ name, arguments: toolArgs });
+    say({
+      type: "user",
+      message: {
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: id,
+            content: JSON.stringify(res.structuredContent ?? res.content ?? {}),
+          },
+        ],
+      },
+    });
+    return res.structuredContent;
+  };
+
+  const targetMindId = scenario.targetMindId || frontMindId;
+
+  // Stage-gated stop before first word (N9a) or kill mid-run (N14)
+  if (scenario.mode === "gate-before-first-word") {
+    markStage(key, "before-first-word");
+    await waitGate(key, 1);
+    await agent.close();
+    finish(scenario.lang === "zh" ? "已完成。" : "Completed after gate.");
+    return;
+  }
+
+  // Stage-gated stop during a Tool call (N9b)
+  if (scenario.mode === "gate-during-tool") {
+    const id = `toolu_${key}_read_hold`;
+    say({
+      type: "assistant",
+      message: {
+        content: [
+          {
+            type: "tool_use",
+            id,
+            name: "mcp__incarnamind__read_passages",
+            input: { documentId: scenario.docId, cited: true },
+          },
+        ],
+      },
+    });
+    markStage(key, "during-tool");
+    await waitGate(key, 1);
+    const res = await agent.callTool({
+      name: "read_passages",
+      arguments: { documentId: scenario.docId, cited: true },
+    });
+    say({
+      type: "user",
+      message: {
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: id,
+            content: JSON.stringify(res.structuredContent ?? {}),
+          },
+        ],
+      },
+    });
+    await agent.close();
+    finish("Read completed.");
+    return;
+  }
+
+  // Ask permission card state (for UI comparison captures)
+  if (scenario.mode === "ask-permission") {
+    sayText(
+      scenario.lang === "zh"
+        ? "需要运行一条命令来核对文件。"
+        : "Need to run a command to check the files.",
+    );
+    const ans = await askPermission({
+      tool_name: "Bash",
+      input: {
+        command: "ls -la ./reports/q3-2026-harbour-summary",
+        description:
+          scenario.lang === "zh"
+            ? "列出报告目录以核对文件列表"
+            : "List report directory to check files",
+      },
+      decision_reason:
+        scenario.lang === "zh"
+          ? "列出报告目录以核对文件列表"
+          : "List report directory to check files",
+      ...(scenario.fourAnswers
+        ? {
+            permission_suggestions: [
+              {
+                type: "addRules",
+                behavior: "allow",
+                destination: "session",
+                rules: [{ toolName: "Bash", ruleContent: "ls:*" }],
+              },
+              {
+                type: "addRules",
+                behavior: "allow",
+                destination: "localSettings",
+                rules: [{ toolName: "Bash", ruleContent: "ls:*" }],
+              },
+            ],
+          }
+        : {}),
+    });
+    await agent.close();
+    finish(
+      ans?.behavior === "allow"
+        ? scenario.lang === "zh"
+          ? "已运行命令。"
+          : "Ran the command."
+        : scenario.lang === "zh"
+          ? "已跳过该命令。"
+          : "Skipped the command.",
+    );
+    return;
+  }
+
+  // N1: Question answered with Citations (including deep PDF page)
+  if (scenario.mode === "question-cited") {
+    const docIds = scenario.docIds ?? [];
+    const tokens = [];
+    for (const docId of docIds) {
+      const read = await callTool("read_passages", { documentId: docId, cited: true });
+      const passages = Array.isArray(read?.passages) ? read.passages : [];
+      for (const p of passages) {
+        const text = String(p.text ?? "");
+        if (scenario.quoteMatch && !text.includes(scenario.quoteMatch)) continue;
+        if (scenario.quoteMatch) {
+          // Handles prefix each sentence (`[:P.Sxx] Sentence text`), so pick the last handle BEFORE quoteMatch
+          const at = text.indexOf(scenario.quoteMatch);
+          const before = text.slice(0, at);
+          const allBefore = before.match(/\[:\d+\.\d+[a-z]{2}\]/g);
+          const match = allBefore?.at(-1);
+          if (match) {
+            tokens.push(match);
+            break;
+          }
+        }
+        const match = text.match(/\[:\d+\.\d+[a-z]{2}\]/);
+        if (match) {
+          tokens.push(match[0]);
+          break;
+        }
+      }
+      if (tokens.length === 0 && passages[0]?.text) {
+        const match = String(passages[0].text).match(/\[:\d+\.\d+[a-z]{2}\]/);
+        if (match) tokens.push(match[0]);
+      }
+    }
+    const reply =
+      scenario.lang === "zh"
+        ? `根据文档记录，鹿特丹港区在 2026 年第三季度共完成 4,820 次集装箱吊装 ${tokens[0] ?? ""}。`
+        : `According to the report, Rotterdam terminal completed 4,820 container lifts during Q3 2026 ${tokens[0] ?? ""}.`;
+    sayText(reply);
+    await agent.close();
+    finish(reply);
+    return;
+  }
+
+  // Helper to collect N citation handles from docs
+  const collectHandles = async (docIds, limit) => {
+    const collected = [];
+    for (const docId of docIds) {
+      if (collected.length >= limit) break;
+      const read = await callTool("read_passages", { documentId: docId, cited: true });
+      const passages = Array.isArray(read?.passages) ? read.passages : [];
+      for (const p of passages) {
+        const text = String(p.text ?? "");
+        const lines = text.split("\n");
+        for (const l of lines) {
+          const matches = l.match(/\[:\d+\.\d+[a-z]{2}\]/g) ?? [];
+          for (const handle of matches) {
+            if (collected.length < limit) {
+              collected.push({
+                handle,
+                docId,
+                snippet: l.replace(/\[:\d+\.\d+[a-z]{2}\]/g, "").trim(),
+              });
+            }
+          }
+        }
+        if (collected.length >= limit) break;
+      }
+    }
+    return collected;
+  };
+
+  // Helper to stream propose_changes input_json_delta and optionally gate before landing
+  const streamAndPropose = async ({
+    mindId,
+    version,
+    changes,
+    chunkSize = 180,
+    sleepMs = 4,
+    gateMidWrite = false,
+  }) => {
+    const part = (event) => say({ type: "stream_event", event });
+    part({ type: "message_start", message: {} });
+    const callId = `toolu_write_${key}_${Date.now()}`;
+    part({
+      type: "content_block_start",
+      index: 1,
+      content_block: {
+        type: "tool_use",
+        id: callId,
+        name: "mcp__incarnamind__propose_changes",
+        input: {},
+      },
+    });
+    const fullJson = JSON.stringify({ mindId, ...(version ? { version } : {}), changes });
+    const half = Math.floor(fullJson.length / 2);
+    let gated = false;
+    for (let i = 0; i < fullJson.length; i += chunkSize) {
+      const piece = fullJson.slice(i, i + chunkSize);
+      part({
+        type: "content_block_delta",
+        index: 1,
+        delta: { type: "input_json_delta", partial_json: piece },
+      });
+      if (gateMidWrite && !gated && i + chunkSize >= half) {
+        gated = true;
+        markStage(key, "mid-write");
+        await waitGate(key, 1);
+      }
+      if (sleepMs > 0) await sleep(sleepMs);
+    }
+    part({ type: "content_block_stop", index: 1 });
+    const res = await agent.callTool({
+      name: "propose_changes",
+      arguments: { mindId, ...(version ? { version } : {}), changes },
+    });
+    say({
+      type: "user",
+      message: {
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: callId,
+            content: JSON.stringify(res.structuredContent ?? {}),
+          },
+        ],
+      },
+    });
+    return res.structuredContent;
+  };
+
+  // N2: Three-point summary into empty Note (or appended when scenario.append is true)
+  if (scenario.mode === "three-point-summary") {
+    const handles = await collectHandles(scenario.docIds ?? [], 3);
+    const body =
+      scenario.lang === "zh"
+        ? [
+            "## 运营三点摘要",
+            "",
+            `- 第一点：西雅图枢纽第 1 条航线季度货运量保持强劲增长 ${handles[0]?.handle ?? ""}。`,
+            `- 第二点：鹿特丹枢纽持续提升港口吞吐效率 ${handles[1]?.handle ?? ""}。`,
+            `- 第三点：新加坡枢纽整体运营利润率稳步改善 ${handles[2]?.handle ?? ""}。`,
+          ].join("\n")
+        : [
+            "## Three-Point Operations Summary",
+            "",
+            `- First point: Seattle Hub corridor 1 delivered strong quarterly freight volume ${handles[0]?.handle ?? ""}.`,
+            `- Second point: Rotterdam Hub sustained high throughput across corridors ${handles[1]?.handle ?? ""}.`,
+            `- Third point: Singapore Hub maintained resilient operating margins ${handles[2]?.handle ?? ""}.`,
+          ].join("\n");
+    let version;
+    let paragraph = "¶0+";
+    if (scenario.append) {
+      const read = await callTool("read_mind", { mindId: targetMindId, named: true });
+      version = read?.version;
+      paragraph = "¶end+";
+    }
+    await streamAndPropose({
+      mindId: targetMindId,
+      ...(version ? { version } : {}),
+      changes: [{ paragraph, text: body }],
+      chunkSize: 120,
+      sleepMs: 5,
+    });
+    await agent.close();
+    finish(
+      scenario.lang === "zh"
+        ? "已将三点摘要写入笔记。"
+        : "Wrote the three-point summary into the Note.",
+    );
+    return;
+  }
+
+  // N3: 3,000-word report with a 25-row table and 100 Citations
+  if (scenario.mode === "long-report-100-cites") {
+    const handles = await collectHandles(scenario.docIds ?? [], 100);
+    const sections = [];
+    sections.push(
+      scenario.lang === "zh"
+        ? "# 2026 年全球枢纽运营深度报告（100 处引用）"
+        : "# 2026 Global Hub Operations Comprehensive Report (100 Citations)",
+    );
+    sections.push("");
+
+    // 75 body paragraphs (~40 words each => ~3,000+ words) with 1 Citation each (75 citations)
+    for (let i = 0; i < 75; i += 1) {
+      const h = handles[i]?.handle ?? "";
+      const marker = `SEC-${String(i + 1).padStart(3, "0")}`;
+      if (i % 15 === 0) {
+        sections.push(
+          scenario.lang === "zh"
+            ? `## 第 ${Math.floor(i / 15) + 1} 部分：区域走廊表现分析`
+            : `## Section ${Math.floor(i / 15) + 1}: Regional Corridor Performance Review`,
+        );
+        sections.push("");
+      }
+      const para =
+        scenario.lang === "zh"
+          ? `条目 ${marker}：该走廊在 2026 年季度调度复盘中展现出稳定的周转能力与舱位利用率，运营团队通过提前排班、优化冷链装卸窗口以及加强岸电协同，使单箱等待时长明显缩短并保持较高准点表现 ${h}。同时各站点持续跟踪能耗、加班工时与设备维护周期，确保高峰期运力平稳衔接并降低突发延误风险。`
+          : `Entry ${marker}: Operational review across this regional corridor confirmed disciplined vessel turnaround, steady berth utilization, and predictable cold-chain transfer windows throughout the 2026 schedule ${h}. Dispatch teams coordinated early manifest verification, shore-power readiness, crane preventative maintenance, and balanced shift rosters so peak cargo arrivals cleared without backlogs or avoidable overtime expenses.`;
+      sections.push(para);
+      sections.push("");
+    }
+
+    // 25-row summary table carrying the remaining 25 Citations (total = 100 Citations!)
+    sections.push(
+      scenario.lang === "zh" ? "## 走廊指标汇总表" : "## Corridor Metrics Summary Table",
+    );
+    sections.push("");
+    sections.push(
+      scenario.lang === "zh"
+        ? "| 编号 | 走廊区域 | 核验记录 |"
+        : "| Row | Corridor | Verified Record |",
+    );
+    sections.push("| --- | --- | --- |");
+    for (let r = 0; r < 25; r += 1) {
+      const idx = 75 + r;
+      const h = handles[idx]?.handle ?? "";
+      const rowCode = `TBL-${String(r + 1).padStart(2, "0")}`;
+      sections.push(
+        scenario.lang === "zh"
+          ? `| ${rowCode} | 走廊 ${idx + 1} | 季度运营数据已核验 ${h} |`
+          : `| ${rowCode} | Corridor ${idx + 1} | Quarterly corridor record verified ${h} |`,
+      );
+    }
+
+    const reportText = sections.join("\n");
+    await streamAndPropose({
+      mindId: targetMindId,
+      changes: [{ paragraph: "¶0+", text: reportText }],
+      chunkSize: 450,
+      sleepMs: 2,
+    });
+    await agent.close();
+    finish(
+      scenario.lang === "zh"
+        ? `已将包含表格与 ${handles.length} 处引用的长报告写入笔记。`
+        : `Wrote the 3,000-word report with a 25-row table and ${handles.length} Citations into the Note.`,
+    );
+    return;
+  }
+
+  // N9c / N13: Stream mid-write and gate before calling propose_changes
+  if (scenario.mode === "gate-mid-write") {
+    const read = await callTool("read_mind", { mindId: targetMindId, named: true });
+    const draftText =
+      scenario.draftText ||
+      (scenario.lang === "zh"
+        ? "这是一段正在流式写入的草稿内容，第一句用于验证中途停止或重启后不会残留在笔记里。\n\n第二段草稿内容同样在正式提交前被暂停，应当彻底清除。"
+        : "This is a streamed draft paragraph verifying that stopping or quitting mid-write leaves zero leaked words behind.\n\nA second streamed draft paragraph also held before landing so it must vanish cleanly.");
+    await streamAndPropose({
+      mindId: targetMindId,
+      version: read.version,
+      changes: [{ paragraph: "¶end+", text: draftText }],
+      chunkSize: 40,
+      sleepMs: 10,
+      gateMidWrite: true,
+    });
+    await agent.close();
+    finish("Write landed after gate.");
+    return;
+  }
+
+  // N4 / N5 / N6 / N11: Propose changes on existing Note (single or separate calls for multi-card)
+  if (scenario.mode === "propose-existing") {
+    const read = await callTool("read_mind", { mindId: targetMindId, named: true });
+    let version = read?.version;
+    const handles = scenario.docIds?.length ? await collectHandles(scenario.docIds, 5) : [];
+    const changes = (scenario.changes ?? []).map((c, idx) => ({
+      ...c,
+      ...(typeof c.text === "string"
+        ? {
+            text: c.text.replaceAll(
+              "{{H}}",
+              handles[idx % Math.max(1, handles.length)]?.handle ?? "",
+            ),
+          }
+        : {}),
+    }));
+    let res;
+    if (scenario.separateCalls) {
+      for (const each of changes) {
+        res = await callTool("propose_changes", {
+          mindId: targetMindId,
+          version,
+          changes: [each],
+        });
+        if (res?.version) version = res.version;
+      }
+    } else {
+      res = await callTool("propose_changes", {
+        mindId: targetMindId,
+        version,
+        changes,
+      });
+    }
+    await agent.close();
+    finish(
+      scenario.reply ||
+        (scenario.lang === "zh"
+          ? `已提出 ${changes.length} 处修订（状态：${res?.status ?? "ok"}）。`
+          : `Proposed ${changes.length} change(s) (${res?.status ?? "ok"}).`),
+    );
+    return;
+  }
+
+  // N7: Queued messages (holds turn 1 until gate 1, then runs queued turns cleanly)
+  if (scenario.mode === "queue-turns") {
+    const asked = askedWordsOf(prompt);
+    sayText(
+      scenario.lang === "zh"
+        ? `正在处理第 ${turnCounter} 条请求…`
+        : `Working on request ${turnCounter}…`,
+    );
+    if (turnCounter === 1) {
+      markStage(key, "turn1-working");
+      await waitGate(key, 1);
+    }
+    const read = await callTool("read_mind", { mindId: targetMindId, named: true });
+    const added =
+      scenario.lang === "zh"
+        ? `队列回合 ${turnCounter} 写入：${asked}`
+        : `Queued turn ${turnCounter} wrote: ${asked}`;
+    await callTool("propose_changes", {
+      mindId: targetMindId,
+      version: read.version,
+      changes: [{ paragraph: "¶end+", text: added }],
+    });
+    await agent.close();
+    finish(
+      scenario.lang === "zh"
+        ? `已完成第 ${turnCounter} 条：${asked}`
+        : `Finished turn ${turnCounter}: ${asked}`,
+    );
+    return;
+  }
+
+  // N8: Steer mid-run (takes injected message between tool calls and writes steered text)
+  if (scenario.mode === "steer-mid-run") {
+    let activeAsked = askedWordsOf(prompt);
+    sayText(scenario.lang === "zh" ? "先读取笔记与文档…" : "Reading Note and Documents first…");
+    const read = await callTool("read_mind", { mindId: targetMindId, named: true });
+    markStage(key, "before-steer");
+    await waitGate(key, 1);
+    for (const steered of pending.splice(0)) {
+      takeMessage(steered);
+      activeAsked = askedWordsOf(String(steered.message?.content ?? ""));
+    }
+    const steeredLine =
+      scenario.lang === "zh"
+        ? `已按中途调整写入：${activeAsked}`
+        : `Steered write applied: ${activeAsked}`;
+    await callTool("propose_changes", {
+      mindId: targetMindId,
+      version: read.version,
+      changes: [{ paragraph: "¶end+", text: steeredLine }],
+    });
+    await agent.close();
+    finish(
+      scenario.lang === "zh"
+        ? `已按新方向更新笔记：${activeAsked}`
+        : `Updated Note with steered direction: ${activeAsked}`,
+    );
+    return;
+  }
+
+  // N10: Concurrent run in one of 3 Notes
+  if (scenario.mode === "concurrent-note") {
+    const handles = scenario.docIds?.length ? await collectHandles(scenario.docIds, 2) : [];
+    markStage(key, "running");
+    if (scenario.gated) await waitGate(key, 1);
+    const read = await callTool("read_mind", { mindId: targetMindId, named: true });
+    const marker = scenario.marker || `NOTE-${key}`;
+    const text =
+      scenario.lang === "zh"
+        ? `并发写入标记 ${marker}：该段落仅属于当前笔记，引用核验正常 ${handles[0]?.handle ?? ""}。`
+        : `Concurrent write marker ${marker}: This paragraph belongs exclusively to this Note with verified citation ${handles[0]?.handle ?? ""}.`;
+    await streamAndPropose({
+      mindId: targetMindId,
+      version: read.version,
+      changes: [{ paragraph: "¶end+", text }],
+      chunkSize: 60,
+      sleepMs: 8,
+    });
+    await agent.close();
+    finish(`Concurrent ${marker} done.`);
+    return;
+  }
+
+  // N12: Summarize 10 long Transcripts
+  if (scenario.mode === "ten-transcripts-summary") {
+    const docIds = scenario.docIds ?? [];
+    const lines = [
+      scenario.lang === "zh"
+        ? "## 十份访谈转写稿综合摘要"
+        : "## Summary Across Ten Interview Transcripts",
+      "",
+    ];
+    for (let i = 0; i < docIds.length; i += 1) {
+      const read = await callTool("read_passages", { documentId: docIds[i], cited: true });
+      const passages = Array.isArray(read?.passages) ? read.passages : [];
+      let handle = "";
+      for (const p of passages) {
+        const hit = String(p.text ?? "").match(/\[:\d+\.\d+[a-z]{2}\]/);
+        if (hit) {
+          handle = hit[0];
+          break;
+        }
+      }
+      lines.push(
+        scenario.lang === "zh"
+          ? `- 访谈 ${i + 1} 要点：泊位 ${i + 1} 早高峰延误及通道扩容建议已核实 ${handle}。`
+          : `- Interview ${i + 1} takeaway: Berth ${i + 1} morning delay and lane expansion recommendation verified ${handle}.`,
+      );
+    }
+    const read = await callTool("read_mind", { mindId: targetMindId, named: true });
+    await streamAndPropose({
+      mindId: targetMindId,
+      version: read.version,
+      changes: [{ paragraph: "¶0+", text: lines.join("\n") }],
+      chunkSize: 160,
+      sleepMs: 4,
+    });
+    await agent.close();
+    finish(
+      scenario.lang === "zh"
+        ? "已综合全部十份转写稿并写入摘要。"
+        : "Summarized all ten transcripts into the Note.",
+    );
+    return;
+  }
+
+  // Default plain reply
+  const asked = askedWordsOf(prompt);
+  await agent.close();
+  finish(scenario.reply || `Done: ${asked}`);
+}

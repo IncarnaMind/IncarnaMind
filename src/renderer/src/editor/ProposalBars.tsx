@@ -517,6 +517,31 @@ function WaitingChangesFootBar({
     setSelectedCardIds(editor, target.ids);
   };
 
+  const resolveCurrent = (event: ReactMouseEvent, outcome: "accept" | "reject") => {
+    if (repeated(event.nativeEvent)) return;
+    const target = state.cards[activeIndex];
+    if (!target) return;
+    const nextCard = state.cards[activeIndex + 1] ?? state.cards[activeIndex - 1] ?? null;
+    resolveProposalsIn(editor, mindId, target.ids, outcome);
+    if (!editor.isDestroyed) {
+      if (nextCard) {
+        const remaining = groupChangeCards(
+          editor.state.doc,
+          pendingIn(editor.state).filter((each) => !each.theirs),
+        );
+        const next = remaining.find((each) => each.id === nextCard.id) ?? remaining[0] ?? null;
+        if (next) {
+          lastActiveId.current = next.id;
+          clearHovered(editor);
+          focusProposal(editor, next);
+          setSelectedCardIds(editor, next.ids);
+          return;
+        }
+      }
+      editor.commands.focus();
+    }
+  };
+
   const resolveAll = (event: ReactMouseEvent, outcome: "accept" | "reject") => {
     if (repeated(event.nativeEvent)) return;
     resolveProposalsIn(
@@ -536,8 +561,9 @@ function WaitingChangesFootBar({
     if (target) focusProposal(editor, target);
   };
 
+  const narrow = !beside;
   const fromLabel =
-    state.agents.length > 0
+    !narrow && state.agents.length > 0
       ? t("proposal.foot.from", { names: namesList(state.agents, language) })
       : null;
 
@@ -548,6 +574,7 @@ function WaitingChangesFootBar({
       role="region"
       aria-label={t("proposal.foot.label")}
       data-testid="changes-foot-bar"
+      data-narrow={narrow || undefined}
       className="changes-foot-bar"
       onKeyDown={onKeyDown}
       style={{ visibility: "hidden" }}
@@ -565,7 +592,10 @@ function WaitingChangesFootBar({
           <ChevronLeftLineIcon className="change-bar-icon" />
         </button>
         <span data-testid="changes-foot-position" className="changes-foot-position">
-          {t("proposal.foot.position", { index: activeIndex + 1, count })}
+          {t(narrow ? "proposal.foot.positionCompact" : "proposal.foot.position", {
+            index: activeIndex + 1,
+            count,
+          })}
         </span>
         <button
           type="button"
@@ -579,6 +609,31 @@ function WaitingChangesFootBar({
           <ChevronRightLineIcon className="change-bar-icon" />
         </button>
       </div>
+      {narrow && (
+        <>
+          <div className="change-bar-actions">
+            <button
+              type="button"
+              data-testid="changes-foot-reject"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={(event) => resolveCurrent(event, "reject")}
+              className="change-bar-btn change-bar-btn--quiet"
+            >
+              {t("proposal.reject")}
+            </button>
+            <button
+              type="button"
+              data-testid="changes-foot-accept"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={(event) => resolveCurrent(event, "accept")}
+              className="change-bar-btn change-bar-btn--primary"
+            >
+              {t("proposal.accept")}
+            </button>
+          </div>
+          <span aria-hidden="true" className="changes-foot-sep" />
+        </>
+      )}
       {fromLabel && (
         <span data-testid="changes-foot-from" className="changes-foot-from" title={fromLabel}>
           {fromLabel}
@@ -609,7 +664,7 @@ function WaitingChangesFootBar({
           title={state.stale ? t("proposal.acceptAll.outOfDate") : undefined}
           onMouseDown={(event) => event.preventDefault()}
           onClick={(event) => resolveAll(event, "accept")}
-          className="change-bar-btn change-bar-btn--primary"
+          className={`change-bar-btn ${narrow ? "change-bar-btn--quiet" : "change-bar-btn--primary"}`}
         >
           {t("proposal.acceptAll")}
         </button>

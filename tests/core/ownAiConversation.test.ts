@@ -2065,8 +2065,9 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
 
     const away = await written({ ...run.adapter, installed: async () => false });
     expect(await away.core.ownAiRunsHere()).toEqual([]);
-    expect(await away.core.askInNote({ mindId: away.mindId, words: "shorter" })).toEqual({
-      kind: "link",
+    expect(await away.core.askInNote({ mindId: away.mindId, words: "shorter" })).toMatchObject({
+      kind: "problem",
+      problem: "missing",
     });
   });
 

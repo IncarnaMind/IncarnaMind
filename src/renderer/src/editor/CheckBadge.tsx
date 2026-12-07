@@ -189,7 +189,7 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
     t,
     language,
   );
-  const view: CheckButtonView | null =
+  const view: CheckButtonView =
     baseView ??
     (waitingChanges > 0
       ? {
@@ -203,7 +203,17 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
           fresh: false,
           widest: t("checkButton.checking.uncounted"),
         }
-      : null);
+      : {
+          kind: "check",
+          words: t("mindCheck.command"),
+          count: null,
+          short: null,
+          title: t("mindCheck.command"),
+          tone: "neutral",
+          mark: "check",
+          fresh: false,
+          widest: t("checkButton.checking.uncounted"),
+        });
   // Once the Note's check is done its card offers to check again, quietly: the new and edited
   // sentences when there are any. A question, a problem's line or the User's own AI's line holds
   // the next step instead.

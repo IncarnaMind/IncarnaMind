@@ -344,11 +344,11 @@ describe("own-AI note conversation state lives in the core", () => {
     expect(await third.noteUnseenTurns()).toEqual([]);
   });
 
-  it("emits a terminal state and records Not sent when preflight returns link because the program is unavailable", async () => {
+  it("emits a terminal state and records Not sent when preflight returns link because the program is unsupported", async () => {
     let available = true;
     const run = makeRunner(
       async () => ({ kind: "finished", reply: "Unused" }),
-      async () => (available ? { kind: "ready" } : { kind: "missing" }),
+      async () => (available ? { kind: "ready" } : { kind: "unsupported" }),
     );
     const { core, claude, noteA, events, reopen } = await setup(run.adapter);
 
@@ -374,6 +374,34 @@ describe("own-AI note conversation state lives in the core", () => {
     const restarted = reopen();
     expect(await restarted.noteConversation(convId)).toMatchObject([
       { request: "Check the harbour draft", outcome: "unsent", problem: null },
+    ]);
+  });
+
+  // protects=first request after restart with a missing external AI program returns a missing problem instead of link fallback so typed words are kept (#4226); fails_when=askInNote returns kind link and drops words on cold missing binary
+  it("reports missing problem on first request after restart instead of link fallback", async () => {
+    const run = makeRunner(
+      async () => ({ kind: "finished", reply: "Unused" }),
+      async () => ({ kind: "missing" }),
+    );
+    const { core, claude, noteA, events } = await setup({
+      ...run.adapter,
+      installed: async () => false,
+    });
+
+    const start = await core.askInNote({
+      mindId: noteA.id,
+      pairingId: claude.id,
+      conversationId: null,
+      words: "Keep these typed words when missing",
+    });
+    expect(start).toMatchObject({
+      kind: "problem",
+      problem: "missing",
+      pairing: { id: claude.id },
+    });
+    expect(events.map((e) => [e.state, e.problem])).toEqual([
+      ["working", null],
+      ["failed", "missing"],
     ]);
   });
 

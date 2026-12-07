@@ -2435,7 +2435,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let status: OwnAiStatus = { kind: "ready" };
     let reachable = true;
     let reachChecked = false;
-    let wasWarm = false;
     const ensureSocket = async (): Promise<boolean> => {
       if (reachChecked) return reachable;
       reachChecked = true;
@@ -2530,19 +2529,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           (verifiedInstalled === null && !(await runner.installed(client)))
         ) {
           if (stopped.signal.aborted) return stopPreflight();
-          if (everWarm.has(client) || options.isTickedOnly?.(pairing)) {
-            const hadQueued = failPreflight("missing");
-            return {
-              kind: "problem",
-              pairing,
-              problem: "missing",
-              conversationId: conversation.id,
-              turnId,
-              ...(hadQueued && { hadQueued: true }),
-            };
-          }
-          failPreflight(null);
-          return { kind: "link" };
+          const hadQueued = failPreflight("missing");
+          return {
+            kind: "problem",
+            pairing,
+            problem: "missing",
+            conversationId: conversation.id,
+            turnId,
+            ...(hadQueued && { hadQueued: true }),
+          };
         }
         if (stopped.signal.aborted) return stopPreflight();
         explicitModel = resolveExplicitModel(client, model);
@@ -2559,7 +2554,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           everWarm.add(client);
         }
       } else {
-        wasWarm = true;
         if (runner.preflightFresh && !verifiedFresh) {
           const fresh = await runner.preflightFresh(client);
           if (stopped.signal.aborted) return stopPreflight();
@@ -2617,19 +2611,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (stopped.signal.aborted) return stopPreflight();
       }
       if (status.kind === "missing") {
-        if (everWarm.has(client) || wasWarm || options.isTickedOnly?.(pairing)) {
-          const hadQueued = failPreflight("missing");
-          return {
-            kind: "problem",
-            pairing,
-            problem: "missing",
-            conversationId: conversation.id,
-            turnId,
-            ...(hadQueued && { hadQueued: true }),
-          };
-        }
-        failPreflight(null);
-        return { kind: "link" };
+        const hadQueued = failPreflight("missing");
+        return {
+          kind: "problem",
+          pairing,
+          problem: "missing",
+          conversationId: conversation.id,
+          turnId,
+          ...(hadQueued && { hadQueued: true }),
+        };
       }
       if (
         options.lifetime.aborted ||

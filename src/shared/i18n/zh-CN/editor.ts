@@ -77,6 +77,7 @@ export const messages = {
   // Onboarding: the example note and the "Get started" checklist.
   "editor.hint.empty": "开始写作，或{ask}",
   "editor.hint.empty.ask": "按 {shortcut} 提问…",
+  "editor.hint.empty.plain": "开始写作…",
   "editor.hint.first": "笔记：在这里写作、向文档提问，每条引文都会核对。{ask}",
   "editor.hint.first.ask": "按 {shortcut} 提问。",
   "editor.link.edit": "编辑",

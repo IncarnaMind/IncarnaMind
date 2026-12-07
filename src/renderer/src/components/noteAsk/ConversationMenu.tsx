@@ -86,11 +86,7 @@ export function ConversationMenu({
       : conversationId === null
         ? t("noteColumn.new")
         : t("noteColumn.title");
-  const whyNotNew = working
-    ? t("noteColumn.newBusy")
-    : conversationId === null || !pairingId
-      ? t("noteColumn.newEmpty")
-      : null;
+  const whyNotNew = conversationId === null || !pairingId ? t("noteColumn.newEmpty") : null;
   const back = () => requestAnimationFrame(() => focusNoteAsk(mindId));
   const item = (testId: string, icon: Icon, label: string, run: () => void, disabled = false) => (
     <button
@@ -136,7 +132,7 @@ export function ConversationMenu({
               () => {
                 if (pairingId) startNewConversation(pairingId);
               },
-              working || !pairingId,
+              !pairingId,
             )}
             <div className={menuRuleClass} />
             {place === "column" &&
@@ -196,7 +192,6 @@ export function ConversationMenu({
           mindId={mindId}
           pairingId={pairingId}
           activeId={conversationId}
-          working={working}
           place={place}
           openedBy={historyOpen}
           onClose={() => setHistoryOpen(false)}

@@ -4,12 +4,12 @@
  * start.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
-import { endLeftRuns, type ProcessRow, stillOurs } from "../../src/main/agentCommand";
+import { describe, expect, it, vi } from "vitest";
+import { endLeftRuns, type ProcessRow, stillOurs, wholeTree } from "../../src/main/agentCommand";
 
 const row = (pid: number, ppid: number, pgid: number, started: string): ProcessRow => ({
   pid,
@@ -100,4 +100,40 @@ describe("what a run left running when IncarnaMind crashed", () => {
     await expect(endLeftRuns(folder)).resolves.toBeUndefined();
     expect(existsSync(folder)).toBe(false);
   });
+
+  // protects=quitting mid-run never leaves a truncated process record on disk, and an empty leftover file does not warn or block ending valid runs (#4226); fails_when=wholeTree leaves an empty JSON file on abrupt exit or endLeftRuns warns on empty leftovers
+  it.skipIf(process.platform === "win32")(
+    "writes process records atomically on shutdown and cleans empty leftovers without error",
+    async () => {
+      const folder = await mkdtemp(join(tmpdir(), "own-ai-running-atomic-"));
+      const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+        detached: true,
+        stdio: "ignore",
+      });
+      const pid = child.pid ?? 0;
+      const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const tree = wholeTree(child, closed, folder);
+        // Simulate abrupt quit immediately on end() with zero async ticks awaited after end().
+        tree.end();
+        const file = join(folder, `${pid}.json`);
+        expect(existsSync(file)).toBe(true);
+        const parsed = JSON.parse(readFileSync(file, "utf8")) as { pid: number }[];
+        expect(Array.isArray(parsed)).toBe(true);
+        expect(parsed.some((entry) => entry.pid === pid)).toBe(true);
+
+        // A stray empty leftover file and a stray .tmp file are removed cleanly without warning.
+        await writeFile(join(folder, "empty.json"), "");
+        await writeFile(join(folder, "partial.json.tmp"), "[");
+        await endLeftRuns(folder);
+        expect(warn).not.toHaveBeenCalled();
+        expect(await readdir(folder)).toEqual([]);
+      } finally {
+        warn.mockRestore();
+        if (alive(pid)) process.kill(pid, "SIGKILL");
+        await rm(folder, { recursive: true, force: true });
+      }
+    },
+  );
 });

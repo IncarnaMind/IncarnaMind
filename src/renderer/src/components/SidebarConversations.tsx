@@ -10,6 +10,7 @@ import {
   setSelectedPairingForMind,
   useNoteConversations,
 } from "../noteConversations";
+import { isGoing, useNoteAsks } from "../ownAiInNote";
 import { useRequests } from "../requests";
 import { useAppStore } from "../store";
 import { isTreeDeleteKey, TREE_ROW } from "../treeKeys";
@@ -46,6 +47,9 @@ function ConversationRow({
   const t = useT();
   const rename = useRename<HTMLButtonElement>(`sidebar-conversation:${conversation.id}`);
   const menu = usePopoverMenu({ focus: "first" });
+  const liveAsk = useNoteAsks((state) => state.byConversation[conversation.id]);
+  const liveState =
+    liveAsk && isGoing(liveAsk) ? (liveAsk.questions.length > 0 ? "waiting" : "working") : null;
   const askDelete = () => useRequests.getState().ask({ deleteNoteConversation: conversation });
   return (
     <div
@@ -78,6 +82,14 @@ function ConversationRow({
           }}
           className={`${rowButtonClass} ${clearsActions.menu}`}
         >
+          {liveState && (
+            <span
+              data-testid="conversation-live-dot"
+              data-state={liveState}
+              aria-hidden="true"
+              className="conversation-live-dot"
+            />
+          )}
           <span className="min-w-0 flex-1 truncate">{name}</span>
         </button>
       )}
