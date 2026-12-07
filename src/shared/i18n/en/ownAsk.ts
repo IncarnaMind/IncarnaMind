@@ -122,6 +122,7 @@ export const messages = {
   "ownAsk.lines": "{count} lines",
   "ownAsk.mode.accept-edits":
     "{agent} is set to edit files without asking, though commands still ask you.",
+  "ownAsk.mode.asks-next-request": "Asks first starts from the next request.",
   "ownAsk.mode.auto": "{agent} is set to decide for itself, so here it acts without asking you.",
   "ownAsk.mode.auto-edit":
     "{agent} is set to edit files automatically, so here it acts without asking you.",

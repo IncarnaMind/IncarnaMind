@@ -2,7 +2,8 @@
  * Parses ACP v1 `session/new`, `session/resume`, `session/load`, `session/set_config_option`, and
  * `session/update` mode/model configuration payloads (#4049).
  */
-import type { OwnAiModel } from "../core/adapters";
+import type { OwnAiFailure, OwnAiModel } from "../core/adapters";
+import type { AgentLaunch } from "../core/api";
 import { object } from "./agentCommand";
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
@@ -163,4 +164,30 @@ export function explicitModeOf(
     return permOption ? text(permOption.currentValue) : "";
   }
   return interactionMode;
+}
+
+/** Default ACP JSON-RPC error classification into IncarnaMind's failure categories. */
+export function defaultAcpFailure(error: unknown): OwnAiFailure {
+  const message = text(object(error).message);
+  if (/unauthorized|authentication|not signed in|invalid.*key/i.test(message)) {
+    return "signed-out";
+  }
+  if (/rate.?limit|quota|usage.?limit|too many requests|429/i.test(message)) return "plan-limit";
+  if (/billing|insufficient.*credit|payment/i.test(message)) return "billing";
+  return "service";
+}
+
+/** Whether an ACP JSON-RPC error means the session no longer exists (protocol code `-32002` only). */
+export function missingAcpSession(error: unknown): boolean {
+  return object(error).code === -32002;
+}
+
+/** Builds an ACP v1 stdio `mcpServers` entry for IncarnaMind's per-run grant server. */
+export function acpStdioMcpServer(name: string, server: AgentLaunch): Record<string, unknown> {
+  return {
+    name,
+    command: server.command,
+    args: [...server.args],
+    env: Object.entries(server.env).map(([envName, value]) => ({ name: envName, value })),
+  };
 }
