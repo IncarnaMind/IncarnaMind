@@ -174,9 +174,13 @@ async function noteWithChangedSource(
   await connectLocalChatModel(window);
   await setLanguage(window, language);
   await linkFolderFromSidebar(app, window, files.library);
-  const allTab = window.getByTestId("library-tab");
-  if ((await allTab.count()) > 0) await allTab.getByTestId("tab-close").click();
   await expectReadyDocuments(window, 1);
+  const allTab = window.getByTestId("library-tab");
+  if ((await allTab.count()) > 0) {
+    await allTab.hover();
+    await allTab.getByTestId("tab-close").click();
+    await expect(allTab).toHaveCount(0);
+  }
   await newMind(window);
   const editor = window.getByTestId("mind-editor");
   await pointAndClick(window, editor);

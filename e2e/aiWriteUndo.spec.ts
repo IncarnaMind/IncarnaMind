@@ -160,7 +160,10 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
         await openKestrelNote(window, mindId);
 
         // Type just before sending (no delay) so Yjs captureTimeout would merge if unguarded.
-        await pointAndClick(window, frontMind(window).locator("p").last());
+        await pointAndClick(
+          window,
+          frontMind(window).getByTestId("mind-editor").locator("p").last(),
+        );
         await window.keyboard.press("End");
         await window.keyboard.press("Enter");
         await window.keyboard.type(copy.before);
@@ -254,7 +257,10 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
         });
 
         // Type just after the AI write landed: never joins the AI step.
-        await pointAndClick(window, frontMind(window).locator("p").last());
+        await pointAndClick(
+          window,
+          frontMind(window).getByTestId("mind-editor").locator("p").last(),
+        );
         await window.keyboard.press("End");
         await window.keyboard.press("Enter");
         await window.keyboard.type(copy.after);
@@ -310,7 +316,7 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
       const noteB = await writeNote(window, "Other tab", [{ text: "Beta seed." }], { folderId });
 
       await openKestrelNote(window, noteA);
-      await pointAndClick(window, frontMind(window).locator("p").last());
+      await pointAndClick(window, frontMind(window).getByTestId("mind-editor").locator("p").last());
       await window.keyboard.press("End");
       await window.keyboard.press("Enter");
       await window.keyboard.type("User typed before switching.");
@@ -341,7 +347,7 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
       await expect.poll(() => acceptCheckpointsOf(window, noteA)).toBe(1);
 
       // Do an unrelated edit & undo in Note B while Note A is hidden.
-      await pointAndClick(window, frontMind(window).locator("p").last());
+      await pointAndClick(window, frontMind(window).getByTestId("mind-editor").locator("p").last());
       await window.keyboard.press("End");
       await window.keyboard.type(" Temporary beta edit.");
       await expect(frontMind(window)).toContainText("Temporary beta edit.");
@@ -351,7 +357,10 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
       // Return to Note A: AI write is there; Cmd+Z undoes AI first, then User's older typing.
       await openKestrelNote(window, noteA);
       await expect(frontMind(window)).toContainText("Ferry interviews");
-      await pointAndClick(window, frontMind(window).locator("p").first());
+      await pointAndClick(
+        window,
+        frontMind(window).getByTestId("mind-editor").locator("p").first(),
+      );
 
       await undoKey(window);
       await expect(frontMind(window)).not.toContainText("Ferry interviews");
@@ -397,7 +406,7 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
       const ownMindId = await frontMind(window).getAttribute("data-mind-id");
       if (!ownMindId) throw new Error("Missing own mind id.");
 
-      await pointAndClick(window, frontMind(window).locator("p").last());
+      await pointAndClick(window, frontMind(window).getByTestId("mind-editor").locator("p").last());
       await window.keyboard.press("End");
       await window.keyboard.press("Enter");
       await window.keyboard.type("User typed in AI note.");
@@ -432,7 +441,10 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
       const agent = new Client({ name: "test-agent", version: "1.0.0" });
       await agent.connect(new StdioClientTransport({ ...launch, stderr: "pipe" }));
       try {
-        await pointAndClick(window, frontMind(window).locator("p").last());
+        await pointAndClick(
+          window,
+          frontMind(window).getByTestId("mind-editor").locator("p").last(),
+        );
         await window.keyboard.press("End");
         await window.keyboard.press("Enter");
         await window.keyboard.type("User typed before MCP edit.");
@@ -455,7 +467,10 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
         });
         await expect(frontMind(window)).toContainText("Outside MCP appended line.");
 
-        await pointAndClick(window, frontMind(window).locator("p").first());
+        await pointAndClick(
+          window,
+          frontMind(window).getByTestId("mind-editor").locator("p").first(),
+        );
         // 1st Cmd+Z undoes outside MCP edit FIRST, 2nd undoes User's older typing.
         await undoKey(window);
         await expect(frontMind(window)).not.toContainText("Outside MCP appended line.");
@@ -879,7 +894,7 @@ test("Check reply fixes (Fix the sentence, Accept change, Change to) save Histor
       ],
     );
     // Type just before Accept change (no delay)
-    await pointAndClick(window, frontMind(window).locator("p").first());
+    await pointAndClick(window, frontMind(window).getByTestId("mind-editor").locator("p").first());
     await window.keyboard.press("End");
     await window.keyboard.type(" Before.");
     await pointAndClick(window, window.getByTestId("claim-mark").first());
@@ -890,7 +905,7 @@ test("Check reply fixes (Fix the sentence, Accept change, Change to) save Histor
     await expect(frontMind(window)).toContainText("$57,000");
     await expect.poll(() => acceptCheckpointsOf(window, acceptMindId)).toBe(1);
     // Type just after Accept change (no delay)
-    await pointAndClick(window, frontMind(window).locator("p").first());
+    await pointAndClick(window, frontMind(window).getByTestId("mind-editor").locator("p").first());
     await window.keyboard.press("End");
     await window.keyboard.type(" After.");
 
