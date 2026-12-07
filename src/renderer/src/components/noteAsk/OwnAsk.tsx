@@ -42,6 +42,7 @@ export { ASKS_NOTHING };
 type Translate = ReturnType<typeof useT>;
 
 function titleText(t: Translate, action: NoteAction): string {
+  if (action.question) return t("ownAsk.title.question");
   if (action.kind === "web") return t("ownAsk.title.web", { host: visible(action.host ?? "") });
   if (action.kind === "tool") {
     return t("ownAsk.title.tool", { tool: action.value, server: action.server ?? "" });
@@ -52,6 +53,7 @@ function titleText(t: Translate, action: NoteAction): string {
 
 /** The card's first line (#3942): who asks, and the kind of thing it wants to do. */
 function firstLine(t: Translate, action: NoteAction, agent: string): string {
+  if (action.question) return t("ownAsk.wants.question", { agent });
   if (action.kind === "skill")
     return t("ownAsk.wants.skill", { agent, skill: visible(action.value) });
   return t(`ownAsk.wants.${action.kind === "other" ? "tool" : action.kind}` as MessageKey, {

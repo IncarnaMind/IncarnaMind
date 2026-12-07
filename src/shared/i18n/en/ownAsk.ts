@@ -157,6 +157,7 @@ export const messages = {
   "ownAsk.steers.geminiShared": "Antigravity and Gemini CLI",
   "ownAsk.title.change": "Change a file",
   "ownAsk.title.command": "Run a command",
+  "ownAsk.title.question": "Answer a question",
   "ownAsk.title.read": "Read files",
   "ownAsk.title.search": "Search the web",
   "ownAsk.title.skill": "Use the skill “{skill}”",
@@ -168,6 +169,7 @@ export const messages = {
   // What the User's own AI asks before it uses a tool of its own in a Note's conversation, and its
   // steps with them (#3653).
   "ownAsk.wants.command": "{agent} wants to run a command",
+  "ownAsk.wants.question": "{agent} is asking you",
   "ownAsk.wants.read": "{agent} wants to read files",
   "ownAsk.wants.search": "{agent} wants to search the web",
   "ownAsk.wants.skill": "{agent} wants to use the skill “{skill}”",

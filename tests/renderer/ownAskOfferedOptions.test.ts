@@ -167,4 +167,29 @@ describe("OwnAsk offered ACP options (#4049)", () => {
     expect(warnings[0]?.textContent).toBe("Allows future commands without asking.");
     expect(warnings[0]?.getAttribute("data-for")).toBe("allow_always");
   });
+
+  it("renders a plain heading in EN and zh-CN for a program question ask with no title or name", async () => {
+    const question: NoteQuestion = {
+      id: "q-bare",
+      action: { kind: "other", value: "", question: true },
+      answers: ["option:yes", "option:no"],
+      options: [
+        { id: "yes", label: "Proceed", kind: "allow_once" },
+        { id: "no", label: "Cancel", kind: "reject_once" },
+      ],
+      suggested: [],
+      forRequest: [],
+    };
+    const el = await renderCard(question, "Antigravity");
+    expect(el.textContent).toContain("Antigravity is asking you");
+    expect(el.textContent).not.toContain("Uses");
+    const buttons = [...el.querySelectorAll('[data-testid="own-ask-answers"] button')];
+    expect(buttons.map((b) => b.textContent)).toEqual(["Proceed", "Cancel"]);
+
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    await act(async () => {
+      useAppStore.setState({ settings: { language: "zh-CN" } } as never);
+    });
+    expect(el.textContent).toContain("Antigravity 向你提问");
+  });
 });

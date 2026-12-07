@@ -19,7 +19,9 @@ import {
   BUILTIN_TOOL_NAMES,
   EDIT_TOOL_NAMES,
   geminiCliMcpMetaOf,
+  isQuestionAcpCall,
   mcpToolFromName,
+  QUESTION_TOOL_NAMES,
   READ_TOOL_NAMES,
   SEARCH_TOOL_NAMES,
   SHELL_TOOL_NAMES,
@@ -240,7 +242,8 @@ export function actionOfAcpTool(
   {
     forCard = false,
     executeTitleIsCommand = false,
-  }: { forCard?: boolean; executeTitleIsCommand?: boolean } = {},
+    isQuestion = false,
+  }: { forCard?: boolean; executeTitleIsCommand?: boolean; isQuestion?: boolean } = {},
 ): NoteAction | null {
   const name = toolNameOf(toolCall);
   const title = text(toolCall.title);
@@ -403,9 +406,12 @@ export function actionOfAcpTool(
   }
 
   if (forCard) {
-    if (BUILTIN_TOOL_NAMES.has(name)) return null;
-    const label = name || title;
-    if (label === "") return null;
+    const question = isQuestion || isQuestionAcpCall(toolCall);
+    if (BUILTIN_TOOL_NAMES.has(name) && !question) return null;
+    const label = question
+      ? title || (QUESTION_TOOL_NAMES.has(name.toLowerCase()) ? "" : name)
+      : name || title;
+    if (label === "" && !question) return null;
     const extraText = textContentOf(toolCall);
     const content =
       Object.keys(input).length > 0
@@ -416,6 +422,7 @@ export function actionOfAcpTool(
     return {
       kind: "other",
       value: label,
+      ...(question && { question: true as const }),
       ...(content !== undefined && { content }),
     };
   }
@@ -461,6 +468,7 @@ export function questionOfAcp(
   if (!offered) return null;
   const action = actionOfAcpTool(mergedToolCall, places, steering, server, {
     forCard: true,
+    isQuestion: isQuestionAcpCall(mergedToolCall, text(params.kind)),
     ...(options?.executeTitleIsCommand && { executeTitleIsCommand: true }),
   });
   if (!action) return null;

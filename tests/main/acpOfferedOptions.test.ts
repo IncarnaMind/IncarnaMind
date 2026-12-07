@@ -415,4 +415,64 @@ describe("ACP offered permission answers (#4049)", () => {
       "reject_always",
     ]);
   });
+
+  it("shows a card with offered options for question asks named ask_user/ask_user_question and question asks with no title or name", () => {
+    const opts = [
+      { optionId: "yes", name: "Proceed", kind: "allow_once" },
+      { optionId: "no", name: "Cancel", kind: "reject_once" },
+    ];
+
+    // 1. toolCall.name === "ask_user" (and _meta.toolName === "ask_user_question").
+    const byName = questionOfAcp(
+      { options: opts },
+      {
+        toolCallId: "q-ask-user",
+        name: "ask_user",
+        title: "Deploy to staging?",
+        rawInput: { prompt: "Deploy to staging?" },
+      },
+      PLACES,
+      STEERING,
+      SERVER,
+    );
+    expect(byName).not.toBeNull();
+    expect(byName?.action).toMatchObject({
+      kind: "other",
+      value: "Deploy to staging?",
+      question: true,
+    });
+    expect(byName?.options?.map((o) => o.id)).toEqual(["yes", "no"]);
+
+    const byMeta = questionOfAcp(
+      { options: opts },
+      {
+        toolCallId: "q-ask-meta",
+        _meta: { toolName: "ask_user_question" },
+        rawInput: { question: "Keep existing files?" },
+      },
+      PLACES,
+      STEERING,
+      SERVER,
+    );
+    expect(byMeta).not.toBeNull();
+    expect(byMeta?.action).toMatchObject({ kind: "other", value: "", question: true });
+    expect(byMeta?.action.content).toContain("Keep existing files?");
+    expect(byMeta?.options?.map((o) => o.id)).toEqual(["yes", "no"]);
+
+    // 2. Question ask with no title and no name (interaction_ id, toolCall.kind: "question", or params.kind: "question").
+    for (const [params, toolCall] of [
+      [{ options: opts }, { toolCallId: "interaction_99" }],
+      [{ options: opts }, { toolCallId: "q-kind", kind: "question" }],
+      [{ kind: "question", options: opts }, { toolCallId: "q-param" }],
+    ] as const) {
+      const card = questionOfAcp(params, toolCall, PLACES, STEERING, SERVER);
+      expect(card).not.toBeNull();
+      expect(card?.action).toEqual({ kind: "other", value: "", question: true });
+      expect(card?.options?.map((o) => o.id)).toEqual(["yes", "no"]);
+
+      const ocCard = questionOfOpenCode(params, toolCall, PLACES, STEERING, SERVER);
+      expect(ocCard).not.toBeNull();
+      expect(ocCard?.action).toEqual({ kind: "other", value: "", question: true });
+    }
+  });
 });

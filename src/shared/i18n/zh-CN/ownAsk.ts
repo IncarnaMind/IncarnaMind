@@ -146,6 +146,7 @@ export const messages = {
   "ownAsk.steers.geminiShared": "Antigravity 和 Gemini CLI",
   "ownAsk.title.change": "修改文件",
   "ownAsk.title.command": "运行命令",
+  "ownAsk.title.question": "回答问题",
   "ownAsk.title.read": "读取文件",
   "ownAsk.title.search": "联网搜索",
   "ownAsk.title.skill": "使用技能“{skill}”",
@@ -156,6 +157,7 @@ export const messages = {
   "ownAsk.wants.change": "{agent} 想修改一个文件",
   // 你的 AI 在笔记对话里用自己的工具前的请求，以及它用这些工具的步骤（#3653）。
   "ownAsk.wants.command": "{agent} 想运行一条命令",
+  "ownAsk.wants.question": "{agent} 向你提问",
   "ownAsk.wants.read": "{agent} 想读取文件",
   "ownAsk.wants.search": "{agent} 想联网搜索",
   "ownAsk.wants.skill": "{agent} 想使用技能“{skill}”",

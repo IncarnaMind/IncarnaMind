@@ -14233,6 +14233,8 @@ export interface NoteAction {
   /** For a command: it keeps running in the background, or runs outside the AI's own sandbox. */
   background?: true;
   unsandboxed?: true;
+  /** For kind `"other"`: the program is asking the User a direct question rather than running a tool. */
+  question?: true;
   /** For a command: what the AI says it does, in its own words, as its own prompt shows them. */
   description?: string;
   /** For a command: why the AI says it asks, in its own words. */

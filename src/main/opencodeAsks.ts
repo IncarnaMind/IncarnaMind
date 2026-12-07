@@ -15,6 +15,7 @@ import {
   withCommandDiff,
 } from "./acpFileActions";
 import { answerOfferedOption, offeredOptionsOfAcp } from "./acpOfferedOptions";
+import { isQuestionAcpCall, QUESTION_TOOL_NAMES } from "./acpToolNames";
 import { object } from "./agentCommand";
 import { type agentSteering, type Places, placeOf } from "./ownPlaces";
 
@@ -464,7 +465,7 @@ export function actionOfOpenCodeTool(
   places: Places,
   steering: Steering,
   server: string,
-  { forCard = false }: { forCard?: boolean } = {},
+  { forCard = false, isQuestion = false }: { forCard?: boolean; isQuestion?: boolean } = {},
 ): NoteAction | null {
   const name = toolNameOf(toolCall);
   const title = text(toolCall.title);
@@ -625,13 +626,17 @@ export function actionOfOpenCodeTool(
   }
 
   if (forCard) {
-    if (BUILTIN_TOOL_NAMES.has(name)) return null;
-    const label = name || title;
-    if (label === "") return null;
+    const question = isQuestion || isQuestionAcpCall(toolCall);
+    if (BUILTIN_TOOL_NAMES.has(name) && !question) return null;
+    const label = question
+      ? title || (QUESTION_TOOL_NAMES.has(name.toLowerCase()) ? "" : name)
+      : name || title;
+    if (label === "" && !question) return null;
     const content = Object.keys(input).length > 0 ? JSON.stringify(input, null, 2) : undefined;
     return {
       kind: "other",
       value: label,
+      ...(question && { question: true as const }),
       ...(content !== undefined && { content }),
     };
   }
@@ -680,7 +685,10 @@ export function questionOfOpenCode(
 ): OpenCodeQuestion | null {
   const options = offeredOptionsOfAcp(params);
   if (!options) return null;
-  const action = actionOfOpenCodeTool(mergedToolCall, places, steering, server, { forCard: true });
+  const action = actionOfOpenCodeTool(mergedToolCall, places, steering, server, {
+    forCard: true,
+    isQuestion: isQuestionAcpCall(mergedToolCall, text(params.kind)),
+  });
   if (!action) return null;
   const step = text(mergedToolCall.toolCallId) || null;
   return {
