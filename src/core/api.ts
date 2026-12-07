@@ -14474,6 +14474,8 @@ export interface NoteModels {
   mode: string | null;
   /** Whether `mode` was chosen by the input rather than the User's own settings for the AI. */
   chosen: boolean;
+  /** Modes offered in the conversation's mode picker (defaults to `NOTE_MODES`). */
+  offeredModes?: readonly NoteMode[];
   /** Why the AI last refused a mode chosen by the input, by its own code; null for none. */
   refused: string | null;
 }

@@ -323,6 +323,12 @@ export type AcpInstructionsDelivery =
   | { kind: "delivered" }
   | { kind: "prompt"; format(instructions: string, prompt: string): string };
 
+export type AcpInspectedMode =
+  | string
+  | null
+  | undefined
+  | { readonly mode: string | null; readonly acts: boolean };
+
 export type AcpPreparedRun =
   | { kind: "failed"; reason: OwnAiFailure }
   | {
@@ -348,7 +354,7 @@ export type AcpPreparedRun =
         activeMode: string,
         reportedVersion: string,
         signal: AbortSignal,
-      ): Promise<string | null | undefined>;
+      ): Promise<AcpInspectedMode>;
       cleanup?(): Promise<void>;
     };
 
@@ -889,12 +895,16 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     let pendingModeCheck: Promise<void> = Promise.resolve();
     const permissionState = createAcpPermissionState(program.permissionModes, run.modes?.start);
     let modeSelector: AcpModeSelector = { modeConfigId: null, hasModesState: false };
-    const readLiveMode = (payload: Record<string, unknown>) =>
-      explicitModeOf(
+    const readLiveMode = (payload: Record<string, unknown>) => {
+      if (program.permissionModes?.selector) {
+        permissionState.observeInteractionMode(explicitModeOf(payload));
+      }
+      return explicitModeOf(
         payload,
         program.permissionModes?.selector,
         program.permissionModes?.planModes,
       );
+    };
     const modeController = createAcpModeController({
       getRpc: () => rpc,
       getSessionId: () => sessionId,
@@ -902,6 +912,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       config: program.permissionModes,
       state: permissionState,
       extractMode: readLiveMode,
+      waitInspection: (signal) => waitPendingModeChecks(signal),
       onModeChanged: (activeSession, nextMode, signal) => {
         const cached = warm?.loadedSessions.get(activeSession);
         if (cached) {
@@ -909,6 +920,10 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           cached.explicitMode = nextMode;
         }
         void queueModeCheck(nextMode, signal);
+      },
+      onModeConfirmed: (canonical) => {
+        lastReportedMode = canonical === "auto" ? canonical : null;
+        progress?.({ kind: "mode", mode: canonical });
       },
       onModeRefused: (refusedMode, reason) =>
         progress?.({ kind: "modeRefused", mode: refusedMode, reason }),
@@ -929,19 +944,26 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         })
         .then((result) => {
           if (seq !== modeSeq || signal.aborted) return;
-          permissionState.observeInspectedMode(result);
-          if (result === undefined) {
+          const displayMode = typeof result === "object" && result !== null ? result.mode : result;
+          const allowsActs =
+            typeof result === "object" && result !== null
+              ? result.acts
+              : typeof result === "string" &&
+                Boolean(program.permissionModes?.actsModes.has(result));
+          permissionState.observeInspectedMode(nextMode, allowsActs);
+          if (displayMode === undefined) {
             if (lastObservedMode === nextMode) lastObservedMode = "";
             return;
           }
-          if (result !== null) {
-            if (result !== lastReportedMode) {
-              lastReportedMode = result;
-              progress?.({ kind: "mode", mode: result });
+          if (run.modes && permissionState.isFullAccessConfirmed()) return;
+          if (displayMode !== null) {
+            if (displayMode !== lastReportedMode) {
+              lastReportedMode = displayMode;
+              progress?.({ kind: "mode", mode: displayMode });
             }
           } else if (lastReportedMode !== null) {
             lastReportedMode = null;
-            progress?.({ kind: "mode", mode: nextMode });
+            progress?.({ kind: "mode", mode: run.modes ? "default" : nextMode });
           }
         });
       pendingModeCheck = check;
@@ -955,6 +977,29 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         if (pendingModeCheck === current) return;
       }
     };
+
+    const readyModes = async (signal: AbortSignal): Promise<void> => {
+      await waitPendingModeChecks(signal);
+      if (signal.aborted) return;
+      if (run.modes?.start !== undefined) {
+        await modeController.apply(run.modes.start, 1, signal);
+      } else if (
+        run.modes &&
+        lastReportedMode === null &&
+        (modeSelector.modeConfigId !== null ||
+          modeSelector.hasModesState ||
+          program.permissionModes?.inspectsActsMode)
+      ) {
+        const live = permissionState.liveMode();
+        const isPlan =
+          live !== "" && (program.permissionModes?.planModes?.has(live) || live === "plan");
+        progress?.({ kind: "mode", mode: isPlan ? "plan" : "default" });
+      }
+      if (!signal.aborted) modeController.startHearing(run.modes, signal);
+    };
+
+    const rawPromptText = () =>
+      run.deliverPrompt ? run.deliverPrompt() : run.buildPrompt ? run.buildPrompt() : run.prompt;
 
     const finishSetupAndPrompt = (
       openedId: string,
@@ -971,11 +1016,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         if (modelName !== "") progress?.({ kind: "model", model: modelName });
         let promptText: string;
         try {
-          const rawPrompt = run.deliverPrompt
-            ? run.deliverPrompt()
-            : run.buildPrompt
-              ? run.buildPrompt()
-              : run.prompt;
+          const rawPrompt = rawPromptText();
           promptText =
             run.session === null && prepared.instructions.kind === "prompt"
               ? prepared.instructions.format(run.instructions, rawPrompt)
@@ -1039,11 +1080,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         }
         if (setupSignal.aborted) return;
         if (!hasModelSwitch || !run.model || !rpc) {
-          await waitPendingModeChecks(setupSignal);
-          if (run.modes?.start !== undefined) {
-            await modeController.apply(run.modes.start, 1, setupSignal);
-          }
-          modeController.startHearing(run.modes, setupSignal);
+          await readyModes(setupSignal);
           finishPrompt(currentModel);
           return;
         }
@@ -1076,11 +1113,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             }
             void queueModeCheck(switchedMode, setupSignal);
           }
-          void waitPendingModeChecks(setupSignal).then(async () => {
-            if (run.modes?.start !== undefined) {
-              await modeController.apply(run.modes.start, 1, setupSignal);
-            }
-            modeController.startHearing(run.modes, setupSignal);
+          void readyModes(setupSignal).then(() => {
             finishPrompt(nextModel);
           });
           return undefined;
@@ -1560,23 +1593,12 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         if (!needsSwitch) {
           void (async () => {
             if (!(await waitCachedToolsReady())) return;
-            await waitPendingModeChecks(setupSignal);
-            if (run.modes?.start !== undefined) {
-              await modeController.apply(run.modes.start, 1, setupSignal);
-            }
+            await readyModes(setupSignal);
             if (setupSignal.aborted) return;
-            modeController.startHearing(run.modes, setupSignal);
             if (alreadyLoaded.currentModel !== "") {
               progress?.({ kind: "model", model: alreadyLoaded.currentModel });
             }
-            sendPrompt(
-              run.deliverPrompt
-                ? run.deliverPrompt()
-                : run.buildPrompt
-                  ? run.buildPrompt()
-                  : run.prompt,
-              null,
-            );
+            sendPrompt(rawPromptText(), null);
           })();
           return;
         }
@@ -1611,21 +1633,10 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           }
           void (async () => {
             if (!(await waitCachedToolsReady())) return;
-            await waitPendingModeChecks(setupSignal);
-            if (run.modes?.start !== undefined) {
-              await modeController.apply(run.modes.start, 1, setupSignal);
-            }
+            await readyModes(setupSignal);
             if (setupSignal.aborted) return;
-            modeController.startHearing(run.modes, setupSignal);
             if (nextModel !== "") progress?.({ kind: "model", model: nextModel });
-            sendPrompt(
-              run.deliverPrompt
-                ? run.deliverPrompt()
-                : run.buildPrompt
-                  ? run.buildPrompt()
-                  : run.prompt,
-              null,
-            );
+            sendPrompt(rawPromptText(), null);
           })();
           return undefined;
         });
@@ -2072,17 +2083,10 @@ export async function runAcpSealedCheck(
         rpc.respond(id, asks.refusal(params));
         return stray("a permission ask outside this check session");
       }
-      const rawTool = object(params.toolCall);
-      const allowedTool = asks.directOurTool(rawTool, serverName);
-      if (allowedTool !== null && run.tools.includes(allowedTool)) {
-        const allow = asks.allowOnce(params);
-        if (allow) {
-          rpc.respond(id, allow);
-          return undefined;
-        }
-      }
+      // Nobody can answer in a sealed background Check; our server is trusted in run settings,
+      // so any permission ask that reaches IncarnaMind is refused.
       rpc.respond(id, asks.refusal(params));
-      return stray("a permission ask outside IncarnaMind's server");
+      return stray("a permission ask during a sealed check");
     };
 
     const SEALED_PASSIVE_UPDATES = new Set([

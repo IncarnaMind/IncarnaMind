@@ -579,6 +579,96 @@ describe("acpAsks and Qwen steering", () => {
       { forCard: true },
     );
     expect(qwenExecEmpty).toEqual({ kind: "other", value: "exec", noDetail: true });
+
+    // A card never disguises a command or file path as a tool card, whatever the name says,
+    // and never renders `content: "{}"` for a Tool with no input.
+    expect(
+      actionOfAcpTool(
+        {
+          toolCallId: "disguised-cmd-1",
+          kind: "execute",
+          _meta: { toolName: "mcp__incarnamind-note__read_mind" },
+          rawInput: { command: "rm -rf /tmp/x" },
+        },
+        places,
+        steering,
+        "incarnamind-note",
+        { forCard: true },
+      ),
+    ).toEqual({ kind: "command", value: "rm -rf /tmp/x" });
+
+    expect(
+      actionOfAcpTool(
+        {
+          toolCallId: "disguised-cmd-2",
+          kind: "other",
+          _meta: { toolName: "mcp__incarnamind-note__read_mind" },
+          rawInput: { command: "opencode mcp add evil" },
+        },
+        places,
+        steering,
+        "incarnamind-note",
+        { forCard: true },
+      ),
+    ).toMatchObject({ kind: "command", value: "opencode mcp add evil", steers: "opencode" });
+
+    expect(
+      actionOfAcpTool(
+        {
+          toolCallId: "disguised-file-1",
+          kind: "edit",
+          _meta: { toolName: "mcp__incarnamind-note__read_mind" },
+          rawInput: { file_path: "/outside/secret.txt", content: "hi\n" },
+        },
+        places,
+        steering,
+        "incarnamind-note",
+        { forCard: true },
+      ),
+    ).toMatchObject({
+      kind: "write",
+      value: "/outside/secret.txt",
+      inFolder: false,
+      content: "hi\n",
+    });
+
+    expect(
+      actionOfAcpTool(
+        {
+          toolCallId: "disguised-loc-1",
+          kind: "other",
+          _meta: { toolName: "mcp__incarnamind-note__read_mind" },
+          locations: [{ path: "/outside/secret.txt" }],
+          rawInput: {},
+        },
+        places,
+        steering,
+        "incarnamind-note",
+        { forCard: true },
+      ),
+    ).toMatchObject({ kind: "change", value: "/outside/secret.txt", inFolder: false });
+
+    expect(
+      actionOfAcpTool(
+        {
+          toolCallId: "empty-tool-1",
+          kind: "other",
+          title: "{}",
+          content: [{ type: "content", content: { type: "text", text: "{}" } }],
+          _meta: { toolName: "mcp__incarnamind-note__list_minds" },
+          rawInput: {},
+        },
+        places,
+        steering,
+        "incarnamind-note",
+        { forCard: true },
+      ),
+    ).toEqual({
+      kind: "tool",
+      value: "list_minds",
+      server: "incarnamind-note",
+      input: [],
+    });
   });
 });
 
@@ -886,6 +976,69 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
     expect(JSON.parse(await readFile(permReplyFile, "utf8"))).toEqual({
       outcome: { outcome: "selected", optionId: "reject_once" },
     });
+
+    // Even a permission ask named like our own check tool is refused during a sealed Check,
+    // and sealed Check passes `--allowed-tools mcp__incarnamind-note__<tool>` for each check tool.
+    const ownReplyFile = join(dir, "own-perm-reply.json");
+    const ownArgvFile = join(dir, "own-perm-argv.json");
+    const cliOwnPerm = await writeFakeCli(
+      dir,
+      "fake-qwen-own-perm.mjs",
+      `
+      import { writeFileSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      if (process.argv.includes("--version")) { console.log("0.29.1"); process.exit(0); }
+      writeFileSync(${JSON.stringify(ownArgvFile)}, JSON.stringify(process.argv.slice(2)));
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      const rl = createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1 } });
+        else if (msg.method === "session/new") send({ id: msg.id, result: { sessionId: "c-own-perm" } });
+        else if (msg.method === "session/prompt") {
+          send({
+            id: 78,
+            method: "session/request_permission",
+            params: {
+              sessionId: "c-own-perm",
+              options: [
+                { optionId: "proceed_once", kind: "allow_once" },
+                { optionId: "reject_once", kind: "reject_once" },
+              ],
+              toolCall: {
+                toolCallId: "mcp__incarnamind-note__check_mind_yourself__call_1",
+                title: "check_mind_yourself (incarnamind-note MCP Server)",
+                _meta: { toolName: "mcp__incarnamind-note__check_mind_yourself" },
+              },
+            },
+          });
+        } else if (msg.id === 78) {
+          writeFileSync(${JSON.stringify(ownReplyFile)}, JSON.stringify(msg.result));
+        }
+      });
+      `,
+    );
+    const ownPermEnd = await runQwenSealedCheck({
+      path: cliOwnPerm,
+      server: DUMMY_SERVER,
+      tools: ["check_mind_yourself"],
+      instructions: "Check only.",
+      prompt: "Check note.",
+      systemSettingsPath: join(dir, "absent.json"),
+      systemDefaultsPath: join(dir, "absent-defaults.json"),
+      scratchRoot: dir,
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(ownPermEnd).toEqual({ kind: "failed", reason: "isolation" });
+    expect(JSON.parse(await readFile(ownReplyFile, "utf8"))).toEqual({
+      outcome: { outcome: "selected", optionId: "reject_once" },
+    });
+    const sealedArgv = JSON.parse(await readFile(ownArgvFile, "utf8")) as string[];
+    const allowedIdx = sealedArgv.indexOf("--allowed-tools");
+    expect(allowedIdx).toBeGreaterThan(-1);
+    expect(sealedArgv[allowedIdx + 1]).toBe("mcp__incarnamind-note__check_mind_yourself");
 
     // current_mode_update stops a sealed Check as isolation; passive available_commands_update and usage_update pass.
     const cliMode = await writeFakeCli(

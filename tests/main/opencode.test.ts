@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OPENCODE_TOOL_OUTPUT } from "../../src/core/agents/resultBound";
+import { AGENT_TOOLS } from "../../src/core/api";
 import {
   effectiveActionEffect,
   findOpenCode,
@@ -24,6 +25,7 @@ import {
   OPENCODE_CHECK_AGENT,
   OPENCODE_UNASKED_MODE,
   openCodeMcpServerFor,
+  opencodeAllowsAllActs,
   opencodeAsksNothing,
   opencodeStatus,
   opencodeVersion,
@@ -229,13 +231,48 @@ describe("OpenCode v2.4.2 compiled permissions parsing", () => {
         "shll",
       ),
     ).toBe("allow");
+    // B1: opencodeAllowsAllActs requires edit/write AND shell/bash AND baseline "*" allowed with
+    // no remaining effective "ask" on any action, while opencodeAsksNothing keeps its OR warning.
+    const editOnly = [
+      { action: "*", resource: "*", effect: "ask" as const },
+      { action: "edit", resource: "*", effect: "allow" as const },
+    ];
+    expect(opencodeAsksNothing(editOnly)).toBe(true);
+    expect(opencodeAllowsAllActs(editOnly)).toBe(false);
+
+    const bashOnly = [
+      { action: "*", resource: "*", effect: "ask" as const },
+      { action: "edit", resource: "*", effect: "deny" as const },
+      { action: "bash", resource: "*", effect: "allow" as const },
+    ];
+    expect(opencodeAsksNothing(bashOnly)).toBe(true);
+    expect(opencodeAllowsAllActs(bashOnly)).toBe(false);
+
+    const allAllowed = [{ action: "*", resource: "*", effect: "allow" as const }];
+    expect(opencodeAsksNothing(allAllowed)).toBe(true);
+    expect(opencodeAllowsAllActs(allAllowed)).toBe(true);
+
+    const webfetchAsk = [
+      { action: "*", resource: "*", effect: "allow" as const },
+      { action: "webfetch", resource: "*", effect: "ask" as const },
+    ];
+    expect(opencodeAsksNothing(webfetchAsk)).toBe(true);
+    expect(opencodeAllowsAllActs(webfetchAsk)).toBe(false);
   });
 
-  // protects=mergeOpenCodeConfig preserves all User keys in inherited OPENCODE_CONFIG_CONTENT (permission string/object, permissions array, provider, model, mcp, instructions) while adding IncarnaMind's per-run settings, and rejects invalid JSON or non-objects cleanly; fails_when=User permission/provider settings are dropped or invalid JSON is silently overwritten
+  // protects=mergeOpenCodeConfig preserves all User keys in inherited OPENCODE_CONFIG_CONTENT (permission string/object, permissions array, provider, model, mcp, instructions) while adding exact IncarnaMind Tool allow rules without prefix-globbing User lookalike servers, and rejects invalid JSON or non-objects cleanly; fails_when=User permission/provider settings are dropped, a prefix-lookalike server deny rule is overridden, or invalid JSON is silently overwritten
   it("merges inherited OPENCODE_CONFIG_CONTENT preserving User rules and fails on invalid JSON", () => {
+    const exactToolMap = Object.fromEntries(
+      AGENT_TOOLS.map((tool) => [`incarnamind_note_${tool}`, "allow"]),
+    );
+    const exactToolRules = AGENT_TOOLS.map((tool) => ({
+      action: `incarnamind_note_${tool}`,
+      resource: "*",
+      effect: "allow" as const,
+    }));
     const mergedObj = mergeOpenCodeConfig(
       JSON.stringify({
-        permission: { bash: "ask", edit: "ask" },
+        permission: { bash: "ask", edit: "ask", "incarnamind_note_x_*": "deny" },
         provider: { custom: { baseURL: "https://example.test" } },
         model: "custom/m1",
         instructions: ["/user/global.md"],
@@ -257,9 +294,11 @@ describe("OpenCode v2.4.2 compiled permissions parsing", () => {
     expect(parsed.permission).toEqual({
       bash: "ask",
       edit: "ask",
-      incarnamind_note: "allow",
-      "incarnamind_note_*": "allow",
+      "incarnamind_note_x_*": "deny",
+      ...exactToolMap,
     });
+    expect("incarnamind_note_*" in (parsed.permission as Record<string, unknown>)).toBe(false);
+    expect("incarnamind_note" in (parsed.permission as Record<string, unknown>)).toBe(false);
     expect(parsed.mcp).toEqual({
       servers: {
         github: { type: "local", command: ["gh-mcp"] },
@@ -293,7 +332,7 @@ describe("OpenCode v2.4.2 compiled permissions parsing", () => {
         (JSON.parse(omitted.kind === "ok" ? omitted.content : "{}") as Record<string, unknown>),
     ).toBe(false);
 
-    // String permission expands to "*" + our server allow rules (never overbroad `incarnamind_note*`).
+    // String permission expands to "*" + exact our-server Tool allow rules (never prefix globs).
     const mergedStr = mergeOpenCodeConfig(
       JSON.stringify({ permission: "ask", mcp: { foo: { type: "local", command: ["foo"] } } }),
       "incarnamind_note",
@@ -305,15 +344,15 @@ describe("OpenCode v2.4.2 compiled permissions parsing", () => {
     >;
     expect(parsedStr.permission).toEqual({
       "*": "ask",
-      incarnamind_note: "allow",
-      "incarnamind_note_*": "allow",
+      ...exactToolMap,
     });
     expect(parsedStr.mcp).toEqual({
       foo: { type: "local", command: ["foo"] },
       incarnamind: { type: "local", command: ["true"], enabled: false },
     });
 
-    // Empty config and array permissions allow only `incarnamind_note` and `incarnamind_note_*`.
+    // Empty config and array permissions allow only exact session-server Tool names; a User's
+    // deny rule for a prefix-lookalike server (`incarnamind_note_x_*`) stays `"deny"`.
     const mergedEmpty = mergeOpenCodeConfig(undefined, "incarnamind_note");
     expect(mergedEmpty.kind).toBe("ok");
     expect(
@@ -323,23 +362,29 @@ describe("OpenCode v2.4.2 compiled permissions parsing", () => {
           unknown
         >
       ).permissions,
-    ).toEqual([
-      { action: "incarnamind_note", resource: "*", effect: "allow" },
-      { action: "incarnamind_note_*", resource: "*", effect: "allow" },
-    ]);
+    ).toEqual(exactToolRules);
     const mergedArr = mergeOpenCodeConfig(
-      JSON.stringify({ permissions: [{ action: "edit", resource: "*", effect: "ask" }] }),
+      JSON.stringify({
+        permissions: [
+          { action: "edit", resource: "*", effect: "ask" },
+          { action: "incarnamind_note_x_*", resource: "*", effect: "deny" },
+        ],
+      }),
       "incarnamind_note",
     );
     expect(mergedArr.kind).toBe("ok");
-    expect(
-      (JSON.parse(mergedArr.kind === "ok" ? mergedArr.content : "{}") as Record<string, unknown>)
-        .permissions,
-    ).toEqual([
+    const mergedRules = (
+      JSON.parse(mergedArr.kind === "ok" ? mergedArr.content : "{}") as {
+        permissions: { action: string; resource: string; effect: "allow" | "ask" | "deny" }[];
+      }
+    ).permissions;
+    expect(mergedRules).toEqual([
       { action: "edit", resource: "*", effect: "ask" },
-      { action: "incarnamind_note", resource: "*", effect: "allow" },
-      { action: "incarnamind_note_*", resource: "*", effect: "allow" },
+      { action: "incarnamind_note_x_*", resource: "*", effect: "deny" },
+      ...exactToolRules,
     ]);
+    expect(effectiveActionEffect(mergedRules, "incarnamind_note_x_read_mind")).toBe("deny");
+    expect(effectiveActionEffect(mergedRules, "incarnamind_note_read_mind")).toBe("allow");
 
     // Invalid JSON or non-plain-object fails closed.
     for (const bad of ["{not json", "[]", '"hello"', "42", "null", "true"]) {
@@ -410,8 +455,11 @@ describe("OpenCode v2.4.2 compiled permissions parsing", () => {
     });
     expect(parsedV2.permissions).toEqual([
       { action: "*", resource: "*", effect: "ask" },
-      { action: "incarnamind_note", resource: "*", effect: "allow" },
-      { action: "incarnamind_note_*", resource: "*", effect: "allow" },
+      ...AGENT_TOOLS.map((tool) => ({
+        action: `incarnamind_note_${tool}`,
+        resource: "*",
+        effect: "allow",
+      })),
     ]);
 
     // 3. Legacy v1 mcp.<name> map -> preserves user_legacy, omits protocol, sets enabled:true and codemode:false.

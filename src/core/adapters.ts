@@ -1932,6 +1932,8 @@ export interface OwnAiRunner {
    * run's `modes`; where it doesn't, the agent keeps the User's own settings for it.
    */
   choosesModes(client: OwnAiClient): boolean;
+  /** Modes offered in the conversation's mode picker when `choosesModes` is true (defaults to `NOTE_MODES`). */
+  offeredModes?(client: OwnAiClient): readonly ("default" | "auto")[];
   status(
     client: OwnAiClient,
     warm?: {

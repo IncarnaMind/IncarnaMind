@@ -19,9 +19,6 @@ const REFUSED = new Set([
   "auto_mode_fast_mode",
 ]);
 
-const isOffered = (mode: string): mode is NoteMode =>
-  (NOTE_MODES as readonly string[]).includes(mode);
-
 /**
  * Whether the User's own AI asks before it acts or works on its own, by the input after the model
  * (#3765, #3731). It starts on the User's own settings for the AI and names the mode they say,
@@ -53,7 +50,8 @@ export function NoteModeChoice({
     mode: string | null;
     chosen: boolean;
     refused: string | null;
-  }>({ mode: null, chosen: false, refused: null });
+    offeredModes: readonly NoteMode[];
+  }>({ mode: null, chosen: false, refused: null, offeredModes: NOTE_MODES });
   const [reads, setReads] = useState(0);
   // The mode a running request is in, as it names it, and each request's end bring it again.
   const running = useNoteAsks((state) => {
@@ -71,8 +69,8 @@ export function NoteModeChoice({
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again as a run names its mode, as it ends, as one is chosen, and when the active pairing changes.
   useEffect(() => {
     let current = true;
-    core.noteModels(mindId, conversationId).then(({ mode, chosen, refused }) => {
-      if (current) setSeen({ mode, chosen, refused });
+    core.noteModels(mindId, conversationId).then(({ mode, chosen, refused, offeredModes }) => {
+      if (current) setSeen({ mode, chosen, refused, offeredModes: offeredModes ?? NOTE_MODES });
     }, useAppStore.getState().reportError);
     return () => {
       current = false;
@@ -80,6 +78,7 @@ export function NoteModeChoice({
   }, [mindId, conversationId, activePairingId, running, reads]);
   const mode = seen.mode;
   if (mode === null) return null;
+  const offered = seen.offeredModes;
   const nameOf = (each: string) =>
     NAMED.has(each) ? t(`noteAsk.mode.${each}` as MessageKey) : each;
   const choose = (next: NoteMode | null) => {
@@ -145,7 +144,7 @@ export function NoteModeChoice({
           <>
             <p className={menuTitleClass}>{t("noteAsk.mode.title", { agent })}</p>
             {!seen.chosen &&
-              !isOffered(mode) &&
+              !(offered as readonly string[]).includes(mode) &&
               row(
                 "note-ask-mode-yours",
                 `${nameOf(mode)} · ${t("noteAsk.mode.yours")}`,
@@ -153,7 +152,7 @@ export function NoteModeChoice({
                 true,
                 () => menu.close(),
               )}
-            {NOTE_MODES.map((each) =>
+            {offered.map((each) =>
               row(
                 `note-ask-mode-${each}`,
                 nameOf(each),

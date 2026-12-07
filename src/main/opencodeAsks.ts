@@ -356,6 +356,20 @@ function singleDiffAction(diff: DiffEntry, places: Places, steering: Steering): 
   };
 }
 
+const explicitCommandOf = (input: Record<string, unknown>) =>
+  text(input.command) || text(input.cmd) || text(input.CommandLine);
+
+const explicitFilePathOf = (toolCall: Record<string, unknown>, input: Record<string, unknown>) =>
+  text(input.path) ||
+  text(input.filePath) ||
+  text(input.filepath) ||
+  text(input.file_path) ||
+  text(input.dir_path) ||
+  text(input.target_file) ||
+  text(input.targetFile) ||
+  text(input.parentDir) ||
+  firstLocationPath(toolCall);
+
 function fileToolAction(
   name: string,
   toolCall: Record<string, unknown>,
@@ -397,13 +411,7 @@ function fileToolAction(
       steering,
     );
   }
-  const path =
-    text(input.path) ||
-    text(input.filePath) ||
-    text(input.filepath) ||
-    text(input.file_path) ||
-    text(input.parentDir) ||
-    firstLocationPath(toolCall);
+  const path = explicitFilePathOf(toolCall, input);
   if (path === "") return null;
   const cwd = places.folders[0] ?? "";
   const marked = steering.mark(path, cwd);
@@ -515,22 +523,23 @@ export function actionOfOpenCodeTool(
     };
   }
 
+  const explicitCommand = explicitCommandOf(input);
   if (
     name === "shell" ||
     name === "bash" ||
-    (kind === "execute" && typeof input.command === "string")
+    kind === "execute" ||
+    (forCard && explicitCommand !== "")
   ) {
-    const command = text(input.command);
-    if (command === "") return null;
+    if (explicitCommand === "") return null;
     const cwd = text(input.workdir) || text(input.cwd);
     const elsewhere =
       cwd !== "" && !places.folders.some((folder) => resolve(folder) === resolve(cwd));
     const description = text(input.description).trim();
     return {
       kind: "command",
-      value: command,
+      value: explicitCommand,
       ...(elsewhere && { folder: placeOf(cwd, places).value }),
-      ...steering.commandMark(command),
+      ...steering.commandMark(explicitCommand),
       ...(description !== "" && { description }),
       ...(input.background === true && { background: true }),
     };
@@ -544,15 +553,24 @@ export function actionOfOpenCodeTool(
     (name === "" &&
       kind === "other" &&
       (title === "external_directory" || locationPathsOf(toolCall).length > 0));
+  const filePath = explicitFilePathOf(toolCall, input);
+  const hasEdit = hasWriteOrCommandFields(toolCall, input);
 
   if (
     name === "write" ||
     name === "edit" ||
     name === "patch" ||
     name === "apply_patch" ||
-    ((kind === "edit" || kind === "delete" || kind === "move") && unattached)
+    ((kind === "edit" || kind === "delete" || kind === "move") &&
+      (unattached || filePath !== "" || hasEdit)) ||
+    (forCard && hasEdit && (diffsOf(toolCall).length > 0 || filePath !== ""))
   ) {
-    return fileToolAction(name, toolCall, places, steering);
+    return fileToolAction(
+      name === "external_directory" ? "edit" : name,
+      toolCall,
+      places,
+      steering,
+    );
   }
 
   if (name === "webfetch" || kind === "fetch") {
@@ -571,16 +589,9 @@ export function actionOfOpenCodeTool(
     return query === "" ? null : { kind: "search", value: query };
   }
 
-  const readByKind = unattached && !hasWriteOrCommandFields(toolCall, input);
-  if (name === "read" || (kind === "read" && readByKind)) {
-    const path =
-      text(input.path) ||
-      text(input.filePath) ||
-      text(input.filepath) ||
-      text(input.file_path) ||
-      text(input.parentDir) ||
-      firstLocationPath(toolCall);
-    return path === "" ? null : { kind: "read", ...placeOf(path, places) };
+  const readByKind = unattached && !hasEdit;
+  if (name === "read" || (kind === "read" && (readByKind || (forCard && filePath !== "")))) {
+    return filePath === "" ? null : { kind: "read", ...placeOf(filePath, places) };
   }
 
   if (
@@ -588,17 +599,10 @@ export function actionOfOpenCodeTool(
     name === "grep" ||
     name === "list" ||
     name === "ls" ||
-    (kind === "search" && readByKind)
+    (kind === "search" && (readByKind || (forCard && filePath !== "")))
   ) {
-    const path =
-      text(input.path) ||
-      text(input.filePath) ||
-      text(input.filepath) ||
-      text(input.file_path) ||
-      text(input.parentDir) ||
-      firstLocationPath(toolCall);
     const pattern = text(input.pattern) || text(input.query);
-    const where = path === "" ? { value: "", inFolder: true } : placeOf(path, places);
+    const where = filePath === "" ? { value: "", inFolder: true } : placeOf(filePath, places);
     const value = [where.value, pattern]
       .filter((part) => part !== "")
       .join(where.value === "" ? "" : " ");
@@ -610,8 +614,7 @@ export function actionOfOpenCodeTool(
     return skill === "" ? null : { kind: "skill", value: skill };
   }
 
-  if (externalDirectory) {
-    if (kind === "execute") return null;
+  if (externalDirectory || (forCard && filePath !== "")) {
     return fileToolAction("edit", toolCall, places, steering);
   }
 

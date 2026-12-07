@@ -45,7 +45,9 @@ export interface AcpPermissionState {
   rejectPick(expectedVersion: number): void;
   markUnanswered(): void;
   observeLiveMode(mode: string): void;
-  observeInspectedMode(mode: string | null | undefined): void;
+  observeInteractionMode(mode: string): void;
+  observeInspectedMode(forMode: string, allowsActs: boolean): void;
+  isLiveActsConfirmed(): boolean;
   isFullAccessConfirmed(): boolean;
 }
 
@@ -73,7 +75,6 @@ const STANDARD_OPTION_KINDS: ReadonlySet<string> = new Set([
   "reject_once",
   "reject_always",
 ]);
-const MODE_WRITE_TIMEOUT_MS = 10_000;
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
 /** Normalizes a conversation mode choice (`"auto"` -> `"acts"`, anything else -> `"ask"`). */
@@ -94,17 +95,15 @@ export function createAcpPermissionState(
   let latestPick: AcpConversationPermission = normalizeAcpConversationMode(initialMode);
   let pickVersion = initialMode !== undefined ? 1 : 0;
   let liveMode = "";
-  let inspectedMode: string | null | undefined;
+  let inPlanMode = false;
+  let inspectedForMode: string | null = null;
+  let inspectedAllowsActs = false;
   let unanswered = false;
 
   const isLiveActsConfirmed = (): boolean => {
-    if (!config || liveMode === "" || planModes.has(liveMode)) return false;
+    if (!config || inPlanMode || liveMode === "" || planModes.has(liveMode)) return false;
     if (config.inspectsActsMode) {
-      return (
-        typeof inspectedMode === "string" &&
-        inspectedMode !== "" &&
-        config.actsModes.has(inspectedMode)
-      );
+      return inspectedForMode === liveMode && inspectedAllowsActs;
     }
     return config.actsModes.has(liveMode);
   };
@@ -141,11 +140,23 @@ export function createAcpPermissionState(
       if (chosen === "acts") chosen = "ask";
     },
     observeLiveMode(mode) {
-      if (mode !== "") liveMode = mode;
+      if (mode === "") return;
+      if (mode !== liveMode) {
+        liveMode = mode;
+        inspectedForMode = null;
+        inspectedAllowsActs = false;
+      }
+      if (!config?.selector) inPlanMode = planModes.has(mode);
     },
-    observeInspectedMode(mode) {
-      inspectedMode = mode;
+    observeInteractionMode(mode) {
+      if (mode !== "") inPlanMode = planModes.has(mode);
     },
+    observeInspectedMode(forMode, allowsActs) {
+      if (forMode === "" || forMode !== liveMode) return;
+      inspectedForMode = forMode;
+      inspectedAllowsActs = allowsActs;
+    },
+    isLiveActsConfirmed,
     isFullAccessConfirmed: () => chosen === "acts" && !unanswered && isLiveActsConfirmed(),
   };
 }
@@ -181,149 +192,4 @@ export function decideAcpPermission(input: {
   return { kind: "card" };
 }
 
-function acpModeWriteRequest(
-  sessionId: string,
-  selector: AcpModeSelector,
-  value: string,
-): {
-  method: "session/set_config_option" | "session/set_mode";
-  params: Record<string, unknown>;
-} | null {
-  if (selector.modeConfigId !== null) {
-    return {
-      method: "session/set_config_option",
-      params: { sessionId, configId: selector.modeConfigId, value },
-    };
-  }
-  if (selector.hasModesState) {
-    return { method: "session/set_mode", params: { sessionId, modeId: value } };
-  }
-  return null;
-}
-
-function writeModeOnce(options: {
-  rpc: AcpModeRpcWriter;
-  sessionId: string;
-  selector: AcpModeSelector;
-  config: AcpPermissionModeConfig | undefined;
-  state: AcpPermissionState;
-  mode: string;
-  pickVersion: number;
-  signal: AbortSignal;
-  extractMode(result: Record<string, unknown>): string;
-  onModeChanged?(nextMode: string): void;
-  onModeRefused?(mode: string, reason: string): void;
-}): Promise<void> {
-  const { rpc, sessionId, selector, config, state, mode, pickVersion, signal } = options;
-  if (signal.aborted) return Promise.resolve();
-  const target = config?.values?.[normalizeAcpConversationMode(mode)];
-  if (target === undefined || state.liveMode() === target) {
-    state.confirmPick(mode, pickVersion);
-    return Promise.resolve();
-  }
-  const req = acpModeWriteRequest(sessionId, selector, target);
-  if (!req) {
-    state.confirmPick(mode, pickVersion);
-    return Promise.resolve();
-  }
-  return new Promise<void>((resolve) => {
-    let done = false;
-    const finish = () => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    };
-    const onAbort = () => {
-      state.markUnanswered();
-      finish();
-    };
-    const timer = setTimeout(() => {
-      state.markUnanswered();
-      options.onModeRefused?.(mode, "other");
-      finish();
-    }, MODE_WRITE_TIMEOUT_MS);
-    timer.unref?.();
-    signal.addEventListener("abort", onAbort, { once: true });
-    rpc.request(req.method, req.params, (reply) => {
-      if (done) return undefined;
-      if (reply.error !== undefined) {
-        state.rejectPick(pickVersion);
-        options.onModeRefused?.(mode, "other");
-        finish();
-        return undefined;
-      }
-      const result = object(reply.result);
-      const explicit = options.extractMode(result);
-      const confirmed =
-        explicit !== ""
-          ? explicit === target
-          : req.method === "session/set_mode" && !Array.isArray(result.configOptions);
-      if (!confirmed) {
-        state.markUnanswered();
-        options.onModeRefused?.(mode, "other");
-        finish();
-        return undefined;
-      }
-      state.observeLiveMode(target);
-      options.onModeChanged?.(target);
-      state.confirmPick(mode, pickVersion);
-      finish();
-      return undefined;
-    });
-  });
-}
-
-/** Serializes startup and mid-turn conversation-mode switches on an open ACP session. */
-export function createAcpModeController(options: {
-  getRpc(): AcpModeRpcWriter | null;
-  getSessionId(): string | null;
-  getSelector(): AcpModeSelector;
-  config: AcpPermissionModeConfig | undefined;
-  state: AcpPermissionState;
-  extractMode(result: Record<string, unknown>): string;
-  onModeChanged?(sessionId: string, nextMode: string, signal: AbortSignal): void;
-  onModeRefused?(mode: string, reason: string): void;
-}): AcpModeController {
-  let writeChain: Promise<void> = Promise.resolve();
-  let stopHearing: (() => void) | null = null;
-
-  const apply = (mode: string, pickVersion: number, signal: AbortSignal): Promise<void> => {
-    const task = writeChain.then(() => {
-      const rpc = options.getRpc();
-      const sessionId = options.getSessionId();
-      if (!rpc || sessionId === null) return;
-      return writeModeOnce({
-        rpc,
-        sessionId,
-        selector: options.getSelector(),
-        config: options.config,
-        state: options.state,
-        mode,
-        pickVersion,
-        signal,
-        extractMode: options.extractMode,
-        onModeChanged: (nextMode) => options.onModeChanged?.(sessionId, nextMode, signal),
-        ...(options.onModeRefused && { onModeRefused: options.onModeRefused }),
-      });
-    });
-    writeChain = task.catch(() => undefined);
-    return task;
-  };
-
-  return {
-    apply,
-    startHearing(modes, signal) {
-      if (stopHearing !== null || !modes) return;
-      stopHearing = modes.hear((nextMode) => {
-        const ver = options.state.beginPick(nextMode);
-        void apply(nextMode, ver, signal);
-      });
-    },
-    stop() {
-      stopHearing?.();
-      stopHearing = null;
-    },
-  };
-}
+export { createAcpModeController } from "./acpModeControl";

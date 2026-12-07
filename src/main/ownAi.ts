@@ -35,7 +35,7 @@ import {
   shouldRecheckOwnAiPreflight,
 } from "../core/agents/ownAiPreflight";
 import { traceError } from "../core/agents/requestTrace";
-import type { OwnAiDraftChangeDelta } from "../core/api";
+import { NOTE_MODES, type OwnAiDraftChangeDelta } from "../core/api";
 import { AGENT_TOKEN_ENV } from "../shared/agentSocket";
 import { createAcpSharedServerPool } from "./acpSharedServerPool";
 import {
@@ -92,10 +92,10 @@ import { runKimiConversation } from "./kimiAcp";
 import {
   findOpenCode,
   mergeOpenCodeConfig,
-  type OPENCODE_UNASKED_MODE,
+  type OpenCodePermissionState,
   opencodeStatus,
   opencodeVersion,
-  readAllOpenCodePermissions,
+  readAllOpenCodePermissionStates,
 } from "./opencode";
 import {
   deleteOpenCodeSessions,
@@ -335,6 +335,7 @@ export function createOwnAiWhenPlaced(
   withFolder();
   return {
     choosesModes: (client) => any().choosesModes(client),
+    offeredModes: (client) => any().offeredModes?.(client) ?? NOTE_MODES,
     installed: (client) => any().installed(client),
     status: (client, warm) => any().status(client, warm),
     preflightFresh: (client) => any().preflightFresh?.(client) ?? Promise.resolve(true),
@@ -1087,7 +1088,7 @@ export function createOwnAi({
             const afterPrewarm = opencodeModeCache.get(cacheKey);
             if (afterPrewarm !== undefined) return afterPrewarm;
           }
-          const all = await readAllOpenCodePermissions(
+          const all = await readAllOpenCodePermissionStates(
             path,
             cwd,
             reportedVersion,
@@ -1097,8 +1098,8 @@ export function createOwnAi({
           );
           if (!all) return undefined;
           if (!inspectSignal.aborted) {
-            for (const [agentId, mode] of all) {
-              opencodeModeCache.set(`${prefix}\u0000${agentId}`, mode);
+            for (const [agentId, state] of all) {
+              opencodeModeCache.set(`${prefix}\u0000${agentId}`, state);
             }
           }
           return all.get(target);
@@ -1409,7 +1410,7 @@ export function createOwnAi({
               (await fallbackResolve(antigravityCommand)));
     }
   };
-  const opencodeModeCache = new Map<string, typeof OPENCODE_UNASKED_MODE | null>();
+  const opencodeModeCache = new Map<string, OpenCodePermissionState>();
   const opencodePermissionsInFlight = new Map<string, Promise<void>>();
   const prewarmOpenCodePermissions = async (
     binaryPath: string,
@@ -1436,14 +1437,21 @@ export function createOwnAi({
         ),
       ),
       identityOf(binaryPath),
-      readAllOpenCodePermissions(binaryPath, cwd, version, undefined, undefined, precheck.content),
+      readAllOpenCodePermissionStates(
+        binaryPath,
+        cwd,
+        version,
+        undefined,
+        undefined,
+        precheck.content,
+      ),
     ]);
     if (!all) return;
     const prefix = [inheritedConfigContent, identity ?? binaryPath, stamps.join("|")].join(
       "\u0000",
     );
-    for (const [agentId, mode] of all) {
-      opencodeModeCache.set(`${prefix}\u0000${agentId}`, mode);
+    for (const [agentId, state] of all) {
+      opencodeModeCache.set(`${prefix}\u0000${agentId}`, state);
     }
   };
   const startPrewarmOpenCodePermissions = (
@@ -1515,8 +1523,8 @@ export function createOwnAi({
   if (keptIn && opencodeCommand !== null) void recordsMoved.then(() => sweepOpenCodeSessions());
 
   const runner: OwnAiRunner = {
-    // Codex's and ACP clients' permissions are the User's own: the input chooses Claude Code's modes alone.
-    choosesModes: (client) => client === "claude-code",
+    choosesModes: (client) => client !== "codex",
+    offeredModes: (client) => (client === "antigravity" ? ["default"] : NOTE_MODES),
 
     invalidatePreflight: invalidateClient,
 

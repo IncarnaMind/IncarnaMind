@@ -35,10 +35,11 @@ import {
   OPENCODE_CHECK_AGENT,
   OPENCODE_STANDALONE_ENV,
   type OPENCODE_UNASKED_MODE,
+  type OpenCodePermissionState,
   openCodeIsolatedCheckEnv,
   openCodeMcpServerFor,
   opencodeVersion,
-  readOpenCodePermissions,
+  readOpenCodePermissionState,
   verifyOpenCodeConfigIsolation,
   verifyOpenCodeSealedPermissions,
 } from "./opencode";
@@ -120,7 +121,7 @@ export interface OpenCodeConversation extends AcpConversationRun {
     inheritedConfigContent: string,
     version: string,
     signal: AbortSignal,
-  ): Promise<typeof OPENCODE_UNASKED_MODE | null | undefined>;
+  ): Promise<OpenCodePermissionState | typeof OPENCODE_UNASKED_MODE | null | undefined>;
 }
 
 export function bindOpenCodeTurnCallbacks(
@@ -160,7 +161,7 @@ export function bindOpenCodeTurnCallbacks(
             reportedVersion,
             signal,
           )
-        : readOpenCodePermissions(
+        : readOpenCodePermissionState(
             run.path,
             run.cwd,
             activeAgent,

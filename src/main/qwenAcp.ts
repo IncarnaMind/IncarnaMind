@@ -186,6 +186,8 @@ async function prepareQwenSealedCheck(
       mcpFile,
       "--allowed-mcp-server-names",
       QWEN_SERVER,
+      // Pre-allow only the sealed Check's exact Tools on our server so Qwen never sends asks.
+      ...run.tools.flatMap((tool) => ["--allowed-tools", `mcp__${QWEN_SERVER}__${tool}`]),
       ...QWEN_BUILTIN_TOOLS.flatMap((tool) => ["--exclude-tools", tool]),
     ];
 
@@ -212,9 +214,10 @@ export const QWEN_ACP_PROGRAM: AcpProgram = {
   serverName: QWEN_SERVER,
   asks: GENERAL_ACP_ASKS,
   defaultMode: "default",
+  // Qwen's `auto` is a classifier mode, not full access; only `yolo` confirms Acts.
   permissionModes: {
     values: { ask: "default", acts: "yolo" },
-    actsModes: new Set(["yolo", "auto"]),
+    actsModes: new Set(["yolo"]),
   },
   classifyError: classifyQwenError,
   prepareRun: prepareQwenRun,

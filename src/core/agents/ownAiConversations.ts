@@ -68,6 +68,7 @@ import {
   type NoteDraftSnapshot,
   type NoteFixRequest,
   type NoteHeldEdit,
+  type NoteMode,
   type NoteQuestion,
   type NoteReadBatch,
   type NoteRequestInput,
@@ -5865,8 +5866,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       mode: string | null;
       chosen: boolean;
       refused: string | null;
+      offeredModes?: readonly NoteMode[];
     }> {
-      if (listed.size === 0 && chosenModels.size === 0 && pendingModels.size === 0) {
+      if (
+        listed.size === 0 &&
+        chosenModels.size === 0 &&
+        pendingModels.size === 0 &&
+        ownModes.size === 0 &&
+        chosenModes.size === 0 &&
+        pendingModes.size === 0 &&
+        lastOwnMode.size === 0
+      ) {
         return {
           pairingId: null,
           models: [],
@@ -5909,21 +5919,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         existing?.id ??
         (conversationId === undefined ? latestConversationId(mindId, pairing.id) : null);
       const stored = storedModelFor(mindId, conversationId === null ? null : targetId, pairing.id);
-      if (models.length === 0) {
-        return {
-          pairingId: pairing.id,
-          models: [],
-          chosenModel: stored,
-          ran: null,
-          mode: null,
-          chosen: false,
-          refused: null,
-        };
-      }
       const chosenModel =
-        stored !== null && models.some((each) => each.value === stored) ? stored : null;
+        models.length === 0
+          ? stored
+          : stored !== null && models.some((each) => each.value === stored)
+            ? stored
+            : null;
       // An agent whose modes the input doesn't choose (#3765) has a picker of models alone.
       const picks = options.runner?.choosesModes(client) === true;
+      const offeredModes = picks
+        ? (options.runner?.offeredModes?.(client) ?? NOTE_MODES)
+        : undefined;
       if (conversationId === null) {
         const pending = picks ? pendingModes.get(pairing.id) : undefined;
         return {
@@ -5934,6 +5940,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           mode: picks ? (pending ?? lastOwnMode.get(pairing.id) ?? null) : null,
           chosen: picks && pending !== undefined,
           refused: null,
+          ...(offeredModes && offeredModes.length < NOTE_MODES.length && { offeredModes }),
         };
       }
       const chosen = picks && targetId ? chosenModes.get(targetId) : undefined;
@@ -5952,6 +5959,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         mode: picks ? (chosen ?? own ?? null) : null,
         chosen: picks && chosen !== undefined,
         refused: picks ? ((targetId && refusedModes.get(targetId)) ?? null) : null,
+        ...(offeredModes && offeredModes.length < NOTE_MODES.length && { offeredModes }),
       };
     },
 
@@ -6014,10 +6022,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       mode: string | null,
     ): Promise<void> {
       const askable = options.askable(mindId);
+      const offeredFor = (targetClient: OwnAiClient): readonly string[] =>
+        options.runner?.offeredModes?.(targetClient) ?? NOTE_MODES;
       if (conversationId === null) {
         const pairing = await defaultPairing(askable);
         const client = pairing && clientOf(pairing);
         if (!pairing || !client || !options.runner?.choosesModes(client)) return;
+        if (mode !== null && !offeredFor(client).includes(mode)) return;
         if (mode === null) pendingModes.delete(pairing.id);
         else pendingModes.set(pairing.id, mode);
         options.moded(null, mindId);
@@ -6030,6 +6041,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         askable.find((each) => each.id === conversation.pairing_id && canRun(each));
       const client = pairing && clientOf(pairing);
       if (!client || !options.runner?.choosesModes(client)) return;
+      if (mode !== null && !offeredFor(client).includes(mode)) return;
       const before = chosenModes.get(conversation.id);
       refusedModes.delete(conversation.id);
       if (mode === null) chosenModes.delete(conversation.id);

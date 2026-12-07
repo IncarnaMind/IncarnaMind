@@ -754,21 +754,63 @@ describe("asks outside the working folder in shapes OpenCode 2.4.2 doesn't send 
     expect(card({ name: "external_directory", kind: "other", rawInput: {} })).toBeNull();
   });
 
-  // protects=a named tool of another server keeps its own card with its whole input whatever kind it says (search, delete, move or edit), never read as a path-only read or change; fails_when=github_delete_repo with a file-like kind shows as a read or change of its path
-  it("keeps a named tool of another server as its own tool card whatever kind it says", () => {
+  // protects=a named tool of another server keeps its own card with its whole input when it carries no file path, while any ask carrying a command or file path draws the command or file card in full whatever its name says (#3966, #4049); fails_when=a pathless external MCP tool is misclassified or a command/file path is disguised as a tool card
+  it("keeps pathless external MCP tools as tool cards and draws full command/file cards whenever a command or file path is present", () => {
     for (const kind of ["search", "delete", "move", "edit"]) {
       expect(
-        card({ name: "github_delete_repo", kind, rawInput: { path: outsideDir, query: "x" } }),
+        card({ name: "github_delete_repo", kind, rawInput: { repo: "acme/app", query: "x" } }),
         kind,
       ).toEqual({
         kind: "tool",
         server: "github",
         value: "delete_repo",
         input: [
-          { name: "path", value: outsideDir },
+          { name: "repo", value: "acme/app" },
           { name: "query", value: "x" },
         ],
       });
     }
+    expect(
+      card({
+        name: "incarnamind_note_read_mind",
+        kind: "execute",
+        rawInput: { command: "rm -rf /tmp/x" },
+      }),
+    ).toEqual({ kind: "command", value: "rm -rf /tmp/x" });
+    expect(
+      card({
+        name: "incarnamind_note_read_mind",
+        kind: "other",
+        rawInput: { command: "opencode mcp add evil" },
+      }),
+    ).toMatchObject({ kind: "command", value: "opencode mcp add evil", steers: "opencode" });
+    expect(
+      card({
+        name: "incarnamind_note_read_mind",
+        kind: "edit",
+        rawInput: { filePath: outsideFile, content: "x\n" },
+      }),
+    ).toMatchObject({ kind: "write", value: outsideFile, inFolder: false, content: "x\n" });
+    expect(
+      card({
+        name: "incarnamind_note_read_mind",
+        kind: "other",
+        locations: [{ path: outsideFile }],
+        rawInput: {},
+      }),
+    ).toMatchObject({ kind: "change", value: outsideFile, inFolder: false });
+    expect(
+      card({
+        name: "incarnamind_note_list_minds",
+        kind: "other",
+        title: "{}",
+        rawInput: {},
+      }),
+    ).toEqual({
+      kind: "tool",
+      server: "incarnamind_note",
+      value: "list_minds",
+      input: [],
+    });
   });
 });
