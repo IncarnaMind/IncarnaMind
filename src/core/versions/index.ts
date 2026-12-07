@@ -28,7 +28,7 @@ import {
   recordDeckActor,
   stampCheckpoint,
 } from "./provenance";
-import type { VersionCheckState, VersionsApi, VersionTarget } from "./types";
+import type { ItemVersionList, VersionCheckState, VersionsApi, VersionTarget } from "./types";
 
 export interface VersionsDeps {
   db: Database;
@@ -140,12 +140,36 @@ export function createVersions(deps: VersionsDeps) {
     changed: (id) => deps.changed({ kind: "mind", id }),
   });
 
-  // Linked/external PowerPoint decks follow the user-owned `deck_kept` workflow (ADR-0010).
-  const handedFileFor = (doc: Document) => {
-    if (doc.kind === "pptx" && (doc.linkedFolderId !== null || !isInside(deps.dataDir, doc.path))) {
-      return null;
-    }
-    return handed.fileForDocument(doc.id);
+  // Linked/external PowerPoint decks follow the user-owned `deck_kept` workflow (ADR-0010),
+  // while still exposing any non-duplicate hand-over versions from `agent_file_versions`.
+  const isLinkedHandedDeck = (doc: Document): boolean =>
+    doc.kind === "pptx" && (doc.linkedFolderId !== null || !isInside(deps.dataDir, doc.path));
+
+  const listLinkedHandedDeck = (
+    doc: Document,
+    handedFile: NonNullable<ReturnType<typeof handed.fileForDocument>>,
+  ): ItemVersionList => {
+    const kept = deps.keptDecks.of(doc.id);
+    if (kept.length === 0) return handed.listForDocument(doc.id, handedFile);
+    const deckList = docs.list(doc);
+    const seenHashes = new Set<string>([doc.contentHash, ...kept.map((k) => k.contentHash)]);
+    const hashById = new Map(
+      deps.handedFiles.versions(handedFile.id).map((ver) => [`v${ver.number}`, ver.contentHash]),
+    );
+    const extras = handed
+      .listForDocument(doc.id, handedFile)
+      .versions.filter((ver) => {
+        const hash = hashById.get(ver.id);
+        return hash !== undefined && !seenHashes.has(hash);
+      })
+      .map((ver) => ({ ...ver, current: false, canPutBack: false }));
+    if (extras.length === 0) return deckList;
+    const merged = [...deckList.versions, ...extras];
+    const total = merged.length;
+    return {
+      ...deckList,
+      versions: merged.map((ver, index) => ({ ...ver, number: total - index })),
+    };
   };
 
   const api: VersionsApi = {
@@ -154,8 +178,11 @@ export function createVersions(deps: VersionsDeps) {
       if (target.kind === "mind") return minds.list(target.id);
       if (target.kind === "canvas") return canvas.list(target.id);
       const doc = deps.document(target.id);
-      const handedFile = handedFileFor(doc);
-      return handedFile ? handed.listForDocument(doc.id, handedFile) : docs.list(doc);
+      const handedFile = handed.fileForDocument(doc.id);
+      if (!handedFile) return docs.list(doc);
+      return isLinkedHandedDeck(doc)
+        ? listLinkedHandedDeck(doc, handedFile)
+        : handed.listForDocument(doc.id, handedFile);
     },
 
     async putBackVersion(rawTarget, rawVersionId, options) {
@@ -168,8 +195,8 @@ export function createVersions(deps: VersionsDeps) {
       if (target.kind === "mind") return minds.putBack(target.id, versionId);
       if (target.kind === "canvas") return canvas.putBack(target.id, versionId);
       const doc = deps.document(target.id);
-      const handedFile = handedFileFor(doc);
-      return handedFile
+      const handedFile = handed.fileForDocument(doc.id);
+      return handedFile && !isLinkedHandedDeck(doc)
         ? handed.putBack(target, handedFile, versionId)
         : docs.putBack(doc, versionId, expectedHash);
     },
@@ -180,8 +207,8 @@ export function createVersions(deps: VersionsDeps) {
       if (target.kind === "mind") return minds.read(target.id, versionId);
       if (target.kind === "canvas") return canvas.read(target.id, versionId);
       const doc = deps.document(target.id);
-      const handedFile = handedFileFor(doc);
-      return handedFile
+      const handedFile = handed.fileForDocument(doc.id);
+      return handedFile && (!isLinkedHandedDeck(doc) || /^v\d+$/.test(versionId))
         ? handed.readForDocument(doc.id, handedFile, versionId)
         : docs.read(doc, versionId);
     },
@@ -194,8 +221,8 @@ export function createVersions(deps: VersionsDeps) {
         throw new InvalidInputError({ key: "error.versions.noCompare" });
       }
       const doc = deps.document(target.id);
-      const handedFile = handedFileFor(doc);
-      return handedFile
+      const handedFile = handed.fileForDocument(doc.id);
+      return handedFile && (!isLinkedHandedDeck(doc) || /^v\d+$/.test(versionId))
         ? handed.compareForDocument(doc.id, handedFile, versionId)
         : docs.compare(doc, versionId);
     },

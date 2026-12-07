@@ -113,6 +113,11 @@ describe("PR #4189 review findings: provenance resilience, atomic handed restore
       ],
     });
     expect(editResult.kind).toBe("saved");
+    if (editResult.kind !== "saved") throw new Error("Expected saved deck edit.");
+    await vi.waitFor(async () => {
+      const latest = (await core.listDocuments()).find((d) => d.id === doc.id);
+      expect(latest?.contentHash).toBe(editResult.contentHash);
+    });
 
     // 2. Putting back the original version also returns Undo IDs even though provenance insert failed.
     const list = await core.listVersions({ kind: "document", id: doc.id });
@@ -356,6 +361,11 @@ describe("PR #4189 review findings: provenance resilience, atomic handed restore
       ],
     });
     expect(editResult.kind).toBe("saved");
+    if (editResult.kind !== "saved") throw new Error("Expected saved deck edit.");
+    await vi.waitFor(async () => {
+      const latest = (await core.listDocuments()).find((d) => d.id === doc.id);
+      expect(latest?.contentHash).toBe(editResult.contentHash);
+    });
 
     const list = await core.listVersions({ kind: "document", id: doc.id });
     const v1 = list.versions.find((v) => v.number === 1);
@@ -451,6 +461,11 @@ describe("PR #4189 review findings: provenance resilience, atomic handed restore
       ],
     });
     expect(editResult.kind).toBe("saved");
+    if (editResult.kind !== "saved") throw new Error("Expected saved deck edit.");
+    await vi.waitFor(async () => {
+      const latest = (await core.listDocuments()).find((d) => d.id === doc.id);
+      expect(latest?.contentHash).toBe(editResult.contentHash);
+    });
 
     const list = await core.listVersions({ kind: "document", id: doc.id });
     expect(list.storeKind).toBe("deck");
@@ -461,6 +476,129 @@ describe("PR #4189 review findings: provenance resilience, atomic handed restore
     if (!v1) throw new Error("Missing kept version.");
     await core.putBackVersion({ kind: "document", id: doc.id }, v1.id);
     expect(hashBytes(readFileSync(deckPath))).toBe(hashBytes(originalBytes));
+  });
+
+  test("linked-folder handed deck keeps handed versions before and alongside deck_kept edits", async () => {
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const core = startCore(dataDir, { now: tickingClock("2026-12-06T16:30:00.000Z") });
+    closers.push(() => core.close());
+
+    const deckPath = join(sources, "LinkedHandedTwo.pptx");
+    const v1Bytes = plainDeckBytes();
+    const v2Bytes = new Uint8Array(
+      pptxOf({
+        slides: [
+          {
+            shapes: sp({
+              id: 3,
+              name: "Body",
+              spPr: xfrm(914400, 914400, 4572000, 914400),
+              body: txBody(
+                '<a:p><a:r><a:rPr lang="en-GB"/><a:t>Second hand-over bytes</a:t></a:r></a:p>',
+              ),
+            }),
+          },
+        ],
+        parts: [
+          {
+            name: "_rels/.rels",
+            data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/></Relationships>',
+          },
+        ],
+      }),
+    );
+    await writeFile(deckPath, v2Bytes);
+    const [doc] = await addAndProcess(core, [deckPath]);
+    if (!doc) throw new Error("Deck was not added.");
+
+    const connected = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      propose: true,
+    });
+    const v1Rel = "Handed files/af-linked2/v1/LinkedHandedTwo.pptx";
+    const v2Rel = "Handed files/af-linked2/v2/LinkedHandedTwo.pptx";
+    const { mkdir } = await import("node:fs/promises");
+    await mkdir(join(dataDir, "Handed files/af-linked2/v1"), { recursive: true });
+    await mkdir(join(dataDir, "Handed files/af-linked2/v2"), { recursive: true });
+    await writeFile(join(dataDir, v1Rel), v1Bytes);
+    await writeFile(join(dataDir, v2Rel), v2Bytes);
+
+    const db = openDatabase(join(dataDir, "incarnamind.db"));
+    try {
+      const at1 = "2026-12-06T16:31:00.000Z";
+      const at2 = "2026-12-06T16:32:00.000Z";
+      db.run(
+        `INSERT INTO agent_files (id, pairing_id, agent, title, path, kind, document_id, created_at, updated_at)
+         VALUES ('af-linked2', ?, 'Claude Code', 'LinkedHandedTwo', ?, 'pptx', ?, ?, ?)`,
+        [connected.pairing.id, deckPath, doc.id, at1, at2],
+      );
+      db.run(
+        `INSERT INTO agent_file_versions (id, file_id, number, content_hash, size, file, agent, created_at, updated_at)
+         VALUES ('afv-linked2-1', 'af-linked2', 1, ?, ?, ?, 'Claude Code', ?, ?)`,
+        [hashBytes(v1Bytes), v1Bytes.byteLength, v1Rel, at1, at1],
+      );
+      db.run(
+        `INSERT INTO agent_file_versions (id, file_id, number, content_hash, size, file, agent, created_at, updated_at)
+         VALUES ('afv-linked2-2', 'af-linked2', 2, ?, ?, ?, 'Claude Code', ?, ?)`,
+        [hashBytes(v2Bytes), v2Bytes.byteLength, v2Rel, at2, at2],
+      );
+    } finally {
+      db.close();
+    }
+
+    // 1. Before any hand edit, both handed versions are listed and v1 is readable.
+    const beforeEdit = await core.listVersions({ kind: "document", id: doc.id });
+    expect(beforeEdit.versions.map((v) => v.id)).toEqual(["v2", "v1"]);
+    const readV1Before = await core.readVersionContent({ kind: "document", id: doc.id }, "v1");
+    expect(readV1Before.kind).toBe("file");
+    if (readV1Before.kind === "file") {
+      expect(hashBytes(readV1Before.bytes)).toBe(hashBytes(v1Bytes));
+    }
+
+    // 2. After a hand edit (saving v2 into deck_kept), list shows current (v3), kept v2 (put-backable), and handed v1 (readable), with no duplicate v2.
+    const editResult = await core.editDeck({
+      documentId: doc.id,
+      sittingId: null,
+      shown: doc.contentHash,
+      viewer: "test-viewer",
+      edits: [
+        {
+          kind: "text",
+          slide: 1,
+          shape: "3",
+          paragraphs: [
+            {
+              source: 0,
+              runs: [{ source: { paragraph: 0, run: 0 }, text: "Third version by hand" }],
+            },
+          ],
+        },
+      ],
+    });
+    expect(editResult.kind).toBe("saved");
+    if (editResult.kind !== "saved") throw new Error("Expected saved deck edit.");
+    await vi.waitFor(async () => {
+      const latest = (await core.listDocuments()).find((d) => d.id === doc.id);
+      expect(latest?.contentHash).toBe(editResult.contentHash);
+    });
+
+    const afterEdit = await core.listVersions({ kind: "document", id: doc.id });
+    expect(afterEdit.storeKind).toBe("deck");
+    expect(afterEdit.versions.map((v) => v.number)).toEqual([3, 2, 1]);
+    expect(afterEdit.versions[0]?.id).toBe("current");
+    expect(afterEdit.versions[1]?.id).toMatch(/^kept:/);
+    expect(afterEdit.versions[1]?.canPutBack).toBe(true);
+    expect(afterEdit.versions[2]?.id).toBe("v1");
+    expect(afterEdit.versions[2]?.canPutBack).toBe(false);
+
+    // Reading v1 still returns v1Bytes even after deck_kept exists.
+    const readV1After = await core.readVersionContent({ kind: "document", id: doc.id }, "v1");
+    expect(readV1After.kind).toBe("file");
+    if (readV1After.kind === "file") {
+      expect(hashBytes(readV1After.bytes)).toBe(hashBytes(v1Bytes));
+    }
   });
 
   test("putting back a conversation-linked ai: output does not leak the prompt after conversation deletion", async () => {
