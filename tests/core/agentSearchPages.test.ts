@@ -9,6 +9,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ALL_SHARED_ID, type Embedder } from "../../src/core";
+import { SPLIT_CHECK_MAX_DOCS } from "../../src/core/documents/allTermsCheck";
 import { buildPassages } from "../../src/core/documents/passages";
 import { createFakeEmbedder } from "../../src/core/embedding/fake";
 import { connectLegacyAgent, resultText, startAgentsCore } from "../helpers/agents";
@@ -1146,6 +1147,46 @@ describe("finding figures, workbooks, decks, and honest weak-match notes (#3989)
     // Delete original Document -> immediately gone.
     if (initial[0]) await core.deleteDocument(initial[0].id);
     expect((await search(agent, { query: "copper anchor chain" })).out.passages).toHaveLength(0);
+
+    await agent.close();
+  });
+
+  // protects=bounded split-match check past SPLIT_CHECK_MAX_DOCS never emits an unproven claim; fails_when=split-match check walks unbounded candidates or falsely claims no single Document holds common words
+  it("omits the split-match note once candidate Documents exceed SPLIT_CHECK_MAX_DOCS", async () => {
+    const { core } = await startAgentsCore(replyingModel());
+    const open = await core.createLibraryGroup({ name: "Open", description: "" });
+    const dir = await createSourceFolder();
+    const overCap = SPLIT_CHECK_MAX_DOCS + 5;
+    const paths: string[] = [];
+    for (let i = 1; i <= overCap; i += 1) {
+      paths.push(
+        await writeSourceFile(dir, `Cobalt ${i}.md`, `# Cobalt ${i}\n\nCobalt entry ${i}.`),
+      );
+      paths.push(
+        await writeSourceFile(dir, `Granite ${i}.md`, `# Granite ${i}\n\nGranite entry ${i}.`),
+      );
+    }
+    paths.push(await writeSourceFile(dir, "Beryllium 1.md", "# Beryllium 1\n\nBeryllium entry 1."));
+    const docs = await addAndProcess(core, paths);
+    for (const doc of docs) await core.assignDocumentGroup(doc.id, open.id);
+
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [ALL_SHARED_ID],
+    });
+    const agent = await connectLegacyAgent(launch);
+
+    const capped = await search(agent, { query: "cobalt granite" });
+    expect(capped.out.matched?.documents).toBe(overCap * 2);
+    expect(capped.out.more).toBe(true);
+    expect(capped.out.note).toBeUndefined();
+
+    const proven = await search(agent, { query: "cobalt beryllium" });
+    expect(proven.out.matched?.documents).toBe(overCap + 1);
+    expect(proven.out.more).toBe(true);
+    expect(proven.out.note).toContain("No single Document holds");
 
     await agent.close();
   });

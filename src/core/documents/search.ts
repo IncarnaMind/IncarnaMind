@@ -14,9 +14,7 @@ import { excerptOf, searchTerms, termQuery } from "../wordSearch";
 import { FIGURE_CANDIDATE_POOL, type RawPassageText, selectBestWithFigures } from "./figurePassage";
 import { keywordQuery, keywordTerms } from "./keywords";
 import { OWN_INDEX_CURRENT_SINCE } from "./processing";
-import { hasLegacyOwnCached, passageCatalog } from "./searchCatalog";
-import { rankedPageFast } from "./searchFast";
-import { bestPassagesOfFast } from "./searchFastBm25";
+import { hasLegacyOwnCached } from "./searchCatalog";
 import {
   bestPassagesSql,
   ownWordCounts,
@@ -164,10 +162,6 @@ export function rankedPage(
   if (!match)
     return { hits: [], results: 0, passages: 0, documents: 0, allTermsCount: 0, unmatched: [] };
   const legacy = hasLegacyOwnCached(db, options.stamp);
-  if (!legacy) {
-    const fast = rankedPageFast(db, query, documentIds, DOCUMENT_NAME_WEIGHT, options);
-    if (fast !== null) return fast;
-  }
   // ?1 the query, ?2 the name's weight, ?3 the scope, ?4 what to skip, ?5 the offset, ?6 the count, ?7 own-index version.
   const scoped = (column: string) =>
     documentIds ? `AND ${column} IN (SELECT value FROM json_each(?3))` : "";
@@ -234,9 +228,6 @@ export function bestPassagesOf(
   const best = new Map<string, number[]>();
   if (!match || documentIds.length === 0 || most < 1) return best;
   const legacy = hasLegacyOwnCached(db, knownStamp);
-  if (!legacy && passageCatalog(db, knownStamp).docIds.length > 2_500) {
-    return bestPassagesOfFast(db, query, documentIds, most);
-  }
   const fetchLimit = most >= 2 ? Math.max(most, FIGURE_CANDIDATE_POOL) : most;
   // Each Document's Passages by their range of seqs, the ranges first: the index looked up for one
   // Passage at a time took ten times as long at 10,000 Documents (#3989).

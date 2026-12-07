@@ -573,3 +573,31 @@ export const BENCH_45_QUERIES: readonly BenchQuery[] = [
   })),
   ...UNANSWERABLE_QUERIES,
 ];
+
+/**
+ * Question-shaped multi-word queries whose words are common across hundreds or thousands of
+ * Documents without appearing together in one Document (#3989): verifies the capped split-match
+ * check never slows these queries down past `main`.
+ */
+export const QUESTION_SHAPED_QUERIES: readonly { id: string; query: string }[] = [
+  {
+    id: "q-shape-01",
+    query: "What are the berth schedules and regional budget discipline for 港口安全 in 2025?",
+  },
+  {
+    id: "q-shape-02",
+    query: "How does the north quay archive handle quarterly operating margin and 泊位调度?",
+  },
+  {
+    id: "q-shape-03",
+    query: "What did the harbour office report on maintenance clearances and 财务核算台账?",
+  },
+  {
+    id: "q-shape-04",
+    query: "Wrenfield quarterly operating performance reconciliation policy and berth scheduling?",
+  },
+  {
+    id: "q-shape-05",
+    query: "华东港务季度运营报告和港口安全巡查与 north quay operational records 的口径是什么？",
+  },
+];

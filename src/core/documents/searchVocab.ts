@@ -1,9 +1,7 @@
 import type { Database } from "../storage";
-import { documentDataStamp } from "./searchCatalog";
 
 const SIMPLE_FTS_TERM = /^[a-z0-9\u3400-\u9fff]+$/;
 const vocabReady = new WeakMap<Database, boolean>();
-const avgdlCache = new WeakMap<Database, { stamp: string; avgdl: number }>();
 
 function ensureVocabTables(db: Database): boolean {
   const known = vocabReady.get(db);
@@ -19,23 +17,6 @@ function ensureVocabTables(db: Database): boolean {
     vocabReady.set(db, false);
     return false;
   }
-}
-
-/** Exact average Passage token length in `passages_own_fts`, cached by `documentDataStamp`. */
-export function ownAvgDocLength(db: Database, totalPassages: number): number {
-  if (totalPassages <= 0) return 120;
-  const stamp = documentDataStamp(db);
-  const cached = avgdlCache.get(db);
-  if (cached && cached.stamp === stamp) return cached.avgdl;
-  let avgdl = 120;
-  if (ensureVocabTables(db)) {
-    const totalTokens = Number(
-      db.get<{ s: number | bigint | null }>("SELECT sum(cnt) AS s FROM temp._own_vocab")?.s ?? 0,
-    );
-    if (totalTokens > 0) avgdl = totalTokens / totalPassages;
-  }
-  avgdlCache.set(db, { stamp, avgdl });
-  return avgdl;
 }
 
 /**
@@ -97,12 +78,4 @@ export function termDocCountsBatch(
     out.set(item.term, { pCount, nCount });
   }
   return out;
-}
-
-export function termDocCounts(
-  db: Database,
-  term: string,
-  quoted: string,
-): { pCount: number; nCount: number } {
-  return termDocCountsBatch(db, [{ term, quoted }]).get(term) ?? { pCount: 0, nCount: 0 };
 }

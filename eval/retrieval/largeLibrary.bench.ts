@@ -20,6 +20,7 @@ import {
   BENCH_45_QUERIES,
   type BenchCategory,
   type BenchQuery,
+  QUESTION_SHAPED_QUERIES,
   ZH_TWO_WORD_QUERIES,
 } from "./largeLibraryQueries";
 
@@ -40,6 +41,7 @@ interface SizeBenchReport {
   size: number;
   search45: LatencyStats;
   zhTwoWord: LatencyStats;
+  questionShaped: LatencyStats;
   rg45: LatencyStats | null;
   recall: Record<string, { hits: number; total: number }>;
 }
@@ -138,6 +140,15 @@ async function benchSize(size: number): Promise<SizeBenchReport> {
         }
       }
 
+      const timesQuestion: number[] = [];
+      for (let round = 0; round < 3; round += 1) {
+        for (const q of QUESTION_SHAPED_QUERIES) {
+          const start = performance.now();
+          await client.callTool({ name: "search", arguments: { query: q.query } });
+          timesQuestion.push(performance.now() - start);
+        }
+      }
+
       const rg45 = timeRg(lib.filesDir, BENCH_45_QUERIES);
       const recall: Record<string, { hits: number; total: number }> = {};
       for (const [k, v] of recallMap) recall[k] = v;
@@ -146,6 +157,7 @@ async function benchSize(size: number): Promise<SizeBenchReport> {
         size,
         search45: statsOf(times45),
         zhTwoWord: statsOf(timesZh2),
+        questionShaped: statsOf(timesQuestion),
         rg45,
         recall,
       };
@@ -158,7 +170,7 @@ async function benchSize(size: number): Promise<SizeBenchReport> {
 }
 
 test("large-Library search latency and recall benchmark (#3989)", async () => {
-  const sizes = (process.env.INCARNAMIND_BENCH_SIZES ?? "12,200,2000,10000")
+  const sizes = (process.env.INCARNAMIND_BENCH_SIZES ?? "12,200,2000,3000,5000,10000")
     .split(",")
     .map((s) => Number(s.trim()))
     .filter((n) => Number.isFinite(n) && n > 0);
@@ -171,7 +183,7 @@ test("large-Library search latency and recall benchmark (#3989)", async () => {
       .map(([k, v]) => `${k}:${v.hits}/${v.total}`)
       .join(" ");
     console.log(
-      `[size=${r.size}] search45 med/p95/max=${r.search45.median}/${r.search45.p95}/${r.search45.worst} ms | zh2 med/p95=${r.zhTwoWord.median}/${r.zhTwoWord.p95} ms | ${rgStr}${recStr ? ` | ${recStr}` : ""}`,
+      `[size=${r.size}] search45 med/p95/max=${r.search45.median}/${r.search45.p95}/${r.search45.worst} ms | zh2 med/p95/max=${r.zhTwoWord.median}/${r.zhTwoWord.p95}/${r.zhTwoWord.worst} ms | q med/p95/max=${r.questionShaped.median}/${r.questionShaped.p95}/${r.questionShaped.worst} ms | ${rgStr}${recStr ? ` | ${recStr}` : ""}`,
     );
   }
   const outPath = process.env.INCARNAMIND_BENCH_OUT;

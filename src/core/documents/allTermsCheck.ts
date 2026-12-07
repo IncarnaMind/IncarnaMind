@@ -1,12 +1,37 @@
 import type { Database } from "../storage";
 import { keywordTerms } from "./keywords";
 import { type RankedPage, unmatchedTerms } from "./search";
-import { hasLegacyOwnCached, passageCatalog } from "./searchCatalog";
-import { buildAllowed } from "./searchFastHelpers";
+import { hasLegacyOwnCached, type PassageCatalog, passageCatalog } from "./searchCatalog";
 import { termDocCountsBatch } from "./searchVocab";
 
 const quoteTerm = (term: string) => `"${term.replaceAll('"', '""')}"`;
 
+/**
+ * Maximum distinct candidate Documents checked when proving no single Document holds every query
+ * word across its Passages and name (#3989). Past this cap the check stops and the note does not
+ * make the split-match claim, so common-word question queries stay bounded.
+ */
+export const SPLIT_CHECK_MAX_DOCS = 100;
+const SPLIT_CHECK_MAX_ROWS = SPLIT_CHECK_MAX_DOCS * 4;
+
+function buildAllowed(
+  catalog: PassageCatalog,
+  documentIds: readonly string[] | undefined,
+): Uint8Array | null {
+  if (documentIds === undefined) return null;
+  const allowed = new Uint8Array(catalog.docIds.length);
+  for (const id of documentIds) {
+    const idx = catalog.docIndex.get(id);
+    if (idx !== undefined) allowed[idx] = 1;
+  }
+  return allowed;
+}
+
+/**
+ * Fast exact check for query words held by no live in-scope Document (#3989).
+ * Uses batched `fts5vocab` queries when unscoped with no deleted/missing rows; otherwise
+ * checks each term against live in-scope rows via `PassageCatalog`.
+ */
 function unmatchedWithCounts(
   db: Database,
   terms: readonly string[],
@@ -56,20 +81,6 @@ function unmatchedWithCounts(
     if (!held) missing.push(term);
   }
   return { unmatched: missing, counts };
-}
-
-/**
- * Fast exact check for query words held by no live in-scope Document (#3989).
- * Uses two batched `fts5vocab` queries when unscoped with no deleted/missing rows; otherwise
- * checks each term against live in-scope rows via `PassageCatalog`.
- */
-export function unmatchedTermsFast(
-  db: Database,
-  query: string,
-  documentIds: readonly string[] | undefined,
-  knownStamp?: string,
-): string[] {
-  return unmatchedWithCounts(db, keywordTerms(query), documentIds, knownStamp).unmatched;
 }
 
 function singlePassageHoldsAll(
@@ -125,13 +136,6 @@ function docHoldsTerms(
   }
   if (remaining.length === 0) return true;
   if (high < low) return false;
-  if (remaining.length >= 2) {
-    const allInOne = db.get<{ rowid: number }>(
-      "SELECT rowid FROM passages_own_fts WHERE passages_own_fts MATCH ? AND rowid BETWEEN ? AND ? LIMIT 1",
-      [remaining.map((p) => p.quoted).join(" AND "), BigInt(low), BigInt(high)],
-    );
-    if (allInOne !== undefined) return true;
-  }
   for (const p of remaining) {
     const inBody = db.get<{ rowid: number }>(
       "SELECT rowid FROM passages_own_fts WHERE passages_own_fts MATCH ? AND rowid BETWEEN ? AND ? LIMIT 1",
@@ -142,6 +146,12 @@ function docHoldsTerms(
   return true;
 }
 
+/**
+ * Checks whether any live in-scope Document holds every query word across its Passages and name,
+ * looking at no more than `SPLIT_CHECK_MAX_DOCS` candidate Documents (#3989). Returns `undefined`
+ * past the cap so the search note never makes an unproven split-match claim or slows down
+ * common-word question queries.
+ */
 function anyDocumentHoldsAllSplit(
   db: Database,
   terms: readonly string[],
@@ -149,23 +159,22 @@ function anyDocumentHoldsAllSplit(
   pageDocIds: readonly string[],
   knownCounts?: ReadonlyMap<string, { pCount: number; nCount: number }>,
   knownStamp?: string,
-): boolean {
+): boolean | undefined {
   const catalog = passageCatalog(db, knownStamp);
   if (catalog.docIds.length === 0) return false;
   const allowed = buildAllowed(catalog, documentIds);
   const pairs = terms.map((term) => ({ term, quoted: quoteTerm(term) }));
   const counts = knownCounts ?? termDocCountsBatch(db, pairs);
 
-  let rarestIdx = 0;
-  let rarestCount = Number.POSITIVE_INFINITY;
-  for (let i = 0; i < pairs.length; i += 1) {
-    const c = counts.get(pairs[i]?.term ?? "");
-    const freq = c ? c.pCount + c.nCount : Number.POSITIVE_INFINITY;
-    if (freq < rarestCount) {
-      rarestCount = freq;
-      rarestIdx = i;
-    }
-  }
+  const freqOf = (term: string) => {
+    const c = counts.get(term);
+    return c ? c.pCount + c.nCount : Number.POSITIVE_INFINITY;
+  };
+  const ordered = [...pairs].sort((a, b) => freqOf(a.term) - freqOf(b.term));
+  const rarest = ordered[0];
+  if (!rarest) return true;
+  const rarestPCount = counts.get(rarest.term)?.pCount ?? Number.POSITIVE_INFINITY;
+  const restPairs = ordered.slice(1);
 
   const checkDoc = (
     d: number,
@@ -179,58 +188,75 @@ function anyDocumentHoldsAllSplit(
   };
   const checked = new Set<number>();
 
-  // When the rarest term matches many Passages, check the current page's Docs first.
-  if (rarestCount > 12) {
-    for (const id of pageDocIds) {
+  if (documentIds !== undefined && documentIds.length <= SPLIT_CHECK_MAX_DOCS) {
+    for (const id of documentIds) {
       const d = catalog.docIndex.get(id);
-      if (d !== undefined && (!allowed || allowed[d])) {
-        checked.add(d);
-        if (checkDoc(d, pairs)) return true;
-      }
+      if (d === undefined || checked.has(d)) continue;
+      checked.add(d);
+      if (checkDoc(d, ordered)) return true;
+    }
+    return false;
+  }
+
+  for (const id of pageDocIds) {
+    const d = catalog.docIndex.get(id);
+    if (d !== undefined && (!allowed || allowed[d]) && !checked.has(d)) {
+      checked.add(d);
+      if (checkDoc(d, ordered)) return true;
     }
   }
 
-  const rarestQuoted = pairs[rarestIdx]?.quoted ?? "";
-  const restPairs = pairs.filter((_, idx) => idx !== rarestIdx);
-  const tryDoc = (d: number): boolean => {
-    if (d < 0 || checked.has(d) || (allowed && !allowed[d])) return false;
-    checked.add(d);
-    return checkDoc(d, restPairs);
+  if (allowed === null && !catalog.hasNonLiveRows && rarestPCount > SPLIT_CHECK_MAX_ROWS) {
+    return undefined;
+  }
+
+  const collectTermDocs = (quoted: string, maxNewDocs?: number): Set<number> | null => {
+    const out = new Set<number>();
+    const add = (d: number): boolean => {
+      if (d < 0 || (allowed && !allowed[d]) || (catalog.firstSeqOfDoc[d] ?? -1) < 0) return true;
+      if (maxNewDocs !== undefined) {
+        if (checked.has(d) || out.has(d)) return true;
+        if (checked.size + out.size >= maxNewDocs) return false;
+      }
+      out.add(d);
+      return true;
+    };
+    const pRows = db.all<{ rowid: number }>(
+      "SELECT rowid FROM passages_own_fts WHERE passages_own_fts MATCH ? LIMIT ?",
+      [quoted, BigInt(SPLIT_CHECK_MAX_ROWS + 1)],
+    );
+    if (pRows.length > SPLIT_CHECK_MAX_ROWS) return null;
+    for (const row of pRows) if (!add(catalog.docOf(row.rowid))) return null;
+    const nRows = db.all<{ rowid: number }>(
+      "SELECT rowid FROM document_names_fts WHERE document_names_fts MATCH ? LIMIT ?",
+      [quoted, BigInt(SPLIT_CHECK_MAX_ROWS + 1)],
+    );
+    if (nRows.length > SPLIT_CHECK_MAX_ROWS) return null;
+    for (const row of nRows) if (!add(catalog.docOfName(row.rowid))) return null;
+    return out;
   };
 
-  for (const row of db.all<{ rowid: number }>(
-    "SELECT rowid FROM passages_own_fts WHERE passages_own_fts MATCH ?",
-    [rarestQuoted],
-  )) {
-    if (tryDoc(catalog.docOf(row.rowid))) return true;
+  const candidates = collectTermDocs(rarest.quoted, SPLIT_CHECK_MAX_DOCS);
+  if (candidates === null) return undefined;
+  if (candidates.size === 0) return false;
+
+  const hugePairs: { term: string; quoted: string }[] = [];
+  for (const pair of restPairs) {
+    const pairPCount = counts.get(pair.term)?.pCount ?? Number.POSITIVE_INFINITY;
+    const held = pairPCount <= SPLIT_CHECK_MAX_ROWS ? collectTermDocs(pair.quoted) : null;
+    if (held === null) {
+      hugePairs.push(pair);
+      continue;
+    }
+    for (const d of candidates) if (!held.has(d)) candidates.delete(d);
+    if (candidates.size === 0) return false;
   }
-  for (const row of db.all<{ rowid: number }>(
-    "SELECT rowid FROM document_names_fts WHERE document_names_fts MATCH ?",
-    [rarestQuoted],
-  )) {
-    if (tryDoc(catalog.docOfName(row.rowid))) return true;
-  }
+  if (hugePairs.length === 0) return true;
+  for (const d of candidates) if (checkDoc(d, hugePairs)) return true;
   return false;
 }
 
-/**
- * Whether at least one live in-scope Document holds every distinct query word (across its own
- * Passages and name), for the Box 4 split-match note (#3989). Never counts deleted Documents.
- */
-export function anyDocumentHoldsAll(
-  db: Database,
-  terms: readonly string[],
-  documentIds: readonly string[] | undefined,
-  pageDocIds: readonly string[],
-  knownStamp?: string,
-): boolean {
-  if (terms.length < 2) return true;
-  const pairs = terms.map((term) => ({ term, quoted: quoteTerm(term) }));
-  if (singlePassageHoldsAll(db, pairs, documentIds, knownStamp)) return true;
-  return anyDocumentHoldsAllSplit(db, terms, documentIds, pageDocIds, undefined, knownStamp);
-}
-
-/** Exact `unmatched` terms and `allTermsCount` (0 or 1+) for a `SearchPage` (#3989). */
+/** Exact `unmatched` terms and bounded `allTermsCount` (0, 1+, or omitted when capped) for a `SearchPage` (#3989). */
 export function searchPageFacts(
   db: Database,
   query: string,
@@ -279,5 +305,6 @@ export function searchPageFacts(
     rest.unmatched !== undefined && singlePassageHoldsAll(db, pairs, scope, knownStamp)
       ? true
       : anyDocumentHoldsAllSplit(db, queryTerms, scope, pageDocIds, computed.counts, knownStamp);
+  if (holdsAll === undefined) return { unmatched: computed.unmatched };
   return { unmatched: computed.unmatched, allTermsCount: holdsAll ? 1 : 0 };
 }
