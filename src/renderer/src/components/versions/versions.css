@@ -221,11 +221,8 @@
   }
 
   .version-diff-del {
-    background: var(--color-danger-wash);
-    color: var(--color-ink);
-    text-decoration: line-through;
-    border-radius: 3px;
-    padding: 0 2px;
+    color: var(--color-ink-meta);
+    text-decoration: line-through 1px var(--color-ink-meta);
   }
 
   .version-diff-ins {
