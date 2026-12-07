@@ -1,11 +1,15 @@
 import type { NoteAction } from "../../../../core/api";
 
-export const STEERED: Record<NonNullable<NoteAction["steers"]>, string> = {
+export const STEERED: Record<
+  Exclude<NonNullable<NoteAction["steers"]>, "gemini-shared">,
+  string
+> = {
   "claude-code": "Claude Code",
   codex: "Codex",
   opencode: "OpenCode",
   "qwen-code": "Qwen Code",
   "kimi-code": "Kimi Code",
+  antigravity: "Antigravity",
 };
 
 /**
@@ -24,3 +28,21 @@ export const ASKS_NOTHING: ReadonlySet<string> = new Set([
   "auto_review",
   "guardian_subagent",
 ]);
+
+/** Modes that skip file-edit asks only for a specific program, never globally (#4049). */
+const PROGRAM_UNASKING_MODES: Readonly<Record<string, ReadonlySet<string>>> = {
+  antigravity: new Set(["accept-edits"]),
+};
+
+/** Whether `mode` skips asks (globally, or for `client` specifically). */
+export function isUnaskingMode(mode: string | null | undefined, client?: string | null): boolean {
+  if (!mode) return false;
+  if (ASKS_NOTHING.has(mode)) return true;
+  return Boolean(client && PROGRAM_UNASKING_MODES[client]?.has(mode));
+}
+
+export const unaskingModeOf = (
+  show: boolean,
+  mode: string | null | undefined,
+  client?: string | null,
+): string | undefined => (show && mode && isUnaskingMode(mode, client) ? mode : undefined);

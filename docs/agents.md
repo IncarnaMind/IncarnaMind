@@ -87,6 +87,8 @@ Click **Connect**: IncarnaMind copies one line, `openclaw mcp add incarnamind --
 
 The way in for Google AI Pro and Ultra subscribers. Click **Connect**: IncarnaMind adds itself to Antigravity's MCP settings, `~/.gemini/config/mcp_config.json` (Google's [MCP page](https://www.antigravity.google/docs/mcp/) gives this path), and shows you first what it adds. In Antigravity, open the agent panel's **MCP Servers** menu to check that IncarnaMind is listed, and start a new conversation.
 
+When Antigravity's command-line program (`agy` 1.5.20 or later) is installed on this computer, you can also ask Antigravity directly at the foot of a Note. IncarnaMind runs `agy acp` in the conversation's own folder with a per-session server (suppressing any standing `incarnamind` entry during the run) and shows Antigravity's asks before it acts outside your Notes and Library. Antigravity IDE alone, without the `agy` CLI, connects from its own window and is not offered in Notes. Sealed background Checks are not offered on Antigravity; pressing **Check** asks in the Note's conversation instead.
+
 <a id="gemini-cli"></a>
 ### Gemini CLI
 

@@ -120,6 +120,8 @@ export const messages = {
   // Between the parts of one lasting answer, each after the first starting in lower case.
   "ownAsk.lasting.then": "; ",
   "ownAsk.lines": "{count} lines",
+  "ownAsk.mode.accept-edits":
+    "{agent} is set to edit files without asking, though commands still ask you.",
   "ownAsk.mode.auto": "{agent} is set to decide for itself, so here it acts without asking you.",
   "ownAsk.mode.auto-edit":
     "{agent} is set to edit files automatically, so here it acts without asking you.",
@@ -146,6 +148,7 @@ export const messages = {
   "ownAsk.showChange": "Show the change",
   "ownAsk.showDetails": "Show details",
   "ownAsk.steers": "This file changes how {agent} behaves from now on.",
+  "ownAsk.steers.geminiShared": "Antigravity and Gemini CLI",
   "ownAsk.title.change": "Change a file",
   "ownAsk.title.command": "Run a command",
   "ownAsk.title.read": "Read files",

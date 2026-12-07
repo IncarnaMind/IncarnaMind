@@ -34,10 +34,11 @@ import { useTabPlace } from "../tabs/tabItems";
 import { ReadLabel } from "./NoteReadLabel";
 import { failureProblemText } from "./noteAskProblemText";
 import { useAnnounce, WaitingLine } from "./OwnAsk";
+import { unaskingModeOf } from "./ownAskModes";
 import { doingOf } from "./ownAskWords";
 import { sendsAgain } from "./sendsAgain";
 
-export { failureProblemText };
+export { failureProblemText, unaskingModeOf };
 
 /** The seconds appear once a request has run this long, as the User's AI app shows them. */
 const SECONDS_FROM = 3;
