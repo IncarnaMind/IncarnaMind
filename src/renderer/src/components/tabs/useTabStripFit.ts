@@ -62,18 +62,16 @@ function nameBoxOf(tab: HTMLElement): { left: number; right: number } | null {
  *
  * A strip too full for its tabs makes room in steps, each only while the one before isn't
  * enough, and takes them back in reverse when the room returns (`data-fit` in styles.css):
- * Export's label alone, then the split button leaving, then tabs hidden at the strip's ends and
- * the shown tab narrowed to its least width. The controls' steps are measured with the Check
- * holding the room it will have when it runs, so a press moves nothing to its right (#3765).
- * The tabs are cut to that room only while a run is on or its room is held: beside a resting
- * Check they take what it leaves (#3957). Short even of those steps, the Note's Check gives up its
- * word, keeping its mark and number (`data-check-compact`, #3794); short still, the strip is
- * tight (`data-tight`): Export, which the ⋯ menu holds, and the conversation's button, which the
- * Note's input holds, leave it, and only then the shown tab goes under its least width down to
- * its icon and ✕. Short even of those, the Note's other controls give up their room, and then the
- * Check its start, keeping its end, where its number or its Stop is. The shown tab, the Check and
- * the ⋯ never leave (#3765). Returns how many tabs it hides, so the strip can offer them in a
- * list (#2244).
+ * tabs hidden at the strip's ends and the shown tab narrowed to its least width. The steps are
+ * measured with the Check holding the room it will have when it runs, so a press moves nothing to
+ * its right (#3765). The tabs are cut to that room only while a run is on or its room is held:
+ * beside a resting Check they take what it leaves (#3957). Short even of those steps, the Note's
+ * Check gives up its word, keeping its mark and number (`data-check-compact`, #3794); short still,
+ * the strip is tight (`data-tight`): Export, which the ⋯ menu holds, and the Version chip leave
+ * it, and only then the shown tab goes under its least width down to its icon and ✕. Short even of
+ * those, the Note's other controls give up their room, and then the Check its start, keeping its
+ * end, where its number or its Stop is. The shown tab, the Check and the ⋯ never leave (#3765).
+ * Returns how many tabs it hides, so the strip can offer them in a list (#2244).
  */
 export function useTabStripFit(
   strip: RefObject<HTMLElement | null>,
@@ -152,21 +150,12 @@ export function useTabStripFit(
         };
         const lead = shown === 0 ? START_GAP : 0;
         const least = SHOWN_LEAST_PX + END_GAP + lead;
-        // Each level is measured as it will lay out: a hidden label or Split gives the tabs room.
-        // Short of the shown tab's least width, the strip is tight: Export and the conversation's
-        // button leave it (styles.css).
-        const fits = () => fitFrom(0, -1, roomNow() - taken).run === null;
+        // Short of the shown tab's least width, the strip is tight: Export and the Version chip
+        // leave it, while Check and ⋯ stay (styles.css).
         const cramped = () => shown >= 0 && roomNow() - taken < least;
-        // The shown tab shrinks into a list narrower than its least width, so tabs that "fit" can
-        // still be short of it, and `fits` alone would let the Check's word go before Export's.
-        const enough = () => fits() && !cramped();
         const short = () => {
           holdRunningRoom();
           band.removeAttribute("data-fit");
-          if (!enough()) {
-            band.dataset.fit = "label";
-            if (!enough()) band.dataset.fit = "split";
-          }
           return cramped();
         };
         let tight = short();
@@ -177,18 +166,21 @@ export function useTabStripFit(
           tight = short();
         }
         const check = controls?.querySelector<HTMLElement>(".note-head-badge:has(.note-check)");
-        // Short still, the Check gives up its word, after Export's and before Export leaves the
+        // Short still, the Check gives up its word before Export and the Version chip leave the
         // row or the shown tab goes under its least width (#3794).
         if (tight && check) {
+          delete band.dataset.checkUnheld;
           band.dataset.checkCompact = "";
-          // Export's word stays gone once the Check's has: no step is given back out of order.
           holdRunningRoom();
           tight = cramped();
         }
+        const checkHeld = Boolean(
+          controls?.querySelector(".note-check:is([data-running], [data-held])"),
+        );
         if (tight) band.dataset.tight = "";
         // A run's words widen as it counts, so only a resting Check lends its running room to the
         // tabs: they never move under a run with no input (#2519).
-        else if (!controls?.querySelector(".note-check:is([data-running], [data-held])")) {
+        else if (!checkHeld) {
           controls?.style.removeProperty("--note-check-reserve");
         }
         // The Check's whole box with its margins, rounded up, so none of it is cut while the
@@ -237,7 +229,10 @@ export function useTabStripFit(
           element.style.setProperty("--tab-run-gap", `${result.gap}px`);
         }
         // Tight, the Note's controls are cut to the room they were measured in, the Check's included.
-        if (!tight) controls?.style.removeProperty("--note-check-reserve");
+        // In compact mode, a running or held Check keeps its compact reserve until the User types.
+        if (!tight && !("checkCompact" in band.dataset && checkHeld)) {
+          controls?.style.removeProperty("--note-check-reserve");
+        }
         return {
           result,
           hiding: result.run === null ? 0 : tabs.length - (result.last - result.first + 1),
@@ -331,6 +326,7 @@ export function useTabStripFit(
     const filled = new MutationObserver(() => {
       if (wheelTimer === undefined) place(following);
     });
+    filled.observe(band, { childList: true });
     if (controls) {
       filled.observe(controls, {
         childList: true,

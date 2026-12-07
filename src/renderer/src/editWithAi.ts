@@ -588,6 +588,7 @@ export function editFromComposer(
   doc: Y.Doc,
   instruction: string,
 ): boolean {
+  if (editor.isDestroyed || !editor.isEditable) return false;
   if (useEdits.getState().pending[mindId]) {
     noteBusy(mindId);
     return false;

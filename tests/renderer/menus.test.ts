@@ -58,7 +58,7 @@ beforeAll(async () => {
 });
 
 describe("the menus", () => {
-  test("a Mind's is Open, Open in new tab, Duplicate, Check this note, Tie out figures, Export…, History, More, then Move to and Rename together, then Delete after a rule", () => {
+  test("a Mind's is Open, Open in new tab, Duplicate, Check this note, Tie out figures, Export…, More, then Move to and Rename together, then Delete after a rule", () => {
     const here = {
       "mind.moveTo": () => undefined,
       "mind.rename": () => undefined,
@@ -72,7 +72,6 @@ describe("the menus", () => {
       "mind.check",
       "mind.tieOut",
       "mind.exportMenu",
-      "mind.history",
       "more",
       "—",
       "mind.moveTo",
@@ -89,7 +88,6 @@ describe("the menus", () => {
       "mind.check",
       "mind.tieOut",
       "mind.exportMenu",
-      "mind.history",
       "more",
       "—",
       "mind.delete",

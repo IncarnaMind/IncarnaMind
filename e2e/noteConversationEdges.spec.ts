@@ -22,6 +22,7 @@ import {
   saveProvider,
   setWindowSize,
   showCountWhileWriting,
+  splitFromPageMenu,
 } from "./app";
 
 let dataDir: string;
@@ -65,7 +66,7 @@ test("two groups showing the same Note: Export… from one group's ⋯ opens tha
     await expect(groups).toHaveCount(1);
 
     // Split the Note so both Group 1 and Group 2 show the exact same Note.
-    await pointAndClick(window, groups.nth(0).getByTestId("split-group"));
+    await splitFromPageMenu(window, groups.nth(0));
     await expect(groups).toHaveCount(2);
     const left = groups.nth(0);
     const right = groups.nth(1);

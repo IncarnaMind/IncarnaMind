@@ -496,12 +496,12 @@ describe("The assistant's commands are the window's one list (#1421)", () => {
     expect(offered.get("mind.openBeside")?.yours).toBeNull();
   });
 
-  // protects=putting a deck back writes the User's own file, which only their own hand may do (#149); fails_when=the assistant is offered document.putBack and runs it unasked; no_claim=what Undo does after.
-  test("putting a deck back as it was is never the assistant's: it writes the User's own file", () => {
+  // protects=the old deck Put back menu commands are gone (moved to the one version list, #4171) and never offered to the assistant; fails_when=either old command is registered or offered; no_claim=the version list's own Put back button.
+  test("the old deck Put back menu commands are removed and never offered to the assistant", () => {
     offerEverything();
     const offered = new Map(window.offeredCommands(null).map((entry) => [entry.id, entry]));
     for (const id of ["document.putBack", "document.putBackFirst"]) {
-      expect(registry.commands.get(id as OfferedCommand["id"]), id).toBeDefined();
+      expect(registry.commands.get(id as OfferedCommand["id"]), id).toBeUndefined();
       expect(offered.has(id as OfferedCommand["id"]), id).toBe(false);
     }
   });

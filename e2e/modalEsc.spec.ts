@@ -65,14 +65,6 @@ async function openAddWebPage(window: Page): Promise<void> {
   await pointAndClick(window, window.getByTestId("plus-add-web-page"));
 }
 
-/** The front Note's ⋯ menu in the sidebar, then History. */
-async function openHistory(window: Page): Promise<void> {
-  const row = window.getByTestId("mind-row").first();
-  await row.hover();
-  await pointAndClick(window, row.getByTestId("mind-menu"));
-  await pointAndClick(window, row.getByTestId("mind-actions").getByTestId("mind.history"));
-}
-
 /** Help ▸ Send feedback, as the application menu has it. */
 async function openFeedback(app: ElectronApplication, language: Language): Promise<void> {
   await app.evaluate(
@@ -121,13 +113,6 @@ const CASES: readonly DialogCase[] = [
     testId: "add-web-page-dialog",
     open: (window) => openAddWebPage(window),
     ask: (window) => openAddWebPage(window),
-  },
-  {
-    name: "History",
-    testId: "history",
-    prepare: (window) => newMind(window),
-    open: (window) => openHistory(window),
-    ask: (window) => openHistory(window),
   },
   {
     name: "Export options",

@@ -45,6 +45,7 @@ export function openNodeSqlite(file: string, log?: Logger): Database {
   }
 
   const reads = new Map<string, StatementSync>();
+  const rowReads = new Map<string, StatementSync>();
   const writes = new Map<string, StatementSync>();
   const prepare = (sql: string, cache: Map<string, StatementSync>): StatementSync => {
     let statement = cache.get(sql);
@@ -54,6 +55,7 @@ export function openNodeSqlite(file: string, log?: Logger): Database {
       // its tombstone page's, past 2^53. Node 26 throws reading that as a number, after the write
       // is done (#1289).
       if (cache === writes) statement.setReadBigInts(true);
+      if (cache === rowReads) statement.setReturnArrays(true);
       cache.set(sql, statement);
     }
     return statement;
@@ -73,6 +75,11 @@ export function openNodeSqlite(file: string, log?: Logger): Database {
     all<Row>(sql: string, params: readonly SqlValue[] = []) {
       return prepare(sql, reads).all(...params) as Row[];
     },
+    eachRow(sql, params, onRow) {
+      for (const row of prepare(sql, rowReads).iterate(...params)) {
+        onRow(row as unknown as readonly SqlValue[]);
+      }
+    },
     transaction(fn) {
       if (transactionDepth > 0) return fn();
       db.exec("BEGIN IMMEDIATE");
@@ -91,6 +98,7 @@ export function openNodeSqlite(file: string, log?: Logger): Database {
     close() {
       if (!db.isOpen) return;
       reads.clear();
+      rowReads.clear();
       writes.clear();
       db.close();
     },

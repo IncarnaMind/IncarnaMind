@@ -255,7 +255,7 @@ import {
 import { MeetingFillAt } from "./MeetingFillAt";
 import { MindNotice } from "./MindNotice";
 import { meetingTemplateSlashItems } from "./meetings/MeetingTemplatePicker";
-import { NoteAsk, NoteConversationButton } from "./noteAsk/NoteAsk";
+import { NoteAsk } from "./noteAsk/NoteAsk";
 import { setNoteMoreFilled } from "./tabs/noteControls";
 import { useTabPlace } from "./tabs/tabItems";
 
@@ -853,7 +853,7 @@ function MindEditorView({
 
   const editor = useEditor(
     {
-      editable: !readOnly,
+      editable: !readOnly && !slots.suspended,
       // CopyCitations owns plain-text serialization from the sanitized slice so Tiptap's core
       // serializer never bypasses `transformCopied` by reading raw `editor.state.doc` (#4059).
       enableCoreExtensions: { clipboardTextSerializer: false },
@@ -1061,8 +1061,8 @@ function MindEditorView({
   useTabPlaceKept(editor, mindId, tabId);
 
   useEffect(() => {
-    if (!editor.isDestroyed) editor.setEditable(!readOnly && !importing);
-  }, [editor, readOnly, importing]);
+    if (!editor.isDestroyed) editor.setEditable(!readOnly && !importing && !slots.suspended);
+  }, [editor, readOnly, importing, slots.suspended]);
 
   const documents = useAppStore((state) =>
     state.status.kind === "ready" ? state.documents : null,
@@ -1141,7 +1141,7 @@ function MindEditorView({
 
   // The commands on the Mind's text (⌘K, ⌘↵ and ⌘⌫ on its changes) act on the Mind last written in.
   useEffect(() => {
-    if (readOnly) return;
+    if (readOnly || slots.suspended) return;
     const lend = () => {
       noteHandle.current = { editor, mindId, doc, place };
     };
@@ -1151,11 +1151,11 @@ function MindEditorView({
       editor.off("focus", lend);
       if (noteHandle.current?.editor === editor) noteHandle.current = null;
     };
-  }, [editor, mindId, doc, place, readOnly]);
+  }, [editor, mindId, doc, place, readOnly, slots.suspended]);
 
   // The Mind the assistant reads (it draws this Mind's composer): Add to note puts an Answer
   // here through this editor, and a second Esc in the assistant comes back here.
-  const reads = dock !== null && !readOnly;
+  const reads = dock !== null && !readOnly && !slots.suspended;
   useEffect(() => {
     if (!reads) return;
     const handle = {
@@ -1521,7 +1521,6 @@ function MindEditorView({
               )}
               <div ref={setHeadSlot} data-testid="note-head-badge" className="note-head-badge" />
               <CommentsButton editor={editor} mindId={mindId} doc={doc} />
-              {!readOnly && <NoteConversationButton mindId={mindId} />}
             </>,
             slots.menu,
           )}

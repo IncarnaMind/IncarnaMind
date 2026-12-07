@@ -21,6 +21,7 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
+  splitFromPageMenu,
 } from "./app";
 
 /*
@@ -246,7 +247,7 @@ test("a checked Note with a sentence a check cannot settle says Checked with tha
       .toEqual({ meta: true, green: false });
   }
   await expect(button).toHaveAttribute("title", /^Checked .*1 sentence can’t be checked/);
-  await pointAndClick(window, window.getByTestId("split-group"));
+  await splitFromPageMenu(window);
   const pages = window.locator(".mind-scroller:visible");
   await expect(pages).toHaveCount(2);
   await setWindowSize(app, window, 1340, 900);
@@ -280,7 +281,7 @@ test("in Chinese and a narrow pane the button keeps its word and number; the key
   await expect(button.locator(".note-check-count")).toBeVisible();
   await setWindowSize(app, window, 1440, 900);
   // The Mind beside itself in a narrower window: each page under 400 px keeps the word and number.
-  await pointAndClick(window, window.getByTestId("split-group"));
+  await splitFromPageMenu(window);
   const pages = window.locator(".mind-scroller:visible");
   await expect(pages).toHaveCount(2);
   await setWindowSize(app, window, 1340, 900);

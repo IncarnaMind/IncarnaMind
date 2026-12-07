@@ -431,8 +431,8 @@ export function ownFile(
       if (!began && keptId) deps.kept.beganFrom(keptId);
       began = true;
       let letGo: string[] = [];
-      // Tried again with the sitting's next write if it fails, so no more are kept than the limit.
-      if (keptNew) {
+      // Put back (`sitting: false`) keeps all existing states; later writes trim past the limit.
+      if (keptNew && options.sitting !== false) {
         keptNew = !(await afterWriting("letting older kept states go", async () => {
           letGo = (await deps.kept.letGo(documentId)).map((each) => each.keptAt);
         }));

@@ -27,6 +27,8 @@ import { moveDocumentsBeside } from "../components/library/DocumentMoveTo";
 import { ObjectMenu, useObjectMenu } from "../components/ObjectMenu";
 import { ProblemLine } from "../components/ProblemLine";
 import { DocumentTagChips } from "../components/TagChips";
+import { useVersionView } from "../components/versions/useVersions";
+import { VersionChip, VersionsMenuItem } from "../components/versions/VersionChip";
 import { useLeftOutOfEvidence } from "../evidence";
 import { useGap, useLanguage, useT } from "../i18n";
 import { isListedDocument } from "../meetingTranscript";
@@ -135,6 +137,7 @@ function Toolbar({
   const language = useLanguage();
   const gap = useGap();
   const { document, tabId, preview, keep, target, embedded } = useContext(ViewerFrameContext);
+  const viewingOldVersion = useVersionView((state) => (tabId ? tabId in state.byTab : false));
   const documents = useAppStore((state) =>
     state.status.kind === "ready" ? state.documents : null,
   );
@@ -236,7 +239,7 @@ function Toolbar({
             className={`viewer-kind ${leading ? "ml-1" : "ml-1.5"}`}
           />
         )}
-        <div className="viewer-name-area">
+        <div className="viewer-title-slot">
           {document && rename.renaming ? (
             <span className="ml-1 min-w-15 max-w-md flex-1">
               <InlineName
@@ -264,6 +267,8 @@ ${sourceOf(document)}`
               {displayName(document)}
             </button>
           ) : null}
+        </div>
+        <div className="viewer-name-area">
           {document && <YourNoteLabel item={document} />}
           {document && isListedDocument(document) && <DocumentTagChips document={document} />}
         </div>
@@ -318,11 +323,14 @@ ${sourceOf(document)}`
             <OpenExternallyIcon />
           </button>
         )}
-        {document && checksFile(document) && (
+        {document && !viewingOldVersion && checksFile(document) && (
           <FileCheckButton
             document={document}
             contentHash={showingCited ? (cited?.contentHash ?? null) : null}
           />
+        )}
+        {document && tabId && (
+          <VersionChip tabId={tabId} target={{ kind: "document", id: document.id }} />
         )}
         {document && (
           <button
@@ -351,6 +359,13 @@ ${sourceOf(document)}`
               "document.rename": rename.start,
               "document.moveTo": () => moveDocumentsBeside(header.current, [document.id]),
             }}
+            more={
+              tabId
+                ? (close) => (
+                    <VersionsMenuItem tabId={tabId} testId="document-versions" close={close} />
+                  )
+                : undefined
+            }
             className="viewer-icon-button"
           />
         )}

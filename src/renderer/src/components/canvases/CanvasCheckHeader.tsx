@@ -10,6 +10,7 @@ import { useCanvasCheck } from "../../fileCheck";
 import { useT } from "../../i18n";
 import { useAppStore } from "../../store";
 import { ItemCheckButton } from "../../viewer/ItemCheckButton";
+import { VersionChip } from "../versions/VersionChip";
 
 /** How long the page has to answer with its text. */
 const READ_MS = 5000;
@@ -44,11 +45,13 @@ export function CanvasCheckHeader({
   canvas,
   version,
   host,
+  tabId,
 }: {
   canvas: Canvas;
   version: number;
   /** The showing of the page drawn now; null while it isn't. */
   host: string | null;
+  tabId?: string;
 }) {
   const t = useT();
   const file = useCanvasCheck(canvas.id, version, canvas.folderId);
@@ -87,6 +90,7 @@ export function CanvasCheckHeader({
           }
         />
       </span>
+      {tabId && <VersionChip tabId={tabId} target={{ kind: "canvas", id: canvas.id }} />}
     </div>
   );
 }

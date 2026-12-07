@@ -1,4 +1,6 @@
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { mindName } from "../../../../shared/naming";
 import { isWordFile, isWordType } from "../../../../shared/wordFileTypes";
 import { useAskedState } from "../../askedChanges";
 import { files } from "../../core";
@@ -10,7 +12,9 @@ import {
   type ReviewShown,
   WordPageContext,
 } from "../../editor/mindContext";
+import { mindEditor } from "../../editor/openEditors";
 import { useDraftScrollFollow } from "../../editor/useDraftScrollFollow";
+import { stopEditing } from "../../editWithAi";
 import { useT } from "../../i18n";
 import { assistantTabOf } from "../../layoutSlice";
 import { useWritingProperties } from "../../mindStyles";
@@ -35,6 +39,9 @@ import { MeetingFoot, MeetingSheet, useMeetingFootShown } from "../meetings/Meet
 import { ChatReadinessNotice } from "../providers/ChatReadinessNotice";
 import { dropIntoClass } from "../sidebarRows";
 import { buttonStyle } from "../ui";
+import { ReadOnlyVersionView } from "../versions/ReadOnlyVersionView";
+import { useVersionView } from "../versions/useVersions";
+import { VersionMoreMenu } from "../versions/VersionMoreMenu";
 import { useNoteControls } from "./noteControls";
 import { useTabPlace } from "./tabItems";
 
@@ -86,14 +93,48 @@ export function MindTab({ mindId }: { mindId: string }) {
   const askTurnId = askTurn?.mindId === mindId ? (askTurn.turnId ?? "") : "";
   const askUndo = useAskedState(askTurnId, mindId) === "can-undo";
   const reviewShown = review.shown;
+  const viewing = useVersionView((state) => (tabId ? (state.byTab[tabId] ?? null) : null));
+  const viewingThis =
+    tabId !== undefined &&
+    viewing !== null &&
+    viewing.target.kind === "mind" &&
+    viewing.target.id === mindId;
+  useEffect(() => {
+    if (!viewingThis) return;
+    const editor = mindEditor(mindId);
+    if (editor && !editor.isDestroyed) stopEditing(editor, mindId);
+  }, [viewingThis, mindId]);
   if (!mind) return null;
 
   return (
     <div className="relative flex min-h-0 flex-grow flex-col">
+      {viewingThis &&
+        viewing &&
+        tabId &&
+        placed?.more &&
+        createPortal(
+          <VersionMoreMenu
+            tabId={tabId}
+            viewing={viewing}
+            label={t("mind.more", { title: mindName(mind) || t("mind.untitled") })}
+          />,
+          placed.more,
+        )}
+      {viewingThis && viewing && tabId && (
+        <ReadOnlyVersionView
+          target={viewing.target}
+          version={viewing.version}
+          numbered={viewing.numbered}
+          totalVersions={viewing.totalVersions}
+          comparing={viewing.comparing}
+          onToggleCompare={() => useVersionView.getState().toggleCompare(tabId)}
+          onBack={() => useVersionView.getState().close(tabId)}
+        />
+      )}
       <div
         ref={review.setRow}
         data-review={reviewShown}
-        className="mind-tab-row relative flex min-h-0 flex-grow"
+        className={`mind-tab-row relative min-h-0 flex-grow ${viewingThis ? "hidden" : "flex"}`}
       >
         <div ref={setOutlineButton} className="note-outline-button-slot" />
         <div ref={setOutline} className="contents" />
@@ -135,15 +176,16 @@ export function MindTab({ mindId }: { mindId: string }) {
                     <PageSlotsContext.Provider
                       value={{
                         top,
-                        menu: placed?.controls ?? null,
-                        more: placed?.more ?? null,
+                        menu: viewingThis ? null : (placed?.controls ?? null),
+                        more: viewingThis ? null : (placed?.more ?? null),
                         count,
-                        badge,
+                        badge: viewingThis ? null : badge,
                         review: review.slot,
                         reviewShown,
                         outlineButton,
                         outline,
                         ask,
+                        suspended: viewingThis,
                       }}
                     >
                       <CompareSheetSlotContext.Provider value={sheetSlot}>

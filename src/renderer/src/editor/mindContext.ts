@@ -91,6 +91,8 @@ export const PageSlotsContext = createContext<{
   outlineButton: HTMLElement | null;
   outline: HTMLElement | null;
   ask: HTMLElement | null;
+  /** True while the tab hides this editor behind a read-only historical version view. */
+  suspended?: boolean;
 }>({
   top: null,
   menu: null,

@@ -3,7 +3,7 @@ import { mindEditor } from "../editor/openEditors";
 import { useNoteOutlines } from "../noteOutline";
 import { deleteTab, newTab, noteTabOf, stepTab, useNoteTabRename } from "../noteTabs";
 import type { Command, CommandContext } from "./registry";
-import { mindShown, onlyOne } from "./targets";
+import { mindLiveShown, onlyOne } from "./targets";
 
 /*
  * Tabs in a Note (#3414): each tab's menu, its keys in the panel and ⌘K, and New tab, which
@@ -37,13 +37,13 @@ export const noteTabCommands: readonly Command[] = [
     // ⌘Z in the Note takes it back.
     reversible: true,
     when: (ctx) => {
-      const mindId = mindShown(ctx);
+      const mindId = mindLiveShown(ctx);
       return onlyOne(ctx) && mindId !== null && mindEditor(mindId)?.isEditable === true;
     },
     run: (ctx) => {
-      const mindId = mindShown(ctx);
+      const mindId = mindLiveShown(ctx);
       const editor = mindId ? mindEditor(mindId) : null;
-      if (!mindId || !editor) return;
+      if (!mindId || !editor?.isEditable) return;
       useNoteOutlines.getState().setOpen(mindId, true);
       newTab(editor, mindId);
     },

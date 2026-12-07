@@ -2,12 +2,7 @@
 import type { RefObject } from "react";
 import type { AiOutput, AiOutputVersion } from "../../../../core/api";
 import { useLanguage, useT } from "../../i18n";
-import {
-  ChevronLeftLineIcon,
-  ChevronRightLineIcon,
-  CloseLineIcon,
-  ConversationLineIcon,
-} from "../icons";
+import { CloseLineIcon, ConversationLineIcon } from "../icons";
 import { iconButtonClass } from "../ui";
 import { ArtifactActions } from "./ArtifactActions";
 import {
@@ -20,15 +15,11 @@ import {
 export function ArtifactDetailHeader({
   item,
   version,
-  totalVersions,
-  onSelectVersion,
   closeRef,
   onClose,
 }: {
   item: AiOutput;
   version: AiOutputVersion | null;
-  totalVersions: number;
-  onSelectVersion: (next: number) => void;
   closeRef: RefObject<HTMLButtonElement | null>;
   onClose: () => void;
 }) {
@@ -39,7 +30,6 @@ export function ArtifactDetailHeader({
   const madeBy = artifactMadeByLabel(version ?? item, t);
   const when = formatArtifactFullWhen(version?.createdAt ?? item.createdAt, language);
   const conversationTitle = version?.conversation?.title || item.conversation?.title || null;
-  const currentVersion = version?.version ?? totalVersions;
   const metaLine = [kindLabel, madeBy, when].filter(Boolean).join(" · ");
 
   return (
@@ -88,41 +78,6 @@ export function ArtifactDetailHeader({
         >
           {metaLine}
         </p>
-        {totalVersions > 1 && (
-          <div
-            data-testid="artifact-version-switcher"
-            className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-rule bg-frame px-1 py-0.5"
-          >
-            <button
-              type="button"
-              data-testid="artifact-version-prev"
-              disabled={currentVersion <= 1}
-              onClick={() => onSelectVersion(currentVersion - 1)}
-              aria-label={t("artifacts.version.previous")}
-              title={t("artifacts.version.previous")}
-              className="inline-flex size-6 items-center justify-center rounded-sm text-ink-secondary transition-colors hover:bg-hover hover:text-ink disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-ink-secondary"
-            >
-              <ChevronLeftLineIcon />
-            </button>
-            <span
-              data-testid="artifact-version-label"
-              className="px-1.5 text-small tabular-nums text-ink-secondary select-none"
-            >
-              {t("artifacts.version.label", { current: currentVersion, total: totalVersions })}
-            </span>
-            <button
-              type="button"
-              data-testid="artifact-version-next"
-              disabled={currentVersion >= totalVersions}
-              onClick={() => onSelectVersion(currentVersion + 1)}
-              aria-label={t("artifacts.version.next")}
-              title={t("artifacts.version.next")}
-              className="inline-flex size-6 items-center justify-center rounded-sm text-ink-secondary transition-colors hover:bg-hover hover:text-ink disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-ink-secondary"
-            >
-              <ChevronRightLineIcon />
-            </button>
-          </div>
-        )}
       </div>
 
       {conversationTitle && (

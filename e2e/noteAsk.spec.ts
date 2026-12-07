@@ -20,6 +20,7 @@ import {
   setWindowSize,
   sidebarFolder,
   slideSelect,
+  toggleConversationFromPageMenu,
   urlsOpened,
   writeNote,
 } from "./app";
@@ -155,10 +156,6 @@ test("a request at a Note's foot changes the selected words at once, says what i
     const pill = box.getByTestId("note-ask-pill");
     const problem = box.getByTestId("note-ask-problem");
     const words = box.getByTestId("note-ask-pill-open");
-    // Show conversation sits in the Note's tab strip, beside its menu (#3765).
-    const toggle = window.locator(
-      '[data-testid="tab-group"][data-focused] [data-testid="note-ask-conversation-toggle"]',
-    );
     const send = async (words: string) => {
       await pointAndClick(window, input);
       await window.keyboard.type(words);
@@ -229,7 +226,11 @@ test("a request at a Note's foot changes the selected words at once, says what i
     await expect(pill).toHaveCount(0);
 
     // A failure says why in one line, with what to do; the words wait in the input.
+    // Signed out since the request before: preflight isn't repeated (#4088), so the first request
+    // discovers the sign-out and the next asks first, keeping the words in the input.
     await nextRun("signed-out");
+    await send("Shorter, please");
+    await expect(problem).toHaveText("Claude Code isn’t signed in on this computer. · Sign in");
     await send("Make it shorter");
     await expect(problem).toHaveText("Claude Code isn’t signed in on this computer. · Sign in");
     await expect(input).toHaveValue("Make it shorter");
@@ -244,10 +245,9 @@ test("a request at a Note's foot changes the selected words at once, says what i
     await expect(pill).toHaveText("It counts the ship calls the harbour handled in 2025.");
     // Pressed, the line opens the conversation upward in the box, at that reply: the reply is in
     // one place at a time, and the top row keeps only what the conversation doesn't show.
-    await expect(toggle).toHaveAttribute("aria-label", "Show conversation");
     await pointAndClick(window, words);
     const conversation = box.getByTestId("note-ask-panel");
-    await expect(conversation.getByTestId("note-column-turn")).toHaveCount(3);
+    await expect(conversation.getByTestId("note-column-turn")).toHaveCount(5);
     await expect(conversation.getByTestId("note-column-turn").last()).toContainText(
       "It counts the ship calls the harbour handled in 2025.",
     );
@@ -255,11 +255,10 @@ test("a request at a Note's foot changes the selected words at once, says what i
     await expect(pill).toHaveCount(0);
     // The keyboard is in the input, where the next request is typed.
     await expect(input).toBeFocused();
-    await expect(toggle).toHaveAttribute("aria-label", "Hide conversation");
     await both(app, window, "note-ask-conversation", async () => {
-      await expect(toggle).toHaveAttribute("aria-label", "隐藏对话");
+      await expect(conversation).toBeVisible();
     });
-    await pointAndClick(window, toggle);
+    await toggleConversationFromPageMenu(window);
     await expect(conversation).toHaveCount(0);
     await expect(pill).toHaveText("It counts the ship calls the harbour handled in 2025.");
 
