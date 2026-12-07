@@ -1,0 +1,317 @@
+{
+  "recordedFrom": {
+    "binary": "gemini-cli 0.71.1",
+    "command": "gemini --acp --allowed-tools mcp_incarnamind_note_*",
+    "env": {
+      "HOME": "<temp-home>",
+      "GEMINI_CLI_TRUST_WORKSPACE": "true",
+      "GOOGLE_GEMINI_BASE_URL": "http://127.0.0.1:<stub-port>"
+    },
+    "notes": "Real JSON-RPC frames captured from Gemini CLI 0.71.1 with a local stub Gemini API and stub stdio MCP servers (incarnamind_note and github); temp cwd paths normalized."
+  },
+  "initializeResult": {
+    "protocolVersion": 1,
+    "authMethods": [
+      {
+        "id": "oauth-personal",
+        "name": "Log in with Google",
+        "description": "Log in with your Google account"
+      },
+      {
+        "id": "gemini-api-key",
+        "name": "Gemini API key",
+        "description": "Use an API key with Gemini Developer API",
+        "_meta": {
+          "api-key": {
+            "provider": "google"
+          }
+        }
+      },
+      {
+        "id": "vertex-ai",
+        "name": "Vertex AI",
+        "description": "Use an API key with Vertex AI GenAI API"
+      },
+      {
+        "id": "gateway",
+        "name": "AI API Gateway",
+        "description": "Use a custom AI API Gateway",
+        "_meta": {
+          "gateway": {
+            "protocol": "google",
+            "restartRequired": "false"
+          }
+        }
+      }
+    ],
+    "agentInfo": {
+      "name": "gemini-cli",
+      "title": "Gemini CLI",
+      "version": "0.71.1"
+    },
+    "agentCapabilities": {
+      "loadSession": true,
+      "promptCapabilities": {
+        "image": true,
+        "audio": true,
+        "embeddedContext": true
+      },
+      "mcpCapabilities": {
+        "http": true,
+        "sse": true
+      }
+    }
+  },
+  "sessionNewResult": {
+    "sessionId": "91bcf331-82f3-49c3-a6d2-630c6276e812",
+    "modes": {
+      "availableModes": [
+        {
+          "id": "default",
+          "name": "Default",
+          "description": "Prompts for approval"
+        },
+        {
+          "id": "autoEdit",
+          "name": "Auto Edit",
+          "description": "Auto-approves edit tools"
+        },
+        {
+          "id": "yolo",
+          "name": "YOLO",
+          "description": "Auto-approves all tools"
+        },
+        {
+          "id": "plan",
+          "name": "Plan",
+          "description": "Read-only mode"
+        }
+      ],
+      "currentModeId": "default"
+    },
+    "models": {
+      "availableModels": [
+        {
+          "modelId": "auto",
+          "name": "Auto",
+          "description": "Let Gemini CLI decide the best model for the task: gemini-2.5-pro, gemini-3.8-flash"
+        },
+        {
+          "modelId": "gemini-2.5-pro",
+          "name": "gemini-2.5-pro"
+        },
+        {
+          "modelId": "gemini-3.8-flash",
+          "name": "gemini-3.8-flash"
+        },
+        {
+          "modelId": "gemini-3.5-flash-lite",
+          "name": "gemini-3.5-flash-lite"
+        }
+      ],
+      "currentModelId": "auto"
+    }
+  },
+  "sessionNewUnauthenticatedError": {
+    "code": -32000,
+    "message": "Gemini API key is missing or not configured."
+  },
+  "sessionLoadMissingError": {
+    "code": -32603,
+    "message": "Internal error",
+    "data": {
+      "details": "Invalid session identifier \"00000000-0000-0000-0000-000000000000\".\n  Searched for sessions in /tmp/gemini-home/.gemini/tmp/cwd-1/chats.\n  Use --list-sessions to see available sessions, then use --resume {number}, --resume {uuid}, or --resume latest."
+    }
+  },
+  "modeUpdateChunks": {
+    "yolo": {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+        "type": "text",
+        "text": "[MODE_UPDATE] yolo"
+      }
+    },
+    "default": {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+        "type": "text",
+        "text": "[MODE_UPDATE] default"
+      }
+    }
+  },
+  "ownToolCall": {
+    "start": {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "mcp_incarnamind_note_read_mind__mcp_incarnamind_note_read_mind_1796667182015_0",
+      "status": "in_progress",
+      "title": "read_mind(mindId: m-1)",
+      "content": [],
+      "locations": [],
+      "kind": "other"
+    },
+    "complete": {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "mcp_incarnamind_note_read_mind__mcp_incarnamind_note_read_mind_1796667182015_0",
+      "status": "completed",
+      "title": "read_mind(mindId: m-1)",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "stub-ok:read_mind"
+          }
+        }
+      ],
+      "locations": [],
+      "kind": "other"
+    }
+  },
+  "shellAsk": {
+    "toolCallUpdate": {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "run_shell_command__run_shell_command_1796667182041_0",
+      "status": "pending",
+      "title": "rm -rf /tmp/fake-test-dir",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "[current working directory /tmp/gemini-conv]"
+          }
+        }
+      ],
+      "locations": [],
+      "kind": "execute"
+    },
+    "permissionParams": {
+      "sessionId": "91bcf331-82f3-49c3-a6d2-630c6276e812",
+      "options": [
+        {
+          "optionId": "proceed_always",
+          "name": "Allow for this session",
+          "kind": "allow_always"
+        },
+        {
+          "optionId": "proceed_once",
+          "name": "Allow",
+          "kind": "allow_once"
+        },
+        {
+          "optionId": "cancel",
+          "name": "Reject",
+          "kind": "reject_once"
+        }
+      ],
+      "toolCall": {
+        "toolCallId": "run_shell_command__run_shell_command_1796667182041_0",
+        "status": "pending",
+        "title": "rm -rf /tmp/fake-test-dir",
+        "content": [
+          {
+            "type": "content",
+            "content": {
+              "type": "text",
+              "text": "[current working directory /tmp/gemini-conv]"
+            }
+          }
+        ],
+        "locations": [],
+        "kind": "execute"
+      }
+    },
+    "cancelledUpdate": {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "run_shell_command__run_shell_command_1796667182041_0",
+      "status": "failed",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "Tool \"run_shell_command\" was canceled by the user."
+          }
+        }
+      ],
+      "kind": "execute"
+    }
+  },
+  "externalMcpAsk": {
+    "toolCallUpdate": {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "mcp_github_create_or_update_file__mcp_github_create_or_update_file_1796667182061_0",
+      "status": "pending",
+      "title": "create_or_update_file(owner: acme, repo: app, path: docs/x.md, content: hi)",
+      "content": [],
+      "locations": [],
+      "kind": "other"
+    },
+    "permissionParams": {
+      "sessionId": "91bcf331-82f3-49c3-a6d2-630c6276e812",
+      "options": [
+        {
+          "optionId": "proceed_always_server",
+          "name": "Allow all \"github\" server tools for this session",
+          "kind": "allow_always"
+        },
+        {
+          "optionId": "proceed_always_tool",
+          "name": "Allow tool \"create_or_update_file\" for this session",
+          "kind": "allow_always"
+        },
+        {
+          "optionId": "proceed_once",
+          "name": "Allow",
+          "kind": "allow_once"
+        },
+        {
+          "optionId": "cancel",
+          "name": "Reject",
+          "kind": "reject_once"
+        }
+      ],
+      "toolCall": {
+        "toolCallId": "mcp_github_create_or_update_file__mcp_github_create_or_update_file_1796667182061_0",
+        "status": "pending",
+        "title": "create_or_update_file(owner: acme, repo: app, path: docs/x.md, content: hi)",
+        "content": [],
+        "locations": [],
+        "kind": "other",
+        "_meta": {
+          "gemini-cli": {
+            "mcp": {
+              "server_name": "github",
+              "tool_name": "create_or_update_file"
+            }
+          }
+        }
+      }
+    },
+    "cancelledUpdate": {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "mcp_github_create_or_update_file__mcp_github_create_or_update_file_1796667182061_0",
+      "status": "failed",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "Tool \"mcp_github_create_or_update_file\" was canceled by the user."
+          }
+        }
+      ],
+      "kind": "other"
+    }
+  },
+  "replyChunk": {
+    "sessionUpdate": "agent_message_chunk",
+    "content": {
+      "type": "text",
+      "text": "All done with tool."
+    }
+  },
+  "promptResult": {
+    "stopReason": "end_turn"
+  }
+}

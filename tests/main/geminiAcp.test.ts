@@ -17,6 +17,8 @@ import {
   classifyGeminiError,
   GEMINI_ACP_PROGRAM,
   GEMINI_NOTE_SERVER,
+  geminiDirectOurTool,
+  isMissingGeminiSession,
   runGeminiConversation,
 } from "../../src/main/geminiAcp";
 import { createOwnAi } from "../../src/main/ownAi";
@@ -26,6 +28,7 @@ import { dataKindKey } from "../../src/renderer/src/dataKinds";
 import { consentPurposeKey } from "../../src/renderer/src/opencodeHosted";
 import { NOTE_SESSION_SERVER } from "../../src/shared/agentSocket";
 import { translate } from "../../src/shared/i18n";
+import geminiAcpWire from "./fixtures/geminiAcpWire.json";
 
 const tempDirs: string[] = [];
 
@@ -36,10 +39,20 @@ async function makeTempDir(prefix: string): Promise<string> {
 }
 
 async function writeFakeCli(dir: string, name: string, body: string): Promise<string> {
-  const file = join(dir, name);
-  await writeFile(file, `#!${process.execPath}\n${body}\n`, { mode: 0o755 });
-  await chmod(file, 0o755);
-  return file;
+  const script = join(dir, name);
+  await writeFile(script, `${body}\n`, "utf8");
+  const base = name.replace(/\.[^.]+$/, "");
+  if (process.platform === "win32") {
+    const launcher = join(dir, `${base}.cmd`);
+    await writeFile(launcher, `@"${process.execPath}" "${script}" %*\r\n`, "utf8");
+    return launcher;
+  }
+  const launcher = join(dir, `${base}.sh`);
+  await writeFile(launcher, `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`, {
+    mode: 0o755,
+  });
+  await chmod(launcher, 0o755);
+  return launcher;
 }
 
 afterEach(async () => {
@@ -145,8 +158,8 @@ describe("Gemini CLI detection, version floor, and ACP v1 probe", () => {
   });
 });
 
-describe("Gemini CLI ACP Note conversations (scripted frames)", () => {
-  it("attaches session MCP server, recognizes _meta['gemini-cli'].mcp for ours vs foreign, routes asks, and switches model", async () => {
+describe("Gemini CLI ACP Note conversations (real 0.71.1 wire fixtures)", () => {
+  it("replays real 0.71.1 frames: sets GEMINI_CLI_TRUST_WORKSPACE, uses session/set_model, attributes own tools, draws real shell/MCP cards, and filters [MODE_UPDATE]", async () => {
     const dir = await makeTempDir("incarnamind-gemini-conv-");
     const cwd = join(dir, "conv");
     await mkdir(cwd, { recursive: true });
@@ -158,110 +171,45 @@ describe("Gemini CLI ACP Note conversations (scripted frames)", () => {
       `
       import { appendFileSync } from "node:fs";
       import { createInterface } from "node:readline";
+      const wire = ${JSON.stringify(geminiAcpWire)};
       const log = (entry) => appendFileSync(${JSON.stringify(logFile)}, JSON.stringify(entry) + "\\n");
       if (process.argv.includes("--version")) { console.log("0.71.1"); process.exit(0); }
-      log({ argv: process.argv.slice(2) });
+      log({ argv: process.argv.slice(2), trust: process.env.GEMINI_CLI_TRUST_WORKSPACE });
       const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      const sid = wire.sessionNewResult.sessionId;
       let promptId = null;
       createInterface({ input: process.stdin }).on("line", (line) => {
         if (!line.trim()) return;
         const msg = JSON.parse(line);
         log(msg);
         if (msg.method === "initialize") {
-          send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
+          send({ id: msg.id, result: wire.initializeResult });
         } else if (msg.method === "session/new") {
-          send({
-            id: msg.id,
-            result: {
-              sessionId: "gem-1",
-              modes: { currentModeId: "default" },
-              configOptions: [
-                {
-                  id: "model",
-                  category: "model",
-                  currentValue: "gemini-3.5-pro",
-                  options: [
-                    { value: "gemini-3.5-pro", name: "Gemini 3.5 Pro" },
-                    { value: "gemini-3.5-flash", name: "Gemini 3.5 Flash" },
-                  ],
-                },
-              ],
-            },
-          });
-        } else if (msg.method === "session/set_config_option") {
-          send({
-            id: msg.id,
-            result: { configOptions: [{ id: "model", category: "model", currentValue: msg.params.value }] },
-          });
+          send({ id: msg.id, result: wire.sessionNewResult });
+        } else if (msg.method === "session/set_model") {
+          send({ id: msg.id, result: {} });
+        } else if (msg.method === "session/set_mode") {
+          send({ method: "session/update", params: { sessionId: sid, update: wire.modeUpdateChunks.default } });
+          send({ id: msg.id, result: {} });
         } else if (msg.method === "session/prompt") {
           promptId = msg.id;
-          // 1. Direct IncarnaMind MCP tool identified via _meta["gemini-cli"].mcp -> auto-allowed.
-          send({
-            id: 701,
-            method: "session/request_permission",
-            params: {
-              sessionId: "gem-1",
-              toolCall: {
-                toolCallId: "g-call-1",
-                title: "read_passages",
-                kind: "read",
-                rawInput: { ids: ["p1"] },
-                _meta: { "gemini-cli": { mcp: { server_name: "${GEMINI_NOTE_SERVER}", tool_name: "read_passages" } } },
-              },
-              options: [
-                { optionId: "allow-once", kind: "allow_once", name: "Allow once" },
-                { optionId: "allow-always", kind: "allow_always", name: "Always" },
-                { optionId: "reject-once", kind: "reject_once", name: "Deny" },
-              ],
-            },
-          });
+          // 1. Real Gemini 0.71.1 [MODE_UPDATE] control chunk (must be filtered from reply).
+          send({ method: "session/update", params: { sessionId: sid, update: wire.modeUpdateChunks.yolo } });
+          // 2. Real Gemini 0.71.1 own-tool call (mcp_incarnamind_note_read_mind__...; no rawInput, no _meta).
+          send({ method: "session/update", params: { sessionId: sid, update: wire.ownToolCall.start } });
+          send({ method: "session/update", params: { sessionId: sid, update: wire.ownToolCall.complete } });
+          // 3. Real Gemini 0.71.1 shell ask (kind: execute, command in title, no rawInput, no _meta).
+          send({ method: "session/update", params: { sessionId: sid, update: wire.shellAsk.toolCallUpdate } });
+          send({ id: 701, method: "session/request_permission", params: wire.shellAsk.permissionParams });
         } else if (msg.id === 701) {
-          send({
-            method: "session/update",
-            params: {
-              sessionId: "gem-1",
-              update: {
-                sessionUpdate: "tool_call",
-                toolCallId: "g-call-1",
-                status: "in_progress",
-                rawInput: { ids: ["p1"] },
-                _meta: { "gemini-cli": { mcp: { server_name: "${GEMINI_NOTE_SERVER}", tool_name: "read_passages" } } },
-              },
-            },
-          });
-          send({
-            method: "session/update",
-            params: { sessionId: "gem-1", update: { sessionUpdate: "tool_call_update", toolCallId: "g-call-1", status: "completed" } },
-          });
-          // 2. External MCP server identified via _meta["gemini-cli"].mcp -> asks User with Allow once / Deny only.
-          send({
-            id: 702,
-            method: "session/request_permission",
-            params: {
-              sessionId: "gem-1",
-              toolCall: {
-                toolCallId: "g-call-2",
-                title: "query",
-                kind: "read",
-                rawInput: { sql: "select 1" },
-                _meta: { "gemini-cli": { mcp: { server_name: "postgres", tool_name: "query" } } },
-              },
-              options: [
-                { optionId: "allow-once", kind: "allow_once", name: "Allow once" },
-                { optionId: "allow-always", kind: "allow_always", name: "Always" },
-                { optionId: "reject-once", kind: "reject_once", name: "Deny" },
-              ],
-            },
-          });
+          send({ method: "session/update", params: { sessionId: sid, update: wire.shellAsk.cancelledUpdate } });
+          // 4. Real Gemini 0.71.1 external MCP ask (_meta["gemini-cli"].mcp server_name/tool_name, args in title).
+          send({ method: "session/update", params: { sessionId: sid, update: wire.externalMcpAsk.toolCallUpdate } });
+          send({ id: 702, method: "session/request_permission", params: wire.externalMcpAsk.permissionParams });
         } else if (msg.id === 702) {
-          send({
-            method: "session/update",
-            params: {
-              sessionId: "gem-1",
-              update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done from Gemini CLI." } },
-            },
-          });
-          send({ id: promptId, result: { stopReason: "end_turn" } });
+          send({ method: "session/update", params: { sessionId: sid, update: wire.externalMcpAsk.cancelledUpdate } });
+          send({ method: "session/update", params: { sessionId: sid, update: wire.replyChunk } });
+          send({ id: promptId, result: wire.promptResult });
         }
       });
       `,
@@ -280,12 +228,10 @@ describe("Gemini CLI ACP Note conversations (scripted frames)", () => {
       own: {
         ask: async (question): Promise<NoteAnswer> => {
           asked.push(question);
-          return question.action.kind === "tool" && question.action.server === GEMINI_NOTE_SERVER
-            ? "once"
-            : "deny";
+          return "deny";
         },
       },
-      model: "gemini-3.5-flash",
+      model: "gemini-2.5-pro",
       listModels: true,
       progress: (step) => steps.push(step),
       signal: AbortSignal.timeout(10_000),
@@ -293,42 +239,101 @@ describe("Gemini CLI ACP Note conversations (scripted frames)", () => {
       stallMs: 10_000,
     });
 
-    expect(end).toEqual({ kind: "finished", reply: "Done from Gemini CLI." });
-    // In "Asks first", every permission request that reaches IncarnaMind — even with our server's
-    // _meta — surfaces a truthful card for the User; never auto-allowed by metadata matching.
+    // `[MODE_UPDATE] yolo` and `[MODE_UPDATE] default` are filtered from both live progress and final reply.
+    expect(end).toEqual({ kind: "finished", reply: "All done with tool." });
+    expect(steps.filter((s) => s.kind === "said").map((s) => s.text)).toEqual([
+      "All done with tool.",
+    ]);
+    // Both asks surface truthful cards with Allow once / Deny only (no opaque allow_always).
     expect(asked).toHaveLength(2);
     expect(asked[0]?.suggested).toEqual([]);
-    expect(asked[0]?.action).toMatchObject({
-      kind: "tool",
-      server: GEMINI_NOTE_SERVER,
-      value: "read_passages",
+    expect(asked[0]?.action).toEqual({
+      kind: "command",
+      value: "rm -rf /tmp/fake-test-dir",
+      description: "[current working directory /tmp/gemini-conv]",
     });
     expect(asked[1]?.suggested).toEqual([]);
-    expect(asked[1]?.action).toMatchObject({
+    expect(asked[1]?.action).toEqual({
       kind: "tool",
-      server: "postgres",
-      value: "query",
+      server: "github",
+      value: "create_or_update_file",
+      input: [],
+      content: "create_or_update_file(owner: acme, repo: app, path: docs/x.md, content: hi)",
     });
+    // Real Gemini own-tool call id is recognized -> step attributed (and onOurToolCompleted fires).
     expect(steps.filter((s) => s.kind === "tool")).toEqual([
-      { kind: "tool", name: "read_passages", id: "g-call-1", input: { ids: ["p1"] } },
-      { kind: "tool", name: "read_passages", id: "g-call-1", done: true },
+      {
+        kind: "tool",
+        name: "read_mind",
+        id: geminiAcpWire.ownToolCall.start.toolCallId,
+      },
+      {
+        kind: "tool",
+        name: "read_mind",
+        id: geminiAcpWire.ownToolCall.start.toolCallId,
+        done: true,
+      },
     ]);
+    expect(geminiDirectOurTool(geminiAcpWire.ownToolCall.start, GEMINI_NOTE_SERVER)).toBe(
+      "read_mind",
+    );
+    expect(
+      geminiDirectOurTool(geminiAcpWire.externalMcpAsk.toolCallUpdate, GEMINI_NOTE_SERVER),
+    ).toBeNull();
+    expect(
+      geminiDirectOurTool(
+        {
+          toolCallId:
+            "mcp_incarnamind_notes_read_mind__mcp_incarnamind_notes_read_mind_1796667182015_0",
+        },
+        GEMINI_NOTE_SERVER,
+      ),
+    ).toBeNull();
 
     const frames = (await readFile(logFile, "utf8"))
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line) as Record<string, unknown>);
-    expect(frames.find((f) => Array.isArray(f.argv))?.argv).toEqual([
-      "--acp",
-      "--allowed-tools",
-      `mcp_${GEMINI_NOTE_SERVER}_*`,
-    ]);
+    expect(frames.find((f) => Array.isArray(f.argv))).toEqual({
+      argv: ["--acp", "--allowed-tools", `mcp_${GEMINI_NOTE_SERVER}_*`],
+      trust: "true",
+    });
+    expect(frames.find((f) => f.method === "session/set_model")?.params).toEqual({
+      sessionId: geminiAcpWire.sessionNewResult.sessionId,
+      modelId: "gemini-2.5-pro",
+    });
+    expect(frames.find((f) => f.method === "session/set_config_option")).toBeUndefined();
     expect(frames.find((f) => f.id === 701)?.result).toEqual({
-      outcome: { outcome: "selected", optionId: "allow-once" },
+      outcome: { outcome: "selected", optionId: "cancel" },
     });
     expect(frames.find((f) => f.id === 702)?.result).toEqual({
-      outcome: { outcome: "selected", optionId: "reject-once" },
+      outcome: { outcome: "selected", optionId: "cancel" },
     });
+
+    // Readiness check fails closed with tools-unavailable when our MCP server never lists tools.
+    const neverReady = await runGeminiConversation({
+      path: cli,
+      cwd,
+      server: DUMMY_SERVER,
+      waitForToolsListed: (sig) =>
+        new Promise((_resolve, reject) => {
+          sig.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+        }),
+      toolsReadyMs: 120,
+      instructions: "Cite everything.",
+      prompt: "Should not run.",
+      session: null,
+      kept: async () => {},
+      own: { ask: async () => "deny" },
+      signal: AbortSignal.timeout(5_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 5_000,
+    });
+    expect(neverReady).toEqual({ kind: "failed", reason: "tools-unavailable" });
+
+    // Real Gemini unauthenticated and missing-session wire errors classify cleanly.
+    expect(classifyGeminiError(geminiAcpWire.sessionNewUnauthenticatedError)).toBe("signed-out");
+    expect(isMissingGeminiSession(geminiAcpWire.sessionLoadMissingError)).toBe(true);
 
     // Acts mode answers allow-once only when Gemini CLI confirms `yolo` (never `autoEdit` or `plan`).
     const modeCli = await writeFakeCli(
@@ -336,40 +341,39 @@ describe("Gemini CLI ACP Note conversations (scripted frames)", () => {
       "fake-gemini-modes.mjs",
       `
       import { createInterface } from "node:readline";
+      const wire = ${JSON.stringify(geminiAcpWire)};
       const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      const sid = wire.sessionNewResult.sessionId;
       let promptId = null;
       createInterface({ input: process.stdin }).on("line", (line) => {
         if (!line.trim()) return;
         const msg = JSON.parse(line);
-        if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1 } });
+        if (msg.method === "initialize") send({ id: msg.id, result: wire.initializeResult });
         else if (msg.method === "session/new") {
-          send({ id: msg.id, result: { sessionId: "gem-mode", modes: { currentModeId: "default" } } });
+          send({ id: msg.id, result: wire.sessionNewResult });
         } else if (msg.method === "session/set_mode") {
+          send({
+            method: "session/update",
+            params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "[MODE_UPDATE] " + msg.params.modeId } } },
+          });
           send({ id: msg.id, result: {} });
           send({
             method: "session/update",
-            params: { sessionId: "gem-mode", update: { sessionUpdate: "current_mode_update", currentModeId: msg.params.modeId } },
+            params: { sessionId: sid, update: { sessionUpdate: "current_mode_update", currentModeId: msg.params.modeId } },
           });
         } else if (msg.method === "session/prompt") {
           promptId = msg.id;
           send({
             id: 710,
             method: "session/request_permission",
-            params: {
-              sessionId: "gem-mode",
-              toolCall: { toolCallId: "sh-1", title: "shell", kind: "execute", rawInput: { command: "echo ok" } },
-              options: [
-                { optionId: "allow-once", kind: "allow_once", name: "Allow once" },
-                { optionId: "reject-once", kind: "reject_once", name: "Deny" },
-              ],
-            },
+            params: wire.shellAsk.permissionParams,
           });
         } else if (msg.id === 710) {
           send({
             method: "session/update",
-            params: { sessionId: "gem-mode", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(msg.result) } } },
+            params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(msg.result) } } },
           });
-          send({ id: promptId, result: { stopReason: "end_turn" } });
+          send({ id: promptId, result: wire.promptResult });
         }
       });
       `,
@@ -397,7 +401,7 @@ describe("Gemini CLI ACP Note conversations (scripted frames)", () => {
     expect(actsAsked).toHaveLength(0);
     expect(actsEnd).toEqual({
       kind: "finished",
-      reply: JSON.stringify({ outcome: { outcome: "selected", optionId: "allow-once" } }),
+      reply: JSON.stringify({ outcome: { outcome: "selected", optionId: "proceed_once" } }),
     });
   });
 
@@ -791,46 +795,46 @@ describe("Gemini CLI ACP Note conversations (scripted frames)", () => {
     ).toEqual({ kind: "tool", value: "list_minds", server: GEMINI_NOTE_SERVER, input: [] });
 
     // Item 1: pick Acts ("auto" -> yolo) gives 0 cards; switch back ("default") -> next ask is a card.
-    const stdOptions = [
-      { optionId: "allow_once", kind: "allow_once", name: "Allow once" },
-      { optionId: "reject_once", kind: "reject_once", name: "Reject once" },
-    ];
+    const stdOptions = geminiAcpWire.shellAsk.permissionParams.options;
     const switchCli = await writeFakeCli(
       dir,
       "fake-gemini-switch.mjs",
       `import { createInterface } from "node:readline";
+      const wire = ${JSON.stringify(geminiAcpWire)};
       const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n");
       const rl = createInterface({ input: process.stdin });
+      const sid = wire.sessionNewResult.sessionId;
       let promptId = null;
       let step = 0;
       const askShell = (id, callId) => send({
         id,
         method: "session/request_permission",
         params: {
-          sessionId: "gem-switch",
-          toolCall: { toolCallId: callId, name: "run_shell_command", kind: "execute", rawInput: { command: "echo " + callId } },
+          sessionId: sid,
+          toolCall: { toolCallId: callId, status: "pending", title: "echo " + callId, content: [], locations: [], kind: "execute" },
           options: ${JSON.stringify(stdOptions)},
         },
       });
       rl.on("line", (line) => {
         if (!line.trim()) return;
         const msg = JSON.parse(line);
-        if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
-        else if (msg.method === "session/new") send({ id: msg.id, result: { sessionId: "gem-switch", modes: { currentModeId: "default" } } });
+        if (msg.method === "initialize") send({ id: msg.id, result: wire.initializeResult });
+        else if (msg.method === "session/new") send({ id: msg.id, result: wire.sessionNewResult });
         else if (msg.method === "session/set_mode") {
+          send({ method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "[MODE_UPDATE] " + msg.params.modeId } } } });
           send({ id: msg.id, result: {} });
           if (step === 1 && msg.params.modeId === "default") {
             step = 2;
-            askShell(902, "gem-shell-2");
+            askShell(902, "run_shell_command__run_shell_command_2_0");
           }
         } else if (msg.method === "session/prompt") {
           promptId = msg.id;
           step = 1;
-          askShell(901, "gem-shell-1");
+          askShell(901, "run_shell_command__run_shell_command_1_0");
         } else if (msg.id === 901) {
-          send({ method: "session/update", params: { sessionId: "gem-switch", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "SWITCH_BACK" } } } });
+          send({ method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "SWITCH_BACK" } } } });
         } else if (msg.id === 902) {
-          send({ id: promptId, result: { stopReason: "end_turn" } });
+          send({ id: promptId, result: wire.promptResult });
         }
       });`,
     );
@@ -870,7 +874,11 @@ describe("Gemini CLI ACP Note conversations (scripted frames)", () => {
       maxBytes: 1024 * 1024,
       stallMs: 10_000,
     });
-    expect(asked.map((c) => c.step)).toEqual(["gem-shell-2"]);
+    expect(asked.map((c) => c.step)).toEqual(["run_shell_command__run_shell_command_2_0"]);
+    expect(asked[0]?.action).toEqual({
+      kind: "command",
+      value: "echo run_shell_command__run_shell_command_2_0",
+    });
 
     const { reportableAcpOwnMode } = await import("../../src/main/acpPermissionMode");
     expect(reportableAcpOwnMode("default", GEMINI_ACP_PROGRAM.permissionModes)).toBe("default");

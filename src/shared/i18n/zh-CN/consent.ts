@@ -36,7 +36,7 @@ export const messages = {
   "consent.data.note-requests.codex":
     "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话；以及你向通话助手提的问题。Codex 会把每段对话保存在这台电脑上，直到你在历史对话中删除、彻底删除它唯一涉及的笔记、断开它或在这里撤回（与其他笔记共用的对话会保留）",
   "consent.data.note-requests.gemini-cli":
-    "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话。Gemini CLI 会在它自己的文件夹（默认为 ~/.gemini；设置了 GEMINI_CLI_HOME 时，为该变量指向的文件夹）里保存每段对话的会话文件，直到你在那里清除；在历史对话中删除会移除 IncarnaMind 里的记录和会话关联",
+    "笔记标题、你每次在笔记底部输入框里发送的内容、你选中的文字（未选中文字时，为光标所在段落开头的文字，最多 80 个字符），以及笔记的通话正在录制或已暂停时转写稿的名称和仍在转写、尚未定稿的话。Gemini CLI 会在它自己的文件夹（默认为 ~/.gemini；设置了 GEMINI_CLI_HOME 时，为该变量指向的文件夹）里保存每段对话的会话文件，直到你在那里清除；在历史对话中删除会移除 IncarnaMind 里的记录和会话关联",
   "consent.data.note-requests.kimi-code":
     "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话。Kimi Code 会在它自己的数据文件夹里的 sessions 子文件夹保存每段对话的会话文件（默认为 ~/.kimi-code/sessions；设置了 KIMI_CODE_HOME 时，为该变量指向的文件夹下的 sessions），直到你在那里清除；在历史对话中删除会移除 IncarnaMind 里的记录和会话关联",
   "consent.data.note-requests.opencode":

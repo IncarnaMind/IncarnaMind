@@ -7,7 +7,7 @@ export const messages = {
   "agents.programs.consent.codex":
     "Checks and note requests run Codex in the background on your ChatGPT plan or API key. It can read your Documents and notes and write or edit notes; what it reads goes to its AI model.",
   "agents.programs.consent.gemini":
-    "Note requests run Gemini CLI in the note’s conversation; ask for a check there. It can read your Documents and write or edit notes; what it reads goes to its AI model.",
+    "Note requests run Gemini CLI in the note’s conversation; ask for a check there. It can read your Documents and write or edit notes; what it reads goes to its AI model. Gemini CLI keeps its own session files on this computer (~/.gemini, or GEMINI_CLI_HOME if set); deleting a conversation here doesn’t remove them.",
   "agents.programs.consent.kimi":
     "Note requests run Kimi Code in the note’s conversation; ask for a check there. It can read your Documents and write or edit notes; what it reads goes to its AI model.",
   "agents.programs.consent.opencode":
