@@ -287,6 +287,8 @@ export interface AcpProgram<TRun extends AcpConversationRun = AcpConversationRun
   conversationOnlyTools?: ReadonlySet<string>;
   /** Program-specific error classification (`defaultAcpFailure` by default). */
   classifyError?(error: unknown): OwnAiFailure;
+  /** Optional classifier for a non-JSON stdout line; when absent or returning null, stays unreadable. */
+  classifyUnreadable?(line: string): OwnAiFailure | null;
   /** Program-specific missing-session check (`missingAcpSession` by default). */
   isMissingSession?(error: unknown): boolean;
   /** Optional filter for non-reply `agent_message_chunk` control text (e.g. Gemini `[MODE_UPDATE]`). */
@@ -1869,9 +1871,14 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         };
       }
       if (!run.signal.aborted && failedAsync !== null) return failedAsync;
-      if (!run.signal.aborted && error instanceof UnreadableLineError && lastUnreadable !== "") {
-        const reason = failureOf({ message: lastUnreadable });
-        if (reason !== "service") return { kind: "failed", reason };
+      if (
+        !run.signal.aborted &&
+        error instanceof UnreadableLineError &&
+        lastUnreadable !== "" &&
+        program.classifyUnreadable
+      ) {
+        const reason = program.classifyUnreadable(lastUnreadable);
+        if (reason !== null) return { kind: "failed", reason };
       }
       throw error;
     });

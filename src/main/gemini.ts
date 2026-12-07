@@ -120,16 +120,16 @@ export async function geminiStatus(
     );
     return { status: { kind: "unsupported" } };
   }
-  if (!(await probeGeminiAcp(path, signal, notedProcesses, scratchRoot))) {
-    console.info(`Gemini CLI ${version.version} has no working ACP server here.`);
-    return { status: { kind: "unsupported" } };
-  }
   const env = await processes.environment();
   if (env.GEMINI_RESTRICTED_MODE === "true") {
     console.info(
       "Gemini CLI cannot start IncarnaMind's Tools while GEMINI_RESTRICTED_MODE=true is set.",
     );
     return { status: { kind: "restricted-mode" } };
+  }
+  if (!(await probeGeminiAcp(path, signal, notedProcesses, scratchRoot))) {
+    console.info(`Gemini CLI ${version.version} has no working ACP server here.`);
+    return { status: { kind: "unsupported" } };
   }
   return { status: { kind: "ready" }, version: version.version };
 }

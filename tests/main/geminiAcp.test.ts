@@ -5,7 +5,9 @@ import { isAbsolute, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
 import type { AgentLaunch, NoteAnswer } from "../../src/core/api";
-import { processes, resetProcesses } from "../../src/main/agentCommand";
+import { type AcpProgram, runAcpConversation } from "../../src/main/acpAdapter";
+import { GENERAL_ACP_ASKS } from "../../src/main/acpAsks";
+import { processes, resetProcesses, UnreadableLineError } from "../../src/main/agentCommand";
 import { GEMINI_SESSIONS } from "../../src/main/conversationsFolder";
 import {
   findGemini,
@@ -16,6 +18,7 @@ import {
 } from "../../src/main/gemini";
 import {
   classifyGeminiError,
+  classifyGeminiUnreadable,
   GEMINI_ACP_PROGRAM,
   GEMINI_NOTE_SERVER,
   geminiDirectOurTool,
@@ -616,13 +619,17 @@ describe("Gemini CLI ACP Note conversations (real 0.71.1 wire fixtures)", () => 
     const cwd = join(dir, "conv");
     await mkdir(cwd, { recursive: true });
 
-    // B(2): GEMINI_RESTRICTED_MODE=true refuses up front in both geminiStatus and runGeminiConversation.
+    // B(2): GEMINI_RESTRICTED_MODE=true refuses up front in both geminiStatus (without starting
+    // the ACP probe) and runGeminiConversation.
+    const probedFile = join(dir, "probed-acp.flag");
     const goodCli = await writeFakeCli(
       dir,
       "fake-gemini-good.mjs",
       `
+      import { writeFileSync } from "node:fs";
       import { createInterface } from "node:readline";
       if (process.argv.includes("--version")) { console.log("0.71.1"); process.exit(0); }
+      writeFileSync(${JSON.stringify(probedFile)}, "started");
       createInterface({ input: process.stdin }).on("line", (line) => {
         const msg = JSON.parse(line);
         if (msg.method === "initialize") {
@@ -641,6 +648,7 @@ describe("Gemini CLI ACP Note conversations (real 0.71.1 wire fixtures)", () => 
       expect(await geminiStatus(goodCli, undefined, undefined, dir)).toEqual({
         status: { kind: "restricted-mode" },
       });
+      expect(existsSync(probedFile)).toBe(false);
       expect(
         await runGeminiConversation({
           path: goodCli,
@@ -656,6 +664,7 @@ describe("Gemini CLI ACP Note conversations (real 0.71.1 wire fixtures)", () => 
           stallMs: 5_000,
         }),
       ).toEqual({ kind: "failed", reason: "restricted-mode" });
+      expect(existsSync(probedFile)).toBe(false);
     } finally {
       envSpy.mockRestore();
       warnSpy.mockRestore();
@@ -679,10 +688,9 @@ describe("Gemini CLI ACP Note conversations (real 0.71.1 wire fixtures)", () => 
     expect(zhRestricted).toContain("取消设置");
 
     // D: Uncredentialed oauth-personal with NO_BROWSER=true emits the real terminal auth URL line
-    // on stdout before answering initialize -> ends cleanly as signed-out (not unreadable/stalled).
-    expect(classifyGeminiError({ message: geminiAcpWire.oauthNoBrowserStdoutLine })).toBe(
-      "signed-out",
-    );
+    // on stdout before answering initialize -> ends cleanly as signed-out via classifyUnreadable.
+    expect(classifyGeminiUnreadable(geminiAcpWire.oauthNoBrowserStdoutLine)).toBe("signed-out");
+    expect(classifyGeminiUnreadable("Enter the authorization code: ")).toBe("signed-out");
     const oauthCli = await writeFakeCli(
       dir,
       "fake-gemini-oauth.mjs",
@@ -706,6 +714,55 @@ describe("Gemini CLI ACP Note conversations (real 0.71.1 wire fixtures)", () => 
         stallMs: 5_000,
       }),
     ).toEqual({ kind: "failed", reason: "signed-out" });
+
+    // Stray non-JSON stdout lines on a plain ACP program (no classifyUnreadable) stay
+    // UnreadableLineError rather than being misread as signed-out, plan limit, or billing.
+    const plainProgram: AcpProgram = {
+      agent: "Plain ACP",
+      serverName: NOTE_SESSION_SERVER,
+      asks: GENERAL_ACP_ASKS,
+      prepareRun: async () => ({
+        kind: "ready",
+        args: [],
+        env: {},
+        mcpServers: [],
+        instructions: {
+          kind: "prompt",
+          format: (instructions, prompt) => `${instructions}\n${prompt}`,
+        },
+      }),
+    };
+    const strayLines = [
+      "[debug] loaded authentication plugins",
+      "proxy: unauthorized host skipped",
+      "Listening on http://127.0.0.1:14291",
+      "Using quota cache at /tmp/q",
+      "info: payments extension loaded",
+    ];
+    for (const [index, stray] of strayLines.entries()) {
+      expect(classifyGeminiUnreadable(stray), stray).toBeNull();
+      const strayCli = await writeFakeCli(
+        dir,
+        `fake-stray-${index}.mjs`,
+        `process.stdout.write(${JSON.stringify(stray)} + "\\n");`,
+      );
+      await expect(
+        runAcpConversation(plainProgram, {
+          path: strayCli,
+          cwd,
+          server: DUMMY_SERVER,
+          instructions: "Help.",
+          prompt: "Hi.",
+          session: null,
+          kept: async () => {},
+          own: { ask: async () => "deny" },
+          signal: AbortSignal.timeout(5_000),
+          maxBytes: 1024 * 1024,
+          stallMs: 5_000,
+        }),
+        `plain ACP should throw UnreadableLineError for: ${stray}`,
+      ).rejects.toBeInstanceOf(UnreadableLineError);
+    }
 
     // Standing "incarnamind" permission ask via _meta["gemini-cli"].mcp is NOT auto-allowed,
     // and no workspace .gemini/settings.json is written.

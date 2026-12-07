@@ -76,6 +76,14 @@ const GEMINI_ACP_ASKS: AcpToolAsks = {
     }),
 };
 
+const GEMINI_OAUTH_STDOUT_LINE =
+  /please visit the following url to authorize|enter the authorization code/i;
+
+/** Classifies Gemini CLI's terminal OAuth prompt emitted on stdout when uncredentialed with NO_BROWSER=true. */
+export function classifyGeminiUnreadable(line: string): OwnAiFailure | null {
+  return GEMINI_OAUTH_STDOUT_LINE.test(line) ? "signed-out" : null;
+}
+
 export function classifyGeminiError(error: unknown): OwnAiFailure {
   const base = defaultAcpFailure(error);
   if (base !== "service") return base;
@@ -150,6 +158,7 @@ export const GEMINI_ACP_PROGRAM: AcpProgram = {
     actsModes: new Set(["yolo"]),
   },
   classifyError: classifyGeminiError,
+  classifyUnreadable: classifyGeminiUnreadable,
   isMissingSession: isMissingGeminiSession,
   ignoreMessageChunk: (chunk) => GEMINI_MODE_UPDATE_CHUNK.test(chunk),
   prepareRun: prepareGeminiRun,
