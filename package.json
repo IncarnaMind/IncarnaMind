@@ -91,7 +91,13 @@
     "eval:citations:estimate": "vitest run --config eval/citations/vitest.config.ts estimate.citations",
     "eval:citations:judge": "vitest run --config eval/citations/vitest.config.ts judge.citations",
     "eval:citations:score": "vitest run --config eval/citations/vitest.config.ts score.citations",
-    "eval:citations:scan": "vitest run --config eval/citations/vitest.config.ts scan.citations"
+    "eval:citations:scan": "vitest run --config eval/citations/vitest.config.ts scan.citations",
+    "eval:live:antigravity": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./eval/ownAiLive/tsLoader.mjs eval/ownAiLive/antigravity.ts",
+    "eval:live:goose": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./eval/ownAiLive/tsLoader.mjs eval/ownAiLive/goose.ts",
+    "eval:live:custom-acp": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./eval/ownAiLive/tsLoader.mjs eval/ownAiLive/customAcp.ts",
+    "eval:live:gemini": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./eval/ownAiLive/tsLoader.mjs eval/ownAiLive/geminiCli.ts",
+    "eval:live:cursor": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./eval/ownAiLive/tsLoader.mjs eval/ownAiLive/cursorCli.ts",
+    "eval:live:copilot": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./eval/ownAiLive/tsLoader.mjs eval/ownAiLive/copilotCli.ts"
   },
   "dependencies": {
     "@ai-sdk/alibaba": "2.0.65",
