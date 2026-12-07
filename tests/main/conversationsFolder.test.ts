@@ -31,6 +31,7 @@ import {
   QWEN_SESSIONS,
 } from "../../src/main/conversationsFolder";
 import { LOG_FILE } from "../../src/main/log";
+import { OPENCODE_INSTRUCTIONS } from "../../src/main/opencodeInstructions";
 import { createOwnAi } from "../../src/main/ownAi";
 import { SECRETS_FILE } from "../../src/main/secretsFile";
 import { homeEnv } from "../helpers/home";
@@ -553,5 +554,24 @@ describe("deleting a conversation while it moves (#3985)", () => {
     start();
     await expect.poll(() => existsSync(join(root, ".moving"))).toBe(false);
     expect(await readdir(root)).toEqual([]);
+  });
+
+  // protects=a regenerated OpenCode instructions file left in the former conversations folder is cleared during moveAll so the former folder is emptied and removed, while a symlink of that name is left untouched
+  it("clears the regenerated OpenCode instructions file from the former folder, never a symlink", async () => {
+    await writeFile(join(former, OPENCODE_INSTRUCTIONS), "instructions");
+    const mover = createMover(root);
+    await mover.moveAll(former, (name) => mover.moveEntry(former, root, name));
+    expect(existsSync(former)).toBe(false);
+    expect(existsSync(join(root, KEY, "crossings.md"))).toBe(true);
+
+    if (POSIX) {
+      const outside = join(top, "outside.txt");
+      await writeFile(outside, "keep");
+      await mkdir(former, { recursive: true });
+      await symlink(outside, join(former, OPENCODE_INSTRUCTIONS));
+      await mover.moveAll(former, (name) => mover.moveEntry(former, root, name));
+      expect(existsSync(former)).toBe(true);
+      expect(await readFile(outside, "utf8")).toBe("keep");
+    }
   });
 });

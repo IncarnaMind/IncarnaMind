@@ -13,6 +13,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants, lstatSync, realpathSync } from "node:fs";
 import { cp, lstat, mkdir, open, readdir, readlink, rename, rm, rmdir } from "node:fs/promises";
 import nodePath from "node:path";
+import { clearFormerOpenCodeInstructions } from "./opencodeInstructions";
 
 /** The folder inside the data folder that held the conversations' folders before #3959. */
 export const FORMER_CONVERSATIONS = "Own AI conversations";
@@ -329,6 +330,7 @@ export function createMover(root: string, deleted: (key: string) => boolean = ()
       ]) {
         await each(name);
       }
+      await clearFormerOpenCodeInstructions(former);
       await removeEmpty(former);
     },
   };

@@ -380,14 +380,18 @@ for (const language of ["en", "zh-CN"] as const) {
           await window.keyboard.press("ArrowRight");
 
           // A press on the pill's own words, not its button, does nothing either.
+          // When the Document viewer is open on the left, clicking through the pill focuses its group.
+          const mindName = window.locator(
+            '[data-testid="mind-tab"][aria-selected="true"] [data-testid="tab-title"]',
+          );
           await undo.hover();
           const message = await boxOf(pill.getByTestId("undo-message"));
           await window.mouse.click(message.x + message.width / 2, message.y + message.height / 2);
-          await expect(frontMindName(window)).toHaveText(name);
+          await expect(mindName).toHaveText(name);
           await expect(pill).toBeVisible();
 
           await pointAndClick(window, undo);
-          await expect(frontMindName(window)).toHaveText("Tides");
+          await expect(mindName).toHaveText("Tides");
           await expect(pill).toHaveCount(0);
           if (!fits)
             await expect
@@ -395,6 +399,7 @@ for (const language of ["en", "zh-CN"] as const) {
               .toBeLessThanOrEqual(1);
 
           // And by keyboard: the focus reaches it and Enter takes the change back.
+          await window.getByTestId("mind-tab").first().click();
           await renameInTab(window, name);
           await expect(pill).toBeVisible();
           await undo.focus();

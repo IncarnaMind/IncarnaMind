@@ -123,7 +123,7 @@ test("a window whose page crashes loads it again, says so once, and the log name
     .toBe(
       "This window stopped unexpectedly and reopened. Your last changes may not have been saved.",
     );
-  expect(await textOf(app, '[data-testid="sidebar"]')).toContain("Kept through the crash");
+  expect(await textOf(app, '[data-testid="tab-group"]')).toContain("Kept through the crash");
   const log = await logOf();
   expect(log).toMatch(/ ERROR window\.crashed page=index\.html reason=killed exitCode=-?\d+\n/);
   expect(log).toMatch(/ INFO {2}window\.reopened reason=killed\n/);
@@ -132,7 +132,7 @@ test("a window whose page crashes loads it again, says so once, and the log name
   expect(await inWindow(app, "globalThis.incarnamindFiles.takeUnexpectedEnd()")).toBeNull();
   await inWindow(app, `document.querySelector('[data-testid="unsaved-lost-dismiss"]').click()`);
   await expect.poll(() => textOf(app, '[data-testid="unexpected-end"]')).toBeNull();
-  expect(await textOf(app, '[data-testid="sidebar"]')).toContain("Kept through the crash");
+  expect(await textOf(app, '[data-testid="tab-group"]')).toContain("Kept through the crash");
 
   await quitFromMenu(app, false);
   expect(await lastRunOf()).toMatch(
@@ -149,7 +149,7 @@ test("after a run is killed the next start says IncarnaMind closed, in English a
 
   const first = await launchApp(dataDir);
   await expect(first.window.getByTestId("unexpected-end").locator("p")).toHaveText(CLOSED);
-  await expect(first.window.getByTestId("sidebar")).toContainText("Written before it closed");
+  await expect(first.window.getByTestId("tab-group")).toContainText("Written before it closed");
   await (
     await first.window.evaluateHandle(
       () => (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind,
@@ -162,7 +162,7 @@ test("after a run is killed the next start says IncarnaMind closed, in English a
   const second = await launchApp(dataDir);
   const notice = second.window.getByTestId("unexpected-end");
   await expect(notice.locator("p")).toHaveText("IncarnaMind 意外关闭，你最后的改动可能未保存。");
-  await expect(second.window.getByTestId("sidebar")).toContainText("关闭前的笔记");
+  await expect(second.window.getByTestId("tab-group")).toContainText("关闭前的笔记");
   await screenshot(second.window, "closed-unexpectedly-zh");
   expect(await lastRunOf()).toMatch(
     / WARN {2}app\.lastRunEndedUnexpectedly pid=\d+ startedAt=\S+\n/,
@@ -188,7 +188,7 @@ test("after a run is killed the next start says IncarnaMind closed, in English a
   }
 
   const third = await launchApp(dataDir);
-  await expect(third.window.getByTestId("sidebar")).toContainText("关闭前的笔记");
+  await expect(third.window.getByTestId("tab-group")).toContainText("关闭前的笔记");
   expect(await takenAgain(third.window)).toBeNull();
   await expect(third.window.getByTestId("unexpected-end")).toHaveCount(0);
   expect(await lastRunOf()).not.toContain("app.lastRunEndedUnexpectedly");
@@ -241,7 +241,7 @@ test("a run killed while it hangs, with typing it never took, never says everyth
 
   const next = await launchApp(dataDir);
   await expect(next.window.getByTestId("unexpected-end").locator("p")).toHaveText(CLOSED);
-  await expect(next.window.getByTestId("sidebar")).toContainText("Written before it hung");
+  await expect(next.window.getByTestId("tab-group")).toContainText("Written before it hung");
   await expect(next.window.getByText("Everything up to then was kept")).toHaveCount(0);
 });
 

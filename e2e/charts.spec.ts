@@ -749,8 +749,8 @@ for (const [language, width] of [
     await expect(
       window.getByTestId("viewer").locator("[data-quote-highlight]").first(),
     ).toBeVisible();
-    // Back to the chart: in a narrow window the page took the Mind's place, as a tab (⌘1 goes back).
-    if (!(await chart.isVisible())) await window.keyboard.press("ControlOrMeta+1");
+    // Back to the chart: in a narrow window the Document opens as Tab 1 left of the Mind (⌘2 goes back).
+    if (!(await chart.isVisible())) await window.keyboard.press("ControlOrMeta+2");
     if (await point(chart, 2, 1).evaluate((element) => element === document.activeElement)) {
       await window.keyboard.press("Escape");
       await window.keyboard.press("Shift+Tab");

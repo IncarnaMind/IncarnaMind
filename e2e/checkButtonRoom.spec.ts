@@ -247,9 +247,14 @@ function runSteps(app: ElectronApplication, window: Page, language: "en" | "zh-C
   };
   /** Room taken from the row's end, as the window's own buttons take it on Windows. */
   const take = (px: number) =>
-    strip.getByTestId("note-controls").evaluate((element, margin) => {
-      element.style.marginLeft = `${margin}px`;
-    }, px);
+    strip.getByTestId("note-controls").evaluate(
+      (element, margin) =>
+        new Promise<void>((resolve) => {
+          element.style.marginLeft = `${margin}px`;
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        }),
+      px,
+    );
   return { strip, settled, started, stopped, typed, ended, take };
 }
 

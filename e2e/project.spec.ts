@@ -16,6 +16,7 @@ import {
   launchApp,
   linkedFolderRow,
   motionSettled,
+  openLinkedFolder,
   openLinkedFolderMenu,
   removeDataFolder,
   setLanguage,
@@ -109,6 +110,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
       // Turned off from its menu, its file goes back to no filing, not as the User's choice, so
       // Organize may still place it; Undo files it in the same Folder again, Redo turns it off.
+      await openLinkedFolder(window, basename(work));
       const menu = await openLinkedFolderMenu(linkedFolderRow(window, basename(work)));
       const fileAsFolder = menu.getByTestId("linkedFolder.fileAsFolder");
       await expect(fileAsFolder).toHaveText(t("folder.fileAsFolder"));
@@ -164,14 +166,20 @@ for (const language of ["en", "zh-CN"] as const) {
         await callTool<{ status: string }>(agent, "check_mind", { mindId: note.mindId }),
       ).toMatchObject({ status: "checked" });
       await agent.close();
-      const inProject = await (await bridge(window)).evaluate(
-        async (core, ids) =>
-          (await core.listMinds())
-            .filter((each) => ids.includes(each.id))
-            .map((each) => each.folderId),
-        [handed.mindId, note.mindId],
-      );
-      expect(inProject).toEqual([project.id, project.id]);
+      expect(handed.mindId.startsWith("file:")).toBe(true);
+      const inProject = await (await bridge(window)).evaluate(async (core, noteId) => {
+        const [minds, documents, library] = await Promise.all([
+          core.listMinds(),
+          core.listDocuments(),
+          core.getLibrary(),
+        ]);
+        const deckDoc = documents.find((each) => each.name.startsWith("Quay review"));
+        const deckFolder =
+          library.assignments.find((each) => each.documentId === deckDoc?.id)?.groupId ?? null;
+        const noteFolder = minds.find((each) => each.id === noteId)?.folderId ?? null;
+        return { deckFolder, noteFolder };
+      }, note.mindId);
+      expect(inProject).toEqual({ deckFolder: project.id, noteFolder: project.id });
       await shot(window, `project-notes-${language}`);
     } finally {
       await app.close();

@@ -234,6 +234,8 @@
     .viewer-header--check .viewer-divider {
       @apply hidden;
     }
+  }
+  @container viewer (width < 660px) {
     .viewer-header--check .version-chip {
       @apply hidden;
     }

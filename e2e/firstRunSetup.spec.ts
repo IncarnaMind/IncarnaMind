@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { EXAMPLE_SETS } from "../src/core/exampleSets";
+import { openAll } from "./all";
 import {
   acceptPlainTextKeys,
   createDataFolder,
@@ -178,19 +179,20 @@ test("a fresh profile opens on the setup: two picks, sent once, lead to their ex
     await again.getByTestId("setup-next").click();
 
     await skipTheRest(window);
-    // The first pick's example is in front (#3791), and both examples are listed, its first.
+    // The first pick's example is in front (#3791), and both examples are listed in All, its first.
     await expectExampleInFront(window);
     await expect(frontMindName(window)).toHaveText(EXAMPLE_SETS.contracts.en.title);
-    await expect(exampleRow(window)).toHaveText([
-      EXAMPLE_SETS.contracts.en.title,
-      EXAMPLE_SETS.papers.en.title,
-    ]);
     await expect(window.getByTestId("example-line")).toContainText("Add your own files");
     expect((await bridge(window).settings()).device).toMatchObject({
       work: ["legal", "research"],
       setupFinished: true,
     });
     await shot(window, "after-setup-legal-en-1440");
+    await openAll(window);
+    await expect(exampleRow(window).getByTestId("all-open")).toHaveText([
+      EXAMPLE_SETS.contracts.en.title,
+      EXAMPLE_SETS.papers.en.title,
+    ]);
     expect(posthog.events().map((each) => each.event)).toEqual(["work_picked"]);
   } finally {
     await posthog.close();

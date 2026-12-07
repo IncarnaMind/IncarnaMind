@@ -41,6 +41,8 @@ import {
  * model, no key). Set INCARNAMIND_SCREENSHOTS to a folder to also save screenshots.
  */
 
+test.describe.configure({ mode: "parallel" });
+
 let dataDir: string;
 let sources: string;
 let home: string;
