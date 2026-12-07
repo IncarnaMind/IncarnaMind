@@ -748,6 +748,284 @@ describe("Antigravity ACP Note conversations (real agy 1.5.20 ask frames)", () =
     expect(translate("zh-CN", "ownAsk.mode.accept-edits", { agent: "Antigravity" })).toContain(
       "运行命令仍会先问你",
     );
+    expect(translate("en", "consent.data.own-ai-context.antigravity")).toContain(
+      "--dangerously-skip-permissions",
+    );
+    expect(translate("zh-CN", "consent.data.own-ai-context.antigravity")).toContain(
+      "--dangerously-skip-permissions",
+    );
+  });
+
+  it("offers On its own on Antigravity: passes --dangerously-skip-permissions only in Acts, answers remaining asks allow_once, switches live, and keeps cards for interaction_ questions and plan mode", async () => {
+    const dir = await makeTempDir("incarnamind-agy-modes-");
+    const cwd = join(dir, "conv");
+    await mkdir(cwd, { recursive: true });
+    const logFile = join(dir, "launches.jsonl");
+
+    // Real Antigravity 1.5.20 ask options: allow_once "Allow" + reject_once "Deny".
+    const agyOptions = [
+      { optionId: "allow", kind: "allow_once", name: "Allow" },
+      { optionId: "deny", kind: "reject_once", name: "Deny" },
+    ];
+    const cli = await writeFakeCli(
+      dir,
+      "fake-agy-modes.mjs",
+      `
+      import { appendFileSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      const log = (entry) => appendFileSync(${JSON.stringify(logFile)}, JSON.stringify(entry) + "\\n");
+      log({ argv: process.argv.slice(2) });
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      const opts = ${JSON.stringify(agyOptions)};
+      let promptId = null;
+      let scenario = "";
+      let mode = "default";
+      const askShell = (id, callId) => send({
+        id,
+        method: "session/request_permission",
+        params: {
+          sessionId: "agy-m-1",
+          toolCall: { toolCallId: callId, name: "run_command", kind: "execute", rawInput: { CommandLine: "echo " + callId } },
+          options: opts,
+        },
+      });
+      const askOurTool = (id, callId) => send({
+        id,
+        method: "session/request_permission",
+        params: {
+          sessionId: "agy-m-1",
+          toolCall: { toolCallId: callId, title: "read_mind", kind: "other", rawInput: { mindId: "m-1" } },
+          options: opts,
+        },
+      });
+      const askQuestion = (id) => send({
+        id,
+        method: "session/request_permission",
+        params: {
+          sessionId: "agy-m-1",
+          toolCall: { toolCallId: "interaction_42", title: "Proceed with staging deploy?", kind: "other" },
+          options: opts,
+        },
+      });
+      const askNoAllowOnce = (id) => send({
+        id,
+        method: "session/request_permission",
+        params: {
+          sessionId: "agy-m-1",
+          toolCall: { toolCallId: "shell-no-once", name: "run_command", kind: "execute", rawInput: { CommandLine: "echo locked" } },
+          options: [{ optionId: "deny", kind: "reject_once", name: "Deny" }],
+        },
+      });
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1 } });
+        else if (msg.method === "session/new") {
+          mode = scenario === "plan" ? "plan" : "default";
+          send({ id: msg.id, result: { sessionId: "agy-m-1", modes: { currentModeId: mode, availableModes: [{ id: "default", name: "Default" }, { id: "plan", name: "Plan" }] } } });
+        } else if (msg.method === "session/set_mode") {
+          mode = msg.params.modeId;
+          send({ id: msg.id, result: {} });
+        } else if (msg.method === "session/prompt") {
+          promptId = msg.id;
+          const text = msg.params?.prompt?.map((p) => p.text || "").join("") || "";
+          if (text.includes("SCENARIO:ACTS")) {
+            scenario = "acts";
+            askShell(801, "shell-1");
+          } else if (text.includes("SCENARIO:SWITCH_TO_ACTS")) {
+            scenario = "switch-to-acts";
+            askShell(811, "shell-a");
+          } else if (text.includes("SCENARIO:SWITCH_TO_ASK")) {
+            scenario = "switch-to-ask";
+            askShell(821, "shell-b");
+          } else if (text.includes("SCENARIO:PLAN")) {
+            scenario = "plan";
+            send({ method: "session/update", params: { sessionId: "agy-m-1", update: { sessionUpdate: "current_mode_update", currentModeId: "plan" } } });
+            askShell(831, "shell-plan");
+          }
+        } else if (msg.id === 801) {
+          log({ id: 801, result: msg.result });
+          askOurTool(802, "tool-1");
+        } else if (msg.id === 802) {
+          log({ id: 802, result: msg.result });
+          askQuestion(803);
+        } else if (msg.id === 803) {
+          log({ id: 803, result: msg.result });
+          askNoAllowOnce(804);
+        } else if (msg.id === 804) {
+          log({ id: 804, result: msg.result });
+          send({ id: promptId, result: { stopReason: "end_turn" } });
+        } else if (msg.id === 811) {
+          log({ id: 811, result: msg.result });
+          send({ method: "session/update", params: { sessionId: "agy-m-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "NOW_ACTS" } } } });
+          setTimeout(() => askShell(812, "shell-a2"), 60);
+        } else if (msg.id === 812) {
+          log({ id: 812, result: msg.result });
+          send({ id: promptId, result: { stopReason: "end_turn" } });
+        } else if (msg.id === 821) {
+          log({ id: 821, result: msg.result });
+          send({ method: "session/update", params: { sessionId: "agy-m-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "NOW_ASK" } } } });
+          setTimeout(() => askShell(822, "shell-b2"), 60);
+        } else if (msg.id === 822) {
+          log({ id: 822, result: msg.result });
+          send({ id: promptId, result: { stopReason: "end_turn" } });
+        } else if (msg.id === 831) {
+          log({ id: 831, result: msg.result });
+          send({ id: promptId, result: { stopReason: "end_turn" } });
+        }
+      });
+      `,
+    );
+
+    // 1. In "On its own": starts with --dangerously-skip-permissions; shell + our Tool auto-answered
+    // allow_once with 0 cards; interaction_42 question still shows a card; missing allow_once refuses.
+    const askedActs: OwnAiAsk[] = [];
+    await runAntigravityConversation({
+      path: cli,
+      cwd,
+      server: DUMMY_SERVER,
+      instructions: "",
+      prompt: "SCENARIO:ACTS",
+      session: null,
+      kept: async () => {},
+      modes: { start: "auto", hear: () => () => {} },
+      own: {
+        ask: async (card) => {
+          askedActs.push(card);
+          return "once";
+        },
+      },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(askedActs.map((c) => c.step)).toEqual(["interaction_42"]);
+
+    // 2. Start in "Asks first" (NO flag), switch to "On its own" mid-turn -> ask 1 is a card, ask 2 is 0 cards.
+    const askedToActs: OwnAiAsk[] = [];
+    let emit1: ((m: string) => void) | null = null;
+    await runAntigravityConversation({
+      path: cli,
+      cwd,
+      server: DUMMY_SERVER,
+      instructions: "",
+      prompt: "SCENARIO:SWITCH_TO_ACTS",
+      session: null,
+      kept: async () => {},
+      modes: {
+        start: "default",
+        hear: (fn) => {
+          emit1 = fn;
+          return () => {
+            emit1 = null;
+          };
+        },
+      },
+      progress: (e) => {
+        if (e.kind === "said" && e.text.includes("NOW_ACTS")) emit1?.("auto");
+      },
+      own: {
+        ask: async (card) => {
+          askedToActs.push(card);
+          return "once";
+        },
+      },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(askedToActs.map((c) => c.step)).toEqual(["shell-a"]);
+
+    // 3. Start in "On its own" (WITH flag), switch to "Asks first" mid-turn -> ask 1 is 0 cards, ask 2 is a card.
+    const askedToAsk: OwnAiAsk[] = [];
+    let emit2: ((m: string) => void) | null = null;
+    await runAntigravityConversation({
+      path: cli,
+      cwd,
+      server: DUMMY_SERVER,
+      instructions: "",
+      prompt: "SCENARIO:SWITCH_TO_ASK",
+      session: null,
+      kept: async () => {},
+      modes: {
+        start: "auto",
+        hear: (fn) => {
+          emit2 = fn;
+          return () => {
+            emit2 = null;
+          };
+        },
+      },
+      progress: (e) => {
+        if (e.kind === "said" && e.text.includes("NOW_ASK")) emit2?.("default");
+      },
+      own: {
+        ask: async (card) => {
+          askedToAsk.push(card);
+          return "deny";
+        },
+      },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(askedToAsk.map((c) => c.step)).toEqual(["shell-b2"]);
+
+    // 4. Plan mode NEVER auto-answers even in "On its own".
+    const askedPlan: OwnAiAsk[] = [];
+    await runAntigravityConversation({
+      path: cli,
+      cwd,
+      server: DUMMY_SERVER,
+      instructions: "",
+      prompt: "SCENARIO:PLAN",
+      session: null,
+      kept: async () => {},
+      modes: { start: "auto", hear: () => () => {} },
+      own: {
+        ask: async (card) => {
+          askedPlan.push(card);
+          return "deny";
+        },
+      },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(askedPlan.map((c) => c.step)).toEqual(["shell-plan"]);
+
+    const entries = (await readFile(logFile, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { argv?: string[]; id?: number; result?: unknown });
+    const launches = entries.filter((e) => Array.isArray(e.argv)).map((e) => e.argv);
+    expect(launches).toEqual([
+      ["acp", "--dangerously-skip-permissions"],
+      ["acp"],
+      ["acp", "--dangerously-skip-permissions"],
+      ["acp", "--dangerously-skip-permissions"],
+    ]);
+    expect(entries.find((e) => e.id === 801)?.result).toEqual({
+      outcome: { outcome: "selected", optionId: "allow" },
+    });
+    expect(entries.find((e) => e.id === 802)?.result).toEqual({
+      outcome: { outcome: "selected", optionId: "allow" },
+    });
+    expect(entries.find((e) => e.id === 804)?.result).toEqual({
+      outcome: { outcome: "selected", optionId: "deny" },
+    });
+    expect(entries.find((e) => e.id === 812)?.result).toEqual({
+      outcome: { outcome: "selected", optionId: "allow" },
+    });
+    expect(entries.find((e) => e.id === 821)?.result).toEqual({
+      outcome: { outcome: "selected", optionId: "allow" },
+    });
+    expect(entries.find((e) => e.id === 822)?.result).toEqual({
+      outcome: { outcome: "selected", optionId: "deny" },
+    });
+    expect(entries.find((e) => e.id === 831)?.result).toEqual({
+      outcome: { outcome: "selected", optionId: "deny" },
+    });
   });
 });
 

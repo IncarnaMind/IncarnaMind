@@ -937,7 +937,8 @@ describe("ACP conversation-mode permission handler (#4049)", () => {
     const cwd = join(dir, "conv");
     await mkdir(cwd, { recursive: true });
 
-    // Runner contract: choosesModes is true for Claude Code and all ACP clients; Antigravity offers Asks first only.
+    // Runner contract: choosesModes is true for Claude Code and all ACP clients (including custom-acp);
+    // every program offers both "Asks first" and "On its own".
     const runner = createOwnAi({ command: null, codexCommand: null });
     expect(runner.choosesModes("claude-code")).toBe(true);
     expect(runner.choosesModes("codex")).toBe(false);
@@ -945,10 +946,12 @@ describe("ACP conversation-mode permission handler (#4049)", () => {
     expect(runner.choosesModes("qwen-code")).toBe(true);
     expect(runner.choosesModes("kimi-code")).toBe(true);
     expect(runner.choosesModes("antigravity")).toBe(true);
+    expect(runner.choosesModes("custom-acp")).toBe(true);
     expect(runner.offeredModes?.("qwen-code")).toEqual(["default", "auto"]);
     expect(runner.offeredModes?.("kimi-code")).toEqual(["default", "auto"]);
     expect(runner.offeredModes?.("opencode")).toEqual(["default", "auto"]);
-    expect(runner.offeredModes?.("antigravity")).toEqual(["default"]);
+    expect(runner.offeredModes?.("antigravity")).toEqual(["default", "auto"]);
+    expect(runner.offeredModes?.("custom-acp")).toEqual(["default", "auto"]);
 
     const cli = await writeMockAcpCli(
       dir,

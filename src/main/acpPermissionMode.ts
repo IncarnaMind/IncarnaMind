@@ -30,6 +30,16 @@ export interface AcpPermissionModeConfig {
   readonly selector?: AcpModeOptionTarget;
   /** True when ACP mode id names an agent (e.g. OpenCode `"build"`/`"plan"`) and `inspectMode` confirms Acts. */
   readonly inspectsActsMode?: boolean;
+  /**
+   * True when the program has no confirmable full-access session mode (e.g. Antigravity) and
+   * IncarnaMind answers `allow_once` itself in Acts mode (mirrors Orca's `fullAccessAnswersRequests`).
+   */
+  readonly answersRequestsInActs?: boolean;
+}
+
+/** Whether IncarnaMind answers permission requests itself in Acts mode (no full-access session mode). */
+export function acpAnswersRequests(config: AcpPermissionModeConfig | undefined): boolean {
+  return !config || config.answersRequestsInActs === true;
 }
 
 export type AcpPermissionDecision =
@@ -170,15 +180,29 @@ export function createAcpPermissionState(
       inspectedAllowsActs = allowsActs;
     },
     isLiveActsConfirmed,
-    isFullAccessConfirmed: () => chosen === "acts" && !unanswered && isLiveActsConfirmed(),
+    isFullAccessConfirmed: () => {
+      if (chosen !== "acts" || unanswered || inPlanMode || planModes.has(liveMode)) return false;
+      return acpAnswersRequests(config) ? true : isLiveActsConfirmed();
+    },
   };
+}
+
+/** Whether an incoming permission request is actually a question for the User (never auto-answered). */
+function isQuestionPermission(params: Record<string, unknown>): boolean {
+  const toolCall = object(params.toolCall);
+  if (text(toolCall.toolCallId).startsWith("interaction_")) return true;
+  if (text(toolCall.kind).toLowerCase() === "question") return true;
+  if (text(params.kind).toLowerCase() === "question") return true;
+  if (text(params.mode).toLowerCase() === "form") return true;
+  return false;
 }
 
 /**
  * Decides how IncarnaMind answers an incoming ACP `session/request_permission`:
  * 1. Nobody can answer (Stop, steer, teardown, loading, not ready, wrong session) -> `cancelled`.
- * 2. Confirmed Acts mode (IncarnaMind state and live program mode agree, not plan) -> `allow_once`.
- * 3. Otherwise (Asks first, disagreeing state, plan mode, or non-standard options) -> User card.
+ * 2. Question asks (`interaction_*` ids, question kind, form elicitation) -> always a User card.
+ * 3. Confirmed Acts mode (not plan) with standard options and `allow_once` -> `allow_once`.
+ * 4. Otherwise (Asks first, disagreeing state, plan mode, or non-standard options) -> User card.
  */
 export function decideAcpPermission(input: {
   canAnswer: boolean;
@@ -187,6 +211,9 @@ export function decideAcpPermission(input: {
 }): AcpPermissionDecision {
   if (!input.canAnswer) {
     return { kind: "respond", response: { outcome: { outcome: "cancelled" } } };
+  }
+  if (isQuestionPermission(input.params)) {
+    return { kind: "card" };
   }
   if (input.state.isFullAccessConfirmed()) {
     const options = Array.isArray(input.params.options) ? input.params.options.map(object) : [];
@@ -217,7 +244,7 @@ export function reportableAcpOwnMode(
   defaultMode?: string,
   modeNames?: Readonly<Record<string, string>>,
 ): string | null {
-  if (live === "") return config?.inspectsActsMode ? "default" : null;
+  if (live === "") return config?.inspectsActsMode || acpAnswersRequests(config) ? "default" : null;
   if (config?.planModes?.has(live) || live === "plan") return "plan";
   if (config?.values?.ask !== undefined && live === config.values.ask) return "default";
   if (config?.inspectsActsMode && live === (defaultMode ?? "build")) return "default";

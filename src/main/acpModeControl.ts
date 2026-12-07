@@ -8,6 +8,7 @@ import {
   type AcpModeRpcWriter,
   type AcpPermissionModeConfig,
   type AcpPermissionState,
+  acpAnswersRequests,
   acpModeWriteRequest,
   normalizeAcpConversationMode,
   sendAcpModeWrite,
@@ -65,7 +66,7 @@ function writeModeOnce(options: {
   }
 
   if (target === undefined) {
-    if (normalized === "acts") {
+    if (normalized === "acts" && !acpAnswersRequests(config)) {
       if (config?.inspectsActsMode) {
         return Promise.resolve(options.waitInspection?.(signal)).then(() => {
           if (signal.aborted) return;

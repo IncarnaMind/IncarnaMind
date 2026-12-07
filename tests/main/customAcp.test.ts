@@ -697,12 +697,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       reply: JSON.stringify([{ outcome: { outcome: "selected", optionId: "reject_once" } }]),
     });
 
-    // 2. Arbitrary custom ACP programs declare no permission modes, so they do not inherit a picker
-    // and never confirm full access live even if the custom program reports `auto` with start:"auto".
+    // 2. Custom ACP offers "Asks first" and "On its own": in "On its own", IncarnaMind answers
+    // allow_once itself with no extra launch flag (while question asks and plan mode still raise cards).
     const modeRunner = createOwnAi({ command: null, codexCommand: null });
-    expect(modeRunner.choosesModes("custom-acp")).toBe(false);
+    expect(modeRunner.choosesModes("custom-acp")).toBe(true);
+    expect(modeRunner.offeredModes?.("custom-acp")).toEqual(["default", "auto"]);
 
-    const actsBin = await writeFakeProgram(dir, "custom-acts.mjs", makeModeProbe("auto"));
+    const actsBin = await writeFakeProgram(dir, "custom-acts.mjs", makeModeProbe("default"));
     const asksActs: OwnAiAsk[] = [];
     const actsEnd = await runCustomAcpConversation("MyTool", ["--acp"], {
       path: actsBin,
@@ -723,11 +724,69 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       maxBytes: 1_000_000,
       stallMs: 10_000,
     });
-    expect(asksActs).toHaveLength(1);
+    expect(asksActs).toHaveLength(0);
     expect(actsEnd).toMatchObject({
       kind: "finished",
-      reply: JSON.stringify([{ outcome: { outcome: "selected", optionId: "reject_once" } }]),
+      reply: JSON.stringify([{ outcome: { outcome: "selected", optionId: "allow_once" } }]),
     });
+
+    // 2b. Question-type asks (interaction_ ids / kind: "question") always show a card even in "On its own".
+    const questionBin = await writeFakeProgram(
+      dir,
+      "custom-question.mjs",
+      `import { createInterface } from "node:readline";
+      const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\\n");
+      let promptId = null;
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+        else if (msg.method === "session/new") send({ id: msg.id, result: { sessionId: "s-q" } });
+        else if (msg.method === "session/prompt") {
+          promptId = msg.id;
+          send({
+            id: 71,
+            method: "session/request_permission",
+            params: {
+              sessionId: "s-q",
+              toolCall: { toolCallId: "interaction_1", title: "Continue with deploy?", kind: "other" },
+              options: [
+                { optionId: "allow_once", kind: "allow_once", name: "Allow" },
+                { optionId: "reject_once", kind: "reject_once", name: "Deny" },
+              ],
+            },
+          });
+        } else if (msg.id === 71) {
+          send({ id: promptId, result: { stopReason: "end_turn" } });
+        }
+      });`,
+    );
+    const asksQuestion: OwnAiAsk[] = [];
+    const emittedModes: string[] = [];
+    await runCustomAcpConversation("MyTool", ["--acp"], {
+      path: questionBin,
+      cwd,
+      server: FAKE_SERVER,
+      instructions: "",
+      prompt: "Ask question.",
+      session: null,
+      kept: async () => undefined,
+      modes: { start: "auto", hear: () => () => {} },
+      progress: (e) => {
+        if (e.kind === "mode") emittedModes.push(e.mode);
+      },
+      own: {
+        ask: async (q) => {
+          asksQuestion.push(q);
+          return "once";
+        },
+      },
+      signal: new AbortController().signal,
+      maxBytes: 1_000_000,
+      stallMs: 10_000,
+    });
+    expect(emittedModes).toEqual(["auto"]);
+    expect(asksQuestion.map((q) => q.step)).toEqual(["interaction_1"]);
 
     // 3. In `plan` mode, even with IncarnaMind in Acts, fails closed to a card.
     const planBin = await writeFakeProgram(dir, "custom-plan.mjs", makeModeProbe("plan"));
