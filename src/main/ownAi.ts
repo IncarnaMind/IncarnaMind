@@ -1314,7 +1314,7 @@ export function createOwnAi({
     "qwen-code": ["QWEN_HOME", "QWEN_CONFIG_DIR"],
     "kimi-code": ["KIMI_CODE_HOME"],
     antigravity: [],
-    "gemini-cli": ["GEMINI_CLI_HOME", "GEMINI_CLI_SYSTEM_SETTINGS_PATH"],
+    "gemini-cli": ["GEMINI_CLI_HOME", "GEMINI_CLI_SYSTEM_SETTINGS_PATH", "GEMINI_RESTRICTED_MODE"],
     goose: ["GOOSE_PROVIDER", "GOOSE_MODEL", "GOOSE_MODE"],
     "custom-acp": [],
   };

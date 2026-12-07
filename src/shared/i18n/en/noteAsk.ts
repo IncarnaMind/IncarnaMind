@@ -170,6 +170,8 @@ export const messages = {
   "noteAsk.problem.planLimit.resetsOn": "Resets {time}.",
   "noteAsk.problem.read-only": "{agent} may only read. Let it propose changes?",
   "noteAsk.problem.refused": "{agent} stopped because the same report couldn’t be accepted.",
+  "noteAsk.problem.restricted-mode":
+    "{agent} couldn’t start because GEMINI_RESTRICTED_MODE=true is set in your shell environment. Unset GEMINI_RESTRICTED_MODE (or set it to false) and restart IncarnaMind.",
   "noteAsk.problem.service": "{agent} stopped before it finished.",
   "noteAsk.problem.signed-out": "{agent} isn’t signed in on this computer.",
   "noteAsk.problem.signed-out.custom":

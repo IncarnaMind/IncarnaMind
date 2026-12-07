@@ -1,13 +1,14 @@
 {
   "recordedFrom": {
     "binary": "gemini-cli 0.71.1",
-    "command": "gemini --acp --allowed-tools mcp_incarnamind_note_*",
+    "command": "gemini --acp --allowed-tools mcp_incarnamind_note_* --allowed-mcp-server-names incarnamind_note",
     "env": {
       "HOME": "<temp-home>",
       "GEMINI_CLI_TRUST_WORKSPACE": "true",
+      "NO_BROWSER": "true",
       "GOOGLE_GEMINI_BASE_URL": "http://127.0.0.1:<stub-port>"
     },
-    "notes": "Real JSON-RPC frames captured from Gemini CLI 0.71.1 with a local stub Gemini API and stub stdio MCP servers (incarnamind_note and github); temp cwd paths normalized."
+    "notes": "Real JSON-RPC frames and stdout auth prompt captured from Gemini CLI 0.71.1 with a local stub Gemini API and stub stdio MCP servers (incarnamind_note, github, bad_srv, ok_srv, incarnamind); temp cwd paths normalized."
   },
   "initializeResult": {
     "protocolVersion": 1,
@@ -116,6 +117,7 @@
     "code": -32000,
     "message": "Gemini API key is missing or not configured."
   },
+  "oauthNoBrowserStdoutLine": "\u001b[?1049h\u001b[2J\u001b[H\u001b[?1006l\u001b[?1002l\u001b[<u\u001b[?7hPlease visit the following URL to authorize the application:",
   "sessionLoadMissingError": {
     "code": -32603,
     "message": "Internal error",

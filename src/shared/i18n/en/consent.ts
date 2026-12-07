@@ -57,7 +57,7 @@ export const messages = {
   "consent.data.own-ai-context.codex":
     "In a note’s conversation, what Codex adds by its own settings: your AGENTS.md in its own folder, your skills, and what your own servers, apps, commands, files and web pages give it, as its settings allow. Its memories are off here",
   "consent.data.own-ai-context.gemini-cli":
-    "In a note’s conversation, what Gemini CLI adds by its own settings: your GEMINI.md files, skills, extensions, and what your own tool servers, commands, files and web pages give it, as its settings allow",
+    "In a note’s conversation, what Gemini CLI adds by its own settings: your GEMINI.md files, skills, extension context, hooks, and what commands, files and web pages give it, as its settings allow. Only IncarnaMind’s server starts here, not your other tool servers or extension servers",
   "consent.data.own-ai-context.goose":
     "In a note’s conversation, what Goose adds by its own settings: your .goosehints files, extensions, and what your own tool servers, commands, files and web pages give it, as its settings allow",
   "consent.data.own-ai-context.custom-acp":

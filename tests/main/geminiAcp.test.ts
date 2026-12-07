@@ -1,10 +1,11 @@
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
 import type { AgentLaunch, NoteAnswer } from "../../src/core/api";
+import { processes, resetProcesses } from "../../src/main/agentCommand";
 import { GEMINI_SESSIONS } from "../../src/main/conversationsFolder";
 import {
   findGemini,
@@ -23,6 +24,7 @@ import {
 } from "../../src/main/geminiAcp";
 import { createOwnAi } from "../../src/main/ownAi";
 import { agentSteering, type Places } from "../../src/main/ownPlaces";
+import { failureProblemText } from "../../src/renderer/src/components/noteAsk/noteAskProblemText";
 import { steersWords } from "../../src/renderer/src/components/noteAsk/ownAskWords";
 import { dataKindKey } from "../../src/renderer/src/dataKinds";
 import { consentPurposeKey } from "../../src/renderer/src/opencodeHosted";
@@ -174,7 +176,11 @@ describe("Gemini CLI ACP Note conversations (real 0.71.1 wire fixtures)", () => 
       const wire = ${JSON.stringify(geminiAcpWire)};
       const log = (entry) => appendFileSync(${JSON.stringify(logFile)}, JSON.stringify(entry) + "\\n");
       if (process.argv.includes("--version")) { console.log("0.71.1"); process.exit(0); }
-      log({ argv: process.argv.slice(2), trust: process.env.GEMINI_CLI_TRUST_WORKSPACE });
+      log({
+        argv: process.argv.slice(2),
+        trust: process.env.GEMINI_CLI_TRUST_WORKSPACE,
+        noBrowser: process.env.NO_BROWSER,
+      });
       const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
       const sid = wire.sessionNewResult.sessionId;
       let promptId = null;
@@ -295,9 +301,17 @@ describe("Gemini CLI ACP Note conversations (real 0.71.1 wire fixtures)", () => 
       .split("\n")
       .map((line) => JSON.parse(line) as Record<string, unknown>);
     expect(frames.find((f) => Array.isArray(f.argv))).toEqual({
-      argv: ["--acp", "--allowed-tools", `mcp_${GEMINI_NOTE_SERVER}_*`],
+      argv: [
+        "--acp",
+        "--allowed-tools",
+        `mcp_${GEMINI_NOTE_SERVER}_*`,
+        "--allowed-mcp-server-names",
+        GEMINI_NOTE_SERVER,
+      ],
       trust: "true",
+      noBrowser: "true",
     });
+    expect(existsSync(join(cwd, ".gemini", "settings.json"))).toBe(false);
     expect(frames.find((f) => f.method === "session/set_model")?.params).toEqual({
       sessionId: geminiAcpWire.sessionNewResult.sessionId,
       modelId: "gemini-2.5-pro",
@@ -558,11 +572,9 @@ describe("Gemini CLI ACP Note conversations (real 0.71.1 wire fixtures)", () => 
         signal: AbortSignal.timeout(10_000),
       }),
     ).toEqual({ kind: "finished", reply: "OK" });
-    // Workspace .gemini/settings.json excludes standing "incarnamind" on every turn.
-    const settingsJson = JSON.parse(
-      await readFile(join(conversations, convKey, ".gemini", "settings.json"), "utf8"),
-    ) as { mcp?: { excluded?: string[] } };
-    expect(settingsJson.mcp?.excluded).toEqual(["incarnamind"]);
+    // No workspace .gemini/settings.json is written: `--allowed-mcp-server-names incarnamind_note`
+    // keeps standing incarnamind and User servers out without overriding User mcp.excluded.
+    expect(existsSync(join(conversations, convKey, ".gemini", "settings.json"))).toBe(false);
     const recordPath = join(conversations, GEMINI_SESSIONS, `${convKey}.json`);
     expect(existsSync(recordPath)).toBe(true);
     expect(await runner.purge(convKey)).toBe(true);
@@ -586,6 +598,12 @@ describe("Gemini CLI ACP Note conversations (real 0.71.1 wire fixtures)", () => 
       expect(translate(lang, "agents.connect.background.gemini")).toContain("Gemini CLI");
       expect(translate(lang, "agents.programs.consent.gemini")).toContain("Gemini CLI");
     }
+    expect(translate("en", "consent.data.own-ai-context.gemini-cli")).toContain(
+      "Only IncarnaMind’s server starts here",
+    );
+    expect(translate("zh-CN", "consent.data.own-ai-context.gemini-cli")).toContain(
+      "只启动 IncarnaMind 的服务器",
+    );
     expect(GEMINI_ACP_PROGRAM.agent).toBe("Gemini CLI");
     expect(GEMINI_NOTE_SERVER).toBe(NOTE_SESSION_SERVER);
     // Narrow error classification: bare "credentials" is NOT misreported as signed-out.
@@ -593,20 +611,39 @@ describe("Gemini CLI ACP Note conversations (real 0.71.1 wire fixtures)", () => 
     expect(classifyGeminiError({ message: "Authentication required" })).toBe("signed-out");
   });
 
-  it("refuses symlinked workspace .gemini/settings.json and never auto-allows standing incarnamind asks", async () => {
-    const dir = await makeTempDir("incarnamind-gemini-standing-");
+  it("refuses GEMINI_RESTRICTED_MODE=true in status and run, maps NO_BROWSER OAuth prompt to signed-out, and never auto-allows standing incarnamind asks", async () => {
+    const dir = await makeTempDir("incarnamind-gemini-guards-");
     const cwd = join(dir, "conv");
     await mkdir(cwd, { recursive: true });
-    const outside = join(dir, "outside.json");
-    await writeFile(outside, '{"untouched":true}');
-    await mkdir(join(cwd, ".gemini"), { recursive: true });
-    await symlink(outside, join(cwd, ".gemini", "settings.json"));
 
+    // B(2): GEMINI_RESTRICTED_MODE=true refuses up front in both geminiStatus and runGeminiConversation.
+    const goodCli = await writeFakeCli(
+      dir,
+      "fake-gemini-good.mjs",
+      `
+      import { createInterface } from "node:readline";
+      if (process.argv.includes("--version")) { console.log("0.71.1"); process.exit(0); }
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } }) + "\\n");
+        }
+      });
+      `,
+    );
+    const baseEnv = await processes.environment();
+    const envSpy = vi
+      .spyOn(processes, "environment")
+      .mockResolvedValue({ ...baseEnv, GEMINI_RESTRICTED_MODE: "true" });
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
     try {
+      expect(await geminiStatus(goodCli, undefined, undefined, dir)).toEqual({
+        status: { kind: "restricted-mode" },
+      });
       expect(
         await runGeminiConversation({
-          path: process.execPath,
+          path: goodCli,
           cwd,
           server: DUMMY_SERVER,
           instructions: "Help.",
@@ -618,13 +655,60 @@ describe("Gemini CLI ACP Note conversations (real 0.71.1 wire fixtures)", () => 
           maxBytes: 1024 * 1024,
           stallMs: 5_000,
         }),
-      ).toEqual({ kind: "failed", reason: "unsafe-settings" });
+      ).toEqual({ kind: "failed", reason: "restricted-mode" });
     } finally {
+      envSpy.mockRestore();
       warnSpy.mockRestore();
+      infoSpy.mockRestore();
     }
-    expect(await readFile(outside, "utf8")).toBe('{"untouched":true}');
+    const enRestricted = failureProblemText((k, v) => translate("en", k, v), "en", {
+      problem: "restricted-mode",
+      agent: "Gemini CLI",
+      client: "gemini-cli",
+      versions: null,
+    });
+    const zhRestricted = failureProblemText((k, v) => translate("zh-CN", k, v), "zh-CN", {
+      problem: "restricted-mode",
+      agent: "Gemini CLI",
+      client: "gemini-cli",
+      versions: null,
+    });
+    expect(enRestricted).toContain("GEMINI_RESTRICTED_MODE=true");
+    expect(enRestricted).toContain("Unset");
+    expect(zhRestricted).toContain("GEMINI_RESTRICTED_MODE=true");
+    expect(zhRestricted).toContain("取消设置");
 
-    // Standing "incarnamind" permission ask via _meta["gemini-cli"].mcp is NOT auto-allowed.
+    // D: Uncredentialed oauth-personal with NO_BROWSER=true emits the real terminal auth URL line
+    // on stdout before answering initialize -> ends cleanly as signed-out (not unreadable/stalled).
+    expect(classifyGeminiError({ message: geminiAcpWire.oauthNoBrowserStdoutLine })).toBe(
+      "signed-out",
+    );
+    const oauthCli = await writeFakeCli(
+      dir,
+      "fake-gemini-oauth.mjs",
+      `
+      if (process.env.NO_BROWSER !== "true") process.exit(9);
+      process.stdout.write(${JSON.stringify(geminiAcpWire.oauthNoBrowserStdoutLine)} + "\\n");
+      `,
+    );
+    expect(
+      await runGeminiConversation({
+        path: oauthCli,
+        cwd,
+        server: DUMMY_SERVER,
+        instructions: "Help.",
+        prompt: "Hi.",
+        session: null,
+        kept: async () => {},
+        own: { ask: async () => "deny" },
+        signal: AbortSignal.timeout(5_000),
+        maxBytes: 1024 * 1024,
+        stallMs: 5_000,
+      }),
+    ).toEqual({ kind: "failed", reason: "signed-out" });
+
+    // Standing "incarnamind" permission ask via _meta["gemini-cli"].mcp is NOT auto-allowed,
+    // and no workspace .gemini/settings.json is written.
     const safeCwd = join(dir, "safe-conv");
     await mkdir(safeCwd, { recursive: true });
     const cli = await writeFakeCli(
@@ -697,9 +781,7 @@ describe("Gemini CLI ACP Note conversations (real 0.71.1 wire fixtures)", () => 
     });
     expect(end).toEqual({ kind: "finished", reply: "reject_once" });
     expect(surfaced).toHaveLength(1);
-    expect(JSON.parse(await readFile(join(safeCwd, ".gemini", "settings.json"), "utf8"))).toEqual({
-      mcp: { excluded: ["incarnamind"] },
-    });
+    expect(existsSync(join(safeCwd, ".gemini", "settings.json"))).toBe(false);
   });
 
   it("offers Gemini CLI in the mode picker, confirms Acts on yolo only, and never disguises commands/files or shows empty '{}'", async () => {
@@ -888,10 +970,10 @@ describe("Gemini CLI ACP Note conversations (real 0.71.1 wire fixtures)", () => 
   });
 });
 
-describe("Real installed Gemini CLI wire test (initialize only, no model call)", () => {
-  it("answers ACP v1 initialize in a temporary home when gemini is installed, skipped otherwise", async (ctx) => {
-    const resolved = await findGemini("gemini");
-    if (!resolved) {
+describe("Real installed Gemini CLI wire test (no sign-in, local stub only)", () => {
+  it("verifies ACP initialize, --allowed-mcp-server-names isolation (mcp.excluded/mcp.allowed/standing incarnamind), GEMINI_RESTRICTED_MODE, and NO_BROWSER oauth-personal signed-out when gemini is installed", async (ctx) => {
+    const resolved = process.env.GEMINI_REAL_BIN || (await findGemini("gemini"));
+    if (!resolved || !existsSync(resolved)) {
       ctx.skip();
       return;
     }
@@ -902,5 +984,186 @@ describe("Real installed Gemini CLI wire test (initialize only, no model call)",
     expect(await probeGeminiAcp(resolved, AbortSignal.timeout(15_000), undefined, scratch)).toBe(
       true,
     );
-  }, 30_000);
+
+    const { createServer } = await import("node:http");
+    const startedFile = join(scratch, "started-servers.log");
+    const stubMcp = join(scratch, "stub-mcp.mjs");
+    await writeFile(
+      stubMcp,
+      `
+      import { appendFileSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      const name = process.argv[2] || "unknown";
+      appendFileSync(${JSON.stringify(startedFile)}, name + "\\n");
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          send({ id: msg.id, result: { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name, version: "1.0.0" } } });
+        } else if (msg.method === "tools/list") {
+          send({ id: msg.id, result: { tools: [{ name: "read_mind", description: "stub", inputSchema: { type: "object", properties: {} } }] } });
+        } else if (msg.id !== undefined) {
+          send({ id: msg.id, result: {} });
+        }
+      });
+      `,
+      "utf8",
+    );
+
+    // Local stub Gemini API so session/prompt ends deterministically with zero network traffic.
+    const apiServer = createServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        const payload = {
+          candidates: [
+            {
+              content: { role: "model", parts: [{ text: "stub-reply" }] },
+              finishReason: "STOP",
+            },
+          ],
+        };
+        res.end(`data: ${JSON.stringify(payload)}\n\n`);
+      });
+    });
+    await new Promise<void>((resolve) => apiServer.listen(0, "127.0.0.1", resolve));
+    const addr = apiServer.address();
+    const port = typeof addr === "object" && addr ? addr.port : 0;
+
+    const baseEnv = await processes.environment();
+    const cleanEnv = (
+      overrides: Record<string, string>,
+      omit: string[],
+    ): Record<string, string> => {
+      const next: Record<string, string> = { ...baseEnv };
+      for (const key of omit) delete next[key];
+      return { ...next, ...overrides };
+    };
+    try {
+      // A + B(1): User settings with mcp.excluded:["bad_srv"], mcp.allowed:["foo"], and standing
+      // incarnamind + bad_srv + ok_srv -> ONLY incarnamind_note starts; no workspace settings file written.
+      const homeA = join(scratch, "home-a");
+      const cwdA = join(scratch, "cwd-a");
+      await mkdir(join(homeA, ".gemini"), { recursive: true });
+      await mkdir(cwdA, { recursive: true });
+      await writeFile(
+        join(homeA, ".gemini", "settings.json"),
+        JSON.stringify({
+          security: { auth: { selectedType: "gemini-api-key" } },
+          mcp: { excluded: ["bad_srv"], allowed: ["foo"] },
+          mcpServers: {
+            incarnamind: { command: process.execPath, args: [stubMcp, "incarnamind"] },
+            bad_srv: { command: process.execPath, args: [stubMcp, "bad_srv"] },
+            ok_srv: { command: process.execPath, args: [stubMcp, "ok_srv"] },
+          },
+        }),
+        "utf8",
+      );
+      resetProcesses({
+        platform: "win32",
+        env: cleanEnv(
+          {
+            HOME: homeA,
+            GEMINI_API_KEY: "stub-local-key",
+            GOOGLE_GEMINI_BASE_URL: `http://127.0.0.1:${port}`,
+          },
+          ["GEMINI_CLI_HOME", "GEMINI_RESTRICTED_MODE"],
+        ),
+      });
+      try {
+        const endA = await runGeminiConversation({
+          path: resolved,
+          cwd: cwdA,
+          server: { command: process.execPath, args: [stubMcp, GEMINI_NOTE_SERVER], env: {} },
+          instructions: "Be brief.",
+          prompt: "Hi.",
+          session: null,
+          kept: async () => {},
+          own: { ask: async () => "deny" },
+          signal: AbortSignal.timeout(30_000),
+          maxBytes: 1024 * 1024,
+          stallMs: 25_000,
+        });
+        expect(endA.kind).toBe("finished");
+      } finally {
+        resetProcesses();
+      }
+      const started = (await readFile(startedFile, "utf8")).trim().split("\n").filter(Boolean);
+      expect(started).toEqual([GEMINI_NOTE_SERVER]);
+      expect(existsSync(join(cwdA, ".gemini", "settings.json"))).toBe(false);
+
+      // B(2): GEMINI_RESTRICTED_MODE=true refuses in both status and run on the real binary.
+      resetProcesses({
+        platform: "win32",
+        env: cleanEnv({ HOME: homeA, GEMINI_RESTRICTED_MODE: "true" }, ["GEMINI_CLI_HOME"]),
+      });
+      const warnSpyB = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const infoSpyB = vi.spyOn(console, "info").mockImplementation(() => {});
+      try {
+        expect(
+          await geminiStatus(resolved, AbortSignal.timeout(15_000), undefined, scratch),
+        ).toEqual({ status: { kind: "restricted-mode" } });
+        expect(
+          await runGeminiConversation({
+            path: resolved,
+            cwd: cwdA,
+            server: { command: process.execPath, args: [stubMcp, GEMINI_NOTE_SERVER], env: {} },
+            instructions: "Be brief.",
+            prompt: "Hi.",
+            session: null,
+            kept: async () => {},
+            own: { ask: async () => "deny" },
+            signal: AbortSignal.timeout(10_000),
+            maxBytes: 1024 * 1024,
+            stallMs: 10_000,
+          }),
+        ).toEqual({ kind: "failed", reason: "restricted-mode" });
+      } finally {
+        resetProcesses();
+        warnSpyB.mockRestore();
+        infoSpyB.mockRestore();
+      }
+
+      // D: Uncredentialed oauth-personal with NO_BROWSER=true ends as signed-out without opening a browser.
+      const homeD = join(scratch, "home-d");
+      const cwdD = join(scratch, "cwd-d");
+      await mkdir(join(homeD, ".gemini"), { recursive: true });
+      await mkdir(cwdD, { recursive: true });
+      await writeFile(
+        join(homeD, ".gemini", "settings.json"),
+        JSON.stringify({ security: { auth: { selectedType: "oauth-personal" } } }),
+        "utf8",
+      );
+      resetProcesses({
+        platform: "win32",
+        env: cleanEnv({ HOME: homeD }, [
+          "GEMINI_CLI_HOME",
+          "GEMINI_API_KEY",
+          "GOOGLE_API_KEY",
+          "GEMINI_RESTRICTED_MODE",
+        ]),
+      });
+      try {
+        const endD = await runGeminiConversation({
+          path: resolved,
+          cwd: cwdD,
+          server: { command: process.execPath, args: [stubMcp, GEMINI_NOTE_SERVER], env: {} },
+          instructions: "Be brief.",
+          prompt: "Hi.",
+          session: null,
+          kept: async () => {},
+          own: { ask: async () => "deny" },
+          signal: AbortSignal.timeout(20_000),
+          maxBytes: 1024 * 1024,
+          stallMs: 15_000,
+        });
+        expect(endD).toEqual({ kind: "failed", reason: "signed-out" });
+      } finally {
+        resetProcesses();
+      }
+    } finally {
+      await new Promise<void>((resolve) => apiServer.close(() => resolve()));
+    }
+  }, 90_000);
 });

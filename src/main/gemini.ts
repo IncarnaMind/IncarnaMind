@@ -87,6 +87,7 @@ export async function probeGeminiAcp(
       env: {
         ...isolatedHomeEnv(probeHome, probeTmp),
         GEMINI_CLI_HOME: geminiDir,
+        NO_BROWSER: "true",
       },
       ...(signal && { signal }),
       ...(notedProcesses && { notedProcesses }),
@@ -122,6 +123,13 @@ export async function geminiStatus(
   if (!(await probeGeminiAcp(path, signal, notedProcesses, scratchRoot))) {
     console.info(`Gemini CLI ${version.version} has no working ACP server here.`);
     return { status: { kind: "unsupported" } };
+  }
+  const env = await processes.environment();
+  if (env.GEMINI_RESTRICTED_MODE === "true") {
+    console.info(
+      "Gemini CLI cannot start IncarnaMind's Tools while GEMINI_RESTRICTED_MODE=true is set.",
+    );
+    return { status: { kind: "restricted-mode" } };
   }
   return { status: { kind: "ready" }, version: version.version };
 }

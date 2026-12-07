@@ -1,16 +1,22 @@
 /**
  * Gemini CLI (`gemini --acp`) settings for the general ACP adapter (./acpAdapter; #4049,
  * ADR-0026, ADR-0034):
- * - Note conversations run `gemini --acp` in IncarnaMind's own conversation folder, attaching
- *   IncarnaMind's per-session grant server through `session/new`.
- * - A signed-out Gemini CLI answers `-32000 Authentication required` on `session/new`, which maps
- *   to `"signed-out"` so the Note tells the User plainly to sign in from Gemini CLI's own window
- *   (IncarnaMind never starts a sign-in).
+ * - Note conversations run `gemini --acp` in IncarnaMind's own conversation folder with
+ *   `--allowed-mcp-server-names incarnamind_note` (so only IncarnaMind's per-session server starts
+ *   without writing a workspace `.gemini/settings.json` that would override User exclusions),
+ *   `--allowed-tools mcp_incarnamind_note_*`, `GEMINI_CLI_TRUST_WORKSPACE=true`, and
+ *   `NO_BROWSER=true` (so Gemini CLI never launches a browser sign-in flow).
+ * - Unauthenticated Gemini CLI either answers `-32000` (`Gemini API key is missing or not
+ *   configured.` / `Authentication required`) on `session/new`, or (for uncredentialed
+ *   `oauth-personal` with `NO_BROWSER=true`) emits a terminal authorization prompt on stdout; both
+ *   map to `"signed-out"` so the Note tells the User plainly to sign in in Gemini CLI.
+ * - If `GEMINI_RESTRICTED_MODE=true` is set in the login-shell environment, Gemini checks it before
+ *   the trust variable and never starts our server, so `prepareGeminiRun` and `geminiStatus` refuse
+ *   up front with `"restricted-mode"`.
  * - Sealed background Checks are not offered on Gemini CLI here; the Check button in a Note asks
  *   in the conversation instead, as Kimi Code does.
  */
 import type { OwnAiEnd, OwnAiFailure } from "../core/adapters";
-import { SERVER_KEY } from "../core/agents/clients";
 import { AGENT_TOOLS } from "../core/api";
 import { NOTE_SESSION_SERVER } from "../shared/agentSocket";
 import {
@@ -24,7 +30,7 @@ import {
   runAcpConversation,
 } from "./acpAdapter";
 import { directOurAcpTool, GENERAL_ACP_ASKS, questionOfAcp } from "./acpAsks";
-import { formatAcpFirstPrompt, replaceWorkspaceSettingsFile } from "./acpManagedSettings";
+import { formatAcpFirstPrompt } from "./acpManagedSettings";
 import { geminiCliMcpMetaOf } from "./acpToolNames";
 import { object } from "./agentCommand";
 
@@ -75,7 +81,7 @@ export function classifyGeminiError(error: unknown): OwnAiFailure {
   if (base !== "service") return base;
   const message = text(object(error).message);
   if (
-    /authentication required|not authenticated|unauthenticated|login required|please log ?in|log ?in to continue|oauth.*(?:required|expired)|sign in to.*gemini|gemini api key.*(?:missing|not configured)/i.test(
+    /authentication required|not authenticated|unauthenticated|login required|please log ?in|log ?in to continue|oauth.*(?:required|expired)|sign in to.*gemini|gemini api key.*(?:missing|not configured)|please visit the following url to authorize|enter the authorization code|manual authorization is required|failed to authenticate with user code/i.test(
       message,
     )
   ) {
@@ -92,27 +98,32 @@ export function isMissingGeminiSession(error: unknown): boolean {
   return /invalid session identifier/i.test(details);
 }
 
-async function prepareGeminiRun(run: AcpConversationRun): Promise<AcpPreparedRun> {
-  // Exclude any standing `incarnamind` entry in the conversation's own `.gemini/settings.json`
-  // (refusing symlinks) in addition to the root `INCARNAMIND_HOSTED_RUN=1` shim check (#4049).
-  const written = await replaceWorkspaceSettingsFile(
-    run.cwd,
-    ".gemini",
-    "settings.json",
-    `${JSON.stringify({ mcp: { excluded: [SERVER_KEY] } }, null, 2)}\n`,
-  );
-  if (!written.ok) {
-    console.warn(`Gemini CLI turn did not start: ${written.reason}.`);
-    return { kind: "failed", reason: "unsafe-settings" };
+async function prepareGeminiRun(
+  run: AcpConversationRun,
+  environment: Readonly<Record<string, string | undefined>>,
+): Promise<AcpPreparedRun> {
+  if (environment.GEMINI_RESTRICTED_MODE === "true") {
+    console.warn(
+      "Gemini CLI turn did not start: GEMINI_RESTRICTED_MODE=true is set in the environment.",
+    );
+    return { kind: "failed", reason: "restricted-mode" };
   }
   return {
     kind: "ready",
-    // Per-run Policy Engine allowlist for our session server only (never standing settings or other servers).
-    args: ["--acp", "--allowed-tools", `mcp_${GEMINI_NOTE_SERVER}_*`],
-    // Trust only IncarnaMind's own conversation folder (`run.cwd`) so Gemini CLI starts our MCP
-    // server and reads the workspace `.gemini/settings.json` standing-server exclusion.
+    // Allow only IncarnaMind's per-session server (keeps standing `incarnamind` and any User
+    // servers — including User-excluded ones — out without writing a workspace settings file).
+    args: [
+      "--acp",
+      "--allowed-tools",
+      `mcp_${GEMINI_NOTE_SERVER}_*`,
+      "--allowed-mcp-server-names",
+      GEMINI_NOTE_SERVER,
+    ],
+    // `GEMINI_CLI_TRUST_WORKSPACE=true` trusts the process so Gemini CLI starts our MCP server;
+    // `NO_BROWSER=true` prevents Gemini CLI from opening a browser sign-in page if OAuth lacks credentials.
     env: {
       GEMINI_CLI_TRUST_WORKSPACE: "true",
+      NO_BROWSER: "true",
     },
     mcpServers: [acpStdioMcpServer(GEMINI_NOTE_SERVER, run.server)],
     instructions: { kind: "prompt", format: formatAcpFirstPrompt },

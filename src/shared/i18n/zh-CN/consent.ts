@@ -55,7 +55,7 @@ export const messages = {
   "consent.data.own-ai-context.codex":
     "在笔记的对话里，Codex 按它自己的设置加入的内容：你在它自己文件夹里的 AGENTS.md、你的技能，以及你自己的服务器、应用、命令、文件和网页给它的内容，以它的设置允许的为限。这里不使用它的记忆",
   "consent.data.own-ai-context.gemini-cli":
-    "在笔记的对话里，Gemini CLI 按它自己的设置加入的内容：你的 GEMINI.md 文件、技能、扩展，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限",
+    "在笔记的对话里，Gemini CLI 按它自己的设置加入的内容：你的 GEMINI.md 文件、技能、扩展上下文、钩子，以及命令、文件和网页给它的内容，以它的设置允许的为限。这里只启动 IncarnaMind 的服务器，不启动你的其他工具服务器或扩展服务器",
   "consent.data.own-ai-context.goose":
     "在笔记的对话里，Goose 按它自己的设置加入的内容：你的 .goosehints 文件、扩展，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限",
   "consent.data.own-ai-context.custom-acp":
