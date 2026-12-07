@@ -40,6 +40,7 @@ import {
 } from "../../src/main/opencodeAsks";
 import { createOpenCodeHelpers } from "../../src/main/opencodeHelpers";
 import { QWEN_ACP_PROGRAM } from "../../src/main/qwenAcp";
+import { HOSTED_RUN_ENV } from "../../src/shared/agentSocket";
 
 const launch = vi.hoisted(() => vi.fn());
 const shell = vi.hoisted(() => ({ PATH: "", HOME: "" }));
@@ -433,7 +434,7 @@ describe("general ACP adapter (#4049)", () => {
     expect(kept).toEqual(["gen-sess-1"]);
     expect(starts).toHaveLength(1);
     expect(starts[0]?.args).toEqual(["--acp"]);
-    expect(starts[0]?.env).toEqual({ GENERIC_ACP_FLAG: "1" });
+    expect(starts[0]?.env).toEqual({ GENERIC_ACP_FLAG: "1", [HOSTED_RUN_ENV]: "1" });
     expect(starts[0]?.env.OPENCODE_CONFIG_CONTENT).toBeUndefined();
     expect(steps.some((step) => step.kind === "models" && step.models[0]?.value === "fast")).toBe(
       true,
