@@ -1295,4 +1295,97 @@ rl.on("line", (line) => {
       await core.close();
     }
   });
+
+  it("resets mode picks and stops pairings when overlapping command saves flip back to the earlier command", async () => {
+    let stored: string | undefined = "prog-a acp";
+    let releaseProbeA: () => void = () => undefined;
+    const resetCalls: string[] = [];
+    const stopCalls: string[] = [];
+    const pairing = {
+      id: "pair-custom",
+      name: "Custom",
+      client: "custom-acp" as const,
+      folderIds: [],
+      propose: false,
+      noteConversations: true,
+      enabled: true,
+      lastUsedAt: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    const settingsSnapshot = () => ({
+      enabled: true,
+      paused: null,
+      pairings: [pairing],
+      skills: [],
+      skillsOutOfDate: [],
+      awaitingInstall: [],
+      shimsOutOfDate: [],
+      hostedEnabled: ["custom-acp" as const],
+      checksOnly: [],
+      tickedOnly: [],
+    });
+    const deps = {
+      runner: {
+        choosesModes: () => true,
+        installed: async () => true,
+        status: async () => ({ kind: "ready" as const }),
+        run: async () => ({ kind: "failed" as const, reason: "other" as const }),
+        purge: async () => true,
+        setCustomAcpCommand: () => undefined,
+        probeCustomAcp: async (cmd: string) => {
+          if (cmd === "prog-a acp") {
+            await new Promise<void>((resolve) => {
+              releaseProbeA = resolve;
+            });
+          }
+          return {
+            kind: "ready" as const,
+            command: cmd,
+            program: cmd.split(" ")[0] ?? cmd,
+            args: ["acp"],
+            name: cmd,
+          };
+        },
+      },
+      settings: {
+        readDeviceValue: () => stored,
+        writeDeviceValue: (_key: string, value: unknown) => {
+          stored = typeof value === "string" ? value : undefined;
+        },
+        deleteDeviceValue: () => {
+          stored = undefined;
+        },
+      },
+      agents: {
+        setOwnAiProgram: async () => ({ settings: settingsSnapshot(), newlyConnected: false }),
+        settings: settingsSnapshot,
+      },
+      ownAiConversations: {
+        stopPairing: async (id: string) => {
+          stopCalls.push(id);
+        },
+        resetPairingModes: (id: string) => {
+          resetCalls.push(id);
+        },
+      },
+      invalidateClientPreflight: () => undefined,
+      recordAiConnected: () => undefined,
+      dataFlowsChanged: async () => undefined,
+    };
+
+    // Call 1 starts re-saving A while stored is A; Call 2 overlaps and activates B.
+    const saveA = applyCustomAcpCommand(deps, "prog-a acp");
+    await new Promise((r) => setTimeout(r, 10));
+    const saveB = await applyCustomAcpCommand(deps, "prog-b acp");
+    expect(saveB.result.kind).toBe("ready");
+    expect(resetCalls).toEqual(["pair-custom"]);
+    expect(stopCalls).toEqual(["pair-custom"]);
+
+    // Call 1 resumes and switches stored back from B to A -> must reset B's mode picks and stop B.
+    releaseProbeA();
+    const resA = await saveA;
+    expect(resA.result.kind).toBe("ready");
+    expect(resetCalls).toEqual(["pair-custom", "pair-custom"]);
+    expect(stopCalls).toEqual(["pair-custom", "pair-custom"]);
+  });
 });

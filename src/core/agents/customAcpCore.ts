@@ -173,6 +173,7 @@ export async function applyCustomAcpCommand(
   if (commandInput === null || (typeof commandInput === "string" && commandInput.trim() === "")) {
     deps.settings.deleteDeviceValue(CUSTOM_ACP_COMMAND_KEY);
     deps.runner?.setCustomAcpCommand?.(null);
+    resetClientModes(deps, beforeSettings, beforeSettings, "custom-acp");
     const { settings: next } = await deps.agents.setOwnAiProgram("custom-acp", false);
     deps.invalidateClientPreflight("custom-acp");
     await deps.dataFlowsChanged();
@@ -198,7 +199,10 @@ export async function applyCustomAcpCommand(
   if (probed.kind !== "ready") {
     return {
       result: probed,
-      settings: { ...deps.agents.settings(), customAcpCommand: savedCommand },
+      settings: {
+        ...deps.agents.settings(),
+        customAcpCommand: readCustomAcpCommand(deps.settings),
+      },
     };
   }
   const safeName = sanitizeCustomProgramName(probed.name, probed.program);
@@ -207,16 +211,17 @@ export async function applyCustomAcpCommand(
     true,
     safeName,
   );
-  // Clear mode picks before activating the new command or waiting on stopClientPairings so a
-  // request admitted during the stop never inherits the previous program's "On its own" pick.
-  if (savedCommand !== probed.command) {
+  // Re-read the active command right before writing (with no await between check and write) so
+  // overlapping saves still clear mode picks and stop pairings when the active command flips.
+  const changed = readCustomAcpCommand(deps.settings) !== probed.command;
+  if (changed) {
     resetClientModes(deps, beforeSettings, next, "custom-acp");
   }
   // Persist and activate the command only after the pairing succeeded.
   deps.settings.writeDeviceValue(CUSTOM_ACP_COMMAND_KEY, probed.command);
   deps.runner.setCustomAcpCommand?.(probed.command);
   deps.invalidateClientPreflight("custom-acp");
-  if (savedCommand !== probed.command) {
+  if (changed) {
     await stopClientPairings(deps, next, "custom-acp");
   }
   if (newlyConnected) deps.recordAiConnected("custom-acp");
