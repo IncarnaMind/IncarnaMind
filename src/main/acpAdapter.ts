@@ -21,7 +21,11 @@ import {
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
 import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import { acpToolOutput, createAcpTitlePreviews } from "./acpStepPreviews";
+import type { AcpQuestion, AcpToolAsks } from "./acpToolNames";
 import { acpWriter } from "./acpWriter";
+
+export type { AcpQuestion, AcpToolAsks };
+
 import {
   MAX_LINE_BYTES,
   object,
@@ -256,36 +260,6 @@ function explicitModeOf(update: Record<string, unknown>): string {
     if (value !== "") return value;
   }
   return text(object(update.modes).currentModeId);
-}
-
-export interface AcpQuestion extends OwnAiAsk {
-  answer(answer: NoteAnswer): Record<string, unknown>;
-}
-
-export interface AcpToolAsks {
-  mergeToolCall(
-    previous: Record<string, unknown> | undefined,
-    incoming: Record<string, unknown>,
-  ): Record<string, unknown>;
-  toolNameOf?(toolCall: Record<string, unknown>): string;
-  directOurTool(toolCall: Record<string, unknown>, server: string): string | null;
-  isDirectOurServer(toolCall: Record<string, unknown>, server: string): boolean;
-  isOnlyOurServer(toolCall: Record<string, unknown>, server: string): boolean;
-  actionOfTool(
-    toolCall: Record<string, unknown>,
-    places: Places,
-    steering: ReturnType<typeof agentSteering>,
-    server: string,
-  ): NoteAction | null;
-  allowOnce(params: Record<string, unknown>): Record<string, unknown> | null;
-  refusal(params: Record<string, unknown>): Record<string, unknown>;
-  question(
-    params: Record<string, unknown>,
-    mergedToolCall: Record<string, unknown>,
-    places: Places,
-    steering: ReturnType<typeof agentSteering>,
-    server: string,
-  ): AcpQuestion | null;
 }
 
 export type AcpEndTurnAction = "done" | "background" | "settle";
@@ -1181,11 +1155,13 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       finishThought();
       const rawTool = object(params.toolCall);
       const callId = text(rawTool.toolCallId);
-      const merged = callId !== "" ? asks.mergeToolCall(toolCalls.get(callId), rawTool) : rawTool;
+      const priorTool = callId !== "" ? toolCalls.get(callId) : undefined;
+      const merged = callId !== "" ? asks.mergeToolCall(priorTool, rawTool) : rawTool;
       if (callId !== "") keepCall(callId, merged);
 
-      // Decide auto-allow strictly from the incoming ask's own fields, never merged history.
-      if (asks.isDirectOurServer(rawTool, serverName)) {
+      // Decide auto-allow from explicit identity on the ask or a verified prior `tool_call` record
+      // of this session's server; never from `toolCallId` shape or `title`.
+      if (asks.isDirectOurServer(rawTool, serverName, priorTool)) {
         const allow = asks.allowOnce(params);
         if (allow) {
           writer.respond(id, allow);

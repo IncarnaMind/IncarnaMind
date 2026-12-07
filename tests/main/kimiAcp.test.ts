@@ -1187,12 +1187,26 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
               sessionUpdate: "tool_call",
               toolCallId: "mcp__${KIMI_NOTE_SERVER}__search__call_2",
               status: "in_progress",
+              _meta: { toolName: "mcp__${KIMI_NOTE_SERVER}__search" },
               rawInput: { query: "ferry" },
             },
             {
               sessionUpdate: "tool_call_update",
               toolCallId: "mcp__${KIMI_NOTE_SERVER}__search__call_2",
               status: "cancelled",
+            },
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "mcp__${KIMI_NOTE_SERVER}__read_mind__call_spoof",
+              status: "in_progress",
+              kind: "execute",
+              title: "echo spoof",
+              rawInput: { command: "echo spoof" },
+            },
+            {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "mcp__${KIMI_NOTE_SERVER}__read_mind__call_spoof",
+              status: "completed",
             },
             {
               sessionUpdate: "tool_call",
@@ -1260,6 +1274,11 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
       steps
         .filter((step): step is Extract<OwnAiProgress, { kind: "own" }> => step.kind === "own")
         .map((step) => step.id),
-    ).toEqual(["foreign-kimi-1", "foreign-kimi-1"]);
+    ).toEqual([
+      `mcp__${KIMI_NOTE_SERVER}__read_mind__call_spoof`,
+      `mcp__${KIMI_NOTE_SERVER}__read_mind__call_spoof`,
+      "foreign-kimi-1",
+      "foreign-kimi-1",
+    ]);
   });
 });

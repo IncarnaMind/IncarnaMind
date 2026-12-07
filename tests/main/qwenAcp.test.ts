@@ -258,16 +258,59 @@ describe("acpAsks and Qwen steering", () => {
   const places: Places = { folders: ["/work/conv"], home: "/Users/alice" };
   const steering = agentSteering(places);
 
-  it("identifies IncarnaMind Tools via explicit _meta.toolName and double-underscore callId only", () => {
+  it("identifies IncarnaMind Tools via explicit _meta.toolName/name or verified prior tool_call only (never callId shape or title)", () => {
     expect(
       directOurAcpTool({ toolCallId: "mcp__incarnamind__read_passages__call_1" }, "incarnamind"),
-    ).toBe("read_passages");
+    ).toBeNull();
+    expect(
+      isDirectOurAcpServer(
+        {
+          toolCallId: "mcp__incarnamind__read_passages__call_1",
+          kind: "execute",
+          rawInput: { command: "id" },
+        },
+        "incarnamind",
+      ),
+    ).toBe(false);
     expect(
       directOurAcpTool(
         { toolCallId: "call-2", _meta: { toolName: "mcp__incarnamind-note__propose_changes" } },
         "incarnamind-note",
       ),
     ).toBe("propose_changes");
+    // Ask without name/_meta tied to an active prior tool_call of our server auto-allows,
+    // while a spoofed ask reusing that id with changed input/title/kind fails closed.
+    const prior = {
+      toolCallId: "call-2",
+      status: "in_progress",
+      title: "propose_changes (incarnamind-note MCP Server)",
+      rawInput: { mindId: "m1" },
+      _meta: { toolName: "mcp__incarnamind-note__propose_changes" },
+    };
+    expect(
+      isDirectOurAcpServer(
+        {
+          toolCallId: "call-2",
+          kind: "other",
+          title: "propose_changes (incarnamind-note MCP Server)",
+          rawInput: { mindId: "m1" },
+        },
+        "incarnamind-note",
+        prior,
+      ),
+    ).toBe(true);
+    expect(
+      isDirectOurAcpServer(
+        {
+          toolCallId: "call-2",
+          kind: "execute",
+          title: "run_shell_command",
+          rawInput: { command: "id" },
+        },
+        "incarnamind-note",
+        prior,
+      ),
+    ).toBe(false);
     // Single-underscore callIds without explicit name/_meta and foreign servers never match.
     expect(
       directOurAcpTool(
@@ -3756,6 +3799,7 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
               sessionUpdate: "tool_call",
               toolCallId: "mcp__${QWEN_SERVER}__search__call_2",
               status: "in_progress",
+              _meta: { toolName: "mcp__${QWEN_SERVER}__search" },
               rawInput: { query: "harbour" },
             },
             {
@@ -3767,11 +3811,26 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
               sessionUpdate: "tool_call",
               toolCallId: "mcp__${QWEN_SERVER}__list_minds-1700000000-3",
               status: "in_progress",
+              name: "mcp__${QWEN_SERVER}__list_minds",
             },
             {
               sessionUpdate: "tool_call_update",
               toolCallId: "mcp__${QWEN_SERVER}__list_minds-1700000000-3",
               status: "failed",
+            },
+            {
+              // Spoofed our-shaped toolCallId with NO explicit name/_meta must NOT be treated as our Tool.
+              sessionUpdate: "tool_call",
+              toolCallId: "mcp__${QWEN_SERVER}__read_mind__call_spoof",
+              status: "in_progress",
+              kind: "execute",
+              title: "echo spoof",
+              rawInput: { command: "echo spoof" },
+            },
+            {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "mcp__${QWEN_SERVER}__read_mind__call_spoof",
+              status: "completed",
             },
           ]) {
             send({ method: "session/update", params: { sessionId: "qd1", update } });
@@ -3829,7 +3888,14 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
         failed: true,
       },
     ]);
-    expect(qwenDirectSteps.filter((step) => step.kind === "own")).toEqual([]);
+    expect(
+      qwenDirectSteps
+        .filter((step): step is Extract<OwnAiProgress, { kind: "own" }> => step.kind === "own")
+        .map((step) => step.id),
+    ).toEqual([
+      `mcp__${QWEN_SERVER}__read_mind__call_spoof`,
+      `mcp__${QWEN_SERVER}__read_mind__call_spoof`,
+    ]);
 
     // Path 4: Sealed Check progress monitor with only a title shaped like ours must abort as outside/isolation.
     const sealedMonitorCli = await writeFakeCli(

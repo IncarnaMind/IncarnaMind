@@ -1,8 +1,9 @@
 /**
- * General ACP tool-call and permission-card translation for ACP v1 CLIs such as Qwen Code (#4049,
- * ADR-0026, ADR-0034). Recognizes IncarnaMind's Tools from explicit `name`, `_meta.toolName`
- * (`mcp__<server>__<tool>`), and unambiguous double-underscore `toolCallId` prefixes. Offers Deny
- * and Allow once only (omitting opaque `allow_always` rules).
+ * General ACP tool-call and permission-card translation for ACP v1 CLIs (#4049, ADR-0026,
+ * ADR-0034). Recognizes IncarnaMind's Tools strictly from explicit structured identity (`name`,
+ * `_meta.toolName`, `_meta.tool`, or `_meta["gemini-cli"].mcp`), or from a verified prior
+ * `tool_call` record of this session's server; never from `toolCallId` shape or `title` alone.
+ * Offers Deny and Allow once only (omitting opaque `allow_always` rules).
  */
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
@@ -12,6 +13,7 @@ import {
   BUILTIN_TOOL_NAMES,
   EDIT_TOOL_NAMES,
   geminiCliMcpMetaOf,
+  matchesPriorDirectTool,
   READ_TOOL_NAMES,
   SEARCH_TOOL_NAMES,
   SHELL_TOOL_NAMES,
@@ -114,14 +116,10 @@ function ourToolFromName(name: string, server: string): string | null {
   return null;
 }
 
-const CALL_ID_DOUBLE_UNDERSCORE =
-  /^([a-z][a-z0-9_]*)__(?:call_[A-Za-z0-9_]+|synth_[^\s]+|mcp_[A-Za-z0-9_.-]+_\d+_\d+)$/;
-const CALL_ID_DASHED = /^([a-z][a-z0-9_]*)-\d+-\d+$/;
-
 /**
- * Extracts our IncarnaMind Tool name when `toolCall` directly invokes `server`. Checks explicit
- * tool names (`name`, `_meta.toolName`, `_meta.tool`) and unambiguous double-underscore
- * `mcp__<server>__<tool>` call ids. Never matches from `title` alone.
+ * Extracts our IncarnaMind Tool name when `toolCall` carries an explicit structured identity
+ * naming `server` (`_meta["gemini-cli"].mcp`, `name`, `_meta.toolName`, or `_meta.tool`).
+ * Never matches from `toolCallId` shape or `title` alone.
  */
 export function directOurAcpTool(toolCall: Record<string, unknown>, server: string): string | null {
   const geminiMcp = geminiCliMcpMetaOf(toolCall);
@@ -131,30 +129,26 @@ export function directOurAcpTool(toolCall: Record<string, unknown>, server: stri
       : null;
   }
   const explicitName = toolNameOf(toolCall);
-  if (explicitName !== "") return ourToolFromName(explicitName, server);
+  return explicitName !== "" ? ourToolFromName(explicitName, server) : null;
+}
 
-  const callId = text(toolCall.toolCallId);
-  const doublePrefix = `mcp__${server}__`;
-  if (callId.startsWith(doublePrefix)) {
-    const rest = callId.slice(doublePrefix.length);
-    const match = rest.includes("__")
-      ? CALL_ID_DOUBLE_UNDERSCORE.exec(rest)
-      : CALL_ID_DASHED.exec(rest);
-    const tool = match?.[1] ?? "";
-    if (tool !== "" && !rest.includes("__", tool.length + 2) && KNOWN_AGENT_TOOLS.has(tool)) {
-      return tool;
-    }
-  }
-  return null;
+function hasExplicitAcpIdentity(toolCall: Record<string, unknown>): boolean {
+  return toolNameOf(toolCall) !== "" || geminiCliMcpMetaOf(toolCall) !== null;
 }
 
 /**
- * Whether a permission ask directly names a known Tool on our server (`server`). Requires explicit
- * `name`, `_meta.toolName`/`_meta.tool`, or unambiguous double-underscore `mcp__<server>__<tool>`:
- * never matches bare `title`.
+ * Whether a permission ask names a known Tool on this session's server (`server`): allowed only
+ * from explicit identity on the ask itself, or when tied to an active prior `tool_call` record of
+ * this session's server. Never matches from `toolCallId` shape or `title` alone.
  */
-export function isDirectOurAcpServer(toolCall: Record<string, unknown>, server: string): boolean {
-  return directOurAcpTool(toolCall, server) !== null;
+export function isDirectOurAcpServer(
+  toolCall: Record<string, unknown>,
+  server: string,
+  priorTool?: Record<string, unknown>,
+): boolean {
+  if (hasExplicitAcpIdentity(toolCall)) return directOurAcpTool(toolCall, server) !== null;
+  if (!priorTool || directOurAcpTool(priorTool, server) === null) return false;
+  return matchesPriorDirectTool(toolCall, priorTool);
 }
 
 function locationPathsOf(toolCall: Record<string, unknown>): string[] {
