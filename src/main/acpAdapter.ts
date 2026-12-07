@@ -45,6 +45,7 @@ import { extractOwnAiLimit } from "./ownAiLimit";
 import {
   agentSteering,
   codexHomeOf,
+  copilotHomeOf,
   kimiHomeOf,
   opencodeConfigFileOf,
   opencodeConfigOf,
@@ -112,18 +113,14 @@ function waitSettle(ms: number, signal: AbortSignal): Promise<void> {
 /** Default ACP JSON-RPC error classification into IncarnaMind's failure categories. */
 export function defaultAcpFailure(error: unknown): OwnAiFailure {
   const message = text(object(error).message);
-  if (/unauthorized|authentication|not signed in|invalid.*key/i.test(message)) {
-    return "signed-out";
-  }
+  if (/unauthorized|authentication|not signed in|invalid.*key/i.test(message)) return "signed-out";
   if (/rate.?limit|quota|usage.?limit|too many requests|429/i.test(message)) return "plan-limit";
   if (/billing|insufficient.*credit|payment/i.test(message)) return "billing";
   return "service";
 }
 
 /** Whether an ACP JSON-RPC error means the session no longer exists (protocol code `-32002` only). */
-export function missingAcpSession(error: unknown): boolean {
-  return object(error).code === -32002;
-}
+export const missingAcpSession = (error: unknown): boolean => object(error).code === -32002;
 
 export interface AcpQuestion extends OwnAiAsk {
   answer(answer: NoteAnswer): Record<string, unknown>;
@@ -501,6 +498,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       opencodeConfigFile: opencodeConfigFileOf(environment),
       opencodeDb: opencodeDbOf(environment),
       kimiHome: kimiHomeOf(environment),
+      copilotHome: copilotHomeOf(environment),
     };
     const steering = agentSteering(places);
     shorten = shortenPlaces(places);

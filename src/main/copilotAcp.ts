@@ -1,10 +1,10 @@
 /**
- * GitHub Copilot CLI (`copilot --acp --stdio`) settings for the general ACP adapter
+ * GitHub Copilot CLI (`copilot --acp`) settings for the general ACP adapter
  * (./acpAdapter; #4049, ADR-0026, ADR-0034):
- * - Note conversations run `copilot --acp --stdio` in IncarnaMind's own conversation folder,
- *   attaching IncarnaMind's per-session grant server through `session/new` and never passing
- *   `--allow-all`, `--allow-all-tools`, `--allow-all-paths`, `--allow-all-urls`, `--autopilot`,
- *   or `--yolo`.
+ * - Note conversations run `copilot --acp` in IncarnaMind's own conversation folder with
+ *   `COPILOT_ALLOW_ALL=false`, attaching IncarnaMind's per-session grant server through
+ *   `session/new` and never passing `--allow-all`, `--allow-all-tools`, `--allow-all-paths`,
+ *   `--allow-all-urls`, `--autopilot`, or `--yolo`.
  * - A signed-out Copilot CLI maps to `"signed-out"` so the Note tells the User plainly to sign in
  *   from GitHub Copilot CLI's own window (IncarnaMind never starts a sign-in).
  * - Sealed background Checks are not offered on GitHub Copilot CLI here; the Check button in a
@@ -21,9 +21,9 @@ import {
   defaultAcpFailure,
   runAcpConversation,
 } from "./acpAdapter";
-import { GENERAL_ACP_ASKS } from "./acpAsks";
 import { formatAcpFirstPrompt } from "./acpManagedSettings";
 import { object } from "./agentCommand";
+import { COPILOT_ACP_ASKS } from "./copilotAsks";
 
 /** Per-session server name in GitHub Copilot CLI Note conversations, distinct from standing `"incarnamind"`. */
 export const COPILOT_CLI_NOTE_SERVER = NOTE_SESSION_SERVER;
@@ -48,15 +48,10 @@ async function prepareCopilotCliRun(run: AcpConversationRun): Promise<AcpPrepare
   return {
     kind: "ready",
     // Disable standing `incarnamind` and allow only our per-session server per run (#4049).
-    args: [
-      "--acp",
-      "--stdio",
-      "--disable-mcp-server",
-      SERVER_KEY,
-      "--allow-tool",
-      COPILOT_CLI_NOTE_SERVER,
-    ],
-    env: {},
+    args: ["--acp", "--disable-mcp-server", SERVER_KEY, `--allow-tool=${COPILOT_CLI_NOTE_SERVER}`],
+    // Override any inherited `COPILOT_ALLOW_ALL=true|1` so "Asks first" starts asking (the
+    // conversation mode picker can still switch `allow_all` to `on` when the User picks Acts).
+    env: { COPILOT_ALLOW_ALL: "false" },
     mcpServers: [acpStdioMcpServer(COPILOT_CLI_NOTE_SERVER, run.server)],
     instructions: { kind: "prompt", format: formatAcpFirstPrompt },
     inspectMode: async (activeMode) =>
@@ -76,7 +71,7 @@ async function prepareCopilotCliRun(run: AcpConversationRun): Promise<AcpPrepare
 export const COPILOT_CLI_ACP_PROGRAM: AcpProgram = {
   agent: "GitHub Copilot CLI",
   serverName: COPILOT_CLI_NOTE_SERVER,
-  asks: GENERAL_ACP_ASKS,
+  asks: COPILOT_ACP_ASKS,
   defaultMode: "off",
   permissionModes: {
     selector: { category: "permissions", id: "allow_all" },

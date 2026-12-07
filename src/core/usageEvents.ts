@@ -30,9 +30,18 @@ import type {
 } from "./api";
 import type { Language } from "./language";
 
-type OneOf<V extends string> = { readonly kind: "one-of"; readonly values: readonly V[] };
-type Count = { readonly kind: "count" };
-type Flag = { readonly kind: "flag" };
+interface OneOf<V extends string> {
+  readonly kind: "one-of";
+  readonly values: readonly V[];
+}
+
+interface Count {
+  readonly kind: "count";
+}
+
+interface Flag {
+  readonly kind: "flag";
+}
 
 export type UsageField = OneOf<string> | Count | Flag;
 

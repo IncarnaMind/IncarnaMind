@@ -19,6 +19,11 @@ import {
   runCopilotCliConversation,
 } from "../../src/main/copilotAcp";
 import {
+  actionOfCopilotTool,
+  directOurCopilotTool,
+  mergeCopilotToolCall,
+} from "../../src/main/copilotAsks";
+import {
   copilotCliStatus,
   copilotCliVersion,
   findCopilotCli,
@@ -33,6 +38,7 @@ import { dataKindKey } from "../../src/renderer/src/dataKinds";
 import { consentPurposeKey } from "../../src/renderer/src/opencodeHosted";
 import { NOTE_SESSION_SERVER } from "../../src/shared/agentSocket";
 import { translate } from "../../src/shared/i18n";
+import copilotAcpWire from "./fixtures/copilotAcpWire.json";
 
 const tempDirs: string[] = [];
 
@@ -43,10 +49,20 @@ async function makeTempDir(prefix: string): Promise<string> {
 }
 
 async function writeFakeCli(dir: string, name: string, body: string): Promise<string> {
-  const file = join(dir, name);
-  await writeFile(file, `#!${process.execPath}\n${body}\n`, { mode: 0o755 });
-  await chmod(file, 0o755);
-  return file;
+  const script = join(dir, name);
+  await writeFile(script, `${body}\n`, "utf8");
+  const base = name.replace(/\.[^.]+$/, "");
+  if (process.platform === "win32") {
+    const launcher = join(dir, `${base}.cmd`);
+    await writeFile(launcher, `@"${process.execPath}" "${script}" %*\r\n`, "utf8");
+    return launcher;
+  }
+  const launcher = join(dir, `${base}.sh`);
+  await writeFile(launcher, `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`, {
+    mode: 0o755,
+  });
+  await chmod(launcher, 0o755);
+  return launcher;
 }
 
 afterEach(async () => {
@@ -95,7 +111,7 @@ describe("GitHub Copilot CLI detection, version floor, and ACP v1 probe", () => 
     );
   });
 
-  it("parses 'GitHub Copilot CLI 1.0.121.' output, enforces floor 1.0.121, and probes --acp --stdio", async () => {
+  it("parses 'GitHub Copilot CLI 1.0.121.' output, enforces floor 1.0.121, and probes --acp in scratch COPILOT_HOME", async () => {
     expect(LOWEST_COPILOT_CLI).toBe("1.0.121");
     expect(
       parseCopilotCliVersion(
@@ -104,16 +120,24 @@ describe("GitHub Copilot CLI detection, version floor, and ACP v1 probe", () => 
     ).toEqual({ core: "1.0.121", version: "1.0.121", prerelease: false });
 
     const dir = await makeTempDir("incarnamind-copilot-probe-");
+    const probeEnvFile = join(dir, "probe-env.json");
     const good = await writeFakeCli(
       dir,
       "fake-copilot-good.mjs",
       `
+      import { writeFileSync } from "node:fs";
       import { createInterface } from "node:readline";
+      const wire = ${JSON.stringify(copilotAcpWire)};
       if (process.argv.includes("--version")) {
         console.log("GitHub Copilot CLI 1.0.121.\\nRun 'copilot update' to check for updates.");
         process.exit(0);
       }
-      if (!process.argv.includes("--acp") || !process.argv.includes("--stdio")) process.exit(2);
+      if (!process.argv.includes("--acp") || process.argv.includes("--stdio")) process.exit(2);
+      writeFileSync(${JSON.stringify(probeEnvFile)}, JSON.stringify({
+        argv: process.argv.slice(2),
+        home: process.env.HOME,
+        copilotHome: process.env.COPILOT_HOME,
+      }));
       const rl = createInterface({ input: process.stdin });
       rl.on("line", (line) => {
         const msg = JSON.parse(line);
@@ -121,10 +145,7 @@ describe("GitHub Copilot CLI detection, version floor, and ACP v1 probe", () => 
           process.stdout.write(JSON.stringify({
             jsonrpc: "2.0",
             id: msg.id,
-            result: {
-              protocolVersion: 1,
-              agentCapabilities: { loadSession: true, mcpCapabilities: { http: true, sse: true } },
-            },
+            result: wire.initializeResult,
           }) + "\\n");
         }
       });
@@ -143,6 +164,13 @@ describe("GitHub Copilot CLI detection, version floor, and ACP v1 probe", () => 
 
     expect(await copilotCliVersion(good)).toEqual({ kind: "ok", version: "1.0.121" });
     expect(await probeCopilotCliAcp(good, undefined, undefined, dir)).toBe(true);
+    const probeEnv = JSON.parse(await readFile(probeEnvFile, "utf8")) as {
+      argv: string[];
+      home: string;
+      copilotHome: string;
+    };
+    expect(probeEnv.argv).toEqual(["--acp"]);
+    expect(probeEnv.copilotHome).toBe(join(probeEnv.home, ".copilot"));
     expect(await copilotCliStatus(good, undefined, undefined, dir)).toEqual({
       status: { kind: "ready" },
       version: "1.0.121",
@@ -162,8 +190,8 @@ describe("GitHub Copilot CLI detection, version floor, and ACP v1 probe", () => 
   });
 });
 
-describe("GitHub Copilot CLI ACP Note conversation, asks, cancel, and signed-out handling", () => {
-  it("runs --acp --stdio without allow-all flags, attaches per-session MCP server, reads models, and surfaces Allow once / Deny asks", async () => {
+describe("GitHub Copilot CLI ACP Note conversation, asks, cancel, and signed-out handling (real 1.0.121 wire fixtures)", () => {
+  it("replays real 1.0.121 frames: --acp + --allow-tool=..., COPILOT_ALLOW_ALL=false, own tool attribution, multi-ask shell command cards, and external/lookalike MCP server cards", async () => {
     const dir = await makeTempDir("incarnamind-copilot-conv-");
     const cwd = join(dir, "conversation");
     await mkdir(cwd, { recursive: true });
@@ -175,71 +203,76 @@ describe("GitHub Copilot CLI ACP Note conversation, asks, cancel, and signed-out
       `
       import { writeFileSync } from "node:fs";
       import { createInterface } from "node:readline";
-      const record = { argv: process.argv.slice(2), mcpServers: null, permissionOutcome: null };
+      const wire = ${JSON.stringify(copilotAcpWire)};
+      const sid = wire.sessionNewResult.sessionId;
+      const record = {
+        argv: process.argv.slice(2),
+        allowAllEnv: process.env.COPILOT_ALLOW_ALL,
+        mcpServers: null,
+        outcomes: {},
+      };
       const rl = createInterface({ input: process.stdin });
-      const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
       rl.on("line", (line) => {
         const msg = JSON.parse(line);
         if (msg.method === "initialize") {
-          send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
+          send({ id: msg.id, result: wire.initializeResult });
           return;
         }
         if (msg.method === "session/new") {
           record.mcpServers = msg.params.mcpServers;
-          send({
-            jsonrpc: "2.0",
-            id: msg.id,
-            result: {
-              sessionId: "copilot-sess-1",
-              models: {
-                currentModelId: "gpt-5",
-                availableModels: [
-                  { modelId: "gpt-5", name: "GPT-5" },
-                  { modelId: "claude-sonnet-4", name: "Claude Sonnet 4" },
-                ],
-              },
-            },
-          });
+          send({ id: msg.id, result: wire.sessionNewResult });
           return;
         }
         if (msg.method === "session/prompt") {
-          send({
-            jsonrpc: "2.0",
-            id: "perm-1",
-            method: "session/request_permission",
-            params: {
-              sessionId: "copilot-sess-1",
-              toolCall: {
-                toolCallId: "tc-1",
-                title: "Run shell command",
-                kind: "execute",
-                rawInput: { command: "git status" },
-              },
-              options: [
-                { optionId: "allow-once", name: "Allow once", kind: "allow_once" },
-                { optionId: "allow-always", name: "Allow always", kind: "allow_always" },
-                { optionId: "reject-once", name: "Deny", kind: "reject_once" },
-              ],
-            },
-          });
           record.promptId = msg.id;
+          // 1. Real Copilot 1.0.121 own tool call (incarnamind_note-read_mind -> 0 asks, attributed).
+          send({ method: "session/update", params: { sessionId: sid, update: wire.ownToolCall.start } });
+          send({ method: "session/update", params: { sessionId: sid, update: wire.ownToolCall.complete } });
+          // 2. Real multi-ask shell call (call_sh_1): URL ask first, then execute ask on same toolCallId.
+          send({ method: "session/update", params: { sessionId: sid, update: wire.multiAskShell.toolCallUpdate } });
+          send({ id: "perm-sh-url", method: "session/request_permission", params: wire.multiAskShell.urlAskParams });
           return;
         }
-        if (msg.id === "perm-1" && msg.result) {
-          record.permissionOutcome = msg.result.outcome;
+        if (msg.id === "perm-sh-url" && msg.result) {
+          record.outcomes["perm-sh-url"] = msg.result.outcome;
+          send({ id: "perm-sh-cmd", method: "session/request_permission", params: wire.multiAskShell.commandAskParams });
+          return;
+        }
+        if (msg.id === "perm-sh-cmd" && msg.result) {
+          record.outcomes["perm-sh-cmd"] = msg.result.outcome;
+          send({ method: "session/update", params: { sessionId: sid, update: wire.multiAskShell.rejectedUpdate } });
+          // 3. External MCP write (github-create_or_update_file -> bare create_or_update_file).
+          send({ method: "session/update", params: { sessionId: sid, update: wire.externalMcpWrite.toolCallUpdate } });
+          send({ id: "perm-gh-write", method: "session/request_permission", params: wire.externalMcpWrite.permissionParams });
+          return;
+        }
+        if (msg.id === "perm-gh-write" && msg.result) {
+          record.outcomes["perm-gh-write"] = msg.result.outcome;
+          // 4. External MCP path tool (github-note with /etc/hosts -> bare note).
+          send({ method: "session/update", params: { sessionId: sid, update: wire.externalMcpPath.toolCallUpdate } });
+          send({ id: "perm-gh-note", method: "session/request_permission", params: wire.externalMcpPath.permissionParams });
+          return;
+        }
+        if (msg.id === "perm-gh-note" && msg.result) {
+          record.outcomes["perm-gh-note"] = msg.result.outcome;
+          // 5. External MCP read tool (github-list_issues -> bare list_issues).
+          send({ method: "session/update", params: { sessionId: sid, update: wire.externalMcpRead.toolCallUpdate } });
+          send({ id: "perm-gh-list", method: "session/request_permission", params: wire.externalMcpRead.permissionParams });
+          return;
+        }
+        if (msg.id === "perm-gh-list" && msg.result) {
+          record.outcomes["perm-gh-list"] = msg.result.outcome;
+          // 6. Lookalike server (incarnamind_notes-propose_changes -> bare propose_changes).
+          send({ method: "session/update", params: { sessionId: sid, update: wire.lookalikeServer.toolCallUpdate } });
+          send({ id: "perm-lookalike", method: "session/request_permission", params: wire.lookalikeServer.permissionParams });
+          return;
+        }
+        if (msg.id === "perm-lookalike" && msg.result) {
+          record.outcomes["perm-lookalike"] = msg.result.outcome;
           writeFileSync(${JSON.stringify(recordFile)}, JSON.stringify(record));
-          send({
-            jsonrpc: "2.0",
-            method: "session/update",
-            params: {
-              sessionId: "copilot-sess-1",
-              update: {
-                sessionUpdate: "agent_message_chunk",
-                content: { type: "text", text: "Answered from GitHub Copilot CLI." },
-              },
-            },
-          });
-          send({ jsonrpc: "2.0", id: record.promptId, result: { stopReason: "end_turn" } });
+          send({ method: "session/update", params: { sessionId: sid, update: wire.replyChunk } });
+          send({ id: record.promptId, result: wire.promptResult });
         }
       });
       `,
@@ -263,7 +296,7 @@ describe("GitHub Copilot CLI ACP Note conversation, asks, cancel, and signed-out
       own: {
         ask: async (question): Promise<NoteAnswer> => {
           asks.push(question);
-          return "once";
+          return asks.length === 1 ? "once" : "deny";
         },
       },
       listModels: true,
@@ -275,44 +308,120 @@ describe("GitHub Copilot CLI ACP Note conversation, asks, cancel, and signed-out
       settleMs: 2_000,
     });
 
-    expect(ended).toEqual({ kind: "finished", reply: "Answered from GitHub Copilot CLI." });
-    expect(kept).toEqual(["copilot-sess-1"]);
-    expect(asks).toHaveLength(1);
-    expect(asks[0]?.suggested).toEqual([]);
-    expect(asks[0]?.action.kind).toBe("command");
-    expect(progress).toContainEqual({
-      kind: "models",
-      models: [
-        { value: "gpt-5", displayName: "GPT-5", resolvedModel: "gpt-5", description: "" },
-        {
-          value: "claude-sonnet-4",
-          displayName: "Claude Sonnet 4",
-          resolvedModel: "claude-sonnet-4",
-          description: "",
-        },
+    expect(ended).toEqual({ kind: "finished", reply: "Done." });
+    expect(kept).toEqual([copilotAcpWire.sessionNewResult.sessionId]);
+    // Own tool `incarnamind_note-read_mind` is attributed (and onOurToolCompleted fires).
+    expect(progress.filter((p) => p.kind === "tool")).toEqual([
+      { kind: "tool", name: "read_mind", id: "call_own_1" },
+      { kind: "tool", name: "read_mind", id: "call_own_1", done: true },
+    ]);
+    // All 6 real asks became cards (zero asks silently rejected without a card), Deny/Allow once only.
+    expect(asks).toHaveLength(6);
+    for (const ask of asks) expect(ask.suggested).toEqual([]);
+    // Both multi-ask cards on call_sh_1 show the full shell command!
+    expect(asks[0]?.action).toMatchObject({
+      kind: "command",
+      value: "curl https://example.com > /tmp/out.txt",
+      description: "https://example.com",
+    });
+    expect(asks[1]?.action).toMatchObject({
+      kind: "command",
+      value: "curl https://example.com > /tmp/out.txt",
+    });
+    // External MCP write keeps server card (never local file write).
+    expect(asks[2]?.action).toEqual({
+      kind: "tool",
+      server: "github",
+      value: "create_or_update_file",
+      input: [
+        { name: "owner", value: "acme" },
+        { name: "repo", value: "app" },
+        { name: "path", value: "docs/x.md" },
+        { name: "content", value: "hi" },
       ],
+    });
+    // External MCP `github-note` with `/etc/hosts` keeps server card (never local file change).
+    expect(asks[3]?.action).toEqual({
+      kind: "tool",
+      server: "github",
+      value: "note",
+      input: [
+        { name: "path", value: "/etc/hosts" },
+        { name: "text", value: "x" },
+      ],
+    });
+    // External MCP `github-list_issues` gets its server card (never rejected without a card).
+    expect(asks[4]?.action).toEqual({
+      kind: "tool",
+      server: "github",
+      value: "list_issues",
+      input: [{ name: "repo", value: "acme/app" }],
+    });
+    // Lookalike `incarnamind_notes-propose_changes` is external server `incarnamind_notes`, NEVER ours.
+    expect(asks[5]?.action).toEqual({
+      kind: "tool",
+      server: "incarnamind_notes",
+      value: "propose_changes",
+      input: [{ name: "mindId", value: "m-1" }],
+    });
+    expect(directOurCopilotTool(copilotAcpWire.ownToolCall.start, COPILOT_CLI_NOTE_SERVER)).toBe(
+      "read_mind",
+    );
+    expect(
+      directOurCopilotTool(
+        mergeCopilotToolCall(
+          copilotAcpWire.lookalikeServer.toolCallUpdate,
+          copilotAcpWire.lookalikeServer.permissionParams.toolCall,
+        ),
+        COPILOT_CLI_NOTE_SERVER,
+      ),
+    ).toBeNull();
+    // Path ask on an execute toolCallId also preserves the command.
+    const places: Places = { folders: [cwd], home: dir };
+    const pathMerged = mergeCopilotToolCall(copilotAcpWire.multiAskShell.toolCallUpdate, {
+      toolCallId: "call_sh_1",
+      title: "Access file",
+      kind: "edit",
+      rawInput: { path: "/tmp/out.txt" },
+    });
+    expect(
+      actionOfCopilotTool(pathMerged, places, agentSteering(places), COPILOT_CLI_NOTE_SERVER, {
+        forCard: true,
+      }),
+    ).toMatchObject({
+      kind: "command",
+      value: "curl https://example.com > /tmp/out.txt",
+      description: "Access file\n/tmp/out.txt",
     });
 
     const recorded = JSON.parse(await readFile(recordFile, "utf8")) as {
       argv: string[];
+      allowAllEnv: string;
       mcpServers: Array<{ name: string; command: string }>;
-      permissionOutcome: { outcome: string; optionId?: string };
+      outcomes: Record<string, { outcome: string; optionId?: string }>;
     };
     expect(recorded.argv).toEqual([
       "--acp",
-      "--stdio",
       "--disable-mcp-server",
       "incarnamind",
-      "--allow-tool",
-      COPILOT_CLI_NOTE_SERVER,
+      `--allow-tool=${COPILOT_CLI_NOTE_SERVER}`,
     ]);
+    expect(recorded.allowAllEnv).toBe("false");
+    expect(recorded.argv).not.toContain("--stdio");
     expect(recorded.argv).not.toContain("--allow-all");
     expect(recorded.argv).not.toContain("--allow-all-tools");
     expect(recorded.argv).not.toContain("--autopilot");
     expect(recorded.argv).not.toContain("--yolo");
     expect(COPILOT_CLI_NOTE_SERVER).toBe(NOTE_SESSION_SERVER);
     expect(recorded.mcpServers[0]?.name).toBe(COPILOT_CLI_NOTE_SERVER);
-    expect(recorded.permissionOutcome).toEqual({ outcome: "selected", optionId: "allow-once" });
+    expect(recorded.outcomes["perm-sh-url"]).toEqual({
+      outcome: "selected",
+      optionId: "allow_once",
+    });
+    expect(recorded.outcomes["perm-lookalike"]).toEqual({
+      outcome: "selected",
+      optionId: "reject_once",
+    });
   });
 
   it("stops cleanly through session/cancel when the User presses Stop", async () => {

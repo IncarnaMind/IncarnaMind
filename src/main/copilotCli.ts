@@ -1,8 +1,8 @@
 /**
  * The User's own GitHub Copilot CLI (`copilot`) for Note conversations over ACP v1 (#4049,
  * ADR-0026, ADR-0034): finding `copilot` (never VS Code's `code` / `code-insiders`), checking
- * `--version >= 1.0.121`, and probing `copilot --acp --stdio` `initialize` in an isolated scratch
- * home with no model call and no session opened.
+ * `--version >= 1.0.121`, and probing `copilot --acp` `initialize` in an isolated scratch home
+ * with no model call and no session opened.
  */
 import { chmod, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -13,7 +13,7 @@ import { isolatedHomeEnv, parseWholeSemver } from "./acpManagedSettings";
 import { findOnPath, older, processes, short } from "./agentCommand";
 import { isRunnableFile } from "./claudeBinary";
 
-/** Lowest GitHub Copilot CLI version probed with ACP v1 (`copilot --acp --stdio`). */
+/** Lowest GitHub Copilot CLI version probed with ACP v1 (`copilot --acp`). */
 export const LOWEST_COPILOT_CLI = "1.0.121";
 
 /**
@@ -81,8 +81,8 @@ export async function copilotCliVersion(
 }
 
 /**
- * Verifies `copilot --acp --stdio` answers ACP v1 `initialize` with no model call, no session
- * opened, and zero writes to the User's own `~/.copilot`.
+ * Verifies `copilot --acp` answers ACP v1 `initialize` with no model call, no session opened, and
+ * zero writes to the User's own `~/.copilot` (or `$COPILOT_HOME`).
  */
 export async function probeCopilotCliAcp(
   path: string,
@@ -97,14 +97,18 @@ export async function probeCopilotCliAcp(
     await chmod(scratch, 0o700);
     const probeHome = join(scratch, "home");
     const probeTmp = join(scratch, "tmp");
-    await mkdir(probeHome, { recursive: true, mode: 0o700 });
+    const copilotDir = join(probeHome, ".copilot");
+    await mkdir(copilotDir, { recursive: true, mode: 0o700 });
     await mkdir(probeTmp, { recursive: true, mode: 0o700 });
     return await probeAcp({
       agent: "GitHub Copilot CLI",
       path,
-      args: ["--acp", "--stdio"],
+      args: ["--acp"],
       cwd: probeHome,
-      env: isolatedHomeEnv(probeHome, probeTmp),
+      env: {
+        ...isolatedHomeEnv(probeHome, probeTmp),
+        COPILOT_HOME: copilotDir,
+      },
       ...(signal && { signal }),
       ...(notedProcesses && { notedProcesses }),
     });

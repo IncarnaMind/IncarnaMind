@@ -567,9 +567,9 @@ export const opencodeDbOf = (
 export const kimiHomeOf = (environment: Readonly<Record<string, string | undefined>>) =>
   environment.KIMI_CODE_HOME || join(environment.HOME || homedir(), ".kimi-code");
 
-/** GitHub Copilot CLI's home folder: `~/.copilot`. */
+/** GitHub Copilot CLI's home folder: `COPILOT_HOME`, else `~/.copilot`. */
 export const copilotHomeOf = (environment: Readonly<Record<string, string | undefined>>) =>
-  join(environment.HOME || homedir(), ".copilot");
+  environment.COPILOT_HOME || join(environment.HOME || homedir(), ".copilot");
 
 export const expandHome = (value: string, home: string): string =>
   value === "~"
