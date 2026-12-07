@@ -170,6 +170,7 @@ const PROBLEM_OF: Record<Exclude<OwnAiFailure, "lost-conversation">, NoteTurnPro
   "managed-settings": "failed",
   "unsafe-settings": "unsafe-settings",
   "standing-server": "standing-server",
+  "restricted-mode": "restricted-mode",
   outside: "outside",
   unreadable: "unreadable",
   service: "service",
@@ -2630,12 +2631,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         failPreflight(null);
         return { kind: "link" };
       }
-      if (status.kind === "signed-out") {
-        const hadQueued = failPreflight("signed-out");
+      if (status.kind === "signed-out" || status.kind === "restricted-mode") {
+        const hadQueued = failPreflight(status.kind);
         return {
           kind: "problem",
           pairing,
-          problem: "signed-out",
+          problem: status.kind,
           conversationId: conversation.id,
           turnId,
           ...(hadQueued && { hadQueued: true }),

@@ -61,6 +61,8 @@ function consentLineFor(client: AgentClient, label: string, t: ReturnType<typeof
       return t("agents.programs.consent.kimi");
     case "antigravity":
       return t("agents.programs.consent.antigravity");
+    case "gemini-cli":
+      return t("agents.programs.consent.gemini");
     case "goose":
       return t("agents.programs.consent.goose");
     case "custom-acp":
