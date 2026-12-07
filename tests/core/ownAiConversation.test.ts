@@ -2045,6 +2045,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       "qwen-code",
       "kimi-code",
       "goose",
+      "custom-acp",
     ]);
     for (const [name, client] of [
       ["Gemini CLI", "gemini-cli"],
@@ -7426,6 +7427,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       "qwen-code",
       "kimi-code",
       "goose",
+      "custom-acp",
     ]);
     const firstStart = await core.askInNote({ mindId, words: "count the late crossings" });
     expect(firstStart.kind).toBe("started");

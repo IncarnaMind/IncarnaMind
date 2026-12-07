@@ -233,7 +233,7 @@ async function setupNote(
   }
   await core.setAgentsEnabled(true);
   await core.connectAgent({
-    name: AGENT_CLIENT_DEFINITIONS.find(({ id }) => id === agentClient)?.name ?? agentClient,
+    name: AGENT_CLIENT_DEFINITIONS.find(({ id }) => id === agentClient)?.name || agentClient,
     client: agentClient,
     folderIds: [harbour.id],
     propose: true,

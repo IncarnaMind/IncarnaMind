@@ -1635,7 +1635,7 @@ export async function expectEveryAgentListed(settings: Locator, list: Locator): 
     .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-client")));
   expect([...listed].sort()).toEqual(
     AGENT_CLIENT_DEFINITIONS.map((each) => each.id)
-      .filter((id) => id !== "claude-code")
+      .filter((id) => id !== "claude-code" && id !== "custom-acp")
       .sort(),
   );
 }

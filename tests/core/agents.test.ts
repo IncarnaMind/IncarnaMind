@@ -123,6 +123,7 @@ describe("outside agents", () => {
       hostedEnabled: [],
       checksOnly: [],
       tickedOnly: [],
+      customAcpCommand: null,
     });
     const { launch, pairing } = await core.connectAgent({ name: "Codex", client: "codex" });
     expect(pairing).toMatchObject({ name: "Codex", client: "codex", folderIds: [] });

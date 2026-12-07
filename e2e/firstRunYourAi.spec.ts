@@ -378,6 +378,7 @@ for (const language of LANGUAGES) {
       .getByTestId("setup-another-app")
       .evaluateAll((rows) => rows.map((each) => each.getAttribute("data-value")));
     expect(offered).toContain("other");
+    expect(offered).not.toContain("custom-acp");
     for (const id of EIGHT) expect(offered).not.toContain(id);
     await window.keyboard.press("Escape");
     await expect(ai.getByTestId("setup-apps")).toBeVisible();

@@ -183,6 +183,7 @@ describe("the agents IncarnaMind is set up in", () => {
       "qwen-code",
       "kimi-code",
       "goose",
+      "custom-acp",
     ]);
     expect(NOTE_CONVERSATION_CLIENTS).toEqual(noteCli.map((each) => each.id));
     expect(HOSTED_CLIENTS).toEqual(noteCli.map((each) => each.id));
@@ -192,6 +193,7 @@ describe("the agents IncarnaMind is set up in", () => {
     expect(isNoteConversationClient(null)).toBe(false);
     expect(isNoteConversationClient(undefined)).toBe(false);
     for (const client of noteCli) {
+      if (client.id === "custom-acp") continue;
       expect(client.commands?.length ?? 0, client.id).toBeGreaterThan(0);
       expect(client.installUrl, client.id).toMatch(/^https:\/\//);
     }
@@ -460,6 +462,7 @@ describe("IncarnaMind's entry read back from a settings file, in each format", (
     expect(asksOutsideNote("kimi-code")).toBe(false);
     expect(asksOutsideNote("antigravity")).toBe(false);
     expect(asksOutsideNote("goose")).toBe(false);
+    expect(asksOutsideNote("custom-acp")).toBe(false);
     expect(asksOutsideNote("claude-desktop")).toBe(false);
     expect(asksOutsideNote("workbuddy")).toBe(false);
     expect(asksOutsideNote("other")).toBe(true);
@@ -469,5 +472,18 @@ describe("IncarnaMind's entry read back from a settings file, in each format", (
     expect(asksOutsideNote("gemini-cli")).toBe(true);
     expect(asksOutsideNote("cursor")).toBe(true);
     expect(asksOutsideNote("cline")).toBe(true);
+  });
+
+  it("keeps docs/privacy.md ai_connected program list in exact sync with AI_PROGRAMS", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const { resolve } = await import("node:path");
+    const { AI_PROGRAMS } = await import("../../src/core/usagePrograms");
+    const privacy = await readFile(resolve(process.cwd(), "docs/privacy.md"), "utf8");
+    const row = privacy.split("\n").find((line) => line.startsWith("| `ai_connected` |"));
+    expect(row).toBeDefined();
+    const match = row?.match(/\(([^)]+)\)/);
+    expect(match?.[1]).toBeDefined();
+    const listed = [...(match?.[1] ?? "").matchAll(/`([^`]+)`/g)].map((m) => m[1]);
+    expect(listed).toEqual([...AI_PROGRAMS]);
   });
 });

@@ -579,6 +579,7 @@ const CLIENT_DEFINITIONS = [
       [".minimax-code", "mcode.cmd"],
     ],
   },
+  { id: "custom-acp", name: "", setup: "manual", noteConversation: true },
   { id: "other", name: "", setup: "manual" },
 ] as const satisfies readonly ClientDefinition[];
 
@@ -592,9 +593,7 @@ export type NoteConversationClientId = Extract<
 
 /** Every client whose definition enables direct Note conversations, in catalog order. */
 export const NOTE_CONVERSATION_CLIENTS: readonly NoteConversationClientId[] =
-  CLIENT_DEFINITIONS.flatMap((client) =>
-    "noteConversation" in client && client.noteConversation === true ? [client.id] : [],
-  );
+  CLIENT_DEFINITIONS.flatMap((c) => ("noteConversation" in c && c.noteConversation ? [c.id] : []));
 
 const NOTE_CONVERSATION_CLIENT_SET: ReadonlySet<string> = new Set(NOTE_CONVERSATION_CLIENTS);
 

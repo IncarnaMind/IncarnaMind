@@ -11,6 +11,7 @@ export const STEERED: Record<
   "kimi-code": "Kimi Code",
   antigravity: "Antigravity",
   goose: "Goose",
+  "custom-acp": "Another program",
 };
 
 /**

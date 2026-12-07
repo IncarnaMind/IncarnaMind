@@ -101,6 +101,7 @@ import { createAgentAsk, type HandedFileAsked } from "./agents/ask";
 import { replyTargetId, replyTurnIdOf } from "./agents/askedChecks";
 import { createFileCiting } from "./agents/citedFiles";
 import { isNoteConversationClient, NOTE_CONVERSATION_CLIENTS } from "./agents/clients";
+import { createOwnProgramHandlers, readCustomAcpCommand } from "./agents/customAcpCore";
 import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
 import { createNoteCheckShares } from "./agents/noteCheckShares";
@@ -7519,6 +7520,7 @@ export function createCore(adapters: CoreAdapters): Core {
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     say: (key, params) => translate(settings.get().language, key, params),
   });
+  adapters.ownAi?.setCustomAcpCommand?.(readCustomAcpCommand(settings));
   const agents = createAgents({
     offered: adapters.agents?.offered ?? true,
     log: adapters.log ?? silentLogger,
@@ -11121,17 +11123,15 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     getAgents: async () => agents.settings(),
     setAgentsEnabled: (enabled) => agents.setEnabled(enabled),
-    setOwnAiProgram: async (client, enabled) => {
-      const { settings: next, newlyConnected } = await agents.setOwnAiProgram(client, enabled);
-      invalidateClientPreflight(client);
-      if (newlyConnected) recordAiConnected(client);
-      await dataFlowsChanged();
-      if (!enabled) {
-        const clientPairings = next.pairings.filter((each) => each.client === client);
-        await Promise.all(clientPairings.map((each) => ownAiConversations.stopPairing(each.id)));
-      }
-      return next;
-    },
+    ...createOwnProgramHandlers({
+      runner: adapters.ownAi,
+      settings,
+      agents,
+      ownAiConversations,
+      invalidateClientPreflight,
+      recordAiConnected,
+      dataFlowsChanged,
+    }),
     connectAgent: async (input) => {
       const connected = await agents.connect(input);
       invalidateClientPreflight(connected.pairing.client);

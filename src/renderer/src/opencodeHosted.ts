@@ -19,6 +19,9 @@ export function consentPurposeKey(flow: ConsentRequest["flow"]): MessageKey {
     if (flow.service.agentClient === "goose") {
       return "consent.flow.hosted-agents.purpose.goose";
     }
+    if (flow.service.agentClient === "custom-acp") {
+      return "consent.flow.hosted-agents.purpose.customAcp";
+    }
     if (flow.service.agentClient === "qwen-code") {
       return "consent.flow.hosted-agents.purpose.noteAndCheck";
     }

@@ -161,6 +161,8 @@ IncarnaMind 可在笔记的对话里直接以手动批准模式运行 Goose（`g
 
 任何能启动本地 MCP 服务器的智能体都可以使用。点击“连接”，也可以给它起个名字：IncarnaMind 会复制它的设置，格式是多数智能体采用的 `mcpServers` 形式（`{ "mcpServers": { "incarnamind": { "command", "args", "env" } } }`）。把它粘贴到你的智能体添加 MCP 服务器的地方，然后重新启动。已连接智能体的“技术细节”可以再次复制这些设置；如果智能体要求分别填写命令、参数和环境变量，它也会逐项显示，每项都有自己的“复制”（屏幕上密钥是隐藏的，复制时会包含密钥）。IncarnaMind 不会写入这些智能体的文件。Cherry Studio 也这样连接，要求分别填写命令、参数和环境变量。
 
+如果要在笔记对话中直接运行支持 ACP v1 的命令行 AI，请前往“设置 → AI → 其他程序…”，输入以 ACP 模式启动该程序的命令（例如 `mytool acp`），再点击“检查并使用”。IncarnaMind 会在隔离的临时主目录中仅发送 ACP `initialize` 进行探测（不调用模型、不创建会话；探测不会阻止该程序自行登录或联网），确认它支持 ACP v1 与按会话传入 MCP 服务器；在 macOS 和 Linux（以及 Windows 上的 `.exe` 程序）上直接启动程序而不经过 shell（Windows 上的 `.cmd` 和 `.bat` 包装脚本会通过 `cmd.exe` 启动）。由于 IncarnaMind 无法读取未知程序的权限模式，笔记输入框下方会提示无法判断该程序行动前是否会先询问你，权限请求会显示“允许一次”或“拒绝”卡片。后台核对与通话助手不会使用该程序。
+
 只能在互联网上使用的聊天应用（网页版 ChatGPT 和 Claude、Gemini、Le Chat、Grok、Microsoft 365 Copilot、扣子、元宝）无法连接 IncarnaMind，因为它只服务这台电脑。
 
 ## 技能

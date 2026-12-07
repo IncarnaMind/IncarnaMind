@@ -22,6 +22,7 @@ export const AI_PROGRAMS = [
   "goose",
   "workbuddy",
   "minimax-code",
+  "custom-acp",
   "other",
 ] as const satisfies readonly AgentClientId[];
 
