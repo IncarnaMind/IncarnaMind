@@ -12,7 +12,7 @@ import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import type * as Y from "yjs";
 import { BLOCK_ID_ATTRIBUTE, MIND_SETTINGS_FIELD } from "../../../core/api";
 import { APPLIED_CHANGE_KEY, appliedChangeRecordOf } from "../../../shared/appliedChangeRecord";
-import { pendingIn } from "./proposalReview";
+import { proposalsIn } from "./proposalReview";
 
 interface CardMarksState {
   selectedIds: ReadonlySet<string>;
@@ -43,7 +43,7 @@ function buildDecorations(
 ): DecorationSet {
   const decorations: Decoration[] = [];
   if (selectedIds.size > 0 || hoveredIds.size > 0 || steppedIds.size > 0) {
-    for (const proposal of pendingIn(state)) {
+    for (const proposal of proposalsIn(state.doc)) {
       const marked =
         selectedIds.has(proposal.id) || hoveredIds.has(proposal.id) || steppedIds.has(proposal.id);
       if (!marked) continue;
