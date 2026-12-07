@@ -258,6 +258,21 @@ describe("OpenCode v2.4.2 compiled permissions parsing", () => {
     ];
     expect(opencodeAsksNothing(webfetchAsk)).toBe(true);
     expect(opencodeAllowsAllActs(webfetchAsk)).toBe(false);
+
+    // Wildcard ask rule (`web*`) is NOT cleared by a narrower wildcard (`web?`) that only matches the literal string `"web*"`.
+    const wildcardBypass = [
+      { action: "*", resource: "*", effect: "allow" as const },
+      { action: "web*", resource: "*", effect: "ask" as const },
+      { action: "web?", resource: "*", effect: "allow" as const },
+    ];
+    expect(opencodeAllowsAllActs(wildcardBypass)).toBe(false);
+    // Exact or `*` later broad override DOES clear an earlier wildcard ask.
+    expect(
+      opencodeAllowsAllActs([
+        ...wildcardBypass,
+        { action: "web*", resource: "*", effect: "allow" as const },
+      ]),
+    ).toBe(true);
   });
 
   // protects=mergeOpenCodeConfig preserves all User keys in inherited OPENCODE_CONFIG_CONTENT (permission string/object, permissions array, provider, model, mcp, instructions) while adding exact IncarnaMind Tool allow rules without prefix-globbing User lookalike servers, and rejects invalid JSON or non-objects cleanly; fails_when=User permission/provider settings are dropped, a prefix-lookalike server deny rule is overridden, or invalid JSON is silently overwritten

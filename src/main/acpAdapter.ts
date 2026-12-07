@@ -891,6 +891,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
 
     let lastObservedMode = "";
     let lastReportedMode: string | null = null;
+    let initialModeReady = run.modes?.start === undefined;
     let modeSeq = 0;
     let pendingModeCheck: Promise<void> = Promise.resolve();
     const permissionState = createAcpPermissionState(program.permissionModes, run.modes?.start);
@@ -955,7 +956,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             if (lastObservedMode === nextMode) lastObservedMode = "";
             return;
           }
-          if (run.modes && permissionState.isFullAccessConfirmed()) return;
+          if (run.modes && (!initialModeReady || permissionState.isFullAccessConfirmed())) return;
           if (displayMode !== null) {
             if (displayMode !== lastReportedMode) {
               lastReportedMode = displayMode;
@@ -983,6 +984,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       if (signal.aborted) return;
       if (run.modes?.start !== undefined) {
         await modeController.apply(run.modes.start, 1, signal);
+        initialModeReady = true;
       } else if (
         run.modes &&
         lastReportedMode === null &&

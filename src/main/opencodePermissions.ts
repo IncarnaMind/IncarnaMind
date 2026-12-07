@@ -122,14 +122,22 @@ export function opencodeAllowsAllActs(permissions: readonly OpenCodePermissionRu
   if (effectiveActionEffect(permissions, ["edit", "write"]) !== "allow") return false;
   if (effectiveActionEffect(permissions, ["shell", "bash"]) !== "allow") return false;
   if (effectiveActionEffect(permissions, "*") !== "allow") return false;
-  for (const rule of permissions) {
-    if (
-      rule.effect === "ask" &&
-      rule.action !== "*" &&
-      effectiveActionEffect(permissions, rule.action) === "ask"
-    ) {
-      return false;
+  for (let i = 0; i < permissions.length; i++) {
+    const rule = permissions[i];
+    if (rule?.effect !== "ask" || rule.action === "*") continue;
+    if (!rule.action.includes("*") && !rule.action.includes("?")) {
+      if (effectiveActionEffect(permissions, rule.action) === "ask") return false;
+      continue;
     }
+    const coveredLater = permissions
+      .slice(i + 1)
+      .some(
+        (later) =>
+          later.effect !== "ask" &&
+          (later.action === "*" || later.action === rule.action) &&
+          wildcardMatch(later.resource, "*"),
+      );
+    if (!coveredLater) return false;
   }
   return true;
 }

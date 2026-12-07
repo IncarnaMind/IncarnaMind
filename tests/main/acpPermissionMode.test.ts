@@ -1054,9 +1054,11 @@ describe("ACP conversation-mode permission handler (#4049)", () => {
       ).toEqual(["shell-2"]);
     }
 
-    // 2. OpenCode (full-access agent): pick "Acts" ("auto") -> 0 cards on ask 1; switch back -> ask 2 is a card!
+    // 2. OpenCode (full-access agent): pick "Acts" ("auto") -> first emitted mode is canonical
+    // "auto" (never premature "never" warning), 0 cards on ask 1; switch back -> ask 2 is a card!
     {
       const asked: OwnAiAsk[] = [];
+      const emittedModes: string[] = [];
       let emitMode: ((m: string) => void) | null = null;
       let switched = false;
       const program: AcpProgram<AcpConversationRun> = {
@@ -1088,6 +1090,7 @@ describe("ACP conversation-mode permission handler (#4049)", () => {
           },
         },
         progress: (step) => {
+          if (step.kind === "mode") emittedModes.push(step.mode);
           if (!switched && step.kind === "said" && step.text.includes("SWITCH_BACK")) {
             switched = true;
             emitMode?.("default");
@@ -1103,6 +1106,7 @@ describe("ACP conversation-mode permission handler (#4049)", () => {
         maxBytes: 1024 * 1024,
         stallMs: 10_000,
       });
+      expect(emittedModes).toEqual(["auto", "default"]);
       expect(
         asked.map((c) => c.step),
         "opencode Acts -> Asks",
