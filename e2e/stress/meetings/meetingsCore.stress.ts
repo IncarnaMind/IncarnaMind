@@ -336,8 +336,11 @@ test("M5: Transcript sheet while recording — scroll up, follow/jump to live, M
       .poll(() => sheet.getByTestId("transcript-line").count(), { timeout: 90_000 })
       .toBeGreaterThanOrEqual(8);
 
-    // Drop a Mark while recording
+    // Drop a Mark while recording and assert the timestamped bullet lands in the Note
     await pointAndClick(window, sheet.getByTestId("meeting-sheet-mark"));
+    await expect(window.getByTestId("mind-editor").locator("li p[data-meeting-time]")).toHaveCount(
+      1,
+    );
 
     // Scroll up inside the Transcript sheet and confirm auto-follow pauses + follow button shows
     const scroller = sheet.getByTestId("viewer-transcript");
@@ -366,6 +369,17 @@ test("M5: Transcript sheet while recording — scroll up, follow/jump to live, M
     for (let i = 10; i < rendered.length; i++) {
       await playTurnRealtime(app, at(rendered, i));
     }
+
+    // Live in-Transcript Find (⌘F) inside the open Transcript sheet
+    await window.keyboard.press("ControlOrMeta+f");
+    const findBar = sheet.getByTestId("transcript-find-bar");
+    await expect(findBar).toBeVisible();
+    const findField = findBar.getByTestId("transcript-find-field");
+    await expect(findField).toBeFocused();
+    await findField.fill("Rotterdam");
+    await expect(findBar.getByTestId("transcript-find-count")).toContainText("1");
+    await window.keyboard.press("Escape");
+    await expect(findBar).toHaveCount(0);
 
     // Search via ⌘K for a spoken word while still recording and jump to the Transcript match
     await new Promise((r) => setTimeout(r, 3000));
@@ -399,6 +413,7 @@ test("M5: Transcript sheet while recording — scroll up, follow/jump to live, M
     await stopMeeting(window);
     await waitForMeetingSaved(window, meetingId);
     const { cues } = await readSavedVtt(dataDir, meetingId);
+    const comparison = compareTranscriptToScript(rendered, cues);
 
     await recordMetrics("m5-sheet-interaction", {
       totalMs: Date.now() - t0,
@@ -408,11 +423,17 @@ test("M5: Transcript sheet while recording — scroll up, follow/jump to live, M
       liveSearchHitsForRotterdam: searchHits.length,
       paletteFound,
       totalCues: cues.length,
+      comparison,
     });
 
     expect(followShown).toBe(true);
     expect(stayedScrolledUp).toBe(true);
+    expect(searchHits.length).toBeGreaterThan(0);
+    expect(paletteFound).toBe(true);
     expect(cues.length).toBeGreaterThanOrEqual(10);
+    expect(comparison.wrongSideCues).toEqual([]);
+    expect(comparison.doubledCues).toEqual([]);
+    expect(comparison.keywordRecall).toBeGreaterThanOrEqual(0.75);
   } finally {
     await closeMeetingApp(app, dataDir);
   }
@@ -973,15 +994,19 @@ test("M11: graceful quit, hard kill (SIGKILL), and transcription utility crash m
       }, meetingId);
       const saved = await waitForMeetingSaved(second.window, meetingId);
       const { cues } = await readSavedVtt(dataDir, meetingId);
+      const comparison = compareTranscriptToScript(turns, cues);
       report.gracefulQuit = {
         recoveredStatus: recovered?.status,
         recoveredPausedBy: recovered?.pausedBy,
         savedState: saved.transcript?.state,
         cues: cues.length,
+        comparison,
         text: cues.map((c) => c.text),
       };
       expect(recovered?.status).toBe("paused");
       expect(cues.length).toBeGreaterThan(0);
+      expect(comparison.keywordRecall).toBeGreaterThanOrEqual(0.75);
+      expect(comparison.wrongSideCues).toEqual([]);
     } finally {
       await closeMeetingApp(second.app, dataDir);
     }
@@ -1074,6 +1099,8 @@ test("M12: disk nearly full mid-recording (real ENOSPC on mounted small volume)"
       await stopMeeting(window);
       const saved = await waitForMeetingSaved(window, meetingId);
       const { cues } = await readSavedVtt(dataDir, meetingId);
+      const partsOnDisk = listParts(meetingFolder(dataDir, meetingId)).length;
+      const savedText = cues.map((c) => c.text).join(" ");
 
       await recordMetrics("m12-disk-full", {
         hitEnospc: true,
@@ -1081,11 +1108,14 @@ test("M12: disk nearly full mid-recording (real ENOSPC on mounted small volume)"
         recoveredAfterFreeingSpace: true,
         savedState: saved.transcript?.state,
         cues: cues.length,
-        partsOnDisk: listParts(meetingFolder(dataDir, meetingId)).length,
+        partsOnDisk,
       });
 
       expect(uiMentionsFull).toBe(true);
       expect(saved.transcript?.state).toBe("saved");
+      expect(cues.length).toBeGreaterThan(0);
+      expect(partsOnDisk).toBeGreaterThan(0);
+      expect(savedText).toMatch(/quarterly|revenue|Rotterdam|margin/i);
     } finally {
       await app.close().catch(() => undefined);
     }

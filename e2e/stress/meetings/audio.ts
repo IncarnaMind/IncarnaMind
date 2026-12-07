@@ -355,18 +355,20 @@ export function compareTranscriptToScript(
     }
   }
 
-  // Build keyword -> side map for unique-side keywords to detect cross-side attribution.
-  const kwSides = new Map<string, Set<"me" | "them">>();
+  // Build keyword -> side map using full turn text so words spoken by both sides aren't flagged.
+  const allKeywords = new Set<string>();
   for (const turn of turns) {
     for (const kw of turn.keywords ?? []) {
       const k = normalize(kw);
-      const set = kwSides.get(k) ?? new Set();
-      set.add(turn.side);
-      kwSides.set(k, set);
+      if (k) allKeywords.add(k);
     }
   }
   const uniqueSideKw: { kw: string; side: "me" | "them" }[] = [];
-  for (const [kw, sides] of kwSides) {
+  for (const kw of allKeywords) {
+    const sides = new Set<"me" | "them">();
+    for (const turn of turns) {
+      if (normalize(turn.text).includes(kw)) sides.add(turn.side);
+    }
     if (sides.size === 1) {
       const [only] = sides;
       if (only) uniqueSideKw.push({ kw, side: only });

@@ -306,7 +306,7 @@ test("Meetings Motion audit: animations, frame times (>32ms), reduced motion, an
       });
     } finally {
       await app.close().catch(() => undefined);
-      await removeDataFolder(dataDir).catch(() => undefined);
+      await removeDataFolder(dataDir);
     }
   }
 
@@ -317,6 +317,20 @@ test("Meetings Motion audit: animations, frame times (>32ms), reduced motion, an
   );
 
   for (const m of measurements) {
+    expect(m.frameCount, `${m.moment} (${m.scale}) recorded rAF frames`).toBeGreaterThan(0);
+    expect(m.droppedFrames, `${m.moment} (${m.scale}) dropped frames (>32ms)`).toBe(0);
     expect(m.layoutPropsAnimated, `${m.moment} (${m.scale}) animated layout props`).toEqual([]);
+    if (m.reducedMotion) {
+      const runningUnderReduced = m.animations.filter(
+        (a) => typeof a.duration !== "number" || a.duration > 0,
+      );
+      expect(runningUnderReduced, `${m.moment} (${m.scale}) animated under reduced motion`).toEqual(
+        [],
+      );
+    }
+  }
+  for (const sample of idleSamples) {
+    expect(sample.activeAnimations, `${sample.label} active animations while idle`).toBe(0);
+    expect(sample.rendererCpuPct, `${sample.label} renderer idle CPU %`).toBeLessThan(5);
   }
 });

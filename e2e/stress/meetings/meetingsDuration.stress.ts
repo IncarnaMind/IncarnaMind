@@ -357,9 +357,11 @@ test("M3 + M6: 60-minute meeting (both sides, 3600s real speech) + memory/disk c
     });
 
     expect(cloudLines).toEqual([]);
+    expect(hasHoursAttr).toBe("");
     expect(partsOnDisk).toBeGreaterThanOrEqual(700);
     expect(saved.recordedMs).toBeGreaterThanOrEqual(59 * 60_000);
     expect(comparison.wrongSideCues).toEqual([]);
+    expect(comparison.doubledCues).toEqual([]);
     expect(comparison.nonMonotonicCount).toBe(0);
     expect(comparison.keywordRecall).toBeGreaterThanOrEqual(0.8);
     expect(citationCount).toBeGreaterThanOrEqual(80);
