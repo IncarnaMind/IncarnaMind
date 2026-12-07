@@ -113,4 +113,39 @@ describe("ChangeCardMarks with Yjs updates", () => {
     const decorations = changeCardMarksKey.getState(editor.state)?.decorations;
     expect(decorations?.find().length).toBeGreaterThan(0);
   });
+
+  test("refreshes decorations on a microtask when appliedChange arrives with no block change", async () => {
+    const doc = new Y.Doc();
+    onTestFinished(() => doc.destroy());
+    const editor = openEditor(doc);
+
+    const blockUpdate = remoteBlockAndSettingsUpdate(doc, "Existing sentence", "existing-1", {});
+    Y.applyUpdate(doc, blockUpdate, "remote");
+    await Promise.resolve();
+    expect(changeCardMarksKey.getState(editor.state)?.decorations.find()).toHaveLength(0);
+
+    const remote = new Y.Doc();
+    Y.applyUpdate(remote, Y.encodeStateAsUpdate(doc));
+    remote.transact(() => {
+      remote.getMap<unknown>(MIND_SETTINGS_FIELD).set(APPLIED_CHANGE_KEY, {
+        id: "change-2",
+        agent: null,
+        appliedAt: "2026-12-07T00:00:00.000Z",
+        blockIds: ["existing-1"],
+        changed: 1,
+        added: 0,
+        tables: 0,
+        checkpointId: null,
+      });
+    });
+    const settingsOnly = Y.encodeStateAsUpdate(remote, Y.encodeStateVector(doc));
+    remote.destroy();
+
+    Y.applyUpdate(doc, settingsOnly, "remote");
+    expect(changeCardMarksKey.getState(editor.state)?.decorations.find()).toHaveLength(0);
+
+    await Promise.resolve();
+    expect(changeCardMarksKey.getState(editor.state)?.decorations.find()).toHaveLength(1);
+    expect(editor.getText()).toContain("Existing sentence");
+  });
 });

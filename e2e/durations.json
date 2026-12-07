@@ -257,7 +257,7 @@
   "noteConversationAudit.spec.ts": 12,
   "noteEditingUi.spec.ts": 41,
   "noteFont.spec.ts": 46,
-  "noteQuestions.spec.ts": 2250,
+  "noteQuestions.spec.ts": 2230,
   "noteQuestionsOpenCode.spec.ts": 38,
   "noteReplyCitations.spec.ts": 55,
   "noteState.spec.ts": 122,

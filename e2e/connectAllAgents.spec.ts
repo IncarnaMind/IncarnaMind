@@ -37,8 +37,10 @@ const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 const STAND_INS = { fakeChat: true, ollama: "http://127.0.0.1:9", decisions: "http://127.0.0.1:9" };
 const CODEX_BEFORE = 'model = "gpt-6-luna"\n';
 const CLAUDE_BEFORE = '{\n  "theme": "light"\n}\n';
-const VSCODE_BEFORE = '{\n  "mcpServers": {}\n}\n';
-const CLINE_BEFORE = '{\n  "mcpServers": {}\n}\n';
+const VSCODE_BEFORE =
+  '{\n  "mcpServers": {\n    "github": {\n      "command": "npx"\n    }\n  }\n}\n';
+const CLINE_BEFORE =
+  '{\n  "mcpServers": {\n    "filesystem": {\n      "command": "npx"\n    }\n  }\n}\n';
 
 let dataDir: string;
 let home: string;

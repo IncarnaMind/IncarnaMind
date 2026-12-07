@@ -257,7 +257,7 @@ for (const each of CLIENTS) {
         for (let i = 0; i < now.length; i += 2) {
           const serverCwd = await realpath(now[i] ?? "");
           const sessionCwd = await realpath(now[i + 1] ?? "");
-          expect([expectedRoot, expectedOwn]).toContain(serverCwd);
+          expect(serverCwd).toBe(expectedRoot);
           expect(sessionCwd).toBe(expectedOwn);
         }
       }

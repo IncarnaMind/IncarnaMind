@@ -180,7 +180,7 @@ test("a fresh profile opens on the setup: two picks, sent once, lead to their ex
 
     await skipTheRest(window);
     // The first pick's example is in front (#3791), and both examples are listed in All, its first.
-    await expectExampleInFront(window);
+    await expectExampleInFront(window, "contracts");
     await expect(frontMindName(window)).toHaveText(EXAMPLE_SETS.contracts.en.title);
     await expect(window.getByTestId("example-line")).toContainText("Add your own files");
     expect((await bridge(window).settings()).device).toMatchObject({
@@ -216,7 +216,7 @@ test("Skip on every step: nothing set, the setup gone for good, and ⌘J leads t
   await atStep(window, "ai");
   await skipTheRest(window);
 
-  await expectExampleInFront(window);
+  await expectExampleInFront(window, "credit");
   await expect(frontMindName(window)).toHaveText(EXAMPLE_SETS.credit.en.title);
   // With no AI connected and no model, the example's foot says how to ask (#3791).
   await expect(window.getByTestId("note-ask-no-ai")).toHaveText(/Connect your AI to ask/);
