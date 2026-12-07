@@ -5,8 +5,11 @@
  * what reading every Document would; and every Document name in a Folder can be listed, page by
  * page.
  */
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { Embedder } from "../../src/core";
+import { ALL_SHARED_ID, type Embedder } from "../../src/core";
+import { SPLIT_CHECK_MAX_DOCS } from "../../src/core/documents/allTermsCheck";
 import { buildPassages } from "../../src/core/documents/passages";
 import { createFakeEmbedder } from "../../src/core/embedding/fake";
 import { connectLegacyAgent, resultText, startAgentsCore } from "../helpers/agents";
@@ -18,6 +21,8 @@ import {
 } from "../helpers/documents";
 import { turnOnEmbeddings } from "../helpers/embedding";
 import { replyingModel } from "../helpers/models";
+import { xlsxOf } from "../helpers/office";
+import { plainDeck } from "../helpers/pptx";
 
 type Agent = Awaited<ReturnType<typeof connectLegacyAgent>>;
 
@@ -825,6 +830,454 @@ describe("listing a Folder's Documents (#3989)", () => {
     });
     expect(unknown.isError).toBe(true);
     expect(resultText(unknown)).toContain("call list_minds without after");
+    await agent.close();
+  });
+});
+
+describe("finding figures, workbooks, decks, and honest weak-match notes (#3989)", () => {
+  // protects=distinct-word Document ranking and figure-Passage promotion surface English and Chinese figures, workbook cells, and deck slides on page 1 despite near-duplicate Document names and competing prose summaries (including Q4 labels); fails_when=prose summaries or near-duplicate names bury the figure Passage, workbook cell, or deck slide past page 1
+  it("finds English and Chinese figures, workbook cells, and deck slides on page 1 amid near-duplicates", async () => {
+    const { core } = await startAgentsCore(replyingModel());
+    const folder = await core.createLibraryGroup({ name: "Operations", description: "" });
+    const dir = await createSourceFolder();
+    const paths: string[] = [];
+
+    for (let i = 0; i < 18; i += 1) {
+      const name = `Wrenfield Quarterly Operating Report 2025 - District ${String(i + 1).padStart(2, "0")}.md`;
+      const body = [
+        `# ${name.replace(/\.md$/, "")}`,
+        ...Array.from(
+          { length: 6 },
+          (_, s) =>
+            `## Section ${s + 1}\n\nWrenfield quarterly operating report 2025 reviews Wrenfield operating margin and regional budget discipline. ${FILLER}`,
+        ),
+      ].join("\n\n");
+      paths.push(await writeSourceFile(dir, name, body));
+    }
+
+    const enFigure = [
+      "# Wrenfield Quarterly Operating Report 2025 - Sector E",
+      ...Array.from({ length: 14 }, (_, s) => {
+        if (s === 0 || s === 2 || s === 4) {
+          return `## Summary ${s + 1}\n\nWrenfield Quarterly Operating Report 2025 reviews Wrenfield operating performance. Bridge toll rebate credit reconciliation finished in Q4. Bridge toll rebate credit policy stayed unchanged. ${FILLER}`;
+        }
+        if (s === 10) {
+          return `## Financial Table\n\n| Metric | Value |\n| --- | --- |\n| Bridge toll rebate credit | $385,000 |\n\n${FILLER}`;
+        }
+        return `## Section ${s + 1}\n\n${FILLER} ${FILLER}`;
+      }),
+    ].join("\n\n");
+    paths.push(
+      await writeSourceFile(
+        dir,
+        "Wrenfield Quarterly Operating Report 2025 - Sector E.md",
+        enFigure,
+      ),
+    );
+
+    const zhFigure = [
+      "# 华东港务 2025 运营报告 - 东区",
+      ...Array.from({ length: 14 }, (_, s) => {
+        if (s === 0 || s === 2 || s === 4) {
+          return `## 运营摘要 ${s + 1}\n\n华东港务 2025 运营报告汇总了东区泊位岸电补贴核对进度。东区泊位岸电补贴审批流程在第3节说明。${FILLER}`;
+        }
+        if (s === 10) {
+          return `## 财务指标明细\n\n| 指标名称 | 数值 |\n| --- | --- |\n| 东区泊位岸电补贴 | 362万元 |\n\n${FILLER}`;
+        }
+        return `## 章节 ${s + 1}\n\n${FILLER} ${FILLER}`;
+      }),
+    ].join("\n\n");
+    paths.push(await writeSourceFile(dir, "华东港务 2025 运营报告 - 东区.md", zhFigure));
+
+    const xlsxPath = join(dir, "Wrenfield Budget Sheet 2025.xlsx");
+    await writeFile(
+      xlsxPath,
+      xlsxOf([
+        {
+          name: "Summary",
+          rows: [
+            ["Category", "2025 Budget"],
+            ["Regional Bus Operations", 14200000],
+            ["Trolleybus overhead wire repair", "$2,480,000"],
+          ],
+        },
+      ]),
+    );
+    paths.push(xlsxPath);
+
+    const pptxPath = join(dir, "Wrenfield Operations Deck 2025.pptx");
+    await writeFile(
+      pptxPath,
+      plainDeck([
+        {
+          title: "Wrenfield Operations Deck 2025",
+          lines: ["Wrenfield quarterly operating review and 2025 performance highlights."],
+        },
+        {
+          title: "Key Technical Metric",
+          lines: ["Automated wash bay water recycling achieved 84 percent recovery."],
+        },
+      ]),
+    );
+    paths.push(pptxPath);
+
+    const docs = await addAndProcess(core, paths);
+    for (const doc of docs) await core.assignDocumentGroup(doc.id, folder.id);
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [ALL_SHARED_ID],
+    });
+    const agent = await connectLegacyAgent(launch);
+
+    const enRes = await search(agent, {
+      query: "Wrenfield operating report 2025 bridge toll rebate credit",
+    });
+    expect(enRes.out.passages.some((p) => p.text.includes("$385,000"))).toBe(true);
+
+    const zhRes = await search(agent, {
+      query: "华东港务 2025 运营报告 东区泊位岸电补贴",
+    });
+    expect(zhRes.out.passages.some((p) => p.text.includes("362万元"))).toBe(true);
+
+    const sheetRes = await search(agent, {
+      query: "Wrenfield Budget 2025 trolleybus overhead wire repair",
+    });
+    expect(sheetRes.out.passages.some((p) => p.text.includes("$2,480,000"))).toBe(true);
+
+    const deckRes = await search(agent, {
+      query: "Wrenfield Operations 2025 wash bay water recycling",
+    });
+    expect(deckRes.out.passages.some((p) => p.text.includes("84 percent"))).toBe(true);
+
+    await agent.close();
+  });
+
+  // protects=a search with absent words or words split across Documents puts a factual note first naming the exact words, keeps partial results instead of hiding them behind a threshold, sets more:false on weak matches, and sets more:false once all full-match Documents have been shown (EN and zh-CN); fails_when=a weak match returns ordinary pages with more:true or hides partial results, or note is missing/late
+  it("reports factual weak-match notes first with honest more in English and Chinese", async () => {
+    const files: Record<string, string> = {};
+    for (let i = 0; i < 8; i += 1) {
+      files[`Harbour full ${i + 1}.md`] =
+        `# Harbour full ${i + 1}\n\nWrenfield harbour crane inspection passed in 2025.`;
+    }
+    for (let i = 0; i < 10; i += 1) {
+      files[`Harbour partial ${i + 1}.md`] =
+        `# Harbour partial ${i + 1}\n\nWrenfield harbour berth schedule for 2025.`;
+    }
+    files["Alpine note.md"] = "# Alpine note\n\nWrenfield alpine glaciology survey in 2025.";
+    files["Beacon note.md"] = "# Beacon note\n\nWrenfield Fresnel lighthouse motor in 2025.";
+    files["华东报告.md"] = "# 华东报告\n\n华东港务 2025 泊位运营总结。";
+    files["太仓记录.md"] = "# 太仓记录\n\n华东港务 2025 激光雷达标定记录。";
+
+    const { core, agent } = await harbour(files);
+
+    // 1. Absent words: note first, names missing words, keeps partial results, and keeps `more: true` while more remain.
+    const absentRaw = await agent.callTool({
+      name: "search",
+      arguments: { query: "Wrenfield zeppelin hangar 2025" },
+    });
+    const absentJson = JSON.parse(resultText(absentRaw)) as Searched;
+    expect(Object.keys(absentJson)[0]).toBe("note");
+    expect(absentJson.note).toContain("zeppelin");
+    expect(absentJson.note).toContain("hangar");
+    expect(absentJson.unmatched).toEqual(["zeppelin", "hangar"]);
+    expect(absentJson.passages.length).toBeGreaterThan(0);
+    expect(absentJson.more).toBe(true);
+
+    // 2. Words held only in separate Documents: note first naming the words, partial results kept, `more` stays true while more remain.
+    const splitRaw = await agent.callTool({
+      name: "search",
+      arguments: { query: "Wrenfield alpine glaciology Fresnel 2025" },
+    });
+    const splitJson = JSON.parse(resultText(splitRaw)) as Searched;
+    expect(Object.keys(splitJson)[0]).toBe("note");
+    expect(splitJson.note).toContain("alpine");
+    expect(splitJson.note).toContain("fresnel");
+    expect(splitJson.unmatched).toBeUndefined();
+    expect(splitJson.passages.length).toBeGreaterThan(0);
+    expect(splitJson.more).toBe(true);
+
+    // 3. `more` goes false only when nothing is left (0 matches, or past the last matching Document).
+    const noneRaw = await agent.callTool({
+      name: "search",
+      arguments: { query: "zeppelin hangar" },
+    });
+    const noneJson = JSON.parse(resultText(noneRaw)) as Searched;
+    expect(Object.keys(noneJson)[0]).toBe("note");
+    expect(noneJson.passages).toHaveLength(0);
+    expect(noneJson.more).toBe(false);
+
+    const lastPage = await search(agent, {
+      query: "Wrenfield harbour crane inspection 2025",
+      page: 5,
+    });
+    expect(lastPage.out.more).toBe(false);
+
+    // 4. Simplified Chinese notes for absent and split-across-Documents queries.
+    await core.updateSettings({ user: { language: "zh-CN" } });
+    const zhAbsentRaw = await agent.callTool({
+      name: "search",
+      arguments: { query: "华东港务 量子计算机 2025" },
+    });
+    const zhAbsent = JSON.parse(resultText(zhAbsentRaw)) as Searched;
+    expect(Object.keys(zhAbsent)[0]).toBe("note");
+    expect(zhAbsent.note).toContain("量子");
+    expect(zhAbsent.passages.length).toBeGreaterThan(0);
+    expect(zhAbsent.more).toBe(true);
+
+    const zhSplitRaw = await agent.callTool({
+      name: "search",
+      arguments: { query: "华东港务 泊位 激光雷达 2025" },
+    });
+    const zhSplit = JSON.parse(resultText(zhSplitRaw)) as Searched;
+    expect(Object.keys(zhSplit)[0]).toBe("note");
+    expect(zhSplit.note).toContain("泊位");
+    expect(zhSplit.note).toContain("激光");
+    expect(zhSplit.passages.length).toBeGreaterThan(0);
+    expect(zhSplit.more).toBe(true);
+
+    await agent.close();
+  });
+
+  // protects=soft-deleted Documents in Recently deleted are never counted in matched.documents, named in results, or paged (#3989); fails_when=fts5vocab name counts include deleted Documents so matched.documents is inflated or more:true leads to an empty page 2
+  it("never counts, names, or pages soft-deleted Documents in Recently deleted", async () => {
+    const { core } = await startAgentsCore(replyingModel());
+    const open = await core.createLibraryGroup({ name: "Reports", description: "" });
+    const dir = await createSourceFolder();
+    const paths: string[] = [];
+    for (let i = 1; i <= 6; i += 1) {
+      paths.push(
+        await writeSourceFile(
+          dir,
+          `Alpha report ${i}.md`,
+          `# Alpha report ${i}\n\nAlpha report ${i} covers harbour operations in sector ${i}.`,
+        ),
+      );
+    }
+    for (let i = 1; i <= 3; i += 1) {
+      paths.push(
+        await writeSourceFile(
+          dir,
+          `Harbour log ${i}.md`,
+          `# Harbour log ${i}\n\nDaily berth tally for pier ${i} with routine tide readings.`,
+        ),
+      );
+    }
+    const draftPaths: string[] = [];
+    for (let i = 1; i <= 3; i += 1) {
+      draftPaths.push(
+        await writeSourceFile(
+          dir,
+          `Alpha draft ${i}.md`,
+          `# Alpha draft ${i}\n\nSuperseded alpha notes for sector ${i}.`,
+        ),
+      );
+    }
+    const liveDocs = await addAndProcess(core, paths);
+    const draftDocs = await addAndProcess(core, draftPaths);
+    for (const doc of [...liveDocs, ...draftDocs]) {
+      await core.assignDocumentGroup(doc.id, open.id);
+    }
+    for (const draft of draftDocs) {
+      await core.deleteDocument(draft.id);
+    }
+
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [ALL_SHARED_ID],
+    });
+    const agent = await connectLegacyAgent(launch);
+
+    const page1 = await search(agent, { query: "alpha report", page: 1 });
+    expect(page1.out.matched?.documents).toBe(6);
+    expect(new Set(page1.out.passages.map((p) => p.documentId)).size).toBe(5);
+    expect(page1.out.passages.every((p) => !p.document.includes("draft"))).toBe(true);
+    expect(page1.out.more).toBe(true);
+
+    const page2 = await search(agent, { query: "alpha report", page: 2 });
+    expect(page2.out.matched?.documents).toBe(6);
+    expect(new Set(page2.out.passages.map((p) => p.documentId)).size).toBe(1);
+    expect(page2.out.passages.every((p) => !p.document.includes("draft"))).toBe(true);
+    expect(page2.out.more).toBe(false);
+
+    await agent.close();
+  });
+
+  // protects=allOpenDocumentCount and PassageCatalog caches stay coherent when Documents are added, deleted, or moved behind a wall; fails_when=a stale cache returns a deleted/walled Document or misses a newly added Document
+  it("invalidates search catalog and open-scope caches on Document add, delete, and wall changes", async () => {
+    const { core } = await startAgentsCore(replyingModel());
+    const open = await core.createLibraryGroup({ name: "Open", description: "" });
+    const dir = await createSourceFolder();
+    const initial = await addAndProcess(core, [
+      await writeSourceFile(dir, "Anchor.md", "# Anchor\n\nCopper anchor chain weighed 910 kg."),
+    ]);
+    for (const doc of initial) await core.assignDocumentGroup(doc.id, open.id);
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [ALL_SHARED_ID],
+    });
+    const agent = await connectLegacyAgent(launch);
+
+    expect((await search(agent, { query: "copper anchor chain" })).out.passages).toHaveLength(1);
+    expect((await search(agent, { query: "cobalt winch" })).out.passages).toHaveLength(0);
+
+    // Add a new Document -> immediately visible.
+    const [added] = await addAndProcess(core, [
+      await writeSourceFile(dir, "Winch.md", "# Winch\n\nCobalt winch torque reached 480 Nm."),
+    ]);
+    if (!added) throw new Error("Expected added Document.");
+    await core.assignDocumentGroup(added.id, open.id);
+    expect((await search(agent, { query: "cobalt winch" })).out.passages).toHaveLength(1);
+
+    // Move Document behind a walled Folder -> immediately hidden.
+    const walled = await core.createLibraryGroup({ name: "Board Wall", description: "" });
+    await core.updateLibraryGroup(walled.id, {
+      name: walled.name,
+      description: walled.description,
+      keepInside: true,
+    });
+    await core.assignDocumentGroup(added.id, walled.id);
+    expect((await search(agent, { query: "cobalt winch" })).out.passages).toHaveLength(0);
+
+    // Delete original Document -> immediately gone.
+    if (initial[0]) await core.deleteDocument(initial[0].id);
+    expect((await search(agent, { query: "copper anchor chain" })).out.passages).toHaveLength(0);
+
+    await agent.close();
+  });
+
+  // protects=bounded split-match check past SPLIT_CHECK_MAX_DOCS never emits an unproven claim; fails_when=split-match check walks unbounded candidates or falsely claims no single Document holds common words
+  it("omits the split-match note once candidate Documents exceed SPLIT_CHECK_MAX_DOCS", async () => {
+    const { core } = await startAgentsCore(replyingModel());
+    const open = await core.createLibraryGroup({ name: "Open", description: "" });
+    const dir = await createSourceFolder();
+    const overCap = SPLIT_CHECK_MAX_DOCS + 5;
+    const paths: string[] = [];
+    for (let i = 1; i <= overCap; i += 1) {
+      paths.push(
+        await writeSourceFile(dir, `Cobalt ${i}.md`, `# Cobalt ${i}\n\nCobalt entry ${i}.`),
+      );
+      paths.push(
+        await writeSourceFile(dir, `Granite ${i}.md`, `# Granite ${i}\n\nGranite entry ${i}.`),
+      );
+    }
+    paths.push(await writeSourceFile(dir, "Beryllium 1.md", "# Beryllium 1\n\nBeryllium entry 1."));
+    const docs = await addAndProcess(core, paths);
+    for (const doc of docs) await core.assignDocumentGroup(doc.id, open.id);
+
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [ALL_SHARED_ID],
+    });
+    const agent = await connectLegacyAgent(launch);
+
+    const capped = await search(agent, { query: "cobalt granite" });
+    expect(capped.out.matched?.documents).toBe(overCap * 2);
+    expect(capped.out.more).toBe(true);
+    expect(capped.out.note).toBeUndefined();
+
+    const proven = await search(agent, { query: "cobalt beryllium" });
+    expect(proven.out.matched?.documents).toBe(overCap + 1);
+    expect(proven.out.more).toBe(true);
+    expect(proven.out.note).toContain("No single Document holds");
+
+    await agent.close();
+  });
+
+  // protects=figure Passage promotion keeps a most-specific word of the displaced Passage by word identity, never letting common words or a different equal-rarity word evict it; fails_when=selectBestWithFigures ignores term rarity or compares only scalar IDF
+  it("promotes a figure Passage only when its line keeps a most-specific word of the displaced Passage", async () => {
+    const { core } = await startAgentsCore(replyingModel());
+    const open = await core.createLibraryGroup({ name: "Open", description: "" });
+    const dir = await createSourceFolder();
+    const pad = Array.from(
+      { length: 28 },
+      () =>
+        "Routine dockyard administration log covering daylight shifts and standard safety checks.",
+    ).join(" ");
+
+    const paths: string[] = [
+      await writeSourceFile(
+        dir,
+        "Quillon Report.md",
+        [
+          "# Quillon Report",
+          `## Overview\n\nQuillon harbour crane inspection reviewed every quillon joint on the harbour crane deck. ${pad}`,
+          `## Quillon Notes\n\nDetailed quillon metallurgy assessment recorded the unique quillon sleeve condition without numeric totals. ${pad}`,
+          `## General Figures\n\nHarbour crane capacity reached 420 tonnes during routine berth testing. ${pad}`,
+        ].join("\n\n"),
+      ),
+      await writeSourceFile(
+        dir,
+        "Equal Rarity Spec.md",
+        [
+          "# Equal Rarity Spec",
+          `## Overview\n\nTrellis pier review noted trellis pier fittings along the north dock. ${pad}`,
+          `## Trellis Notes\n\nThe trellis pier anchorage inspection documented trellis pier alignment in prose only. ${pad}`,
+          `## South Quay Figures\n\nBollard pier load reached 880 tonnes across the south quay. ${pad}`,
+        ].join("\n\n"),
+      ),
+      await writeSourceFile(
+        dir,
+        "Quillon With Figure.md",
+        [
+          "# Quillon With Figure",
+          `## Overview\n\nQuillon harbour crane review confirmed quillon readiness across the harbour crane bay. ${pad}`,
+          `## Quillon Summary\n\nNarrative summary of quillon maintenance procedures. ${pad}`,
+          `## Quillon Table\n\nQuillon harbour crane capacity reached 735 tonnes after overhaul. ${pad}`,
+        ].join("\n\n"),
+      ),
+    ];
+    // Extra Documents make "harbour", "crane", and "pier" common, while giving "bollard" the same
+    // rarity as "trellis" (each in 2 Passages total across the Library).
+    for (let i = 1; i <= 5; i += 1) {
+      paths.push(
+        await writeSourceFile(
+          dir,
+          `Harbour Log ${i}.md`,
+          `# Harbour Log ${i}\n\nStandard harbour crane and pier schedule for berth ${i}.${i === 1 ? " Extra bollard check noted." : ""}`,
+        ),
+      );
+    }
+
+    const docs = await addAndProcess(core, paths);
+    for (const doc of docs) await core.assignDocumentGroup(doc.id, open.id);
+
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [ALL_SHARED_ID],
+    });
+    const agent = await connectLegacyAgent(launch);
+
+    // 1. Common-word figure line ("harbour crane ... 420 tonnes") must NOT displace the Passage holding rarer "quillon".
+    const rareCheck = await search(agent, { query: "quillon harbour crane" });
+    const quillonReportHits = rareCheck.out.passages.filter((p) => p.document === "Quillon Report");
+    expect(quillonReportHits).toHaveLength(2);
+    expect(quillonReportHits.some((p) => p.text.includes("quillon sleeve condition"))).toBe(true);
+    expect(quillonReportHits.some((p) => p.text.includes("420 tonnes"))).toBe(false);
+
+    // Positive case: figure line holding "quillon" ("Quillon harbour crane capacity reached 735 tonnes") IS promoted.
+    const quillonWithFigureHits = rareCheck.out.passages.filter(
+      (p) => p.document === "Quillon With Figure",
+    );
+    expect(quillonWithFigureHits).toHaveLength(2);
+    expect(quillonWithFigureHits.some((p) => p.text.includes("735 tonnes"))).toBe(true);
+
+    // 2. Different equal-rarity word ("bollard" vs "trellis") must NOT displace the Passage holding "trellis".
+    const equalRarity = await search(agent, { query: "trellis bollard pier" });
+    const specHits = equalRarity.out.passages.filter((p) => p.document === "Equal Rarity Spec");
+    expect(specHits).toHaveLength(2);
+    expect(specHits.some((p) => p.text.includes("trellis pier alignment"))).toBe(true);
+    expect(specHits.some((p) => p.text.includes("880 tonnes"))).toBe(false);
+
     await agent.close();
   });
 });

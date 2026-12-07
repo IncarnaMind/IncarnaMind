@@ -481,8 +481,8 @@ export function createAgentServer(
         documentIds: z.array(z.string()).optional(),
         part: z.number().int().optional(),
         plan: z.string().optional(),
-        from: z.string().optional(),
-        passageId: passageId.optional(),
+        from: z.union([z.string(), z.number()]).optional(),
+        passageId: z.union([passageId, z.array(z.string())]).optional(),
         passageIds: z.array(z.string()).optional(),
         before: z.number().int().min(0).optional(),
         after: z.number().int().min(0).optional(),
@@ -551,7 +551,7 @@ export function createAgentServer(
       input.plan !== undefined ||
       (input.documentId !== undefined && input.part !== undefined)
         ? answer("read_passages", () => access.readParts(input), access.partBound ?? bound)
-        : input.passageIds !== undefined
+        : input.passageIds !== undefined || Array.isArray(input.passageId)
           ? answer("read_passages", () => access.readPassageList(input))
           : answer(
               "read_passages",

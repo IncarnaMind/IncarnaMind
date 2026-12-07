@@ -41,44 +41,16 @@ export function scopeLanguageHint(input: {
   readonly scopeLanguages: readonly ScopeLanguage[];
   readonly matchedDocuments: number;
   readonly unmatchedCount: number;
-  readonly start: number;
-  readonly results: number;
-  readonly page: number;
-  readonly pageSize: number;
-  readonly from: number | undefined;
   readonly t: (key: MessageKey, params?: MessageParams) => string;
 }): { languages?: string; note: string | null } {
-  const {
-    query,
-    scopeLanguages,
-    matchedDocuments,
-    unmatchedCount,
-    start,
-    results,
-    page,
-    pageSize,
-    from,
-    t,
-  } = input;
-  const past =
-    start === 0 || start < results
-      ? null
-      : from !== undefined
-        ? t(results === 1 ? "agents.search.fromPastEnd.one" : "agents.search.fromPastEnd.other", {
-            from: start,
-            count: results,
-          })
-        : t("agents.search.pastEnd", {
-            page,
-            last: Math.max(1, Math.ceil(results / pageSize)),
-          });
+  const { query, scopeLanguages, matchedDocuments, unmatchedCount, t } = input;
   if (!scopeHasOtherLanguage(query, scopeLanguages)) {
-    return { languages: undefined, note: past };
+    return { languages: undefined, note: null };
   }
   const languages = formatScopeLanguages(scopeLanguages);
   const weakOrEmpty = matchedDocuments === 0 || unmatchedCount > 0;
   return {
     languages,
-    note: past ?? (weakOrEmpty ? t("agents.search.otherLanguages", { languages }) : null),
+    note: weakOrEmpty ? t("agents.search.otherLanguages", { languages }) : null,
   };
 }

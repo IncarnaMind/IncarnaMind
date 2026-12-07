@@ -4,6 +4,7 @@
  * leaking unshared Folders, and prompts searching in those languages when a query finds nothing good.
  */
 import { describe, expect, it } from "vitest";
+import { ALL_SHARED_ID } from "../../src/core/api";
 import { connectLegacyAgent, resultText, startAgentsCore } from "../helpers/agents";
 import {
   createSourceFolder,
@@ -151,7 +152,29 @@ describe("outside-agent cross-language search hints (#3989)", () => {
 
     const miss = await search(agent, "reimbursement");
     expect(miss.languages).toBeUndefined();
-    expect(miss.note).toBeUndefined();
+    expect(miss.note).toContain("reimbursement");
+    expect(miss.note).not.toContain("Chinese");
+  });
+
+  it("reports languages in all-open (shareAll) mode too", async () => {
+    const { core } = await startAgentsCore(replyingModel());
+    const dir = await createSourceFolder();
+    await writeSourceFile(dir, "Operating Memo.md", EN_REVENUE);
+    await writeSourceFile(dir, "差旅报销.md", ZH_POLICY);
+    await linkWithoutFolderAndProcess(core, dir);
+
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [ALL_SHARED_ID],
+    });
+    const agent = await connectLegacyAgent(launch);
+
+    const miss = await search(agent, "travel reimbursement");
+    expect(miss.languages).toBe("Chinese (1) and English (1)");
+    expect(miss.note).toContain("Chinese (1) and English (1)");
+    await agent.close();
   });
 
   it("batches language detection cleanly when more than 20 Documents are uncached", async () => {

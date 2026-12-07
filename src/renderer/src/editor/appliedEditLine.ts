@@ -630,12 +630,12 @@ function mainLine(line: AppliedLine, options: Options): HTMLElement {
       line.facts ? "applied-line applied-line--band" : "applied-line",
       parts,
     );
+    element.dataset.appliedKind = "applied";
     if (line.reason) element.title = t("proposal.why", { reason: line.reason });
     if (line.turn) element.dataset.turn = line.turn;
     return element;
   }
-  const neverLine: never = line;
-  return neverLine;
+  return line;
 }
 
 function keptLine(kept: KeptLine, t: Translate): HTMLElement {

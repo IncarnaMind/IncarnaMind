@@ -8,8 +8,8 @@ const BATCH_UNCACHED_THRESHOLD = 20;
 export interface LanguageScanner {
   documentLanguage(id: string, contentHash: string): TextLanguage | null;
   searchableLanguages(
-    rows: readonly { id: string; content_hash: string }[],
-    allLive: boolean,
+    loadRows: () => readonly { id: string; content_hash: string }[],
+    allLiveStamp: string | null,
   ): { language: TextLanguage; documents: number }[];
 }
 
@@ -20,6 +20,8 @@ export interface LanguageScanner {
  */
 export function createLanguageScanner(db: Database): LanguageScanner {
   const cache = new Map<string, { contentHash: string; language: TextLanguage | null }>();
+  let allCache: { stamp: string; list: { language: TextLanguage; documents: number }[] } | null =
+    null;
 
   function documentLanguage(id: string, contentHash: string): TextLanguage | null {
     const known = cache.get(id);
@@ -62,14 +64,18 @@ export function createLanguageScanner(db: Database): LanguageScanner {
 
   return {
     documentLanguage,
-    searchableLanguages(rows, allLive) {
-      if (allLive) {
+    searchableLanguages(loadRows, allLiveStamp) {
+      if (allLiveStamp !== null && allCache?.stamp === allLiveStamp) return allCache.list;
+      const rows = loadRows();
+      if (allLiveStamp !== null) {
         const live = new Set(rows.map((row) => row.id));
         for (const id of cache.keys()) if (!live.has(id)) cache.delete(id);
       }
       const uncached = rows.filter((row) => cache.get(row.id)?.contentHash !== row.content_hash);
       if (uncached.length > BATCH_UNCACHED_THRESHOLD) warmBatch(uncached);
-      return languageList(rows.map((row) => documentLanguage(row.id, row.content_hash)));
+      const list = languageList(rows.map((row) => documentLanguage(row.id, row.content_hash)));
+      if (allLiveStamp !== null) allCache = { stamp: allLiveStamp, list };
+      return list;
     },
   };
 }
