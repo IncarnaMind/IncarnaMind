@@ -441,14 +441,16 @@ export function writeScaleFolder(
     }
     const kind =
       i < 24
-        ? ((["pdf", "docx", "pptx", "xlsx", "csv", "md", "txt"] as const)[i % 7] ?? "md")
+        ? ((["pdf", "docx", "pptx", "xlsx", "html", "csv", "md", "txt"] as const)[i % 8] ?? "md")
         : i % 50 === 0
           ? "pdf"
-          : i % 15 === 0
-            ? "csv"
-            : i % 3 === 0
-              ? "txt"
-              : "md";
+          : i % 25 === 0
+            ? "html"
+            : i % 15 === 0
+              ? "csv"
+              : i % 3 === 0
+                ? "txt"
+                : "md";
     const stem =
       i % 20 === 0
         ? `${year}-研究笔记-${String(i).padStart(4, "0")}`
@@ -481,6 +483,11 @@ export function writeScaleFolder(
             ],
           },
         ]),
+      );
+    } else if (kind === "html") {
+      writeFileSync(
+        file,
+        `<!doctype html><html><head><meta charset="utf-8"><title>${stem}</title></head><body><article><h1>${stem}</h1><p>${body}</p></article></body></html>`,
       );
     } else if (kind === "csv") {
       writeFileSync(file, `Item,Value,Note\n${stem},${i},"${body}"\n`);

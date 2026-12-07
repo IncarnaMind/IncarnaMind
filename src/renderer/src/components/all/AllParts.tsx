@@ -5,7 +5,14 @@ import { fileStatusLabel } from "../../linkedFolders";
 import { useMeetings } from "../../meetings";
 import { useAppStore } from "../../store";
 import { DocumentStatusLabel, NotCitedLabel, YourNoteLabel } from "../DocumentLabels";
-import { ArtifactKindIcon, DocumentLineIcon, type IconProps, MicLineIcon } from "../icons";
+import {
+  ArtifactKindIcon,
+  DocumentLineIcon,
+  GlobeLineIcon,
+  type IconProps,
+  ImageLineIcon,
+  MicLineIcon,
+} from "../icons";
 import type { CheckWords } from "./itemWords";
 
 const TONES: Record<CheckWords["tone"], string> = {
@@ -31,9 +38,20 @@ export function CheckChip({ check }: { check: CheckWords | null }) {
   );
 }
 
-type KindMarkTone = "word" | "deck" | "workbook" | "page" | "meeting" | "note" | "file";
+type KindMarkTone =
+  | "pdf"
+  | "web"
+  | "word"
+  | "deck"
+  | "workbook"
+  | "page"
+  | "meeting"
+  | "note"
+  | "file";
 
 const KIND_MARK_CLASS: Record<KindMarkTone, string> = {
+  pdf: "bg-kind-pdf text-kind-pdf-ink",
+  web: "bg-kind-web text-kind-web-ink",
   word: "bg-kind-word text-kind-word-ink",
   deck: "bg-kind-deck text-kind-deck-ink",
   workbook: "bg-kind-workbook text-kind-workbook-ink",
@@ -44,22 +62,34 @@ const KIND_MARK_CLASS: Record<KindMarkTone, string> = {
 };
 
 export function kindMarkTone(kind: AllKind): KindMarkTone {
-  if (kind === "docx") return "word";
+  if (kind === "pdf") return "pdf";
+  if (kind === "web" || kind === "html") return "web";
+  if (kind === "docx" || kind === "rtf") return "word";
   if (kind === "pptx") return "deck";
-  if (kind === "xlsx") return "workbook";
-  if (kind === "page") return "page";
-  if (kind === "meeting") return "meeting";
+  if (kind === "xlsx" || kind === "csv") return "workbook";
+  if (kind === "page" || kind === "image") return "page";
+  if (kind === "meeting" || kind === "transcript") return "meeting";
   if (kind === "note") return "note";
   return "file";
 }
 
-/** An item's kind as an icon: a Note, a meeting, a page, a deck, a workbook, a Word file, a PDF or a file. */
+/** An item's kind as an icon: only plain text and Markdown share the plain page icon (#4226). */
 export function AllKindIcon({ kind, ...props }: IconProps & { kind: AllKind }) {
   if (kind === "note") return <ArtifactKindIcon kind="note" {...props} />;
-  if (kind === "meeting") return <MicLineIcon data-kind="meeting" {...props} />;
+  if (kind === "meeting" || kind === "transcript") {
+    return <MicLineIcon data-kind={kind} {...props} />;
+  }
   if (kind === "page") return <ArtifactKindIcon kind="canvas" {...props} />;
+  if (kind === "web" || kind === "html") return <GlobeLineIcon data-kind={kind} {...props} />;
+  if (kind === "image") return <ImageLineIcon data-kind="image" {...props} />;
   if (kind === "pptx" || kind === "xlsx" || kind === "docx" || kind === "pdf") {
     return <ArtifactKindIcon kind="file" fileKind={kind} {...props} />;
+  }
+  if (kind === "csv") {
+    return <ArtifactKindIcon kind="file" fileKind="xlsx" data-kind="csv" {...props} />;
+  }
+  if (kind === "rtf") {
+    return <ArtifactKindIcon kind="file" fileKind="docx" data-kind="rtf" {...props} />;
   }
   return <DocumentLineIcon kind={kind} {...props} />;
 }

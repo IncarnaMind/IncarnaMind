@@ -83,6 +83,10 @@
   /* A destructive button pointed at: a step darker, as a primary is. */
   --color-danger-strong: light-dark(#912018, #e35d54);
   /* One small mark per item kind in All: a pale tile and a line icon of the same hue. */
+  --color-kind-pdf: light-dark(oklch(0.945 0.028 24), oklch(0.28 0.045 24));
+  --color-kind-pdf-ink: light-dark(oklch(0.54 0.15 24), oklch(0.76 0.12 24));
+  --color-kind-web: light-dark(oklch(0.945 0.028 222), oklch(0.28 0.045 222));
+  --color-kind-web-ink: light-dark(oklch(0.53 0.13 222), oklch(0.76 0.11 222));
   --color-kind-word: light-dark(oklch(0.945 0.028 262), oklch(0.28 0.045 262));
   --color-kind-word-ink: light-dark(oklch(0.53 0.15 262), oklch(0.76 0.12 262));
   --color-kind-deck: light-dark(oklch(0.945 0.028 55), oklch(0.28 0.045 55));

@@ -57,6 +57,7 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  Globe,
   GripHorizontal,
   GripVertical,
   Hash,
@@ -263,6 +264,7 @@ export const FitWidthIcon = line(MoveHorizontal);
 export const FloatLineIcon = line(PictureInPicture2);
 export const FolderLineIcon = line(Folder);
 export const FolderPlusLineIcon = line(FolderPlus);
+export const GlobeLineIcon = line(Globe);
 export const GripIcon = line(GripVertical);
 export const HistoryLineIcon = line(Clock);
 export const HomeLineIcon = line(House);

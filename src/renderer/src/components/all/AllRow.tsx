@@ -42,8 +42,10 @@ function FolderPathCell({ segments, full }: { segments: readonly string[]; full:
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const style = getComputedStyle(el);
-    setFont(`${style.fontWeight} ${style.fontSize} ${style.fontFamily}`);
+    if (typeof getComputedStyle === "function") {
+      const style = getComputedStyle(el);
+      setFont(`${style.fontWeight} ${style.fontSize} ${style.fontFamily}`);
+    }
     setWidth(el.clientWidth);
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => setWidth(el.clientWidth));
