@@ -413,7 +413,7 @@ test("ACP mode picker (program with no modes): On its own answers asks with 0 ca
     const questionCardActs = group(window).getByTestId("own-ask-card");
     await expect(questionCardActs).toBeVisible({ timeout: 20_000 });
     await expect(questionCardActs).toContainText("Deploy to staging?");
-    await pointAndClick(window, questionCardActs.getByRole("button", { name: "Allow once" }));
+    await pointAndClick(window, questionCardActs.getByRole("button", { name: "Allow", exact: true }));
     await ended(window, mindId, before);
     expect((await readCustomAnswers()).at(-1)?.result).toEqual({
       outcome: { outcome: "selected", optionId: "allow" },

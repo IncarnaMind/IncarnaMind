@@ -5005,7 +5005,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const finalEnd = end ?? { kind: "failed" as const, reason: "other" as const };
     // A message sent into the run that its AI never took isn't refused once the reply ends or the
     // User stops it: the next run begins with it (#3765). Failed or held back, it stays never sent.
-    const next = carried(!lost && (finalEnd.kind === "finished" || stop.signal.aborted));
+    const next = carried(
+      !lost &&
+        (finalEnd.kind === "finished" ||
+          stop.signal.aborted ||
+          (finalEnd.kind === "failed" && finalEnd.handOnQueued === true && !signal.aborted)),
+    );
     // What its AI never took is kept as such before the last end is told: every window reads the
     // conversation again on that.
     const neverTaken = unsent();

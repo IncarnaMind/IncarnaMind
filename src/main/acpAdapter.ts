@@ -19,7 +19,14 @@ import {
 } from "../core/adapters";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
 import { HOSTED_RUN_ENV } from "../shared/agentSocket";
-import { acpConfigOf, defaultAcpFailure, explicitModeOf, missingAcpSession } from "./acpConfig";
+import {
+  type AcpBackgroundSupport,
+  acpConfigOf,
+  defaultAcpFailure,
+  explicitModeOf,
+  missingAcpSession,
+  NOOP_ACP_BACKGROUND,
+} from "./acpConfig";
 import { acpAnswerOutcome, isSteeringAcpAction } from "./acpOfferedOptions";
 import {
   type AcpModeSelector,
@@ -61,6 +68,10 @@ import { createStreamedThinking } from "./streamedThinking";
 import { shortenPlaces, withShortenedToolPaths } from "./toolOutput";
 
 export {
+  type AcpBackgroundOptions,
+  type AcpBackgroundSupport,
+  type AcpBackgroundTracker,
+  type AcpEndTurnAction,
   acpConfigOf,
   acpStdioMcpServer,
   defaultAcpFailure,
@@ -111,65 +122,6 @@ export interface AcpToolAsks {
   ): AcpQuestion | null;
 }
 
-export type AcpEndTurnAction = "done" | "background" | "settle";
-
-export interface AcpBackgroundOptions {
-  settleMs?: number;
-  canSettle: () => boolean;
-  onSettle: () => void;
-}
-
-export interface AcpBackgroundTracker {
-  markChildUpdatesSupported(): void;
-  startRequest(): void;
-  onToolCompleted(toolCall: Record<string, unknown>): "helper" | "shell" | null;
-  onParentToolCompleted(): void;
-  onChildStatus(childSessionId: string, status: string): "opened" | "closed" | null;
-  onEndTurn(): AcpEndTurnAction;
-  onParentEvent(messageId?: string): boolean;
-  onParentReply(): void;
-  onAskDenied(): void;
-  armSettle(): void;
-  cancelSettle(): void;
-  dispose(): void;
-  open(): number;
-  hasOpenHelper(): boolean;
-  hasOpenShell(): boolean;
-  isLive(): boolean;
-  isQuietWaiting(): boolean;
-  waitedOnBackground(): boolean;
-  repliedAfterBackground(): boolean;
-}
-
-export interface AcpBackgroundSupport {
-  childUpdateMethod: string;
-  isChildSession(params: Record<string, unknown>, update: Record<string, unknown>): boolean;
-  supportsChildUpdates(agentCapabilities: Record<string, unknown>): boolean;
-  create(options: AcpBackgroundOptions): AcpBackgroundTracker;
-}
-
-const NOOP_BACKGROUND: AcpBackgroundTracker = {
-  markChildUpdatesSupported() {},
-  startRequest() {},
-  onToolCompleted: () => null,
-  onParentToolCompleted() {},
-  onChildStatus: () => null,
-  onEndTurn: () => "done",
-  onParentEvent: () => false,
-  onParentReply() {},
-  onAskDenied() {},
-  armSettle() {},
-  cancelSettle() {},
-  dispose() {},
-  open: () => 0,
-  hasOpenHelper: () => false,
-  hasOpenShell: () => false,
-  isLive: () => false,
-  isQuietWaiting: () => false,
-  waitedOnBackground: () => false,
-  repliedAfterBackground: () => false,
-};
-
 export interface AcpConversationRun {
   /** Resolved executable path. */
   path: string;
@@ -179,7 +131,7 @@ export interface AcpConversationRun {
   cwd: string;
   server: AgentLaunch;
   /** Resolves once our grant server finishes answering `tools/list` for this spawn. */
-  waitForToolsListed?(signal: AbortSignal): Promise<void>;
+  waitForToolsListed?(signal: AbortSignal, fresh?: boolean): Promise<void>;
   /** Bounded wait for `waitForToolsListed` before failing closed (`TOOLS_READY_MS` by default). */
   toolsReadyMs?: number;
   /** Short post-`tools/list` settle tick (`TOOLS_SETTLE_MS` by default). */
@@ -600,7 +552,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           canSettle: () => going.size === 0 && questions.size === 0,
           onSettle: () => modeController.restoreOnEnd(null, () => settled.abort()),
         })
-      : NOOP_BACKGROUND;
+      : NOOP_ACP_BACKGROUND;
     disposeHelpers = () => helpers.dispose();
     const joinedParts = () => [...replies, reply.trim()].filter(Boolean);
     const joinReply = (parts: readonly string[]) => parts.join("\n\n");
@@ -709,7 +661,13 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           }
           finishThought();
           const stopReason = text(object(message.result).stopReason);
-          const next = permissionState.canSendPromptWithLaunchFlag() ? queued.shift() : undefined;
+          const canContinueFlag = permissionState.canSendPromptWithLaunchFlag();
+          const handOnQueued =
+            !canContinueFlag &&
+            queued.length > 0 &&
+            !run.signal.aborted &&
+            !run.stopSignal?.aborted;
+          const next = canContinueFlag ? queued.shift() : undefined;
           if (message.error !== undefined || stopReason === "cancelled") {
             const failedReason = message.error !== undefined ? failureOf(message.error) : "other";
             const failedLimit =
@@ -722,10 +680,15 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
                     kind: "failed",
                     reason: failedReason,
                     ...(failedLimit && { limit: failedLimit }),
+                    ...(handOnQueued && { handOnQueued: true }),
                   }
                 : denied
                   ? { kind: "finished", reply, endedAtAsk: true }
-                  : { kind: "failed", reason: "other" };
+                  : {
+                      kind: "failed",
+                      reason: "other",
+                      ...(handOnQueued && { handOnQueued: true }),
+                    };
             denied = false;
             if (!next) return endTurn(end);
             progress?.({ kind: "answered", end });
@@ -1943,7 +1906,13 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
   }
   if (relaunchWithoutActsFlag && !run.signal.aborted) {
     const modes = run.modes ? { hear: run.modes.hear } : undefined;
-    return runAcpConversation(program, { ...run, ...(modes && { modes }) }, warm);
+    const waitTools = run.waitForToolsListed;
+    const waitForToolsListed = waitTools ? (sig: AbortSignal) => waitTools(sig, true) : undefined;
+    return runAcpConversation(
+      program,
+      { ...run, ...(modes && { modes }), ...(waitForToolsListed && { waitForToolsListed }) },
+      warm,
+    );
   }
   return result;
 }

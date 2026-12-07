@@ -1030,7 +1030,14 @@ rl.on("line", (line) => {
                 if (answered.has(q.id)) continue;
                 answered.add(q.id);
                 sawCard = true;
-                if (expectCard) void core.answerInNote(event.conversationId, q.id, "deny");
+                if (expectCard) {
+                  const reject = q.options?.find((o) => o.kind === "reject_once");
+                  void core.answerInNote(
+                    event.conversationId,
+                    q.id,
+                    reject ? `option:${reject.id}` : "deny",
+                  );
+                }
               }
               if (
                 event.state === "landed" ||
@@ -1243,7 +1250,14 @@ rl.on("line", (line) => {
               if (answered.has(q.id)) continue;
               answered.add(q.id);
               sawCard = true;
-              if (denyCards) void core.answerInNote(event.conversationId, q.id, "deny");
+              if (denyCards) {
+                const reject = q.options?.find((o) => o.kind === "reject_once");
+                void core.answerInNote(
+                  event.conversationId,
+                  q.id,
+                  reject ? `option:${reject.id}` : "deny",
+                );
+              }
             }
             if (event.state === "landed" || event.state === "failed" || event.state === "stopped") {
               off();
@@ -1296,11 +1310,11 @@ rl.on("line", (line) => {
     }
   });
 
-  it("resets mode picks and stops pairings when overlapping command saves flip back to the earlier command", async () => {
+  it("keeps overlapping command saves last-to-start and resets mode picks both before and after stopping pairings", async () => {
     let stored: string | undefined = "prog-a acp";
+    let runnerCmd: string | null = "prog-a acp";
     let releaseProbeA: () => void = () => undefined;
-    const resetCalls: string[] = [];
-    const stopCalls: string[] = [];
+    const events: string[] = [];
     const pairing = {
       id: "pair-custom",
       name: "Custom",
@@ -1331,7 +1345,9 @@ rl.on("line", (line) => {
         status: async () => ({ kind: "ready" as const }),
         run: async () => ({ kind: "failed" as const, reason: "other" as const }),
         purge: async () => true,
-        setCustomAcpCommand: () => undefined,
+        setCustomAcpCommand: (cmd: string | null) => {
+          runnerCmd = cmd;
+        },
         probeCustomAcp: async (cmd: string) => {
           if (cmd === "prog-a acp") {
             await new Promise<void>((resolve) => {
@@ -1362,10 +1378,10 @@ rl.on("line", (line) => {
       },
       ownAiConversations: {
         stopPairing: async (id: string) => {
-          stopCalls.push(id);
+          events.push(`stop:${id}`);
         },
         resetPairingModes: (id: string) => {
-          resetCalls.push(id);
+          events.push(`reset:${id}`);
         },
       },
       invalidateClientPreflight: () => undefined,
@@ -1373,19 +1389,31 @@ rl.on("line", (line) => {
       dataFlowsChanged: async () => undefined,
     };
 
-    // Call 1 starts re-saving A while stored is A; Call 2 overlaps and activates B.
+    // Call 1 starts saving A while stored is A; Call 2 overlaps and activates B (last-to-start).
     const saveA = applyCustomAcpCommand(deps, "prog-a acp");
     await new Promise((r) => setTimeout(r, 10));
     const saveB = await applyCustomAcpCommand(deps, "prog-b acp");
     expect(saveB.result.kind).toBe("ready");
-    expect(resetCalls).toEqual(["pair-custom"]);
-    expect(stopCalls).toEqual(["pair-custom"]);
+    expect(stored).toBe("prog-b acp");
+    expect(runnerCmd).toBe("prog-b acp");
+    // Mode picks reset BOTH before and after awaiting stopPairing.
+    expect(events).toEqual(["reset:pair-custom", "stop:pair-custom", "reset:pair-custom"]);
 
-    // Call 1 resumes and switches stored back from B to A -> must reset B's mode picks and stop B.
+    // Superseded Call 1 finishes its probe later: must NOT overwrite B or re-stop B.
     releaseProbeA();
     const resA = await saveA;
-    expect(resA.result.kind).toBe("ready");
-    expect(resetCalls).toEqual(["pair-custom", "pair-custom"]);
-    expect(stopCalls).toEqual(["pair-custom", "pair-custom"]);
+    expect(resA.settings.customAcpCommand).toBe("prog-b acp");
+    expect(stored).toBe("prog-b acp");
+    expect(runnerCmd).toBe("prog-b acp");
+    expect(events).toEqual(["reset:pair-custom", "stop:pair-custom", "reset:pair-custom"]);
+
+    // Clearing the command also resets mode picks before and after stopping pairings.
+    events.length = 0;
+    const cleared = await applyCustomAcpCommand(deps, null);
+    expect(cleared.result.kind).toBe("cleared");
+    expect(stored).toBeUndefined();
+    expect(runnerCmd).toBeNull();
+    expect(events.indexOf("stop:pair-custom")).toBeGreaterThan(0);
+    expect(events.at(-1)).toBe("reset:pair-custom");
   });
 });
