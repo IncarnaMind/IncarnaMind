@@ -5,7 +5,7 @@ import { createInterface } from "node:readline";
 import { TranslatableError } from "../core/errors";
 import { stopProcessTree } from "../core/execution";
 import { runClaudeCodeTurn } from "./claudeCode";
-import { APP_SERVER_ARGS, appServerLine, initializeParams } from "./codexAppServer";
+import { APP_SERVER_ARGS, appServerLine, HOSTED_RUN_ENV, initializeParams } from "./codexAppServer";
 import { keptBytes } from "./keptBytes";
 import { createLoginShellProcesses } from "./processes";
 
@@ -154,10 +154,10 @@ async function runCodex(
   ];
   const child = await processes.spawn("codex", args, {
     cwd,
-    env: { CODEX_SQLITE_HOME: cwd },
+    env: { CODEX_SQLITE_HOME: cwd, [HOSTED_RUN_ENV]: "1" },
     processGroup: true,
   });
-  const closed = new Promise<void>((resolve) => child.once("close", resolve));
+  const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
   const kill = () => {
     if (child.exitCode === null && child.signalCode === null) stopProcessTree(child);
   };

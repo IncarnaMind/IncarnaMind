@@ -7537,6 +7537,7 @@ export function createCore(adapters: CoreAdapters): Core {
       agentSocketPath(dataDir, process.platform, { runtimeDir: adapters.agents?.runtimeDir }),
     // Without a host's launcher there is no shim to start; tests and the evaluation give theirs.
     launcher: adapters.agents?.launcher ?? { command: process.execPath, args: [] },
+    isHostedDescendant: adapters.agents?.isHostedDescendant,
     version: adapters.agents?.version ?? "0.0.0",
     access: {
       sorting: createAgentSorting(

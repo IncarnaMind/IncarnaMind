@@ -77,6 +77,15 @@ import type { UsageEventName, UsageValue } from "./usageEvents";
 export type { LogFields, Logger, LogValue } from "./logger";
 export type { OpenNoteAcceptInput, OpenNoteAcceptResult, OpenNoteEditor, OpenNotePrepareResult };
 
+/** Process ids reported by an `agentShim` v2 handshake so the host can check its process tree (#4049). */
+export interface AgentPeerProcess {
+  pid?: number;
+  ppid?: number;
+}
+
+/** Whether an incoming `agentShim` sits inside a live hosted run, outside, or could not be classified. */
+export type HostedDescendantResult = "hosted" | "outside" | "indeterminate";
+
 export interface Paths {
   /**
    * The app data folder. It holds the SQLite database, the secrets file,
@@ -1375,6 +1384,8 @@ export interface CoreAdapters {
     version?: string;
     /** The shim's script, built (`out/main/agentShim.js`): Claude's install file carries a copy. */
     shimScript?: string;
+    /** Classifies whether an incoming `agentShim` process sits inside a live hosted AI run's process tree (#4049). */
+    isHostedDescendant?(peer: AgentPeerProcess): Promise<HostedDescendantResult>;
     /**
      * Where apps are installed, to tell which agents are on this computer: macOS's Applications
      * folders, Windows' program folders, Linux's folders of launchers. Defaults, on macOS, to the

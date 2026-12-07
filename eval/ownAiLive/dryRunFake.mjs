@@ -1,0 +1,390 @@
+#!/usr/bin/env node
+/**
+ * Scripted ACP v1 fake binary for `--dry-run` verification of all six live scripts.
+ *
+ * Speaks `--version`, `initialize`, `session/new`, `session/load`, `session/prompt`, and
+ * `session/cancel`. When `session/new` passes IncarnaMind's MCP server, spawns it over stdio and
+ * calls real IncarnaMind Tools (`search`, `read_passages`, `propose_changes`, `check_mind_yourself`,
+ * `report_check`). Emits real `session/request_permission` asks on both Note and standalone runs
+ * so Allow once handling and `raw-asks.jsonl` wire capture are exercised end-to-end.
+ */
+import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+if (process.argv.includes("--version") || process.argv.includes("-V") || process.argv.includes("version")) {
+  process.stdout.write("2099.12.31\n");
+  process.exit(0);
+}
+
+let nextReqId = 1;
+const pendingClientReplies = new Map();
+
+function sendAcp(msg) {
+  process.stdout.write(`${JSON.stringify(msg)}\n`);
+}
+
+function sendUpdate(sessionId, update) {
+  sendAcp({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } });
+}
+
+function requestPermission(sessionId, toolCallId, title, kind, rawInput) {
+  const id = `perm-${nextReqId++}`;
+  sendUpdate(sessionId, {
+    sessionUpdate: "tool_call",
+    toolCallId,
+    title,
+    kind,
+    status: "pending",
+    rawInput,
+  });
+  return new Promise((resolve) => {
+    pendingClientReplies.set(id, resolve);
+    sendAcp({
+      jsonrpc: "2.0",
+      id,
+      method: "session/request_permission",
+      params: {
+        sessionId,
+        toolCall: { toolCallId, title, kind, status: "pending", rawInput },
+        options: [
+          { optionId: "allow-once", name: "Allow once", kind: "allow_once" },
+          { optionId: "reject-once", name: "Deny", kind: "reject_once" },
+        ],
+      },
+    });
+  });
+}
+
+/** Minimal stdio JSON-RPC MCP client so dryRunFake has zero external runtime dependencies. */
+class StdioMcpClient {
+  constructor(serverConfig) {
+    const env = { ...process.env };
+    if (Array.isArray(serverConfig.env)) {
+      for (const item of serverConfig.env) {
+        if (item && typeof item.name === "string" && typeof item.value === "string") {
+          env[item.name] = item.value;
+        }
+      }
+    } else if (serverConfig.env && typeof serverConfig.env === "object") {
+      Object.assign(env, serverConfig.env);
+    }
+    this.child = spawn(serverConfig.command, serverConfig.args ?? [], {
+      env,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    this.nextId = 1;
+    this.pending = new Map();
+    let buffer = "";
+    this.child.stdout.on("data", (chunk) => {
+      buffer += chunk.toString("utf8");
+      let nl = buffer.indexOf("\n");
+      while (nl !== -1) {
+        const line = buffer.slice(0, nl).trim();
+        buffer = buffer.slice(nl + 1);
+        if (line.startsWith("{")) {
+          try {
+            const msg = JSON.parse(line);
+            if (msg.id !== undefined && this.pending.has(msg.id)) {
+              const { resolve, reject } = this.pending.get(msg.id);
+              this.pending.delete(msg.id);
+              if (msg.error) reject(new Error(msg.error.message ?? JSON.stringify(msg.error)));
+              else resolve(msg.result);
+            }
+          } catch {
+            // Ignore malformed line.
+          }
+        }
+        nl = buffer.indexOf("\n");
+      }
+    });
+  }
+
+  request(method, params) {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+    });
+  }
+
+  async start() {
+    await this.request("initialize", {
+      protocolVersion: "2024-11-05",
+      capabilities: {},
+      clientInfo: { name: "dry-run-fake", version: "99.0.0" },
+    });
+    this.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
+    await this.request("tools/list", {});
+  }
+
+  async callTool(name, args) {
+    const result = await this.request("tools/call", { name, arguments: args });
+    if (result?.isError) {
+      throw new Error(result?.content?.[0]?.text ?? `Tool ${name} failed`);
+    }
+    return result?.structuredContent ?? result;
+  }
+
+  close() {
+    this.child.kill();
+  }
+}
+
+const sessions = new Map();
+
+function extractHandles(passages) {
+  const handles = [];
+  const pattern = /(\[:\d+\.\d+[a-z]{2}\]|\[cite:[^\]]+\])\s*([^\n[]+)/g;
+  for (const p of passages ?? []) {
+    const text = typeof p.text === "string" ? p.text : "";
+    let match = pattern.exec(text);
+    while (match) {
+      handles.push({ token: match[1], text: match[2].trim() });
+      match = pattern.exec(text);
+    }
+  }
+  return handles;
+}
+
+function findHandle(handles, needle) {
+  return handles.find((h) => h.text.includes(needle))?.token ?? handles[0]?.token ?? "";
+}
+
+function extractPromptText(prompt) {
+  if (typeof prompt === "string") return prompt;
+  if (!Array.isArray(prompt)) return "";
+  return prompt
+    .map((block) => (block && typeof block.text === "string" ? block.text : ""))
+    .join("\n");
+}
+
+function detectShape(text) {
+  if (
+    /What were Northwind's Q3 2026 revenue|营收、营业利润率以及三个中心的总员工人数/i.test(text)
+  ) {
+    return "question";
+  }
+  if (/three-point summary|三点摘要/i.test(text)) {
+    if (/Check every claim|核对你刚才写的三点摘要/i.test(text)) return "check";
+    return "summary";
+  }
+  if (/Check every claim in this Note|核对这篇笔记里的每一条说法/i.test(text)) {
+    return "check";
+  }
+  return "question";
+}
+
+function isChinese(text) {
+  return /营收、营业利润率|三点摘要|核对这篇笔记|核对你刚才写的三点摘要/.test(text);
+}
+
+async function handleNotePrompt(session, sessionId, promptText) {
+  const zh = isChinese(promptText);
+  const shape = detectShape(promptText);
+  const mindMatch = promptText.match(/mindId:\s*([A-Za-z0-9-]+)/);
+  const mindId = mindMatch?.[1] ?? session.lastMindId ?? "";
+  if (mindId) session.lastMindId = mindId;
+
+  if (shape === "question") {
+    await requestPermission(sessionId, `call-perm-${nextReqId}`, "Run quick check command", "execute", {
+      command: "echo dry-run-check",
+    });
+  }
+
+  const found = await session.mcp.callTool("search", {
+    query: zh ? "Northwind 营收 营业利润率 员工 鹿特丹" : "Northwind revenue operating margin staff Rotterdam",
+    cited: true,
+  });
+  const docIds = [...new Set((found.passages ?? []).map((p) => p.documentId).filter(Boolean))];
+  const allPassages = [...(found.passages ?? [])];
+  for (const documentId of docIds) {
+    const read = await session.mcp.callTool("read_passages", { documentId, cited: true });
+    allPassages.push(...(read.passages ?? []));
+  }
+  const handles = extractHandles(allPassages);
+
+  const revCite = findHandle(handles, zh ? "4820 万美元" : "$48.2 million");
+  const marginCite = findHandle(handles, "18.4%");
+  const staffCite = findHandle(handles, "1,420");
+  const solarCite = findHandle(handles, "22%");
+
+  if (shape === "question") {
+    const reply = zh
+      ? `Northwind 2026 年第三季度营收为 4820 万美元 ${revCite}，营业利润率为 18.4% ${marginCite}，三个区域中心总员工人数为 1,420 人 ${staffCite}。`
+      : `Northwind reported Q3 2026 revenue of $48.2 million ${revCite}, an operating margin of 18.4% ${marginCite}, and 1,420 total staff across its three hubs ${staffCite}.`;
+    sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply } });
+    return;
+  }
+
+  if (shape === "summary") {
+    const markdown = zh
+      ? [
+          "1. Northwind 物流 2026 年第三季度营收为 4820 万美元，同比增长 11.5%。 " + revCite,
+          "2. 2026 年第三季度营业利润率达到 18.4%，高于 2025 年第三季度的 16.0%。 " + marginCite,
+          "3. Northwind 在西雅图、鹿特丹和新加坡运营 3 个区域中心，总员工人数为 1,420 人，鹿特丹屋顶光伏改造使用电量下降 22%。 " +
+            `${staffCite} ${solarCite}`,
+        ].join("\n\n")
+      : [
+          `1. Northwind Logistics reported Q3 2026 revenue of $48.2 million, up 11.5% year over year. ${revCite}`,
+          `2. Operating margin in Q3 2026 reached 18.4%, compared with 16.0% in Q3 2025. ${marginCite}`,
+          `3. Northwind operates 3 regional hubs in Seattle, Rotterdam, and Singapore with 1,420 total staff, and Rotterdam's solar roof upgrade cut electricity use by 22%. ${staffCite} ${solarCite}`,
+        ].join("\n\n");
+    await session.mcp.callTool("propose_changes", {
+      mindId,
+      changes: [{ paragraph: "¶0+", text: markdown }],
+    });
+    const reply = zh
+      ? "我已将包含三项要点的 Northwind 摘要写入这篇笔记并附带引用。"
+      : "I wrote the three-point Northwind summary directly into this Note with Citations.";
+    sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply } });
+    return;
+  }
+
+  const checked = await session.mcp.callTool("check_mind_yourself", { mindId });
+  let task = checked.task;
+  let sentences = checked.sentences ?? [];
+  let totalMarked = 0;
+  while (sentences.length > 0) {
+    const results = sentences.map((s) => {
+      const cite =
+        s.text.includes("48.2") || s.text.includes("4820")
+          ? revCite
+          : s.text.includes("18.4")
+            ? marginCite
+            : staffCite;
+      return { n: s.n, verdict: "supported", cites: cite ? [cite] : [] };
+    });
+    const reported = await session.mcp.callTool("report_check", { mindId, task, results });
+    totalMarked += reported.marked ?? results.length;
+    task = reported.task ?? "";
+    sentences = reported.sentences ?? [];
+  }
+  const reply = zh
+    ? `核对完成：共核对 ${totalMarked} 条说法，全部为支持（0 条矛盾，0 条未支持）。`
+    : `Check complete: ${totalMarked} claims supported, 0 contradicted, 0 unsupported.`;
+  sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply } });
+}
+
+async function handleStandalonePrompt(session, sessionId, promptText) {
+  const zh = isChinese(promptText);
+  const shape = detectShape(promptText);
+  if (shape === "question") {
+    await requestPermission(sessionId, `call-standalone-${nextReqId}`, "Read Northwind files", "read", {
+      path: join(session.cwd, "Northwind-Q3-2026-Results.md"),
+    });
+  }
+  // Confirm files exist in standalone cwd.
+  const q3 = readFileSync(join(session.cwd, "Northwind-Q3-2026-Results.md"), "utf8");
+  const hasRev = q3.includes("48.2");
+  const reply =
+    shape === "question"
+      ? zh
+        ? `（独立模式）营收 4820 万美元，营业利润率 18.4%，总员工 1,420 人（Northwind-Q3-2026-Results.md / Northwind-Facilities-Summary.md，已读取=${hasRev}）。`
+        : `(Standalone) Q3 2026 revenue was $48.2M, operating margin 18.4%, and total staff 1,420 (Northwind-Q3-2026-Results.md, Northwind-Facilities-Summary.md; read=${hasRev}).`
+      : shape === "summary"
+        ? zh
+          ? "1. 2026 年第三季度营收 4820 万美元，同比增长 11.5%。\n2. 营业利润率 18.4%，冷链货运贡献 1960 万美元。\n3. 3 个区域中心共 1,420 名员工，准时交付率 96.7%。"
+          : "1. Q3 2026 revenue was $48.2M (+11.5% YoY).\n2. Operating margin reached 18.4% with $19.6M from cold-chain freight.\n3. Three regional hubs employ 1,420 staff with 96.7% on-time delivery."
+        : zh
+          ? "核对结果：3 条支持，0 条矛盾，0 条未支持。"
+          : "Verification summary: 3 supported, 0 contradicted, 0 unsupported.";
+  sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply } });
+}
+
+let inBuf = "";
+process.stdin.on("data", (chunk) => {
+  inBuf += chunk.toString("utf8");
+  let nl = inBuf.indexOf("\n");
+  while (nl !== -1) {
+    const line = inBuf.slice(0, nl).trim();
+    inBuf = inBuf.slice(nl + 1);
+    if (line) void onMessage(JSON.parse(line));
+    nl = inBuf.indexOf("\n");
+  }
+});
+
+async function onMessage(msg) {
+  if (msg.id !== undefined && msg.method === undefined) {
+    const resolve = pendingClientReplies.get(String(msg.id));
+    if (resolve) {
+      pendingClientReplies.delete(String(msg.id));
+      resolve(msg.result ?? msg.error ?? null);
+    }
+    return;
+  }
+
+  try {
+    if (msg.method === "initialize") {
+      sendAcp({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: {
+          protocolVersion: 1,
+          agentInfo: { name: "dry-run-fake-acp", version: "2099.12.31" },
+          agentCapabilities: { loadSession: true, mcpCapabilities: { stdio: true } },
+        },
+      });
+      return;
+    }
+
+    if (msg.method === "session/new") {
+      const sessionId = `sess-${nextReqId++}`;
+      const servers = Array.isArray(msg.params?.mcpServers) ? msg.params.mcpServers : [];
+      const mcpServer = servers.find((s) => s && typeof s.command === "string") ?? null;
+      let mcp = null;
+      if (mcpServer) {
+        mcp = new StdioMcpClient(mcpServer);
+        await mcp.start();
+      }
+      sessions.set(sessionId, { cwd: msg.params?.cwd ?? process.cwd(), mcp, lastMindId: "" });
+      sendAcp({ jsonrpc: "2.0", id: msg.id, result: { sessionId } });
+      return;
+    }
+
+    if (msg.method === "session/load") {
+      const sessionId = msg.params?.sessionId ?? `sess-${nextReqId++}`;
+      const servers = Array.isArray(msg.params?.mcpServers) ? msg.params.mcpServers : [];
+      const existing = sessions.get(sessionId);
+      if (!existing) {
+        const mcpServer = servers.find((s) => s && typeof s.command === "string") ?? null;
+        let mcp = null;
+        if (mcpServer) {
+          mcp = new StdioMcpClient(mcpServer);
+          await mcp.start();
+        }
+        sessions.set(sessionId, { cwd: msg.params?.cwd ?? process.cwd(), mcp, lastMindId: "" });
+      }
+      sendAcp({ jsonrpc: "2.0", id: msg.id, result: { sessionId } });
+      return;
+    }
+
+    if (msg.method === "session/prompt") {
+      const sessionId = msg.params?.sessionId;
+      const session = sessions.get(sessionId);
+      const promptText = extractPromptText(msg.params?.prompt);
+      if (session?.mcp) await handleNotePrompt(session, sessionId, promptText);
+      else await handleStandalonePrompt(session ?? { cwd: process.cwd() }, sessionId, promptText);
+      sendAcp({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+      return;
+    }
+
+    if (msg.method === "session/cancel") {
+      if (msg.id !== undefined) sendAcp({ jsonrpc: "2.0", id: msg.id, result: {} });
+      return;
+    }
+
+    if (msg.id !== undefined) {
+      sendAcp({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: `Unknown method ${msg.method}` } });
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (msg.id !== undefined) {
+      sendAcp({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message } });
+    }
+  }
+}
+
+process.on("exit", () => {
+  for (const s of sessions.values()) s.mcp?.close();
+});
