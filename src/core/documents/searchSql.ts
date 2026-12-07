@@ -1,5 +1,6 @@
 import type { Database } from "../storage";
 import { OWN_INDEX_CURRENT_SINCE } from "./processing";
+import type { RankedPage } from "./search";
 
 /**
  * The SQL of keyword search over `passages_own_fts`, each Passage's own non-overlapping words,
@@ -205,4 +206,69 @@ export function ownWordCounts(
          GROUP BY p.document_id`,
         params,
       );
+}
+
+/** Exact SQL implementation of `rankedPage`, also called directly by parity tests (#3989). */
+export function rankedPageSql(
+  db: Database,
+  match: string,
+  nameWeight: number,
+  legacy: boolean,
+  documentIds: readonly string[] | undefined,
+  options: {
+    byDocument: boolean;
+    offset: number;
+    count: number;
+    skip?: readonly (string | number)[];
+  },
+): RankedPage {
+  // ?1 the query, ?2 the name's weight, ?3 the scope, ?4 what to skip, ?5 the offset, ?6 the count, ?7 own-index version.
+  const scoped = (column: string) =>
+    documentIds ? `AND ${column} IN (SELECT value FROM json_each(?3))` : "";
+  const textsCte = rankedTextsSql(legacy, scoped);
+  const bestAndResults = rankedResultsSql(options.byDocument === true);
+  const params = [
+    match,
+    nameWeight,
+    JSON.stringify(documentIds ?? []),
+    JSON.stringify(options.skip ?? []),
+    options.offset,
+    options.count,
+    ...(legacy ? [BigInt(OWN_INDEX_CURRENT_SINCE)] : []),
+  ];
+  const rows = db.all<{
+    passages: number | null;
+    documents: number;
+    results: number;
+    seq: number | null;
+    documentId: string | null;
+    matched: number | null;
+  }>(
+    `WITH
+     names AS MATERIALIZED (
+       SELECT document_id, ?2 * bm25(document_names_fts) AS score
+       FROM document_names_fts WHERE document_names_fts MATCH ?1 ${scoped("document_id")}
+     ),
+     ${textsCte},
+     ${bestAndResults},
+     page AS (
+       SELECT seq, document_id, matched FROM results
+       ORDER BY score, position, seq LIMIT ?6 OFFSET ?5
+     )
+     SELECT t.passages, t.documents, (SELECT count(*) FROM results) AS results,
+       page.seq, page.document_id AS documentId, page.matched
+     FROM (SELECT sum(matched) AS passages, count(*) AS documents FROM docs) t
+     LEFT JOIN page ON 1`,
+    params,
+  );
+  return {
+    hits: rows.flatMap((row) =>
+      row.seq === null || row.documentId === null
+        ? []
+        : [{ seq: row.seq, documentId: row.documentId, matched: row.matched ?? 0 }],
+    ),
+    results: rows[0]?.results ?? 0,
+    passages: rows[0]?.passages ?? 0,
+    documents: rows[0]?.documents ?? 0,
+  };
 }

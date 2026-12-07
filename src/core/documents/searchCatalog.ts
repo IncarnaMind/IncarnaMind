@@ -28,6 +28,7 @@ export interface PassageCatalog {
 
 const WATCHED_TABLES = [
   "documents",
+  "document_name_rows",
   "passages",
   "document_groups",
   "library_groups",
