@@ -5,6 +5,8 @@ export const messages = {
     "你的文档还没有放进文件夹，这里就是全部文档。想只分享一部分，先把它们放进一个文件夹。",
   "agents.connect.allow": "允许并连接",
   "agents.connect.background": "核对和笔记请求在后台运行 {agent}，用你的订阅或 API 密钥。",
+  "agents.connect.background.antigravity":
+    "笔记请求在笔记的对话里运行 Antigravity；可以直接在对话里让它核对。",
   "agents.connect.background.codex": "核对在后台运行你的 Codex，用你的 ChatGPT 订阅或 API 密钥。",
   "agents.connect.background.codex.details":
     "只在没设置 AI 模型时这样运行：不打开窗口，也不新增对话。它只能使用 IncarnaMind，做其他事会被 IncarnaMind 停下。",

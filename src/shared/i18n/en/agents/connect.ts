@@ -5,6 +5,8 @@ export const messages = {
   // The consent to start the agent for a check in the background (#3606).
   "agents.connect.background":
     "Checks and note requests run {agent} in the background on your Claude plan or API key.",
+  "agents.connect.background.antigravity":
+    "Note requests run Antigravity in the note’s conversation; ask for a check there.",
   // The consent to start Codex for a check in the background, and what it reads of its own (#3639).
   "agents.connect.background.codex":
     "Checks run Codex in the background on your ChatGPT plan or API key.",

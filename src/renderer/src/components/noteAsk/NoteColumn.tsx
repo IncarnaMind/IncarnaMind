@@ -14,6 +14,7 @@ import { mindName } from "../../../../shared/naming";
 import { decisionsOn } from "../../../../shared/proposals";
 import { shouldShowReadingLine } from "../../../../shared/readingCoverage";
 import { useAiOutputsSubscription } from "../../aiOutputsStore";
+import { useAgentsToAsk } from "../../askYourAi";
 import { writeClipboardText } from "../../clipboard";
 import { pendingIn } from "../../editor/proposalReview";
 import { useLanguage, useT } from "../../i18n";
@@ -51,7 +52,8 @@ import { HeldMessage } from "./HeldMessage";
 import { madeStepsOf } from "./madeSteps";
 import { EndAction, FailureLine, failureProblemText, keptLine } from "./NoteAskPill";
 import { ReadLabel } from "./NoteReadLabel";
-import { ASKS_NOTHING, OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
+import { OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
+import { isUnaskingMode } from "./ownAskModes";
 import { AGENT_DOING, AGENT_STARTED, backgroundWords, doingOf } from "./ownAskWords";
 import { ReadingLine } from "./ReadingLine";
 import { Reply } from "./Reply";
@@ -287,8 +289,11 @@ export function NoteConversationBody({
     )
     .at(0);
   const firstOwn = firstStep && unasked(firstStep.step) ? firstStep.turn : null;
+  const agentsToAsk = useAgentsToAsk(mindId);
+  const modeClient =
+    ask?.client ?? agentsToAsk.find((each) => each.id === pairingId)?.client ?? null;
   const modeTurn =
-    displayedTurns?.find((turn) => ASKS_NOTHING.has(trails[turn.id]?.mode ?? turn.mode ?? ""))
+    displayedTurns?.find((turn) => isUnaskingMode(trails[turn.id]?.mode ?? turn.mode, modeClient))
       ?.id ?? null;
 
   const atEnd = useRef(true);
