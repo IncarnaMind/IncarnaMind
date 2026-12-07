@@ -222,12 +222,14 @@ describe("Antigravity CLI detection, version floor, and ACP v1 probe", () => {
   });
 });
 
-describe("Antigravity ACP Note conversations (scripted frames)", () => {
-  it("passes session MCP server, reads models/modes, handles allow_once/reject_once asks, never skips permissions, and resumes", async () => {
+describe("Antigravity ACP Note conversations (real agy 1.5.20 ask frames)", () => {
+  it("passes session MCP server, reads models/modes, handles real agy 1.5.20 asks (CommandLine in full, our Tools as other/title), never skips permissions, and resumes", async () => {
     const dir = await makeTempDir("incarnamind-agy-conv-");
     const cwd = join(dir, "conv");
     await mkdir(cwd, { recursive: true });
     const logFile = join(dir, "frames.jsonl");
+    const fullCmd = "ls -la && git status --short";
+    const fullSteerCmd = "printf 'line1\\nline2\\n' && cat ~/.gemini/config/mcp_config.json";
 
     const cli = await writeFakeCli(
       dir,
@@ -240,7 +242,6 @@ describe("Antigravity ACP Note conversations (scripted frames)", () => {
       log({ argv: process.argv.slice(2) });
       const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
       let pendingPromptId = null;
-      let askStep = 0;
       createInterface({ input: process.stdin }).on("line", (line) => {
         if (!line.trim()) return;
         const msg = JSON.parse(line);
@@ -305,8 +306,8 @@ describe("Antigravity ACP Note conversations (scripted frames)", () => {
           });
         } else if (msg.method === "session/prompt") {
           pendingPromptId = msg.id;
-          // 1. Direct IncarnaMind MCP tool ask (auto-allowed with allow_once).
-          askStep = 1;
+          // 1. Real agy 1.5.20 ask for our session Tool: kind "other", title "Run mcp_incarnamind_note_<tool>",
+          //    no structured name field, toolSummary among rawInput keys, allow_once/reject_once only.
           send({
             id: 901,
             method: "session/request_permission",
@@ -314,10 +315,12 @@ describe("Antigravity ACP Note conversations (scripted frames)", () => {
               sessionId: msg.params.sessionId,
               toolCall: {
                 toolCallId: "tc-im-1",
-                name: "mcp_${ANTIGRAVITY_NOTE_SERVER}_read_passages",
-                title: "Read passages",
-                kind: "read",
-                rawInput: { ids: ["p1"] },
+                kind: "other",
+                title: "Run mcp_${ANTIGRAVITY_NOTE_SERVER}_read_passages",
+                rawInput: {
+                  ids: ["p1"],
+                  toolSummary: "Read passages from Northwind",
+                },
               },
               options: [
                 { optionId: "allow-once", kind: "allow_once", name: "Allow once" },
@@ -326,13 +329,14 @@ describe("Antigravity ACP Note conversations (scripted frames)", () => {
             },
           });
         } else if (msg.id === 901) {
+          // Structured tool_call / tool_call_update progress for a direct session Tool call.
           send({
             method: "session/update",
             params: {
               sessionId: "agy-sess-1",
               update: {
                 sessionUpdate: "tool_call",
-                toolCallId: "tc-im-1",
+                toolCallId: "tc-im-direct",
                 name: "mcp_${ANTIGRAVITY_NOTE_SERVER}_read_passages",
                 status: "in_progress",
                 rawInput: { ids: ["p1"] },
@@ -343,23 +347,24 @@ describe("Antigravity ACP Note conversations (scripted frames)", () => {
             method: "session/update",
             params: {
               sessionId: "agy-sess-1",
-              update: { sessionUpdate: "tool_call_update", toolCallId: "tc-im-1", status: "completed" },
+              update: { sessionUpdate: "tool_call_update", toolCallId: "tc-im-direct", status: "completed" },
             },
           });
-          // 2. Unverified scripted ask frame (owner will capture real frames during model run):
-          //    built-in file write ask (allow_once and reject_once only).
-          askStep = 2;
+          // 2. Real agy 1.5.20 shell command ask: kind "execute", title the command itself,
+          //    rawInput keys CommandLine and WaitMsBeforeAsync, allow_once/reject_once only.
           send({
             id: 902,
             method: "session/request_permission",
             params: {
               sessionId: "agy-sess-1",
               toolCall: {
-                toolCallId: "tc-write-1",
-                name: "write_file",
-                kind: "edit",
-                title: "Write draft.txt",
-                rawInput: { Path: "draft.txt", Content: "hello\\n" },
+                toolCallId: "tc-cmd-1",
+                kind: "execute",
+                title: ${JSON.stringify(fullCmd)},
+                rawInput: {
+                  CommandLine: ${JSON.stringify(fullCmd)},
+                  WaitMsBeforeAsync: 5000,
+                },
               },
               options: [
                 { optionId: "allow-once", kind: "allow_once", name: "Allow once" },
@@ -368,19 +373,21 @@ describe("Antigravity ACP Note conversations (scripted frames)", () => {
             },
           });
         } else if (msg.id === 902) {
-          // 3. Unverified scripted ask frame (owner will capture real frames during model run):
-          //    built-in run_command ask (denied by user).
-          askStep = 3;
+          // 3. Real agy 1.5.20 shell command ask where CommandLine is full multi-line / steering
+          //    and differs from title; denied by user.
           send({
             id: 903,
             method: "session/request_permission",
             params: {
               sessionId: "agy-sess-1",
               toolCall: {
-                toolCallId: "tc-cmd-1",
-                name: "run_command",
+                toolCallId: "tc-cmd-2",
                 kind: "execute",
-                rawInput: { CommandLine: "echo hi" },
+                title: "Inspect config",
+                rawInput: {
+                  CommandLine: ${JSON.stringify(fullSteerCmd)},
+                  WaitMsBeforeAsync: 5000,
+                },
               },
               options: [
                 { optionId: "allow-once", kind: "allow_once", name: "Allow once" },
@@ -391,7 +398,6 @@ describe("Antigravity ACP Note conversations (scripted frames)", () => {
         } else if (msg.id === 903) {
           // 4. Permission ask arriving under the standing server name "incarnamind" MUST NOT be
           //    auto-allowed (our session server uses NOTE_SESSION_SERVER = "incarnamind_note").
-          askStep = 4;
           send({
             id: 904,
             method: "session/request_permission",
@@ -399,10 +405,12 @@ describe("Antigravity ACP Note conversations (scripted frames)", () => {
               sessionId: "agy-sess-1",
               toolCall: {
                 toolCallId: "tc-standing-1",
-                name: "mcp_incarnamind_read_passages",
-                title: "Read passages",
                 kind: "other",
-                rawInput: { ids: ["p1"] },
+                title: "Run mcp_incarnamind_read_passages",
+                rawInput: {
+                  ids: ["p1"],
+                  toolSummary: "Read passages via standing server",
+                },
               },
               options: [
                 { optionId: "allow-once", kind: "allow_once", name: "Allow once" },
@@ -444,7 +452,7 @@ describe("Antigravity ACP Note conversations (scripted frames)", () => {
       own: {
         ask: async (question): Promise<NoteAnswer> => {
           asked.push(question);
-          return asked.length === 1 ? "once" : "deny";
+          return asked.length <= 2 ? "once" : "deny";
         },
       },
       model: "gemini-4-flash",
@@ -458,14 +466,32 @@ describe("Antigravity ACP Note conversations (scripted frames)", () => {
     expect(ANTIGRAVITY_NOTE_SERVER).toBe(NOTE_SESSION_SERVER);
     expect(end).toEqual({ kind: "finished", reply: "Answered from Antigravity:1" });
     expect(keptSessions).toEqual(["agy-sess-1"]);
-    // The 2 built-in asks AND the standing "incarnamind" ask reached the user; only our session
-    // server ("incarnamind_note") was auto-allowed.
-    expect(asked).toHaveLength(3);
+    // All four asks reached the user: agy 1.5.20 sends no structured tool name on our Tool asks
+    // (only kind "other" + title "Run mcp_incarnamind_note_<tool>"), so the adapter never
+    // auto-allows by bare title alone.
+    expect(asked).toHaveLength(4);
     expect(asked[0]?.suggested).toEqual([]);
-    expect(asked[0]?.action.kind).toBe("write");
+    expect(asked[0]?.action).toMatchObject({
+      kind: "other",
+      value: `Run mcp_${ANTIGRAVITY_NOTE_SERVER}_read_passages`,
+    });
+    expect(asked[0]?.action.content).toContain("toolSummary");
+    // Shell command card reads CommandLine and shows the command in full, without duplicating title.
     expect(asked[1]?.suggested).toEqual([]);
-    expect(asked[1]?.action).toMatchObject({ kind: "command", value: "echo hi" });
+    expect(asked[1]?.action).toEqual({ kind: "command", value: fullCmd });
+    // Multi-line / steering shell command shows CommandLine in full (never replaced by title).
     expect(asked[2]?.suggested).toEqual([]);
+    expect(asked[2]?.action).toMatchObject({
+      kind: "command",
+      value: fullSteerCmd,
+      description: "Inspect config",
+      steers: "gemini-shared",
+    });
+    expect(asked[3]?.suggested).toEqual([]);
+    expect(asked[3]?.action).toMatchObject({
+      kind: "other",
+      value: "Run mcp_incarnamind_read_passages",
+    });
 
     // Models were reported from session/new and switched to gemini-4-flash.
     const modelsStep = steps.find(
@@ -473,8 +499,8 @@ describe("Antigravity ACP Note conversations (scripted frames)", () => {
     );
     expect(modelsStep?.models.map((m) => m.value)).toEqual(["gemini-4-neon", "gemini-4-flash"]);
     expect(steps.filter((s) => s.kind === "tool")).toEqual([
-      { kind: "tool", name: "read_passages", id: "tc-im-1", input: { ids: ["p1"] } },
-      { kind: "tool", name: "read_passages", id: "tc-im-1", done: true },
+      { kind: "tool", name: "read_passages", id: "tc-im-direct", input: { ids: ["p1"] } },
+      { kind: "tool", name: "read_passages", id: "tc-im-direct", done: true },
     ]);
 
     const frames = (await readFile(logFile, "utf8"))
