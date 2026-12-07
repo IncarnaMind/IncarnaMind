@@ -22,6 +22,7 @@ import {
   rankedResultsSql,
   rankedTextsSql,
 } from "./searchSql";
+import { queryTermSpecificity } from "./searchVocab";
 
 /** Reciprocal rank fusion's k: a Passage at rank r (from 1) in a list scores 1 / (k + r). */
 export const RRF_K = 60;
@@ -262,7 +263,15 @@ export function bestPassagesOf(
     });
   }
   return most >= 2
-    ? selectBestWithFigures(db, query, best, most, undefined, undefined, preloadedRaw)
+    ? selectBestWithFigures(
+        db,
+        query,
+        best,
+        most,
+        undefined,
+        () => queryTermSpecificity(db, keywordTerms(query), legacy, knownStamp),
+        preloadedRaw,
+      )
     : best;
 }
 

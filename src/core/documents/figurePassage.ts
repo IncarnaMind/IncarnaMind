@@ -3,6 +3,7 @@ import { matchingTerms } from "../answers/citing";
 import type { Database } from "../storage";
 import { keywordTerms } from "./keywords";
 import { ownTextAfter } from "./ownText";
+import { queryTermSpecificity } from "./searchVocab";
 
 /**
  * How many top matching Passages per Document `bestPassagesOf` inspects when looking for a
@@ -46,7 +47,7 @@ const ASCII_TERM = /^[a-z0-9]+$/;
 const NON_ASCII = /[^\p{ASCII}]/u;
 
 function lineMightMatch(line: string, terms: readonly string[], allAscii: boolean): boolean {
-  if (!allAscii) return true;
+  if (!allAscii || NON_ASCII.test(line)) return true;
   const lower = line.toLowerCase();
   for (const term of terms) {
     if (lower.includes(term)) return true;
@@ -65,8 +66,9 @@ function fastMatchingTerms(terms: readonly string[], piece: string, allAscii: bo
 }
 
 /**
- * Best figure-bearing line/sentence of `text`: returns its matching query terms, prioritizing the
- * line with the highest IDF sum (or most distinct matched terms when IDFs are omitted).
+ * Best eligible figure-bearing line/sentence of `text`: only lines holding at least `minCount`
+ * query terms and (when non-empty) at least one exact word from `requiredTerms` compete, scored
+ * by the sum of their query-word specificities.
  */
 function bestFigureLineTerms(
   text: string,
@@ -75,21 +77,21 @@ function bestFigureLineTerms(
   allAscii: boolean,
   termIdf?: ReadonlyMap<string, number>,
   stopOnFirst = false,
-): { score: number; maxIdf: number; count: number } {
-  let best = { score: 0, maxIdf: 0, count: 0 };
+  minCount = 0,
+  requiredTerms?: ReadonlySet<string>,
+): { score: number; count: number } {
+  let best = { score: 0, count: 0 };
   const consider = (piece: string): boolean => {
     if (!hasAnswerFigure(piece, queryNumbers)) return false;
     if (!lineMightMatch(piece, terms, allAscii)) return false;
     const hit = fastMatchingTerms(terms, piece, allAscii);
-    if (hit.length === 0) return false;
-    let score = 0;
-    let maxIdf = 0;
-    for (const term of hit) {
-      const idf = termIdf?.get(term) ?? 1;
-      score += idf;
-      if (idf > maxIdf) maxIdf = idf;
+    if (hit.length === 0 || hit.length < minCount) return false;
+    if (requiredTerms && requiredTerms.size > 0 && !hit.some((term) => requiredTerms.has(term))) {
+      return false;
     }
-    if (score > best.score) best = { score, maxIdf, count: hit.length };
+    let score = 0;
+    for (const term of hit) score += termIdf?.get(term) ?? 1;
+    if (score > best.score) best = { score, count: hit.length };
     return stopOnFirst;
   };
   for (const line of text.split(/\r?\n/)) {
@@ -134,7 +136,7 @@ export function selectBestWithFigures(
   candidatesByDoc: ReadonlyMap<string, readonly number[]>,
   most: number,
   preloadedOwnTexts?: ReadonlyMap<number, string>,
-  termIdf?: ReadonlyMap<string, number>,
+  termIdf?: ReadonlyMap<string, number> | (() => ReadonlyMap<string, number>),
   preloadedRaw?: ReadonlyMap<number, RawPassageText>,
 ): Map<string, number[]> {
   const selected = new Map<string, number[]>();
@@ -218,23 +220,6 @@ export function selectBestWithFigures(
 
   const allAscii = terms.every((t) => ASCII_TERM.test(t));
   const textOf = (seq: number) => ownBySeq.get(seq) ?? rawBySeq.get(seq)?.text ?? "";
-  const figureMatch = (seq: number, stopOnFirst = false) => {
-    const text = textOf(seq);
-    return text
-      ? bestFigureLineTerms(text, terms, queryNumbers, allAscii, termIdf, stopOnFirst)
-      : { score: 0, maxIdf: 0, count: 0 };
-  };
-  const maxTermIdfOf = (seq: number): number => {
-    if (!termIdf) return 0;
-    const text = textOf(seq);
-    if (!text) return 0;
-    let best = 0;
-    for (const term of fastMatchingTerms(terms, text, allAscii)) {
-      const idf = termIdf.get(term) ?? 1;
-      if (idf > best) best = idf;
-    }
-    return best;
-  };
   const minLineTerms = Math.min(2, terms.length);
 
   // Lazy second phase: only inspect `seqs.slice(most)` for Docs whose `top` lacks a figure,
@@ -244,7 +229,15 @@ export function selectBestWithFigures(
   const extraSeqsToResolve: number[] = [];
   for (const [docId, seqs] of needCheck) {
     const top = seqs.slice(0, most);
-    if (top.some((seq) => figureMatch(seq, true).score > 0)) {
+    if (
+      top.some((seq) => {
+        const text = textOf(seq);
+        return (
+          text !== "" &&
+          bestFigureLineTerms(text, terms, queryNumbers, allAscii, undefined, true).score > 0
+        );
+      })
+    ) {
       selected.set(docId, top);
       continue;
     }
@@ -256,18 +249,50 @@ export function selectBestWithFigures(
       }
     }
   }
+  if (needExtra.length === 0) return selected;
+
   loadRows(extraSeqsToLoad);
   resolveOwn(extraSeqsToResolve);
+
+  const idfMap =
+    typeof termIdf === "function" ? termIdf() : (termIdf ?? queryTermSpecificity(db, terms));
+  const mostSpecificTermsOf = (seq: number): Set<string> => {
+    const text = textOf(seq);
+    if (!text) return new Set();
+    const held = fastMatchingTerms(terms, text, allAscii);
+    if (held.length === 0) return new Set();
+    let maxIdf = Number.NEGATIVE_INFINITY;
+    for (const term of held) {
+      const idf = idfMap.get(term) ?? 1;
+      if (idf > maxIdf) maxIdf = idf;
+    }
+    const specific = new Set<string>();
+    for (const term of held) {
+      if ((idfMap.get(term) ?? 1) >= maxIdf - 1e-6) specific.add(term);
+    }
+    return specific;
+  };
 
   for (const [docId, seqs] of needExtra) {
     const top = seqs.slice(0, most);
     const displaced = top[most - 1];
-    const requiredMaxIdf = displaced !== undefined ? maxTermIdfOf(displaced) : 0;
+    const requiredTerms =
+      displaced !== undefined ? mostSpecificTermsOf(displaced) : new Set<string>();
     let bestExtraSeq: number | null = null;
     let bestExtraScore = 0;
     for (const seq of seqs.slice(most)) {
-      const m = figureMatch(seq);
-      if (m.count < minLineTerms || m.maxIdf < requiredMaxIdf - 1e-6) continue;
+      const text = textOf(seq);
+      if (!text) continue;
+      const m = bestFigureLineTerms(
+        text,
+        terms,
+        queryNumbers,
+        allAscii,
+        idfMap,
+        false,
+        minLineTerms,
+        requiredTerms,
+      );
       if (m.score > bestExtraScore) {
         bestExtraScore = m.score;
         bestExtraSeq = seq;

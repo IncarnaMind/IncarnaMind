@@ -1190,4 +1190,94 @@ describe("finding figures, workbooks, decks, and honest weak-match notes (#3989)
 
     await agent.close();
   });
+
+  // protects=figure Passage promotion keeps a most-specific word of the displaced Passage by word identity, never letting common words or a different equal-rarity word evict it; fails_when=selectBestWithFigures ignores term rarity or compares only scalar IDF
+  it("promotes a figure Passage only when its line keeps a most-specific word of the displaced Passage", async () => {
+    const { core } = await startAgentsCore(replyingModel());
+    const open = await core.createLibraryGroup({ name: "Open", description: "" });
+    const dir = await createSourceFolder();
+    const pad = Array.from(
+      { length: 28 },
+      () =>
+        "Routine dockyard administration log covering daylight shifts and standard safety checks.",
+    ).join(" ");
+
+    const paths: string[] = [
+      await writeSourceFile(
+        dir,
+        "Quillon Report.md",
+        [
+          "# Quillon Report",
+          `## Overview\n\nQuillon harbour crane inspection reviewed every quillon joint on the harbour crane deck. ${pad}`,
+          `## Quillon Notes\n\nDetailed quillon metallurgy assessment recorded the unique quillon sleeve condition without numeric totals. ${pad}`,
+          `## General Figures\n\nHarbour crane capacity reached 420 tonnes during routine berth testing. ${pad}`,
+        ].join("\n\n"),
+      ),
+      await writeSourceFile(
+        dir,
+        "Equal Rarity Spec.md",
+        [
+          "# Equal Rarity Spec",
+          `## Overview\n\nTrellis pier review noted trellis pier fittings along the north dock. ${pad}`,
+          `## Trellis Notes\n\nThe trellis pier anchorage inspection documented trellis pier alignment in prose only. ${pad}`,
+          `## South Quay Figures\n\nBollard pier load reached 880 tonnes across the south quay. ${pad}`,
+        ].join("\n\n"),
+      ),
+      await writeSourceFile(
+        dir,
+        "Quillon With Figure.md",
+        [
+          "# Quillon With Figure",
+          `## Overview\n\nQuillon harbour crane review confirmed quillon readiness across the harbour crane bay. ${pad}`,
+          `## Quillon Summary\n\nNarrative summary of quillon maintenance procedures. ${pad}`,
+          `## Quillon Table\n\nQuillon harbour crane capacity reached 735 tonnes after overhaul. ${pad}`,
+        ].join("\n\n"),
+      ),
+    ];
+    // Extra Documents make "harbour", "crane", and "pier" common, while giving "bollard" the same
+    // rarity as "trellis" (each in 2 Passages total across the Library).
+    for (let i = 1; i <= 5; i += 1) {
+      paths.push(
+        await writeSourceFile(
+          dir,
+          `Harbour Log ${i}.md`,
+          `# Harbour Log ${i}\n\nStandard harbour crane and pier schedule for berth ${i}.${i === 1 ? " Extra bollard check noted." : ""}`,
+        ),
+      );
+    }
+
+    const docs = await addAndProcess(core, paths);
+    for (const doc of docs) await core.assignDocumentGroup(doc.id, open.id);
+
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [ALL_SHARED_ID],
+    });
+    const agent = await connectLegacyAgent(launch);
+
+    // 1. Common-word figure line ("harbour crane ... 420 tonnes") must NOT displace the Passage holding rarer "quillon".
+    const rareCheck = await search(agent, { query: "quillon harbour crane" });
+    const quillonReportHits = rareCheck.out.passages.filter((p) => p.document === "Quillon Report");
+    expect(quillonReportHits).toHaveLength(2);
+    expect(quillonReportHits.some((p) => p.text.includes("quillon sleeve condition"))).toBe(true);
+    expect(quillonReportHits.some((p) => p.text.includes("420 tonnes"))).toBe(false);
+
+    // Positive case: figure line holding "quillon" ("Quillon harbour crane capacity reached 735 tonnes") IS promoted.
+    const quillonWithFigureHits = rareCheck.out.passages.filter(
+      (p) => p.document === "Quillon With Figure",
+    );
+    expect(quillonWithFigureHits).toHaveLength(2);
+    expect(quillonWithFigureHits.some((p) => p.text.includes("735 tonnes"))).toBe(true);
+
+    // 2. Different equal-rarity word ("bollard" vs "trellis") must NOT displace the Passage holding "trellis".
+    const equalRarity = await search(agent, { query: "trellis bollard pier" });
+    const specHits = equalRarity.out.passages.filter((p) => p.document === "Equal Rarity Spec");
+    expect(specHits).toHaveLength(2);
+    expect(specHits.some((p) => p.text.includes("trellis pier alignment"))).toBe(true);
+    expect(specHits.some((p) => p.text.includes("880 tonnes"))).toBe(false);
+
+    await agent.close();
+  });
 });

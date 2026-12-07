@@ -1,4 +1,5 @@
 import type { Database } from "../storage";
+import { passageCatalog } from "./searchCatalog";
 
 const SIMPLE_FTS_TERM = /^[a-z0-9\u3400-\u9fff]+$/;
 const vocabReady = new WeakMap<Database, boolean>();
@@ -78,4 +79,45 @@ export function termDocCountsBatch(
     out.set(item.term, { pCount, nCount });
   }
   return out;
+}
+
+/**
+ * Inverse-frequency specificity for each query term (higher = rarer in the Library) so figure
+ * Passage promotion knows which query words of a displaced Passage are most specific (#3989).
+ */
+export function queryTermSpecificity(
+  db: Database,
+  terms: readonly string[],
+  legacy = false,
+  knownStamp?: string,
+): Map<string, number> {
+  const idf = new Map<string, number>();
+  if (terms.length === 0) return idf;
+  const pairs = terms.map((term) => ({ term, quoted: `"${term.replaceAll('"', '""')}"` }));
+  const total = Math.max(1, passageCatalog(db, knownStamp).totalPassages);
+  if (legacy) {
+    for (const item of pairs) {
+      const pCount = Number(
+        db.get<{ c: number | bigint }>(
+          "SELECT count(*) AS c FROM passages_fts WHERE passages_fts MATCH ?",
+          [item.quoted],
+        )?.c ?? 0,
+      );
+      const nCount = Number(
+        db.get<{ c: number | bigint }>(
+          "SELECT count(*) AS c FROM document_names_fts WHERE document_names_fts MATCH ?",
+          [item.quoted],
+        )?.c ?? 0,
+      );
+      idf.set(item.term, Math.log(1 + (total + 1) / (pCount + nCount + 0.5)));
+    }
+    return idf;
+  }
+  const counts = termDocCountsBatch(db, pairs);
+  for (const item of pairs) {
+    const c = counts.get(item.term);
+    const df = c ? c.pCount + c.nCount : 0;
+    idf.set(item.term, Math.log(1 + (total + 1) / (df + 0.5)));
+  }
+  return idf;
 }
