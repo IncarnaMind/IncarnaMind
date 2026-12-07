@@ -10,7 +10,6 @@ import {
   newMind,
   newMindAndType,
   openExportOptions,
-  openPageMenu,
   openSettings,
   pointAndClick,
   removeDataFolder,
@@ -52,12 +51,6 @@ async function openAddWebPage(window: Page): Promise<void> {
   await pointAndClick(window, window.getByTestId("plus-add-web-page"));
 }
 
-/** The front Note's ⋯ menu, then History. */
-async function openHistory(window: Page): Promise<void> {
-  const menu = await openPageMenu(window);
-  await pointAndClick(window, menu.getByTestId("mind.history"));
-}
-
 /** Help ▸ Send feedback, as the application menu has it. */
 async function openFeedback(app: ElectronApplication, language: Language): Promise<void> {
   await app.evaluate(
@@ -95,13 +88,6 @@ const CASES: readonly DialogCase[] = [
     testId: "add-web-page-dialog",
     open: (window) => openAddWebPage(window),
     ask: (window) => openAddWebPage(window),
-  },
-  {
-    name: "History",
-    testId: "history",
-    prepare: (window) => newMind(window),
-    open: (window) => openHistory(window),
-    ask: (window) => openHistory(window),
   },
   {
     name: "Export options",

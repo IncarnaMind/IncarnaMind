@@ -2929,9 +2929,7 @@ async function runPrompt(promptMode, promptText) {
     process.exit(1);
   }
 
-  const userRequest = promptText.includes("the User's request:")
-    ? (promptText.split("the User's request:")[1]?.split("\n")[0] ?? "")
-    : promptText;
+  const userRequest = promptText.match(/the User's request: ([^\n]*)/)?.[1] ?? promptText;
   if (userRequest.includes("follow-up")) {
     sendText(`Followed up: ${promptText}`);
   } else {
@@ -3073,9 +3071,7 @@ lines.on("line", async (line) => {
 
   if (message.method === "session/prompt") {
     const promptText = Array.isArray(params.prompt) ? (params.prompt[0]?.text ?? "") : "";
-    const userRequest = promptText.includes("the User's request:")
-      ? (promptText.split("the User's request:")[1]?.split("\n")[0] ?? "")
-      : promptText;
+    const userRequest = promptText.match(/the User's request: ([^\n]*)/)?.[1] ?? promptText;
     const promptMode =
       userRequest.includes("follow-up") && liveMode !== "request-trace" ? "" : liveMode;
     try {

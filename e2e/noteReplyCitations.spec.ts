@@ -31,6 +31,7 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
+  toggleConversationFromPageMenu,
   writeNote,
 } from "./app";
 
@@ -155,7 +156,6 @@ test("English: Document reply carries Citations (including not-found), checks on
     const group = window.locator('[data-testid="tab-group"][data-focused]');
     const input = group.getByTestId("note-ask-input");
     const handle = group.getByTestId("note-ask-handle-toggle");
-    const panelToggle = group.getByTestId("note-ask-conversation-toggle");
     const panel = group.getByTestId("note-ask-panel");
 
     // 1. Non-Document reply ("hey"): no Citations, no Check button, no Put it in the Note.
@@ -175,7 +175,7 @@ test("English: Document reply carries Citations (including not-found), checks on
     await motionSettled(window);
     await capture(window, "3889-non-doc-reply-en-1440");
     // Fold back down so the next reply shows the foot line first.
-    await pointAndClick(window, panelToggle);
+    await toggleConversationFromPageMenu(window, group);
     await expect(panel).toHaveCount(0);
 
     // 2. Cited reply with a not-found inline quote: never silently dropped, shows amber not-found chip.
@@ -196,7 +196,7 @@ test("English: Document reply carries Citations (including not-found), checks on
     ).toHaveCount(1);
     await motionSettled(window);
     await capture(window, "3889-not-found-chip-en-1440");
-    await pointAndClick(window, panelToggle);
+    await toggleConversationFromPageMenu(window, group);
     await expect(panel).toHaveCount(0);
 
     // 3. Cited Document reply: folded foot line shows "Check 2" (nothing checked automatically).
@@ -458,7 +458,6 @@ test("a reply kept when the run's time ran out with a server still running in th
     const group = window.locator('[data-testid="tab-group"][data-focused]');
     const input = group.getByTestId("note-ask-input");
     const handle = group.getByTestId("note-ask-handle-toggle");
-    const panelToggle = group.getByTestId("note-ask-conversation-toggle");
     const panel = group.getByTestId("note-ask-panel");
     const editor = frontMind(window).locator(".ProseMirror");
 
@@ -519,7 +518,7 @@ test("a reply kept when the run's time ran out with a server still running in th
     await expect(none.getByTestId("note-column-put-in-note")).toHaveCount(0);
     await motionSettled(window);
     await capture(window, "3903-nothing-kept-at-limit-en-1440");
-    await pointAndClick(window, panelToggle);
+    await toggleConversationFromPageMenu(window, group);
   } finally {
     await app.close();
   }

@@ -17,7 +17,6 @@ import { ErrorNotices } from "./components/ErrorNotices";
 import { FeedbackDialog } from "./components/FeedbackDialog";
 import { DropOverlay, useFileDrop, useWindowDrop } from "./components/FileDrop";
 import { FileWriteDialog } from "./components/FileWriteDialog";
-import { HistoryView } from "./components/history/HistoryView";
 import { InfoPanel } from "./components/InfoPanel";
 import { MindStyleHost } from "./components/MindStyle";
 import { PanelBoundary } from "./components/PanelBoundary";
@@ -362,7 +361,6 @@ export function Workspace() {
             className="pointer-events-none fixed top-16 left-[calc(50%-8rem)] size-px"
           />
           <SettingsDialog />
-          <HistoryView />
           <TagsDialog />
           <RequestedDialogs />
           <InfoPanel />

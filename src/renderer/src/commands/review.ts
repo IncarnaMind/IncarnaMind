@@ -9,10 +9,10 @@ import {
 import { waitingChanges } from "../editor/theirChanges";
 import { useReviewables, useReviewPanes } from "../reviewPane";
 import { type Command, type CommandContext, commands, offered } from "./registry";
-import { mindShown, onlyOne } from "./targets";
+import { mindLiveShown, onlyOne } from "./targets";
 
 function reviewableShown(ctx: CommandContext) {
-  const mindId = onlyOne(ctx) ? mindShown(ctx) : null;
+  const mindId = onlyOne(ctx) ? mindLiveShown(ctx) : null;
   const held = mindId ? useReviewables.getState()[mindId] : undefined;
   return mindId && held?.has() ? { mindId, ...held } : null;
 }

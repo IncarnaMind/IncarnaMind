@@ -1,3 +1,5 @@
+import { versionMigrations } from "./versionMigrations";
+
 /**
  * Schema migrations. The `schema_migrations` table records each one applied, so
  * a migration with a lower number that lands after a higher one (tickets built
@@ -3950,4 +3952,5 @@ export const migrations: readonly Migration[] = [
       END;
     `,
   },
+  ...versionMigrations,
 ];

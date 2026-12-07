@@ -11,16 +11,17 @@ import { rawForms } from "../../shared/text";
 import type { DocumentKind, DocumentTextMatch, PassageSearchResult } from "../api";
 import type { Database } from "../storage";
 import { excerptOf, searchTerms, termQuery } from "../wordSearch";
+import { FIGURE_CANDIDATE_POOL, type RawPassageText, selectBestWithFigures } from "./figurePassage";
 import { keywordQuery, keywordTerms } from "./keywords";
 import { OWN_INDEX_CURRENT_SINCE } from "./processing";
+import { documentDataStamp, hasLegacyOwnCached, passageCatalog } from "./searchCatalog";
 import {
-  bestPassagesSql,
-  hasLegacyOwn,
-  ownWordCounts,
-  passagesHoldingOwn,
-  rankedResultsSql,
-  rankedTextsSql,
-} from "./searchSql";
+  CATALOG_RANK_MIN_DOCS,
+  CATALOG_RANK_MIN_SCOPE,
+  rankedPageCatalog,
+} from "./searchRankedCatalog";
+import { bestPassagesSql, ownWordCounts, passagesHoldingOwn, rankedPageSql } from "./searchSql";
+import { queryTermSpecificity } from "./searchVocab";
 
 /** Reciprocal rank fusion's k: a Passage at rank r (from 1) in a list scores 1 / (k + r). */
 export const RRF_K = 60;
@@ -128,6 +129,10 @@ export interface RankedPage {
   passages: number;
   /** The Documents whose text or name holds one, a copy of one file counted once. */
   documents: number;
+  /** How many matched Documents hold every distinct word of the query (text or name); undefined on legacy fallback. */
+  allTermsCount?: number;
+  /** Query words held by no Document in scope, when already computed during the ranked scan. */
+  unmatched?: string[];
 }
 
 /**
@@ -150,60 +155,29 @@ export function rankedPage(
     offset: number;
     count: number;
     skip?: readonly (string | number)[];
+    stamp?: string;
   },
 ): RankedPage {
   const match = keywordQuery(query);
-  if (!match) return { hits: [], results: 0, passages: 0, documents: 0 };
-  const legacy = hasLegacyOwn(db);
-  // ?1 the query, ?2 the name's weight, ?3 the scope, ?4 what to skip, ?5 the offset, ?6 the count, ?7 own-index version.
-  const scoped = (column: string) =>
-    documentIds ? `AND ${column} IN (SELECT value FROM json_each(?3))` : "";
-  const textsCte = rankedTextsSql(legacy, scoped);
-  const bestAndResults = rankedResultsSql(options.byDocument === true);
-  const params = [
-    match,
-    DOCUMENT_NAME_WEIGHT,
-    JSON.stringify(documentIds ?? []),
-    JSON.stringify(options.skip ?? []),
-    options.offset,
-    options.count,
-    ...(legacy ? [BigInt(OWN_INDEX_CURRENT_SINCE)] : []),
-  ];
-  const rows = db.all<{
-    passages: number | null;
-    documents: number;
-    results: number;
-    seq: number | null;
-    documentId: string | null;
-    matched: number | null;
-  }>(
-    `WITH
-     names AS MATERIALIZED (
-       SELECT document_id, ?2 * bm25(document_names_fts) AS score
-       FROM document_names_fts WHERE document_names_fts MATCH ?1 ${scoped("document_id")}
-     ),
-     ${textsCte},
-     ${bestAndResults},
-     page AS (
-       SELECT seq, document_id, matched FROM results
-       ORDER BY score, position, seq LIMIT ?6 OFFSET ?5
-     )
-     SELECT t.passages, t.documents, (SELECT count(*) FROM results) AS results,
-       page.seq, page.document_id AS documentId, page.matched
-     FROM (SELECT sum(matched) AS passages, count(*) AS documents FROM docs) t
-     LEFT JOIN page ON 1`,
-    params,
-  );
-  return {
-    hits: rows.flatMap((row) =>
-      row.seq === null || row.documentId === null
-        ? []
-        : [{ seq: row.seq, documentId: row.documentId, matched: row.matched ?? 0 }],
-    ),
-    results: rows[0]?.results ?? 0,
-    passages: rows[0]?.passages ?? 0,
-    documents: rows[0]?.documents ?? 0,
-  };
+  if (!match)
+    return { hits: [], results: 0, passages: 0, documents: 0, allTermsCount: 0, unmatched: [] };
+  const stamp = options.stamp ?? documentDataStamp(db);
+  const legacy = hasLegacyOwnCached(db, stamp);
+  if (
+    !legacy &&
+    options.byDocument &&
+    db.eachRow &&
+    (documentIds === undefined || documentIds.length > CATALOG_RANK_MIN_SCOPE)
+  ) {
+    const catalog = passageCatalog(db, stamp);
+    if (
+      catalog.docsWithPassagesCount > CATALOG_RANK_MIN_DOCS &&
+      (documentIds === undefined || documentIds.length * 4 >= catalog.docsWithPassagesCount)
+    ) {
+      return rankedPageCatalog(db, match, DOCUMENT_NAME_WEIGHT, catalog, documentIds, options);
+    }
+  }
+  return rankedPageSql(db, match, DOCUMENT_NAME_WEIGHT, legacy, documentIds, options);
 }
 
 /**
@@ -215,35 +189,56 @@ export function bestPassagesOf(
   query: string,
   documentIds: readonly string[],
   most: number,
+  knownStamp?: string,
 ): Map<string, number[]> {
   const match = keywordQuery(query);
   const best = new Map<string, number[]>();
   if (!match || documentIds.length === 0 || most < 1) return best;
-  const legacy = hasLegacyOwn(db);
+  const legacy = hasLegacyOwnCached(db, knownStamp);
+  const fetchLimit = most >= 2 ? Math.max(most, FIGURE_CANDIDATE_POOL) : most;
   // Each Document's Passages by their range of seqs, the ranges first: the index looked up for one
   // Passage at a time took ten times as long at 10,000 Documents (#3989).
   const { scoredSql, rangesSql } = bestPassagesSql(legacy);
-  const rows = db.all<{ seq: number; documentId: string }>(
+  const rows = db.all<{ seq: number; documentId: string; position: number; text: string }>(
     `WITH ranges AS MATERIALIZED (${rangesSql}),
-     scored AS MATERIALIZED (${scoredSql})
-     SELECT seq, document_id AS documentId FROM (
-       SELECT seq, document_id,
+     scored AS MATERIALIZED (${scoredSql}),
+     ranked AS (
+       SELECT seq, document_id, position,
          row_number() OVER (PARTITION BY document_id ORDER BY score, position, seq) AS nth
        FROM scored
-     ) WHERE nth <= ?3 ORDER BY document_id, nth`,
+     )
+     SELECT r.seq, r.document_id AS documentId, r.position, p.text
+     FROM ranked r JOIN passages p ON p.seq = r.seq
+     WHERE r.nth <= ?3 ORDER BY r.document_id, r.nth`,
     [
       match,
       JSON.stringify(documentIds),
-      most,
+      fetchLimit,
       ...(legacy ? [BigInt(OWN_INDEX_CURRENT_SINCE)] : []),
     ],
   );
+  const preloadedRaw = new Map<number, RawPassageText>();
   for (const row of rows) {
     const seqs = best.get(row.documentId);
     if (seqs) seqs.push(row.seq);
     else best.set(row.documentId, [row.seq]);
+    preloadedRaw.set(row.seq, {
+      documentId: row.documentId,
+      position: row.position,
+      text: row.text,
+    });
   }
-  return best;
+  return most >= 2
+    ? selectBestWithFigures(
+        db,
+        query,
+        best,
+        most,
+        undefined,
+        () => queryTermSpecificity(db, keywordTerms(query), legacy, knownStamp),
+        preloadedRaw,
+      )
+    : best;
 }
 
 /** Of these Passages, those whose own non-overlapping text holds a word of the query. */
@@ -264,6 +259,8 @@ export interface SearchPage {
   results: number;
   matchedPassages: number;
   matchedDocuments: number;
+  /** How many matched Documents hold every distinct word of the query (text or name). */
+  allTermsCount?: number;
   /** The words of the query no Document in the search holds (`unmatchedTerms`). */
   unmatched: string[];
 }

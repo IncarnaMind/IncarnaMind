@@ -1,272 +1,514 @@
-import { basename, join } from "node:path";
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { mkdir, readFile, realpath, utimes, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { expect, type Page, test } from "@playwright/test";
+import * as Y from "yjs";
 import type { CoreBridge } from "../src/core/api";
 import { translate } from "../src/shared/i18n";
-import { allItems, openAll, openAllItemMenu } from "./all";
+import { buildPdf } from "../tests/helpers/pdf";
+import { pptxOf, sp, txBody, xfrm } from "../tests/helpers/pptx";
 import {
+  acceptPlainTextKeys,
+  addDocuments,
   createDataFolder,
   dismissChatSetup,
-  exportFromMenu,
+  expectReadyDocuments,
   launchApp,
-  leaveText,
   motionSettled,
   newMind,
+  openDocumentAt,
   pointAndClick,
   removeDataFolder,
   runFromPalette,
+  setLanguage,
   setWindowSize,
-  slideSelect,
-  useLocalChatModel,
-  useOutputLocation,
 } from "./app";
 
 /*
- * History (#113): accepting the assistant's changes saves a Checkpoint
- * first; the Mind's ⋯ menu opens History over the whole window, with that
- * version beside the Mind now in grey marks; Restore brings it back as a new
- * change, and ⌘Z takes the restore back. The scripted model (see
- * src/main/fakeChat/edit.ts) shortens by dropping "very" and "really" (非常).
- * Set INCARNAMIND_SCREENSHOTS to a folder to also save screenshots.
+ * One version list for every kind of item (#4171):
+ * - Note: tab header chip, autosave folding, inline naming, read-only old version with top bar,
+ *   word-by-word comparison, Put back + ⌘Z undo, and ⌘K keyboard reachability.
+ * - Deck edited by hand: tab header chip, read-only earlier slides, Put back + ⌘Z undo.
+ * - PDF changed on disk: dated read-only chip, kept-text footer, read-only text view, no Put back.
+ * Set INCARNAMIND_SCREENSHOTS to a folder to capture full-window EN/zh-CN light/dark stills.
  */
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
-const screenshot = async (window: Page, name: string) => {
+
+async function setTheme(window: Page, appearance: "light" | "dark") {
+  await window.evaluate(async (mode) => {
+    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    await bridge.updateSettings({ device: { appearance: mode } });
+  }, appearance);
+  await expect(window.locator("html")).toHaveAttribute("data-theme", appearance);
+  await window.evaluate(() => {
+    for (const animation of document.getAnimations()) animation.finish();
+  });
+}
+
+async function shot(window: Page, name: string) {
   if (!SCREENSHOTS) return;
+  await mkdir(SCREENSHOTS, { recursive: true });
   await motionSettled(window);
   await window.screenshot({ path: join(SCREENSHOTS, `${name}.png`) });
-};
+}
+
+const ROOT_RELS = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/></Relationships>`;
+const BLUE = `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="2A5BD7"/></a:solidFill>`;
+
+const SAMPLE_DECK = pptxOf({
+  slides: [
+    {
+      shapes:
+        sp({
+          id: 2,
+          name: "Title",
+          spPr: xfrm(457200, 300000, 8000000, 700000),
+          body: txBody(
+            '<a:p><a:r><a:rPr lang="en-GB" sz="2800" b="1"/><a:t>Q3 Board Review</a:t></a:r></a:p>',
+          ),
+        }) +
+        sp({
+          id: 3,
+          name: "Summary",
+          txBox: true,
+          spPr: xfrm(457200, 1300000, 5200000, 900000),
+          body: txBody(
+            '<a:p><a:r><a:rPr lang="en-GB" sz="2000"/><a:t>Q3 revenue reached 410 million with 24% margin.</a:t></a:r></a:p>',
+          ),
+        }) +
+        sp({ id: 4, name: "Box", spPr: xfrm(6400000, 1300000, 1800000, 1200000) + BLUE }),
+    },
+  ],
+  parts: [{ name: "_rels/.rels", data: ROOT_RELS }],
+});
 
 let dataDir: string;
+let home: string;
+let sources: string;
+
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
+  home = await realpath(await createDataFolder());
+  sources = await realpath(await createDataFolder());
 });
+
 test.afterEach(async () => {
-  await removeDataFolder(dataDir);
-});
-
-const setLanguage = (window: Page, language: "en" | "zh-CN") =>
-  window.evaluate(
-    (value) =>
-      (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
-        user: { language: value },
-      }),
-    language,
-  );
-
-/** Writes a line in a new Mind and shortens it from the selection menu, which applies at once. */
-async function shorten(window: Page, line: string, shortened: string): Promise<Locator> {
-  await newMind(window);
-  const editor = window.getByTestId("mind-editor");
-  await editor.click();
-  await window.keyboard.type(line);
-  const note = editor.locator(":scope > p").first();
-  await expect(note).toHaveText(line);
-  await slideSelect(window, note, line);
-  await pointAndClick(window, window.getByTestId("selection-action-shorten"));
-  await expect(note).toHaveText(shortened);
-  return note;
-}
-
-/** Opens the tab's menu by the keyboard and arrows down from Duplicate, past the checks and Export, to History. */
-async function openHistoryFromTabMenu(window: Page, tab: Locator): Promise<void> {
-  const menu = tab.getByTestId("tab-actions");
-  await tab.focus();
-  await window.keyboard.press("Shift+F10");
-  await expect(menu.getByTestId("mind.duplicate")).toBeFocused();
-  const ids = await menu
-    .getByRole("menuitem")
-    .evaluateAll((items) => items.map((item) => item.getAttribute("data-testid")));
-  const steps = ids.indexOf("mind.history") - ids.indexOf("mind.duplicate");
-  for (let step = 0; step < steps; step++) await window.keyboard.press("ArrowDown");
-  await expect(menu.getByTestId("mind.history")).toBeFocused();
-}
-
-test("an AI edit saves a version first; History compares it with now, Restore brings it back, ⌘Z takes it back", async () => {
-  const { window } = await launchApp(dataDir, { fakeChat: true });
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
-  const note = await shorten(
-    window,
-    "The tides here are very strong and really regular.",
-    "The tides here are strong and regular.",
-  );
-
-  // The Note's ⋯ menu in All: History.
-  await openAll(window);
-  const item = (await openAllItemMenu(window, allItems(window).first())).getByTestId(
-    "mind.history",
-  );
-  await expect(item).toHaveText("History");
-  await pointAndClick(window, item);
-
-  const history = window.getByTestId("history");
-  await expect(history).toBeVisible();
-  const picker = history.getByTestId("history-picker-left");
-  await expect(picker).toContainText("before AI edits");
-  await expect(picker).toBeFocused();
-  await expect(history.getByTestId("history-picker-right")).toHaveText("Now");
-  const changed = history.locator('[data-testid="history-row"][data-changed]');
-  await expect(changed).toHaveCount(1);
-  const left = changed.locator('[data-side="left"]');
-  const right = changed.locator('[data-side="right"]');
-  await expect(left.locator("del")).toHaveText(["Removed: very ", "Removed: really "]);
-  await expect(left.locator("del").first()).toHaveCSS("text-decoration-line", "line-through");
-  await expect(right).toHaveText("The tides here are strong and regular.");
-  // Side by side in a wide window: the earlier version on the left.
-  const [leftBox, rightBox] = [await left.boundingBox(), await right.boundingBox()];
-  expect((leftBox?.x ?? 0) + (leftBox?.width ?? 0)).toBeLessThanOrEqual((rightBox?.x ?? 0) + 1);
-  expect(Math.abs((leftBox?.y ?? 0) - (rightBox?.y ?? 0))).toBeLessThan(2);
-  await screenshot(window, "history-compare-en-wide");
-
-  // The picker lists the versions by day; Esc closes it, and History stays.
-  await window.keyboard.press("Enter");
-  const versions = history.getByTestId("history-versions-left");
-  await expect(versions).toBeVisible();
-  const options = versions.getByTestId("history-version");
-  await expect(options).toHaveCount(1);
-  await expect(options.first()).toHaveAttribute("aria-checked", "true");
-  await expect(options.first()).toContainText("before AI edits");
-  await screenshot(window, "history-picker-en-wide");
-  await window.keyboard.press("Escape");
-  await expect(versions).toBeHidden();
-  await expect(history).toBeVisible();
-
-  // Restore: History closes, the Mind reads as it did, and the undo line says so.
-  await pointAndClick(window, history.getByTestId("history-restore"));
-  await expect(history).toBeHidden();
-  await expect(window.getByTestId("undo-message")).toContainText("Restored the version from");
-  await pointAndClick(window, window.getByTestId("mind-tab").first());
-  await expect(note).toHaveText("The tides here are very strong and really regular.");
-  await leaveText(window);
-  // ⌘Z, outside the note, takes the restore back; ⇧⌘Z does it again.
-  await window.keyboard.press("ControlOrMeta+z");
-  await expect(note).toHaveText("The tides here are strong and regular.");
-  await window.keyboard.press("ControlOrMeta+Shift+z");
-  await expect(note).toHaveText("The tides here are very strong and really regular.");
-
-  // Each restore kept the Mind as it was in History first.
-  await openAll(window);
-  await pointAndClick(
-    window,
-    (await openAllItemMenu(window, allItems(window).first())).getByTestId("mind.history"),
-  );
-  await expect(history).toBeVisible();
-  await pointAndClick(window, picker);
-  await expect(options.filter({ hasText: "before restoring a version" })).toHaveCount(3);
-  await expect(options.filter({ hasText: "before AI edits" })).toHaveCount(1);
-  await window.keyboard.press("Escape");
-  await pointAndClick(window, history.getByTestId("history-close"));
-  await expect(history).toBeHidden();
-});
-
-test("in Chinese, at a narrow window: an empty History, then by the keyboard from the tab's menu, stacked", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
-  await setLanguage(window, "zh-CN");
-  await setWindowSize(app, window, 900, 660);
-  const history = window.getByTestId("history");
-
-  // A new Mind has no versions yet.
-  await newMind(window);
-  const tab = window.getByRole("tab", { selected: true }).first();
-  const tabMenu = tab.getByTestId("tab-actions");
-  await openHistoryFromTabMenu(window, tab);
-  await expect(tabMenu.getByTestId("mind.history")).toHaveText("历史版本");
-  await window.keyboard.press("Enter");
-  await expect(history).toBeVisible();
-  await expect(history.getByTestId("history-empty")).toContainText("还没有历史版本");
-  await expect(history.getByTestId("history-restore")).toBeDisabled();
-  await window.keyboard.press("Escape");
-  await expect(history).toBeHidden();
-
-  await shorten(window, "潮水每天非常规律地涨落两次。", "潮水每天规律地涨落两次。");
-  await openHistoryFromTabMenu(window, window.getByRole("tab", { selected: true }).first());
-  await window.keyboard.press("Enter");
-  await expect(history).toBeVisible();
-  await expect(history.getByTestId("history-picker-left")).toContainText("AI 修改前");
-  await expect(history.getByTestId("history-picker-right")).toHaveText("当前版本");
-  await expect(history.getByTestId("history-restore")).toHaveText("恢复此版本");
-  const changed = history.locator('[data-testid="history-row"][data-changed]');
-  await expect(changed.locator("del")).toHaveText("已删除：非常");
-  // Stacked: the earlier version above the later, both inside the window.
-  const left = changed.locator('[data-side="left"]');
-  const right = changed.locator('[data-side="right"]');
-  const [leftBox, rightBox] = [await left.boundingBox(), await right.boundingBox()];
-  expect((leftBox?.y ?? 0) + (leftBox?.height ?? 0)).toBeLessThanOrEqual((rightBox?.y ?? 0) + 1);
-  expect((rightBox?.x ?? 0) + (rightBox?.width ?? 0)).toBeLessThanOrEqual(900);
-  // The bar fits: Restore and ✕ inside the window.
-  const close = await history.getByTestId("history-close").boundingBox();
-  expect((close?.x ?? 0) + (close?.width ?? 0)).toBeLessThanOrEqual(900);
-  await screenshot(window, "history-compare-zh-narrow");
-  await history.getByTestId("history-picker-left").focus();
-  await window.keyboard.press("Enter");
-  await expect(history.getByTestId("history-versions-left")).toBeVisible();
-  await screenshot(window, "history-picker-zh-narrow");
-  await window.keyboard.press("Escape");
-  await window.keyboard.press("Escape");
-  await expect(history).toBeHidden();
+  for (const dir of [dataDir, home, sources]) await removeDataFolder(dir);
 });
 
 for (const language of ["en", "zh-CN"] as const) {
-  test(`a version is named where it shows, Undo takes the name back, and sending the Note as Word keeps a version with the file's name (${language})`, async () => {
+  test(`Note, deck, and PDF share one version list (${language})`, async () => {
+    test.setTimeout(120_000);
     const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
       translate(language, key, params);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
-    await setWindowSize(app, window, language === "en" ? 1600 : 900, 900);
-    await dismissChatSetup(window);
-    await useLocalChatModel(window);
-    await useOutputLocation(window, await createDataFolder());
-    await shorten(
-      window,
-      "The tides here are very strong and really regular.",
-      "The tides here are strong and regular.",
-    );
-    await setLanguage(window, language);
-    await exportFromMenu(window, "docx");
-    const done = window.getByTestId("export-result").getByTestId("export-done");
-    await expect(done).toContainText(".docx", { timeout: 30_000 });
-    const file = basename((await done.getAttribute("title")) ?? "");
+    const { app, window } = await launchApp(dataDir, { home });
+    try {
+      await setWindowSize(app, window, 1440, 900);
+      await dismissChatSetup(window);
+      await setLanguage(window, language);
+      await setTheme(window, "light");
 
-    await runFromPalette(window, t("history.command"));
-    const history = window.getByTestId("history");
-    const picker = history.getByTestId("history-picker-left");
-    await pointAndClick(window, picker);
-    const options = history.getByTestId("history-versions-left").getByTestId("history-version");
-    const sent = options.filter({ hasText: t("history.reason.export.docx", { file }) });
-    await expect(sent).toHaveCount(1);
-    await pointAndClick(window, sent);
-    await expect(picker).toContainText(t("history.reason.export.docx", { file }));
+      // 1. Note: create versions (two consecutive autosaves + an export checkpoint + latest edit).
+      await newMind(window);
+      const editor = window.getByTestId("mind-editor").first();
+      await expect(editor).toBeVisible();
+      await editor.click();
+      await window.keyboard.type("Q3 Credit Memo");
+      await window.keyboard.press("Enter");
+      await window.keyboard.type("Revenue stood at 410 million in Q3.");
 
-    // Named where it shows: a click on "Name this version" makes it a field; Enter keeps it.
-    const name = history.getByTestId("history-name");
-    await expect(name).toHaveText(t("history.name.add"));
-    await pointAndClick(window, name);
-    const field = history.getByTestId("history-name-field");
-    await expect(field).toBeFocused();
-    await window.keyboard.type(language === "en" ? "Filed draft" : "已提交的草稿");
-    await window.keyboard.press("Enter");
-    const named = language === "en" ? "Filed draft" : "已提交的草稿";
-    await expect(name).toHaveText(named);
-    // Enter keeps the focus on the name it saved, never on the page behind.
-    await expect(name).toBeFocused();
-    await expect(picker).toContainText(named);
-    await screenshot(window, `history-named-${language}`);
-    await expect(history.getByTestId("undo-line-here").getByTestId("undo-message")).toHaveText(
-      t("history.named", { name: named }),
-    );
+      const mindId = await window.evaluate(async () => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        const minds = await bridge.listMinds();
+        const id = minds[0]?.id ?? "";
+        await bridge.saveCheckpoint(id, "idle");
+        return id;
+      });
+      expect(mindId).not.toBe("");
 
-    // ⌘Z takes the name back; F2 on the picker names it again.
-    await picker.focus();
-    await window.keyboard.press("ControlOrMeta+z");
-    await expect(name).toHaveText(t("history.name.add"));
-    await picker.focus();
-    await window.keyboard.press("F2");
-    await expect(field).toBeFocused();
-    await window.keyboard.press("Escape");
-    await expect(name).toHaveText(t("history.name.add"));
-    // Esc goes back to where naming began: the picker.
-    await expect(picker).toBeFocused();
-    await expect(history).toBeVisible();
+      await editor.click();
+      await window.keyboard.press("Enter");
+      await window.keyboard.type("Operating margin improved to 24 percent.");
+      await window.evaluate(async (id) => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        await bridge.saveCheckpoint(id, "idle");
+      }, mindId);
+
+      await editor.click();
+      await window.keyboard.press("Enter");
+      await window.keyboard.type("Exported draft for the credit committee.");
+      await window.evaluate(async (id) => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        await bridge.saveCheckpoint(id, "export");
+      }, mindId);
+
+      await editor.click();
+      await window.keyboard.press("Enter");
+      await window.keyboard.type("Updated revenue figure to 440 million after audit.");
+      await window.evaluate(async (id) => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        await bridge.saveCheckpoint(id, "idle");
+      }, mindId);
+
+      // Open the Note's version list via ⌘K (keyboard reachability) and verify autosave folding.
+      await runFromPalette(window, t("versions.command"));
+      const popover = window.getByTestId("version-list-popover");
+      await expect(popover).toBeVisible();
+      await expect(popover.getByTestId("version-fold-toggle")).toBeVisible();
+      await shot(window, `note-list-${language}-light`);
+      if (SCREENSHOTS) {
+        await setTheme(window, "dark");
+        await shot(window, `note-list-${language}-dark`);
+        await setTheme(window, "light");
+      }
+
+      // Expand folded autosaves, then open the export version read-only.
+      await pointAndClick(window, popover.getByTestId("version-fold-toggle"));
+      await expect(popover.getByTestId("version-folded-list")).toBeVisible();
+      const exportRow = popover
+        .getByTestId("version-row")
+        .filter({ hasText: t("versions.actor.export.word") })
+        .first();
+      await pointAndClick(window, exportRow.locator("button.version-row"));
+      await expect(popover).toBeHidden();
+
+      // Top line shows the older version read-only; toggle inline word-by-word comparison.
+      const topBar = window.getByTestId("version-top-bar");
+      await expect(topBar).toBeVisible();
+      await expect(window.getByTestId("version-note-readonly")).toBeVisible();
+      await shot(window, `old-version-${language}-light`);
+      if (SCREENSHOTS) {
+        await setTheme(window, "dark");
+        await shot(window, `old-version-${language}-dark`);
+        await setTheme(window, "light");
+      }
+
+      await pointAndClick(window, topBar.getByTestId("version-bar-compare"));
+      await expect(window.getByTestId("version-compare-body")).toBeVisible();
+      await expect(window.getByTestId("version-compare-body")).toContainText("440 million");
+
+      // Put back the older version, verify content returned, and undo with ⌘Z.
+      await pointAndClick(window, topBar.getByTestId("version-bar-put-back"));
+      await expect(topBar).toBeHidden();
+      await expect(editor).not.toContainText("440 million");
+      await expect(window.getByTestId("undo-message")).toBeVisible();
+      await pointAndClick(window, window.getByTestId("undo-action"));
+      await expect(editor).toContainText("440 million");
+
+      // 2. Deck edited by hand: open version chip, inspect list, put back Version 1, undo.
+      const deckPath = join(sources, "Board deck.pptx");
+      await writeFile(deckPath, SAMPLE_DECK);
+      await addDocuments(window, [deckPath]);
+      const deckId = await window.evaluate(async () => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        return (await bridge.listDocuments()).find((d) => d.kind === "pptx")?.id ?? "";
+      });
+      expect(deckId).not.toBe("");
+      await openDocumentAt(window, { documentId: deckId });
+      const viewer = window.getByTestId("viewer").last();
+      await expect(viewer.getByTestId("viewer-slides")).toHaveAttribute("data-drawn", "yes");
+      await viewer
+        .getByTestId("viewer-slide-editor")
+        .first()
+        .locator('[data-shape-id="4"]')
+        .first()
+        .click();
+      await window.keyboard.press("Shift+ArrowRight");
+      await expect
+        .poll(async () => Buffer.compare(await readFile(deckPath), SAMPLE_DECK))
+        .not.toBe(0);
+
+      await pointAndClick(window, viewer.getByTestId("version-chip"));
+      await expect(popover).toBeVisible();
+      await expect(popover).toContainText(t("versions.actor.original"));
+      await shot(window, `deck-list-${language}-light`);
+      if (SCREENSHOTS) {
+        await setTheme(window, "dark");
+        await shot(window, `deck-list-${language}-dark`);
+        await setTheme(window, "light");
+      }
+      await pointAndClick(
+        window,
+        popover.getByTestId("version-row").last().locator("button.version-row"),
+      );
+      await expect(viewer.getByTestId("version-top-bar")).toBeVisible();
+      await pointAndClick(window, viewer.getByTestId("version-bar-put-back"));
+      await expect.poll(async () => Buffer.compare(await readFile(deckPath), SAMPLE_DECK)).toBe(0);
+
+      // 3. PDF changed on disk: dated chip, read-only list footer, text-only open, no Put back.
+      const pdfPath = join(sources, "Lease.pdf");
+      await writeFile(pdfPath, buildPdf([{ lines: ["Rent is 4100 per month in 2025."] }]));
+      await window.evaluate(async (path) => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        await bridge.addDocuments([path]);
+      }, pdfPath);
+      await expectReadyDocuments(window, 2);
+      const pdfDoc = await window.evaluate(async () => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        return (await bridge.listDocuments()).find((d) => d.kind === "pdf") ?? null;
+      });
+      if (!pdfDoc) throw new Error("PDF Document not found.");
+
+      // Keep the first PDF version's text by citing it in a Note, then update the PDF on disk.
+      const citeDoc = new Y.Doc();
+      const para = new Y.XmlElement("paragraph");
+      para.setAttribute("id", crypto.randomUUID());
+      const cite = new Y.XmlElement("citation");
+      cite.setAttribute("documentId", pdfDoc.id);
+      cite.setAttribute("documentName", pdfDoc.name);
+      cite.setAttribute("contentHash", pdfDoc.contentHash);
+      cite.setAttribute("pageFrom", "1");
+      cite.setAttribute("pageTo", "1");
+      cite.setAttribute("quote", "Rent is 4100 per month in 2025.");
+      const textNode = new Y.XmlText();
+      textNode.insert(0, "Lease clause: ");
+      para.insert(0, [textNode, cite]);
+      citeDoc.getXmlFragment("blocks").insert(0, [para]);
+      const citeUpdate = Array.from(Y.encodeStateAsUpdate(citeDoc));
+      await window.evaluate(async (update) => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        const note = await bridge.createMind({ title: "Lease notes" });
+        await bridge.applyMindUpdate(note.id, new Uint8Array(update));
+        await bridge.closeMind(note.id);
+      }, citeUpdate);
+      await writeFile(pdfPath, buildPdf([{ lines: ["Rent is 4500 per month in 2026."] }]));
+      const future = new Date(Date.now() + 5000);
+      await utimes(pdfPath, future, future);
+      await expect
+        .poll(
+          async () =>
+            window.evaluate(async (id) => {
+              const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+              return (await bridge.listVersions({ kind: "document", id })).versions.length;
+            }, pdfDoc.id),
+          { timeout: 15_000 },
+        )
+        .toBe(2);
+
+      await openDocumentAt(window, { documentId: pdfDoc.id });
+      const pdfViewer = window.getByTestId("viewer").last();
+      await pointAndClick(window, pdfViewer.getByTestId("version-chip"));
+      await expect(popover).toBeVisible();
+      await expect(popover.getByTestId("version-readonly-footer")).toHaveText(
+        t("versions.readOnly.footer"),
+      );
+      await shot(window, `pdf-list-${language}-light`);
+      if (SCREENSHOTS) {
+        await setTheme(window, "dark");
+        await shot(window, `pdf-list-${language}-dark`);
+        await setTheme(window, "light");
+      }
+
+      await pointAndClick(
+        window,
+        popover.getByTestId("version-row").last().locator("button.version-row"),
+      );
+      await expect(pdfViewer.getByTestId("version-top-bar")).toBeVisible();
+      await expect(pdfViewer.getByTestId("version-bar-put-back")).toHaveCount(0);
+      await expect(pdfViewer.getByTestId("version-text-readonly")).toContainText("4100");
+      await pointAndClick(window, pdfViewer.getByTestId("version-bar-back"));
+      await expect(pdfViewer.getByTestId("version-top-bar")).toBeHidden();
+    } finally {
+      await app.close();
+    }
   });
 }
+
+test("handed PDF old version renders its own bytes and Put back restores them as current", async () => {
+  test.setTimeout(120_000);
+  const { app, window } = await launchApp(dataDir, { home });
+  let mcp: Client | null = null;
+  try {
+    await setWindowSize(app, window, 1280, 860);
+    await dismissChatSetup(window);
+    await acceptPlainTextKeys(window);
+    const pdfPath = join(sources, "Harbour forecast.pdf");
+    await writeFile(pdfPath, buildPdf([{ lines: ["Version one harbour forecast alpha."] }]));
+    const { folderId, launch } = await window.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const folder = await bridge.createLibraryGroup({ name: "Forecasts", description: "" });
+      await bridge.setAgentsEnabled(true);
+      const codex = await bridge.connectAgent({
+        name: "Codex",
+        client: "codex",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      if (!codex.launch) throw new Error("Expected agent launch configuration.");
+      return { folderId: folder.id, launch: codex.launch };
+    });
+    mcp = new Client({ name: "handed-pdf-test", version: "1.0.0" });
+    await mcp.connect(new StdioClientTransport({ ...launch, stderr: "pipe" }));
+    const handOver = async () => {
+      await mcp?.callTool({
+        name: "hand_over_file",
+        arguments: { path: pdfPath, folderId },
+      });
+    };
+    await handOver();
+    await writeFile(pdfPath, buildPdf([{ lines: ["Version two updated forecast beta."] }]));
+    await handOver();
+    const documentId = await window.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const docs = await bridge.listDocuments();
+      const doc = docs.find((each) => each.name.includes("Harbour forecast"));
+      if (!doc) throw new Error("Expected handed PDF document.");
+      return doc.id;
+    });
+    await expect
+      .poll(
+        () =>
+          window.evaluate(async (id) => {
+            const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            return (await bridge.listVersions({ kind: "document", id })).versions.length;
+          }, documentId),
+        { timeout: 15_000 },
+      )
+      .toBe(2);
+
+    await openDocumentAt(window, { documentId });
+    const pdfViewer = window.getByTestId("viewer").last();
+    await expect(pdfViewer.locator(".textLayer")).toContainText(
+      "Version two updated forecast beta.",
+      { timeout: 15_000 },
+    );
+
+    await pointAndClick(window, pdfViewer.getByTestId("version-chip"));
+    const popover = window.getByTestId("version-list-popover");
+    await expect(popover).toBeVisible();
+    await pointAndClick(
+      window,
+      popover.getByTestId("version-row").last().locator("button.version-row"),
+    );
+    await expect(pdfViewer.getByTestId("version-top-bar")).toBeVisible();
+    await expect(
+      pdfViewer.getByTestId("version-readonly-view").locator(".textLayer"),
+    ).toContainText("Version one harbour forecast alpha.", { timeout: 15_000 });
+    await expect(
+      pdfViewer.getByTestId("version-readonly-view").locator(".textLayer"),
+    ).not.toContainText("Version two updated forecast beta.");
+
+    await pointAndClick(window, pdfViewer.getByTestId("version-bar-put-back"));
+    await expect(pdfViewer.getByTestId("version-top-bar")).toBeHidden();
+    await expect(pdfViewer.locator(".textLayer")).toContainText(
+      "Version one harbour forecast alpha.",
+      { timeout: 15_000 },
+    );
+  } finally {
+    await mcp?.close();
+    await app.close();
+  }
+});
+
+test("old Note version blocks ⋯ menu and ⌘K live actions and leaves current Note byte-for-byte unchanged", async () => {
+  test.setTimeout(120_000);
+  const { app, window } = await launchApp(dataDir, { home });
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    await dismissChatSetup(window);
+    await acceptPlainTextKeys(window);
+
+    await newMind(window);
+    const editor = window.getByTestId("mind-editor").first();
+    await expect(editor).toBeVisible();
+    await editor.click();
+    await window.keyboard.type("Quarterly Note");
+    await window.keyboard.press("Enter");
+    await window.keyboard.type("Earlier draft alpha.");
+
+    const mindId = await window.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const minds = await bridge.listMinds();
+      const id = minds[0]?.id ?? "";
+      await bridge.saveCheckpoint(id, "export");
+      return id;
+    });
+    expect(mindId).not.toBe("");
+
+    await editor.click();
+    await window.keyboard.press("Enter");
+    await window.keyboard.type("Current draft beta.");
+    await expect(editor).toContainText("Current draft beta.");
+    const bytesBefore = await window.evaluate(async (id) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      await bridge.saveCheckpoint(id, "export");
+      return Array.from((await bridge.openMind(id)).state);
+    }, mindId);
+
+    // Open the older version read-only.
+    await pointAndClick(window, window.getByTestId("version-chip").first());
+    const popover = window.getByTestId("version-list-popover");
+    await expect(popover).toBeVisible();
+    await pointAndClick(
+      window,
+      popover.getByTestId("version-row").last().locator("button.version-row"),
+    );
+    await expect(window.getByTestId("version-top-bar")).toBeVisible();
+    await expect(window.getByTestId("version-note-readonly")).toContainText("Earlier draft alpha.");
+
+    // Tab strip Export button is hidden while viewing an old version.
+    await expect(window.getByTestId("export-menu")).toHaveCount(0);
+
+    // ⋯ menu offers only version-scoped actions (Versions, Put back, Back to current),
+    // never Check, Tie out, Style, Print, Export, Duplicate, or Delete.
+    await pointAndClick(window, window.getByTestId("page-menu"));
+    const menu = window.getByTestId("page-actions");
+    await expect(menu).toBeVisible();
+    await expect(menu.getByTestId("page-versions")).toBeVisible();
+    await expect(menu.getByTestId("page-version-put-back")).toBeVisible();
+    await expect(menu.getByTestId("page-version-back")).toBeVisible();
+    for (const forbidden of [
+      "mind.check",
+      "mind.tieOut",
+      "mind.exportMenu",
+      "mind.print",
+      "mind.duplicate",
+      "mind.delete",
+      "page-style",
+    ]) {
+      await expect(menu.getByTestId(forbidden)).toHaveCount(0);
+    }
+    await window.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+
+    // ⌘K must not offer live-Note Check, Tie out, Insert TOC, Insert table, Style, New tab, Print, or Export.
+    const blockedCommands: ReadonlyArray<{ query: string; id: string }> = [
+      { query: "Check", id: "mind.check" },
+      { query: "Tie out", id: "mind.tieOut" },
+      { query: "Insert table of contents", id: "mind.tableOfContents" },
+      { query: "Insert table", id: "table.insert" },
+      { query: "Style", id: "mind.style" },
+      { query: "New tab in this note", id: "noteTab.new" },
+      { query: "Print", id: "mind.print" },
+      { query: "Export", id: "mind.exportMenu" },
+    ];
+    for (const { query, id } of blockedCommands) {
+      await window.keyboard.press("ControlOrMeta+k");
+      const search = window.getByTestId("palette-search");
+      await expect(search).toBeFocused();
+      await search.fill(query);
+      await expect(
+        window.locator(`[data-testid="palette-item"][data-key="command:${id}"]`),
+      ).toHaveCount(0);
+      await window.keyboard.press("Escape");
+      await expect(search).toBeHidden();
+    }
+
+    // Return via Back to current in the ⋯ menu and verify the live Note is byte-for-byte unchanged.
+    await pointAndClick(window, window.getByTestId("page-menu"));
+    await expect(menu).toBeVisible();
+    await pointAndClick(window, menu.getByTestId("page-version-back"));
+    await expect(window.getByTestId("version-top-bar")).toBeHidden();
+    await expect(editor).toContainText("Current draft beta.");
+
+    const bytesAfter = await window.evaluate(async (id) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      return Array.from((await bridge.openMind(id)).state);
+    }, mindId);
+    expect(bytesAfter).toEqual(bytesBefore);
+  } finally {
+    await app.close();
+  }
+});

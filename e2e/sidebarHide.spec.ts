@@ -89,7 +89,7 @@ function edges(window: Page): Promise<Frame & { moving: boolean }> {
       sidebar: edgesOf("sidebar"),
       card: edgesOf("card"),
       band: maybeEdgesOf("tab-strip"),
-      split: maybeEdgesOf("split-group"),
+      split: maybeEdgesOf("export-mind"),
       moving: (hooks?.motionRunning() ?? 0) > 0,
     };
   });

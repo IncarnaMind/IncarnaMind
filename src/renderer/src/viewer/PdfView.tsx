@@ -39,7 +39,7 @@ import { withKeys } from "../editor/withShortcut";
 import { translateNow, useT } from "../i18n";
 import { useAppStore, type ViewerTarget } from "../store";
 import { AnnotationNoteLayer } from "./AnnotationNoteLayer";
-import { noteMarkElement } from "./annotationMarks";
+import { placePdfNoteMarks } from "./annotationMarks";
 import { citedPlaceGone, quotesOf } from "./citedPlace";
 import { FileCheckMarks } from "./FileCheckMarks";
 import { LockedPdf } from "./LockedPdf";
@@ -54,7 +54,14 @@ import {
   type PdfFindMatch,
   type PdfFindRun,
 } from "./pdfFind";
-import { isMissingDocumentError, isPasswordError, loadPdfJs, openPdf, type PdfJs } from "./pdfjs";
+import {
+  isMissingDocumentError,
+  isPasswordError,
+  loadPdfJs,
+  openPdf,
+  openPdfBytes,
+  type PdfJs,
+} from "./pdfjs";
 import { PlaceMemoryContext } from "./place";
 import { CitationMark, type QuoteMark, quoteMarkOf, quoteTone } from "./quoteMark";
 import {
@@ -67,6 +74,7 @@ import {
 import { type ScannedPage, scannedTextLayer, useScannedPages } from "./scannedText";
 import { pdfSelection, useSelectionReader } from "./selectedText";
 import { UnreadPagesLine } from "./UnreadPagesLine";
+import { VersionBytesContext } from "./useDocumentFile";
 import { HeaderDivider, ViewerHeader } from "./ViewerHeader";
 import { FileGone, OpeningDocument, ViewerMessage } from "./ViewerMessage";
 import { createWheelZoom, MAX_ZOOM, MIN_ZOOM, stepZoom } from "./zoom";
@@ -195,6 +203,8 @@ export function PdfView({
   banner?: ReactNode;
 }) {
   const t = useT();
+  const versionBytes = useContext(VersionBytesContext);
+  const sourceKey = versionBytes ? versionBytes.key : document.contentHash;
   const [loaded, setLoaded] = useState<Loaded>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
   const reopen = () => {
@@ -214,9 +224,12 @@ export function PdfView({
   useEffect(() => {
     let cancelled = false;
     let task: PDFDocumentLoadingTask | undefined;
+    setLoaded({ kind: "loading" });
     const start = (pdfjs: PdfJs, password?: string): PDFDocumentLoadingTask => {
       waitingFor.current = "the file and pdf.js's worker";
-      const started = openPdf(pdfjs, document.id, source, password);
+      const started = versionBytes
+        ? openPdfBytes(pdfjs, versionBytes.bytes, password)
+        : openPdf(pdfjs, document.id, source, password);
       started.onProgress = ({ loaded }: { loaded: number }) => {
         waitingFor.current = `the file and pdf.js's worker, ${loaded} bytes read`;
       };
@@ -267,7 +280,7 @@ export function PdfView({
       cancelled = true;
       void task?.destroy();
     };
-  }, [document.id, source, attempt]);
+  }, [document.id, source, attempt, sourceKey]);
 
   switch (loaded.kind) {
     case "loading":
@@ -362,8 +375,9 @@ function lostLigaturesOf(pdf: PDFDocumentProxy): Promise<boolean> {
 
 function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesProps) {
   const pageCount = pdf.numPages;
+  const viewingHistory = useContext(VersionBytesContext) !== null;
   // A scanned page's text was read from its picture (#397): it is laid over the picture.
-  const scanned = useScannedPages(document);
+  const scanned = useScannedPages(viewingHistory ? null : document);
   const places = useContext(PlaceMemoryContext);
   // Where the view was, if its file was read again: it comes back at the same zoom and page.
   const [recalled] = useState(() => places.recall());
@@ -1226,17 +1240,21 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
               );
             })}
           </div>
-          <AnnotationNoteLayer
-            container={scroller}
-            documentId={document.id}
-            annotations={stored ?? []}
-          />
-          <FileCheckMarks
-            documentId={document.id}
-            root={pagesBox}
-            layer={pagesBox}
-            drawn={textLayers}
-          />
+          {!viewingHistory && (
+            <>
+              <AnnotationNoteLayer
+                container={scroller}
+                documentId={document.id}
+                annotations={stored ?? []}
+              />
+              <FileCheckMarks
+                documentId={document.id}
+                root={pagesBox}
+                layer={pagesBox}
+                drawn={textLayers}
+              />
+            </>
+          )}
         </div>
       </div>
     </QuoteStepContext.Provider>
@@ -1589,6 +1607,7 @@ const PdfPage = memo(function PdfPage(props: PdfPageProps) {
     setElement,
   } = props;
   const t = useT();
+  const viewingHistory = useContext(VersionBytesContext) !== null;
   const section = useRef<HTMLElement | null>(null);
   const canvasHost = useRef<HTMLDivElement>(null);
   const textHost = useRef<HTMLDivElement>(null);
@@ -1820,27 +1839,19 @@ const PdfPage = memo(function PdfPage(props: PdfPageProps) {
     const pageElement = section.current;
     const host = noteHost.current;
     if (pageElement && host) {
-      host.replaceChildren();
-      const box = pageElement.getBoundingClientRect();
-      for (const annotation of pageHighlights.values()) {
-        // One mark, on the page its words start on: a quote across a page break has parts on both.
-        if ((annotation.pageFrom ?? page) !== page) continue;
-        const anchor = noteAnchors.get(annotation.id);
-        if (!anchor) continue;
-        const rect = anchor.getClientRects()[0] ?? anchor.getBoundingClientRect();
-        const button = noteMarkElement(
-          annotation,
-          anchor.ownerDocument,
+      placePdfNoteMarks(
+        host,
+        pageElement,
+        page,
+        pageWidth,
+        pageHighlights,
+        noteAnchors,
+        (annotation) =>
           translateNow(
             annotation.note === null ? "annotations.addNote" : "annotations.menu.editNote",
           ),
-        );
-        button.classList.add("annotation-note-mark--in-page");
-        // In the page's right margin, level with the words: never over the words after them.
-        button.style.top = `${rect.top - box.top - 2}px`;
-        button.style.left = `${Math.max(0, pageWidth - 20)}px`;
-        host.append(button);
-      }
+        viewingHistory,
+      );
     }
     firstHighlight.current = first;
     if (first) onHighlightShown(page, first);
@@ -1869,6 +1880,7 @@ const PdfPage = memo(function PdfPage(props: PdfPageProps) {
     onFindMatchShown,
     onTextLayer,
     step,
+    viewingHistory,
   ]);
 
   // Places the Citation's mark beside the quote's first line, once the quote is marked.

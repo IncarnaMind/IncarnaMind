@@ -115,6 +115,7 @@ import {
 import { createOwnChanges } from "./agents/ownChanges";
 import { createOwnAiChecks } from "./agents/ownRun";
 import { isEmptyNoteForFirstWrite } from "./agents/proposals";
+import { createAgentScopeCache } from "./agents/scopeCache";
 import { createAgentSetup } from "./agents/setup";
 import { createSkillFiles, NO_SKILL_FILES } from "./agents/skillFiles";
 import { createAgentSorting } from "./agents/sorting";
@@ -276,7 +277,7 @@ import { createConsent, type DataFlowRegistry } from "./consent";
 import { createConversations, type QuestionInput, type Turn } from "./conversations";
 import { createMeter } from "./cost/meter";
 import { inCurrency } from "./cost/price";
-import { createKeptDecks, type KeptDeck } from "./decks/kept";
+import { createKeptDecks } from "./decks/kept";
 import {
   copyBeside,
   createNodeDeckFiles,
@@ -285,7 +286,6 @@ import {
   isKeptDeck,
   keptVersion,
   ownFile,
-  restoreKept,
 } from "./decks/places";
 import { createDeckProposals } from "./decks/proposals";
 import { protectionOf } from "./decks/protection";
@@ -567,6 +567,7 @@ import { createUnsavedChanges, unsavedReason } from "./unsavedChanges";
 import { createUsageData } from "./usageData";
 import { aiProgramOf } from "./usageEvents";
 import { addedCounts, trackUsage } from "./usageTracking";
+import { wireCoreVersions, withNoteCheckpoints } from "./versions/wire";
 import { createWindowCommands } from "./windowCommands";
 import { createWindowPresence, type HostWindow } from "./windowPresence";
 import { createWordImports, wordErrorFields } from "./wordImports";
@@ -1508,7 +1509,10 @@ export function createCore(adapters: CoreAdapters): Core {
     retention,
     rebuildFigureRetention,
     requireMind: (mindId) => writableMind(mindId).id,
-    changed: (mindId) => events.emit("checkpoints.changed", { mindId }),
+    changed: (mindId) => {
+      events.emit("checkpoints.changed", { mindId });
+      events.emit("versions.changed", { target: { kind: "mind", id: mindId } });
+    },
     stopAnswer: (mindId, answerId) => answers.stop({ mindId, answerId }),
     settleAnswers: (mindId) => answers.settleOrphans(mindId),
     reportError: (error) => console.error(error),
@@ -7308,6 +7312,27 @@ export function createCore(adapters: CoreAdapters): Core {
     writing.then(done, done);
     return writing;
   };
+  const versions = wireCoreVersions({
+    db,
+    dataDir,
+    now,
+    writableMind,
+    minds,
+    documents,
+    content,
+    checkpoints,
+    canvases,
+    handedFiles,
+    keptDecks,
+    deckPlaces,
+    deckSittings,
+    handOver,
+    readDeck,
+    writingDeck,
+    checkStates: (items) => checkItems.checkStates(items),
+    emitChanged: (target) =>
+      !lifetime.signal.aborted && events.emit("versions.changed", { target }),
+  });
 
   /** The words of a Block, as its text reads without marks. */
   const textOfBlock = (element: Y.XmlElement): string =>
@@ -7537,26 +7562,19 @@ export function createCore(adapters: CoreAdapters): Core {
       // A grant behind a wall reaches what is behind that wall alone, never an inner wall's (#1934,
       // #246): the tree stops at the next wall.
       foldersInside: (folderId) => library.treeFolderIds(folderId),
-      documentsIn: (folderIds) => {
-        const folders = folderIds.filter((id) => id !== NOT_IN_A_FOLDER_ID);
-        const includeUnfiled = folderIds.includes(NOT_IN_A_FOLDER_ID);
-        const filed = library.documentIdsIn(folders);
-        // A file written from a walled Note stays behind its wall wherever it is indexed (#1934).
-        const behind = folders.some((id) => walledFolderId(id) !== null);
-        const walled = new Set(!behind || includeUnfiled ? walledDocuments() : []);
-        const outside = behind ? filed : filed.filter((id) => !walled.has(id));
-        // The app's own examples are not the User's Documents, in no Folder or out of one (#3364).
-        const leftOut = new Set([...walled, ...examples.made().documentIds]);
-        const unfiled = includeUnfiled
-          ? library.unfiledDocumentIds().filter((id) => !leftOut.has(id))
-          : [];
-        const reached = [...new Set([...outside, ...unfiled])];
-        if (reached.length === 0) return [];
-        // A file an agent handed over is no source for any agent until the User cites it (#3492).
-        const nonSources = new Set(documents.nonSourceIds());
-        return reached.filter((id) => !nonSources.has(id));
-      },
-      reachVersion: () => db.get<{ n: number }>("SELECT total_changes() AS n")?.n ?? 0,
+      ...createAgentScopeCache({
+        db,
+        documentIdsIn: (folderIds) => library.documentIdsIn(folderIds),
+        unfiledDocumentIds: () => library.unfiledDocumentIds(),
+        walledFolderId,
+        walledDocuments,
+        exampleDocumentIds: () => examples.made().documentIds,
+        exampleNoteIds: () => examples.made().mindIds,
+        nonSourceIds: () => documents.nonSourceIds(),
+        hasLiveMeetings: () => liveMeetings.size > 0,
+        hasNoteTranscripts: () => noteTranscripts(db).length > 0,
+        allOpenSearchableCount: () => documents.allOpenSearchableCount(),
+      }),
       noteTranscripts: () => noteTranscripts(db),
       refreshLiveTranscripts: (documentIds) => {
         if (!transcripts) return;
@@ -7647,6 +7665,7 @@ export function createCore(adapters: CoreAdapters): Core {
       },
       unreadPartial: (documentIds) => documents.unreadPartial(documentIds),
       withoutPassages: (documentIds) => documents.withoutPassages(documentIds),
+      allWithoutPassages: () => documents.withoutPassages(),
       liveDocuments: () => documents.names(),
       mindBlocks: checkTargets.peek,
       editMind: (mindId, change) => content.edit(mindId, change),
@@ -8488,7 +8507,7 @@ export function createCore(adapters: CoreAdapters): Core {
     usageEnabled: () => usageData.isSending(),
     onTurnEnded: (fields) => usageData.record({ event: "ai_request_ended", fields }),
     onCheckRun: (fields) => usageData.record({ event: "check_run", fields }),
-    outputs: aiOutputs,
+    outputs: withNoteCheckpoints(aiOutputs, versions.saveAiCheckpoint),
     noteSnapshot: (mindId) => {
       try {
         const raw = content.storedState(mindId);
@@ -11357,41 +11376,11 @@ export function createCore(adapters: CoreAdapters): Core {
       return NOTE_CONVERSATION_CLIENTS.filter((_, at) => here[at]);
     },
     frontAgent: (pairingId) => agentAsk.front(pairingId),
-    editDeck: (input) => writingDeck(deckSittings.edit(input)),
-    undoDeckEdit: (sittingId, stepId) => writingDeck(deckSittings.undo(sittingId, stepId)),
-    redoDeckEdit: (sittingId, stepId) => writingDeck(deckSittings.redo(sittingId, stepId)),
-    saveDeckCopy: (sittingId) => writingDeck(deckSittings.saveCopy(sittingId)),
-    saveDeckCopyUnasked: (sittingId) => writingDeck(deckSittings.saveCopy(sittingId, true)),
-    retryDeckEdit: (sittingId) => writingDeck(deckSittings.retry(sittingId)),
-    closeDeckSitting: async (sittingId) => deckSittings.close(sittingId),
-    keptDeckStates: async (documentId) => {
-      if (typeof documentId !== "string") return { sitting: null, first: null };
-      const state = (kept: KeptDeck | null) =>
-        kept && { id: kept.id, keptAt: kept.keptAt, contentHash: kept.contentHash };
-      const sitting = keptDecks.ofSitting(documentId);
-      const first = keptDecks.firstOf(documentId);
-      return {
-        sitting: state(sitting),
-        first: first && first.contentHash !== sitting?.contentHash ? state(first) : null,
-      };
-    },
-    restoreKeptDeck: (input) =>
-      writingDeck(
-        deckSittings
-          .inDocumentTurn(String(input?.documentId), () =>
-            restoreKept(deckPlaces, readDeck, input ?? {}),
-          )
-          .then((restored) => {
-            deckSittings.endOn(restored.documentId);
-            return restored;
-          }),
-      ),
+    ...versions.deckApi,
     writingDecks: () =>
       decksBeingWritten.size === 0
         ? null
         : Promise.allSettled([...decksBeingWritten]).then(() => undefined),
-    deckChangesWaiting: () => deckSittings.waitingAll(),
-    deckChangeWaiting: async (documentId) => deckSittings.waitingOn(documentId),
     deckRefusal: async (documentId) => {
       if (typeof documentId !== "string") return null;
       const zip = openPackage(await readDeck(documentId));
@@ -11401,7 +11390,12 @@ export function createCore(adapters: CoreAdapters): Core {
     deckProposalPreview: (proposalId, options) =>
       deckProposals.previewBytes(proposalId, options?.fit),
     acceptDeckProposal: (proposalId, options) =>
-      writingDeck(deckProposals.accept(proposalId, options)),
+      writingDeck(
+        versions.trackDeckProposalAccept(
+          deckProposals.get(proposalId),
+          deckProposals.accept(proposalId, options),
+        ),
+      ),
     rejectDeckProposal: async (proposalId) => deckProposals.reject(proposalId),
     undoDeckProposal: (undoId) => writingDeck(deckProposals.undo(undoId)),
     handedFileOf: async (mindId) => {
@@ -11467,6 +11461,7 @@ export function createCore(adapters: CoreAdapters): Core {
       typeof mindId === "string" ? agents.requestsFor(mindId) : [],
     listAiOutputs: async () => aiOutputs.list(),
     readAiOutputNoteSnapshot: async (versionId) => aiOutputs.readNoteSnapshot(versionId),
+    ...versions.api,
     getAgentLaunch: (pairingId) => agents.launch(pairingId),
     listAgentActivity: async (pairingId) => agents.activity(pairingId),
     reconcileDocuments: () => documents.linkedFolders.sync(),

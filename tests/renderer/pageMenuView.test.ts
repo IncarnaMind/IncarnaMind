@@ -25,7 +25,11 @@ const TAB = "meeting-tab";
 const ui = vi.hoisted(() => ({ close: vi.fn(), word: false }));
 
 vi.mock("../../src/renderer/src/core", () => ({
-  core: { recordAiUse: async () => undefined, saveCheckpoint: async () => undefined },
+  core: {
+    recordAiUse: async () => undefined,
+    saveCheckpoint: async () => undefined,
+    on: () => () => undefined,
+  },
   files: {},
 }));
 vi.mock("../../src/renderer/src/editWithAi", () => ({ speak: () => undefined }));
@@ -75,6 +79,9 @@ vi.mock("../../src/renderer/src/fileInfo", () => ({}));
 vi.mock("../../src/renderer/src/linkedFolders", () => ({}));
 vi.mock("../../src/renderer/src/mindStylePanel", () => ({}));
 vi.mock("../../src/renderer/src/editor/LookMenu", () => ({ LookMenuItems: () => null }));
+vi.mock("../../src/renderer/src/editor/PageStripMenuItems", () => ({
+  PageStripMenuItems: () => null,
+}));
 vi.mock("../../src/renderer/src/editor/MindSourceFoot", () => ({ MindSourceFoot: () => null }));
 vi.mock("../../src/renderer/src/editor/WordCount", () => ({
   MindCountsLine: () => null,

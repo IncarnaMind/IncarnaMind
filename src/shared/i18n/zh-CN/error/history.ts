@@ -2,4 +2,9 @@ import type { messages as english } from "../../en/error/history";
 
 export const messages = {
   "error.history.gone": "该版本已不再保留。",
+  "error.versions.unknownTarget": "无法打开该项目的版本列表。",
+  "error.versions.unknownVersion": "未找到该版本。",
+  "error.versions.noCompare": "该项目不支持逐词对比。",
+  "error.versions.cannotPutBack": "该版本无法恢复。",
+  "error.versions.cannotRename": "只有笔记版本可以命名。",
 } satisfies Record<keyof typeof english, string>;

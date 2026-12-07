@@ -10,7 +10,13 @@ export const messages = {
     "1 more result on this page didn’t fit: call search with from {from}, or narrow the query / read the Document with read_passages.",
   "agents.search.left.other":
     "{count} more results on this page didn’t fit: call search with from {from}, or narrow the query / read the Document with read_passages.",
+  "agents.search.moreWords": "{count} more",
+  "agents.search.noDocumentHoldsAll":
+    "No single Document holds {words} together; these results match only some of them.",
+  "agents.search.noWordsHeld": "No Document searched holds {words}.",
   "agents.search.pastEnd": "Page {page} is past the last page of results, page {last}.",
+  "agents.search.someWordsMissing":
+    "No Document searched holds {words}; these results match only the other words.",
   "agents.search.phraseInPart":
     "Only the first {sentences} sentences of phrase {phrase} were searched: one call searches {sentences} sentences in all. Search the rest of it in another call.",
   "agents.search.phrasesClipped":

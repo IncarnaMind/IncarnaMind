@@ -23,6 +23,7 @@ export const messages = {
   "tabs.menu.rename": "重命名",
   "tabs.menu.reopen": "重新打开关闭的标签页",
   "tabs.menu.split": "向右拆分",
+  "tabs.menu.splitView": "分栏视图",
   "tabs.menu.unpin": "取消置顶",
   "tabs.new": "新建笔记（{shortcut}）",
   "tabs.new.about": "新建笔记：写作并向文档提问（{shortcut}）",

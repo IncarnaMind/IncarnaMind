@@ -36,6 +36,7 @@ import {
   setSidebarShown,
   setWindowSize,
   slideSelect,
+  toggleConversationFromPageMenu,
   writeNote,
 } from "./app";
 
@@ -189,11 +190,11 @@ test("the Note's conversation opens upward in its input's box and moves to the w
     await expect(button.locator(".note-check-count")).toHaveText("3");
     await expect(button).toHaveAttribute("title", "3 sentences not checked yet");
     await expect(box.getByTestId("note-ask-top")).toHaveCount(0);
-    const [buttonBox, toggleBox] = [
+    const [buttonBox, exportBox] = [
       await button.boundingBox(),
-      await group.getByTestId("note-ask-conversation-toggle").boundingBox(),
+      await group.getByTestId("export-mind").boundingBox(),
     ];
-    expect((buttonBox?.x ?? 0) + (buttonBox?.width ?? 0)).toBeLessThanOrEqual(toggleBox?.x ?? 0);
+    expect((buttonBox?.x ?? 0) + (buttonBox?.width ?? 0)).toBeLessThanOrEqual(exportBox?.x ?? 0);
     await capture(window, "conversation-badge-rest-en");
     // Its card opens downward from it, from ⌘K while the button would check instead.
     const card = await checkCard(window, group);
@@ -432,8 +433,7 @@ test("a Chinese IME composition open as the conversation moves ends in its new p
       group.getByTestId("note-ask-panel"),
       "conversation-move-left",
     );
-    const show = group.getByTestId("note-ask-conversation-toggle");
-    await pointAndClick(window, show);
+    await toggleConversationFromPageMenu(window, group);
     await expect(window.getByTestId("note-column")).toHaveCount(0);
     await pointAndClick(window, input);
     await window.keyboard.type("坡道");
@@ -441,7 +441,7 @@ test("a Chinese IME composition open as the conversation moves ends in its new p
     const ime = await window.context().newCDPSession(window);
     await ime.send("Input.imeSetComposition", { text: "gang", selectionStart: 4, selectionEnd: 4 });
     await expect(input).toHaveValue("坡道gang");
-    await pointAndClick(window, show);
+    await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
     await expect(window.getByTestId("note-column")).toBeVisible();
     await expect(input).toBeFocused();
     await expect(input).toHaveValue("坡道");
@@ -451,7 +451,7 @@ test("a Chinese IME composition open as the conversation moves ends in its new p
     await window.keyboard.press("ArrowLeft");
     await ime.send("Input.imeSetComposition", { text: "kou", selectionStart: 3, selectionEnd: 3 });
     await expect(input).toHaveValue("坡道kou港");
-    await pointAndClick(window, show);
+    await window.keyboard.press("Escape");
     await expect(window.getByTestId("note-column")).toHaveCount(0);
     await expect(input).toBeFocused();
     await expect(input).toHaveValue("坡道港");
@@ -636,12 +636,7 @@ test("a request that can't start says why where the User typed, whole, with the 
     const second = await secondWindow(app);
     await setWindowSize(app, second, 1440, 900);
     await open(second, mindId);
-    await pointAndClick(
-      second,
-      second
-        .locator('[data-testid="tab-group"][data-focused]')
-        .getByTestId("note-ask-conversation-toggle"),
-    );
+    await toggleConversationFromPageMenu(second);
     const secondColumn = second.getByTestId("note-column");
     await expect(secondColumn).toBeVisible();
     await nextRun("change");
@@ -1268,7 +1263,7 @@ test("a held message whose run fails is Not sent, with Send, Edit, Copy and Disc
       await setWindowSize(app, second, 1440, 900);
       await open(second, mindId);
       const secondGroup = second.locator('[data-testid="tab-group"][data-focused]');
-      await pointAndClick(second, secondGroup.getByTestId("note-ask-conversation-toggle"));
+      await toggleConversationFromPageMenu(second, secondGroup);
       const secondPanel = secondGroup.getByTestId("note-ask-panel");
       await expect(secondPanel).toBeVisible();
       await expect(requestsIn(secondPanel)).toHaveText([
@@ -1767,7 +1762,7 @@ test("the conversation moved to the column opens there again after a restart", a
     await dismissChatSetup(window);
     await open(window, mindId);
     const group = window.locator('[data-testid="tab-group"][data-focused]');
-    await pointAndClick(window, group.getByTestId("note-ask-conversation-toggle"));
+    await toggleConversationFromPageMenu(window, group);
     await expect(window.getByTestId("note-column")).toBeVisible();
     await expect(group.getByTestId("note-ask-panel")).toHaveCount(0);
   } finally {
@@ -1914,16 +1909,17 @@ async function twoNotes(window: Page) {
   return { harbour, timetable, documentId };
 }
 
-/** Opens or closes the conversation of the Note in group `index` with Show conversation. */
+/** Opens or closes the conversation of the Note in group `index` via its ⋯ menu. */
 async function showConversation(window: Page, index: number, open: boolean) {
-  const toggle = window
-    .getByTestId("tab-group")
-    .nth(index)
-    .getByTestId("note-ask-conversation-toggle");
-  if ((await toggle.getAttribute("aria-expanded")) !== String(open)) {
-    await pointAndClick(window, toggle);
+  const group = window.getByTestId("tab-group").nth(index);
+  const shown =
+    (await window.getByTestId("note-column").or(group.getByTestId("note-ask-panel")).count()) > 0;
+  if (shown !== open) {
+    await toggleConversationFromPageMenu(window, group);
   }
-  await expect(toggle).toHaveAttribute("aria-expanded", String(open));
+  await expect(
+    window.getByTestId("note-column").or(group.getByTestId("note-ask-panel")),
+  ).toHaveCount(open ? 1 : 0);
 }
 
 /**
@@ -2878,7 +2874,7 @@ test("the conversation follows across Notes at rest and during a run, marks Note
 
     await setLanguage(window, "zh-CN");
     await expect(group.getByTestId("note-ask-open")).toHaveText("打开“Harbour notes”");
-    await pointAndClick(window, group.getByTestId("note-ask-conversation-toggle"));
+    await toggleConversationFromPageMenu(window, group);
     await expect(changedCard).toContainText("修改了 1 个段落");
     await expect(changedCard).toContainText("打开");
 
@@ -3065,7 +3061,7 @@ test("History opens from the clock button and ⌘K when folded, groups conversat
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
     await open(window, harbour);
-    await pointAndClick(window, window.getByTestId("note-ask-conversation-toggle"));
+    await toggleConversationFromPageMenu(window);
     const column = window.getByTestId("note-column");
     await expect(column.getByTestId("conversation-name")).toHaveText("Harbour ramp plan");
   } finally {
@@ -3301,7 +3297,7 @@ test("a finished reply that changes the conversation's own Note or other Notes s
 
     // After Undo, the card stays and Open jumps to the Note's top (never leaving cursor/scroll at the bottom).
     await setWindowSize(app, window, 1440, 900);
-    await pointAndClick(window, group.getByTestId("note-ask-conversation-toggle"));
+    await toggleConversationFromPageMenu(window, group);
     await expect(column).toBeVisible();
     await pointAndClick(window, column.getByTestId("note-ask-undo"));
     await expect(column.getByTestId("note-ask-undo")).toHaveCount(0);
@@ -3382,7 +3378,7 @@ test("a finished reply that changes the conversation's own Note or other Notes s
     await window.reload();
     await expect(frontMind(window)).toHaveAttribute("data-mind-id", pier, { timeout: 30_000 });
     const reloadedGroup = window.locator('[data-testid="tab-group"][data-focused]');
-    await pointAndClick(window, reloadedGroup.getByTestId("note-ask-conversation-toggle"));
+    await toggleConversationFromPageMenu(window, reloadedGroup);
     await expect(window.getByTestId("note-column")).toBeVisible();
     const reloadedColumn = window.getByTestId("note-column");
     const reloadedTurns = reloadedColumn.getByTestId("note-column-turn");

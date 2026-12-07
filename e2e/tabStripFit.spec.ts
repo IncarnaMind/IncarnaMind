@@ -386,8 +386,6 @@ function fitOf(on: Locator) {
       const box = tab.getBoundingClientRect();
       if (box.left >= view.left - 1 && box.right <= view.right + 1) whole++;
     }
-    const label = strip.querySelector<HTMLElement>('[data-testid="export-mind"] > span');
-    const split = strip.querySelector<HTMLElement>('[data-testid="split-group"]');
     const all = strip.querySelector<HTMLElement>('[data-testid="show-all-tabs"]');
     return {
       step: strip.getAttribute("data-fit"),
@@ -395,8 +393,6 @@ function fitOf(on: Locator) {
       tabs: tabs.length,
       hidden: tabs.length - whole,
       squeezed: list.hasAttribute("data-squeezed"),
-      label: label?.checkVisibility() ?? null,
-      split: split?.checkVisibility() ?? null,
       all: all?.checkVisibility() ? (all.getAttribute("aria-label") ?? null) : null,
     };
   });
@@ -405,42 +401,23 @@ function fitOf(on: Locator) {
 type Fit = NonNullable<Awaited<ReturnType<typeof fitOf>>>;
 
 /**
- * What is wrong with a strip's step. Each is taken only while the one before it isn't enough, so
- * a step that hides no tab leaves the next control in place, and only the tab-hiding step makes
- * one appear (#2244).
+ * What is wrong with a strip's step. With Export icon-only and Split in the ⋯ menu (#4189),
+ * the strip either shows every tab whole (`step === null`) or hides overflowing tabs under
+ * `data-fit="cut"` with the Show all tabs button.
  */
 function wrongStep(fit: Fit): string[] {
   const problems: string[] = [];
   const at = `${fit.tabs} tabs in ${fit.group} px, step ${fit.step ?? "none"}`;
-  // Under 420px a group keeps Split in its ⋯ menu and Export to its icon whatever the step.
-  const wide = fit.group >= 420;
-  if (!wide && fit.label) problems.push(`${at}: a narrow group shows Export's label`);
-  if (!wide && fit.split) problems.push(`${at}: a narrow group shows Split`);
-  // A strip narrowed to its one shown tab hides none: the tab gives way and the narrow group's
-  // own rule keeps the buttons to their icons. Nothing is hidden, so there is nothing to list.
   if (fit.squeezed && fit.hidden === 0) {
     if (fit.step === "cut") problems.push(`${at}: squeezed with the tab-hiding step`);
     if (fit.all !== null) problems.push(`${at}: Show all tabs shows with nothing hidden`);
     return problems;
   }
-  if (fit.step === null) {
-    if (fit.hidden > 0) problems.push(`${at}: ${fit.hidden} tab(s) hidden with no step`);
-    if (wide && !fit.label) problems.push(`${at}: Export's label left while the tabs fit`);
-    if (wide && !fit.split) problems.push(`${at}: Split left while the tabs fit`);
-  }
-  if (fit.step === "label") {
-    if (fit.hidden > 0) problems.push(`${at}: ${fit.hidden} tab(s) hidden after the first step`);
-    if (fit.label) problems.push(`${at}: the label step shows Export's label`);
-    if (wide && !fit.split) problems.push(`${at}: Split left before the label was enough`);
-  }
-  if (fit.step === "split") {
-    if (fit.hidden > 0) problems.push(`${at}: ${fit.hidden} tab(s) hidden after two steps`);
-    if (fit.label || fit.split) problems.push(`${at}: a strip button shows after two steps`);
+  if (fit.step === null && fit.hidden > 0) {
+    problems.push(`${at}: ${fit.hidden} tab(s) hidden with no step`);
   }
   if (fit.step === "cut") {
     if (fit.hidden === 0) problems.push(`${at}: the strip is cut with every tab in view`);
-    if (fit.label || fit.split)
-      problems.push(`${at}: a strip button shows after the tabs were cut`);
     if (fit.all === null) problems.push(`${at}: tabs are hidden with no Show all tabs`);
   }
   if (fit.hidden === 0 && fit.all !== null)
@@ -451,7 +428,7 @@ function wrongStep(fit: Fit): string[] {
 }
 
 /** The steps in order, as a walk through them takes them and gives them back. */
-const STEPS = ["none", "label", "split", "cut"] as const;
+const STEPS = ["none", "cut"] as const;
 const compress = (walk: readonly string[]) =>
   walk.filter((step, index) => index === 0 || walk[index - 1] !== step);
 
@@ -528,8 +505,8 @@ for (const language of LANGUAGES) {
       await press("ArrowLeft");
       const fit = await read();
       up.push(fit.step ?? "none");
-      // With Split out of the strip, ⌘K and the tab's own menu still offer it (#3765, #3766).
-      if (fit.split === false && fit.group >= 420) {
+      // With Split in the ⋯ menu, ⌘K and the tab's own menu still offer it (#3765, #3766, #4189).
+      if (fit.step === "cut" && fit.group >= 420) {
         expect(
           await paletteOffers(
             window,

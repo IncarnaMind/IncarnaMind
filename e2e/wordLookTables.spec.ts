@@ -13,6 +13,7 @@ import {
   saveProvider,
   setLanguage,
   setWindowSize,
+  splitFromPageMenu,
 } from "./app";
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
@@ -144,7 +145,7 @@ test("the résumé's tables as the file draws them: layout tables without lines,
   await setLanguage(window, "en");
   await shot(window, "word-look-tables-resume-1100");
 
-  await window.getByTestId("split-group").click();
+  await splitFromPageMenu(window);
   await window
     .getByRole("region", { name: "Group 1" })
     .getByRole("tab", { name: "林晓_简历" })
@@ -258,7 +259,7 @@ test("a table look that arrives while the Mind is open, as the start-up backfill
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await importWordFile(app, window, files, "Supply agreement.docx", contractFile());
-  await window.getByTestId("split-group").click();
+  await splitFromPageMenu(window);
   const panes = window.locator('[data-testid="mind-pane"]:visible');
   await expect(panes).toHaveCount(2);
   const [here, there] = [panes.nth(0), panes.nth(1)];

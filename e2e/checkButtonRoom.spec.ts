@@ -159,10 +159,7 @@ const stripsNow = (window: Page) =>
         close: box(tab?.querySelector('[data-testid="tab-close"]')),
         plus: box(strip.querySelector('[data-testid="new-tab"]')),
         exportShown: drawn(strip.querySelector('[data-testid="export-mind"]')),
-        exportWordShown: drawn(strip.querySelector('[data-testid="export-mind"] > span')),
-        conversationShown: drawn(
-          strip.querySelector('[data-testid="note-ask-conversation-toggle"]'),
-        ),
+        versionShown: drawn(strip.querySelector('[data-testid="version-chip"]')),
         compact: strip.hasAttribute("data-check-compact"),
         controls: controlsBox,
         check: checkBox,
@@ -185,17 +182,16 @@ const besideTheCheck = (strip: Locator) =>
       const rect = band.querySelector(selector)?.getBoundingClientRect();
       return rect ? [Math.round(rect.left), Math.round(rect.right)] : null;
     };
-    const word = band.querySelector('[data-testid="export-mind"] > span');
     return {
       tabHidden: band.querySelector('[data-testid="show-all-tabs"]')?.checkVisibility() === true,
       checkEnd: edges('[data-testid="note-check-place"]')?.[1] ?? null,
       checkWidth: Math.round(
         band.querySelector('[data-testid="note-check-place"]')?.getBoundingClientRect().width ?? 0,
       ),
+      version: edges('[data-testid="version-chip"]'),
       export: edges('[data-testid="export-mind"]'),
-      split: edges('[data-testid="split-group"]'),
       more: edges('[data-testid="page-menu"]'),
-      exportWord: word !== null && word.getClientRects().length > 0,
+      tight: band.hasAttribute("data-tight"),
       spare: Math.round(
         band.querySelector(".tab-strip-spacer")?.getBoundingClientRect().width ?? 0,
       ),
@@ -366,37 +362,36 @@ for (const language of ["en", "zh-CN"] as const) {
       const stays = (at: Awaited<ReturnType<typeof pressed>>, about: string) => {
         const note = `${about}: ${JSON.stringify(at)}`;
         expect(at.running.checkEnd, note).toBe(at.rest.checkEnd);
+        expect(at.running.version, note).toEqual(at.rest.version);
         expect(at.running.export, note).toEqual(at.rest.export);
-        expect(at.running.split, note).toEqual(at.rest.split);
         expect(at.running.more, note).toEqual(at.rest.more);
-        expect(at.running.exportWord, note).toBe(at.rest.exportWord);
+        expect(at.running.tight, note).toBe(at.rest.tight);
       };
 
-      // A row with room: Export keeps its word, before the press and in the run.
+      // A row with room: Version and icon-only Export stay put, before the press and in the run.
       const roomy = await pressed();
       stays(roomy, "a row with room");
-      expect(roomy.rest.exportWord, "a row with room keeps Export's word").toBe(true);
-      expect(roomy.running.exportWord, "and in the run").toBe(true);
+      expect(roomy.rest.tight, "a row with room isn't tight").toBe(false);
+      expect(roomy.running.tight, "and in the run").toBe(false);
       const growth = roomy.running.checkWidth - roomy.rest.checkWidth;
       expect(growth, "the running Check is wider than the resting one").toBeGreaterThan(20);
 
-      // In a run held, the room taken from the row until it first gives up Export's word: the
-      // edge of the rows the running Check fills. A little more room taken leaves a row that has
-      // room for the Check at rest, and none for it running.
+      // In a run held, the room taken from the row until it turns tight: the edge of the rows the
+      // running Check fills.
       await started();
-      const wordAt = async (taken: number) => {
+      const tightAt = async (taken: number) => {
         await take(taken);
-        return (await settled()).exportWord;
+        return (await settled()).tight;
       };
       let [lo, hi] = [0, roomy.rest.spare];
-      while (await wordAt(hi)) {
-        expect(hi, "the row gives up Export's word as room is taken").toBeLessThan(2000);
+      while (!(await tightAt(hi))) {
+        expect(hi, "the row turns tight as room is taken").toBeLessThan(2000);
         [lo, hi] = [hi, hi + 40];
       }
       while (hi - lo > 4) {
         const middle = Math.round((lo + hi) / 2);
-        if (await wordAt(middle)) lo = middle;
-        else hi = middle;
+        if (await tightAt(middle)) hi = middle;
+        else lo = middle;
       }
       await take(0);
       await ended();
@@ -407,13 +402,12 @@ for (const language of ["en", "zh-CN"] as const) {
         await take(taken);
         const at = await pressed();
         stays(at, `${taken} px taken, a row full only while it runs`);
-        gaveUpEarly ||= !at.rest.exportWord;
+        gaveUpEarly ||= at.rest.tight;
       }
-      // Those rows had no room for the running Check, and gave up Export's word before the press.
-      expect(
-        gaveUpEarly,
-        "a row without room for the running Check gives up Export's word at rest",
-      ).toBe(true);
+      // Those rows had no room for the running Check, and folded into tight before the press.
+      expect(gaveUpEarly, "a row without room for the running Check folds into tight at rest").toBe(
+        true,
+      );
     } finally {
       await app.close();
     }
@@ -459,8 +453,8 @@ for (const language of ["en", "zh-CN"] as const) {
       const running = await settled();
       expect(running.tabHidden, "the room the tabs had at rest was the run's").toBe(true);
       expect(running.checkEnd).toBe(rest.checkEnd);
+      expect(running.version).toEqual(rest.version);
       expect(running.export).toEqual(rest.export);
-      expect(running.split).toEqual(rest.split);
       expect(running.more).toEqual(rest.more);
 
       // The room stays held after the run, then goes back to the tabs with the next typed words.
@@ -510,7 +504,6 @@ for (const language of ["en", "zh-CN"] as const) {
           expect(strip.check, about).not.toBeNull();
           expect(strip.checkHit, about).toBe(true);
           expect(strip.moreHit, about).toBe(true);
-          if (strip.compact) expect(strip.exportWordShown, about).toBe(false);
         }
       }).toPass();
 
@@ -521,13 +514,11 @@ for (const language of ["en", "zh-CN"] as const) {
           const tab = strip.tab?.width ?? 0;
           if (tab < SHOWN_LEAST_PX - 0.5) {
             expect(strip.exportShown, about).toBe(false);
-            expect(strip.conversationShown, about).toBe(false);
+            expect(strip.versionShown, about).toBe(false);
             // The Check gave up its word before the tab went under its least width.
             expect(strip.compact, about).toBe(true);
           }
-          // Its word goes only once Export's has gone, and Export leaves the row only once the
-          // Check has given up its word.
-          if (strip.compact) expect(strip.exportWordShown, about).toBe(false);
+          // Export leaves the row only once the Check has given up its word.
           if (!strip.exportShown) expect(strip.compact, about).toBe(true);
           // The Note's other controls give up their room, and then the Check its start, only past
           // the tab's icon and ✕, and only once the Check has given up its word.

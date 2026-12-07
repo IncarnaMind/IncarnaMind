@@ -96,6 +96,8 @@ export interface CommandContext {
   textSelected?: true;
   /** The User picked the rows in `selection`; without it they are only the current row. */
   picked?: true;
+  /** The tab ⌘K was opened from when `focus` came from a tab rather than a sidebar row. */
+  tabId?: string;
   /**
    * The Note's editor a menu or a key came from, for a command that names a Block of it: the same
    * Note open in two panes is two editors, and the command acts in the one it came from.

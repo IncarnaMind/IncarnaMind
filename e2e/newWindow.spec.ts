@@ -32,6 +32,7 @@ import {
   setSidebarWidth,
   setWindowSize,
   stopMeeting,
+  toggleConversationFromPageMenu,
   useLocalChatModel,
 } from "./app";
 import { holdModel, modelHeld } from "./heldModel";
@@ -578,20 +579,12 @@ test("A Note's own-AI conversation shows the same turns in two windows (#3937)",
 
     await writeFile(join(bin, "mode"), "plain-greeting");
     await askInNote(win1, "Summarize the harbour calls.");
-    const win1Toggle = win1
-      .locator('[data-testid="tab-group"][data-focused]')
-      .getByTestId("note-ask-conversation-toggle");
-    await expect(win1Toggle).toBeVisible({ timeout: 30_000 });
     const win1View = win1.getByTestId("note-ask-panel").or(win1.getByTestId("note-column")).first();
-    if (!(await win1View.isVisible())) await pointAndClick(win1, win1Toggle);
+    if (!(await win1View.isVisible())) await toggleConversationFromPageMenu(win1);
     await expect(win1View.getByTestId("note-column-reply")).toHaveCount(1, { timeout: 30_000 });
 
-    const win2Toggle = win2
-      .locator('[data-testid="tab-group"][data-focused]')
-      .getByTestId("note-ask-conversation-toggle");
-    await expect(win2Toggle).toBeVisible({ timeout: 20_000 });
     const win2View = win2.getByTestId("note-ask-panel").or(win2.getByTestId("note-column")).first();
-    if (!(await win2View.isVisible())) await pointAndClick(win2, win2Toggle);
+    if (!(await win2View.isVisible())) await toggleConversationFromPageMenu(win2);
     await expect(win2View).toBeVisible({ timeout: 20_000 });
     await expect(win2View.getByTestId("note-column-turn")).toHaveCount(1, { timeout: 20_000 });
     await expect(win2View.getByTestId("note-column-reply")).toHaveCount(1, { timeout: 20_000 });
@@ -658,20 +651,12 @@ test("A Note's OpenCode conversation shares live state across two windows and st
     await expect(consent).toBeHidden({ timeout: 15_000 });
     await expect(win2.getByTestId("consent-dialog")).toBeHidden({ timeout: 15_000 });
 
-    const win1Toggle = win1
-      .locator('[data-testid="tab-group"][data-focused]')
-      .getByTestId("note-ask-conversation-toggle");
-    await expect(win1Toggle).toBeVisible({ timeout: 30_000 });
     const win1View = win1.getByTestId("note-ask-panel").or(win1.getByTestId("note-column")).first();
-    if (!(await win1View.isVisible())) await pointAndClick(win1, win1Toggle);
+    if (!(await win1View.isVisible())) await toggleConversationFromPageMenu(win1);
     await expect(win1View.getByTestId("note-column-reply")).toHaveCount(1, { timeout: 30_000 });
 
-    const win2Toggle = win2
-      .locator('[data-testid="tab-group"][data-focused]')
-      .getByTestId("note-ask-conversation-toggle");
-    await expect(win2Toggle).toBeVisible({ timeout: 20_000 });
     const win2View = win2.getByTestId("note-ask-panel").or(win2.getByTestId("note-column")).first();
-    if (!(await win2View.isVisible())) await pointAndClick(win2, win2Toggle);
+    if (!(await win2View.isVisible())) await toggleConversationFromPageMenu(win2);
     await expect(win2View.getByTestId("note-column-reply")).toHaveCount(1, { timeout: 20_000 });
     expect(await win2View.getByTestId("note-column-reply").first().textContent()).toBe(
       await win1View.getByTestId("note-column-reply").first().textContent(),
