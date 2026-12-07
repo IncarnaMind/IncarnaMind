@@ -60,10 +60,10 @@ import { useTabPlace } from "../tabs/tabItems";
 import { WindowColumnContext } from "../tabs/windowColumn";
 import { ConversationMenu } from "./ConversationMenu";
 import { type InputCarry, NoteAskInput } from "./NoteAskInput";
-import { NoteAskPill, OtherNoteActivityLine } from "./NoteAskPill";
+import { NoteAskPill, OtherNoteActivityLine, unaskingModeOf } from "./NoteAskPill";
 import { NoteColumn, NoteConversationBody } from "./NoteColumn";
 import { drawnNoteAskBox, noteScrollerOf } from "./noteAskBox";
-import { ASKS_NOTHING, focusInPlace, QuestionCard } from "./OwnAsk";
+import { focusInPlace, QuestionCard } from "./OwnAsk";
 import { useHeldUpwardHeight } from "./useHeldUpwardHeight";
 
 /**
@@ -228,7 +228,7 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
   // does upward, and goes back once it is answered (#3653).
   const asking = question !== undefined && !open;
   // An AI set to ask nothing says so once in the box too, where the User sees it (#3653).
-  const unasking = working && !open && ASKS_NOTHING.has(ask?.mode ?? "") ? ask?.mode : undefined;
+  const unasking = unaskingModeOf(working && !open, ask?.mode, ask?.client ?? pairing?.client);
   const floating = (upward && shownOpen) || asking || unasking !== undefined;
   const historyCount = useNoteConversations((state) =>
     pairingId

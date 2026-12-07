@@ -2041,6 +2041,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       "claude-code",
       "codex",
       "opencode",
+      "antigravity",
       "qwen-code",
       "kimi-code",
     ]);
@@ -7390,6 +7391,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       "claude-code",
       "codex",
       "opencode",
+      "antigravity",
       "qwen-code",
       "kimi-code",
     ]);

@@ -16,9 +16,9 @@ import { noteReadText } from "../../../../shared/noteRead";
 import { isCjk } from "../../../../shared/text";
 import type { useT } from "../../i18n";
 import { visible } from "../../visibleText";
-import { ASKS_NOTHING, STEERED } from "./ownAskModes";
+import { ASKS_NOTHING, isUnaskingMode, STEERED } from "./ownAskModes";
 
-export { ASKS_NOTHING };
+export { ASKS_NOTHING, isUnaskingMode };
 
 type Translate = ReturnType<typeof useT>;
 
@@ -245,7 +245,9 @@ export function doingOf(
  * whose file it is, which may not be the AI asking.
  */
 export const steersWords = (t: Translate, agent: NonNullable<NoteAction["steers"]>): string =>
-  t("ownAsk.steers", { agent: STEERED[agent] });
+  t("ownAsk.steers", {
+    agent: agent === "gemini-shared" ? t("ownAsk.steers.geminiShared") : STEERED[agent],
+  });
 
 /** Text cut to about `most` characters, its start kept. */
 const cut = (text: string, most: number) =>

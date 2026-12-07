@@ -1,0 +1,76 @@
+/**
+ * Antigravity CLI (`agy acp`) settings for the general ACP adapter (./acpAdapter; #4049,
+ * ADR-0026, ADR-0034):
+ * - Note conversations run `agy acp` by its resolved full binary path (never a shell alias and
+ *   never `--dangerously-skip-permissions`) in IncarnaMind's own conversation folder, attaching
+ *   IncarnaMind's per-session grant server through `session/new` / `session/resume` / `session/load`.
+ * - Asks come through `session/request_permission` (offering `allow_once` and `reject_once` only),
+ *   Stop sends `session/cancel`, and models and modes are read from `session/new`.
+ * - Sealed background Checks are not offered on Antigravity 1.5.20 (`agy acp` exposes no built-in
+ *   Tool allowlist flag); the Check button in a Note asks in the conversation instead.
+ */
+import { isAbsolute } from "node:path";
+import type { OwnAiEnd, OwnAiFailure } from "../core/adapters";
+import { NOTE_SESSION_SERVER } from "../shared/agentSocket";
+import {
+  type AcpConversationRun,
+  type AcpPreparedRun,
+  type AcpProgram,
+  acpStdioMcpServer,
+  defaultAcpFailure,
+  runAcpConversation,
+} from "./acpAdapter";
+import { GENERAL_ACP_ASKS } from "./acpAsks";
+import { formatAcpFirstPrompt } from "./acpManagedSettings";
+import { object } from "./agentCommand";
+
+/** Per-session server name in Antigravity Note conversations, distinct from standing `"incarnamind"`. */
+export const ANTIGRAVITY_NOTE_SERVER = NOTE_SESSION_SERVER;
+
+const text = (value: unknown) => (typeof value === "string" ? value : "");
+
+export function classifyAntigravityError(error: unknown): OwnAiFailure {
+  const base = defaultAcpFailure(error);
+  if (base !== "service") return base;
+  const message = text(object(error).message);
+  if (
+    /authentication required|not authenticated|unauthenticated|login required|please log ?in|log ?in to continue|oauth.*(?:required|expired)|sign in to.*antigravity/i.test(
+      message,
+    )
+  ) {
+    return "signed-out";
+  }
+  return "service";
+}
+
+async function prepareAntigravityRun(run: AcpConversationRun): Promise<AcpPreparedRun> {
+  if (!isAbsolute(run.path)) {
+    return { kind: "failed", reason: "missing" };
+  }
+  return {
+    kind: "ready",
+    args: ["acp"],
+    env: {},
+    mcpServers: [acpStdioMcpServer(ANTIGRAVITY_NOTE_SERVER, run.server)],
+    instructions: { kind: "prompt", format: formatAcpFirstPrompt },
+    inspectMode: async (activeMode) =>
+      activeMode === "auto" || activeMode === "yolo" || activeMode === "accept-edits"
+        ? activeMode
+        : null,
+  };
+}
+
+/** Antigravity CLI program settings for Note conversations over the general ACP adapter. */
+export const ANTIGRAVITY_ACP_PROGRAM: AcpProgram = {
+  agent: "Antigravity",
+  serverName: ANTIGRAVITY_NOTE_SERVER,
+  asks: GENERAL_ACP_ASKS,
+  defaultMode: "default",
+  classifyError: classifyAntigravityError,
+  prepareRun: prepareAntigravityRun,
+};
+
+/** Runs a Note conversation turn on the User's own Antigravity CLI over ACP v1. */
+export function runAntigravityConversation(run: AcpConversationRun): Promise<OwnAiEnd> {
+  return runAcpConversation(ANTIGRAVITY_ACP_PROGRAM, run);
+}
