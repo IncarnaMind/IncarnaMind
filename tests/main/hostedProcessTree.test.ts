@@ -11,9 +11,12 @@
  */
 import { createInterface } from "node:readline";
 import { afterEach, describe, expect, it } from "vitest";
-import type { OwnAiRunner } from "../../src/core/adapters";
+import type { HostedDescendantResult, OwnAiRunner } from "../../src/core/adapters";
+import type { AgentAccess } from "../../src/core/agents/access";
+import { createRecheckingHostedStandingAccess } from "../../src/core/agents/turnGatedAccess";
 import type { AgentLaunch } from "../../src/core/api";
 import {
+  classifyHostedAncestor,
   hasHostedAncestor,
   hostedProcessTreeForTests,
   isInHostedProcessTree,
@@ -114,22 +117,66 @@ describe("hosted process-tree standing-server defence (#4049)", () => {
     expect(parseLinuxProcStatPpid("4201 (node (worker) 1) S 1050 4201 1050 0 -1")).toBe(1050);
     expect(parseLinuxProcStatPpid("invalid")).toBeNull();
 
-    const table = parseProcessParentTable("  100 1\n  200 100\n  300 200\n  400 999\n");
+    const table = parseProcessParentTable("  100 1\n  200 100\n  300 200\n  400 1\n  500 999\n");
     expect(table.get(300)).toBe(200);
+    expect(
+      classifyHostedAncestor(300, (pid) => table.get(pid) ?? null, new Set([100]), 999999),
+    ).toBe("hosted");
+    expect(
+      classifyHostedAncestor(400, (pid) => table.get(pid) ?? null, new Set([100]), 999999),
+    ).toBe("outside");
+    // Missing intermediate parent (999 absent from snapshot) is indeterminate while hosted runs exist.
+    expect(
+      classifyHostedAncestor(500, (pid) => table.get(pid) ?? null, new Set([100]), 999999),
+    ).toBe("indeterminate");
     expect(hasHostedAncestor(300, (pid) => table.get(pid) ?? null, new Set([100]), 999999)).toBe(
       true,
     );
     expect(hasHostedAncestor(400, (pid) => table.get(pid) ?? null, new Set([100]), 999999)).toBe(
       false,
     );
-    // Cycle-safe walk terminates cleanly.
+    // Cycle-safe walk terminates cleanly as indeterminate while hosted runs are active.
     const cyclic = new Map<number, number>([
       [10, 20],
       [20, 10],
     ]);
-    expect(hasHostedAncestor(10, (pid) => cyclic.get(pid) ?? null, new Set([99]), 999999)).toBe(
-      false,
+    expect(
+      classifyHostedAncestor(10, (pid) => cyclic.get(pid) ?? null, new Set([99]), 999999),
+    ).toBe("indeterminate");
+    expect(classifyHostedAncestor(10, (pid) => cyclic.get(pid) ?? null, new Set(), 999999)).toBe(
+      "outside",
     );
+  });
+
+  it("refuses indeterminate standing connections until re-check confirms outside, and locks refusal once confirmed hosted", async () => {
+    const base = {
+      resultBound: () => ({ maxBytes: 1024, maxItems: 10 }),
+      partBound: () => ({ maxBytes: 1024 }),
+      listMinds: async () => [{ id: "m1", title: "Note" }],
+    } as unknown as AgentAccess;
+
+    let state: HostedDescendantResult = "indeterminate";
+    const guarded = createRecheckingHostedStandingAccess(
+      base,
+      async () => state,
+      () => "Use this session's own IncarnaMind server.",
+    );
+    await expect(guarded.listMinds()).rejects.toThrow("session's own IncarnaMind server");
+
+    // Once ancestry lookup succeeds and confirms a separate User window, the connection unlocks.
+    state = "outside";
+    await expect(guarded.listMinds()).resolves.toEqual([{ id: "m1", title: "Note" }]);
+
+    // Once a re-check confirms a hosted descendant, refusal stays locked even if state changes later.
+    let hostedState: HostedDescendantResult = "hosted";
+    const locked = createRecheckingHostedStandingAccess(
+      base,
+      async () => hostedState,
+      () => "Use this session's own IncarnaMind server.",
+    );
+    await expect(locked.listMinds()).rejects.toThrow("session's own IncarnaMind server");
+    hostedState = "outside";
+    await expect(locked.listMinds()).rejects.toThrow("session's own IncarnaMind server");
   });
 
   it("refuses standing-token calls from a hosted run's process tree (even when env is scrubbed) while allowing its session server and a separate User window", async () => {

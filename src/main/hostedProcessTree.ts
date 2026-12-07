@@ -9,7 +9,7 @@
  */
 import { type ChildProcess, execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import type { AgentPeerProcess } from "../core/adapters";
+import type { AgentPeerProcess, HostedDescendantResult } from "../core/adapters";
 import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 
 const MAX_ANCESTOR_DEPTH = 16;
@@ -36,24 +36,44 @@ export function registerHostedChild(
   child.once("error", cleanup);
 }
 
-/** Pure ancestor walk for testing and cross-platform reuse. */
+/**
+ * Pure ancestor classification for testing and cross-platform reuse.
+ * Returns `"hosted"` if any ancestor is in `hostedPids`, `"outside"` if the chain reaches init/root
+ * (PID <= 1) or `stopPid` without hitting `hostedPids`, or `"indeterminate"` if a parent lookup
+ * fails, cycles, or exceeds `MAX_ANCESTOR_DEPTH` while hosted runs are active.
+ */
+export function classifyHostedAncestor(
+  startPid: number,
+  parentOf: (pid: number) => number | null | undefined,
+  hostedPids: ReadonlySet<number>,
+  stopPid: number = process.pid,
+): HostedDescendantResult {
+  if (hostedPids.size === 0) return "outside";
+  if (!isValidPid(startPid)) return startPid === 0 || startPid === 1 ? "outside" : "indeterminate";
+  const visited = new Set<number>();
+  let current: number = startPid;
+  for (let depth = 0; depth < MAX_ANCESTOR_DEPTH; depth += 1) {
+    if (hostedPids.has(current)) return "hosted";
+    if (current === stopPid) return "outside";
+    if (visited.has(current)) return "indeterminate";
+    visited.add(current);
+    const parent = parentOf(current);
+    if (parent === null || parent === undefined) return "indeterminate";
+    if (parent <= 1) return "outside";
+    if (!Number.isSafeInteger(parent)) return "indeterminate";
+    current = parent;
+  }
+  return "indeterminate";
+}
+
+/** Pure boolean wrapper kept for direct ancestry assertions. */
 export function hasHostedAncestor(
   startPid: number,
   parentOf: (pid: number) => number | null,
   hostedPids: ReadonlySet<number>,
   stopPid: number = process.pid,
 ): boolean {
-  if (hostedPids.size === 0 || !isValidPid(startPid)) return false;
-  const visited = new Set<number>();
-  let current: number | null = startPid;
-  for (let depth = 0; depth < MAX_ANCESTOR_DEPTH && current !== null; depth += 1) {
-    if (!isValidPid(current) || visited.has(current)) return false;
-    if (hostedPids.has(current)) return true;
-    if (current === stopPid) return false;
-    visited.add(current);
-    current = parentOf(current);
-  }
-  return false;
+  return classifyHostedAncestor(startPid, parentOf, hostedPids, stopPid) === "hosted";
 }
 
 /** Parses `ppid` from a Linux `/proc/<pid>/stat` line (comm in parentheses may contain spaces/parens). */
@@ -82,25 +102,28 @@ export function parseProcessParentTable(output: string): Map<number, number> {
   return parents;
 }
 
-async function linuxHasHostedAncestor(
+async function linuxClassifyHostedAncestor(
   startPid: number,
   hostedPids: ReadonlySet<number>,
-): Promise<boolean> {
+): Promise<HostedDescendantResult> {
   const visited = new Set<number>();
-  let current: number | null = startPid;
-  for (let depth = 0; depth < MAX_ANCESTOR_DEPTH && current !== null; depth += 1) {
-    if (!isValidPid(current) || visited.has(current)) return false;
-    if (hostedPids.has(current)) return true;
-    if (current === process.pid) return false;
+  let current: number = startPid;
+  for (let depth = 0; depth < MAX_ANCESTOR_DEPTH; depth += 1) {
+    if (hostedPids.has(current)) return "hosted";
+    if (current === process.pid) return "outside";
+    if (visited.has(current)) return "indeterminate";
     visited.add(current);
     try {
       const stat = await readFile(`/proc/${current}/stat`, "utf8");
-      current = parseLinuxProcStatPpid(stat);
+      const parent = parseLinuxProcStatPpid(stat);
+      if (parent === null) return "indeterminate";
+      if (parent <= 1) return "outside";
+      current = parent;
     } catch {
-      return false;
+      return "indeterminate";
     }
   }
-  return false;
+  return "indeterminate";
 }
 
 function readSnapshot(
@@ -124,17 +147,22 @@ function readSnapshot(
 }
 
 /**
- * Reports whether `peer` (reported by `agentShim` in the v2 handshake) sits inside any currently
- * running IncarnaMind-hosted AI child's process tree.
+ * Classifies whether `peer` (reported by `agentShim` in the v2 handshake) sits inside any
+ * currently running IncarnaMind-hosted AI child's process tree.
+ * Returns `"outside"` when no hosted run is active or ancestry reaches init/root without matching,
+ * `"hosted"` when a hosted ancestor is found, and `"indeterminate"` if ancestry could not be read
+ * while a hosted run is active.
  */
-export async function isInHostedProcessTree(peer: AgentPeerProcess): Promise<boolean> {
-  if (activeHostedPids.size === 0) return false;
-  if (isValidPid(peer.ppid) && activeHostedPids.has(peer.ppid)) return true;
-  if (isValidPid(peer.pid) && activeHostedPids.has(peer.pid)) return true;
+export async function isInHostedProcessTree(
+  peer: AgentPeerProcess,
+): Promise<HostedDescendantResult> {
+  if (activeHostedPids.size === 0) return "outside";
+  if (isValidPid(peer.ppid) && activeHostedPids.has(peer.ppid)) return "hosted";
+  if (isValidPid(peer.pid) && activeHostedPids.has(peer.pid)) return "hosted";
   const start = isValidPid(peer.ppid) ? peer.ppid : isValidPid(peer.pid) ? peer.pid : null;
-  if (start === null) return false;
+  if (start === null) return "indeterminate";
   if (process.platform === "linux") {
-    return linuxHasHostedAncestor(start, activeHostedPids);
+    return linuxClassifyHostedAncestor(start, activeHostedPids);
   }
   const table =
     process.platform === "win32"
@@ -145,8 +173,8 @@ export async function isInHostedProcessTree(peer: AgentPeerProcess): Promise<boo
           'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId)" }',
         ])
       : await readSnapshot("ps", ["-eo", "pid=,ppid="]);
-  if (!table) return false;
-  return hasHostedAncestor(start, (pid) => table.get(pid) ?? null, activeHostedPids);
+  if (!table) return "indeterminate";
+  return classifyHostedAncestor(start, (pid) => table.get(pid) ?? null, activeHostedPids);
 }
 
 /** Test-only helper to inspect or clear active hosted PIDs. */

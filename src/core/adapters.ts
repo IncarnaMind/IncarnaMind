@@ -30,6 +30,9 @@ export interface AgentPeerProcess {
   ppid?: number;
 }
 
+/** Whether an incoming `agentShim` sits inside a live hosted run, outside, or could not be classified. */
+export type HostedDescendantResult = "hosted" | "outside" | "indeterminate";
+
 import type { NoteConversationClientId } from "./agents/clients";
 import type { OwnAiProgress } from "./agents/ownAiProgress";
 import type { AnswerEngine } from "./answers/engine";
@@ -1382,8 +1385,8 @@ export interface CoreAdapters {
     version?: string;
     /** The shim's script, built (`out/main/agentShim.js`): Claude's install file carries a copy. */
     shimScript?: string;
-    /** Reports whether an incoming `agentShim` process sits inside a live hosted AI run's process tree (#4049). */
-    isHostedDescendant?(peer: AgentPeerProcess): Promise<boolean>;
+    /** Classifies whether an incoming `agentShim` process sits inside a live hosted AI run's process tree (#4049). */
+    isHostedDescendant?(peer: AgentPeerProcess): Promise<boolean | HostedDescendantResult>;
     /**
      * Where apps are installed, to tell which agents are on this computer: macOS's Applications
      * folders, Windows' program folders, Linux's folders of launchers. Defaults, on macOS, to the

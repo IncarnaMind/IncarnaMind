@@ -28,7 +28,7 @@ import {
   keyIdInput,
   serverProofInput,
 } from "../../shared/agentSocket";
-import type { AgentPeerProcess, Logger } from "../adapters";
+import type { AgentPeerProcess, HostedDescendantResult, Logger } from "../adapters";
 import type { CheckShare } from "../answers/checks/judgedOutside";
 import {
   AGENT_TOOLS,
@@ -103,7 +103,7 @@ import {
   isWindowsPipe,
   listenForAgents,
 } from "./socket";
-import { createHostedStandingRefusalAccess, createTurnGatedAccess } from "./turnGatedAccess";
+import { createTurnGatedAccess, guardHostedStandingAccess } from "./turnGatedAccess";
 import { createAgentWorkings } from "./workings";
 
 export { type AgentAccess, AgentRefusedError } from "./access";
@@ -219,7 +219,7 @@ export interface AgentsOptions {
   /** Where the shim reaches the app (see ./socket). */
   socketPath: string;
   launcher: AgentLauncher;
-  isHostedDescendant?(peer: AgentPeerProcess): Promise<boolean>;
+  isHostedDescendant?(peer: AgentPeerProcess): Promise<boolean | HostedDescendantResult>;
   /** This build's version, as the server names itself to agents. */
   version: string;
   /** What the calls read (see ./access). */
@@ -1105,14 +1105,15 @@ export function createAgents(options: AgentsOptions) {
         open: async () => {
           if (!findPairing(pairing.id) || !isCurrentToken(pairing.id, token)) return null;
           const base = createAgentAccess(accessDeps, pairing.id);
-          const hostedStandingRefused = Boolean(peer && (await options.isHostedDescendant?.(peer)));
+          const { access, hostedStandingRefused } = await guardHostedStandingAccess(
+            base,
+            peer,
+            options.isHostedDescendant,
+            () => options.access.say("agents.problem.hostedStanding"),
+          );
           return {
             pairingId: pairing.id,
-            access: hostedStandingRefused
-              ? createHostedStandingRefusalAccess(base, () =>
-                  options.access.say("agents.problem.hostedStanding"),
-                )
-              : base,
+            access,
             ...(hostedStandingRefused && { hostedStandingRefused: true }),
             isCurrent: () => isCurrentToken(pairing.id, token),
           };
@@ -1195,10 +1196,11 @@ export function createAgents(options: AgentsOptions) {
               }
               if (pairingId !== null) connectionsChanged();
             });
-            if (pairingId === null || hostedStandingRefused) return;
+            if (pairingId === null) return;
             if (grant === undefined && handshakeVersion !== undefined) {
               markHandshakeVersion(pairingId, handshakeVersion);
             }
+            if (hostedStandingRefused) return;
             for (const watcher of watchers) watcher.connected(pairingId);
             connectionsChanged();
           },
