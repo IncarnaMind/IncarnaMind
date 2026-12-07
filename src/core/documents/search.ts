@@ -14,7 +14,8 @@ import { excerptOf, searchTerms, termQuery } from "../wordSearch";
 import { FIGURE_CANDIDATE_POOL, type RawPassageText, selectBestWithFigures } from "./figurePassage";
 import { keywordQuery, keywordTerms } from "./keywords";
 import { OWN_INDEX_CURRENT_SINCE } from "./processing";
-import { hasLegacyOwnCached } from "./searchCatalog";
+import { documentDataStamp, hasLegacyOwnCached, passageCatalog } from "./searchCatalog";
+import { CATALOG_RANK_MIN_DOCS, rankedPageCatalog } from "./searchRankedCatalog";
 import {
   bestPassagesSql,
   ownWordCounts,
@@ -157,12 +158,20 @@ export function rankedPage(
     count: number;
     skip?: readonly (string | number)[];
     stamp?: string;
+    exactSql?: boolean;
   },
 ): RankedPage {
   const match = keywordQuery(query);
   if (!match)
     return { hits: [], results: 0, passages: 0, documents: 0, allTermsCount: 0, unmatched: [] };
-  const legacy = hasLegacyOwnCached(db, options.stamp);
+  const stamp = options.stamp ?? documentDataStamp(db);
+  const legacy = hasLegacyOwnCached(db, stamp);
+  if (!legacy && options.byDocument && !options.exactSql) {
+    const catalog = passageCatalog(db, stamp);
+    if (catalog.docsWithPassagesCount > CATALOG_RANK_MIN_DOCS) {
+      return rankedPageCatalog(db, match, DOCUMENT_NAME_WEIGHT, catalog, documentIds, options);
+    }
+  }
   // ?1 the query, ?2 the name's weight, ?3 the scope, ?4 what to skip, ?5 the offset, ?6 the count, ?7 own-index version.
   const scoped = (column: string) =>
     documentIds ? `AND ${column} IN (SELECT value FROM json_each(?3))` : "";
