@@ -161,7 +161,7 @@ test("every kind of item is in All, said by its kind and its maker, and opens in
       "Harbour roadmap": "page",
       "Harbour standup": "meeting",
       "Budget plan": "note",
-      "Tide tables": "pdf",
+      "Tide tables": "file",
       "Pier notes": "file",
     };
     for (const [name, tone] of Object.entries(expectedTones)) {

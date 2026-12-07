@@ -38,20 +38,9 @@ export function CheckChip({ check }: { check: CheckWords | null }) {
   );
 }
 
-type KindMarkTone =
-  | "pdf"
-  | "web"
-  | "word"
-  | "deck"
-  | "workbook"
-  | "page"
-  | "meeting"
-  | "note"
-  | "file";
+type KindMarkTone = "word" | "deck" | "workbook" | "page" | "meeting" | "note" | "file";
 
 const KIND_MARK_CLASS: Record<KindMarkTone, string> = {
-  pdf: "bg-kind-pdf text-kind-pdf-ink",
-  web: "bg-kind-web text-kind-web-ink",
   word: "bg-kind-word text-kind-word-ink",
   deck: "bg-kind-deck text-kind-deck-ink",
   workbook: "bg-kind-workbook text-kind-workbook-ink",
@@ -62,12 +51,10 @@ const KIND_MARK_CLASS: Record<KindMarkTone, string> = {
 };
 
 export function kindMarkTone(kind: AllKind): KindMarkTone {
-  if (kind === "pdf") return "pdf";
-  if (kind === "web" || kind === "html") return "web";
   if (kind === "docx" || kind === "rtf") return "word";
   if (kind === "pptx") return "deck";
   if (kind === "xlsx" || kind === "csv") return "workbook";
-  if (kind === "page" || kind === "image") return "page";
+  if (kind === "page") return "page";
   if (kind === "meeting" || kind === "transcript") return "meeting";
   if (kind === "note") return "note";
   return "file";

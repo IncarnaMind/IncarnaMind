@@ -1272,13 +1272,17 @@ test.describe
         });
         await expectDocumentCount(win2, total, { timeout: 300_000 });
 
-        // Undo the link -> unlinks cleanly without touching disk
-        await win2.getByTestId("undo-line").getByTestId("undo-action").click();
+        // Undo the link -> unlinks cleanly without touching disk (toast may auto-dismiss during 2,000-file scan)
+        const undoBtn = win2.getByTestId("undo-line").getByTestId("undo-action");
+        if (await undoBtn.isVisible()) await undoBtn.click();
+        else await win2.keyboard.press("Meta+z");
         await expectDocumentCount(win2, 0, { timeout: 60_000 });
         expect(existsSync(versionTarget)).toBe(true);
 
         // Redo the link -> restores all 2,000 with zero duplicates
-        await win2.getByTestId("undo-line").getByTestId("redo-action").click();
+        const redoBtn = win2.getByTestId("undo-line").getByTestId("redo-action");
+        if (await redoBtn.isVisible()) await redoBtn.click();
+        else await win2.keyboard.press("Shift+Meta+z");
         await expectDocumentCount(win2, total, { timeout: 300_000 });
         const relinkedDocs = await listDocumentsFromWindow(win2);
         const uniqueIds = new Set(relinkedDocs.map((d) => d.path ?? d.id));
