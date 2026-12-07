@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
@@ -191,10 +191,23 @@ describe("PR #4189 review findings: provenance resilience, atomic handed restore
 
     await expect(core.putBackVersion({ kind: "document", id: wbDoc.id }, "v1")).rejects.toThrow();
 
-    // Version row v3 must NOT have been left behind, and live copy must still hold v2 bytes.
+    // Version row v3 and its copied file must NOT have been left behind, and live copy must still hold v2 bytes.
     const after = await core.listVersions({ kind: "document", id: wbDoc.id });
     expect(after.versions.map((v) => v.number)).toEqual([2, 1]);
     expect(hashBytes(readFileSync(wbDoc.path))).toBe(hashBytes(wb2));
+    const dbCheck = openDatabase(join(dataDir, "incarnamind.db"));
+    try {
+      const fileRow = dbCheck.get<{ id: string }>(
+        "SELECT id FROM agent_files WHERE document_id = ? AND deleted_at IS NULL",
+        [wbDoc.id],
+      );
+      expect(fileRow?.id).toBeTruthy();
+      if (fileRow) {
+        expect(existsSync(join(dataDir, "Handed files", fileRow.id, "v3"))).toBe(false);
+      }
+    } finally {
+      dbCheck.close();
+    }
   });
 
   test("withNoteCheckpoints skips live-Note checkpoint when staged changes are still waiting", () => {

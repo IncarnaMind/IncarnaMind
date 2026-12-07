@@ -1,4 +1,6 @@
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { mindName } from "../../../../shared/naming";
 import { isWordFile, isWordType } from "../../../../shared/wordFileTypes";
 import { useAskedState } from "../../askedChanges";
 import { files } from "../../core";
@@ -37,6 +39,7 @@ import { dropIntoClass } from "../sidebarRows";
 import { buttonStyle } from "../ui";
 import { ReadOnlyVersionView } from "../versions/ReadOnlyVersionView";
 import { useVersionView } from "../versions/useVersions";
+import { VersionMoreMenu } from "../versions/VersionMoreMenu";
 import { useNoteControls } from "./noteControls";
 import { useTabPlace } from "./tabItems";
 
@@ -98,6 +101,18 @@ export function MindTab({ mindId }: { mindId: string }) {
 
   return (
     <div className="relative flex min-h-0 flex-grow flex-col">
+      {viewingThis &&
+        viewing &&
+        tabId &&
+        placed?.more &&
+        createPortal(
+          <VersionMoreMenu
+            tabId={tabId}
+            viewing={viewing}
+            label={t("mind.more", { title: mindName(mind) || t("mind.untitled") })}
+          />,
+          placed.more,
+        )}
       {viewingThis && viewing && tabId && (
         <ReadOnlyVersionView
           target={viewing.target}
@@ -155,7 +170,7 @@ export function MindTab({ mindId }: { mindId: string }) {
                       value={{
                         top,
                         menu: viewingThis ? null : (placed?.controls ?? null),
-                        more: placed?.more ?? null,
+                        more: viewingThis ? null : (placed?.more ?? null),
                         count,
                         badge: viewingThis ? null : badge,
                         review: review.slot,

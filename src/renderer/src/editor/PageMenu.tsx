@@ -107,6 +107,7 @@ export function PageMenu({
     <span ref={holder} className="contents">
       <ObjectMenu
         target={{ kind: "mind", id: mindId }}
+        tabId={tabId}
         label={t("mind.more", { title: name })}
         testId="page"
         align="end"

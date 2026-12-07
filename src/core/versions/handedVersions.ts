@@ -13,7 +13,7 @@ import { hashBytes, isInside } from "../documents/files";
 import { InvalidInputError, NotFoundError } from "../errors";
 import type { Database } from "../storage";
 import { checkStateFromItem, cleanRequest, displayAgent } from "./actorHelpers";
-import { setHandedRestoredFrom } from "./provenance";
+import { handedProvenanceFor, handedRestoredFromMap, setHandedRestoredFrom } from "./provenance";
 import { comparePlainTextVersions } from "./textCompare";
 import type {
   ItemVersion,
@@ -24,18 +24,6 @@ import type {
   VersionContent,
   VersionTarget,
 } from "./types";
-
-interface HandedProvRow {
-  version_number: number | bigint | null;
-  pairing_id: string;
-  agent: string;
-  pairing_name: string | null;
-  pairing_client: string | null;
-  conv_id: string | null;
-  conv_title: string | null;
-  turn_request: string | null;
-  conv_first_request: string | null;
-}
 
 const parseVersionId = (versionId: string): number => {
   const match = /^v(\d+)$/.exec(versionId);
@@ -55,6 +43,7 @@ export interface HandedVersionsDeps {
   document(documentId: string): Document;
   readKept(path: string): Promise<Uint8Array>;
   writeFile(path: string, bytes: Uint8Array): Promise<void>;
+  removeFile?(path: string): Promise<void>;
   readAgain(path: string): Promise<unknown>;
   readVersionText(documentId: string, contentHash: string): DocumentVersionText | null;
   extractDocxText?(bytes: Uint8Array): Promise<DocumentVersionText["pages"]>;
@@ -66,45 +55,6 @@ export interface HandedVersionsDeps {
 
 export function createHandedVersions(deps: HandedVersionsDeps) {
   const { db, dataDir, handedFiles } = deps;
-
-  const restoredFromMap = (fileId: string): Map<string, number> => {
-    const rows = db.all<{ id: string; restored_from: number | bigint | null }>(
-      `SELECT id, restored_from FROM agent_file_versions
-       WHERE file_id = ? AND deleted_at IS NULL AND restored_from IS NOT NULL`,
-      [fileId],
-    );
-    return new Map(rows.map((r) => [r.id, Number(r.restored_from)]));
-  };
-
-  const provenanceFor = (fileId: string) => {
-    const rows = db.all<HandedProvRow>(
-      `SELECT o.version_number, o.pairing_id, o.agent,
-              p.name AS pairing_name, p.client AS pairing_client,
-              c.id AS conv_id, c.title AS conv_title,
-              t.request AS turn_request,
-              (SELECT t0.request FROM own_ai_turns t0
-               WHERE t0.conversation_id = c.id AND t0.deleted_at IS NULL
-               ORDER BY t0.created_at ASC, t0.rowid ASC LIMIT 1) AS conv_first_request
-       FROM ai_outputs o
-       LEFT JOIN agent_pairings p ON p.id = o.pairing_id
-       LEFT JOIN own_ai_conversations c ON c.id = o.conversation_id AND c.deleted_at IS NULL
-       LEFT JOIN own_ai_turns t ON t.id = o.turn_id AND t.deleted_at IS NULL
-       WHERE o.kind IN ('file', 'word') AND o.target_id = ? AND o.deleted_at IS NULL
-       ORDER BY o.updated_at DESC, o.rowid DESC`,
-      [fileId],
-    );
-    const byNumber = new Map<number, HandedProvRow>();
-    let fallback: HandedProvRow | null = null;
-    for (const row of rows) {
-      if (row.version_number !== null) {
-        const num = Number(row.version_number);
-        if (!byNumber.has(num)) byNumber.set(num, row);
-      } else if (fallback === null) {
-        fallback = row;
-      }
-    }
-    return { byNumber, fallback };
-  };
 
   const canWriteOwnCopy = (file: StoredHandedFile): boolean => {
     if (!file.documentId) return false;
@@ -125,8 +75,8 @@ export function createHandedVersions(deps: HandedVersionsDeps) {
     const forMind = target.kind === "mind";
     const allVersions = handedFiles.versions(file.id);
     const raw = forMind ? allVersions.filter((ver) => ver.mindId !== null) : allVersions;
-    const restoredMap = restoredFromMap(file.id);
-    const { byNumber, fallback } = provenanceFor(file.id);
+    const restoredMap = handedRestoredFromMap(db, file.id);
+    const { byNumber, fallback } = handedProvenanceFor(db, file.id);
     const writable = forMind || canWriteOwnCopy(file);
     const isWord = wordItemOf(file.path) !== null;
     const ordered = [...raw].reverse();
@@ -282,10 +232,11 @@ export function createHandedVersions(deps: HandedVersionsDeps) {
         const previousBytes = await deps.readKept(doc.path).catch(() => null);
         const nextNumber = beforeNumber + 1;
         const relFile = join(HANDED_FOLDER, liveFile.id, `v${nextNumber}`, basename(doc.path));
-        await deps.writeFile(join(dataDir, relFile), bytes);
-        await deps.writeFile(doc.path, bytes);
+        const keptPath = join(dataDir, relFile);
+        await deps.writeFile(keptPath, bytes);
         let added: ReturnType<AgentFiles["addVersion"]>;
         try {
+          await deps.writeFile(doc.path, bytes);
           added = db.transaction(() => {
             const inserted = handedFiles.addVersion(liveFile.id, {
               contentHash,
@@ -299,6 +250,7 @@ export function createHandedVersions(deps: HandedVersionsDeps) {
           });
         } catch (error) {
           if (previousBytes) await deps.writeFile(doc.path, previousBytes).catch(() => undefined);
+          await deps.removeFile?.(keptPath).catch(() => undefined);
           throw error;
         }
         await deps.readAgain(doc.path);

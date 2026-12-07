@@ -19,10 +19,10 @@ import type { Translate } from "../objects";
 import { cursorInFocus, noteOfBlock } from "./blocks";
 import { readMindHandle } from "./handles";
 import type { Command, CommandContext } from "./registry";
-import { mindShown, onlyOne } from "./targets";
+import { mindLiveShown, onlyOne } from "./targets";
 
 function editableNote(ctx: CommandContext): Editor | null {
-  const mindId = mindShown(ctx);
+  const mindId = mindLiveShown(ctx);
   const editor = mindId === null ? null : mindEditor(mindId);
   return editor && !editor.isDestroyed && editor.isEditable ? editor : null;
 }

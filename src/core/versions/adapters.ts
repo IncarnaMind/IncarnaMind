@@ -1,4 +1,5 @@
-import { readFile } from "node:fs/promises";
+import { readFile, rm, rmdir } from "node:fs/promises";
+import { dirname } from "node:path";
 import * as Y from "yjs";
 import { readClaimCheck } from "../../shared/claimChecks";
 import { markValueOf } from "../../shared/markKeys";
@@ -22,6 +23,12 @@ export async function writeVersionFile(
   now: () => string,
 ): Promise<void> {
   await writeWholeFile(path, bytes, now());
+}
+
+/** Removes a rolled-back version file and its parent version folder if now empty. */
+export async function removeVersionFile(path: string): Promise<void> {
+  await rm(path, { force: true });
+  await rmdir(dirname(path)).catch(() => undefined);
 }
 
 /** Extracts plain text pages from `.docx` bytes when `document_pages` has no stored copy for an old version. */

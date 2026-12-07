@@ -22,6 +22,7 @@ import { CloseLineIcon, PinLineIcon, PlusLineIcon } from "../icons";
 import { ObjectMenu, useObjectMenu } from "../ObjectMenu";
 import { SidebarToggle } from "../SidebarToggle";
 import { TasksChip } from "../TasksChip";
+import { useVersionView } from "../versions/useVersions";
 import { VersionChip } from "../versions/VersionChip";
 import { ExportMenu } from "./ExportMenu";
 import { placeNoteControls, useNoteControls } from "./noteControls";
@@ -83,6 +84,7 @@ export function TabStrip({
   const noteMoreReady = useNoteControls((state) =>
     shownId ? state.byTab[shownId]?.moreFilled === true : false,
   );
+  const viewingOldVersion = useVersionView((state) => (shownId ? shownId in state.byTab : false));
 
   /** Arrow keys, Home and End move to another tab of the strip and show it, as in any tab list. */
   const moveFocus = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -162,7 +164,9 @@ export function TabStrip({
         <VersionChip tabId={shown.id} target={{ kind: "mind", id: shown.item.mindId }} />
       )}
       {/* A viewer pane has no Export; Export is the Note's (#2868). */}
-      {shown?.item.kind === "mind" && <ExportMenu mindId={shown.item.mindId} groupId={group.id} />}
+      {shown?.item.kind === "mind" && !viewingOldVersion && (
+        <ExportMenu mindId={shown.item.mindId} groupId={group.id} />
+      )}
       {/* A Note shown has one ⋯, its own once loaded; until then the strip's ⋯ keeps the group reachable (#2868, #3766, #3815). */}
       {shown?.item.kind === "mind" && <span ref={more} className="contents" />}
       {(shown?.item.kind !== "mind" || !noteMoreReady) && (

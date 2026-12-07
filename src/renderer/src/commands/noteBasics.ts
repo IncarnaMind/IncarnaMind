@@ -8,11 +8,11 @@ import { hasChineseText, tidyNote } from "../editor/tidyNote";
 import { insertTableOfContents } from "../editor/tocCommands";
 import { showWorking } from "../undo";
 import type { Command, CommandContext } from "./registry";
-import { mindShown, onlyOne } from "./targets";
+import { mindLiveShown, onlyOne } from "./targets";
 
 /** The open editor of the Mind a command names, or the one in front: null when it isn't open. */
 function openNote(ctx: CommandContext): Editor | null {
-  const mindId = mindShown(ctx);
+  const mindId = mindLiveShown(ctx);
   const editor = mindId === null ? null : mindEditor(mindId);
   return editor && !editor.isDestroyed && editor.isEditable ? editor : null;
 }
@@ -45,9 +45,9 @@ export const noteBasicsCommands: readonly Command[] = [
     appliesTo: ["mind", "tab"],
     // Printing changes nothing.
     reversible: true,
-    when: (ctx) => onlyOne(ctx) && mindShown(ctx) !== null,
+    when: (ctx) => onlyOne(ctx) && mindLiveShown(ctx) !== null,
     async run(ctx) {
-      const mindId = mindShown(ctx);
+      const mindId = mindLiveShown(ctx);
       if (mindId) await core.printMind(mindId);
     },
   },

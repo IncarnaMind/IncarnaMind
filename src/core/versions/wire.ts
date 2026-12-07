@@ -15,6 +15,7 @@ import {
   extractDocxPages,
   mindCheckState,
   readVersionFile,
+  removeVersionFile,
   writeVersionFile,
 } from "./adapters";
 import { createVersions, type VersionsDeps } from "./index";
@@ -185,6 +186,7 @@ export function wireCoreVersions(c: CoreVersionsWireInput) {
     readDeck: c.readDeck,
     readFile: readVersionFile,
     writeFile: (path, bytes) => writeVersionFile(path, bytes, c.now),
+    removeFile: removeVersionFile,
     readAgain: (path) => c.documents.check(path),
     restoreKeptDeck,
     readVersionText: (documentId, contentHash) =>

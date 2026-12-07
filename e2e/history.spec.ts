@@ -401,3 +401,114 @@ test("handed PDF old version renders its own bytes and Put back restores them as
     await app.close();
   }
 });
+
+test("old Note version blocks ⋯ menu and ⌘K live actions and leaves current Note byte-for-byte unchanged", async () => {
+  test.setTimeout(120_000);
+  const { app, window } = await launchApp(dataDir, { home });
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    await dismissChatSetup(window);
+    await acceptPlainTextKeys(window);
+
+    await newMind(window);
+    const editor = window.getByTestId("mind-editor").first();
+    await expect(editor).toBeVisible();
+    await editor.click();
+    await window.keyboard.type("Quarterly Note");
+    await window.keyboard.press("Enter");
+    await window.keyboard.type("Earlier draft alpha.");
+
+    const mindId = await window.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const minds = await bridge.listMinds();
+      const id = minds[0]?.id ?? "";
+      await bridge.saveCheckpoint(id, "export");
+      return id;
+    });
+    expect(mindId).not.toBe("");
+
+    await editor.click();
+    await window.keyboard.press("Enter");
+    await window.keyboard.type("Current draft beta.");
+    await expect(editor).toContainText("Current draft beta.");
+    const bytesBefore = await window.evaluate(async (id) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      await bridge.saveCheckpoint(id, "export");
+      return Array.from((await bridge.openMind(id)).state);
+    }, mindId);
+
+    // Open the older version read-only.
+    await pointAndClick(window, window.getByTestId("version-chip").first());
+    const popover = window.getByTestId("version-list-popover");
+    await expect(popover).toBeVisible();
+    await pointAndClick(
+      window,
+      popover.getByTestId("version-row").last().locator("button.version-row"),
+    );
+    await expect(window.getByTestId("version-top-bar")).toBeVisible();
+    await expect(window.getByTestId("version-note-readonly")).toContainText("Earlier draft alpha.");
+
+    // Tab strip Export button is hidden while viewing an old version.
+    await expect(window.getByTestId("export-menu")).toHaveCount(0);
+
+    // ⋯ menu offers only version-scoped actions (Versions, Put back, Back to current),
+    // never Check, Tie out, Style, Print, Export, Duplicate, or Delete.
+    await pointAndClick(window, window.getByTestId("page-menu"));
+    const menu = window.getByTestId("page-actions");
+    await expect(menu).toBeVisible();
+    await expect(menu.getByTestId("page-versions")).toBeVisible();
+    await expect(menu.getByTestId("page-version-put-back")).toBeVisible();
+    await expect(menu.getByTestId("page-version-back")).toBeVisible();
+    for (const forbidden of [
+      "mind.check",
+      "mind.tieOut",
+      "mind.exportMenu",
+      "mind.print",
+      "mind.duplicate",
+      "mind.delete",
+      "page-style",
+    ]) {
+      await expect(menu.getByTestId(forbidden)).toHaveCount(0);
+    }
+    await window.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+
+    // ⌘K must not offer live-Note Check, Tie out, Insert TOC, Insert table, Style, New tab, Print, or Export.
+    const blockedCommands: ReadonlyArray<{ query: string; id: string }> = [
+      { query: "Check", id: "mind.check" },
+      { query: "Tie out", id: "mind.tieOut" },
+      { query: "Insert table of contents", id: "mind.tableOfContents" },
+      { query: "Insert table", id: "table.insert" },
+      { query: "Style", id: "mind.style" },
+      { query: "New tab in this note", id: "noteTab.new" },
+      { query: "Print", id: "mind.print" },
+      { query: "Export", id: "mind.exportMenu" },
+    ];
+    for (const { query, id } of blockedCommands) {
+      await window.keyboard.press("ControlOrMeta+k");
+      const search = window.getByTestId("palette-search");
+      await expect(search).toBeFocused();
+      await search.fill(query);
+      await expect(
+        window.locator(`[data-testid="palette-item"][data-key="command:${id}"]`),
+      ).toHaveCount(0);
+      await window.keyboard.press("Escape");
+      await expect(search).toBeHidden();
+    }
+
+    // Return via Back to current in the ⋯ menu and verify the live Note is byte-for-byte unchanged.
+    await pointAndClick(window, window.getByTestId("page-menu"));
+    await expect(menu).toBeVisible();
+    await pointAndClick(window, menu.getByTestId("page-version-back"));
+    await expect(window.getByTestId("version-top-bar")).toBeHidden();
+    await expect(editor).toContainText("Current draft beta.");
+
+    const bytesAfter = await window.evaluate(async (id) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      return Array.from((await bridge.openMind(id)).state);
+    }, mindId);
+    expect(bytesAfter).toEqual(bytesBefore);
+  } finally {
+    await app.close();
+  }
+});

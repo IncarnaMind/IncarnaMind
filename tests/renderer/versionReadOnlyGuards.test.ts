@@ -13,20 +13,27 @@ import { translate } from "../../src/shared/i18n";
 
 const fallbackSlots = createContext<{
   menu: HTMLElement | null;
+  more?: HTMLElement | null;
   badge: HTMLElement | null;
   suspended?: boolean;
 }>({
   menu: null,
+  more: null,
   badge: null,
 });
 
 const mocks = vi.hoisted(() => ({
   viewerHandles: [] as Array<{ kind: string; handle: unknown }>,
   listDeckProposals: vi.fn(),
-  lastSlots: null as { menu: HTMLElement | null; badge: HTMLElement | null } | null,
+  lastSlots: null as {
+    menu: HTMLElement | null;
+    more: HTMLElement | null;
+    badge: HTMLElement | null;
+  } | null,
   lastSuspended: undefined as boolean | undefined,
   slotsContext: null as Context<{
     menu: HTMLElement | null;
+    more?: HTMLElement | null;
     badge: HTMLElement | null;
     suspended?: boolean;
   }> | null,
@@ -72,7 +79,7 @@ vi.mock("../../src/renderer/src/commands/handles", async (importOriginal) => {
 vi.mock("../../src/renderer/src/components/MindEditor", () => ({
   MindEditor: () => {
     const slots = useContext(mocks.slotsContext ?? fallbackSlots);
-    mocks.lastSlots = { menu: slots.menu, badge: slots.badge };
+    mocks.lastSlots = { menu: slots.menu, more: slots.more ?? null, badge: slots.badge };
     mocks.lastSuspended = slots.suspended;
     return createElement("div", { "data-testid": "mock-mind-editor" });
   },
@@ -354,14 +361,16 @@ describe("Read-only version view guards (SlidesView proposals & MindTab Check)",
       );
     });
     expect(mocks.lastSlots?.menu).toBeNull();
+    expect(mocks.lastSlots?.more).toBeNull();
     expect(mocks.lastSlots?.badge).toBeNull();
     expect(mocks.lastSuspended).toBe(true);
     expect(commands.get("mind.check")?.when?.(ctx)).toBe(false);
     expect(commands.get("mind.checkEverySentence")?.when?.(ctx)).toBe(false);
     expect(commands.get("mind.checks")?.when?.(ctx)).toBe(false);
     expect(commands.get("mind.checkContradictions")?.when?.(ctx)).toBe(false);
+    expect(commands.get("mind.tieOut")?.when?.(ctx)).toBe(false);
 
-    // Real palette contextAt() converts the front tab into focus: { kind: "mind", id }, and must STILL block Check.
+    // Real palette contextAt() converts the front tab into focus: { kind: "mind", id }, and must STILL block Check & Tie out.
     const { contextAt } = (await import(palettePath)) as {
       contextAt(active: Element | null): Record<string, unknown>;
     };
@@ -371,14 +380,33 @@ describe("Read-only version view guards (SlidesView proposals & MindTab Check)",
     expect(commands.get("mind.checkEverySentence")?.when?.(paletteCtx)).toBe(false);
     expect(commands.get("mind.checks")?.when?.(paletteCtx)).toBe(false);
     expect(commands.get("mind.checkContradictions")?.when?.(paletteCtx)).toBe(false);
+    expect(commands.get("mind.tieOut")?.when?.(paletteCtx)).toBe(false);
 
-    // Explicit sidebar mind target (not from the historical tab) remains checkable.
-    const sidebarCtx = {
-      selection: [{ kind: "mind", id: "mind-1" }],
+    // Unit test for mindLiveShown with a mind focus and NO tabId:
+    // blocked when that mind's front tab is viewing an old version, allowed for another mind.
+    const targetsPath = "../../src/renderer/src/commands/targets";
+    const { mindLiveShown, mindOf } = (await import(targetsPath)) as {
+      mindLiveShown(c: Record<string, unknown>): string | null;
+      mindOf(c: Record<string, unknown>): string | null;
+    };
+    const frontMindFocusNoTab = {
+      selection: [],
       focus: { kind: "mind", id: "mind-1" },
       surface: "sidebar",
     };
-    expect(commands.get("mind.check")?.when?.(sidebarCtx)).toBe(true);
+    expect(mindLiveShown(frontMindFocusNoTab)).toBeNull();
+    expect(mindOf(frontMindFocusNoTab)).toBeNull();
+    expect(commands.get("mind.check")?.when?.(frontMindFocusNoTab)).toBe(false);
+    expect(commands.get("mind.tieOut")?.when?.(frontMindFocusNoTab)).toBe(false);
+
+    const otherMindFocusNoTab = {
+      selection: [{ kind: "mind", id: "mind-2" }],
+      focus: { kind: "mind", id: "mind-2" },
+      surface: "sidebar",
+    };
+    expect(mindLiveShown(otherMindFocusNoTab)).toBe("mind-2");
+    expect(mindOf(otherMindFocusNoTab)).toBe("mind-2");
+    expect(commands.get("mind.check")?.when?.(otherMindFocusNoTab)).toBe(true);
 
     // Non-mind/non-tab focus (e.g. a figure chip or document ref inside a Note) falls back to the front tab:
     // blocked while viewing history, enabled again once back on the live Note.
@@ -391,5 +419,6 @@ describe("Read-only version view guards (SlidesView proposals & MindTab Check)",
       useVersionView.getState().close("tab-mind-1");
     });
     expect(commands.get("mind.checks")?.when?.(otherFocusCtx)).toBe(true);
+    expect(mindLiveShown(frontMindFocusNoTab)).toBe("mind-1");
   });
 });

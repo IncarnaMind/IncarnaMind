@@ -52,6 +52,7 @@ export interface VersionsDeps {
   readDeck(documentId: string): Promise<Uint8Array>;
   readFile(path: string): Promise<Uint8Array>;
   writeFile(path: string, bytes: Uint8Array): Promise<void>;
+  removeFile?(path: string): Promise<void>;
   readAgain(path: string): Promise<unknown>;
   restoreKeptDeck(input: {
     documentId: string;
@@ -101,6 +102,7 @@ export function createVersions(deps: VersionsDeps) {
     document: deps.document,
     readKept: deps.readFile,
     writeFile: deps.writeFile,
+    removeFile: deps.removeFile,
     readAgain: deps.readAgain,
     readVersionText: deps.readVersionText,
     extractDocxText: deps.extractDocxText,

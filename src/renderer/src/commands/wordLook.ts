@@ -1,10 +1,10 @@
 import type { MindLook } from "../../../shared/wordLook";
 import { useWordLooks } from "../wordLooks";
 import type { Command, CommandContext } from "./registry";
-import { mindShown, onlyOne } from "./targets";
+import { mindLiveShown, onlyOne } from "./targets";
 
 const lookShown = (ctx: CommandContext) => {
-  const mindId = mindShown(ctx);
+  const mindId = mindLiveShown(ctx);
   return mindId ? (useWordLooks.getState()[mindId] ?? null) : null;
 };
 

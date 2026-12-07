@@ -5,10 +5,10 @@ import { openOrigin } from "../editor/originActions";
 import { useShownPages } from "../shownPages";
 import { useAppStore } from "../store";
 import type { Command, CommandContext } from "./registry";
-import { mindShown, onlyOne } from "./targets";
+import { mindLiveShown, onlyOne } from "./targets";
 
 const pageShown = (ctx: CommandContext) => {
-  const mindId = mindShown(ctx);
+  const mindId = mindLiveShown(ctx);
   return mindId ? (useShownPages.getState()[mindId] ?? null) : null;
 };
 

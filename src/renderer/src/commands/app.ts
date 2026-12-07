@@ -92,7 +92,7 @@ import { styleCommands } from "./style";
 import { tableCommands } from "./tables";
 import { tabCommands } from "./tabs";
 import { taggingCommands } from "./tagging";
-import { mindInFront, mindLiveShown, mindShown, onlyOne } from "./targets";
+import { mindLiveShown, onlyOne } from "./targets";
 import { taskCommands } from "./tasks";
 import { viewerSelectionCommands } from "./viewerSelection";
 import { webPageCommands } from "./webPages";
@@ -122,15 +122,9 @@ const versionableTab = (ctx: CommandContext) => {
 
 /** The outline of the Note a menu names, or the one in front, while it is shown (#3414). */
 const outlineHeld = (ctx: CommandContext) => {
-  const mindId = mindShown(ctx);
+  const mindId = mindLiveShown(ctx);
   return mindId ? useHeldOutlines.getState()[mindId] : undefined;
 };
-
-/** The Mind a command acts on: the one a menu names, else the one in front (⌘K, the assistant). */
-function mindOf(ctx: CommandContext): string | null {
-  const targets = ctx.selection.length > 0 ? ctx.selection : ctx.focus ? [ctx.focus] : [];
-  return targets.find((each) => each.kind === "mind")?.id ?? mindInFront();
-}
 
 /** The stepper of the focused group's viewer, else of a viewer shown (`QuoteStepper`). */
 const quoteStepsInUse = () => viewerHandleInUse("quoteSteps", useAppStore.getState().layout);
@@ -297,10 +291,11 @@ const appCommands: readonly Command[] = [
     reversible: true,
     // A Mind's row in the sidebar picks for that Mind.
     when: (ctx) =>
-      onlyOne(ctx) && (ctx.here?.["mind.citationStyle"] !== undefined || mindInFront() !== null),
+      onlyOne(ctx) &&
+      (ctx.here?.["mind.citationStyle"] !== undefined || mindLiveShown(ctx) !== null),
     run: (ctx) => {
       if (ctx.here?.["mind.citationStyle"]) return ctx.here["mind.citationStyle"]();
-      const mindId = mindInFront();
+      const mindId = mindLiveShown(ctx);
       if (!mindId) return;
       const button = document.querySelector<HTMLElement>(
         `article[data-mind-id="${mindId}"] [data-testid="references-style"]`,
@@ -334,9 +329,9 @@ const appCommands: readonly Command[] = [
     label: "figures.command",
     group: "main",
     reversible: true,
-    when: (ctx) => onlyOne(ctx) && mindShown(ctx) !== null,
+    when: (ctx) => onlyOne(ctx) && mindLiveShown(ctx) !== null,
     run: (ctx) => {
-      const mindId = mindShown(ctx);
+      const mindId = mindLiveShown(ctx);
       if (mindId) return tieOutFigures(mindId);
     },
   },
@@ -347,9 +342,9 @@ const appCommands: readonly Command[] = [
     label: "figures.title",
     group: "main",
     reversible: true,
-    when: (ctx) => onlyOne(ctx) && mindShown(ctx) !== null,
+    when: (ctx) => onlyOne(ctx) && mindLiveShown(ctx) !== null,
     run: (ctx) => {
-      const mindId = mindShown(ctx);
+      const mindId = mindLiveShown(ctx);
       if (mindId) return openFigureSchedule(mindId);
     },
   },
@@ -423,11 +418,11 @@ const appCommands: readonly Command[] = [
     group: "main",
     reversible: true,
     when: (ctx) => {
-      const mindId = mindOf(ctx);
+      const mindId = mindLiveShown(ctx);
       return onlyOne(ctx) && mindId !== null && canStartSkillDraft(mindId);
     },
     run: (ctx) => {
-      const mindId = mindOf(ctx);
+      const mindId = mindLiveShown(ctx);
       if (mindId) return startSkillFromMind(mindId);
     },
   },
@@ -480,7 +475,7 @@ const appCommands: readonly Command[] = [
   {
     id: "mind.outline",
     label: (ctx, t) => {
-      const mindId = mindShown(ctx);
+      const mindId = mindLiveShown(ctx);
       const open = mindId !== null && useNoteOutlines.getState().open.has(mindId);
       return t(open ? "noteTabs.hide" : "noteTabs.show");
     },
@@ -498,9 +493,9 @@ const appCommands: readonly Command[] = [
     shortcut: { keys: "CmdOrCtrl+F" },
     group: "main",
     reversible: true,
-    when: () => mindInFront() !== null,
-    run: () => {
-      const mindId = mindInFront();
+    when: (ctx) => mindLiveShown(ctx) !== null,
+    run: (ctx) => {
+      const mindId = mindLiveShown(ctx);
       if (mindId) useMindTools.getState().showFind(mindId);
     },
   },
@@ -529,9 +524,9 @@ const appCommands: readonly Command[] = [
     shortcut: { keys: "CmdOrCtrl+Alt+F" },
     group: "main",
     reversible: true,
-    when: () => mindInFront() !== null,
-    run: () => {
-      const mindId = mindInFront();
+    when: (ctx) => mindLiveShown(ctx) !== null,
+    run: (ctx) => {
+      const mindId = mindLiveShown(ctx);
       if (mindId) useMindTools.getState().showFind(mindId, { replace: true });
     },
   },

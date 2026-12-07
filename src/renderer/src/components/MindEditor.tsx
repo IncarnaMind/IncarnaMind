@@ -853,7 +853,7 @@ function MindEditorView({
 
   const editor = useEditor(
     {
-      editable: !readOnly,
+      editable: !readOnly && !slots.suspended,
       // CopyCitations owns plain-text serialization from the sanitized slice so Tiptap's core
       // serializer never bypasses `transformCopied` by reading raw `editor.state.doc` (#4059).
       enableCoreExtensions: { clipboardTextSerializer: false },
@@ -1061,8 +1061,8 @@ function MindEditorView({
   useTabPlaceKept(editor, mindId, tabId);
 
   useEffect(() => {
-    if (!editor.isDestroyed) editor.setEditable(!readOnly && !importing);
-  }, [editor, readOnly, importing]);
+    if (!editor.isDestroyed) editor.setEditable(!readOnly && !importing && !slots.suspended);
+  }, [editor, readOnly, importing, slots.suspended]);
 
   const documents = useAppStore((state) =>
     state.status.kind === "ready" ? state.documents : null,
