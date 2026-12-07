@@ -8,6 +8,15 @@ import type { TestHooks } from "../src/shared/testHooks";
 import { paragraphsOf, part, unzip } from "../tests/helpers/docx";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
+  allItem,
+  fromAllItemMenu,
+  fromFolderMenu,
+  notesInAll,
+  openAll,
+  openFolderInAll,
+  openFromAll,
+} from "./all";
+import {
   addDocuments,
   addToNote,
   askInAssistant,
@@ -26,7 +35,6 @@ import {
   runCommandNamed,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   useLocalChatModel,
 } from "./app";
 
@@ -133,9 +141,10 @@ async function chooseStyle(window: Page, search: string, label: string): Promise
   await expect(picker).toBeHidden();
 }
 
-/** Opens the Mind's page from its row, then its Citation style from ⌘K. */
+/** Opens the Mind's page from its item in All, then its Citation style from ⌘K. */
 async function openPickerFromRow(window: Page, row: Locator): Promise<void> {
-  await pointAndClick(window, row.getByTestId("mind-list-item"));
+  await openAll(window);
+  await pointAndClick(window, row.getByTestId("all-open"));
   await runCommandNamed(window, "mind.citationStyle", "citationStyle.command");
 }
 
@@ -398,13 +407,11 @@ test("in Chinese, a thesis Mind: 引用信息 read from the PDFs waits to be che
     ),
   );
 
-  // The thesis's 引用信息 came from its cover, and waits in the Library to be checked.
-  await window.getByTestId("open-library").click();
-  const thesisRow = window.getByTestId("library-document").filter({ hasText: "林小雨学位论文" });
-  const toggle = thesisRow.getByTestId("cite-as-toggle");
-  await expect(toggle).toHaveText("需要核对");
-  await pointAndClick(window, toggle);
-  const panel = thesisRow.getByTestId("cite-as");
+  // The thesis's 引用信息 came from its cover, and waits in All, from its ⋯, to be checked.
+  await openAll(window);
+  const thesisRow = allItem(window, "林小雨学位论文", false);
+  await fromAllItemMenu(window, thesisRow, "document.citeAs");
+  const panel = window.getByTestId("all-cite-as").getByTestId("cite-as");
   await expect(panel.getByTestId("reference-type")).toHaveValue("thesis");
   await expect(panel.getByTestId("reference-title")).toHaveText("城市绿地与夏季降温调查");
   await expect(panel.getByTestId("reference-authors")).toHaveText("林小雨");
@@ -414,8 +421,9 @@ test("in Chinese, a thesis Mind: 引用信息 read from the PDFs waits to be che
   await screenshot(window, "cite-as-check-zh");
   await pointAndClick(window, panel.getByTestId("reference-confirm"));
   await expect(panel.locator("dt[data-unchecked]")).toHaveCount(0);
-  await expect(toggle).toHaveText("引用信息");
   await expect(window.getByTestId("undo-line")).toContainText("已确认“林小雨学位论文”的引用信息");
+  await window.keyboard.press("Escape");
+  await expect(window.getByTestId("all-cite-as")).toHaveCount(0);
 
   // A Mind in Chinese citing the three: GB/T 7714 by default, and it says so.
   const answer = await ask(window, "城市绿地 each");
@@ -545,7 +553,7 @@ test("in Chinese, a Mind that takes GB/T 7714 by default says so once on the und
     await session.app.close();
     session = await launchApp(dataDir, { fakeChat: true });
     window = session.window;
-    await pointAndClick(window, window.getByTestId("mind-list-item").filter({ hasText: "第一章" }));
+    await openFromAll(window, "第一章", false);
     await expect(window.getByTestId("references")).toHaveAttribute(
       "data-style",
       "gb-t-7714-2015-numeric",
@@ -636,17 +644,15 @@ test("the style chosen for a Mind in a Folder, from its menu, is the one a new M
     const folder = await core.createLibraryGroup({ name: "Thesis", description: "" });
     await core.createMind({ title: "Chapter 1", folderId: folder.id });
   });
-  const folder = sidebarFolder(window, "Thesis");
-  await pointAndClick(window, folder.getByTestId("folder-row"));
-  await expect(folder).toHaveAttribute("data-expanded", "true");
-
-  await openPickerFromRow(window, folder.getByTestId("mind-row").filter({ hasText: "Chapter 1" }));
+  await openFolderInAll(window, "Thesis");
+  await openPickerFromRow(window, allItem(window, "Chapter 1"));
   await chooseStyle(window, "ieee", "IEEE");
 
   // "New note here", from the Folder's menu: it starts in IEEE, ticked in its picker.
-  await pointAndClick(window, folder.getByTestId("folder-row"), { button: "right" });
-  await pointAndClick(window, folder.getByTestId("folder.newMind"));
-  const rows = folder.getByTestId("mind-row");
+  await openAll(window);
+  await fromFolderMenu(window, "folder.newMind");
+  await openAll(window);
+  const rows = await notesInAll(window);
   await expect(rows).toHaveCount(2);
   await openPickerFromRow(window, rows.filter({ hasNotText: "Chapter 1" }));
   const current = window.locator('[data-testid="citation-style-option"][data-current="true"]');
@@ -679,10 +685,7 @@ for (const [language, name, id] of [
           ),
         mindId,
       );
-    const folder = sidebarFolder(window, "Thesis");
-    await pointAndClick(window, folder.getByTestId("folder-row"));
-    await expect(folder).toHaveAttribute("data-expanded", "true");
-    const row = (title: string) => folder.getByTestId("mind-row").filter({ hasText: title });
+    const row = (title: string) => allItem(window, title);
     const picker = window.getByTestId("citation-style-picker");
     const field = picker.getByTestId("citation-style-search");
     const options = picker.getByTestId("citation-style-option");

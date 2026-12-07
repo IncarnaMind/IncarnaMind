@@ -68,6 +68,7 @@ import { createSentryCrashReporter } from "./crashReports";
 import { createHostDeckFiles } from "./deckFiles";
 import { documentsFolder } from "./documentsFolder";
 import { createUtilityProcessEmbedder } from "./embedder";
+import { isInHostedProcessTree } from "./hostedProcessTree";
 import { summarizeWithMeetingAgent } from "./meetingSummaryAgent";
 import { createElectronAudioCapture } from "./meetings/capture";
 import { type CaptureWindows, createCaptureWindows } from "./meetings/captureWindow";
@@ -1276,6 +1277,7 @@ export async function createElectronAdapters(
         dataFolder: app.getPath("userData"),
       }),
       shimScript: join(__dirname, "agentShim.js"),
+      isHostedDescendant: isInHostedProcessTree,
       version: app.getVersion(),
       openLink: openAgentLink,
       applications:
@@ -1307,6 +1309,7 @@ export async function createElectronAdapters(
                 qwenCommand: testOwnAiCommands.qwenCommand ?? null,
                 kimiCommand: testOwnAiCommands.kimiCommand ?? null,
                 antigravityCommand: testOwnAiCommands.antigravityCommand ?? null,
+                gooseCommand: testOwnAiCommands.gooseCommand ?? null,
                 extraSearchFolders: cliFolders,
                 ...(testOwnAiStallMs > 0 && {
                   stallMs: testOwnAiStallMs,

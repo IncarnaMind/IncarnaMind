@@ -29,10 +29,22 @@ import type {
   WorkKind,
 } from "./api";
 import type { Language } from "./language";
+import { AI_PROGRAMS, type AiProgram, CHECK_PROGRAMS, type CheckProgram } from "./usagePrograms";
 
-type OneOf<V extends string> = { readonly kind: "one-of"; readonly values: readonly V[] };
-type Count = { readonly kind: "count" };
-type Flag = { readonly kind: "flag" };
+export { AI_PROGRAMS, type AiProgram, CHECK_PROGRAMS, type CheckProgram };
+
+interface OneOf<V extends string> {
+  readonly kind: "one-of";
+  readonly values: readonly V[];
+}
+
+interface Count {
+  readonly kind: "count";
+}
+
+interface Flag {
+  readonly kind: "flag";
+}
 
 export type UsageField = OneOf<string> | Count | Flag;
 
@@ -203,36 +215,6 @@ export const DOCUMENT_FORMATS = [
   "web",
   "transcript",
 ] as const satisfies readonly DocumentKind[];
-
-export const AI_PROGRAMS = [
-  "claude-desktop",
-  "claude-code",
-  "codex",
-  "cursor",
-  "vscode",
-  "opencode",
-  "openclaw",
-  "antigravity",
-  "gemini-cli",
-  "devin",
-  "cline",
-  "kilo-code",
-  "zed",
-  "trae",
-  "qoder",
-  "codebuddy",
-  "qwen-code",
-  "kimi-code",
-  "workbuddy",
-  "minimax-code",
-  "custom-acp",
-  "other",
-] as const satisfies readonly AgentClientId[];
-
-export type AiProgram = (typeof AI_PROGRAMS)[number];
-
-export const CHECK_PROGRAMS = [...AI_PROGRAMS, "in-app"] as const;
-export type CheckProgram = (typeof CHECK_PROGRAMS)[number];
 
 export const AI_REQUEST_PLACES = ["note_conversation", "outside_agent"] as const;
 export type AiRequestPlace = (typeof AI_REQUEST_PLACES)[number];

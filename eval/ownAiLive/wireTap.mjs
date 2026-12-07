@@ -1,0 +1,160 @@
+#!/usr/bin/env node
+/**
+ * Transparent stdio wire-tap wrapper around an ACP command-line program.
+ *
+ * Reads its configuration from a JSON file whose path is given by `INCARNAMIND_LIVE_TAP_CONFIG`
+ * (or the first CLI argument when invoked as `--tap-config <file>` by a generated shim wrapper).
+ * Passes `--home` ONLY into the spawned program's environment (`HOME` / `USERPROFILE`), never
+ * reads that folder, relays stdin/stdout/stderr untouched, and records every raw ACP ask frame
+ * (`session/request_permission`) plus JSON-RPC request/tool counters to JSONL files.
+ */
+import { appendFileSync, readFileSync } from "node:fs";
+import crossSpawn from "cross-spawn";
+
+function parseConfigAndArgs(argv) {
+  let configPath = process.env.INCARNAMIND_LIVE_TAP_CONFIG ?? "";
+  let forwardArgs = argv;
+  if (argv[0] === "--tap-config" && argv[1]) {
+    configPath = argv[1];
+    forwardArgs = argv.slice(2);
+  }
+  if (!configPath) {
+    process.stderr.write("wireTap: missing --tap-config or INCARNAMIND_LIVE_TAP_CONFIG\n");
+    process.exit(2);
+  }
+  const config = JSON.parse(readFileSync(configPath, "utf8"));
+  return { config, forwardArgs };
+}
+
+function appendJsonl(filePath, entry) {
+  if (!filePath) return;
+  try {
+    appendFileSync(filePath, `${JSON.stringify(entry)}\n`, "utf8");
+  } catch {
+    // Never interrupt wire traffic on logging issues.
+  }
+}
+
+function createLineSniffer(onFrame) {
+  let buffer = "";
+  return (chunk) => {
+    buffer += chunk.toString("utf8");
+    let nl = buffer.indexOf("\n");
+    while (nl !== -1) {
+      const line = buffer.slice(0, nl).trim();
+      buffer = buffer.slice(nl + 1);
+      if (line.startsWith("{")) {
+        try {
+          const parsed = JSON.parse(line);
+          if (parsed && typeof parsed === "object") onFrame(parsed);
+        } catch {
+          // Ignore non-JSON lines (e.g. --version output).
+        }
+      }
+      nl = buffer.indexOf("\n");
+    }
+  };
+}
+
+const { config, forwardArgs } = parseConfigAndArgs(process.argv.slice(2));
+const mode = process.env.INCARNAMIND_LIVE_TAP_MODE ?? config.mode ?? "note";
+const targetArgs = [...(config.prefixArgs ?? []), ...forwardArgs];
+const childEnv = { ...process.env };
+if (config.programHome) {
+  childEnv.HOME = config.programHome;
+  if (process.platform === "win32") childEnv.USERPROFILE = config.programHome;
+}
+delete childEnv.INCARNAMIND_LIVE_TAP_CONFIG;
+delete childEnv.INCARNAMIND_LIVE_TAP_MODE;
+
+const child = crossSpawn(config.command, targetArgs, {
+  env: childEnv,
+  stdio: ["pipe", "pipe", "pipe"],
+});
+child.stdin?.on("error", () => {});
+
+const pendingAskIds = new Set();
+
+const sniffFromAgent = createLineSniffer((frame) => {
+  const method = typeof frame.method === "string" ? frame.method : "";
+  if (method === "session/request_permission") {
+    if (frame.id !== undefined && frame.id !== null) pendingAskIds.add(String(frame.id));
+    appendJsonl(config.asksOut, {
+      at: new Date().toISOString(),
+      program: config.program,
+      mode,
+      direction: "agent->client",
+      method,
+      frame,
+    });
+    return;
+  }
+  if (method === "session/update") {
+    const update = frame.params?.update;
+    const kind = typeof update?.sessionUpdate === "string" ? update.sessionUpdate : "";
+    if (kind === "tool_call" || kind === "tool_call_update") {
+      appendJsonl(config.metricsOut, {
+        at: new Date().toISOString(),
+        program: config.program,
+        mode,
+        kind,
+        toolCallId: update?.toolCallId ?? null,
+        title: update?.title ?? null,
+        status: update?.status ?? null,
+      });
+    }
+  }
+});
+
+const sniffFromClient = createLineSniffer((frame) => {
+  const method = typeof frame.method === "string" ? frame.method : "";
+  if (method === "session/prompt") {
+    appendJsonl(config.metricsOut, {
+      at: new Date().toISOString(),
+      program: config.program,
+      mode,
+      kind: "session/prompt",
+      id: frame.id ?? null,
+    });
+    return;
+  }
+  if (frame.id !== undefined && frame.id !== null && pendingAskIds.has(String(frame.id))) {
+    pendingAskIds.delete(String(frame.id));
+    appendJsonl(config.asksOut, {
+      at: new Date().toISOString(),
+      program: config.program,
+      mode,
+      direction: "client->agent",
+      method: "session/request_permission:response",
+      frame,
+    });
+  }
+});
+
+process.stdin.on("data", (chunk) => {
+  sniffFromClient(chunk);
+  if (child.stdin && !child.stdin.destroyed) child.stdin.write(chunk);
+});
+process.stdin.on("end", () => {
+  if (child.stdin && !child.stdin.destroyed) child.stdin.end();
+});
+
+child.stdout.on("data", (chunk) => {
+  sniffFromAgent(chunk);
+  process.stdout.write(chunk);
+});
+child.stderr.on("data", (chunk) => {
+  process.stderr.write(chunk);
+});
+
+child.on("error", (error) => {
+  process.stderr.write(`wireTap: failed to spawn ${config.command}: ${error.message}\n`);
+  process.exit(127);
+});
+child.on("close", (code, signal) => {
+  if (signal) {
+    process.kill(process.pid, signal);
+    return;
+  }
+  process.exit(code ?? 1);
+});

@@ -1,0 +1,95 @@
+import { getSchema } from "@tiptap/core";
+import { yXmlFragmentToProseMirrorRootNode } from "@tiptap/y-tiptap";
+import * as Y from "yjs";
+import type { Document, MindContentSnapshot } from "../../src/core/api";
+import { MIND_CONTENT_FIELD } from "../../src/core/api";
+import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { readNoteState } from "../../src/renderer/src/noteState";
+import { decideProposals } from "../../src/shared/proposals";
+import type { CheckCounts } from "./table";
+
+const mindSchema = getSchema(noteExtensions());
+
+export interface InspectedNote {
+  text: string;
+  hasSummary: boolean;
+  checkCounts: CheckCounts;
+}
+
+/**
+ * Checks whether the Note received a substantive 3-point summary of the Northwind Documents:
+ * at least 3 non-empty content lines/items (or numbered/bulleted points) containing Northwind figures.
+ */
+function detectsThreePointSummary(text: string): boolean {
+  const lines = text
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  const figureHits = [/48\.2|4820/, /18\.4/, /1,?420|19\.6|1960|96\.7|22%/].filter((pattern) =>
+    pattern.test(text),
+  ).length;
+  const numberedOrBulleted = lines.filter((line) => /^(?:\d+[.)、]|[-*•])\s*/.test(line)).length;
+  return figureHits >= 2 && (lines.length >= 3 || numberedOrBulleted >= 3);
+}
+
+export function inspectNoteSnapshot(
+  snapshot: MindContentSnapshot,
+  documents: readonly Document[],
+  folderId: string | null,
+): InspectedNote {
+  const doc = new Y.Doc();
+  try {
+    const state =
+      snapshot.state instanceof Uint8Array ? snapshot.state : Uint8Array.from(snapshot.state);
+    Y.applyUpdate(doc, state);
+    const fragment = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const root = yXmlFragmentToProseMirrorRootNode(fragment, mindSchema);
+    const text = root.textBetween(0, root.content.size, "\n").trim();
+    const { health } = readNoteState({
+      doc,
+      cellFigures: snapshot.cellFigures ?? [],
+      footing: snapshot.footing ?? [],
+      judged: snapshot.judged ?? undefined,
+      documents,
+      keptCitationTexts: [],
+      folderId,
+    });
+    const checkCounts: CheckCounts = {
+      supported: health.supported,
+      contradicted: health.contradicted.length,
+      unsupported: health.unsupported.length,
+      notFound: health.notFound.length,
+      notChecked: health.toCheck.length,
+      total: health.checkable,
+    };
+    return { text, hasSummary: detectsThreePointSummary(text), checkCounts };
+  } finally {
+    doc.destroy();
+  }
+}
+
+/**
+ * Accepts applied proposals on the Note's Yjs document (mirroring what the asking window does
+ * when a Note turn lands with `applied` changes) so subsequent Checks examine the written claims.
+ */
+export function buildAcceptProposalsUpdate(snapshot: MindContentSnapshot): Uint8Array | null {
+  const doc = new Y.Doc();
+  try {
+    const state =
+      snapshot.state instanceof Uint8Array ? snapshot.state : Uint8Array.from(snapshot.state);
+    Y.applyUpdate(doc, state);
+    const before = Y.encodeStateVector(doc);
+    let resolved = 0;
+    doc.transact(() => {
+      resolved = decideProposals(
+        doc.getXmlFragment(MIND_CONTENT_FIELD),
+        () => true,
+        "accept",
+      ).length;
+    });
+    if (resolved === 0) return null;
+    return Y.encodeStateAsUpdate(doc, before);
+  } finally {
+    doc.destroy();
+  }
+}

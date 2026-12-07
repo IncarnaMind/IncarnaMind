@@ -4484,13 +4484,12 @@ export interface AgentOpened {
 /** At most this many groups sit side by side. */
 export const MAX_TAB_GROUPS = 3;
 
-/** What a tab shows. The Library has one tab per window. */
+/** What a tab shows. All (`library`) and Home have one tab per window. */
 export type TabItem =
   | { kind: "mind"; mindId: string }
   | { kind: "figures"; mindId: string }
   | { kind: "library" }
   | { kind: "home" }
-  | { kind: "artifacts" }
   | { kind: "document"; documentId: string }
   | { kind: "canvas"; canvasId: string };
 
@@ -13447,6 +13446,7 @@ export const AGENT_CLIENT_IDS = [
   "codebuddy",
   "qwen-code",
   "kimi-code",
+  "goose",
   "workbuddy",
   "minimax-code",
   "custom-acp",

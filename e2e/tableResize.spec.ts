@@ -6,6 +6,7 @@ import type { CoreBridge } from "../src/core";
 import type { Language } from "../src/core/language";
 import { buildPdf } from "../tests/helpers/pdf";
 import { wordFile } from "../tests/helpers/word";
+import { allItems, openAll } from "./all";
 import {
   addDocuments,
   addToNote,
@@ -494,7 +495,8 @@ for (const language of ["en", "zh-CN"] as const) {
     // 11. Restart persistence: table column widths, row height, and picture size all survive restart.
     await app.close();
     const second = await launchApp(dataDir, { home });
-    await second.window.getByTestId("mind-list-item").first().click();
+    await openAll(second.window);
+    await allItems(second.window).first().getByTestId("all-open").click();
     const reopenedEditor = second.window.getByTestId("mind-editor");
     const reopenedTable = reopenedEditor.locator("table").first();
     await expect(reopenedTable).toBeVisible();

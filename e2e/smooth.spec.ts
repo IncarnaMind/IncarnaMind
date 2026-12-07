@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openAll } from "./all";
 import {
   assistantAnswers,
   createDataFolder,
@@ -19,9 +20,8 @@ import {
 
 /*
  * Nothing moves that the User didn't move (DESIGN.md › Feel): adding Documents,
- * through their processing and Tagging, moves no row of the sidebar; a status
- * is shown only once it has lasted 300 ms; a Tag's dot has its place kept; and
- * the Question doesn't jump when its Answer starts. Measured with the browser's
+ * through their processing, moves no item of All; a status is shown only once it
+ * has lasted 300 ms; and the Question doesn't jump when its Answer starts. Measured with the browser's
  * own layout-shift entries, and with a frame by frame sample where an entry
  * can't see the change (a name cut shorter).
  */
@@ -37,23 +37,27 @@ test.afterEach(async () => {
   await removeDataFolder(sources);
 });
 
-/** What the page keeps while a test watches: shifts, and the sidebar's rows frame by frame. */
+/** What the page keeps while a test watches: shifts, and All's Documents frame by frame. */
 interface Watch {
   shifts: { at: number; moved: string[] }[];
   frames: {
     at: number;
     status: string;
-    names: Record<string, { width: number; status: string; tagging: string; marked: boolean }>;
+    names: Record<string, { width: number; status: string }>;
   }[];
 }
 
-/** Starts the watch: from now on the page records its layout shifts and, each frame, its rows. */
-const watchSidebar = (window: Page) =>
-  window.evaluate(() => {
+/**
+ * Opens All and starts the watch: from now on the page records its layout shifts and, each frame,
+ * All's Documents, with the footer's status.
+ */
+const watchAll = async (window: Page) => {
+  await openAll(window);
+  await window.evaluate(() => {
     const watch: Watch = { shifts: [], frames: [] };
     (globalThis as unknown as { watch: Watch }).watch = watch;
     const sidebar = () => document.querySelector('[data-testid="sidebar"]');
-    const tree = () => sidebar()?.querySelector('[role="tree"]') ?? null;
+    const tree = () => document.querySelector('[data-testid="all-items"]');
     new PerformanceObserver((list) => {
       for (const entry of list.getEntries() as unknown as {
         startTime: number;
@@ -73,14 +77,12 @@ const watchSidebar = (window: Page) =>
     }).observe({ type: "layout-shift", buffered: true });
     const tick = () => {
       const names: Watch["frames"][number]["names"] = {};
-      for (const row of sidebar()?.querySelectorAll('[data-testid="document-list-item"]') ?? []) {
-        const name = row.querySelector('[data-testid="row-text"]');
+      for (const row of tree()?.querySelectorAll('[data-item^="document:"]') ?? []) {
+        const name = row.querySelector('[data-testid="all-open"]');
         if (name) {
-          names[row.getAttribute("data-document-id") ?? ""] = {
+          names[row.getAttribute("data-item") ?? ""] = {
             width: Math.round(name.getBoundingClientRect().width * 10) / 10,
             status: row.getAttribute("data-status") ?? "",
-            tagging: row.getAttribute("data-tagging") ?? "",
-            marked: row.querySelector('[data-testid="tag-marks"]') !== null,
           };
         }
       }
@@ -93,19 +95,14 @@ const watchSidebar = (window: Page) =>
     };
     requestAnimationFrame(tick);
   });
+};
 
 const watched = (window: Page) =>
   window.evaluate(() => (globalThis as unknown as { watch: Watch }).watch);
 
 const settled = (frame: Watch["frames"][number]) => {
   const rows = Object.values(frame.names);
-  return (
-    rows.length > 0 &&
-    frame.status === "" &&
-    rows.every(
-      (row) => row.status === "ready" && row.tagging !== "pending" && row.tagging !== "tagging",
-    )
-  );
+  return rows.length > 0 && frame.status === "" && rows.every((row) => row.status === "ready");
 };
 
 // The watch ends on what the sampler saw, not on what the page shows now: a check that lands
@@ -132,7 +129,7 @@ function shownTooShort(frames: Watch["frames"], leastMs: number): string[] {
 }
 
 /**
- * When the sidebar stopped making room for the Documents just added: the last frame whose rows,
+ * When All stopped making room for the Documents just added: the last frame whose rows,
  * or a name's width, differed from the frame before. A loaded runner lays six out over a few
  * hundred milliseconds rather than in one frame, and those moves are the User's own add (#1741);
  * only what moves a row after it stopped counts.
@@ -152,7 +149,7 @@ function rowsSettledAt(frames: Watch["frames"]): number | null {
   return settled;
 }
 
-/** Documents with names long enough to be cut in the sidebar, one a Chinese name; six unless fewer are asked for. */
+/** Documents with names long enough to be cut in All, one a Chinese name; six unless fewer are asked for. */
 async function someDocuments(count = 6): Promise<string[]> {
   const names = [
     "Harbour sediment survey, east basin transects, combined field notes, part 1",
@@ -176,7 +173,7 @@ async function someDocuments(count = 6): Promise<string[]> {
 
 for (const language of ["en", "zh-CN"] as const) {
   for (const width of [1100, 1440]) {
-    test(`adding six Documents moves no row of the sidebar, through processing and Tagging; a status shows only after 300 ms and stays 500 ms, and a Tag's dot has its place kept (${language}, ${width}px)`, async () => {
+    test(`adding six Documents moves no item of All, through their processing; a status shows only after 300 ms and stays 500 ms, and a name keeps its width once read (${language}, ${width}px)`, async () => {
       test.setTimeout(120_000);
       const paths = await someDocuments();
       const { app, window } = await launchApp(dataDir, { fakeChat: true });
@@ -189,41 +186,35 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(window.getByTestId("undo-line").getByTestId("undo-message")).toHaveCount(0, {
         timeout: 15_000,
       });
-      await watchSidebar(window);
+      await watchAll(window);
 
       await window.getByTestId("add-documents-input").setInputFiles(paths);
       await expectReadyDocuments(window, 6);
       await untilSettled(window);
       const seen = await watched(window);
 
-      // The User's own action: their files arriving, and the sidebar making room for them,
+      // The User's own action: their files arriving, and All making room for them,
       // once the rows have stopped arriving and being cut to fit.
       const arrived = rowsSettledAt(seen.frames) ?? 0;
       const unasked = seen.shifts.filter((shift) => shift.at > arrived + 100);
-      expect(unasked, "layout shifts in the sidebar's rows").toEqual([]);
+      expect(unasked, "layout shifts in All's items").toEqual([]);
 
       // A status shows only after 300 ms, and stays at least 500 ms (a frame is about 17 ms).
       expect(shownTooShort(seen.frames, 480), "a status shown for under 500 ms").toEqual([]);
 
-      // Once a Document is read, its name keeps its width while its Tags arrive; one that ends
-      // with none only gets the room back its dot's place held.
-      const widths = new Map<string, { each: number[]; marked: boolean }>();
+      // Once a Document is read, its name keeps its width.
+      const widths = new Map<string, number[]>();
       for (const frame of seen.frames) {
         for (const [id, row] of Object.entries(frame.names)) {
           if (row.status !== "ready") continue;
-          const kept = widths.get(id) ?? { each: [], marked: false };
-          if (kept.each.at(-1) !== row.width) kept.each.push(row.width);
-          kept.marked = row.marked;
-          widths.set(id, kept);
+          const each = widths.get(id) ?? [];
+          if (each.at(-1) !== row.width) each.push(row.width);
+          widths.set(id, each);
         }
       }
       expect(widths.size).toBeGreaterThan(0);
-      for (const [id, { each, marked }] of widths) {
-        if (marked) expect(each, `the name's width of ${id}, once tagged`).toHaveLength(1);
-        else
-          expect(each, `the name's width of ${id}, untagged`).toEqual(
-            each.toSorted((a, b) => a - b),
-          );
+      for (const [id, each] of widths) {
+        expect(each, `the name's width of ${id}, once read`).toHaveLength(1);
       }
       await app.close();
     });
@@ -242,7 +233,7 @@ for (const count of [3, 4, 5]) {
     await expect(window.getByTestId("undo-line").getByTestId("undo-message")).toHaveCount(0, {
       timeout: 15_000,
     });
-    await watchSidebar(window);
+    await watchAll(window);
 
     await window.getByTestId("add-documents-input").setInputFiles(paths);
     await expectReadyDocuments(window, count);
@@ -279,7 +270,7 @@ test("a status the first open held back shows after 300 ms and stays 500 ms from
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await useLocalChatModel(window);
-  await watchSidebar(window);
+  await watchAll(window);
   // A file of the User's own ends the quiet first open; what it holds back is the example's own
   // work, so the scan is read as one of the example's, in its Linked folder (#3791).
   const examplesFolder = await window.evaluate(async () => {

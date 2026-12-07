@@ -1,18 +1,17 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
-  addDocuments,
   createDataFolder,
   frontMind,
   launchApp,
   newMind,
   openProviderRow,
   openSettings,
-  pointAndClick,
   removeDataFolder,
   saveProvider,
   setLanguage,
@@ -133,33 +132,10 @@ test("a profile from before first setup, with Notes and no AI, says what asking 
   await noOldAssistant(window);
   await shot(window, "home-content-en-1440");
 
-  await window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first().click();
+  await openFromAllByKey(window, `mind:${mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
   await expect(noteFoot(window)).toBeVisible();
   await noOldAssistant(window);
-
-  // Organize with no AI says what it needs and the way to connect one.
-  const sources = await createDataFolder();
-  try {
-    const survey = join(sources, "Harbour survey.md");
-    await writeFile(survey, "# Harbour survey\n\nThe berth depth at the north quay.\n");
-    await window.evaluate(async () => {
-      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      await bridge.createLibraryGroup({ name: "Harbour", description: "" });
-    });
-    await addDocuments(window, [survey]);
-    await pointAndClick(window, window.getByTestId("open-library"));
-    const library = window.getByTestId("library");
-    await pointAndClick(window, library.getByTestId("library-organize"));
-    const needs = library.getByTestId("library-organize-needs-ai");
-    await expect(needs.locator("p")).toHaveText("Organizing needs your AI");
-    const connect = needs.getByTestId("library-organize-connect-ai");
-    await expect(connect).toHaveText("Connect your AI");
-    await pointAndClick(window, connect);
-  } finally {
-    await removeDataFolder(sources);
-  }
-  await expect(window.getByTestId("settings")).toHaveAttribute("data-page", "ai");
 });
 
 test("a profile with a model keeps it and can remove it, and nothing new is added in IncarnaMind", async () => {

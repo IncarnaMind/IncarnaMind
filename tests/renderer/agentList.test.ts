@@ -56,6 +56,6 @@ describe("the agents a list shows", () => {
 
   // protects=Other agent is always there to connect an agent the list doesn't name; fails_when=a name with no match leaves nothing to choose
   it("keeps Other agent when nothing matches", () => {
-    expect(ids(agentsShown(listed(["cursor"]), "goose", nameOf))).toEqual(["other"]);
+    expect(ids(agentsShown(listed(["cursor"]), "aider", nameOf))).toEqual(["other"]);
   });
 });

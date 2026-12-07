@@ -15,6 +15,13 @@ import type { TestHooks } from "../src/shared/testHooks";
 import { footnotesOf, part, unzip } from "../tests/helpers/docx";
 import { commented, paragraph, run, wordFile } from "../tests/helpers/word";
 import {
+  documentInAll,
+  documentsInAll,
+  expectDocumentStatus,
+  openAll,
+  openDocumentFromAll,
+} from "./all";
+import {
   addDocuments,
   addToNote,
   askInAssistant,
@@ -117,7 +124,8 @@ test("Word, PowerPoint, Excel and CSV files in a linked folder are cited by sect
   await linkFolderFromSidebar(app, window, library);
 
   // Each file becomes a Document, and is processed.
-  const items = window.getByTestId("document-list-item");
+  await openAll(window);
+  const items = documentsInAll(window);
   await expect(items).toHaveCount(FILES.length);
   for (let index = 0; index < FILES.length; index++) {
     await expect(items.nth(index)).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
@@ -313,7 +321,8 @@ test("a Markdown file opens at its cited section and a text file at its cited li
   await dismissChatSetup(window);
   await widen(app, window);
   await window.getByTestId("add-documents-input").setInputFiles([notes, log]);
-  const items = window.getByTestId("document-list-item");
+  await openAll(window);
+  const items = documentsInAll(window);
   await expect(items).toHaveCount(2);
   for (let index = 0; index < 2; index++) {
     await expect(items.nth(index)).toHaveAttribute("data-status", "ready");
@@ -362,7 +371,7 @@ test("a deck opens at a quote in a slide's speaker notes, which open, and marks 
   await dismissChatSetup(window);
   await widen(app, window);
   await window.getByTestId("add-documents-input").setInputFiles([deck]);
-  await expect(window.getByTestId("document-list-item")).toHaveAttribute("data-status", "ready");
+  await expectDocumentStatus(window);
   const documentId = await documentIdOf(window, "Quarterly Research Update");
   const viewer = window.getByTestId("viewer");
   const mark = viewer.getByTestId("viewer-quote-mark");
@@ -746,9 +755,9 @@ test("a Word file over 500 MB fails as too large to open, in English and Chinese
       [huge, normal],
     );
 
-    const items = window.getByTestId("document-list-item");
-    const refused = items.filter({ hasText: "Huge" });
-    const review = items.filter({ hasText: "Coastal Flood Risk Review" });
+    await openAll(window);
+    const refused = documentInAll(window, "Huge");
+    const review = documentInAll(window, "Coastal Flood Risk Review");
     await expect(refused).toHaveAttribute("data-status", "failed", { timeout: 30_000 });
     await expect(review).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
     // "Failed" at the row's end; the reason for screen readers, and the limit in its tooltip.
@@ -783,7 +792,7 @@ test("a Word file over 500 MB fails as too large to open, in English and Chinese
     // Opened, the viewer says why it can't show it.
     const viewer = window.getByTestId("viewer");
     // Opened, it says why in the same plain words as its row, with the way on (#763).
-    await refused.getByTestId("open-document").click();
+    await refused.getByTestId("all-open").click();
     const tooLarge = viewer.getByRole("alert");
     await expect(tooLarge).toContainText("This file is too large to open", { timeout: 30_000 });
     await expect(viewer.getByTestId("viewer-fix-open")).toHaveText("Open in default app");
@@ -800,7 +809,7 @@ test("a Word file over 500 MB fails as too large to open, in English and Chinese
       }),
     );
     // The Word file beside it is drawn as before.
-    await review.getByTestId("open-document").click();
+    await openDocumentFromAll(window, "Coastal Flood Risk Review");
     await expect(window.getByTestId("viewer-title")).toHaveText("Coastal Flood Risk Review");
     await expect(viewer.getByTestId("viewer-docx")).toHaveAttribute("data-rendered", "yes");
     await expect(viewer.getByTestId("viewer-docx")).toContainText("Coastal Flood Risk Review");

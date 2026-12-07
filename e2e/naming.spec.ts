@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { allItem, openAll } from "./all";
 import {
   addToNote,
   askInAssistant,
@@ -11,6 +12,8 @@ import {
   launchApp,
   nameMind,
   newMind,
+  openPageMenu,
+  pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
@@ -41,25 +44,22 @@ test("a Mind's page has no title field: its first line names it, live, until a n
   // The cursor is on the new Mind's first line, with nothing above it.
   await enterContent(window);
   await expect(window.getByTestId("mind-title")).toHaveCount(0);
-  const row = window.getByTestId("mind-list-item");
   const tab = window.getByTestId("mind-tab");
-  await expect(row).toContainText("Untitled");
   await expect(tab).toContainText("Untitled");
 
   await window.keyboard.type("Tides in Bergen");
-  await expect(row).toContainText("Tides in Bergen");
   await expect(tab).toContainText("Tides in Bergen");
   await window.keyboard.type(" and the moon");
-  await expect(row).toContainText("Tides in Bergen and the moon");
   await expect(tab).toContainText("Tides in Bergen and the moon");
+  // All names it the same way.
+  await openAll(window);
+  await expect(allItem(window, "Tides in Bergen and the moon")).toBeVisible();
+  await tab.click();
 
-  // Rename in the sidebar names it, and leaves its text as it is.
-  const mindRow = window.getByTestId("mind-row");
+  // Rename from the page's ⋯ names it, and leaves its text as it is.
   const rename = async () => {
-    await mindRow.hover();
-    await mindRow.getByTestId("mind-menu").click();
-    await mindRow.getByTestId("mind.rename").click();
-    const field = window.getByTestId("mind-rename");
+    await pointAndClick(window, (await openPageMenu(window)).getByTestId("mind.rename"));
+    const field = window.getByTestId("tab-rename");
     await expect(field).toBeFocused();
     return field;
   };
@@ -67,15 +67,13 @@ test("a Mind's page has no title field: its first line names it, live, until a n
   await expect(field).toHaveAttribute("placeholder", "Tides in Bergen and the moon");
   await field.fill("My own title");
   await field.press("Enter");
-  await expect(row).toContainText("My own title");
-  await expect(row).not.toContainText("Tides");
   await expect(tab).toContainText("My own title");
+  await expect(tab).not.toContainText("Tides");
   await expect(window.getByTestId("mind-editor")).toHaveText("Tides in Bergen and the moon");
 
   // Cleared, the first line names it again.
   await (await rename()).fill("");
   await window.keyboard.press("Enter");
-  await expect(row).toContainText("Tides in Bergen and the moon");
   await expect(tab).toContainText("Tides in Bergen and the moon");
   await app.close();
 });
@@ -91,7 +89,7 @@ test("a long first line is cut at a word, and a Chinese one at a character", asy
   await window.keyboard.type(
     "How much cooler are large irrigated parks than the surrounding built-up streets during clear windless summer nights",
   );
-  const row = window.getByTestId("mind-list-item");
+  const row = frontMindName(window);
   await expect(row).toContainText("irrigated parks");
   await expect(row).not.toContainText("than");
 
@@ -99,10 +97,8 @@ test("a long first line is cut at a word, and a Chinese one at a character", asy
   await window.getByTestId("plus-new-mind").click();
   await enterContent(window);
   await window.keyboard.type("夜间降温".repeat(20));
-  await expect(window.getByTestId("mind-list-item").first()).toContainText("夜间降温".repeat(15));
-  await expect(window.getByTestId("mind-list-item").first()).not.toContainText(
-    "夜间降温".repeat(16),
-  );
+  await expect(row).toContainText("夜间降温".repeat(15));
+  await expect(row).not.toContainText("夜间降温".repeat(16));
 });
 
 const FROM_QUESTION = [
@@ -169,8 +165,6 @@ for (const { language, width, question, name } of FROM_QUESTION) {
       added.getByTestId("answer-added-undo").boundingBox(),
     ]);
     expect(Math.abs((undo?.y ?? 0) - (words?.y ?? 100))).toBeLessThan(8);
-    const row = window.getByTestId("mind-list-item");
-    await expect(row).toContainText(name);
     // Not typed: Rename's field would be empty.
     const typed = await (await coreOf(window)).evaluate(
       async (core) => (await core.listMinds())[0]?.title,
@@ -211,7 +205,8 @@ test("a name the User typed is never replaced when an Answer is added to the Min
   await addToNote(window, answer);
 
   await expect(frontMindName(window)).toHaveText("My own title");
-  await expect(window.getByTestId("mind-list-item")).toContainText("My own title");
-  await expect(window.getByTestId("mind-list-item")).not.toContainText("How many days");
+  await openAll(window);
+  await expect(allItem(window, "My own title")).toBeVisible();
+  await expect(allItem(window, "How many days", false)).toHaveCount(0);
   await app.close();
 });

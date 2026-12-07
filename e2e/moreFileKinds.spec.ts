@@ -3,6 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { expectDocumentStatus, openDocumentFromAll } from "./all";
 import {
   askInAssistant,
   createDataFolder,
@@ -91,8 +92,7 @@ for (const [language, width] of [
 
     // The picture's status says its text is being read, then it is ready.
     await window.getByTestId("add-documents-input").setInputFiles([pictureFile]);
-    const row = window.getByTestId("document-list-item").filter({ hasText: "Whiteboard" });
-    await expect(row).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
+    await expectDocumentStatus(window, "Whiteboard", "ready", { timeout: 30_000 });
 
     // A Question about it is answered with a Citation whose card says where the text came from.
     const answer = await ask(window, question);
@@ -136,9 +136,8 @@ for (const [language, width] of [
       ["Harbour rules", ["Harbour rules", "Scope"]],
       ["notice", ["Harbour notice", "Fees", "Berthing & mooring: 42"]],
     ] as const) {
-      const added = window.getByTestId("document-list-item").filter({ hasText: name });
-      await expect(added).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
-      await added.getByTestId("open-document").click();
+      await expectDocumentStatus(window, name, "ready", { timeout: 30_000 });
+      await openDocumentFromAll(window, name);
       for (const word of words) {
         await expect(window.getByTestId("viewer")).toContainText(word);
       }
@@ -147,6 +146,11 @@ for (const [language, width] of [
 
     // Two files it can't take: the next step each, and where each is.
     await window.getByTestId("add-documents-input").setInputFiles([old, pages]);
+    const hidden = window.locator('[data-testid="sidebar-panel"][data-hidden="true"]');
+    if ((await hidden.count()) > 0) {
+      await window.getByTestId("sidebar-toggle").click();
+      await expect(hidden).toHaveCount(0);
+    }
     const skipped = window.getByTestId("sidebar").getByTestId("skipped-files");
     await expect(skipped).toContainText(language === "en" ? "Skipped 2 files" : "已跳过 2 个文件");
     await skipped.getByTestId("skipped-files-show").click();

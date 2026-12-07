@@ -175,13 +175,10 @@ vi.mock("../../src/renderer/src/components/ObjectMenu", () => ({
   ObjectMenu: () =>
     createElement("button", { type: "button", "data-testid": "document-menu" }, "Document menu"),
 }));
-vi.mock("../../src/renderer/src/components/DocumentsSection", () => ({
+vi.mock("../../src/renderer/src/components/DocumentLabels", () => ({
   YourNoteLabel: () => null,
 }));
 vi.mock("../../src/renderer/src/components/TagChips", () => ({ DocumentTagChips: () => null }));
-vi.mock("../../src/renderer/src/components/library/DocumentMoveTo", () => ({
-  moveDocumentsBeside: vi.fn(),
-}));
 vi.mock("../../src/renderer/src/useRename", () => ({
   useRename: () => ({ renaming: false, nameProps: {} }),
 }));

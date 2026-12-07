@@ -108,6 +108,12 @@ export interface ClientDefinition {
    * because its ACP session opens while MCP tool discovery connects asynchronously (#4049).
    */
   waitsForToolsListed?: true;
+  /**
+   * Accepts MCP 2026-07-28 `server/discover` as initial session readiness before prompting
+   * (Goose 1.61.1 defers `tools/list` until `session/prompt`), while still requiring that first
+   * request's `tools/list` to succeed with at least one Tool (#4049).
+   */
+  acceptsDiscoverAsReady?: true;
   /** Where the User gets this command-line AI when it isn't installed on this computer. */
   installUrl?: string;
 }
@@ -525,6 +531,21 @@ const CLIENT_DEFINITIONS = [
     skills: [SHARED_SKILLS, [".kimi-code", "skills"]],
   },
   {
+    // https://block.github.io/goose/docs/getting-started/using-extensions: interactive `goose configure`
+    // or Desktop Extensions screen; Note conversations pass our server per session over ACP v1 (#4049).
+    id: "goose",
+    name: "Goose",
+    setup: "manual",
+    noteConversation: true,
+    acceptsDiscoverAsReady: true,
+    installUrl: "https://block.github.io/goose/",
+    commands: ["goose"],
+    homePrograms: [
+      [".local", "bin", "goose"],
+      [".local", "bin", "goose.exe"],
+    ],
+  },
+  {
     // https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/MCP-Guide
     // gives ~/.workbuddy/mcp.json for every project.
     id: "workbuddy",
@@ -563,9 +584,6 @@ const CLIENT_DEFINITIONS = [
 ] as const satisfies readonly ClientDefinition[];
 
 export const AGENT_CLIENT_DEFINITIONS: readonly ClientDefinition[] = CLIENT_DEFINITIONS;
-/** Clients offered in Settings › AI and first-run lists (excludes `"custom-acp"`, which has its own row). */
-export const LISTED_AGENT_CLIENT_DEFINITIONS: readonly ClientDefinition[] =
-  CLIENT_DEFINITIONS.filter((client) => client.id !== "custom-acp");
 
 /** Command-line AIs IncarnaMind runs directly for a Note's conversation, from their definitions. */
 export type NoteConversationClientId = Extract<
@@ -575,9 +593,7 @@ export type NoteConversationClientId = Extract<
 
 /** Every client whose definition enables direct Note conversations, in catalog order. */
 export const NOTE_CONVERSATION_CLIENTS: readonly NoteConversationClientId[] =
-  CLIENT_DEFINITIONS.flatMap((client) =>
-    "noteConversation" in client && client.noteConversation === true ? [client.id] : [],
-  );
+  CLIENT_DEFINITIONS.flatMap((c) => ("noteConversation" in c && c.noteConversation ? [c.id] : []));
 
 const NOTE_CONVERSATION_CLIENT_SET: ReadonlySet<string> = new Set(NOTE_CONVERSATION_CLIENTS);
 

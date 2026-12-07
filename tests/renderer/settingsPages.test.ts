@@ -63,8 +63,7 @@ describe("every place that names a page held back while no model is set up (#353
 
   test("are these, so a new one has to say what it does with no model", () => {
     expect(naming).toEqual([
-      // Not offered with no model (the Library's menu, the empty note's tip).
-      "components/AddDocumentsMenu.tsx",
+      // Not offered with no model (the empty note's tip).
       "components/GettingStarted.tsx",
       // Land on AI: the Skill just saved, and Manage Skills… in the chat box.
       "components/MakeSkillCard.tsx",
@@ -73,7 +72,7 @@ describe("every place that names a page held back while no model is set up (#353
   });
 
   test("the ones that are not offered ask whether the page is listed", () => {
-    for (const file of ["components/AddDocumentsMenu.tsx", "components/GettingStarted.tsx"]) {
+    for (const file of ["components/GettingStarted.tsx"]) {
       expect(readFileSync(join(source, file), "utf8"), file).toContain(
         'useSettingsPageOffered("connectors")',
       );

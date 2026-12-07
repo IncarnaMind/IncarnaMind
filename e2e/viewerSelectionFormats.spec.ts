@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import { type CoreBridge, MIND_TEXT_ORIGINS_FIELD } from "../src/core/api";
+import { openDocumentBeside } from "./all";
 import {
   addDocuments,
   createDataFolder,
@@ -60,10 +61,7 @@ async function openBesideMind(files: string[], name: string, { web = "" } = {}) 
   await expectReadyDocuments(window, files.length + (web ? 1 : 0));
   await newMind(window);
   await window.keyboard.type("Notes");
-  await pointAndClick(
-    window,
-    window.getByTestId("document-list-item").filter({ hasText: name }).getByTestId("open-document"),
-  );
+  await openDocumentBeside(window, name);
   return window;
 }
 
@@ -218,19 +216,22 @@ test("Text: the second of two same lines cites its own line, and copies with it"
   const view = window.getByTestId("viewer-text");
   await expect(view).toContainText("Spring tides are larger.");
   // The last line, whose words the first line has too.
-  const box = await view.evaluate((element) => {
-    const text = element.querySelector("[data-unit] [data-at]")?.firstChild as Text;
-    const range = document.createRange();
-    const at = text.data.lastIndexOf("Tides rise");
-    range.setStart(text, at);
-    range.setEnd(text, at + "Tides rise twice a day.".length);
-    const rect = range.getBoundingClientRect();
-    return { left: rect.left, right: rect.right, y: rect.top + rect.height / 2 };
-  });
-  await window.mouse.move(box.left + 1, box.y, { steps: 4 });
-  await window.mouse.down();
-  await window.mouse.move(box.right + 2, box.y, { steps: 10 });
-  await window.mouse.up();
+  await expect(async () => {
+    const box = await view.evaluate((element) => {
+      const text = element.querySelector("[data-unit] [data-at]")?.firstChild as Text;
+      const range = document.createRange();
+      const at = text.data.lastIndexOf("Tides rise");
+      range.setStart(text, at);
+      range.setEnd(text, at + "Tides rise twice a day.".length);
+      const rect = range.getBoundingClientRect();
+      return { left: rect.left, right: rect.right, y: rect.top + rect.height / 2 };
+    });
+    await window.mouse.move(box.left + 1, box.y, { steps: 4 });
+    await window.mouse.down();
+    await window.mouse.move(box.right + 2, box.y, { steps: 10 });
+    await window.mouse.up();
+    await expect(window.getByTestId("viewer-selection-copy")).toBeVisible({ timeout: 2000 });
+  }).toPass({ timeout: 15_000 });
   await pointAndClick(window, window.getByTestId("viewer-selection-copy"));
 
   await expect.poll(async () => (await copied())["text/plain"] ?? "").toMatch(/line 3\b/);

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openFromAll } from "./all";
 import {
   addDocuments,
   createDataFolder,
@@ -96,7 +97,7 @@ for (const view of VIEWS) {
       { note: "Neap tides come in between, at the quarter moons, when the two pulls cross." },
       { question: "When do spring tides happen?", answer: "At new moon and at full moon." },
     ]);
-    await window.getByTestId("mind-list-item").filter({ hasText: "Tides" }).click();
+    await openFromAll(window, "Tides", false);
     const editor = window.getByTestId("mind-editor");
     await expect(editor.getByTestId("answer")).toHaveAttribute("data-status", "done");
     if (view.document) {

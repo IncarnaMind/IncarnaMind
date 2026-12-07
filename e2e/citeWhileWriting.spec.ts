@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openFromAll } from "./all";
 import {
   addDocuments,
   createDataFolder,
@@ -763,7 +764,7 @@ test("⌘K's Cite… and Link a Document are not offered with the caret in a Que
       { note: "Spring tides flood." },
       { question: "What are spring tides?", answer: "They happen at new moon." },
     ]);
-    await window.getByTestId("mind-list-item").filter({ hasText: "Spring tides" }).click();
+    await openFromAll(window, "Spring tides", false);
     const editor = window.getByTestId("mind-editor");
     const palette = window.getByTestId("palette");
     const asked = async (words: string) => {

@@ -15,6 +15,7 @@ import { RATE_LIMIT_PAUSE } from "../../src/core/tags/rateLimit";
 import {
   createMemoryKeychain,
   createTempDataFolder,
+  enableBackgroundTaggingForTests,
   nextEvent,
   startCore,
   turnOnAutomaticTagging,
@@ -30,6 +31,8 @@ import {
   tagNamesOf,
   waitForTagging,
 } from "../helpers/tags";
+
+enableBackgroundTaggingForTests();
 
 const PAPER_TEXT = `Attention Is All You Need
 

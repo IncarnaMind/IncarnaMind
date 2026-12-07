@@ -26,6 +26,8 @@ export const messages = {
     "Checks and note requests run Claude Code in the background on your Claude plan or API key. It can read your Documents and notes and write or edit notes; what it reads goes to its AI model.",
   "agents.programs.consent.codex":
     "Checks and note requests run Codex in the background on your ChatGPT plan or API key. It can read your Documents and notes and write or edit notes; what it reads goes to its AI model.",
+  "agents.programs.consent.goose":
+    "Note requests run Goose in the note’s conversation; ask for a check there. It can read your Documents and write or edit notes; what it reads goes to its AI model.",
   "agents.programs.consent.customAcp":
     "You chose this program. Note requests run it in the note’s conversation; ask for a check there. It can read your Documents and write or edit notes; what it reads goes to its AI model.",
   "agents.programs.consent.kimi":

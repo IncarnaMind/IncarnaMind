@@ -7,6 +7,7 @@ import type { Editor } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
 import { part, unzip } from "../tests/helpers/docx";
 import { paragraph, run, wordFile } from "../tests/helpers/word";
+import { openFromAll } from "./all";
 import {
   acceptPlainTextKeys,
   createDataFolder,
@@ -152,10 +153,7 @@ async function openAgentNote(language: "en" | "zh-CN", width: number) {
   } finally {
     await agent.close();
   }
-  await pointAndClick(
-    window,
-    window.getByTestId("mind-list-item").filter({ hasText: words.title }),
-  );
+  await openFromAll(window, words.title, false);
   const editor = window.getByTestId("mind-editor");
   await expect(editor.getByTestId("citation")).toHaveCount(4);
   const chips = editor
@@ -403,10 +401,7 @@ test("three quotes far apart in one long Word section are one chip, and each ste
     } finally {
       await agent.close();
     }
-    await pointAndClick(
-      window,
-      window.getByTestId("mind-list-item").filter({ hasText: "Ward review" }),
-    );
+    await openFromAll(window, "Ward review", false);
     const editor = window.getByTestId("mind-editor");
     const chips = editor.getByTestId("citation-chip").filter({ visible: true });
     await expect(chips).toHaveText(["1"]);

@@ -5,6 +5,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { expect, type Page, test } from "@playwright/test";
 import type { AgentLaunch, CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   catchCopies,
@@ -24,7 +25,6 @@ import {
   pointAndClick,
   removeDataFolder,
   setLanguage,
-  sidebarFolder,
   urlsOpened,
   useLocalChatModel,
   writeNote,
@@ -673,14 +673,7 @@ test("with no model, a check the User asks of their own AI lands its marks on a 
       [{ text: `${CROSSINGS} ${OVERSTATED}` }, { text: BOOKING }],
       { folderId },
     );
-    const folderRow = sidebarFolder(window, "Tallow Sound Ferries").getByTestId("folder-row");
-    if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-      await pointAndClick(window, folderRow);
-    }
-    await pointAndClick(
-      window,
-      window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-    );
+    await openFromAllByKey(window, `mind:${mindId}`);
     await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
     await checkNote(window);
     await expect.poll(() => urlsOpened(app)).toHaveLength(1);

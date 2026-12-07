@@ -5,6 +5,7 @@ import type { CoreBridge } from "../src/core/api";
 import { estimateLine } from "../src/renderer/src/cost";
 import { translate } from "../src/shared/i18n";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openFromAll } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
@@ -114,7 +115,7 @@ test("a sentence nothing supported is offered a check again once a Document is a
   await setWindowSize(app, window, 1100, 860);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
   await mindWrittenBefore(window, "Harbour notes", [{ note: `${MOON} ${PENGUINS}` }]);
-  await window.getByTestId("mind-list-item").filter({ hasText: "Harbour notes" }).click();
+  await openFromAll(window, "Harbour notes", false);
   await fileInto(window, ["Tides"]);
   const editor = window.getByTestId("mind-editor");
   await expect(editor).toContainText(PENGUINS);
@@ -204,7 +205,7 @@ for (const widened of [false, true]) {
     await setWindowSize(app, window, 1440, 900);
     await addDocuments(window, [join(sources, "Tides.pdf")]);
     await mindWrittenBefore(window, "Harbour notes", [{ note: `${MOON} ${PENGUINS}` }]);
-    await window.getByTestId("mind-list-item").filter({ hasText: "Harbour notes" }).click();
+    await openFromAll(window, "Harbour notes", false);
     await fileInto(window, ["Tides"]);
     await window.getByTestId("mind-tab").first().click({ button: "right" });
     await pointAndClick(window, window.getByRole("menuitem", { name: "Check", exact: true }));

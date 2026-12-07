@@ -320,6 +320,8 @@ export interface OwnAiConversationsOptions {
   ): {
     launch: AgentLaunch;
     waitForToolsListed?(signal: AbortSignal): Promise<void>;
+    onToolsUnavailable?(listener: () => void): () => void;
+    discoverOnlyUnlisted?(): boolean;
     setProgramVersion?(version: string | null): void;
     programVersion?(): string | null;
     setPartDelivery?(verified: boolean): void;
@@ -3734,14 +3736,18 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return;
       }
       if (step.kind === "answered") {
-        if (shouldRecheckOwnAiPreflight(step.end)) invalidatePreflight(client);
+        const answered =
+          step.end.kind === "finished" && grant.discoverOnlyUnlisted?.() === true
+            ? ({ kind: "failed", reason: "tools-unavailable" } as const)
+            : step.end;
+        if (shouldRecheckOwnAiPreflight(answered)) invalidatePreflight(client);
         if (current)
           close(
             current,
-            answeredOf(current, step.end),
-            step.end.kind === "finished" ? step.end.reply.trim() : "",
-            step.end.kind === "finished" && step.end.endedAtAsk === true,
-            step.end.kind === "finished" ? step.end.newest : undefined,
+            answeredOf(current, answered),
+            answered.kind === "finished" ? answered.reply.trim() : "",
+            answered.kind === "finished" && answered.endedAtAsk === true,
+            answered.kind === "finished" ? answered.newest : undefined,
           );
         return;
       }
@@ -4781,6 +4787,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return Promise.resolve({ kind: "failed" as const, reason: "other" as const });
       }
       const wantModels = !modelsChecked.has(client);
+      const toolsFailedController = new AbortController();
+      let toolsFailedMidRun = false;
+      const stopToolsWatch = grant.onToolsUnavailable?.(() => {
+        toolsFailedMidRun = true;
+        toolsFailedController.abort();
+      });
+      const runSignal = stopToolsWatch
+        ? AbortSignal.any([signal, toolsFailedController.signal])
+        : signal;
       return options.runner
         ? options.runner
             .run({
@@ -4861,9 +4876,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               }),
               ...(wantModels && { listModels: true }),
               progress,
-              signal,
+              signal: runSignal,
             })
             .then((result) => {
+              if (
+                !signal.aborted &&
+                (toolsFailedMidRun ||
+                  (result.kind === "finished" && grant.discoverOnlyUnlisted?.() === true))
+              ) {
+                return { kind: "failed" as const, reason: "tools-unavailable" as const };
+              }
               if (result.kind === "finished" && wantModels) {
                 modelsChecked.add(client);
               }
@@ -4873,6 +4895,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               return result;
             })
             .catch((error: unknown) => {
+              if (!signal.aborted && toolsFailedMidRun) {
+                return { kind: "failed" as const, reason: "tools-unavailable" as const };
+              }
               trace?.current()?.record("error", traceError(error));
               if (!signal.aborted) {
                 invalidatePreflight(client);
@@ -4883,6 +4908,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               return { kind: "failed" as const, reason: "other" as const };
             })
             .finally(() => {
+              stopToolsWatch?.();
               send = null;
             })
         : Promise.resolve({ kind: "failed" as const, reason: "other" as const });

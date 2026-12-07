@@ -203,10 +203,6 @@ test("by the mouse: a highlight is drawn in the page, noted, recoloured, listed 
   await expect(window.getByTestId("annotation.collect")).toContainText("Collect into a note");
   await window.keyboard.press("Escape");
 
-  // The Library's row says it has one.
-  await pointAndClick(window, window.getByTestId("open-library"));
-  await expect(window.getByTestId("library-annotation-count").first()).toHaveText("1");
-
   // Delete, with Undo that puts it back: back in the Document's tab.
   await openDocumentAt(window, { documentId: await documentIdOf(window) });
   await openPanel(window, window.getByTestId("viewer"));
@@ -630,11 +626,16 @@ test("a PDF zoom closes a selection's menu with its words", async () => {
 async function viewerWidth(window: Page, wanted: number): Promise<void> {
   await window.evaluate(async (width) => {
     const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    const layout = await bridge.getLayout("main");
     const groups = document.querySelector('[data-testid="tab-groups"]');
     if (!groups) throw new Error("No groups.");
     const room = groups.getBoundingClientRect().width - 1;
     if (room - width <= 0) throw new Error(`The viewer width ${width} leaves no room in ${room}.`);
-    await bridge.changeLayout("main", { type: "resize", widths: [room - width, width] });
+    const viewerAt = layout.groups.findLastIndex((group) =>
+      group.tabs.some((tab) => tab.item.kind === "document"),
+    );
+    const widths = viewerAt === 0 ? [width, room - width] : [room - width, width];
+    await bridge.changeLayout("main", { type: "resize", widths });
   }, wanted);
   await expect
     .poll(async () => (await window.getByTestId("viewer").last().boundingBox())?.width ?? 0)

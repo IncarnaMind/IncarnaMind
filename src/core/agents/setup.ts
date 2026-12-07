@@ -59,7 +59,7 @@ import type {
 } from "../api";
 import { writeZip } from "../documents/formats/zip";
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
-import { LISTED_AGENT_CLIENT_DEFINITIONS } from "./clientDefinitions";
+import { AGENT_CLIENT_DEFINITIONS } from "./clientDefinitions";
 import {
   backupPathOf,
   type ClientDefinition,
@@ -799,13 +799,13 @@ export function createAgentSetup(options: AgentSetupOptions) {
         applications: options.applications,
         commandFolders: await options.commandFolders(),
       };
+      const listed = AGENT_CLIENT_DEFINITIONS.filter((c) => c.id !== "custom-acp");
       const all = await Promise.all(
-        LISTED_AGENT_CLIENT_DEFINITIONS.map(async (client) => {
-          const commandInstalled =
+        listed.map(async (client) => {
+          const cmd =
             client.noteConversation === true && (await isCommandInstalled(client, places, look));
           const installed =
-            client.id !== "other" &&
-            (commandInstalled || (await isInstalled(client, places, look)));
+            client.id !== "other" && (cmd || (await isInstalled(client, places, look)));
           return {
             id: client.id,
             name: client.name,
@@ -816,7 +816,7 @@ export function createAgentSetup(options: AgentSetupOptions) {
             skillPath: skillPathsFor(options.home, client.id)[0] ?? null,
             ...(client.noteConversation && {
               noteConversation: true,
-              noteConversationReady: commandInstalled,
+              noteConversationReady: cmd,
             }),
             ...(client.installUrl && { installUrl: client.installUrl }),
           };

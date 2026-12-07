@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
+import { expectDocumentCount } from "./all";
 import {
   addDocuments,
   checkCard,
@@ -113,7 +114,7 @@ test("checks with no Documents offer Add files…, in the menu, in an empty Fold
   await writeFile(join(sources, "Tides.pdf"), TIDES);
   await interceptOpenDialog(app, join(sources, "Tides.pdf"));
   await pointAndClick(window, menu.getByTestId("selection-action-check-against-documents"));
-  await expect(window.getByTestId("document-list-item")).toHaveCount(1);
+  await expectDocumentCount(window, 1);
   await app.close();
 });
 

@@ -28,7 +28,7 @@ import {
   keyIdInput,
   serverProofInput,
 } from "../../shared/agentSocket";
-import type { Logger } from "../adapters";
+import type { AgentPeerProcess, HostedDescendantResult, Logger } from "../adapters";
 import type { CheckShare } from "../answers/checks/judgedOutside";
 import {
   AGENT_TOOLS,
@@ -78,6 +78,11 @@ import {
   reachedFolders,
 } from "./access";
 import {
+  type AgentToolsListOutcome,
+  clientAcceptsDiscoverAsReady,
+  createGrantReadiness,
+} from "./agentTransport";
+import {
   CHECK_RUN_TOOLS,
   type CheckRun,
   CONVERSATION_TOOLS,
@@ -104,7 +109,7 @@ import {
   isWindowsPipe,
   listenForAgents,
 } from "./socket";
-import { createTurnGatedAccess } from "./turnGatedAccess";
+import { createTurnGatedAccess, openGuardedStanding } from "./turnGatedAccess";
 import { createAgentWorkings } from "./workings";
 
 export { type AgentAccess, AgentRefusedError } from "./access";
@@ -220,6 +225,7 @@ export interface AgentsOptions {
   /** Where the shim reaches the app (see ./socket). */
   socketPath: string;
   launcher: AgentLauncher;
+  isHostedDescendant?: ((peer: AgentPeerProcess) => Promise<HostedDescendantResult>) | undefined;
   /** This build's version, as the server names itself to agents. */
   version: string;
   /** What the calls read (see ./access). */
@@ -512,7 +518,7 @@ export function createAgents(options: AgentsOptions) {
         : undefined;
     const savedCustom = options.readValue?.("customAcpCommand");
     const customAcpCommand =
-      typeof savedCustom === "string" && savedCustom.trim() !== "" ? savedCustom : null;
+      typeof savedCustom === "string" && savedCustom.trim() ? savedCustom : null;
     return {
       enabled: enabled(),
       paused: options.localOnly() ? "local-mode" : null,
@@ -894,7 +900,7 @@ export function createAgents(options: AgentsOptions) {
       access: () => AgentAccess;
       token: string;
       connections: Set<ServedConnection>;
-      markToolsListed: () => void;
+      markToolsListed: (outcome: AgentToolsListOutcome) => void;
     }
   >();
 
@@ -903,39 +909,24 @@ export function createAgents(options: AgentsOptions) {
     const token = `im_${randomBytes(32).toString("base64url")}`;
     const key = digest(token).toString("hex");
     const connections = new Set<ServedConnection>();
-    const listedWaiters = new Set<() => void>();
-    const markToolsListed = () => {
-      for (const resolve of listedWaiters) resolve();
-      listedWaiters.clear();
-    };
-    const waitForToolsListed = (signal: AbortSignal): Promise<void> => {
-      if (signal.aborted) return Promise.reject(signal.reason);
-      return new Promise<void>((resolve, reject) => {
-        const onAbort = () => {
-          listedWaiters.delete(onListed);
-          reject(signal.reason);
-        };
-        const onListed = () => {
-          signal.removeEventListener("abort", onAbort);
-          resolve();
-        };
-        listedWaiters.add(onListed);
-        signal.addEventListener("abort", onAbort, { once: true });
-      });
-    };
+    const readiness = createGrantReadiness(
+      clientAcceptsDiscoverAsReady(findPairing(pairingId)?.client),
+    );
     grants.set(key, {
       pairingId,
       access: () => createAgentAccess(hostedAccessDeps, pairingId, grant),
       token,
       connections,
-      markToolsListed,
+      markToolsListed: readiness.observe,
     });
     return {
       launch: launchFor(token, true),
-      waitForToolsListed,
+      waitForToolsListed: readiness.waitForToolsListed,
+      onToolsUnavailable: readiness.onToolsUnavailable,
+      discoverOnlyUnlisted: readiness.discoverOnlyUnlisted,
       end: async () => {
         grants.delete(key);
-        listedWaiters.clear();
+        readiness.clear();
         await Promise.all([...connections].map((connection) => connection.close()));
       },
     };
@@ -955,7 +946,8 @@ export function createAgents(options: AgentsOptions) {
     let listed = false;
     let activeAccess: AgentAccess | null = null;
     let closedLease = false;
-    const markToolsListed = () => {
+    const markToolsListed = (outcome: AgentToolsListOutcome) => {
+      if (outcome !== "listed") return;
       listed = true;
       for (const waiter of listedWaiters) waiter.resolve();
       listedWaiters.clear();
@@ -1081,12 +1073,13 @@ export function createAgents(options: AgentsOptions) {
   const challenge = async (
     shimNonce: string,
     keyId: string,
+    peer?: AgentPeerProcess,
   ): Promise<AgentChallengeSession | null> => {
     const appNonce = randomBytes(32).toString("base64url");
     const serverInput = serverProofInput(shimNonce, appNonce);
     const candidates: Array<{
       token: string;
-      open: () => OpenedAgentConnection | null;
+      open: () => Promise<OpenedAgentConnection | null> | OpenedAgentConnection | null;
     }> = [];
     for (const [key, grant] of grants.entries()) {
       if (keyIdOf(grant.token) !== keyId) continue;
@@ -1095,11 +1088,7 @@ export function createAgents(options: AgentsOptions) {
         open: () => {
           const active = grants.get(key);
           if (!active) return null;
-          return {
-            pairingId: active.pairingId,
-            access: active.access(),
-            grant: key,
-          };
+          return { pairingId: active.pairingId, access: active.access(), grant: key };
         },
       });
     }
@@ -1109,14 +1098,22 @@ export function createAgents(options: AgentsOptions) {
       if (keyIdOf(token) !== keyId) continue;
       candidates.push({
         token,
-        open: () => {
-          if (!findPairing(pairing.id) || !isCurrentToken(pairing.id, token)) return null;
-          return {
+        open: () =>
+          openGuardedStanding({
             pairingId: pairing.id,
-            access: createAgentAccess(accessDeps, pairing.id),
-            isCurrent: () => isCurrentToken(pairing.id, token),
-          };
-        },
+            peer,
+            isHostedDescendant: options.isHostedDescendant,
+            createBase: () => createAgentAccess(accessDeps, pairing.id),
+            reason: (verdict) =>
+              options.access.say(
+                verdict === "hosted"
+                  ? "agents.problem.hostedStanding"
+                  : "agents.problem.hostedIndeterminate",
+              ),
+            isCurrent: () => Boolean(findPairing(pairing.id)) && isCurrentToken(pairing.id, token),
+            isLive: () => !closed && Boolean(connections.get(pairing.id)?.size),
+            onConnected: () => notifyConnected(pairing.id),
+          }),
       });
     }
     if (candidates.length === 0) return null;
@@ -1126,7 +1123,7 @@ export function createAgents(options: AgentsOptions) {
       proofs,
       verify: async (clientProofHex: string) => {
         const clientInput = clientProofInput(appNonce, shimNonce);
-        let matched: (() => OpenedAgentConnection | null) | null = null;
+        let matched: (typeof candidates)[number]["open"] | null = null;
         for (const entry of candidates) {
           if (equalHex(clientProofHex, hmacHex(entry.token, clientInput)) && matched === null) {
             matched = entry.open;
@@ -1145,6 +1142,11 @@ export function createAgents(options: AgentsOptions) {
     } catch (error) {
       options.reportError(error);
     }
+  };
+
+  const notifyConnected = (pairingId: string) => {
+    for (const watcher of watchers) watcher.connected(pairingId);
+    connectionsChanged();
   };
 
   /** Read at each connection; a model that can't be read is no reason to refuse the agent, which gets every Tool. */
@@ -1172,7 +1174,7 @@ export function createAgents(options: AgentsOptions) {
           challenge,
           modelReady,
           version: options.version,
-          paired: (pairingId, connection, grant, handshakeVersion) => {
+          paired: (pairingId, connection, grant, handshakeVersion, hostedStandingRefused) => {
             const granted = grant === undefined ? null : grants.get(grant);
             // A grant that ended or a pairing disconnected while its connection opened lets it do nothing.
             if (
@@ -1199,11 +1201,11 @@ export function createAgents(options: AgentsOptions) {
             if (grant === undefined && handshakeVersion !== undefined) {
               markHandshakeVersion(pairingId, handshakeVersion);
             }
-            for (const watcher of watchers) watcher.connected(pairingId);
-            connectionsChanged();
+            if (hostedStandingRefused) return;
+            notifyConnected(pairingId);
           },
-          toolsListed: (grant) => {
-            grants.get(grant)?.markToolsListed();
+          toolsListed: (grant, outcome) => {
+            grants.get(grant)?.markToolsListed(outcome);
           },
           reportError: options.reportError,
           oversized: (tool, size) => options.log.warn("agents.resultOverBound", { tool, ...size }),
@@ -1637,11 +1639,8 @@ export function createAgents(options: AgentsOptions) {
             const previousConsents: ReturnType<typeof options.consent.choose>[] = [];
             const desiredName = customName?.trim() || def.name || "ACP program";
             if (existing.length === 0) {
-              const name = pickUniquePairingName(
-                desiredName,
-                livePairings().map((each) => each.name),
-                MAX_NAME_CHARS,
-              );
+              const names = livePairings().map((each) => each.name);
+              const name = pickUniquePairingName(desiredName, names, MAX_NAME_CHARS);
               const created = await connectPairing(
                 { name, client: clientInput, folderIds: [ALL_SHARED_ID], propose: true },
                 { tickedOnly: true, hostedOnly: true },
@@ -1650,7 +1649,7 @@ export function createAgents(options: AgentsOptions) {
               newlyConnected = true;
             } else {
               for (const pairing of existing) {
-                if (customName) {
+                if (customName)
                   renameCustomPairing(
                     db,
                     options.now,
@@ -1659,7 +1658,6 @@ export function createAgents(options: AgentsOptions) {
                     livePairings(),
                     MAX_NAME_CHARS,
                   );
-                }
                 previousConsents.push(
                   options.consent.choose(["hosted-agents"], agentServiceOf(pairing)),
                 );
@@ -1855,6 +1853,8 @@ export function createAgents(options: AgentsOptions) {
     ): {
       launch: AgentLaunch;
       waitForToolsListed(signal: AbortSignal): Promise<void>;
+      onToolsUnavailable(listener: () => void): () => void;
+      discoverOnlyUnlisted(): boolean;
       setProgramVersion(version: string | null): void;
       programVersion(): string | null;
       setPartDelivery(verified: boolean): void;

@@ -2,7 +2,7 @@
  * Shared runner helpers for simple ACP v1 Note conversations and sealed checks in `./ownAi` (#4049).
  */
 import { randomUUID } from "node:crypto";
-import type { OwnAiRunner } from "../core/adapters";
+import type { OwnAiClient, OwnAiRunner } from "../core/adapters";
 import { traceError } from "../core/agents/requestTrace";
 import type { AcpConversationRun, AcpSealedCheckRun } from "./acpAdapter";
 import { OutputTooLargeError, StalledError } from "./agentCommand";
@@ -205,6 +205,48 @@ export async function executeCustomAcpOwn(
     request.conversation,
     request.own,
     resolved.sessionScope,
+  );
+}
+
+/** Runs a Note-only ACP client (Kimi, Antigravity, Goose) with cached version lookup. */
+export async function executeNoteOnlyAcp(
+  runtime: SimpleAcpRuntime,
+  options: {
+    client: OwnAiClient;
+    agent: string;
+    records: string;
+    findPath: () => Promise<string | null>;
+    checkVersion: (
+      path: string,
+      signal: AbortSignal,
+    ) => Promise<{ kind: string; version?: string }>;
+    versionOf: (client: OwnAiClient) => string | null;
+    rememberVersion: (client: OwnAiClient, version: string) => void;
+    runConversation: Parameters<typeof executeSimpleAcpOwn>[4];
+  },
+  request: RunRequest,
+): RunResult {
+  if (!request.conversation || !request.own) return { kind: "failed", reason: "unsupported" };
+  const path = await options.findPath();
+  if (path === null) return { kind: "failed", reason: "missing" };
+  let version = options.versionOf(options.client) ?? "";
+  if (version === "") {
+    const checked = await options.checkVersion(path, request.signal);
+    if (checked.kind !== "ok" || !checked.version) return { kind: "failed", reason: "unsupported" };
+    version = checked.version;
+    options.rememberVersion(options.client, version);
+  }
+  return executeSimpleAcpOwn(
+    runtime,
+    options.agent,
+    options.records,
+    `sessions in ${options.agent}`,
+    options.runConversation,
+    request,
+    path,
+    version,
+    request.conversation,
+    request.own,
   );
 }
 

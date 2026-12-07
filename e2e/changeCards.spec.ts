@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
@@ -29,7 +30,6 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   slideSelect,
   useLocalChatModel,
   writeNote,
@@ -158,14 +158,7 @@ async function setupClaudeNote(window: Page, title: string, paragraphs: string[]
     paragraphs.map((text) => ({ text })),
     { folderId },
   );
-  const folderRow = sidebarFolder(window, "Kestrel Bay").getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-    await pointAndClick(window, folderRow);
-  }
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-list-item"][data-mind-id="${mindId}"]`),
-  );
+  await openFromAllByKey(window, `mind:${mindId}`);
   const editor = window.getByTestId("mind-editor");
   await expect(editor.locator(":scope > p")).toHaveCount(paragraphs.length);
   return { mindId, editor };

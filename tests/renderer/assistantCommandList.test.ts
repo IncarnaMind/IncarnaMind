@@ -486,7 +486,6 @@ describe("The assistant's commands are the window's one list (#1421)", () => {
       "documents.addFilesOrFolder",
       "linkedFolder.add",
       "word.import",
-      "verify.document",
       "references.import",
     ])
       expect(offered.has(id as OfferedCommand["id"]), id).toBe(false);

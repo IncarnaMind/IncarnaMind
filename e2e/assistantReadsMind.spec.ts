@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import * as Y from "yjs";
 import { type CoreBridge, MIND_CONTENT_FIELD } from "../src/core/api";
+import { openFromAll } from "./all";
 import {
   acceptPlainTextKeys,
   assistantAnswers,
@@ -101,7 +102,7 @@ async function longMind(window: Page, title: string): Promise<void> {
     },
     { name: title, update: Array.from(Y.encodeStateAsUpdate(doc)) },
   );
-  await pointAndClick(window, window.getByTestId("mind-list-item").filter({ hasText: title }));
+  await openFromAll(window, title, false);
   await expect(frontMindName(window)).toHaveText(title);
 }
 

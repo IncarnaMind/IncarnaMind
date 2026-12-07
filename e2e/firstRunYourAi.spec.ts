@@ -7,6 +7,7 @@ import { ALL_SHARED_ID, type CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { translate } from "../src/shared/i18n";
 import { installAgent } from "../tests/helpers/agentInstalls";
+import { openAll } from "./all";
 import {
   acceptPlainTextKeys,
   catchCopies,
@@ -288,12 +289,6 @@ for (const language of LANGUAGES) {
     );
     await expect(input).toBeVisible();
 
-    // The Library row stays reachable with count 0 from the first start (4eedafb378).
-    const library = window.getByTestId("sidebar").getByTestId("open-library");
-    const libraryCount = window.getByTestId("sidebar").getByTestId("library-row-count");
-    await expect(library).toBeVisible();
-    await expect(libraryCount).toHaveText("0");
-
     // A line typed there and Enter: the User's AI reads the example and writes in it, here.
     await nextRun("summary");
     await pointAndClick(window, input);
@@ -308,8 +303,7 @@ for (const language of LANGUAGES) {
     expect(await urlsOpened(running())).toEqual([]);
     // That first ask in the example keeps the Check button visible without rearranging the sidebar (#3819).
     await expect(noteCheck(window)).toBeVisible();
-    await expect(library).toBeVisible();
-    await expect(libraryCount).toHaveText("0");
+    await expect(window.getByTestId("sidebar-all")).toBeVisible();
   });
 
   // protects=two apps found start with one ticked, and an app that still needs the User keeps the step with its row saying what is left and its one button, Continue held until it is done or the User goes on; fails_when=both start ticked, the main button falls below the window, the step moves on with an app unfinished, or a raw command shows on the row
@@ -441,6 +435,7 @@ for (const language of LANGUAGES) {
     await expect(home.getByTestId("home-new-mind")).toBeVisible();
 
     // Its button opens Settings › AI, where the AI is connected.
+    await openAll(window);
     await pointAndClick(window, exampleRow(window).first());
     await window.getByTestId("note-ask-connect").click();
     await expect(window.getByTestId("settings")).toHaveAttribute("data-page", "ai");

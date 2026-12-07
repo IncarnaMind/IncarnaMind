@@ -35,17 +35,20 @@ export const QWEN_SESSIONS = ".qwen-sessions";
 export const KIMI_SESSIONS = ".kimi-sessions";
 /** The same of each conversation's sessions in Antigravity. */
 export const ANTIGRAVITY_SESSIONS = ".antigravity-sessions";
+/** The same of each conversation's sessions in Goose. */
+export const GOOSE_SESSIONS = ".goose-sessions";
 /** The same of each conversation's sessions in a user-configured ACP program. */
 export const CUSTOM_ACP_SESSIONS = ".custom-acp-sessions";
-const SESSION_RECORDS: ReadonlySet<string> = new Set([
+export const SESSION_RECORD_DIRS = [
   CODEX_THREADS,
   OPENCODE_SESSIONS,
   QWEN_SESSIONS,
   KIMI_SESSIONS,
   ANTIGRAVITY_SESSIONS,
+  GOOSE_SESSIONS,
   CUSTOM_ACP_SESSIONS,
-]);
-const RECORDS: readonly string[] = [RUNNING, ...SESSION_RECORDS];
+] as const;
+const RECORDS: readonly string[] = [RUNNING, ...SESSION_RECORD_DIRS];
 /** A file of IncarnaMind's records of a conversation, by its key: its own, or one a move kept beside it. */
 export const RECORD = /^([A-Za-z0-9-]{1,64})(?: \(moved(?: \d+)?\))?\.json$/;
 /** A conversation's folder, by its key: its own, or one a move kept beside it. */
@@ -170,9 +173,8 @@ async function kindOf(path: string): Promise<Kind> {
 /** The conversation `at` in the conversations' folder `root` is of: by its folder, or the file of its records it is. */
 function conversationAt(root: string, at: string): string | null {
   const [first = "", second] = nodePath.relative(root, at).split(nodePath.sep);
-  if (SESSION_RECORDS.has(first)) {
+  if ((SESSION_RECORD_DIRS as readonly string[]).includes(first))
     return second === undefined ? null : (RECORD.exec(second)?.[1] ?? null);
-  }
   return CONVERSATION.exec(first)?.[1] ?? null;
 }
 
