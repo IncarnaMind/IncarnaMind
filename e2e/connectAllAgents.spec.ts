@@ -37,6 +37,8 @@ const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 const STAND_INS = { fakeChat: true, ollama: "http://127.0.0.1:9", decisions: "http://127.0.0.1:9" };
 const CODEX_BEFORE = 'model = "gpt-6-luna"\n';
 const CLAUDE_BEFORE = '{\n  "theme": "light"\n}\n';
+const VSCODE_BEFORE = '{\n  "mcpServers": {}\n}\n';
+const CLINE_BEFORE = '{\n  "mcpServers": {}\n}\n';
 
 let dataDir: string;
 let home: string;
@@ -169,8 +171,15 @@ for (const language of ["en", "zh-CN"] as const) {
 
   test(`settings: Connect all opens one sheet, connects each app with its own row (${language})`, async () => {
     const folders = { applications: apps, commands: apps, home };
-    await installAgent("codex", folders, "command");
-    await installAgent("claude-code", folders, "command");
+    await mkdir(join(home, ".copilot"), { recursive: true });
+    await writeFile(join(home, ".copilot", "mcp-config.json"), VSCODE_BEFORE);
+    await mkdir(join(home, ".cline", "data", "settings"), { recursive: true });
+    await writeFile(
+      join(home, ".cline", "data", "settings", "cline_mcp_settings.json"),
+      CLINE_BEFORE,
+    );
+    await installAgent("vscode", folders, "app");
+    await installAgent("cline", folders, "command");
     await installAgent("zed", folders, "app");
 
     const launched = await launchApp(dataDir, { ...STAND_INS, home, agentApps: [apps] });
@@ -214,10 +223,8 @@ for (const language of ["en", "zh-CN"] as const) {
     await dialog.getByTestId("connect-many-allow").click();
 
     await expect(dialog.getByTestId("connect-many-result")).toBeVisible();
-    await expect(dialog.locator('[data-client="codex"][data-outcome="connected"]')).toBeVisible();
-    await expect(
-      dialog.locator('[data-client="claude-code"][data-outcome="connected"]'),
-    ).toBeVisible();
+    await expect(dialog.locator('[data-client="vscode"][data-outcome="connected"]')).toBeVisible();
+    await expect(dialog.locator('[data-client="cline"][data-outcome="connected"]')).toBeVisible();
     await expect(dialog.locator('[data-client="zed"][data-outcome="copy"]')).toBeVisible();
     await dialog.getByTestId("connect-many-done").click();
     await expect(dialog).toBeHidden();
@@ -228,21 +235,25 @@ for (const language of ["en", "zh-CN"] as const) {
     await page.getByTestId("agents-disconnect-all-open").click();
     await page.getByTestId("agents-disconnect-all-confirm").click();
     await expect(page.getByTestId("agent-pairing")).toHaveCount(0);
-    expect(await readFile(join(home, ".codex", "config.toml"), "utf8")).toBe(CODEX_BEFORE);
-    expect(await readFile(join(home, ".claude.json"), "utf8")).toBe(CLAUDE_BEFORE);
-    await expect(stat(join(home, ".claude", "skills", "incarnamind", "SKILL.md"))).rejects.toThrow(
+    expect(await readFile(join(home, ".copilot", "mcp-config.json"), "utf8")).toBe(VSCODE_BEFORE);
+    expect(
+      await readFile(join(home, ".cline", "data", "settings", "cline_mcp_settings.json"), "utf8"),
+    ).toBe(CLINE_BEFORE);
+    await expect(stat(join(home, ".copilot", "skills", "incarnamind", "SKILL.md"))).rejects.toThrow(
       /ENOENT/,
     );
   });
 
   test(`Settings › AI: one app fails while the others connect, and Try again recovers it (${language})`, async () => {
     const folders = { applications: apps, commands: apps, home };
-    await installAgent("codex", folders, "command");
-    await installAgent("claude-code", folders, "command");
+    await mkdir(join(home, ".copilot"), { recursive: true });
+    await writeFile(join(home, ".copilot", "mcp-config.json"), VSCODE_BEFORE);
+    await installAgent("vscode", folders, "app");
+    await installAgent("cline", folders, "command");
     await installAgent("cursor", folders, "app");
-    // Put a directory at ~/.claude.json so Claude Code's setup fails cleanly on every OS while Codex and Cursor succeed.
-    await rm(join(home, ".claude.json"), { force: true });
-    await mkdir(join(home, ".claude.json"));
+    // Put a directory at Cline's settings path so Cline's setup fails cleanly on every OS while VS Code and Cursor succeed.
+    const clineSettings = join(home, ".cline", "data", "settings", "cline_mcp_settings.json");
+    await mkdir(clineSettings, { recursive: true });
 
     const launched = await launchApp(dataDir, { ...STAND_INS, home, agentApps: [apps] });
     app = launched.app;
@@ -263,21 +274,19 @@ for (const language of ["en", "zh-CN"] as const) {
     await dialog.getByTestId("connect-many-allow").click();
 
     await expect(dialog.getByTestId("connect-many-result")).toBeVisible();
-    await expect(dialog.locator('[data-client="codex"][data-outcome="connected"]')).toBeVisible();
+    await expect(dialog.locator('[data-client="vscode"][data-outcome="connected"]')).toBeVisible();
     await expect(dialog.locator('[data-client="cursor"][data-outcome="opened"]')).toBeVisible();
-    const failed = dialog.locator('[data-client="claude-code"][data-outcome="failed"]');
+    const failed = dialog.locator('[data-client="cline"][data-outcome="failed"]');
     await expect(failed).toBeVisible();
     await shot(window, `settings-partial-failed-${language}`, 1440, 900);
     await shot(window, `settings-partial-failed-${language}`, 900, 700);
     await setWindowSize(app, window, 1440, 900);
 
-    // Fix the file and press Try again for Claude Code alone; it connects without touching Codex or Cursor.
-    await rm(join(home, ".claude.json"), { recursive: true, force: true });
-    await writeFile(join(home, ".claude.json"), CLAUDE_BEFORE);
+    // Fix the file and press Try again for Cline alone; it connects without touching VS Code or Cursor.
+    await rm(clineSettings, { recursive: true, force: true });
+    await writeFile(clineSettings, CLINE_BEFORE);
     await failed.getByTestId("connect-many-retry").click();
-    await expect(
-      dialog.locator('[data-client="claude-code"][data-outcome="connected"]'),
-    ).toBeVisible();
+    await expect(dialog.locator('[data-client="cline"][data-outcome="connected"]')).toBeVisible();
     await dialog.getByTestId("connect-many-done").click();
     await expect(page.getByTestId("agent-pairing")).toHaveCount(3);
   });

@@ -114,7 +114,7 @@ import { FootnotePopover } from "../editor/FootnotePopover";
 import { type FootnoteLabel, footnoteView } from "../editor/FootnoteView";
 import { FigureEvidence } from "../editor/figureEvidence";
 import { FindInMind } from "../editor/findInMind";
-import { FootnoteKeys, focusNow } from "../editor/footnoteSchema";
+import { FootnoteKeys, focusAtEdge, focusNow } from "../editor/footnoteSchema";
 import { HeldSelection } from "../editor/heldSelection";
 import { InlineImageView } from "../editor/InlineImageView";
 import { drawHistory } from "../editor/keptHistories";
@@ -1377,7 +1377,7 @@ function MindEditorView({
   const importedFromWord = wordState.file !== null;
   useEffect(() => {
     if (!bodyHere || readOnly || editor.isDestroyed || tookTypedKeys.current) return;
-    editor.commands.focus(importedFromWord ? "start" : "end");
+    focusAtEdge(editor, importedFromWord ? "start" : "end");
     useAppStore.getState().bodyFocused();
   }, [bodyHere, readOnly, editor, importedFromWord]);
 

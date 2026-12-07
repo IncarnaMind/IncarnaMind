@@ -631,7 +631,14 @@ test("under 1,000px a side dock sits at the bottom and goes back when wider; gro
 
   // Folded, then a tab closed: still folded on the right.
   await window.getByTestId("assistant-fold").click();
-  await window.getByTestId("tab-group").nth(1).getByRole("tab").click();
+  await window
+    .getByTestId("tab-group")
+    .nth(1)
+    .getByRole("tablist")
+    .first()
+    .getByRole("tab")
+    .first()
+    .click();
   await window.keyboard.press("ControlOrMeta+w");
   await expect(window.getByTestId("tab-group")).toHaveCount(1);
   await expect(assistant).toHaveAttribute("data-folded", "true");

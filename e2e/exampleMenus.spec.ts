@@ -111,8 +111,11 @@ for (const language of ["en", "zh-CN"] as const) {
     expect(removeAt && deleteAt && removeAt.y < deleteAt.y).toBe(true);
 
     await pointAndClick(window, menu.getByTestId("example-more-link").first());
-    await openAll(window);
-    await expect(examples).toHaveCount(2);
+    // Making the second example opens its Note once ready: All comes to the front after it.
+    await expect(async () => {
+      await openAll(window);
+      await expect(examples).toHaveCount(2, { timeout: 1000 });
+    }).toPass();
     await pointAndClick(window, examples.first().getByTestId("all-open"));
     const again = await openPageMenu(window);
     await pointAndClick(window, again.getByTestId("examples-remove"));

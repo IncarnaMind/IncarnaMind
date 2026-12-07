@@ -512,7 +512,7 @@ test("the share sheet keeps its title, ×, switch, its line and Cancel and Save 
     for (const language of ["en", "zh-CN"] as const) {
       await resize(app, window, width, height);
       await setLanguage(window, language);
-      await expect(window.getByTestId("export-mind")).toHaveText(
+      await expect(window.getByTestId("export-mind")).toHaveAccessibleName(
         language === "en" ? "Export" : "导出",
       );
       await openShareSheet(window);
@@ -596,7 +596,7 @@ test("the share sheet keeps its title, ×, switch, its line and Cancel and Save 
 
   await resize(app, window, 1440, 900);
   await setLanguage(window, "en");
-  await expect(window.getByTestId("export-mind")).toHaveText("Export");
+  await expect(window.getByTestId("export-mind")).toHaveAccessibleName("Export");
   await openShareSheet(window);
   await expect(sheet.getByTestId("share-document")).toHaveCount(names.length);
   await capture(window, "share-sheet-en-1440");
@@ -696,7 +696,7 @@ test("the shared page's Notes list is compact and each line links back to its Ci
   await page.close();
 
   await setLanguage(window, "zh-CN");
-  await expect(window.getByTestId("export-mind")).toHaveText("导出");
+  await expect(window.getByTestId("export-mind")).toHaveAccessibleName("导出");
   await openShareSheet(window);
   await pointAndClick(window, sheet.getByTestId("share-save"));
   await expect(sheet).toBeHidden();
