@@ -855,3 +855,68 @@ test("a failed or still-processing Document shows its status on grid and list, a
     await removeDataFolder(processingDir);
   }
 });
+
+test("an item opened from All shows its version list from the tab strip chip (#4169, #4171)", async () => {
+  test.setTimeout(120_000);
+  const { app, window } = await launchApp(dataDir, { home });
+  try {
+    await setWindowSize(app, window, 1280, 820);
+    await dismissChatSetup(window);
+
+    // 1. A Note with a saved checkpoint, opened from All.
+    const mindId = await writeNote(window, "Harbour memo", [{ text: "First harbour draft." }]);
+    await (await coreOf(window)).evaluate(async (core, id) => {
+      await core.saveCheckpoint(id, "export");
+    }, mindId);
+    await openAll(window);
+    await pointAndClick(window, allItem(window, "Harbour memo").getByTestId("all-open"));
+    const editor = window.getByTestId("mind-editor").first();
+    await expect(editor).toContainText("First harbour draft.");
+    await editor.click();
+    await window.keyboard.press("End");
+    await window.keyboard.press("Enter");
+    await window.keyboard.type("Revised harbour draft.");
+    await expect(editor).toContainText("Revised harbour draft.");
+    await (await coreOf(window)).evaluate(async (core, id) => {
+      await core.saveCheckpoint(id, "export");
+    }, mindId);
+
+    // Re-open from All and inspect its version list from the chip.
+    await openAll(window);
+    await pointAndClick(window, allItem(window, "Harbour memo").getByTestId("all-open"));
+    await pointAndClick(window, window.getByTestId("version-chip").first());
+    const popover = window.getByTestId("version-list-popover");
+    await expect(popover).toBeVisible();
+    await expect(popover.getByTestId("version-row").first()).toContainText(
+      translate("en", "versions.row.current"),
+    );
+    await expect(popover.getByTestId("version-row")).toHaveCount(2);
+    await pointAndClick(
+      window,
+      popover.getByTestId("version-row").last().locator("button.version-row"),
+    );
+    await expect(window.getByTestId("version-top-bar")).toBeVisible();
+    await expect(window.getByTestId("version-note-readonly")).toContainText("First harbour draft.");
+    await pointAndClick(window, window.getByTestId("version-bar-back"));
+    await expect(window.getByTestId("version-top-bar")).toBeHidden();
+
+    // 2. A two-version Made by AI deck, opened from All.
+    const agent = await connectCanvasAgent(window);
+    const deckPath = join(sources, "Board update.pptx");
+    await writeFile(deckPath, plainDeck([{ title: "Board update v1" }]));
+    await callTool(agent, "hand_over_file", { path: deckPath });
+    await writeFile(deckPath, plainDeck([{ title: "Board update v2" }]));
+    await callTool(agent, "hand_over_file", { path: deckPath });
+    await agent.close();
+
+    await openAll(window);
+    await pointAndClick(window, allItem(window, "Board update").getByTestId("all-open"));
+    const viewer = window.getByTestId("viewer").last();
+    await expect(viewer.getByTestId("version-chip")).toBeVisible({ timeout: 15_000 });
+    await pointAndClick(window, viewer.getByTestId("version-chip"));
+    await expect(popover).toBeVisible();
+    await expect(popover.getByTestId("version-row")).toHaveCount(2);
+  } finally {
+    await app.close();
+  }
+});
