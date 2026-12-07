@@ -1786,6 +1786,7 @@ export type OwnAiStatus =
   | { kind: "ready" }
   | { kind: "missing" }
   | { kind: "signed-out" }
+  | { kind: "restricted-mode" }
   | { kind: "too-old"; found: string; lowest: string }
   | { kind: "unknown" }
   | { kind: "unsupported" };
@@ -1831,6 +1832,8 @@ export type OwnAiFailure =
    * let IncarnaMind suppress per run, so the turn did not start (#4049).
    */
   | "standing-server"
+  /** Restricted mode (`GEMINI_RESTRICTED_MODE=true`) in the login shell stops our server from starting (#4049). */
+  | "restricted-mode"
   /** The agent's stream showed something other than its words, its reasoning and the allowed Tools. */
   | "outside"
   /** A line of the agent's stream couldn't be read. */

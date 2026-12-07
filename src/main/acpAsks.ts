@@ -237,7 +237,10 @@ export function actionOfAcpTool(
   places: Places,
   steering: Steering,
   server: string,
-  { forCard = false }: { forCard?: boolean } = {},
+  {
+    forCard = false,
+    executeTitleIsCommand = false,
+  }: { forCard?: boolean; executeTitleIsCommand?: boolean } = {},
 ): NoteAction | null {
   const name = toolNameOf(toolCall);
   const title = text(toolCall.title);
@@ -296,7 +299,16 @@ export function actionOfAcpTool(
 
   // The program's own tools and names shaped like our server never disguise a command or file path.
   if (SHELL_TOOL_NAMES.has(name) || kind === "execute" || (forCard && explicitCommand !== "")) {
-    const command = forCard ? explicitCommand : explicitCommand || title;
+    const titleIsCommand =
+      executeTitleIsCommand &&
+      kind === "execute" &&
+      name === "" &&
+      Object.keys(input).length === 0 &&
+      Object.keys(object(toolCall._meta)).length === 0 &&
+      title.trim() !== "";
+    const command = forCard
+      ? explicitCommand || (titleIsCommand ? title : "")
+      : explicitCommand || title;
     if (command === "") return null;
     const cwd =
       text(input.directory) || text(input.dir_path) || text(input.workdir) || text(input.cwd);
@@ -443,18 +455,22 @@ export function questionOfAcp(
   places: Places,
   steering: Steering,
   server: string,
+  options?: { executeTitleIsCommand?: boolean },
 ): AcpQuestion | null {
-  const options = offeredOptionsOfAcp(params);
-  if (!options) return null;
-  const action = actionOfAcpTool(mergedToolCall, places, steering, server, { forCard: true });
+  const offered = offeredOptionsOfAcp(params);
+  if (!offered) return null;
+  const action = actionOfAcpTool(mergedToolCall, places, steering, server, {
+    forCard: true,
+    ...(options?.executeTitleIsCommand && { executeTitleIsCommand: true }),
+  });
   if (!action) return null;
   const step = text(mergedToolCall.toolCallId) || null;
   return {
     step,
     action,
     suggested: [],
-    options,
-    answer: (given) => answerOfferedOption(options, given),
+    options: offered,
+    answer: (given) => answerOfferedOption(offered, given),
   };
 }
 
