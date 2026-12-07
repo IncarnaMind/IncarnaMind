@@ -5,6 +5,9 @@ import type { PassageCatalog } from "./searchCatalog";
 /** Libraries above this many searchable Documents use the catalog-backed exact FTS5 ranker (#3989). */
 export const CATALOG_RANK_MIN_DOCS = 2500;
 
+/** Document scopes at or below this size use exact SQL so tiny scopes avoid scanning all postings (#3989). */
+export const CATALOG_RANK_MIN_SCOPE = 50;
+
 const MAX_GENERATION = 0x7fff_fff0;
 const PARTIAL_TOP_K_LIMIT = 64;
 
@@ -14,12 +17,14 @@ interface RankScratch {
   bestPos: Int32Array;
   matchedCnt: Int32Array;
   seenMark: Int32Array;
+  touched: Int32Array;
   mark: number;
   scopeMask: Int32Array | null;
   scopeGen: number;
   groupMark: Int32Array | null;
   groupWinner: Int32Array | null;
   groupScore: Float64Array | null;
+  groups: Int32Array | null;
 }
 
 const scratchByCatalog = new WeakMap<PassageCatalog, RankScratch>();
@@ -34,12 +39,14 @@ function scratchFor(cat: PassageCatalog): RankScratch {
     bestPos: new Int32Array(n),
     matchedCnt: new Int32Array(n),
     seenMark: new Int32Array(n),
+    touched: new Int32Array(n),
     mark: 0,
     scopeMask: null,
     scopeGen: 0,
     groupMark: null,
     groupWinner: null,
     groupScore: null,
+    groups: null,
   };
   scratchByCatalog.set(cat, created);
   return created;
@@ -77,23 +84,26 @@ function prepareScope(
 function dedupeCopies(
   s: RankScratch,
   cat: PassageCatalog,
-  touched: readonly number[],
+  touchedCount: number,
   mark: number,
-): number[] {
+): { docs: Int32Array; length: number } {
   const n = cat.docIds.length;
-  if (!s.groupMark || !s.groupWinner || !s.groupScore) {
+  if (!s.groupMark || !s.groupWinner || !s.groupScore || !s.groups) {
     s.groupMark = new Int32Array(n);
     s.groupWinner = new Int32Array(n);
     s.groupScore = new Float64Array(n);
+    s.groups = new Int32Array(n);
   }
-  const { groupMark, groupWinner, groupScore, bestScore } = s;
-  const groups: number[] = [];
-  for (const d of touched) {
+  const { groupMark, groupWinner, groupScore, groups, bestScore, touched } = s;
+  let groupCount = 0;
+  for (let i = 0; i < touchedCount; i += 1) {
+    const d = touched[i] ?? 0;
     const g = cat.canonicalOfDoc[d] ?? d;
     const score = bestScore[d] ?? 0;
     if (groupMark[g] !== mark) {
       groupMark[g] = mark;
-      groups.push(g);
+      groups[groupCount] = g;
+      groupCount += 1;
       groupWinner[g] = d;
       groupScore[g] = score;
     } else {
@@ -101,14 +111,13 @@ function dedupeCopies(
       if (score < (groupScore[g] ?? score)) groupScore[g] = score;
     }
   }
-  const canonical: number[] = new Array(groups.length);
-  for (let i = 0; i < groups.length; i += 1) {
+  for (let i = 0; i < groupCount; i += 1) {
     const g = groups[i] ?? 0;
     const w = groupWinner[g] ?? g;
     bestScore[w] = groupScore[g] ?? 0;
-    canonical[i] = w;
+    groups[i] = w;
   }
-  return canonical;
+  return { docs: groups, length: groupCount };
 }
 
 function bubbleUp(top: number[], start: number, compare: (a: number, b: number) => number): void {
@@ -124,9 +133,10 @@ function bubbleUp(top: number[], start: number, compare: (a: number, b: number) 
 }
 
 /**
- * Exact `byDocument` keyword page using SQLite FTS5's own `bm25()` scores and `PassageCatalog` in
- * memory (#3989). Avoids per-Passage B-tree joins into `passages`/`documents` and temp B-tree
- * grouping while producing bit-for-bit identical scores, tie-breaks, copy deduplication, and counts.
+ * Exact `byDocument` keyword page using SQLite FTS5's own `bm25()` scores streamed as column tuples
+ * (`db.eachRow`) and aggregated against `PassageCatalog` in memory (#3989). Keeps per-query heap
+ * bounded without materializing Passage result arrays while producing identical scores, tie-breaks,
+ * copy deduplication, and counts as `rankedPageSql`.
  */
 export function rankedPageCatalog(
   db: Database,
@@ -146,65 +156,81 @@ export function rankedPageCatalog(
   const s = scratchFor(cat);
   const scope = documentIds !== undefined ? prepareScope(s, cat, documentIds) : null;
   const mark = nextMark(s);
-  const { bestScore, bestSeq, bestPos, matchedCnt, seenMark } = s;
-  const touched: number[] = [];
+  const { bestScore, bestSeq, bestPos, matchedCnt, seenMark, touched } = s;
+  let touchedCount = 0;
 
-  const passageRows = db.all<{ seq: number; score: number }>(
-    "SELECT rowid AS seq, bm25(passages_own_fts) AS score FROM passages_own_fts WHERE passages_own_fts MATCH ?1",
-    [match],
-  );
-  for (const row of passageRows) {
-    const d = cat.docOf(row.seq);
-    if (d < 0) continue;
-    if (scope !== null && scope.mask[d] !== scope.gen) continue;
+  const onPassage = (seq: number, score: number): void => {
+    const d = cat.docOf(seq);
+    if (d < 0) return;
+    if (scope !== null && scope.mask[d] !== scope.gen) return;
     if (seenMark[d] !== mark) {
       seenMark[d] = mark;
-      touched.push(d);
-      bestScore[d] = row.score;
-      bestSeq[d] = row.seq;
-      bestPos[d] = cat.posOf(row.seq);
+      touched[touchedCount] = d;
+      touchedCount += 1;
+      bestScore[d] = score;
+      bestSeq[d] = seq;
+      bestPos[d] = cat.posOf(seq);
       matchedCnt[d] = 1;
     } else {
       matchedCnt[d] = (matchedCnt[d] ?? 0) + 1;
-      if (row.score < (bestScore[d] ?? Number.POSITIVE_INFINITY)) {
-        bestScore[d] = row.score;
-        bestSeq[d] = row.seq;
-        bestPos[d] = cat.posOf(row.seq);
+      if (score < (bestScore[d] ?? Number.POSITIVE_INFINITY)) {
+        bestScore[d] = score;
+        bestSeq[d] = seq;
+        bestPos[d] = cat.posOf(seq);
       }
     }
-  }
+  };
 
-  const nameRows = db.all<{ rowid: number; score: number }>(
-    "SELECT rowid, ?2 * bm25(document_names_fts) AS score FROM document_names_fts WHERE document_names_fts MATCH ?1",
-    [match, nameWeight],
-  );
-  for (const row of nameRows) {
-    const d = cat.docOfName(row.rowid);
-    if (d < 0) continue;
-    if (scope !== null && scope.mask[d] !== scope.gen) continue;
+  const onName = (rowid: number, score: number): void => {
+    const d = cat.docOfName(rowid);
+    if (d < 0) return;
+    if (scope !== null && scope.mask[d] !== scope.gen) return;
     if (seenMark[d] === mark) {
-      bestScore[d] = (bestScore[d] ?? 0) + row.score;
+      bestScore[d] = (bestScore[d] ?? 0) + score;
     } else {
       const fs = cat.firstSeqOfDoc[d] ?? -1;
       if (fs >= 0) {
         seenMark[d] = mark;
-        touched.push(d);
-        bestScore[d] = row.score;
+        touched[touchedCount] = d;
+        touchedCount += 1;
+        bestScore[d] = score;
         bestSeq[d] = fs;
         bestPos[d] = cat.posOf(fs);
         matchedCnt[d] = 0;
       }
     }
+  };
+
+  const passageSql =
+    "SELECT rowid AS seq, bm25(passages_own_fts) AS score FROM passages_own_fts WHERE passages_own_fts MATCH ?1";
+  const nameSql =
+    "SELECT rowid, ?2 * bm25(document_names_fts) AS score FROM document_names_fts WHERE document_names_fts MATCH ?1";
+
+  if (db.eachRow) {
+    db.eachRow(passageSql, [match], (row) => {
+      onPassage(Number(row[0]), Number(row[1]));
+    });
+    db.eachRow(nameSql, [match, nameWeight], (row) => {
+      onName(Number(row[0]), Number(row[1]));
+    });
+  } else {
+    for (const row of db.all<{ seq: number; score: number }>(passageSql, [match])) {
+      onPassage(row.seq, row.score);
+    }
+    for (const row of db.all<{ rowid: number; score: number }>(nameSql, [match, nameWeight])) {
+      onName(row.rowid, row.score);
+    }
   }
 
-  if (touched.length === 0) {
+  if (touchedCount === 0) {
     return { hits: [], results: 0, passages: 0, documents: 0 };
   }
 
-  const canonical = cat.hasDuplicates ? dedupeCopies(s, cat, touched, mark) : touched;
+  const { docs: canonical, length: documents } = cat.hasDuplicates
+    ? dedupeCopies(s, cat, touchedCount, mark)
+    : { docs: touched, length: touchedCount };
   const skipSet =
     options.skip && options.skip.length > 0 ? new Set(options.skip.map((v) => String(v))) : null;
-  const documents = canonical.length;
   const offset = Math.max(0, Math.trunc(options.offset));
   const count = Math.max(0, Math.trunc(options.count));
   const wantEnd = count > 0 ? offset + count : 0;
@@ -219,7 +245,8 @@ export function rankedPageCatalog(
     (bestSeq[a] ?? 0) - (bestSeq[b] ?? 0);
 
   if (wantEnd <= 0 || offset >= documents) {
-    for (const d of canonical) {
+    for (let i = 0; i < documents; i += 1) {
+      const d = canonical[i] ?? 0;
       passages += matchedCnt[d] ?? 0;
       const docId = cat.docIds[d];
       if (!skipSet || (docId !== undefined && !skipSet.has(docId))) results += 1;
@@ -228,7 +255,8 @@ export function rankedPageCatalog(
   } else if (wantEnd <= PARTIAL_TOP_K_LIMIT) {
     const top: number[] = [];
     let worstScore = Number.POSITIVE_INFINITY;
-    for (const d of canonical) {
+    for (let i = 0; i < documents; i += 1) {
+      const d = canonical[i] ?? 0;
       passages += matchedCnt[d] ?? 0;
       const docId = cat.docIds[d];
       if (skipSet && docId !== undefined && skipSet.has(docId)) continue;
@@ -247,7 +275,8 @@ export function rankedPageCatalog(
     pageDocs = top.slice(offset, wantEnd);
   } else {
     const eligible: number[] = [];
-    for (const d of canonical) {
+    for (let i = 0; i < documents; i += 1) {
+      const d = canonical[i] ?? 0;
       passages += matchedCnt[d] ?? 0;
       const docId = cat.docIds[d];
       if (skipSet && docId !== undefined && skipSet.has(docId)) continue;

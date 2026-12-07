@@ -1,23 +1,28 @@
 /**
  * Catalog-backed exact FTS5 ranking for large Libraries (#3989, box 8): verifies that
  * `rankedPageCatalog` returns bit-for-bit identical Documents, Passages, order, and counts as
- * `rankedPageSql` across copy deduplication, soft deletes, scopes, skips, deep offsets, renames,
- * and an end-to-end Library above `CATALOG_RANK_MIN_DOCS`.
+ * `rankedPageSql` across copy deduplication, warm-catalog invalidation after deletes/renames/adds,
+ * scopes (tiny and large), skips, deep offsets, and an end-to-end Library above
+ * `CATALOG_RANK_MIN_DOCS`.
  */
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ALL_SHARED_ID, DATABASE_FILE } from "../../src/core";
 import { keywordQuery, keywordText } from "../../src/core/documents/keywords";
+import { OWN_INDEX_CURRENT_SINCE } from "../../src/core/documents/processing";
 import { DOCUMENT_NAME_WEIGHT, rankedPage } from "../../src/core/documents/search";
 import { documentDataStamp, passageCatalog } from "../../src/core/documents/searchCatalog";
 import {
   CATALOG_RANK_MIN_DOCS,
+  CATALOG_RANK_MIN_SCOPE,
   rankedPageCatalog,
 } from "../../src/core/documents/searchRankedCatalog";
+import { rankedPageSql } from "../../src/core/documents/searchSql";
 import { openDatabase } from "../../src/core/storage";
 import { connectLegacyAgent, resultText, startAgentsCore } from "../helpers/agents";
 import {
+  addAndProcess,
   createSourceFolder,
   linkWithoutFolderAndProcess,
   writeSourceFile,
@@ -31,7 +36,7 @@ interface Searched {
 }
 
 describe("catalog-backed exact FTS5 ranking (#3989)", () => {
-  it("matches rankedPageSql identically across duplicates, soft deletes, scopes, skips, renames, and deep offsets", async () => {
+  it("matches rankedPageSql identically across duplicates, warm-catalog invalidation, scopes, skips, and deep offsets", async () => {
     const { core, dataDir } = await startAgentsCore(replyingModel());
     const dir = await createSourceFolder();
     const sharedBody =
@@ -61,26 +66,8 @@ describe("catalog-backed exact FTS5 ranking (#3989)", () => {
     expect(beta).toBeDefined();
     expect(ledger1).toBeDefined();
 
-    // Soft-delete one Document and rename another to test catalog invalidation and stale FTS5 filtering.
-    if (ledger1) await core.deleteDocument(ledger1.id);
-    if (beta) await core.renameDocument(beta.id, "Quillon Renamed Copy");
-
     const db = openDatabase(join(dataDir, DATABASE_FILE));
     try {
-      const stamp = documentDataStamp(db);
-      const cat = passageCatalog(db, stamp);
-      const queries = [
-        "quillon crane",
-        "harbour schedule",
-        "NameOnly Crane",
-        "Quillon Renamed Copy",
-        "华东港务 泊位调度",
-        "nonexistentword",
-        "harbour nonexistentword",
-      ];
-      const subsetIds = docs.slice(0, 12).map((d) => d.id);
-      const skipIds = docs.slice(0, 3).map((d) => d.id);
-
       const checkParity = (
         query: string,
         scope: readonly string[] | undefined,
@@ -90,13 +77,13 @@ describe("catalog-backed exact FTS5 ranking (#3989)", () => {
       ) => {
         const match = keywordQuery(query);
         if (!match) return;
-        const sql = rankedPage(db, query, scope, {
+        const stamp = documentDataStamp(db);
+        const cat = passageCatalog(db, stamp);
+        const sql = rankedPageSql(db, match, DOCUMENT_NAME_WEIGHT, false, scope, {
           byDocument: true,
           offset,
           count,
           skip,
-          stamp,
-          exactSql: true,
         });
         const fast = rankedPageCatalog(db, match, DOCUMENT_NAME_WEIGHT, cat, scope, {
           offset,
@@ -105,6 +92,43 @@ describe("catalog-backed exact FTS5 ranking (#3989)", () => {
         });
         expect(fast, `query=${query} offset=${offset} scoped=${Boolean(scope)}`).toEqual(sql);
       };
+
+      // Warm the catalog and run initial searches BEFORE any delete, rename, or add.
+      const beforeStamp = documentDataStamp(db);
+      const beforeCat = passageCatalog(db, beforeStamp);
+      expect(beforeCat.hasDuplicates).toBe(true);
+      checkParity("quillon crane", undefined, 0, 5);
+      checkParity("Ledger 001", undefined, 0, 5);
+      checkParity("Copy Beta", undefined, 0, 5);
+
+      // Now mutate the Library (delete, rename, add) and confirm the catalog invalidates cleanly.
+      if (ledger1) await core.deleteDocument(ledger1.id);
+      if (beta) await core.renameDocument(beta.id, "Quillon Renamed Copy");
+      const addedFile = await writeSourceFile(
+        dir,
+        "Added Lantern Note.md",
+        "# Added Lantern Note\n\nLantern buoy telemetry recorded 715 metres off the north pier.",
+      );
+      await addAndProcess(core, [addedFile]);
+
+      const afterStamp = documentDataStamp(db);
+      expect(afterStamp).not.toBe(beforeStamp);
+      const afterCat = passageCatalog(db, afterStamp);
+      expect(afterCat).not.toBe(beforeCat);
+
+      const queries = [
+        "quillon crane",
+        "harbour schedule",
+        "NameOnly Crane",
+        "Quillon Renamed Copy",
+        "Ledger 001",
+        "Lantern buoy telemetry",
+        "华东港务 泊位调度",
+        "nonexistentword",
+        "harbour nonexistentword",
+      ];
+      const subsetIds = docs.slice(0, 12).map((d) => d.id);
+      const skipIds = docs.slice(0, 3).map((d) => d.id);
 
       for (const q of queries) {
         for (const offset of [0, 5, 10, 15, 65, 200]) {
@@ -120,7 +144,7 @@ describe("catalog-backed exact FTS5 ranking (#3989)", () => {
     }
   });
 
-  it("uses the catalog-backed exact ranker above CATALOG_RANK_MIN_DOCS through MCP search", async () => {
+  it("uses catalog ranking above CATALOG_RANK_MIN_DOCS for unscoped/large scopes and exact SQL for tiny scopes", async () => {
     const { core, dataDir } = await startAgentsCore(replyingModel());
     const dir = await createSourceFolder();
     await writeSourceFile(
@@ -138,26 +162,35 @@ describe("catalog-backed exact FTS5 ranking (#3989)", () => {
     const db = openDatabase(join(dataDir, DATABASE_FILE));
     try {
       const now = new Date().toISOString();
-      const version = Number(
-        db.get<{ v: number }>("SELECT coalesce(max(keywords_version), 2) AS v FROM documents")?.v ??
-          2,
-      );
       const totalFillers = CATALOG_RANK_MIN_DOCS + 25;
+      const insertedIds: string[] = [];
       db.exec("BEGIN");
       for (let i = 0; i < totalFillers; i += 1) {
         const id = randomUUID();
+        insertedIds.push(id);
         const isZh = i % 5 === 0;
         const name = isZh ? `华东港务分部报告 ${i + 1}` : `Wrenfield District Report ${i + 1}`;
         const text = isZh
           ? `${name}\n\n华东港务局按季度汇总泊位调度与财务核算记录 ${i + 1}。`
           : `${name}\n\nHarbour office berth schedule and budget clearance record ${i + 1} for 2025.`;
-        const hash = createHash("sha256").update(text).digest("hex");
+        // Make the first 4 fillers pairs of duplicate content_hash copies.
+        const hashSource = i < 4 ? `dup-pair-${Math.floor(i / 2)}` : text;
+        const hash = createHash("sha256").update(hashSource).digest("hex");
         db.run(
           `INSERT INTO documents (
              id, content_hash, name, kind, size, status, path, source_kind, file_status,
              keywords_version, created_at, updated_at
            ) VALUES (?, ?, ?, 'markdown', ?, 'ready', ?, 'data-folder', 'available', ?, ?, ?)`,
-          [id, hash, name, text.length, join(dir, `filler-${i}.md`), version, now, now],
+          [
+            id,
+            hash,
+            name,
+            text.length,
+            join(dir, `filler-${i}.md`),
+            OWN_INDEX_CURRENT_SINCE,
+            now,
+            now,
+          ],
         );
         const nameRow = db.get<{ row: number }>(
           "INSERT INTO document_name_rows (document_id) VALUES (?) RETURNING row",
@@ -187,9 +220,16 @@ describe("catalog-backed exact FTS5 ranking (#3989)", () => {
       db.exec("COMMIT");
 
       const stamp = documentDataStamp(db);
-      expect(passageCatalog(db, stamp).docsWithPassagesCount).toBeGreaterThan(
-        CATALOG_RANK_MIN_DOCS,
+      const cat = passageCatalog(db, stamp);
+      expect(cat.docsWithPassagesCount).toBeGreaterThan(CATALOG_RANK_MIN_DOCS);
+      expect(cat.hasDuplicates).toBe(true);
+
+      const tinyScope = insertedIds.slice(0, 8);
+      const largeScope = insertedIds.slice(
+        0,
+        Math.max(CATALOG_RANK_MIN_SCOPE + 40, Math.ceil(insertedIds.length * 0.5)),
       );
+      const skipIds = insertedIds.slice(0, 3);
 
       for (const query of [
         "quillon berth clearance 2025",
@@ -198,21 +238,25 @@ describe("catalog-backed exact FTS5 ranking (#3989)", () => {
         "What was the harbour berth schedule in 2025?",
         "Wrenfield zeppelin 2025",
       ]) {
-        for (const offset of [0, 5, 10, 15]) {
-          const fast = rankedPage(db, query, undefined, {
-            byDocument: true,
-            offset,
-            count: 5,
-            stamp,
-          });
-          const exact = rankedPage(db, query, undefined, {
-            byDocument: true,
-            offset,
-            count: 5,
-            stamp,
-            exactSql: true,
-          });
-          expect(fast, `query=${query} offset=${offset}`).toEqual(exact);
+        const match = keywordQuery(query);
+        if (!match) continue;
+        for (const scope of [undefined, tinyScope, largeScope]) {
+          for (const offset of [0, 5, 10, 15]) {
+            const actual = rankedPage(db, query, scope, {
+              byDocument: true,
+              offset,
+              count: 5,
+              skip: offset === 0 ? skipIds : undefined,
+              stamp,
+            });
+            const exact = rankedPageSql(db, match, DOCUMENT_NAME_WEIGHT, false, scope, {
+              byDocument: true,
+              offset,
+              count: 5,
+              skip: offset === 0 ? skipIds : undefined,
+            });
+            expect(actual, `query=${query} offset=${offset} scope=${scope?.length}`).toEqual(exact);
+          }
         }
       }
     } finally {

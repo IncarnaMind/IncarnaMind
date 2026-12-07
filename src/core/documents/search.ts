@@ -15,14 +15,12 @@ import { FIGURE_CANDIDATE_POOL, type RawPassageText, selectBestWithFigures } fro
 import { keywordQuery, keywordTerms } from "./keywords";
 import { OWN_INDEX_CURRENT_SINCE } from "./processing";
 import { documentDataStamp, hasLegacyOwnCached, passageCatalog } from "./searchCatalog";
-import { CATALOG_RANK_MIN_DOCS, rankedPageCatalog } from "./searchRankedCatalog";
 import {
-  bestPassagesSql,
-  ownWordCounts,
-  passagesHoldingOwn,
-  rankedResultsSql,
-  rankedTextsSql,
-} from "./searchSql";
+  CATALOG_RANK_MIN_DOCS,
+  CATALOG_RANK_MIN_SCOPE,
+  rankedPageCatalog,
+} from "./searchRankedCatalog";
+import { bestPassagesSql, ownWordCounts, passagesHoldingOwn, rankedPageSql } from "./searchSql";
 import { queryTermSpecificity } from "./searchVocab";
 
 /** Reciprocal rank fusion's k: a Passage at rank r (from 1) in a list scores 1 / (k + r). */
@@ -158,7 +156,6 @@ export function rankedPage(
     count: number;
     skip?: readonly (string | number)[];
     stamp?: string;
-    exactSql?: boolean;
   },
 ): RankedPage {
   const match = keywordQuery(query);
@@ -166,61 +163,21 @@ export function rankedPage(
     return { hits: [], results: 0, passages: 0, documents: 0, allTermsCount: 0, unmatched: [] };
   const stamp = options.stamp ?? documentDataStamp(db);
   const legacy = hasLegacyOwnCached(db, stamp);
-  if (!legacy && options.byDocument && !options.exactSql) {
+  if (
+    !legacy &&
+    options.byDocument &&
+    db.eachRow &&
+    (documentIds === undefined || documentIds.length > CATALOG_RANK_MIN_SCOPE)
+  ) {
     const catalog = passageCatalog(db, stamp);
-    if (catalog.docsWithPassagesCount > CATALOG_RANK_MIN_DOCS) {
+    if (
+      catalog.docsWithPassagesCount > CATALOG_RANK_MIN_DOCS &&
+      (documentIds === undefined || documentIds.length * 4 >= catalog.docsWithPassagesCount)
+    ) {
       return rankedPageCatalog(db, match, DOCUMENT_NAME_WEIGHT, catalog, documentIds, options);
     }
   }
-  // ?1 the query, ?2 the name's weight, ?3 the scope, ?4 what to skip, ?5 the offset, ?6 the count, ?7 own-index version.
-  const scoped = (column: string) =>
-    documentIds ? `AND ${column} IN (SELECT value FROM json_each(?3))` : "";
-  const textsCte = rankedTextsSql(legacy, scoped);
-  const bestAndResults = rankedResultsSql(options.byDocument === true);
-  const params = [
-    match,
-    DOCUMENT_NAME_WEIGHT,
-    JSON.stringify(documentIds ?? []),
-    JSON.stringify(options.skip ?? []),
-    options.offset,
-    options.count,
-    ...(legacy ? [BigInt(OWN_INDEX_CURRENT_SINCE)] : []),
-  ];
-  const rows = db.all<{
-    passages: number | null;
-    documents: number;
-    results: number;
-    seq: number | null;
-    documentId: string | null;
-    matched: number | null;
-  }>(
-    `WITH
-     names AS MATERIALIZED (
-       SELECT document_id, ?2 * bm25(document_names_fts) AS score
-       FROM document_names_fts WHERE document_names_fts MATCH ?1 ${scoped("document_id")}
-     ),
-     ${textsCte},
-     ${bestAndResults},
-     page AS (
-       SELECT seq, document_id, matched FROM results
-       ORDER BY score, position, seq LIMIT ?6 OFFSET ?5
-     )
-     SELECT t.passages, t.documents, (SELECT count(*) FROM results) AS results,
-       page.seq, page.document_id AS documentId, page.matched
-     FROM (SELECT sum(matched) AS passages, count(*) AS documents FROM docs) t
-     LEFT JOIN page ON 1`,
-    params,
-  );
-  return {
-    hits: rows.flatMap((row) =>
-      row.seq === null || row.documentId === null
-        ? []
-        : [{ seq: row.seq, documentId: row.documentId, matched: row.matched ?? 0 }],
-    ),
-    results: rows[0]?.results ?? 0,
-    passages: rows[0]?.passages ?? 0,
-    documents: rows[0]?.documents ?? 0,
-  };
+  return rankedPageSql(db, match, DOCUMENT_NAME_WEIGHT, legacy, documentIds, options);
 }
 
 /**
