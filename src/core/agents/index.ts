@@ -219,7 +219,9 @@ export interface AgentsOptions {
   /** Where the shim reaches the app (see ./socket). */
   socketPath: string;
   launcher: AgentLauncher;
-  isHostedDescendant?(peer: AgentPeerProcess): Promise<boolean | HostedDescendantResult>;
+  isHostedDescendant?:
+    | ((peer: AgentPeerProcess) => Promise<boolean | HostedDescendantResult>)
+    | undefined;
   /** This build's version, as the server names itself to agents. */
   version: string;
   /** What the calls read (see ./access). */
