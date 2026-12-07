@@ -224,7 +224,8 @@ for (const lang of ["en", "zh-CN"] as const) {
       const recheck = note.locator('[data-testid="claim-mark"][data-check="needs-recheck"]');
       const control = noteCheck(window);
       await expect(control.locator(".note-check-words")).toHaveText(T.checked);
-      await expect(control).toHaveAttribute("data-tone", "success");
+      await expect(control).toHaveAttribute("data-state", "checked");
+      await expect(control).toHaveAttribute("data-tone", "neutral");
       await expect(recheck).toHaveCount(0);
 
       const heading = note.locator(".ProseMirror h2").filter({ hasText: T.edited.heading });

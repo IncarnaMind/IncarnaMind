@@ -318,7 +318,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(waiting).toHaveCount(0, { timeout: 60_000 });
     const button = noteCheck(window);
     await expect(button).toHaveAttribute("data-state", "check");
-    await expect(button.locator(".note-check-count")).toHaveText("1");
+    await expect(button.locator(".note-check-count")).toHaveCount(0);
     await expect(button).toHaveAttribute("title", words.userLeft);
     if (SCREENSHOTS) {
       await window.screenshot({ path: join(SCREENSHOTS, `write-checked-${language}.png`) });

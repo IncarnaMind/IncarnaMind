@@ -301,7 +301,8 @@ for (const language of ["en", "zh-CN"] as const) {
 
       // With a model that decides every sentence, Check asks about the one left and the line goes.
       await connectLocalChatModel(window);
-      await expect(noteCheck(window).locator(".note-check-count")).toHaveText("1");
+      await expect(noteCheck(window)).toHaveAttribute("data-state", "check");
+      await expect(noteCheck(window).locator(".note-check-count")).toHaveCount(0);
       await checkNote(window);
       await mindCheckFinished(window, 3);
       await expect(card).not.toContainText(translate(language, "health.unexamined.one"));
@@ -334,7 +335,7 @@ test("The Note's one Check: the question with the price first on a cloud model u
   // claims among them. The price is not said before the press (#3794).
   const button = noteCheck(window);
   await expect(button).toHaveAttribute("data-state", "check");
-  await expect(button.locator(".note-check-count")).toHaveText("20");
+  await expect(button.locator(".note-check-count")).toHaveCount(0);
   await expect(button).toHaveAttribute("title", "20 sentences not checked yet");
   // A spending cap is set: the one press asks first, with the price, in the card it opens (#2313).
   await checkNote(window);
@@ -463,7 +464,8 @@ test("A question with a price that lands in a card already open makes room for i
   await expect(editor).toContainText("One claim here.");
 
   const button = noteCheck(window);
-  await expect(button.locator(".note-check-count")).toHaveText("3");
+  await expect(button).toHaveAttribute("data-state", "check");
+  await expect(button).toHaveAttribute("title", "3 sentences not checked yet");
   const health = await checkCard(window);
   await expect(health.getByTestId("mind-check-ask")).toHaveCount(0);
   // Its content has settled: the card holds the height it opened with.
@@ -478,8 +480,9 @@ test("A question with a price that lands in a card already open makes room for i
   await window.keyboard.type(
     " Four claims here. Five claims here. Six claims here. Seven claims here. Eight claims here. Nine claims here. Ten claims here.",
   );
-  await expect(button.locator(".note-check-count")).toHaveText("10", { timeout: 15_000 });
-  await expect(button).toHaveAttribute("title", "10 sentences not checked yet");
+  await expect(button).toHaveAttribute("title", "10 sentences not checked yet", {
+    timeout: 15_000,
+  });
   await checkNote(window);
   const ask = health.getByTestId("mind-check-ask");
   await expect(ask).toContainText("About $");

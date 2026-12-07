@@ -187,7 +187,7 @@ test("the Note's conversation opens upward in its input's box and moves to the w
     // box is the input row alone.
     await expect(group.getByTestId("note-head-badge").getByTestId("note-check")).toBeVisible();
     await expect(button).toHaveAttribute("data-state", "check");
-    await expect(button.locator(".note-check-count")).toHaveText("3");
+    await expect(button.locator(".note-check-count")).toHaveCount(0);
     await expect(button).toHaveAttribute("title", "3 sentences not checked yet");
     await expect(box.getByTestId("note-ask-top")).toHaveCount(0);
     const [buttonBox, exportBox] = [

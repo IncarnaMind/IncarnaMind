@@ -375,7 +375,8 @@ for (const [language, width, height] of [
     await expect(cited.getByTestId("health-notYetCited")).toHaveCount(0);
     const cleanAt = (await cited.getByTestId("check-card-head-aside").textContent()) ?? "";
     expect(times(await cardText(cited), cleanAt)).toBe(1);
-    await expect(button).toHaveAttribute("data-tone", "success");
+    await expect(button).toHaveAttribute("data-state", "checked");
+    await expect(button).toHaveAttribute("data-tone", "neutral");
     expect((await button.getAttribute("title")) ?? "").not.toContain(cleanAt);
     await expect(cited.getByTestId("check-card-again")).toHaveText(words.checkAgain);
     // Opened again, it fits what it holds now: the row Add all emptied leaves no room behind.

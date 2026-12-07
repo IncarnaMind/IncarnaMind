@@ -80,6 +80,7 @@ import {
   tableCellContext,
   withAboveNow,
 } from "./figureOccurrences";
+import { referenceBlocksOf, topLevelBlockId } from "./referenceBlocks";
 import type { WorkbookCells } from "./verifyTables";
 
 const BREAK = "hardBreak";
@@ -620,16 +621,7 @@ export function recordCiteNote(blocks: Y.XmlFragment): (place?: RecordCitePlace)
   return (place) => ({ paragraphs: read, ...(place && { place }) });
 }
 
-/**
- * The id of the top-level Block a sentence is in: its own paragraph's, or the table's or list's
- * that holds the paragraph. A write is named by its top-level Blocks.
- */
-export function topLevelBlockId(sentence: Pick<SelectedSentence, "element" | "blockId">): string {
-  let at: Y.XmlElement = sentence.element;
-  while (at.parent instanceof Y.XmlElement) at = at.parent;
-  const id = at.getAttribute(BLOCK_ID_ATTRIBUTE);
-  return typeof id === "string" ? id : sentence.blockId;
-}
+export { topLevelBlockId };
 
 /**
  * Every sentence of the Mind's paragraphs, in order, but those holding a change still waiting.
@@ -642,9 +634,11 @@ export function everySentence(
 ): SelectedSentence[] {
   const figures = figuresByBlock(blocks);
   const isPerCellWorkbook = perCellWorkbookReader(blocks.doc);
-  return textBlocks(blocks, { charts: true }).flatMap(({ element, busy }) => {
+  const allBlocks = textBlocks(blocks, { charts: true });
+  const referenceBlocks = referenceBlocksOf(blocks.doc, allBlocks, textOf);
+  return allBlocks.flatMap(({ element, busy }) => {
     const blockId = element.getAttribute(BLOCK_ID_ATTRIBUTE);
-    if (busy || typeof blockId !== "string") return [];
+    if (busy || typeof blockId !== "string" || referenceBlocks?.has(blockId)) return [];
     if (element.nodeName === CHART_NODE) {
       const sentence = chartSentence(element, figures.get(blockId) ?? []);
       return sentence && changesIn(element, 0, 1).length === 0 ? [sentence] : [];

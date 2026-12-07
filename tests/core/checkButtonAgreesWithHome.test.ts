@@ -99,12 +99,12 @@ function agreed({ words: _, first, ...counts }: Says & { words: string }, keepsV
 
 function buttonSays(view: CheckButtonView, language: Language): Says & { words: string } {
   const lines = [view.words, ...view.title.split(" · ")];
+  const notChecked = countIn(language, NOT_CHECKED, lines);
   return {
     words: view.words,
-    first:
-      view.kind === "check" ? `not checked ${Number(view.count)}` : firstIn(language, view.words),
-    tick: view.tone === "success" && view.mark === "checked",
-    notChecked: view.kind === "check" ? Number(view.count) : countIn(language, NOT_CHECKED, lines),
+    first: view.kind === "check" ? `not checked ${notChecked}` : firstIn(language, view.words),
+    tick: view.kind === "checked" && view.mark === "checked",
+    notChecked,
     look: view.kind === "look" ? Number(view.short) : countIn(language, LOOK, lines),
   };
 }

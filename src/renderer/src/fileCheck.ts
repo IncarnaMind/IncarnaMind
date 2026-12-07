@@ -14,6 +14,7 @@ import {
   checkableReferences,
   type ListBlock,
   type ListedReference,
+  referenceBlockIds,
 } from "../../shared/referenceList";
 import { readVerification, type Verification } from "../../shared/verification";
 import { core } from "./core";
@@ -129,13 +130,15 @@ export function evaluateFileCheck(checkDoc: CheckDoc, context: CheckContext): Fi
   const parsed = parseCheckDoc(checkDoc.state);
   try {
     const verification = readVerification(parsed.doc.getMap(MIND_SETTINGS_FIELD));
-    const evaluation = evaluateCheck(parsed, context);
+    const blocks = listBlocksOf(parsed.root);
+    const refBlocks = referenceBlockIds(blocks);
+    const evaluation = evaluateCheck(parsed, context, refBlocks.size > 0 ? refBlocks : undefined);
     return {
       checkDoc,
       evaluation,
       verification,
       marks: fileCheckMarks(evaluation.claims, verification),
-      references: checkableReferences(listBlocksOf(parsed.root)),
+      references: checkableReferences(blocks),
       cellNames: verification?.workbook ? cellNamesOf(parsed.root) : {},
     };
   } finally {

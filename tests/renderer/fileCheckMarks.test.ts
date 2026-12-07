@@ -1,0 +1,233 @@
+import { act, createElement } from "react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import * as Y from "yjs";
+import { createElement as createYElement } from "../../src/core/answers/blocks";
+import {
+  BLOCK_ID_ATTRIBUTE,
+  type CheckDoc,
+  MIND_CONTENT_FIELD,
+  MIND_SETTINGS_FIELD,
+} from "../../src/core/api";
+import { writeVerification } from "../../src/shared/verification";
+import { mountViewerDom } from "../helpers/viewerDom";
+
+vi.hoisted(() => {
+  if (!("window" in globalThis)) {
+    const stubDoc = { oninput: null, createElement: () => ({ oninput: null, style: {} }) };
+    Object.assign(globalThis, { window: { document: stubDoc }, document: stubDoc });
+  }
+});
+
+describe("domQuote single-pass multi-quote marking (#4226)", () => {
+  let dom: ReturnType<typeof mountViewerDom>;
+
+  beforeEach(() => {
+    dom = mountViewerDom(() => ({ status: 404, bytes: new Uint8Array() }));
+  });
+
+  afterEach(async () => {
+    await dom.unmount();
+  });
+
+  test("marks 250 claims across a 50-page (>200k char) DOM in a single pass", async () => {
+    const { markTexts, textNodes } = await import("../../src/renderer/src/viewer/domQuote");
+    const root = document.createElement("div");
+    dom.container.appendChild(root);
+
+    const requests: Array<{
+      quote: string;
+      style: { className: string; data: Record<string, string> };
+    }> = [];
+    const filler = "Coastal transport telemetry verified across northern tidal stations. ".repeat(
+      12,
+    );
+    for (let page = 1; page <= 50; page++) {
+      const section = document.createElement("section");
+      for (let c = 1; c <= 5; c++) {
+        const idx = (page - 1) * 5 + c;
+        const p = document.createElement("p");
+        const sentence = `Audit record P${page}-C${c} confirmed ${100 + idx} vessels at terminal ${idx}.`;
+        p.textContent = `${filler}${sentence} ${filler}`;
+        section.appendChild(p);
+        requests.push({
+          quote: sentence,
+          style: {
+            className:
+              idx % 4 === 0
+                ? "file-check-text claim-wash claim-wash--contradicted"
+                : "file-check-text",
+            data: { fileCheck: `chk-${idx}` },
+          },
+        });
+      }
+      root.appendChild(section);
+    }
+
+    expect(root.textContent?.length ?? 0).toBeGreaterThan(200_000);
+    const start = performance.now();
+    const marked = markTexts(textNodes(root), requests);
+    const elapsedMs = performance.now() - start;
+
+    expect(marked.filter((list) => (list?.length ?? 0) > 0)).toHaveLength(250);
+    expect(root.querySelectorAll("mark[data-file-check]").length).toBe(250);
+    expect(elapsedMs).toBeLessThan(1500);
+  });
+});
+
+describe("evaluateFileCheck excludes reference-list blocks from claim counts (#4226)", () => {
+  let dom: ReturnType<typeof mountViewerDom>;
+
+  beforeEach(() => {
+    dom = mountViewerDom(() => ({ status: 404, bytes: new Uint8Array() }));
+  });
+
+  afterEach(async () => {
+    await dom.unmount();
+  });
+
+  test("80-reference paper counts only body sentences while preserving all 80 references", async () => {
+    const { evaluateFileCheck } = await import("../../src/renderer/src/fileCheck");
+    const doc = new Y.Doc();
+    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const pages: Record<string, number> = {};
+
+    const add = (kind: "heading" | "paragraph", id: string, text: string, page: number) => {
+      const el = createYElement({
+        type: kind,
+        attrs: {
+          [BLOCK_ID_ATTRIBUTE]: id,
+          ...(kind === "heading" ? { level: 1 } : {}),
+        },
+        content: [{ type: "text", text }],
+      });
+      blocks.insert(blocks.length, [el]);
+      pages[id] = page;
+    };
+
+    add("heading", "b-title", "Coastal Sediment Synthesis", 1);
+    add("paragraph", "b-body-1", "Alderwick Berth 1 handled 511 vessels in 2025.", 1);
+    add("paragraph", "b-ref-head", "References", 2);
+    for (let i = 1; i <= 80; i++) {
+      add(
+        "paragraph",
+        `b-ref-${i}`,
+        `[${i}] Aldridge, A. (${2000 + (i % 24)}). Coastal Sediment Record ${i}. Coast. Sci. doi:10.5555/cr.${i}`,
+        2,
+      );
+    }
+
+    writeVerification(doc.getMap(MIND_SETTINGS_FIELD), {
+      documentId: "doc-paper",
+      documentName: "Coastal Sediment.pdf",
+      pages,
+      claims: null,
+      comments: false,
+    });
+
+    const checkDoc: CheckDoc = {
+      of: { kind: "file", documentId: "doc-paper", contentHash: "hash-paper" },
+      targetId: "mind-paper",
+      state: Y.encodeStateAsUpdate(doc),
+    };
+
+    const evaluated = evaluateFileCheck(checkDoc, {
+      documents: [],
+      keptCitationTexts: [],
+      folderId: null,
+      keptInside: null,
+    });
+    expect(evaluated.references).toHaveLength(80);
+    expect(evaluated.evaluation.health.checkable).toBe(1);
+    expect(evaluated.evaluation.health.toCheck).toHaveLength(1);
+  });
+});
+
+describe("ReferenceCheckList groups issues and folds found works into one row (#4226)", () => {
+  let dom: ReturnType<typeof mountViewerDom>;
+
+  beforeEach(() => {
+    dom = mountViewerDom(() => ({ status: 404, bytes: new Uint8Array() }));
+  });
+
+  afterEach(async () => {
+    await dom.unmount();
+  });
+
+  test("groups not found first, then mismatches, and folds 60 found works until clicked", async () => {
+    const { ReferenceCheckList } = await import("../../src/renderer/src/editor/ReferenceCheckList");
+    const makeReference = (
+      overrides: Partial<Parameters<typeof ReferenceCheckList>[0]["references"][number]> & {
+        blockId: string;
+        reference: string;
+      },
+    ) => ({
+      mark: "found" as const,
+      service: "crossref" as const,
+      record: {
+        title: "Sample Coastal Study",
+        authors: [{ family: "Aldridge", given: "A." }],
+        year: 2022,
+        doi: "10.5555/sample.1",
+      },
+      differences: [],
+      reason: null,
+      ...overrides,
+    });
+
+    const onShow = vi.fn();
+    const references = [
+      ...Array.from({ length: 60 }, (_, i) =>
+        makeReference({
+          blockId: `found-${i + 1}`,
+          reference: `[${i + 1}] Author, A. (2020). Found coastal paper ${i + 1}.`,
+          mark: "found",
+        }),
+      ),
+      ...Array.from({ length: 5 }, (_, i) =>
+        makeReference({
+          blockId: `mismatch-${i + 1}`,
+          reference: `[${61 + i}] Mercer, M. (2014). Mismatched coastal paper ${i + 1}.`,
+          mark: "mismatch",
+          differences: [{ field: "year", cited: "2014", found: "2021" }],
+        }),
+      ),
+      ...Array.from({ length: 15 }, (_, i) =>
+        makeReference({
+          blockId: `missing-${i + 1}`,
+          reference: `[${66 + i}] Phantom, P. (2022). Unindexed coastal paper ${i + 1}.`,
+          mark: "not-listed",
+          service: null,
+          record: null,
+        }),
+      ),
+    ];
+
+    await act(async () => {
+      dom.root.render(createElement(ReferenceCheckList, { references, onShow }));
+    });
+
+    // Only the 15 not-found + 5 mismatch rows are expanded initially; 60 found are folded.
+    expect(dom.container.querySelectorAll('[data-testid="reference-check"]')).toHaveLength(20);
+    const groupOrder = [
+      ...dom.container.querySelectorAll('[data-testid^="references-group-"]'),
+    ].map((el) => el.getAttribute("data-testid"));
+    expect(groupOrder).toEqual([
+      "references-group-not-found",
+      "references-group-mismatch",
+      "references-group-found",
+    ]);
+
+    const foundToggle = dom.container.querySelector<HTMLButtonElement>(
+      '[data-testid="references-found-toggle"]',
+    );
+    expect(foundToggle?.textContent).toContain("60 found");
+    expect(foundToggle?.getAttribute("aria-expanded")).toBe("false");
+
+    // Clicking the folded found row reveals all 60 found entries.
+    await act(async () => {
+      foundToggle?.click();
+    });
+    expect(foundToggle?.getAttribute("aria-expanded")).toBe("true");
+    expect(dom.container.querySelectorAll('[data-testid="reference-check"]')).toHaveLength(80);
+  });
+});

@@ -183,7 +183,10 @@ const continues = (text: string) =>
  * until the next number, and one whose authors stand alone goes on into the
  * paragraph with its year. The list ends at a paragraph that is neither.
  */
-function referenceEntries(blocks: readonly ListBlock[]): ListedReference[] {
+function referenceEntriesWithBlocks(blocks: readonly ListBlock[]): {
+  entries: ListedReference[];
+  blockIds: Set<string>;
+} {
   const parts = partsOf(blocks);
   const numberedLater = (from: number) => {
     for (const part of parts.slice(from + 1)) {
@@ -193,34 +196,52 @@ function referenceEntries(blocks: readonly ListBlock[]): ListedReference[] {
     return false;
   };
   const entries: ListedReference[] = [];
-  // An object, so the closures below and the loop see one state.
+  const blockIds = new Set<string>();
   const state: {
     listing: boolean;
+    headingId: string | null;
     current: ListedReference | null;
     opening: ListedReference | null;
-  } = { listing: false, current: null, opening: null };
+    openingBlocks: string[];
+  } = { listing: false, headingId: null, current: null, opening: null, openingBlocks: [] };
+  const recordEntryBlock = (id: string) => {
+    if (state.headingId) {
+      blockIds.add(state.headingId);
+      state.headingId = null;
+    }
+    blockIds.add(id);
+  };
   const start = (part: Part) => {
     state.current = { blockId: part.blockId, text: part.text };
     entries.push(state.current);
+    recordEntryBlock(part.blockId);
   };
   const closeOpening = () => {
-    if (state.opening) entries.push(state.opening);
+    if (state.opening) {
+      entries.push(state.opening);
+      for (const id of state.openingBlocks) recordEntryBlock(id);
+    }
     state.current = state.opening;
     state.opening = null;
+    state.openingBlocks = [];
   };
   const end = () => {
     closeOpening();
     state.listing = false;
+    state.headingId = null;
     state.current = null;
   };
-  const append = (entry: ListedReference, text: string) => {
-    entry.text = `${entry.text} ${text}`;
+  const append = (entry: ListedReference, part: Part) => {
+    entry.text = `${entry.text} ${part.text}`;
+    if (entry === state.opening) state.openingBlocks.push(part.blockId);
+    else recordEntryBlock(part.blockId);
   };
   for (const [at, part] of parts.entries()) {
     const { text } = part;
     if (isHeading(part)) {
       end();
       state.listing = HEADING.test(text);
+      state.headingId = state.listing ? part.blockId : null;
       continue;
     }
     if (!state.listing) continue;
@@ -232,13 +253,13 @@ function referenceEntries(blocks: readonly ListBlock[]): ListedReference[] {
     const startsEntry = numbered || ENTRY_START.test(text);
     if (state.opening && startsEntry) closeOpening();
     if (state.opening && REFERENCE_SIGN.test(text) && !endsReference(text)) {
-      // A dated sentence after an undated entry is prose, not the entry's end.
       end();
     } else if (state.opening) {
-      append(state.opening, text);
+      append(state.opening, part);
       if (REFERENCE_SIGN.test(text)) closeOpening();
       else if (state.opening.text.length > LONGEST_OPENING) {
         state.opening = null;
+        state.openingBlocks = [];
         end();
       }
     } else if (numbered) {
@@ -249,13 +270,16 @@ function referenceEntries(blocks: readonly ListBlock[]): ListedReference[] {
         REFERENCE_SIGN.test(text) &&
         endsReference(text) &&
         text.length <= SHORT_PART;
-      if (numberedLater(at) || continues(text) || lastFinishes) append(state.current, text);
+      if (numberedLater(at) || continues(text) || lastFinishes) append(state.current, part);
       else end();
     } else if (startsEntry) {
       if (REFERENCE_SIGN.test(text)) start(part);
-      else state.opening = { blockId: part.blockId, text };
+      else {
+        state.opening = { blockId: part.blockId, text };
+        state.openingBlocks = [part.blockId];
+      }
     } else if (state.current && continues(text)) {
-      append(state.current, text);
+      append(state.current, part);
     } else if (entries.length === 0 && REFERENCE_SIGN.test(text)) {
       start(part);
     } else {
@@ -263,8 +287,12 @@ function referenceEntries(blocks: readonly ListBlock[]): ListedReference[] {
     }
   }
   closeOpening();
-  return entries;
+  return { entries, blockIds };
 }
 
 export const checkableReferences = (blocks: readonly ListBlock[]): ListedReference[] =>
-  referenceEntries(blocks).filter((entry) => isCheckable(entry.text));
+  referenceEntriesWithBlocks(blocks).entries.filter((entry) => isCheckable(entry.text));
+
+/** Block ids belonging to a detected reference list (heading + entries), empty when none exists. */
+export const referenceBlockIds = (blocks: readonly ListBlock[]): Set<string> =>
+  referenceEntriesWithBlocks(blocks).blockIds;

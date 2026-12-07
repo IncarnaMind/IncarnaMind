@@ -98,7 +98,7 @@ import type { Database } from "../storage";
 import { type AiProgram, aiProgramOf, durationBand, type UsageEventFields } from "../usageEvents";
 import type { AgentNoteFolderParts, AgentReadNamed, AgentReadNamedRef } from "./access";
 import type { ConversationHears, ConversationRun, RunCall, SelectedInBlock } from "./askedChecks";
-import { isNoteConversationClient } from "./clients";
+import { isNoteConversationClient, isSealedCheckClient } from "./clients";
 import { handedTitleOf } from "./handedFiles";
 import {
   extractCitationTokens,
@@ -3006,6 +3006,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.checksWritten?.() ?? false,
         null,
         options.noteEmpty?.(mindId) ?? false,
+        isSealedCheckClient(client),
       );
     };
     const promptForSent = (entry: (typeof sent)[number]): OwnAiPrompt =>
@@ -4780,6 +4781,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.checksWritten?.() ?? false,
         folderParts,
         options.noteEmpty?.(mindId) ?? false,
+        isSealedCheckClient(client),
       );
     };
     const runOnce = (resume: boolean, sid: string) => {

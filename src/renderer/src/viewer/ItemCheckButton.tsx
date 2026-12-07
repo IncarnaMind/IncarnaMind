@@ -7,6 +7,7 @@
 import { type ReactNode, useRef, useState } from "react";
 import type { CanvasPageText } from "../../../core/api";
 import { useAskedAgent } from "../askedAgent";
+import { checkCardPlacing } from "../editor/CheckBadge";
 import { CheckButton } from "../editor/CheckButton";
 import { type CheckButtonView, checkButtonOf } from "../editor/checkButtonState";
 import { cardStageOf } from "../editor/checkCardStage";
@@ -83,6 +84,7 @@ export function ItemCheckButton({
       state: evaluation?.state ?? null,
       running: progress,
       asked: shownAsked ? { short: asked.short, words: asked.words, failed: askedFailed } : null,
+      failed: problem ? problem.words : null,
       waiting: problem !== null || askedFailed,
       justChecked: false,
       wholeCheck: evaluation?.wholeCheck ?? false,
@@ -188,6 +190,7 @@ export function ItemCheckButton({
         <Popover
           anchor={anchor.current}
           placement="bottom-end"
+          middleware={checkCardPlacing}
           onDismiss={() => setOpen(false)}
           aria-label={t("health.label")}
           data-testid="file-check-card"
@@ -210,7 +213,7 @@ export function ItemCheckButton({
             {file && !running && (
               <FileAskAll file={file} place={place} onAsked={() => setOpen(false)} />
             )}
-            {file && !running && (
+            {file && (
               <ReferencesLine
                 mindId={file.checkDoc.targetId}
                 count={file.references.length}

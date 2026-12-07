@@ -11,57 +11,74 @@ import {
 type Translate = (key: MessageKey, params?: MessageParams) => string;
 
 /**
- * What the Note's Check button does when pressed: "check" starts the Note's one Check; every other
- * state opens the Checks card.
+ * Unified Check control states across Notes, Files, and Canvases:
+ * - `check`: primary one-press action (never checked, or out of date after an edit when `outdated` is true)
+ * - `checking`: active run with progress and Stop
+ * - `checked`: all supported, neutral quiet pill
+ * - `look`: some need a look — the count and warning colour always mean what needs a look
+ * - `unavailable`: cannot be checked (empty, waiting changes, or unreadable) — stays in place, muted
+ * - `failed`: run failed or stopped with a problem — warning pill opening the card
+ * - `said`: passive status from an external AI ask while waiting
  */
-export type CheckButtonKind = "check" | "checking" | "look" | "checked" | "said";
+export type CheckButtonKind =
+  | "check"
+  | "checking"
+  | "look"
+  | "checked"
+  | "unavailable"
+  | "failed"
+  | "said";
 
-/** The Note's Check button as drawn (#3794). */
+/** The Check control as drawn in a tab header or viewer toolbar. */
 export interface CheckButtonView {
   kind: CheckButtonKind;
-  /** The words drawn: "Check", "Checking… 1 of 2", "2 need a look", "Checked", or the state's own. */
+  /** The words drawn: "Check", "Check again", "Checking… 1 of 2", "2 need a look", "Checked", "Check failed". */
   words: string;
-  /** Drawn after the words, and kept when the row is tight: the sentences not checked yet. */
+  /** Never carries an unchecked-sentence count; kept null so a number on Check always means what needs a look. */
   count: string | null;
-  /** What is left of the words when the row is tight: the number the words hold, if any. */
+  /** What stays visible when the row is tight: the count that needs a look, progress, or short failed word. */
   short: string | null;
-  /** The words and what else is left, for the tooltip: never the time or what can be cited. */
+  /** Tooltip text describing the state and any remaining details. */
   title: string;
-  tone: NoteState["tone"];
+  /** Warning colour is used only for what needs a look or a failure; all other states stay neutral. */
+  tone: "neutral" | "warning";
   mark: NoteStateMark | "check" | "running";
-  /** A run is on, or ended since the User last typed: the button holds its room, and the line above the input keeps it. */
+  /** True when a previously checked item has new or edited sentences waiting. */
+  outdated?: boolean;
+  /** True when the button has nothing actionable (e.g. an empty Note with no sentences yet). */
+  disabled?: boolean;
+  /** A run is on, or ended since the User last typed: holds its room so nothing beside it shifts. */
   fresh: boolean;
-  /**
-   * The words the button says at the widest a run can make them, with every sentence the run
-   * could cover checked: the tab strip counts the button's room at them before a run begins, so a
-   * press moves nothing beside it (#3765).
-   */
+  /** Widest running label, reserved invisibly so starting a run moves nothing beside it (#3765). */
   widest: string;
 }
 
 export interface CheckButtonInput {
-  /** The Note's resting state; null when no sentence is a check's. */
+  /** The item's resting state; null when no sentence is checkable yet. */
   state: NoteState | null;
-  /**
-   * A check running now, the app's or the User's own AI's: its words, and how far it has got once
-   * counted, or `short`, the button's own words, which take no more room than "Checking…".
-   */
+  /** A check running now, the app's or the User's own AI's. */
   running: { words: string; done: number; total: number; short?: string } | null;
   /** What the User's own AI was asked and says now, when it is not running a check. */
   asked: { short: string; words: string; failed: boolean } | null;
+  /** A problem message from a failed check (app or own AI). */
+  failed?: string | null;
   /** A question or a problem waits in the card. */
   waiting: boolean;
   /** A run ended since the User last typed. */
   justChecked: boolean;
-  /** The Note's last whole check still speaks for it (`wholeCheckStands`). */
+  /** The item's last whole check still speaks for it (`wholeCheckStands`). */
   wholeCheck: boolean;
 }
 
 /**
- * The button's state, by what matters most: a run going, then what the User's own AI was asked,
- * then sentences waiting for the Note's first whole check, then what a check found. Until a whole
- * check has run, sentences waiting keep it the dark Check, one press; after one, sentences added
- * or edited never take its verdict away: the card offers to check them (#3840).
+ * Maps an item's check state into the one unified Check control view:
+ * 1. Checking (with progress)
+ * 2. Failed (warning pill, opens card with plain problem + retry)
+ * 3. Never checked (primary Check, no count)
+ * 4. Some need a look (warning pill, count = what needs a look)
+ * 5. Out of date after an edit (primary Check again, one press re-checks edits)
+ * 6. All supported (neutral framed Checked, no colour)
+ * 7. Cannot be checked (muted pill, same place and size, explains why)
  */
 export function checkButtonOf(
   input: CheckButtonInput,
@@ -84,6 +101,7 @@ export function checkButtonOf(
       language,
     ),
   };
+
   if (input.running) {
     const { done, total } = input.running;
     return {
@@ -94,34 +112,52 @@ export function checkButtonOf(
         (total > 0
           ? t("checkButton.checking", { done: format(done), total: format(total) })
           : t("checkButton.checking.uncounted")),
+      short: total > 0 ? `${format(done)}/${format(total)}` : null,
       title: input.running.words,
       mark: "running",
       fresh: true,
     };
   }
+
+  const failureReason = input.failed ?? (input.asked?.failed ? input.asked.words : null);
+  if (failureReason !== null) {
+    return {
+      ...base,
+      kind: "failed",
+      words: t("checkButton.failed"),
+      short: t("checkButton.failedShort"),
+      title: failureReason || t("checkButton.failed"),
+      tone: "neutral",
+      mark: "unsupported",
+    };
+  }
+
   if (input.asked) {
     return {
       ...base,
       kind: "said",
       words: input.asked.short,
       title: input.asked.words,
-      tone: input.asked.failed ? "warning" : "neutral",
+      tone: "neutral",
       mark: "notChecked",
     };
   }
+
   if (state === null) return null;
+
   const look =
     state.look > 0
       ? t(state.look === 1 ? "health.state.look.one" : "health.state.look", {
           count: format(state.look),
         })
       : null;
+
+  // Never checked (first whole check not yet done): one-press primary Check, never showing a number.
   if (state.notChecked > 0 && !input.wholeCheck) {
     return {
       ...base,
       kind: "check",
       words: t("mindCheck.command"),
-      count: format(state.notChecked),
       title: [
         t(state.notChecked === 1 ? "health.toCheck.one" : "health.toCheck", {
           count: format(state.notChecked),
@@ -132,6 +168,8 @@ export function checkButtonOf(
       mark: "check",
     };
   }
+
+  // Some need a look: the only coloured resting state; count always means what needs a look.
   if (state.kind === "needs-look" && look !== null) {
     return {
       ...base,
@@ -140,36 +178,65 @@ export function checkButtonOf(
       short: format(state.look),
       title: titled(look),
       tone: "warning",
-      mark: state.mark,
+      mark: "unsupported",
     };
   }
+
+  // Out of date after an edit (previously checked, 0 need a look, new/edited sentences wait):
+  // one-press primary "Check again" brings the check up to date without lying "Checked".
+  if (input.wholeCheck && state.notChecked > 0) {
+    return {
+      ...base,
+      kind: "check",
+      outdated: true,
+      words: t("checkButton.checkAgain"),
+      title: [
+        t(state.notChecked === 1 ? "checks.row.notChecked.one" : "checks.row.notChecked", {
+          count: format(state.notChecked),
+        }),
+        ...leftParts({ ...state, notChecked: 0 }, t, language),
+      ].join(" · "),
+      mark: "check",
+    };
+  }
+
+  // Cannot be checked (only cantCheck / notRecalculated left, nothing supported):
   if (
-    state.kind === "checked" ||
-    state.kind === "not-yet-cited" ||
-    (input.wholeCheck && state.kind === "not-checked")
+    state.kind === "checked" &&
+    state.cantCheck + state.notRecalculated > 0 &&
+    state.checkable <= state.cantCheck + state.notRecalculated
   ) {
-    // What a check couldn't settle, or hasn't reached since, keeps the ✓ off, as its sentences'
-    // own marks are (#2313); a sentence that can be cited shows the margin's ring and "+".
-    const unsettled =
-      state.kind !== "checked" || state.cantCheck + state.notRecalculated + state.notChecked > 0;
+    return {
+      ...base,
+      kind: "unavailable",
+      words: t("mindCheck.command"),
+      title: titled(t("mindCheck.command")),
+      mark: "check",
+    };
+  }
+
+  // All supported (or checked with sentences that can be cited): quiet neutral pill, no colour.
+  if (state.kind === "checked" || state.kind === "not-yet-cited") {
+    const unsettled = state.cantCheck + state.notRecalculated > 0;
     const words = t("health.state.checked.noTime");
     return {
       ...base,
       kind: "checked",
       words,
       title: titled(words),
-      tone: unsettled ? "neutral" : "success",
+      tone: "neutral",
       mark: state.kind === "not-yet-cited" ? "notYetCited" : unsettled ? "notChecked" : "checked",
     };
   }
-  const words = parts[0] ?? t("health.label");
+
+  const words = parts[0] ?? t("mindCheck.command");
   return {
     ...base,
-    kind: "said",
-    words,
+    kind: "unavailable",
+    words: t("mindCheck.command"),
     title: titled(words),
-    tone: state.tone,
-    mark: state.mark,
+    tone: "neutral",
+    mark: "check",
   };
 }
 

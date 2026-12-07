@@ -75,14 +75,14 @@ test("a Note of plain notes says its state; its card, from ⌘K, has one count p
   await window.keyboard.type("Thanks!");
   const button = noteCheck(window);
   await expect(editor).toContainText("Thanks!");
-  // "Thanks!" makes no claim a check reads: nothing to say.
-  await expect(button).toHaveCount(0);
+  // "Thanks!" makes no claim a check reads: button stays in place as unavailable.
+  await expect(button).toHaveAttribute("data-state", "unavailable");
 
   // A claim in the User's own notes is one to check: the button says so, with no Citation.
   await window.keyboard.type(` ${SUPPORTED}`);
   await expect(editor).toContainText(SUPPORTED);
   await expect(button).toHaveAttribute("data-state", "check");
-  await expect(button.locator(".note-check-count")).toHaveText("1");
+  await expect(button.locator(".note-check-count")).toHaveCount(0);
   await expect(button).toHaveAttribute("title", "1 sentence not checked yet");
   const card = await checkCard(window);
   // Before its first check the card's head says so, and its line counts the sentence once (#3840).
@@ -100,10 +100,10 @@ test("a Note of plain notes says its state; its card, from ⌘K, has one count p
   await expect(card).toHaveCount(0);
 
   await checkNote(window);
-  // Every claim checked and none to look at: the green, its time left to the card (#3840).
+  // Every claim checked and none to look at: quiet neutral Checked, its time left to the card.
   await expect(window.getByTestId("claim-mark")).toHaveAttribute("data-check", "supported");
   await expect(button).toHaveAttribute("data-state", "checked");
-  await expect(button).toHaveAttribute("data-tone", "success");
+  await expect(button).toHaveAttribute("data-tone", "neutral");
   await expect(button).toHaveAttribute("title", "Checked");
   await expect(card).toHaveCount(0);
   // It sits with the Note's own controls in its tab strip (#3765), never past the Mind's pane.
@@ -126,11 +126,11 @@ test("a Note of plain notes says its state; its card, from ⌘K, has one count p
   await editor.click();
   await window.keyboard.press("End");
   await window.keyboard.type(" The harbour is quiet in winter.");
-  // Another claim arrives with no check: the button keeps the check's verdict without its ✓, and
-  // its tooltip says one waits (#3840).
-  await expect(button).toHaveAttribute("data-state", "checked");
+  // Another claim arrives with no check: out of date after an edit shows Check again.
+  await expect(button).toHaveAttribute("data-state", "check");
+  await expect(button).toHaveAttribute("data-outdated", "");
   await expect(button).toHaveAttribute("data-tone", "neutral");
-  await expect(button).toHaveAttribute("title", "Checked · 1 not checked yet");
+  await expect(button).toHaveAttribute("title", "1 not checked yet");
 
   // ⌘K reaches the card from anywhere, named Checks, and its old name still finds it; Esc from
   // inside it puts the focus back.
@@ -239,12 +239,12 @@ test("a checked Note with a sentence a check cannot settle says Checked with tha
           );
           const color = icon ? getComputedStyle(icon).color : "";
           return {
-            meta: color === tone("--color-ink-meta"),
+            neutral: color === tone("--color-ink-secondary") || color === tone("--color-ink-meta"),
             green: color === tone("--color-success"),
           };
         }),
       )
-      .toEqual({ meta: true, green: false });
+      .toEqual({ neutral: true, green: false });
   }
   await expect(button).toHaveAttribute("title", /^Checked .*1 sentence can’t be checked/);
   await splitFromPageMenu(window);
@@ -272,15 +272,15 @@ test("in Chinese and a narrow pane the button keeps its word and number; the key
   await addToNote(window, await askInAssistant(window, "When do spring tides happen?"));
   await expect(editor.getByTestId("citation")).toHaveCount(1);
   const button = noteCheck(window);
-  await expect(button).toHaveAccessibleName("Check 1");
+  await expect(button).toHaveAccessibleName("Check");
   await expect(button).toHaveAttribute("title", "1 sentence not checked yet");
   await setLanguage(window, "zh-CN");
-  await expect(button).toHaveAccessibleName("核对 1");
+  await expect(button).toHaveAccessibleName("核对");
   await expect(button).toHaveAttribute("title", "1 句未核对");
   await setWindowSize(app, window, 1100, 720);
-  await expect(button.locator(".note-check-count")).toBeVisible();
+  await expect(button).toBeVisible();
   await setWindowSize(app, window, 1440, 900);
-  // The Mind beside itself in a narrower window: each page under 400 px keeps the word and number.
+  // The Mind beside itself in a narrower window: each page under 400 px keeps the word.
   await splitFromPageMenu(window);
   const pages = window.locator(".mind-scroller:visible");
   await expect(pages).toHaveCount(2);
@@ -292,7 +292,7 @@ test("in Chinese and a narrow pane the button keeps its word and number; the key
   await expect(buttons).toHaveCount(2);
   for (const each of await buttons.all()) {
     await expect(each.locator(".note-check-words")).toBeVisible();
-    await expect(each.locator(".note-check-count")).toHaveText("1");
+    await expect(each.locator(".note-check-count")).toHaveCount(0);
   }
   await screenshot(window, "note-check-zh-narrow");
 

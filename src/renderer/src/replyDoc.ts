@@ -159,6 +159,7 @@ export interface CheckContext {
 export function evaluateCheck(
   parsed: Pick<ParsedReply, "root" | "checkRun">,
   { documents, keptCitationTexts, folderId, keptInside = null }: CheckContext,
+  excludedBlocks?: ReadonlySet<string>,
 ): ReplyCheckEvaluation {
   const versions =
     documents === null
@@ -171,20 +172,24 @@ export function evaluateCheck(
     scope: null,
     keptInside,
   });
+  const filteredClaims = excludedBlocks
+    ? claims.filter((claim) => !claim.place?.blockId || !excludedBlocks.has(claim.place.blockId))
+    : claims;
   const health = noteHealth(parsed.root, {
-    claims,
+    claims: filteredClaims,
     citationCheck: (attributes) => citationState(attributes, documents, keptCitationTexts).check,
     skipped: new Set(parsed.checkRun?.skipped ?? []),
     unexamined: new Set(parsed.checkRun?.unexamined ?? []),
     unchecked: new Set(parsed.checkRun?.unchecked ?? []),
     uncheckedBlocks: new Set(parsed.checkRun?.uncheckedBlocks ?? []),
+    ...(excludedBlocks && { excludedBlocks }),
     kept,
   });
   return {
     health,
     state: noteStateOf(health, 0, 0),
     wholeCheck: wholeCheckStands(parsed.checkRun, health),
-    claims,
+    claims: filteredClaims,
     checkRun: parsed.checkRun,
   };
 }
