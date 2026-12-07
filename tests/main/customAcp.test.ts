@@ -788,4 +788,57 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       "是否会先询问你",
     );
   });
+
+  it("drops stale status cache writes when the custom ACP command changes mid-probe", async () => {
+    const dir = await makeTempDir();
+    const startedFile = join(dir, "probe-a.started");
+    const releaseFile = join(dir, "probe-a.release");
+    const slowScript = `
+import fs from "node:fs";
+import readline from "node:readline";
+const rl = readline.createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    fs.writeFileSync(${JSON.stringify(startedFile)}, "1");
+    const timer = setInterval(() => {
+      if (!fs.existsSync(${JSON.stringify(releaseFile)})) return;
+      clearInterval(timer);
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: { protocolVersion: 1, agentInfo: { name: "SlowA", version: "1.0.0" }, agentCapabilities: {} },
+      }) + "\\n");
+    }, 20);
+  }
+});
+`;
+    const binA = await writeFakeProgram(dir, "slow-a.mjs", slowScript);
+    const binB = await writeFakeProgram(dir, "broken-b.mjs", "process.exit(1);\n");
+    const runner = createOwnAi({
+      customAcpCommand: `"${binA}" acp`,
+      acpScratchRoot: dir,
+    });
+
+    const pendingA = runner.status("custom-acp");
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline) {
+      try {
+        await readFile(startedFile, "utf8");
+        break;
+      } catch {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    }
+    expect(await readFile(startedFile, "utf8")).toBe("1");
+
+    // Switch to B while A's status probe is still in flight, then let A complete.
+    runner.setCustomAcpCommand?.(`"${binB}" acp`);
+    await writeFile(releaseFile, "go", "utf8");
+    await pendingA;
+
+    // A's stale ready snapshot must not be cached for B.
+    const statusB = await runner.status("custom-acp");
+    expect(statusB.kind).toBe("unsupported");
+  });
 });

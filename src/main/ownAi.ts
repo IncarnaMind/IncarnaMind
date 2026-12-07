@@ -1801,7 +1801,11 @@ export function createOwnAi({
         }
         return { status: { kind: "unknown" } };
       });
-      if (snap.kind === "found" && result.kind === "ready") {
+      if (
+        snap.kind === "found" &&
+        result.kind === "ready" &&
+        (client !== "custom-acp" || customAcp.gen() === snap.customGen)
+      ) {
         let fingerprint = snap.fingerprint;
         if (watchedKeyAdded) {
           const [envKey, statId] = await Promise.all([
