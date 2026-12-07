@@ -13,8 +13,13 @@ const FAKES = ["process.env.INCARNAMIND_TEST_AUDIO", "process.env.INCARNAMIND_TE
  * model (#2941).
  */
 export function assertTestBuild(checkout = resolve(__dirname, "..")): void {
-  const main = join(checkout, "out", "main", "index.js");
-  const built = existsSync(main) ? readFileSync(main, "utf8") : "";
+  const candidates = [
+    join(checkout, "out", "main", "main.js"),
+    join(checkout, "out", "main", "index.js"),
+  ];
+  const built = candidates
+    .map((file) => (existsSync(file) ? readFileSync(file, "utf8") : ""))
+    .join("\n");
   if (FAKES.every((fake) => built.includes(fake))) return;
   throw new Error(
     `${join(checkout, "out")} is not a test build, so the app would use the real microphone and the real models. Build it first: npx electron-vite build --mode test`,

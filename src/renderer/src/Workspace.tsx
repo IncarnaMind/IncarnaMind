@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { GAP, isSide, RAIL, SIDE_MIN, shownDock } from "./assistantPlace";
 import { useCalendars } from "./calendars";
 import { loadCallHelpOffer } from "./callHelpOffer";
@@ -25,7 +34,6 @@ import { PictureViewer } from "./components/PictureViewer";
 import { ChatGptWelcomeDialog } from "./components/providers/ChatGptSignIn";
 import { RequestedDialogs } from "./components/RequestedDialogs";
 import { ResizeRod } from "./components/ResizeRod";
-import { SettingsDialog } from "./components/SettingsDialog";
 import { SharedScreenPicker } from "./components/SharedScreenPicker";
 import { Sidebar } from "./components/Sidebar";
 import { SidebarControlContext } from "./components/SidebarToggle";
@@ -49,6 +57,22 @@ import { useSidebarSlide } from "./useSidebarSlide";
 import { useGroupsMerged, useWindowWidth } from "./useWindowWidth";
 import "./viewer/viewer.css";
 import { useWebPages } from "./webPages";
+
+const SettingsDialog = lazy(() =>
+  import("./components/SettingsDialog").then((m) => ({ default: m.SettingsDialog })),
+);
+
+function LazySettingsDialog() {
+  const open = useAppStore((state) => state.settingsOpen);
+  const [mounted, setMounted] = useState(open);
+  if (open && !mounted) setMounted(true);
+  if (!mounted) return null;
+  return (
+    <Suspense fallback={null}>
+      <SettingsDialog />
+    </Suspense>
+  );
+}
 
 /** The card's distance from the sidebar, and from the window's top, right and bottom edges. */
 const CARD_GAP = 8;
@@ -360,7 +384,7 @@ export function Workspace() {
             aria-hidden="true"
             className="pointer-events-none fixed top-16 left-[calc(50%-8rem)] size-px"
           />
-          <SettingsDialog />
+          <LazySettingsDialog />
           <TagsDialog />
           <RequestedDialogs />
           <InfoPanel />

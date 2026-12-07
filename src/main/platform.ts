@@ -69,6 +69,7 @@ import { createHostDeckFiles } from "./deckFiles";
 import { documentsFolder } from "./documentsFolder";
 import { createUtilityProcessEmbedder } from "./embedder";
 import { isInHostedProcessTree } from "./hostedProcessTree";
+import { resolveOsExecutor } from "./lazySandbox";
 import { summarizeWithMeetingAgent } from "./meetingSummaryAgent";
 import { createElectronAudioCapture } from "./meetings/capture";
 import { type CaptureWindows, createCaptureWindows } from "./meetings/captureWindow";
@@ -267,37 +268,31 @@ export function seccompHelper(): string | undefined {
 export async function chooseExecutor(
   log: Logger,
 ): Promise<{ executor?: Executor; problem?: SandboxProblem }> {
-  try {
-    const sandbox = await loadOsSandbox({ seccompHelper: seccompHelper() });
-    if (!sandbox.available) {
-      log.info("scripts.sandbox", { level: "none", reason: sandbox.reason });
-      return sandbox.problem ? { problem: sandbox.problem } : {};
-    }
-    log.info("scripts.sandbox", { level: "os" });
-    const executor = sandbox.createExecutor({
-      processes: loginShellProcesses,
-      environment: () => loginShellProcesses.environment(),
-      tempDir: tmpdir(),
-      denyRead: readDeniedFolders({
-        platform: process.platform,
-        home: app.getPath("home"),
-        dataDir: app.getPath("userData"),
-        temporaryFolder: tmpdir(),
-        uid: typeof process.getuid === "function" ? process.getuid() : undefined,
+  return resolveOsExecutor({
+    platform: process.platform,
+    log,
+    load: () => loadOsSandbox({ seccompHelper: seccompHelper() }),
+    build: (sandbox) =>
+      sandbox.createExecutor({
+        processes: loginShellProcesses,
+        environment: () => loginShellProcesses.environment(),
+        tempDir: tmpdir(),
+        denyRead: readDeniedFolders({
+          platform: process.platform,
+          home: app.getPath("home"),
+          dataDir: app.getPath("userData"),
+          temporaryFolder: tmpdir(),
+          uid: typeof process.getuid === "function" ? process.getuid() : undefined,
+        }),
+        interpreterRoots: interpreterRoots({
+          platform: process.platform,
+          home: app.getPath("home"),
+        }),
+        reportError: (error) => console.error(error),
+        runRecords: join(app.getPath("userData"), "runs"),
+        log,
       }),
-      interpreterRoots: interpreterRoots({ platform: process.platform, home: app.getPath("home") }),
-      reportError: (error) => console.error(error),
-      runRecords: join(app.getPath("userData"), "runs"),
-      log,
-    });
-    return { executor };
-  } catch (error) {
-    log.error("scripts.sandbox", {
-      level: "none",
-      reason: error instanceof Error ? error.message : String(error),
-    });
-    return {};
-  }
+  });
 }
 
 /**

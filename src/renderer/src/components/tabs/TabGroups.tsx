@@ -1,6 +1,7 @@
 import {
   type CSSProperties,
   Fragment,
+  Suspense,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -18,13 +19,15 @@ import { useAppStore } from "../../store";
 import { forgetTabCloseFocus, resumeTabCloseFocus } from "../../tabFocus";
 import { useGroupsMerged } from "../../useWindowWidth";
 import { AllPage } from "../all/AllPage";
-import { CanvasTab } from "../canvases/CanvasTab";
-import { ExportDialog } from "../ExportDialog";
-import { FigureScheduleTab } from "../figures/FigureScheduleTab";
 import { HomePane } from "../home/HomePane";
 import { ResizeRod } from "../ResizeRod";
-import { ShareDialog } from "../ShareDialog";
 import { DocumentTab } from "./DocumentTab";
+import {
+  LazyCanvasTab as CanvasTab,
+  LazyExportDialog as ExportDialog,
+  LazyFigureScheduleTab as FigureScheduleTab,
+  LazyShareDialog as ShareDialog,
+} from "./lazyTabViews";
 import { MindTab, NoTabOpen } from "./MindTab";
 import { TabStrip } from "./TabStrip";
 import { TabPlaceContext } from "./tabItems";
@@ -146,8 +149,16 @@ export function TabGroups() {
         </WindowColumnContext.Provider>
       </div>
       <DragFeedback dragged={drag.draggedTabId !== null} target={drag.target} />
-      <ExportDialog mind={exportMind ?? null} onClose={() => useExportDialog.getState().close()} />
-      <ShareDialog mind={shareMind ?? null} onClose={() => useShareDialog.getState().close()} />
+      {exportMind && (
+        <Suspense fallback={null}>
+          <ExportDialog mind={exportMind} onClose={() => useExportDialog.getState().close()} />
+        </Suspense>
+      )}
+      {shareMind && (
+        <Suspense fallback={null}>
+          <ShareDialog mind={shareMind} onClose={() => useShareDialog.getState().close()} />
+        </Suspense>
+      )}
     </>
   );
 }
@@ -371,20 +382,22 @@ function TabGroup({
           <NoTabOpen />
         ) : (
           <TabPlaceContext.Provider value={{ tabId: tab.id, groupId: group.id }}>
-            {tab.item.kind === "mind" ? (
-              // Keyed, so another Mind starts a fresh title field and editor.
-              <MindTab key={`${tab.id}:${tab.item.mindId}`} mindId={tab.item.mindId} />
-            ) : tab.item.kind === "figures" ? (
-              <FigureScheduleTab key={`${tab.id}:${tab.item.mindId}`} mindId={tab.item.mindId} />
-            ) : tab.item.kind === "library" ? (
-              <AllPage />
-            ) : tab.item.kind === "home" ? (
-              <HomePane />
-            ) : tab.item.kind === "canvas" ? (
-              <CanvasTab key={`${tab.id}:${tab.item.canvasId}`} canvasId={tab.item.canvasId} />
-            ) : (
-              <DocumentTab key={tab.id} tab={tab} />
-            )}
+            <Suspense fallback={null}>
+              {tab.item.kind === "mind" ? (
+                // Keyed, so another Mind starts a fresh title field and editor.
+                <MindTab key={`${tab.id}:${tab.item.mindId}`} mindId={tab.item.mindId} />
+              ) : tab.item.kind === "figures" ? (
+                <FigureScheduleTab key={`${tab.id}:${tab.item.mindId}`} mindId={tab.item.mindId} />
+              ) : tab.item.kind === "library" ? (
+                <AllPage />
+              ) : tab.item.kind === "home" ? (
+                <HomePane />
+              ) : tab.item.kind === "canvas" ? (
+                <CanvasTab key={`${tab.id}:${tab.item.canvasId}`} canvasId={tab.item.canvasId} />
+              ) : (
+                <DocumentTab key={tab.id} tab={tab} />
+              )}
+            </Suspense>
           </TabPlaceContext.Provider>
         )}
       </div>

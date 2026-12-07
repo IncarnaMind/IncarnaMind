@@ -132,23 +132,42 @@ const SIGN_IN_ROUTES = { __EXPERIMENTAL_SIGN_IN_ROUTES__: "true" };
 export default defineConfig({
   main: {
     define: { ...SIGN_IN_ROUTES, __BUILD_ID__: JSON.stringify(buildId(__dirname)) },
+    // Minify main while keeping function names and source maps (without embedded sources) so
+    // stack traces in logs and error reports resolve to source files and lines (#4226).
+    esbuild: {
+      keepNames: true,
+    },
     build: {
+      minify: "esbuild",
+      sourcemap: true,
       rollupOptions: {
         input: {
-          index: resolve(__dirname, "src/main/index.ts"),
+          index: resolve(__dirname, "src/main/entry.ts"),
+          main: resolve(__dirname, "src/main/index.ts"),
           agentShim: resolve(__dirname, "src/main/agentShim.ts"),
+        },
+        output: {
+          sourcemapExcludeSources: true,
         },
       },
     },
   },
   preload: {
+    esbuild: {
+      keepNames: true,
+    },
     build: {
+      minify: "esbuild",
+      sourcemap: true,
       rollupOptions: {
         input: {
           index: resolve(__dirname, "src/preload/index.ts"),
           capture: resolve(__dirname, "src/preload/capture.ts"),
           analysis: resolve(__dirname, "src/preload/analysis.ts"),
           canvas: resolve(__dirname, "src/preload/canvas.ts"),
+        },
+        output: {
+          sourcemapExcludeSources: true,
         },
       },
     },
