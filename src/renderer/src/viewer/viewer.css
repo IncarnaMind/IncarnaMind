@@ -93,7 +93,7 @@
       @apply sr-only;
     }
   }
-  @container viewer (width < 710px) {
+  @container viewer (width < 790px) {
     .viewer-header--check .viewer-keep > span {
       @apply sr-only;
     }
@@ -146,7 +146,7 @@
       @apply sr-only;
     }
   }
-  @container viewer (width < 650px) {
+  @container viewer (width < 730px) {
     .viewer-header--check .viewer-meta {
       @apply sr-only;
     }
@@ -186,7 +186,7 @@
       min-width: 0;
     }
   }
-  @container viewer (width < 790px) {
+  @container viewer (width < 870px) {
     .viewer-header--check {
       @apply gap-px;
     }
@@ -207,7 +207,7 @@
       @apply hidden;
     }
   }
-  @container viewer (width < 680px) {
+  @container viewer (width < 760px) {
     .viewer-header--check .viewer-annotations-toggle {
       @apply hidden;
     }
@@ -217,7 +217,7 @@
       @apply sr-only;
     }
   }
-  @container viewer (width < 690px) {
+  @container viewer (width < 770px) {
     .viewer-header--check .viewer-page-count {
       @apply sr-only;
     }
@@ -230,20 +230,23 @@
       @apply hidden;
     }
   }
-  @container viewer (width < 670px) {
+  @container viewer (width < 750px) {
     .viewer-header--check .viewer-divider {
       @apply hidden;
     }
-  }
-  /* Once the Tags leave the bar (below 630px, or 720px with Check), the name's room no longer keeps theirs. */
-  @container viewer (width < 630px) {
-    .viewer-name-area {
-      @apply min-w-18;
+    .viewer-header--check .version-chip {
+      @apply hidden;
     }
   }
-  @container viewer (width < 720px) {
+  /* Once the Tags leave the bar (below 630px, or 800px with Check), the Tags slot needs no minimum width. */
+  @container viewer (width < 630px) {
+    .viewer-name-area {
+      @apply min-w-0;
+    }
+  }
+  @container viewer (width < 800px) {
     .viewer-header--check .viewer-name-area {
-      @apply min-w-18;
+      @apply min-w-0;
     }
   }
 
@@ -1166,7 +1169,7 @@
       @apply hidden;
     }
   }
-  @container viewer (width < 720px) {
+  @container viewer (width < 800px) {
     .viewer-header--check .viewer-tags {
       width: 0;
       min-width: 0;

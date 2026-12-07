@@ -909,6 +909,7 @@ test("a Document's tab has one 36px toolbar under its group's strip, holding eve
     "viewer-keep",
     "viewer-open-externally",
     "note-check",
+    "version-chip",
     "viewer-annotations-toggle",
     "document-file-menu",
   ]);
@@ -926,14 +927,9 @@ test("a Document's tab has one 36px toolbar under its group's strip, holding eve
   // Every control is reached with Tab, in that order (Previous page is off on page 1).
   await header.getByTestId("pdf-outline-button").focus();
   const reached: (string | null)[] = [];
+  const versionShown = await header.getByTestId("version-chip").isVisible();
   const annotationsShown = await header.getByTestId("viewer-annotations-toggle").isVisible();
-  for (let step = 0; step < (annotationsShown ? 12 : 11); step++) {
-    await window.keyboard.press("Tab");
-    reached.push(
-      await window.evaluate(() => document.activeElement?.getAttribute("data-testid") ?? null),
-    );
-  }
-  expect(reached).toEqual([
+  const expectedReached = [
     "document-tags-menu",
     "pdf-page-number",
     "pdf-next-page",
@@ -945,8 +941,16 @@ test("a Document's tab has one 36px toolbar under its group's strip, holding eve
     "viewer-keep",
     "viewer-open-externally",
     "note-check",
+    ...(versionShown ? ["version-chip"] : []),
     ...(annotationsShown ? ["viewer-annotations-toggle"] : []),
-  ]);
+  ];
+  for (let step = 0; step < expectedReached.length; step++) {
+    await window.keyboard.press("Tab");
+    reached.push(
+      await window.evaluate(() => document.activeElement?.getAttribute("data-testid") ?? null),
+    );
+  }
+  expect(reached).toEqual(expectedReached);
 
   // "Open in default app" opens a copy named after the Document, as its menu in All does.
   await interceptOpenPath(app);
@@ -1015,35 +1019,35 @@ test("the toolbar gives way in the design's order, and a folded Tags action stay
       language,
     );
     // First to last: the zoom percentage, Tags, Keep's label, the page count, the dividers.
-    await setViewerWidth(window, 800);
+    await setViewerWidth(window, 880);
     expect(await folded(zoom)).toBe(false);
     await expect(tagsButton).toBeVisible();
     expect(await folded(keepLabel)).toBe(false);
     expect(await folded(count)).toBe(false);
     await expect(divider).toBeVisible();
-    await kept(800);
+    await kept(880);
 
-    await setViewerWidth(window, 780);
+    await setViewerWidth(window, 860);
     expect(await folded(zoom)).toBe(true);
     await expect(tagsButton).toBeVisible();
     expect(await folded(keepLabel)).toBe(false);
     expect(await folded(count)).toBe(false);
     await expect(divider).toBeVisible();
-    await kept(780);
+    await kept(860);
 
-    await setViewerWidth(window, 720);
+    await setViewerWidth(window, 805);
     await expect(tagsButton).toBeVisible();
     expect(await folded(keepLabel)).toBe(false);
     expect(await folded(count)).toBe(false);
     await expect(divider).toBeVisible();
-    await kept(720);
+    await kept(805);
 
-    await setViewerWidth(window, 715);
+    await setViewerWidth(window, 795);
     await expect(tagsButton).toBeHidden();
     expect(await folded(keepLabel)).toBe(false);
     expect(await folded(count)).toBe(false);
     await expect(divider).toBeVisible();
-    await kept(715);
+    await kept(795);
 
     // The Tags action that left the bar is in the Document's ⋯ menu.
     await pointAndClick(window, menu);
@@ -1066,20 +1070,20 @@ test("the toolbar gives way in the design's order, and a folded Tags action stay
     await window.keyboard.press("Escape");
     await expect(picker).toBeHidden();
 
-    await setViewerWidth(window, 700);
+    await setViewerWidth(window, 780);
     expect(await folded(keepLabel)).toBe(true);
     expect(await folded(count)).toBe(false);
     await expect(divider).toBeVisible();
-    await kept(700);
+    await kept(780);
 
-    await setViewerWidth(window, 680);
+    await setViewerWidth(window, 760);
     expect(await folded(count)).toBe(true);
     await expect(divider).toBeVisible();
-    await kept(680);
+    await kept(760);
 
-    await setViewerWidth(window, 660);
+    await setViewerWidth(window, 740);
     await expect(divider).toBeHidden();
-    await kept(660);
+    await kept(740);
   }
   await app.close();
 });
@@ -1181,10 +1185,10 @@ test("with a 120-character name and three Tags, a Document tab's toolbar gives t
 
   // As the viewer narrows, the last chips fold into "+N" first, and "+N" says how many and which.
   await setWindowSize(app, window, 1868, 800);
-  await setViewerWidth(window, 990);
+  await setViewerWidth(window, 1050);
   await expect(chips).toHaveCount(2);
   let before = 2;
-  for (const width of [990, 850, 770, 730]) {
+  for (const width of [1050, 930, 850, 810]) {
     await setViewerWidth(window, width);
     await expectNoOverlap(`viewer ${width}px`);
     const drawn = await chips.evaluateAll((elements) =>
