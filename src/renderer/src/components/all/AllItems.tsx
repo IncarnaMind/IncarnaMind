@@ -11,7 +11,7 @@ import { checkWords, placeWords } from "./itemWords";
 import { useAllCheckStates } from "./useAllCheckStates";
 import { useAllKeys } from "./useAllKeys";
 
-const CARD_HEIGHT = 152;
+const CARD_HEIGHT = 160;
 const GRID_GAP = 14;
 const GRID = { minWidth: 200, gap: GRID_GAP } as const;
 const ROW_HEIGHT = 40;

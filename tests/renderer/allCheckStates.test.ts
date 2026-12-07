@@ -10,6 +10,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { CheckItem, CheckItemState } from "../../src/core/api";
 import type { AllItem } from "../../src/renderer/src/allItems";
+import { documentOf } from "../helpers/storeDocuments";
 
 const itemOf = (
   over: Partial<AllItem> & Pick<AllItem, "key" | "ref" | "name" | "kind">,
@@ -211,7 +212,15 @@ async function mountAllItems(grid: boolean, language: "en" | "zh-CN") {
       reviewCount: 0,
     },
     folders: [],
-    documents: [],
+    documents: [
+      documentOf("deck", {
+        name: "Q4 review",
+        kind: "pptx",
+        notCited: true,
+        handedBy: "Claude Code",
+        contentHash: "hash-deck",
+      }),
+    ],
   });
 
   const scroller = globalThis.document.createElement("div");
@@ -329,7 +338,19 @@ describe("AllItems Check states, per-kind marks, and loose Folder cells (#4169)"
         expect(mounted.kindMarkTone(fileKind)).toBe("file");
       }
 
-      if (mode === "list") {
+      if (mode === "grid") {
+        const deckMeta = cellOf("document:deck")?.querySelector('[data-testid="all-meta"]');
+        expect(deckMeta?.textContent).toContain(
+          language === "en" ? "Deck · Claude Code · Not cited" : "演示文稿 · Claude Code · 不引用",
+        );
+        expect(deckMeta?.querySelector('[data-testid="document-not-cited"]')).not.toBeNull();
+      } else {
+        expect(
+          cellOf("document:deck")?.querySelector('[data-testid="document-not-cited"]')?.textContent,
+        ).toBe(language === "en" ? "Not cited" : "不引用");
+        expect(
+          cellOf("document:deck")?.querySelector('[data-testid="all-check-cell"]')?.textContent,
+        ).toBe("");
         expect(
           cellOf("mind:unchecked")?.querySelector('[data-testid="all-folder"]')?.textContent,
         ).toBe("");

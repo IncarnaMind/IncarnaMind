@@ -1,5 +1,7 @@
+import type { Document } from "../../../../core/api";
 import type { AllItem, AllKind } from "../../allItems";
 import { useT } from "../../i18n";
+import { fileStatusLabel } from "../../linkedFolders";
 import { useMeetings } from "../../meetings";
 import { useAppStore } from "../../store";
 import { DocumentStatusLabel, NotCitedLabel, YourNoteLabel } from "../DocumentLabels";
@@ -81,32 +83,53 @@ export function AllKindMark({ kind, size }: { kind: AllKind; size: "card" | "row
   );
 }
 
-/** A Document's state while it is read, or why it can't be ("Couldn't read", "File missing"), and Not cited. */
-export function DocumentState({ item }: { item: AllItem }) {
-  const document = useAppStore((state) =>
+export function useItemDocument(item: AllItem): Document | undefined {
+  return useAppStore((state) =>
     item.ref.kind === "document"
       ? state.documents.find((each) => each.id === item.ref.id)
       : undefined,
   );
+}
+
+export function documentHasStatus(document: Document | undefined): boolean {
+  if (!document) return false;
+  return fileStatusLabel(document.fileStatus) !== null || document.status !== "ready";
+}
+
+/** Quiet descriptors of a Document ("Not cited", "Your note"): shown with name/meta, never in Check. */
+export function DocumentQuietLabels({ item }: { item: AllItem }) {
+  const document = useItemDocument(item);
   if (!document) return null;
   return (
     <>
       <NotCitedLabel item={document} />
       <YourNoteLabel item={document} />
-      <DocumentStatusLabel item={document} />
     </>
+  );
+}
+
+/** A Document's reading or file state ("Queued", "Failed", "File missing"); nothing once ready. */
+export function DocumentState({ item }: { item: AllItem }) {
+  const document = useItemDocument(item);
+  if (!document) return null;
+  return <DocumentStatusLabel item={document} />;
+}
+
+export function useIsRecording(item: AllItem): boolean {
+  return useMeetings(
+    (state) =>
+      item.kind === "meeting" &&
+      state.meetings.some(
+        (meeting) => meeting.mindId === item.ref.id && meeting.status === "recording",
+      ),
   );
 }
 
 /** A meeting that records now, as its Note's row showed it, in any window. */
 export function RecordingDot({ item }: { item: AllItem }) {
   const t = useT();
-  const recording = useMeetings((state) =>
-    state.meetings.some(
-      (meeting) => meeting.mindId === item.ref.id && meeting.status === "recording",
-    ),
-  );
-  if (item.kind !== "meeting" || !recording) return null;
+  const recording = useIsRecording(item);
+  if (!recording) return null;
   return (
     <span
       role="img"

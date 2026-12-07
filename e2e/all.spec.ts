@@ -146,7 +146,7 @@ test("every kind of item is in All, said by its kind and its maker, and opens in
     // A grid card says its kind, then its maker or "added by you"; never-checked items show no Check chip.
     const meta = (name: string) => allItem(window, name, false).first().getByTestId("all-meta");
     await expect(meta("Tide tables")).toContainText("PDF · added by you");
-    await expect(meta("Harbour review")).toContainText("Deck · Claude Code");
+    await expect(meta("Harbour review")).toContainText("Deck · Claude Code · Not cited");
     await expect(meta("Harbour roadmap")).toContainText("Page · Claude Code");
     await expect(meta("Harbour standup")).toContainText("Meeting");
     for (const unchecked of ["Tide tables", "Budget plan", "Harbour roadmap", "Harbour review"]) {
@@ -199,6 +199,10 @@ test("every kind of item is in All, said by its kind and its maker, and opens in
     await openAndCount(window, allItem(window, "Harbour standup"), "mind", /Harbour standup/);
     await openAndCount(window, allItem(window, "Harbour roadmap"), "canvas", /Harbour roadmap/);
     await showAllAs(window, "list");
+    // "Not cited" sits beside the name in list view; the Check column stays for Check states only.
+    const reviewRow = allItem(window, "Harbour review", false);
+    await expect(reviewRow.getByTestId("document-not-cited")).toBeVisible();
+    await expect(reviewRow.getByTestId("all-check-cell")).toHaveText("");
     await openAndCount(window, allItem(window, "Tide tables", false), "document", /Tide tables/);
     await openAndCount(
       window,
@@ -623,6 +627,27 @@ for (const language of ["en", "zh-CN"] as const) {
       await openAll(window);
       await showAllAs(window, "grid");
       await expectStates();
+      // Kind and maker are never truncated to an ellipsis when a Check chip is present.
+      for (const [name, expectedIdentity] of [
+        ["Harbour report", `PDF · ${t("all.addedByYou")}`],
+        ["Live check memo", t("all.kind.note")],
+        ["Verified memo", t("all.kind.note")],
+      ] as const) {
+        const card = allItem(window, name);
+        const metaEl = card.getByTestId("all-meta");
+        await expect(metaEl).toContainText(expectedIdentity);
+        const truncated = await metaEl.evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+        expect(truncated).toBe(false);
+        const [cardBox, chipBox] = await Promise.all([
+          card.boundingBox(),
+          card.getByTestId("all-check").boundingBox(),
+        ]);
+        expect(chipBox).not.toBeNull();
+        expect(cardBox).not.toBeNull();
+        if (cardBox && chipBox) {
+          expect(chipBox.y + chipBox.height).toBeLessThanOrEqual(cardBox.y + cardBox.height);
+        }
+      }
       await showAllAs(window, "list");
       await expectStates();
       // Loose items leave the Folder column empty.

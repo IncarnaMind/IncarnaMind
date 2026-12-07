@@ -64,7 +64,7 @@ export function AllPreview({ item, snippet }: { item: AllItem; snippet: string |
   return (
     <div
       aria-hidden="true"
-      className="h-[92px] shrink-0 overflow-hidden border-b border-rule bg-wash px-3.5 pt-3"
+      className="min-h-0 flex-1 overflow-hidden border-b border-rule bg-wash px-3.5 pt-2.5"
     >
       {item.kind === "pptx" ? (
         <div
@@ -75,9 +75,9 @@ export function AllPreview({ item, snippet }: { item: AllItem; snippet: string |
       ) : item.kind === "xlsx" || item.kind === "csv" ? (
         <div className={`${frameClass} all-sheet-grid`} />
       ) : (
-        <div className={`${frameClass} px-2.5 py-2 text-small text-ink-secondary`}>
+        <div className={`${frameClass} px-2.5 py-1.5 text-small leading-[16px] text-ink-secondary`}>
           <b className="mb-0.5 block truncate font-semibold text-ink">{item.name}</b>
-          <span className="line-clamp-3">
+          <span className="line-clamp-2">
             {item.ref.kind === "mind" ? (snippet ?? "") : afterName(words, item.name)}
           </span>
         </div>

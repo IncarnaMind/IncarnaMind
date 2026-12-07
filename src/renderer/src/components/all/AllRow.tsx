@@ -8,7 +8,13 @@ import { ObjectMenu } from "../ObjectMenu";
 import { draggedRowClass } from "../sidebarRows";
 import type { ItemShown } from "./AllCard";
 import { AllCiteAs } from "./AllCiteAs";
-import { AllKindMark, CheckChip, DocumentState, RecordingDot } from "./AllParts";
+import {
+  AllKindMark,
+  CheckChip,
+  DocumentQuietLabels,
+  DocumentState,
+  RecordingDot,
+} from "./AllParts";
 import { renameLabel } from "./itemWords";
 import { useAllRow } from "./useAllRow";
 
@@ -63,20 +69,23 @@ export const AllRow = memo(function AllRow({
             {...row.rename.field(row.commitName)}
           />
         ) : (
-          <button
-            type="button"
-            ref={row.rename.nameProps.ref}
-            data-row-main
-            data-all-open
-            data-testid="all-open"
-            title={name}
-            onClick={row.select.onClick}
-            {...onMiddleClick(() => openItem(item.ref))}
-            onKeyDown={row.rename.nameProps.onKeyDown}
-            className="min-w-0 truncate rounded-sm text-left text-ink after:absolute after:inset-0 after:content-['']"
-          >
-            {name}
-          </button>
+          <span className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              ref={row.rename.nameProps.ref}
+              data-row-main
+              data-all-open
+              data-testid="all-open"
+              title={name}
+              onClick={row.select.onClick}
+              {...onMiddleClick(() => openItem(item.ref))}
+              onKeyDown={row.rename.nameProps.onKeyDown}
+              className="min-w-0 truncate rounded-sm text-left text-ink after:absolute after:inset-0 after:content-['']"
+            >
+              {name}
+            </button>
+            <DocumentQuietLabels item={item} />
+          </span>
         )}
         {/* Cut from its start, so a subfolder at the end, which tells two files apart, stays (#1507). */}
         <span
@@ -87,7 +96,7 @@ export const AllRow = memo(function AllRow({
         >
           {folder ? <bdi dir="ltr">{folder}</bdi> : null}
         </span>
-        <span className="flex min-w-0 items-center gap-1.5">
+        <span data-testid="all-check-cell" className="flex min-w-0 items-center gap-1.5">
           <CheckChip check={check} />
           <DocumentState item={item} />
           <RecordingDot item={item} />

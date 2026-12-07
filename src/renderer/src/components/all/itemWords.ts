@@ -30,11 +30,21 @@ export function meetingLength(ms: number, t: Say): string {
   return minutes < 1 ? t("all.meeting.underMinute") : t("all.meeting.minutes", { count: minutes });
 }
 
-/**
- * The card's one line under the name: its kind, then who made it (the program, "added by you",
- * or a meeting's length), then when it was last opened on this computer, else changed.
- */
-export function metaLine(item: AllItem, at: string, now: Date, language: Language, t: Say): string {
+export interface MetaParts {
+  /** Kind and who made it (program, "added by you", or meeting length). */
+  identity: string;
+  /** Relative time ("just now", "1 h ago"). */
+  time: string;
+}
+
+/** The card's meta pieces so the card can drop time before ever cutting kind or maker (#4169). */
+export function metaParts(
+  item: AllItem,
+  at: string,
+  now: Date,
+  language: Language,
+  t: Say,
+): MetaParts {
   const who =
     item.meetingMs !== null
       ? meetingLength(item.meetingMs, t)
@@ -43,13 +53,43 @@ export function metaLine(item: AllItem, at: string, now: Date, language: Languag
         : item.added
           ? t("all.addedByYou")
           : null;
-  return [
-    kindWords(item.kind, item.madeBy !== null, t),
-    who,
-    timeAgo(new Date(at), now, language, t),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const identity = [kindWords(item.kind, item.madeBy !== null, t), who].filter(Boolean).join(" · ");
+  return { identity, time: timeAgo(new Date(at), now, language, t) };
+}
+
+/**
+ * The card's one line under the name: its kind, then who made it (the program, "added by you",
+ * or a meeting's length), then when it was last opened on this computer, else changed.
+ */
+export function metaLine(item: AllItem, at: string, now: Date, language: Language, t: Say): string {
+  const { identity, time } = metaParts(item, at, now, language, t);
+  return [identity, time].filter(Boolean).join(" · ");
+}
+
+export type CardMetaLayout = "full" | "no-time" | "wrap";
+
+/**
+ * How a grid card's meta line and right-hand chip share space (#4169):
+ * - "full": kind/maker, time, and chip fit on one line.
+ * - "no-time": drop the time first so kind/maker and chip stay on one line without cutting identity.
+ * - "wrap": even without time, kind/maker and chip don't fit together, so the chip takes a second line.
+ */
+export function fitCardMeta(widths: {
+  available: number;
+  identity: number;
+  time: number;
+  badge: number;
+  gap: number;
+}): CardMetaLayout {
+  const { available, identity, time, badge, gap } = widths;
+  if (available <= 0) return "full";
+  const slack = 0.5;
+  if (badge <= 0) {
+    return identity + time <= available + slack ? "full" : "no-time";
+  }
+  if (identity + time + gap + badge <= available + slack) return "full";
+  if (identity + gap + badge <= available + slack) return "no-time";
+  return "wrap";
 }
 
 /** The Folder an item is in, a Linked folder's marked so; empty when it is in none. */
