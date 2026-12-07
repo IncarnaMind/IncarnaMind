@@ -8,7 +8,7 @@ import type { SaveChatProviderInput } from "../../src/core";
 import { createTempDataFolder, startCore, turnOnAutomaticTagging } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { scriptedModels } from "../helpers/models";
-import { taggingModel } from "../helpers/tags";
+import { taggingModel, waitForTagging } from "../helpers/tags";
 
 const ANTHROPIC: SaveChatProviderInput = {
   kind: "anthropic",
@@ -107,5 +107,74 @@ describe("background tagging while Tags are frozen (#4169)", () => {
     expect(tagging.requests).toEqual([]);
     expect(added?.tagging).toBe("off");
     expect((await core.getLibrary()).asksFor).toEqual([]);
+  });
+
+  test("backOnline sends no tagging request for a Document left network-failed from an earlier profile", async () => {
+    const dataDir = await createTempDataFolder();
+    const first = taggingModel(["Paper"]);
+    first.fail(new TypeError("fetch failed"));
+    const firstCore = startCore(dataDir, {
+      backgroundTagging: true,
+      createChatModel: scriptedModels(first.model).createChatModel,
+    });
+
+    await firstCore.saveChatProvider(ANTHROPIC);
+    await firstCore.allowDataFlow("tagging", "https://api.anthropic.com");
+    await turnOnAutomaticTagging(firstCore);
+    const [added] = await addAndProcess(firstCore, [
+      await writeSourceFile(await createTempDataFolder(), "Offline.md", "A paper added offline."),
+    ]);
+    if (!added) throw new Error("Nothing was added.");
+    const [failed] = await waitForTagging(firstCore, [added.id], (doc) => doc.tagging === "failed");
+    expect(failed?.taggingError?.kind).toBe("network");
+    await firstCore.close();
+
+    // Restart as the app now runs (without backgroundTagging): neither start nor backOnline sends.
+    const second = taggingModel(["Paper"]);
+    const secondCore = startCore(dataDir, {
+      createChatModel: scriptedModels(second.model).createChatModel,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(second.requests).toEqual([]);
+
+    await secondCore.backOnline();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(second.requests).toEqual([]);
+  });
+
+  test("with a Folder, a chosen model and the switch on, adding Documents makes no organize request", async () => {
+    const tagging = taggingModel(["Paper"]);
+    const models = scriptedModels(tagging.model);
+    const core = startCore(await createTempDataFolder(), {
+      createChatModel: models.createChatModel,
+    });
+
+    const provider = await core.saveChatProvider(ANTHROPIC);
+    await core.createLibraryGroup({ name: "Papers", description: "Research papers" });
+    await core.saveLibrarySettings({
+      classifier: {
+        kind: "chat",
+        choice: { providerId: provider.id, modelId: "claude-sonnet-5-5" },
+      },
+      automatic: true,
+      turnOn: true,
+    });
+    await core.allowDataFlow("tagging", "https://api.anthropic.com");
+    await core.allowDataFlow("classification", "https://api.anthropic.com");
+
+    const [added] = await addAndProcess(core, [
+      await writeSourceFile(
+        await createTempDataFolder(),
+        "OrganizeFrozen.md",
+        "A paper added with a Folder, an explicit model and automatic sorting saved on.",
+      ),
+    ]);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+
+    expect(tagging.requests).toEqual([]);
+    expect(added?.tagging).toBe("off");
+    const library = await core.getLibrary();
+    expect(library.asksFor).toEqual([]);
+    expect(library.assignments.filter((each) => each.documentId === added?.id)).toEqual([]);
   });
 });

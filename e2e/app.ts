@@ -1707,12 +1707,11 @@ export async function openDirectoryEntry(settings: Locator, entry: string): Prom
   await expect(sheet).toBeHidden();
 }
 
-/** Settings › AI's Organize and Tags row and its options under it (#2835). */
-export function organizeRow(settings: Locator): { picker: Locator; automatic: Locator } {
+/** Settings › AI's Organize and Tags row (#2835). */
+export function organizeRow(settings: Locator): { picker: Locator } {
   const jobs = settings.getByTestId("ai-jobs");
   return {
     picker: jobs.getByTestId("models-sorting"),
-    automatic: jobs.getByTestId("tagging-automatic-organize"),
   };
 }
 

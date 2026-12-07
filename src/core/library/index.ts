@@ -496,14 +496,9 @@ export function createLibrary(options: {
    * turn it on again in Settings.
    */
   const bgTagging = () => options.backgroundTagging?.() === true;
+  const automaticSorting = () => bgTagging() && getSettings().automatic;
   const asksFor = (saved: ReturnType<typeof savedSettings>): ExternalService[] => {
-    if (saved.automatic === false) return [];
-    if (
-      !bgTagging() &&
-      (groups().length === 0 || !organizeModelOf({ ...saved, automatic: saved.automatic ?? false }))
-    ) {
-      return [];
-    }
+    if (!bgTagging() || saved.automatic === false) return [];
     const since = sinceOf(saved);
     return sendsNow(saved).filter(
       (service) => since[service.id] === undefined && !options.consentTakenBack(service),
@@ -1176,7 +1171,9 @@ export function createLibrary(options: {
       const services = service ? [service] : [];
       if (
         !asked.has(id) &&
-        (!mayBackgroundSend(db, id, services, turnedOnSeq) || (services.length > 0 && inWall(id)))
+        (!bgTagging() ||
+          !mayBackgroundSend(db, id, services, turnedOnSeq) ||
+          (services.length > 0 && inWall(id)))
       ) {
         holdBack(id, initial);
         return;
@@ -1369,8 +1366,8 @@ export function createLibrary(options: {
         "SELECT g.document_id FROM document_groups g JOIN documents d ON d.id = g.document_id WHERE g.deleted_at IS NULL AND d.deleted_at IS NULL AND g.status IN ('pending', 'waiting')",
       )
       // An assignment an earlier version made for an example's Document or a Meeting's Transcript
-      // isn't worked on again.
-      .filter((row) => !leftAlone(row.document_id));
+      // isn't worked on again; while background Organize is frozen, only explicit requests run.
+      .filter((row) => !leftAlone(row.document_id) && (bgTagging() || asked.has(row.document_id)));
     // Existing batches run text first, then PDFs needing images, avoiding model churn.
     const ordered =
       organizeModelOf(getSettings())?.kind === "auto"
@@ -1549,7 +1546,7 @@ export function createLibrary(options: {
         : before.taggingStopped.filter((each) => !places.includes(each));
       settings.writeDeviceValue("library", { ...savedSettings(), taggingStopped });
       changed();
-      if (stop || !before.automatic || !organizeModelOf(before) || groups().length === 0) return;
+      if (stop || !automaticSorting() || !organizeModelOf(before) || groups().length === 0) return;
       const ids = db
         .all<{ id: string }>(
           "SELECT id FROM documents WHERE deleted_at IS NULL AND tagging_status = 'stopped'",
@@ -2281,7 +2278,10 @@ export function createLibrary(options: {
         } catch (error) {
           if (!(error instanceof NotFoundError)) throw error;
         }
-        if (prior.assignment?.status === "pending" || prior.assignment?.status === "waiting") {
+        if (
+          (prior.assignment?.status === "pending" || prior.assignment?.status === "waiting") &&
+          (asked.has(id) || automaticSorting())
+        ) {
           enqueue(id);
         }
       }
@@ -2382,7 +2382,7 @@ export function createLibrary(options: {
       const before = assignment(doc.id);
       const taggingBefore = taggingSnapshot(doc.id);
       const { automatic, taggingStopped } = getSettings();
-      write(doc, groupId, "user", automatic ? "pending" : "classified");
+      write(doc, groupId, "user", bgTagging() && automatic ? "pending" : "classified");
       if (taggingStopped.includes(groupId)) stopped(id);
       else announce([id]);
       return changeSince(doc.id, before, taggingBefore);
@@ -2441,7 +2441,7 @@ export function createLibrary(options: {
         if (
           waits &&
           existing?.source !== "user" &&
-          getSettings().automatic &&
+          automaticSorting() &&
           groups().length > 0 &&
           !taggingStoppedFor(id) &&
           (!existing || existing.content_hash !== doc.content_hash)
@@ -2452,7 +2452,7 @@ export function createLibrary(options: {
         return;
       }
       if (
-        getSettings().automatic &&
+        automaticSorting() &&
         groups().length > 0 &&
         (existing ? existing.content_hash !== doc.content_hash : !filedBefore(doc))
       ) {
@@ -2464,7 +2464,9 @@ export function createLibrary(options: {
         announce([id]);
       }
       const status = assignment(id)?.status;
-      if (status === "pending" || status === "waiting") enqueue(id);
+      if ((status === "pending" || status === "waiting") && (asked.has(id) || automaticSorting())) {
+        enqueue(id);
+      }
     },
     resume,
     start() {

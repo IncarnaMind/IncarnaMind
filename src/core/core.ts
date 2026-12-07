@@ -4421,7 +4421,7 @@ export function createCore(adapters: CoreAdapters): Core {
    * Organize tags and files new Documents itself only while it does so automatically; otherwise
    * automatic tagging tags them, and they wait for Organize to be moved. Automatic covers tagging only.
    */
-  const organizesNewDocuments = () => organizing() && library.settings().automatic;
+  const organizesNewDocuments = () => organizing() && library.backgroundTagging();
   // Ollama's decision models run only on this computer, as when one is picked by hand: elsewhere
   // they would get Document text with no consent asked.
   const decisionModelElsewhere = (classifier: TaggingClassifier) =>
@@ -10359,6 +10359,7 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     // Both mark them pending before anything is awaited, so saying it again finds none.
     backOnline: async () => {
+      if (!library.backgroundTagging()) return;
       const ids = tagger.unreached();
       const held = organizesNewDocuments() ? ids.filter((id) => library.isOrganizing(id)) : [];
       if (held.length > 0) library.classify(held);

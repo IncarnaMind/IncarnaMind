@@ -10,19 +10,16 @@ import {
 import { createPortal } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
 import type { DocumentStatus, EmbeddingModelError } from "../../../core/api";
-import { formatDateTime } from "../../../shared/dates";
 import type { MessageKey } from "../../../shared/i18n";
 import { listOf } from "../../../shared/i18n/join";
-import { organizeHeld, organizes, organizesNewDocuments } from "../../../shared/libraryModels";
+import { organizeHeld, organizes } from "../../../shared/libraryModels";
 import { mindName } from "../../../shared/naming";
 import { agentNoteWords, dismissAgentNote, openAgentNote, useAgentNotes } from "../agentNotes";
 import { allowAndSort, keepSortingOff } from "../allowSorting";
-import { core } from "../core";
 import { Popover } from "../editor/Popover";
 import { alreadyAddedLine, savedOutsideLine, skippedNamesLine } from "../fileNoticeLines";
 import { useLanguage, useT } from "../i18n";
 import { useJoinedMeetings } from "../joinedMeetings";
-import { useKeyRefusals } from "../keyRefusals";
 import { saidInLine } from "../lineNames";
 import { useCapturing, useMeetings } from "../meetings";
 import { useMeetingsLeftApart } from "../meetingsLeftApart";
@@ -31,16 +28,14 @@ import { downloadProgress } from "../modelDownload";
 import { enterFrom, exitToward } from "../motion";
 import { organizeStateOf } from "../organizeOutcome";
 import { useComposerShownNoteIds } from "../ownAiInNote";
-import { useOwnAiOnly } from "../ownAiPanel";
-import { ownsATag, useOwnDocuments } from "../ownDocuments";
+import { useOwnDocuments } from "../ownDocuments";
 import { rerankingModelStatus } from "../rerankStatus";
 import { openSandboxHelp, useRunsWithoutSandbox } from "../sandbox";
 import { useSettled } from "../settling";
 import { allExamples, isOwnDocument, useAppStore } from "../store";
 import { useTaggingAlert } from "../taggingAlert";
 import { pageImagesSent } from "../taggingDestination";
-import { planLimitLine, taggingProblem, taggingProblemService } from "../taggingProblem";
-import { failedTagging, retryTagging } from "../taggingRetry";
+import { planLimitLine, taggingProblemService } from "../taggingProblem";
 import { taggingSends } from "../taggingSends";
 import { textRecognitionStatus, useTextRecognition } from "../textRecognition";
 import {
@@ -465,7 +460,6 @@ function useStatuses(): Status[] {
     });
   }, [ownDocuments, library]);
   const organizing = organizes(library);
-  const organizesNew = organizesNewDocuments(library);
   const capturing = useCapturing();
   const counts = useAppStore(
     useShallow((state) => {
@@ -473,17 +467,9 @@ function useStatuses(): Status[] {
       // Scans being read (#397), and those found, waiting their turn beside the others (#1502).
       let scansReading = 0;
       let scansWaiting = 0;
-      let tagging = 0;
-      // Only the User's own Documents: the examples need no model, so they alone don't ask for one.
-      let waitingForTagger = 0;
       let waitingForPlan = 0;
       let organizeWaitsForPlan = false;
       let planResetsAt: string | null = null;
-      let rateLimited = 0;
-      let keyRefused = 0;
-      let rateLimitEnds: string | null = null;
-      let failedTagging = 0;
-      let unreached = 0;
       const heldByOrganize = organizeHeld(state.library);
       // A paused Linked folder's Documents wait for the User: its row says so, not the footer.
       const paused = new Set(
@@ -499,61 +485,27 @@ function useStatuses(): Status[] {
               else scansWaiting++;
             }
           }
-        } else if (item.status === "ready") {
-          const held = heldByOrganize.has(item.id);
-          if (item.tagging === "pending" || item.tagging === "tagging") {
-            if (!held) tagging++;
-          } else if (
-            item.tagging === "waiting-for-provider" &&
-            isOwnDocument(item, allExamples(state))
-          ) {
-            if (item.taggingError?.kind === "rate-limit") {
-              rateLimited++;
-              const ends = item.taggingError.resetsAt ?? null;
-              if (ends !== null && (rateLimitEnds === null || ends > rateLimitEnds)) {
-                rateLimitEnds = ends;
-              }
-            } else if (item.taggingError?.kind === "auth") {
-              keyRefused++;
-            } else {
-              if (!held) waitingForTagger++;
-              if (item.taggingError?.kind === "plan-limit") {
-                waitingForPlan++;
-                if (held) organizeWaitsForPlan = true;
-                const resets = item.taggingError.resetsAt ?? null;
-                if (resets !== null && (planResetsAt === null || resets > planResetsAt)) {
-                  planResetsAt = resets;
-                }
-              }
-            }
-          } else if (
-            item.tagging === "failed" &&
-            !held &&
-            isOwnDocument(item, allExamples(state))
-          ) {
-            failedTagging++;
-            if (item.taggingError?.kind === "network") unreached++;
+        } else if (
+          item.status === "ready" &&
+          item.tagging === "waiting-for-provider" &&
+          item.taggingError?.kind === "plan-limit" &&
+          isOwnDocument(item, allExamples(state))
+        ) {
+          waitingForPlan++;
+          if (heldByOrganize.has(item.id)) organizeWaitsForPlan = true;
+          const resets = item.taggingError.resetsAt ?? null;
+          if (resets !== null && (planResetsAt === null || resets > planResetsAt)) {
+            planResetsAt = resets;
           }
         }
       }
-      // Before a Document of the User's own carries a Tag, the Tags' own progress isn't shown
-      // (#1942). Everything the User can act on stays: a missing consent, a refused key, a rate
-      // limit, a plan's limit and a failure are problems where they happened, Tag or no Tag.
-      if (!ownsATag(state)) tagging = 0;
       return {
         processing,
         scansReading,
         scansWaiting,
-        tagging,
-        waitingForTagger,
         waitingForPlan,
         organizeWaitsForPlan,
         planResetsAt,
-        rateLimited,
-        keyRefused,
-        rateLimitEnds,
-        failedTagging,
-        unreached,
       };
     }),
   );
@@ -584,29 +536,13 @@ function useStatuses(): Status[] {
   const retryEmbedding = useAppStore((state) => state.retryEmbedding);
   const dismissSkipped = useAppStore((state) => state.dismissSkippedFiles);
   const dismissAlreadyAdded = useAppStore((state) => state.dismissAlreadyAdded);
-  const openSettings = useAppStore((state) => state.openSettings);
   const updateSettings = useAppStore((state) => state.updateSettings);
   const sandboxOff = useRunsWithoutSandbox();
   const sandboxNoticeDismissed = useAppStore(
     (state) => state.settings?.device.sandboxNoticeDismissed === true,
   );
-  // The first Tag a Document of the User's own carries: until then, no model is asked for Tags.
-  const tagsShown = useAppStore((state) => ownsATag(state));
-  // With only their own AI, Tags by themselves need a model, which Settings › AI's Organize and
-  // Tags row says where it is turned on; the foot says nothing is missing (#3764).
-  const ownAiOnly = useOwnAiOnly();
-  const taggingWaits = counts.waitingForTagger > 0;
   const organizingNow = organizing && liveStates.some(({ state }) => state.run === "working");
-  const taggingService = useTaggingService("tagging", taggingWaits);
   const organizingService = useTaggingService("classification", organizingNow);
-  const taggingNeedsOk =
-    taggingWaits && taggingService.route.where === "cloud" && taggingService.allowed === false
-      ? taggingService.route.service
-      : null;
-  const refusedService = useTaggingService(
-    organizesNew ? "classification" : "tagging",
-    counts.keyRefused > 0,
-  );
   // The plan the waiting work sends to: while tagging is Automatic, Organize has a model of its own.
   const planService = useTaggingService(
     counts.organizeWaitsForPlan ? "classification" : "tagging",
@@ -614,14 +550,8 @@ function useStatuses(): Status[] {
   );
   const problemReader = useTaggingService(
     "scan-images",
-    (organizesNew && counts.keyRefused > 0) ||
-      (counts.organizeWaitsForPlan && counts.waitingForPlan > 0),
+    counts.organizeWaitsForPlan && counts.waitingForPlan > 0,
   );
-  const refusedTo = organizesNew
-    ? taggingProblemService(refusedService.route, problemReader.route)
-    : refusedService.route.where === "cloud"
-      ? refusedService.route.service
-      : null;
   // A scan without text goes to Organize as pictures of its pages.
   const readingScans = useAppStore(
     (state) =>
@@ -711,36 +641,6 @@ function useStatuses(): Status[] {
         reason: t(testErrorKey(embedding.error.kind)),
       })}\n${embedding.error.message}`,
       action: { label: t("status.retry"), run: () => void retryEmbedding() },
-    });
-  }
-
-  if (counts.failedTagging > 0) {
-    const reasons = failedTagging(useAppStore.getState()).flatMap((each) =>
-      each.taggingError && each.taggingError.kind !== "network"
-        ? [taggingProblem(each.taggingError, t)]
-        : [],
-    );
-    statuses.push({
-      testId: "tagging-failed",
-      tone: "error",
-      alerts: true,
-      short:
-        counts.failedTagging === 1
-          ? t("status.taggingFailed.one")
-          : t("status.taggingFailed.other", { count: counts.failedTagging }),
-      full: [
-        t(
-          counts.unreached === counts.failedTagging
-            ? "status.taggingFailed.offline"
-            : "status.taggingFailed.full",
-        ),
-        ...new Set(reasons),
-      ].join("\n"),
-      action: {
-        label: t("status.retry"),
-        testId: "tagging-failed-retry",
-        run: () => void retryTagging(),
-      },
     });
   }
 
@@ -929,48 +829,6 @@ function useStatuses(): Status[] {
     });
   }
 
-  if (counts.rateLimited > 0) {
-    const time = counts.rateLimitEnds ? formatDateTime(counts.rateLimitEnds, language) : "";
-    const limited = useAppStore
-      .getState()
-      .documents.filter(
-        (each) =>
-          each.status === "ready" &&
-          each.tagging === "waiting-for-provider" &&
-          each.taggingError?.kind === "rate-limit",
-      );
-    statuses.push({
-      testId: "tagging-rate-limited",
-      tone: "waiting",
-      short: t("status.rateLimited", { time }),
-      full: t("status.taggingRateLimited.full", { time }),
-      wraps: true,
-      needsYou: true,
-      action: {
-        label: t("status.retry"),
-        testId: "tagging-rate-limited-retry",
-        run: () => void useAppStore.getState().retagDocuments(limited.map((each) => each.id)),
-      },
-    });
-  }
-
-  if (counts.keyRefused > 0) {
-    statuses.push({
-      testId: "tagging-key-refused",
-      tone: "waiting",
-      short: t("status.taggingKeyRefused"),
-      full: t("status.taggingKeyRefused.full"),
-      wraps: true,
-      needsYou: true,
-      alerts: true,
-      action: {
-        label: t("answer.error.checkKey"),
-        testId: "tagging-key-refused-check",
-        run: () => void useKeyRefusals.getState().checkService(refusedTo?.id ?? null),
-      },
-    });
-  }
-
   if (counts.waitingForPlan > 0) {
     const planTo = counts.organizeWaitsForPlan
       ? taggingProblemService(planService.route, problemReader.route)
@@ -985,37 +843,6 @@ function useStatuses(): Status[] {
       full: t("status.planLimit.full", { line }),
       wraps: true,
       needsYou: true,
-    });
-  } else if (taggingWaits && taggingNeedsOk) {
-    statuses.push({
-      testId: "tagging-waiting",
-      tone: "waiting",
-      short: t("status.taggingPermission"),
-      full: t("jev.waiting.permission", { service: taggingNeedsOk.name }),
-      asks: true,
-      alerts: true,
-      action: {
-        label: t("privacy.flows.allow"),
-        testId: "tagging-waiting-allow",
-        run: () =>
-          void core
-            .allowDataFlow("tagging", taggingNeedsOk.id)
-            .catch((error: unknown) => useAppStore.getState().reportError(error)),
-      },
-    });
-  } else if (tagsShown && taggingWaits && ownAiOnly === false) {
-    statuses.push({
-      testId: "tagging-waiting",
-      tone: "waiting",
-      short: t("status.taggingWaiting"),
-      full: t("jev.waiting.notice"),
-      needsYou: true,
-      alerts: true,
-      action: {
-        label: t("status.choose"),
-        testId: "tagging-waiting-setup",
-        run: () => openSettings("ai", "tagging"),
-      },
     });
   }
 
