@@ -248,7 +248,7 @@ export interface AcpConversationRun {
     meanwhile?(send: (id: string, prompt: OwnAiPrompt) => void): void;
   };
   model?: string;
-  modes?: { start?: string; hear(listener: (mode: string) => void): () => void };
+  modes?: { start?: string; hear(listener: (mode: string, restore?: boolean) => void): () => void };
   listModels?: boolean;
   progress?(step: OwnAiProgress): void;
   started?(): void;
@@ -870,7 +870,12 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       config: program.permissionModes,
       state: permissionState,
       extractMode: readLiveMode,
+      reportOwnMode: reportableOwnMode,
       waitInspection: (signal) => waitPendingModeChecks(signal),
+      onModeWriteStart: (activeSession) => {
+        const cached = warm?.loadedSessions.get(activeSession);
+        if (cached) cached.modeMutated = true;
+      },
       onModeChanged: (activeSession, nextMode, signal) => {
         const cached = warm?.loadedSessions.get(activeSession);
         if (cached) {
@@ -1461,6 +1466,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           if (cached) {
             cached.activeMode = nextMode;
             cached.explicitMode = nextMode;
+            if (cached.ownMode !== "" && nextMode !== cached.ownMode) cached.modeMutated = true;
           }
           void queueModeCheck(
             nextMode,
@@ -2074,12 +2080,12 @@ export async function runAcpSealedCheck(
       if (!rpc) return undefined;
       const from = text(params.sessionId);
       if (sessionId === null || from !== sessionId) {
-        rpc.respond(id, asks.refusal(params));
+        rpc.respond(id, { outcome: { outcome: "cancelled" } });
         return stray("a permission ask outside this check session");
       }
       // Nobody can answer in a sealed background Check; our server is trusted in run settings,
-      // so any permission ask that reaches IncarnaMind is refused.
-      rpc.respond(id, asks.refusal(params));
+      // so any permission ask that reaches IncarnaMind is cancelled and stops the Check.
+      rpc.respond(id, { outcome: { outcome: "cancelled" } });
       return stray("a permission ask during a sealed check");
     };
 

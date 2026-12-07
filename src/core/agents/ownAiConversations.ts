@@ -1095,7 +1095,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   /** The choice before the one a running request was last told, given back if it refuses that one. */
   const modeBefore = new Map<string, string | undefined>();
   /** Tells the conversation's running request of a mode chosen while it runs, by conversation. */
-  const modeHears = new Map<string, (mode: string) => void>();
+  const modeHears = new Map<string, (mode: string, restore?: boolean) => void>();
   /** Why the AI refused the mode chosen for a conversation, by its own code, until another is chosen. */
   const refusedModes = new Map<string, string>();
   /** Ends the wait for the running request's answer to a mode chosen now, by conversation. */
@@ -4717,16 +4717,19 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       firstMode = true;
       return {
         ...(start !== undefined && { start }),
-        hear(listener: (mode: string) => void) {
+        hear(listener: (mode: string, restore?: boolean) => void) {
           modeHears.set(conversation.id, listener);
           // One chosen in its first moments, before it could hear it, is told now: the User's own
           // setting too, for a run started in a mode chosen before.
           const chosen = chosenModes.get(conversation.id);
-          const wanted =
-            chosen ?? (start === undefined ? undefined : ownModes.get(conversation.id));
-          if (wanted !== undefined && wanted !== (mode ?? start)) {
+          const restoring = chosen === undefined && start !== undefined;
+          const wanted = chosen ?? (restoring ? ownModes.get(conversation.id) : undefined);
+          if (
+            (restoring && (wanted !== undefined || client !== "claude-code")) ||
+            (wanted !== undefined && wanted !== (mode ?? start))
+          ) {
             modeBefore.set(conversation.id, start);
-            listener(wanted);
+            listener(wanted ?? "", restoring);
           }
           return () => {
             if (modeHears.get(conversation.id) === listener) {
@@ -6062,7 +6065,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const told =
         mode ?? ownModes.get(conversation.id) ?? lastOwnMode.get(conversation.pairing_id);
       const hear = modeHears.get(conversation.id);
-      if (!hear || told === undefined) return;
+      if (!hear || (told === undefined && (mode !== null || client === "claude-code"))) return;
       modeBefore.set(conversation.id, before);
       // A request running now answers at once, switched or not: what the input shows next is true.
       modeAnswers.get(conversation.id)?.();
@@ -6074,7 +6077,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         };
         const timer = setTimeout(done, MODE_ANSWER_MS);
         modeAnswers.set(conversation.id, done);
-        hear(told);
+        hear(told ?? "", mode === null);
       });
     },
 

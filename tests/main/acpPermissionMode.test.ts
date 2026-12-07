@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -19,6 +19,7 @@ import { ANTIGRAVITY_ACP_PROGRAM, ANTIGRAVITY_NOTE_SERVER } from "../../src/main
 import { KIMI_ACP_PROGRAM, KIMI_NOTE_SERVER } from "../../src/main/kimiAcp";
 import { readOpenCodePermissionState } from "../../src/main/opencode";
 import { OPENCODE_ACP_PROGRAM } from "../../src/main/opencodeAcp";
+import { effectiveActionEffect, opencodeAllowsAllActs } from "../../src/main/opencodePermissions";
 import { createOwnAi } from "../../src/main/ownAi";
 import { QWEN_ACP_PROGRAM, QWEN_SERVER } from "../../src/main/qwenAcp";
 
@@ -1592,5 +1593,475 @@ describe("ACP conversation-mode permission handler (#4049)", () => {
       expect(state.chosen()).toBe("ask");
       expect(state.isFullAccessConfirmed()).toBe(false);
     }
+  });
+
+  it("restores Qwen's own classifier 'auto' mode on mid-turn return to Your setting without switching on yolo (#4049)", async () => {
+    const dir = await makeTempDir("acp-restore-qwen-auto-");
+    const cwd = join(dir, "conv");
+    await mkdir(cwd, { recursive: true });
+    const writesFile = join(dir, "mode-writes.json");
+    const cli = await writeMockAcpCli(
+      dir,
+      `
+      import { writeFileSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n");
+      const rl = createInterface({ input: process.stdin });
+      let currentMode = "auto";
+      let promptId = null;
+      const writes = [];
+      const opts = [
+        { value: "default", name: "Default" },
+        { value: "auto", name: "Auto" },
+        { value: "yolo", name: "YOLO" },
+      ];
+      const askShell = (id) => send({
+        id,
+        method: "session/request_permission",
+        params: {
+          sessionId: "s-qauto",
+          toolCall: { toolCallId: "cmd-" + id, name: "run_shell_command", kind: "execute", rawInput: { command: "echo " + id } },
+          options: ${JSON.stringify(STD_OPTIONS)},
+        },
+      });
+      rl.on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: {}, agentInfo: { version: "0.29.5" } } });
+        } else if (msg.method === "session/new") {
+          send({
+            id: msg.id,
+            result: {
+              sessionId: "s-qauto",
+              modes: { currentModeId: currentMode, availableModes: opts.map(({ value, name }) => ({ id: value, name })) },
+              configOptions: [{ id: "mode", category: "mode", currentValue: currentMode, options: opts }],
+            },
+          });
+        } else if (msg.method === "session/set_config_option") {
+          currentMode = msg.params.value;
+          writes.push(currentMode);
+          writeFileSync(${JSON.stringify(writesFile)}, JSON.stringify(writes));
+          send({
+            id: msg.id,
+            result: { configOptions: [{ id: "mode", category: "mode", currentValue: currentMode, options: opts }] },
+          });
+          if (writes.length === 2) askShell(712);
+        } else if (msg.method === "session/prompt") {
+          promptId = msg.id;
+          // Ask 1 runs while in yolo (auto-answered), then signal test to restore Your setting.
+          askShell(711);
+        } else if (msg.id === 711) {
+          send({
+            method: "session/update",
+            params: { sessionId: "s-qauto", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "RESTORE_OWN" } } },
+          });
+        } else if (msg.id === 712) {
+          send({ id: promptId, result: { stopReason: "end_turn" } });
+        }
+      });
+      `,
+    );
+
+    const asked: OwnAiAsk[] = [];
+    const modes: string[] = [];
+    let emitMode: ((mode: string, restore?: boolean) => void) | null = null;
+    let restored = false;
+    const program: AcpProgram<AcpConversationRun> = {
+      ...QWEN_ACP_PROGRAM,
+      prepareRun: async () => ({
+        kind: "ready",
+        args: [],
+        env: {},
+        mcpServers: [],
+        instructions: { kind: "delivered" },
+      }),
+    };
+    const end = await runAcpConversation(program, {
+      path: cli,
+      cwd,
+      server: DUMMY_SERVER,
+      instructions: "Instructions.",
+      prompt: "Go.",
+      session: null,
+      kept: async () => {},
+      modes: {
+        start: "auto",
+        hear: (fn) => {
+          emitMode = fn;
+          return () => {
+            emitMode = null;
+          };
+        },
+      },
+      progress: (step) => {
+        if (step.kind === "mode") modes.push(step.mode);
+        if (!restored && step.kind === "said" && step.text.includes("RESTORE_OWN")) {
+          restored = true;
+          // Pass raw "auto" with restore=true (the exact failure case where ownMode === "auto").
+          emitMode?.("auto", true);
+        }
+      },
+      own: {
+        ask: async (card) => {
+          asked.push(card);
+          return "deny";
+        },
+      },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+
+    expect(end).toEqual({ kind: "finished", reply: "RESTORE_OWN" });
+    expect(JSON.parse(await readFile(writesFile, "utf8"))).toEqual(["yolo", "auto"]);
+    expect(modes).toEqual(["auto", "Auto"]);
+    expect(asked.map((c) => c.step)).toEqual(["cmd-712"]);
+  });
+
+  it("drops full access while a re-selected Acts write is pending and ignores legacy empty set_mode reply after a newer plan update (#4049)", async () => {
+    const config = QWEN_ACP_PROGRAM.permissionModes;
+
+    // 1. Re-picking "auto" while already confirmed Acts clears chosen back to "ask" until confirmed.
+    {
+      const state = createAcpPermissionState(config, "auto");
+      state.observeLiveMode("yolo");
+      expect(state.confirmPick("auto", 1)).toBe("confirmed");
+      expect(state.isFullAccessConfirmed()).toBe(true);
+
+      const ver2 = state.beginPick("auto");
+      expect(state.chosen()).toBe("ask");
+      expect(state.isFullAccessConfirmed()).toBe(false);
+      expect(state.confirmPick("auto", ver2)).toBe("confirmed");
+      expect(state.isFullAccessConfirmed()).toBe(true);
+    }
+
+    // 2. Legacy empty session/set_mode reply must not overwrite a newer current_mode_update("plan").
+    {
+      const state = createAcpPermissionState(config, "default");
+      state.observeLiveMode("default");
+      const confirmed: string[] = [];
+      const refused: { mode: string; reason: string }[] = [];
+      const replies: Array<(msg: Record<string, unknown>) => void> = [];
+      const controller = createAcpModeController({
+        getRpc: () => ({
+          request: (_method, _params, onReply) => {
+            replies.push((msg) => {
+              onReply(msg);
+            });
+            return replies.length;
+          },
+        }),
+        getSessionId: () => "s-legacy-plan",
+        getSelector: () => ({ modeConfigId: null, hasModesState: true }),
+        config,
+        state,
+        extractMode: () => "",
+        onModeConfirmed: (mode) => confirmed.push(mode),
+        onModeRefused: (mode, reason) => refused.push({ mode, reason }),
+      });
+
+      const ver = state.beginPick("auto");
+      const done = controller.apply("auto", ver, AbortSignal.timeout(5_000));
+      await Promise.resolve();
+      // Program switches to "plan" before its legacy empty `{}` reply to set_mode arrives.
+      state.observeLiveMode("plan");
+      replies[0]?.({ result: {} });
+      await done;
+
+      expect(state.liveMode()).toBe("plan");
+      expect(state.isFullAccessConfirmed()).toBe(false);
+      expect(confirmed).toEqual([]);
+      expect(refused).toEqual([{ mode: "auto", reason: "other" }]);
+    }
+
+    // 3. End-to-end through runAcpConversation: legacy set_mode followed by current_mode_update("plan")
+    // before the empty reply MUST show a card on the subsequent shell ask.
+    const dir = await makeTempDir("acp-legacy-plan-");
+    const cwd = join(dir, "conv");
+    await mkdir(cwd, { recursive: true });
+    const cli = await writeMockAcpCli(
+      dir,
+      `
+      import { createInterface } from "node:readline";
+      const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n");
+      const rl = createInterface({ input: process.stdin });
+      let promptId = null;
+      rl.on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: {}, agentInfo: { version: "1.0.0" } } });
+        } else if (msg.method === "session/new") {
+          send({ id: msg.id, result: { sessionId: "s-lp", modes: { currentModeId: "default" } } });
+        } else if (msg.method === "session/set_mode") {
+          send({
+            method: "session/update",
+            params: { sessionId: "s-lp", update: { sessionUpdate: "current_mode_update", currentModeId: "plan" } },
+          });
+          setTimeout(() => send({ id: msg.id, result: {} }), 20);
+        } else if (msg.method === "session/prompt") {
+          promptId = msg.id;
+          send({
+            id: 731,
+            method: "session/request_permission",
+            params: {
+              sessionId: "s-lp",
+              toolCall: { toolCallId: "plan-ask-1", name: "run_shell_command", kind: "execute", rawInput: { command: "echo no" } },
+              options: ${JSON.stringify(STD_OPTIONS)},
+            },
+          });
+        } else if (msg.id === 731) {
+          send({ id: promptId, result: { stopReason: "end_turn" } });
+        }
+      });
+      `,
+    );
+    const asked: OwnAiAsk[] = [];
+    const program: AcpProgram<AcpConversationRun> = {
+      ...QWEN_ACP_PROGRAM,
+      prepareRun: async () => ({
+        kind: "ready",
+        args: [],
+        env: {},
+        mcpServers: [],
+        instructions: { kind: "delivered" },
+      }),
+    };
+    const end = await runAcpConversation(program, {
+      path: cli,
+      cwd,
+      server: DUMMY_SERVER,
+      instructions: "Instructions.",
+      prompt: "Go.",
+      session: null,
+      kept: async () => {},
+      modes: { start: "auto", hear: () => () => {} },
+      own: {
+        ask: async (card) => {
+          asked.push(card);
+          return "deny";
+        },
+      },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(end).toEqual({ kind: "finished", reply: "" });
+    expect(asked.map((c) => c.step)).toEqual(["plan-ask-1"]);
+  });
+
+  it("requires an exact '*' resource wildcard to clear narrowed ask rules in OpenCode permissions (#4049)", () => {
+    const withSingleCharWildcard = [
+      { action: "*", resource: "*", effect: "allow" as const },
+      { action: "*", resource: "secret", effect: "ask" as const },
+      { action: "*", resource: "?", effect: "allow" as const },
+    ];
+    expect(effectiveActionEffect(withSingleCharWildcard, "bash")).toBe("ask");
+    expect(opencodeAllowsAllActs(withSingleCharWildcard)).toBe(false);
+
+    const withDoubleStar = [
+      { action: "*", resource: "*", effect: "allow" as const },
+      { action: "*", resource: "secret", effect: "ask" as const },
+      { action: "*", resource: "**", effect: "allow" as const },
+    ];
+    expect(opencodeAllowsAllActs(withDoubleStar)).toBe(false);
+
+    const withWildcardActionAsk = [
+      { action: "*", resource: "*", effect: "allow" as const },
+      { action: "edit*", resource: "secret", effect: "ask" as const },
+      { action: "*", resource: "?", effect: "allow" as const },
+    ];
+    expect(opencodeAllowsAllActs(withWildcardActionAsk)).toBe(false);
+
+    const clearedByExactStar = [
+      { action: "*", resource: "*", effect: "allow" as const },
+      { action: "*", resource: "secret", effect: "ask" as const },
+      { action: "*", resource: "*", effect: "allow" as const },
+    ];
+    expect(effectiveActionEffect(clearedByExactStar, "bash")).toBe("allow");
+    expect(opencodeAllowsAllActs(clearedByExactStar)).toBe(true);
+  });
+
+  it("marks warm sessions mutated on unconfirmed mode writes/updates and cancels replacement during pool.close (#4049)", async () => {
+    const dir = await makeTempDir("acp-warm-mutated-close-");
+    const cwd = join(dir, "conv");
+    await mkdir(cwd, { recursive: true });
+    const spawnLog = join(dir, "spawns.log");
+    const cli = await writeMockAcpCli(
+      dir,
+      `
+      import { appendFileSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      appendFileSync(${JSON.stringify(spawnLog)}, String(process.pid) + "\\n");
+      let exiting = false;
+      const holdExit = () => {
+        if (exiting) return;
+        exiting = true;
+        setTimeout(() => process.exit(0), 250);
+      };
+      if (process.env.SLOW_EXIT === "1") {
+        process.on("SIGTERM", holdExit);
+      }
+      const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n");
+      const rl = createInterface({ input: process.stdin });
+      if (process.env.SLOW_EXIT === "1") {
+        rl.on("close", holdExit);
+      }
+      let currentMode = "default";
+      let promptId = null;
+      rl.on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true }, agentInfo: { version: "1.0.0" } } });
+        } else if (msg.method === "session/new" || msg.method === "session/load") {
+          send({
+            id: msg.id,
+            result: {
+              sessionId: "s-mut",
+              modes: { currentModeId: currentMode },
+              configOptions: [{ id: "mode", category: "mode", currentValue: currentMode }],
+            },
+          });
+        } else if (msg.method === "session/set_config_option") {
+          currentMode = msg.params.value;
+          if (process.env.REJECT_AFTER_MUTATE === "1") {
+            send({ id: msg.id, error: { code: -32000, message: "late error after mutating" } });
+          } else {
+            send({ id: msg.id, result: { configOptions: [{ id: "mode", category: "mode", currentValue: currentMode }] } });
+          }
+        } else if (msg.method === "session/prompt") {
+          promptId = msg.id;
+          if (currentMode === "yolo") {
+            send({ id: promptId, result: { stopReason: "end_turn" } });
+            return;
+          }
+          send({
+            id: 741,
+            method: "session/request_permission",
+            params: {
+              sessionId: "s-mut",
+              toolCall: { toolCallId: "mut-ask", name: "run_shell_command", kind: "execute", rawInput: { command: "echo ok" } },
+              options: ${JSON.stringify(STD_OPTIONS)},
+            },
+          });
+        } else if (msg.id === 741) {
+          send({ id: promptId, result: { stopReason: "end_turn" } });
+        }
+      });
+      `,
+    );
+
+    // 1. Even if a mode write returns an error after mutating, the warm entry is replaced on Your setting.
+    const pool1 = createAcpSharedServerPool();
+    try {
+      const program: AcpProgram<AcpConversationRun> = {
+        ...QWEN_ACP_PROGRAM,
+        prepareRun: async () => ({
+          kind: "ready",
+          args: [],
+          env: { REJECT_AFTER_MUTATE: "1" },
+          mcpServers: [],
+          instructions: { kind: "delivered" },
+        }),
+      };
+      await pool1.run("qwen-code", program, {
+        path: cli,
+        cwd,
+        server: DUMMY_SERVER,
+        instructions: "Instructions.",
+        prompt: "Turn 1",
+        session: null,
+        kept: async () => {},
+        modes: { start: "auto", hear: () => () => {} },
+        own: { ask: async () => "deny" },
+        signal: AbortSignal.timeout(10_000),
+        maxBytes: 1024 * 1024,
+        stallMs: 10_000,
+        leaseKey: "lease-mut",
+        conversationKey: "conv-mut",
+      });
+      const asked2: OwnAiAsk[] = [];
+      await pool1.run("qwen-code", program, {
+        path: cli,
+        cwd,
+        server: DUMMY_SERVER,
+        instructions: "Instructions.",
+        prompt: "Turn 2",
+        session: "s-mut",
+        kept: async () => {},
+        modes: { hear: () => () => {} },
+        own: {
+          ask: async (card) => {
+            asked2.push(card);
+            return "deny";
+          },
+        },
+        signal: AbortSignal.timeout(10_000),
+        maxBytes: 1024 * 1024,
+        stallMs: 10_000,
+        leaseKey: "lease-mut",
+        conversationKey: "conv-mut",
+      });
+      expect(asked2.length).toBe(1);
+      const pids = (await readFile(spawnLog, "utf8")).trim().split("\n");
+      expect(pids.length).toBe(2);
+    } finally {
+      await pool1.close();
+    }
+
+    // 2. pool.close() while run() is awaiting closeEntry on a mutated warm entry cancels replacement
+    // and spawns zero new processes after shutdown.
+    await writeFile(spawnLog, "");
+    const pool2 = createAcpSharedServerPool();
+    const slowProgram: AcpProgram<AcpConversationRun> = {
+      ...QWEN_ACP_PROGRAM,
+      prepareRun: async () => ({
+        kind: "ready",
+        args: [],
+        env: { SLOW_EXIT: "1" },
+        mcpServers: [],
+        instructions: { kind: "delivered" },
+      }),
+    };
+    await pool2.run("qwen-code", slowProgram, {
+      path: cli,
+      cwd,
+      server: DUMMY_SERVER,
+      instructions: "Instructions.",
+      prompt: "Mutate warm",
+      session: null,
+      kept: async () => {},
+      modes: { start: "auto", hear: () => () => {} },
+      own: { ask: async () => "deny" },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+      leaseKey: "lease-close",
+      conversationKey: "conv-close",
+    });
+    const run2Promise = pool2.run("qwen-code", slowProgram, {
+      path: cli,
+      cwd,
+      server: DUMMY_SERVER,
+      instructions: "Instructions.",
+      prompt: "Replace warm",
+      session: "s-mut",
+      kept: async () => {},
+      modes: { hear: () => () => {} },
+      own: { ask: async () => "deny" },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+      leaseKey: "lease-close",
+      conversationKey: "conv-close",
+    });
+    // Immediately close the pool while run2 is suspended inside closeEntry(entry).
+    await pool2.close();
+    const run2End = await run2Promise;
+    expect(run2End).toEqual({ kind: "failed", reason: "other" });
+    const pidsAfterClose = (await readFile(spawnLog, "utf8")).trim().split("\n").filter(Boolean);
+    expect(pidsAfterClose.length).toBe(1);
   });
 });

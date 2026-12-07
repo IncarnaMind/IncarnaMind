@@ -1131,7 +1131,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
     });
     expect(permEnd).toEqual({ kind: "failed", reason: "isolation" });
     expect(JSON.parse(await readFile(permReplyFile, "utf8"))).toEqual({
-      outcome: { outcome: "selected", optionId: "reject_once" },
+      outcome: { outcome: "cancelled" },
     });
 
     // Even a permission ask named like our own check tool is refused during a sealed Check,
@@ -1190,7 +1190,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
     });
     expect(ownPermEnd).toEqual({ kind: "failed", reason: "isolation" });
     expect(JSON.parse(await readFile(ownReplyFile, "utf8"))).toEqual({
-      outcome: { outcome: "selected", optionId: "reject_once" },
+      outcome: { outcome: "cancelled" },
     });
     const sealedArgv = JSON.parse(await readFile(ownArgvFile, "utf8")) as string[];
     const allowedIdx = sealedArgv.indexOf("--allowed-tools");
@@ -1324,7 +1324,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
       }),
     ).toEqual({ kind: "failed", reason: "isolation" });
     expect(JSON.parse(await readFile(foreignSessPermReply, "utf8"))).toEqual({
-      outcome: { outcome: "selected", optionId: "reject_once" },
+      outcome: { outcome: "cancelled" },
     });
 
     // Once sessionId is known, a session/update or session/request_permission with no sessionId is refused as isolation.
@@ -1416,7 +1416,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
       }),
     ).toEqual({ kind: "failed", reason: "isolation" });
     expect(JSON.parse(await readFile(missingSessPermReply, "utf8"))).toEqual({
-      outcome: { outcome: "selected", optionId: "reject_once" },
+      outcome: { outcome: "cancelled" },
     });
 
     // Unknown option kind on a Note conversation card is denied without asking the User.
@@ -3971,7 +3971,7 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
     });
     expect(sealedPermEnd).toEqual({ kind: "failed", reason: "isolation" });
     expect(JSON.parse(await readFile(sealedPermOutcomeFile, "utf8"))).toEqual({
-      outcome: { outcome: "selected", optionId: "cancel" },
+      outcome: { outcome: "cancelled" },
     });
 
     // Path 3: Note progress monitor with only a title shaped like ours must treat it as an own step, never ours.

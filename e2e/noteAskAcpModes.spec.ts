@@ -23,6 +23,8 @@ import {
  * whole input rather than a local file write. Uses the stand-in Qwen CLI (no real model, no keys).
  */
 
+test.skip(process.platform === "win32", "POSIX shell fixture");
+
 let dataDir: string;
 let home: string;
 let bin: string;
@@ -43,6 +45,14 @@ test.afterEach(async () => {
 });
 
 const nextRun = (scenario: string) => writeFile(join(bin, "mode"), scenario);
+const readAnswers = async () =>
+  (await readFile(join(bin, "answers.jsonl"), "utf8"))
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map(
+      (line) => JSON.parse(line) as { mode: string; result: { outcome?: { optionId?: string } } },
+    );
 const group = (window: Page) => window.locator('[data-testid="tab-group"][data-focused]');
 
 async function setupQwenNote(window: Page): Promise<string> {
@@ -141,12 +151,7 @@ test("ACP mode picker (Qwen Code): direct copy, On its own answers shell ask wit
     await ended(window, mindId, before);
     await expect(group(window).getByTestId("own-ask-card")).toHaveCount(0);
 
-    const answersAfterAuto = (await readFile(join(bin, "answers.jsonl"), "utf8"))
-      .trim()
-      .split("\n")
-      .map(
-        (line) => JSON.parse(line) as { mode: string; result: { outcome?: { optionId?: string } } },
-      );
+    const answersAfterAuto = await readAnswers();
     expect(answersAfterAuto.at(-1)).toMatchObject({
       mode: "yolo",
       result: { outcome: { optionId: "allow-once" } },
@@ -168,6 +173,10 @@ test("ACP mode picker (Qwen Code): direct copy, On its own answers shell ask wit
     ]);
     await pointAndClick(window, shellCard.getByRole("button", { name: "Allow once" }));
     await ended(window, mindId, before);
+    expect((await readAnswers()).at(-1)).toMatchObject({
+      mode: "default",
+      result: { outcome: { optionId: "allow-once" } },
+    });
 
     // 4. A tool of another MCP server carrying a `path` parameter keeps its server tool card
     // with the whole input (never drawn as a local file write of docs/x.md).
@@ -191,6 +200,10 @@ test("ACP mode picker (Qwen Code): direct copy, On its own answers shell ask wit
     await expect(mcpCard).toContainText("branch: main");
     await pointAndClick(window, mcpCard.getByRole("button", { name: "Deny" }));
     await ended(window, mindId, before);
+    expect((await readAnswers()).at(-1)).toMatchObject({
+      mode: "default",
+      result: { outcome: { optionId: "reject-once" } },
+    });
   } finally {
     await app.close();
   }
@@ -245,6 +258,38 @@ test("ACP mode picker (Qwen Code): starting in Qwen's classifier 'auto' mode sho
     await expect(shellCard).toContainText("echo run-1");
     await pointAndClick(window, shellCard.getByRole("button", { name: "Deny" }));
     await ended(window, mindId, before);
+    expect((await readAnswers()).at(-1)).toMatchObject({
+      mode: "auto",
+      result: { outcome: { optionId: "reject-once" } },
+    });
+
+    // 3. Pick "On its own" (yolo), then return to "Your setting" ("Auto"): Qwen must return to
+    // its own "auto" mode (never "yolo") and raise a card on the next shell ask.
+    await pointAndClick(window, pill);
+    await pointAndClick(window, menu.getByTestId("note-ask-mode-auto"));
+    await expect(pill).toHaveText("On its own");
+    before = (await outcomesOf(window, mindId)).length;
+    await send(window, "shell-ask", "Run in yolo");
+    await ended(window, mindId, before);
+    await expect(group(window).getByTestId("own-ask-card")).toHaveCount(0);
+    expect((await readAnswers()).at(-1)).toMatchObject({
+      mode: "yolo",
+      result: { outcome: { optionId: "allow-once" } },
+    });
+
+    await pointAndClick(window, pill);
+    await pointAndClick(window, menu.getByTestId("note-ask-mode-yours"));
+    await expect(pill).toHaveText("Auto");
+    before = (await outcomesOf(window, mindId)).length;
+    await send(window, "shell-ask", "Run back in your setting");
+    const restoredCard = group(window).getByTestId("own-ask-card");
+    await expect(restoredCard).toBeVisible({ timeout: 20_000 });
+    await pointAndClick(window, restoredCard.getByRole("button", { name: "Deny" }));
+    await ended(window, mindId, before);
+    expect((await readAnswers()).at(-1)).toMatchObject({
+      mode: "auto",
+      result: { outcome: { optionId: "reject-once" } },
+    });
   } finally {
     await app.close();
   }

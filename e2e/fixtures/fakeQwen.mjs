@@ -168,6 +168,13 @@ rl.on("line", (line) => {
     return;
   }
   if (msg.method === "session/set_config_option") {
+    if (msg.params?.configId !== "mode") {
+      send({
+        id: msg.id,
+        error: { code: -32602, message: `Unknown config option: ${String(msg.params?.configId)}` },
+      });
+      return;
+    }
     currentMode = String(msg.params?.value ?? currentMode);
     appendBeside("mode-changes.jsonl", { method: msg.method, mode: currentMode });
     send({

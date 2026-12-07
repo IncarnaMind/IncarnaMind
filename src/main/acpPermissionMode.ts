@@ -41,6 +41,7 @@ export type AcpConfirmPickResult = "confirmed" | "superseded" | "latched";
 export interface AcpPermissionState {
   chosen(): AcpConversationPermission;
   liveMode(): string;
+  liveModeVersion(): number;
   isUnanswered(): boolean;
   beginPick(mode: string | undefined): number;
   confirmPick(mode: string | undefined, expectedVersion: number): AcpConfirmPickResult;
@@ -62,10 +63,12 @@ export interface AcpModeRpcWriter {
 }
 
 export interface AcpModeController {
-  apply(mode: string, pickVersion: number, signal: AbortSignal): Promise<void>;
+  apply(mode: string, pickVersion: number, signal: AbortSignal, restore?: boolean): Promise<void>;
   restoreOwnMode(ownMode: string, signal: AbortSignal): Promise<boolean>;
   startHearing(
-    modes: { start?: string; hear(listener: (mode: string) => void): () => void } | undefined,
+    modes:
+      | { start?: string; hear(listener: (mode: string, restore?: boolean) => void): () => void }
+      | undefined,
     signal: AbortSignal,
   ): void;
   stop(): void;
@@ -98,6 +101,7 @@ export function createAcpPermissionState(
   let latestPick: AcpConversationPermission = normalizeAcpConversationMode(initialMode);
   let pickVersion = initialMode !== undefined ? 1 : 0;
   let liveMode = "";
+  let liveModeVersion = 0;
   let inPlanMode = false;
   let inspectedForMode: string | null = null;
   let inspectedAllowsActs = false;
@@ -114,12 +118,13 @@ export function createAcpPermissionState(
   return {
     chosen: () => chosen,
     liveMode: () => liveMode,
+    liveModeVersion: () => liveModeVersion,
     isUnanswered: () => unanswered,
     beginPick(mode) {
       pickVersion += 1;
-      const normalized = normalizeAcpConversationMode(mode);
-      latestPick = normalized;
-      if (normalized !== "acts" && chosen === "acts") chosen = "ask";
+      latestPick = normalizeAcpConversationMode(mode);
+      // Never auto-answer while a new mode write (including re-selecting Acts) has no reply yet.
+      chosen = "ask";
       return pickVersion;
     },
     confirmPick(mode, expectedVersion) {
@@ -145,6 +150,7 @@ export function createAcpPermissionState(
     },
     observeLiveMode(mode) {
       if (mode === "") return;
+      liveModeVersion += 1;
       if (mode !== liveMode) {
         liveMode = mode;
         inspectedForMode = null;

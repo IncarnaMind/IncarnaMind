@@ -416,7 +416,22 @@ export function createAcpSharedServerPool(
       request: TRun & { leaseKey: string; conversationKey: string },
     ): Promise<OwnAiEnd> {
       const key = keyOf(client, request.path, request.leaseKey);
+      const registerPending = (): PendingAcpStart => {
+        const pendingDone = Promise.withResolvers<void>();
+        const created: PendingAcpStart = {
+          client,
+          key,
+          conversationKey: request.conversationKey,
+          abort: new AbortController(),
+          cancelled: false,
+          done: pendingDone.promise,
+          resolveDone: pendingDone.resolve,
+        };
+        pendingStarts.add(created);
+        return created;
+      };
       let entry = servers.get(key);
+      let replacementPending: PendingAcpStart | null = null;
       if (entry) {
         if (entry.busy) {
           return runAcpConversation(program, request);
@@ -427,7 +442,14 @@ export function createAcpSharedServerPool(
             ? entry.handle.loadedSessions.get(request.session)?.modeMutated === true
             : [...entry.handle.loadedSessions.values()].some((each) => each.modeMutated));
         if (!entry.handle.proc.alive() || warmMutated) {
-          await closeEntry(entry);
+          replacementPending = registerPending();
+          try {
+            await closeEntry(entry);
+          } catch (error) {
+            pendingStarts.delete(replacementPending);
+            replacementPending.resolveDone();
+            throw error;
+          }
           entry = undefined;
         } else {
           clearIdle(entry);
@@ -437,19 +459,13 @@ export function createAcpSharedServerPool(
       }
 
       if (!entry) {
-        const pendingDone = Promise.withResolvers<void>();
-        const pending: PendingAcpStart = {
-          client,
-          key,
-          conversationKey: request.conversationKey,
-          abort: new AbortController(),
-          cancelled: false,
-          done: pendingDone.promise,
-          resolveDone: pendingDone.resolve,
-        };
-        pendingStarts.add(pending);
+        const pending = replacementPending ?? registerPending();
         const aborted = () => pending.cancelled || request.signal.aborted;
         try {
+          if (aborted()) {
+            if (request.signal.aborted) throw request.signal.reason;
+            return { kind: "failed", reason: "other" };
+          }
           let preparedOwned: Extract<AcpPreparedRun, { kind: "ready" }> | undefined;
           let args: readonly string[];
           let env: Record<string, string>;

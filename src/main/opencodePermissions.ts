@@ -91,7 +91,7 @@ export function effectiveActionEffect(
   let narrowAsk = false;
   for (const rule of permissions) {
     if (!names.some((each) => wildcardMatch(rule.action, each))) continue;
-    if (wildcardMatch(rule.resource, "*")) {
+    if (rule.resource === "*") {
       effect = rule.effect;
       narrowAsk = false;
     } else if (rule.effect === "ask") {
@@ -135,7 +135,7 @@ export function opencodeAllowsAllActs(permissions: readonly OpenCodePermissionRu
         (later) =>
           later.effect !== "ask" &&
           (later.action === "*" || later.action === rule.action) &&
-          wildcardMatch(later.resource, "*"),
+          later.resource === "*",
       );
     if (!coveredLater) return false;
   }
