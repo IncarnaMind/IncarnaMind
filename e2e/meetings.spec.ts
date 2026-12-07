@@ -430,7 +430,7 @@ test("an engine that can't start says so in plain words, never in its JavaScript
   await shot(window, "meeting-transcript-stopped-before-end-zh");
   await setLanguage(window, "en");
   await expect(stopped).toHaveText(
-    "Transcription stopped before the end. Recording ended, audio kept — Try again transcribes what was missed. · Try again",
+    "Transcription stopped; recording ended and audio is kept. Try again finishes it. · Try again",
   );
   await expect(stopped).not.toContainText("createAsync");
   await shot(window, "meeting-transcript-stopped-before-end-en");

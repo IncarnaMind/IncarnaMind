@@ -9,6 +9,7 @@ import {
 import { clockTime } from "../../../shared/clock";
 import type { MessageKey, MessageParams } from "../../../shared/i18n";
 import { shownSpeaker, type TranscriptLine } from "../../../shared/speakers";
+import { writeClipboardText } from "../clipboard";
 import type { ViewerTarget } from "../store";
 import { loadDocumentBytes, MissingDocumentError } from "./documentBytes";
 import type { LoadedFile } from "./useDocumentFile";
@@ -158,7 +159,7 @@ export function useSheetTranscriptActions({
     const { cues: c, speakers: s, t: translate, onCopied: copied } = latest.current;
     const text = formatTranscriptText(c, s, translate);
     if (!text) return;
-    await navigator.clipboard.writeText(text);
+    await writeClipboardText(text);
     copied();
   }, []);
   useEffect(() => {

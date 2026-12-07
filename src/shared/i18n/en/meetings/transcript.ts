@@ -32,9 +32,9 @@ export const messages = {
     "Transcript saved, but its speakers couldn’t be told apart.",
   "meetings.transcript.starting": "Starting the transcript…",
   "meetings.transcript.stoppedBeforeEnd":
-    "Transcription stopped before the end. Recording ended, audio kept — Try again transcribes what was missed.",
+    "Transcription stopped; recording ended and audio is kept. Try again finishes it.",
   "meetings.transcript.stoppedBeforeEndToday":
-    "Transcription stopped before the end. Recording ended, audio kept until {time} today — Try again transcribes what was missed.",
+    "Transcription stopped; recording ended (kept until {time} today). Try again finishes it.",
   "meetings.transcript.stoppedBeforeEndTomorrow":
-    "Transcription stopped before the end. Recording ended, audio kept until {time} tomorrow — Try again transcribes what was missed.",
+    "Transcription stopped; recording ended (kept until {time} tomorrow). Try again finishes it.",
 } as const satisfies Record<string, string>;

@@ -706,7 +706,7 @@ describe("The Transcript line of a stopped Meeting whose transcription stopped (
   test.each([
     [
       "en",
-      "Transcription stopped before the end. Recording ended, audio kept — Try again transcribes what was missed. · Try again",
+      "Transcription stopped; recording ended and audio is kept. Try again finishes it. · Try again",
       "Transcription stopped and recording ended; audio wasn’t kept. · Try again",
     ],
     [
