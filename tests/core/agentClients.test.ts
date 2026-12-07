@@ -180,6 +180,7 @@ describe("the agents IncarnaMind is set up in", () => {
       "codex",
       "opencode",
       "antigravity",
+      "gemini-cli",
       "qwen-code",
       "kimi-code",
       "goose",
@@ -461,6 +462,7 @@ describe("IncarnaMind's entry read back from a settings file, in each format", (
     expect(asksOutsideNote("qwen-code")).toBe(false);
     expect(asksOutsideNote("kimi-code")).toBe(false);
     expect(asksOutsideNote("antigravity")).toBe(false);
+    expect(asksOutsideNote("gemini-cli")).toBe(false);
     expect(asksOutsideNote("goose")).toBe(false);
     expect(asksOutsideNote("custom-acp")).toBe(false);
     expect(asksOutsideNote("claude-desktop")).toBe(false);
@@ -469,7 +471,6 @@ describe("IncarnaMind's entry read back from a settings file, in each format", (
     expect(asksOutsideNote("aider")).toBe(true);
     expect(asksOutsideNote(null)).toBe(true);
     expect(asksOutsideNote(undefined)).toBe(false);
-    expect(asksOutsideNote("gemini-cli")).toBe(true);
     expect(asksOutsideNote("cursor")).toBe(true);
     expect(asksOutsideNote("cline")).toBe(true);
   });

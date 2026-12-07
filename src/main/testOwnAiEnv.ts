@@ -6,6 +6,7 @@ export interface TestOwnAiCommands {
   qwenCommand?: string;
   kimiCommand?: string;
   antigravityCommand?: string;
+  geminiCommand?: string;
   gooseCommand?: string;
   customAcp?: boolean;
 }
@@ -24,6 +25,7 @@ export function readTestOwnAiCommands(
     ...(env.INCARNAMIND_TEST_OWN_ANTIGRAVITY && {
       antigravityCommand: env.INCARNAMIND_TEST_OWN_ANTIGRAVITY,
     }),
+    ...(env.INCARNAMIND_TEST_OWN_GEMINI && { geminiCommand: env.INCARNAMIND_TEST_OWN_GEMINI }),
     ...(env.INCARNAMIND_TEST_OWN_GOOSE && { gooseCommand: env.INCARNAMIND_TEST_OWN_GOOSE }),
     ...(env.INCARNAMIND_TEST_CUSTOM_ACP === "1" && { customAcp: true }),
   };

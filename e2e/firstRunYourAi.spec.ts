@@ -905,8 +905,8 @@ test("the same app allowed again after Back keeps its one connection", async () 
   }
 });
 
-// protects=every command-line AI whose Note conversation needs no set-up (not only OpenCode) enables Continue when falling back to copy, while a CLI without Note-conversation support still keeps Continue disabled (#3968); fails_when=the rule is hardcoded to OpenCode or leaks to Gemini CLI
-test("capability rule covers Claude Code and Codex CLI copy fallbacks while keeping Gemini CLI blocked", async () => {
+// protects=every command-line AI whose Note conversation needs no set-up (not only OpenCode) enables Continue when falling back to copy, while a CLI without Note-conversation support still keeps Continue disabled (#3968); fails_when=the rule is hardcoded to OpenCode or leaks to OpenClaw
+test("capability rule covers Claude Code and Codex CLI copy fallbacks while keeping OpenClaw blocked", async () => {
   test.setTimeout(180_000);
   const closeRunning = async () => {
     const active = app;
@@ -975,18 +975,18 @@ test("capability rule covers Claude Code and Codex CLI copy fallbacks while keep
     for (const folder of [codexData, codexHome, codexApps]) await removeDataFolder(folder);
   }
 
-  // 3. Gemini CLI (command setup, NO Note conversation) stays blocked with Continue disabled.
-  const geminiData = await createDataFolder();
-  const geminiHome = await realpath(await createDataFolder());
-  const geminiApps = await realpath(await createDataFolder());
+  // 3. OpenClaw (command setup, NO Note conversation) stays blocked with Continue disabled.
+  const openclawData = await createDataFolder();
+  const openclawHome = await realpath(await createDataFolder());
+  const openclawApps = await realpath(await createDataFolder());
   try {
-    dataDir = geminiData;
-    home = geminiHome;
-    apps = geminiApps;
-    window = await launch(["gemini-cli"], "en", { commandClients: ["gemini-cli"] });
+    dataDir = openclawData;
+    home = openclawHome;
+    apps = openclawApps;
+    window = await launch(["openclaw"], "en", { commandClients: ["openclaw"] });
     ai = await yourAi(window);
     await ai.getByTestId("setup-connect").click();
-    row = ai.locator('[data-testid="setup-done-row"][data-client="gemini-cli"]');
+    row = ai.locator('[data-testid="setup-done-row"][data-client="openclaw"]');
     await expect(row).toHaveAttribute("data-left", "true");
     await expect(row.getByTestId("setup-done-ready")).toHaveCount(0);
     await expect(row).toContainText(say("en", "setupPage.ai.row.command"));
@@ -998,6 +998,6 @@ test("capability rule covers Claude Code and Codex CLI copy fallbacks while keep
     dataDir = prev.dataDir;
     home = prev.home;
     apps = prev.apps;
-    for (const folder of [geminiData, geminiHome, geminiApps]) await removeDataFolder(folder);
+    for (const folder of [openclawData, openclawHome, openclawApps]) await removeDataFolder(folder);
   }
 });

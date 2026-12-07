@@ -30,6 +30,7 @@ import {
   reportableAcpOwnMode,
 } from "./acpPermissionMode";
 import { acpToolOutput, createAcpTitlePreviews } from "./acpStepPreviews";
+import { waitBounded, waitSettle } from "./acpTiming";
 import { acpWriter } from "./acpWriter";
 import {
   MAX_LINE_BYTES,
@@ -38,6 +39,7 @@ import {
   processes,
   readJsonLines,
   StalledError,
+  UnreadableLineError,
   wholeTree,
 } from "./agentCommand";
 import { keptBytes, told } from "./keptBytes";
@@ -72,58 +74,17 @@ const HEARD_EVERY_MS = 1_000;
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
-function waitBounded(
-  ready: Promise<boolean>,
-  timeoutMs: number,
-  signal: AbortSignal,
-): Promise<boolean> {
-  if (signal.aborted) return Promise.resolve(false);
-  return new Promise<boolean>((resolve) => {
-    let done = false;
-    const finish = (ok: boolean) => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      signal.removeEventListener("abort", onAbort);
-      resolve(ok);
-    };
-    const onAbort = () => finish(false);
-    const timer = setTimeout(() => finish(false), timeoutMs);
-    timer.unref?.();
-    signal.addEventListener("abort", onAbort, { once: true });
-    void ready.then(finish, () => finish(false));
-  });
-}
-
-function waitSettle(ms: number, signal: AbortSignal): Promise<void> {
-  if (ms <= 0 || signal.aborted) return Promise.resolve();
-  return new Promise<void>((resolve) => {
-    const finish = () => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", finish);
-      resolve();
-    };
-    const timer = setTimeout(finish, ms);
-    timer.unref?.();
-    signal.addEventListener("abort", finish, { once: true });
-  });
-}
-
 /** Default ACP JSON-RPC error classification into IncarnaMind's failure categories. */
 export function defaultAcpFailure(error: unknown): OwnAiFailure {
   const message = text(object(error).message);
-  if (/unauthorized|authentication|not signed in|invalid.*key/i.test(message)) {
-    return "signed-out";
-  }
+  if (/unauthorized|authentication|not signed in|invalid.*key/i.test(message)) return "signed-out";
   if (/rate.?limit|quota|usage.?limit|too many requests|429/i.test(message)) return "plan-limit";
   if (/billing|insufficient.*credit|payment/i.test(message)) return "billing";
   return "service";
 }
 
 /** Whether an ACP JSON-RPC error means the session no longer exists (protocol code `-32002` only). */
-export function missingAcpSession(error: unknown): boolean {
-  return object(error).code === -32002;
-}
+export const missingAcpSession = (error: unknown): boolean => object(error).code === -32002;
 
 export interface AcpQuestion extends OwnAiAsk {
   answer(answer: NoteAnswer): Record<string, unknown>;
@@ -326,8 +287,12 @@ export interface AcpProgram<TRun extends AcpConversationRun = AcpConversationRun
   conversationOnlyTools?: ReadonlySet<string>;
   /** Program-specific error classification (`defaultAcpFailure` by default). */
   classifyError?(error: unknown): OwnAiFailure;
+  /** Optional classifier for a non-JSON stdout line; when absent or returning null, stays unreadable. */
+  classifyUnreadable?(line: string): OwnAiFailure | null;
   /** Program-specific missing-session check (`missingAcpSession` by default). */
   isMissingSession?(error: unknown): boolean;
+  /** Optional filter for non-reply `agent_message_chunk` control text (e.g. Gemini `[MODE_UPDATE]`). */
+  ignoreMessageChunk?(text: string): boolean;
   /** Optional background helper / child-session update support. */
   background?: AcpBackgroundSupport;
   /** Builds spawn arguments, environment, MCP server list and optional scratch files. */
@@ -1425,6 +1390,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         if (childSession) return;
         const content = object(update.content);
         if (content.type !== "text" || typeof content.text !== "string") return;
+        if (program.ignoreMessageChunk?.(content.text)) return;
         const substantive = content.text.trim() !== "";
         if (substantive) {
           finishThought();
@@ -1708,11 +1674,15 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     else run.signal.addEventListener("abort", onRunAbort, { once: true });
     const turnSignal = AbortSignal.any([hardStop.signal, settled.signal]);
 
+    let lastUnreadable = "";
     const turnHandlers = {
       signal: turnSignal,
       kept,
       lineMaxBytes: MAX_LINE_BYTES,
-      ...(recording && { unreadable: recording.unreadable }),
+      unreadable: (line: string) => {
+        lastUnreadable = line;
+        recording?.unreadable(line);
+      },
       // IncarnaMind keeps none of the agent's messages whole (#3955). A question counts while it
       // waits on the User (`asking`), each call's record while it is kept (`keepCall`), a helper's
       // call too, each call of IncarnaMind's server as its step, each helper's id, and the steps and
@@ -1901,6 +1871,15 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         };
       }
       if (!run.signal.aborted && failedAsync !== null) return failedAsync;
+      if (
+        !run.signal.aborted &&
+        error instanceof UnreadableLineError &&
+        lastUnreadable !== "" &&
+        program.classifyUnreadable
+      ) {
+        const reason = program.classifyUnreadable(lastUnreadable);
+        if (reason !== null) return { kind: "failed", reason };
+      }
       throw error;
     });
   } finally {
