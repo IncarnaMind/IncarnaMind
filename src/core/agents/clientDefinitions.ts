@@ -108,6 +108,12 @@ export interface ClientDefinition {
    * because its ACP session opens while MCP tool discovery connects asynchronously (#4049).
    */
   waitsForToolsListed?: true;
+  /**
+   * Accepts MCP 2026-07-28 `server/discover` as initial session readiness before prompting
+   * (Goose 1.61.1 defers `tools/list` until `session/prompt`), while still requiring that first
+   * request's `tools/list` to succeed with at least one Tool (#4049).
+   */
+  acceptsDiscoverAsReady?: true;
   /** Where the User gets this command-line AI when it isn't installed on this computer. */
   installUrl?: string;
 }
@@ -523,6 +529,21 @@ const CLIENT_DEFINITIONS = [
     files: [{ path: [".kimi-code", "mcp.json"], format: "mcp-servers-json" }],
     // https://www.kimi.com/code/docs/kimi-code-cli/customization/skills.html
     skills: [SHARED_SKILLS, [".kimi-code", "skills"]],
+  },
+  {
+    // https://block.github.io/goose/docs/getting-started/using-extensions: interactive `goose configure`
+    // or Desktop Extensions screen; Note conversations pass our server per session over ACP v1 (#4049).
+    id: "goose",
+    name: "Goose",
+    setup: "manual",
+    noteConversation: true,
+    acceptsDiscoverAsReady: true,
+    installUrl: "https://block.github.io/goose/",
+    commands: ["goose"],
+    homePrograms: [
+      [".local", "bin", "goose"],
+      [".local", "bin", "goose.exe"],
+    ],
   },
   {
     // https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/MCP-Guide

@@ -76,6 +76,7 @@ import {
   CODEX_THREADS,
   CONVERSATION_KEY,
   createMover,
+  GOOSE_SESSIONS,
   isOwnFolder,
   KIMI_SESSIONS,
   OPENCODE_SESSIONS,
@@ -86,6 +87,8 @@ import {
   realFolder,
   removeEmpty,
 } from "./conversationsFolder";
+import { findGoose, gooseStatus, gooseVersion } from "./goose";
+import { GOOSE_ACP_PROGRAM, runGooseConversation } from "./gooseAcp";
 import { keptBytes, told } from "./keptBytes";
 import { findKimi, kimiStatus, kimiVersion } from "./kimi";
 import { KIMI_ACP_PROGRAM, runKimiConversation } from "./kimiAcp";
@@ -386,6 +389,7 @@ export function createOwnAi({
   qwenCommand = "qwen",
   kimiCommand = "kimi",
   antigravityCommand = "agy",
+  gooseCommand = "goose",
   conversations,
   formerConversations,
   runMs = RUN_MS,
@@ -410,6 +414,7 @@ export function createOwnAi({
   qwenCommand?: string | null;
   kimiCommand?: string | null;
   antigravityCommand?: string | null;
+  gooseCommand?: string | null;
   conversations?: string;
   formerConversations?: string;
   /** How long each request may take before it is stopped. */
@@ -508,6 +513,7 @@ export function createOwnAi({
     QWEN_SESSIONS,
     KIMI_SESSIONS,
     ANTIGRAVITY_SESSIONS,
+    GOOSE_SESSIONS,
   ] as const;
   /** IncarnaMind's records the data folder kept, moved out first: each request needs its own. */
   const recordsMoved = (async () => {
@@ -1228,31 +1234,20 @@ export function createOwnAi({
   async function runOnQwen(
     request: Parameters<OwnAiRunner["run"]>[0],
   ): ReturnType<OwnAiRunner["run"]> {
-    const path = await qwen();
-    if (path === null) {
-      return { kind: "failed", reason: request.conversation ? "missing" : "unsupported" };
-    }
     if (request.conversation && request.own) {
-      let version = preflight.versionOf("qwen-code") ?? "";
-      if (version === "") {
-        const checked = await qwenVersion(path, request.signal);
-        if (checked.kind !== "ok") return { kind: "failed", reason: "unsupported" };
-        version = checked.version;
-        preflight.rememberVersion("qwen-code", version);
-      }
-      return runSimpleAcpOwn(
+      return runNoteOnlyAcp(
+        "qwen-code",
         "Qwen Code",
         QWEN_SESSIONS,
-        "sessions in Qwen Code",
+        qwen,
+        qwenVersion,
         runQwenConversation,
         request,
-        path,
-        version,
-        request.conversation,
-        request.own,
       );
     }
     if (request.conversation) return { kind: "failed", reason: "unsupported" };
+    const path = await qwen();
+    if (path === null) return { kind: "failed", reason: "unsupported" };
     return runSimpleAcpCheck("Qwen Code", runQwenSealedCheck, request, path);
   }
 
@@ -1336,6 +1331,7 @@ export function createOwnAi({
     "qwen-code": ["QWEN_HOME", "QWEN_CONFIG_DIR"],
     "kimi-code": ["KIMI_CODE_HOME"],
     antigravity: [],
+    goose: ["GOOSE_PROVIDER", "GOOSE_MODEL", "GOOSE_MODE"],
   };
   /** Custom-provider env key names Codex readiness depended on; tracked by presence only (never values). */
   const codexWatchedEnvKeys = new Set<string>();
@@ -1414,6 +1410,10 @@ export function createOwnAi({
           ? null
           : ((await findAntigravity(antigravityCommand)) ??
               (await fallbackResolve(antigravityCommand)));
+      case "goose":
+        return gooseCommand === null
+          ? null
+          : ((await findGoose(gooseCommand)) ?? (await fallbackResolve(gooseCommand)));
     }
   };
   const opencodeModeCache = new Map<string, OpenCodePermissionState>();
@@ -1525,6 +1525,7 @@ export function createOwnAi({
   const qwen = () => resolveClientPath("qwen-code");
   const kimi = () => resolveClientPath("kimi-code");
   const antigravity = () => resolveClientPath("antigravity");
+  const goose = () => resolveClientPath("goose");
   if (keptIn && codexCommand !== null) void recordsMoved.then(() => sweepThreads());
   if (keptIn && opencodeCommand !== null) void recordsMoved.then(() => sweepOpenCodeSessions());
 
@@ -1533,6 +1534,7 @@ export function createOwnAi({
     "qwen-code": QWEN_ACP_PROGRAM.permissionModes,
     "kimi-code": KIMI_ACP_PROGRAM.permissionModes,
     antigravity: ANTIGRAVITY_ACP_PROGRAM.permissionModes,
+    goose: GOOSE_ACP_PROGRAM.permissionModes,
   };
 
   const runner: OwnAiRunner = {
@@ -1616,6 +1618,7 @@ export function createOwnAi({
       await purgeLocalRecords(QWEN_SESSIONS, "Qwen Code");
       await purgeLocalRecords(KIMI_SESSIONS, "Kimi Code");
       await purgeLocalRecords(ANTIGRAVITY_SESSIONS, "Antigravity");
+      await purgeLocalRecords(GOOSE_SESSIONS, "Goose");
       const opencodeSessions = await opencodeSessionsOf(key).catch((error: unknown) => {
         console.warn("Could not read a conversation's OpenCode sessions to delete them:", error);
         return null;
@@ -1774,21 +1777,19 @@ export function createOwnAi({
           }
           return checked;
         }
-        if (client === "qwen-code") {
-          const path = resolvedPath ?? (await qwen());
-          if (path === null) return { status: { kind: "missing" } };
-          return qwenStatus(path, undefined, noted, acpScratchRoot);
-        }
-        if (client === "kimi-code") {
-          const path = resolvedPath ?? (await kimi());
-          if (path === null) return { status: { kind: "missing" } };
-          return kimiStatus(path, undefined, noted, acpScratchRoot);
-        }
-        if (client === "antigravity") {
-          const path = resolvedPath ?? (await antigravity());
-          if (path === null) return { status: { kind: "missing" } };
-          return antigravityStatus(path, undefined, noted, acpScratchRoot);
-        }
+        const simpleStatus = async (
+          find: () => Promise<string | null>,
+          check: typeof qwenStatus,
+        ) => {
+          const path = resolvedPath ?? (await find());
+          return path === null
+            ? { status: { kind: "missing" } as const }
+            : check(path, undefined, noted, acpScratchRoot);
+        };
+        if (client === "qwen-code") return simpleStatus(qwen, qwenStatus);
+        if (client === "kimi-code") return simpleStatus(kimi, kimiStatus);
+        if (client === "antigravity") return simpleStatus(antigravity, antigravityStatus);
+        if (client === "goose") return simpleStatus(goose, gooseStatus);
         if (client !== "claude-code") {
           const unhandled: never = client;
           return { status: unhandled };
@@ -1835,27 +1836,24 @@ export function createOwnAi({
       if (request.client === "codex") return runOnCodex(request);
       if (request.client === "opencode") return runOnOpenCode(request);
       if (request.client === "qwen-code") return runOnQwen(request);
-      if (request.client === "kimi-code") {
-        return runNoteOnlyAcp(
-          "kimi-code",
-          "Kimi Code",
-          KIMI_SESSIONS,
-          kimi,
-          kimiVersion,
-          runKimiConversation,
-          request,
-        );
-      }
-      if (request.client === "antigravity") {
-        return runNoteOnlyAcp(
-          "antigravity",
+      const noteOnly = {
+        "kimi-code": ["Kimi Code", KIMI_SESSIONS, kimi, kimiVersion, runKimiConversation],
+        antigravity: [
           "Antigravity",
           ANTIGRAVITY_SESSIONS,
           antigravity,
           antigravityVersion,
           runAntigravityConversation,
-          request,
-        );
+        ],
+        goose: ["Goose", GOOSE_SESSIONS, goose, gooseVersion, runGooseConversation],
+      } as const;
+      if (
+        request.client === "kimi-code" ||
+        request.client === "antigravity" ||
+        request.client === "goose"
+      ) {
+        const [agent, records, find, ver, runFn] = noteOnly[request.client];
+        return runNoteOnlyAcp(request.client, agent, records, find, ver, runFn, request);
       }
       if (request.client !== "claude-code") {
         const unhandled: never = request.client;

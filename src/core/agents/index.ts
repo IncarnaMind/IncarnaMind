@@ -78,6 +78,11 @@ import {
   reachedFolders,
 } from "./access";
 import {
+  type AgentToolsListOutcome,
+  clientAcceptsDiscoverAsReady,
+  createGrantReadiness,
+} from "./agentTransport";
+import {
   CHECK_RUN_TOOLS,
   type CheckRun,
   CONVERSATION_TOOLS,
@@ -890,7 +895,7 @@ export function createAgents(options: AgentsOptions) {
       access: () => AgentAccess;
       token: string;
       connections: Set<ServedConnection>;
-      markToolsListed: () => void;
+      markToolsListed: (outcome: AgentToolsListOutcome) => void;
     }
   >();
 
@@ -899,39 +904,24 @@ export function createAgents(options: AgentsOptions) {
     const token = `im_${randomBytes(32).toString("base64url")}`;
     const key = digest(token).toString("hex");
     const connections = new Set<ServedConnection>();
-    const listedWaiters = new Set<() => void>();
-    const markToolsListed = () => {
-      for (const resolve of listedWaiters) resolve();
-      listedWaiters.clear();
-    };
-    const waitForToolsListed = (signal: AbortSignal): Promise<void> => {
-      if (signal.aborted) return Promise.reject(signal.reason);
-      return new Promise<void>((resolve, reject) => {
-        const onAbort = () => {
-          listedWaiters.delete(onListed);
-          reject(signal.reason);
-        };
-        const onListed = () => {
-          signal.removeEventListener("abort", onAbort);
-          resolve();
-        };
-        listedWaiters.add(onListed);
-        signal.addEventListener("abort", onAbort, { once: true });
-      });
-    };
+    const readiness = createGrantReadiness(
+      clientAcceptsDiscoverAsReady(findPairing(pairingId)?.client),
+    );
     grants.set(key, {
       pairingId,
       access: () => createAgentAccess(hostedAccessDeps, pairingId, grant),
       token,
       connections,
-      markToolsListed,
+      markToolsListed: readiness.observe,
     });
     return {
       launch: launchFor(token, true),
-      waitForToolsListed,
+      waitForToolsListed: readiness.waitForToolsListed,
+      onToolsUnavailable: readiness.onToolsUnavailable,
+      discoverOnlyUnlisted: readiness.discoverOnlyUnlisted,
       end: async () => {
         grants.delete(key);
-        listedWaiters.clear();
+        readiness.clear();
         await Promise.all([...connections].map((connection) => connection.close()));
       },
     };
@@ -951,7 +941,8 @@ export function createAgents(options: AgentsOptions) {
     let listed = false;
     let activeAccess: AgentAccess | null = null;
     let closedLease = false;
-    const markToolsListed = () => {
+    const markToolsListed = (outcome: AgentToolsListOutcome) => {
+      if (outcome !== "listed") return;
       listed = true;
       for (const waiter of listedWaiters) waiter.resolve();
       listedWaiters.clear();
@@ -1208,8 +1199,8 @@ export function createAgents(options: AgentsOptions) {
             if (hostedStandingRefused) return;
             notifyConnected(pairingId);
           },
-          toolsListed: (grant) => {
-            grants.get(grant)?.markToolsListed();
+          toolsListed: (grant, outcome) => {
+            grants.get(grant)?.markToolsListed(outcome);
           },
           reportError: options.reportError,
           oversized: (tool, size) => options.log.warn("agents.resultOverBound", { tool, ...size }),
@@ -1853,6 +1844,8 @@ export function createAgents(options: AgentsOptions) {
     ): {
       launch: AgentLaunch;
       waitForToolsListed(signal: AbortSignal): Promise<void>;
+      onToolsUnavailable(listener: () => void): () => void;
+      discoverOnlyUnlisted(): boolean;
       setProgramVersion(version: string | null): void;
       programVersion(): string | null;
       setPartDelivery(verified: boolean): void;

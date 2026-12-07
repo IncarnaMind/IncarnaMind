@@ -6,6 +6,7 @@ export interface TestOwnAiCommands {
   qwenCommand?: string;
   kimiCommand?: string;
   antigravityCommand?: string;
+  gooseCommand?: string;
 }
 
 export function readTestOwnAiCommands(
@@ -22,6 +23,7 @@ export function readTestOwnAiCommands(
     ...(env.INCARNAMIND_TEST_OWN_ANTIGRAVITY && {
       antigravityCommand: env.INCARNAMIND_TEST_OWN_ANTIGRAVITY,
     }),
+    ...(env.INCARNAMIND_TEST_OWN_GOOSE && { gooseCommand: env.INCARNAMIND_TEST_OWN_GOOSE }),
   };
 }
 

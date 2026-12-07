@@ -83,6 +83,7 @@ const PASTE_WORDS: Partial<Record<AgentClientId, PasteWordsEntry>> = {
   codebuddy: { key: "agents.done.paste.codebuddy" },
   "minimax-code": { key: "agents.done.paste.minimax-code" },
   "kilo-code": { key: "agents.done.paste.kilo-code", copiedPrefix: false },
+  goose: { key: "agents.done.paste.goose", copiedPrefix: false },
 };
 
 const pasteWords = (client: string | null): PasteWordsEntry | null =>
@@ -91,7 +92,8 @@ const pasteWords = (client: string | null): PasteWordsEntry | null =>
     : null;
 
 /** Whether the agent's screen asks for the command, arguments and environment one by one. */
-export const takesParts = (client: string | null) => client === "other" || client === "kilo-code";
+export const takesParts = (client: string | null) =>
+  client === "other" || client === "kilo-code" || client === "goose";
 
 /** How connecting an agent goes, in a line under its name. */
 export function setupWords(client: AgentClient, t: Translate): string {

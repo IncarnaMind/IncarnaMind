@@ -182,6 +182,7 @@ describe("the agents IncarnaMind is set up in", () => {
       "antigravity",
       "qwen-code",
       "kimi-code",
+      "goose",
     ]);
     expect(NOTE_CONVERSATION_CLIENTS).toEqual(noteCli.map((each) => each.id));
     expect(HOSTED_CLIENTS).toEqual(noteCli.map((each) => each.id));
@@ -446,6 +447,7 @@ describe("IncarnaMind's entry read back from a settings file, in each format", (
     expect(isCommandLineProgram("antigravity")).toBe(true);
     const agyDef = AGENT_CLIENT_DEFINITIONS.find((each) => each.id === "antigravity");
     expect(agyDef?.commands).toContain("agy");
+    expect(isCommandLineProgram("goose")).toBe(true);
     expect(isCommandLineProgram("claude-desktop")).toBe(false);
     expect(isCommandLineProgram("workbuddy")).toBe(false);
     expect(isCommandLineProgram("codex")).toBe(false);
@@ -457,10 +459,11 @@ describe("IncarnaMind's entry read back from a settings file, in each format", (
     expect(asksOutsideNote("qwen-code")).toBe(false);
     expect(asksOutsideNote("kimi-code")).toBe(false);
     expect(asksOutsideNote("antigravity")).toBe(false);
+    expect(asksOutsideNote("goose")).toBe(false);
     expect(asksOutsideNote("claude-desktop")).toBe(false);
     expect(asksOutsideNote("workbuddy")).toBe(false);
     expect(asksOutsideNote("other")).toBe(true);
-    expect(asksOutsideNote("goose")).toBe(true);
+    expect(asksOutsideNote("aider")).toBe(true);
     expect(asksOutsideNote(null)).toBe(true);
     expect(asksOutsideNote(undefined)).toBe(false);
     expect(asksOutsideNote("gemini-cli")).toBe(true);

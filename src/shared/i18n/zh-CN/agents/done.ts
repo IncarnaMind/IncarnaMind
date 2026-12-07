@@ -10,6 +10,8 @@ export const messages = {
     "在 CodeBuddy 中点击设置按钮，进入 MCP 标签页，添加 MCP，粘贴后保存。",
   "agents.done.paste.devin":
     "在 Devin Desktop 中：Customize › MCPs › This computer，把它加到 mcpServers 下。",
+  "agents.done.paste.goose":
+    "在 Goose 中运行 goose configure，添加命令行扩展，按“技术细节”逐项填写。",
   "agents.done.paste.kilo-code":
     "在 Kilo Code 中：Settings › MCP › Add Server › Local (stdio)，按“技术细节”逐项填写。",
   "agents.done.paste.minimax-code":
