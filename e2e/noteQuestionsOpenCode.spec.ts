@@ -215,7 +215,7 @@ test("on the User's own OpenCode: first-request consent in OpenCode's words; Den
     await expect(card.getByTestId("own-ask-purpose")).toHaveText("Create the marker file");
     await expect(card.getByTestId("own-ask-show")).toHaveCount(0);
     await expect(card.getByTestId("own-ask-value")).toHaveText("touch marker.txt");
-    expect(await answersOf(card)).toEqual(["Allow once", "Always allow", "Reject"]);
+    await expect.poll(() => answersOf(card)).toEqual(["Allow once", "Always allow", "Reject"]);
     await expect(group(window).getByTestId("note-ask-pill")).toContainText(
       "Waiting for your approval",
     );
@@ -254,7 +254,7 @@ test("on the User's own OpenCode: first-request consent in OpenCode's words; Den
     await expect(card.getByTestId("own-ask-show")).toHaveCount(0);
     await expect(card.getByTestId("own-ask-value")).toContainText("tools.probe_stub.probe_ping");
     await expect(card.getByTestId("own-ask-value")).toContainText("WHOLE_CODE_END_MARKER");
-    expect(await answersOf(card)).toEqual(["Allow once", "Always allow", "Reject"]);
+    await expect.poll(() => answersOf(card)).toEqual(["Allow once", "Always allow", "Reject"]);
     await pointAndClick(window, card.getByTestId("own-ask-option-once"));
     await ended(window, mindId, before);
 

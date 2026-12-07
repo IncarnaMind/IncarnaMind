@@ -47,6 +47,7 @@ export function isRejectNoteAnswer(
 export function OfferedAskButtons({
   options,
   at,
+  roving = true,
   shown,
   reachable,
   waiting,
@@ -56,6 +57,7 @@ export function OfferedAskButtons({
 }: {
   options: readonly NoteAskOption[];
   at: NoteAnswer;
+  roving?: boolean;
   shown: boolean;
   reachable: boolean;
   waiting: boolean;
@@ -74,6 +76,17 @@ export function OfferedAskButtons({
         const warning =
           isLastingOptionKind(option.kind) && option.warning ? option.warning : undefined;
         const warningId = warning ? `${baseId}-warn-${index}` : undefined;
+        const tabIndex = roving
+          ? isReject
+            ? answerId === at
+              ? 0
+              : -1
+            : reachable && shown && answerId === at
+              ? 0
+              : -1
+          : isReject || (reachable && shown)
+            ? 0
+            : -1;
         return (
           <Fragment key={option.id}>
             <button
@@ -82,15 +95,7 @@ export function OfferedAskButtons({
               data-testid={`own-ask-option-${option.id}`}
               data-option-kind={option.kind}
               data-lasting={isLastingOptionKind(option.kind) || undefined}
-              tabIndex={
-                isReject
-                  ? answerId === at
-                    ? 0
-                    : -1
-                  : reachable && shown && answerId === at
-                    ? 0
-                    : -1
-              }
+              tabIndex={tabIndex}
               aria-hidden={allowHidden || undefined}
               aria-describedby={warningId}
               aria-disabled={waiting || undefined}
@@ -147,6 +152,7 @@ export function PlainAskButtons({
       <OfferedAskButtons
         options={options}
         at={defaultOfferedAnswer(options)}
+        roving={false}
         shown={read}
         reachable={read}
         waiting={waiting}
