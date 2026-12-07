@@ -518,11 +518,21 @@ test("Change Cards coexist with Check marks and result card in one margin (no ov
     await expect(window.getByTestId("change-cards-layer")).toHaveCount(0);
     const footBar = window.getByTestId("changes-foot-bar");
     await expect(footBar).toBeVisible();
-    // Narrow review bar uses compact stepper ("1/4"), omits "from …", and adds per-change Reject/Accept (#4226).
+    // Narrow review bar uses compact stepper ("1/4"), omits "from …", adds per-change Reject/Accept,
+    // and quietly marks the stepper's active change in the Note as it moves (#4226).
     await expect(footBar.getByTestId("changes-foot-position")).toHaveText("1/4");
     await expect(footBar.getByTestId("changes-foot-from")).toHaveCount(0);
     await expect(footBar.getByTestId("changes-foot-reject")).toBeVisible();
     await expect(footBar.getByTestId("changes-foot-accept")).toBeVisible();
+    await expect(paragraphs.nth(0).locator(".proposal-current")).not.toHaveCount(0);
+    await expect(paragraphs.nth(1).locator(".proposal-current")).toHaveCount(0);
+    await pointAndClick(window, footBar.getByTestId("changes-foot-next"));
+    await expect(footBar.getByTestId("changes-foot-position")).toHaveText("2/4");
+    await expect(paragraphs.nth(0).locator(".proposal-current")).toHaveCount(0);
+    await expect(paragraphs.nth(1).locator(".proposal-current")).not.toHaveCount(0);
+    await pointAndClick(window, footBar.getByTestId("changes-foot-prev"));
+    await expect(footBar.getByTestId("changes-foot-position")).toHaveText("1/4");
+    await expect(paragraphs.nth(0).locator(".proposal-current")).not.toHaveCount(0);
     const [footBarBox] = await rectsOf(footBar);
     expect(footBarBox && footBarBox.left >= 0 && footBarBox.right <= 900).toBe(true);
     await pointAndClick(window, editor.locator("ins.proposal-insert").first());

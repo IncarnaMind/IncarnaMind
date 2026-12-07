@@ -646,15 +646,26 @@ test("N4, N5, N6: Change cards (apply, discard, Undo, apply all), unopened Note 
         expect(narrowBox.x + narrowBox.width).toBeLessThanOrEqual(1100);
         expect(narrowBox.height).toBeLessThanOrEqual(36);
       }
+      // Immediately at 1/5, paragraph 1 is quietly marked in the Note and paragraph 2 is not.
+      await expect(
+        editor.locator(":scope > p").nth(0).locator(".proposal-current"),
+      ).not.toHaveCount(0);
+      await expect(editor.locator(":scope > p").nth(1).locator(".proposal-current")).toHaveCount(0);
       await pointAndClick(window, narrowBar.getByTestId("changes-foot-next"));
       await expect(narrowBar.getByTestId("changes-foot-position")).toHaveText(
         `2/${cardCountInitial}`,
       );
-      await expect(editor.locator(".proposal-current")).not.toHaveCount(0);
+      await expect(editor.locator(":scope > p").nth(0).locator(".proposal-current")).toHaveCount(0);
+      await expect(
+        editor.locator(":scope > p").nth(1).locator(".proposal-current"),
+      ).not.toHaveCount(0);
       await pointAndClick(window, narrowBar.getByTestId("changes-foot-prev"));
       await expect(narrowBar.getByTestId("changes-foot-position")).toHaveText(
         `1/${cardCountInitial}`,
       );
+      await expect(
+        editor.locator(":scope > p").nth(0).locator(".proposal-current"),
+      ).not.toHaveCount(0);
       await setWindowSize(app, window, 1600, 950);
       await expect(cards.first()).toBeVisible();
 

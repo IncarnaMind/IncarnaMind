@@ -23,7 +23,7 @@ import { useReviewPanes } from "../reviewPane";
 import { appliedLineIn, isAppliedAction, redrawAppliedLine } from "./appliedEditLine";
 import { ChangeCardsLayer } from "./ChangeCardsLayer";
 import { type ChangeBarBox, footBarPlace } from "./changeBarPlace";
-import { setSelectedCardIds } from "./changeCardDecorations";
+import { setSelectedCardIds, setSteppedCardIds } from "./changeCardDecorations";
 import { type ChangeCardGroup, describeAppliedChange, groupChangeCards } from "./changeCards";
 import { useAppliedChangeRecord, useChangeCardsLayout } from "./changeCardsLayout";
 import {
@@ -493,6 +493,15 @@ function WaitingChangesFootBar({
   // Wide mode with 1-2 cards needs no bar (the cards say everything); 3+ cards, or 2+ in narrow
   // mode where cards fold out of the margin, keep Accept all / Reject all and stepping in reach (#3655).
   const visible = state.cards.length >= 3 || (!beside && state.cards.length >= 2);
+  const narrow = !beside;
+  const currentId = state.activeId ?? lastActiveId.current;
+  const foundIndex = currentId ? state.cards.findIndex((each) => each.id === currentId) : -1;
+  const activeIndex = foundIndex >= 0 ? foundIndex : 0;
+  const steppedIdsKey = visible && narrow ? (state.cards[activeIndex]?.ids.join("\0") ?? "") : "";
+  useEffect(() => {
+    setSteppedCardIds(editor, steppedIdsKey ? steppedIdsKey.split("\0") : []);
+    return () => setSteppedCardIds(editor, []);
+  }, [editor, steppedIdsKey]);
   useUnifiedTopAttr(
     editor,
     "data-unified-top-foot",
@@ -502,9 +511,6 @@ function WaitingChangesFootBar({
 
   if (!visible) return null;
 
-  const currentId = state.activeId ?? lastActiveId.current;
-  const foundIndex = currentId ? state.cards.findIndex((each) => each.id === currentId) : -1;
-  const activeIndex = foundIndex >= 0 ? foundIndex : 0;
   const count = state.cards.length;
 
   const step = (delta: -1 | 1) => {
@@ -514,7 +520,7 @@ function WaitingChangesFootBar({
     lastActiveId.current = target.id;
     clearHovered(editor);
     focusProposal(editor, target);
-    setSelectedCardIds(editor, target.ids);
+    if (!narrow) setSelectedCardIds(editor, target.ids);
   };
 
   const resolveCurrent = (event: ReactMouseEvent, outcome: "accept" | "reject") => {
@@ -534,7 +540,7 @@ function WaitingChangesFootBar({
           lastActiveId.current = next.id;
           clearHovered(editor);
           focusProposal(editor, next);
-          setSelectedCardIds(editor, next.ids);
+          if (!narrow) setSelectedCardIds(editor, next.ids);
           return;
         }
       }
@@ -561,7 +567,6 @@ function WaitingChangesFootBar({
     if (target) focusProposal(editor, target);
   };
 
-  const narrow = !beside;
   const fromLabel =
     !narrow && state.agents.length > 0
       ? t("proposal.foot.from", { names: namesList(state.agents, language) })
