@@ -10,7 +10,6 @@ import {
   useLocalChatModel as connectLocalChatModel,
   createDataFolder,
   dismissChatSetup,
-  exampleRow,
   frontMind,
   frontMindName,
   launchApp,
@@ -375,7 +374,7 @@ for (const language of LANGUAGES) {
       await expect(guide).toContainText(w.startGuide);
       await expect(guide).toContainText(w.answerGuide);
       await expect(guide).toContainText(w.connectApp);
-      await pointAndClick(window, exampleRow(window));
+      await openExample(window);
       await expect(window.getByTestId("example-line")).toBeVisible();
       await pointAndClick(
         window,

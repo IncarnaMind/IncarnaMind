@@ -13,6 +13,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants, lstatSync, realpathSync } from "node:fs";
 import { cp, lstat, mkdir, open, readdir, readlink, rename, rm, rmdir } from "node:fs/promises";
 import nodePath from "node:path";
+import { clearFormerOpenCodeInstructions } from "./opencodeInstructions";
 import { SESSION_RECORD_DIRS } from "./sessionRecordDirs";
 
 export {
@@ -319,6 +320,7 @@ export function createMover(root: string, deleted: (key: string) => boolean = ()
       ]) {
         await each(name);
       }
+      await clearFormerOpenCodeInstructions(former);
       await removeEmpty(former);
     },
   };

@@ -246,8 +246,21 @@ for (const each of CLIENTS) {
       );
       const now = (await ranIn()).slice(ranBefore);
       expect(now.length).toBeGreaterThan(0);
-      for (const folder of now)
-        expect(await realpath(folder)).toBe(await realpath(join(conversations, key)));
+      const expectedRoot = await realpath(conversations);
+      const expectedOwn = await realpath(join(conversations, key));
+      if (each.client === "claude-code") {
+        for (const folder of now) expect(await realpath(folder)).toBe(expectedOwn);
+      } else {
+        // Shared Codex / ACP server pools spawn in the parent conversations folder so deleting one
+        // conversation never orphans cwd, while every thread/session opens in its own folder.
+        expect(now.length % 2).toBe(0);
+        for (let i = 0; i < now.length; i += 2) {
+          const serverCwd = await realpath(now[i] ?? "");
+          const sessionCwd = await realpath(now[i + 1] ?? "");
+          expect([expectedRoot, expectedOwn]).toContain(serverCwd);
+          expect(sessionCwd).toBe(expectedOwn);
+        }
+      }
       if (each.client === "claude-code") {
         const sessions = (await readFile(join(bin, "mode.sessions"), "utf8")).split("\n");
         expect(sessions.filter(Boolean).at(-1)).toMatch(/^resume /);

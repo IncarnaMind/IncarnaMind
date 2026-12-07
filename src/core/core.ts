@@ -376,7 +376,7 @@ import {
   pacedBy,
   withPageReader,
 } from "./library/classifier";
-import { libraryLists, libraryVersion } from "./library/lists";
+import { libraryLists, libraryVersion, removeEmptyFolders } from "./library/lists";
 import { createLibraryOrganizer } from "./library/organizeLibrary";
 import { documentCitedPages, documentPageImages } from "./library/pageImages";
 import type { PlanRequest } from "./library/plan";
@@ -4297,8 +4297,8 @@ export function createCore(adapters: CoreAdapters): Core {
     const unbound = own ? library.unbindLinkedFolder(linkedFolderId, own) : [];
     documents.linkedFolders.remove(linkedFolderId, keep);
     outputs.forgetLinkedFolder(linkedFolderId);
-    // Its Folder keeps the User's Notes (ADR-0030); one that held only the folder's files goes.
-    for (const id of unbound) if (library.isEmpty(id)) library.removeQuietly(id);
+    // Its Folder keeps the User's Notes (ADR-0030); remove empty child Folders before their parents.
+    removeEmptyFolders(unbound, library.isEmpty, library.removeQuietly);
   };
 
   // Automatic tagging: Jev when it is set up on this device, otherwise the

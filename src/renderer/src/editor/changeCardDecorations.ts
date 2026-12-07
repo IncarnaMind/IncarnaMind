@@ -11,7 +11,7 @@ import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import type * as Y from "yjs";
 import { BLOCK_ID_ATTRIBUTE, MIND_SETTINGS_FIELD } from "../../../core/api";
-import { appliedChangeRecordOf } from "../../../shared/appliedChangeRecord";
+import { APPLIED_CHANGE_KEY, appliedChangeRecordOf } from "../../../shared/appliedChangeRecord";
 import { pendingIn } from "./proposalReview";
 
 interface CardMarksState {
@@ -109,18 +109,27 @@ export function changeCardMarksPlugin(): Plugin<CardMarksState> {
       const doc = yDocOf(view.state);
       if (!doc) return {};
       const settings = doc.getMap<unknown>(MIND_SETTINGS_FIELD);
-      const onSettings = () => {
-        if (!view.isDestroyed) {
+      let disposed = false;
+      let queued = false;
+      // Defer past the active Yjs transaction so ySyncPlugin updates view.state.doc before we dispatch;
+      // dispatching synchronously inside settings.observe would sync stale ProseMirror state back to Yjs.
+      const onSettings = (event: Y.YMapEvent<unknown>) => {
+        if (!event.keysChanged.has(APPLIED_CHANGE_KEY) || disposed || queued) return;
+        queued = true;
+        queueMicrotask(() => {
+          queued = false;
+          if (disposed || view.isDestroyed) return;
           view.dispatch(
             view.state.tr.setMeta(changeCardMarksKey, {
               refresh: true,
             } satisfies CardMarksMeta),
           );
-        }
+        });
       };
       settings.observe(onSettings);
       return {
         destroy() {
+          disposed = true;
           settings.unobserve(onSettings);
         },
       };
