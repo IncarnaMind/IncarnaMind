@@ -323,4 +323,257 @@ describe("PR #4189 review findings: provenance resilience, atomic handed restore
     await core.putBackVersion({ kind: "mind", id: noteV2.id }, putBack.beforeVersionId);
     expect(readMind(clientV2).textContent).toContain("Check note for version two.");
   });
+
+  test("deck Undo refuses to overwrite external file changes when expectedHash no longer matches", async () => {
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const core = startCore(dataDir, { now: tickingClock("2026-12-06T15:00:00.000Z") });
+    closers.push(() => core.close());
+
+    const deckPath = join(sources, "GuardedUndo.pptx");
+    const originalBytes = plainDeckBytes();
+    await writeFile(deckPath, originalBytes);
+    const [doc] = await addAndProcess(core, [deckPath]);
+    if (!doc) throw new Error("Deck was not added.");
+
+    const editResult = await core.editDeck({
+      documentId: doc.id,
+      sittingId: null,
+      shown: doc.contentHash,
+      viewer: "test-viewer",
+      edits: [
+        {
+          kind: "text",
+          slide: 1,
+          shape: "3",
+          paragraphs: [
+            {
+              source: 0,
+              runs: [{ source: { paragraph: 0, run: 0 }, text: "Revenue grew 19 percent" }],
+            },
+          ],
+        },
+      ],
+    });
+    expect(editResult.kind).toBe("saved");
+
+    const list = await core.listVersions({ kind: "document", id: doc.id });
+    const v1 = list.versions.find((v) => v.number === 1);
+    if (!v1) throw new Error("Missing original deck version.");
+    const restored = await core.putBackVersion({ kind: "document", id: doc.id }, v1.id);
+    expect(restored.contentHash).toBe(hashBytes(originalBytes));
+
+    // Simulate PowerPoint editing the file externally after put-back.
+    const externalBytes = new Uint8Array(
+      pptxOf({
+        slides: [
+          {
+            shapes: sp({
+              id: 3,
+              name: "Body",
+              spPr: xfrm(914400, 914400, 4572000, 914400),
+              body: txBody(
+                '<a:p><a:r><a:rPr lang="en-GB"/><a:t>Saved in PowerPoint externally</a:t></a:r></a:p>',
+              ),
+            }),
+          },
+        ],
+        parts: [
+          {
+            name: "_rels/.rels",
+            data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/></Relationships>',
+          },
+        ],
+      }),
+    );
+    await writeFile(deckPath, externalBytes);
+
+    await expect(
+      core.putBackVersion({ kind: "document", id: doc.id }, restored.beforeVersionId, {
+        expectedHash: restored.contentHash,
+      }),
+    ).rejects.toThrow();
+    expect(hashBytes(readFileSync(deckPath))).toBe(hashBytes(externalBytes));
+  });
+
+  test("linked-folder handed deck routes version list and putBack through deck_kept", async () => {
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const core = startCore(dataDir, { now: tickingClock("2026-12-06T16:00:00.000Z") });
+    closers.push(() => core.close());
+
+    const deckPath = join(sources, "LinkedHanded.pptx");
+    const originalBytes = plainDeckBytes();
+    await writeFile(deckPath, originalBytes);
+    const [doc] = await addAndProcess(core, [deckPath]);
+    if (!doc) throw new Error("Deck was not added.");
+
+    // Simulate an agent hand-over record linked to a user-owned deck outside dataDir.
+    const connected = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      propose: true,
+    });
+    const db = openDatabase(join(dataDir, "incarnamind.db"));
+    try {
+      const at = "2026-12-06T16:01:00.000Z";
+      db.run(
+        `INSERT INTO agent_files (id, pairing_id, agent, title, path, kind, document_id, created_at, updated_at)
+         VALUES ('af-linked', ?, 'Claude Code', 'LinkedHanded', ?, 'pptx', ?, ?, ?)`,
+        [connected.pairing.id, deckPath, doc.id, at, at],
+      );
+      db.run(
+        `INSERT INTO agent_file_versions (id, file_id, number, content_hash, size, file, agent, created_at, updated_at)
+         VALUES ('afv-linked-1', 'af-linked', 1, ?, ?, 'Handed files/af-linked/v1/LinkedHanded.pptx', 'Claude Code', ?, ?)`,
+        [doc.contentHash, originalBytes.byteLength, at, at],
+      );
+    } finally {
+      db.close();
+    }
+
+    const editResult = await core.editDeck({
+      documentId: doc.id,
+      sittingId: null,
+      shown: doc.contentHash,
+      viewer: "test-viewer",
+      edits: [
+        {
+          kind: "text",
+          slide: 1,
+          shape: "3",
+          paragraphs: [
+            {
+              source: 0,
+              runs: [{ source: { paragraph: 0, run: 0 }, text: "Edited linked deck" }],
+            },
+          ],
+        },
+      ],
+    });
+    expect(editResult.kind).toBe("saved");
+
+    const list = await core.listVersions({ kind: "document", id: doc.id });
+    expect(list.storeKind).toBe("deck");
+    expect(list.readOnlyHistory).toBe(false);
+    expect(list.versions).toHaveLength(2);
+
+    const v1 = list.versions.find((v) => v.number === 1);
+    if (!v1) throw new Error("Missing kept version.");
+    await core.putBackVersion({ kind: "document", id: doc.id }, v1.id);
+    expect(hashBytes(readFileSync(deckPath))).toBe(hashBytes(originalBytes));
+  });
+
+  test("putting back a conversation-linked ai: output does not leak the prompt after conversation deletion", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir, { now: tickingClock("2026-12-06T17:00:00.000Z") });
+    closers.push(() => core.close());
+
+    const mind = await core.createMind({ title: "Private memo" });
+    const client = await connectToMind(core, mind.id);
+    writeMind(client, [note("Base memo.")]);
+    await client.settled();
+    await core.saveCheckpoint(mind.id, "idle");
+
+    writeMind(client, [note("AI confidential edit.")]);
+    await client.settled();
+    const snapCp = await core.saveCheckpoint(mind.id, "accept");
+
+    writeMind(client, [note("Later edit.")]);
+    await client.settled();
+    await core.saveCheckpoint(mind.id, "idle");
+
+    const connected = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      propose: true,
+    });
+    const db = openDatabase(join(dataDir, "incarnamind.db"));
+    try {
+      const snapBytes =
+        db.get<{ data: Uint8Array }>("SELECT data FROM mind_checkpoints WHERE id = ?", [snapCp.id])
+          ?.data ?? new Uint8Array();
+      db.run("DELETE FROM mind_checkpoints WHERE id = ?", [snapCp.id]);
+      const at = "2026-12-06T16:55:00.000Z";
+      db.run(
+        `INSERT INTO own_ai_conversations (id, mind_id, pairing_id, session_id, title, created_at, updated_at)
+         VALUES ('conv-del', ?, ?, 'sess-del', 'Confidential title', ?, ?)`,
+        [mind.id, connected.pairing.id, at, at],
+      );
+      db.run(
+        `INSERT INTO own_ai_turns (id, conversation_id, request, outcome, created_at, updated_at)
+         VALUES ('turn-del', 'conv-del', 'Secret prompt text', 'landed', ?, ?)`,
+        [at, at],
+      );
+      db.run(
+        `INSERT INTO ai_outputs
+           (id, kind, target_id, title, pairing_id, agent, conversation_id, turn_id, snapshot, created_at, updated_at)
+         VALUES ('out-del', 'note', ?, 'Private memo', ?, 'Claude Code', 'conv-del', 'turn-del', ?, ?, ?)`,
+        [mind.id, connected.pairing.id, snapBytes, at, at],
+      );
+    } finally {
+      db.close();
+    }
+
+    await core.putBackVersion({ kind: "mind", id: mind.id }, "ai:out-del");
+
+    // Delete the conversation and its turn.
+    const db2 = openDatabase(join(dataDir, "incarnamind.db"));
+    try {
+      const at = "2026-12-06T17:10:00.000Z";
+      db2.run("UPDATE own_ai_conversations SET deleted_at = ?, title = '' WHERE id = 'conv-del'", [
+        at,
+      ]);
+      db2.run("DELETE FROM own_ai_turns WHERE conversation_id = 'conv-del'");
+    } finally {
+      db2.close();
+    }
+
+    const listed = await core.listVersions({ kind: "mind", id: mind.id });
+    const aiRows = listed.versions.filter((v) => v.actor.kind === "ai");
+    expect(aiRows.length).toBeGreaterThan(0);
+    for (const row of aiRows) {
+      if (row.actor.kind === "ai") {
+        expect(row.actor.request).toBeNull();
+      }
+    }
+  });
+
+  test("Note putBack still returns Undo ids if post-restore history stamping fails", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir, { now: tickingClock("2026-12-06T18:00:00.000Z") });
+    closers.push(() => core.close());
+
+    const mind = await core.createMind({ title: "Undo safe" });
+    const client = await connectToMind(core, mind.id);
+    writeMind(client, [note("Version one note text.")]);
+    await client.settled();
+    const cp1 = await core.saveCheckpoint(mind.id, "idle");
+
+    writeMind(client, [note("Version two note text.")]);
+    await client.settled();
+    await core.saveCheckpoint(mind.id, "idle");
+
+    // Force post-restore actor_kind='restore' stamp to fail after checkpoints.restore has mutated the live Note.
+    const db = openDatabase(join(dataDir, "incarnamind.db"));
+    try {
+      db.exec(`
+        CREATE TRIGGER fail_restore_stamp
+        BEFORE UPDATE OF actor_kind ON mind_checkpoints
+        WHEN NEW.actor_kind = 'restore'
+        BEGIN
+          SELECT RAISE(ABORT, 'simulated post-restore stamp failure');
+        END;
+      `);
+    } finally {
+      db.close();
+    }
+
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const result = await core.putBackVersion({ kind: "mind", id: mind.id }, cp1.id);
+    errorSpy.mockRestore();
+
+    expect(result.beforeVersionId).toBeTruthy();
+    expect(result.restoredVersionId).toBe(cp1.id);
+    expect(readMind(client).textContent).toContain("Version one note text.");
+  });
 });

@@ -1141,7 +1141,7 @@ function MindEditorView({
 
   // The commands on the Mind's text (⌘K, ⌘↵ and ⌘⌫ on its changes) act on the Mind last written in.
   useEffect(() => {
-    if (readOnly) return;
+    if (readOnly || slots.suspended) return;
     const lend = () => {
       noteHandle.current = { editor, mindId, doc, place };
     };
@@ -1151,11 +1151,11 @@ function MindEditorView({
       editor.off("focus", lend);
       if (noteHandle.current?.editor === editor) noteHandle.current = null;
     };
-  }, [editor, mindId, doc, place, readOnly]);
+  }, [editor, mindId, doc, place, readOnly, slots.suspended]);
 
   // The Mind the assistant reads (it draws this Mind's composer): Add to note puts an Answer
   // here through this editor, and a second Esc in the assistant comes back here.
-  const reads = dock !== null && !readOnly;
+  const reads = dock !== null && !readOnly && !slots.suspended;
   useEffect(() => {
     if (!reads) return;
     const handle = {

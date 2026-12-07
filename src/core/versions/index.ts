@@ -14,6 +14,7 @@ import type {
 } from "../api";
 import type { Canvases } from "../canvases";
 import type { KeptDecks } from "../decks/kept";
+import { isInside } from "../documents/files";
 import { InvalidInputError, isRecord } from "../errors";
 import type { MindContent } from "../mindContent";
 import type { Database } from "../storage";
@@ -139,26 +140,38 @@ export function createVersions(deps: VersionsDeps) {
     changed: (id) => deps.changed({ kind: "mind", id }),
   });
 
+  // Linked/external PowerPoint decks follow the user-owned `deck_kept` workflow (ADR-0010).
+  const handedFileFor = (doc: Document) => {
+    if (doc.kind === "pptx" && (doc.linkedFolderId !== null || !isInside(deps.dataDir, doc.path))) {
+      return null;
+    }
+    return handed.fileForDocument(doc.id);
+  };
+
   const api: VersionsApi = {
     async listVersions(rawTarget) {
       const target = parseTarget(rawTarget);
       if (target.kind === "mind") return minds.list(target.id);
       if (target.kind === "canvas") return canvas.list(target.id);
       const doc = deps.document(target.id);
-      const handedFile = handed.fileForDocument(doc.id);
+      const handedFile = handedFileFor(doc);
       return handedFile ? handed.listForDocument(doc.id, handedFile) : docs.list(doc);
     },
 
-    async putBackVersion(rawTarget, rawVersionId) {
+    async putBackVersion(rawTarget, rawVersionId, options) {
       const target = parseTarget(rawTarget);
       const versionId = parseVersionId(rawVersionId);
+      const expectedHash =
+        isRecord(options) && typeof options.expectedHash === "string" && options.expectedHash !== ""
+          ? options.expectedHash
+          : undefined;
       if (target.kind === "mind") return minds.putBack(target.id, versionId);
       if (target.kind === "canvas") return canvas.putBack(target.id, versionId);
       const doc = deps.document(target.id);
-      const handedFile = handed.fileForDocument(doc.id);
+      const handedFile = handedFileFor(doc);
       return handedFile
         ? handed.putBack(target, handedFile, versionId)
-        : docs.putBack(doc, versionId);
+        : docs.putBack(doc, versionId, expectedHash);
     },
 
     async readVersionContent(rawTarget, rawVersionId) {
@@ -167,7 +180,7 @@ export function createVersions(deps: VersionsDeps) {
       if (target.kind === "mind") return minds.read(target.id, versionId);
       if (target.kind === "canvas") return canvas.read(target.id, versionId);
       const doc = deps.document(target.id);
-      const handedFile = handed.fileForDocument(doc.id);
+      const handedFile = handedFileFor(doc);
       return handedFile
         ? handed.readForDocument(doc.id, handedFile, versionId)
         : docs.read(doc, versionId);
@@ -181,7 +194,7 @@ export function createVersions(deps: VersionsDeps) {
         throw new InvalidInputError({ key: "error.versions.noCompare" });
       }
       const doc = deps.document(target.id);
-      const handedFile = handed.fileForDocument(doc.id);
+      const handedFile = handedFileFor(doc);
       return handedFile
         ? handed.compareForDocument(doc.id, handedFile, versionId)
         : docs.compare(doc, versionId);

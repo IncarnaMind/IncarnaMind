@@ -193,9 +193,13 @@ export function createDeckVersions(deps: DeckVersionsDeps) {
       };
     },
 
-    async putBack(doc: Document, versionId: string): Promise<PutBackVersionResult> {
+    async putBack(
+      doc: Document,
+      versionId: string,
+      expectedHash?: string,
+    ): Promise<PutBackVersionResult> {
       const kept = keptByVersionId(doc.id, versionId);
-      const shown = hashBytes(await deps.readDeck(doc.id));
+      const shown = expectedHash ?? hashBytes(await deps.readDeck(doc.id));
       const restored = await deps.restoreKeptDeck({
         documentId: doc.id,
         keptId: kept.id,
@@ -218,6 +222,7 @@ export function createDeckVersions(deps: DeckVersionsDeps) {
         restoredVersionId: `kept:${kept.id}`,
         newNumber: keptDecks.of(doc.id).length + 1,
         letGo: restored.letGo,
+        contentHash: restored.contentHash,
       };
     },
   };

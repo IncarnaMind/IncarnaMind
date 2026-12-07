@@ -174,6 +174,7 @@ export function putBackItemVersion(
     const lang = languageNow();
     const checkedLeftOut = result.checkedLeftOut ?? 0;
     let beforeId = result.beforeVersionId;
+    let currentHash = result.contentHash;
     const restoredId = result.restoredVersionId;
     useUndo.getState().push({
       said: (t) => {
@@ -186,7 +187,10 @@ export function putBackItemVersion(
       },
       name: (t) => t("versions.putBack.name"),
       undo: async () => {
-        const undone = await core.putBackVersion(target, beforeId).catch((error: unknown) => {
+        const call = currentHash
+          ? core.putBackVersion(target, beforeId, { expectedHash: currentHash })
+          : core.putBackVersion(target, beforeId);
+        const undone = await call.catch((error: unknown) => {
           if (isDeck) {
             console.error("Putting the deck back couldn't be undone.", error);
             throw refused();
@@ -194,10 +198,14 @@ export function putBackItemVersion(
           throw error;
         });
         beforeId = undone.beforeVersionId;
+        currentHash = undone.contentHash;
         afterPutBack();
       },
       redo: async () => {
-        const redone = await core.putBackVersion(target, restoredId).catch((error: unknown) => {
+        const call = currentHash
+          ? core.putBackVersion(target, restoredId, { expectedHash: currentHash })
+          : core.putBackVersion(target, restoredId);
+        const redone = await call.catch((error: unknown) => {
           if (isDeck) {
             console.error("Putting the deck back couldn't be done again.", error);
             throw refused();
@@ -205,6 +213,7 @@ export function putBackItemVersion(
           throw error;
         });
         beforeId = redone.beforeVersionId;
+        currentHash = redone.contentHash;
         afterPutBack();
       },
     });

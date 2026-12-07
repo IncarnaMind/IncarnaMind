@@ -11,7 +11,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { translate } from "../../src/shared/i18n";
 
-const fallbackSlots = createContext<{ menu: HTMLElement | null; badge: HTMLElement | null }>({
+const fallbackSlots = createContext<{
+  menu: HTMLElement | null;
+  badge: HTMLElement | null;
+  suspended?: boolean;
+}>({
   menu: null,
   badge: null,
 });
@@ -20,7 +24,12 @@ const mocks = vi.hoisted(() => ({
   viewerHandles: [] as Array<{ kind: string; handle: unknown }>,
   listDeckProposals: vi.fn(),
   lastSlots: null as { menu: HTMLElement | null; badge: HTMLElement | null } | null,
-  slotsContext: null as Context<{ menu: HTMLElement | null; badge: HTMLElement | null }> | null,
+  lastSuspended: undefined as boolean | undefined,
+  slotsContext: null as Context<{
+    menu: HTMLElement | null;
+    badge: HTMLElement | null;
+    suspended?: boolean;
+  }> | null,
 }));
 
 vi.mock("../../src/renderer/src/core", () => {
@@ -64,6 +73,7 @@ vi.mock("../../src/renderer/src/components/MindEditor", () => ({
   MindEditor: () => {
     const slots = useContext(mocks.slotsContext ?? fallbackSlots);
     mocks.lastSlots = { menu: slots.menu, badge: slots.badge };
+    mocks.lastSuspended = slots.suspended;
     return createElement("div", { "data-testid": "mock-mind-editor" });
   },
 }));
@@ -150,6 +160,7 @@ const noteControlsPath = "../../src/renderer/src/components/tabs/noteControls.ts
 const tabItemsPath = "../../src/renderer/src/components/tabs/tabItems.tsx";
 const storePath = "../../src/renderer/src/store.ts";
 const registryPath = "../../src/renderer/src/commands/registry.ts";
+const palettePath = "../../src/renderer/src/palette.ts";
 
 describe("Read-only version view guards (SlidesView proposals & MindTab Check)", () => {
   let root: Root;
@@ -343,9 +354,29 @@ describe("Read-only version view guards (SlidesView proposals & MindTab Check)",
     });
     expect(mocks.lastSlots?.menu).toBeNull();
     expect(mocks.lastSlots?.badge).toBeNull();
+    expect(mocks.lastSuspended).toBe(true);
     expect(commands.get("mind.check")?.when?.(ctx)).toBe(false);
     expect(commands.get("mind.checkEverySentence")?.when?.(ctx)).toBe(false);
     expect(commands.get("mind.checks")?.when?.(ctx)).toBe(false);
     expect(commands.get("mind.checkContradictions")?.when?.(ctx)).toBe(false);
+
+    // Real palette contextAt() converts the front tab into focus: { kind: "mind", id }, and must STILL block Check.
+    const { contextAt } = (await import(palettePath)) as {
+      contextAt(active: Element | null): Record<string, unknown>;
+    };
+    const paletteCtx = contextAt(null);
+    expect(paletteCtx.focus).toEqual({ kind: "mind", id: "mind-1" });
+    expect(commands.get("mind.check")?.when?.(paletteCtx)).toBe(false);
+    expect(commands.get("mind.checkEverySentence")?.when?.(paletteCtx)).toBe(false);
+    expect(commands.get("mind.checks")?.when?.(paletteCtx)).toBe(false);
+    expect(commands.get("mind.checkContradictions")?.when?.(paletteCtx)).toBe(false);
+
+    // Explicit sidebar mind target (not from the historical tab) remains checkable.
+    const sidebarCtx = {
+      selection: [{ kind: "mind", id: "mind-1" }],
+      focus: { kind: "mind", id: "mind-1" },
+      surface: "sidebar",
+    };
+    expect(commands.get("mind.check")?.when?.(sidebarCtx)).toBe(true);
   });
 });

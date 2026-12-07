@@ -235,3 +235,37 @@ export function materializeAiSnapshot(
     ],
   );
 }
+
+export function stampRestoredCheckpoints(
+  db: Database,
+  saveRestore: () => { id: string },
+  stamp: (
+    id: string,
+    provenance: { actorKind: "user" | "restore"; restoredFrom?: string | null },
+  ) => void,
+  beforeId: string,
+  checkpointId: string,
+  fromRef: string | null,
+): void {
+  const beforeRow = db.get<{ reason: string; actor_kind: string | null }>(
+    "SELECT reason, actor_kind FROM mind_checkpoints WHERE id = ?",
+    [beforeId],
+  );
+  if (beforeRow && beforeRow.reason === "restore" && beforeRow.actor_kind === null) {
+    stamp(beforeId, { actorKind: "user" });
+  }
+  const after = saveRestore();
+  if (after.id !== beforeId && after.id !== checkpointId) {
+    stamp(after.id, { actorKind: "restore", restoredFrom: fromRef });
+  }
+}
+
+export function handedMindVersion<T extends { number: number; mindId: string | null }>(
+  versions: readonly T[],
+  versionId: string,
+): T & { mindId: string } {
+  const match = /^v(\d+)$/.exec(versionId);
+  const ver = match ? versions.find((v) => v.number === Number(match[1])) : undefined;
+  if (!ver?.mindId) throw new NotFoundError({ key: "error.history.gone" });
+  return ver as T & { mindId: string };
+}

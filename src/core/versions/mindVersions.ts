@@ -9,7 +9,7 @@ import {
   type RestoredCheckpoint,
 } from "../api";
 import { compareVersions } from "../checkpoints/compare";
-import { InvalidInputError, NotFoundError } from "../errors";
+import { InvalidInputError } from "../errors";
 import type { MindContent } from "../mindContent";
 import { docOf } from "../proposals/merge";
 import type { Database } from "../storage";
@@ -17,6 +17,7 @@ import { assignFoldedNumbers } from "./folding";
 import {
   actorFromCheckpoint,
   actorFromNoteOutput,
+  handedMindVersion,
   type LegacyNoteOutputRow,
   materializeAiSnapshot,
   queryCheckpointMeta,
@@ -24,6 +25,7 @@ import {
   readCheckpointBytes,
   readOutputMeta,
   readOutputSnapshotBytes,
+  stampRestoredCheckpoints,
   writtenFingerprint,
 } from "./mindQueries";
 import { stampCheckpoint } from "./provenance";
@@ -180,11 +182,7 @@ export function createMindVersions(deps: MindVersionsDeps) {
       deps.requireMind(mindId);
       const handed = handedFiles.ofMind(mindId);
       if (handed) {
-        const match = /^v(\d+)$/.exec(versionId);
-        const ver = match
-          ? handedFiles.versions(handed.file.id).find((v) => v.number === Number(match[1]))
-          : undefined;
-        if (!ver?.mindId) throw new NotFoundError({ key: "error.history.gone" });
+        const ver = handedMindVersion(handedFiles.versions(handed.file.id), versionId);
         return { kind: "mind", mindId: ver.mindId, snapshot: content.storedState(ver.mindId) };
       }
       if (versionId === "current") {
@@ -204,11 +202,7 @@ export function createMindVersions(deps: MindVersionsDeps) {
       deps.requireMind(mindId);
       const handed = handedFiles.ofMind(mindId);
       if (handed) {
-        const match = /^v(\d+)$/.exec(versionId);
-        const ver = match
-          ? handedFiles.versions(handed.file.id).find((v) => v.number === Number(match[1]))
-          : undefined;
-        if (!ver?.mindId) throw new NotFoundError({ key: "error.history.gone" });
+        const ver = handedMindVersion(handedFiles.versions(handed.file.id), versionId);
         const earlier = docOf(content.storedState(ver.mindId));
         try {
           return content.peek(mindId, (blocks) =>
@@ -238,10 +232,7 @@ export function createMindVersions(deps: MindVersionsDeps) {
       const targetEntry = listed.versions.find((v) => v.id === versionId);
       let checkpointId = versionId;
       if (handed && /^v(\d+)$/.test(versionId)) {
-        const ver = handedFiles
-          .versions(handed.file.id)
-          .find((v) => v.number === Number(versionId.slice(1)));
-        if (!ver?.mindId) throw new NotFoundError({ key: "error.history.gone" });
+        const ver = handedMindVersion(handedFiles.versions(handed.file.id), versionId);
         checkpointId = deps.newId();
         materializeAiSnapshot(db, {
           id: checkpointId,
@@ -267,31 +258,34 @@ export function createMindVersions(deps: MindVersionsDeps) {
           pairingId: actor?.pairingId ?? null,
           conversationId: actor?.conversationId ?? null,
           turnId,
-          request: actor?.request ?? null,
+          request: turnId || actor?.conversationId ? null : (actor?.request ?? null),
         });
       }
       const { before, checkedLeftOut } = checkpoints.restore(mindId, checkpointId);
-      const beforeRow = db.get<{ reason: string; actor_kind: string | null }>(
-        "SELECT reason, actor_kind FROM mind_checkpoints WHERE id = ?",
-        [before.id],
-      );
-      if (beforeRow && beforeRow.reason === "restore" && beforeRow.actor_kind === null) {
-        stampCheckpoint(db, before.id, { actorKind: "user" }, deps.now());
-      }
-      const after = checkpoints.save(mindId, "restore");
-      const fromRef =
-        targetEntry?.number !== null && targetEntry?.number !== undefined
-          ? String(targetEntry.number)
-          : (targetEntry?.name ?? null);
-      if (after.id !== before.id && after.id !== checkpointId) {
-        stampCheckpoint(db, after.id, { actorKind: "restore", restoredFrom: fromRef }, deps.now());
+      let newNumber: number | null = null;
+      try {
+        const fromRef =
+          targetEntry?.number !== null && targetEntry?.number !== undefined
+            ? String(targetEntry.number)
+            : (targetEntry?.name ?? null);
+        stampRestoredCheckpoints(
+          db,
+          () => checkpoints.save(mindId, "restore"),
+          (id, provenance) => stampCheckpoint(db, id, provenance, deps.now()),
+          before.id,
+          checkpointId,
+          fromRef,
+        );
+        newNumber = listMind(mindId).versions[0]?.number ?? null;
+      } catch (error) {
+        console.error("Failed to record Note restore history:", error);
       }
       deps.changed(mindId);
       return {
         target: { kind: "mind", id: mindId },
         beforeVersionId: before.id,
         restoredVersionId: checkpointId,
-        newNumber: listMind(mindId).versions[0]?.number ?? null,
+        newNumber,
         checkedLeftOut,
       };
     },

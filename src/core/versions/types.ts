@@ -100,6 +100,8 @@ export interface PutBackVersionResult {
   checkedLeftOut?: number;
   /** For User decks: timestamps of oldest kept states let go past MAX_KEPT. */
   letGo?: string[];
+  /** For User decks: SHA-256 of the bytes written by put-back, for guarded Undo/Redo. */
+  contentHash?: string;
 }
 
 /** Read-only payload for viewing an older version in the same tab. */
@@ -125,7 +127,11 @@ export interface RenamedItemVersion {
 /** Unified version API exposed on `CoreApi`. */
 export interface VersionsApi {
   listVersions(target: VersionTarget): Promise<ItemVersionList>;
-  putBackVersion(target: VersionTarget, versionId: string): Promise<PutBackVersionResult>;
+  putBackVersion(
+    target: VersionTarget,
+    versionId: string,
+    options?: { expectedHash?: string },
+  ): Promise<PutBackVersionResult>;
   readVersionContent(target: VersionTarget, versionId: string): Promise<VersionContent>;
   compareVersionWithCurrent(target: VersionTarget, versionId: string): Promise<MindComparison>;
   renameVersion(

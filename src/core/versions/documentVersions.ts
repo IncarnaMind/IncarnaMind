@@ -179,11 +179,15 @@ export function createDocumentVersions(deps: DocumentVersionsDeps) {
       return comparePlainTextVersions(older.pages, current.pages);
     },
 
-    async putBack(doc: Document, versionId: string): Promise<PutBackVersionResult> {
+    async putBack(
+      doc: Document,
+      versionId: string,
+      expectedHash?: string,
+    ): Promise<PutBackVersionResult> {
       if (doc.kind !== "pptx") {
         throw new InvalidInputError({ key: "error.versions.cannotPutBack" });
       }
-      return decks.putBack(doc, versionId);
+      return decks.putBack(doc, versionId, expectedHash);
     },
   };
 }

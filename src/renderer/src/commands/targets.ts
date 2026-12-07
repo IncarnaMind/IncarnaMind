@@ -80,18 +80,47 @@ export function mindShown(ctx: CommandContext): string | null {
   return mindInFront();
 }
 
+/** Tab id when ⌘K's focus came from a tab or the front tab (undefined for explicit sidebar rows). */
+export function paletteFocusOf(
+  rawFocus: ObjectRef | null,
+  objectShown: (
+    item: ReturnType<typeof currentTabOf> extends infer T
+      ? T extends { item: infer I }
+        ? I | undefined
+        : never
+      : never,
+  ) => ObjectRef | null,
+): { focus: ObjectRef | null; tabId?: string } {
+  const layout = useAppStore.getState().layout;
+  const tabId =
+    rawFocus?.kind === "tab"
+      ? rawFocus.id
+      : rawFocus === null
+        ? currentTabOf(layout)?.id
+        : undefined;
+  const shown =
+    rawFocus?.kind === "tab"
+      ? (objectShown(findTab(layout, rawFocus.id)?.item) ?? rawFocus)
+      : rawFocus;
+  const focus = shown ?? objectShown(currentTabOf(layout)?.item);
+  return tabId ? { focus, tabId } : { focus };
+}
+
 /** Like `mindShown`, but null while the targeted tab is showing a read-only older version. */
 export function mindLiveShown(ctx: CommandContext): string | null {
   const target = ctx.selection[0] ?? ctx.focus;
-  if (target?.kind === "mind") return target.id;
-  const tab =
+  const tabId =
     target?.kind === "tab"
-      ? findTab(useAppStore.getState().layout, target.id)
-      : currentTabOf(useAppStore.getState().layout);
-  if (tab?.item.kind !== "mind") return null;
-  const viewing = useVersionView.getState().byTab[tab.id];
-  if (viewing && viewing.target.kind === "mind" && viewing.target.id === tab.item.mindId) {
-    return null;
+      ? target.id
+      : (ctx.tabId ?? (!target ? currentTabOf(useAppStore.getState().layout)?.id : undefined));
+  if (tabId) {
+    const tab = findTab(useAppStore.getState().layout, tabId);
+    if (tab?.item.kind !== "mind") return null;
+    const viewing = useVersionView.getState().byTab[tab.id];
+    if (viewing && viewing.target.kind === "mind" && viewing.target.id === tab.item.mindId) {
+      return null;
+    }
+    return tab.item.mindId;
   }
-  return tab.item.mindId;
+  return target?.kind === "mind" ? target.id : null;
 }
