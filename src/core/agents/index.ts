@@ -90,6 +90,7 @@ import {
 } from "./askedChecks";
 import { createAgentCitations } from "./citations";
 import { clientDefinition, isNoteConversationClient, NOTE_CONVERSATION_CLIENTS } from "./clients";
+import { pickUniquePairingName, renameCustomPairing } from "./customAcpCore";
 import { createHandOverTurns } from "./handedFiles";
 import { trimIncompleteCitationTail } from "./inlineCitations";
 import type { AgentChallengeSession, OpenedAgentConnection, ServedConnection } from "./mcp";
@@ -509,6 +510,9 @@ export function createAgents(options: AgentsOptions) {
       disconnectedRows.length > 0
         ? Object.fromEntries(disconnectedRows.map((row) => [row.id, row.name]))
         : undefined;
+    const savedCustom = options.readValue?.("customAcpCommand");
+    const customAcpCommand =
+      typeof savedCustom === "string" && savedCustom.trim() !== "" ? savedCustom : null;
     return {
       enabled: enabled(),
       paused: options.localOnly() ? "local-mode" : null,
@@ -521,6 +525,7 @@ export function createAgents(options: AgentsOptions) {
       checksOnly: checksOnly.filter((id) => !hostedEnabled.includes(id)),
       tickedOnly: pairings.filter((each) => tickedOnly.has(each.id)).map((each) => each.id),
       ...(disconnectedNames && { disconnectedNames }),
+      customAcpCommand,
     };
   };
 
@@ -1606,6 +1611,7 @@ export function createAgents(options: AgentsOptions) {
     async setOwnAiProgram(
       clientInput: unknown,
       onInput: unknown,
+      customName?: string,
     ): Promise<{ settings: AgentSettings; newlyConnected: boolean }> {
       if (typeof clientInput !== "string" || !isNoteConversationClient(clientInput)) {
         throw new InvalidInputError({ key: "error.agent.unknownProgram" });
@@ -1629,24 +1635,31 @@ export function createAgents(options: AgentsOptions) {
             let newlyConnected = false;
             let createdId: string | null = null;
             const previousConsents: ReturnType<typeof options.consent.choose>[] = [];
+            const desiredName = customName?.trim() || def.name || "ACP program";
             if (existing.length === 0) {
-              const taken = new Set(livePairings().map((each) => each.name.toLocaleLowerCase()));
-              let name = def.name;
-              for (let n = 2; taken.has(name.toLocaleLowerCase()); n += 1)
-                name = `${def.name} ${n}`;
+              const name = pickUniquePairingName(
+                desiredName,
+                livePairings().map((each) => each.name),
+                MAX_NAME_CHARS,
+              );
               const created = await connectPairing(
-                {
-                  name,
-                  client: clientInput,
-                  folderIds: [ALL_SHARED_ID],
-                  propose: true,
-                },
+                { name, client: clientInput, folderIds: [ALL_SHARED_ID], propose: true },
                 { tickedOnly: true, hostedOnly: true },
               );
               createdId = created.pairing.id;
               newlyConnected = true;
             } else {
               for (const pairing of existing) {
+                if (customName) {
+                  renameCustomPairing(
+                    db,
+                    options.now,
+                    pairing,
+                    desiredName,
+                    livePairings(),
+                    MAX_NAME_CHARS,
+                  );
+                }
                 previousConsents.push(
                   options.consent.choose(["hosted-agents"], agentServiceOf(pairing)),
                 );

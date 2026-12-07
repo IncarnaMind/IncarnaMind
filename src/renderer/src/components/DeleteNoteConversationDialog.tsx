@@ -36,7 +36,8 @@ export function DeleteNoteConversationDialog({
   const localOnly =
     current?.client === "qwen-code" ||
     current?.client === "kimi-code" ||
-    current?.client === "antigravity";
+    current?.client === "antigravity" ||
+    current?.client === "custom-acp";
 
   const confirm = () => {
     const doomed = conversation;

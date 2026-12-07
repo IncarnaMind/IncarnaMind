@@ -75,6 +75,7 @@ import {
   ANTIGRAVITY_SESSIONS,
   CODEX_THREADS,
   CONVERSATION_KEY,
+  CUSTOM_ACP_SESSIONS,
   createMover,
   isOwnFolder,
   KIMI_SESSIONS,
@@ -106,7 +107,11 @@ import {
 } from "./opencodeAcp";
 import { extractOwnAiLimit, mergeOwnAiLimit } from "./ownAiLimit";
 import { modelsIn } from "./ownAiModels";
-import { executeSimpleAcpCheck, executeSimpleAcpOwn } from "./ownAiSimpleAcp";
+import {
+  createCustomAcpController,
+  executeSimpleAcpCheck,
+  executeSimpleAcpOwn,
+} from "./ownAiSimpleAcp";
 import { waitOf, workingTime } from "./ownAiWorkingTime";
 import {
   codexHomeOf,
@@ -319,10 +324,11 @@ export function createOwnAiWhenPlaced(
 ): OwnAiRunner {
   let placed: OwnAiRunner | null = null;
   let unplaced: OwnAiRunner | null = null;
+  let customCommand: string | null = options.customAcpCommand ?? null;
   const withFolder = (): OwnAiRunner | null => {
     if (placed) return placed;
     try {
-      placed = createOwnAi({ ...options, ...places() });
+      placed = createOwnAi({ ...options, customAcpCommand: customCommand, ...places() });
     } catch (error) {
       console.warn("The folder of the Notes' conversations couldn't be found:", {
         code: errorCode(error),
@@ -334,7 +340,7 @@ export function createOwnAiWhenPlaced(
   const any = (): OwnAiRunner => {
     const runner = withFolder();
     if (runner) return runner;
-    unplaced ??= createOwnAi(options);
+    unplaced ??= createOwnAi({ ...options, customAcpCommand: customCommand });
     return unplaced;
   };
   // At once, where it can: what a crash left running is ended at start, as before.
@@ -361,6 +367,13 @@ export function createOwnAiWhenPlaced(
           unplaced?.hasWarm?.(client, conversationKey, leaseKey),
       ),
     sealedCheckBlocked: (client) => any().sealedCheckBlocked?.(client) ?? Promise.resolve(null),
+    setCustomAcpCommand: (nextCommand) => {
+      customCommand = nextCommand;
+      placed?.setCustomAcpCommand?.(nextCommand);
+      unplaced?.setCustomAcpCommand?.(nextCommand);
+    },
+    probeCustomAcp: (nextCommand, signal) =>
+      any().probeCustomAcp?.(nextCommand, signal) ?? Promise.resolve({ kind: "failed" }),
     async run(request) {
       if (!request.conversation) return any().run(request);
       const runner = withFolder();
@@ -386,6 +399,7 @@ export function createOwnAi({
   qwenCommand = "qwen",
   kimiCommand = "kimi",
   antigravityCommand = "agy",
+  customAcpCommand = null,
   conversations,
   formerConversations,
   runMs = RUN_MS,
@@ -410,6 +424,7 @@ export function createOwnAi({
   qwenCommand?: string | null;
   kimiCommand?: string | null;
   antigravityCommand?: string | null;
+  customAcpCommand?: string | null;
   conversations?: string;
   formerConversations?: string;
   /** How long each request may take before it is stopped. */
@@ -508,6 +523,7 @@ export function createOwnAi({
     QWEN_SESSIONS,
     KIMI_SESSIONS,
     ANTIGRAVITY_SESSIONS,
+    CUSTOM_ACP_SESSIONS,
   ] as const;
   /** IncarnaMind's records the data folder kept, moved out first: each request needs its own. */
   const recordsMoved = (async () => {
@@ -1228,31 +1244,20 @@ export function createOwnAi({
   async function runOnQwen(
     request: Parameters<OwnAiRunner["run"]>[0],
   ): ReturnType<OwnAiRunner["run"]> {
-    const path = await qwen();
-    if (path === null) {
-      return { kind: "failed", reason: request.conversation ? "missing" : "unsupported" };
-    }
     if (request.conversation && request.own) {
-      let version = preflight.versionOf("qwen-code") ?? "";
-      if (version === "") {
-        const checked = await qwenVersion(path, request.signal);
-        if (checked.kind !== "ok") return { kind: "failed", reason: "unsupported" };
-        version = checked.version;
-        preflight.rememberVersion("qwen-code", version);
-      }
-      return runSimpleAcpOwn(
+      return runNoteOnlyAcp(
+        "qwen-code",
         "Qwen Code",
         QWEN_SESSIONS,
-        "sessions in Qwen Code",
+        qwen,
+        qwenVersion,
         runQwenConversation,
         request,
-        path,
-        version,
-        request.conversation,
-        request.own,
       );
     }
     if (request.conversation) return { kind: "failed", reason: "unsupported" };
+    const path = await qwen();
+    if (path === null) return { kind: "failed", reason: "unsupported" };
     return runSimpleAcpCheck("Qwen Code", runQwenSealedCheck, request, path);
   }
 
@@ -1305,6 +1310,12 @@ export function createOwnAi({
   );
   // What a conversation's run started, noted while it ran, still running after a crash (#3653).
   const noted = keptIn ? join(keptIn, RUNNING) : undefined;
+  const customAcp = createCustomAcpController(customAcpCommand, {
+    extraSearchFolders,
+    noted,
+    acpScratchRoot,
+    onInvalidate: () => invalidateClient("custom-acp"),
+  });
   void recordsMoved.then(async () => {
     // One noted before its conversations moved stays where they were if it couldn't move.
     const from = await former;
@@ -1336,6 +1347,7 @@ export function createOwnAi({
     "qwen-code": ["QWEN_HOME", "QWEN_CONFIG_DIR"],
     "kimi-code": ["KIMI_CODE_HOME"],
     antigravity: [],
+    "custom-acp": [],
   };
   /** Custom-provider env key names Codex readiness depended on; tracked by presence only (never values). */
   const codexWatchedEnvKeys = new Set<string>();
@@ -1414,6 +1426,8 @@ export function createOwnAi({
           ? null
           : ((await findAntigravity(antigravityCommand)) ??
               (await fallbackResolve(antigravityCommand)));
+      case "custom-acp":
+        return customAcp.findPath();
     }
   };
   const opencodeModeCache = new Map<string, OpenCodePermissionState>();
@@ -1490,18 +1504,16 @@ export function createOwnAi({
     void closeWarmPools(client, undefined, { idleOnly: true });
   };
   type ClientSnapshot =
-    | { kind: "found"; path: string; fingerprint: string; fresh: boolean }
+    | { kind: "found"; path: string; fingerprint: string; fresh: boolean; customGen: number }
     | { kind: "missing"; wasKnown: boolean };
   const syncClientSnapshot = async (client: OwnAiClient): Promise<ClientSnapshot> => {
+    const startCustomGen = customAcp.gen();
+    const stale = () => client === "custom-acp" && customAcp.gen() !== startCustomGen;
     const wasKnown = preflight.fingerprintOf(client) !== null || everFoundOnDisk.has(client);
     const [envKey, path] = await Promise.all([launchEnvKey(client), findRawPath(client)]);
-    if (path === null) {
-      if (wasKnown || preflight.versionOf(client) !== null) invalidateClient(client);
-      else preflight.syncFingerprint(client, null);
-      return { kind: "missing", wasKnown };
-    }
-    const statId = await binaryStatId(path);
-    if (statId === null) {
+    const statId = stale() || path === null ? null : await binaryStatId(path);
+    if (stale()) return { kind: "missing", wasKnown: false };
+    if (path === null || statId === null) {
       if (wasKnown || preflight.versionOf(client) !== null) invalidateClient(client);
       else preflight.syncFingerprint(client, null);
       return { kind: "missing", wasKnown };
@@ -1511,11 +1523,12 @@ export function createOwnAi({
     const prev = preflight.fingerprintOf(client);
     if (prev !== null && prev !== fingerprint) invalidateClient(client);
     const fresh = preflight.syncFingerprint(client, fingerprint);
-    return { kind: "found", path, fingerprint, fresh };
+    return { kind: "found", path, fingerprint, fresh, customGen: startCustomGen };
   };
   const resolveClientPath = async (client: OwnAiClient): Promise<string | null> => {
     const snap = await syncClientSnapshot(client);
-    if (snap.kind === "missing") return null;
+    if (snap.kind === "missing" || (client === "custom-acp" && customAcp.gen() !== snap.customGen))
+      return null;
     preflight.rememberFingerprint(client, snap.fingerprint);
     return preflight.resolvePath(client, async () => snap.path);
   };
@@ -1543,6 +1556,10 @@ export function createOwnAi({
         : ["default"],
 
     invalidatePreflight: invalidateClient,
+
+    setCustomAcpCommand: customAcp.setCommand,
+
+    probeCustomAcp: customAcp.probe,
 
     closeWarm: closeWarmPools,
 
@@ -1616,6 +1633,7 @@ export function createOwnAi({
       await purgeLocalRecords(QWEN_SESSIONS, "Qwen Code");
       await purgeLocalRecords(KIMI_SESSIONS, "Kimi Code");
       await purgeLocalRecords(ANTIGRAVITY_SESSIONS, "Antigravity");
+      await purgeLocalRecords(CUSTOM_ACP_SESSIONS, "Custom ACP");
       const opencodeSessions = await opencodeSessionsOf(key).catch((error: unknown) => {
         console.warn("Could not read a conversation's OpenCode sessions to delete them:", error);
         return null;
@@ -1774,21 +1792,19 @@ export function createOwnAi({
           }
           return checked;
         }
-        if (client === "qwen-code") {
-          const path = resolvedPath ?? (await qwen());
-          if (path === null) return { status: { kind: "missing" } };
-          return qwenStatus(path, undefined, noted, acpScratchRoot);
-        }
-        if (client === "kimi-code") {
-          const path = resolvedPath ?? (await kimi());
-          if (path === null) return { status: { kind: "missing" } };
-          return kimiStatus(path, undefined, noted, acpScratchRoot);
-        }
-        if (client === "antigravity") {
-          const path = resolvedPath ?? (await antigravity());
-          if (path === null) return { status: { kind: "missing" } };
-          return antigravityStatus(path, undefined, noted, acpScratchRoot);
-        }
+        const simpleStatus = async (
+          find: () => Promise<string | null>,
+          check: typeof qwenStatus,
+        ) => {
+          const path = resolvedPath ?? (await find());
+          return path === null
+            ? { status: { kind: "missing" } as const }
+            : check(path, undefined, noted, acpScratchRoot);
+        };
+        if (client === "qwen-code") return simpleStatus(qwen, qwenStatus);
+        if (client === "kimi-code") return simpleStatus(kimi, kimiStatus);
+        if (client === "antigravity") return simpleStatus(antigravity, antigravityStatus);
+        if (client === "custom-acp") return customAcp.status();
         if (client !== "claude-code") {
           const unhandled: never = client;
           return { status: unhandled };
@@ -1835,28 +1851,21 @@ export function createOwnAi({
       if (request.client === "codex") return runOnCodex(request);
       if (request.client === "opencode") return runOnOpenCode(request);
       if (request.client === "qwen-code") return runOnQwen(request);
-      if (request.client === "kimi-code") {
-        return runNoteOnlyAcp(
-          "kimi-code",
-          "Kimi Code",
-          KIMI_SESSIONS,
-          kimi,
-          kimiVersion,
-          runKimiConversation,
-          request,
-        );
+      if (request.client === "kimi-code" || request.client === "antigravity") {
+        const [agent, records, find, ver, runFn] =
+          request.client === "kimi-code"
+            ? (["Kimi Code", KIMI_SESSIONS, kimi, kimiVersion, runKimiConversation] as const)
+            : ([
+                "Antigravity",
+                ANTIGRAVITY_SESSIONS,
+                antigravity,
+                antigravityVersion,
+                runAntigravityConversation,
+              ] as const);
+        return runNoteOnlyAcp(request.client, agent, records, find, ver, runFn, request);
       }
-      if (request.client === "antigravity") {
-        return runNoteOnlyAcp(
-          "antigravity",
-          "Antigravity",
-          ANTIGRAVITY_SESSIONS,
-          antigravity,
-          antigravityVersion,
-          runAntigravityConversation,
-          request,
-        );
-      }
+      if (request.client === "custom-acp")
+        return customAcp.run(simpleAcpRuntime(), preflight.versionOf("custom-acp") ?? "", request);
       if (request.client !== "claude-code") {
         const unhandled: never = request.client;
         return unhandled;

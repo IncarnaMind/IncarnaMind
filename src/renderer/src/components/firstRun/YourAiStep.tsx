@@ -141,7 +141,7 @@ export function YourAiStep({ place }: { place: StepPlace }) {
       <AnotherApp
         place={place}
         clients={all.filter(
-          (client) => client.id === "other" || !found.some((each) => each.id === client.id),
+          (c) => c.id !== "custom-acp" && (c.id === "other" || !found.some((e) => e.id === c.id)),
         )}
         chosen={view.kind === "app" ? view.client : null}
         onChoose={(client) => setView({ kind: "app", client })}

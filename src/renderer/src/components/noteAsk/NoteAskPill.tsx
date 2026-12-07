@@ -449,7 +449,7 @@ export function FailureLine({
       action={action}
       also={also}
     >
-      {failureProblemText(t, language, ask)}
+      {failureProblemText(t, language, { ...ask, ...(client && { client }) })}
     </ProblemLine>
   );
 }

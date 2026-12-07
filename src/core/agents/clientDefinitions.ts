@@ -558,10 +558,14 @@ const CLIENT_DEFINITIONS = [
       [".minimax-code", "mcode.cmd"],
     ],
   },
+  { id: "custom-acp", name: "", setup: "manual", noteConversation: true },
   { id: "other", name: "", setup: "manual" },
 ] as const satisfies readonly ClientDefinition[];
 
 export const AGENT_CLIENT_DEFINITIONS: readonly ClientDefinition[] = CLIENT_DEFINITIONS;
+/** Clients offered in Settings › AI and first-run lists (excludes `"custom-acp"`, which has its own row). */
+export const LISTED_AGENT_CLIENT_DEFINITIONS: readonly ClientDefinition[] =
+  CLIENT_DEFINITIONS.filter((client) => client.id !== "custom-acp");
 
 /** Command-line AIs IncarnaMind runs directly for a Note's conversation, from their definitions. */
 export type NoteConversationClientId = Extract<

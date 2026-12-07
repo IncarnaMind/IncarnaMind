@@ -2057,6 +2057,13 @@ export interface OwnAiRunner {
    * `client` (leaving it to Note conversations only), without starting the program (#4049).
    */
   sealedCheckBlocked?(client: OwnAiClient): Promise<"managed-settings" | null>;
+  /** Updates the active command for the User's custom ACP v1 program ("Another program…"; #4049). */
+  setCustomAcpCommand?(command: string | null): void;
+  /** Probes `command` via ACP `initialize` to verify ACP v1 & per-session server support. */
+  probeCustomAcp?(
+    command: string,
+    signal?: AbortSignal,
+  ): Promise<import("./api").CustomAcpProbeResult>;
   /**
    * The real path a kept conversation's working folder has, by its key; null, or absent, where
    * the runner keeps none.

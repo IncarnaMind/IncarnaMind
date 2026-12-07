@@ -288,9 +288,11 @@ for (const language of LANGUAGES) {
     );
     await expect(input).toBeVisible();
 
-    // The first open keeps the shell quiet until the User does something of their own.
+    // The Library row stays reachable with count 0 from the first start (4eedafb378).
     const library = window.getByTestId("sidebar").getByTestId("open-library");
-    await expect(library).toHaveCount(0);
+    const libraryCount = window.getByTestId("sidebar").getByTestId("library-row-count");
+    await expect(library).toBeVisible();
+    await expect(libraryCount).toHaveText("0");
 
     // A line typed there and Enter: the User's AI reads the example and writes in it, here.
     await nextRun("summary");
@@ -306,7 +308,8 @@ for (const language of LANGUAGES) {
     expect(await urlsOpened(running())).toEqual([]);
     // That first ask in the example keeps the Check button visible without rearranging the sidebar (#3819).
     await expect(noteCheck(window)).toBeVisible();
-    await expect(library).toHaveCount(0);
+    await expect(library).toBeVisible();
+    await expect(libraryCount).toHaveText("0");
   });
 
   // protects=two apps found start with one ticked, and an app that still needs the User keeps the step with its row saying what is left and its one button, Continue held until it is done or the User goes on; fails_when=both start ticked, the main button falls below the window, the step moves on with an app unfinished, or a raw command shows on the row
@@ -381,6 +384,7 @@ for (const language of LANGUAGES) {
       .getByTestId("setup-another-app")
       .evaluateAll((rows) => rows.map((each) => each.getAttribute("data-value")));
     expect(offered).toContain("other");
+    expect(offered).not.toContain("custom-acp");
     for (const id of EIGHT) expect(offered).not.toContain(id);
     await window.keyboard.press("Escape");
     await expect(ai.getByTestId("setup-apps")).toBeVisible();

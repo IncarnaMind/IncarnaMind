@@ -147,6 +147,7 @@ const CONSENT_FACTS = [
   "agents.programs.consent.qwen",
   "agents.programs.consent.kimi",
   "agents.programs.consent.antigravity",
+  "agents.programs.consent.customAcp",
 ];
 
 describe("The Settings pages", () => {

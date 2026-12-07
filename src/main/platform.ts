@@ -1307,6 +1307,7 @@ export async function createElectronAdapters(
                 qwenCommand: testOwnAiCommands.qwenCommand ?? null,
                 kimiCommand: testOwnAiCommands.kimiCommand ?? null,
                 antigravityCommand: testOwnAiCommands.antigravityCommand ?? null,
+                extraSearchFolders: cliFolders,
                 ...(testOwnAiStallMs > 0 && {
                   stallMs: testOwnAiStallMs,
                   codexStallMs: testOwnAiStallMs,

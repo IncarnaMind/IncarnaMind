@@ -14,6 +14,7 @@ export const messages = {
   "noteAsk.connectToAsk": "Connect your AI to ask",
   "noteAsk.conversation": "This note’s conversation with your AI",
   "noteAsk.conversationEmpty": "Nothing asked yet.",
+  "noteAsk.customAcpModeUnknown": "IncarnaMind can’t tell whether {agent} asks before it acts.",
   "noteAsk.did.ask": "Searched your Documents",
   "noteAsk.did.check_mind": "Checked the note",
   "noteAsk.did.check_this_note": "Read the check status",
@@ -171,6 +172,8 @@ export const messages = {
   "noteAsk.problem.refused": "{agent} stopped because the same report couldn’t be accepted.",
   "noteAsk.problem.service": "{agent} stopped before it finished.",
   "noteAsk.problem.signed-out": "{agent} isn’t signed in on this computer.",
+  "noteAsk.problem.signed-out.custom":
+    "{agent} isn’t signed in on this computer. Sign in to {agent} in a terminal.",
   "noteAsk.problem.stalled": "{agent} didn’t answer for three minutes, so it stopped.",
   "noteAsk.problem.standing-server":
     "{agent} has a standing IncarnaMind entry in its settings. Remove it there, then try again.",

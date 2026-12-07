@@ -37,6 +37,8 @@ export const messages = {
     "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. Antigravity keeps each conversation’s session files on this computer in its own folder (~/.gemini) until you remove them there; deleting the conversation from History removes IncarnaMind’s copy and session link",
   "consent.data.note-requests.codex":
     "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed; and what you ask call help. Codex keeps each conversation on this computer until you delete it from History, delete its only note for good, disconnect it or take this back (a conversation shared with another note stays)",
+  "consent.data.note-requests.custom-acp":
+    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. The program you chose keeps its own session files according to its settings; deleting the conversation from History removes IncarnaMind’s copy and session link",
   "consent.data.note-requests.kimi-code":
     "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. Kimi Code keeps each conversation’s session files on this computer in its own sessions folder (~/.kimi-code/sessions by default, or under KIMI_CODE_HOME if set) until you remove them there; deleting the conversation from History removes IncarnaMind’s copy and session link",
   "consent.data.note-requests.opencode":
@@ -50,6 +52,8 @@ export const messages = {
     "In a note’s conversation, what Antigravity adds by its own settings: your GEMINI.md and AGENTS.md files, skills, and what your own tool servers, commands, files and web pages give it, as its settings allow",
   "consent.data.own-ai-context.codex":
     "In a note’s conversation, what Codex adds by its own settings: your AGENTS.md in its own folder, your skills, and what your own servers, apps, commands, files and web pages give it, as its settings allow. Its memories are off here",
+  "consent.data.own-ai-context.custom-acp":
+    "In a note’s conversation, what the program you chose adds by its own settings: your instructions, skills, tool servers, commands, files and web pages, as its settings allow",
   "consent.data.own-ai-context.kimi-code":
     "In a note’s conversation, what Kimi Code adds by its own settings: your AGENTS.md files, skills, and what your own tool servers, commands, files and web pages give it, as its settings allow",
   "consent.data.own-ai-context.opencode":
@@ -130,6 +134,8 @@ export const messages = {
     "start your own AI on this computer when you press Check, ask in a note, or ask call help",
   "consent.flow.hosted-agents.purpose.antigravity":
     "start Antigravity on this computer when you ask in a note",
+  "consent.flow.hosted-agents.purpose.customAcp":
+    "start the program you chose on this computer when you ask in a note",
   "consent.flow.hosted-agents.purpose.kimi":
     "start Kimi Code on this computer when you ask in a note",
   "consent.flow.hosted-agents.purpose.noteAndCheck":

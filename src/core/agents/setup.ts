@@ -59,8 +59,8 @@ import type {
 } from "../api";
 import { writeZip } from "../documents/formats/zip";
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
+import { LISTED_AGENT_CLIENT_DEFINITIONS } from "./clientDefinitions";
 import {
-  AGENT_CLIENT_DEFINITIONS,
   backupPathOf,
   type ClientDefinition,
   clientDefinition,
@@ -800,7 +800,7 @@ export function createAgentSetup(options: AgentSetupOptions) {
         commandFolders: await options.commandFolders(),
       };
       const all = await Promise.all(
-        AGENT_CLIENT_DEFINITIONS.map(async (client) => {
+        LISTED_AGENT_CLIENT_DEFINITIONS.map(async (client) => {
           const commandInstalled =
             client.noteConversation === true && (await isCommandInstalled(client, places, look));
           const installed =

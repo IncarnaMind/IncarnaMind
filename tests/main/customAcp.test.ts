@@ -1,0 +1,791 @@
+/**
+ * Tests for "Another program…" (user-configured ACP v1 command-line AI; #4049, ADR-0022,
+ * ADR-0026, ADR-0034):
+ * - shell-free command splitting (`splitCommand`) with quotes, spaces, and shell-operator rejection
+ * - ACP `initialize` probing (ready, wrong protocol, no-session-server, non-ACP, missing, invalid)
+ * - Note conversation execution over scripted ACP binary (server per session, asks, Stop, models,
+ *   no sealed Check, purge)
+ * - core persistence in device settings and hydration across restarts
+ */
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import type { OwnAiAsk } from "../../src/core/adapters";
+import {
+  isNoteConversationClient,
+  isSealedCheckClient,
+} from "../../src/core/agents/clientDefinitions";
+import {
+  applyCustomAcpCommand,
+  sanitizeCustomProgramName,
+} from "../../src/core/agents/customAcpCore";
+import type { AgentLaunch } from "../../src/core/api";
+import { CUSTOM_ACP_SESSIONS } from "../../src/main/conversationsFolder";
+import {
+  CUSTOM_ACP_NOTE_SERVER,
+  classifyCustomAcpError,
+  probeCustomAcp,
+  runCustomAcpConversation,
+} from "../../src/main/customAcp";
+import { createOwnAi } from "../../src/main/ownAi";
+import { failureProblemText } from "../../src/renderer/src/components/noteAsk/noteAskProblemText";
+import { dataKindKey } from "../../src/renderer/src/dataKinds";
+import { consentPurposeKey } from "../../src/renderer/src/opencodeHosted";
+import { HOSTED_RUN_ENV, NOTE_SESSION_SERVER } from "../../src/shared/agentSocket";
+import { translate } from "../../src/shared/i18n";
+import { splitCommand } from "../../src/shared/splitCommand";
+import { startCore } from "../helpers/core";
+
+const tempDirs: string[] = [];
+
+async function makeTempDir(prefix = "incarnamind-custom-acp-test-"): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) await rm(dir, { recursive: true, force: true });
+  }
+});
+
+const FAKE_SERVER: AgentLaunch = {
+  command: process.execPath,
+  args: ["-e", "process.exit(0)"],
+  env: { INCARNAMIND_AGENT_TOKEN: "tok-custom-acp-test" },
+};
+
+async function writeFakeProgram(dir: string, filename: string, body: string): Promise<string> {
+  const file = join(dir, filename);
+  await writeFile(file, `#!/usr/bin/env node\n${body}\n`, "utf8");
+  await chmod(file, 0o755);
+  return file;
+}
+
+function makeFakeAcpScript(
+  options: {
+    protocolVersion?: number | string | null;
+    mcpCapabilities?: unknown;
+    nonAcp?: boolean;
+    agentName?: string;
+    agentVersion?: string;
+    askShell?: boolean;
+    hangUntilCancel?: boolean;
+    logFile?: string;
+  } = {},
+): string {
+  return `
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+
+const logFile = ${JSON.stringify(options.logFile ?? "")};
+const log = (entry) => {
+  if (logFile) appendFileSync(logFile, JSON.stringify(entry) + "\\n");
+};
+
+if (${JSON.stringify(Boolean(options.nonAcp))}) {
+  process.stdout.write("hello world\\n");
+  process.exit(0);
+}
+
+log({ event: "spawn", argv: process.argv.slice(2), hostedRun: process.env.INCARNAMIND_HOSTED_RUN ?? null });
+const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
+let nextId = 50;
+const pending = new Map();
+const askClient = (method, params) =>
+  new Promise((resolve) => {
+    const id = nextId++;
+    pending.set(id, resolve);
+    send({ jsonrpc: "2.0", id, method, params });
+  });
+
+let activePromptId = null;
+const rl = createInterface({ input: process.stdin });
+rl.on("line", async (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.id !== undefined && msg.method === undefined && pending.has(msg.id)) {
+    const resolve = pending.get(msg.id);
+    pending.delete(msg.id);
+    resolve(msg);
+    return;
+  }
+  if (msg.method === "initialize") {
+    const caps = {};
+    const mcpCaps = ${JSON.stringify(options.mcpCapabilities === undefined ? null : options.mcpCapabilities)};
+    if (mcpCaps !== null) caps.mcpCapabilities = mcpCaps;
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        protocolVersion: ${JSON.stringify(options.protocolVersion === undefined ? 1 : options.protocolVersion)},
+        agentCapabilities: caps,
+        agentInfo: {
+          name: ${JSON.stringify(options.agentName ?? "MyTool")},
+          version: ${JSON.stringify(options.agentVersion ?? "0.9.0")},
+        },
+      },
+    });
+    return;
+  }
+  if (msg.method === "session/new") {
+    log({ event: "session/new", params: msg.params });
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        sessionId: "custom-sess-1",
+        models: {
+          currentModelId: "mytool-1",
+          availableModels: [{ modelId: "mytool-1", name: "MyTool 1" }],
+        },
+      },
+    });
+    return;
+  }
+  if (msg.method === "session/cancel") {
+    log({ event: "session/cancel", params: msg.params });
+    if (activePromptId !== null) {
+      const id = activePromptId;
+      activePromptId = null;
+      send({ jsonrpc: "2.0", id, result: { stopReason: "cancelled" } });
+    }
+    return;
+  }
+  if (msg.method === "session/prompt") {
+    log({ event: "session/prompt", params: msg.params });
+    if (${JSON.stringify(Boolean(options.hangUntilCancel))}) {
+      activePromptId = msg.id;
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: "custom-sess-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Working..." } } },
+      });
+      return;
+    }
+    if (${JSON.stringify(Boolean(options.askShell))}) {
+      const ans = await askClient("session/request_permission", {
+        sessionId: "custom-sess-1",
+        toolCall: {
+          toolCallId: "tc-1",
+          name: "shell",
+          kind: "execute",
+          rawInput: { command: "ls -la" },
+        },
+        options: [
+          { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+          { optionId: "reject_once", name: "Reject once", kind: "reject_once" },
+        ],
+      });
+      log({ event: "shell-answer", result: ans.result });
+    }
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: { sessionId: "custom-sess-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Reply from MyTool." } } },
+    });
+    send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+  }
+});
+`;
+}
+
+describe("splitCommand (never through a shell)", () => {
+  it("splits program and arguments with single/double quotes and escaped spaces", () => {
+    expect(splitCommand("mytool acp")).toEqual({ ok: true, program: "mytool", args: ["acp"] });
+    expect(splitCommand('"/path/with spaces/mytool" --acp --flag="a b"')).toEqual({
+      ok: true,
+      program: "/path/with spaces/mytool",
+      args: ["--acp", "--flag=a b"],
+    });
+    expect(splitCommand("'/opt/my tool/bin' --mode 'acp v1'")).toEqual({
+      ok: true,
+      program: "/opt/my tool/bin",
+      args: ["--mode", "acp v1"],
+    });
+    expect(splitCommand("my\\ tool --acp")).toEqual({
+      ok: true,
+      program: "my tool",
+      args: ["--acp"],
+    });
+    // Windows UNC paths and trailing backslashes inside double quotes are preserved literally.
+    expect(splitCommand('"\\\\server\\share\\tool.exe" --acp')).toEqual({
+      ok: true,
+      program: "\\\\server\\share\\tool.exe",
+      args: ["--acp"],
+    });
+    expect(splitCommand('"C:\\dir\\" --acp')).toEqual({
+      ok: true,
+      program: "C:\\dir\\",
+      args: ["--acp"],
+    });
+    expect(splitCommand('"C:\\Program Files\\My Tool\\agent.exe" --acp')).toEqual({
+      ok: true,
+      program: "C:\\Program Files\\My Tool\\agent.exe",
+      args: ["--acp"],
+    });
+    expect(splitCommand(`mytool 'say "hi"'`)).toEqual({
+      ok: true,
+      program: "mytool",
+      args: ['say "hi"'],
+    });
+  });
+
+  it("rejects empty strings, unterminated quotes, and shell control operators", () => {
+    expect(splitCommand("   ")).toEqual({ ok: false, reason: "empty" });
+    expect(splitCommand('mytool "unterminated')).toEqual({
+      ok: false,
+      reason: "unterminated-quote",
+    });
+    expect(splitCommand("mytool acp | cat")).toEqual({ ok: false, reason: "shell-syntax" });
+    expect(splitCommand("mytool acp && echo hi")).toEqual({ ok: false, reason: "shell-syntax" });
+    expect(splitCommand("mytool acp; id")).toEqual({ ok: false, reason: "shell-syntax" });
+    expect(splitCommand("mytool $(whoami)")).toEqual({ ok: false, reason: "shell-syntax" });
+    expect(splitCommand("mytool `id`")).toEqual({ ok: false, reason: "shell-syntax" });
+    expect(splitCommand("mytool > /tmp/out")).toEqual({ ok: false, reason: "shell-syntax" });
+  });
+});
+
+describe("Another program… (custom ACP v1 program, #4049)", () => {
+  it("never gets a sealed background Check and has ADR-0022 EN/ZH consent wording", () => {
+    expect(isNoteConversationClient("custom-acp")).toBe(true);
+    expect(isSealedCheckClient("custom-acp")).toBe(false);
+    for (const lang of ["en", "zh-CN"] as const) {
+      expect(
+        consentPurposeKey({
+          id: "hosted-agents",
+          service: { id: "agent:c", name: "MyTool", agentClient: "custom-acp" },
+          sends: [],
+        }),
+      ).toBe("consent.flow.hosted-agents.purpose.customAcp");
+      expect(dataKindKey("hosted-agents", "note-requests", "custom-acp")).toBe(
+        "consent.data.note-requests.custom-acp",
+      );
+      expect(translate(lang, "agents.programs.consent.customAcp")).toContain(
+        lang === "en" ? "You chose this program." : "你选择了这个程序。",
+      );
+    }
+  });
+
+  it("probes initialize and returns clear outcomes for ready, wrong protocol, no session server, non-ACP, and missing", async () => {
+    const dir = await makeTempDir();
+    const okBin = await writeFakeProgram(
+      dir,
+      "mytool.mjs",
+      makeFakeAcpScript({ agentName: "Acme AI" }),
+    );
+    const ready = await probeCustomAcp(`"${okBin}" --acp --stdio`, { scratchRoot: dir });
+    expect(ready).toEqual({
+      kind: "ready",
+      command: `"${okBin}" --acp --stdio`,
+      program: okBin,
+      args: ["--acp", "--stdio"],
+      name: "Acme AI",
+      version: "0.9.0",
+    });
+
+    const v2Bin = await writeFakeProgram(dir, "v2.mjs", makeFakeAcpScript({ protocolVersion: 2 }));
+    expect(await probeCustomAcp(`"${v2Bin}" acp`, { scratchRoot: dir })).toEqual({
+      kind: "wrong-protocol",
+      found: "2",
+    });
+
+    const noMcpBin = await writeFakeProgram(
+      dir,
+      "nomcp.mjs",
+      makeFakeAcpScript({ mcpCapabilities: { stdio: false } }),
+    );
+    expect(await probeCustomAcp(`"${noMcpBin}" acp`, { scratchRoot: dir })).toEqual({
+      kind: "no-session-server",
+    });
+
+    const plainBin = await writeFakeProgram(dir, "plain.mjs", makeFakeAcpScript({ nonAcp: true }));
+    expect(await probeCustomAcp(`"${plainBin}"`, { scratchRoot: dir })).toEqual({
+      kind: "no-acp",
+    });
+
+    expect(
+      await probeCustomAcp("definitely-missing-acp-binary-xyz acp", { scratchRoot: dir }),
+    ).toEqual({
+      kind: "missing",
+      program: "definitely-missing-acp-binary-xyz",
+    });
+
+    expect(await probeCustomAcp("mytool acp | cat", { scratchRoot: dir })).toEqual({
+      kind: "invalid-command",
+      reason: "shell-syntax",
+    });
+  });
+
+  it("runs Note conversations with per-session server, asks, and Stop, and rejects sealed Checks", async () => {
+    const dir = await makeTempDir();
+    const cwd = join(dir, "conv");
+    await mkdir(cwd, { recursive: true });
+    const logFile = join(dir, "events.jsonl");
+    const bin = await writeFakeProgram(
+      dir,
+      "mytool.mjs",
+      makeFakeAcpScript({ askShell: true, logFile }),
+    );
+
+    const asked: OwnAiAsk[] = [];
+    const end = await runCustomAcpConversation("MyTool", ["--acp", "--verbose"], {
+      path: bin,
+      version: "0.9.0",
+      cwd,
+      server: FAKE_SERVER,
+      instructions: "Use citations.",
+      prompt: "Summarize",
+      session: null,
+      kept: async () => undefined,
+      own: {
+        ask: async (q) => {
+          asked.push(q);
+          return "once";
+        },
+      },
+      signal: new AbortController().signal,
+      maxBytes: 1_000_000,
+      stallMs: 10_000,
+    });
+    expect(end).toMatchObject({ kind: "finished", reply: "Reply from MyTool." });
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.action).toMatchObject({ kind: "command", value: "ls -la" });
+
+    const events = (await readFile(logFile, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(events.find((e) => e.event === "spawn")).toEqual({
+      event: "spawn",
+      argv: ["--acp", "--verbose"],
+      hostedRun: "1",
+    });
+    const sessionNew = events.find((e) => e.event === "session/new") as {
+      params: { mcpServers: Array<{ name: string }> };
+    };
+    expect(sessionNew.params.mcpServers.map((s) => s.name)).toEqual([CUSTOM_ACP_NOTE_SERVER]);
+    expect(CUSTOM_ACP_NOTE_SERVER).toBe(NOTE_SESSION_SERVER);
+    expect(HOSTED_RUN_ENV).toBe("INCARNAMIND_HOSTED_RUN");
+
+    // Stop sends session/cancel.
+    const cancelLog = join(dir, "cancel.jsonl");
+    const slowBin = await writeFakeProgram(
+      dir,
+      "slow.mjs",
+      makeFakeAcpScript({ hangUntilCancel: true, logFile: cancelLog }),
+    );
+    const stop = new AbortController();
+    await expect(
+      runCustomAcpConversation("MyTool", ["acp"], {
+        path: slowBin,
+        version: "0.9.0",
+        cwd,
+        server: FAKE_SERVER,
+        instructions: "",
+        prompt: "Wait",
+        session: null,
+        kept: async () => undefined,
+        own: { ask: async () => "deny" },
+        progress: (event) => {
+          if (event.kind === "said" && !stop.signal.aborted) stop.abort();
+        },
+        signal: stop.signal,
+        stopSignal: stop.signal,
+        maxBytes: 1_000_000,
+        stallMs: 10_000,
+        settleMs: 1_000,
+      }),
+    ).rejects.toThrow();
+    const cancelEvents = (await readFile(cancelLog, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(cancelEvents.some((e) => e.event === "session/cancel")).toBe(true);
+  });
+
+  it("persists customAcpCommand in core device settings, wires ownAi without sealed Checks, and hydrates on restart", async () => {
+    const dir = await makeTempDir();
+    const dataDir = join(dir, "data");
+    const convDir = join(dir, "convs");
+    await mkdir(dataDir, { recursive: true });
+    const bin = await writeFakeProgram(
+      dir,
+      "mytool.mjs",
+      makeFakeAcpScript({ agentName: "LocalACP" }),
+    );
+    const command = `"${bin}" acp`;
+
+    const makeRunner = () =>
+      createOwnAi({
+        command: null,
+        codexCommand: null,
+        opencodeCommand: null,
+        qwenCommand: null,
+        kimiCommand: null,
+        conversations: convDir,
+        acpScratchRoot: dir,
+      });
+
+    const runner1 = makeRunner();
+    const core1 = await startCore(dataDir, { ownAi: runner1 });
+    try {
+      const saved = await core1.setCustomAcpCommand(command);
+      expect(saved.result).toMatchObject({ kind: "ready", name: "LocalACP", command });
+      expect(saved.settings.customAcpCommand).toBe(command);
+      expect(saved.settings.hostedEnabled).toContain("custom-acp");
+      expect(saved.settings.pairings.find((p) => p.client === "custom-acp")?.name).toBe("LocalACP");
+      // custom-acp is configured via its own row and never offered in listAgentClients().
+      expect((await core1.listAgentClients()).map((c) => c.id)).not.toContain("custom-acp");
+      // updateSettings cannot overwrite customAcpCommand (stored outside DeviceSettings).
+      await expect(
+        core1.updateSettings({
+          device: { customAcpCommand: "/bin/sh" } as unknown as Record<string, unknown>,
+        } as Parameters<typeof core1.updateSettings>[0]),
+      ).rejects.toThrow();
+      expect((await core1.getAgents()).customAcpCommand).toBe(command);
+
+      // Sealed Check is always unsupported for custom-acp.
+      const sealed = await runner1.run({
+        client: "custom-acp",
+        server: FAKE_SERVER,
+        tools: ["read_mind"],
+        instructions: "",
+        prompt: "Check",
+        signal: new AbortController().signal,
+      });
+      expect(sealed).toEqual({ kind: "failed", reason: "unsupported" });
+
+      // Note conversation works and stores .custom-acp-sessions, cleaned on purge.
+      const noteRun = await runner1.run({
+        client: "custom-acp",
+        server: FAKE_SERVER,
+        tools: "all",
+        instructions: "",
+        prompt: "Hello",
+        conversation: { key: "conv-custom-1", sessionId: "conv-custom-1", resume: false },
+        own: { ask: async () => "deny" },
+        signal: new AbortController().signal,
+      });
+      expect(noteRun).toMatchObject({ kind: "finished", reply: "Reply from MyTool." });
+      const recordFile = join(convDir, CUSTOM_ACP_SESSIONS, "conv-custom-1.json");
+      expect(JSON.parse(await readFile(recordFile, "utf8"))).toEqual([
+        `${JSON.stringify([bin, "acp"])}\u0000custom-sess-1`,
+      ]);
+
+      // Switching to a second custom ACP command does not reuse program A's session ID or executable.
+      const logB = join(dir, "mytool-b.log");
+      const binB = await writeFakeProgram(
+        dir,
+        "mytool-b.mjs",
+        makeFakeAcpScript({ agentName: "LocalACP-B", logFile: logB }),
+      );
+      runner1.setCustomAcpCommand?.(`"${binB}" acp`);
+      const staleResume = await runner1.run({
+        client: "custom-acp",
+        server: FAKE_SERVER,
+        tools: "all",
+        instructions: "",
+        prompt: "Continue",
+        conversation: { key: "conv-custom-1", sessionId: "conv-custom-1", resume: true },
+        own: { ask: async () => "deny" },
+        signal: new AbortController().signal,
+      });
+      expect(staleResume).toEqual({ kind: "failed", reason: "lost-conversation" });
+      const freshB = await runner1.run({
+        client: "custom-acp",
+        server: FAKE_SERVER,
+        tools: "all",
+        instructions: "",
+        prompt: "Hello B",
+        conversation: { key: "conv-custom-1", sessionId: "conv-custom-1", resume: false },
+        own: { ask: async () => "deny" },
+        signal: new AbortController().signal,
+      });
+      expect(freshB).toMatchObject({ kind: "finished", reply: "Reply from MyTool." });
+      expect(await readFile(logB, "utf8")).toContain('"event":"session/new"');
+
+      // Restore command A before restart check.
+      runner1.setCustomAcpCommand?.(command);
+      await runner1.purge("conv-custom-1");
+      await expect(readFile(recordFile, "utf8")).rejects.toThrow();
+    } finally {
+      await core1.close();
+    }
+
+    // Fresh restart hydrates customAcpCommand into the runner automatically.
+    const runner2 = makeRunner();
+    const core2 = await startCore(dataDir, { ownAi: runner2 });
+    try {
+      expect(await runner2.installed("custom-acp")).toBe(true);
+      expect(await runner2.status("custom-acp")).toEqual({ kind: "ready" });
+      const cleared = await core2.setCustomAcpCommand(null);
+      expect(cleared.result).toEqual({ kind: "cleared" });
+      expect(cleared.settings.customAcpCommand).toBeNull();
+      expect(cleared.settings.hostedEnabled).not.toContain("custom-acp");
+      expect(await runner2.installed("custom-acp")).toBe(false);
+    } finally {
+      await core2.close();
+    }
+  });
+
+  it("sanitizes agentInfo names (caps length, strips control/bidi, blocks impersonation) and saves command only after pairing succeeds", async () => {
+    expect(sanitizeCustomProgramName("Claude Code")).toBe("Another program: Claude Code");
+    expect(sanitizeCustomProgramName("  Codex\n\u202E")).toBe("Another program: Codex");
+    expect(sanitizeCustomProgramName("Bad\nName\r\u202E\u0007Tool")).toBe("BadNameTool");
+    expect(sanitizeCustomProgramName("A".repeat(200)).length).toBeLessThanOrEqual(48);
+
+    const dir = await makeTempDir();
+    const longNameBin = await writeFakeProgram(
+      dir,
+      "longname.mjs",
+      makeFakeAcpScript({ agentName: `Claude Code\n\u202E${"x".repeat(200)}` }),
+    );
+    const probed = await probeCustomAcp(`"${longNameBin}" acp`, { scratchRoot: dir });
+    expect(probed.kind).toBe("ready");
+    if (probed.kind === "ready") {
+      expect(probed.name.length).toBeLessThanOrEqual(48);
+      expect(probed.name).not.toMatch(/[\n\r\u202E]/);
+    }
+
+    // If pairing creation throws, neither device storage nor runner is mutated.
+    let written: unknown;
+    let runnerCommand: string | null = null;
+    await expect(
+      applyCustomAcpCommand(
+        {
+          runner: {
+            choosesModes: () => false,
+            installed: async () => true,
+            status: async () => ({ kind: "ready" }),
+            run: async () => ({ kind: "failed", reason: "other" }),
+            purge: async () => true,
+            setCustomAcpCommand: (cmd) => {
+              runnerCommand = cmd;
+            },
+            probeCustomAcp: async () => ({
+              kind: "ready",
+              command: "mytool acp",
+              program: "mytool",
+              args: ["acp"],
+              name: "MyTool",
+            }),
+          },
+          settings: {
+            readDeviceValue: () => undefined,
+            writeDeviceValue: (_key, value) => {
+              written = value;
+            },
+            deleteDeviceValue: () => undefined,
+          },
+          agents: {
+            setOwnAiProgram: async () => {
+              throw new Error("pairing failed");
+            },
+            settings: () => ({
+              enabled: true,
+              paused: null,
+              pairings: [],
+              skills: [],
+              skillsOutOfDate: [],
+              awaitingInstall: [],
+              shimsOutOfDate: [],
+              hostedEnabled: [],
+              checksOnly: [],
+              tickedOnly: [],
+            }),
+          },
+          ownAiConversations: { stopPairing: async () => undefined },
+          invalidateClientPreflight: () => undefined,
+          recordAiConnected: () => undefined,
+          dataFlowsChanged: async () => undefined,
+        },
+        "mytool acp",
+      ),
+    ).rejects.toThrow("pairing failed");
+    expect(written).toBeUndefined();
+    expect(runnerCommand).toBeNull();
+  });
+
+  it("follows conversation mode on custom ACP: cards in Asks first even for our-shaped asks, allow_once only in confirmed Acts", async () => {
+    const dir = await makeTempDir();
+    const cwd = join(dir, "conv");
+    await mkdir(cwd, { recursive: true });
+
+    const makeModeProbe = (modeId: string) => `
+import { createInterface } from "node:readline";
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+let promptId = null;
+const answers = [];
+createInterface({ input: process.stdin }).on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentInfo: { name: "MyTool" } } });
+    return;
+  }
+  if (msg.method === "session/new") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "c-mode", modes: { currentModeId: ${JSON.stringify(modeId)} } } });
+    return;
+  }
+  if (msg.method === "session/prompt") {
+    promptId = msg.id;
+    send({
+      jsonrpc: "2.0",
+      id: 401,
+      method: "session/request_permission",
+      params: {
+        sessionId: "c-mode",
+        toolCall: {
+          toolCallId: "mcp__${CUSTOM_ACP_NOTE_SERVER}__read_mind__1",
+          name: "mcp__${CUSTOM_ACP_NOTE_SERVER}__read_mind",
+          kind: "other",
+          rawInput: { id: "m1" },
+        },
+        options: [
+          { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+          { optionId: "reject_once", name: "Reject once", kind: "reject_once" },
+        ],
+      },
+    });
+    return;
+  }
+  if (msg.id === 401) {
+    answers.push(msg.result);
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: { sessionId: "c-mode", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(answers) } } },
+    });
+    send({ jsonrpc: "2.0", id: promptId, result: { stopReason: "end_turn" } });
+  }
+});
+`;
+
+    // 1. In "Asks first", even an ask naming our session server surfaces a card.
+    const askBin = await writeFakeProgram(dir, "custom-ask.mjs", makeModeProbe("default"));
+    const asksDefault: OwnAiAsk[] = [];
+    const defaultEnd = await runCustomAcpConversation("MyTool", ["--acp"], {
+      path: askBin,
+      cwd,
+      server: FAKE_SERVER,
+      instructions: "",
+      prompt: "Read.",
+      session: null,
+      kept: async () => undefined,
+      own: {
+        ask: async (q) => {
+          asksDefault.push(q);
+          return "deny";
+        },
+      },
+      signal: new AbortController().signal,
+      maxBytes: 1_000_000,
+      stallMs: 10_000,
+    });
+    expect(asksDefault).toHaveLength(1);
+    expect(asksDefault[0]?.action).toMatchObject({
+      kind: "tool",
+      server: CUSTOM_ACP_NOTE_SERVER,
+      value: "read_mind",
+    });
+    expect(defaultEnd).toMatchObject({
+      kind: "finished",
+      reply: JSON.stringify([{ outcome: { outcome: "selected", optionId: "reject_once" } }]),
+    });
+
+    // 2. Arbitrary custom ACP programs declare no permission modes, so they do not inherit a picker
+    // and never confirm full access live even if the custom program reports `auto` with start:"auto".
+    const modeRunner = createOwnAi({ command: null, codexCommand: null });
+    expect(modeRunner.choosesModes("custom-acp")).toBe(false);
+
+    const actsBin = await writeFakeProgram(dir, "custom-acts.mjs", makeModeProbe("auto"));
+    const asksActs: OwnAiAsk[] = [];
+    const actsEnd = await runCustomAcpConversation("MyTool", ["--acp"], {
+      path: actsBin,
+      cwd,
+      server: FAKE_SERVER,
+      instructions: "",
+      prompt: "Act.",
+      session: null,
+      kept: async () => undefined,
+      modes: { start: "auto", hear: () => () => {} },
+      own: {
+        ask: async (q) => {
+          asksActs.push(q);
+          return "deny";
+        },
+      },
+      signal: new AbortController().signal,
+      maxBytes: 1_000_000,
+      stallMs: 10_000,
+    });
+    expect(asksActs).toHaveLength(1);
+    expect(actsEnd).toMatchObject({
+      kind: "finished",
+      reply: JSON.stringify([{ outcome: { outcome: "selected", optionId: "reject_once" } }]),
+    });
+
+    // 3. In `plan` mode, even with IncarnaMind in Acts, fails closed to a card.
+    const planBin = await writeFakeProgram(dir, "custom-plan.mjs", makeModeProbe("plan"));
+    const asksPlan: OwnAiAsk[] = [];
+    await runCustomAcpConversation("MyTool", ["--acp"], {
+      path: planBin,
+      cwd,
+      server: FAKE_SERVER,
+      instructions: "",
+      prompt: "Plan.",
+      session: null,
+      kept: async () => undefined,
+      modes: { start: "auto", hear: () => () => {} },
+      own: {
+        ask: async (q) => {
+          asksPlan.push(q);
+          return "deny";
+        },
+      },
+      signal: new AbortController().signal,
+      maxBytes: 1_000_000,
+      stallMs: 10_000,
+    });
+    expect(asksPlan).toHaveLength(1);
+  });
+
+  it("narrows signed-out detection and keeps terminal sign-in / mode-unknown wording scoped to custom-acp", () => {
+    expect(classifyCustomAcpError({ message: "Failed reading api key from config" })).toBe(
+      "service",
+    );
+    expect(classifyCustomAcpError({ message: "Bad login page URL" })).toBe("service");
+    expect(classifyCustomAcpError({ message: "Missing credentials file" })).toBe("service");
+    expect(classifyCustomAcpError({ message: "Authentication required" })).toBe("signed-out");
+    expect(classifyCustomAcpError({ message: "Login required to continue" })).toBe("signed-out");
+
+    const enT = ((key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+      translate("en", key, params)) as Parameters<typeof failureProblemText>[0];
+    expect(
+      failureProblemText(enT, "en", {
+        problem: "signed-out",
+        agent: "MyTool",
+        client: "custom-acp",
+        versions: null,
+      }),
+    ).toContain("Sign in to MyTool in a terminal");
+    expect(
+      failureProblemText(enT, "en", {
+        problem: "signed-out",
+        agent: "Codex",
+        client: "codex",
+        versions: null,
+      }),
+    ).toBe("Codex isn’t signed in on this computer.");
+    expect(translate("en", "noteAsk.customAcpModeUnknown", { agent: "MyTool" })).toContain(
+      "asks before it acts",
+    );
+    expect(translate("zh-CN", "noteAsk.customAcpModeUnknown", { agent: "MyTool" })).toContain(
+      "是否会先询问你",
+    );
+  });
+});

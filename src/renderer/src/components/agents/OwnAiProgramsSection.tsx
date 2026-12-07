@@ -38,6 +38,7 @@ import { buttonStyle } from "../ui";
 import { AgentChip, AgentMark } from "./AgentMark";
 import { AgentPairingRow, type JustSetUp } from "./AgentPairingRow";
 import { clientName, setupProblem } from "./agentWords";
+import { CustomAcpProgramRow } from "./CustomAcpProgramRow";
 
 function programDisplayName(client: AgentClient, t: ReturnType<typeof useT>): string {
   if (client.id === "codex") return "Codex";
@@ -60,6 +61,8 @@ function consentLineFor(client: AgentClient, label: string, t: ReturnType<typeof
       return t("agents.programs.consent.kimi");
     case "antigravity":
       return t("agents.programs.consent.antigravity");
+    case "custom-acp":
+      return t("agents.programs.consent.customAcp");
     default:
       return t("agents.connect.reads.all", { agent: label });
   }
@@ -266,7 +269,24 @@ export function OwnAiProgramsSection({
     onSettingsChange(updated);
   };
 
-  if (found.length === 0) return null;
+  const customPairing = settings.pairings.find((each) => each.client === "custom-acp") ?? null;
+  const customRow = (
+    <CustomAcpProgramRow
+      savedCommand={settings.customAcpCommand ?? null}
+      pairing={customPairing}
+      ticked={hostedEnabled.has("custom-acp")}
+      onSettingsChange={onSettingsChange}
+      onToggle={toggleProgram}
+    />
+  );
+
+  if (found.length === 0) {
+    return (
+      <div data-testid="agents-programs" className="flex flex-col gap-5">
+        <SettingsGroup>{customRow}</SettingsGroup>
+      </div>
+    );
+  }
 
   return (
     <div data-testid="agents-programs" className="flex flex-col gap-5">
@@ -325,6 +345,7 @@ export function OwnAiProgramsSection({
               />
             );
           })}
+          {customRow}
         </SettingsGroup>
       </SettingsSection>
 

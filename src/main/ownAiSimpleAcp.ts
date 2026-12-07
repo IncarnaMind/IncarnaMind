@@ -6,6 +6,13 @@ import type { OwnAiRunner } from "../core/adapters";
 import { traceError } from "../core/agents/requestTrace";
 import type { AcpConversationRun, AcpSealedCheckRun } from "./acpAdapter";
 import { OutputTooLargeError, StalledError } from "./agentCommand";
+import { CUSTOM_ACP_SESSIONS } from "./conversationsFolder";
+import {
+  customAcpStatus,
+  probeCustomAcp,
+  resolveCustomAcpLaunch,
+  runCustomAcpConversation,
+} from "./customAcp";
 import { workingTime } from "./ownAiWorkingTime";
 
 type RunRequest = Parameters<OwnAiRunner["run"]>[0];
@@ -174,4 +181,65 @@ export async function executeSimpleAcpCheck(
     );
     return { kind: "failed", reason: "other" };
   }
+}
+
+export async function executeCustomAcpOwn(
+  runtime: SimpleAcpRuntime,
+  command: string | null,
+  version: string,
+  extraFolders: (() => Promise<readonly string[]>) | undefined,
+  request: RunRequest,
+): RunResult {
+  if (!request.conversation || !request.own) return { kind: "failed", reason: "unsupported" };
+  const resolved = await resolveCustomAcpLaunch(command, extraFolders);
+  if (resolved.kind === "failed") return resolved;
+  return executeSimpleAcpOwn(
+    runtime,
+    resolved.program,
+    CUSTOM_ACP_SESSIONS,
+    `sessions in ${resolved.program}`,
+    (run) => runCustomAcpConversation(resolved.program, resolved.args, run),
+    request,
+    resolved.path,
+    version,
+    request.conversation,
+    request.own,
+    resolved.sessionScope,
+  );
+}
+
+/** Tracks the active user-configured ACP command and generation counter for `./ownAi` (#4049). */
+export function createCustomAcpController(
+  initial: string | null,
+  options: {
+    extraSearchFolders?: () => Promise<readonly string[]>;
+    noted?: string;
+    acpScratchRoot?: string;
+    onInvalidate(): void;
+  },
+) {
+  let command = initial;
+  let generation = 0;
+  const probeOptions = () => ({
+    ...(options.extraSearchFolders && { extraFolders: options.extraSearchFolders }),
+    ...(options.noted && { notedProcesses: options.noted }),
+    ...(options.acpScratchRoot && { scratchRoot: options.acpScratchRoot }),
+  });
+  return {
+    gen: () => generation,
+    setCommand(next: string | null) {
+      command = next;
+      generation++;
+      options.onInvalidate();
+    },
+    async findPath(): Promise<string | null> {
+      const resolved = await resolveCustomAcpLaunch(command, options.extraSearchFolders);
+      return resolved.kind === "ready" ? resolved.path : null;
+    },
+    status: () => customAcpStatus(command, probeOptions()),
+    probe: (next: string, signal?: AbortSignal) =>
+      probeCustomAcp(next, { ...probeOptions(), ...(signal && { signal }) }),
+    run: (runtime: SimpleAcpRuntime, version: string, request: RunRequest): RunResult =>
+      executeCustomAcpOwn(runtime, command, version, options.extraSearchFolders, request),
+  };
 }
