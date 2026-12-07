@@ -3,10 +3,11 @@
  */
 import { object } from "./agentCommand";
 
-export const SHELL_TOOL_NAMES = new Set(["run_shell_command", "shell", "bash"]);
+export const SHELL_TOOL_NAMES = new Set(["run_shell_command", "run_command", "shell", "bash"]);
 export const WRITE_TOOL_NAMES = new Set(["write_file", "write"]);
 export const EDIT_TOOL_NAMES = new Set([
   "edit",
+  "edit_file",
   "replace",
   "notebook_edit",
   "patch",
@@ -15,7 +16,12 @@ export const EDIT_TOOL_NAMES = new Set([
 export const READ_TOOL_NAMES = new Set(["read_file", "read", "zoom_image", "list_directory", "ls"]);
 export const SEARCH_TOOL_NAMES = new Set(["grep_search", "grep", "glob"]);
 export const WEB_TOOL_NAMES = new Set(["web_fetch", "webfetch"]);
-export const WEB_SEARCH_TOOL_NAMES = new Set(["web_search", "google_web_search", "websearch"]);
+export const WEB_SEARCH_TOOL_NAMES = new Set([
+  "web_search",
+  "search_web",
+  "google_web_search",
+  "websearch",
+]);
 export const SKILL_TOOL_NAMES = new Set(["skill", "activate_skill"]);
 export const BUILTIN_TOOL_NAMES = new Set([
   ...SHELL_TOOL_NAMES,

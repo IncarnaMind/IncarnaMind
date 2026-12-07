@@ -56,6 +56,8 @@ export interface ClientDefinition {
   installs?: Partial<Record<"darwin" | "win32" | "linux", readonly (readonly string[])[]>>;
   /** The commands it puts on the PATH. */
   commands?: readonly string[];
+  /** Subset of `commands` that can run Note conversations when others launch an IDE (#4049). */
+  noteCommands?: readonly string[];
   /** Its program under the home folder, where its installer puts it off the PATH. */
   homePrograms?: readonly (readonly string[])[];
   /** Its id as an extension of a code editor (`publisher.name`). */
@@ -326,6 +328,8 @@ const CLIENT_DEFINITIONS = [
     name: "Antigravity",
     otherNames: ["Google Antigravity", "Gemini"],
     setup: "file",
+    noteConversation: true,
+    installUrl: "https://www.antigravity.google/",
     installs: {
       darwin: [["Antigravity.app"], ["Antigravity IDE.app"]],
       win32: [
@@ -333,7 +337,12 @@ const CLIENT_DEFINITIONS = [
         ["antigravity", "Antigravity.exe"],
       ],
     },
-    commands: ["antigravity-ide", "agy-ide"],
+    commands: ["agy", "antigravity-ide", "agy-ide"],
+    noteCommands: ["agy"],
+    homePrograms: [
+      [".local", "bin", "agy"],
+      [".local", "bin", "agy.exe"],
+    ],
     files: [{ path: [".gemini", "config", "mcp_config.json"], format: "mcp-servers-json" }],
     // https://www.antigravity.google/docs/skills (global skills, Antigravity 2.0 and the IDE).
     skills: [[".gemini", "config", "skills"]],

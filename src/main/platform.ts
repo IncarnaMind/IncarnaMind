@@ -1308,6 +1308,7 @@ export async function createElectronAdapters(
                 opencodeCommand: testOwnAiCommands.opencodeCommand ?? null,
                 qwenCommand: testOwnAiCommands.qwenCommand ?? null,
                 kimiCommand: testOwnAiCommands.kimiCommand ?? null,
+                antigravityCommand: testOwnAiCommands.antigravityCommand ?? null,
                 ...(testOwnAiStallMs > 0 && {
                   stallMs: testOwnAiStallMs,
                   codexStallMs: testOwnAiStallMs,

@@ -296,6 +296,7 @@ function fileToolAction(
   const path =
     text(input.file_path) ||
     text(input.path) ||
+    text(input.Path) ||
     text(input.filePath) ||
     text(input.filepath) ||
     text(input.dir_path) ||
@@ -303,7 +304,12 @@ function fileToolAction(
     "";
   if (path === "") return null;
   const marked = steering.mark(path, cwd);
-  const content = typeof input.content === "string" ? input.content : null;
+  const content =
+    typeof input.content === "string"
+      ? input.content
+      : typeof input.Content === "string"
+        ? input.Content
+        : null;
   let primary: NoteAction;
   if (WRITE_TOOL_NAMES.has(name) || (content !== null && !EDIT_TOOL_NAMES.has(name))) {
     primary =
@@ -435,7 +441,7 @@ export function actionOfAcpTool(
   }
 
   if (SHELL_TOOL_NAMES.has(name) || kind === "execute") {
-    const explicitCommand = text(input.command) || text(input.cmd);
+    const explicitCommand = text(input.command) || text(input.cmd) || text(input.CommandLine);
     const command = forCard ? explicitCommand : explicitCommand || title;
     if (command === "") return null;
     const cwd =

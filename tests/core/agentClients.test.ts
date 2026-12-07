@@ -179,6 +179,7 @@ describe("the agents IncarnaMind is set up in", () => {
       "claude-code",
       "codex",
       "opencode",
+      "antigravity",
       "qwen-code",
       "kimi-code",
     ]);
@@ -442,6 +443,9 @@ describe("IncarnaMind's entry read back from a settings file, in each format", (
     expect(isCommandLineProgram("cline")).toBe(true);
     expect(isCommandLineProgram("gemini-cli")).toBe(true);
     expect(isCommandLineProgram("qwen-code")).toBe(true);
+    expect(isCommandLineProgram("antigravity")).toBe(true);
+    const agyDef = AGENT_CLIENT_DEFINITIONS.find((each) => each.id === "antigravity");
+    expect(agyDef?.commands).toContain("agy");
     expect(isCommandLineProgram("claude-desktop")).toBe(false);
     expect(isCommandLineProgram("workbuddy")).toBe(false);
     expect(isCommandLineProgram("codex")).toBe(false);
@@ -452,6 +456,7 @@ describe("IncarnaMind's entry read back from a settings file, in each format", (
     expect(asksOutsideNote("opencode")).toBe(false);
     expect(asksOutsideNote("qwen-code")).toBe(false);
     expect(asksOutsideNote("kimi-code")).toBe(false);
+    expect(asksOutsideNote("antigravity")).toBe(false);
     expect(asksOutsideNote("claude-desktop")).toBe(false);
     expect(asksOutsideNote("workbuddy")).toBe(false);
     expect(asksOutsideNote("other")).toBe(true);

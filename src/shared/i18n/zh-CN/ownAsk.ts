@@ -118,6 +118,7 @@ export const messages = {
   // Between the parts of one lasting answer, each after the first starting in lower case.
   "ownAsk.lasting.then": "；",
   "ownAsk.lines": "共 {count} 行",
+  "ownAsk.mode.accept-edits": "{agent} 设为不询问就编辑文件，但运行命令仍会先问你。",
   "ownAsk.mode.auto": "{agent} 设为自行判断，所以在这里它不问你就会操作。",
   "ownAsk.mode.auto-edit": "{agent} 设为自动编辑文件，所以在这里它不问你就会操作。",
   "ownAsk.mode.autoEdit": "{agent} 设为自动编辑文件，所以在这里它不问你就会操作。",
@@ -137,6 +138,7 @@ export const messages = {
   "ownAsk.showChange": "显示改动",
   "ownAsk.showDetails": "显示详情",
   "ownAsk.steers": "这个文件会改变 {agent} 以后的行为。",
+  "ownAsk.steers.geminiShared": "Antigravity 和 Gemini CLI",
   "ownAsk.title.change": "修改文件",
   "ownAsk.title.command": "运行命令",
   "ownAsk.title.read": "读取文件",

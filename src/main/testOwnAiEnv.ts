@@ -5,6 +5,7 @@ export interface TestOwnAiCommands {
   opencodeCommand?: string;
   qwenCommand?: string;
   kimiCommand?: string;
+  antigravityCommand?: string;
 }
 
 export function readTestOwnAiCommands(
@@ -18,6 +19,9 @@ export function readTestOwnAiCommands(
     }),
     ...(env.INCARNAMIND_TEST_OWN_QWEN && { qwenCommand: env.INCARNAMIND_TEST_OWN_QWEN }),
     ...(env.INCARNAMIND_TEST_OWN_KIMI && { kimiCommand: env.INCARNAMIND_TEST_OWN_KIMI }),
+    ...(env.INCARNAMIND_TEST_OWN_ANTIGRAVITY && {
+      antigravityCommand: env.INCARNAMIND_TEST_OWN_ANTIGRAVITY,
+    }),
   };
 }
 

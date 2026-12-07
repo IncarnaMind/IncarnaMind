@@ -1,5 +1,7 @@
 export const messages = {
   "agents.programs.checksOnly": "Used for checks",
+  "agents.programs.consent.antigravity":
+    "Note requests run Antigravity in the note’s conversation; ask for a check there. It can read your Documents and write or edit notes; what it reads goes to its AI model.",
   "agents.programs.consent.claude":
     "Checks and note requests run Claude Code in the background on your Claude plan or API key. It can read your Documents and notes and write or edit notes; what it reads goes to its AI model.",
   "agents.programs.consent.codex":

@@ -144,4 +144,17 @@ export const steeringLists = (
       ),
     },
   ],
+  [
+    "gemini-shared",
+    {
+      files: new Set(["gemini.md"]),
+      folders: new Set([".gemini"]),
+      near: ["GEMINI.md", ".gemini"],
+      own: () => [join(home, ".gemini")],
+      named: new RegExp(
+        [String.raw`gemini\.md|\.gemini(?:$|[^\w.-])`, String.raw`\bagy\s+acp\b`].join("|"),
+        "i",
+      ),
+    },
+  ],
 ];

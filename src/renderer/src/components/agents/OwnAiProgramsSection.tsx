@@ -58,6 +58,8 @@ function consentLineFor(client: AgentClient, label: string, t: ReturnType<typeof
         : t("agents.programs.consent.qwen");
     case "kimi-code":
       return t("agents.programs.consent.kimi");
+    case "antigravity":
+      return t("agents.programs.consent.antigravity");
     default:
       return t("agents.connect.reads.all", { agent: label });
   }
