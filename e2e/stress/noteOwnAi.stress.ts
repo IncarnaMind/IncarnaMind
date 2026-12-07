@@ -175,12 +175,12 @@ async function waitTurnSettled(window: Page, mindId: string, prevCount: number, 
     .toBe(true);
 }
 
-async function sendInNote(window: Page, words: string): Promise<void> {
+async function sendInNote(window: Page, words: string, now = false): Promise<void> {
   const group = window.locator('[data-testid="tab-group"][data-focused]');
   const input = group.getByTestId("note-ask-input");
   await pointAndClick(window, input);
   await input.fill(words);
-  await window.keyboard.press("Enter");
+  await window.keyboard.press(now ? "ControlOrMeta+Enter" : "Enter");
 }
 
 function launchStress(ownAiPath: string) {
@@ -1022,7 +1022,8 @@ test("N7 & N8: Queued messages while running + mid-run steer (EN & ZH)", async (
         lang === "zh"
           ? "改为聚焦鹿特丹枢纽岸电数据"
           : "Switch focus to Rotterdam shore-power metrics";
-      await sendInNote(window, steerWords);
+      await sendInNote(window, steerWords, true);
+      await waitForStage(`n8-${lang}`, "steer-queued");
       await setGate(`n8-${lang}`, 1);
 
       await waitTurnSettled(window, steerMindId, beforeN8);

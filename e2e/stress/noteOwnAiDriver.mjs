@@ -80,6 +80,7 @@ let permission = "default";
 const replay = args.includes("--replay-user-messages");
 const pending = [];
 let busy = false;
+let activeScenarioKey = null;
 let turnCounter = 0;
 const answered = new Map();
 let askSeq = 0;
@@ -161,6 +162,7 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
   if (msg.type !== "user") return;
   if (busy) {
     pending.push(msg);
+    if (activeScenarioKey) markStage(activeScenarioKey, "steer-queued");
     return;
   }
   busy = true;
@@ -741,31 +743,47 @@ async function runTurn(message) {
 
   // N8: Steer mid-run (takes injected message between tool calls and writes steered text)
   if (scenario.mode === "steer-mid-run") {
-    let activeAsked = askedWordsOf(prompt);
-    sayText(scenario.lang === "zh" ? "先读取笔记与文档…" : "Reading Note and Documents first…");
-    const read = await callTool("read_mind", { mindId: targetMindId, named: true });
-    markStage(key, "before-steer");
-    await waitGate(key, 1);
-    for (const steered of pending.splice(0)) {
-      takeMessage(steered);
-      activeAsked = askedWordsOf(String(steered.message?.content ?? ""));
+    activeScenarioKey = key;
+    try {
+      sayText(scenario.lang === "zh" ? "先读取笔记与文档…" : "Reading Note and Documents first…");
+      const read = await callTool("read_mind", { mindId: targetMindId, named: true });
+      markStage(key, "before-steer");
+      await waitGate(key, 1);
+      const steeredMessages = pending.splice(0);
+      if (steeredMessages.length === 0) {
+        await agent.close();
+        say({
+          type: "result",
+          subtype: "error_during_execution",
+          is_error: true,
+          errors: ["No mid-run steer message was delivered before gate release."],
+        });
+        return;
+      }
+      let activeAsked = "";
+      for (const steered of steeredMessages) {
+        takeMessage(steered);
+        activeAsked = askedWordsOf(String(steered.message?.content ?? ""));
+      }
+      const steeredLine =
+        scenario.lang === "zh"
+          ? `已按中途调整写入：${activeAsked}`
+          : `Steered write applied: ${activeAsked}`;
+      await callTool("propose_changes", {
+        mindId: targetMindId,
+        version: read.version,
+        changes: [{ paragraph: "¶end+", text: steeredLine }],
+      });
+      await agent.close();
+      finish(
+        scenario.lang === "zh"
+          ? `已按新方向更新笔记：${activeAsked}`
+          : `Updated Note with steered direction: ${activeAsked}`,
+      );
+      return;
+    } finally {
+      activeScenarioKey = null;
     }
-    const steeredLine =
-      scenario.lang === "zh"
-        ? `已按中途调整写入：${activeAsked}`
-        : `Steered write applied: ${activeAsked}`;
-    await callTool("propose_changes", {
-      mindId: targetMindId,
-      version: read.version,
-      changes: [{ paragraph: "¶end+", text: steeredLine }],
-    });
-    await agent.close();
-    finish(
-      scenario.lang === "zh"
-        ? `已按新方向更新笔记：${activeAsked}`
-        : `Updated Note with steered direction: ${activeAsked}`,
-    );
-    return;
   }
 
   // N10: Concurrent run in one of 3 Notes

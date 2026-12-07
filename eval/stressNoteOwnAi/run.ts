@@ -1,6 +1,7 @@
 import { constants as fsConstants } from "node:fs";
-import { access, chmod, mkdir, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
+import { access, chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer, request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getSchema } from "@tiptap/core";
@@ -76,6 +77,9 @@ interface TurnMeasurement {
   firstWordsSec: number | null;
   maxSilenceSec: number;
   totalSec: number;
+  setupSec?: number;
+  inspectSec?: number;
+  teardownSec?: number;
   steps: number;
   asks: number;
   noteChars: number;
@@ -165,11 +169,43 @@ async function resolveOnPath(names: readonly string[]): Promise<string | null> {
   return null;
 }
 
+function splitCommandLine(input: string): string[] {
+  const tokens: string[] = [];
+  let current = "";
+  let quote: "'" | '"' | null = null;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i];
+    if (ch === undefined) continue;
+    if (quote) {
+      if (ch === quote) quote = null;
+      else current += ch;
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+    } else if (/\s/.test(ch)) {
+      if (current) {
+        tokens.push(current);
+        current = "";
+      }
+    } else {
+      current += ch;
+    }
+  }
+  if (quote) throw new Error("Unclosed quote in --command");
+  if (current) tokens.push(current);
+  return tokens;
+}
+
 async function writeTapShim(
   tapBinDir: string,
   shimName: string,
   tapConfigPath: string,
 ): Promise<string> {
+  if (process.platform === "win32") {
+    const shimPath = join(tapBinDir, `${shimName}.cmd`);
+    const script = `@echo off\r\n"${process.execPath}" "${WIRE_TAP}" --tap-config "${tapConfigPath}" %*\r\n`;
+    await writeFile(shimPath, script, "utf8");
+    return shimPath;
+  }
   const shimPath = join(tapBinDir, shimName);
   const esc = (v: string) => `'${v.replaceAll("'", "'\\''")}'`;
   const script = [
@@ -278,13 +314,18 @@ async function runStandaloneOne(opts: {
   caseId: CaseId;
   lang: "en" | "zh";
 }): Promise<TurnMeasurement> {
-  const startedAt = Date.now();
-  let lastProgressAt = startedAt;
+  const setupStartedAt = Date.now();
+  let promptStartedAt = setupStartedAt;
+  let lastProgressAt = setupStartedAt;
   let maxSilenceMs = 0;
   let firstVisibleSec: number | null = null;
   let firstWordsSec: number | null = null;
+  let setupSec = 0;
+  let totalSec = 0;
+  let teardownSec = 0;
   let steps = 0;
   let asks = 0;
+  let reply = "";
   const errors: string[] = [];
   const timeline: { atSec: number; kind: string; detail: string }[] = [];
 
@@ -293,7 +334,7 @@ async function runStandaloneOne(opts: {
     const gap = now - lastProgressAt;
     if (gap > maxSilenceMs) maxSilenceMs = gap;
     lastProgressAt = now;
-    const atSec = Math.round(((now - startedAt) / 1000) * 100) / 100;
+    const atSec = Math.round(((now - promptStartedAt) / 1000) * 100) / 100;
     if (firstVisibleSec === null) firstVisibleSec = atSec;
     if (timeline.length < 120) timeline.push({ atSec, kind, detail });
   };
@@ -305,19 +346,47 @@ async function runStandaloneOne(opts: {
   });
 
   let nextId = 1;
+  let closedReason: string | null = null;
   const pending = new Map<
     string,
     { resolve: (v: Record<string, unknown>) => void; reject: (e: Error) => void }
   >();
   const stderrChunks: string[] = [];
 
-  const send = (msg: unknown) => {
-    if (!child.stdin.destroyed && !child.stdin.writableEnded) {
-      child.stdin.write(`${JSON.stringify(msg)}\n`);
+  const failAll = (reason: string) => {
+    closedReason ??= reason;
+    for (const entry of pending.values()) entry.reject(new Error(closedReason));
+    pending.clear();
+  };
+
+  child.on("error", (error) => {
+    failAll(`Standalone ACP spawn failed: ${error.message}`);
+  });
+  child.stdin.on("error", (error) => {
+    failAll(`Standalone ACP stdin error: ${error.message}`);
+  });
+  child.on("close", (code, signal) => {
+    const detail = stderrChunks.join("").trim().slice(0, 300);
+    const reason = `Standalone ACP exited (code=${code ?? "null"}, signal=${signal ?? "none"})${detail ? `: ${detail}` : ""}`;
+    failAll(reason);
+  });
+
+  const send = (msg: unknown): boolean => {
+    if (closedReason || child.stdin.destroyed || child.stdin.writableEnded) {
+      failAll(closedReason ?? "Standalone ACP stdin is closed");
+      return false;
     }
+    child.stdin.write(`${JSON.stringify(msg)}\n`, (error) => {
+      if (error) failAll(`Standalone ACP stdin write failed: ${error.message}`);
+    });
+    return true;
   };
   const request = (method: string, params: Record<string, unknown>, timeoutMs: number) =>
     new Promise<Record<string, unknown>>((resolve, reject) => {
+      if (closedReason) {
+        reject(new Error(closedReason));
+        return;
+      }
       const id = nextId++;
       const key = String(id);
       const timer = setTimeout(() => {
@@ -334,7 +403,11 @@ async function runStandaloneOne(opts: {
           reject(e);
         },
       });
-      send({ jsonrpc: "2.0", id, method, params });
+      if (!send({ jsonrpc: "2.0", id, method, params })) {
+        pending.delete(key);
+        clearTimeout(timer);
+        reject(new Error(closedReason ?? "Standalone ACP stdin is closed"));
+      }
     });
 
   let buf = "";
@@ -377,11 +450,14 @@ async function runStandaloneOne(opts: {
               const piece = String(
                 (update.content as Record<string, unknown> | undefined)?.text ?? "",
               );
-              if (piece.trim().length > 0) {
-                if (firstWordsSec === null) {
-                  firstWordsSec = Math.round(((Date.now() - startedAt) / 1000) * 100) / 100;
+              if (piece) {
+                reply += piece;
+                if (piece.trim().length > 0) {
+                  if (firstWordsSec === null) {
+                    firstWordsSec = Math.round(((Date.now() - promptStartedAt) / 1000) * 100) / 100;
+                  }
+                  noteActivity("chunk", `${piece.length} chars`);
                 }
-                noteActivity("chunk", `${piece.length} chars`);
               }
             }
           } else if (parsed.id !== undefined && parsed.id !== null) {
@@ -419,16 +495,28 @@ async function runStandaloneOne(opts: {
       Math.min(opts.timeoutMs, 30_000),
     );
     const sessionId = String(created.sessionId ?? "");
-    await request(
+    promptStartedAt = Date.now();
+    lastProgressAt = promptStartedAt;
+    setupSec = Math.round(((promptStartedAt - setupStartedAt) / 1000) * 100) / 100;
+    const promptResult = await request(
       "session/prompt",
       { sessionId, prompt: [{ type: "text", text: opts.prompt }] },
       opts.timeoutMs,
     );
+    const stopReason = typeof promptResult.stopReason === "string" ? promptResult.stopReason : "";
+    if (stopReason === "cancelled") {
+      errors.push("Standalone turn returned stopReason=cancelled");
+    }
+    if (reply.trim().length === 0) {
+      errors.push("Standalone turn produced empty reply text");
+    }
   } catch (error) {
     errors.push(error instanceof Error ? error.message : String(error));
   } finally {
-    const endGap = Date.now() - lastProgressAt;
+    const promptFinishedAt = Date.now();
+    const endGap = promptFinishedAt - lastProgressAt;
     if (endGap > maxSilenceMs) maxSilenceMs = endGap;
+    totalSec = Math.round(((promptFinishedAt - promptStartedAt) / 1000) * 100) / 100;
     try {
       child.stdin.end();
     } catch {
@@ -439,6 +527,7 @@ async function runStandaloneOne(opts: {
       await delay(200);
       if (child.exitCode === null) child.kill("SIGKILL");
     }
+    teardownSec = Math.round(((Date.now() - promptFinishedAt) / 1000) * 100) / 100;
   }
 
   return {
@@ -449,10 +538,12 @@ async function runStandaloneOne(opts: {
     firstVisibleSec,
     firstWordsSec,
     maxSilenceSec: Math.round((maxSilenceMs / 1000) * 100) / 100,
-    totalSec: Math.round(((Date.now() - startedAt) / 1000) * 100) / 100,
+    totalSec,
+    setupSec,
+    teardownSec,
     steps,
     asks,
-    noteChars: 0,
+    noteChars: reply.trim().length,
     noteCitations: 0,
     pass: errors.length === 0,
     errors,
@@ -474,25 +565,34 @@ async function main() {
   }
 
   const spec = PROGRAM_SPECS[args.program];
-  const dataDir = args.dataDir;
-  const appHome = join(dataDir, "app-home");
-  const tapBinDir = join(dataDir, "tap-bin");
-  const smallDocsDir = join(dataDir, "small-docs");
-  const transcriptsDirEn = join(dataDir, "transcripts-en");
-  const transcriptsDirZh = join(dataDir, "transcripts-zh");
+  const baseDataDir = args.dataDir;
+  await mkdir(baseDataDir, { recursive: true });
+  const workspaceDir = await mkdtemp(join(baseDataDir, "run-"));
+  const appHome = join(workspaceDir, "app-home");
+  const tapBinDir = join(workspaceDir, "tap-bin");
+  const smallDocsDir = join(workspaceDir, "small-docs");
+  const transcriptsDirEn = join(workspaceDir, "transcripts-en");
+  const transcriptsDirZh = join(workspaceDir, "transcripts-zh");
   const outDir = args.outDir;
+
+  let activeCases = [...args.cases];
+  if (args.dryRun && activeCases.includes("n12")) {
+    process.stderr.write(
+      "Skipping n12 in --dry-run because dryRunFake.mjs only models the Northwind Markdown fixture.\n",
+    );
+    activeCases = activeCases.filter((caseId) => caseId !== "n12");
+  }
 
   let programHome: string;
   if (args.home) {
     programHome = args.home;
   } else if (args.dryRun) {
-    programHome = join(dataDir, "dry-run-home");
+    programHome = join(workspaceDir, "dry-run-home");
   } else {
     throw new Error("--home <dir> is required for live runs (or pass --dry-run).");
   }
 
   await Promise.all([
-    mkdir(dataDir, { recursive: true }),
     mkdir(appHome, { recursive: true }),
     mkdir(tapBinDir, { recursive: true }),
     mkdir(smallDocsDir, { recursive: true }),
@@ -513,10 +613,25 @@ async function main() {
 
   let targetCommand: string;
   let prefixArgs: string[] = [];
-  const standaloneArgs: readonly string[] = spec.acpArgs;
+  let standaloneArgs: readonly string[] = spec.acpArgs;
   if (args.dryRun) {
     targetCommand = process.execPath;
     prefixArgs = [DRY_RUN_FAKE];
+    if (spec.id === "custom-acp") standaloneArgs = [];
+  } else if (spec.id === "custom-acp") {
+    if (args.command) {
+      const tokens = splitCommandLine(args.command);
+      const [cmd, ...rest] = tokens;
+      if (!cmd) throw new Error("--command cannot be empty");
+      targetCommand = cmd;
+      prefixArgs = rest;
+      standaloneArgs = [];
+    } else if (args.programBin) {
+      targetCommand = args.programBin;
+      standaloneArgs = [];
+    } else {
+      throw new Error('custom-acp requires --command "<binary> [args...]" (or --dry-run).');
+    }
   } else if (args.programBin) {
     targetCommand = args.programBin;
   } else {
@@ -529,7 +644,7 @@ async function main() {
 
   const asksOut = join(outDir, "raw-asks.jsonl");
   const metricsOut = join(outDir, "tap-metrics.jsonl");
-  const tapConfigPath = join(dataDir, "tap-config.json");
+  const tapConfigPath = join(workspaceDir, "tap-config.json");
   await writeFile(
     tapConfigPath,
     JSON.stringify(
@@ -549,276 +664,445 @@ async function main() {
   );
   const tapShim = await writeTapShim(tapBinDir, spec.binaryName || "custom-acp-tap", tapConfigPath);
 
+  const configureProgramOnHost = async (host: Awaited<ReturnType<typeof openAppHost>>) => {
+    await host.setAgentsEnabled(true);
+    if (spec.id === "custom-acp") {
+      await host.setCustomAcpCommand(tapShim);
+    } else {
+      await host.setOwnAiProgram(spec.id as unknown as AgentClientId, true);
+    }
+  };
+
   const timeoutMs = args.timeoutSec * 1000;
   const rows: TurnMeasurement[] = [];
 
-  for (let repeat = 1; repeat <= args.repeats; repeat += 1) {
-    // 1. Run inside the real built Electron app
-    const runDataDir = join(dataDir, `app-r${repeat}`);
-    const runAppHome = join(dataDir, `app-home-r${repeat}`);
-    const host = await openAppHost({
-      appPath: args.appPath,
-      spec,
-      dataDir: runDataDir,
-      appHome: runAppHome,
-      tapBinDir,
-      tapCommand: tapShim,
-    });
+  try {
+    for (let repeat = 1; repeat <= args.repeats; repeat += 1) {
+      // 1. Run inside the real built Electron app (re-creating host on timeout so runaway turns cannot distort the next case)
+      let hostSession = 0;
+      const openPreparedHost = async () => {
+        hostSession += 1;
+        const runDataDir = join(workspaceDir, `app-r${repeat}-s${hostSession}`);
+        const runAppHome = join(workspaceDir, `app-home-r${repeat}-s${hostSession}`);
+        const host = await openAppHost({
+          appPath: args.appPath,
+          spec,
+          dataDir: runDataDir,
+          appHome: runAppHome,
+          tapBinDir,
+          tapCommand: tapShim,
+        });
+        try {
+          await configureProgramOnHost(host);
 
-    try {
-      await host.setAgentsEnabled(true);
-      await host.setOwnAiProgram(spec.id as unknown as AgentClientId, true);
+          const smallFolderId = await host.createFolder(`Small-R${repeat}`);
+          const smallIds = await host.addDocuments(smallDocPaths);
+          for (const id of smallIds) await host.assignDocumentGroup(id, smallFolderId);
 
-      const smallFolderId = await host.createFolder(`Small-R${repeat}`);
-      const smallIds = await host.addDocuments(smallDocPaths);
-      for (const id of smallIds) await host.assignDocumentGroup(id, smallFolderId);
+          const tFolderEn = await host.createFolder(`Transcripts-EN-R${repeat}`);
+          const tIdsEn = await host.addDocuments(transcriptsEn.map((d) => d.path));
+          for (const id of tIdsEn) await host.assignDocumentGroup(id, tFolderEn);
 
-      const tFolderEn = await host.createFolder(`Transcripts-EN-R${repeat}`);
-      const tIdsEn = await host.addDocuments(transcriptsEn.map((d) => d.path));
-      for (const id of tIdsEn) await host.assignDocumentGroup(id, tFolderEn);
+          const tFolderZh = await host.createFolder(`Transcripts-ZH-R${repeat}`);
+          const tIdsZh = await host.addDocuments(transcriptsZh.map((d) => d.path));
+          for (const id of tIdsZh) await host.assignDocumentGroup(id, tFolderZh);
 
-      const tFolderZh = await host.createFolder(`Transcripts-ZH-R${repeat}`);
-      const tIdsZh = await host.addDocuments(transcriptsZh.map((d) => d.path));
-      for (const id of tIdsZh) await host.assignDocumentGroup(id, tFolderZh);
+          const allDocIds = [...smallIds, ...tIdsEn, ...tIdsZh];
+          const deadline = Date.now() + 90_000;
+          while (Date.now() < deadline) {
+            const docs = await host.listDocuments();
+            const mine = docs.filter((d) => allDocIds.includes(d.id));
+            if (mine.length === allDocIds.length && mine.every((d) => d.status === "ready")) break;
+            await delay(150);
+          }
+          return { host, smallFolderId, tFolderEn, tFolderZh };
+        } catch (error) {
+          await host.close().catch(() => {});
+          throw error;
+        }
+      };
 
-      // Wait for all added documents to finish indexing
-      const allDocIds = [...smallIds, ...tIdsEn, ...tIdsZh];
-      const deadline = Date.now() + 90_000;
-      while (Date.now() < deadline) {
-        const docs = await host.listDocuments();
-        const mine = docs.filter((d) => allDocIds.includes(d.id));
-        if (mine.length === allDocIds.length && mine.every((d) => d.status === "ready")) break;
-        await delay(150);
+      let prepared = await openPreparedHost();
+      try {
+        for (const lang of args.langs) {
+          for (const caseId of activeCases) {
+            if (caseId === "n16") continue;
+            const folderId =
+              caseId === "n12"
+                ? lang === "zh"
+                  ? prepared.tFolderZh
+                  : prepared.tFolderEn
+                : prepared.smallFolderId;
+            const mindId = await prepared.host.createMind(
+              `Stress ${caseId.toUpperCase()} ${lang} R${repeat}`,
+              folderId,
+            );
+            const agents = await prepared.host.listNoteAgents(mindId);
+            const pairing = agents.find((a) => String(a.client) === spec.id);
+            if (!pairing) throw new Error(`Program ${spec.id} unavailable in listNoteAgents`);
+
+            const prompt = promptsFor(caseId, lang).notePrompt;
+            const startedAt = Date.now();
+            let lastProgressAt = startedAt;
+            let maxSilenceMs = 0;
+            let firstVisibleSec: number | null = null;
+            let firstWordsSec: number | null = null;
+            let lastSig = "";
+            let asks = 0;
+            let maxSteps = 0;
+            let timedOut = false;
+            const answeredIds = new Set<string>();
+            const errors: string[] = [];
+            const timeline: { atSec: number; kind: string; detail: string }[] = [];
+            let finalEvent: NoteTurnEvent | null = null;
+            let activeTurnId: string | null = null;
+
+            let resolveDone!: (ev: NoteTurnEvent) => void;
+            const donePromise = new Promise<NoteTurnEvent>((r) => {
+              resolveDone = r;
+            });
+
+            const onEvent = (ev: NoteTurnEvent) => {
+              if (activeTurnId && ev.turnId !== activeTurnId) return;
+              finalEvent = ev;
+              if (ev.steps.length > maxSteps) maxSteps = ev.steps.length;
+              const now = Date.now();
+              const sig = `${ev.state}|${ev.doing?.kind ?? ""}|${ev.steps.length}|${ev.reply.length}|${ev.questions.length}`;
+              if (sig !== lastSig) {
+                const gap = now - lastProgressAt;
+                if (gap > maxSilenceMs) maxSilenceMs = gap;
+                lastProgressAt = now;
+                lastSig = sig;
+                const atSec = Math.round(((now - startedAt) / 1000) * 100) / 100;
+                if (
+                  firstVisibleSec === null &&
+                  (ev.doing || ev.steps.length > 0 || ev.reply.trim().length > 0)
+                ) {
+                  firstVisibleSec = atSec;
+                }
+                if (firstWordsSec === null && ev.reply.trim().length > 0) {
+                  firstWordsSec = atSec;
+                }
+                if (timeline.length < 120) {
+                  timeline.push({
+                    atSec,
+                    kind: ev.doing?.kind ?? ev.state,
+                    detail: `steps=${ev.steps.length} replyChars=${ev.reply.length}`,
+                  });
+                }
+              }
+              for (const q of ev.questions) {
+                if (answeredIds.has(q.id)) continue;
+                answeredIds.add(q.id);
+                asks += 1;
+                void prepared.host
+                  .answerInNote(ev.conversationId, q.id, chooseAllowOnce(q))
+                  .catch((err) => {
+                    errors.push(
+                      `answerInNote: ${err instanceof Error ? err.message : String(err)}`,
+                    );
+                  });
+              }
+              if (ev.state !== "working") resolveDone(ev);
+            };
+
+            const unsub = await prepared.host.onNoteTurn(onEvent);
+            try {
+              const start = await prepared.host.askInNote({
+                mindId,
+                words: prompt,
+                pairingId: pairing.id,
+                conversationId: null,
+              });
+              if (start.kind !== "started") {
+                errors.push(`askInNote=${start.kind}`);
+              } else {
+                activeTurnId = start.turnId;
+                const nowEv = await prepared.host.noteTurnNow(start.conversationId);
+                if (nowEv) onEvent(nowEv);
+                let timerId: ReturnType<typeof setTimeout> | undefined;
+                const timer = new Promise<"timeout">((r) => {
+                  timerId = setTimeout(() => r("timeout"), timeoutMs);
+                });
+                const res = await Promise.race([donePromise, timer]);
+                if (timerId !== undefined) clearTimeout(timerId);
+                if (res === "timeout") {
+                  timedOut = true;
+                  errors.push(`Timed out after ${args.timeoutSec}s`);
+                } else if (res.state !== "landed") {
+                  errors.push(`state=${res.state} problem=${res.problem ?? ""}`);
+                }
+              }
+            } finally {
+              unsub();
+            }
+
+            const turnFinishedAt = Date.now();
+            const endGap = turnFinishedAt - lastProgressAt;
+            if (endGap > maxSilenceMs) maxSilenceMs = endGap;
+            const totalSec = Math.round(((turnFinishedAt - startedAt) / 1000) * 100) / 100;
+
+            let noteChars = 0;
+            let noteCitations = 0;
+            const inspectStartedAt = Date.now();
+            if (!timedOut && (caseId === "n2" || caseId === "n12")) {
+              let snap = await prepared.host.readMindSnapshot(mindId);
+              if (snap) {
+                const accept = buildAcceptProposalsUpdate(snap);
+                if (accept) {
+                  await prepared.host.applyMindUpdate(mindId, accept);
+                  snap = await prepared.host.readMindSnapshot(mindId);
+                }
+              }
+              if (snap) {
+                const docs = await prepared.host.listDocuments();
+                const inspected = inspectNoteSnapshot(snap, docs, folderId);
+                noteChars = inspected.text.trim().length;
+                noteCitations = countCitationsInSnapshot(snap.state);
+              }
+              if (errors.length === 0) {
+                if (noteChars === 0) {
+                  errors.push(`Expected written Note content for ${caseId}, found 0 chars`);
+                }
+                if (noteCitations === 0) {
+                  errors.push(`Expected Citations in saved Note for ${caseId}, found 0`);
+                }
+              }
+            }
+            const inspectSec = Math.round(((Date.now() - inspectStartedAt) / 1000) * 100) / 100;
+
+            rows.push({
+              repeat,
+              caseId,
+              lang,
+              mode: "note",
+              firstVisibleSec,
+              firstWordsSec,
+              maxSilenceSec: Math.round((maxSilenceMs / 1000) * 100) / 100,
+              totalSec,
+              inspectSec,
+              steps: Math.max(maxSteps, (finalEvent as NoteTurnEvent | null)?.steps.length ?? 0),
+              asks,
+              noteChars,
+              noteCitations,
+              pass: errors.length === 0,
+              errors,
+              timeline,
+            });
+
+            if (timedOut) {
+              await prepared.host.close().catch(() => {});
+              prepared = await openPreparedHost();
+            }
+          }
+        }
+      } finally {
+        await prepared.host.close().catch(() => {});
       }
 
+      // 2. Run the exact same prompts in standalone program alone (no Electron app running!)
       for (const lang of args.langs) {
-        for (const caseId of args.cases) {
+        for (const caseId of activeCases) {
           if (caseId === "n16") continue;
-          const folderId =
-            caseId === "n12" ? (lang === "zh" ? tFolderZh : tFolderEn) : smallFolderId;
-          const mindId = await host.createMind(
-            `Stress ${caseId.toUpperCase()} ${lang} R${repeat}`,
-            folderId,
-          );
-          const agents = await host.listNoteAgents(mindId);
-          const pairing = agents.find((a) => String(a.client) === spec.id);
-          if (!pairing) throw new Error(`Program ${spec.id} unavailable in listNoteAgents`);
-
-          const prompt = promptsFor(caseId, lang).notePrompt;
-          const startedAt = Date.now();
-          let lastProgressAt = startedAt;
-          let maxSilenceMs = 0;
-          let firstVisibleSec: number | null = null;
-          let firstWordsSec: number | null = null;
-          let lastSig = "";
-          let asks = 0;
-          let maxSteps = 0;
-          const answeredIds = new Set<string>();
-          const errors: string[] = [];
-          const timeline: { atSec: number; kind: string; detail: string }[] = [];
-          let finalEvent: NoteTurnEvent | null = null;
-          let activeTurnId: string | null = null;
-
-          let resolveDone!: (ev: NoteTurnEvent) => void;
-          const donePromise = new Promise<NoteTurnEvent>((r) => {
-            resolveDone = r;
-          });
-
-          const onEvent = (ev: NoteTurnEvent) => {
-            if (activeTurnId && ev.turnId !== activeTurnId) return;
-            finalEvent = ev;
-            if (ev.steps.length > maxSteps) maxSteps = ev.steps.length;
-            const now = Date.now();
-            const sig = `${ev.state}|${ev.doing?.kind ?? ""}|${ev.steps.length}|${ev.reply.length}|${ev.questions.length}`;
-            if (sig !== lastSig) {
-              const gap = now - lastProgressAt;
-              if (gap > maxSilenceMs) maxSilenceMs = gap;
-              lastProgressAt = now;
-              lastSig = sig;
-              const atSec = Math.round(((now - startedAt) / 1000) * 100) / 100;
-              if (
-                firstVisibleSec === null &&
-                (ev.doing || ev.steps.length > 0 || ev.reply.trim().length > 0)
-              ) {
-                firstVisibleSec = atSec;
-              }
-              if (firstWordsSec === null && ev.reply.trim().length > 0) {
-                firstWordsSec = atSec;
-              }
-              if (timeline.length < 120) {
-                timeline.push({
-                  atSec,
-                  kind: ev.doing?.kind ?? ev.state,
-                  detail: `steps=${ev.steps.length} replyChars=${ev.reply.length}`,
-                });
-              }
-            }
-            for (const q of ev.questions) {
-              if (answeredIds.has(q.id)) continue;
-              answeredIds.add(q.id);
-              asks += 1;
-              void host.answerInNote(ev.conversationId, q.id, chooseAllowOnce(q)).catch((err) => {
-                errors.push(`answerInNote: ${err instanceof Error ? err.message : String(err)}`);
-              });
-            }
-            if (ev.state !== "working") resolveDone(ev);
-          };
-
-          const unsub = await host.onNoteTurn(onEvent);
-          try {
-            const start = await host.askInNote({
-              mindId,
-              words: prompt,
-              pairingId: pairing.id,
-              conversationId: null,
-            });
-            if (start.kind !== "started") {
-              errors.push(`askInNote=${start.kind}`);
-            } else {
-              activeTurnId = start.turnId;
-              const nowEv = await host.noteTurnNow(start.conversationId);
-              if (nowEv) onEvent(nowEv);
-              let timerId: ReturnType<typeof setTimeout> | undefined;
-              const timer = new Promise<"timeout">((r) => {
-                timerId = setTimeout(() => r("timeout"), timeoutMs);
-              });
-              const res = await Promise.race([donePromise, timer]);
-              if (timerId !== undefined) clearTimeout(timerId);
-              if (res === "timeout") {
-                errors.push(`Timed out after ${args.timeoutSec}s`);
-              } else if (res.state !== "landed") {
-                errors.push(`state=${res.state} problem=${res.problem ?? ""}`);
-              }
-            }
-          } finally {
-            unsub();
-          }
-
-          const endGap = Date.now() - lastProgressAt;
-          if (endGap > maxSilenceMs) maxSilenceMs = endGap;
-
-          let noteChars = 0;
-          let noteCitations = 0;
-          if (caseId === "n2" || caseId === "n12") {
-            let snap = await host.readMindSnapshot(mindId);
-            if (snap) {
-              const accept = buildAcceptProposalsUpdate(snap);
-              if (accept) {
-                await host.applyMindUpdate(mindId, accept);
-                snap = await host.readMindSnapshot(mindId);
-              }
-            }
-            if (snap) {
-              const docs = await host.listDocuments();
-              const inspected = inspectNoteSnapshot(snap, docs, folderId);
-              noteChars = inspected.text.length;
-              noteCitations = countCitationsInSnapshot(snap.state);
-            }
-          }
-
-          rows.push({
+          const cwd =
+            caseId === "n12" ? (lang === "zh" ? transcriptsDirZh : transcriptsDirEn) : smallDocsDir;
+          const prompt = promptsFor(caseId, lang).standalonePrompt;
+          const row = await runStandaloneOne({
+            tapCommand: tapShim,
+            acpArgs: standaloneArgs,
+            cwd,
+            prompt,
+            timeoutMs,
             repeat,
             caseId,
             lang,
-            mode: "note",
-            firstVisibleSec,
-            firstWordsSec,
-            maxSilenceSec: Math.round((maxSilenceMs / 1000) * 100) / 100,
-            totalSec: Math.round(((Date.now() - startedAt) / 1000) * 100) / 100,
-            steps: Math.max(maxSteps, (finalEvent as NoteTurnEvent | null)?.steps.length ?? 0),
-            asks,
-            noteChars,
-            noteCitations,
-            pass: errors.length === 0,
-            errors,
-            timeline,
           });
+          rows.push(row);
         }
       }
-    } finally {
-      await host.close();
     }
 
-    // 2. Run the exact same prompts in standalone program alone (no Electron app running!)
-    for (const lang of args.langs) {
-      for (const caseId of args.cases) {
-        if (caseId === "n16") continue;
-        const cwd =
-          caseId === "n12" ? (lang === "zh" ? transcriptsDirZh : transcriptsDirEn) : smallDocsDir;
-        const prompt = promptsFor(caseId, lang).standalonePrompt;
-        const row = await runStandaloneOne({
-          tapCommand: tapShim,
-          acpArgs: standaloneArgs,
-          cwd,
-          prompt,
-          timeoutMs,
-          repeat,
-          caseId,
-          lang,
+    // Optional N16 live network-drop and same-Note recovery test via local socket-resetting proxy
+    if (activeCases.includes("n16") && !args.dryRun) {
+      const prevHost = process.env.OPENAI_HOST;
+      let shouldReset = true;
+      let resetHits = 0;
+      const server = createServer((req, res) => {
+        if (shouldReset) {
+          resetHits += 1;
+          setTimeout(() => {
+            res.socket?.destroy();
+          }, 150);
+          return;
+        }
+        if (!prevHost) {
+          res.statusCode = 502;
+          res.end("No upstream OPENAI_HOST to forward to");
+          return;
+        }
+        const upstream = new URL(req.url ?? "/", prevHost);
+        const requester = upstream.protocol === "https:" ? httpsRequest : httpRequest;
+        const upstreamReq = requester(
+          upstream,
+          { method: req.method, headers: { ...req.headers, host: upstream.host } },
+          (upstreamRes) => {
+            res.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.headers);
+            upstreamRes.pipe(res);
+          },
+        );
+        upstreamReq.on("error", () => {
+          if (!res.headersSent) res.statusCode = 502;
+          res.end();
         });
-        rows.push(row);
-      }
-    }
-  }
-
-  // Optional N16 live network-drop test via local socket-resetting proxy
-  if (args.cases.includes("n16") && !args.dryRun) {
-    const server = createServer((_req, res) => {
-      setTimeout(() => {
-        res.socket?.destroy();
-      }, 150);
-    });
-    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-    const addr = server.address();
-    const port = typeof addr === "object" && addr ? addr.port : 0;
-    const prevHost = process.env.OPENAI_HOST;
-    process.env.OPENAI_HOST = `http://127.0.0.1:${port}`;
-    const dropDir = join(dataDir, "drop-test");
-    const dropHome = join(dataDir, "drop-home");
-    const host = await openAppHost({
-      appPath: args.appPath,
-      spec,
-      dataDir: dropDir,
-      appHome: dropHome,
-      tapBinDir,
-      tapCommand: tapShim,
-    });
-    try {
-      await host.setAgentsEnabled(true);
-      await host.setOwnAiProgram(spec.id as unknown as AgentClientId, true);
-      const folderId = await host.createFolder("N16-Drop");
-      const mindId = await host.createMind("Network Drop Live Note", folderId);
-      const agents = await host.listNoteAgents(mindId);
-      const pairing = agents.find((a) => String(a.client) === spec.id);
-      if (pairing) {
-        const t0 = Date.now();
+        req.pipe(upstreamReq);
+      });
+      await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+      const addr = server.address();
+      const port = typeof addr === "object" && addr ? addr.port : 0;
+      process.env.OPENAI_HOST = `http://127.0.0.1:${port}`;
+      const dropDir = join(workspaceDir, "drop-test");
+      const dropHome = join(workspaceDir, "drop-home");
+      const runDropTurn = async (
+        host: Awaited<ReturnType<typeof openAppHost>>,
+        mindId: string,
+        pairingId: string,
+        words: string,
+        waitMs: number,
+      ): Promise<NoteTurnEvent | null> => {
+        let activeTurnId: string | null = null;
         let outcomeEv: NoteTurnEvent | null = null;
-        let resolveDrop!: (ev: NoteTurnEvent) => void;
-        const dropDone = new Promise<NoteTurnEvent>((r) => {
-          resolveDrop = r;
+        let resolveTurn!: (ev: NoteTurnEvent) => void;
+        const done = new Promise<NoteTurnEvent>((r) => {
+          resolveTurn = r;
         });
         const unsub = await host.onNoteTurn((ev) => {
+          if (activeTurnId && ev.turnId !== activeTurnId) return;
           outcomeEv = ev;
-          if (ev.state !== "working") resolveDrop(ev);
+          if (ev.state !== "working") resolveTurn(ev);
         });
-        const start = await host.askInNote({
-          mindId,
-          words: promptsFor("n16", "en").notePrompt,
-          pairingId: pairing.id,
-          conversationId: null,
-        });
-        if (start.kind === "started") {
-          let dropTimer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const start = await host.askInNote({
+            mindId,
+            words,
+            pairingId,
+            conversationId: null,
+          });
+          if (start.kind !== "started") return null;
+          activeTurnId = start.turnId;
+          const nowEv = await host.noteTurnNow(start.conversationId);
+          if (nowEv && nowEv.turnId === activeTurnId && nowEv.state !== "working") {
+            return nowEv;
+          }
+          let timerId: ReturnType<typeof setTimeout> | undefined;
           await Promise.race([
-            dropDone,
+            done,
             new Promise<void>((r) => {
-              dropTimer = setTimeout(r, 45_000);
+              timerId = setTimeout(r, waitMs);
             }),
           ]);
-          if (dropTimer !== undefined) clearTimeout(dropTimer);
+          if (timerId !== undefined) clearTimeout(timerId);
+          return outcomeEv;
+        } finally {
+          unsub();
         }
-        unsub();
-        const ev = outcomeEv as NoteTurnEvent | null;
+      };
+
+      try {
+        const t0 = Date.now();
+        const errors: string[] = [];
+        let mindId = "";
+        let dropEv: NoteTurnEvent | null = null;
+        let recoveryEv: NoteTurnEvent | null = null;
+
+        let host = await openAppHost({
+          appPath: args.appPath,
+          spec,
+          dataDir: dropDir,
+          appHome: dropHome,
+          tapBinDir,
+          tapCommand: tapShim,
+        });
+        try {
+          await configureProgramOnHost(host);
+          const folderId = await host.createFolder("N16-Drop");
+          const docIds = await host.addDocuments(smallDocPaths);
+          for (const id of docIds) await host.assignDocumentGroup(id, folderId);
+          mindId = await host.createMind("Network Drop Live Note", folderId);
+          const agents = await host.listNoteAgents(mindId);
+          const pairing = agents.find((a) => String(a.client) === spec.id);
+          if (!pairing) {
+            errors.push(`Program ${spec.id} unavailable in listNoteAgents`);
+          } else {
+            dropEv = await runDropTurn(
+              host,
+              mindId,
+              pairing.id,
+              promptsFor("n16", "en").notePrompt,
+              45_000,
+            );
+            if (resetHits === 0) {
+              errors.push("Proxy observed 0 socket resets during N16 drop trial");
+            }
+            if (!dropEv || dropEv.state !== "failed") {
+              errors.push(
+                dropEv
+                  ? `Expected failed state after socket reset, got state=${dropEv.state} problem=${dropEv.problem ?? ""}`
+                  : "No terminal event after socket reset",
+              );
+            }
+            if (prevHost) {
+              shouldReset = false;
+              recoveryEv = await runDropTurn(
+                host,
+                mindId,
+                pairing.id,
+                promptsFor("n16", "en").notePrompt,
+                timeoutMs,
+              );
+            }
+          }
+        } finally {
+          await host.close().catch(() => {});
+        }
+
+        if (!prevHost && mindId && errors.length === 0) {
+          delete process.env.OPENAI_HOST;
+          host = await openAppHost({
+            appPath: args.appPath,
+            spec,
+            dataDir: dropDir,
+            appHome: dropHome,
+            tapBinDir,
+            tapCommand: tapShim,
+          });
+          try {
+            await configureProgramOnHost(host);
+            const agents = await host.listNoteAgents(mindId);
+            const pairing = agents.find((a) => String(a.client) === spec.id);
+            if (!pairing) {
+              errors.push(`Program ${spec.id} unavailable during N16 recovery`);
+            } else {
+              recoveryEv = await runDropTurn(
+                host,
+                mindId,
+                pairing.id,
+                promptsFor("n16", "en").notePrompt,
+                timeoutMs,
+              );
+            }
+          } finally {
+            await host.close().catch(() => {});
+          }
+        }
+
+        if (errors.length === 0 && (!recoveryEv || recoveryEv.state !== "landed")) {
+          errors.push(
+            recoveryEv
+              ? `Recovery turn failed: state=${recoveryEv.state} problem=${recoveryEv.problem ?? ""}`
+              : "Recovery turn produced no terminal event",
+          );
+        }
+
         rows.push({
           repeat: 1,
           caseId: "n16",
@@ -828,71 +1112,70 @@ async function main() {
           firstWordsSec: null,
           maxSilenceSec: Math.round(((Date.now() - t0) / 1000) * 100) / 100,
           totalSec: Math.round(((Date.now() - t0) / 1000) * 100) / 100,
-          steps: ev?.steps.length ?? 0,
+          steps: (dropEv?.steps.length ?? 0) + (recoveryEv?.steps.length ?? 0),
           asks: 0,
           noteChars: 0,
           noteCitations: 0,
-          pass: ev !== null && ev.state === "failed",
-          errors: ev ? [`state=${ev.state} problem=${ev.problem ?? ""}`] : ["no event / hung"],
+          pass: errors.length === 0,
+          errors,
           timeline: [],
         });
+      } finally {
+        if (prevHost === undefined) delete process.env.OPENAI_HOST;
+        else process.env.OPENAI_HOST = prevHost;
+        server.close();
       }
-    } finally {
-      await host.close();
-      if (prevHost === undefined) delete process.env.OPENAI_HOST;
-      else process.env.OPENAI_HOST = prevHost;
-      server.close();
     }
-  }
 
-  // Build summary markdown table (medians across repeats)
-  const summaryLines = [
-    `# Live Note own-AI stress benchmark (${spec.title}, repeats=${args.repeats})`,
-    "",
-    "| Case | Lang | Note total (med s) | Alone total (med s) | Delta | Note 1st words (med s) | Alone 1st words (med s) | Max silence (med s) | Note steps | Alone steps | Pass |",
-    "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|",
-  ];
-  for (const caseId of args.cases) {
-    for (const lang of args.langs) {
-      const noteRows = rows.filter(
-        (r) => r.caseId === caseId && r.lang === lang && r.mode === "note",
-      );
-      const aloneRows = rows.filter(
-        (r) => r.caseId === caseId && r.lang === lang && r.mode === "standalone",
-      );
-      if (noteRows.length === 0) continue;
-      const nMed = median(noteRows.map((r) => r.totalSec));
-      const aMed = median(aloneRows.map((r) => r.totalSec));
-      const delta =
-        nMed !== null && aMed !== null && aMed > 0
-          ? `${(((nMed - aMed) / aMed) * 100).toFixed(0)}%`
-          : "—";
-      const nFw = median(
-        noteRows.map((r) => r.firstWordsSec).filter((v): v is number => v !== null),
-      );
-      const aFw = median(
-        aloneRows.map((r) => r.firstWordsSec).filter((v): v is number => v !== null),
-      );
-      const nSil = median(noteRows.map((r) => r.maxSilenceSec));
-      const nSteps = median(noteRows.map((r) => r.steps));
-      const aSteps = median(aloneRows.map((r) => r.steps));
-      const ok = [...noteRows, ...aloneRows].every((r) => r.pass);
-      summaryLines.push(
-        `| ${caseId.toUpperCase()} | ${lang} | ${nMed ?? "—"} | ${aMed ?? "—"} | ${delta} | ${nFw ?? "—"} | ${aFw ?? "—"} | ${nSil ?? "—"} | ${nSteps ?? "—"} | ${aSteps ?? "—"} | ${ok ? "PASS" : "FAIL"} |`,
-      );
+    // Build summary markdown table (medians across repeats)
+    const summaryLines = [
+      `# Live Note own-AI stress benchmark (${spec.title}, repeats=${args.repeats})`,
+      "",
+      "| Case | Lang | Note total (med s) | Alone total (med s) | Delta | Note 1st words (med s) | Alone 1st words (med s) | Max silence (med s) | Note steps | Alone steps | Pass |",
+      "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|",
+    ];
+    for (const caseId of activeCases) {
+      for (const lang of args.langs) {
+        const noteRows = rows.filter(
+          (r) => r.caseId === caseId && r.lang === lang && r.mode === "note",
+        );
+        const aloneRows = rows.filter(
+          (r) => r.caseId === caseId && r.lang === lang && r.mode === "standalone",
+        );
+        if (noteRows.length === 0) continue;
+        const nMed = median(noteRows.map((r) => r.totalSec));
+        const aMed = median(aloneRows.map((r) => r.totalSec));
+        const delta =
+          nMed !== null && aMed !== null && aMed > 0
+            ? `${(((nMed - aMed) / aMed) * 100).toFixed(0)}%`
+            : "—";
+        const nFw = median(
+          noteRows.map((r) => r.firstWordsSec).filter((v): v is number => v !== null),
+        );
+        const aFw = median(
+          aloneRows.map((r) => r.firstWordsSec).filter((v): v is number => v !== null),
+        );
+        const nSil = median(noteRows.map((r) => r.maxSilenceSec));
+        const nSteps = median(noteRows.map((r) => r.steps));
+        const aSteps = median(aloneRows.map((r) => r.steps));
+        const ok = [...noteRows, ...aloneRows].every((r) => r.pass);
+        summaryLines.push(
+          `| ${caseId.toUpperCase()} | ${lang} | ${nMed ?? "—"} | ${aMed ?? "—"} | ${delta} | ${nFw ?? "—"} | ${aFw ?? "—"} | ${nSil ?? "—"} | ${nSteps ?? "—"} | ${aSteps ?? "—"} | ${ok ? "PASS" : "FAIL"} |`,
+        );
+      }
     }
-  }
 
-  const reportMd = `${summaryLines.join("\n")}\n`;
-  await writeFile(
-    join(outDir, "report.json"),
-    `${JSON.stringify({ program: spec.id, repeats: args.repeats, rows }, null, 2)}\n`,
-  );
-  await writeFile(join(outDir, "report.md"), reportMd);
-  process.stdout.write(`\n${reportMd}`);
-
-  if (!args.keepData) {
-    await rm(dataDir, { recursive: true, force: true });
+    const reportMd = `${summaryLines.join("\n")}\n`;
+    await writeFile(
+      join(outDir, "report.json"),
+      `${JSON.stringify({ program: spec.id, repeats: args.repeats, rows }, null, 2)}\n`,
+    );
+    await writeFile(join(outDir, "report.md"), reportMd);
+    process.stdout.write(`\n${reportMd}`);
+  } finally {
+    if (!args.keepData) {
+      await rm(workspaceDir, { recursive: true, force: true });
+    }
   }
 }
 

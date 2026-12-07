@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { endLeftRuns, type ProcessRow, stillOurs, wholeTree } from "../../src/main/agentCommand";
+import { createProcessRecordWriter } from "../../src/main/agentProcessRecords";
 
 const row = (pid: number, ppid: number, pgid: number, started: string): ProcessRow => ({
   pid,
@@ -136,4 +137,25 @@ describe("what a run left running when IncarnaMind crashed", () => {
       }
     },
   );
+
+  // protects=an older queued or in-flight note() write never overwrites a newer noteSync() shutdown snapshot; fails_when=a descendant recorded at shutdown disappears after pending async writes settle
+  it("keeps the shutdown noteSync snapshot when an older async note write is in flight", async () => {
+    const folder = await mkdtemp(join(tmpdir(), "own-ai-running-race-"));
+    try {
+      const writer = createProcessRecordWriter(folder, 9001);
+      const root = { pid: 9001, pgid: 9001, started: "a" };
+      const descendant = { pid: 9002, pgid: 9002, started: "b" };
+      for (let i = 0; i < 8; i += 1) {
+        writer.note([root]);
+        writer.noteSync([root, descendant]);
+        await writer.forget(false);
+        const saved = JSON.parse(readFileSync(join(folder, "9001.json"), "utf8")) as {
+          pid: number;
+        }[];
+        expect(saved.map((entry) => entry.pid)).toEqual([9001, 9002]);
+      }
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
 });
