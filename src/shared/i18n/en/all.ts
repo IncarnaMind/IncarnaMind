@@ -25,6 +25,7 @@ export const messages = {
   "all.kind.note": "Note",
   "all.kind.page": "Page",
   "all.kind.workbook": "Workbook",
+  "all.addedAt": "Added {when}",
   "all.addedByYou": "added by you",
   "all.linked": "{folder} · linked",
   "all.meeting.minutes": "{count} min",

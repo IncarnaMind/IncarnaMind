@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type AllItem, openedOrChanged } from "../../allItems";
+import { useAllView } from "../../allView";
 import { useMindNoteStates } from "../../home";
 import { useT } from "../../i18n";
 import { useSelectionOrder } from "../../selection";
 import { useAppStore } from "../../store";
 import { useWindowed } from "../../useWindowed";
 import { AllCard } from "./AllCard";
-import { AllRow, LIST_COLUMNS } from "./AllRow";
-import { checkWords, placeWords } from "./itemWords";
+import { documentHasStatus } from "./AllParts";
+import { AllRow, LIST_COLUMNS, LIST_COLUMNS_QUIET } from "./AllRow";
+import { checkWords, placeSegments } from "./itemWords";
 import { useAllCheckStates } from "./useAllCheckStates";
 import { useAllKeys } from "./useAllKeys";
 
@@ -72,7 +74,12 @@ export function AllItems({
   const body = useRef<HTMLDivElement>(null);
   const groups = useAppStore((state) => state.library?.groups) ?? [];
   const folders = useAppStore((state) => state.folders);
+  const documents = useAppStore((state) => state.documents);
+  const activeFolderId = useAllView((state) =>
+    state.folderIds.size === 1 ? ([...state.folderIds][0] ?? null) : null,
+  );
   const disk = useMemo(() => new Map(folders.map((each) => [each.id, each])), [folders]);
+  const docsById = useMemo(() => new Map(documents.map((each) => [each.id, each])), [documents]);
   const lineHeight = grid ? CARD_HEIGHT + GRID_GAP : ROW_HEIGHT;
   const count = shown.length;
   const lines = useCallback((columns: number) => Math.ceil(count / columns), [count]);
@@ -98,6 +105,12 @@ export function AllItems({
   const drawn = shown.slice(view.from * columns, view.to * columns);
   const checkStates = useAllCheckStates(drawn);
   const noteStates = useMindNoteStates(useSettledMinds(drawn));
+  const anyCheckMark = drawn.some((item) => {
+    if (checkWords(item, checkStates.get(item.key), t) !== null) return true;
+    if (item.ref.kind === "document" && documentHasStatus(docsById.get(item.ref.id))) return true;
+    return item.kind === "meeting";
+  });
+  const columnsClass = anyCheckMark ? LIST_COLUMNS : LIST_COLUMNS_QUIET;
   const props = (item: AllItem) => {
     const writer = item.ref.kind === "mind" ? (noteStates.get(item.ref.id)?.writer ?? null) : null;
     const shownItem = item.madeBy === null && writer !== null ? { ...item, madeBy: writer } : item;
@@ -152,7 +165,7 @@ export function AllItems({
         <div role="grid" aria-multiselectable="true" aria-label={t("all.title")}>
           <div
             aria-hidden="true"
-            className={`sticky top-0 z-10 h-8 border-b border-rule bg-sheet px-1.5 text-small text-ink-meta ${LIST_COLUMNS}`}
+            className={`sticky top-0 z-10 h-8 border-b border-rule bg-sheet px-1.5 text-small text-ink-meta ${columnsClass}`}
           >
             <span />
             <span>{t("all.column.name")}</span>
@@ -162,15 +175,24 @@ export function AllItems({
             <span />
           </div>
           <div className="relative" style={{ height: total * ROW_HEIGHT }}>
-            {drawn.map((item, offset) => (
-              <div
-                key={item.key}
-                className="absolute inset-x-0"
-                style={{ top: (view.from + offset) * ROW_HEIGHT }}
-              >
-                <AllRow {...props(item)} folder={placeWords(item, groups, disk, t)} />
-              </div>
-            ))}
+            {drawn.map((item, offset) => {
+              const place = placeSegments(item, groups, disk, t, activeFolderId);
+              return (
+                <div
+                  key={item.key}
+                  className="absolute inset-x-0"
+                  style={{ top: (view.from + offset) * ROW_HEIGHT }}
+                >
+                  <AllRow
+                    {...props(item)}
+                    wasOpened={opened.has(item.key)}
+                    folderSegments={place.segments}
+                    folderFull={place.full}
+                    columnsClass={columnsClass}
+                  />
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

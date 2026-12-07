@@ -167,7 +167,7 @@ export function SidebarFolders() {
             className={rowButtonClass}
           >
             <FolderPlusLineIcon className={rowIconClass} />
-            <span className="min-w-0 flex-1 truncate">{t("menu.newFolder")}</span>
+            <span className="min-w-0 flex-1 truncate">{t("sidebar.newFolder")}</span>
           </button>
         </div>
       </div>

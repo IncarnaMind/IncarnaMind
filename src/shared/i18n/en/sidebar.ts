@@ -9,6 +9,7 @@ export const messages = {
   "sidebar.hide": "Hide sidebar",
 
   "sidebar.label": "Sidebar",
+  "sidebar.newFolder": "New folder",
   "sidebar.newMind": "New note",
   "sidebar.notes": "Notes",
   "sidebar.plus": "New or add",

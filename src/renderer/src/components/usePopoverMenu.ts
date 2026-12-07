@@ -11,7 +11,7 @@ import {
   useState,
 } from "react";
 import { startsWith } from "../matcher";
-import { type Box, enterFrom, exitToward } from "../motion";
+import { type Box, exit } from "../motion";
 import { isSlidingTo, type Point } from "./submenuSlide";
 import { useFocusReturn } from "./useFocusReturn";
 
@@ -60,12 +60,6 @@ function windowButtonsReach(): { left: number; right: number } {
   const reaches = { left: reach("--window-buttons-left"), right: reach("--window-buttons-right") };
   probe.remove();
   return reaches;
-}
-
-/** What a menu grows from and shrinks to: the pointer if it opened there, else its button. */
-function sourceOf(button: HTMLElement | null): Element | Box | null {
-  const point = pointOf(button);
-  return point ? { left: point.x, top: point.y, width: 0, height: 0 } : button;
 }
 
 /**
@@ -359,8 +353,6 @@ export function usePopoverMenu({
   const first = focus === "first";
   /** Whether the User has pressed a key or the pointer in the menu since it opened. */
   const touched = useRef(false);
-  /** Whether it has grown from its button since it opened. */
-  const entered = useRef(false);
   const apex = useRef<Point | null>(null);
   const crossing = useRef<{ row: Element; timer: number } | null>(null);
   /** Where the User was when the menu opened, to give the focus back to. */
@@ -391,24 +383,20 @@ export function usePopoverMenu({
   // its `toggle` event comes only after a frame is drawn, too late to place it.
   // It takes the focus once it shows: here if it already does, or else as the browser shows
   // it (`autofocusFirst`), as a popover that hasn't shown can't be focused.
-  // It grows from the button from that first frame (DESIGN.md, Motion), and is usable at once.
+  // Menus appear at once on open (DESIGN.md, Motion) and are usable immediately.
   useLayoutEffect(() => {
     if (!open) {
-      entered.current = false;
       delete button.current?.dataset.menuAt;
       return;
     }
     const anchor = button.current;
-    const box = place(
+    place(
       anchor,
       menu.current,
       anchor && outer.current ? outer.current(anchor) : null,
       align,
       side,
     );
-    // Once each time it opens: a menu that stays open is never animated again.
-    if (menu.current && box && !entered.current) enterFrom(menu.current, sourceOf(anchor), box);
-    entered.current = true;
     if (quiet.current) return;
     if (menu.current?.matches(":popover-open")) focusFirst(menu.current, first);
     else autofocusFirst(menu.current, first);
@@ -526,10 +514,9 @@ export function usePopoverMenu({
       id,
       popover: "auto" as const,
       // Before it shows, so a menu that renders its items only while open has them when it paints.
-      // Closing, it is copied as it shows, and the copy shrinks back toward the button.
+      // Closing, a leaving copy fades out in place (DESIGN.md, Motion).
       onBeforeToggle: (event: ToggleEvent<HTMLDivElement>) => {
-        if (event.newState === "closed" && menu.current)
-          exitToward(menu.current, sourceOf(button.current));
+        if (event.newState === "closed" && menu.current) exit(menu.current, {});
         // Untouched from the moment it opens, not from a render after: keys can come first.
         if (event.newState === "closed") quiet.current = false;
         if (event.newState === "open") {
@@ -654,7 +641,6 @@ export function useSubmenu() {
       ],
     }).then(({ x, y }) => {
       Object.assign(submenu.style, { left: `${x}px`, top: `${y}px` });
-      enterFrom(submenu, anchor);
     });
   };
 
@@ -687,7 +673,7 @@ export function useSubmenu() {
         if (event.newState === "open") {
           menu.current?.toggleAttribute("data-pointer-open", pointerLast);
           placeBeside();
-        } else if (menu.current) exitToward(menu.current, item.current);
+        } else if (menu.current) exit(menu.current, {});
       },
       onKeyDown: (event: KeyboardEvent) => {
         menu.current?.removeAttribute("data-pointer-open");
