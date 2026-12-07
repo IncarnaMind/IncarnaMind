@@ -253,7 +253,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(meetingsNext).toBeEnabled();
     await pointAndClick(window, meetingsNext);
     await expect(panel).toHaveCount(0);
-    await expectExampleInFront(window);
+    await expectExampleInFront(window, "credit");
 
     // 2. The example: the User adds their files from its line; every one of the 40 is read.
     const addOwn = window.getByTestId("example-line").getByTestId("example-add-own");

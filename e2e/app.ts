@@ -24,6 +24,7 @@ import {
   type AssistantPlace,
   CHOSEN_PROVIDER_FLOWS,
   type CoreBridge,
+  type ExampleGroup,
   type ExportFormat,
   type SaveChatProviderInput,
 } from "../src/core/api";
@@ -3887,17 +3888,17 @@ export async function expectHomeInFront(window: Page): Promise<void> {
 }
 
 /** An example Note is the Note in front, as the first run's setup leaves it once it ends (#3791). */
-export async function expectExampleInFront(window: Page): Promise<void> {
+export async function expectExampleInFront(window: Page, group?: ExampleGroup): Promise<void> {
   await expect(frontMind(window)).toBeVisible();
   const mindId = await frontMind(window).getAttribute("data-mind-id");
-  const examples = await window.evaluate(
-    async (groups) => {
-      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      const results = await Promise.all(groups.map((group) => bridge.getExamples(group)));
-      return results.map((each) => each.mindId).filter((id): id is string => id !== null);
-    },
-    ["credit", "papers", "reports", "contracts", "meetings"] as const,
-  );
+  const groups: readonly ExampleGroup[] = group
+    ? [group]
+    : ["credit", "papers", "reports", "contracts", "meetings"];
+  const examples = await window.evaluate(async (wanted) => {
+    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    const results = await Promise.all(wanted.map((each) => bridge.getExamples(each)));
+    return results.map((each) => each.mindId).filter((id): id is string => id !== null);
+  }, groups);
   expect(mindId).not.toBeNull();
   expect(examples).toContain(mindId);
 }

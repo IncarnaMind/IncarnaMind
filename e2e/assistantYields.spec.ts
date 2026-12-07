@@ -163,6 +163,37 @@ for (const language of ["en", "zh-CN"] as const) {
     });
   }
 
+  test(`with the sidebar shown at 1200px a Citation opens its card and Open the page opens a tab in the same group (${language})`, async () => {
+    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    await dismissChatSetup(window);
+    await useLocalChatModel(window);
+    await setLanguage(window, language);
+    await setWindowSize(app, window, 1200, 900);
+    await draftCiting(window);
+    await expect(window.getByTestId("sidebar")).toBeVisible();
+
+    await pointAndClick(window, editorOf(window).getByTestId("citation-chip"));
+    const card = window.getByTestId("citation-card");
+    await expect(card).toBeVisible();
+    await expect(window.getByTestId("viewer")).toHaveCount(0);
+    await expect(window.getByTestId("sidebar")).toBeVisible();
+    await expect(assistantOf(window)).not.toHaveAttribute("data-folded");
+    await expect(assistantOf(window)).toBeVisible();
+
+    await pointAndClick(window, card.getByTestId("citation-open"));
+    await expect(window.getByTestId("viewer-title")).toHaveText("Tides");
+    await expect(window.getByTestId("tab-group")).toHaveCount(1);
+    await expect(window.getByRole("tab", { name: "Tides", exact: true })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(window.getByRole("tab", { name: "Draft", exact: true })).toBeVisible();
+    await expect(window.getByTestId("sidebar")).toBeVisible();
+    await expect(assistantOf(window)).not.toHaveAttribute("data-folded");
+    await expect(assistantOf(window)).toBeVisible();
+    await app.close();
+  });
+
   test(`a Citation clicked in the assistant at 1200px leaves it open, its Answer in view, beside the Note and the page (${language})`, async () => {
     const { app, window } = await launchApp(dataDir, { fakeChat: true });
     await dismissChatSetup(window);
