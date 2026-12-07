@@ -237,7 +237,8 @@ for (const language of ["en", "zh-CN"] as const) {
 
       server.serve("serving");
       await pointAndClick(window, row.getByTestId("speech-model-retry"));
-      await expect(row).toContainText(say(language, "meetings.model.ready"));
+      await expect(row.getByTestId("meetings-route-line")).toBeVisible();
+      await expect(row.getByTestId("speech-model-failed")).toHaveCount(0);
       await expect(row.getByTestId("speech-model-download")).toHaveCount(0);
       await window.keyboard.press("Escape");
 

@@ -161,17 +161,16 @@ async function handlePrompt(id, params) {
 
   // Read all passages of the Transcript in pages
   const allPassages = [];
-  let cursor;
+  let from;
   for (let page = 0; page < 50; page++) {
     const read = await mcp.callTool("read_passages", {
       documentId,
-      limit: 40,
-      ...(cursor ? { cursor } : {}),
+      ...(from !== undefined ? { from } : {}),
     });
     const batch = Array.isArray(read?.passages) ? read.passages : [];
     allPassages.push(...batch);
-    if (!read?.nextCursor || batch.length === 0) break;
-    cursor = read.nextCursor;
+    if (!read?.next || batch.length === 0) break;
+    from = read.next;
   }
 
   const picks = pickQuotesFromPassages(allPassages, TARGET_CITATIONS);

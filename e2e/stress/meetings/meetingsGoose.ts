@@ -324,6 +324,24 @@ async function runStandaloneAcp(
     string,
     { resolve: (v: Record<string, unknown>) => void; reject: (e: Error) => void }
   >();
+  let closedError: Error | null = null;
+  const failAllPending = (err: Error) => {
+    if (!closedError) closedError = err;
+    for (const [id, slot] of pending) {
+      pending.delete(id);
+      slot.reject(err);
+    }
+  };
+  child.on("error", (err) => {
+    failAllPending(err instanceof Error ? err : new Error(String(err)));
+  });
+  child.on("exit", (code, signal) => {
+    failAllPending(
+      new Error(
+        `Standalone process exited early (code=${code ?? "null"}, signal=${signal ?? "null"})`,
+      ),
+    );
+  });
   let buf = "";
 
   const write = (msg: unknown) => {
@@ -383,6 +401,10 @@ async function runStandaloneAcp(
 
   const rpc = (method: string, params: Record<string, unknown>) =>
     new Promise<Record<string, unknown>>((resolve, reject) => {
+      if (closedError) {
+        reject(closedError);
+        return;
+      }
       const id = String(nextId++);
       const timer = setTimeout(() => {
         pending.delete(id);

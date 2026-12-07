@@ -30,6 +30,8 @@ const SCRIPT_LABELS: Record<ChineseScript, MessageKey> = {
   traditional: "meetings.script.traditional",
 };
 
+const SPEECH_MODEL_TARGET = ["speech-model"] as const;
+
 export function MeetingsSettings() {
   const t = useT();
   const skillsPage = useSettingsPageOffered("skills");
@@ -42,6 +44,7 @@ export function MeetingsSettings() {
   );
   const device = useAppStore((state) => state.settings?.device);
   const canRecord = useAppStore((state) => state.settings?.meetingAudio);
+  const script = useAppStore((state) => state.settings?.chineseScript);
   const updateSettings = useAppStore((state) => state.updateSettings);
   const openSettings = useAppStore((state) => state.openSettings);
   const localMode = useAppStore((state) => state.embedding?.localOnly === true);
@@ -53,13 +56,15 @@ export function MeetingsSettings() {
       (speechModel.state === "ready" &&
         speechModel.data !== null &&
         speechModel.data.state !== "ready"));
-  const speechTarget = useSettingsTarget<HTMLDivElement>(["speech-model"], here, () =>
+  const speechDrawn = Boolean(
+    device && canRecord && script && here && speechModel.state !== "loading",
+  );
+  const speechTarget = useSettingsTarget<HTMLDivElement>(SPEECH_MODEL_TARGET, speechDrawn, () =>
     speechTarget.current?.focus(),
   );
   const whatId = useId();
   const routeId = useId();
   const scriptId = useId();
-  const script = useAppStore((state) => state.settings?.chineseScript);
   const keptKey = useAudioKeptKey();
   const services = useTranscriptionServicesRead();
   if (!device || !canRecord || !script) return null;
@@ -141,6 +146,7 @@ export function MeetingsSettings() {
           <SettingsRow
             ref={speechTarget}
             tabIndex={-1}
+            data-testid={here ? "meetings-speech-model" : undefined}
             label={t("meetings.settings.route")}
             htmlFor={routeId}
             detail={

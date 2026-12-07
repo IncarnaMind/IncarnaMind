@@ -333,6 +333,7 @@ export function compareTranscriptToScript(
   cues: readonly Cue[],
 ): ScriptComparison {
   const fullNorm = normalize(cues.map((c) => c.text).join(" "));
+  const nextSearchFrom = new Map<string, number>();
   let keywordTotal = 0;
   let keywordMatched = 0;
   const lostKeywords: string[] = [];
@@ -341,8 +342,12 @@ export function compareTranscriptToScript(
   for (const turn of turns) {
     for (const kw of turn.keywords ?? []) {
       keywordTotal++;
-      if (fullNorm.includes(normalize(kw))) {
+      const needle = normalize(kw);
+      const start = nextSearchFrom.get(needle) ?? 0;
+      const at = needle ? fullNorm.indexOf(needle, start) : -1;
+      if (at !== -1) {
         keywordMatched++;
+        nextSearchFrom.set(needle, at + needle.length);
       } else if (!seenLost.has(kw)) {
         seenLost.add(kw);
         lostKeywords.push(kw);

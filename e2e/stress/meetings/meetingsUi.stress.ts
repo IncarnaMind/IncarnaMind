@@ -127,7 +127,7 @@ test("Capture Meetings UI/UX matrix (1100 & 1600 wide, en & zh-CN, light & dark,
             });
           } finally {
             await app.close().catch(() => undefined);
-            await removeDataFolder(dir).catch(() => undefined);
+            await removeDataFolder(dir);
           }
         }
 
@@ -312,9 +312,12 @@ test("Capture Meetings UI/UX matrix (1100 & 1600 wide, en & zh-CN, light & dark,
             });
           } finally {
             await app.close().catch(() => undefined);
-            await removeDataFolder(dir).catch(() => undefined);
-            await removeStressFolder(home);
-            await removeStressFolder(bin);
+            try {
+              await removeDataFolder(dir);
+            } finally {
+              await removeStressFolder(home);
+              await removeStressFolder(bin);
+            }
           }
         }
 
@@ -356,7 +359,7 @@ test("Capture Meetings UI/UX matrix (1100 & 1600 wide, en & zh-CN, light & dark,
             });
           } finally {
             await app.close().catch(() => undefined);
-            await removeDataFolder(dir).catch(() => undefined);
+            await removeDataFolder(dir);
           }
         }
 
@@ -492,7 +495,7 @@ test("Capture Meetings UI/UX matrix (1100 & 1600 wide, en & zh-CN, light & dark,
             });
           } finally {
             await app.close().catch(() => undefined);
-            await removeDataFolder(dir).catch(() => undefined);
+            await removeDataFolder(dir);
           }
         }
       }

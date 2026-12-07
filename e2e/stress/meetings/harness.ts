@@ -61,7 +61,7 @@ export async function launchMeetingApp(
 
 export async function closeMeetingApp(app: ElectronApplication | undefined, dataDir: string) {
   if (app) await app.close().catch(() => undefined);
-  await removeDataFolder(dataDir).catch(() => undefined);
+  await removeDataFolder(dataDir);
 }
 
 /** Forces local transcription only, no cloud route, notice accepted, no floating panel stealing focus. */

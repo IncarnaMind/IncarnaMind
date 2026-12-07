@@ -68,6 +68,7 @@ async function pushTurnsPacedLive(
   const samples: ProcessMemorySample[] = [];
   const t0 = Date.now();
   let firstLineMs = -1;
+  let lastLines = 0;
   let pushedMs = 0;
   let nextSampleSec = sampleEveryMeetingSec;
   const chunkMs = 500;
@@ -105,9 +106,10 @@ async function pushTurnsPacedLive(
       await sendChunk(zeroChunk, zeroChunk, chunkMs);
     }
 
-    // Pace every 2 turns so live ASR stays ahead of BEHIND_MS and UI stays responsive
+    // Pace every 2 turns so live ASR catches up on the newly pushed turns before pushing more
     if (ti % 2 === 1) {
       const deadline = Date.now() + 30_000;
+      let latestLines = lastLines;
       while (Date.now() < deadline) {
         const status = await window.evaluate(async (id) => {
           const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
@@ -117,10 +119,13 @@ async function pushTurnsPacedLive(
             state: m?.transcript?.state ?? null,
           };
         }, meetingId);
+        latestLines = Math.max(latestLines, status.lines);
         if (status.lines > 0 && firstLineMs < 0) firstLineMs = Date.now() - t0;
-        if (status.state === "live" || status.state === "behind") break;
+        if (status.state === "failed") break;
+        if (status.lines > lastLines && status.state === "live") break;
         await new Promise((r) => setTimeout(r, 150));
       }
+      lastLines = latestLines;
       // Yield briefly to let sherpa-onnx drain the turn before pushing the next
       await new Promise((r) => setTimeout(r, 250));
     }
