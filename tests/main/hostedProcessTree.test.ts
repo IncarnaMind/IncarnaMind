@@ -9,11 +9,11 @@
  * 2. Keeping a separate window of the same program opened by the User (outside the hosted child's
  *    process tree) working normally on the exact same standing pairing token.
  */
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HostedDescendantResult, OwnAiRunner } from "../../src/core/adapters";
-import type { AgentAccess } from "../../src/core/agents/access";
-import { createRecheckingHostedStandingAccess } from "../../src/core/agents/turnGatedAccess";
 import type { AgentLaunch } from "../../src/core/api";
 import {
   classifyHostedAncestor,
@@ -26,7 +26,7 @@ import {
 import { createProcessLauncher } from "../../src/main/processes";
 import { HOSTED_RUN_ENV, HOSTED_SESSION_ARG } from "../../src/shared/agentSocket";
 import { legacyAgentClient } from "../helpers/agentClients";
-import { agentsAdapter } from "../helpers/agents";
+import { agentsAdapter, buildAgentShim } from "../helpers/agents";
 import { createTempDataFolder, startCore } from "../helpers/core";
 
 afterEach(() => {
@@ -148,35 +148,192 @@ describe("hosted process-tree standing-server defence (#4049)", () => {
     );
   });
 
-  it("refuses indeterminate standing connections until re-check confirms outside, and locks refusal once confirmed hosted", async () => {
-    const base = {
-      resultBound: () => ({ maxBytes: 1024, maxItems: 10 }),
-      partBound: () => ({ maxBytes: 1024 }),
-      listMinds: async () => [{ id: "m1", title: "Note" }],
-    } as unknown as AgentAccess;
+  it("recovers an indeterminate standing connection when re-check confirms outside, removing the key-bearing install bundle and notifying listeners once", async () => {
+    const dataDir = await createTempDataFolder();
+    const home = await createTempDataFolder();
+    const tempDir = await createTempDataFolder();
+    const adapter = await agentsAdapter(dataDir);
+    const shimScript = await buildAgentShim();
 
-    let state: HostedDescendantResult = "indeterminate";
-    const guarded = createRecheckingHostedStandingAccess(
-      base,
-      async () => state,
-      () => "Use this session's own IncarnaMind server.",
-    );
-    await expect(guarded.listMinds()).rejects.toThrow("session's own IncarnaMind server");
+    let nextVerdict: HostedDescendantResult = "indeterminate";
+    let pendingCheck: {
+      started: Promise<void>;
+      release: (verdict: HostedDescendantResult) => void;
+    } | null = null;
+    let checks = 0;
 
-    // Once ancestry lookup succeeds and confirms a separate User window, the connection unlocks.
-    state = "outside";
-    await expect(guarded.listMinds()).resolves.toEqual([{ id: "m1", title: "Note" }]);
+    const core = startCore(dataDir, {
+      paths: { dataDir, home, documents: join(dataDir, "Documents"), tempDir },
+      agents: {
+        ...adapter,
+        shimScript,
+        applications: [tempDir],
+        isHostedDescendant: async () => {
+          checks += 1;
+          if (pendingCheck) {
+            const gate = pendingCheck;
+            pendingCheck = null;
+            let resolveGate = (_v: HostedDescendantResult) => {};
+            const p = new Promise<HostedDescendantResult>((resolve) => {
+              resolveGate = resolve;
+            });
+            gate.release = resolveGate;
+            markGateStarted();
+            return p;
+          }
+          return nextVerdict;
+        },
+      },
+      shell: {
+        openPath: async () => undefined,
+        showItemInFolder: () => undefined,
+      },
+    });
+    let markGateStarted = () => {};
 
-    // Once a re-check confirms a hosted descendant, refusal stays locked even if state changes later.
-    let hostedState: HostedDescendantResult = "hosted";
-    const locked = createRecheckingHostedStandingAccess(
-      base,
-      async () => hostedState,
-      () => "Use this session's own IncarnaMind server.",
-    );
-    await expect(locked.listMinds()).rejects.toThrow("session's own IncarnaMind server");
-    hostedState = "outside";
-    await expect(locked.listMinds()).rejects.toThrow("session's own IncarnaMind server");
+    try {
+      await core.setAgentsEnabled(true);
+      const folder = await core.createLibraryGroup({ name: "Deal Room", description: "" });
+      await core.createMind({ title: "Board Memo", folderId: folder.id });
+      const { pairing } = await core.setUpAgent({
+        client: "claude-desktop",
+        folderIds: [folder.id],
+      });
+      const bundleName = `incarnamind-agent-${pairing.id}`;
+      expect(await readdir(tempDir)).toContain(bundleName);
+
+      const launch = await core.getAgentLaunch(pairing.id);
+      const client = await legacyAgentClient(launch);
+      try {
+        // Handshake was indeterminate: bundle stays on disk and Tool calls refuse.
+        expect(checks).toBe(1);
+        const refused = await client.callTool({ name: "list_minds", arguments: {} });
+        expect(JSON.stringify(refused)).toMatch(/standing connection inside a hosted/i);
+        expect(JSON.stringify(refused)).not.toContain("Board Memo");
+        expect(await readdir(tempDir)).toContain(bundleName);
+
+        let changeEvents = 0;
+        core.on("agents.changed", () => {
+          changeEvents += 1;
+        });
+
+        // Two overlapping Tool calls share one serialized re-check that confirms "outside".
+        const checksBefore = checks;
+        const gateStarted = new Promise<void>((resolve) => {
+          markGateStarted = resolve;
+        });
+        const gate = {
+          started: gateStarted,
+          release: (_verdict: HostedDescendantResult) => {},
+        };
+        pendingCheck = gate;
+        const first = client.callTool({ name: "list_minds", arguments: {} });
+        const second = client.callTool({ name: "list_minds", arguments: {} });
+        await gateStarted;
+        nextVerdict = "outside";
+        gate.release("outside");
+
+        const [firstResult, secondResult] = await Promise.all([first, second]);
+        expect(JSON.stringify(firstResult)).toContain("Board Memo");
+        expect(JSON.stringify(secondResult)).toContain("Board Memo");
+        expect(checks - checksBefore).toBe(1);
+        expect(changeEvents).toBeGreaterThanOrEqual(1);
+
+        // Recovery fires watcher.connected so the setup watcher removes the key-bearing bundle.
+        await vi.waitFor(async () => {
+          expect(await readdir(tempDir)).not.toContain(bundleName);
+        });
+        expect((await core.getAgents()).awaitingInstall).not.toContain(pairing.id);
+      } finally {
+        await client.close();
+      }
+    } finally {
+      await core.close();
+    }
+  });
+
+  it("serializes overlapping re-checks after an indeterminate handshake and keeps hosted refusal final", async () => {
+    const dataDir = await createTempDataFolder();
+    const home = await createTempDataFolder();
+    const tempDir = await createTempDataFolder();
+    const adapter = await agentsAdapter(dataDir);
+    const shimScript = await buildAgentShim();
+
+    let nextVerdict: HostedDescendantResult = "indeterminate";
+    let gateRelease: (verdict: HostedDescendantResult) => void = () => {};
+    let markGateStarted = () => {};
+    let gateNext = false;
+    let checks = 0;
+
+    const core = startCore(dataDir, {
+      paths: { dataDir, home, documents: join(dataDir, "Documents"), tempDir },
+      agents: {
+        ...adapter,
+        shimScript,
+        applications: [tempDir],
+        isHostedDescendant: async () => {
+          checks += 1;
+          if (gateNext) {
+            gateNext = false;
+            return new Promise<HostedDescendantResult>((resolve) => {
+              gateRelease = resolve;
+              markGateStarted();
+            });
+          }
+          return nextVerdict;
+        },
+      },
+      shell: {
+        openPath: async () => undefined,
+        showItemInFolder: () => undefined,
+      },
+    });
+
+    try {
+      await core.setAgentsEnabled(true);
+      const folder = await core.createLibraryGroup({ name: "Deal Room", description: "" });
+      await core.createMind({ title: "Board Memo", folderId: folder.id });
+      const { pairing } = await core.setUpAgent({
+        client: "claude-desktop",
+        folderIds: [folder.id],
+      });
+      const bundleName = `incarnamind-agent-${pairing.id}`;
+      expect(await readdir(tempDir)).toContain(bundleName);
+
+      const launch = await core.getAgentLaunch(pairing.id);
+      const client = await legacyAgentClient(launch);
+      try {
+        expect(checks).toBe(1);
+        const gateStarted = new Promise<void>((resolve) => {
+          markGateStarted = resolve;
+        });
+        gateNext = true;
+        const checksBefore = checks;
+        const first = client.callTool({ name: "list_minds", arguments: {} });
+        const second = client.callTool({ name: "list_minds", arguments: {} });
+        await gateStarted;
+        nextVerdict = "outside";
+        gateRelease("hosted");
+
+        const [firstResult, secondResult] = await Promise.all([first, second]);
+        expect(JSON.stringify(firstResult)).toMatch(/standing connection inside a hosted/i);
+        expect(JSON.stringify(secondResult)).toMatch(/standing connection inside a hosted/i);
+        expect(JSON.stringify(firstResult)).not.toContain("Board Memo");
+        expect(JSON.stringify(secondResult)).not.toContain("Board Memo");
+        expect(checks - checksBefore).toBe(1);
+
+        // Hosted is final: a later Tool call stays refused without re-checking even though state is now "outside".
+        const thirdResult = await client.callTool({ name: "list_minds", arguments: {} });
+        expect(JSON.stringify(thirdResult)).toMatch(/standing connection inside a hosted/i);
+        expect(JSON.stringify(thirdResult)).not.toContain("Board Memo");
+        expect(checks - checksBefore).toBe(1);
+        expect(await readdir(tempDir)).toContain(bundleName);
+      } finally {
+        await client.close();
+      }
+    } finally {
+      await core.close();
+    }
   });
 
   it("refuses standing-token calls from a hosted run's process tree (even when env is scrubbed) while allowing its session server and a separate User window", async () => {

@@ -103,7 +103,7 @@ import {
   isWindowsPipe,
   listenForAgents,
 } from "./socket";
-import { createTurnGatedAccess, guardHostedStandingAccess } from "./turnGatedAccess";
+import { createTurnGatedAccess, openGuardedStanding } from "./turnGatedAccess";
 import { createAgentWorkings } from "./workings";
 
 export { type AgentAccess, AgentRefusedError } from "./access";
@@ -1102,22 +1102,17 @@ export function createAgents(options: AgentsOptions) {
       if (keyIdOf(token) !== keyId) continue;
       candidates.push({
         token,
-        open: async () => {
-          if (!findPairing(pairing.id) || !isCurrentToken(pairing.id, token)) return null;
-          const base = createAgentAccess(accessDeps, pairing.id);
-          const { access, hostedStandingRefused } = await guardHostedStandingAccess(
-            base,
-            peer,
-            options.isHostedDescendant,
-            () => options.access.say("agents.problem.hostedStanding"),
-          );
-          return {
+        open: () =>
+          openGuardedStanding({
             pairingId: pairing.id,
-            access,
-            ...(hostedStandingRefused && { hostedStandingRefused: true }),
-            isCurrent: () => isCurrentToken(pairing.id, token),
-          };
-        },
+            peer,
+            isHostedDescendant: options.isHostedDescendant,
+            createBase: () => createAgentAccess(accessDeps, pairing.id),
+            reason: () => options.access.say("agents.problem.hostedStanding"),
+            isCurrent: () => Boolean(findPairing(pairing.id)) && isCurrentToken(pairing.id, token),
+            isLive: () => !closed && Boolean(connections.get(pairing.id)?.size),
+            onConnected: () => notifyConnected(pairing.id),
+          }),
       });
     }
     if (candidates.length === 0) return null;
@@ -1146,6 +1141,11 @@ export function createAgents(options: AgentsOptions) {
     } catch (error) {
       options.reportError(error);
     }
+  };
+
+  const notifyConnected = (pairingId: string) => {
+    for (const watcher of watchers) watcher.connected(pairingId);
+    connectionsChanged();
   };
 
   /** Read at each connection; a model that can't be read is no reason to refuse the agent, which gets every Tool. */
@@ -1201,8 +1201,7 @@ export function createAgents(options: AgentsOptions) {
               markHandshakeVersion(pairingId, handshakeVersion);
             }
             if (hostedStandingRefused) return;
-            for (const watcher of watchers) watcher.connected(pairingId);
-            connectionsChanged();
+            notifyConnected(pairingId);
           },
           toolsListed: (grant) => {
             grants.get(grant)?.markToolsListed();
