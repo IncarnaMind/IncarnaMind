@@ -171,10 +171,13 @@ export const messages = {
   "ownAsk.scope.program-settings": "由 {agent} 保存在它自己的设置中。",
   "ownAsk.scope.qwen-project": "这次对话中的同类操作，直到 IncarnaMind 关闭。",
   "ownAsk.scope.qwen-project-command": "这次对话中同样开头的命令，直到 IncarnaMind 关闭。",
+  "ownAsk.scope.qwen-project-web": "这次对话中的这个网站及其子域名，直到 IncarnaMind 关闭。",
   "ownAsk.scope.qwen-session-file": "所有文件修改，也包括这个文件夹之外，在这次对话中有效。",
   "ownAsk.scope.qwen-user": "同类操作，在每次 Qwen Code 会话中生效，包括 IncarnaMind 之外。",
   "ownAsk.scope.qwen-user-command":
     "同样开头的命令，在每次 Qwen Code 会话中生效，包括 IncarnaMind 之外。",
+  "ownAsk.scope.qwen-user-web":
+    "这个网站及其子域名，在每次 Qwen Code 会话中生效，包括 IncarnaMind 之外。",
   "ownAsk.scope.session-memory": "直到这次请求结束。",
   "ownAsk.showChange": "显示改动",
   "ownAsk.showDetails": "显示详情",

@@ -858,6 +858,47 @@ describe("ACP offered permission answers (#4049)", () => {
     expect(translate("zh-CN", "ownAsk.scope.qwen-project-command")).toBe(
       "这次对话中同样开头的命令，直到 IncarnaMind 关闭。",
     );
+    const qwenWebAsk = QWEN_ACP_PROGRAM.asks.question(
+      {
+        options: [
+          {
+            optionId: "proceed_always_project",
+            name: "Always Allow in project",
+            kind: "allow_always",
+          },
+          { optionId: "proceed_always_user", name: "Always Allow for user", kind: "allow_always" },
+          { optionId: "proceed_once", name: "Allow", kind: "allow_once" },
+          { optionId: "cancel", name: "Reject", kind: "reject_once" },
+        ],
+      },
+      {
+        toolCallId: "wf-scope-1",
+        name: "web_fetch",
+        kind: "fetch",
+        rawInput: { url: "https://docs.example/guide", prompt: "read" },
+      },
+      PLACES,
+      STEERING,
+      SERVER,
+    );
+    expect(qwenWebAsk?.options?.find((o) => o.id === "proceed_always_project")?.scope).toBe(
+      "qwen-project-web",
+    );
+    expect(qwenWebAsk?.options?.find((o) => o.id === "proceed_always_user")?.scope).toBe(
+      "qwen-user-web",
+    );
+    expect(translate("en", "ownAsk.scope.qwen-project-web")).toBe(
+      "This site and its subdomains in this conversation, until IncarnaMind closes.",
+    );
+    expect(translate("zh-CN", "ownAsk.scope.qwen-project-web")).toBe(
+      "这次对话中的这个网站及其子域名，直到 IncarnaMind 关闭。",
+    );
+    expect(translate("en", "ownAsk.scope.qwen-user-web")).toBe(
+      "This site and its subdomains, in every Qwen Code session, also outside IncarnaMind.",
+    );
+    expect(translate("zh-CN", "ownAsk.scope.qwen-user-web")).toBe(
+      "这个网站及其子域名，在每次 Qwen Code 会话中生效，包括 IncarnaMind 之外。",
+    );
 
     // 2. Real OpenCode write ask + follow-up write outside the conversation folder after "Always":
     //    the saved rule in opencode.db is action "edit", pattern "*", scoped to project_id, so

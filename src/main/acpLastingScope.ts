@@ -49,10 +49,14 @@ export function lastingScopeOf(
   }
   if (program === "qwen") {
     if (option.id === "proceed_always_project") {
-      return action.kind === "command" ? "qwen-project-command" : "qwen-project";
+      if (action.kind === "command") return "qwen-project-command";
+      if (action.kind === "web") return "qwen-project-web";
+      return "qwen-project";
     }
     if (option.id === "proceed_always_user") {
-      return action.kind === "command" ? "qwen-user-command" : "qwen-user";
+      if (action.kind === "command") return "qwen-user-command";
+      if (action.kind === "web") return "qwen-user-web";
+      return "qwen-user";
     }
     if (option.id === "proceed_always") {
       return isFileWrite(action) ? "qwen-session-file" : "session-memory";

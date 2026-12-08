@@ -188,12 +188,16 @@ export const messages = {
     "Every action of this kind in this conversation, until IncarnaMind closes.",
   "ownAsk.scope.qwen-project-command":
     "Commands starting the same way in this conversation, until IncarnaMind closes.",
+  "ownAsk.scope.qwen-project-web":
+    "This site and its subdomains in this conversation, until IncarnaMind closes.",
   "ownAsk.scope.qwen-session-file":
     "Every file change, also outside this folder, for this conversation.",
   "ownAsk.scope.qwen-user":
     "Every action of this kind, in every Qwen Code session, also outside IncarnaMind.",
   "ownAsk.scope.qwen-user-command":
     "Commands starting the same way, in every Qwen Code session, also outside IncarnaMind.",
+  "ownAsk.scope.qwen-user-web":
+    "This site and its subdomains, in every Qwen Code session, also outside IncarnaMind.",
   "ownAsk.scope.session-memory": "Until this request ends.",
   "ownAsk.showChange": "Show the change",
   "ownAsk.showDetails": "Show details",

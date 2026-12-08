@@ -243,7 +243,12 @@ const QWEN_ACP_ASKS: AcpToolAsks = {
         if (given === "option:proceed_always_project") {
           const chosen = q.options?.find((each) => each.id === "proceed_always_project");
           if (chosen) {
-            recordQwenProjectChoice(places.folders[1] ?? places.folders[0], chosen, q.action);
+            recordQwenProjectChoice(
+              places.folders[1] ?? places.folders[0],
+              chosen,
+              q.action,
+              mergedToolCall,
+            );
           }
         }
         return q.answer(given);
