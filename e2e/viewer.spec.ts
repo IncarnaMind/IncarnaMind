@@ -1319,14 +1319,13 @@ test("a Citation's quote is washed in its check's colour, with its mark beside t
 
 test("Check, ⋯, and page steps never clip or disappear across narrow and fractional widths, and folded tools sit at the top of ⋯ (#4239)", async () => {
   const guide = join(sources, "Guide.pdf");
-  const photo = join(sources, "Chart.png");
+  const photo = join(sources, "Scan.jpg");
+  const transcript = join(sources, "Briefing.vtt");
   await writeFile(guide, GUIDE);
+  await copyFile(join(__dirname, "../tests/fixtures/scans/en-clean.jpg"), photo);
   await writeFile(
-    photo,
-    Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-      "base64",
-    ),
+    transcript,
+    "WEBVTT\n\n00:00:00.000 --> 00:00:04.000\nSpeaker 1: Harbour operations review.\n",
   );
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
@@ -1335,7 +1334,15 @@ test("Check, ⋯, and page steps never clip or disappear across narrow and fract
     await pointAndClick(window, window.getByTestId("assistant-fold"));
     await motionSettled(window);
   }
-  await addDocuments(window, [guide, photo]);
+  await addDocuments(window, [guide, transcript]);
+  await window.getByTestId("add-documents-input").setInputFiles([photo]);
+  await expect
+    .poll(async () =>
+      (await coreOf(window)).evaluate(async (core) =>
+        (await core.listDocuments()).some((each) => each.name === "Scan"),
+      ),
+    )
+    .toBe(true);
   await newMind(window);
   await openDocumentBeside(window, "Guide");
 
@@ -1363,20 +1370,20 @@ test("Check, ⋯, and page steps never clip or disappear across narrow and fract
     await motionSettled(window);
     await expectToolbarClear(header, where);
     const headerBox = await boxOf(header);
+    const check = header.getByTestId("note-check");
     const more = header.getByTestId("document-file-menu");
+    await expect(check, `${where}: Check visible`).toBeVisible();
     await expect(more, `${where}: ⋯ visible`).toBeVisible();
     if (isPdf) {
-      const check = header.getByTestId("note-check");
-      await expect(check, `${where}: Check visible`).toBeVisible();
       await expect(header.getByTestId("pdf-previous-page"), `${where}: Prev visible`).toBeVisible();
       await expect(header.getByTestId("pdf-next-page"), `${where}: Next visible`).toBeVisible();
-      const checkBox = await boxOf(check);
-      expect(checkBox.x, `${where}: Check left`).toBeGreaterThanOrEqual(headerBox.x - 0.5);
-      expect(checkBox.x + checkBox.width, `${where}: Check right`).toBeLessThanOrEqual(
-        headerBox.x + headerBox.width + 0.5,
-      );
     }
+    const checkBox = await boxOf(check);
     const moreBox = await boxOf(more);
+    expect(checkBox.x, `${where}: Check left`).toBeGreaterThanOrEqual(headerBox.x - 0.5);
+    expect(checkBox.x + checkBox.width, `${where}: Check right`).toBeLessThanOrEqual(
+      headerBox.x + headerBox.width + 0.5,
+    );
     expect(moreBox.x, `${where}: ⋯ left`).toBeGreaterThanOrEqual(headerBox.x - 0.5);
     expect(moreBox.x + moreBox.width, `${where}: ⋯ right`).toBeLessThanOrEqual(
       headerBox.x + headerBox.width + 0.5,
@@ -1421,30 +1428,30 @@ test("Check, ⋯, and page steps never clip or disappear across narrow and fract
       await assertHeaderClear(header, `${language} at ${width}px`);
     }
 
-    // Verify fractional x.5 widths right below every Check+Preview fold threshold: zero half-pixel
-    // gap, every hidden tool offered at the TOP of ⋯, and page steps still visible at 306px.
+    // Verify fractional x.5 widths right below every fold threshold: zero half-pixel gap,
+    // every hidden tool offered at the TOP of ⋯, and page steps still visible at 306px.
     await setWindowSize(app, window, 1440, 800);
     await ensureSidebarOpen();
 
-    await setExactViewerWidth(614.5);
-    await assertHeaderClear(header, `${language} at 614.5px`);
+    await setExactViewerWidth(559.5);
+    await assertHeaderClear(header, `${language} at 559.5px`);
     await expect(header.getByTestId("pdf-find")).toBeHidden();
     await expect(header.getByTestId("viewer-area-select")).toBeHidden();
     await pointAndClick(window, header.getByTestId("document-file-menu"));
     const actions = window.getByTestId("document-file-actions");
     await expect(actions.getByTestId("viewer-menu-area-select")).toBeVisible();
     await expect(actions.getByTestId("pdf-menu-find")).toBeVisible();
-    const topIdsAt614 = await actions
+    const topIdsAt559 = await actions
       .locator('[role="menuitem"]')
       .evaluateAll((els) => els.slice(0, 2).map((el) => el.getAttribute("data-testid")));
-    expect(topIdsAt614).toEqual(["viewer-menu-area-select", "pdf-menu-find"]);
+    expect(topIdsAt559).toEqual(["viewer-menu-area-select", "pdf-menu-find"]);
     await pointAndClick(window, actions.getByTestId("pdf-menu-find"));
     await expect(viewer.getByTestId("pdf-find-bar")).toBeVisible();
     await window.keyboard.press("Escape");
     await expect(viewer.getByTestId("pdf-find-bar")).toHaveCount(0);
 
-    await setExactViewerWidth(544.5);
-    await assertHeaderClear(header, `${language} at 544.5px`);
+    await setExactViewerWidth(409.5);
+    await assertHeaderClear(header, `${language} at 409.5px`);
     await expect(header.getByTestId("pdf-zoom-in")).toBeHidden();
     await expect(header.getByTestId("pdf-zoom-out")).toBeHidden();
     await expect(header.getByTestId("pdf-fit-width")).toBeHidden();
@@ -1454,8 +1461,8 @@ test("Check, ⋯, and page steps never clip or disappear across narrow and fract
     await expect(actions.getByTestId("pdf-menu-fit-width")).toBeVisible();
     await window.keyboard.press("Escape");
 
-    await setExactViewerWidth(369.5);
-    await assertHeaderClear(header, `${language} at 369.5px`);
+    await setExactViewerWidth(354.5);
+    await assertHeaderClear(header, `${language} at 354.5px`);
     await expect(header.getByTestId("viewer-keep")).toBeHidden();
     await expect(header.getByTestId("viewer-open-externally")).toBeHidden();
     await pointAndClick(window, header.getByTestId("document-file-menu"));
@@ -1465,56 +1472,36 @@ test("Check, ⋯, and page steps never clip or disappear across narrow and fract
     await expect(actions.getByTestId("pdf-menu-zoom-in")).toBeVisible();
     await expect(actions.getByTestId("pdf-menu-zoom-out")).toBeVisible();
     await expect(actions.getByTestId("pdf-menu-fit-width")).toBeVisible();
-    const firstIdAt369 = await actions
+    const firstIdAt354 = await actions
       .locator('[role="menuitem"]')
       .first()
       .getAttribute("data-testid");
-    expect(firstIdAt369).toBe("viewer-menu-keep");
+    expect(firstIdAt354).toBe("viewer-menu-keep");
     await window.keyboard.press("Escape");
 
     await setExactViewerWidth(306);
     await assertHeaderClear(header, `${language} at 306px minimum pane`);
   }
 
-  // Also check fractional thresholds on a non-preview PDF (559.5, 409.5) and a plain preview image (319.5).
+  // Also cover uncheckable files (an image and a transcript): their disabled Check pill still
+  // counts as Check for the fold widths, and 306px never overflows.
   await setLanguage(window, "en");
   await setWindowSize(app, window, 1440, 800);
   await ensureSidebarOpen();
-  await setExactViewerWidth(650);
-  await pointAndClick(window, header.getByTestId("viewer-keep"));
-  await expect(header.getByTestId("viewer-keep")).toHaveCount(0);
-  await setExactViewerWidth(559.5);
-  await assertHeaderClear(header, "non-preview at 559.5px");
-  await expect(header.getByTestId("pdf-find")).toBeHidden();
-  await pointAndClick(window, header.getByTestId("document-file-menu"));
-  await expect(
-    window.getByTestId("document-file-actions").getByTestId("pdf-menu-find"),
-  ).toBeVisible();
-  await window.keyboard.press("Escape");
-  await setExactViewerWidth(409.5);
-  await assertHeaderClear(header, "non-preview at 409.5px");
-  await expect(header.getByTestId("pdf-zoom-in")).toBeHidden();
-  await pointAndClick(window, header.getByTestId("document-file-menu"));
-  await expect(
-    window.getByTestId("document-file-actions").getByTestId("pdf-menu-zoom-in"),
-  ).toBeVisible();
-  await expect(
-    window.getByTestId("document-file-actions").getByTestId("pdf-menu-zoom-out"),
-  ).toBeVisible();
-  await expect(
-    window.getByTestId("document-file-actions").getByTestId("pdf-menu-fit-width"),
-  ).toBeVisible();
-  await window.keyboard.press("Escape");
-
-  await openDocumentBeside(window, "Chart");
-  await setExactViewerWidth(319.5);
-  await assertHeaderClear(header, "plain preview image at 319.5px", false);
-  await expect(header.getByTestId("viewer-keep")).toBeHidden();
-  await pointAndClick(window, header.getByTestId("document-file-menu"));
-  await expect(
-    window.getByTestId("document-file-actions").getByTestId("viewer-menu-keep"),
-  ).toBeVisible();
-  await window.keyboard.press("Escape");
+  for (const name of ["Scan", "Briefing"] as const) {
+    await openDocumentBeside(window, name);
+    await expect(header.getByTestId("note-check")).toBeDisabled();
+    await setExactViewerWidth(354.5);
+    await assertHeaderClear(header, `${name} at 354.5px`, false);
+    await expect(header.getByTestId("viewer-keep")).toBeHidden();
+    await pointAndClick(window, header.getByTestId("document-file-menu"));
+    await expect(
+      window.getByTestId("document-file-actions").getByTestId("viewer-menu-keep"),
+    ).toBeVisible();
+    await window.keyboard.press("Escape");
+    await setExactViewerWidth(306);
+    await assertHeaderClear(header, `${name} at 306px minimum pane`, false);
+  }
 
   await app.close();
 });

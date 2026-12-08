@@ -11,12 +11,9 @@ import { menuItemClass } from "../components/ui";
 import { useT } from "../i18n";
 
 /** Viewer widths (matching `viewer.css` `@container viewer`) where tools fold into the `⋯` menu. */
-export const toolsFoldWidth = (hasCheck: boolean, preview: boolean): number =>
-  hasCheck ? (preview ? 615 : 560) : preview ? 520 : 460;
-export const zoomFoldWidth = (hasCheck: boolean, preview: boolean): number =>
-  hasCheck ? (preview ? 545 : 410) : preview ? 450 : 325;
-export const keepFoldWidth = (hasCheck: boolean, preview: boolean): number =>
-  hasCheck ? (preview ? 370 : 355) : preview ? 320 : 300;
+export const TOOLS_FOLD_WIDTH = { check: 560, plain: 460 } as const;
+export const ZOOM_FOLD_WIDTH = { check: 410, plain: 325 } as const;
+export const KEEP_FOLD_WIDTH = { check: 355, plain: 300 } as const;
 
 export function hasNarrowHeaderTools(
   width: number,
@@ -25,13 +22,13 @@ export function hasNarrowHeaderTools(
   hasArea: boolean,
 ): boolean {
   return (
-    (preview && width < keepFoldWidth(hasCheck, preview)) ||
-    (hasArea && width < toolsFoldWidth(hasCheck, preview))
+    (preview && width < (hasCheck ? KEEP_FOLD_WIDTH.check : KEEP_FOLD_WIDTH.plain)) ||
+    (hasArea && width < (hasCheck ? TOOLS_FOLD_WIDTH.check : TOOLS_FOLD_WIDTH.plain))
   );
 }
 
-export function hasPdfNarrowTools(width: number, hasCheck: boolean, preview: boolean): boolean {
-  return width < toolsFoldWidth(hasCheck, preview);
+export function hasPdfNarrowTools(width: number, hasCheck: boolean): boolean {
+  return width < (hasCheck ? TOOLS_FOLD_WIDTH.check : TOOLS_FOLD_WIDTH.plain);
 }
 
 /** Shared viewer header tools (`Keep open`, `Select area`) offered in `⋯` when narrow hides them. */
@@ -53,8 +50,10 @@ export function NarrowHeaderTools({
   close(): void;
 }) {
   const t = useT();
-  const keepFolded = preview && width < keepFoldWidth(hasCheck, preview);
-  const areaFolded = onToggleArea !== undefined && width < toolsFoldWidth(hasCheck, preview);
+  const keepFolded = preview && width < (hasCheck ? KEEP_FOLD_WIDTH.check : KEEP_FOLD_WIDTH.plain);
+  const areaFolded =
+    onToggleArea !== undefined &&
+    width < (hasCheck ? TOOLS_FOLD_WIDTH.check : TOOLS_FOLD_WIDTH.plain);
   if (!keepFolded && !areaFolded) return null;
   return (
     <>
@@ -162,7 +161,6 @@ export function PdfZoomControls({
 export function PdfNarrowTools({
   width,
   hasCheck,
-  preview,
   onFind,
   onZoomIn,
   onZoomOut,
@@ -173,7 +171,6 @@ export function PdfNarrowTools({
 }: {
   width: number;
   hasCheck: boolean;
-  preview: boolean;
   onFind(): void;
   onZoomIn(): void;
   onZoomOut(): void;
@@ -183,8 +180,8 @@ export function PdfNarrowTools({
   close(): void;
 }) {
   const t = useT();
-  const findFolded = width < toolsFoldWidth(hasCheck, preview);
-  const zoomFolded = width < zoomFoldWidth(hasCheck, preview);
+  const findFolded = width < (hasCheck ? TOOLS_FOLD_WIDTH.check : TOOLS_FOLD_WIDTH.plain);
+  const zoomFolded = width < (hasCheck ? ZOOM_FOLD_WIDTH.check : ZOOM_FOLD_WIDTH.plain);
   if (!findFolded && !zoomFolded) return null;
   const run = (action: () => void) => () => {
     close();

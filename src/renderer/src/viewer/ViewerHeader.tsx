@@ -37,7 +37,7 @@ import { useRename } from "../useRename";
 import { pageDate } from "../webPages";
 import { AreaModeContext } from "./areaSelection";
 import { citedPlaceGoneLine } from "./citedPlace";
-import { checksFile, FileCheckButton } from "./FileCheckButton";
+import { FileCheckButton } from "./FileCheckButton";
 import { hasNarrowHeaderTools, NarrowHeaderTools } from "./narrowToolsMenu";
 import { canOpenExternally, useOpenExternally } from "./openExternally";
 
@@ -93,7 +93,7 @@ interface ViewerHeaderProps {
    */
   placeGone?: boolean;
   /** View-specific tools moved into the `⋯` menu when the toolbar is too narrow to show them. */
-  moreTools?: (close: () => void, width: number, hasCheck: boolean, preview: boolean) => ReactNode;
+  moreTools?: (close: () => void, width: number, hasCheck: boolean) => ReactNode;
 }
 
 const HeaderControls = createContext<((props: ViewerHeaderProps | null) => void) | null>(null);
@@ -230,13 +230,9 @@ function Toolbar({
     ) : null;
   }
 
-  const hasCheck = Boolean(
-    document &&
-      !viewingOldVersion &&
-      checksFile(document) &&
-      document.status !== "failed" &&
-      document.status !== "no-text",
-  );
+  // Every non-historical Document renders a Check pill (disabled when uncheckable), so all of
+  // them count as Check for narrow-header fold widths.
+  const hasCheck = Boolean(document && !viewingOldVersion);
 
   return (
     <>
@@ -247,7 +243,7 @@ function Toolbar({
         ref={header}
         className={`viewer-header${areaMode ? " viewer-header--area" : ""}${
           hasCheck ? " viewer-header--check" : ""
-        }${preview ? " viewer-header--preview" : ""}${listInPlace ? " viewer-header--list-only" : ""}`}
+        }${listInPlace ? " viewer-header--list-only" : ""}`}
       >
         {leading}
         {document && (
@@ -386,9 +382,7 @@ ${sourceOf(document)}`
                 preview,
                 Boolean(areaMode),
               );
-              const extra = !listInPlace
-                ? (moreTools?.(close, width, hasCheck, preview) ?? null)
-                : null;
+              const extra = !listInPlace ? (moreTools?.(close, width, hasCheck) ?? null) : null;
               if (!sharedFolded && extra === null) return null;
               return (
                 <>

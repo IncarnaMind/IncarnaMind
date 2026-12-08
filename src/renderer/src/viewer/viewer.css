@@ -263,39 +263,21 @@
       @apply hidden;
     }
   }
-  @container viewer (width < 520px) {
-    .viewer-header--preview .viewer-area-select,
-    .viewer-header--preview .viewer-secondary-tool {
-      @apply hidden;
-    }
-  }
   @container viewer (width < 560px) {
     .viewer-header--check .viewer-area-select,
     .viewer-header--check .viewer-secondary-tool {
       @apply hidden;
     }
   }
-  @container viewer (width < 615px) {
-    .viewer-header--check.viewer-header--preview .viewer-area-select,
-    .viewer-header--check.viewer-header--preview .viewer-secondary-tool {
-      @apply hidden;
-    }
-  }
-  @container viewer (width < 380px) {
+  @container viewer (width < 405px) {
     .viewer-header .viewer-kind,
     .viewer-header .viewer-title-slot:not(:has(input)) {
       @apply hidden;
     }
   }
   @container viewer (width < 495px) {
-    .viewer-header--check:not(.viewer-header--preview) .viewer-kind,
-    .viewer-header--check:not(.viewer-header--preview) .viewer-title-slot:not(:has(input)) {
-      @apply hidden;
-    }
-  }
-  @container viewer (width < 465px) {
-    .viewer-header--check.viewer-header--preview .viewer-kind,
-    .viewer-header--check.viewer-header--preview .viewer-title-slot:not(:has(input)) {
+    .viewer-header--check .viewer-kind,
+    .viewer-header--check .viewer-title-slot:not(:has(input)) {
       @apply hidden;
     }
   }
@@ -304,18 +286,8 @@
       @apply hidden;
     }
   }
-  @container viewer (width < 450px) {
-    .viewer-header--preview .viewer-zoom-tool {
-      @apply hidden;
-    }
-  }
   @container viewer (width < 410px) {
     .viewer-header--check .viewer-zoom-tool {
-      @apply hidden;
-    }
-  }
-  @container viewer (width < 545px) {
-    .viewer-header--check.viewer-header--preview .viewer-zoom-tool {
       @apply hidden;
     }
   }
@@ -325,21 +297,9 @@
       @apply hidden;
     }
   }
-  @container viewer (width < 320px) {
-    .viewer-header--preview .viewer-open-externally,
-    .viewer-header--preview .viewer-keep {
-      @apply hidden;
-    }
-  }
   @container viewer (width < 355px) {
     .viewer-header--check .viewer-open-externally,
     .viewer-header--check .viewer-keep {
-      @apply hidden;
-    }
-  }
-  @container viewer (width < 370px) {
-    .viewer-header--check.viewer-header--preview .viewer-open-externally,
-    .viewer-header--check.viewer-header--preview .viewer-keep {
       @apply hidden;
     }
   }

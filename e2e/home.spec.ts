@@ -27,6 +27,7 @@ import {
   saveProvider,
   setLanguage,
   setWindowSize,
+  showSettingsPage,
 } from "./app";
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
@@ -792,21 +793,28 @@ test("connecting a hosted AI later from Settings › AI enables Home's input and
     process.platform === "win32",
     "The stand-in for Claude Code starts from a shell script.",
   );
+  const home = await realpath(await createDataFolder());
   const bin = await realpath(await createDataFolder());
+  await writeFile(join(home, ".claude.json"), "{}\n");
   await writeFile(
     join(bin, "claude"),
     `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
   );
   await chmod(join(bin, "claude"), 0o755);
   const { app, window } = await launchApp(dataDir, {
+    home,
+    agentApps: [bin],
     ownAi: join(bin, "claude"),
-    extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+    extraEnv: {
+      PATH: `${bin}:${process.env.PATH ?? ""}`,
+      INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode"),
+    },
   });
   try {
     await dismissChatSetup(window);
     await acceptPlainTextKeys(window);
     await setWindowSize(app, window, 1440, 900);
-    await expectHomeInFront(window);
+    await goHome(window);
     const ask = window.getByTestId("home-ask");
     await expect(ask.getByTestId("home-ask-connect")).toBeVisible();
     await expect(ask.getByTestId("home-ask-input")).toHaveCount(0);
@@ -817,7 +825,7 @@ test("connecting a hosted AI later from Settings › AI enables Home's input and
     await expect(meetingsBefore.getByTestId("call-help-agent-no-ai")).toBeVisible();
 
     // Switch on hosted Claude Code in Settings › AI (no external MCP setup).
-    const aiPage = await openSettings(window, "ai");
+    const aiPage = await showSettingsPage(window, "ai");
     const claudeRow = aiPage.locator('[data-testid="agent-program"][data-client="claude-code"]');
     await expect(claudeRow).toBeVisible();
     await expect(claudeRow).toHaveAttribute("data-ticked", "false");
@@ -825,7 +833,7 @@ test("connecting a hosted AI later from Settings › AI enables Home's input and
     await expect(claudeRow).toHaveAttribute("data-ticked", "true", { timeout: 10_000 });
 
     // Settings › Meetings immediately offers Claude Code for both Summary and Call help.
-    const meetingsAfter = await openSettings(window, "meetings");
+    const meetingsAfter = await showSettingsPage(window, "meetings");
     await expect(meetingsAfter.getByTestId("meeting-summary-route")).toBeVisible();
     await expect(meetingsAfter.getByTestId("meeting-summary-route")).toContainText("Claude Code");
     await expect(meetingsAfter.getByTestId("call-help-agent-route")).toBeVisible();
@@ -844,5 +852,6 @@ test("connecting a hosted AI later from Settings › AI enables Home's input and
   } finally {
     await app.close();
     await removeDataFolder(bin);
+    await removeDataFolder(home);
   }
 });

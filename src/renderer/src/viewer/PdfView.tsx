@@ -1147,12 +1147,11 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
     <QuoteStepContext.Provider value={step}>
       <ViewerHeader
         placeGone={placeGone}
-        moreTools={(close, width, hasCheck, preview) =>
-          hasPdfNarrowTools(width, hasCheck, preview) ? (
+        moreTools={(close, width, hasCheck) =>
+          hasPdfNarrowTools(width, hasCheck) ? (
             <PdfNarrowTools
               width={width}
               hasCheck={hasCheck}
-              preview={preview}
               onFind={() => (findOpen ? closeFind() : openFind())}
               onZoomIn={() => zoomStep(1)}
               onZoomOut={() => zoomStep(-1)}
