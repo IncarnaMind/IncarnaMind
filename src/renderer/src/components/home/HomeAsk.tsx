@@ -1,19 +1,13 @@
 import { type KeyboardEvent, useState } from "react";
 import { type AgentPairing, ALL_SHARED_ID } from "../../../../core/api";
-import {
-  askFirstAgent,
-  useAgentsToAskRead,
-  useNoModel,
-  useOwnAiRunsHere,
-  useReadAgentsToAsk,
-} from "../../askYourAi";
+import { askFirstAgent, useNoModel, useOwnAiRunsHere, useReadAgentsToAsk } from "../../askYourAi";
 import { menuKeysLabel } from "../../commands/keymap";
 import { commands } from "../../commands/registry";
 import { core } from "../../core";
 import { withKeys } from "../../editor/withShortcut";
 import { useT } from "../../i18n";
 import { askInNote } from "../../ownAiInNote";
-import { runsInBackground } from "../../ownAiPanel";
+import { runsInBackground, useConnectedAiRead } from "../../ownAiPanel";
 import { useAppStore } from "../../store";
 import { AskArrowIcon } from "../icons";
 import { NewMenu } from "../NewMenu";
@@ -50,7 +44,7 @@ async function discardNote(mindId: string): Promise<void> {
 export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean }) {
   const t = useT();
   useReadAgentsToAsk(null);
-  const agents = useAgentsToAskRead(null);
+  const agents = useConnectedAiRead(null);
   const noModel = useNoModel();
   const runsHere = useOwnAiRunsHere();
   const pickDocuments = useAppStore((state) => state.pickDocuments);
@@ -212,7 +206,7 @@ function ConnectLine({ testId }: { testId: string }) {
 /** Home's foot once it has Notes, with no AI app connected and no model: the line to connect one. */
 export function HomeFootConnect() {
   useReadAgentsToAsk(null);
-  const agents = useAgentsToAskRead(null);
+  const agents = useConnectedAiRead(null);
   const noModel = useNoModel();
   if (agents === null || agents.length > 0 || !noModel) return null;
   return (

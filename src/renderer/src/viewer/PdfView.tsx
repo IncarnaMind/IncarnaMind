@@ -856,7 +856,11 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
         }
       }
       if (byPage.size === 0) return;
-      if (shownHighlight.current !== target.request) pendingHighlight.current = target.request;
+      if (shownHighlight.current !== target.request) {
+        pendingHighlight.current = target.request;
+        const landed = Math.min(...byPage.keys());
+        if (landed !== from) goToPage(landed);
+      }
       setHighlights(byPage);
     })().catch((error: unknown) => {
       if (!cancelled) console.error(error);
@@ -869,6 +873,7 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
     pageCount,
     scanned,
     placeGone,
+    goToPage,
     target.request,
     target.quote,
     target.quotes,
