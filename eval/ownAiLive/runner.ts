@@ -5,6 +5,7 @@ import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { openAppHost } from "./appHost";
 import { type LiveProgramId, PROGRAM_SPECS, type ProgramSpec, TEST_DOCUMENTS } from "./fixtures";
+import type { LiveConversationMode } from "./hostTypes";
 import { runNoteSequence } from "./noteSession";
 import { openSourceHost } from "./sourceHost";
 import { runStandaloneSequence } from "./standalone";
@@ -20,6 +21,7 @@ export interface ParsedCliArgs {
   home?: string;
   programBin?: string;
   command?: string;
+  mode?: LiveConversationMode;
   asksOut?: string;
   outDir?: string;
   dryRun: boolean;
@@ -44,7 +46,13 @@ function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     else if (arg === "--home") out.home = next();
     else if (arg === "--program-bin") out.programBin = next();
     else if (arg === "--command") out.command = next();
-    else if (arg === "--asks-out") out.asksOut = next();
+    else if (arg === "--mode") {
+      const value = next();
+      if (value !== "asks" && value !== "acts") {
+        throw new Error(`--mode must be "asks" or "acts" (got "${value}")`);
+      }
+      out.mode = value;
+    } else if (arg === "--asks-out") out.asksOut = next();
     else if (arg === "--out-dir") out.outDir = next();
     else if (arg === "--timeout-s") {
       const parsed = Number(next());
@@ -142,6 +150,7 @@ function usageText(spec: ProgramSpec): string {
     "  --data-dir <path>   Temporary IncarnaMind data folder (default: fresh folder in tmpdir)",
     "  --home <path>       HOME passed ONLY into the program's env; never read by this script (required unless --dry-run)",
     extra.trimEnd(),
+    "  --mode <asks|acts>  Conversation permission mode before the first request (asks=Asks first, acts=On its own)",
     "  --out-dir <path>    Directory for report.md, report.json, and raw-asks.jsonl (default: <data-dir>/report)",
     "  --asks-out <path>   JSONL file for raw ACP session/request_permission wire frames",
     "  --timeout-s <sec>   Per-request timeout in seconds (default: 300)",
@@ -295,6 +304,7 @@ export async function runOwnAiLive(
       spec,
       docPaths,
       customAcpCommand: spec.id === "custom-acp" ? tapShimPath : undefined,
+      ...(args.mode ? { mode: args.mode } : {}),
       timeoutMs,
     });
   } finally {

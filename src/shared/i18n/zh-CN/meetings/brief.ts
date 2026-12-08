@@ -2,7 +2,7 @@ import type { messages as english } from "../../en/meetings/brief";
 
 export const messages = {
   "meetings.brief.clientDisclosure":
-    "将会议标题以及获准使用的过往会议摘录，以及与笔记关联、位于当前文件夹或所选搜索范围内的文档摘录发送给 {service}。费用由已连接的 AI 账户结算。",
+    "将会议标题、获准使用的过往会议摘录，以及与笔记关联、位于当前文件夹或所选搜索范围内的文档摘录发送给 {service}。费用由已连接的 AI 账户结算。",
   "meetings.brief.disclosure":
     "将会议标题、与相同参会人上次会议的相关摘录，以及与笔记关联、位于当前文件夹或所选搜索范围内的文档摘录发送给 {service}。",
   "meetings.brief.dismiss": "关闭会前简报",

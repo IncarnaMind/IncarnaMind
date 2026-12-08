@@ -7,7 +7,9 @@ export interface CheckCounts {
   contradicted: number;
   unsupported: number;
   notFound: number;
+  needLook: number;
   notChecked: number;
+  unreported: number;
   total: number;
 }
 
@@ -51,8 +53,9 @@ export function formatCheckCounts(counts: CheckCounts | null): string {
     `sup:${counts.supported}`,
     `con:${counts.contradicted}`,
     `unsup:${counts.unsupported}`,
-    `nf:${counts.notFound}`,
-    `unchk:${counts.notChecked}`,
+    `needLook:${counts.needLook}`,
+    `notChecked:${counts.notChecked}`,
+    `unreported:${counts.unreported}`,
   ].join(" ");
 }
 

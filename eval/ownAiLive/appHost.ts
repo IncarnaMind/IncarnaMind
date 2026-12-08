@@ -8,6 +8,7 @@ import type {
   Document,
   MindContentSnapshot,
   NoteAnswer,
+  NoteModels,
   NoteRequestInput,
   NoteRequestStart,
   NoteTurnEvent,
@@ -183,11 +184,17 @@ export async function openAppHost(options: AppHostOptions): Promise<LiveCoreHost
       }
     },
     listNoteAgents: (mindId) => callBridge<AgentPairing[]>("listNoteAgents", [mindId]),
+    noteModels: (mindId, conversationId) =>
+      callBridge<NoteModels>("noteModels", [mindId, conversationId ?? null]),
     async createMind(title, folderId) {
       const mind = await callBridge<{ id: string }>("createMind", [{ title, folderId }]);
       return mind.id;
     },
+    chooseNoteMode: (mindId, conversationId, mode) =>
+      callBridge<void>("chooseNoteMode", [mindId, conversationId, mode]),
     askInNote: (input: NoteRequestInput) => callBridge<NoteRequestStart>("askInNote", [input]),
+    stopInNote: (conversationIdOrMindId: string) =>
+      callBridge<void>("stopInNote", [conversationIdOrMindId]),
     answerInNote: (conversationId: string, questionId: string, answer: NoteAnswer) =>
       callBridge<void>("answerInNote", [conversationId, questionId, answer]),
     noteTurnNow: (conversationId: string) =>

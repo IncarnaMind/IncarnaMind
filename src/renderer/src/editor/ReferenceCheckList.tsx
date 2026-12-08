@@ -165,10 +165,8 @@ export function ReferenceCheckList({
   const [foundOpen, setFoundOpen] = useState(false);
   const format = (value: number) => new Intl.NumberFormat(language).format(value);
 
-  const notFound = [
-    ...references.filter((reference) => reference.mark === "not-found"),
-    ...references.filter((reference) => reference.mark === "not-listed"),
-  ];
+  const notFound = references.filter((reference) => reference.mark === "not-found");
+  const notListed = references.filter((reference) => reference.mark === "not-listed");
   const mismatch = references.filter((reference) => reference.mark === "mismatch");
   const notChecked = references.filter((reference) => reference.mark === "not-checked");
   const found = references.filter((reference) => reference.mark === "found");
@@ -188,6 +186,18 @@ export function ReferenceCheckList({
             }),
             dot: MARK_DOT["not-found"],
             items: notFound,
+          },
+        ]
+      : []),
+    ...(notListed.length > 0
+      ? [
+          {
+            key: "not-listed",
+            label: t(notListed.length === 1 ? "references.notListed.one" : "references.notListed", {
+              count: format(notListed.length),
+            }),
+            dot: MARK_DOT["not-listed"],
+            items: notListed,
           },
         ]
       : []),

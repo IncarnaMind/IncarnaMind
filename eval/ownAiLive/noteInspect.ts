@@ -1,10 +1,13 @@
+import { randomUUID } from "node:crypto";
 import { getSchema } from "@tiptap/core";
-import { yXmlFragmentToProseMirrorRootNode } from "@tiptap/y-tiptap";
+import { updateYFragment, yXmlFragmentToProseMirrorRootNode } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
+import { everySentence } from "../../src/core/answers/checks/sentences";
 import type { Document, MindContentSnapshot } from "../../src/core/api";
 import { MIND_CONTENT_FIELD } from "../../src/core/api";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { readNoteState } from "../../src/renderer/src/noteState";
+import { mindCheckOf } from "../../src/shared/mindCheck";
 import { decideProposals } from "../../src/shared/proposals";
 import type { CheckCounts } from "./table";
 
@@ -54,15 +57,69 @@ export function inspectNoteSnapshot(
       keptCitationTexts: [],
       folderId,
     });
+    const mindCheck = mindCheckOf(doc);
     const checkCounts: CheckCounts = {
       supported: health.supported,
       contradicted: health.contradicted.length,
       unsupported: health.unsupported.length,
       notFound: health.notFound.length,
+      needLook: health.lookClaims.length,
       notChecked: health.toCheck.length,
+      unreported: mindCheck?.unchecked?.length ?? 0,
       total: health.checkable,
     };
     return { text, hasSummary: detectsThreePointSummary(text), checkCounts };
+  } finally {
+    doc.destroy();
+  }
+}
+
+/**
+ * Builds a Yjs update that seeds a Note with paragraphs stored the same way the editor stores a
+ * person's typed text (ProseMirror schema via `updateYFragment`, each paragraph carrying a UUID
+ * block `id` so `read_mind` and `check_mind_yourself` see every sentence).
+ */
+export function buildSeedNoteUpdate(
+  text: string,
+  baseSnapshot?: MindContentSnapshot | null,
+): Uint8Array {
+  const doc = new Y.Doc();
+  try {
+    if (baseSnapshot) {
+      const state =
+        baseSnapshot.state instanceof Uint8Array
+          ? baseSnapshot.state
+          : Uint8Array.from(baseSnapshot.state);
+      Y.applyUpdate(doc, state);
+    }
+    const before = Y.encodeStateVector(doc);
+    const fragment = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const lines = text.split(/\r?\n/).filter((line) => line.trim().length > 0);
+    const pmDoc = mindSchema.nodeFromJSON({
+      type: "doc",
+      content: lines.map((line) => ({
+        type: "paragraph",
+        attrs: { id: randomUUID() },
+        content: [{ type: "text", text: line }],
+      })),
+    });
+    doc.transact(() => {
+      updateYFragment(doc, fragment, pmDoc, { mapping: new Map(), isOMark: new Map() });
+    });
+    return baseSnapshot ? Y.encodeStateAsUpdate(doc, before) : Y.encodeStateAsUpdate(doc);
+  } finally {
+    doc.destroy();
+  }
+}
+
+/** Counts checkable sentences the core's reader sees in a Note snapshot. */
+export function countReadableSentences(snapshot: MindContentSnapshot): number {
+  const doc = new Y.Doc();
+  try {
+    const state =
+      snapshot.state instanceof Uint8Array ? snapshot.state : Uint8Array.from(snapshot.state);
+    Y.applyUpdate(doc, state);
+    return everySentence(doc.getXmlFragment(MIND_CONTENT_FIELD)).length;
   } finally {
     doc.destroy();
   }

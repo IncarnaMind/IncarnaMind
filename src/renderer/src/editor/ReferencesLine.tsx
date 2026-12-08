@@ -106,34 +106,17 @@ export function ReferencesLine({
 
   if (state?.kind === "checked" && looked.length > 0) {
     const total = state.references.length;
-    const notFound = looked.filter(
-      (reference) => reference.mark === "not-found" || reference.mark === "not-listed",
-    ).length;
-    const mismatch = looked.filter((reference) => reference.mark === "mismatch").length;
-    const notChecked = looked.filter((reference) => reference.mark === "not-checked").length;
-    const parts = [
-      ...(notFound > 0
-        ? [
-            t(notFound === 1 ? "references.notFound.one" : "references.notFound", {
-              count: format(notFound),
-            }),
-          ]
-        : []),
-      ...(mismatch > 0
-        ? [
-            t(mismatch === 1 ? "references.mismatch.one" : "references.mismatch", {
-              count: format(mismatch),
-            }),
-          ]
-        : []),
-      ...(notChecked > 0
-        ? [
-            t(notChecked === 1 ? "references.notChecked.one" : "references.notChecked", {
-              count: format(notChecked),
-            }),
-          ]
-        : []),
-    ];
+    const parts = (
+      [
+        ["not-found", "references.notFound"],
+        ["not-listed", "references.notListed"],
+        ["mismatch", "references.mismatch"],
+        ["not-checked", "references.notChecked"],
+      ] as const
+    ).flatMap(([mark, key]) => {
+      const n = looked.filter((reference) => reference.mark === mark).length;
+      return n === 0 ? [] : [t(n === 1 ? `${key}.one` : key, { count: format(n) })];
+    });
     const open = shown ?? looked.some((reference) => NEEDS_A_LOOK.has(reference.mark));
     return (
       <>

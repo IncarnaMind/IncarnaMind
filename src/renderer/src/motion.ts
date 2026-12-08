@@ -761,17 +761,16 @@ export function exitToward(element: HTMLElement, source?: Element | Box | null):
  */
 export function useExitToward(
   ref: RefObject<HTMLElement | null>,
-  source: () => Element | Box | null,
+  source: (() => Element | Box | null) | null,
 ): void {
   const latestSource = useRef(source);
   latestSource.current = source;
   useLayoutEffect(() => {
     const element = ref.current;
     return () => {
-      if (!element) return;
-      const play = leaving(element, { source: latestSource.current() });
-      // Only once it's gone: React runs effects twice in development, and the element stays.
-      if (play) queueMicrotask(() => element.isConnected || play());
+      const from = latestSource.current;
+      const play = element ? leaving(element, from ? { source: from() } : { to: {} }) : null;
+      if (play) queueMicrotask(() => element?.isConnected || play());
     };
   }, [ref]);
 }

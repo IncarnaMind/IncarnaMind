@@ -8,7 +8,7 @@ import type {
   TranscriptSpeakers,
 } from "../src/core/api";
 import { readVtt } from "../src/core/documents/formats/vtt";
-import { paddedClockTime } from "../src/shared/clock";
+import { clockTime } from "../src/shared/clock";
 import { lineKey } from "../src/shared/speakers";
 import { openFromAllByKey } from "./all";
 import {
@@ -305,7 +305,7 @@ test("A saved Meeting asks before speaker review and shares its per-line choices
       };
       reviewAudioSources[0]?.dispatchEvent(new Event("ended"));
     });
-    const end = paddedClockTime(listened.endMs);
+    const end = clockTime(listened.endMs);
     await expect(player.getByTestId("transcript-player-time")).toHaveText(`${end} / ${end}`);
     await expect(player).not.toHaveAttribute("data-playing", "true");
     const togglePlayer = player.getByTestId("transcript-player-toggle");
