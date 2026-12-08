@@ -297,6 +297,15 @@ export const checkableReferences = (blocks: readonly ListBlock[]): ListedReferen
 export const isReferenceHeading = (text: string): boolean =>
   HEADING.test(text.replace(/\s+/g, " ").trim());
 
+/** Whether an entry carries bibliographic structure (number, author-start, DOI, or arXiv) rather than plain prose with a year. */
+const hasReferenceEvidence = (text: string): boolean =>
+  NUMBER_START.test(text) ||
+  ENTRY_START.test(text) ||
+  DOI_IN_TEXT.test(text) ||
+  ARXIV_IN_TEXT.test(text);
+
 /** Block ids belonging to a detected reference list (heading + entries), empty when none exists. */
-export const referenceBlockIds = (blocks: readonly ListBlock[]): Set<string> =>
-  referenceEntriesWithBlocks(blocks).blockIds;
+export const referenceBlockIds = (blocks: readonly ListBlock[]): Set<string> => {
+  const { entries, blockIds } = referenceEntriesWithBlocks(blocks);
+  return entries.some((entry) => hasReferenceEvidence(entry.text)) ? blockIds : new Set();
+};

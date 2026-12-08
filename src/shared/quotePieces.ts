@@ -15,7 +15,7 @@ import {
 } from "./quoteMatch";
 
 export interface PreparedPieces {
-  find(quote: string): PieceRange[] | null;
+  find(quote: string, accept?: (ranges: PieceRange[]) => boolean): PieceRange[] | null;
 }
 
 /** Binary search for the first piece whose end offset is greater than `pos`. */
@@ -103,18 +103,25 @@ export function preparePieces(pieces: readonly TextPiece[]): PreparedPieces {
   }
 
   return {
-    find(quote: string): PieceRange[] | null {
+    find(quote: string, accept?: (ranges: PieceRange[]) => boolean): PieceRange[] | null {
       const needle = needleOf(quote);
       if (!needle) return null;
       if (liveChars !== null && liveUnitIdx !== null && !needle.includes(FOOTNOTE_MARK_CHAR)) {
-        const at = liveChars.indexOf(needle);
-        if (at >= 0) {
+        let from = 0;
+        let firstMatch: PieceRange[] | null = null;
+        while (from <= liveChars.length - needle.length) {
+          const at = liveChars.indexOf(needle, from);
+          if (at < 0) break;
           const first = units[liveUnitIdx[at] as number];
           const last = units[liveUnitIdx[at + needle.length - 1] as number];
           if (first && last) {
-            return rangesToPieces(pieces, offsets, [{ start: first.start, end: last.end }]);
+            const ranges = rangesToPieces(pieces, offsets, [{ start: first.start, end: last.end }]);
+            firstMatch ??= ranges;
+            if (!accept || accept(ranges)) return ranges;
           }
+          from = at + 1;
         }
+        if (firstMatch) return firstMatch;
         if (!needle.includes("...")) return null;
       }
       const found = findNeedle(units, needle);

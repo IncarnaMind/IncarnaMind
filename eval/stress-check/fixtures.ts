@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { deflateSync } from "node:zlib";
 import { DOMParser } from "@xmldom/xmldom";
 import { unzip } from "../../tests/helpers/docx";
-import { xlsxOf } from "../../tests/helpers/office";
+import { WorkbookBuilder } from "../../tests/helpers/financeWorkbooks";
 import { buildPdf } from "../../tests/helpers/pdf";
 import { para, pptxOf, sp, txBody, xfrm } from "../../tests/helpers/pptx";
 import {
@@ -463,43 +463,74 @@ export function build30SlideDeck(): { buffer: Buffer; truth: TruthSentence[] } {
  * - Sheet 3 ("Audit_Summary"): 12 planted summary rows (true, contradicted, uncovered)
  */
 export function build1200RowWorkbook(): { buffer: Buffer; truth: TruthSentence[] } {
-  const coverRows: (string | number)[][] = [
-    ["National Maritime Financial Workbook 2025"],
-    ["Units: Revenue in USD millions; Vessels in counts."],
-    ["Prepared for stress verification."],
-  ];
+  const book = new WorkbookBuilder();
+  book
+    .sheet("Cover_Units")
+    .text("A1", "National Maritime Financial Workbook 2025")
+    .text("A2", "Units: Revenue in USD millions; Vessels in counts.");
 
-  const dataRows: (string | number)[][] = [
-    ["Entry", "Terminal", "BerthCode", "District", "Shift", "Status"],
-  ];
+  const ops = book
+    .sheet("Operations_1200")
+    .text("A1", "RowId")
+    .text("B1", "Derived_Vessels")
+    .text("C1", "Derived_Revenue");
   for (let i = 0; i < 1200; i++) {
-    const id = i + 1;
-    const port = PORTS_EN[i % PORTS_EN.length]!;
-    const berth = `B-${String((i % 10) + 1).padStart(2, "0")}`;
-    const district = i % 2 === 0 ? "North" : "South";
-    const shift = i % 3 === 0 ? "Day" : i % 3 === 1 ? "Swing" : "Night";
-    dataRows.push([`R${String(id).padStart(4, "0")}`, port, berth, district, shift, "Active"]);
+    const row = i + 2;
+    const v = 500 + (i % 50) * 11;
+    const rev = 15 + (i % 50) * 2;
+    ops
+      .text(`A${row}`, `R${String(i + 1).padStart(4, "0")}`)
+      .formula(`B${row}`, `${v}+0`, v)
+      .formula(`C${row}`, `${rev}+0`, rev);
   }
 
-  const truth = buildTruthNote(10, "en");
-  const summaryRows: (string | number)[][] = [
-    ["Item", "Vessels", "Revenue_USD_M", "Claim_Summary"],
-  ];
-  for (const item of truth) {
-    summaryRows.push([
-      `S${item.index + 1}`,
-      500 + (item.index + 1) * 11,
-      15 + (item.index + 1) * 2,
-      item.text,
-    ]);
-  }
+  const baseTruth = buildTruthNote(10, "en");
+  const truth: TruthSentence[] = [];
+  const summary = book
+    .sheet("Audit_Summary")
+    .text("A1", "Entry")
+    .text("B1", "Vessels")
+    .text("C1", "Revenue_USD_M");
+  let totalVessels = 0;
+  let totalRev = 0;
+  for (const item of baseTruth) {
+    const id = item.index + 1;
+    const row = id + 1;
+    const label =
+      item.expected === "not-found"
+        ? `Unverified U${String(id).padStart(3, "0")}`
+        : `Entry F${String(id).padStart(3, "0")}`;
+    const realVessels = 500 + id * 11;
+    const shownVessels = item.expected === "contradicted" ? realVessels + 350 : realVessels;
+    const rev = 15 + id * 2;
+    totalVessels += shownVessels;
+    totalRev += rev;
+    summary.text(`A${row}`, label).number(`B${row}`, shownVessels).number(`C${row}`, rev);
 
-  const buffer = xlsxOf([
-    { name: "Cover_Units", rows: coverRows },
-    { name: "Operations_1200", rows: dataRows },
-    { name: "Audit_Summary", rows: summaryRows },
-  ]);
-  return { buffer, truth };
+    const vesselExpected: TruthSentence["expected"] =
+      item.expected === "own-view" ? "supported" : item.expected;
+    truth.push({
+      index: truth.length,
+      text: `${label} — Vessels: ${shownVessels}`,
+      expected: vesselExpected,
+      sourceQuote: item.sourceQuote,
+      wrongFragment: item.expected === "contradicted" ? String(shownVessels) : undefined,
+      rightFragment: item.expected === "contradicted" ? String(realVessels) : undefined,
+    });
+    truth.push({
+      index: truth.length,
+      text: `${label} — Revenue_USD_M: ${rev}`,
+      expected: item.expected === "not-found" ? "not-found" : "supported",
+      sourceQuote: item.sourceQuote,
+    });
+  }
+  // Total row: B12 is exact; C12 has an intentionally wrong cached total (+500) caught by HyperFormula
+  summary
+    .text("A12", "Total")
+    .formula("B12", "SUM(B2:B11)", totalVessels)
+    .formula("C12", "SUM(C2:C11)", totalRev + 500);
+
+  return { buffer: book.xlsx(), truth };
 }
 
 /**
@@ -573,6 +604,11 @@ export function build80ReferencePaper(): {
     mismatch: number;
     invented: number;
   };
+  expectedEntries: {
+    index: number;
+    needle: string;
+    expectedMark: "found" | "mismatch" | "not-listed";
+  }[];
 } {
   const crossrefWorks: {
     DOI: string;
@@ -589,6 +625,11 @@ export function build80ReferencePaper(): {
   }[] = [];
 
   const refLines: string[] = [];
+  const expectedEntries: {
+    index: number;
+    needle: string;
+    expectedMark: "found" | "mismatch" | "not-listed";
+  }[] = [];
   const surnames = [
     "Aldridge",
     "Bhatia",
@@ -690,6 +731,7 @@ export function build80ReferencePaper(): {
       issued: { "date-parts": [[year, 6, 15]] },
     });
     refLines.push(`[${i}] ${family}, A. (${year}). ${title}. Coast. Sci. doi:${doi}.`);
+    expectedEntries.push({ index: i, needle: title, expectedMark: "found" });
   }
 
   // 46..60: Found in OpenAlex (no Crossref entry, metadata search)
@@ -705,6 +747,7 @@ export function build80ReferencePaper(): {
       authorships: [{ author: { display_name: `Alex ${family}` } }],
     });
     refLines.push(`[${i}] ${family}, A. (${year}). ${title}. Proc. Ocean Syst.`);
+    expectedEntries.push({ index: i, needle: title, expectedMark: "found" });
   }
 
   // 61..65: Mismatched year (exists in Crossref with year+7)
@@ -721,6 +764,7 @@ export function build80ReferencePaper(): {
       issued: { "date-parts": [[realYear, 3, 1]] },
     });
     refLines.push(`[${i}] ${family}, J. (${citedYear}). ${title}. Marine Rev. doi:${doi}.`);
+    expectedEntries.push({ index: i, needle: title, expectedMark: "mismatch" });
   }
 
   // 66..80: Invented references (15 works absent from all services)
@@ -728,9 +772,9 @@ export function build80ReferencePaper(): {
     const family = surnames[(i - 1) % surnames.length]!;
     const year = 2018 + (i % 6);
     const topic = topics[(i - 1) % topics.length];
-    refLines.push(
-      `[${i}] ${family}, Z. (${year}). Phantasmic ${topic} Resonance Lattices ${i}. J. Fabr. Stud.`,
-    );
+    const title = `Phantasmic ${topic} Resonance Lattices ${i}`;
+    refLines.push(`[${i}] ${family}, Z. (${year}). ${title}. J. Fabr. Stud.`);
+    expectedEntries.push({ index: i, needle: title, expectedMark: "not-listed" });
   }
 
   // Split 80 references across 8 PDF pages (10 per page with blank separators so each is its own block)
@@ -758,6 +802,7 @@ export function build80ReferencePaper(): {
       mismatch: 5,
       invented: 15,
     },
+    expectedEntries,
   };
 }
 
@@ -769,9 +814,11 @@ export function build80ReferencePaper(): {
 export function buildRoundTripDocx(lang: "en" | "zh-CN"): {
   buffer: Buffer;
   expectedHeadings: string[];
+  expectedParagraphs: string[];
   expectedTableCells: string[];
   expectedFootnotes: string[];
   expectedEndnotes: string[];
+  expectedImages: Buffer[];
 } {
   const img1 = makePng(64, 32, 0);
   const img2 = makePng(64, 32, 3);
@@ -861,6 +908,22 @@ export function buildRoundTripDocx(lang: "en" | "zh-CN"): {
   return {
     buffer,
     expectedHeadings: [h1, h2, h3],
+    expectedParagraphs:
+      lang === "zh-CN"
+        ? [
+            "本报告汇总了第三季度的港口运营表现。",
+            "主要结论经过独立复核确认.",
+            "优先扩建深水泊位",
+            "完善冷链调度系统",
+            "下图展示了年度吞吐趋势.",
+          ]
+        : [
+            "This report summarizes the third quarter maritime performance.",
+            "Key findings were reviewed independently prior to release.",
+            "Expand deep-water berths",
+            "Upgrade cold-chain dispatch",
+            "The charts below illustrate annual throughput.",
+          ],
     expectedTableCells: cells,
     expectedFootnotes: [
       lang === "zh-CN" ? "所有营收数字均经年度审计确认" : "all revenue figures were confirmed",
@@ -869,6 +932,7 @@ export function buildRoundTripDocx(lang: "en" | "zh-CN"): {
     expectedEndnotes: [
       lang === "zh-CN" ? "附表口径与国际海事标准一致" : "appendix definitions align with maritime",
     ],
+    expectedImages: [img1, img2],
   };
 }
 

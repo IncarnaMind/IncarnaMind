@@ -42,6 +42,11 @@ import {
   sampleProcessTreeMemory,
   type TruthSentence,
 } from "./fixtures";
+import {
+  assertTruthSentenceBySentence,
+  expectedStateOf,
+  readMindSentenceMarks,
+} from "./truthCheck";
 
 const RESULTS_DIR = resolve(__dirname, "..", "results");
 mkdirSync(RESULTS_DIR, { recursive: true });
@@ -311,14 +316,17 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
         const res = await runNoteCheckAndTime(window, truth.length);
         const expected = expectedCountsOf(truth);
 
-        // Verify every verdict count matches ground truth (zero wrong-mark-as-right)
+        // Verify every sentence's drawn mark equals the fixture's ground truth (sentence by sentence!)
+        const noteMarks = await readMindSentenceMarks(window, mindId);
+        assertTruthSentenceBySentence(noteMarks, truth, cfg.caseId);
         expect(res.counts.supported ?? 0).toBe(expected.supported ?? 0);
         expect(res.counts.contradicted ?? 0).toBe(expected.contradicted ?? 0);
-        // Note: bad-page citation paragraph also adds 1 not-found/unsupported mark
         expect(res.counts.unsupported ?? 0).toBeGreaterThanOrEqual(expected.unsupported ?? 0);
         expect(res.counts["own-view"] ?? 0).toBe(expected["own-view"] ?? 0);
 
-        // Click a Contradicted mark (always visible at rest) and jump to its exact Passage
+        // Click a Contradicted mark (always visible at rest) and verify it opens the EXACT Passage it names
+        const firstContradicted = truth.find((t) => t.expected === "contradicted");
+        expect(firstContradicted?.sourceQuote).toBeTruthy();
         const contradictedMark = window
           .locator('[data-testid="claim-mark"][data-check="contradicted"]')
           .first();
@@ -326,12 +334,21 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
         const card = window.getByTestId("claim-card");
         await expect(card).toBeVisible();
         await expect(card).toHaveAttribute("data-check", "contradicted");
-        await expect(card.getByTestId("claim-open-quote").first()).toBeVisible();
-        await pointAndClick(window, card.getByTestId("claim-open-quote").first());
-        // Document viewer opens beside the Note with the cited Document
-        await expect(
-          window.getByRole("region", { name: /Document viewer|文档查看器/ }),
-        ).toBeVisible({ timeout: 15_000 });
+        const quoteLink = card.getByTestId("claim-open-quote").first();
+        await expect(quoteLink).toBeVisible();
+        await expect(card).toContainText(cfg.lang === "zh-CN" ? "港务总账" : "Maritime Ledger");
+        await pointAndClick(window, quoteLink);
+        // Document viewer opens beside the Note showing the exact Document and exact Passage text
+        const viewerRegion = window.getByRole("region", { name: /Document viewer|文档查看器/ });
+        await expect(viewerRegion).toBeVisible({ timeout: 15_000 });
+        await expect(viewerRegion).toContainText(
+          cfg.lang === "zh-CN" ? "港务总账" : "Maritime Ledger",
+          { timeout: 15_000 },
+        );
+        await expect(viewerRegion).toContainText(
+          (firstContradicted?.sourceQuote ?? "").slice(0, 36),
+          { timeout: 15_000 },
+        );
         // Close the side-by-side Document tab so the Note's own Check button is focused
         const docClose = window.getByTestId("document-tab").getByTestId("tab-close").first();
         if (await docClose.isVisible().catch(() => false)) {
@@ -417,6 +434,11 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
           const res = await runNoteCheckAndTime(window, size.count, 240_000);
           const expected = expectedCountsOf(truth);
 
+          assertTruthSentenceBySentence(
+            await readMindSentenceMarks(window, mindId),
+            truth,
+            `${size.caseId}-run-${run}`,
+          );
           expect(res.counts.supported ?? 0).toBe(expected.supported ?? 0);
           expect(res.counts.contradicted ?? 0).toBe(expected.contradicted ?? 0);
           expect(res.counts.unsupported ?? 0).toBe(expected.unsupported ?? 0);
@@ -500,6 +522,11 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
           .count();
         const mem = sampleProcessTreeMemory(app.process().pid!);
 
+        assertTruthSentenceBySentence(
+          await readMindSentenceMarks(window, `file:${target.id}`),
+          truth,
+          "case-8-file-50p-docx",
+        );
         expect(marksCount).toBeGreaterThanOrEqual(truth.length);
         recordMetric({
           caseId: "case-8-file-50p-docx",
@@ -553,6 +580,11 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
         const itemCount = await window.getByTestId("file-check-item").count();
         const mem = sampleProcessTreeMemory(app.process().pid!);
 
+        assertTruthSentenceBySentence(
+          await readMindSentenceMarks(window, `file:${target.id}`),
+          truth,
+          "case-9-file-30-slides",
+        );
         expect(itemCount).toBeGreaterThan(0);
         recordMetric({
           caseId: "case-9-file-30-slides",
@@ -605,7 +637,16 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
           await pointAndClick(window, checkBtn);
         }
         await expect(window.getByTestId("file-check-card")).toBeVisible();
+        await expect(window.getByTestId("file-check-formula")).toHaveCount(1);
         const mem = sampleProcessTreeMemory(app.process().pid!);
+        const state10 = await checkBtn.getAttribute("data-state");
+        expect(state10, `Case 10 failed! aiLog=${JSON.stringify(readAiLog(h))}`).not.toBe("failed");
+
+        assertTruthSentenceBySentence(
+          await readMindSentenceMarks(window, `file:${target.id}`),
+          truth,
+          "case-10-file-1200-row-xlsx",
+        );
 
         recordMetric({
           caseId: "case-10-file-1200-row-xlsx",
@@ -666,6 +707,11 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
           .count();
         const mem = sampleProcessTreeMemory(app.process().pid!);
 
+        assertTruthSentenceBySentence(
+          await readMindSentenceMarks(window, `file:${target.id}`),
+          truth,
+          "case-11-file-pdf-300p-lib",
+        );
         expect(visibleMarks).toBeGreaterThanOrEqual(1);
         expect(cardText).toMatch(/3|need a look|needs a look/i);
         recordMetric({
@@ -711,6 +757,8 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
         );
         await openFromAllByKey(window, `mind:${mindId}`);
         await runNoteCheckAndTime(window, 30);
+        const marksBefore = await readMindSentenceMarks(window, mindId);
+        assertTruthSentenceBySentence(marksBefore, truth, "case-12-before-edit");
 
         const logBefore = readAiLog(h).length;
         // Edit 3 specific sentences in the editor (indices 0, 1, 3 — all originally supported)
@@ -786,6 +834,24 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
           .reduce((sum, e) => sum + Number(e.reported ?? 0), 0);
 
         expect(recheckedCount).toBe(3);
+        const marksAfter = await readMindSentenceMarks(window, mindId);
+        // The 3 edited sentences must hold their exact new verdicts.
+        assertTruthSentenceBySentence(
+          marksAfter,
+          updatedTruth.slice(truth.length),
+          "case-12-edited-3",
+        );
+        // Every one of the 27 unedited sentences must keep its exact original markId and verdict untouched.
+        const editedSet = new Set(targetParagraphIndices);
+        const untouchedTruth = truth.filter((_, i) => !editedSet.has(i));
+        for (const orig of untouchedTruth) {
+          const before = marksBefore.find((m) => m.text.includes(orig.text.slice(0, 48)));
+          const after = marksAfter.find((m) => m.text.includes(orig.text.slice(0, 48)));
+          expect(before, `missing before mark for "${orig.text.slice(0, 50)}"`).toBeDefined();
+          expect(after, `missing after mark for "${orig.text.slice(0, 50)}"`).toBeDefined();
+          expect(after?.markId).toBe(before?.markId);
+          expect(after?.state).toBe(before?.state);
+        }
         const countsAfter = await readMarkCounts(window);
         recordMetric({
           caseId: "case-12-incremental-recheck-3",
@@ -1010,6 +1076,28 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
               .length,
         );
         expect(landedAfterStop).toBeGreaterThanOrEqual(landedBeforeStop);
+        // Verify Stop left ZERO sentences marked as checked that were never reported.
+        const reportedOnStop = new Set(
+          readAiLog(h)
+            .filter((e) => e.event === "report_check")
+            .flatMap((e) => (Array.isArray(e.reportedTexts) ? (e.reportedTexts as string[]) : [])),
+        );
+        const marksOnStop = await readMindSentenceMarks(window, mindId);
+        expect(marksOnStop.length).toBeGreaterThan(0);
+        expect(marksOnStop.length).toBeLessThan(truth.length);
+        for (const m of marksOnStop) {
+          expect(m.state).not.toBe("checking");
+          const wasReported = [...reportedOnStop].some(
+            (r) => r.includes(m.text.slice(0, 40)) || m.text.includes(r.slice(0, 40)),
+          );
+          expect(
+            wasReported,
+            `Unreported sentence was marked checked after Stop: "${m.text}"`,
+          ).toBe(true);
+          const expected = truth.find((t) => m.text.includes(t.text.slice(0, 40)));
+          expect(expected).toBeDefined();
+          if (expected) expect(m.state).toBe(expectedStateOf(expected.expected));
+        }
 
         recordMetric({
           caseId: "case-15-stop-mid-check",
@@ -1100,6 +1188,28 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
         );
         expect(stuckAfterReopen).toBe(0);
         expect(landedAfterReopen).toBeGreaterThanOrEqual(landedBeforeKill);
+        // Verify SIGKILL + reopen left ZERO sentences marked as checked that were never reported.
+        const reportedBeforeKill = new Set(
+          readAiLog(h)
+            .filter((e) => e.event === "report_check")
+            .flatMap((e) => (Array.isArray(e.reportedTexts) ? (e.reportedTexts as string[]) : [])),
+        );
+        const marksAfterReopen = await readMindSentenceMarks(second.window, mindId);
+        expect(marksAfterReopen.length).toBeGreaterThan(0);
+        expect(marksAfterReopen.length).toBeLessThan(truth.length);
+        for (const m of marksAfterReopen) {
+          expect(m.state).not.toBe("checking");
+          const wasReported = [...reportedBeforeKill].some(
+            (r) => r.includes(m.text.slice(0, 40)) || m.text.includes(r.slice(0, 40)),
+          );
+          expect(
+            wasReported,
+            `Unreported sentence was marked checked after SIGKILL+reopen: "${m.text}"`,
+          ).toBe(true);
+          const expected = truth.find((t) => m.text.includes(t.text.slice(0, 40)));
+          expect(expected).toBeDefined();
+          if (expected) expect(m.state).toBe(expectedStateOf(expected.expected));
+        }
 
         recordMetric({
           caseId: "case-16-quit-mid-check-reopen",

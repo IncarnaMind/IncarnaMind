@@ -183,10 +183,18 @@ export function markTexts(
     style: MarkStyle;
   }[] = [];
 
+  const hasUnclaimed = (ranges: readonly { piece: number; start: number; end: number }[]) =>
+    ranges.some(
+      (part) =>
+        !(takenByPiece.get(part.piece) ?? []).some(
+          (span) => part.start < span.end && span.start < part.end,
+        ),
+    );
+
   for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
     const item = items[itemIndex];
     if (!item) continue;
-    const found = prepared.find(item.quote);
+    const found = prepared.find(item.quote, hasUnclaimed);
     if (!found || found.length === 0) continue;
     let added = false;
     for (let partIndex = 0; partIndex < found.length; partIndex++) {

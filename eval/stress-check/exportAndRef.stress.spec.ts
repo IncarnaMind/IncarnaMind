@@ -46,6 +46,11 @@ import {
   sampleProcessTreeMemory,
   validateDocxPackage,
 } from "./fixtures";
+import {
+  extractDocxCommentsBySentence,
+  extractDocxMediaBuffers,
+  readMindSentenceMarks,
+} from "./truthCheck";
 
 const RESULTS_DIR = resolve(__dirname, "..", "results");
 mkdirSync(RESULTS_DIR, { recursive: true });
@@ -167,18 +172,21 @@ test.describe("Check stress suite: Reference Check, Export, Word Round-Trip & Sh
 
         const markDistribution = await window.evaluate(() => {
           const counts: Record<string, number> = {};
+          const rows: { text: string; mark: string }[] = [];
           let inventedShownFound = 0;
           for (const el of document.querySelectorAll('[data-testid="reference-check"]')) {
             const mark = el.getAttribute("data-mark") ?? "unknown";
+            const text = el.textContent ?? "";
+            rows.push({ text, mark });
             counts[mark] = (counts[mark] ?? 0) + 1;
-            if (mark === "found" && el.textContent?.includes("Phantasmic ")) {
+            if (mark === "found" && text.includes("Phantasmic ")) {
               inventedShownFound += 1;
             }
           }
-          return { counts, inventedShownFound };
+          return { counts, inventedShownFound, rows };
         });
 
-        // CRITICAL TRUTH ASSERTION: zero invented references shown as Found!
+        // CRITICAL TRUTH ASSERTION: per-entry verification for ALL 80 references!
         expect(markDistribution.inventedShownFound).toBe(0);
         expect(markDistribution.counts["not-listed"] ?? 0).toBe(paper.expectedCounts.invented);
         expect(markDistribution.counts.mismatch ?? 0).toBe(paper.expectedCounts.mismatch);
@@ -186,6 +194,21 @@ test.describe("Check stress suite: Reference Check, Export, Word Round-Trip & Sh
           markDistribution.counts.found ?? 0,
           `distribution=${JSON.stringify(markDistribution.counts)}`,
         ).toBe(paper.expectedCounts.foundCrossref + paper.expectedCounts.foundOpenAlex);
+        const refMismatches: string[] = [];
+        for (const entry of paper.expectedEntries) {
+          const row = markDistribution.rows.find((r) => r.text.includes(entry.needle));
+          if (!row) {
+            refMismatches.push(`MISSING ref #${entry.index} (${entry.needle})`);
+          } else if (row.mark !== entry.expectedMark) {
+            refMismatches.push(
+              `WRONG ref #${entry.index} (${entry.needle}): expected=${entry.expectedMark} actual=${row.mark}`,
+            );
+          }
+        }
+        expect(
+          refMismatches,
+          `Per-entry reference mismatches:\n${refMismatches.join("\n")}`,
+        ).toEqual([]);
 
         // Verify Chinese + narrow 900px layout + combined "未找到"
         await setLanguage(window, "zh-CN");
@@ -315,18 +338,53 @@ test.describe("Check stress suite: Reference Check, Export, Word Round-Trip & Sh
         );
         const commentsXml = part(unzip(exportedDocxBuf), "word/comments.xml");
         expect(commentsXml).toContain("Contradicted:");
-        expect(validation.stats.commentIds.length).toBeGreaterThanOrEqual(20);
+        // Verify 1-for-1: exported Word comments carry the EXACT same marks on the EXACT same sentences as the screen!
+        const screenMarks = await readMindSentenceMarks(window, mindId);
+        const screenFlagged = screenMarks.filter(
+          (m) => m.state === "contradicted" || m.state === "unsupported",
+        );
+        const docxComments = extractDocxCommentsBySentence(exportedDocxBuf);
+        expect(docxComments).toHaveLength(screenFlagged.length);
+        const commentMismatches: string[] = [];
+        for (const flagged of screenFlagged) {
+          const needle = flagged.text.slice(0, 44);
+          const matched = docxComments.find(
+            (c) => c.anchoredText.includes(needle) || needle.includes(c.anchoredText),
+          );
+          if (!matched) {
+            commentMismatches.push(`MISSING Word comment for ${flagged.state}: "${needle}"`);
+            continue;
+          }
+          const expectsContradicted = flagged.state === "contradicted";
+          if (expectsContradicted && !matched.commentText.includes("Contradicted:")) {
+            commentMismatches.push(
+              `WRONG comment label for contradicted "${needle}": "${matched.commentText.slice(0, 60)}"`,
+            );
+          } else if (!expectsContradicted && matched.commentText.includes("Contradicted:")) {
+            commentMismatches.push(
+              `WRONG comment label for unsupported "${needle}": "${matched.commentText.slice(0, 60)}"`,
+            );
+          }
+        }
+        expect(
+          commentMismatches,
+          `Exported Word comment mismatches:\n${commentMismatches.slice(0, 10).join("\n")}`,
+        ).toEqual([]);
 
         // Verify Chinese export-comments wording
         await setLanguage(window, "zh-CN");
         await expect(result.getByTestId("export-comments")).toContainText("核对批注");
         await setLanguage(window, "en");
 
-        // 2. Export PDF -> verify unmarked warning + Export as Word instead
+        // 2. Export PDF -> verify saved PDF exists and unmarked warning + Export as Word instead
         const pdfStart = Date.now();
         await exportFromMenu(window, "pdf");
         const unmarked = result.getByTestId("export-unmarked");
         await expect(unmarked).toBeVisible();
+        const exportedPdfPath = await savedPath(window, "Checked 100 Export.pdf");
+        const exportedPdfBuf = await readFile(exportedPdfPath);
+        expect(exportedPdfBuf.subarray(0, 5).toString("ascii")).toBe("%PDF-");
+        expect(exportedPdfBuf.byteLength).toBeGreaterThan(2048);
         const pdfMs = Date.now() - pdfStart;
         const pdfWarningEn = await unmarked.innerText();
 
@@ -437,6 +495,9 @@ test.describe("Check stress suite: Reference Check, Export, Word Round-Trip & Sh
           const missingHeadings = fixture.expectedHeadings.filter(
             (h) => !validation.stats.bodyText.includes(h),
           );
+          const missingParagraphs = fixture.expectedParagraphs.filter(
+            (p) => !validation.stats.bodyText.includes(p),
+          );
           const missingCells = fixture.expectedTableCells.filter(
             (c) => !validation.stats.tableCells.some((tc) => tc.includes(c)),
           );
@@ -446,6 +507,11 @@ test.describe("Check stress suite: Reference Check, Export, Word Round-Trip & Sh
           const missingEndnotes = fixture.expectedEndnotes.filter(
             (en) => !endnotesXml.includes(en),
           );
+          const exportedMedia = extractDocxMediaBuffers(exportedBytes);
+          const missingImages = fixture.expectedImages
+            .map((img, i) => ({ img, i }))
+            .filter(({ img }) => !exportedMedia.some((m) => m.equals(img)))
+            .map(({ i }) => i);
           const editPreserved = validation.stats.bodyText.includes(addedLine);
 
           recordMetric({
@@ -460,26 +526,30 @@ test.describe("Check stress suite: Reference Check, Export, Word Round-Trip & Sh
             footnotesCount: validation.stats.footnoteIds.length,
             endnotesCount: validation.stats.endnoteIds.length,
             missingHeadings,
+            missingParagraphs,
             missingCells,
             missingFootnotes,
             missingEndnotes,
+            missingImages,
             editPreserved,
             pass:
               validation.valid &&
               missingHeadings.length === 0 &&
+              missingParagraphs.length === 0 &&
               missingCells.length === 0 &&
               missingFootnotes.length === 0 &&
               missingEndnotes.length === 0 &&
-              validation.stats.imageParts.length >= 2 &&
+              missingImages.length === 0 &&
               editPreserved,
           });
 
           expect(validation.valid, `OOXML errors: ${validation.errors.join("; ")}`).toBe(true);
           expect(missingHeadings).toEqual([]);
+          expect(missingParagraphs).toEqual([]);
           expect(missingCells).toEqual([]);
           expect(missingFootnotes).toEqual([]);
           expect(missingEndnotes).toEqual([]);
-          expect(validation.stats.imageParts.length).toBeGreaterThanOrEqual(2);
+          expect(missingImages).toEqual([]);
           expect(editPreserved).toBe(true);
         } finally {
           await app.close();

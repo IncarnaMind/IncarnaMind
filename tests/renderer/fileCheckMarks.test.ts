@@ -72,6 +72,34 @@ describe("domQuote single-pass multi-quote marking (#4226)", () => {
     expect(root.querySelectorAll("mark[data-file-check]").length).toBe(250);
     expect(elapsedMs).toBeLessThan(1500);
   });
+
+  test("preserves distinct checks when identical sentence text appears in two paragraphs", async () => {
+    const { markTexts, textNodes } = await import("../../src/renderer/src/viewer/domQuote");
+    const root = document.createElement("div");
+    dom.container.appendChild(root);
+
+    const p1 = document.createElement("p");
+    p1.textContent = "Revenue grew by 10%.";
+    const p2 = document.createElement("p");
+    p2.textContent = "Revenue grew by 10%.";
+    root.append(p1, p2);
+
+    const marked = markTexts(textNodes(root), [
+      {
+        quote: "Revenue grew by 10%.",
+        style: { className: "file-check-text", data: { fileCheck: "chk-1" } },
+      },
+      {
+        quote: "Revenue grew by 10%.",
+        style: { className: "file-check-text", data: { fileCheck: "chk-2" } },
+      },
+    ]);
+
+    expect(marked[0]?.length).toBe(1);
+    expect(marked[1]?.length).toBe(1);
+    expect(root.querySelector('mark[data-file-check="chk-1"]')).not.toBeNull();
+    expect(root.querySelector('mark[data-file-check="chk-2"]')).not.toBeNull();
+  });
 });
 
 describe("evaluateFileCheck excludes reference-list blocks from claim counts (#4226)", () => {

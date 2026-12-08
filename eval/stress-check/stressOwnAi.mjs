@@ -64,12 +64,16 @@ function findHandleInPassages(passages, refIds, needle) {
     Array.isArray(refIds) && refIds.length > 0
       ? refIds.map((r) => map.get(r)).filter(Boolean)
       : [...map.values()];
-  for (const text of ordered) {
-    const matches = [...text.matchAll(/(\[:\d+\.\d+[a-z]{2}\])\s*([^\n\[]+)/g)];
-    if (needle) {
+  if (needle) {
+    for (const text of ordered) {
+      const matches = [...text.matchAll(/(\[:\d+\.\d+[a-z]{2}\])\s*([^\n\[]+)/g)];
       const hit = matches.find((m) => m[2].includes(needle) || needle.includes(m[2].trim()));
       if (hit) return hit[1];
     }
+    return null;
+  }
+  for (const text of ordered) {
+    const matches = [...text.matchAll(/(\[:\d+\.\d+[a-z]{2}\])\s*([^\n\[]+)/g)];
     if (matches[0]) return matches[0][1];
   }
   return null;
@@ -156,6 +160,9 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
 
     const callTool = async (name, toolArgs) => {
       const res = await agent.callTool({ name, arguments: toolArgs });
+      if (res.isError) {
+        logEvent(cfg, { event: "tool_error", name, content: res.content });
+      }
       return res.structuredContent ?? {};
     };
 
@@ -164,13 +171,46 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
       event: "check_mind_yourself",
       mindId,
       task: first.task ?? null,
+      waits: first.waits ?? false,
+      keys: Object.keys(first),
       sentenceCount: (first.sentences ?? []).length,
       sentences: (first.sentences ?? []).map((s) => ({ n: s.n, text: s.text })),
     });
 
+    // For multi-sheet workbooks, drain all paginated sheet context before reporting (#3974).
+    let nextSheet = first.sheetsNext;
+    while (typeof nextSheet === "number") {
+      const sheetPage = await callTool("check_mind_yourself", { mindId, sheetsFrom: nextSheet });
+      nextSheet = sheetPage.sheetsNext;
+    }
+
     let batch = first;
     let batchNumber = 0;
     const truthRules = Array.isArray(cfg.truth) ? cfg.truth : [];
+
+    const drawIfWaiting = async (current) => {
+      let cur = current;
+      let hops = 0;
+      while (
+        cur?.task &&
+        (!Array.isArray(cur.sentences) || cur.sentences.length === 0) &&
+        cur.waits &&
+        hops < 4
+      ) {
+        hops += 1;
+        cur = await callTool("check_mind_yourself", { mindId, task: cur.task });
+        logEvent(cfg, {
+          event: "check_mind_yourself_next",
+          mindId,
+          task: cur.task ?? null,
+          sentenceCount: (cur.sentences ?? []).length,
+          sentences: (cur.sentences ?? []).map((s) => ({ n: s.n, text: s.text })),
+        });
+      }
+      return cur;
+    };
+
+    batch = await drawIfWaiting(batch);
 
     while (batch?.task && Array.isArray(batch.sentences) && batch.sentences.length > 0) {
       batchNumber += 1;
@@ -267,6 +307,7 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
         batchNumber,
         task: batch.task,
         reported: results.length,
+        reportedTexts: batch.sentences.map((s) => s.text),
         confirmed: next.confirmed ?? null,
         unconfirmed: next.unconfirmed ?? null,
         nextCount: (next.sentences ?? []).length,
@@ -298,7 +339,7 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
         logEvent(cfg, { event: "released", batchNumber });
       }
 
-      batch = next;
+      batch = await drawIfWaiting(next);
     }
 
     await agent.close();

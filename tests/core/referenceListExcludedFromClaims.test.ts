@@ -91,6 +91,29 @@ describe("reference list entries are excluded from file claim checking (#4226)",
     const sentences = everySentence(blocks);
     expect(sentences.map((s) => s.blockId)).toEqual(["b-2", "b-3"]);
   });
+
+  test("keeps plain factual prose under a Literature heading eligible for claim checking", () => {
+    const doc = new Y.Doc();
+    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    addBlock(blocks, "heading", "b-lit", "Literature");
+    addBlock(
+      blocks,
+      "paragraph",
+      "b-prose",
+      "In 2025, tidal sediment flux rose by 14 percent across the northern basin.",
+    );
+
+    writeVerification(doc.getMap(MIND_SETTINGS_FIELD), {
+      documentId: "doc-lit",
+      documentName: "Basin Review.pdf",
+      pages: { "b-lit": 1, "b-prose": 1 },
+      claims: null,
+      comments: false,
+    });
+
+    const sentences = everySentence(blocks);
+    expect(sentences.map((s) => s.blockId)).toEqual(["b-prose"]);
+  });
 });
 
 describe("non-sealed own-AI clients omit check_this_note so they do not waste a round-trip (#4226)", () => {

@@ -114,6 +114,8 @@ export function noteStateOf(
   const look = health.lookClaims.length + differs;
   const rows = checkRows(health);
   const rowCount = (name: CheckRow) => rows.find((each) => each.row === name)?.places.length ?? 0;
+  const unsettledFailed =
+    health.failed.length - health.uncheckable.length - health.notRecalculated.length;
   const base = {
     checkedAt: health.checkedAt,
     unread: unreadMatters ? narrowUnread : unread,
@@ -126,10 +128,7 @@ export function noteStateOf(
     canBeCited: health.notYetCited.length + health.citable.length,
     toCheck: health.toCheck.length,
     notChecked: rowCount("toCheck"),
-    unsettledFailed: Math.max(
-      0,
-      health.failed.length - health.uncheckable.length - health.notRecalculated.length,
-    ),
+    ...(unsettledFailed > 0 && { unsettledFailed }),
   };
   const waiting: NoteStateMark = health.recheck.length > 0 ? "recheck" : "notChecked";
   // Never the green while a sentence is Supported, not yet cited: the state names them (#3019).
