@@ -23,7 +23,7 @@ import { useReviewPanes } from "../reviewPane";
 import { appliedLineIn, isAppliedAction, redrawAppliedLine } from "./appliedEditLine";
 import { ChangeCardsLayer } from "./ChangeCardsLayer";
 import { type ChangeBarBox, footBarPlace } from "./changeBarPlace";
-import { setSelectedCardIds } from "./changeCardDecorations";
+import { setSelectedCardIds, setSteppedCardIds } from "./changeCardDecorations";
 import { type ChangeCardGroup, describeAppliedChange, groupChangeCards } from "./changeCards";
 import { useAppliedChangeRecord, useChangeCardsLayout } from "./changeCardsLayout";
 import {
@@ -33,7 +33,6 @@ import {
   type PendingProposal,
   pendingAtSelection,
   pendingIn,
-  shownProposal,
   theirChange,
 } from "./proposalReview";
 import { redrawProposalRewrites, toggleProposalOriginal } from "./proposalRewrites";
@@ -454,7 +453,9 @@ function WaitingChangesFootBar({
   const t = useT();
   const language = useLanguage();
   const bar = useRef<HTMLDivElement>(null);
-  const lastActiveId = useRef<string | null>(null);
+  const [steppedId, setSteppedId] = useState<string | null>(null);
+  const prevSelectedId = useRef<string | null>(null);
+  const prevCardIds = useRef<readonly string[]>([]);
   const beside = useChangeCardsLayout((state) => state.byMind[mindId]?.beside ?? false);
   const appliedRecord = useAppliedChangeRecord(doc);
 
@@ -474,10 +475,10 @@ function WaitingChangesFootBar({
         else if (!agentNames.includes(agent)) agentNames.push(agent);
       }
       const cards = groupChangeCards(current.state.doc, waiting);
+      // Only the caret entering a waiting change moves the stepper, never pointer hover (#4226).
       const selected = pendingAtSelection(current.state).find((each) => !each.theirs) ?? null;
-      const active = selected ?? shownProposal(current.state);
       const activeCard =
-        active && !active.theirs ? cards.find((card) => card.ids.includes(active.id)) : null;
+        selected && !selected.theirs ? cards.find((card) => card.ids.includes(selected.id)) : null;
       return {
         waiting,
         cards,
@@ -489,10 +490,38 @@ function WaitingChangesFootBar({
     },
   });
 
-  if (state.activeId !== null) lastActiveId.current = state.activeId;
+  // Compute the current stepped card synchronously during render so n/N, `.proposal-current`,
+  // and Accept/Reject always agree: newly restored cards (Undo) reclaim focus, else caret entry
+  // into a change updates the stepper, else the explicit stepper selection holds.
+  let currentId = steppedId;
+  const restoredCard =
+    prevCardIds.current.length > 0
+      ? state.cards.find((card) => !prevCardIds.current.includes(card.id))
+      : undefined;
+  if (restoredCard) {
+    currentId = restoredCard.id;
+  } else if (state.activeId !== null && state.activeId !== prevSelectedId.current) {
+    currentId = state.activeId;
+  }
+  const foundIndex = currentId ? state.cards.findIndex((each) => each.id === currentId) : -1;
+  const activeIndex = foundIndex >= 0 ? foundIndex : 0;
+  const resolvedCurrentId = state.cards[activeIndex]?.id ?? null;
+
+  useEffect(() => {
+    prevSelectedId.current = state.activeId;
+    prevCardIds.current = state.cards.map((card) => card.id);
+    if (resolvedCurrentId !== steppedId) setSteppedId(resolvedCurrentId);
+  }, [resolvedCurrentId, state.activeId, state.cards, steppedId]);
+
   // Wide mode with 1-2 cards needs no bar (the cards say everything); 3+ cards, or 2+ in narrow
   // mode where cards fold out of the margin, keep Accept all / Reject all and stepping in reach (#3655).
   const visible = state.cards.length >= 3 || (!beside && state.cards.length >= 2);
+  const narrow = !beside;
+  const steppedIdsKey = visible && narrow ? (state.cards[activeIndex]?.ids.join("\0") ?? "") : "";
+  useEffect(() => {
+    setSteppedCardIds(editor, steppedIdsKey ? steppedIdsKey.split("\0") : []);
+    return () => setSteppedCardIds(editor, []);
+  }, [editor, steppedIdsKey]);
   useUnifiedTopAttr(
     editor,
     "data-unified-top-foot",
@@ -502,19 +531,47 @@ function WaitingChangesFootBar({
 
   if (!visible) return null;
 
-  const currentId = state.activeId ?? lastActiveId.current;
-  const foundIndex = currentId ? state.cards.findIndex((each) => each.id === currentId) : -1;
-  const activeIndex = foundIndex >= 0 ? foundIndex : 0;
   const count = state.cards.length;
 
   const step = (delta: -1 | 1) => {
     const nextIndex = (activeIndex + delta + count) % count;
     const target = state.cards[nextIndex];
     if (!target) return;
-    lastActiveId.current = target.id;
+    setSteppedId(target.id);
     clearHovered(editor);
     focusProposal(editor, target);
-    setSelectedCardIds(editor, target.ids);
+    if (!narrow) setSelectedCardIds(editor, target.ids);
+  };
+
+  const resolveCurrent = (event: ReactMouseEvent, outcome: "accept" | "reject") => {
+    if (repeated(event.nativeEvent)) return;
+    const target = state.cards[activeIndex];
+    if (!target) return;
+    const nextCard = state.cards[activeIndex + 1] ?? state.cards[activeIndex - 1] ?? null;
+    resolveProposalsIn(editor, mindId, target.ids, outcome);
+    if (!editor.isDestroyed) {
+      const remaining = groupChangeCards(
+        editor.state.doc,
+        pendingIn(editor.state).filter((each) => !each.theirs),
+      );
+      // If the change was refused or could not resolve, stay on it instead of advancing (#4226).
+      if (remaining.some((each) => each.id === target.id)) {
+        setSteppedId(target.id);
+        return;
+      }
+      if (nextCard) {
+        const next = remaining.find((each) => each.id === nextCard.id) ?? remaining[0] ?? null;
+        if (next) {
+          setSteppedId(next.id);
+          clearHovered(editor);
+          focusProposal(editor, next);
+          if (!narrow) setSelectedCardIds(editor, next.ids);
+          return;
+        }
+      }
+      setSteppedId(remaining[0]?.id ?? null);
+      editor.commands.focus();
+    }
   };
 
   const resolveAll = (event: ReactMouseEvent, outcome: "accept" | "reject") => {
@@ -537,7 +594,7 @@ function WaitingChangesFootBar({
   };
 
   const fromLabel =
-    state.agents.length > 0
+    !narrow && state.agents.length > 0
       ? t("proposal.foot.from", { names: namesList(state.agents, language) })
       : null;
 
@@ -548,6 +605,7 @@ function WaitingChangesFootBar({
       role="region"
       aria-label={t("proposal.foot.label")}
       data-testid="changes-foot-bar"
+      data-narrow={narrow || undefined}
       className="changes-foot-bar"
       onKeyDown={onKeyDown}
       style={{ visibility: "hidden" }}
@@ -565,7 +623,10 @@ function WaitingChangesFootBar({
           <ChevronLeftLineIcon className="change-bar-icon" />
         </button>
         <span data-testid="changes-foot-position" className="changes-foot-position">
-          {t("proposal.foot.position", { index: activeIndex + 1, count })}
+          {t(narrow ? "proposal.foot.positionCompact" : "proposal.foot.position", {
+            index: activeIndex + 1,
+            count,
+          })}
         </span>
         <button
           type="button"
@@ -579,6 +640,31 @@ function WaitingChangesFootBar({
           <ChevronRightLineIcon className="change-bar-icon" />
         </button>
       </div>
+      {narrow && (
+        <>
+          <div className="change-bar-actions">
+            <button
+              type="button"
+              data-testid="changes-foot-reject"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={(event) => resolveCurrent(event, "reject")}
+              className="change-bar-btn change-bar-btn--quiet"
+            >
+              {t("proposal.reject")}
+            </button>
+            <button
+              type="button"
+              data-testid="changes-foot-accept"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={(event) => resolveCurrent(event, "accept")}
+              className="change-bar-btn change-bar-btn--primary"
+            >
+              {t("proposal.accept")}
+            </button>
+          </div>
+          <span aria-hidden="true" className="changes-foot-sep" />
+        </>
+      )}
       {fromLabel && (
         <span data-testid="changes-foot-from" className="changes-foot-from" title={fromLabel}>
           {fromLabel}
@@ -609,7 +695,7 @@ function WaitingChangesFootBar({
           title={state.stale ? t("proposal.acceptAll.outOfDate") : undefined}
           onMouseDown={(event) => event.preventDefault()}
           onClick={(event) => resolveAll(event, "accept")}
-          className="change-bar-btn change-bar-btn--primary"
+          className={`change-bar-btn ${narrow ? "change-bar-btn--quiet" : "change-bar-btn--primary"}`}
         >
           {t("proposal.acceptAll")}
         </button>

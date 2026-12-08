@@ -1293,9 +1293,6 @@
     background: color-mix(in srgb, var(--color-accent-wash) 78%, transparent);
     box-shadow: inset 0 0 0 2px var(--color-accent);
     pointer-events: none;
-    transition:
-      left 80ms ease-out,
-      width 80ms ease-out;
 
     > span {
       padding: 4px 10px;
@@ -1307,9 +1304,6 @@
       line-height: 16px;
       white-space: nowrap;
     }
-  }
-  :root:not([data-motion="on"]) .tab-drop-zone {
-    transition: none;
   }
 
   /*
@@ -4849,17 +4843,18 @@
   .own-ask-card .approval-title {
     align-items: flex-start;
   }
+  .own-ask-card .approval-explanation {
+    margin-left: 0;
+  }
   /* Who asks, and for what, whole however narrow the card (#3942). */
   .own-ask-headline {
     flex: 1 1 auto;
     min-width: 0;
     overflow-wrap: anywhere;
   }
-  .own-ask-card .approval-dot {
-    margin-top: 7px;
-  }
   .own-ask-card .own-ask-details {
     gap: 8px;
+    padding-left: 16px;
     &:has(+ .own-ask-grants-box[data-open]) {
       padding-bottom: 8px;
     }
@@ -5071,7 +5066,7 @@
     align-items: stretch;
     gap: 8px;
     min-width: 0;
-    padding: 10px 16px 12px 32px;
+    padding: 10px 16px 12px 16px;
     /* Allow controls stay hidden and out of reach until what the card would do has been read
        (#3942); Deny stays visible and reachable at any time, and open Grants stay readable (#3988). */
     &[data-unseen] {
@@ -8571,6 +8566,36 @@
     line-height: var(--text-small--line-height);
     color: var(--color-ink-secondary);
     white-space: nowrap;
+
+    &[data-narrow] {
+      gap: 6px;
+      padding-inline: 5px;
+    }
+  }
+  .changes-foot-sep {
+    width: 1px;
+    height: 14px;
+    flex-shrink: 0;
+    background: var(--color-rule);
+  }
+  .conversation-live-dot {
+    display: inline-block;
+    flex: none;
+    width: 6px;
+    height: 6px;
+    margin-right: 6px;
+    border-radius: 9999px;
+    background: var(--color-accent);
+    animation: mind-pulse 1.6s ease-in-out infinite;
+
+    &[data-state="waiting"] {
+      background: var(--color-attention);
+      animation: none;
+    }
+  }
+  :root:not([data-motion="on"]) .conversation-live-dot,
+  .sidebar-panel[data-hidden]:not([data-open]) .conversation-live-dot {
+    animation: none;
   }
   .changes-foot-nav {
     display: inline-flex;
@@ -14669,7 +14694,10 @@
     }
   }
   .note-history-row-title {
+    display: flex;
+    align-items: center;
     width: 100%;
+    min-width: 0;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
@@ -16895,6 +16923,10 @@ svg.app-icon.note-column-saved-check-icon,
     opacity: 0.55;
     pointer-events: none;
   }
+}
+
+.mind-editor-frame[data-margin-cards] {
+  min-height: var(--change-cards-height, 0px);
 }
 
 .change-cards-layer {

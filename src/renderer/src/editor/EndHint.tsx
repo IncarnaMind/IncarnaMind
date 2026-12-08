@@ -4,9 +4,47 @@ import type { EditorState } from "@tiptap/pm/state";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { ANSWER_BLOCK } from "../../../core/api";
+import type { MessageKey, MessageParams } from "../../../shared/i18n";
 import { isTitleLine } from "./titleLine";
 
 export { isTitleLine } from "./titleLine";
+
+/** Builds the Note's empty/after-answer hint, omitting the shortcut prompt when the Note input is shown. */
+export function buildNoteHintText(options: {
+  t: (key: MessageKey, params?: MessageParams) => string;
+  place: HintPlace;
+  meetingKind: "meeting" | "memo" | null | undefined;
+  meetingStopped: boolean;
+  explained: boolean;
+  noteAskShown: boolean;
+  shortcut: string;
+}): HintText {
+  const { t, place, meetingKind, meetingStopped, explained, noteAskShown, shortcut } = options;
+  if (place === "empty" && meetingKind) {
+    const key =
+      meetingKind === "memo"
+        ? "memos.hint"
+        : meetingStopped
+          ? "meetings.hint.notes"
+          : "meetings.hint.agenda";
+    return { before: t(key), ask: "", after: "" };
+  }
+  const key =
+    place === "empty"
+      ? explained
+        ? "editor.hint.empty"
+        : "editor.hint.first"
+      : "editor.hint.afterAnswer";
+  if (place === "empty" && noteAskShown) {
+    if (key === "editor.hint.empty") {
+      return { before: t("editor.hint.empty.plain"), ask: "", after: "" };
+    }
+    const [before = "", after = ""] = t(key, { ask: "\0" }).split("\0");
+    return { before: before.trimEnd(), ask: "", after: after.trim() };
+  }
+  const [before = "", after = ""] = t(key, { ask: "\0" }).split("\0");
+  return { before, ask: t(`${key}.ask`, { shortcut }), after };
+}
 
 /** Where the hint shows: on an empty Mind's line, or on the empty line after an Answer. */
 export type HintPlace = "empty" | "afterAnswer";
