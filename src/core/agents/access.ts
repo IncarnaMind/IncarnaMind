@@ -272,20 +272,19 @@ import {
   readPictures,
 } from "./pictures";
 import {
+  attachPreloadOfferPassages,
   fitCheckPassages,
   resolveCitedForTask,
   searchTextForSentence,
-  tryAttachCitedOfferPassages,
 } from "./preloadCheckPassages";
 import {
   activatePreloadOffer,
-  buildOfferPreloadState,
   commitRulesState,
   giveBackHeldTasks,
-  type PendingPreloadOffer,
   runSilentPreload,
   type SilentPreloadState,
 } from "./preloadCheckTask";
+import { createPreloadOfferState } from "./preloadOfferState";
 import { previewScopeStamp, rememberPreviewResult, syncPreviewCache } from "./previewCitationCache";
 import {
   ChangeRefused,
@@ -1358,6 +1357,8 @@ export interface AgentAccess {
   checkMindYourself(input: AgentCheckYourselfInput): Promise<AgentCheckTask>;
   /** Silently pre-draws a whole-Note check task to offer on turn 1, or null with zero state changes (#4213). */
   preloadCheckTask?(mindId: string): Promise<string | null>;
+  /** Revalidates live reach and records disclosure/activity once when the preloaded check offer is delivered (#4213). */
+  deliverPreloadedCheckTask?(): string | null;
   /** Marks the Note with the agent's results, each on the Citations IncarnaMind can confirm. */
   reportCheck(input: AgentReportInput): Promise<AgentReported>;
   /** Runs code over what the agent may read, in IncarnaMind's sandbox (#3363). */
@@ -3566,9 +3567,20 @@ export function createAgentAccess(
   const rulesGiven = new Map<string, JudgingRules>();
   /** Notes whose last check result to this connection was their rules alone (#3948). */
   const rulesAlone = new Set<string>();
-  let nextSilentPreload: SilentPreloadState<AgentCheckTask> | undefined;
-  let pendingPreloadOffer: PendingPreloadOffer<JudgingRules> | null = null;
-  let preloadOfferSeq = 0;
+  const preloadOffer = createPreloadOfferState<JudgingRules>({
+    pairingId,
+    readDocumentsEffect: READ_DOCUMENTS,
+    clipSummary: (title) => clip(title, SUMMARY_CHARS),
+    liveReach: () => checkReach(deps.admit(pairingId)),
+    recordDisclosure: (documentIds) =>
+      recordToolDisclosure(
+        "check_mind_yourself",
+        { documentIds },
+        { noteRead: noteSessionRead, markUnknown: markSessionUnknown },
+      ),
+    recordActivity: deps.record,
+    reportError: deps.reportError,
+  });
   /**
    * What a page of a check of `mindId` says of the rules (#3948): the rules, as `sent`, but on the
    * page just after they came alone, which says only `RULES_GIVEN` when they cover it. A model
@@ -3581,7 +3593,10 @@ export function createAgentAccess(
     way: RulesWay,
   ): { how: string; sent?: JudgingRules } => {
     const last = rulesGiven.get(mindId);
-    const same = last?.given === need.given && last.folderId === need.folderId;
+    const same =
+      last !== undefined &&
+      last.folderId === need.folderId &&
+      (last.given === need.given || (way === "handed" && !need.given && last.given));
     const covers =
       same &&
       (!need.framed || last.framed) &&
@@ -6924,10 +6939,11 @@ export function createAgentAccess(
       numbering?: CheckNumbering;
       offer?: {
         taskSuffix: string;
-        citedHow: (holds: { framed: boolean; sheets: boolean; rows: boolean }) => {
+        givenHow: (holds: { framed: boolean; sheets: boolean; rows: boolean }) => {
           how: string;
           commit: () => void;
         };
+        onPlainFallback: (plainTask: object) => void;
       };
     },
   ): Promise<Judged<DrawnTask>> => {
@@ -7249,37 +7265,35 @@ export function createAgentAccess(
               })()
             : undefined;
         const offer = conversation.offer;
-        const reachNow = offer ? checkReach(pairing) : null;
-        const citedOffer =
-          offer && reachNow && !sentSheets && (!sheets || sheets.length === 0)
-            ? tryAttachCitedOfferPassages({
-                entries: resolveCitedForTask(
-                  finalSentences,
-                  claimed.value.drawn?.cited,
-                  citedResolverFor(
-                    pairing,
-                    new Set(
-                      (claimed.value.drawn?.documentIds ?? []).filter((id) => reachNow.has(id)),
-                    ),
-                  ),
-                ),
-                citedHow: () =>
-                  offer.citedHow({
+        const makeOffer = (
+          sentences: AgentCheckSentence[],
+          candidateHow: string,
+          passages?: AgentCheckPassage[],
+        ) =>
+          build({
+            task: claimedTask,
+            ...(finalFrames && finalFrames.length > 0 && { frames: finalFrames }),
+            sentences,
+            ...(passages && { passages }),
+            left: share.left,
+            how: candidateHow,
+            ...(finalFacts !== undefined && { facts: finalFacts }),
+            ...(finalRedoLead !== undefined && { redoLead: finalRedoLead }),
+          });
+        const offerWithPassages =
+          offer && !sentSheets && (!sheets || sheets.length === 0)
+            ? attachPreloadOfferPassages({
+                entries: await withPassages(mindId, claimed.value),
+                givenHow: () =>
+                  offer.givenHow({
                     framed: peeked.value.framed === true,
                     sheets: false,
                     rows: false,
                   }),
-                buildCandidate: (sentences, passages, candidateHow) =>
-                  build({
-                    task: claimedTask,
-                    ...(finalFrames && finalFrames.length > 0 && { frames: finalFrames }),
-                    sentences,
-                    passages,
-                    left: share.left,
-                    how: candidateHow,
-                    ...(finalFacts !== undefined && { facts: finalFacts }),
-                    ...(finalRedoLead !== undefined && { redoLead: finalRedoLead }),
-                  }),
+                makeCandidate: makeOffer,
+                plainSentences: finalSentences,
+                plainHow: how,
+                onPlainFallback: offer.onPlainFallback,
                 resultFits,
               })
             : null;
@@ -7288,9 +7302,9 @@ export function createAgentAccess(
           value: {
             task: claimedTask,
             ...(finalFrames && finalFrames.length > 0 && { frames: finalFrames }),
-            sentences: citedOffer ? citedOffer.sentences : finalSentences,
-            ...(citedOffer && { passages: citedOffer.passages }),
-            how: citedOffer ? citedOffer.how : how,
+            sentences: offerWithPassages ? offerWithPassages.sentences : finalSentences,
+            ...(offerWithPassages && { passages: offerWithPassages.passages }),
+            how: offerWithPassages ? offerWithPassages.how : how,
             ...(finalFacts !== undefined && { facts: finalFacts }),
             ...(finalRedoLead !== undefined && { redoLead: finalRedoLead }),
             ...(tooLongTotal > 0 && { tooLongCount: tooLongTotal }),
@@ -14323,37 +14337,22 @@ export function createAgentAccess(
       });
     },
 
-    async preloadCheckTask(mindId) {
-      const preload = grant?.kind === "conversation" ? grant.preloadChecks?.() : undefined;
-      if (preload?.peekShare?.(mindId)) return null;
-      const state = buildOfferPreloadState<JudgingRules>(
+    preloadCheckTask(mindId) {
+      return preloadOffer.preload(
         mindId,
-        `o${++preloadOfferSeq}`,
-        preload?.checkNumbering?.(mindId),
+        grant?.kind === "conversation" ? grant.preloadChecks?.() : undefined,
+        () => this.checkMindYourself({ mindId }),
       );
-      nextSilentPreload = state;
-      try {
-        const task = await this.checkMindYourself({ mindId });
-        if (!state.accepted) return null;
-        if (task.passages && task.passages.length > 0) {
-          recordToolDisclosure(
-            "check_mind_yourself",
-            { documentIds: [...new Set(task.passages.map((each) => each.documentId))] },
-            { noteRead: noteSessionRead, markUnknown: markSessionUnknown },
-          );
-        }
-        pendingPreloadOffer = state.accepted;
-        return JSON.stringify(task);
-      } finally {
-        nextSilentPreload = undefined;
-      }
+    },
+
+    deliverPreloadedCheckTask() {
+      return preloadOffer.deliver();
     },
 
     checkMindYourself(input) {
-      const silentPreload = nextSilentPreload;
-      nextSilentPreload = undefined;
+      const silentPreload = preloadOffer.takeSilent();
       const mindId = typeof input?.mindId === "string" ? input.mindId : "";
-      if (!silentPreload && pendingPreloadOffer?.mindId === mindId) pendingPreloadOffer = null;
+      if (!silentPreload) preloadOffer.clearPendingFor(mindId);
       const known = deps.minds().find((mind) => mind.id === mindId);
       const effects: Effect[] = [{ action: "read", scope: { kind: "mind", mindId } }];
       return call(
@@ -14624,11 +14623,11 @@ export function createAgentAccess(
                     ...(silentPreload && {
                       offer: {
                         taskSuffix: silentPreload.taskSuffix,
-                        citedHow: (holds) => {
+                        givenHow: (holds) => {
                           const rules = howFor(
                             mind.id,
                             {
-                              given: "cited",
+                              given: true,
                               folderId: mind.folderId,
                               ...holds,
                               notRead: checkNotRead !== null,
@@ -14642,6 +14641,8 @@ export function createAgentAccess(
                             },
                           };
                         },
+                        onPlainFallback: (plainTask) =>
+                          silentPreload.setPlainFallback?.(plainTask, sent),
                       },
                     }),
                   }
@@ -14852,13 +14853,14 @@ export function createAgentAccess(
           const scopeMindId =
             grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
           let share = shareOf(hears, mind.id, false);
+          const pendingOffer = preloadOffer.pending();
           if (
             grant?.kind === "conversation" &&
-            pendingPreloadOffer?.mindId === mind.id &&
-            pendingPreloadOffer.task === task
+            pendingOffer?.mindId === mind.id &&
+            pendingOffer.task === task
           ) {
-            const offer = pendingPreloadOffer;
-            pendingPreloadOffer = null;
+            const offer = pendingOffer;
+            preloadOffer.clearPending();
             const load = (all: boolean) =>
               sentencesNow(pairing, mind.id, all, scopeMindId, reportRunKey);
             share = activatePreloadOffer({

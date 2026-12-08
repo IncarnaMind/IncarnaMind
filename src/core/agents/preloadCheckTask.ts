@@ -20,6 +20,7 @@ export interface SilentPreloadState<T> {
   taskSuffix: string;
   accept(result: T): boolean;
   onAccepted?(result: T, meta: { rules?: unknown; disclosedDocumentIds?: string[] }): void;
+  setPlainFallback?(task: object, sent: unknown): void;
 }
 
 export interface PendingPreloadOffer<R> {

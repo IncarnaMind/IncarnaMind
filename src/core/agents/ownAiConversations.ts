@@ -250,6 +250,19 @@ const isAllowedProgressStep = (step: OwnAiProgress): boolean => {
   return false;
 };
 
+interface ConversationTurnGrant {
+  waitForToolsListed?(signal: AbortSignal, fresh?: boolean): Promise<void>;
+  onToolsUnavailable?(listener: () => void): () => void;
+  discoverOnlyUnlisted?(): boolean;
+  toolsAlive?(): boolean;
+  setProgramVersion?(version: string | null): void;
+  programVersion?(): string | null;
+  setPartDelivery?(verified: boolean): void;
+  prepareCheckTask?(): Promise<string | null>;
+  deliverPreloadedCheckTask?(): string | null;
+  end(): Promise<void>;
+}
+
 export interface OwnAiConversationsOptions {
   runner: OwnAiRunner | undefined;
   requestTraces?: RequestTraceStore;
@@ -328,17 +341,7 @@ export interface OwnAiConversationsOptions {
     pairingId: string,
     front: ConversationRun["front"],
     hears: ConversationHears,
-  ): {
-    launch: AgentLaunch;
-    waitForToolsListed?(signal: AbortSignal): Promise<void>;
-    onToolsUnavailable?(listener: () => void): () => void;
-    discoverOnlyUnlisted?(): boolean;
-    setProgramVersion?(version: string | null): void;
-    programVersion?(): string | null;
-    setPartDelivery?(verified: boolean): void;
-    prepareCheckTask?(): Promise<string | null>;
-    end(): Promise<void>;
-  };
+  ): ConversationTurnGrant & { launch: AgentLaunch };
   /**
    * A turn-gated MCP lease for a warm conversation process or pooled server: zero tool access
    * between turns (`beginTurn` / `end`), closed on idle, disconnect, consent revocation, Local
@@ -354,12 +357,8 @@ export interface OwnAiConversationsOptions {
     beginTurn(
       front: ConversationRun["front"],
       hears?: ConversationHears,
-    ): {
-      waitForToolsListed(signal: AbortSignal): Promise<void>;
-      setProgramVersion?(version: string | null): void;
-      programVersion?(): string | null;
-      prepareCheckTask?(): Promise<string | null>;
-      end(): Promise<void>;
+    ): ConversationTurnGrant & {
+      waitForToolsListed(signal: AbortSignal, fresh?: boolean): Promise<void>;
     };
     close(): Promise<void>;
   };
@@ -1008,6 +1007,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       ) {
         if (each.inUse) return null;
         void closeLeaseEntry(each);
+        void options.runner?.closeWarm?.(each.client, each.conversationId)?.catch(() => {});
       }
     }
     const key = warmLeaseKey(pairingId, client, conversationId, mindId);
@@ -4852,7 +4852,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         folderParts,
         options.noteEmpty?.(mindId) ?? false,
         sealedCheck,
-        preloadedCheckTask,
+        preloadedCheckTask && (grant.deliverPreloadedCheckTask?.() ?? preloadedCheckTask),
       );
     };
     const runOnce = async (resume: boolean, sid: string) => {
@@ -4869,12 +4869,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       ) {
         checkPreloadAttempted = true;
         const prepared = await grant.prepareCheckTask?.();
-        if (signal.aborted) {
-          return { kind: "failed" as const, reason: "other" as const };
-        }
-        if (prepared) {
-          preloadedCheckTask = prepared;
-        }
+        if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
+        if (prepared) preloadedCheckTask = prepared;
       }
       const wantModels = !modelsChecked.has(client);
       const toolsFailedController = new AbortController();
@@ -4893,13 +4889,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               server: grant.launch,
               ...(leaseKey !== undefined && { leaseKey }),
               ...(grant.waitForToolsListed && { waitForToolsListed: grant.waitForToolsListed }),
+              ...(grant.toolsAlive && { toolsAlive: grant.toolsAlive }),
               tools: "all",
               own: { ask: trace ? traceQuestion(trace, ask) : ask, meanwhile },
               ...(trace && { trace }),
               instructions: instructionsOf(options.language?.() ?? null),
               prompt: promptForTurn(resume),
               buildPrompt: () => promptForTurn(resume),
-              ...(turn.fix !== undefined && { deliverPrompt: () => promptForTurn(resume) }),
+              ...((turn.fix !== undefined || preloadedCheckTask !== undefined) && {
+                deliverPrompt: () => promptForTurn(resume),
+              }),
               onProgramVersion: (reported) =>
                 grant.setProgramVersion?.(fallbackPartBound.has(conversation.id) ? null : reported),
               onPartDelivery: (verified) =>

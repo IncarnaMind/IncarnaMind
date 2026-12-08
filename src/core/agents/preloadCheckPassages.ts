@@ -24,6 +24,17 @@ export interface CitedPassageResolver<P> {
   mintCiteToken(passage: P, quote: string): string | null;
 }
 
+export interface PreparedPreloadDelivery<R> {
+  mindId: string;
+  mindTitle: string;
+  taskJson: string;
+  plainFallbackJson: string | null;
+  plainSent: R | undefined;
+  passageDocIds: readonly string[];
+  passageCount: number;
+  delivered: boolean;
+}
+
 const passageKey = (passage: AgentPassage) => `${passage.passageId}\u0000${passage.text}`;
 
 export const searchTextForSentence = (
@@ -176,17 +187,17 @@ export function fitCheckPassages(
 }
 
 /**
- * Deduplicates cited Passages and attaches each sentence's `passages` refs and `cited` `[cite:…]`
- * tokens with the exact same ref numbering and shape as `fitCheckPassages` (#4213).
+ * Deduplicates cited and searched Passages and attaches each sentence's `passages` refs and
+ * `cited` `[cite:…]` tokens with the exact same order and refs as `fitCheckPassages` (#4213).
  */
-export function packCitedPassages(entries: readonly CitedSentencePassages[]): {
+export function packOfferPassages(entries: readonly SentencePassages[]): {
   sentences: AgentCheckSentence[];
   passages: AgentCheckPassage[];
 } {
   const refs = new Map<string, string>();
   const passages: AgentCheckPassage[] = [];
   const sentences: AgentCheckSentence[] = [];
-  for (const { sentence, cited: read, cites } of entries) {
+  for (const { sentence, passages: read, cites } of entries) {
     const { added, named, refOf } = assignPassageRefs(read, refs);
     for (const each of added) {
       refs.set(passageKey(each), each.ref);
@@ -198,13 +209,13 @@ export function packCitedPassages(entries: readonly CitedSentencePassages[]): {
 }
 
 /**
- * Attaches all cited Passages of an offered Check page if and only if the whole page (every
- * offered sentence plus every cited Passage) fits within `resultFits`; otherwise returns `null`
- * so the caller falls back whole to the no-Passages path (#4213).
+ * Attaches all Passages (cited and searched) of an offered Check page if and only if the whole
+ * page fits within `resultFits`; otherwise returns `null` so the caller falls back whole to the
+ * no-Passages path (#4213).
  */
-export function tryAttachCitedOfferPassages(params: {
-  entries: readonly CitedSentencePassages[];
-  citedHow: () => { how: string; commit: () => void };
+export function tryAttachOfferPassages(params: {
+  entries: readonly SentencePassages[];
+  givenHow: () => { how: string; commit: () => void };
   buildCandidate: (
     sentences: AgentCheckSentence[],
     passages: AgentCheckPassage[],
@@ -212,12 +223,79 @@ export function tryAttachCitedOfferPassages(params: {
   ) => object;
   resultFits: (value: object) => boolean;
 }): { sentences: AgentCheckSentence[]; passages: AgentCheckPassage[]; how: string } | null {
-  const packed = packCitedPassages(params.entries);
+  const packed = packOfferPassages(params.entries);
   if (packed.passages.length === 0) return null;
-  const { how, commit } = params.citedHow();
+  const { how, commit } = params.givenHow();
   if (!params.resultFits(params.buildCandidate(packed.sentences, packed.passages, how))) {
     return null;
   }
   commit();
   return { sentences: packed.sentences, passages: packed.passages, how };
+}
+
+export function createPreparedPreloadDelivery<R>(
+  mindId: string,
+  task: { title: string; passages?: readonly { documentId: string }[] },
+  plainFallback: { task: object; sent: R | undefined } | null,
+): PreparedPreloadDelivery<R> {
+  return {
+    mindId,
+    mindTitle: task.title,
+    taskJson: JSON.stringify(task),
+    plainFallbackJson: plainFallback ? JSON.stringify(plainFallback.task) : null,
+    plainSent: plainFallback?.sent,
+    passageDocIds: [...new Set((task.passages ?? []).map((each) => each.documentId))],
+    passageCount: task.passages?.length ?? 0,
+    delivered: false,
+  };
+}
+
+/**
+ * Revalidates live Document reach right before prompt delivery and records session disclosure plus
+ * activity rows once when Passage text is sent (whether or not the AI later claims the offer).
+ * Falls back to the plain no-Passages offer if any offered Document left reach (#4213).
+ */
+export function resolvePreparedPreloadDelivery<R>(
+  prepared: PreparedPreloadDelivery<R>,
+  liveReach: ReadonlySet<string>,
+  callbacks: {
+    onFallback(plainSent: R | undefined): void;
+    onDisclose(docIds: readonly string[], passageCount: number): void;
+  },
+): string {
+  if (prepared.passageDocIds.length === 0) return prepared.taskJson;
+  if (!prepared.passageDocIds.every((id) => liveReach.has(id))) {
+    callbacks.onFallback(prepared.plainSent);
+    return prepared.plainFallbackJson ?? prepared.taskJson;
+  }
+  if (!prepared.delivered) {
+    prepared.delivered = true;
+    callbacks.onDisclose(prepared.passageDocIds, prepared.passageCount);
+  }
+  return prepared.taskJson;
+}
+
+export function attachPreloadOfferPassages(params: {
+  entries: readonly SentencePassages[];
+  givenHow: () => { how: string; commit: () => void };
+  makeCandidate: (
+    sentences: AgentCheckSentence[],
+    how: string,
+    passages?: AgentCheckPassage[],
+  ) => object;
+  plainSentences: AgentCheckSentence[];
+  plainHow: string;
+  onPlainFallback: (plainTask: object) => void;
+  resultFits: (value: object) => boolean;
+}): { sentences: AgentCheckSentence[]; passages: AgentCheckPassage[]; how: string } | null {
+  const attached = tryAttachOfferPassages({
+    entries: params.entries,
+    givenHow: params.givenHow,
+    buildCandidate: (sentences, passages, candidateHow) =>
+      params.makeCandidate(sentences, candidateHow, passages),
+    resultFits: params.resultFits,
+  });
+  if (attached)
+    params.onPlainFallback(params.makeCandidate(params.plainSentences, params.plainHow));
+  return attached;
 }

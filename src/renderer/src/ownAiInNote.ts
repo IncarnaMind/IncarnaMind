@@ -795,7 +795,7 @@ function heard(event: NoteTurnEvent): void {
 
 function applyLanded(event: NoteTurnEvent): void {
   if (!askedHere.has(event.turnId)) return;
-  applyTurnChanges(event, askedTab.get(event.turnId));
+  applyTurnChanges(event, askedTab.get(event.turnId), { early: true });
 }
 
 /** An ended request asked in this window: its changes in the Notes, applied here once. */

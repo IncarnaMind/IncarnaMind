@@ -1,0 +1,433 @@
+/**
+ * End-to-end renderer tests for early-applying landed Note writes during the closing turn (#4213):
+ * drives the real `heard()` -> `applyTurn` -> `applyArrived` path in a real Collaboration editor
+ * (no mocked `applyTurn`), verifying the per-turn most-of-your-text hold, single-step Undo folding
+ * with full counts across multiple writes, IME update deferral, user typing / Undo mid-turn, and
+ * the other-window guard.
+ */
+import { Editor } from "@tiptap/core";
+import Collaboration from "@tiptap/extension-collaboration";
+import { DOMParser } from "linkedom";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import * as Y from "yjs";
+import {
+  type AgentPairing,
+  BLOCK_ID_ATTRIBUTE,
+  MIND_CONTENT_FIELD,
+  type NoteRequestInput,
+  type NoteRequestStart,
+  type NoteTurnEvent,
+  PROPOSAL_ATTRIBUTE,
+} from "../../src/core/api";
+import { pendingProposals, recordProposalRequest } from "../../src/shared/proposals";
+
+function domDocument() {
+  const page = new DOMParser().parseFromString(
+    "<!doctype html><html><head></head><body></body></html>",
+    "text/html",
+  );
+  Object.defineProperty(page, "styleSheets", { value: [] });
+  Object.defineProperty(page, "getSelection", { value: () => null });
+  Object.defineProperty(page, "implementation", { value: { createHTMLDocument: domDocument } });
+  return page;
+}
+const page = domDocument();
+const view = page.defaultView;
+if (!view) throw new Error("Expected DOM defaultView");
+
+const claude = { id: "p1", name: "Claude Code", client: "claude-code" } as AgentPairing;
+const bridge = {
+  turns: [] as ((event: NoteTurnEvent) => void)[],
+  on: (event: string, listener: (event: NoteTurnEvent) => void) => {
+    if (event === "agents.noteTurn") bridge.turns.push(listener);
+    return () => undefined;
+  },
+  start: {
+    kind: "started",
+    pairing: claude,
+    conversationId: "c1",
+    turnId: "t1",
+  } as NoteRequestStart,
+  askInNote: async (_input: NoteRequestInput) => bridge.start,
+  listAgentsToAsk: async () => [claude],
+  noteTurnNow: async () => null,
+  noteRunningTurns: async () => [],
+  noteConversations: async () => [],
+  applyAskedChanges: async () => null,
+};
+const methods = new Proxy(bridge, {
+  get: (each, name) =>
+    name in each ? each[name as keyof typeof each] : () => Promise.resolve(undefined),
+});
+Object.assign(view, { incarnamind: methods, incarnamindFiles: methods });
+Object.assign(globalThis, {
+  window: view,
+  document: page,
+  Node: view.Node,
+  Element: view.Element,
+  HTMLElement: view.HTMLElement,
+  DOMParser: view.DOMParser,
+  DocumentFragment: view.DocumentFragment,
+  Text: view.Text,
+  Range: view.Range,
+});
+vi.stubGlobal("navigator", { userAgent: "node" });
+vi.stubGlobal(
+  "ResizeObserver",
+  class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  },
+);
+vi.stubGlobal("requestAnimationFrame", (callback: () => void) => setTimeout(callback, 0));
+vi.stubGlobal("cancelAnimationFrame", (id: number) => clearTimeout(id));
+vi.stubGlobal("getComputedStyle", () => ({
+  fontStyle: "",
+  fontWeight: "",
+  fontSize: "",
+  fontFamily: "",
+}));
+
+const { askInNote, useNoteAsks, writingAsAsked } = await import(
+  "../../src/renderer/src/ownAiInNote"
+);
+const { noteExtensions } = await import("../../src/renderer/src/editor/noteSchema");
+const { appliedIn, pendingIn, ProposalReview } = await import(
+  "../../src/renderer/src/editor/proposalReview"
+);
+const { AppliedEditLine, appliedLineIn } = await import(
+  "../../src/renderer/src/editor/appliedEditLine"
+);
+const { undoStackOf } = await import("../../src/renderer/src/editor/editorUndo");
+const { registerMindEditor } = await import("../../src/renderer/src/editor/openEditors");
+const { useAskedChanges } = await import("../../src/renderer/src/askedChanges");
+const { undoAppliedChange } = await import("../../src/renderer/src/appliedEdits");
+
+const event = (rest: Partial<NoteTurnEvent>): NoteTurnEvent => ({
+  conversationId: "c1",
+  mindId: "m1",
+  turnId: "t1",
+  pairingId: "p1",
+  state: "working",
+  doing: null,
+  startedAt: "2026-11-22T10:00:00.000Z",
+  problem: null,
+  reply: "",
+  citations: [],
+  checkDoc: null,
+  applied: [],
+  waiting: [],
+  made: [],
+  fresh: false,
+  renewed: false,
+  quiet: false,
+  model: null,
+  steps: [],
+  documentsFound: 0,
+  questions: [],
+  mode: null,
+  modeNew: false,
+  queued: [],
+  held: [],
+  askedIn: null,
+  ...rest,
+});
+
+const tell = (each: NoteTurnEvent) => {
+  for (const listener of bridge.turns) listener(each);
+};
+const settle = (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms));
+const own = (n: number) =>
+  `Paragraph ${n} written by the person with several ordinary words in it.`;
+
+function openNote(count: number) {
+  const doc = new Y.Doc();
+  const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+  for (let i = 1; i <= count; i += 1) {
+    const p = new Y.XmlElement("paragraph");
+    p.setAttribute(BLOCK_ID_ATTRIBUTE, `b${i}`);
+    p.insert(0, [new Y.XmlText(own(i))]);
+    blocks.insert(blocks.length, [p]);
+  }
+  const editor = new Editor({
+    element: document.createElement("div"),
+    injectCSS: false,
+    extensions: [
+      ...noteExtensions(),
+      Collaboration.configure({ document: doc, field: MIND_CONTENT_FIELD }),
+      ProposalReview.configure({
+        asked: (_state, request) => writingAsAsked(doc, "m1", request),
+      }),
+      AppliedEditLine,
+    ],
+  });
+  editor.view.updateState(editor.state.reconfigure({ plugins: editor.extensionManager.plugins }));
+  const unregister = registerMindEditor("m1", editor);
+  return {
+    doc,
+    editor,
+    done: () => {
+      unregister();
+      editor.destroy();
+    },
+  };
+}
+
+function writeProposals(
+  doc: Y.Doc,
+  request: string,
+  { adds = [] as string[], strikes = [] as number[] } = {},
+) {
+  const attr = (id: string, kind: "insert" | "delete") =>
+    ({ id, request, kind }) as unknown as string;
+  doc.transact(() => {
+    recordProposalRequest(doc, request, {
+      source: "outside-agent",
+      agent: "Claude Code",
+      pairingId: "p1",
+      createdAt: "2026-11-28T10:00:00.000Z",
+      requested: "edit",
+      instruction: "update the note",
+    });
+    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    let n = 0;
+    for (const at of strikes) {
+      for (const child of blocks.toArray()) {
+        if (child instanceof Y.XmlElement && child.getAttribute(BLOCK_ID_ATTRIBUTE) === `b${at}`) {
+          n += 1;
+          child.setAttribute(PROPOSAL_ATTRIBUTE, attr(`${request}-d${n}`, "delete"));
+        }
+      }
+    }
+    for (const text of adds) {
+      n += 1;
+      const p = new Y.XmlElement("paragraph");
+      p.setAttribute(BLOCK_ID_ATTRIBUTE, `${request}-a${n}`);
+      p.setAttribute(PROPOSAL_ATTRIBUTE, attr(`${request}-i${n}`, "insert"));
+      p.insert(0, [new Y.XmlText(text)]);
+      blocks.push([p]);
+    }
+  }, "core");
+}
+
+const row = (request: string, extra: Partial<{ changed: number; added: number }> = {}) => ({
+  mindId: "m1",
+  request,
+  changed: 0,
+  added: 1,
+  tables: 0,
+  ...extra,
+});
+
+let seq = 0;
+async function beginTurn(label: string) {
+  seq += 1;
+  const turnId = `t-${label}-${seq}`;
+  const conversationId = `c-${label}-${seq}`;
+  bridge.start = { kind: "started", pairing: claude, conversationId, turnId };
+  await askInNote("m1", { words: "update", quote: "", selection: null });
+  const base = { conversationId, turnId };
+  tell(event({ ...base }));
+  return base;
+}
+
+const paragraphs = (editor: Editor): string[] => {
+  const out: string[] = [];
+  editor.state.doc.forEach((node) => {
+    out.push(node.textContent);
+  });
+  return out;
+};
+
+beforeEach(() => {
+  useNoteAsks.setState({
+    byConversation: {},
+    pendingByPairing: {},
+    lastByMind: {},
+    endedByTurn: {},
+  });
+});
+
+describe("Early apply of landed Note writes in a real Collaboration editor (#4213)", () => {
+  // protects=writes that strike the person's own text wait for turn end so the most-of-your-text hold is judged over the whole turn (#4213); fails_when=a 2-call rewrite (40% + 40%) applies the first half early
+  test("holds a two-call rewrite that removes over half of the person's own text instead of applying early", async () => {
+    const { doc, editor, done } = openNote(10);
+    try {
+      const base = await beginTurn("hold");
+      writeProposals(doc, "r1", { strikes: [1, 2, 3, 4], adds: ["First half rewritten."] });
+      const a1 = [row("r1", { changed: 4, added: 1 })];
+      tell(event({ ...base, applied: a1, doing: { kind: "landed", what: "written" } }));
+      await settle();
+
+      // Must NOT apply early because it strikes the person's own text.
+      expect(undoStackOf(editor)?.undoStack.length).toBe(0);
+      expect(appliedLineIn(editor.state)).toBeNull();
+      expect(pendingProposals(doc.getXmlFragment(MIND_CONTENT_FIELD)).length).toBeGreaterThan(0);
+
+      writeProposals(doc, "r2", { strikes: [5, 6, 7, 8], adds: ["Second half rewritten."] });
+      const a2 = [...a1, row("r2", { changed: 4, added: 1 })];
+      tell(event({ ...base, applied: a2, doing: { kind: "landed", what: "written" } }));
+      await settle();
+      expect(undoStackOf(editor)?.undoStack.length).toBe(0);
+
+      // Turn ends: both writes are judged together (80% > 50%) and held as review cards; all 10 user paragraphs stay intact.
+      tell(event({ ...base, state: "landed", applied: a2, reply: "Done." }));
+      await settle();
+
+      expect(useAskedChanges.getState().outcomes[base.turnId]?.m1).toBe("held");
+      expect(pendingIn(editor.state).length).toBeGreaterThan(0);
+      expect(appliedIn(editor.state)).toHaveLength(0);
+      expect(undoStackOf(editor)?.undoStack.length).toBe(0);
+      expect(paragraphs(editor).filter((t) => t.startsWith("Paragraph "))).toHaveLength(10);
+    } finally {
+      done();
+    }
+  });
+
+  // protects=two pure-addition writes in one turn fold into one Undo step with the full count on the applied-edit line (#4213); fails_when=two writes leave two Undo steps or show only the second write's count
+  test("folds two pure-addition writes in one turn into a single Undo step with cumulative count", async () => {
+    const { doc, editor, done } = openNote(3);
+    try {
+      const base = await beginTurn("fold");
+      writeProposals(doc, "r1", { adds: ["AI paragraph one."] });
+      const a1 = [row("r1")];
+      tell(event({ ...base, applied: a1, doing: { kind: "landed", what: "written" } }));
+      await settle();
+
+      expect(undoStackOf(editor)?.undoStack.length).toBe(1);
+      expect(appliedLineIn(editor.state)).toMatchObject({
+        kind: "applied",
+        blocks: { paragraphs: 1, tables: 0 },
+      });
+
+      writeProposals(doc, "r2", { adds: ["AI paragraph two."] });
+      const a2 = [...a1, row("r2")];
+      tell(event({ ...base, applied: a2, doing: { kind: "landed", what: "written" } }));
+      await settle();
+
+      expect(undoStackOf(editor)?.undoStack.length).toBe(1);
+      expect(appliedLineIn(editor.state)).toMatchObject({
+        kind: "applied",
+        blocks: { paragraphs: 2, tables: 0 },
+      });
+
+      tell(event({ ...base, state: "landed", applied: a2, reply: "Done." }));
+      await settle();
+
+      expect(undoStackOf(editor)?.undoStack.length).toBe(1);
+      expect(paragraphs(editor)).toContain("AI paragraph one.");
+      expect(paragraphs(editor)).toContain("AI paragraph two.");
+
+      // Pressing Cmd+Z once removes BOTH writes in a single step.
+      undoStackOf(editor)?.undo();
+      await settle();
+      expect(paragraphs(editor)).not.toContain("AI paragraph one.");
+      expect(paragraphs(editor)).not.toContain("AI paragraph two.");
+      expect(paragraphs(editor)).toHaveLength(3);
+    } finally {
+      done();
+    }
+  });
+
+  // protects=the applied-edit line's Undo button undoes both folded writes of one turn in one action (#4213); fails_when=line Undo leaves the first write behind
+  test("undoes both folded writes of a turn via undoAppliedChange", async () => {
+    const { doc, editor, done } = openNote(2);
+    try {
+      const base = await beginTurn("line-undo");
+      writeProposals(doc, "r1", { adds: ["First added."] });
+      const a1 = [row("r1")];
+      tell(event({ ...base, applied: a1, doing: { kind: "landed", what: "written" } }));
+      await settle();
+      writeProposals(doc, "r2", { adds: ["Second added."] });
+      const a2 = [...a1, row("r2")];
+      tell(event({ ...base, applied: a2, doing: { kind: "landed", what: "written" } }));
+      await settle();
+      tell(event({ ...base, state: "landed", applied: a2, reply: "Done." }));
+      await settle();
+
+      const undone = await undoAppliedChange(editor, "m1", doc);
+      await settle();
+      expect(undone).toBe(true);
+      expect(paragraphs(editor)).not.toContain("First added.");
+      expect(paragraphs(editor)).not.toContain("Second added.");
+      expect(paragraphs(editor)).toHaveLength(2);
+    } finally {
+      done();
+    }
+  });
+
+  // protects=when landed-written arrives before the Yjs update reaches the editor (IME deferral), the request is not marked applied and still applies at turn end (#4213); fails_when=proposals stay stuck unapplied at turn end
+  test("defers early apply cleanly when proposals have not arrived in the editor yet (IME deferral)", async () => {
+    const { doc, editor, done } = openNote(3);
+    try {
+      const base = await beginTurn("ime");
+      const a1 = [row("r-ime")];
+      // Landed event arrives BEFORE writeProposals reaches the local Y.Doc.
+      tell(event({ ...base, applied: a1, doing: { kind: "landed", what: "written" } }));
+      await settle();
+      expect(undoStackOf(editor)?.undoStack.length).toBe(0);
+
+      // Update arrives later while the turn is still running, then the turn ends.
+      writeProposals(doc, "r-ime", { adds: ["Arrived after IME."] });
+      await settle();
+      tell(event({ ...base, state: "landed", applied: a1, reply: "Done." }));
+      await settle();
+
+      expect(pendingProposals(doc.getXmlFragment(MIND_CONTENT_FIELD))).toHaveLength(0);
+      expect(pendingIn(editor.state)).toHaveLength(0);
+      expect(paragraphs(editor)).toContain("Arrived after IME.");
+      expect(undoStackOf(editor)?.undoStack.length).toBe(1);
+      expect(appliedLineIn(editor.state)?.kind).toBe("applied");
+    } finally {
+      done();
+    }
+  });
+
+  // protects=typing or undoing during the closing turn is preserved: an undone early write is not re-applied and a later write does not fold over user typing (#4213); fails_when=turn end re-applies an undone write or folds user typing into an AI Undo step
+  test("preserves user typing and Cmd+Z during the closing turn", async () => {
+    const { doc, editor, done } = openNote(2);
+    try {
+      const base = await beginTurn("undo-mid");
+      writeProposals(doc, "r-u1", { adds: ["Early paragraph."] });
+      const a1 = [row("r-u1")];
+      tell(event({ ...base, applied: a1, doing: { kind: "landed", what: "written" } }));
+      await settle();
+      expect(paragraphs(editor)).toContain("Early paragraph.");
+
+      // User presses Cmd+Z during the closing turn -> must stay undone at turn end.
+      undoStackOf(editor)?.undo();
+      await settle();
+      expect(paragraphs(editor)).not.toContain("Early paragraph.");
+
+      tell(event({ ...base, state: "landed", applied: a1, reply: "Done." }));
+      await settle();
+      expect(paragraphs(editor)).not.toContain("Early paragraph.");
+
+      // Second turn: write 1 lands, user types, then write 2 lands -> user typing stays its own Undo step.
+      const base2 = await beginTurn("type-between");
+      writeProposals(doc, "r-t1", { adds: ["First AI block."] });
+      const b1 = [row("r-t1")];
+      tell(event({ ...base2, applied: b1, doing: { kind: "landed", what: "written" } }));
+      await settle();
+      editor.commands.insertContentAt(1 + own(1).length, " TYPED");
+      await settle();
+      writeProposals(doc, "r-t2", { adds: ["Second AI block."] });
+      const b2 = [...b1, row("r-t2")];
+      tell(event({ ...base2, applied: b2, doing: { kind: "landed", what: "written" } }));
+      await settle();
+      tell(event({ ...base2, state: "landed", applied: b2, reply: "Done." }));
+      await settle();
+
+      // 3 distinct Undo steps: r-t2, user typing, r-t1.
+      expect(undoStackOf(editor)?.undoStack.length).toBe(3);
+      undoStackOf(editor)?.undo();
+      await settle();
+      expect(paragraphs(editor)).not.toContain("Second AI block.");
+      expect(paragraphs(editor)[0]).toContain("TYPED");
+      expect(paragraphs(editor)).toContain("First AI block.");
+    } finally {
+      done();
+    }
+  });
+});

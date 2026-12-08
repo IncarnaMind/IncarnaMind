@@ -1018,6 +1018,20 @@ describe("a change made while the request runs (#3885)", () => {
       await new Promise((r) => setTimeout(r, 20));
       expect(applyTurn).toHaveBeenCalledTimes(1);
       expect(editor.getText()).toContain("User typed during closing turn.");
+
+      // A landed-written event for a turn asked in ANOTHER window must NOT call applyTurn here.
+      proposed(doc, "r-other-window");
+      tell(
+        event({
+          conversationId: "c-other-win",
+          turnId: "t-other-win",
+          askedIn: "other-window-client",
+          doing: { kind: "landed", what: "written" },
+          applied: [{ mindId: "m1", request: "r-other-window", changed: 0, added: 1, tables: 0 }],
+        }),
+      );
+      await new Promise((r) => setTimeout(r, 20));
+      expect(applyTurn).toHaveBeenCalledTimes(1);
     } finally {
       unregister();
       editor.destroy();

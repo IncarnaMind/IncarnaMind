@@ -1,7 +1,13 @@
-import type { NoteChangeApplied, NoteTurnEvent } from "../../core/api";
+import { MIND_CONTENT_FIELD, type NoteChangeApplied, type NoteTurnEvent } from "../../core/api";
+import { removesOwnText, requestedRequests, whyItWaits } from "../../shared/askedChanges";
+import { pendingProposals } from "../../shared/proposals";
 import type { ChangedMind } from "./changedMinds";
+import { historyEditor } from "./editor/keptHistories";
+import { mindEditor } from "./editor/openEditors";
+import { editorDoc } from "./editor/proposalReview";
 import { currentTabOf } from "./layoutSlice";
 import { useAppStore } from "./store";
+import { keptTabCopy, tabCopyNow } from "./tabCopies";
 
 const sum = (
   changes: readonly NoteChangeApplied[],
@@ -53,15 +59,52 @@ export function unappliedWritingChanges(
 export const turnApplied = (turnId: string): Promise<void> =>
   applying.get(turnId) ?? Promise.resolve();
 
+/**
+ * Whether `changes` in `mindId` may apply before the turn ends (#4213): the Note has a local copy
+ * with every request's Proposals already present (not deferred by IME), and none of the changes
+ * strikes any of the person's own text or triggers a hold (writes that strike the person's text
+ * wait for turn end so the whole turn is judged together).
+ */
+function canApplyEarly(
+  mindId: string,
+  changes: readonly NoteChangeApplied[],
+  askedTabId: string | undefined,
+): boolean {
+  const preferredHistory = askedTabId ? (tabCopyNow(askedTabId, mindId)?.history ?? null) : null;
+  const editor = preferredHistory ? historyEditor(preferredHistory) : mindEditor(mindId);
+  const doc = editor ? editorDoc(editor) : (keptTabCopy(mindId, askedTabId)?.doc ?? null);
+  if (!doc) return false;
+  const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+  const present = new Set(pendingProposals(blocks).map((each) => each.request));
+  const requests = new Set(changes.map((each) => each.request));
+  if ([...requests].some((request) => !present.has(request))) return false;
+  const asked = requestedRequests(doc, requests);
+  if (asked.size === 0) return false;
+  if (removesOwnText(blocks, asked, mindId)) return false;
+  return whyItWaits(doc, asked, mindId) === null;
+}
+
 /** Applies any not-yet-applied non-own changes for `event` once per request id, chaining onto `turnApplied`. */
-export function applyTurnChanges(event: NoteTurnEvent, askedTabId: string | undefined): void {
+export function applyTurnChanges(
+  event: NoteTurnEvent,
+  askedTabId: string | undefined,
+  { early = false }: { early?: boolean } = {},
+): void {
   const done = appliedRequestsByTurn.get(event.turnId) ?? new Set<string>();
   const fresh = event.applied.filter((change) => !change.own && !done.has(change.request));
   if (fresh.length === 0) return;
-  for (const each of fresh) done.add(each.request);
-  appliedRequestsByTurn.set(event.turnId, done);
   const byNote = new Map<string, NoteChangeApplied[]>();
   for (const each of fresh) byNote.set(each.mindId, [...(byNote.get(each.mindId) ?? []), each]);
+  if (early) {
+    for (const [mindId, changes] of [...byNote]) {
+      if (!canApplyEarly(mindId, changes, askedTabId)) byNote.delete(mindId);
+    }
+    if (byNote.size === 0) return;
+  }
+  for (const changes of byNote.values()) {
+    for (const each of changes) done.add(each.request);
+  }
+  appliedRequestsByTurn.set(event.turnId, done);
   const askedFrom = currentTabOf(useAppStore.getState().layout)?.item ?? null;
   const { turnId } = event;
   const previous = applying.get(turnId) ?? Promise.resolve();

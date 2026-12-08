@@ -30,6 +30,7 @@ import {
 import {
   type AppliedBlockRevertEntry,
   diffFragmentSnapshots,
+  type FragmentBlockSnapshot,
   snapshotFragment,
 } from "../../shared/appliedBlockRevert";
 import { type AppliedChangeRecord, appliedChangeRecordOf } from "../../shared/appliedChangeRecord";
@@ -60,6 +61,7 @@ import {
   recordHeldReason,
   syncHeldOutsideProposals,
 } from "./appliedHeld";
+import { foldMatch, foldStepsInStack, mergeTurnFacts, turnFolds } from "./appliedTurnFold";
 
 export { type HeldReason, heldReasonOf, syncHeldOutsideProposals };
 
@@ -286,17 +288,7 @@ function asEditStep<T>(edit: KeptApplying, editor: Editor, change: () => T): T {
 }
 
 function foldSteps(edit: KeptApplying, editor: Editor): void {
-  const stack = undoStackOf(editor);
-  const last = edit.steps.at(-1);
-  const earlier = edit.steps.slice(0, -1);
-  if (!stack || !last || earlier.length === 0) return;
-  last.insertions = Y.mergeDeleteSets([...earlier.map((step) => step.insertions), last.insertions]);
-  last.deletions = Y.mergeDeleteSets([...earlier.map((step) => step.deletions), last.deletions]);
-  for (const step of earlier) {
-    const index = stack.undoStack.indexOf(step);
-    if (index >= 0) stack.undoStack.splice(index, 1);
-  }
-  edit.steps = [last];
+  edit.steps = foldStepsInStack(edit.steps, undoStackOf(editor));
 }
 
 /** The core took back what a failed edit wrote: its steps would undo nothing. */
@@ -1071,7 +1063,8 @@ export async function undoCoreChange(followed: FollowedSteps): Promise<boolean> 
     await useUndo.getState().undo(registered);
     return followed.state() === "undone";
   }
-  return Boolean(await followed.undo());
+  const result = await followed.undo();
+  return result === undefined ? followed.state() === "undone" : Boolean(result);
 }
 
 export function releaseCoreChange(followed: FollowedSteps): void {
@@ -1159,6 +1152,8 @@ export function applyArrived(
     : proposalsIn(editor.state.doc)
         .filter((each) => requests.has(each.request))
         .map((each) => each.id);
+  const owner = historyOwnerOf(editor);
+  const foldInto = !application ? foldMatch(lastApplied.get(owner), mindId, turn) : null;
   const edit = beginEdit(editor, mindId, `assistant:${request}`);
   if (!edit) return null;
   let planned: ReturnType<typeof planChanges>;
@@ -1168,6 +1163,7 @@ export function applyArrived(
   try {
     let savedCheckpoint: Promise<{ id: string } | null> | undefined;
     let revert: AppliedBlockRevertEntry[] | undefined;
+    let beforeBlocks: ReadonlyMap<string, FragmentBlockSnapshot> | undefined;
     if (application) {
       planned = [];
       const status = coreApplicationStatus(editor, application);
@@ -1230,7 +1226,10 @@ export function applyArrived(
         );
       }
       const contentBlocks = edit.doc.getXmlFragment(MIND_CONTENT_FIELD);
-      const beforeBlocks = snapshotFragment(contentBlocks, (ref) => requests.has(ref.request));
+      beforeBlocks =
+        foldInto?.fold.beforeBlocks ??
+        snapshotFragment(contentBlocks, (ref) => requests.has(ref.request));
+      if (foldInto) edit.steps.push(...foldInto.edit.steps);
       asEditStep(edit, editor, () => {
         resolved = writeAccepted(
           edit.doc,
@@ -1241,36 +1240,40 @@ export function applyArrived(
           recorded,
         );
       });
+      if (foldInto) foldSteps(edit, editor);
       revert = diffFragmentSnapshots(beforeBlocks, snapshotFragment(contentBlocks));
       const entries = aiUseOfAccepted(edit.doc, mindId, resolved, new Date().toISOString());
       if (entries.length > 0) core.recordAiUse(entries).catch(useAppStore.getState().reportError);
     }
+    const allRequests = foldInto ? new Set([...foldInto.fold.requests, ...requests]) : requests;
+    const allFacts = foldInto ? mergeTurnFacts(foldInto.fold.facts, facts) : facts;
+    const allPlanned = foldInto ? [...foldInto.fold.planned, ...planned] : planned;
+    foldInto?.fold.cancelOffer?.();
     const noteSteps = application ? null : followSteps(editor, edit.steps);
     edit.followed ??= noteSteps;
     const changes = editor.isDestroyed
       ? []
-      : appliedChanges(editor.state, anchorChanges(editor.state, planned));
-    const owner = historyOwnerOf(editor);
+      : appliedChanges(editor.state, anchorChanges(editor.state, allPlanned));
     lastApplied.set(owner, edit);
     const { followed } = edit;
     if (followed) {
-      for (const listener of applied) listener(mindId, requests, { followed, accepted });
+      for (const listener of applied) listener(mindId, allRequests, { followed, accepted });
     }
     let offer: EditorUndoOffer | null = null;
     let shownLine: Extract<AppliedLine, { kind: "applied" }> | null = null;
     if (!editor.isDestroyed) {
-      const said = namedIn(editor.state, changes, facts, turn);
+      const said = namedIn(editor.state, changes, allFacts, turn);
       const blockId = firstBlockOf(editor.state, changes);
       const touchedIds = changedBlockIdsOf(editor.state, changes);
       if (turn) rememberTurnBlocks(turn, mindId, touchedIds);
       if (!application) {
         edit.appliedRecordId = persistAppliedChange(edit.doc, mindId, {
-          requests,
+          requests: allRequests,
           blockIds: touchedIds,
           blocks: {
-            paragraphs: facts.changed + facts.wrote,
-            tables: facts.tables,
-            ...(facts.wrote > 0 && facts.changed === 0 && { added: true as const }),
+            paragraphs: allFacts.changed + allFacts.wrote,
+            tables: allFacts.tables,
+            ...(allFacts.wrote > 0 && allFacts.changed === 0 && { added: true as const }),
             ...(said.named && { named: said.named }),
           },
           changes,
@@ -1283,7 +1286,7 @@ export function applyArrived(
       shownLine = {
         kind: "applied",
         blockId,
-        blocks: { paragraphs: facts.changed + facts.wrote, tables: facts.tables },
+        blocks: { paragraphs: allFacts.changed + allFacts.wrote, tables: allFacts.tables },
         facts: said,
         reason: null,
         kept: null,
@@ -1299,6 +1302,16 @@ export function applyArrived(
         }
       } else {
         offer = offerEditorUndo(editor, (t) => changeFact(t, said, null), pageUndoPlace);
+        if (turn) {
+          turnFolds.set(edit, {
+            turn,
+            requests: allRequests,
+            facts: allFacts,
+            planned: allPlanned,
+            beforeBlocks,
+            cancelOffer: offer,
+          });
+        }
       }
     }
     if (onRollback && rollbackTracker) {
@@ -1381,6 +1394,7 @@ export function applyArrivedInHistory(
   }
   const request = pending[0]?.request;
   if (!request) return null;
+  const foldInto = foldMatch(lastApplied.get(history), mindId, turn);
   latest.get(history)?.forget();
   lineWhenHidden.delete(history);
   pendingHidden.delete(history);
@@ -1412,7 +1426,7 @@ export function applyArrivedInHistory(
     doc,
     request: null,
     drawing: null,
-    steps: [],
+    steps: foldInto ? [...foldInto.edit.steps] : [],
     more: [],
     followed: null,
     leftOut: [],
@@ -1434,7 +1448,9 @@ export function applyArrivedInHistory(
   const schema = hiddenNoteSchema();
   const planned = planChanges(yXmlFragmentToProseMirrorRootNode(blocks, schema), requests);
   let resolved: ReturnType<typeof writeAccepted> = [];
-  history.stopCapturing();
+  const last = edit.steps.at(-1);
+  if (last && history.undoStack.at(-1) === last) history.lastChange = Date.now();
+  else history.stopCapturing();
   const before = history.undoStack.at(-1);
   try {
     resolved = writeAccepted(doc, requests, new SettingAside(), new AcceptingEdit(), schema);
@@ -1443,6 +1459,11 @@ export function applyArrivedInHistory(
     if (after && after !== before) edit.steps.push(after);
     history.stopCapturing();
   }
+  if (foldInto) edit.steps = foldStepsInStack(edit.steps, history);
+  const allRequests = foldInto ? new Set([...foldInto.fold.requests, ...requests]) : requests;
+  const allFacts = foldInto ? mergeTurnFacts(foldInto.fold.facts, facts) : facts;
+  const allPlanned = foldInto ? [...foldInto.fold.planned, ...planned] : planned;
+  foldInto?.fold.cancelOffer?.();
   const entries = aiUseOfAccepted(doc, mindId, resolved, new Date().toISOString());
   if (entries.length > 0) core.recordAiUse(entries).catch(useAppStore.getState().reportError);
   const accepted = resolved.map((each) => each.id);
@@ -1451,17 +1472,17 @@ export function applyArrivedInHistory(
   pendingHidden.set(history, {
     kind: "applied",
     edit,
-    planned,
-    facts,
+    planned: allPlanned,
+    facts: allFacts,
     ...(turn && { turn }),
   });
   const { followed } = edit;
   if (followed) {
-    for (const listener of applied) listener(mindId, requests, { followed, accepted });
+    for (const listener of applied) listener(mindId, allRequests, { followed, accepted });
   }
-  offerHistoryUndo(
+  const cancelOffer = offerHistoryUndo(
     history,
-    (t) => changeFact(t, facts, null),
+    (t) => changeFact(t, allFacts, null),
     pageUndoPlace,
     undefined,
     undefined,
@@ -1469,6 +1490,15 @@ export function applyArrivedInHistory(
       silent: true,
     },
   );
+  if (turn) {
+    turnFolds.set(edit, {
+      turn,
+      requests: allRequests,
+      facts: allFacts,
+      planned: allPlanned,
+      cancelOffer,
+    });
+  }
   return "applied";
 }
 

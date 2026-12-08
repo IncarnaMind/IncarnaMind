@@ -133,6 +133,8 @@ export interface AcpConversationRun {
   server: AgentLaunch;
   /** Resolves once our grant server finishes answering `tools/list` for this spawn. */
   waitForToolsListed?(signal: AbortSignal, fresh?: boolean): Promise<void>;
+  /** False when a warm lease's MCP child connection died between turns, forcing a cold restart. */
+  toolsAlive?(): boolean;
   /** Bounded wait for `waitForToolsListed` before failing closed (`TOOLS_READY_MS` by default). */
   toolsReadyMs?: number;
   /** Short post-`tools/list` settle tick (`TOOLS_SETTLE_MS` by default). */
@@ -430,7 +432,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     const toolsReady = reusingReadySession
       ? null
       : run.waitForToolsListed
-        ? run.waitForToolsListed(lifecycle.signal).then(
+        ? run.waitForToolsListed(lifecycle.signal, warm !== undefined).then(
             () => {
               toolsListedAt = performance.now();
               if (sessionId !== null) {

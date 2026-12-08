@@ -419,7 +419,8 @@ export function createAcpSharedServerPool(
           (request.session !== null
             ? entry.handle.loadedSessions.get(request.session)?.modeMutated === true
             : [...entry.handle.loadedSessions.values()].some((each) => each.modeMutated));
-        if (!entry.handle.proc.alive() || warmMutated) {
+        const toolsOk = request.toolsAlive?.() ?? true;
+        if (!entry.handle.proc.alive() || !toolsOk || warmMutated) {
           replacementPending = registerPending();
           try {
             await closeEntry(entry);
@@ -438,19 +439,20 @@ export function createAcpSharedServerPool(
 
       let spawnedFresh = false;
       if (!entry) {
-        for (const other of [...servers.values()]) {
-          if (
-            other.client === client &&
-            other.leaseKey === request.leaseKey &&
-            other.key !== key &&
-            !other.busy
-          ) {
-            await closeEntry(other);
-          }
-        }
         const pending = replacementPending ?? registerPending();
         const aborted = () => pending.cancelled || request.signal.aborted;
         try {
+          for (const other of [...servers.values()]) {
+            if (
+              other.client === client &&
+              (other.leaseKey === request.leaseKey ||
+                other.conversations.has(request.conversationKey)) &&
+              other.key !== key &&
+              !other.busy
+            ) {
+              await closeEntry(other);
+            }
+          }
           if (aborted()) {
             if (request.signal.aborted) throw request.signal.reason;
             return { kind: "failed", reason: "other" };
@@ -481,7 +483,7 @@ export function createAcpSharedServerPool(
               leaseKey: request.leaseKey,
               client,
               path: request.path,
-              spawnCwd: dirname(request.cwd),
+              spawnCwd: client === "antigravity" ? request.cwd : dirname(request.cwd),
               args,
               env,
               ...(preparedOwned !== undefined && { prepared: preparedOwned }),
