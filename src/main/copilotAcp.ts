@@ -49,9 +49,10 @@ async function prepareCopilotCliRun(run: AcpConversationRun): Promise<AcpPrepare
     kind: "ready",
     // Disable standing `incarnamind` and allow only our per-session server per run (#4049).
     args: ["--acp", "--disable-mcp-server", SERVER_KEY, `--allow-tool=${COPILOT_CLI_NOTE_SERVER}`],
-    // Override any inherited `COPILOT_ALLOW_ALL=true|1` so "Asks first" starts asking (the
-    // conversation mode picker can still switch `allow_all` to `on` when the User picks Acts).
-    env: { COPILOT_ALLOW_ALL: "false" },
+    // Override any inherited `COPILOT_ALLOW_ALL` so "Asks first" starts asking (the mode picker
+    // can still switch `allow_all` to `on` when the User picks "On its own"), and clear
+    // `COPILOT_ASSISTED_APPROVAL` because `copilot --acp` refuses to start while it is set.
+    env: { COPILOT_ALLOW_ALL: "false", COPILOT_ASSISTED_APPROVAL: "" },
     mcpServers: [acpStdioMcpServer(COPILOT_CLI_NOTE_SERVER, run.server)],
     instructions: { kind: "prompt", format: formatAcpFirstPrompt },
     inspectMode: async (activeMode) =>

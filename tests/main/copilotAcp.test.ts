@@ -137,6 +137,8 @@ describe("GitHub Copilot CLI detection, version floor, and ACP v1 probe", () => 
         argv: process.argv.slice(2),
         home: process.env.HOME,
         copilotHome: process.env.COPILOT_HOME,
+        assistedApproval: process.env.COPILOT_ASSISTED_APPROVAL,
+        autoUpdate: process.env.COPILOT_AUTO_UPDATE,
       }));
       const rl = createInterface({ input: process.stdin });
       rl.on("line", (line) => {
@@ -168,9 +170,13 @@ describe("GitHub Copilot CLI detection, version floor, and ACP v1 probe", () => 
       argv: string[];
       home: string;
       copilotHome: string;
+      assistedApproval: string;
+      autoUpdate: string;
     };
     expect(probeEnv.argv).toEqual(["--acp"]);
     expect(probeEnv.copilotHome).toBe(join(probeEnv.home, ".copilot"));
+    expect(probeEnv.assistedApproval).toBe("");
+    expect(probeEnv.autoUpdate).toBe("false");
     expect(await copilotCliStatus(good, undefined, undefined, dir)).toEqual({
       status: { kind: "ready" },
       version: "1.0.121",
@@ -208,6 +214,7 @@ describe("GitHub Copilot CLI ACP Note conversation, asks, cancel, and signed-out
       const record = {
         argv: process.argv.slice(2),
         allowAllEnv: process.env.COPILOT_ALLOW_ALL,
+        assistedApprovalEnv: process.env.COPILOT_ASSISTED_APPROVAL,
         mcpServers: null,
         outcomes: {},
       };
@@ -397,6 +404,7 @@ describe("GitHub Copilot CLI ACP Note conversation, asks, cancel, and signed-out
     const recorded = JSON.parse(await readFile(recordFile, "utf8")) as {
       argv: string[];
       allowAllEnv: string;
+      assistedApprovalEnv: string;
       mcpServers: Array<{ name: string; command: string }>;
       outcomes: Record<string, { outcome: string; optionId?: string }>;
     };
@@ -407,6 +415,7 @@ describe("GitHub Copilot CLI ACP Note conversation, asks, cancel, and signed-out
       `--allow-tool=${COPILOT_CLI_NOTE_SERVER}`,
     ]);
     expect(recorded.allowAllEnv).toBe("false");
+    expect(recorded.assistedApprovalEnv).toBe("");
     expect(recorded.argv).not.toContain("--stdio");
     expect(recorded.argv).not.toContain("--allow-all");
     expect(recorded.argv).not.toContain("--allow-all-tools");
@@ -519,7 +528,7 @@ describe("GitHub Copilot CLI ACP Note conversation, asks, cancel, and signed-out
           send({
             jsonrpc: "2.0",
             id: msg.id,
-            error: { code: -32000, message: "Authentication required. Run 'copilot login' in the terminal." },
+            error: ${JSON.stringify(copilotAcpWire.unauthenticatedError)},
           });
         }
       });

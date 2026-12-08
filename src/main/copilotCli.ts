@@ -108,6 +108,8 @@ export async function probeCopilotCliAcp(
       env: {
         ...isolatedHomeEnv(probeHome, probeTmp),
         COPILOT_HOME: copilotDir,
+        COPILOT_ASSISTED_APPROVAL: "",
+        COPILOT_AUTO_UPDATE: "false",
       },
       ...(signal && { signal }),
       ...(notedProcesses && { notedProcesses }),

@@ -286,6 +286,15 @@
       ]
     }
   },
+  "unauthenticatedError": {
+    "code": -32000,
+    "message": "Authentication required"
+  },
+  "missingSessionError": {
+    "code": -32002,
+    "message": "Resource not found: Session 00000000-0000-4000-8000-000000000000 not found",
+    "data": { "uri": "Session 00000000-0000-4000-8000-000000000000 not found" }
+  },
   "replyChunk": {
     "sessionUpdate": "agent_message_chunk",
     "content": { "type": "text", "text": "Done." }
