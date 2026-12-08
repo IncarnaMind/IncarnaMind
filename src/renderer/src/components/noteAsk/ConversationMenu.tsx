@@ -75,8 +75,16 @@ export function ConversationMenu({
       : ((pairingId ? state.pendingByPairing[pairingId] : undefined) ??
         state.pendingByPairing[mindId]),
   );
-  // Not while the core holds a run of the conversation: a request working, its AI waiting on the
-  // User, or one sent meanwhile still to be answered.
+  // Disable "+" on the Note whose own conversation is running; from any other Note it stays
+  // enabled so the User can start an independent conversation there (#4226).
+  const thisNoteRunning = useNoteAsks((state) => {
+    for (const entry of Object.values(state.byConversation)) {
+      if (entry.mindId === mindId && isGoing(entry)) return true;
+    }
+    const pending =
+      (pairingId ? state.pendingByPairing[pairingId] : undefined) ?? state.pendingByPairing[mindId];
+    return pending !== undefined && pending.mindId === mindId && isGoing(pending);
+  });
   const working = isGoing(ask);
   const liveTitle = working ? ask?.asked.words.trim() : "";
   const title = summary
@@ -86,7 +94,11 @@ export function ConversationMenu({
       : conversationId === null
         ? t("noteColumn.new")
         : t("noteColumn.title");
-  const whyNotNew = conversationId === null || !pairingId ? t("noteColumn.newEmpty") : null;
+  const whyNotNew = thisNoteRunning
+    ? t("noteColumn.newBusy")
+    : conversationId === null || !pairingId
+      ? t("noteColumn.newEmpty")
+      : null;
   const back = () => requestAnimationFrame(() => focusNoteAsk(mindId));
   const item = (testId: string, icon: Icon, label: string, run: () => void, disabled = false) => (
     <button
@@ -132,7 +144,7 @@ export function ConversationMenu({
               () => {
                 if (pairingId) startNewConversation(pairingId);
               },
-              !pairingId,
+              !pairingId || thisNoteRunning,
             )}
             <div className={menuRuleClass} />
             {place === "column" &&

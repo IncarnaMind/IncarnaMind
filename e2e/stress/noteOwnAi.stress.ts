@@ -1,7 +1,9 @@
+import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../../src/core/api";
+import { appDataFolder, conversationsFolder, RUNNING } from "../../src/main/conversationsFolder";
 import { openFromAllByKey } from "../all";
 import {
   acceptPlainTextKeys,
@@ -25,10 +27,15 @@ import {
 } from "./fixtures";
 import {
   assertNoteIntegrity,
+  assertNoteMatchesExpected,
   captureStateMatrix,
+  type ExpectedChangesManifest,
+  type ExpectedNoteBlock,
+  type ExpectedNoteManifest,
   measureIdleCpuAndLoops,
   measureMemory,
   measureMotionMoment,
+  readExpectedManifest,
   readSavedNoteFingerprint,
   recordMetric,
   type SavedNoteFingerprint,
@@ -337,35 +344,9 @@ test("N1 & N2: question with Citations + jump to PDF page 17, then 3-point summa
       const n2TotalMs = Date.now() - t2;
 
       beforeRestart = await readSavedNoteFingerprint(window, mindId);
-      assertNoteIntegrity(beforeRestart, {
-        exactFragments:
-          lang === "zh"
-            ? [
-                "运营三点摘要",
-                "西雅图枢纽第 1 条航线季度货运量保持强劲增长",
-                "鹿特丹枢纽持续提升港口吞吐效率",
-                "新加坡枢纽整体运营利润率稳步改善",
-              ]
-            : [
-                "Three-Point Operations Summary",
-                "Seattle Hub corridor 1 delivered strong quarterly freight volume",
-                "Rotterdam Hub sustained high throughput across corridors",
-                "Singapore Hub maintained resilient operating margins",
-              ],
-        minCitations: 3,
-        citationAnchors:
-          lang === "zh"
-            ? [
-                { sentenceIncludes: "西雅图枢纽" },
-                { sentenceIncludes: "鹿特丹枢纽" },
-                { sentenceIncludes: "新加坡枢纽" },
-              ]
-            : [
-                { sentenceIncludes: "Seattle Hub corridor 1" },
-                { sentenceIncludes: "Rotterdam Hub sustained" },
-                { sentenceIncludes: "Singapore Hub maintained" },
-              ],
-      });
+      const n2Expected = readExpectedManifest<ExpectedNoteManifest>(scenarioDir, `n2-${lang}`);
+      assertNoteMatchesExpected(beforeRestart, n2Expected.blocks);
+      expect(beforeRestart.citations.length).toBe(3);
 
       const mem = await measureMemory(app);
       recordMetric(`N1_N2_${lang}`, {
@@ -373,7 +354,6 @@ test("N1 & N2: question with Citations + jump to PDF page 17, then 3-point summa
         n2TotalMs,
         citations: beforeRestart.citations.length,
         memoryMB: mem.totalMB,
-        pass: true,
       });
     } finally {
       await app.close();
@@ -463,23 +443,8 @@ test("N3: 3,000-word report with 25-row table and 100 Citations written into Not
       await setWindowSize(app, window, 1600, 950);
 
       beforeRestart = await readSavedNoteFingerprint(window, mindId);
-      const expectedFragments = [
-        "SEC-001",
-        "SEC-038",
-        "SEC-075",
-        lang === "zh" ? "走廊指标汇总表" : "Corridor Metrics Summary Table",
-      ];
-      const expectedCells = ["TBL-01", "TBL-13", "TBL-25"];
-      assertNoteIntegrity(beforeRestart, {
-        exactFragments: expectedFragments,
-        expectedTableCells: expectedCells,
-        minCitations: 100,
-        citationAnchors: [
-          { sentenceIncludes: "SEC-001" },
-          { sentenceIncludes: "SEC-040" },
-          { sentenceIncludes: "SEC-075" },
-        ],
-      });
+      const n3Expected = readExpectedManifest<ExpectedNoteManifest>(scenarioDir, `n3-${lang}`);
+      assertNoteMatchesExpected(beforeRestart, n3Expected.blocks, n3Expected.tableCells);
       if (lang === "en") {
         expect(beforeRestart.wordCount).toBeGreaterThanOrEqual(3000);
       } else {
@@ -497,7 +462,6 @@ test("N3: 3,000-word report with 25-row table and 100 Citations written into Not
         frames,
         memoryMB: mem.totalMB,
         memoryByType: mem.byType,
-        pass: true,
       });
     } finally {
       await app.close();
@@ -526,8 +490,10 @@ test("N4, N5, N6: Change cards (apply, discard, Undo, apply all), unopened Note 
     await acceptPlainTextKeys(window);
     let noteAId = "";
     let noteBId = "";
+    let noteN6Id = "";
     let fpA: SavedNoteFingerprint | undefined;
     let fpB: SavedNoteFingerprint | undefined;
+    let fpN6: SavedNoteFingerprint | undefined;
     try {
       await dismissChatSetup(window);
       await setLanguage(window, uiLang);
@@ -705,27 +671,13 @@ test("N4, N5, N6: Change cards (apply, discard, Undo, apply all), unopened Note 
         { folderId },
       );
 
-      // Re-open noteA and verify accepted revisions on noteA
+      // Re-open noteA and verify every accepted revision and Citation block-by-block on noteA
       fpA = await readSavedNoteFingerprint(window, noteAId);
-      assertNoteIntegrity(fpA, {
-        exactFragments:
-          lang === "zh"
-            ? [
-                "西雅图港务部门重新编制了早晚高峰发船时刻并接入实时调度",
-                "鹿特丹港区岸电基础设施改造完工后能耗显著下降",
-                "新加坡冷链仓全面上线全程温控追溯以降低损耗",
-                "釜山码头通过岸桥协同排班明显缩短单箱作业耗时",
-                "全年度设备检修方案已调整为月度闭环复查机制",
-              ]
-            : [
-                "Paragraph 1 (revised)",
-                "Paragraph 2 (revised)",
-                "Paragraph 3 (revised)",
-                "Paragraph 4 (revised)",
-                "Paragraph 5 (revised)",
-              ],
-        minCitations: 5,
-      });
+      const n4Expected = readExpectedManifest<ExpectedChangesManifest>(scenarioDir, `n4-${lang}`);
+      assertNoteMatchesExpected(
+        fpA,
+        n4Expected.changes.flatMap((c) => c.blocks),
+      );
 
       // N6: Create a fresh User-authored Note, propose a waiting change on ¶3-¶5 (>50% User text),
       // then person types edits into ¶1 (unrelated) AND ¶3 (conflicting with waiting change)
@@ -745,7 +697,7 @@ test("N4, N5, N6: Change cards (apply, discard, Undo, apply all), unopened Note 
               "Fresh user paragraph 4: Cold-chain warehouse sensors report temperatures every five minutes.",
               "Fresh user paragraph 5: Night watch teams verify manifests for the first morning sailing.",
             ];
-      const noteN6Id = await writeNote(
+      noteN6Id = await writeNote(
         window,
         lang === "zh" ? "人工与待审修订并发笔记" : "Concurrent Human Edit Note",
         n6Paras.map((text) => ({ text })),
@@ -792,15 +744,16 @@ test("N4, N5, N6: Change cards (apply, discard, Undo, apply all), unopened Note 
       await expect(cards.first()).toBeVisible({ timeout: 20_000 });
 
       // User types into Paragraph 1 (unrelated)
+      const endOfLine = process.platform === "darwin" ? "Meta+ArrowRight" : "End";
       const userMarker1 = lang === "zh" ? " [人工补充甲]" : " [HUMAN-EDIT-P1]";
       await pointAndClick(window, editorN6.locator(":scope > p").nth(0));
-      await window.keyboard.press("End");
+      await window.keyboard.press(endOfLine);
       await window.keyboard.type(userMarker1);
 
       // User types into Paragraph 3 (overlapping with waiting change)
       const userMarker3 = lang === "zh" ? " [人工补充丙]" : " [HUMAN-EDIT-P3]";
       await pointAndClick(window, editorN6.locator(":scope > p").nth(2));
-      await window.keyboard.press("End");
+      await window.keyboard.press(endOfLine);
       await window.keyboard.type(userMarker3);
 
       // Accept/clear remaining waiting cards and ensure human edits survived
@@ -814,13 +767,29 @@ test("N4, N5, N6: Change cards (apply, discard, Undo, apply all), unopened Note 
           else await pointAndClick(window, cards.first().getByTestId("change-reject"));
         }
       }
-      const fpN6 = await readSavedNoteFingerprint(window, noteN6Id);
-      expect(fpN6.fullText).toContain(userMarker1.trim());
-      const p3Preserved = fpN6.fullText.includes(userMarker3.trim());
+      fpN6 = await readSavedNoteFingerprint(window, noteN6Id);
+      const n6Expected = readExpectedManifest<ExpectedChangesManifest>(scenarioDir, `n6-${lang}`);
+      const n6Change4 = n6Expected.changes[1]?.blocks[0];
+      const n6Change5 = n6Expected.changes[2]?.blocks[0];
+      expect(fpN6.blocks.length).toBe(5);
+      expect(fpN6.blocks[0]).toBe(`${n6Paras[0]}${userMarker1}`);
+      expect(fpN6.blocks[1]).toBe(n6Paras[1]);
+      expect(fpN6.blocks[2]).toContain(userMarker3.trim());
+      if (n6Change4 && n6Change5) {
+        assertNoteMatchesExpected(
+          {
+            ...fpN6,
+            blocks: fpN6.blocks.slice(3),
+            citations: fpN6.citations
+              .filter((c) => c.blockIndex >= 3)
+              .map((c) => ({ ...c, blockIndex: c.blockIndex - 3 })),
+          },
+          [n6Change4, n6Change5],
+        );
+      }
       recordMetric(`N6_${lang}`, {
-        p1HumanEditPreserved: fpN6.fullText.includes(userMarker1.trim()),
-        p3ConflictingHumanEditPreserved: p3Preserved,
-        pass: true,
+        p1HumanEditPreserved: true,
+        p3ConflictingHumanEditPreserved: true,
       });
 
       // Return to noteA before N5
@@ -871,28 +840,32 @@ test("N4, N5, N6: Change cards (apply, discard, Undo, apply all), unopened Note 
       await expect(bCards).toHaveCount(0, { timeout: 15_000 });
 
       fpB = await readSavedNoteFingerprint(window, noteBId);
-      assertNoteIntegrity(fpB, {
-        exactFragments:
-          lang === "zh"
-            ? ["后台笔记修订第 1 段", "后台笔记修订第 2 段", "后台笔记修订第 3 段"]
-            : [
-                "Updated background Note paragraph 1",
-                "Updated background Note paragraph 2",
-                "Updated background Note paragraph 3",
-              ],
-        minCitations: 3,
-      });
+      const n5ExpectedBlocks: ExpectedNoteBlock[] = [
+        ...readExpectedManifest<ExpectedChangesManifest>(
+          scenarioDir,
+          `n5-${lang}-1`,
+        ).changes.flatMap((c) => c.blocks),
+        ...readExpectedManifest<ExpectedChangesManifest>(
+          scenarioDir,
+          `n5-${lang}-2`,
+        ).changes.flatMap((c) => c.blocks),
+        ...readExpectedManifest<ExpectedChangesManifest>(
+          scenarioDir,
+          `n5-${lang}-3`,
+        ).changes.flatMap((c) => c.blocks),
+        { text: bParas[3] ?? "", citations: [] },
+      ];
+      assertNoteMatchesExpected(fpB, n5ExpectedBlocks);
 
       recordMetric(`N4_N5_${lang}`, {
         noteACitations: fpA.citations.length,
         noteBCitations: fpB.citations.length,
-        pass: true,
       });
     } finally {
       await app.close();
     }
 
-    // Restart and verify both Note A and Note B persisted identically
+    // Restart and verify Note A, Note B, and N6 Note all persisted identically
     const relaunched = await launchStress(claude);
     try {
       await dismissChatSetup(relaunched.window);
@@ -900,6 +873,8 @@ test("N4, N5, N6: Change cards (apply, discard, Undo, apply all), unopened Note 
       expect(await readSavedNoteFingerprint(relaunched.window, noteAId)).toEqual(fpA);
       await openNote(relaunched.window, noteBId);
       expect(await readSavedNoteFingerprint(relaunched.window, noteBId)).toEqual(fpB);
+      await openNote(relaunched.window, noteN6Id);
+      expect(await readSavedNoteFingerprint(relaunched.window, noteN6Id)).toEqual(fpN6);
     } finally {
       await relaunched.app.close();
     }
@@ -949,13 +924,15 @@ test("N7 & N8: Queued messages while running + mid-run steer (EN & ZH)", async (
       const held = group.getByTestId("note-column-held");
       await expect(held).toHaveCount(2, { timeout: 10_000 });
 
-      // Rulings 1, 7, 10: Check stays visible on a short Note while running, + New conversation is
-      // enabled while running with a live dot in Sidebar, and Edit/Copy/Discard reveal on keyboard focus.
+      // On the running Note itself, + New conversation stays disabled (clicking it does not blank
+      // the running conversation), Check stays visible, live dot shows in Sidebar, and Edit/Copy/
+      // Discard reveal on keyboard focus.
       await expect(group.getByTestId("note-check")).toBeVisible();
-      await expect(group.getByTestId("conversation-new-button")).not.toHaveAttribute(
-        "aria-disabled",
-        "true",
-      );
+      const sameNotePlus = group.getByTestId("conversation-new-button");
+      await expect(sameNotePlus).toHaveAttribute("aria-disabled", "true");
+      await pointAndClick(window, sameNotePlus);
+      await expect(held).toHaveCount(2);
+      await expect(group.getByTestId("note-ask-stop")).toBeVisible();
       await expect(
         window.getByTestId("sidebar-conversations").getByTestId("conversation-live-dot"),
       ).toHaveCount(1);
@@ -994,11 +971,16 @@ test("N7 & N8: Queued messages while running + mid-run steer (EN & ZH)", async (
         )
         .toBe(true);
 
+      const settledN7 = (await turnsOf(window, mindId)).slice(beforeN7);
+      expect(settledN7.map((t) => t.request)).toEqual([req1, req2]);
+
       const fpQ = await readSavedNoteFingerprint(window, mindId);
       assertNoteIntegrity(fpQ, {
         exactFragments: [req1, req2],
         forbiddenFragments: [req3],
       });
+      expect(fpQ.fullText.indexOf(req1)).toBeGreaterThanOrEqual(0);
+      expect(fpQ.fullText.indexOf(req2)).toBeGreaterThan(fpQ.fullText.indexOf(req1));
 
       // N8: Steer mid-run on a fresh Note
       const steerMindId = await writeNote(
@@ -1042,7 +1024,7 @@ test("N7 & N8: Queued messages while running + mid-run steer (EN & ZH)", async (
         ],
       });
 
-      recordMetric(`N7_N8_${lang}`, { queuedTurns: 3, steered: true, pass: true });
+      recordMetric(`N7_N8_${lang}`, { queuedTurns: 3, steered: true });
     } finally {
       await app.close();
     }
@@ -1158,7 +1140,6 @@ test("N9: Stop at each stage (before first word, during Tool call, mid-write) le
         stagesStopped: 3,
         zeroLeak: true,
         recoveryOk: true,
-        pass: true,
       });
     } finally {
       await app.close();
@@ -1207,8 +1188,16 @@ test("N10: Three conversations in three Notes running concurrently with zero cro
       );
     }
 
-    // Start 3 independent conversations concurrently across the 3 Notes directly through the UI
-    // using + New conversation while earlier runs stay active (Ruling 1).
+    const idleMindId = await writeNote(
+      window,
+      "Idle Fourth Note",
+      [{ text: "Idle Note with no active run of its own." }],
+      { folderId },
+    );
+
+    // Start 3 independent conversations concurrently across the 3 Notes directly through the UI:
+    // + stays disabled on the Note whose own conversation is running (real click does nothing),
+    // and works from any other Note to start another concurrent run.
     for (let i = 0; i < 3; i += 1) {
       await openNote(window, mindIds[i] ?? "");
       if (i > 0) {
@@ -1224,6 +1213,23 @@ test("N10: Three conversations in three Notes running concurrently with zero cro
       }
       await sendInNote(window, `Run concurrent task for Note ${i + 1}`);
       await waitForStage(`n10-${i + 1}`, "running");
+
+      if (i === 0) {
+        // Real click on + in Note 1 (whose own conversation is running) must keep Note 1 running.
+        const group1 = window.locator('[data-testid="tab-group"][data-focused]');
+        const panel1 = group1.getByTestId("note-ask-panel");
+        if ((await panel1.count()) === 0) {
+          await pointAndClick(window, group1.getByTestId("note-ask-handle-toggle"));
+          await expect(panel1).toBeVisible();
+        }
+        const plus1 = panel1.getByTestId("conversation-new-button");
+        await expect(plus1).toHaveAttribute("aria-disabled", "true");
+        await pointAndClick(window, plus1);
+        await expect(group1.getByTestId("note-ask-stop")).toBeVisible();
+        await expect(
+          window.getByTestId("sidebar-conversations").getByTestId("conversation-live-dot"),
+        ).toHaveCount(1);
+      }
     }
 
     // All 3 running conversations show live dots in Sidebar Conversations and History popover.
@@ -1244,14 +1250,70 @@ test("N10: Three conversations in three Notes running concurrently with zero cro
     });
     await window.keyboard.press("Escape");
 
-    // Switch rapidly across all 3 Notes while all 3 are active, then release all 3 gates at once
-    for (const id of mindIds) await openNote(window, id);
-    const t0 = Date.now();
-    await Promise.all([setGate("n10-1", 1), setGate("n10-2", 1), setGate("n10-3", 1)]);
+    // Idle 4th Note has no run of its own -> shows NO Stop button even while 3 other Notes run.
+    await openNote(window, idleMindId);
+    await expect(
+      window.locator('[data-testid="tab-group"][data-focused]').getByTestId("note-ask-stop"),
+    ).toHaveCount(0);
 
-    for (const id of mindIds) {
-      await waitTurnSettled(window, id, 0, 60_000);
+    // Stop in Note 2 stops ONLY Note 2 while Note 1 and Note 3 keep running untouched!
+    await openNote(window, mindIds[1] ?? "");
+    const note2Group = window.locator('[data-testid="tab-group"][data-focused]');
+    const note2Stop = note2Group.getByTestId("note-ask-stop");
+    await expect(note2Stop).toBeVisible();
+    await pointAndClick(window, note2Stop);
+    await waitTurnSettled(window, mindIds[1] ?? "", 0, 30_000);
+    expect((await turnsOf(window, mindIds[1] ?? "")).at(-1)?.outcome).toBe("stopped");
+    await expect(
+      window.getByTestId("sidebar-conversations").getByTestId("conversation-live-dot"),
+    ).toHaveCount(2, { timeout: 15_000 });
+
+    // Confirm Note 1 and Note 3 still show their own Stop buttons, then restart Note 2 so all 3
+    // complete their concurrent runs with zero cross-talk.
+    await openNote(window, mindIds[0] ?? "");
+    await expect(
+      window.locator('[data-testid="tab-group"][data-focused]').getByTestId("note-ask-stop"),
+    ).toBeVisible();
+    await openNote(window, mindIds[2] ?? "");
+    await expect(
+      window.locator('[data-testid="tab-group"][data-focused]').getByTestId("note-ask-stop"),
+    ).toBeVisible();
+
+    await openNote(window, mindIds[1] ?? "");
+    const note2RestartGroup = window.locator('[data-testid="tab-group"][data-focused]');
+    const note2RestartPanel = note2RestartGroup.getByTestId("note-ask-panel");
+    if ((await note2RestartPanel.count()) === 0) {
+      await pointAndClick(window, note2RestartGroup.getByTestId("note-ask-handle-toggle"));
+      await expect(note2RestartPanel).toBeVisible();
     }
+    const note2Plus = note2RestartPanel.getByTestId("conversation-new-button");
+    await expect(note2Plus).not.toHaveAttribute("aria-disabled", "true");
+    await pointAndClick(window, note2Plus);
+    const beforeNote2Restart = (await turnsOf(window, mindIds[1] ?? "")).length;
+    await setGate("n10-2b", 0);
+    await setScenario(
+      {
+        key: "n10-2b",
+        mode: "concurrent-note",
+        lang: "en",
+        gated: true,
+        marker: "ALPHA-NOTE-2",
+        docIds: [docIds[1] ?? ""],
+      },
+      mindIds[1] ?? "",
+    );
+    await sendInNote(window, "Run concurrent task for Note 2 (after targeted stop)");
+    await waitForStage("n10-2b", "running");
+    await expect(
+      window.getByTestId("sidebar-conversations").getByTestId("conversation-live-dot"),
+    ).toHaveCount(3, { timeout: 15_000 });
+
+    const t0 = Date.now();
+    await Promise.all([setGate("n10-1", 1), setGate("n10-2b", 1), setGate("n10-3", 1)]);
+
+    await waitTurnSettled(window, mindIds[0] ?? "", 0, 60_000);
+    await waitTurnSettled(window, mindIds[1] ?? "", beforeNote2Restart, 60_000);
+    await waitTurnSettled(window, mindIds[2] ?? "", 0, 60_000);
     const elapsedMs = Date.now() - t0;
 
     // Verify zero cross-talk: each Note has ONLY its own marker and never the other two
@@ -1268,7 +1330,7 @@ test("N10: Three conversations in three Notes running concurrently with zero cro
     }
 
     const mem = await measureMemory(app);
-    recordMetric("N10_concurrent_3", { elapsedMs, memoryMB: mem.totalMB, pass: true });
+    recordMetric("N10_concurrent_3", { elapsedMs, memoryMB: mem.totalMB });
   } finally {
     await app.close();
   }
@@ -1354,15 +1416,43 @@ test("N11: Note of 200 paragraphs (targeted edit, append with Citation, Undo, me
       const mem = await measureMemory(app);
 
       beforeRestart = await readSavedNoteFingerprint(window, mindId);
-      assertNoteIntegrity(beforeRestart, {
-        exactFragments: [
-          lang === "zh" ? "第 1 段运营记录" : "Paragraph 1 operations record",
-          lang === "zh" ? "第 100 段（AI 定点更新）" : "Paragraph 100 (AI targeted update)",
-          lang === "zh" ? "第 200 段运营记录" : "Paragraph 200 operations record",
+      const n11Manifest = readExpectedManifest<ExpectedChangesManifest>(scenarioDir, `n11-${lang}`);
+      const n11ExpectedBlocks: ExpectedNoteBlock[] = paragraphs.map((p) => ({
+        text: p.text,
+        citations: [],
+      }));
+      const replaced100 = n11Manifest.changes[0]?.blocks[0];
+      const appended = n11Manifest.changes[1]?.blocks[0];
+      expect(replaced100).toBeTruthy();
+      expect(appended).toBeTruthy();
+      if (replaced100) n11ExpectedBlocks[99] = replaced100;
+      if (appended) n11ExpectedBlocks.push(appended);
+      assertNoteMatchesExpected(beforeRestart, n11ExpectedBlocks);
+
+      // Undo the applied 2-part AI edit (verify 200 original paragraphs return), then Redo before restart.
+      await pointAndClick(
+        window,
+        frontMind(window).getByTestId("mind-editor").locator(":scope > p").first(),
+      );
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect(frontMind(window).getByTestId("mind-editor").locator(":scope > p")).toHaveCount(
+        200,
+        { timeout: 15_000 },
+      );
+      const afterUndo = await readSavedNoteFingerprint(window, mindId);
+      assertNoteIntegrity(afterUndo, {
+        exactFragments: [lang === "zh" ? "第 100 段运营记录" : "Paragraph 100 operations record"],
+        forbiddenFragments: [
           lang === "zh" ? "第 201 段（尾部追加总结）" : "Paragraph 201 (appended summary)",
         ],
-        minCitations: 2,
       });
+      expect(afterUndo.blocks.length).toBe(200);
+      await window.keyboard.press("ControlOrMeta+Shift+z");
+      await expect(frontMind(window).getByTestId("mind-editor").locator(":scope > p")).toHaveCount(
+        201,
+        { timeout: 15_000 },
+      );
+      beforeRestart = await readSavedNoteFingerprint(window, mindId);
       expect(beforeRestart.blocks.length).toBe(201);
 
       recordMetric(`N11_${lang}`, {
@@ -1372,7 +1462,6 @@ test("N11: Note of 200 paragraphs (targeted edit, append with Citation, Undo, me
         citations: beforeRestart.citations.length,
         frames,
         memoryMB: mem.totalMB,
-        pass: true,
       });
     } finally {
       await app.close();
@@ -1439,25 +1528,15 @@ test("N12: Ten long Transcripts as Documents (indexing, summary across all 10 wi
       const mem = await measureMemory(app);
 
       beforeRestart = await readSavedNoteFingerprint(window, mindId);
-      assertNoteIntegrity(beforeRestart, {
-        exactFragments:
-          lang === "zh"
-            ? ["十份访谈转写稿综合摘要", "访谈 1 要点", "访谈 5 要点", "访谈 10 要点"]
-            : [
-                "Summary Across Ten Interview Transcripts",
-                "Interview 1 takeaway",
-                "Interview 5 takeaway",
-                "Interview 10 takeaway",
-              ],
-        minCitations: 10,
-      });
+      const n12Expected = readExpectedManifest<ExpectedNoteManifest>(scenarioDir, `n12-${lang}`);
+      assertNoteMatchesExpected(beforeRestart, n12Expected.blocks);
+      expect(beforeRestart.citations.length).toBe(10);
 
       recordMetric(`N12_scripted_${lang}`, {
         indexMs,
         runMs,
         citations: beforeRestart.citations.length,
         memoryMB: mem.totalMB,
-        pass: true,
       });
     } finally {
       await app.close();
@@ -1534,6 +1613,68 @@ test("N13 & N14: Quit & restart mid-run (graceful + hard exit) and SIGKILL on AI
         forbiddenFragments: [leakedToken],
       });
 
+      // Part 1B: Hard exit (SIGKILL on the Electron main process PID mid-write)
+      const hardLeakedToken = "LEAKED-HARD-KILL-N13";
+      await setGate("n13-hard", 0);
+      await setScenario({
+        key: "n13-hard",
+        mode: "gate-mid-write",
+        lang: "en",
+        draftText: `${hardLeakedToken} streamed draft before hard SIGKILL.`,
+      });
+      await sendInNote(window, "Write draft then hard-kill app mid-write");
+      await waitForStage("n13-hard", "mid-write");
+      await expect(window.locator('[data-testid="streamed-draft"]')).toBeVisible({
+        timeout: 15_000,
+      });
+      const appPid = app.process().pid;
+      expect(appPid).toBeTruthy();
+      if (appPid) process.kill(appPid, "SIGKILL");
+      await app.close().catch(() => {});
+    } finally {
+      await app.close().catch(() => {});
+    }
+  }
+
+  // Reproduce a cut-short 0-byte process record left behind by a hard crash: endLeftRuns on startup
+  // must skip it cleanly (warn, never throw) and remove it.
+  const runningDir = join(
+    conversationsFolder({
+      dataDir,
+      real: await realpath(dataDir),
+      linked: false,
+      isDefault: false,
+      appData: appDataFolder(process.platform, home, process.env),
+    }),
+    RUNNING,
+  );
+  await mkdir(runningDir, { recursive: true });
+  const corruptRecordPath = join(runningDir, "999999.json");
+  await writeFile(corruptRecordPath, "");
+
+  // Relaunch after hard exit + cut-short record: zero stuck turns, corrupt record cleaned, zero leak
+  {
+    const { app, window } = await launchStress(claude);
+    await acceptPlainTextKeys(window);
+    try {
+      await dismissChatSetup(window);
+      await setWindowSize(app, window, 1600, 950);
+      await openNote(window, mindId);
+
+      await expect.poll(() => existsSync(corruptRecordPath), { timeout: 15_000 }).toBe(false);
+
+      const turnsAfterHardQuit = await turnsOf(window, mindId);
+      const stuckAfterHard = turnsAfterHardQuit.filter((t) => t.outcome === "working");
+      expect(stuckAfterHard.length, "Turn must not remain stuck in 'working' after hard exit").toBe(
+        0,
+      );
+
+      const fpAfterHardQuit = await readSavedNoteFingerprint(window, mindId);
+      assertNoteIntegrity(fpAfterHardQuit, {
+        exactFragments: [baseText],
+        forbiddenFragments: [leakedToken, "LEAKED-HARD-KILL-N13"],
+      });
+
       // N14: Start a new turn and SIGKILL the AI child process mid-run!
       await setGate("n14-kill", 0);
       await setScenario({ key: "n14-kill", mode: "gate-before-first-word", lang: "en" });
@@ -1562,14 +1703,13 @@ test("N13 & N14: Quit & restart mid-run (graceful + hard exit) and SIGKILL on AI
       const fpRecovered = await readSavedNoteFingerprint(window, mindId);
       assertNoteIntegrity(fpRecovered, {
         exactFragments: [baseText, "Three-Point Operations Summary"],
-        forbiddenFragments: [leakedToken],
+        forbiddenFragments: [leakedToken, "LEAKED-HARD-KILL-N13"],
         minCitations: 1,
       });
 
       recordMetric("N13_N14", {
-        stuckAfterQuit: stuckWorking.length,
+        stuckAfterHardQuit: stuckAfterHard.length,
         sigkillRecovered: true,
-        pass: true,
       });
     } finally {
       await app.close();
@@ -1753,7 +1893,6 @@ test("N15 & N16: AI missing, signed out, service error, network drop, and asking
         serviceErrorHandled: true,
         networkDropHandled: true,
         recovered: true,
-        pass: true,
       });
     } finally {
       await app.close();
@@ -1972,12 +2111,12 @@ test("M1: Motion audit across Note moments (small & stress content, layout-prop 
       sidebarStressLayoutProps: sidebarStress.layoutPropsAnimated,
       sidebarStressDropped: sidebarStress.frames.droppedOver32ms,
       sidebarReducedAnimations: sidebarReduced.animations,
+      sidebarReducedDropped: sidebarReduced.frames.droppedOver32ms,
       tabDragLayoutProps: tabDrag.layoutPropsAnimated,
       tabDragDropped: tabDrag.frames.droppedOver32ms,
       tabDragMaxMs: tabDrag.frames.maxMs,
       tabDragP95Ms: tabDrag.frames.p95Ms,
       idle,
-      pass: true,
     });
 
     expect(upwardSmall.layoutPropsAnimated).toEqual([]);
@@ -1986,6 +2125,17 @@ test("M1: Motion audit across Note moments (small & stress content, layout-prop 
     expect(acceptSmall.layoutPropsAnimated).toEqual([]);
     expect(sidebarStress.layoutPropsAnimated).toEqual([]);
     expect(tabDrag.layoutPropsAnimated).toEqual([]);
+    expect(upwardSmall.frames.p95Ms).toBeLessThan(32);
+    expect(upwardSmall.frames.droppedOver32ms).toBeLessThanOrEqual(1);
+    expect(toColumnSmall.frames.p95Ms).toBeLessThan(32);
+    expect(sidebarSmall.frames.droppedOver32ms).toBe(0);
+    expect(acceptSmall.frames.droppedOver32ms).toBe(0);
+    expect(sidebarStress.frames.droppedOver32ms).toBe(0);
+    expect(sidebarReduced.animations).toEqual([]);
+    expect(sidebarReduced.frames.droppedOver32ms).toBe(0);
+    expect(tabDrag.frames.p95Ms).toBeLessThan(32);
+    expect(idle.activeAnimations).toBe(0);
+    expect(idle.totalCpuPercent).toBeLessThan(2);
   } finally {
     await app.close();
   }

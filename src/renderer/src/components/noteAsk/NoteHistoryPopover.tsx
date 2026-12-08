@@ -132,7 +132,6 @@ export function NoteHistoryPopover({
                       key={conversation.id}
                       conversation={conversation}
                       active={conversation.id === activeId}
-                      disabled={false}
                       renaming={renamingId === conversation.id}
                       omitMindId={mindId}
                       onPick={() => pick(conversation)}
@@ -160,7 +159,6 @@ export function NoteHistoryPopover({
                       key={conversation.id}
                       conversation={conversation}
                       active={conversation.id === activeId}
-                      disabled={false}
                       renaming={renamingId === conversation.id}
                       onPick={() => pick(conversation)}
                       onStartRename={() => setRenamingId(conversation.id)}
@@ -181,7 +179,6 @@ export function NoteHistoryPopover({
 function HistoryRow({
   conversation,
   active,
-  disabled,
   renaming,
   omitMindId,
   onPick,
@@ -191,7 +188,6 @@ function HistoryRow({
 }: {
   conversation: NoteConversationSummary;
   active: boolean;
-  disabled: boolean;
   renaming: boolean;
   /** In the open Note's group, omit the open Note's own name so only other touched Notes show. */
   omitMindId?: string;
@@ -277,7 +273,6 @@ function HistoryRow({
         <button
           type="button"
           data-testid="note-history-row-pick"
-          disabled={disabled}
           onClick={onPick}
           onDoubleClick={(event) => {
             event.preventDefault();

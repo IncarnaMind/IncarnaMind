@@ -125,6 +125,96 @@ export async function readSavedNoteFingerprint(
   }
 }
 
+export interface ExpectedCitationEntry {
+  handle: string;
+  documentId: string;
+  quote: string;
+}
+
+export interface ExpectedNoteBlock {
+  text: string;
+  citations: ExpectedCitationEntry[];
+}
+
+export interface ExpectedNoteManifest {
+  blocks: ExpectedNoteBlock[];
+  tableCells: string[];
+}
+
+export interface ExpectedChangesManifest {
+  changes: {
+    paragraph: string;
+    blocks: ExpectedNoteBlock[];
+    tableCells: string[];
+  }[];
+}
+
+const normalizeSentText = (raw: string): string =>
+  raw
+    .replace(/\s+([.,;!?。！？，；])/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+
+export function readExpectedManifest<T>(scenarioDir: string, key: string): T {
+  return JSON.parse(readFileSync(join(scenarioDir, `expected.${key}.json`), "utf8")) as T;
+}
+
+/**
+ * Compares the saved Note block-by-block, table-cell-by-table-cell, and Citation-by-Citation
+ * (block index, Document id, and exact quote) against what the stand-in AI sent.
+ */
+export function assertNoteMatchesExpected(
+  fp: SavedNoteFingerprint,
+  expectedBlocks: readonly ExpectedNoteBlock[],
+  expectedTableCells?: readonly string[],
+): void {
+  expect(
+    fp.blocks.length,
+    `Saved Note block count (${fp.blocks.length}) must equal sent count (${expectedBlocks.length})`,
+  ).toBe(expectedBlocks.length);
+
+  for (let i = 0; i < expectedBlocks.length; i += 1) {
+    const actual = normalizeSentText(fp.blocks[i] ?? "");
+    const want = normalizeSentText(expectedBlocks[i]?.text ?? "");
+    expect(actual, `Block ${i} text mismatch`).toBe(want);
+  }
+
+  if (expectedTableCells !== undefined) {
+    expect(
+      fp.tableCells.length,
+      `Saved table cell count (${fp.tableCells.length}) must equal sent count (${expectedTableCells.length})`,
+    ).toBe(expectedTableCells.length);
+    for (let i = 0; i < expectedTableCells.length; i += 1) {
+      expect(normalizeSentText(fp.tableCells[i] ?? ""), `Table cell ${i} mismatch`).toBe(
+        normalizeSentText(expectedTableCells[i] ?? ""),
+      );
+    }
+  }
+
+  const expectedCitations: { blockIndex: number; documentId: string; quote: string }[] = [];
+  for (let i = 0; i < expectedBlocks.length; i += 1) {
+    for (const c of expectedBlocks[i]?.citations ?? []) {
+      expectedCitations.push({ blockIndex: i, documentId: c.documentId, quote: c.quote });
+    }
+  }
+
+  expect(
+    fp.citations.length,
+    `Saved Citation count (${fp.citations.length}) must equal sent count (${expectedCitations.length})`,
+  ).toBe(expectedCitations.length);
+
+  for (let k = 0; k < expectedCitations.length; k += 1) {
+    const actual = fp.citations[k];
+    const want = expectedCitations[k];
+    expect(actual?.blockIndex, `Citation ${k} attached to wrong block`).toBe(want?.blockIndex);
+    expect(actual?.documentId, `Citation ${k} points to wrong Document`).toBe(want?.documentId);
+    expect(
+      normalizeSentText(actual?.quote ?? ""),
+      `Citation ${k} at block ${want?.blockIndex} quote mismatch`,
+    ).toBe(normalizeSentText(want?.quote ?? ""));
+  }
+}
+
 /**
  * Verifies every expected text fragment appears exactly once (nothing lost, nothing doubled)
  * and every expected Citation is attached to a sentence containing its anchor snippet.

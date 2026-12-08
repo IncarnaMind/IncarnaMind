@@ -8479,7 +8479,8 @@
       animation: none;
     }
   }
-  :root:not([data-motion="on"]) .conversation-live-dot {
+  :root:not([data-motion="on"]) .conversation-live-dot,
+  .sidebar-panel[data-hidden]:not([data-open]) .conversation-live-dot {
     animation: none;
   }
   .changes-foot-nav {

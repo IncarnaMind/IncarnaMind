@@ -1339,7 +1339,7 @@ test("New conversation, from the conversation's name: clears to a fresh blank co
     await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
     await expect(panel).toBeVisible();
 
-    // Starting a new conversation remains enabled while a request runs (#4226).
+    // Greyed while a request runs, as Send again is.
     await stepTo(0);
     await nextRun("long");
     const before = (await outcomesOf(window, mindId)).length;
@@ -1349,7 +1349,7 @@ test("New conversation, from the conversation's name: clears to a fresh blank co
     await stepTo(3);
     await expect(panel.getByTestId("note-column-live")).toBeVisible({ timeout: 20_000 });
     await openConversationMenu(window, panel);
-    await expect(panel.getByTestId("conversation-new")).toBeEnabled();
+    await expect(panel.getByTestId("conversation-new")).toBeDisabled();
     await window.keyboard.press("Escape");
     await stepTo(99);
     await ended(window, mindId, before);

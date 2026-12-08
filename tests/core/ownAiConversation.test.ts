@@ -2066,7 +2066,30 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
 
     const away = await written({ ...run.adapter, installed: async () => false });
     expect(await away.core.ownAiRunsHere()).toEqual([]);
-    expect(await away.core.askInNote({ mindId: away.mindId, words: "shorter" })).toMatchObject({
+    expect(await away.core.askInNote({ mindId: away.mindId, words: "shorter" })).toEqual({
+      kind: "link",
+    });
+
+    // When an app-only AI is also connected and no pairing is passed (as Write notes does), an
+    // uninstalled command-line AI still falls back to the link so the app-only AI can be reached.
+    await away.core.connectAgent({
+      name: "Cursor",
+      client: "cursor",
+      folderIds: [away.harbourId],
+    });
+    expect(await away.core.askInNote({ mindId: away.mindId, words: "shorter" })).toEqual({
+      kind: "link",
+    });
+  });
+
+  // protects=a command-line AI that was installed when the Note opened and disappears before its first request reports missing instead of silently falling back to a link; fails_when=a cold missing binary drops to link fallback
+  it("reports missing when a previously installed program disappears before the first turn", async () => {
+    let installed = true;
+    const run = runner(async () => ({ kind: "finished", reply: "" }));
+    const env = await written({ ...run.adapter, installed: async () => installed });
+    expect((await env.core.listNoteAgents(env.mindId)).length).toBe(1);
+    installed = false;
+    expect(await env.core.askInNote({ mindId: env.mindId, words: "shorter" })).toMatchObject({
       kind: "problem",
       problem: "missing",
     });

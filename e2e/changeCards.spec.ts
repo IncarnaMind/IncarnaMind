@@ -563,3 +563,127 @@ test("Change Cards coexist with Check marks and result card in one margin (no ov
     await app.close();
   }
 });
+
+test("narrow review bar stepper owns Accept/Reject after typing & hover, restores undone change, works by keyboard, and stays put when refused (#4226)", async () => {
+  test.setTimeout(180_000);
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  await dismissChatSetup(window);
+  await useLocalChatModel(window);
+  try {
+    // 1100px with sidebar open -> narrow mode (side cards fold into the narrow foot review bar).
+    await setWindowSize(app, window, 1100, 860);
+    const sentences = [
+      "Spring tides reach their peak at full moon and new moon.",
+      "Neap tides arrive seven days later at first and third quarter.",
+      "The estuary narrows past the outer breakwater and amplifies the swell.",
+      "At low water the inner channel drops below three metres.",
+      "Harbour staff inspect the north quay wall after every storm surge.",
+      "Unchanged trailing note for moving the caret outside waiting changes.",
+    ];
+    const mindId = await writeNote(
+      window,
+      "Narrow review bar stepper test",
+      sentences.map((text) => ({ text })),
+    );
+    await openFromAllByKey(window, `mind:${mindId}`);
+    const editor = window.getByTestId("mind-editor");
+    const paragraphs = editor.locator(":scope > p");
+    await expect(paragraphs).toHaveCount(6);
+
+    await slideSelect(window, paragraphs.nth(0), "Spring tides", {
+      line: paragraphs.nth(4),
+      words: "storm surge.",
+    });
+    await askToChange(window, "rewrite it to be clearer");
+
+    const footBar = window.getByTestId("changes-foot-bar");
+    await expect(footBar).toBeVisible({ timeout: 60_000 });
+    await expect(window.getByTestId("change-cards-layer")).toHaveCount(0);
+    const position = footBar.getByTestId("changes-foot-position");
+    await expect(position).toHaveText("1/5");
+
+    // Step to 2/5, type in paragraph 2 (moving caret outside marks), cross paragraphs 3-5 with the
+    // pointer to press Accept: paragraph 2 must be accepted with typed text kept, paragraph 5 still waits.
+    await pointAndClick(window, footBar.getByTestId("changes-foot-next"));
+    await expect(position).toHaveText("2/5");
+    await expect(paragraphs.nth(1).locator(".proposal-current")).not.toHaveCount(0);
+
+    await pointAndClick(window, paragraphs.nth(1));
+    await window.keyboard.press("End");
+    await window.keyboard.type(" TYPED");
+    await expect(position).toHaveText("2/5");
+    await expect(paragraphs.nth(1).locator(".proposal-current")).not.toHaveCount(0);
+
+    await paragraphs.nth(2).hover();
+    await paragraphs.nth(3).hover();
+    await paragraphs.nth(4).hover();
+    await expect(position).toHaveText("2/5");
+    await pointAndClick(window, footBar.getByTestId("changes-foot-accept"));
+
+    await expect(paragraphs.nth(1).locator("ins.proposal-insert")).toHaveCount(0);
+    await expect(paragraphs.nth(1)).toContainText("TYPED");
+    await expect(paragraphs.nth(4).locator("ins.proposal-insert")).not.toHaveCount(0);
+    await expect(position).toHaveText("2/4");
+
+    // Undo with caret elsewhere (after moving to paragraph 5 and then an ordinary paragraph):
+    // stepper must return to the undone change (2/5), not stay on or jump to the last change.
+    await pointAndClick(window, paragraphs.nth(4).locator("ins.proposal-insert").first());
+    await expect(position).toHaveText("4/4");
+    await pointAndClick(window, paragraphs.nth(5));
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect(paragraphs.nth(1).locator("ins.proposal-insert")).not.toHaveCount(0);
+    await expect(position).toHaveText("2/5");
+    await expect(paragraphs.nth(1).locator(".proposal-current")).not.toHaveCount(0);
+
+    // Same proof for Reject: type in paragraph 2, cross paragraphs 3-5 with pointer, press Reject,
+    // verify paragraph 2 is rejected and paragraph 5 still waits, then Undo returns stepper to 2/5.
+    await pointAndClick(window, paragraphs.nth(1));
+    await window.keyboard.press("End");
+    await window.keyboard.type(" KEPT");
+    await paragraphs.nth(2).hover();
+    await paragraphs.nth(3).hover();
+    await paragraphs.nth(4).hover();
+    await expect(position).toHaveText("2/5");
+    await pointAndClick(window, footBar.getByTestId("changes-foot-reject"));
+
+    await expect(paragraphs.nth(1).locator("ins.proposal-insert")).toHaveCount(0);
+    await expect(paragraphs.nth(1)).toContainText("Neap tides");
+    await expect(paragraphs.nth(1)).toContainText("KEPT");
+    await expect(paragraphs.nth(4).locator("ins.proposal-insert")).not.toHaveCount(0);
+    await expect(position).toHaveText("2/4");
+
+    await pointAndClick(window, paragraphs.nth(5));
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect(paragraphs.nth(1).locator("ins.proposal-insert")).not.toHaveCount(0);
+    await expect(position).toHaveText("2/5");
+
+    // Keyboard stepping, Accept, and Reject on the narrow bar.
+    await footBar.getByTestId("changes-foot-next").focus();
+    await window.keyboard.press("Enter");
+    await expect(position).toHaveText("3/5");
+    await footBar.getByTestId("changes-foot-accept").focus();
+    await window.keyboard.press("Enter");
+    await expect(paragraphs.nth(2).locator("ins.proposal-insert")).toHaveCount(0);
+    await expect(position).toHaveText("3/4");
+    await footBar.getByTestId("changes-foot-reject").focus();
+    await window.keyboard.press("Space");
+    await expect(paragraphs.nth(3).locator("ins.proposal-insert")).toHaveCount(0);
+    await expect(position).toHaveText("3/3");
+
+    // Refused accept (out-of-date change): editing inside the deleted original text makes change 1
+    // out of date; pressing Accept must leave the stepper on 1/3 instead of advancing.
+    await pointAndClick(window, footBar.getByTestId("changes-foot-next"));
+    await expect(position).toHaveText("1/3");
+    await pointAndClick(window, editor.getByTestId("change-was").first());
+    const firstDel = paragraphs.nth(0).locator("del.proposal-delete").first();
+    await expect(firstDel).toBeVisible();
+    await slideSelect(window, firstDel, "Spring");
+    await window.keyboard.type("Autumn");
+    await expect(position).toHaveText("1/3");
+    await pointAndClick(window, footBar.getByTestId("changes-foot-accept"));
+    await expect(position).toHaveText("1/3");
+    await expect(paragraphs.nth(0).locator("ins.proposal-insert")).not.toHaveCount(0);
+  } finally {
+    await app.close();
+  }
+});

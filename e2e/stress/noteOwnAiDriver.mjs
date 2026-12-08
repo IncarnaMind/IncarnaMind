@@ -448,9 +448,10 @@ async function runTurn(message) {
     return;
   }
 
-  // Helper to collect N citation handles from docs
+  // Helper to collect N citation handles from docs with exact sentence quotes
   const collectHandles = async (docIds, limit) => {
     const collected = [];
+    const handleRe = /\[:\d+\.\d+[a-z]{2}\]/g;
     for (const docId of docIds) {
       if (collected.length >= limit) break;
       const read = await callTool("read_passages", { documentId: docId, cited: true });
@@ -459,21 +460,78 @@ async function runTurn(message) {
         const text = String(p.text ?? "");
         const lines = text.split("\n");
         for (const l of lines) {
-          const matches = l.match(/\[:\d+\.\d+[a-z]{2}\]/g) ?? [];
-          for (const handle of matches) {
-            if (collected.length < limit) {
-              collected.push({
-                handle,
-                docId,
-                snippet: l.replace(/\[:\d+\.\d+[a-z]{2}\]/g, "").trim(),
-              });
-            }
+          const matches = [...l.matchAll(handleRe)];
+          for (let i = 0; i < matches.length; i += 1) {
+            if (collected.length >= limit) break;
+            const m = matches[i];
+            const handle = m[0];
+            const start = (m.index ?? 0) + handle.length;
+            const end = i + 1 < matches.length ? (matches[i + 1].index ?? l.length) : l.length;
+            const quote = l.slice(start, end).replace(/\s+/g, " ").trim();
+            collected.push({ handle, docId, quote });
           }
+          if (collected.length >= limit) break;
         }
         if (collected.length >= limit) break;
       }
     }
     return collected;
+  };
+
+  const cleanText = (raw) =>
+    raw
+      .replace(/\[:\d+\.\d+[a-z]{2}\]/g, "")
+      .replace(/\s+([.,;!?。！？，；])/g, "$1")
+      .replace(/\s+/g, " ")
+      .trim();
+
+  const extractExpectedBlocks = (markdown, handleMap) => {
+    const blocks = [];
+    const tableCells = [];
+    const handleRe = /\[:\d+\.\d+[a-z]{2}\]/g;
+    const citationsIn = (raw) =>
+      [...raw.matchAll(handleRe)].map((m) => {
+        const info = handleMap.get(m[0]);
+        return {
+          handle: m[0],
+          documentId: info?.docId ?? "",
+          quote: info?.quote ?? "",
+        };
+      });
+
+    for (const rawLine of String(markdown ?? "").split("\n")) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      if (/^\|(?:\s*:?-+:?\s*\|)+\s*$/.test(line)) continue;
+      if (line.startsWith("|") && line.endsWith("|")) {
+        const cells = line
+          .slice(1, -1)
+          .split("|")
+          .map((c) => c.trim());
+        for (const cell of cells) {
+          const text = cleanText(cell);
+          tableCells.push(text);
+          if (text.length > 0) {
+            blocks.push({ text, citations: citationsIn(cell) });
+          }
+        }
+        continue;
+      }
+      const stripped = line.replace(/^#{1,6}\s+/, "").replace(/^-\s+/, "");
+      const text = cleanText(stripped);
+      if (text.length > 0) {
+        blocks.push({ text, citations: citationsIn(stripped) });
+      }
+    }
+    return { blocks, tableCells };
+  };
+
+  const writeExpectedManifest = (manifest) => {
+    if (!scenarioDir) return;
+    writeFileSync(
+      join(scenarioDir, `expected.${key}.json`),
+      `${JSON.stringify(manifest, null, 2)}\n`,
+    );
   };
 
   // Helper to stream propose_changes input_json_delta and optionally gate before landing
@@ -561,6 +619,8 @@ async function runTurn(message) {
       version = read?.version;
       paragraph = "¶end+";
     }
+    const handleMap = new Map(handles.map((h) => [h.handle, h]));
+    writeExpectedManifest(extractExpectedBlocks(body, handleMap));
     await streamAndPropose({
       mindId: targetMindId,
       ...(version ? { version } : {}),
@@ -631,6 +691,8 @@ async function runTurn(message) {
     }
 
     const reportText = sections.join("\n");
+    const handleMap = new Map(handles.map((h) => [h.handle, h]));
+    writeExpectedManifest(extractExpectedBlocks(reportText, handleMap));
     await streamAndPropose({
       mindId: targetMindId,
       changes: [{ paragraph: "¶0+", text: reportText }],
@@ -683,6 +745,13 @@ async function runTurn(message) {
           }
         : {}),
     }));
+    const handleMap = new Map(handles.map((h) => [h.handle, h]));
+    writeExpectedManifest({
+      changes: changes.map((c) => ({
+        paragraph: c.paragraph,
+        ...extractExpectedBlocks(c.text ?? "", handleMap),
+      })),
+    });
     let res;
     if (scenario.separateCalls) {
       for (const each of changes) {
@@ -818,16 +887,26 @@ async function runTurn(message) {
         : "## Summary Across Ten Interview Transcripts",
       "",
     ];
+    const handleMap = new Map();
+    const handleRe = /\[:\d+\.\d+[a-z]{2}\]/g;
     for (let i = 0; i < docIds.length; i += 1) {
       const read = await callTool("read_passages", { documentId: docIds[i], cited: true });
       const passages = Array.isArray(read?.passages) ? read.passages : [];
       let handle = "";
       for (const p of passages) {
-        const hit = String(p.text ?? "").match(/\[:\d+\.\d+[a-z]{2}\]/);
-        if (hit) {
-          handle = hit[0];
-          break;
+        for (const l of String(p.text ?? "").split("\n")) {
+          const matches = [...l.matchAll(handleRe)];
+          if (matches.length > 0) {
+            const m = matches[0];
+            handle = m[0];
+            const start = (m.index ?? 0) + handle.length;
+            const end = matches.length > 1 ? (matches[1].index ?? l.length) : l.length;
+            const quote = l.slice(start, end).replace(/\s+/g, " ").trim();
+            handleMap.set(handle, { handle, docId: docIds[i], quote });
+            break;
+          }
         }
+        if (handle) break;
       }
       lines.push(
         scenario.lang === "zh"
@@ -836,10 +915,12 @@ async function runTurn(message) {
       );
     }
     const read = await callTool("read_mind", { mindId: targetMindId, named: true });
+    const summaryText = lines.join("\n");
+    writeExpectedManifest(extractExpectedBlocks(summaryText, handleMap));
     await streamAndPropose({
       mindId: targetMindId,
       version: read.version,
-      changes: [{ paragraph: "¶0+", text: lines.join("\n") }],
+      changes: [{ paragraph: "¶0+", text: summaryText }],
       chunkSize: 160,
       sleepMs: 4,
     });
