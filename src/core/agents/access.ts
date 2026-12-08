@@ -14376,19 +14376,16 @@ export function createAgentAccess(
     async preloadCheckTask(mindId) {
       const preload = grant?.kind === "conversation" ? grant.preloadChecks?.() : undefined;
       if (preload?.peekShare?.(mindId)) return null;
-      let acceptedOffer: PendingPreloadOffer<JudgingRules> | null = null;
-      nextSilentPreload = buildOfferPreloadState<JudgingRules>(
+      const state = buildOfferPreloadState<JudgingRules>(
         mindId,
         `o${++preloadOfferSeq}`,
         preload?.checkNumbering?.(mindId),
-        (offer) => {
-          acceptedOffer = offer;
-        },
       );
+      nextSilentPreload = state;
       try {
         const task = await this.checkMindYourself({ mindId });
-        if (!acceptedOffer) return null;
-        pendingPreloadOffer = acceptedOffer;
+        if (!state.accepted) return null;
+        pendingPreloadOffer = state.accepted;
         return JSON.stringify(task);
       } finally {
         nextSilentPreload = undefined;
@@ -14883,14 +14880,15 @@ export function createAgentAccess(
           ) {
             const offer = pendingPreloadOffer;
             pendingPreloadOffer = null;
-            const openNow = sentencesNow(pairing, mind.id, false, scopeMindId, reportRunKey);
+            const load = (all: boolean) =>
+              sentencesNow(pairing, mind.id, all, scopeMindId, reportRunKey);
             share = activatePreloadOffer({
               offer,
-              openIds: new Set((openNow?.sentences ?? []).map(sentenceIdOf)),
+              idsNow: (all) => new Set((load(all)?.sentences ?? []).map(sentenceIdOf)),
               existingShare: share ?? hears?.peekShare?.(mind.id),
               acquireShare: () => shareOf(hears, mind.id, true),
               numbering: hears?.checkNumbering?.(mind.id),
-              changedMessage: t("agents.check.taskChanged"),
+              refusal: (taken) => t(taken ? "agents.check.offerTaken" : "agents.check.taskChanged"),
               onClaimed: () => {
                 if (offer.nonWorkbook) fallbackNonWorkbookTasks.add(offer.task);
                 heldTasks.set(mind.id, offer.task);

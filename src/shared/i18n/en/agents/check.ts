@@ -138,6 +138,8 @@ export const messages = {
     "Sentences {sentences} are no longer on this task’s latest page, so their results weren’t kept: report them when a page gives them again.",
   "agents.check.offLatestPage.one":
     "Sentence {sentences} is no longer on this task’s latest page, so its result wasn’t kept: report it when a page gives it again.",
+  "agents.check.offerTaken":
+    "These sentences are being checked or have already been checked by another run: nothing needs reporting.",
   "agents.check.readSheetPartsFirst":
     "Read the remaining workbook sheet parts before reporting verdicts: call check_mind_yourself with mindId and sheetsFrom: {from} (and follow each sheetsNext), then call report_check again.",
   "agents.check.reading":

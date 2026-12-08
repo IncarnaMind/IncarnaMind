@@ -915,8 +915,107 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
       buttonDone.open();
       await waitDone(1);
 
-      expect(offerRefusalText).toContain("check_mind_yourself");
+      expect(offerRefusalText).toContain("another run");
+      expect(offerRefusalText).toContain("nothing needs reporting");
+      expect(offerRefusalText).not.toContain("note changed");
       expect(followupSentences).toBe(0);
+      await mindClient.settled();
+      const view = await noteCheckView(core, mindId);
+      view.client.doc.destroy();
+      expect(view.health.supported).toBe(3);
+      expect(view.health.unexamined.length + view.health.unchecked.length).toBe(0);
+    }
+
+    // Part A2: 3-sentence Note — button holds all 3 sentences in flight while AI reports its offer; refused as taken by another run
+    {
+      const paragraphs = [
+        "Northwind Logistics Q3 revenue reached $48.2 million.",
+        "Operating expenses rose 4.1% to $31.6 million.",
+        "Net margin was 18.4% in the third quarter.",
+      ];
+      const offerArrived = gate();
+      const buttonHeld = gate();
+      const convRefused = gate();
+      let offerRefusalText = "";
+
+      const { core, mindId, folderId, pairingId, mindClient, waitDone } = await setupNote(
+        async (agent, request) => {
+          const readRes = await agent.callTool({
+            name: "read_passages",
+            arguments: { folderId, part: 1, cited: true },
+          });
+          const handle = JSON.stringify(readRes).match(/\[:[A-Za-z0-9_.:-]+\]/)?.[0];
+          if (request.prompt.includes("The User pressed Check")) {
+            const drawn = structured<{ task: string; sentences: { n: number }[] }>(
+              await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+            );
+            buttonHeld.reached();
+            await convRefused.shut;
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId,
+                task: drawn.task,
+                results: drawn.sentences.map((s) => ({
+                  n: s.n,
+                  verdict: "supported",
+                  cites: [handle],
+                })),
+              },
+            });
+            return { kind: "finished", reply: "Button done." };
+          }
+          const match = request.prompt.match(
+            /<preloaded-check-data>\n([\s\S]*?)\n<\/preloaded-check-data>/,
+          );
+          const preloaded = JSON.parse(match?.[1] ?? "{}") as {
+            task: string;
+            sentences: { n: number }[];
+          };
+          offerArrived.reached();
+          await buttonHeld.at;
+          const reportRes = await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId,
+              task: preloaded.task,
+              results: preloaded.sentences.map((s) => ({
+                n: s.n,
+                verdict: "supported",
+                cites: [handle],
+              })),
+            },
+          });
+          expect(reportRes.isError).toBe(true);
+          offerRefusalText = JSON.stringify(reportRes.content);
+          convRefused.open();
+          return { kind: "finished", reply: "Another run has these." };
+        },
+        "antigravity",
+        paragraphs,
+      );
+
+      await core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [folderId],
+        propose: true,
+      });
+      const checkEnds: { outcome: string }[] = [];
+      const offEnd = core.on("agents.ownCheck", (end) => checkEnds.push(end));
+      onTestFinished(() => offEnd());
+
+      await core.askInNote({ mindId, pairingId, words: "Check this note against the documents." });
+      await offerArrived.at;
+      const started = await core.checkWithOwnAi(mindId);
+      expect(started.kind).toBe("started");
+      await waitDone(1);
+      await expect.poll(() => checkEnds.length, { timeout: 15_000 }).toBe(1);
+      expect(checkEnds[0]?.outcome).toBe("landed");
+
+      expect(offerRefusalText).toContain("another run");
+      expect(offerRefusalText).toContain("nothing needs reporting");
+      expect(offerRefusalText).not.toContain("note changed");
       await mindClient.settled();
       const view = await noteCheckView(core, mindId);
       view.client.doc.destroy();

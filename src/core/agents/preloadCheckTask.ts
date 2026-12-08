@@ -48,11 +48,14 @@ const isOfferLineFree = (
   !share?.landed.has(line) &&
   !share?.refused.has(line);
 
-export const countClaimableOfferLines = <R>(
-  offer: PendingPreloadOffer<R>,
+const isOfferTaken = (
+  lines: readonly string[],
   openIds: ReadonlySet<string>,
-  activeShare: CheckShare | undefined,
-): number => offer.lines.filter((line) => isOfferLineFree(line, openIds, activeShare)).length;
+  idsNow: (all: boolean) => ReadonlySet<string>,
+): boolean =>
+  lines.length > 0 &&
+  (lines.every((l) => openIds.has(l)) ||
+    ((all) => lines.every((l) => openIds.has(l) || all.has(l)))(idsNow(true)));
 
 export function claimPreloadOfferOnShare<R>(
   offer: PendingPreloadOffer<R>,
@@ -115,19 +118,19 @@ export function buildOfferPreloadState<R>(
   mindId: string,
   taskSuffix: string,
   numbering: CheckNumbering | undefined,
-  onOffer: (offer: PendingPreloadOffer<R>) => void,
-): SilentPreloadState<AgentCheckTask> {
+): SilentPreloadState<AgentCheckTask> & { accepted: PendingPreloadOffer<R> | null } {
   const offerShare = newCheckShare();
-  return {
+  const state: SilentPreloadState<AgentCheckTask> & { accepted: PendingPreloadOffer<R> | null } = {
     mindId,
     offerShare,
     numbering: cloneCheckNumbering(numbering),
     taskSuffix,
+    accepted: null,
     accept: isUsablePreloadTask,
     onAccepted: (bounded, meta) => {
       const entry = offerShare.tasks.get(bounded.task);
       if (!entry) return;
-      onOffer({
+      state.accepted = {
         mindId,
         task: bounded.task,
         numbers: [...entry.numbers],
@@ -136,30 +139,30 @@ export function buildOfferPreloadState<R>(
         sent: meta.rules as R | undefined,
         disclosedDocumentIds: meta.disclosedDocumentIds ?? [],
         nonWorkbook: !(bounded.sheets && bounded.sheets.length > 0),
-      });
+      };
     },
   };
+  return state;
 }
 
 export function activatePreloadOffer<R>(params: {
   offer: PendingPreloadOffer<R>;
-  openIds: ReadonlySet<string>;
+  idsNow: (all: boolean) => ReadonlySet<string>;
   existingShare: CheckShare | undefined;
   acquireShare: () => CheckShare | undefined;
   numbering: CheckNumbering | undefined;
-  changedMessage: string;
+  refusal: (taken: boolean) => string;
   onClaimed: (liveShare: CheckShare) => void;
 }): CheckShare {
-  if (countClaimableOfferLines(params.offer, params.openIds, params.existingShare) === 0) {
-    throw new AgentRefusedError("changed", params.changedMessage);
-  }
+  const openIds = params.idsNow(false);
+  const refuse = (): never => {
+    const taken = isOfferTaken(params.offer.lines, openIds, params.idsNow);
+    throw new AgentRefusedError("changed", params.refusal(taken));
+  };
+  if (!params.offer.lines.some((l) => isOfferLineFree(l, openIds, params.existingShare))) refuse();
   const liveShare = params.acquireShare();
-  if (
-    !liveShare ||
-    claimPreloadOfferOnShare(params.offer, liveShare, params.openIds, params.numbering) === 0
-  ) {
-    throw new AgentRefusedError("changed", params.changedMessage);
-  }
+  if (!liveShare) throw new AgentRefusedError("changed", params.refusal(false));
+  if (claimPreloadOfferOnShare(params.offer, liveShare, openIds, params.numbering) === 0) refuse();
   params.onClaimed(liveShare);
   return liveShare;
 }
