@@ -1077,7 +1077,7 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
       "Claude Code 尚未在这台电脑上登录。",
       "Claude Code 已停止：你的 Claude 订阅或 API 密钥已达用量上限。稍后再试。",
       "登录",
-      "再次核对",
+      "重新核对",
     ],
   ] as const)(
     "a run that can't start or fails says why, with Sign in and Check again (%s)",
@@ -1127,7 +1127,7 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
     [
       "zh-CN",
       "Claude Code 写出的内容超过了 IncarnaMind 为一次核对保留的上限，核对已停止。再试一次。已核对的句子保留标记。",
-      "再次核对",
+      "重新核对",
     ],
   ] as const)(
     "a check that stopped part way says its marks stay (%s)",
@@ -1159,7 +1159,7 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
       "Codex isn’t signed in on this computer. Sign in to Codex, then Check again.",
       "Check again",
     ],
-    ["zh-CN", "Codex 尚未在这台电脑上登录。先登录 Codex，再点“再次核对”。", "再次核对"],
+    ["zh-CN", "Codex 尚未在这台电脑上登录。先登录 Codex，再点“重新核对”。", "重新核对"],
   ] as const)(
     "a signed-out Codex check gives a clear way forward without Claude Code's Sign in button (%s)",
     async (language, expectedWords, again) => {

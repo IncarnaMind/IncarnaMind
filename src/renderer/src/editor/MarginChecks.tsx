@@ -67,7 +67,6 @@ import {
   markButtonFor,
   PLAIN_MARK_WIDTH,
   placeMarginMarks,
-  revealOrder,
 } from "./marginMarks";
 import { InReplyContext } from "./mindContext";
 import { OpinionCard } from "./OpinionCard";
@@ -86,9 +85,6 @@ import { useMindFolded } from "./useMindFolded";
 /** How long a pointer rests on a mark before its card shows, and how long it may leave before it goes. */
 const SHOW_MS = 120;
 const HIDE_MS = 200;
-
-/** When an Answer finishes, its checks appear one after another, this far apart. */
-const REVEAL_STEP_MS = 40;
 
 /** A folded Mind's mark, this far after its sentence's last word or Citation marker. */
 export const INLINE_GAP = 4;
@@ -1070,11 +1066,11 @@ export function MarginChecks({
         next = placeMargins(measured, room, widths.current);
         margin.current = { marks: measured, room };
       }
-      // Only with motion on: otherwise the marks are there at once, with no cascade to end.
+      // All newly landed marks fade in together with no cascade (DESIGN.md, Motion).
       if (motionMode() === "on") {
-        revealOrder(next.filter((mark) => revealing.has(mark.key))).forEach((mark, index) => {
-          reveals.current.set(`${mark.key}:${mark.state}`, index * REVEAL_STEP_MS);
-        });
+        for (const mark of next) {
+          if (revealing.has(mark.key)) reveals.current.set(`${mark.key}:${mark.state}`, 0);
+        }
       }
       for (const mark of next)
         mark.delay = reveals.current.get(`${mark.key}:${mark.state}`) ?? null;

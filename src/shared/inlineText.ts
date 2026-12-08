@@ -79,26 +79,39 @@ export function inlineRange(
   return typeof from === "number" && typeof to === "number" ? { from, to } : null;
 }
 
-// A projection is never changed once made, so where each raw offset first is in it is worked out
-// once, and a paragraph of many sentences costs no more than its length (#2512).
-const firstPlaces = new WeakMap<
-  InlineTextProjection,
-  { starts: Map<number, number>; ends: Map<number, number> }
->();
-
-function placesOf(projection: InlineTextProjection) {
-  let places = firstPlaces.get(projection);
-  if (places) return places;
-  const firstOf = (offsets: readonly (number | null)[]) => {
-    const first = new Map<number, number>();
-    offsets.forEach((offset, index) => {
-      if (offset !== null && !first.has(offset)) first.set(offset, index);
-    });
-    return first;
-  };
-  places = { starts: firstOf(projection.rawStarts), ends: firstOf(projection.rawEnds) };
-  firstPlaces.set(projection, places);
-  return places;
+// Non-null raw offsets in a projection are strictly increasing, so looking up an offset directly
+// (with an O(1) hint for plain text) avoids allocating per-block Maps across large documents (#2512).
+function findRawOffset(offsets: readonly (number | null)[], target: number, hint: number): number {
+  if (hint >= 0 && hint < offsets.length && offsets[hint] === target) {
+    let at = hint;
+    while (at > 0 && offsets[at - 1] === target) at -= 1;
+    return at;
+  }
+  let lo = 0;
+  let hi = offsets.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    let probe = mid;
+    while (probe >= lo && offsets[probe] === null) probe -= 1;
+    if (probe < lo) {
+      probe = mid + 1;
+      while (probe <= hi && offsets[probe] === null) probe += 1;
+      if (probe > hi) return -1;
+    }
+    const value = offsets[probe];
+    if (value === null || value === undefined) return -1;
+    if (value === target) {
+      let at = probe;
+      while (at > 0 && offsets[at - 1] === target) at -= 1;
+      return at;
+    }
+    if (value < target) {
+      lo = Math.max(mid, probe) + 1;
+    } else {
+      hi = Math.min(mid, probe) - 1;
+    }
+  }
+  return -1;
 }
 
 export function inlineSpan(
@@ -108,10 +121,11 @@ export function inlineSpan(
 ): { start: number; end: number } | null {
   if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to <= from)
     return null;
-  const places = placesOf(projection);
-  const start = places.starts.get(from) ?? -1;
-  const end = (places.ends.get(to) ?? -1) + 1;
-  return start >= 0 && end > start && inlineRange(projection, start, end) ? { start, end } : null;
+  const start = findRawOffset(projection.rawStarts, from, from);
+  if (start < 0) return null;
+  const endAt = findRawOffset(projection.rawEnds, to, to - 1);
+  const end = endAt + 1;
+  return endAt >= 0 && end > start && inlineRange(projection, start, end) ? { start, end } : null;
 }
 
 /** Keeps raw coordinates relative to the original Block when selecting a sentence's checked text. */

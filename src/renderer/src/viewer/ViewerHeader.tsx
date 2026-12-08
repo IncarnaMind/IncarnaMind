@@ -221,7 +221,13 @@ function Toolbar({
     ) : null;
   }
 
-  const hasCheck = Boolean(document && checksFile(document));
+  const hasCheck = Boolean(
+    document &&
+      !viewingOldVersion &&
+      checksFile(document) &&
+      document.status !== "failed" &&
+      document.status !== "no-text",
+  );
 
   return (
     <>
@@ -325,7 +331,7 @@ ${sourceOf(document)}`
             <OpenExternallyIcon />
           </button>
         )}
-        {document && !viewingOldVersion && checksFile(document) && (
+        {document && !viewingOldVersion && (
           <FileCheckButton
             document={document}
             contentHash={showingCited ? (cited?.contentHash ?? null) : null}

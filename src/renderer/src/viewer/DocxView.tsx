@@ -210,7 +210,8 @@ function DocxPages({
       },
       (error: unknown) => {
         if (cancelled) return;
-        setFailure(error instanceof Error ? error.message : String(error));
+        console.error("viewer.docx.render", error);
+        setFailure(t("viewer.docx.renderFailed"));
         setRendered("failed");
       },
     );

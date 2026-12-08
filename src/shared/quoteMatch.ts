@@ -228,7 +228,7 @@ function withoutLigatures(needle: string): string {
 }
 
 /** A text's units as they are read: some are kept and shared, so nothing writes to them. */
-type Units = readonly Readonly<NormalisedUnit>[];
+export type Units = readonly Readonly<NormalisedUnit>[];
 
 /**
  * A text's units read as `withoutLigatures` reads a needle: a copy with the
@@ -323,7 +323,7 @@ let keptUnits = 0;
  * check looks for every sentence's quotes in the same few pages, report after report (#3948).
  * Shared, so never changed: a reading that marks more units marks a copy.
  */
-function textUnits(text: string, numbers?: "text"): Units {
+export function textUnits(text: string, numbers?: "text"): Units {
   const kept = keptTexts.get(text);
   const known = kept?.readings.get(numbers);
   if (kept) {
@@ -349,7 +349,7 @@ function textUnits(text: string, numbers?: "text"): Units {
 }
 
 /** The quote normalised for matching, as a string: what is looked for in the text's units. */
-const needleOf = (quote: string, numbers?: GroupSpaces) =>
+export const needleOf = (quote: string, numbers?: GroupSpaces) =>
   matchUnits(quote, numbers)
     .filter((unit) => !unit.removed)
     .map((unit) => unit.char)
@@ -456,7 +456,7 @@ function longEnough(part: string): boolean {
 }
 
 /** Where `needle` is in `units`, whole or part by part (see `findQuote`), as ranges of the text. */
-function findNeedle(
+export function findNeedle(
   units: Units,
   needle: string,
   accept?: Accept,

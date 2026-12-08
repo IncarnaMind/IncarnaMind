@@ -6,6 +6,7 @@
  * nodes, a line break between blocks, so the badge and the highlight agree.
  */
 import { findQuoteInPieces, type TextPiece, type TextRange } from "../../../shared/quoteMatch";
+import { preparePieces } from "../../../shared/quotePieces";
 
 const BLOCKS = new Set([
   "P",
@@ -158,6 +159,91 @@ export function markText(
     marks.unshift(mark);
   }
   return marks;
+}
+
+/**
+ * Finds and wraps many quotes in `nodes` in one pass: prepares `piecesOf(nodes)` once so the
+ * document text is normalised once, skips parts that overlap an earlier quote's mark, and wraps
+ * the DOM in reverse offset order so earlier offsets in every text node still hold.
+ */
+export function markTexts(
+  nodes: readonly Text[],
+  items: readonly { quote: string; style: MarkStyle }[],
+): (HTMLElement[] | null)[] {
+  if (nodes.length === 0 || items.length === 0) return items.map(() => null);
+  const prepared = preparePieces(piecesOf(nodes));
+  const results: (HTMLElement[] | null)[] = items.map(() => null);
+  const takenByPiece = new Map<number, { start: number; end: number }[]>();
+  const wraps: {
+    item: number;
+    partIndex: number;
+    piece: number;
+    start: number;
+    end: number;
+    style: MarkStyle;
+  }[] = [];
+
+  const hasUnclaimed = (ranges: readonly { piece: number; start: number; end: number }[]) =>
+    ranges.some(
+      (part) =>
+        !(takenByPiece.get(part.piece) ?? []).some(
+          (span) => part.start < span.end && span.start < part.end,
+        ),
+    );
+
+  for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
+    const item = items[itemIndex];
+    if (!item) continue;
+    const found = prepared.find(item.quote, hasUnclaimed);
+    if (!found || found.length === 0) continue;
+    let added = false;
+    for (let partIndex = 0; partIndex < found.length; partIndex++) {
+      const part = found[partIndex];
+      if (!part) continue;
+      const taken = takenByPiece.get(part.piece) ?? [];
+      if (taken.some((span) => part.start < span.end && span.start < part.end)) continue;
+      taken.push({ start: part.start, end: part.end });
+      takenByPiece.set(part.piece, taken);
+      wraps.push({
+        item: itemIndex,
+        partIndex,
+        piece: part.piece,
+        start: part.start,
+        end: part.end,
+        style: item.style,
+      });
+      added = true;
+    }
+    if (added) results[itemIndex] = [];
+  }
+
+  wraps.sort((a, b) => b.piece - a.piece || b.start - a.start);
+  const orderedMarks = new Map<number, { partIndex: number; mark: HTMLElement }[]>();
+  for (const wrap of wraps) {
+    const node = nodes[wrap.piece];
+    const parent = node?.parentNode;
+    if (!node || !parent) continue;
+    const text = node.data;
+    if (wrap.start < 0 || wrap.end > text.length || wrap.start >= wrap.end) continue;
+    const mark = node.ownerDocument.createElement("mark");
+    mark.className = wrap.style.className;
+    for (const [name, value] of Object.entries(wrap.style.data)) mark.dataset[name] = value;
+    mark.textContent = text.slice(wrap.start, wrap.end);
+    const after =
+      wrap.end < text.length ? node.ownerDocument.createTextNode(text.slice(wrap.end)) : null;
+    node.data = text.slice(0, wrap.start);
+    const next = node.nextSibling;
+    parent.insertBefore(mark, next);
+    if (after) parent.insertBefore(after, next);
+    const list = orderedMarks.get(wrap.item) ?? [];
+    list.push({ partIndex: wrap.partIndex, mark });
+    orderedMarks.set(wrap.item, list);
+  }
+  for (const [itemIndex, list] of orderedMarks) {
+    list.sort((a, b) => a.partIndex - b.partIndex);
+    results[itemIndex] = list.map((entry) => entry.mark);
+  }
+  return results;
 }
 
 /**
