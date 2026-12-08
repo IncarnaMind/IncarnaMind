@@ -94,7 +94,8 @@
     }
   }
   @container viewer (width < 790px) {
-    .viewer-header--check .viewer-keep > span {
+    .viewer-header--check .viewer-keep > span,
+    .viewer-header--check-static .viewer-keep > span {
       @apply sr-only;
     }
   }
@@ -146,6 +147,11 @@
       @apply sr-only;
     }
   }
+  @container viewer (width < 625px) {
+    .viewer-header--check-static .viewer-meta {
+      @apply sr-only;
+    }
+  }
   @container viewer (width < 730px) {
     .viewer-header--check .viewer-meta {
       @apply sr-only;
@@ -186,6 +192,21 @@
       min-width: 0;
     }
   }
+  @container viewer (width < 825px) {
+    .viewer-header--check-static {
+      @apply gap-px;
+    }
+    .viewer-header--check-static .viewer-divider {
+      @apply mx-0.5;
+    }
+    .viewer-header--check-static .viewer-keep {
+      @apply mx-0.5 px-1.5;
+    }
+    .viewer-header--check-static .viewer-zoom-level {
+      @apply sr-only;
+      min-width: 0;
+    }
+  }
   @container viewer (width < 870px) {
     .viewer-header--check {
       @apply gap-px;
@@ -207,6 +228,11 @@
       @apply hidden;
     }
   }
+  @container viewer (width < 655px) {
+    .viewer-header--check-static .viewer-annotations-toggle {
+      @apply hidden;
+    }
+  }
   @container viewer (width < 680px) {
     .viewer-header--check .viewer-annotations-toggle {
       @apply hidden;
@@ -214,6 +240,11 @@
   }
   @container viewer (width < 600px) {
     .viewer-page-count {
+      @apply sr-only;
+    }
+  }
+  @container viewer (width < 665px) {
+    .viewer-header--check-static .viewer-page-count {
       @apply sr-only;
     }
   }
@@ -230,6 +261,14 @@
       @apply hidden;
     }
   }
+  @container viewer (width < 645px) {
+    .viewer-header--check-static .viewer-divider {
+      @apply hidden;
+    }
+    .viewer-header--check-static .version-chip {
+      @apply hidden;
+    }
+  }
   @container viewer (width < 750px) {
     .viewer-header--check .viewer-divider {
       @apply hidden;
@@ -240,9 +279,14 @@
       @apply hidden;
     }
   }
-  /* Once the Tags leave the bar (below 630px, or 800px with Check), the Tags slot needs no minimum width. */
+  /* Once the Tags leave the bar (below 630px, 695px with static Check, or 800px with Check), the Tags slot needs no minimum width. */
   @container viewer (width < 630px) {
     .viewer-name-area {
+      @apply min-w-0;
+    }
+  }
+  @container viewer (width < 695px) {
+    .viewer-header--check-static .viewer-name-area {
       @apply min-w-0;
     }
   }
@@ -1168,6 +1212,17 @@
       overflow: visible;
     }
     .viewer-header .viewer-tags > :not([popover]) {
+      @apply hidden;
+    }
+  }
+  @container viewer (width < 695px) {
+    .viewer-header--check-static .viewer-tags {
+      width: 0;
+      min-width: 0;
+      gap: 0;
+      overflow: visible;
+    }
+    .viewer-header--check-static .viewer-tags > :not([popover]) {
       @apply hidden;
     }
   }

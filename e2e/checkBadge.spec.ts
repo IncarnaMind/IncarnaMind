@@ -100,10 +100,10 @@ test("a Note of plain notes says its state; its card, from ⌘K, has one count p
   await expect(card).toHaveCount(0);
 
   await checkNote(window);
-  // Every claim checked and none to look at: quiet neutral Checked, its time left to the card.
+  // Every claim checked and none to look at: the green, its time left to the card (#3840).
   await expect(window.getByTestId("claim-mark")).toHaveAttribute("data-check", "supported");
   await expect(button).toHaveAttribute("data-state", "checked");
-  await expect(button).toHaveAttribute("data-tone", "neutral");
+  await expect(button).toHaveAttribute("data-tone", "success");
   await expect(button).toHaveAttribute("title", "Checked");
   await expect(card).toHaveCount(0);
   // It sits with the Note's own controls in its tab strip (#3765), never past the Mind's pane.
@@ -239,12 +239,12 @@ test("a checked Note with a sentence a check cannot settle says Checked with tha
           );
           const color = icon ? getComputedStyle(icon).color : "";
           return {
-            neutral: color === tone("--color-ink-secondary") || color === tone("--color-ink-meta"),
+            meta: color === tone("--color-ink-meta"),
             green: color === tone("--color-success"),
           };
         }),
       )
-      .toEqual({ neutral: true, green: false });
+      .toEqual({ meta: true, green: false });
   }
   await expect(button).toHaveAttribute("title", /^Checked .*1 sentence can’t be checked/);
   await splitFromPageMenu(window);

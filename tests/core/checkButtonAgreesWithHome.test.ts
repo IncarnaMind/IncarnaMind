@@ -103,7 +103,7 @@ function buttonSays(view: CheckButtonView, language: Language): Says & { words: 
   return {
     words: view.words,
     first: view.kind === "check" ? `not checked ${notChecked}` : firstIn(language, view.words),
-    tick: view.kind === "checked" && view.mark === "checked",
+    tick: view.tone === "success" && view.mark === "checked",
     notChecked,
     look: view.kind === "look" ? Number(view.short) : countIn(language, LOOK, lines),
   };

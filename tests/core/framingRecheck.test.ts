@@ -295,7 +295,7 @@ const waiting = (count: number) => ({
   mark: "check",
 });
 
-const CHECKED = { words: "Checked", title: "Checked", tone: "neutral", mark: "checked" };
+const CHECKED = { words: "Checked", title: "Checked", tone: "success", mark: "checked" };
 
 // --- The Note, as the User edits it ---------------------------------------------------------
 

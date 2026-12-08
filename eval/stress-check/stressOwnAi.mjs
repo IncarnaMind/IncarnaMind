@@ -215,6 +215,13 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     while (batch?.task && Array.isArray(batch.sentences) && batch.sentences.length > 0) {
       batchNumber += 1;
       const latestCfg = readConfig();
+      if (latestCfg.holdBeforeReport && batchNumber === 1 && latestCfg.holdFile) {
+        logEvent(cfg, { event: "holding-before-report", batchNumber });
+        while (existsSync(latestCfg.holdFile)) {
+          await sleep(100);
+        }
+        logEvent(cfg, { event: "released-before-report", batchNumber });
+      }
       if (latestCfg.batchDelayMs > 0) {
         await sleep(latestCfg.batchDelayMs);
       }
@@ -251,14 +258,15 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
           }
         }
 
+        const tag = sentence.text.trim().slice(0, 28);
         if (verdict === "supported" && cite) {
           results.push({
             n: sentence.n,
             verdict: "supported",
             cites: [cite],
             explanation: zh
-              ? "参考文档中的对应记录完整印证了本句陈述的船次与营收数字。"
-              : "The cited passage in the reference document directly confirms the figures stated in this sentence.",
+              ? `参考文档印证了「${tag}」的船次与营收数字。`
+              : `The cited passage confirms the figures for "${tag}".`,
           });
         } else if (verdict === "contradicted" && cite) {
           results.push({
@@ -267,8 +275,8 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
             cites: [cite],
             otherwise: [cite],
             explanation: zh
-              ? `文档记录的实际数据与本句所写不符，应为 ${rule?.rightFragment ?? "文档所载数值"}。`
-              : `The reference document states ${rule?.rightFragment ?? "a different figure"}, contradicting this sentence.`,
+              ? `「${tag}」与文档不符，文档记录为 ${rule?.rightFragment ?? "另一数值"}。`
+              : `For "${tag}", the reference document states ${rule?.rightFragment ?? "a different figure"}.`,
             ...(rule?.wrongFragment &&
               rule?.rightFragment && {
                 change: { replace: rule.wrongFragment, with: rule.rightFragment },
@@ -280,8 +288,8 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
             verdict: "own view",
             cites: [],
             explanation: zh
-              ? "本句表达作者自身规划建议，属于作者的判断。"
-              : "This sentence states the writer's own recommendation rather than a document fact.",
+              ? `「${tag}」表达作者自身规划建议，属于作者的判断。`
+              : `"${tag}" states the writer's own recommendation rather than a document fact.`,
           });
         } else {
           results.push({
@@ -289,8 +297,8 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
             verdict: "not found",
             cites: [],
             explanation: zh
-              ? "在所选文档范围内未找到支持该说法的记录。"
-              : "No passage in the searched documents covers this claim.",
+              ? `在所选文档中未找到支持「${tag}」的记录。`
+              : `No passage in the searched documents covers "${tag}".`,
           });
         }
       }

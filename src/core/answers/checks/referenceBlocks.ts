@@ -1,5 +1,6 @@
 import * as Y from "yjs";
-import { isReferenceHeading, referenceBlockIds } from "../../../shared/referenceList";
+import { isReferenceHeading } from "../../../shared/referenceList";
+import { referenceBlockIds } from "../../../shared/referenceSkip";
 import { INLINE_NODE } from "../../../shared/sentences";
 import { type Verification, verificationOf } from "../../../shared/verification";
 import { BLOCK_ID_ATTRIBUTE, CHART_NODE } from "../../api";
@@ -39,6 +40,15 @@ export function topLevelBlockId(sentence: { element: Y.XmlElement; blockId: stri
   return typeof id === "string" ? id : sentence.blockId;
 }
 
+function isInsideTable(element: Y.XmlElement): boolean {
+  let at: Y.AbstractType<unknown> | null = element.parent;
+  while (at instanceof Y.XmlElement) {
+    if (at.nodeName === "table") return true;
+    at = at.parent;
+  }
+  return false;
+}
+
 /**
  * Block ids belonging to a verified file's reference list (heading + entries), omitted from
  * claim checking so bibliography entries are never counted or checked as body claims.
@@ -49,12 +59,7 @@ export function referenceBlocksOf(
   textOf: (element: Y.XmlElement) => string,
 ): ReadonlySet<string> | null {
   const headingAt = allBlocks.findIndex(({ element }) => {
-    if (
-      element.nodeName === CHART_NODE ||
-      (element.parent instanceof Y.XmlElement && element.parent.nodeName === "tableCell")
-    ) {
-      return false;
-    }
+    if (element.nodeName === CHART_NODE || isInsideTable(element)) return false;
     return isReferenceHeading(textOf(element).replaceAll(INLINE_NODE, " "));
   });
   if (headingAt < 0) return null;
@@ -68,6 +73,7 @@ export function referenceBlocksOf(
         id,
         heading: element.nodeName === "heading",
         text: textOf(element).replaceAll(INLINE_NODE, " "),
+        inTable: isInsideTable(element),
       },
     ];
   });

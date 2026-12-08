@@ -1,5 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { chmod, readFile, realpath, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
@@ -49,6 +56,7 @@ import {
 import {
   extractDocxCommentsBySentence,
   extractDocxMediaBuffers,
+  extractDocxStructure,
   readMindSentenceMarks,
 } from "./truthCheck";
 
@@ -81,10 +89,16 @@ test.describe("Check stress suite: Reference Check, Export, Word Round-Trip & Sh
       );
       await chmod(join(bin, "claude"), 0o755);
       await claudeCodeInHome(home);
+      const holdPath = join(bin, "hold-ref-check");
+      const logPath = join(bin, "ref-ai.jsonl");
+      writeFileSync(holdPath, "hold");
       await writeFile(
         configPath,
         JSON.stringify({
           mode: "normal",
+          holdBeforeReport: true,
+          holdFile: holdPath,
+          logFile: logPath,
           truth: [
             {
               match: "Alderwick Berth 1 handled 511 vessels",
@@ -132,21 +146,54 @@ test.describe("Check stress suite: Reference Check, Export, Word Round-Trip & Sh
           [pdfPath, notesPath],
         );
         await expectReadyDocuments(window, 2);
+        const docs = await window.evaluate(() =>
+          (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments(),
+        );
+        const pdfDoc = docs.find((d) => d.kind === "pdf")!;
         await openDocumentFromAll(window, "Coastal Sediment 80 Refs");
+
+        // Zero HTTP requests to Crossref/OpenAlex before Check or Check references is pressed
+        expect(services.requests).toHaveLength(0);
 
         const checkBtn = window.getByTestId("file-check").getByTestId("note-check");
         await pointAndClick(window, checkBtn);
-        await expect(checkBtn).not.toHaveAttribute("data-state", /check|checking/, {
-          timeout: 120_000,
-        });
-        // Ruling 1a: body has <= 2 sentences; none of the 80 reference list entries are counted as claims!
-        const checkTitle = (await checkBtn.getAttribute("title")) ?? "";
-        expect(checkTitle).not.toMatch(/[1-9]\d\s*need/i);
+
+        // Wait until the own-AI claim check is actively holding mid-run
+        await expect
+          .poll(
+            () =>
+              existsSync(logPath) &&
+              readFileSync(logPath, "utf8").includes("holding-before-report"),
+            { timeout: 60_000 },
+          )
+          .toBe(true);
+        await expect(checkBtn).toHaveAttribute("data-state", "checking");
+
+        // Ruling 1b: References row is already present WHILE claim sentences are still being checked,
+        // and STILL zero requests have reached the stub lookup servers!
         if (!(await window.getByTestId("file-check-card").isVisible())) {
           await pointAndClick(window, checkBtn);
         }
-
         const line = window.getByTestId("references-line");
+        await expect(line).toBeVisible();
+        await expect(line.getByTestId("references-sends")).toContainText("80 references");
+        expect(services.requests).toHaveLength(0);
+
+        // Release claim check hold and let it finish
+        unlinkSync(holdPath);
+        await expect(checkBtn).not.toHaveAttribute("data-state", /check|checking/, {
+          timeout: 120_000,
+        });
+
+        // Ruling 1a: Exact body-only sentence count (ONLY the 2 body claims; 0 of the 80 references!)
+        const bodyMarks = await readMindSentenceMarks(window, `file:${pdfDoc.id}`);
+        expect(bodyMarks).toHaveLength(2);
+        expect(bodyMarks.some((m) => /Phantasmic|10\.9999|doi\.org/i.test(m.text))).toBe(false);
+        expect(services.requests).toHaveLength(0);
+
+        if (!(await window.getByTestId("file-check-card").isVisible())) {
+          await pointAndClick(window, checkBtn);
+        }
         await expect(line).toBeVisible();
         await expect(line.getByTestId("references-sends")).toContainText("80 references");
 
@@ -154,6 +201,7 @@ test.describe("Check stress suite: Reference Check, Export, Word Round-Trip & Sh
         await pointAndClick(window, line.getByTestId("references-check"));
         await expect(line.getByTestId("references-done")).toBeVisible({ timeout: 120_000 });
         const lookupMs = Date.now() - startMs;
+        expect(services.requests.length).toBeGreaterThan(0);
 
         // Ruling 4: summary uses combined "not found" count without Crossref/OpenAlex names
         const summaryText = await line.getByTestId("references-done").innerText();
@@ -169,6 +217,31 @@ test.describe("Check stress suite: Reference Check, Export, Word Round-Trip & Sh
         await expect(foundToggle).toContainText("60 found");
         await pointAndClick(window, foundToggle);
         await expect(listed).toHaveCount(80);
+
+        // Assert sticky summary stays pinned at the top of the card while scrolling through all 80 rows
+        const stickyCheck = await window.evaluate(() => {
+          const card = document.querySelector<HTMLElement>('[data-testid="file-check-card"]');
+          const refLine = document.querySelector<HTMLElement>('[data-testid="references-line"]');
+          const firstRow = document.querySelector<HTMLElement>('[data-testid="reference-check"]');
+          if (!card || !refLine || !firstRow) return null;
+          const scroller =
+            card.querySelector<HTMLElement>(".check-card-body") ??
+            (card.scrollHeight > card.clientHeight ? card : refLine.parentElement);
+          if (!scroller) return null;
+          const pos = getComputedStyle(refLine).position;
+          const beforeRowTop = firstRow.getBoundingClientRect().top;
+          scroller.scrollTop = Math.max(400, scroller.scrollHeight / 2);
+          const afterLineTop = refLine.getBoundingClientRect().top;
+          const afterRowTop = firstRow.getBoundingClientRect().top;
+          const scrollerTop = scroller.getBoundingClientRect().top;
+          scroller.scrollTop = 0;
+          return { pos, beforeRowTop, afterRowTop, afterLineTop, scrollerTop };
+        });
+        expect(stickyCheck).not.toBeNull();
+        expect(stickyCheck!.pos).toBe("sticky");
+        expect(stickyCheck!.afterRowTop).toBeLessThan(stickyCheck!.beforeRowTop - 50);
+        expect(stickyCheck!.afterLineTop).toBeGreaterThanOrEqual(stickyCheck!.scrollerTop - 10);
+        expect(stickyCheck!.afterLineTop).toBeLessThanOrEqual(stickyCheck!.scrollerTop + 40);
 
         const markDistribution = await window.evaluate(() => {
           const counts: Record<string, number> = {};
@@ -365,6 +438,13 @@ test.describe("Check stress suite: Reference Check, Export, Word Round-Trip & Sh
               `WRONG comment label for unsupported "${needle}": "${matched.commentText.slice(0, 60)}"`,
             );
           }
+          // Verify exact sentence-specific reason body matches this anchored sentence
+          // (moving a comment's body to another sentence of the same verdict goes red!)
+          if (flagged.reason && !matched.commentText.includes(flagged.reason.slice(0, 40))) {
+            commentMismatches.push(
+              `WRONG comment body for "${needle}": expected reason "${flagged.reason.slice(0, 40)}" inside "${matched.commentText.slice(0, 80)}"`,
+            );
+          }
         }
         expect(
           commentMismatches,
@@ -484,6 +564,52 @@ test.describe("Check stress suite: Reference Check, Export, Word Round-Trip & Sh
 
           const exportedBytes = await readFile(exportedPath);
           const validation = validateDocxPackage(exportedBytes);
+          const originalStructure = extractDocxStructure(fixture.buffer);
+          const exportedStructure = extractDocxStructure(exportedBytes);
+
+          // In-place structural comparison:
+          // 1. Exact block count (catches doubled body or dropped blocks: original + 1 added paragraph)
+          expect(
+            exportedStructure.length,
+            `Expected ${originalStructure.length + 1} blocks, got ${exportedStructure.length}`,
+          ).toBe(originalStructure.length + 1);
+          // 2. Last block is the newly typed paragraph
+          const lastBlock = exportedStructure.at(-1);
+          expect(lastBlock?.kind).toBe("paragraph");
+          if (lastBlock?.kind === "paragraph") {
+            expect(lastBlock.text).toBe(addedLine);
+          }
+          // 3. Compare EVERY original block in place: heading level, text, table cells by (row, col),
+          //    images by exact SHA-256 hash in exact block order, footnote & endnote references anchored
+          //    to their exact paragraphs, original comment, and tracked insertion!
+          for (let bi = 0; bi < originalStructure.length; bi++) {
+            const orig = originalStructure[bi]!;
+            const exp = exportedStructure[bi]!;
+            expect(exp.kind, `block ${bi} kind`).toBe(orig.kind);
+            if (orig.kind === "table" && exp.kind === "table") {
+              expect(exp.rows, `block ${bi} table cells in place`).toEqual(orig.rows);
+            } else if (orig.kind === "paragraph" && exp.kind === "paragraph") {
+              expect(exp.headingLevel, `block ${bi} heading level`).toBe(orig.headingLevel);
+              expect(exp.text, `block ${bi} text`).toBe(orig.text);
+              expect(exp.imageHashes, `block ${bi} image hashes in place`).toEqual(
+                orig.imageHashes,
+              );
+              expect(exp.footnoteTexts, `block ${bi} footnote refs in place`).toEqual(
+                orig.footnoteTexts,
+              );
+              expect(exp.endnoteTexts, `block ${bi} endnote refs in place`).toEqual(
+                orig.endnoteTexts,
+              );
+              expect(exp.commentTexts, `block ${bi} comments in place`).toEqual(orig.commentTexts);
+              expect(exp.insertedTexts, `block ${bi} tracked insertions in place`).toEqual(
+                orig.insertedTexts,
+              );
+              expect(exp.deletedTexts, `block ${bi} tracked deletions in place`).toEqual(
+                orig.deletedTexts,
+              );
+            }
+          }
+
           const exportedParts = unzip(exportedBytes);
           const footnotesXml = exportedParts.has("word/footnotes.xml")
             ? part(exportedParts, "word/footnotes.xml")

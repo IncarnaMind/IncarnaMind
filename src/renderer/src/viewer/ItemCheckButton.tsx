@@ -9,7 +9,6 @@ import type { CanvasPageText } from "../../../core/api";
 import { useAskedAgent } from "../askedAgent";
 import { checkCardPlacing } from "../editor/CheckBadge";
 import { CheckButton } from "../editor/CheckButton";
-import { type CheckButtonView, checkButtonOf } from "../editor/checkButtonState";
 import { cardStageOf } from "../editor/checkCardStage";
 import { type CardProblem, HealthCardBody } from "../editor/HealthCardBody";
 import { checkRows } from "../editor/healthCounts";
@@ -29,7 +28,7 @@ import { useAppStore } from "../store";
 import type { CheckPlace } from "./checkEditor";
 import { FileAskAll } from "./FileAskAll";
 import { FileCheckList, type ListKind } from "./FileCheckList";
-import { fileCheckProblem } from "./fileCheckProblem";
+import { fileCheckProblem, itemCheckButtonView } from "./fileCheckProblem";
 
 export function ItemCheckButton({
   place,
@@ -79,29 +78,20 @@ export function ItemCheckButton({
       : null;
   const problem = outcome && !appRunning ? fileCheckProblem(outcome, t) : null;
   const shownAsked = asked !== null && !backgroundRun;
-  const view: CheckButtonView = checkButtonOf(
+  const view = itemCheckButtonView(
     {
       state: evaluation?.state ?? null,
+      wholeCheck: evaluation?.wholeCheck ?? false,
+      hasCheckDoc: file !== null,
+      referenceCount: file?.references.length ?? 0,
       running: progress,
       asked: shownAsked ? { short: asked.short, words: asked.words, failed: askedFailed } : null,
-      failed: problem ? problem.words : null,
-      waiting: problem !== null || askedFailed,
-      justChecked: false,
-      wholeCheck: evaluation?.wholeCheck ?? false,
+      outcome,
+      appRunning,
     },
     t,
     language,
-  ) ?? {
-    kind: "check",
-    words: t("mindCheck.command"),
-    count: null,
-    short: null,
-    title: t("mindCheck.command"),
-    tone: "neutral",
-    mark: "check",
-    fresh: false,
-    widest: t("checkButton.checking.uncounted"),
-  };
+  );
 
   const runCheck = () => {
     setOpen(false);
@@ -109,7 +99,8 @@ export function ItemCheckButton({
       const page = file === null && readPage ? await readPage() : undefined;
       if (page === null) return;
       await pressCheck(item, undefined, page);
-      if (useItemChecks.getState().outcomes[key] && anchor.current) setOpen(true);
+      const nextOutcome = useItemChecks.getState().outcomes[key];
+      if (nextOutcome && nextOutcome.kind !== "nothing" && anchor.current) setOpen(true);
     })();
   };
   const onPress = (from: HTMLElement) => {

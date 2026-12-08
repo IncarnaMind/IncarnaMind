@@ -8870,7 +8870,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       kind: "check",
       words: "Check",
       count: null,
-      title: expect.stringContaining("2"),
+      title: "2 sentences not checked yet",
     });
   });
 
@@ -8968,7 +8968,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       kind: "check",
       words: "Check",
       count: null,
-      title: expect.stringContaining("1"),
+      title: "1 sentence not checked yet",
     });
 
     // Fixing 1 character inside the AI's touched block keeps it Check 1 (block id stays in uncheckedBlocks).
@@ -8993,10 +8993,10 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       kind: "check",
       words: "Check",
       count: null,
-      title: expect.stringContaining("1"),
+      title: "1 sentence not checked yet",
     });
 
-    // Deleting the AI's touched block and typing in a new untouched block preserves #3840 (Checked).
+    // Deleting the AI's touched block and typing in a new untouched block keeps wholeCheck true (Check again, not first-time Check).
     const docNow = readMind(editedAgentClient);
     const userTyped = "Harbour lights turn on at dusk every evening.";
     writeMind(editedAgentClient, [
@@ -9095,7 +9095,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       kind: "check",
       words: "Check",
       count: null,
-      title: expect.stringContaining("1"),
+      title: "1 sentence not checked yet",
     });
 
     // Undo restores Checked; Redo brings Check back.
@@ -9113,7 +9113,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       kind: "check",
       words: "Check",
       count: null,
-      title: expect.stringContaining("1"),
+      title: "1 sentence not checked yet",
     });
   });
 
@@ -9324,7 +9324,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       kind: "check",
       words: "Check",
       count: null,
-      title: expect.stringContaining("1"),
+      title: "1 sentence not checked yet",
     });
 
     undo.undo();
@@ -9392,7 +9392,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       kind: "check",
       words: "Check",
       count: null,
-      title: expect.stringContaining("1"),
+      title: "1 sentence not checked yet",
     });
 
     // 4. Manual accept (`decideProposals`) of a waiting proposal on a checked User Note also marks unchecked.
@@ -9422,7 +9422,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       kind: "check",
       words: "Check",
       count: null,
-      title: expect.stringContaining("1"),
+      title: "1 sentence not checked yet",
     });
   });
 
@@ -9497,7 +9497,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       kind: "check",
       words: "Check",
       count: null,
-      title: expect.stringContaining("1"),
+      title: "1 sentence not checked yet",
     });
 
     await core.askInNote({ mindId, words: "finish the rest" });
@@ -9657,7 +9657,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       kind: "check",
       words: "Check",
       count: null,
-      title: expect.stringContaining(String(withVisuals.state?.notChecked)),
+      title: `${withVisuals.state?.notChecked} sentences not checked yet`,
     });
 
     // Reporting the earlier paragraph-only task clears the paragraph block while KEEPING the uncovered table + chart blocks.
@@ -9672,7 +9672,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       kind: "check",
       words: "Check",
       count: null,
-      title: expect.stringContaining(String(afterParagraphTask.state?.notChecked)),
+      title: `${afterParagraphTask.state?.notChecked} sentences not checked yet`,
     });
 
     // Checking the remaining table + chart clears uncheckedBlocks completely.
@@ -9837,11 +9837,11 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       kind: "check",
       words: "Check",
       count: null,
-      title: expect.stringContaining("2"),
+      title: "2 sentences not checked yet",
     });
   });
 
-  // protects=#3862: judgedOutside.land does not record sentences reached and marked not-checked ("no-evidence"), does not record User sentences typed during the check (#3840), and stores no unchecked keys on a file check; fails_when=no-evidence loops Check, User typing during check turns Check, or file checks store row-with-heading keys
+  // protects=#3862: judgedOutside.land does not record sentences reached and marked not-checked ("no-evidence"), does not record User sentences typed during the check (leaving wholeCheck true with Check again rather than first-time Check), and stores no unchecked keys on a file check; fails_when=no-evidence loops Check, User typing during check resets wholeCheck, or file checks store row-with-heading keys
   it("keeps no-evidence results and User edits during check out of unchecked, and stores no unchecked keys on file checks", async () => {
     const folders = await realpath(await mkdtemp(join(tmpdir(), "own-ai-file-check-")));
     let noEvidenceId = "";
@@ -10191,7 +10191,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
         kind: "check",
         words: checkWord,
         count: null,
-        title: expect.stringContaining("1"),
+        title: translate(language, "health.toCheck.one", { count: "1" }),
       });
 
       await core.askInNote({ mindId, words: "confirm-calc" });
@@ -10206,7 +10206,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     },
   );
 
-  // protects=#3862: when an accepted outside write appends AI sentence B to the same paragraph as sentence A after A's task started, reporting A keeps the paragraph's Block marker so B stays unchecked until checked; conversely, if only the User typed a new sentence into that paragraph, reporting A clears the marker so the Note reads Checked (EN and ZH); fails_when=reporting A drops the Block marker while B is pending AI text, or keeps the marker solely because the User typed
+  // protects=#3862: when an accepted outside write appends AI sentence B to the same paragraph as sentence A after A's task started, reporting A keeps the paragraph's Block marker so B stays unchecked until checked; conversely, if only the User typed a new sentence into that paragraph, reporting A clears the marker so wholeCheck holds and the button shows Check again (EN and ZH); fails_when=reporting A drops the Block marker while B is pending AI text, or keeps the marker solely because the User typed
   it.each([
     {
       language: "en" as const,
@@ -10460,7 +10460,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
         kind: "check",
         words: checkWord,
         count: null,
-        title: expect.stringContaining("1"),
+        title: translate(language, "health.toCheck.one", { count: "1" }),
       });
 
       // Checking B settles the paragraph and clears uncheckedBlocks.
@@ -10472,7 +10472,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       expect(afterCheckedB.wholeCheck).toBe(true);
       expect(afterCheckedB.button).toMatchObject({ kind: "checked", words: checkedWord });
 
-      // (ii) User types their own sentence into the SAME paragraph as A -> reporting A clears the Block marker -> Checked.
+      // (ii) User types their own sentence into the SAME paragraph as A -> reporting A clears the Block marker -> wholeCheck stands (Check again).
       await core.askInNote({ mindId, words: "user-same-paragraph" });
       await userTypeGate.at;
       const userClient = await connectToMind(core, userTypeNoteId);
@@ -10688,7 +10688,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
         kind: "check",
         words: checkWord,
         count: null,
-        title: expect.stringContaining("1"),
+        title: translate(language, "health.toCheck.one", { count: "1" }),
       });
 
       await core.askInNote({ mindId, words: "step-2" });
@@ -10701,7 +10701,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
         kind: "check",
         words: checkWord,
         count: null,
-        title: expect.stringContaining("1"),
+        title: translate(language, "health.toCheck.one", { count: "1" }),
       });
 
       await core.askInNote({ mindId, words: "step-3" });

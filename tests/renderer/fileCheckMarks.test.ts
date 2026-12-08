@@ -258,4 +258,80 @@ describe("ReferenceCheckList groups issues and folds found works into one row (#
     expect(foundToggle?.getAttribute("aria-expanded")).toBe("true");
     expect(dom.container.querySelectorAll('[data-testid="reference-check"]')).toHaveLength(80);
   });
+
+  test("core everySentence and renderer evaluateFileCheck agree when a table cell says References", async () => {
+    const { everySentence } = await import("../../src/core/answers/checks/sentences");
+    const { evaluateFileCheck } = await import("../../src/renderer/src/fileCheck");
+    const doc = new Y.Doc();
+    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const table = createYElement({
+      type: "table",
+      attrs: { [BLOCK_ID_ATTRIBUTE]: "t-1" },
+      content: [
+        {
+          type: "tableRow",
+          content: [
+            {
+              type: "tableCell",
+              content: [
+                {
+                  type: "paragraph",
+                  attrs: { [BLOCK_ID_ATTRIBUTE]: "c-head" },
+                  content: [{ type: "text", text: "References" }],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: "tableRow",
+          content: [
+            {
+              type: "tableCell",
+              content: [
+                {
+                  type: "paragraph",
+                  attrs: { [BLOCK_ID_ATTRIBUTE]: "c-entry" },
+                  content: [
+                    {
+                      type: "text",
+                      text: "[1] Aldridge, A. (2001). Coastal Sediment Record. Maritime Press, 14(2), 45-62.",
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const body = createYElement({
+      type: "paragraph",
+      attrs: { [BLOCK_ID_ATTRIBUTE]: "b-body" },
+      content: [{ type: "text", text: "Berth 1 handled 511 vessels in 2025." }],
+    });
+    blocks.insert(blocks.length, [table, body]);
+
+    writeVerification(doc.getMap(MIND_SETTINGS_FIELD), {
+      documentId: "doc-table-ref",
+      documentName: "TableRef.pdf",
+      pages: { "t-1": 1, "c-head": 1, "c-entry": 1, "b-body": 1 },
+      claims: null,
+      comments: false,
+    });
+
+    const coreIds = everySentence(blocks).map((s) => s.blockId);
+    const view = evaluateFileCheck(
+      {
+        of: { kind: "file", documentId: "doc-table-ref", contentHash: "hash-1" },
+        targetId: "file:doc-table-ref",
+        state: Y.encodeStateAsUpdate(doc),
+      },
+      { documents: [], keptCitationTexts: [], folderId: null, keptInside: null },
+    );
+    expect(coreIds).toContain("b-body");
+    expect(coreIds).toContain("c-entry");
+    expect(view.evaluation.health.checkable).toBeGreaterThan(1);
+    expect(view.evaluation.health.toCheck.length).toBe(view.evaluation.health.checkable);
+  });
 });

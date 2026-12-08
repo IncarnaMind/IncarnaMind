@@ -12,8 +12,8 @@ import { useLanguage, useT } from "../i18n";
 
 /**
  * A quote's Location line (#3715): who said it where the Document knows its speakers, the
- * Document, which gives way first while keeping a readable minimum, then the place, which
- * truncates cleanly on narrow cards, and `children` right after it, then `extras`.
+ * Document, which gives way first, then the place, which is never cut, and `children` right after
+ * it (the Citation's number, as the sentence shows it), then `extras`, each after a dot.
  */
 export function QuoteSource({
   citation,
@@ -62,11 +62,7 @@ export function QuoteSource({
         </span>,
         (place || children) && (
           <span key="place" className="claim-source-place">
-            {place && (
-              <span className="claim-source-place-text" title={place}>
-                {place}
-              </span>
-            )}
+            {place}
             {children}
           </span>
         ),

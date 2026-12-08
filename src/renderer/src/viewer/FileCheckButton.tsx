@@ -32,7 +32,7 @@ export function FileCheckButton({
   contentHash: string | null;
 }) {
   const t = useT();
-  if (!checksFile(document) || document.status === "failed") {
+  if (!checksFile(document) || document.status === "failed" || document.status === "no-text") {
     return (
       <span data-testid="file-check" data-document-id={document.id} className="file-check">
         <CheckButton
@@ -41,7 +41,11 @@ export function FileCheckButton({
             words: t("mindCheck.command"),
             count: null,
             short: null,
-            title: t("checkButton.cannotCheckFile"),
+            title: t(
+              document.status === "no-text"
+                ? "checkButton.nothingToCheck"
+                : "checkButton.cannotCheckFile",
+            ),
             tone: "neutral",
             mark: "check",
             disabled: true,

@@ -161,7 +161,7 @@ describe("a long Note's check on the User's own Claude Code, as it ends (#3946)"
       kind: "check",
       words: "Check",
       count: null,
-      title: expect.stringContaining("57"),
+      title: "57 sentences not checked yet",
     });
     expect(view.card).toMatchObject({ kind: "not-checked", sentences: 57 });
   });
@@ -195,7 +195,7 @@ describe("a long Note's check on the User's own Claude Code, as it ends (#3946)"
       expect(view.button).toMatchObject({
         kind: "check",
         count: null,
-        title: expect.stringContaining("57"),
+        title: "57 sentences not checked yet",
       });
       expect(view.card).toMatchObject({ kind: "not-checked", sentences: 57 });
     } finally {
@@ -235,7 +235,7 @@ describe("a long Note's check on the User's own Claude Code, as it ends (#3946)"
     expect(view.button).toMatchObject({
       kind: "check",
       count: null,
-      title: expect.stringContaining("3"),
+      title: "3 sentences not checked yet",
     });
     expect(view.card).toMatchObject({ kind: "not-checked", sentences: 3 });
   });
@@ -271,7 +271,7 @@ describe("a long Note's check on the User's own Claude Code, as it ends (#3946)"
     expect(view.button).toMatchObject({
       kind: "check",
       count: null,
-      title: expect.stringContaining("54"),
+      title: "54 sentences not checked yet",
     });
     expect(view.card).toMatchObject({ kind: "not-checked", sentences: 54 });
   });
@@ -300,7 +300,7 @@ describe("a long Note's check on the User's own Claude Code, as it ends (#3946)"
     expect(view.button).toMatchObject({
       kind: "check",
       count: null,
-      title: expect.stringContaining("17"),
+      title: "17 sentences not checked yet",
     });
   });
 
@@ -360,7 +360,7 @@ describe("a long Note's check on the User's own Claude Code, as it ends (#3946)"
     expect(view.button).toMatchObject({
       kind: "check",
       count: null,
-      title: expect.stringContaining("36"),
+      title: "36 sentences not checked yet",
     });
     expect(view.card).toMatchObject({ kind: "not-checked", sentences: 36 });
   });

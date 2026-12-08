@@ -190,9 +190,7 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
   const checkFailed =
     problemState !== undefined &&
     !staleNotReady &&
-    (problemState.kind === "failed" ||
-      problemState.kind === "find-failed" ||
-      problemState.kind === "not-ready");
+    (problemState.kind === "failed" || problemState.kind === "find-failed");
   const baseView = checkButtonOf(
     {
       state,

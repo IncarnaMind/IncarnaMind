@@ -54,6 +54,7 @@ interface RecordedAnimation {
   properties: string[];
   layoutProperties: string[];
   duration: number | string;
+  delay: number;
   easing: string;
   playState: string;
   iterations: number | string;
@@ -119,12 +120,14 @@ async function measureMoment(
           }
         }
         const timing = eff?.getTiming?.();
-        const key = `${target}|${[...props].sort().join(",")}|${String(timing?.duration ?? "")}`;
+        const delay = typeof timing?.delay === "number" ? timing.delay : 0;
+        const key = `${target}|${[...props].sort().join(",")}|${String(timing?.duration ?? "")}|${delay}`;
         if (!rec.seen.has(key)) {
           rec.seen.set(key, {
             target,
             properties: [...props],
             duration: timing?.duration ?? "auto",
+            delay,
             easing: timing?.easing ?? "linear",
             playState: anim.playState,
             iterations: timing?.iterations ?? 1,
@@ -171,6 +174,7 @@ async function measureMoment(
       properties,
       layoutProperties: properties.filter((p) => LAYOUT_PROPERTIES.has(p)),
       duration: a.duration as number | string,
+      delay: typeof a.delay === "number" ? a.delay : 0,
       easing: String(a.easing ?? ""),
       playState: String(a.playState ?? ""),
       iterations: a.iterations as number | string,
@@ -327,6 +331,40 @@ test.describe("Motion Audit for Check Screens (#4226)", () => {
           expect(marksSample.layoutViolations, "check-marks-arriving layout animations").toEqual(
             [],
           );
+          // Assert arriving claim marks use opacity-only fade (150ms), zero slide (transform), and zero stagger delay!
+          const markRevealCss = await window.evaluate(() => {
+            const probe = document.createElement("button");
+            probe.className = "margin-check claim-mark margin-check--reveal";
+            probe.style.setProperty("--reveal-delay", "120ms");
+            document.body.append(probe);
+            const style = getComputedStyle(probe);
+            const name = style.animationName;
+            const duration = style.animationDuration;
+            const delay = style.animationDelay;
+            const anim = probe.getAnimations()[0];
+            const frames = (anim?.effect as KeyframeEffect | null)?.getKeyframes?.() ?? [];
+            const animatedProps = new Set<string>();
+            for (const f of frames) {
+              for (const k of Object.keys(f)) {
+                if (!["offset", "computedOffset", "easing", "composite"].includes(k)) {
+                  animatedProps.add(k);
+                }
+              }
+            }
+            probe.remove();
+            return { name, duration, delay, animatedProps: [...animatedProps] };
+          });
+          expect(markRevealCss.name).toBe("margin-check-in");
+          expect(markRevealCss.duration).toBe("0.15s");
+          expect(markRevealCss.delay).toBe("0s");
+          expect(markRevealCss.animatedProps).toEqual(["opacity"]);
+          const markAnims = marksSample.animations.filter((a) => a.target.includes("claim-mark"));
+          for (const anim of markAnims) {
+            expect(anim.properties, "arriving claim mark must animate opacity only").toEqual([
+              "opacity",
+            ]);
+            expect(anim.delay, "arriving claim mark must have zero stagger delay").toBe(0);
+          }
 
           // 2. Claim card popover open + close
           const contradicted = window

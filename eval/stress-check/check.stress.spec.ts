@@ -43,9 +43,14 @@ import {
   type TruthSentence,
 } from "./fixtures";
 import {
+  assertOnScreenFileDomMarks,
+  assertOnScreenFileListMarks,
+  assertOnScreenNoteMarks,
   assertTruthSentenceBySentence,
   expectedStateOf,
+  type OnScreenDomMark,
   readMindSentenceMarks,
+  readOnScreenFileDomMarks,
 } from "./truthCheck";
 
 const RESULTS_DIR = resolve(__dirname, "..", "results");
@@ -316,9 +321,10 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
         const res = await runNoteCheckAndTime(window, truth.length);
         const expected = expectedCountsOf(truth);
 
-        // Verify every sentence's drawn mark equals the fixture's ground truth (sentence by sentence!)
+        // Verify every sentence's stored AND on-screen drawn mark equals the fixture truth
         const noteMarks = await readMindSentenceMarks(window, mindId);
         assertTruthSentenceBySentence(noteMarks, truth, cfg.caseId);
+        await assertOnScreenNoteMarks(window, truth, cfg.caseId);
         expect(res.counts.supported ?? 0).toBe(expected.supported ?? 0);
         expect(res.counts.contradicted ?? 0).toBe(expected.contradicted ?? 0);
         expect(res.counts.unsupported ?? 0).toBeGreaterThanOrEqual(expected.unsupported ?? 0);
@@ -338,20 +344,49 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
         await expect(quoteLink).toBeVisible();
         await expect(card).toContainText(cfg.lang === "zh-CN" ? "港务总账" : "Maritime Ledger");
         await pointAndClick(window, quoteLink);
-        // Document viewer opens beside the Note showing the exact Document and exact Passage text
+        // Document viewer opens beside the Note showing the exact Document, highlighted quote mark, and in view
         const viewerRegion = window.getByRole("region", { name: /Document viewer|文档查看器/ });
         await expect(viewerRegion).toBeVisible({ timeout: 15_000 });
         await expect(viewerRegion).toContainText(
           cfg.lang === "zh-CN" ? "港务总账" : "Maritime Ledger",
           { timeout: 15_000 },
         );
-        await expect(viewerRegion).toContainText(
-          (firstContradicted?.sourceQuote ?? "").slice(0, 36),
-          { timeout: 15_000 },
+        const quoteHighlight = viewerRegion.locator("[data-quote-highlight]").first();
+        await expect(quoteHighlight).toBeVisible({ timeout: 15_000 });
+        await expect(quoteHighlight).toContainText(
+          (firstContradicted?.sourceQuote ?? "").slice(0, 32),
         );
-        // Close the side-by-side Document tab so the Note's own Check button is focused
-        const docClose = window.getByTestId("document-tab").getByTestId("tab-close").first();
-        if (await docClose.isVisible().catch(() => false)) {
+        await expect(quoteHighlight).toBeInViewport();
+        const viewerBox = await viewerRegion.boundingBox();
+        const quoteBox = await quoteHighlight.boundingBox();
+        expect(viewerBox && quoteBox).toBeTruthy();
+        expect(quoteBox!.y).toBeGreaterThanOrEqual(viewerBox!.y - 2);
+        expect(quoteBox!.y + quoteBox!.height).toBeLessThanOrEqual(
+          viewerBox!.y + viewerBox!.height + 2,
+        );
+
+        // Close the Document tab first so the Note is visible again even in a 900px single-pane window
+        for (let i = 0; i < 3; i++) {
+          const docClose = window.getByTestId("document-tab").getByTestId("tab-close").first();
+          if (!(await docClose.isVisible().catch(() => false))) break;
+          await pointAndClick(window, docClose);
+        }
+
+        // Open the bad-page Citation (citing page 99 of a 5-page PDF) and verify the missing-page notice!
+        await expect(badCitation).toBeVisible({ timeout: 10_000 });
+        await pointAndClick(window, badCitation);
+        const openAnyway = window.getByTestId("citation-open-anyway");
+        await expect(openAnyway).toBeVisible({ timeout: 10_000 });
+        await pointAndClick(window, openAnyway);
+        await expect(viewerRegion.getByTestId("viewer-citation-changed")).toBeVisible({
+          timeout: 15_000,
+        });
+        await expect(viewerRegion.getByTestId("viewer-citation-changed")).toContainText(/99/);
+
+        // Close any open Document tabs so the Note's own Check button is focused
+        for (let i = 0; i < 3; i++) {
+          const docClose = window.getByTestId("document-tab").getByTestId("tab-close").first();
+          if (!(await docClose.isVisible().catch(() => false))) break;
           await pointAndClick(window, docClose);
         }
 
@@ -439,6 +474,7 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
             truth,
             `${size.caseId}-run-${run}`,
           );
+          await assertOnScreenNoteMarks(window, truth, `${size.caseId}-run-${run}`);
           expect(res.counts.supported ?? 0).toBe(expected.supported ?? 0);
           expect(res.counts.contradicted ?? 0).toBe(expected.contradicted ?? 0);
           expect(res.counts.unsupported ?? 0).toBe(expected.unsupported ?? 0);
@@ -522,12 +558,11 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
           .count();
         const mem = sampleProcessTreeMemory(app.process().pid!);
 
-        assertTruthSentenceBySentence(
-          await readMindSentenceMarks(window, `file:${target.id}`),
-          truth,
-          "case-8-file-50p-docx",
-        );
-        expect(marksCount).toBeGreaterThanOrEqual(truth.length);
+        const storedMarks = await readMindSentenceMarks(window, `file:${target.id}`);
+        assertTruthSentenceBySentence(storedMarks, truth, "case-8-file-50p-docx");
+        const onScreenDocxMarks = await readOnScreenFileDomMarks(window);
+        assertOnScreenFileDomMarks(onScreenDocxMarks, truth, "case-8-file-50p-docx");
+        expect(marksCount).toBe(storedMarks.length);
         recordMetric({
           caseId: "case-8-file-50p-docx",
           ttfaMs,
@@ -585,6 +620,7 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
           truth,
           "case-9-file-30-slides",
         );
+        await assertOnScreenFileListMarks(window, truth, "case-9-file-30-slides");
         expect(itemCount).toBeGreaterThan(0);
         recordMetric({
           caseId: "case-9-file-30-slides",
@@ -647,6 +683,7 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
           truth,
           "case-10-file-1200-row-xlsx",
         );
+        await assertOnScreenFileListMarks(window, truth, "case-10-file-1200-row-xlsx");
 
         recordMetric({
           caseId: "case-10-file-1200-row-xlsx",
@@ -699,12 +736,40 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
         if (!(await window.getByTestId("file-check-card").isVisible())) {
           await pointAndClick(window, checkBtn);
         }
-        await expect(window.getByTestId("file-check-card")).toBeVisible();
-        const cardText = await window.getByTestId("file-check-card").innerText();
-        const visibleMarks = await window
-          .getByTestId("file-check-marks")
-          .getByTestId("claim-mark")
-          .count();
+        const card = window.getByTestId("file-check-card");
+        await expect(card).toBeVisible();
+        const expectedPdfCounts = expectedCountsOf(truth);
+        const expectedLook =
+          (expectedPdfCounts.contradicted ?? 0) + (expectedPdfCounts.unsupported ?? 0);
+        await expect(checkBtn).toHaveAttribute("data-state", "look");
+        await expect(checkBtn.locator(".note-check-words")).toHaveText(
+          `${expectedLook} need a look`,
+        );
+        await expect(card.getByTestId("file-health-look")).toHaveAttribute(
+          "data-count",
+          String(expectedLook),
+        );
+        const cardText = await card.innerText();
+        // Close card and step through every page of the 10-page PDF to verify every mark on screen!
+        await window.keyboard.press("Escape");
+        const seenPdfMarks = new Map<string, OnScreenDomMark>();
+        const pageInput = window.locator("input.viewer-page-input").first();
+        for (let pageNum = 1; pageNum <= truth.length; pageNum++) {
+          if (pageNum > 1 && (await pageInput.isVisible().catch(() => false))) {
+            await pageInput.fill(String(pageNum));
+            await pageInput.press("Enter");
+          }
+          await expect
+            .poll(async () => {
+              for (const m of await readOnScreenFileDomMarks(window)) {
+                seenPdfMarks.set(m.claimId, m);
+              }
+              const needle = truth[pageNum - 1]!.text.slice(0, 32);
+              return [...seenPdfMarks.values()].some((m) => m.text.includes(needle));
+            })
+            .toBe(true);
+        }
+        const visibleMarks = seenPdfMarks.size;
         const mem = sampleProcessTreeMemory(app.process().pid!);
 
         assertTruthSentenceBySentence(
@@ -712,8 +777,8 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
           truth,
           "case-11-file-pdf-300p-lib",
         );
-        expect(visibleMarks).toBeGreaterThanOrEqual(1);
-        expect(cardText).toMatch(/3|need a look|needs a look/i);
+        assertOnScreenFileDomMarks([...seenPdfMarks.values()], truth, "case-11-file-pdf-300p-lib");
+        expect(visibleMarks).toBeGreaterThanOrEqual(truth.length);
         recordMetric({
           caseId: "case-11-file-pdf-300p-lib",
           index300pMs: indexMs,
@@ -835,22 +900,30 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
 
         expect(recheckedCount).toBe(3);
         const marksAfter = await readMindSentenceMarks(window, mindId);
-        // The 3 edited sentences must hold their exact new verdicts.
+        // The 3 edited sentences must hold their exact new verdicts (stored and on screen).
         assertTruthSentenceBySentence(
           marksAfter,
           updatedTruth.slice(truth.length),
           "case-12-edited-3",
         );
-        // Every one of the 27 unedited sentences must keep its exact original markId and verdict untouched.
+        await assertOnScreenNoteMarks(
+          window,
+          [
+            ...truth.filter((_, i) => !targetParagraphIndices.includes(i)),
+            ...updatedTruth.slice(truth.length),
+          ],
+          "case-12-after-edit-on-screen",
+        );
+        // Every one of the 27 unedited sentences must keep its exact markId, state, reason, evidence, and citations untouched.
         const editedSet = new Set(targetParagraphIndices);
         const untouchedTruth = truth.filter((_, i) => !editedSet.has(i));
+        expect(untouchedTruth).toHaveLength(27);
         for (const orig of untouchedTruth) {
           const before = marksBefore.find((m) => m.text.includes(orig.text.slice(0, 48)));
           const after = marksAfter.find((m) => m.text.includes(orig.text.slice(0, 48)));
           expect(before, `missing before mark for "${orig.text.slice(0, 50)}"`).toBeDefined();
           expect(after, `missing after mark for "${orig.text.slice(0, 50)}"`).toBeDefined();
-          expect(after?.markId).toBe(before?.markId);
-          expect(after?.state).toBe(before?.state);
+          expect(after).toEqual(before);
         }
         const countsAfter = await readMarkCounts(window);
         recordMetric({

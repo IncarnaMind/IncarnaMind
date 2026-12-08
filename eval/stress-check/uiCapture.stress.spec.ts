@@ -216,8 +216,8 @@ function writeReviewIndexHtml() {
     <tbody>
       <tr><td>1. Never checked</td><td><code>check</code></td><td>Check</td><td>核对</td><td>Primary ink pill, word alone (no tick)</td><td>None (never shows sentence count)</td><td>Runs Check in one press (no card first)</td></tr>
       <tr><td>2. Checking with progress</td><td><code>checking</code></td><td>Checking… 1 of 2 / Checking… / Reading…</td><td>正在核对 1/2… / 正在核对… / 正在读取…</td><td>Neutral framed pill, pulsing dot + Stop button beside it</td><td>Progress only (done / total)</td><td>Opens progress card; Stop stops run</td></tr>
-      <tr><td>3. All supported</td><td><code>checked</code></td><td>Checked</td><td>已核对</td><td>Quiet neutral framed pill, tick icon, no colour</td><td>None</td><td>Opens Checks summary card</td></tr>
-      <tr><td>4. Some need a look</td><td><code>look</code></td><td>2 need a look (compact: 2)</td><td>需要留意 2 处 (compact: 2)</td><td>Warning wash pill &amp; ink, <code>!</code> needs-a-look mark (only coloured state)</td><td>Count of claims needing a look</td><td>Opens Checks summary card</td></tr>
+      <tr><td>3. All supported</td><td><code>checked</code></td><td>Checked</td><td>已核对</td><td>Quiet framed pill with green check (<code>--color-success</code>)</td><td>None</td><td>Opens Checks summary card</td></tr>
+      <tr><td>4. Some need a look</td><td><code>look</code></td><td>2 need a look (compact: 2)</td><td>需要留意 2 处 (compact: 2)</td><td>Warning wash pill &amp; ink, worst finding’s mark (<code>≠</code> when contradicted, <code>!</code> when unsupported, matching the margin)</td><td>Count of claims needing a look</td><td>Opens Checks summary card</td></tr>
       <tr><td>5. Out of date after edit</td><td><code>check</code> (<code>data-outdated</code>)</td><td>Check again</td><td>重新核对</td><td>Primary ink pill, word alone (no tick)</td><td>None (tooltip names new/edited count)</td><td>Re-checks new/edited sentences in one press</td></tr>
       <tr><td>6a. Nothing to check yet (Note / meeting Note)</td><td><code>unavailable</code></td><td>Check (disabled)</td><td>核对 (禁用)</td><td>Muted outlined pill, word alone (no tick), stays in place (never appears/disappears while typing, conversing, or recording)</td><td>None (tip: "Nothing to check yet" / "Available once notes are written" / "Accept or reject changes first")</td><td>Disabled (no-op)</td></tr>
       <tr><td>6b. Cannot be checked (File / Canvas)</td><td><code>unavailable</code></td><td>Check (disabled)</td><td>核对 (禁用)</td><td>Muted outlined pill, word alone (no tick), stays in place</td><td>None (tip: "Can’t check this file")</td><td>Disabled (no-op)</td></tr>
@@ -786,7 +786,16 @@ test.describe("UI/UX Full-Window Capture Suite for Check (#4226)", () => {
           },
           [pdfPath, docxPath, pptxPath, xlsxPath, notesPath],
         );
-        await expectReadyDocuments(window, 5);
+        await expectReadyDocuments(window, 4);
+        await expect
+          .poll(async () =>
+            window.evaluate(async () => {
+              const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+              const all = await bridge.listDocuments();
+              return all.filter((d) => d.status === "ready" || d.status === "no-text").length;
+            }),
+          )
+          .toBe(5);
         const docs = await window.evaluate(() =>
           (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments(),
         );
@@ -867,6 +876,309 @@ test.describe("UI/UX Full-Window Capture Suite for Check (#4226)", () => {
       }
     } finally {
       await services.close();
+      for (const f of [dataDir, sources, home, bin]) await removeDataFolder(f);
+    }
+  });
+
+  test("Capture all 7 Check control states for a File and a meeting Note (EN & zh-CN, light & dark) + narrow image header", async () => {
+    const dataDir = await createDataFolder();
+    const sources = await realpath(await createDataFolder());
+    const home = await realpath(await createDataFolder());
+    const bin = await realpath(await createDataFolder());
+    const configPath = join(bin, "stress-config.json");
+    const holdPath = join(bin, "hold-states");
+
+    try {
+      await writeFile(
+        join(bin, "claude"),
+        `#!/bin/sh\nexec "${process.execPath}" "${STRESS_OWN_AI}" "$@"\n`,
+      );
+      await chmod(join(bin, "claude"), 0o755);
+      await claudeCodeInHome(home);
+
+      const truth = buildTruthNote(6, "en");
+      const supportedSentence = truth.find((t) => t.expected === "supported")!;
+      const contradictedSentence = truth.find((t) => t.expected === "contradicted")!;
+      const corpusPath = join(sources, "Maritime Register 2025.md");
+      const cleanFilePath = join(sources, "Clean Summary.md");
+      const lookFilePath = join(sources, "Audit Findings.md");
+      const failFilePath = join(sources, "Failing Draft.md");
+      const pngPath = join(sources, "Harbour Chart.png");
+      await writeFile(corpusPath, buildReferenceCorpus("en", 15));
+      await writeFile(cleanFilePath, `# Clean Summary\n\n${supportedSentence.text}\n`);
+      await writeFile(
+        lookFilePath,
+        `# Audit Findings\n\n${supportedSentence.text}\n\n${contradictedSentence.text}\n`,
+      );
+      await writeFile(failFilePath, `# Failing Draft\n\n${supportedSentence.text}\n`);
+      // Minimal valid 1x1 PNG
+      await writeFile(
+        pngPath,
+        Buffer.from(
+          "89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000c49444154789c63f8cfc000000301010018dd8db00000000049454e44ae426082",
+          "hex",
+        ),
+      );
+
+      const writeCfg = (mode: "normal" | "slow-batch" | "signed-out", holdBeforeReport = false) =>
+        writeFileSync(
+          configPath,
+          JSON.stringify({
+            mode,
+            holdBeforeReport,
+            holdFile: holdBeforeReport || mode === "slow-batch" ? holdPath : undefined,
+            truth: truth.map((t) => ({
+              match: t.text,
+              verdict:
+                t.expected === "not-found"
+                  ? "not found"
+                  : t.expected === "own-view"
+                    ? "own view"
+                    : t.expected,
+              sourceQuote: t.sourceQuote,
+              wrongFragment: t.wrongFragment,
+              rightFragment: t.rightFragment,
+            })),
+          }),
+        );
+      writeCfg("normal");
+
+      const { app, window } = await launchApp(dataDir, {
+        home,
+        ownAi: join(bin, "claude"),
+        extraEnv: { INCARNAMIND_STRESS_CONFIG: configPath },
+      });
+      try {
+        await acceptPlainTextKeys(window);
+        await dismissChatSetup(window);
+        await setWindowSize(app, window, 1100, 800);
+        const folderId = await window.evaluate(
+          async (files) => {
+            const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            const folder = await bridge.createLibraryGroup({
+              name: "Control States",
+              description: "",
+            });
+            await bridge.addDocuments(files, { groupId: folder.id });
+            await bridge.setAgentsEnabled(true);
+            await bridge.connectAgent({
+              name: "Claude Code",
+              client: "claude-code",
+              folderIds: [folder.id],
+            });
+            return folder.id;
+          },
+          [corpusPath, cleanFilePath, lookFilePath, failFilePath, pngPath],
+        );
+        await expectReadyDocuments(window, 4);
+        await expect
+          .poll(async () =>
+            window.evaluate(async () => {
+              const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+              const all = await bridge.listDocuments();
+              return all.filter((d) => d.status === "ready" || d.status === "no-text").length;
+            }),
+          )
+          .toBe(5);
+        const docs = await window.evaluate(() =>
+          (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments(),
+        );
+        const cleanDoc = docs.find((d) => d.name.includes("Clean Summary"))!;
+        const lookDoc = docs.find((d) => d.name.includes("Audit Findings"))!;
+        const failDoc = docs.find((d) => d.name.includes("Failing Draft"))!;
+        const imgDoc = docs.find((d) => d.kind === "image")!;
+
+        const snapPair = async (idPrefix: string, screen: string, state: string) => {
+          for (const [lang, theme, width, height] of [
+            ["en", "light", 1100, 800],
+            ["zh-CN", "dark", 1100, 800],
+          ] as const) {
+            await snap(app, window, {
+              id: `${idPrefix}-${lang}-${theme}`,
+              screen,
+              state,
+              lang,
+              theme,
+              width,
+              height,
+            });
+          }
+        };
+
+        // --- File Check Control States ---
+        // File 1: Never checked
+        await openDocumentAt(window, { documentId: cleanDoc.id });
+        const fileBtn = window.getByTestId("file-check").getByTestId("note-check");
+        await expect(fileBtn).toHaveAttribute("data-state", "check");
+        await snapPair("file-state-1-never", "File Check Control — 1. Never checked", "check");
+
+        // File 2: Checking with progress
+        writeFileSync(holdPath, "hold");
+        writeCfg("normal", true);
+        await pointAndClick(window, fileBtn);
+        await expect(fileBtn).toHaveAttribute("data-state", "checking", { timeout: 30_000 });
+        await snapPair("file-state-2-checking", "File Check Control — 2. Checking", "checking");
+        writeFileSync(configPath, JSON.stringify({ mode: "normal", truth: [] }));
+        await window.evaluate(() => {});
+        const { unlinkSync, existsSync } = await import("node:fs");
+        writeCfg("normal", false);
+        if (existsSync(holdPath)) unlinkSync(holdPath);
+
+        // File 3: All supported (green check)
+        await expect(fileBtn).toHaveAttribute("data-state", "checked", { timeout: 60_000 });
+        await expect(fileBtn).toHaveAttribute("data-tone", "success");
+        await snapPair(
+          "file-state-3-checked",
+          "File Check Control — 3. All supported",
+          "checked (green)",
+        );
+
+        // File 4: Some need a look (contradicted ≠ mark)
+        await openDocumentAt(window, { documentId: lookDoc.id });
+        await pointAndClick(window, fileBtn);
+        await expect(fileBtn).toHaveAttribute("data-state", "look", { timeout: 60_000 });
+        await snapPair(
+          "file-state-4-look",
+          "File Check Control — 4. Some need a look",
+          "look (contradicted ≠)",
+        );
+
+        // File 6: Cannot be checked (Image) + verify narrow viewer header fits without overflow
+        await openDocumentAt(window, { documentId: imgDoc.id });
+        await expect(fileBtn).toHaveAttribute("data-state", "unavailable");
+        await expect(fileBtn).toBeDisabled();
+        await setWindowSize(app, window, 900, 700);
+        const headerOverflow = await window.evaluate(() => {
+          const header = document.querySelector<HTMLElement>('[data-testid="viewer-header"]');
+          return header ? header.scrollWidth - header.clientWidth : 999;
+        });
+        expect(headerOverflow).toBeLessThanOrEqual(2);
+        await snapPair(
+          "file-state-6-unavailable",
+          "File Check Control — 6. Cannot be checked (Image)",
+          "unavailable (disabled)",
+        );
+
+        // File 7: Failed
+        writeCfg("signed-out");
+        await openDocumentAt(window, { documentId: failDoc.id });
+        await pointAndClick(window, fileBtn);
+        await expect(fileBtn).toHaveAttribute("data-state", "failed", { timeout: 30_000 });
+        await snapPair("file-state-7-failed", "File Check Control — 7. Failed", "failed");
+
+        // --- Meeting Note Check Control States ---
+        writeCfg("normal");
+        const meeting = await window.evaluate(async (fId) => {
+          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          return bridge.createMeeting({ folderId: fId });
+        }, folderId);
+        await openFromAllByKey(window, `mind:${meeting.mindId}`);
+        const meetBtn = noteCheck(window);
+
+        // Meeting 6: Empty meeting Note (unavailable, disabled)
+        await expect(meetBtn).toHaveAttribute("data-state", "unavailable");
+        await expect(meetBtn).toBeDisabled();
+        await snapPair(
+          "meeting-state-6-unavailable",
+          "Meeting Note Check Control — 6. Empty (unavailable)",
+          "unavailable (disabled)",
+        );
+
+        // Meeting 1: Never checked
+        await window.evaluate(
+          async ({ id, bytes }) => {
+            const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            await bridge.applyMindUpdate(id, new Uint8Array(bytes));
+          },
+          {
+            id: meeting.mindId,
+            bytes: Array.from(
+              blocksUpdate([mindNode("paragraph", { id: randomUUID() }, [supportedSentence.text])]),
+            ),
+          },
+        );
+        await expect(meetBtn).toHaveAttribute("data-state", "check");
+        await snapPair(
+          "meeting-state-1-never",
+          "Meeting Note Check Control — 1. Never checked",
+          "check",
+        );
+
+        // Meeting 2: Checking
+        writeFileSync(holdPath, "hold");
+        writeCfg("normal", true);
+        await pointAndClick(window, meetBtn);
+        await expect(meetBtn).toHaveAttribute("data-state", "checking", { timeout: 30_000 });
+        await snapPair(
+          "meeting-state-2-checking",
+          "Meeting Note Check Control — 2. Checking",
+          "checking",
+        );
+        writeCfg("normal", false);
+        if (existsSync(holdPath)) unlinkSync(holdPath);
+
+        // Meeting 3: All supported (green)
+        await expect(meetBtn).toHaveAttribute("data-state", "checked", { timeout: 60_000 });
+        await expect(meetBtn).toHaveAttribute("data-tone", "success");
+        await snapPair(
+          "meeting-state-3-checked",
+          "Meeting Note Check Control — 3. All supported",
+          "checked (green)",
+        );
+
+        // Meeting 5: Out of date after edit (Check again)
+        const editor = frontMind(window).getByTestId("mind-editor");
+        await pointAndClick(window, editor);
+        await window.keyboard.press("End");
+        await window.keyboard.press("Enter");
+        await window.keyboard.type(contradictedSentence.text);
+        await expect(meetBtn).toHaveAttribute("data-state", "check");
+        await expect(meetBtn).toHaveAttribute("data-outdated", "");
+        await snapPair(
+          "meeting-state-5-outdated",
+          "Meeting Note Check Control — 5. Out of date (Check again)",
+          "check outdated",
+        );
+
+        // Meeting 4: Some need a look (contradicted ≠ mark)
+        await pointAndClick(window, meetBtn);
+        await expect(meetBtn).toHaveAttribute("data-state", "look", { timeout: 60_000 });
+        await snapPair(
+          "meeting-state-4-look",
+          "Meeting Note Check Control — 4. Some need a look",
+          "look (contradicted ≠)",
+        );
+
+        // Meeting 7: Failed
+        writeCfg("signed-out");
+        const failMeeting = await window.evaluate(async (fId) => {
+          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          return bridge.createMeeting({ folderId: fId });
+        }, folderId);
+        await window.evaluate(
+          async ({ id, bytes }) => {
+            const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            await bridge.applyMindUpdate(id, new Uint8Array(bytes));
+          },
+          {
+            id: failMeeting.mindId,
+            bytes: Array.from(
+              blocksUpdate([mindNode("paragraph", { id: randomUUID() }, [supportedSentence.text])]),
+            ),
+          },
+        );
+        await openFromAllByKey(window, `mind:${failMeeting.mindId}`);
+        await pointAndClick(window, meetBtn);
+        await expect(meetBtn).toHaveAttribute("data-state", "failed", { timeout: 30_000 });
+        await snapPair(
+          "meeting-state-7-failed",
+          "Meeting Note Check Control — 7. Failed",
+          "failed",
+        );
+      } finally {
+        await app.close();
+      }
+    } finally {
       for (const f of [dataDir, sources, home, bin]) await removeDataFolder(f);
     }
   });

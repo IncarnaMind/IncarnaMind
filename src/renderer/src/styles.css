@@ -2189,7 +2189,7 @@
       color: var(--color-ink-meta);
     }
   }
-  /* What needs a look: the only coloured state (warning wash and ink). */
+  /* What needs a look: warning wash and ink, as the margin marks it. */
   .note-check-button[data-state="look"] {
     background: var(--color-warning-wash);
     color: var(--color-warning);
@@ -2200,12 +2200,18 @@
       color: var(--color-warning);
     }
   }
-  /* Neutral icon colour for all non-warning, non-primary states. */
+  .note-check-button[data-state="checked"][data-tone="success"] .note-check-mark {
+    color: var(--color-success);
+  }
+  /* A mark of what is left, as the margin draws those sentences' own: never the checked green. */
   .note-check-button[data-tone="neutral"]:not([data-state="check"]) .note-check-mark {
+    color: var(--color-ink-meta);
+  }
+  .note-check-button[data-state="failed"] .note-check-mark {
     color: var(--color-ink-secondary);
   }
-  .note-check-button[data-state="unavailable"] .note-check-mark {
-    color: var(--color-ink-meta);
+  .note-check-button[data-state="said"][data-tone="warning"] {
+    color: var(--color-warning);
   }
   .note-check-stop {
     display: flex;
@@ -10595,13 +10601,6 @@
     }
     & > .meta-part:has(> .claim-source-name) {
       flex: 0 1 auto;
-      min-width: 64px;
-      overflow: hidden;
-    }
-    & > .meta-part:has(> .claim-source-place) {
-      flex: 0 1 auto;
-      min-width: 0;
-      overflow: hidden;
     }
     .claim-card-cited {
       display: inline-flex;
@@ -10623,14 +10622,6 @@
     display: inline-flex;
     align-items: baseline;
     gap: 4px;
-    max-width: 100%;
-    min-width: 0;
-  }
-  .claim-source-place-text {
-    display: block;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
   .claim-card-none,
   .claim-card-signed {

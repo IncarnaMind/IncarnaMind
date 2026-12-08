@@ -3,7 +3,9 @@ import {
   type CheckButtonInput,
   checkButtonOf,
 } from "../../src/renderer/src/editor/checkButtonState";
+import type { FileCheckOutcome } from "../../src/renderer/src/itemCheck";
 import type { NoteState } from "../../src/renderer/src/noteState";
+import { itemCheckButtonView } from "../../src/renderer/src/viewer/fileCheckProblem";
 import { translate } from "../../src/shared/i18n";
 
 /*
@@ -133,8 +135,8 @@ for (const language of ["en", "zh-CN"] as const) {
       ).toBe(language === "en" ? "Checking…" : "正在核对…");
     });
 
-    // protects=#3794: what needs a look is said in words with its count, and opens the card; fails_when=it reads Checked, or loses its count in the tight row
-    test("what needs a look, with its count kept for a tight row", () => {
+    // protects=#3794: what needs a look is said in words with its count, preserves the worst finding's mark (e.g. contradicted ≠), and opens the card
+    test("what needs a look, with its count and worst finding's mark kept", () => {
       const view = checkButtonOf(
         input({
           state: {
@@ -142,7 +144,7 @@ for (const language of ["en", "zh-CN"] as const) {
             kind: "needs-look",
             look: 2,
             tone: "warning",
-            mark: "unsupported",
+            mark: "contradicted",
             toCheck: 0,
             notChecked: 0,
           },
@@ -150,11 +152,17 @@ for (const language of ["en", "zh-CN"] as const) {
         t,
         language,
       );
-      expect(view).toMatchObject({ kind: "look", words: words.look, short: "2", tone: "warning" });
+      expect(view).toMatchObject({
+        kind: "look",
+        words: words.look,
+        short: "2",
+        tone: "warning",
+        mark: "contradicted",
+      });
     });
 
-    // protects=#3794: a Note whose every sentence is checked reads Checked quietly in neutral tone (colour is only for what needs a look or failed)
-    test("every sentence checked: Checked, neutral", () => {
+    // protects=#3794: a Note whose every sentence is checked reads Checked with the green check
+    test("every sentence checked: Checked, green check", () => {
       const view = checkButtonOf(
         input({
           state: {
@@ -174,7 +182,7 @@ for (const language of ["en", "zh-CN"] as const) {
         words: words.checked,
         count: null,
         mark: "checked",
-        tone: "neutral",
+        tone: "success",
       });
     });
 
@@ -289,8 +297,8 @@ for (const language of ["en", "zh-CN"] as const) {
       });
     });
 
-    // Cannot be checked (every sentence cantCheck): muted unavailable state
-    test("only uncheckable sentences: unavailable state", () => {
+    // Cannot be checked (every sentence cantCheck): muted not-pressable unavailable state
+    test("only uncheckable sentences: disabled unavailable state", () => {
       const view = checkButtonOf(
         input({
           state: {
@@ -305,7 +313,12 @@ for (const language of ["en", "zh-CN"] as const) {
         t,
         language,
       );
-      expect(view).toMatchObject({ kind: "unavailable", words: words.check, tone: "neutral" });
+      expect(view).toMatchObject({
+        kind: "unavailable",
+        words: words.check,
+        tone: "neutral",
+        disabled: true,
+      });
     });
 
     // protects=#3840: the button and its tooltip never say the check's time or the sentences that can be cited, which the card says once; a Note left only with sentences to cite reads Checked with the margin's ring and "+"
@@ -327,7 +340,7 @@ for (const language of ["en", "zh-CN"] as const) {
         t,
         language,
       );
-      expect(clean).toMatchObject({ kind: "checked", title: words.checked, tone: "neutral" });
+      expect(clean).toMatchObject({ kind: "checked", title: words.checked, tone: "success" });
 
       const toCite = checkButtonOf(
         input({
@@ -378,6 +391,63 @@ for (const language of ["en", "zh-CN"] as const) {
     // protects=#3794: a Note with no sentence a check is for shows no button; fails_when=a Note with nothing to check reads Check
     test("nothing to check: no button", () => {
       expect(checkButtonOf(input({ state: null }), t, language)).toBeNull();
+    });
+
+    test("file Check button: non-failure outcomes stay Check; only real failure is Failed; empty file is unavailable", () => {
+      const base = {
+        state: null,
+        wholeCheck: false,
+        hasCheckDoc: false,
+        referenceCount: 0,
+        running: null,
+        asked: null,
+        appRunning: false,
+      };
+      const nonFailures: FileCheckOutcome[] = [
+        { kind: "no-documents", folderId: null },
+        { kind: "no-folder" },
+        { kind: "only-cited", folderId: "folder-1" },
+        { kind: "busy", mindId: "mind-1" },
+        { kind: "local-mode" },
+        { kind: "not-ready", readiness: { ready: false, reason: "no-provider" } },
+        { kind: "not-asked", reason: "no-documents" },
+        { kind: "not-asked", reason: "not-ready" },
+      ];
+      for (const outcome of nonFailures) {
+        const view = itemCheckButtonView({ ...base, outcome }, t, language);
+        expect(view).toMatchObject({ kind: "check", words: words.check });
+        expect(view.disabled).not.toBe(true);
+      }
+
+      const failed = itemCheckButtonView(
+        {
+          ...base,
+          outcome: { kind: "failed", error: { kind: "network", message: "offline" } },
+        },
+        t,
+        language,
+      );
+      expect(failed).toMatchObject({ kind: "failed", words: words.failed, tone: "neutral" });
+
+      const nothing = itemCheckButtonView({ ...base, outcome: { kind: "nothing" } }, t, language);
+      expect(nothing).toMatchObject({
+        kind: "unavailable",
+        words: words.check,
+        title: translate(language, "checkButton.nothingToCheck"),
+        disabled: true,
+      });
+
+      const emptyFile = itemCheckButtonView(
+        { ...base, hasCheckDoc: true, outcome: undefined },
+        t,
+        language,
+      );
+      expect(emptyFile).toMatchObject({
+        kind: "unavailable",
+        words: words.check,
+        title: translate(language, "checkButton.nothingToCheck"),
+        disabled: true,
+      });
     });
   });
 }

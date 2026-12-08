@@ -351,15 +351,18 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
       let cur: WorkbookGiven = t1.given;
       let taskIndex = 0;
       while ((cur.sentences ?? []).length > 0 && cur.task) {
+        const omittedNotice = /Sheet “Notes”: commentary rows .+ not given \(past the 4-part cap\)/;
         if (taskIndex === 0 && cur.sheetsNext !== undefined) task1Paged = true;
-        if (taskIndex === 0 && cur.how?.includes("Notes")) task1OmittedCrossSheet = true;
+        if (taskIndex === 0 && omittedNotice.test(cur.how ?? "")) task1OmittedCrossSheet = true;
         let offset = cur.sheetsNext;
         while (offset !== undefined) {
           const p = await callWorkbookTool(agent, "check_mind_yourself", {
             mindId,
             sheetsFrom: offset,
           });
-          if (taskIndex === 0 && p.given.how?.includes("Notes")) task1OmittedCrossSheet = true;
+          if (taskIndex === 0 && omittedNotice.test(p.given.how ?? "")) {
+            task1OmittedCrossSheet = true;
+          }
           offset = p.given.sheetsNext;
         }
         const rep = await callWorkbookTool(agent, "report_check", {

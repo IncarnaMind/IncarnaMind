@@ -40,8 +40,8 @@ export interface CheckButtonView {
   short: string | null;
   /** Tooltip text describing the state and any remaining details. */
   title: string;
-  /** Warning colour is used only for what needs a look or a failure; all other states stay neutral. */
-  tone: "neutral" | "warning";
+  /** Colour is used only for what the check found (all supported = success, needs a look = warning); all other states stay neutral. */
+  tone: "neutral" | "success" | "warning";
   mark: NoteStateMark | "check" | "running";
   /** True when a previously checked item has new or edited sentences waiting. */
   outdated?: boolean;
@@ -168,7 +168,7 @@ export function checkButtonOf(
     };
   }
 
-  // Some need a look: the only coloured resting state; count always means what needs a look.
+  // Some need a look: count always means what needs a look; mark matches the margin's worst finding.
   if (state.kind === "needs-look" && look !== null) {
     return {
       ...base,
@@ -177,7 +177,7 @@ export function checkButtonOf(
       short: format(state.look),
       title: titled(look),
       tone: "warning",
-      mark: "unsupported",
+      mark: state.mark,
     };
   }
 
@@ -211,11 +211,12 @@ export function checkButtonOf(
       kind: "unavailable",
       words: t("mindCheck.command"),
       title: titled(t("mindCheck.command")),
+      disabled: true,
       mark: "check",
     };
   }
 
-  // All supported (or checked with sentences that can be cited / non-edit unsettled checks): quiet neutral pill, no colour.
+  // All supported (green check) or checked with unsettled caveats (neutral mark).
   if (
     state.kind === "checked" ||
     state.kind === "not-yet-cited" ||
@@ -229,7 +230,7 @@ export function checkButtonOf(
       kind: "checked",
       words,
       title: titled(words),
-      tone: "neutral",
+      tone: unsettled ? "neutral" : "success",
       mark: state.kind === "not-yet-cited" ? "notYetCited" : unsettled ? "notChecked" : "checked",
     };
   }
