@@ -24,7 +24,7 @@ const SAFE_RULE_NAME = /^[A-Za-z0-9_.-]+$/;
 const SAFE_HOST = /^(?:[a-z0-9.-]+|\[[0-9a-f:]+\])$/;
 const ENV_ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const LONG_FLAG = /^--[a-z][a-z0-9-]*$/;
-const WEB_FETCH_TOOL = /^web_?fetch$/i;
+const WEB_FETCH_TOOLS = new Set(["web_fetch", "webfetch"]);
 const FORBIDDEN_WORD_CHAR = /[\s()*$`|;&<>\r\n]/;
 
 function toolNameOf(toolCall: Record<string, unknown> | undefined): string {
@@ -228,7 +228,7 @@ export function qwenProjectRulesFromChoice(
     return aligned ? aligned.map((pattern) => `Bash(${pattern})`) : [];
   }
   if (action.kind === "web") {
-    if (!WEB_FETCH_TOOL.test(toolNameOf(mergedToolCall).trim())) return [];
+    if (!WEB_FETCH_TOOLS.has(toolNameOf(mergedToolCall).trim().toLowerCase())) return [];
     const host = webFetchHostOf(action);
     return host ? [`WebFetch(${host})`] : [];
   }
