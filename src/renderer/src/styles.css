@@ -2957,6 +2957,11 @@
     flex: 1 1 auto;
     min-width: 0;
   }
+  /* Hide the empty Note hint while the Transcript sheet covers it so no letter tip peeks above the sheet. */
+  .mind-tab-sheet[data-meeting-sheet-open] [data-testid="end-hint"],
+  .mind-tab-sheet[data-meeting-sheet-open] .ProseMirror .is-editor-empty::before {
+    visibility: hidden;
+  }
   .meeting-sheet-place {
     position: absolute;
     inset: var(--meeting-notice-clear, 0px) 0 8px;
@@ -3237,7 +3242,7 @@
    * while the window is dragged. Each query is a width at which the row still holds its words in
    * either language, with room to spare: recording, then after Stop.
    */
-  @container sheet-foot (width < 552px) {
+  @container sheet-foot (width < 624px) {
     .meeting-sheet-foot[data-live] .meeting-button--words {
       justify-content: center;
       width: 24px;
@@ -5071,7 +5076,13 @@
        (#3942); Deny stays visible and reachable at any time, and open Grants stay readable (#3988). */
     &[data-unseen] {
       & .own-ask-covers,
-      & .approval-button:not([data-testid="own-ask-deny"]) {
+      & .own-ask-option-warning,
+      &
+        .approval-button:not(
+          [data-testid="own-ask-deny"],
+          [data-option-kind="reject_once"],
+          [data-option-kind="reject_always"]
+        ) {
         visibility: hidden;
         pointer-events: none;
       }
@@ -5163,6 +5174,12 @@
         text-wrap: pretty;
       }
     }
+  }
+  .own-ask-option-warning {
+    margin: -2px 2px 2px;
+    font-size: var(--text-small);
+    line-height: 1.4;
+    color: var(--color-ink-secondary);
   }
   @media (max-height: 320px) {
     .note-ask-foot:has(.own-ask-card) {
@@ -12579,8 +12596,10 @@
   }
   .level-bar {
     width: 2px;
+    height: 12px;
     border-radius: 1px;
     background: currentColor;
+    transform-origin: center;
   }
   .level-warning {
     display: inline-flex;

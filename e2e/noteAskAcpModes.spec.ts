@@ -168,8 +168,9 @@ test("ACP mode picker (Qwen Code): direct copy, On its own answers shell ask wit
     await expect(shellCard).toBeVisible({ timeout: 20_000 });
     await expect(shellCard).toContainText("echo run-1");
     await expect(shellCard.getByTestId("own-ask-answers").getByRole("button")).toHaveText([
-      "Deny",
       "Allow once",
+      "Allow always",
+      "Reject once",
     ]);
     await pointAndClick(window, shellCard.getByRole("button", { name: "Allow once" }));
     await ended(window, mindId, before);
@@ -198,12 +199,36 @@ test("ACP mode picker (Qwen Code): direct copy, On its own answers shell ask wit
     await expect(mcpCard).toContainText("path: docs/x.md");
     await expect(mcpCard).toContainText("content: hi");
     await expect(mcpCard).toContainText("branch: main");
-    await pointAndClick(window, mcpCard.getByRole("button", { name: "Deny" }));
+    await pointAndClick(window, mcpCard.getByRole("button", { name: "Reject once" }));
     await ended(window, mindId, before);
     expect((await readAnswers()).at(-1)).toMatchObject({
       mode: "default",
       result: { outcome: { optionId: "reject-once" } },
     });
+
+    // 5. Four offered options (Goose's exact kind-named options) relabel cleanly in order;
+    // pressing "Always allow" sends `allow_always` and the next ask of the same tool shows 0 cards.
+    before = (await outcomesOf(window, mindId)).length;
+    await send(window, "four-options-remember", "Run with lasting rule");
+    const fourCard = group(window).getByTestId("own-ask-card");
+    await expect(fourCard).toBeVisible({ timeout: 20_000 });
+    await expect(fourCard.getByTestId("own-ask-answers").getByRole("button")).toHaveText([
+      "Always allow",
+      "Allow",
+      "Deny",
+      "Always deny",
+    ]);
+    await pointAndClick(window, fourCard.getByRole("button", { name: "Always allow" }));
+    await ended(window, mindId, before);
+    expect((await readAnswers()).at(-1)).toMatchObject({
+      mode: "default",
+      result: { outcome: { optionId: "allow_always" } },
+    });
+
+    before = (await outcomesOf(window, mindId)).length;
+    await send(window, "four-options-remember", "Run again remembered");
+    await ended(window, mindId, before);
+    await expect(group(window).getByTestId("own-ask-card")).toHaveCount(0);
   } finally {
     await app.close();
   }
@@ -256,7 +281,7 @@ test("ACP mode picker (Qwen Code): starting in Qwen's classifier 'auto' mode sho
     const shellCard = group(window).getByTestId("own-ask-card");
     await expect(shellCard).toBeVisible({ timeout: 20_000 });
     await expect(shellCard).toContainText("echo run-1");
-    await pointAndClick(window, shellCard.getByRole("button", { name: "Deny" }));
+    await pointAndClick(window, shellCard.getByRole("button", { name: "Reject once" }));
     await ended(window, mindId, before);
     expect((await readAnswers()).at(-1)).toMatchObject({
       mode: "auto",
@@ -288,7 +313,7 @@ test("ACP mode picker (Qwen Code): starting in Qwen's classifier 'auto' mode sho
     await send(window, "shell-ask", "Run back in your setting");
     const restoredCard = group(window).getByTestId("own-ask-card");
     await expect(restoredCard).toBeVisible({ timeout: 20_000 });
-    await pointAndClick(window, restoredCard.getByRole("button", { name: "Deny" }));
+    await pointAndClick(window, restoredCard.getByRole("button", { name: "Reject once" }));
     await ended(window, mindId, before);
     expect((await readAnswers()).at(-1)).toMatchObject({
       mode: "auto",
@@ -388,7 +413,10 @@ test("ACP mode picker (program with no modes): On its own answers asks with 0 ca
     const questionCardActs = group(window).getByTestId("own-ask-card");
     await expect(questionCardActs).toBeVisible({ timeout: 20_000 });
     await expect(questionCardActs).toContainText("Deploy to staging?");
-    await pointAndClick(window, questionCardActs.getByRole("button", { name: "Allow once" }));
+    await pointAndClick(
+      window,
+      questionCardActs.getByRole("button", { name: "Allow", exact: true }),
+    );
     await ended(window, mindId, before);
     expect((await readCustomAnswers()).at(-1)?.result).toEqual({
       outcome: { outcome: "selected", optionId: "allow" },

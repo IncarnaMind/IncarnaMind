@@ -125,6 +125,29 @@ const STD_OPTIONS = [
   { optionId: "allow-always", kind: "allow_always", name: "Allow always" },
   { optionId: "reject-once", kind: "reject_once", name: "Reject once" },
 ];
+const FOUR_OPTIONS = [
+  { optionId: "allow_always", kind: "allow_always", name: "allow_always" },
+  { optionId: "allow_once", kind: "allow_once", name: "allow_once" },
+  { optionId: "reject_once", kind: "reject_once", name: "reject_once" },
+  { optionId: "reject_always", kind: "reject_always", name: "reject_always" },
+];
+const readRemembered = () => {
+  const path = beside("remembered-tools.json");
+  if (!path) return [];
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return [];
+  }
+};
+const rememberTool = (name) => {
+  const path = beside("remembered-tools.json");
+  if (!path) return;
+  const set = new Set(readRemembered());
+  set.add(name);
+  writeFileSync(path, JSON.stringify([...set]));
+};
+let pendingToolName = "";
 
 const finishPrompt = (reply) => {
   if (promptId === null) return;
@@ -253,6 +276,29 @@ rl.on("line", (line) => {
       });
       return;
     }
+    if (scenario === "four-options-remember") {
+      if (readRemembered().includes("run_shell_command")) {
+        finishPrompt("Ran remembered run_shell_command.");
+        return;
+      }
+      askSeq += 1;
+      pendingToolName = "run_shell_command";
+      send({
+        id: 700 + askSeq,
+        method: "session/request_permission",
+        params: {
+          sessionId: "qwen-s-1",
+          toolCall: {
+            toolCallId: `four-${askSeq}`,
+            name: "run_shell_command",
+            kind: "execute",
+            rawInput: { command: `echo remembered-${askSeq}` },
+          },
+          options: FOUR_OPTIONS,
+        },
+      });
+      return;
+    }
     if (scenario === "external-mcp-path") {
       askSeq += 1;
       send({
@@ -283,6 +329,10 @@ rl.on("line", (line) => {
   if (typeof msg.id === "number" && msg.id >= 700) {
     appendBeside("answers.jsonl", { id: msg.id, mode: currentMode, result: msg.result });
     const chosen = msg.result?.outcome?.optionId ?? msg.result?.outcome?.outcome ?? "unknown";
+    if (chosen === "allow_always" && pendingToolName !== "") {
+      rememberTool(pendingToolName);
+    }
+    pendingToolName = "";
     finishPrompt(`Answered ${chosen} in ${currentMode}.`);
   }
 });

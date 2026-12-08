@@ -10,6 +10,8 @@ export function PdfFindBar({
   current,
   searching,
   focusRequest,
+  tabId: tabIdProp,
+  testIdPrefix = "pdf-find",
   onQueryChange,
   onStep,
   onClose,
@@ -19,12 +21,15 @@ export function PdfFindBar({
   current: number;
   searching: boolean;
   focusRequest: number;
+  tabId?: string | null;
+  testIdPrefix?: string;
   onQueryChange(query: string): void;
   onStep(delta: 1 | -1): void;
   onClose(): void;
 }) {
   const t = useT();
-  const tabId = useContext(ViewerTabContext);
+  const tabIdFromContext = useContext(ViewerTabContext);
+  const tabId = tabIdProp ?? tabIdFromContext;
   const bar = useRef<HTMLElement>(null);
   const field = useRef<HTMLInputElement>(null);
 
@@ -77,7 +82,7 @@ export function PdfFindBar({
   return (
     <search
       ref={bar}
-      data-testid="pdf-find-bar"
+      data-testid={`${testIdPrefix}-bar`}
       aria-label={t("viewer.find.label")}
       className="find-bar pdf-find-bar"
       onKeyDown={onBarKeyDown}
@@ -86,7 +91,7 @@ export function PdfFindBar({
         <input
           ref={field}
           type="text"
-          data-testid="pdf-find-field"
+          data-testid={`${testIdPrefix}-field`}
           aria-label={t("viewer.find.label")}
           placeholder={t("editor.find.placeholder")}
           value={query}
@@ -95,7 +100,7 @@ export function PdfFindBar({
           onKeyDown={onKeyDown}
         />
         <span
-          data-testid="pdf-find-count"
+          data-testid={`${testIdPrefix}-count`}
           aria-live="polite"
           className={`find-count ${noMatches ? "find-count--none" : ""}`}
         >
@@ -104,7 +109,7 @@ export function PdfFindBar({
         </span>
         <button
           type="button"
-          data-testid="pdf-find-previous"
+          data-testid={`${testIdPrefix}-previous`}
           title={t("editor.find.previous")}
           aria-label={t("editor.find.previous")}
           disabled={count === 0}
@@ -114,7 +119,7 @@ export function PdfFindBar({
         </button>
         <button
           type="button"
-          data-testid="pdf-find-next"
+          data-testid={`${testIdPrefix}-next`}
           title={t("editor.find.next")}
           aria-label={t("editor.find.next")}
           disabled={count === 0}
@@ -124,7 +129,7 @@ export function PdfFindBar({
         </button>
         <button
           type="button"
-          data-testid="pdf-find-close"
+          data-testid={`${testIdPrefix}-close`}
           title={t("editor.find.close")}
           aria-label={t("editor.find.close")}
           onClick={onClose}

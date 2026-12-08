@@ -37,6 +37,7 @@ import type {
   ExternalService,
   NoteAction,
   NoteAnswer,
+  NoteAskOption,
   NoteSuggested,
   OpenAtLogin,
   SandboxLevel,
@@ -1908,7 +1909,7 @@ export type OwnAiEnd =
       endedBy?: OwnAiFailure;
       endedLimit?: OwnAiLimit;
     }
-  | { kind: "failed"; reason: OwnAiFailure; limit?: OwnAiLimit };
+  | { kind: "failed"; reason: OwnAiFailure; limit?: OwnAiLimit; handOnQueued?: true };
 
 /**
  * What a run with its own abilities asks before it does something with a tool of its own (#3653):
@@ -1924,6 +1925,8 @@ export interface OwnAiAsk {
    * this session", #3653): the card's "request" answer, applied whole.
    */
   forRequest?: NoteSuggested[];
+  /** Offered ACP options in the program's order, when the program supplies its own choices (#4049). */
+  options?: NoteAskOption[];
 }
 
 /** A model the User's command-line AI offers, as it lists them itself. */
@@ -2006,7 +2009,7 @@ export interface OwnAiRunner {
      * subscribes, so agents whose MCP servers connect asynchronously can wait before sending a
      * prompt (#3966).
      */
-    waitForToolsListed?(signal: AbortSignal): Promise<void>;
+    waitForToolsListed?(signal: AbortSignal, fresh?: boolean): Promise<void>;
     tools: readonly string[] | "all";
     /**
      * The agent works with its own tools too, on the User's own settings for it (#3653): beside

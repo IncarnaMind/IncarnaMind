@@ -53,7 +53,7 @@ export const messages = {
   "consent.data.own-ai-context":
     "In a note’s conversation, what Claude Code adds by its own settings: your CLAUDE.md files, its memory, your skills, and what your own servers, connectors, commands, files and web pages give it, as its settings allow",
   "consent.data.own-ai-context.antigravity":
-    "In a note’s conversation, what Antigravity adds by its own settings: your GEMINI.md and AGENTS.md files, skills, and what your own tool servers, commands, files and web pages give it, as its settings allow. When started in “On its own”, Antigravity runs with --dangerously-skip-permissions and IncarnaMind answers standard one-time permission asks itself (questions still ask you, and other asks or Plan mode do not auto-allow)",
+    "In a note’s conversation, what Antigravity adds by its own settings: your GEMINI.md and AGENTS.md files, skills, and what your own tool servers, commands, files and web pages give it, as its settings allow. In “On its own”, Antigravity starts with --dangerously-skip-permissions when chosen before a request, and both at start and after switching during a request IncarnaMind answers standard one-time permission asks itself (questions still ask you, and other asks or Plan mode do not auto-allow)",
   "consent.data.own-ai-context.codex":
     "In a note’s conversation, what Codex adds by its own settings: your AGENTS.md in its own folder, your skills, and what your own servers, apps, commands, files and web pages give it, as its settings allow. Its memories are off here",
   "consent.data.own-ai-context.gemini-cli":

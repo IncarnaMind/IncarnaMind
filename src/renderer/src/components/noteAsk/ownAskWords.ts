@@ -405,7 +405,14 @@ function partsOf(t: Translate, language: string, action: NoteAction, agent: stri
     ];
   }
   if (action.kind === "web") return pageWords(t, action);
-  if (action.kind === "other") return [t("ownAsk.facts.uses", { paths: named(t, action.value) })];
+  if (action.kind === "other") {
+    if (action.value === "") return [];
+    return [
+      action.question
+        ? visible(action.value)
+        : t("ownAsk.facts.uses", { paths: named(t, action.value) }),
+    ];
+  }
   if (action.kind === "search") return [named(t, action.value)];
   if (action.kind === "tool") {
     return [

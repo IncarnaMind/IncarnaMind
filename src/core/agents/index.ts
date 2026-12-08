@@ -1716,7 +1716,7 @@ export function createAgents(options: AgentsOptions) {
       requestTrace?: CheckRun["requestTrace"],
     ): {
       launch: AgentLaunch;
-      waitForToolsListed(signal: AbortSignal): Promise<void>;
+      waitForToolsListed(signal: AbortSignal, fresh?: boolean): Promise<void>;
       end(): Promise<void>;
     } {
       askedChecks.withdraw(mindId);
@@ -1751,7 +1751,7 @@ export function createAgents(options: AgentsOptions) {
       requestTrace?: CheckRun["requestTrace"],
     ): {
       launch: AgentLaunch;
-      waitForToolsListed(signal: AbortSignal): Promise<void>;
+      waitForToolsListed(signal: AbortSignal, fresh?: boolean): Promise<void>;
       end(): Promise<void>;
     } {
       const targetId = replyTargetId(turnId);
@@ -1781,7 +1781,7 @@ export function createAgents(options: AgentsOptions) {
       hears: ConversationHears = {},
     ): {
       launch: AgentLaunch;
-      waitForToolsListed(signal: AbortSignal): Promise<void>;
+      waitForToolsListed(signal: AbortSignal, fresh?: boolean): Promise<void>;
       onToolsUnavailable(listener: () => void): () => void;
       discoverOnlyUnlisted(): boolean;
       setProgramVersion(version: string | null): void;

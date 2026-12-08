@@ -1021,4 +1021,52 @@ describe("Pausing my microphone, in the Transcript", { timeout: 60_000 }, () => 
     expect(order).toContain("ready");
     expect(order.indexOf("saved")).toBeGreaterThan(order.lastIndexOf("ready"));
   });
+
+  test("sleeping mid-meeting writes a sleep gap to the saved Transcript WebVTT (#4226)", async () => {
+    const dataDir = await createTempDataFolder();
+    const { core, record } = await transcribingCore(dataDir);
+    const meeting = await core.createMeeting();
+    await core.startMeeting({ meetingId: meeting.id });
+    record(9 * SECOND);
+    await until(core, meeting.id, (transcript) => transcript.lines >= 2);
+
+    core.systemSleeping();
+    core.systemAwake();
+    record(9 * SECOND);
+    await until(core, meeting.id, (transcript) => transcript.lines >= 4);
+
+    await core.stopMeeting(meeting.id);
+    const saved = await until(core, meeting.id, (transcript) => transcript.state === "saved");
+    const vtt = readVtt(readFileSync(saved.savedPath as string, "utf8"));
+    expect(vtt.gaps).toContainEqual({ fromMs: 9 * SECOND, toMs: 9 * SECOND, reason: "sleep" });
+  });
+
+  test("recovering and resuming after an abrupt close writes an interrupted gap to the saved Transcript WebVTT (#4226)", async () => {
+    const dataDir = await createTempDataFolder();
+    const first = await transcribingCore(dataDir);
+    const meeting = await first.core.createMeeting();
+    await first.core.startMeeting({ meetingId: meeting.id });
+    first.record(10 * SECOND);
+    await until(first.core, meeting.id, (transcript) => transcript.lines >= 2);
+    // Close without stopping to simulate an abrupt exit during recording.
+    first.core.close();
+
+    const second = await transcribingCore(dataDir);
+    const recovered = (await second.core.listMeetings()).find((each) => each.id === meeting.id);
+    expect(recovered).toMatchObject({ status: "paused", pausedBy: "interrupted" });
+    await second.core.resumeMeeting(meeting.id);
+    second.record(9 * SECOND);
+    await until(second.core, meeting.id, (transcript) => transcript.lines >= 4);
+
+    await second.core.stopMeeting(meeting.id);
+    const saved = await until(
+      second.core,
+      meeting.id,
+      (transcript) => transcript.state === "saved",
+    );
+    const vtt = readVtt(readFileSync(saved.savedPath as string, "utf8"));
+    expect(vtt.gaps.some((gap) => gap.reason === "interrupted" && gap.fromMs === gap.toMs)).toBe(
+      true,
+    );
+  });
 });

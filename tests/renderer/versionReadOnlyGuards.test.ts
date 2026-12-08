@@ -96,6 +96,7 @@ vi.mock("../../src/renderer/src/components/meetings/MeetingFoot", () => ({
   MeetingFoot: () => null,
   MeetingSheet: () => null,
   useMeetingFootShown: () => false,
+  useSheetOpen: () => false,
 }));
 vi.mock("../../src/renderer/src/components/MeetingInMind", () => ({
   MeetingInMind: () => null,

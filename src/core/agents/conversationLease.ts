@@ -51,10 +51,11 @@ export function createConversationLease(
     for (const waiter of listedWaiters) waiter.resolve();
     listedWaiters.clear();
   };
-  const waitForToolsListed = (signal: AbortSignal): Promise<void> => {
+  const waitForToolsListed = (signal: AbortSignal, fresh?: boolean): Promise<void> => {
     if (closedLease) {
       return Promise.reject(new AgentRefusedError("off", "This session has already closed."));
     }
+    if (fresh) listed = false;
     if (listed) return Promise.resolve();
     if (signal.aborted) return Promise.reject(signal.reason);
     return new Promise<void>((resolve, reject) => {

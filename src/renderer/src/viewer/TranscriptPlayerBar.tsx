@@ -1,4 +1,4 @@
-import { paddedClockTime } from "../../../shared/clock";
+import { clockTime } from "../../../shared/clock";
 import { CloseLineIcon, PauseLineIcon, ResumeLineIcon } from "../components/icons";
 import { ProblemMark } from "../components/ProblemLine";
 import { describeError } from "../errors";
@@ -48,7 +48,7 @@ export function TranscriptPlayerBar({ owner }: { owner: string }) {
       {failure === null ? (
         <>
           <span data-testid="transcript-player-time" className="tabular-nums whitespace-nowrap">
-            {paddedClockTime(positionMs)} / {paddedClockTime(endMs)}
+            {clockTime(positionMs)} / {clockTime(endMs)}
           </span>
           <span aria-hidden="true" className="transcript-player-track">
             <span
