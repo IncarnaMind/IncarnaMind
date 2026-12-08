@@ -274,6 +274,38 @@ describe("MeetingNotesAgentSetting", () => {
     expect(labels).toEqual(["Depends on the note", "Goose", "Claude Code"]);
   });
 
+  test("says 'Depends on the note' for a lone AI scoped to one folder, and names a lone all-folders AI", async () => {
+    const scopedClaude = pairing("claude-id", "Claude Code", "claude-code", ["folder-1"]);
+    mockState.agents = [scopedClaude];
+    mockState.askableAgents = [scopedClaude];
+    mockState.hostedAgents = [scopedClaude];
+    mockState.meetingNotesAgentId = null;
+    mockState.chatModel = null;
+
+    await act(async () => {
+      root?.render(createElement(MeetingNotesAgentSetting));
+    });
+    let select = byTestId("meeting-notes-agent") as HTMLSelectElement;
+    expect(select.value).toBe("");
+    expect([...select.querySelectorAll("option")].map((o) => o.textContent)).toEqual([
+      "Depends on the note",
+      "Claude Code",
+    ]);
+
+    const allClaude = pairing("claude-id", "Claude Code", "claude-code", ["all"]);
+    mockState.agents = [allClaude];
+    mockState.askableAgents = [allClaude];
+    mockState.hostedAgents = [allClaude];
+    await act(async () => {
+      root?.render(createElement(MeetingNotesAgentSetting));
+    });
+    select = byTestId("meeting-notes-agent") as HTMLSelectElement;
+    expect(select.value).toBe("claude-id");
+    expect([...select.querySelectorAll("option")].map((o) => o.textContent)).toEqual([
+      "Claude Code",
+    ]);
+  });
+
   test("says 'None ready' when pairings exist but none are askable", async () => {
     const claude = pairing("claude-id", "Claude Code", "claude-code", []);
     mockState.agents = [claude];

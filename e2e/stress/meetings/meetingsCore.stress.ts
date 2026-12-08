@@ -24,6 +24,7 @@ import {
   compareScriptedTranscriptExact,
   compareTranscriptToScript,
   renderTurns,
+  SAMPLE_RATE,
   SHORT_EN_TURNS,
   SHORT_ZH_TURNS,
 } from "./audio";
@@ -59,6 +60,15 @@ async function recordMetrics(name: string, payload: unknown): Promise<void> {
   await writeFile(join(METRICS_DIR, `${name}.json`), `${JSON.stringify(payload, null, 2)}\n`);
 }
 
+function toneSamples(durationMs: number, hertz: number, level: number): Int16Array {
+  const count = Math.round((durationMs * SAMPLE_RATE) / 1000);
+  const out = new Int16Array(count);
+  for (let i = 0; i < count; i++) {
+    out[i] = Math.round(Math.sin((2 * Math.PI * hertz * i) / SAMPLE_RATE) * level);
+  }
+  return out;
+}
+
 test("M1-scripted: scripted stand-in recogniser exact line-by-line check (text, side, order, nothing missing or doubled)", async () => {
   test.setTimeout(3 * 60_000);
   const dataDir = await createStressFolder("m1-scripted-exact");
@@ -72,6 +82,17 @@ test("M1-scripted: scripted stand-in recogniser exact line-by-line check (text, 
     "Operating margin improved to eighteen point four percent this quarter.",
     "Confirmed, legal will review the addendum tomorrow morning.",
   ];
+  // 8 deterministic alternating bursts: the 6 unique lines, then the first line of each cycle again.
+  const expectedAll = [
+    { side: "me" as const, text: at(meLines, 0) },
+    { side: "them" as const, text: at(theirLines, 0) },
+    { side: "me" as const, text: at(meLines, 1) },
+    { side: "them" as const, text: at(theirLines, 1) },
+    { side: "me" as const, text: at(meLines, 2) },
+    { side: "them" as const, text: at(theirLines, 2) },
+    { side: "me" as const, text: at(meLines, 0) },
+    { side: "them" as const, text: at(theirLines, 0) },
+  ];
   const { app, window } = await launchApp(dataDir, {
     transcriber: { lines: meLines, theirLines },
   });
@@ -79,43 +100,47 @@ test("M1-scripted: scripted stand-in recogniser exact line-by-line check (text, 
     await setWindowSize(app, window, 1100, 760);
     await dismissChatSetup(window);
     await configureLocalMeetings(window);
+    await installScriptedCapture(app);
     await recordMeeting(window);
     const meetingId = await window.evaluate(async () => {
       const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       return (await core.listMeetings()).find((m) => m.status === "recording")?.id ?? "";
     });
     const sheet = await openMeetingSheet(window);
+    const meBurst = toneSamples(600, 440, 6000);
+    const themBurst = toneSamples(600, 660, 3000);
+    for (const turn of expectedAll) {
+      await playTurnRealtime(app, {
+        side: turn.side,
+        voice: "tone",
+        text: turn.text,
+        samples: turn.side === "me" ? meBurst : themBurst,
+        durationMs: 600,
+        pauseAfterMs: 700,
+      });
+    }
     await expect
       .poll(async () => sheet.getByTestId("transcript-line").count(), { timeout: 30_000 })
-      .toBeGreaterThanOrEqual(meLines.length + theirLines.length);
+      .toBe(expectedAll.length);
     await stopMeeting(window);
     await waitForMeetingSaved(window, meetingId);
 
     const { cues, rawNonMonotonicCount } = await readSavedVtt(dataDir, meetingId);
-    const meCues = cues.filter((c) => c.speaker === "Me");
-    const themCues = cues.filter((c) => c.speaker !== "Me");
-    const meExact = compareScriptedTranscriptExact(
-      meLines.map((text) => ({ side: "me" as const, text })),
-      meCues.slice(0, meLines.length),
-      rawNonMonotonicCount,
-    );
-    const themExact = compareScriptedTranscriptExact(
-      theirLines.map((text) => ({ side: "them" as const, text })),
-      themCues.slice(0, theirLines.length),
-      rawNonMonotonicCount,
-    );
-    // Check no line was dropped or doubled within the first complete cycle on each channel.
+    const exact = compareScriptedTranscriptExact(expectedAll, cues, rawNonMonotonicCount);
     expect(rawNonMonotonicCount).toBe(0);
-    expect(meExact.exact).toBe(true);
-    expect(themExact.exact).toBe(true);
-    for (let i = 1; i < cues.length; i++) {
-      expect(cues[i]?.startMs ?? 0).toBeGreaterThanOrEqual(cues[i - 1]?.startMs ?? 0);
-    }
+    expect(cues).toHaveLength(expectedAll.length);
+    expect(exact).toMatchObject({
+      exact: true,
+      missing: [],
+      extra: [],
+      mismatches: [],
+      rawNonMonotonicCount: 0,
+    });
     await recordMetrics("m1-scripted-exact", {
+      expectedCues: expectedAll.length,
       totalCues: cues.length,
       rawNonMonotonicCount,
-      meExact,
-      themExact,
+      exact,
     });
   } finally {
     await closeMeetingApp(app, dataDir);

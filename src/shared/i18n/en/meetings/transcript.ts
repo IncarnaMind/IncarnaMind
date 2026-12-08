@@ -9,6 +9,7 @@ export const messages = {
   "meetings.transcript.empty": "Nothing to transcribe, so no transcript was saved.",
   "meetings.transcript.engineStopped":
     "Transcription stopped — still recording. Try again transcribes what was missed.",
+  "meetings.transcript.engineStoppedEnded": "Transcription stopped; recording ended.",
   "meetings.transcript.engineStoppedNoAudio":
     "Transcription stopped and recording ended; audio wasn’t kept.",
   "meetings.transcript.engineStoppedPaused":

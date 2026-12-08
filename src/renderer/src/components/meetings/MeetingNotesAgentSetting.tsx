@@ -18,11 +18,9 @@ function resolveAutoAgent(
   askable: readonly AgentPairing[] | null,
 ): { kind: "single"; id: string } | { kind: "per-note" } | { kind: "none" } | { kind: "loading" } {
   if (hosted === null || askable === null) return { kind: "loading" };
-  const eligibleIds = new Set([...hosted, ...askable].map((agent) => agent.id));
-  if (eligibleIds.size === 0) return { kind: "none" };
   const primary = hosted[0] ?? askable[0];
   if (!primary) return { kind: "none" };
-  if (eligibleIds.size === 1 || primary.folderIds.includes(ALL_SHARED_ID)) {
+  if (primary.folderIds.includes(ALL_SHARED_ID)) {
     return { kind: "single", id: primary.id };
   }
   return { kind: "per-note" };

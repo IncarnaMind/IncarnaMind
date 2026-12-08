@@ -8,6 +8,7 @@ export const messages = {
   "meetings.transcript.downloading": "录制中，语音模型已下载 {percent}%，共 {size}",
   "meetings.transcript.empty": "没有可转写的内容，未保存转写稿。",
   "meetings.transcript.engineStopped": "转写已停止，仍在录制。重试会从录音补全漏掉的部分。",
+  "meetings.transcript.engineStoppedEnded": "转写已停止，录制已结束。",
   "meetings.transcript.engineStoppedNoAudio": "转写已停止，录制已结束且未保留录音。",
   "meetings.transcript.engineStoppedPaused": "转写已停止，录制已暂停。重试会从录音补全漏掉的部分。",
   "meetings.transcript.finishing": "正在完成转写稿…",

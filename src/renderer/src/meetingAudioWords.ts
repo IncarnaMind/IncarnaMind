@@ -101,12 +101,12 @@ export function stoppedBeforeEndSaid(
       return t("meetings.transcript.stoppedBeforeEndDayAfter");
     case "today":
     case "tomorrow":
-      if (stay.passed) return t("meetings.transcript.engineStoppedNoAudio");
+      if (stay.passed) return t("meetings.transcript.engineStoppedEnded");
       return stay.kind === "today"
         ? t("meetings.transcript.stoppedBeforeEndToday", { time: stay.time })
         : t("meetings.transcript.stoppedBeforeEndTomorrow", { time: stay.time });
     case "later":
-      if (stay.passed) return t("meetings.transcript.engineStoppedNoAudio");
+      if (stay.passed) return t("meetings.transcript.engineStoppedEnded");
       return t("meetings.transcript.stoppedBeforeEndUntil", { time: stay.dateTime });
     case "deleted":
     case "none":
