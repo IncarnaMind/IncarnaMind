@@ -94,6 +94,8 @@ When Antigravity's command-line program (`agy` 1.5.20 or later) is installed on 
 
 For Gemini Code Assist Standard and Enterprise; Google AI Pro and Ultra subscribers use Antigravity, above. Click **Connect**: IncarnaMind copies one line, `gemini mcp add -s user …` ([docs](https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md)). Paste it into Terminal and press Return, then start Gemini CLI again; `/mcp` lists IncarnaMind.
 
+With Gemini CLI `0.71.1` or later installed, you can also ask Gemini CLI directly at the foot of a Note. IncarnaMind runs `gemini --acp` in the conversation's own folder with `--allowed-mcp-server-names incarnamind_note` (and `INCARNAMIND_HOSTED_RUN=1`) so only IncarnaMind's per-session server starts without writing a workspace `.gemini/settings.json`, attaches that per-session server (`incarnamind_note`), and shows Gemini CLI's asks before it acts outside your Notes and Library. Sealed background Checks are not offered on Gemini CLI; pressing **Check** asks in the Note's conversation instead.
+
 <a id="devin"></a>
 ### Devin Desktop (formerly Windsurf)
 

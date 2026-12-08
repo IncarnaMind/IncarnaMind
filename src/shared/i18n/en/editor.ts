@@ -77,6 +77,7 @@ export const messages = {
   // Onboarding: the example note and the "Get started" checklist.
   "editor.hint.empty": "Start writing, or {ask}",
   "editor.hint.empty.ask": "press {shortcut} to ask a Question…",
+  "editor.hint.empty.plain": "Start writing…",
   "editor.hint.first": "A note: write here and ask your Documents, every quote checked. {ask}",
   "editor.hint.first.ask": "Press {shortcut} to ask.",
   "editor.link.edit": "Edit",

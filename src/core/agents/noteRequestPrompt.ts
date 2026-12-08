@@ -164,6 +164,7 @@ export function promptOf(
   checkAsItLands: boolean,
   folder: AgentNoteFolderParts | null = null,
   empty = false,
+  wholeNoteCheck = true,
 ): string {
   const where =
     title === ""
@@ -172,7 +173,9 @@ export function promptOf(
   const english = language === LANGUAGE_NAMES.en;
   return [
     `${where}, the User's request: ${request}`,
-    "For a request to check the whole Note they are in, call check_this_note before reading the Note or Documents for the check. Follow the order the User asks for if the request also includes edits. If it returns running, call it again before replying. If it returns unavailable, check in the conversation with check_mind_yourself and report_check. Otherwise, report the problem or the final counts from its result. After a background Check, read more only for a follow-up the User also requested.",
+    wholeNoteCheck
+      ? "For a request to check the whole Note they are in, call check_this_note before reading the Note or Documents for the check. Follow the order the User asks for if the request also includes edits. If it returns running, call it again before replying. If it returns unavailable, check in the conversation with check_mind_yourself and report_check. Otherwise, report the problem or the final counts from its result. After a background Check, read more only for a follow-up the User also requested."
+      : "For a request to check the whole Note they are in, check in the conversation with check_mind_yourself and report_check. Follow the order the User asks for if the request also includes edits.",
     ...(quote === "" ? [] : [`The words they selected in it: “${quote}”`]),
     ...(quote === "" && empty
       ? [

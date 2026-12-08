@@ -35,6 +35,8 @@ export const messages = {
     "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话。Antigravity 会在它自己的文件夹（~/.gemini）里保存每段对话的会话文件，直到你在那里清除；在历史对话中删除会移除 IncarnaMind 里的记录和会话关联",
   "consent.data.note-requests.codex":
     "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话；以及你向通话助手提的问题。Codex 会把每段对话保存在这台电脑上，直到你在历史对话中删除、彻底删除它唯一涉及的笔记、断开它或在这里撤回（与其他笔记共用的对话会保留）",
+  "consent.data.note-requests.gemini-cli":
+    "笔记标题、你每次在笔记底部输入框里发送的内容、你选中的文字（未选中文字时，为光标所在段落开头的文字，最多 80 个字符），以及笔记的通话正在录制或已暂停时转写稿的名称和仍在转写、尚未定稿的话。Gemini CLI 会在它自己的文件夹（默认为 ~/.gemini；设置了 GEMINI_CLI_HOME 时，为该变量指向的文件夹）里保存每段对话的会话文件，直到你在那里清除；在历史对话中删除会移除 IncarnaMind 里的记录和会话关联",
   "consent.data.note-requests.goose":
     "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话。Goose 会在它自己的数据文件夹里保存每段对话的会话文件，直到你在那里清除；在历史对话中删除会移除 IncarnaMind 里的记录和会话关联",
   "consent.data.note-requests.custom-acp":
@@ -49,13 +51,15 @@ export const messages = {
   "consent.data.own-ai-context":
     "在笔记的对话里，Claude Code 按它自己的设置加入的内容：你的 CLAUDE.md 文件、它的记忆、你的技能，以及你自己的服务器、连接器、命令、文件和网页给它的内容，以它的设置允许的为限",
   "consent.data.own-ai-context.antigravity":
-    "在笔记的对话里，Antigravity 按它自己的设置加入的内容：你的 GEMINI.md 和 AGENTS.md 文件、技能，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限",
+    "在笔记的对话里，Antigravity 按它自己的设置加入的内容：你的 GEMINI.md 和 AGENTS.md 文件、技能，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限。在“自主执行”下启动时，Antigravity 会带上 --dangerously-skip-permissions，IncarnaMind 会代为一次性允许标准的权限询问（向你提问时仍会询问，其他询问或 Plan 模式下不会自动允许）",
   "consent.data.own-ai-context.codex":
     "在笔记的对话里，Codex 按它自己的设置加入的内容：你在它自己文件夹里的 AGENTS.md、你的技能，以及你自己的服务器、应用、命令、文件和网页给它的内容，以它的设置允许的为限。这里不使用它的记忆",
+  "consent.data.own-ai-context.gemini-cli":
+    "在笔记的对话里，Gemini CLI 按它自己的设置加入的内容：你的 GEMINI.md 文件、技能、扩展上下文、钩子，以及命令、文件和网页给它的内容，以它的设置允许的为限。这里只启动 IncarnaMind 的服务器，不启动你的其他工具服务器或扩展服务器",
   "consent.data.own-ai-context.goose":
     "在笔记的对话里，Goose 按它自己的设置加入的内容：你的 .goosehints 文件、扩展，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限",
   "consent.data.own-ai-context.custom-acp":
-    "在笔记的对话里，你选择的程序按它自己的设置加入的内容：你的说明文件、技能，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限",
+    "在笔记的对话里，你选择的程序按它自己的设置加入的内容：你的说明文件、技能，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限。选择“自主执行”时，IncarnaMind 会代为一次性允许标准的权限询问（向你提问时仍会询问，其他询问或 Plan 模式下不会自动允许）",
   "consent.data.own-ai-context.kimi-code":
     "在笔记的对话里，Kimi Code 按它自己的设置加入的内容：你的 AGENTS.md 文件、技能，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限",
   "consent.data.own-ai-context.opencode":
@@ -127,6 +131,7 @@ export const messages = {
     "在你点“核对”、在笔记底部提问或在通话中使用通话助手时，在这台电脑上启动你自己的 AI",
   "consent.flow.hosted-agents.purpose.antigravity":
     "在你于笔记底部提问时，在这台电脑上启动 Antigravity",
+  "consent.flow.hosted-agents.purpose.gemini": "在你于笔记底部提问时，在这台电脑上启动 Gemini CLI",
   "consent.flow.hosted-agents.purpose.goose": "在你于笔记底部提问时，在这台电脑上启动 Goose",
   "consent.flow.hosted-agents.purpose.customAcp":
     "在你于笔记底部提问时，在这台电脑上启动你选择的程序",

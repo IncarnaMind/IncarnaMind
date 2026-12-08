@@ -1,6 +1,7 @@
 /*
- * Adapted from stablyai/orca (commit c3c201f63604fa1ed98f3463bb3171efc0b93708),
- * licensed under the MIT License. See NOTICE in the repository root.
+ * Adapted from stablyai/orca (commits c3c201f63604fa1ed98f3463bb3171efc0b93708 and
+ * 3a2e4b5f11b61e9a4b871b7d1f3d4f5f21b9a0b4), licensed under the MIT License. See NOTICE in the
+ * repository root.
  */
 /**
  * Conversation-mode permission decisions for ACP v1 Note conversations (#4049, ADR-0034).
@@ -30,6 +31,19 @@ export interface AcpPermissionModeConfig {
   readonly selector?: AcpModeOptionTarget;
   /** True when ACP mode id names an agent (e.g. OpenCode `"build"`/`"plan"`) and `inspectMode` confirms Acts. */
   readonly inspectsActsMode?: boolean;
+  /**
+   * True when the program has no confirmable full-access session mode (e.g. Antigravity, custom
+   * ACP) and IncarnaMind answers `allow_once` itself in Acts mode (mirrors Orca's
+   * `fullAccessAnswersRequests`). Explicit opt-in: false when absent.
+   */
+  readonly answersRequestsInActs?: boolean;
+  /** True when Acts mode is enabled by a launch flag (e.g. Antigravity), so switching back mid-run takes effect on the next request. */
+  readonly actsUsesLaunchFlag?: boolean;
+}
+
+/** Whether IncarnaMind answers permission requests itself in Acts mode (explicit opt-in). */
+export function acpAnswersRequests(config: AcpPermissionModeConfig | undefined): boolean {
+  return config?.answersRequestsInActs === true;
 }
 
 export type AcpPermissionDecision =
@@ -52,6 +66,8 @@ export interface AcpPermissionState {
   observeInspectedMode(forMode: string, allowsActs: boolean): void;
   isLiveActsConfirmed(): boolean;
   isFullAccessConfirmed(): boolean;
+  /** False once a launch-flagged Acts process stops holding confirmed full access (never sends another prompt). */
+  canSendPromptWithLaunchFlag(): boolean;
 }
 
 export interface AcpModeRpcWriter {
@@ -100,6 +116,9 @@ export function createAcpPermissionState(
   initialMode: string | undefined,
 ): AcpPermissionState {
   const planModes = config?.planModes ?? DEFAULT_PLAN_MODES;
+  const launchedWithActsFlag =
+    config?.actsUsesLaunchFlag === true && normalizeAcpConversationMode(initialMode) === "acts";
+  let actsFlagRetired = false;
   let chosen: AcpConversationPermission = "ask";
   let latestPick: AcpConversationPermission = normalizeAcpConversationMode(initialMode);
   let pickVersion = initialMode !== undefined ? 1 : 0;
@@ -117,6 +136,10 @@ export function createAcpPermissionState(
     }
     return config.actsModes.has(liveMode);
   };
+  const isFullAccessConfirmed = (): boolean => {
+    if (chosen !== "acts" || unanswered || inPlanMode || planModes.has(liveMode)) return false;
+    return acpAnswersRequests(config) ? true : isLiveActsConfirmed();
+  };
 
   return {
     chosen: () => chosen,
@@ -126,6 +149,7 @@ export function createAcpPermissionState(
     beginPick(mode) {
       pickVersion += 1;
       latestPick = normalizeAcpConversationMode(mode);
+      if (launchedWithActsFlag && latestPick !== "acts") actsFlagRetired = true;
       // Never auto-answer while a new mode write (including re-selecting Acts) has no reply yet.
       chosen = "ask";
       return pickVersion;
@@ -145,11 +169,15 @@ export function createAcpPermissionState(
       return "confirmed";
     },
     rejectPick(expectedVersion) {
-      if (expectedVersion === pickVersion && chosen === "acts") chosen = "ask";
+      if (expectedVersion === pickVersion) {
+        if (chosen === "acts") chosen = "ask";
+        if (launchedWithActsFlag) actsFlagRetired = true;
+      }
     },
     markUnanswered() {
       unanswered = true;
       if (chosen === "acts") chosen = "ask";
+      if (launchedWithActsFlag) actsFlagRetired = true;
     },
     observeLiveMode(mode) {
       if (mode === "") return;
@@ -160,9 +188,13 @@ export function createAcpPermissionState(
         inspectedAllowsActs = false;
       }
       if (!config?.selector) inPlanMode = planModes.has(mode);
+      if (launchedWithActsFlag && planModes.has(mode)) actsFlagRetired = true;
     },
     observeInteractionMode(mode) {
-      if (mode !== "") inPlanMode = planModes.has(mode);
+      if (mode !== "") {
+        inPlanMode = planModes.has(mode);
+        if (launchedWithActsFlag && inPlanMode) actsFlagRetired = true;
+      }
     },
     observeInspectedMode(forMode, allowsActs) {
       if (forMode === "" || forMode !== liveMode) return;
@@ -170,23 +202,42 @@ export function createAcpPermissionState(
       inspectedAllowsActs = allowsActs;
     },
     isLiveActsConfirmed,
-    isFullAccessConfirmed: () => chosen === "acts" && !unanswered && isLiveActsConfirmed(),
+    isFullAccessConfirmed,
+    canSendPromptWithLaunchFlag: () =>
+      !launchedWithActsFlag || (!actsFlagRetired && isFullAccessConfirmed()),
   };
+}
+
+/** Whether an incoming permission request is actually a question for the User (never auto-answered). */
+function isQuestionPermission(
+  params: Record<string, unknown>,
+  mergedToolCall?: Record<string, unknown>,
+): boolean {
+  const toolCall = mergedToolCall ?? object(params.toolCall);
+  if (text(toolCall.toolCallId).startsWith("interaction_")) return true;
+  if (text(toolCall.kind).toLowerCase() === "question") return true;
+  if (text(params.kind).toLowerCase() === "question") return true;
+  return false;
 }
 
 /**
  * Decides how IncarnaMind answers an incoming ACP `session/request_permission`:
  * 1. Nobody can answer (Stop, steer, teardown, loading, not ready, wrong session) -> `cancelled`.
- * 2. Confirmed Acts mode (IncarnaMind state and live program mode agree, not plan) -> `allow_once`.
- * 3. Otherwise (Asks first, disagreeing state, plan mode, or non-standard options) -> User card.
+ * 2. Question asks (`interaction_*` ids, kind `question`) -> always a User card.
+ * 3. Confirmed Acts mode (not plan) with standard options and `allow_once` -> `allow_once`.
+ * 4. Otherwise (Asks first, disagreeing state, plan mode, or non-standard options) -> User card or refusal.
  */
 export function decideAcpPermission(input: {
   canAnswer: boolean;
   state: AcpPermissionState;
   params: Record<string, unknown>;
+  toolCall?: Record<string, unknown>;
 }): AcpPermissionDecision {
   if (!input.canAnswer) {
     return { kind: "respond", response: { outcome: { outcome: "cancelled" } } };
+  }
+  if (isQuestionPermission(input.params, input.toolCall)) {
+    return { kind: "card" };
   }
   if (input.state.isFullAccessConfirmed()) {
     const options = Array.isArray(input.params.options) ? input.params.options.map(object) : [];
@@ -217,7 +268,7 @@ export function reportableAcpOwnMode(
   defaultMode?: string,
   modeNames?: Readonly<Record<string, string>>,
 ): string | null {
-  if (live === "") return config?.inspectsActsMode ? "default" : null;
+  if (live === "") return config?.inspectsActsMode || acpAnswersRequests(config) ? "default" : null;
   if (config?.planModes?.has(live) || live === "plan") return "plan";
   if (config?.values?.ask !== undefined && live === config.values.ask) return "default";
   if (config?.inspectsActsMode && live === (defaultMode ?? "build")) return "default";

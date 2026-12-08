@@ -359,6 +359,8 @@ const CLIENT_DEFINITIONS = [
     name: "Gemini CLI",
     otherNames: ["Gemini"],
     setup: "command",
+    noteConversation: true,
+    installUrl: "https://github.com/google-gemini/gemini-cli",
     command: (launch, platform) =>
       [
         "gemini mcp add -s user",
@@ -367,7 +369,10 @@ const CLIENT_DEFINITIONS = [
         ...commandWords(launch, platform),
       ].join(" "),
     commands: ["gemini"],
-    homePrograms: [[".local", "bin", "gemini"]],
+    homePrograms: [
+      [".local", "bin", "gemini"],
+      [".local", "bin", "gemini.exe"],
+    ],
     // https://geminicli.com/docs/cli/skills/ (user skills; the shared alias comes first).
     skills: [SHARED_SKILLS, [".gemini", "skills"]],
   },
@@ -595,13 +600,26 @@ export type NoteConversationClientId = Extract<
 export const NOTE_CONVERSATION_CLIENTS: readonly NoteConversationClientId[] =
   CLIENT_DEFINITIONS.flatMap((c) => ("noteConversation" in c && c.noteConversation ? [c.id] : []));
 
+const flagSet = (flag: "noteConversation" | "sealedCheck" | "waitsForToolsListed") =>
+  new Set<string>(AGENT_CLIENT_DEFINITIONS.flatMap((c) => (c[flag] ? [c.id] : [])));
+
 const NOTE_CONVERSATION_CLIENT_SET: ReadonlySet<string> = new Set(NOTE_CONVERSATION_CLIENTS);
+const SEALED_CHECK_CLIENT_SET: ReadonlySet<string> = flagSet("sealedCheck");
+const WAITS_FOR_TOOLS_LISTED_SET: ReadonlySet<string> = flagSet("waitsForToolsListed");
+const COMMAND_LINE_PROGRAM_SET: ReadonlySet<string> = new Set(
+  CLIENT_DEFINITIONS.flatMap((c) =>
+    !("chat" in c && c.chat) &&
+    (("commands" in c && c.commands.length > 0) ||
+      ("homePrograms" in c && c.homePrograms.length > 0))
+      ? [c.id]
+      : [],
+  ),
+);
 
 /** Whether `client` is a command-line AI whose definition enables direct Note conversations. */
 export const isNoteConversationClient = (
-  client: string | null | undefined,
-): client is NoteConversationClientId =>
-  typeof client === "string" && NOTE_CONVERSATION_CLIENT_SET.has(client);
+  c: string | null | undefined,
+): c is NoteConversationClientId => typeof c === "string" && NOTE_CONVERSATION_CLIENT_SET.has(c);
 
 /** Command-line AIs whose definitions support sealed background Checks. */
 export type SealedCheckClientId = Extract<
@@ -609,48 +627,22 @@ export type SealedCheckClientId = Extract<
   { readonly sealedCheck: true }
 >["id"];
 
-const SEALED_CHECK_CLIENT_SET: ReadonlySet<string> = new Set(
-  CLIENT_DEFINITIONS.flatMap((client) =>
-    "sealedCheck" in client && client.sealedCheck === true ? [client.id] : [],
-  ),
-);
-
 /** Whether `client` is a command-line AI whose definition supports sealed background Checks. */
-export const isSealedCheckClient = (
-  client: string | null | undefined,
-): client is SealedCheckClientId =>
-  typeof client === "string" && SEALED_CHECK_CLIENT_SET.has(client);
-
-const WAITS_FOR_TOOLS_LISTED_SET: ReadonlySet<string> = new Set(
-  CLIENT_DEFINITIONS.flatMap((client) =>
-    "waitsForToolsListed" in client && client.waitsForToolsListed === true ? [client.id] : [],
-  ),
-);
+export const isSealedCheckClient = (c: string | null | undefined): c is SealedCheckClientId =>
+  typeof c === "string" && SEALED_CHECK_CLIENT_SET.has(c);
 
 /** Whether sealed Checks on `client` wait for our MCP server's initial `tools/list`. */
-export const clientWaitsForToolsListed = (client: string | null | undefined): boolean =>
-  typeof client === "string" && WAITS_FOR_TOOLS_LISTED_SET.has(client);
-
-const COMMAND_LINE_PROGRAM_SET: ReadonlySet<string> = new Set(
-  CLIENT_DEFINITIONS.flatMap((client) => {
-    const isChat = "chat" in client && client.chat === true;
-    const hasCli =
-      ("commands" in client && client.commands.length > 0) ||
-      ("homePrograms" in client && client.homePrograms.length > 0);
-    return !isChat && hasCli ? [client.id] : [];
-  }),
-);
+export const clientWaitsForToolsListed = (c: string | null | undefined): boolean =>
+  typeof c === "string" && WAITS_FOR_TOOLS_LISTED_SET.has(c);
 
 /** Non-chat programs with a command line (not desktop chat apps like Claude Desktop). */
-export const isCommandLineProgram = (client: string | null | undefined): boolean =>
-  typeof client === "string" && COMMAND_LINE_PROGRAM_SET.has(client);
+export const isCommandLineProgram = (c: string | null | undefined): boolean =>
+  typeof c === "string" && COMMAND_LINE_PROGRAM_SET.has(c);
 
 /** Whether a connection needs the Note's handoff line (#4049). */
-export function asksOutsideNote(client: string | null | undefined): boolean {
-  if (client === undefined || isNoteConversationClient(client)) return false;
+export function asksOutsideNote(c: string | null | undefined): boolean {
+  if (c === undefined || isNoteConversationClient(c)) return false;
   return (
-    client === "other" ||
-    isCommandLineProgram(client) ||
-    !AGENT_CLIENT_DEFINITIONS.some((definition) => definition.id === client)
+    c === "other" || isCommandLineProgram(c) || !AGENT_CLIENT_DEFINITIONS.some((d) => d.id === c)
   );
 }

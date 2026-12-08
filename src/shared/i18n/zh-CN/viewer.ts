@@ -82,6 +82,7 @@ export const messages = {
   "viewer.deck.undoRefused": "演示文稿此后已有改动，无法撤销。",
   "viewer.deck.waiting.undo": "未撤销：文件现在无法写入。",
   "viewer.docx.comment": "{author} 的批注",
+  "viewer.docx.renderFailed": "无法显示这个 Word 文件。",
   "viewer.failed": "无法显示这个文档：{message}",
   "viewer.file.locate": "定位文件…",
   "viewer.file.locateFailed": "无法使用所选文件：{reason}",

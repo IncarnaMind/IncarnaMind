@@ -243,7 +243,10 @@ export function actionOfAcpTool(
   places: Places,
   steering: Steering,
   server: string,
-  { forCard = false }: { forCard?: boolean } = {},
+  {
+    forCard = false,
+    executeTitleIsCommand = false,
+  }: { forCard?: boolean; executeTitleIsCommand?: boolean } = {},
 ): NoteAction | null {
   const name = toolNameOf(toolCall);
   const title = text(toolCall.title);
@@ -302,7 +305,16 @@ export function actionOfAcpTool(
 
   // The program's own tools and names shaped like our server never disguise a command or file path.
   if (SHELL_TOOL_NAMES.has(name) || kind === "execute" || (forCard && explicitCommand !== "")) {
-    const command = forCard ? explicitCommand : explicitCommand || title;
+    const titleIsCommand =
+      executeTitleIsCommand &&
+      kind === "execute" &&
+      name === "" &&
+      Object.keys(input).length === 0 &&
+      Object.keys(object(toolCall._meta)).length === 0 &&
+      title.trim() !== "";
+    const command = forCard
+      ? explicitCommand || (titleIsCommand ? title : "")
+      : explicitCommand || title;
     if (command === "") return null;
     const cwd =
       text(input.directory) || text(input.dir_path) || text(input.workdir) || text(input.cwd);
@@ -449,13 +461,17 @@ export function questionOfAcp(
   places: Places,
   steering: Steering,
   server: string,
+  options?: { executeTitleIsCommand?: boolean },
 ): AcpQuestion | null {
-  const options = Array.isArray(params.options) ? params.options.map(object) : [];
-  if (options.some((each) => !ALLOWED_OPTION_KINDS.has(text(each.kind)))) return null;
-  const allowId = optionIdOf(options, "allow_once");
+  const optionsList = Array.isArray(params.options) ? params.options.map(object) : [];
+  if (optionsList.some((each) => !ALLOWED_OPTION_KINDS.has(text(each.kind)))) return null;
+  const allowId = optionIdOf(optionsList, "allow_once");
   if (!allowId) return null;
-  const rejectId = optionIdOf(options, "reject_once");
-  const action = actionOfAcpTool(mergedToolCall, places, steering, server, { forCard: true });
+  const rejectId = optionIdOf(optionsList, "reject_once");
+  const action = actionOfAcpTool(mergedToolCall, places, steering, server, {
+    forCard: true,
+    ...(options?.executeTitleIsCommand && { executeTitleIsCommand: true }),
+  });
   if (!action) return null;
   const step = text(mergedToolCall.toolCallId) || null;
   return {

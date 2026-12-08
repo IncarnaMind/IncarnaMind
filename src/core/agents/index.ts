@@ -85,9 +85,9 @@ import {
 import {
   CHECK_RUN_TOOLS,
   type CheckRun,
-  CONVERSATION_TOOLS,
   type ConversationHears,
   type ConversationRun,
+  conversationToolsFor,
   createAskedChecks,
   type RunCall,
   type RunGrant,
@@ -977,10 +977,12 @@ export function createAgents(options: AgentsOptions) {
         signal.addEventListener("abort", onAbort, { once: true });
       });
     };
+    const leaseTools = conversationToolsFor(findPairing(pairingId)?.client);
     const gated = createTurnGatedAccess(
       () => (closedLease ? null : activeAccess),
       resultBoundFor(findPairing(pairingId)?.client),
       partBoundOf(pairingId, true),
+      leaseTools,
     );
     grants.set(key, {
       pairingId,
@@ -1006,7 +1008,7 @@ export function createAgents(options: AgentsOptions) {
         let version: string | null = null;
         const turnAccess = createAgentAccess(hostedAccessDeps, pairingId, {
           kind: "conversation",
-          tools: CONVERSATION_TOOLS,
+          tools: conversationToolsFor(findPairing(pairingId)?.client),
           programVersion: () => version,
           front,
           ...hears,
@@ -1864,7 +1866,7 @@ export function createAgents(options: AgentsOptions) {
       let partDelivery = false;
       const issued = grantFor(pairingId, {
         kind: "conversation",
-        tools: CONVERSATION_TOOLS,
+        tools: conversationToolsFor(findPairing(pairingId)?.client),
         programVersion: () => version,
         partDeliveryVerified: () => partDelivery,
         front,

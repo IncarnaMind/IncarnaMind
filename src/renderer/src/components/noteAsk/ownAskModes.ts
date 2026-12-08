@@ -10,6 +10,7 @@ export const STEERED: Record<
   "qwen-code": "Qwen Code",
   "kimi-code": "Kimi Code",
   antigravity: "Antigravity",
+  "gemini-cli": "Gemini CLI",
   goose: "Goose",
   "custom-acp": "Another program",
 };
@@ -34,7 +35,7 @@ export const ASKS_NOTHING: ReadonlySet<string> = new Set([
 
 /** Modes that skip file-edit asks only for a specific program, never globally (#4049). */
 const PROGRAM_UNASKING_MODES: Readonly<Record<string, ReadonlySet<string>>> = {
-  antigravity: new Set(["accept-edits"]),
+  antigravity: new Set(["accept-edits", "asks-next-request"]),
 };
 
 /** Whether `mode` skips asks (globally, or for `client` specifically). */
