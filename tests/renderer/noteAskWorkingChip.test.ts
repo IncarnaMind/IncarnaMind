@@ -344,8 +344,8 @@ describe("NoteAsk working-Note indicator under concurrent runs (#4230)", () => {
     expect(stopped).toEqual([NOTE_B.id]);
     stopped.length = 0;
 
-    // 4. Narrow fallback (place="column", open=true, slot=null -> renders in Note A's foot):
-    //    even with conv-b selected, Stop in Note A's foot targets conv-a ONLY.
+    // 4. Narrow open conversation fallback (place="column", open=true, slot=null):
+    //    the open conversation still shows conv-b's run, so Stop targets conv-b (never conv-a/conv-c).
     useNoteColumns.setState({
       open: true,
       place: "column",
@@ -360,6 +360,26 @@ describe("NoteAsk working-Note indicator under concurrent runs (#4230)", () => {
       endedByTurn: {},
     });
     await renderWithColumn(null);
+    const narrowOpenStop = mount.querySelector(
+      '[data-testid="note-ask-stop"]',
+    ) as HTMLElement | null;
+    expect(narrowOpenStop).not.toBeNull();
+    await act(async () => {
+      narrowOpenStop?.click();
+    });
+    expect(stopped).toEqual(["conv-b"]);
+    stopped.length = 0;
+
+    // 5. Column folded (place="column", open=false -> Note A's foot):
+    //    even with conv-b selected, Stop in Note A's foot targets conv-a ONLY.
+    useNoteColumns.setState({
+      open: false,
+      place: "column",
+      activeByPairing: { [CLAUDE.id]: "conv-b" },
+      seeded: { [CLAUDE.id]: true },
+      draftByMind: {},
+    });
+    await renderWithColumn(slot);
     const footStop = mount.querySelector('[data-testid="note-ask-stop"]') as HTMLElement | null;
     expect(footStop).not.toBeNull();
     await act(async () => {
@@ -368,7 +388,7 @@ describe("NoteAsk working-Note indicator under concurrent runs (#4230)", () => {
     expect(stopped).toEqual(["conv-a"]);
     stopped.length = 0;
 
-    // 5. Same narrow fallback when Note A is NOT running (only conv-b and conv-c running):
+    // 6. Same Note A foot when Note A is NOT running (only conv-b and conv-c running):
     //    Note A's foot shows NO Stop button (never stops conv-b or conv-c).
     useNoteAsks.setState({
       byConversation: {
@@ -379,7 +399,7 @@ describe("NoteAsk working-Note indicator under concurrent runs (#4230)", () => {
       lastByMind: {},
       endedByTurn: {},
     });
-    await renderWithColumn(null);
+    await renderWithColumn(slot);
     expect(mount.querySelector('[data-testid="note-ask-stop"]')).toBeNull();
     expect(mount.querySelector('[data-testid="note-ask-send"]')).not.toBeNull();
 

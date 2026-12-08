@@ -146,13 +146,14 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
 
   const working = ask?.state === "working";
   const going = isGoing(ask);
-  const inColumn = !upward && columnOpenWindow && slot !== null;
-  // In a Note's foot, Stop targets only a run belonging to this Note, never another Note's run (#4226).
+  // While the conversation column is open (including its narrow upward fallback), Stop belongs to
+  // the conversation shown; in a Note's folded foot or upward mode, Stop targets only this Note (#4230, #4243).
+  const followsColumn = place === "column" && columnOpenWindow;
   const thisNoteRunningAsk = useNoteAsks((state) =>
     findThisNoteRunningAsk(state, mindId, pairingId, ask),
   );
   const { canStop, stopKey } = resolveNoteAskStopTarget({
-    inColumn,
+    inColumn: followsColumn,
     mindId,
     conversationId,
     shownAsk: ask,
