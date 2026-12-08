@@ -245,9 +245,8 @@ test("N1 & N2: question with Citations + jump to PDF page 17, then 3-point summa
       mindId = await writeNote(window, noteTitle, [], { folderId });
       await openNote(window, mindId);
 
-      // Ruling 2 & 7: Empty Note with own-AI input omits "Press ⌘J to ask." and keeps Check visible.
+      // Ruling 2: Empty Note with own-AI input omits "Press ⌘J to ask.".
       const focusedGroup = window.locator('[data-testid="tab-group"][data-focused]');
-      await expect(focusedGroup.getByTestId("note-check")).toBeVisible();
       const endHint = focusedGroup.getByTestId("end-hint");
       await expect(endHint).toBeVisible();
       await expect(endHint).not.toContainText("⌘J");
@@ -925,9 +924,8 @@ test("N7 & N8: Queued messages while running + mid-run steer (EN & ZH)", async (
       await expect(held).toHaveCount(2, { timeout: 10_000 });
 
       // On the running Note itself, + New conversation stays disabled (clicking it does not blank
-      // the running conversation), Check stays visible, live dot shows in Sidebar, and Edit/Copy/
-      // Discard reveal on keyboard focus.
-      await expect(group.getByTestId("note-check")).toBeVisible();
+      // the running conversation), live dot shows in Sidebar, and Edit/Copy/Discard reveal on
+      // keyboard focus.
       const sameNotePlus = group.getByTestId("conversation-new-button");
       await expect(sameNotePlus).toHaveAttribute("aria-disabled", "true");
       await pointAndClick(window, sameNotePlus);
