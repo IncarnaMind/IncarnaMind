@@ -10,6 +10,7 @@ import {
   isInstalled,
 } from "../../src/core/agents/clients";
 import type { AgentLaunch, NoteAnswer } from "../../src/core/api";
+import { createAcpSharedServerPool } from "../../src/main/acpSharedServerPool";
 import {
   antigravityStatus,
   antigravityVersion,
@@ -1762,6 +1763,291 @@ describe("Antigravity ACP Note conversations (real agy 1.5.20 ask frames)", () =
       await core.close();
     }
   });
+});
+
+describe("Antigravity warm ACP server pool (#4213)", () => {
+  // protects=pooled Antigravity reuses the warm process and loaded session across same-mode turns without session/resume, never reuses a --dangerously-skip-permissions server after switching to Asks first, and surfaces the first ask in Asks first as a permission card (#4213); fails_when=Turn 2 respawns or resumes in same mode, or mode switch reuses the acts process or auto-approves the ask
+  it("reuses warm process and session in the same mode, switches to a fresh non-skip process on Asks first, and shows the first ask as a card", async () => {
+    const dir = await makeTempDir("incarnamind-agy-warm-");
+    const logFile = join(dir, "events.jsonl");
+    const cli = await writeFakeCli(
+      dir,
+      "fake-agy-warm.mjs",
+      `
+      import { spawn } from "node:child_process";
+      import { appendFileSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      if (process.argv.includes("--version")) { console.log("1.5.20"); process.exit(0); }
+      const argv = process.argv.slice(2);
+      const log = (e) => appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ pid: process.pid, argv, ...e }) + "\\n");
+      log({ event: "spawn" });
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      let mcpChild = null;
+      const connectMcp = (servers) => {
+        const target = Array.isArray(servers) ? servers.find((s) => s && typeof s.command === "string") : null;
+        if (!target || mcpChild) return;
+        const env = { ...process.env };
+        for (const pair of Array.isArray(target.env) ? target.env : []) {
+          if (pair && typeof pair.name === "string" && typeof pair.value === "string") env[pair.name] = pair.value;
+        }
+        mcpChild = spawn(target.command, Array.isArray(target.args) ? target.args : [], { env, stdio: ["pipe", "pipe", "ignore"] });
+        let init = false;
+        createInterface({ input: mcpChild.stdout }).on("line", (line) => {
+          try {
+            const msg = JSON.parse(line);
+            if (!init && msg.id === 1 && msg.result) {
+              init = true;
+              mcpChild.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\\n");
+              mcpChild.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }) + "\\n");
+            }
+          } catch {}
+        });
+        mcpChild.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "agy", version: "1.5.20" } } }) + "\\n");
+      };
+      process.on("exit", () => { try { mcpChild?.kill(); } catch {} });
+      let pendingPromptId = null;
+      let pendingSessionId = "agy-warm-1";
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          log({ event: "initialize" });
+          send({
+            id: msg.id,
+            result: {
+              protocolVersion: 1,
+              agentInfo: { name: "Antigravity ACP Server", version: "1.5.20" },
+              agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, load: {} } },
+            },
+          });
+        } else if (msg.method === "session/new") {
+          log({ event: "session/new" });
+          connectMcp(msg.params?.mcpServers);
+          send({ id: msg.id, result: { sessionId: "agy-warm-1", modes: { currentModeId: "default" } } });
+        } else if (msg.method === "session/resume") {
+          log({ event: "session/resume", sessionId: msg.params.sessionId });
+          connectMcp(msg.params?.mcpServers);
+          send({ id: msg.id, result: { sessionId: msg.params.sessionId, modes: { currentModeId: "default" } } });
+        } else if (msg.method === "session/prompt") {
+          pendingPromptId = msg.id;
+          pendingSessionId = msg.params.sessionId;
+          const text = msg.params.prompt?.[0]?.text ?? "";
+          log({ event: "prompt", text: text.slice(-80) });
+          if (text.includes("ASK_AFTER_SWITCH")) {
+            send({
+              id: 701,
+              method: "session/request_permission",
+              params: {
+                sessionId: pendingSessionId,
+                toolCall: {
+                  toolCallId: "tc-run-1",
+                  kind: "execute",
+                  title: "Run ls",
+                  rawInput: { CommandLine: "ls -la" },
+                },
+                options: [
+                  { optionId: "allow-once", kind: "allow_once", name: "Allow once" },
+                  { optionId: "reject-once", kind: "reject_once", name: "Reject once" },
+                ],
+              },
+            });
+            return;
+          }
+          send({
+            method: "session/update",
+            params: {
+              sessionId: pendingSessionId,
+              update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok:" + process.pid } },
+            },
+          });
+          send({ id: pendingPromptId, result: { stopReason: "end_turn" } });
+        } else if (msg.id === 701) {
+          const outcome = msg.result?.outcome?.optionId ?? msg.result?.outcome?.outcome ?? "unknown";
+          send({
+            method: "session/update",
+            params: {
+              sessionId: pendingSessionId,
+              update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "asked:" + outcome } },
+            },
+          });
+          send({ id: pendingPromptId, result: { stopReason: "end_turn" } });
+        }
+      });
+      `,
+    );
+
+    const conversationsDir = join(dir, "conversations");
+    await mkdir(conversationsDir, { recursive: true });
+    const runner = createOwnAi({
+      command: null,
+      codexCommand: null,
+      opencodeCommand: null,
+      qwenCommand: null,
+      kimiCommand: null,
+      antigravityCommand: cli,
+      conversations: conversationsDir,
+      acpScratchRoot: dir,
+    });
+    const { core } = await startAgentsCore(replyingModel("ok"), { ownAi: runner });
+    try {
+      await core.setAgentsEnabled(true);
+      const folder = await core.createLibraryGroup({ name: "WarmFolder", description: "" });
+      const mind = await core.createMind({ title: "Warm test", folderId: folder.id });
+      const settings = await core.setOwnAiProgram("antigravity", true);
+      const pairingId = settings.pairings.find((p) => p.client === "antigravity")?.id ?? "";
+      await core.updateAgent(pairingId, { folderIds: [folder.id] });
+
+      const waitTurn = (convId: string, turnId: string) =>
+        new Promise<{ reply: string; sawCard: boolean }>((resolve) => {
+          let sawCard = false;
+          const answered = new Set<string>();
+          const off = core.on("agents.noteTurn", (event) => {
+            if (event.conversationId !== convId || event.turnId !== turnId) return;
+            for (const q of event.questions ?? []) {
+              if (answered.has(q.id)) continue;
+              answered.add(q.id);
+              sawCard = true;
+              const reject = q.options?.find((o) => o.kind === "reject_once");
+              void core.answerInNote(
+                event.conversationId,
+                q.id,
+                reject ? `option:${reject.id}` : "deny",
+              );
+            }
+            if (event.state === "landed" || event.state === "failed" || event.state === "stopped") {
+              off();
+              resolve({ reply: event.reply, sawCard });
+            }
+          });
+        });
+
+      // Turn 1 in "On its own" ("auto")
+      await core.chooseNoteMode(mind.id, null, "auto");
+      const t1 = await core.askInNote({
+        mindId: mind.id,
+        pairingId,
+        conversationId: null,
+        words: "TURN_1_ACTS",
+      });
+      expect(t1.kind).toBe("started");
+      if (t1.kind !== "started") return;
+      const r1 = await waitTurn(t1.conversationId, t1.turnId);
+      expect(r1.reply).toMatch(/^ok:\d+$/);
+
+      // Turn 2 in the same mode ("auto") — must reuse the live PID and loaded session (no session/resume)
+      const t2 = await core.askInNote({
+        mindId: mind.id,
+        pairingId,
+        conversationId: t1.conversationId,
+        words: "TURN_2_ACTS",
+      });
+      expect(t2.kind).toBe("started");
+      if (t2.kind !== "started") return;
+      const r2 = await waitTurn(t2.conversationId, t2.turnId);
+      expect(r2.reply).toBe(r1.reply);
+
+      // Switch the Note's mode to "Asks first" ("default") — must spawn a new process without --dangerously-skip-permissions and show a card
+      await core.chooseNoteMode(mind.id, t1.conversationId, "default");
+      const t3 = await core.askInNote({
+        mindId: mind.id,
+        pairingId,
+        conversationId: t1.conversationId,
+        words: "ASK_AFTER_SWITCH",
+      });
+      expect(t3.kind).toBe("started");
+      if (t3.kind !== "started") return;
+      const r3 = await waitTurn(t3.conversationId, t3.turnId);
+      expect(r3.sawCard).toBe(true);
+      expect(r3.reply).toContain("asked:reject-once");
+
+      const events = (await readFile(logFile, "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { pid: number; argv: string[]; event: string });
+      const convSpawns = events.filter(
+        (e) => e.event === "spawn" && !e.argv.includes("--disable-telemetry"),
+      );
+      expect(convSpawns).toHaveLength(2);
+      expect(convSpawns[0]?.argv).toEqual(["acp", "--dangerously-skip-permissions"]);
+      expect(convSpawns[1]?.argv).toEqual(["acp"]);
+      // Only Turn 3 (after mode switch) resumed; Turn 2 reused the warm loaded session directly.
+      const resumes = events.filter((e) => e.event === "session/resume");
+      expect(resumes).toHaveLength(1);
+      expect(resumes[0]?.pid).toBe(convSpawns[1]?.pid);
+    } finally {
+      await core.close();
+    }
+  }, 30_000);
+
+  // protects=stopping an active pooled Antigravity turn retires the pooled server cleanly (#4213); fails_when=a stopped Antigravity process remains pooled after abort
+  it("retires the pooled Antigravity server cleanly when stopped mid-turn", async () => {
+    const dir = await makeTempDir("incarnamind-agy-stop-");
+    const cwd = join(dir, "conv");
+    await mkdir(cwd, { recursive: true });
+    const promptSeen = Promise.withResolvers<void>();
+    const cli = await writeFakeCli(
+      dir,
+      "fake-agy-stop.mjs",
+      `
+      import { createInterface } from "node:readline";
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          send({
+            id: msg.id,
+            result: {
+              protocolVersion: 1,
+              agentInfo: { name: "Antigravity ACP Server", version: "1.5.20" },
+              agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } },
+            },
+          });
+        } else if (msg.method === "session/new") {
+          send({ id: msg.id, result: { sessionId: "agy-stop-1", modes: { currentModeId: "default" } } });
+        } else if (msg.method === "session/prompt") {
+          // Hang until cancelled or killed
+          send({
+            method: "session/update",
+            params: { sessionId: "agy-stop-1", update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "thinking" } } },
+          });
+        }
+      });
+      `,
+    );
+    const pool = createAcpSharedServerPool({ idleMs: 30_000, stopGraceMs: 300 });
+    const stop = new AbortController();
+    try {
+      const running = pool.run("antigravity", ANTIGRAVITY_ACP_PROGRAM, {
+        path: cli,
+        version: "1.5.20",
+        cwd,
+        server: DUMMY_SERVER,
+        instructions: "Be brief.",
+        prompt: "Hold on.",
+        session: null,
+        kept: async () => undefined,
+        own: { ask: async () => "deny" },
+        modes: { start: "acts", hear: () => () => {} },
+        progress: (step) => {
+          if (step.kind === "thinking") promptSeen.resolve();
+        },
+        signal: stop.signal,
+        stopSignal: stop.signal,
+        maxBytes: 1024 * 1024,
+        stallMs: 10_000,
+        leaseKey: "lease-stop",
+        conversationKey: "conv-stop",
+      });
+      await promptSeen.promise;
+      stop.abort(new Error("user stopped"));
+      await expect(running).rejects.toThrow();
+      expect(pool.size("antigravity")).toBe(0);
+      expect(pool.hasWarmLease("antigravity", "lease-stop")).toBe(false);
+    } finally {
+      await pool.close();
+    }
+  }, 30_000);
 });
 
 describe("Real installed Antigravity CLI wire test (initialize only, no model call)", () => {

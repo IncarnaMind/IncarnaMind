@@ -14,7 +14,6 @@
 import { tmpdir } from "node:os";
 import { dirname } from "node:path";
 import type { OwnAiEnd } from "../core/adapters";
-import type { AgentLaunch } from "../core/api";
 import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import {
   type AcpConversationRun,
@@ -27,7 +26,12 @@ import {
 import {
   ACP_POOL_PROGRAMS,
   type AcpPoolClient,
+  type AcpPrewarmRequest,
+  type AcpPrewarmResult,
+  type AcpSharedServerPool,
   agentNameOf,
+  launchModeKeyOf,
+  poolServerKey,
   staticSpawnSpec,
 } from "./acpPoolPrograms";
 import { acpWriter } from "./acpWriter";
@@ -45,7 +49,13 @@ import {
   type OpenCodeConversation,
 } from "./opencodeAcp";
 
-export { ACP_POOL_PROGRAMS, type AcpPoolClient };
+export {
+  ACP_POOL_PROGRAMS,
+  type AcpPoolClient,
+  type AcpPrewarmRequest,
+  type AcpPrewarmResult,
+  type AcpSharedServerPool,
+};
 
 export const WARM_ACP_IDLE_MS = 60_000;
 export const WARM_ACP_STOP_GRACE_MS = 3_000;
@@ -55,6 +65,7 @@ const text = (value: unknown) => (typeof value === "string" ? value : "");
 
 interface PooledAcpServer {
   readonly key: string;
+  readonly leaseKey: string;
   readonly client: AcpPoolClient;
   readonly handle: AcpWarmServerHandle;
   readonly cleanup?: () => Promise<void>;
@@ -74,41 +85,6 @@ interface PendingAcpStart {
   cancelled: boolean;
   readonly done: Promise<void>;
   resolveDone: () => void;
-}
-
-export interface AcpPrewarmRequest {
-  client: AcpPoolClient;
-  path: string;
-  cwd: string;
-  server: AgentLaunch;
-  leaseKey: string;
-  conversationKey?: string;
-  instructions: string;
-  version?: string;
-  scratchRoot?: string;
-  processes?: string;
-  signal?: AbortSignal;
-}
-
-export type AcpPrewarmResult =
-  | { kind: "ready"; version: string }
-  | { kind: "fallback" }
-  | { kind: "failed" };
-
-export interface AcpSharedServerPool {
-  prewarm(request: AcpPrewarmRequest): Promise<AcpPrewarmResult>;
-  run<TRun extends AcpConversationRun>(
-    client: AcpPoolClient,
-    program: AcpProgram<TRun>,
-    request: TRun & { leaseKey: string; conversationKey: string },
-  ): Promise<OwnAiEnd>;
-  close(
-    client?: AcpPoolClient,
-    conversationKey?: string,
-    options?: { idleOnly?: boolean },
-  ): Promise<void>;
-  hasWarmLease(client: AcpPoolClient, leaseKey: string): boolean;
-  size(client?: AcpPoolClient): number;
 }
 
 export function createAcpSharedServerPool(
@@ -153,11 +129,9 @@ export function createAcpSharedServerPool(
     entry.idleTimer = timer;
   };
 
-  const keyOf = (client: AcpPoolClient, path: string, leaseKey: string) =>
-    `${client}\u0000${path}\u0000${leaseKey}`;
-
   const spawnEntry = async (params: {
     key: string;
+    leaseKey: string;
     client: AcpPoolClient;
     path: string;
     spawnCwd: string;
@@ -225,6 +199,7 @@ export function createAcpSharedServerPool(
     if (params.conversationKey !== undefined) conversations.add(params.conversationKey);
     const entry: PooledAcpServer = {
       key: params.key,
+      leaseKey: params.leaseKey,
       client: params.client,
       handle,
       ...(params.prepared?.cleanup && { cleanup: params.prepared.cleanup }),
@@ -248,7 +223,8 @@ export function createAcpSharedServerPool(
   return {
     async prewarm(request): Promise<AcpPrewarmResult> {
       if (request.signal?.aborted) return { kind: "failed" };
-      const key = keyOf(request.client, request.path, request.leaseKey);
+      const launchKey = launchModeKeyOf(request.client, request.startMode);
+      const key = poolServerKey(request.client, request.path, request.leaseKey, launchKey);
       const existing = servers.get(key);
       if (existing?.handle.proc.alive() && existing.handle.initialized) {
         if (!existing.busy) scheduleIdle(existing);
@@ -309,7 +285,7 @@ export function createAcpSharedServerPool(
           env = prepared.env;
           clientCapabilities = prepared.clientCapabilities ?? {};
         } else {
-          const spec = staticSpawnSpec(request.client);
+          const spec = staticSpawnSpec(request.client, launchKey);
           args = spec.args;
           env = spec.env;
           clientCapabilities = spec.clientCapabilities;
@@ -323,6 +299,7 @@ export function createAcpSharedServerPool(
         try {
           entry = await spawnEntry({
             key,
+            leaseKey: request.leaseKey,
             client: request.client,
             path: request.path,
             spawnCwd: request.cwd || tmpdir(),
@@ -415,7 +392,8 @@ export function createAcpSharedServerPool(
       program: AcpProgram<TRun>,
       request: TRun & { leaseKey: string; conversationKey: string },
     ): Promise<OwnAiEnd> {
-      const key = keyOf(client, request.path, request.leaseKey);
+      const launchKey = launchModeKeyOf(client, request.modes?.start);
+      const key = poolServerKey(client, request.path, request.leaseKey, launchKey);
       const registerPending = (): PendingAcpStart => {
         const pendingDone = Promise.withResolvers<void>();
         const created: PendingAcpStart = {
@@ -458,7 +436,18 @@ export function createAcpSharedServerPool(
         }
       }
 
+      let spawnedFresh = false;
       if (!entry) {
+        for (const other of [...servers.values()]) {
+          if (
+            other.client === client &&
+            other.leaseKey === request.leaseKey &&
+            other.key !== key &&
+            !other.busy
+          ) {
+            await closeEntry(other);
+          }
+        }
         const pending = replacementPending ?? registerPending();
         const aborted = () => pending.cancelled || request.signal.aborted;
         try {
@@ -482,13 +471,14 @@ export function createAcpSharedServerPool(
             args = prepared.args;
             env = prepared.env;
           } else {
-            const spec = staticSpawnSpec(client);
+            const spec = staticSpawnSpec(client, launchKey);
             args = spec.args;
             env = spec.env;
           }
           try {
             const spawned = await spawnEntry({
               key,
+              leaseKey: request.leaseKey,
               client,
               path: request.path,
               spawnCwd: dirname(request.cwd),
@@ -504,6 +494,7 @@ export function createAcpSharedServerPool(
               return { kind: "failed", reason: "other" };
             }
             entry = spawned;
+            spawnedFresh = true;
           } catch (error) {
             await preparedOwned?.cleanup?.();
             throw error;
@@ -539,9 +530,14 @@ export function createAcpSharedServerPool(
         }
       };
       try {
+        const waitTools = request.waitForToolsListed;
         const end = await runAcpConversation(
           program,
-          { ...request, stopGraceMs: request.stopGraceMs ?? stopGraceMs },
+          {
+            ...request,
+            ...(spawnedFresh && waitTools && { waitForToolsListed: (sig) => waitTools(sig, true) }),
+            stopGraceMs: request.stopGraceMs ?? stopGraceMs,
+          },
           entry.handle,
         );
         recordConvSessions();
@@ -650,11 +646,10 @@ export function createAcpSharedServerPool(
     },
 
     hasWarmLease(client: AcpPoolClient, leaseKey: string) {
-      const suffix = `\u0000${leaseKey}`;
       for (const entry of servers.values()) {
         if (
           entry.client === client &&
-          entry.key.endsWith(suffix) &&
+          entry.leaseKey === leaseKey &&
           !entry.busy &&
           entry.handle.proc.alive()
         ) {

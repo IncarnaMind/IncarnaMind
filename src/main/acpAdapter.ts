@@ -1909,13 +1909,14 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     }
   }
   if (relaunchWithoutActsFlag && !run.signal.aborted) {
+    if (warm) await warm.close();
     const modes = run.modes ? { hear: run.modes.hear } : undefined;
     const waitTools = run.waitForToolsListed;
     const waitForToolsListed = waitTools ? (sig: AbortSignal) => waitTools(sig, true) : undefined;
     return runAcpConversation(
       program,
       { ...run, ...(modes && { modes }), ...(waitForToolsListed && { waitForToolsListed }) },
-      warm,
+      undefined,
     );
   }
   return result;

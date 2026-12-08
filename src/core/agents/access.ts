@@ -272,6 +272,12 @@ import {
   readPictures,
 } from "./pictures";
 import {
+  fitCheckPassages,
+  resolveCitedForTask,
+  searchTextForSentence,
+  tryAttachCitedOfferPassages,
+} from "./preloadCheckPassages";
+import {
   activatePreloadOffer,
   buildOfferPreloadState,
   commitRulesState,
@@ -6234,6 +6240,18 @@ export function createAgentAccess(
     };
   };
 
+  const citedResolverFor = (pairing: AdmittedPairing, inScope: ReadonlySet<string>) => ({
+    findPassage: (passageId: string) => findPassageInScope(pairing, inScope, passageId),
+    formatPassage: (passage: WindowedPassage, quote: string) =>
+      // Its words alone find a like sentence first in a Passage that repeats itself (#3946).
+      asResult(pairing, passage, keywordTerms(quote), true, quote),
+    mintCiteToken: (passage: WindowedPassage, quote: string) => {
+      if (deps.notCited(passage.passageId)) return null;
+      const citation = deps.citing.citeQuote(passage.passageId, quote);
+      return citation?.check === "found" ? citeTag(mint(pairing, citation).token) : null;
+    },
+  });
+
   /**
    * A drawn task's sentences with the Passages a check reads first (#3946): those their Citations
    * quote and the best a search of the Note's Documents finds for their words, and the [cite:…]
@@ -6252,26 +6270,11 @@ export function createAgentAccess(
   > => {
     const scope = task.drawn?.documentIds ?? [];
     const frameById = new Map((task.frames ?? []).map((each) => [each.id, each]));
-    const searchLead = (above: string | undefined) =>
-      above ? (above.length > 200 ? above.slice(-200) : above) : undefined;
-    const searchTextOf = (sentence: AgentCheckSentence) => {
-      const frame = sentence.frame !== undefined ? frameById.get(sentence.frame) : undefined;
-      return [
-        frame?.heading,
-        searchLead(frame?.above),
-        frame?.table,
-        sentence.row,
-        sentence.column,
-        sentence.text,
-      ]
-        .filter(Boolean)
-        .join(" ");
-    };
     const found = await Promise.all(
       task.sentences.map((sentence) =>
         scope.length === 0
           ? []
-          : deps.search(searchTextOf(sentence), scope, {
+          : deps.search(searchTextForSentence(sentence, frameById), scope, {
               maxPassages: SEARCHED_PASSAGES,
               maxDocuments: SEARCHED_PASSAGES,
               candidates: 30,
@@ -6283,53 +6286,28 @@ export function createAgentAccess(
     noteToCheck(pairing, mindId);
     const reach = checkReach(pairing);
     const inScope = new Set(scope.filter((id) => reach.has(id)));
-    const ofCitations = task.sentences.map((_, at) => {
-      const quotes = (task.drawn?.cited[at] ?? []).flatMap((quote) => {
-        const passage = quote.passageId
-          ? findPassageInScope(pairing, inScope, quote.passageId)
-          : null;
-        return passage ? [{ quote, passage }] : [];
-      });
-      // Its words alone find a like sentence first in a Passage that repeats itself (#3946).
-      const cited = quotes.map(({ quote, passage }) =>
-        asResult(pairing, passage, keywordTerms(quote.quote), true, quote.quote),
-      );
-      // Copied from a Passage's text, a sentence's [cite:…] is sometimes the next one's (#3946).
-      const cites = quotes.flatMap(({ quote, passage }, index) => {
-        const shown = cited[index];
-        if (!shown || deps.notCited(passage.passageId)) return [];
-        const citation = deps.citing.citeQuote(passage.passageId, quote.quote);
-        return citation?.check === "found"
-          ? [{ token: citeTag(mint(pairing, citation).token), passage: shown }]
-          : [];
-      });
-      return { cited, cites };
-    });
+    const publicSentences = task.sentences.map(({ id: _id, ...pub }) => pub);
+    const ofCitations = resolveCitedForTask(
+      publicSentences,
+      task.drawn?.cited,
+      citedResolverFor(pairing, inScope),
+    );
     return task.sentences.map((sentence, at) => {
-      const terms = keywordTerms(searchTextOf(sentence));
+      const terms = keywordTerms(searchTextForSentence(sentence, frameById));
       const searched = (found[at] ?? [])
         .filter((passage) => inScope.has(passage.documentId))
         .sort((a, b) => (a.rank ?? Number.POSITIVE_INFINITY) - (b.rank ?? Number.POSITIVE_INFINITY))
         .slice(0, SEARCHED_PASSAGES)
         .map((passage) => asResult(pairing, passage, terms, true));
-      const { cited, cites } = ofCitations[at] ?? { cited: [], cites: [] };
-      const { id: _id, ...publicSentence } = sentence;
+      const entry = ofCitations[at];
       return {
-        sentence: publicSentence,
-        passages: [...cited, ...searched],
-        cites,
+        sentence: entry?.sentence ?? (({ id: _id, ...pub }) => pub)(sentence),
+        passages: [...(entry?.cited ?? []), ...searched],
+        cites: entry?.cites ?? [],
       };
     });
   };
 
-  /**
-   * Names each part of a Passage shown once, as many whole sentences as fit the bound (#3941): a
-   * Passage shown around another sentence's words is another part, as it may not hold this one's.
-   * A sentence that doesn't fit `alone`, on a page of its own with no Passages and no rules, is
-   * never cut: its number is returned in `tooLong` to be marked Not checked, the same in every
-   * draw (#3948). `fits` is narrower than the bound when part of it is kept for a workbook's
-   * sheets (#3974).
-   */
   const fitted = (
     found: Awaited<ReturnType<typeof withPassages>>,
     build: (
@@ -6340,77 +6318,7 @@ export function createAgentAccess(
     frameById: ReadonlyMap<number, AgentCheckFrame>,
     alone: (sentence: AgentCheckSentence, frames: AgentCheckFrame[]) => boolean,
     fits: (value: object) => boolean = resultFits,
-  ) => {
-    const shown = (passage: AgentPassage) => `${passage.passageId}\u0000${passage.text}`;
-    const refs = new Map<string, string>();
-    const passages: AgentCheckPassage[] = [];
-    const sentences: AgentCheckSentence[] = [];
-    const frames: AgentCheckFrame[] = [];
-    const sentFrames = new Set<number>();
-    const tooLong: number[] = [];
-    let consumed = 0;
-    for (const { sentence, passages: read, cites } of found) {
-      const added: AgentCheckPassage[] = [];
-      const named: string[] = [];
-      const refOf = new Map<AgentPassage, string>();
-      for (const passage of read) {
-        const known =
-          refs.get(shown(passage)) ?? added.find((each) => shown(each) === shown(passage))?.ref;
-        const ref = known ?? `P${refs.size + added.length + 1}`;
-        if (!known) added.push({ ref, ...passage });
-        if (!named.includes(ref)) named.push(ref);
-        refOf.set(passage, ref);
-      }
-      // Each [cite:…] goes with the Passage showing its quote, none with one not sent (#3946).
-      const givenOf = (): AgentCheckSentence => {
-        const cited = [
-          ...new Set(
-            cites
-              .filter(({ passage }) => named.includes(refOf.get(passage) ?? ""))
-              .map(({ token }) => token),
-          ),
-        ];
-        return { ...sentence, passages: named, ...(cited.length > 0 && { cited }) };
-      };
-      const nextFrame =
-        sentence.frame !== undefined && !sentFrames.has(sentence.frame)
-          ? frameById.get(sentence.frame)
-          : undefined;
-      const withFrame = nextFrame ? [...frames, nextFrame] : frames;
-      let given = givenOf();
-      if (
-        sentences.length > 0 &&
-        !fits(build([...sentences, given], [...passages, ...added], withFrame))
-      ) {
-        break;
-      }
-      if (sentences.length === 0) {
-        if (!alone({ ...sentence, passages: [] }, nextFrame ? [nextFrame] : [])) {
-          tooLong.push(sentence.n);
-          consumed += 1;
-          continue;
-        }
-        // A sentence too long alone with its Passages is shown fewer, for its run to read (#3946).
-        while (added.length > 0 && !fits(build([given], added, withFrame))) {
-          const dropped = added.pop();
-          if (dropped) named.splice(named.indexOf(dropped.ref), 1);
-          given = givenOf();
-        }
-        if (!fits(build([given], added, withFrame))) break;
-      }
-      sentences.push(given);
-      consumed += 1;
-      if (nextFrame) {
-        sentFrames.add(nextFrame.id);
-        frames.push(nextFrame);
-      }
-      for (const each of added) {
-        refs.set(shown(each), each.ref);
-        passages.push(each);
-      }
-    }
-    return { sentences, passages, tooLong, consumed, ...(frames.length > 0 && { frames }) };
-  };
+  ) => fitCheckPassages(found, build, frameById, alone, fits);
 
   /**
    * The task this connection was last given per Note in a shared check: asking again for sentences
@@ -7014,7 +6922,13 @@ export function createAgentAccess(
       afterAlone: boolean;
       redo?: Redo;
       numbering?: CheckNumbering;
-      offer?: { taskSuffix: string };
+      offer?: {
+        taskSuffix: string;
+        citedHow: (holds: { framed: boolean; sheets: boolean; rows: boolean }) => {
+          how: string;
+          commit: () => void;
+        };
+      };
     },
   ): Promise<Judged<DrawnTask>> => {
     const buildRequiredForOf = (
@@ -7334,13 +7248,49 @@ export function createAgentAccess(
                   : undefined;
               })()
             : undefined;
+        const offer = conversation.offer;
+        const reachNow = offer ? checkReach(pairing) : null;
+        const citedOffer =
+          offer && reachNow && !sentSheets && (!sheets || sheets.length === 0)
+            ? tryAttachCitedOfferPassages({
+                entries: resolveCitedForTask(
+                  finalSentences,
+                  claimed.value.drawn?.cited,
+                  citedResolverFor(
+                    pairing,
+                    new Set(
+                      (claimed.value.drawn?.documentIds ?? []).filter((id) => reachNow.has(id)),
+                    ),
+                  ),
+                ),
+                citedHow: () =>
+                  offer.citedHow({
+                    framed: peeked.value.framed === true,
+                    sheets: false,
+                    rows: false,
+                  }),
+                buildCandidate: (sentences, passages, candidateHow) =>
+                  build({
+                    task: claimedTask,
+                    ...(finalFrames && finalFrames.length > 0 && { frames: finalFrames }),
+                    sentences,
+                    passages,
+                    left: share.left,
+                    how: candidateHow,
+                    ...(finalFacts !== undefined && { facts: finalFacts }),
+                    ...(finalRedoLead !== undefined && { redoLead: finalRedoLead }),
+                  }),
+                resultFits,
+              })
+            : null;
         return {
           ok: true,
           value: {
             task: claimedTask,
             ...(finalFrames && finalFrames.length > 0 && { frames: finalFrames }),
-            sentences: finalSentences,
-            how,
+            sentences: citedOffer ? citedOffer.sentences : finalSentences,
+            ...(citedOffer && { passages: citedOffer.passages }),
+            how: citedOffer ? citedOffer.how : how,
             ...(finalFacts !== undefined && { facts: finalFacts }),
             ...(finalRedoLead !== undefined && { redoLead: finalRedoLead }),
             ...(tooLongTotal > 0 && { tooLongCount: tooLongTotal }),
@@ -14385,6 +14335,13 @@ export function createAgentAccess(
       try {
         const task = await this.checkMindYourself({ mindId });
         if (!state.accepted) return null;
+        if (task.passages && task.passages.length > 0) {
+          recordToolDisclosure(
+            "check_mind_yourself",
+            { documentIds: [...new Set(task.passages.map((each) => each.documentId))] },
+            { noteRead: noteSessionRead, markUnknown: markSessionUnknown },
+          );
+        }
         pendingPreloadOffer = state.accepted;
         return JSON.stringify(task);
       } finally {
@@ -14664,7 +14621,29 @@ export function createAgentAccess(
                     numbering: silentPreload
                       ? silentPreload.numbering
                       : hears?.checkNumbering?.(mind.id),
-                    ...(silentPreload && { offer: { taskSuffix: silentPreload.taskSuffix } }),
+                    ...(silentPreload && {
+                      offer: {
+                        taskSuffix: silentPreload.taskSuffix,
+                        citedHow: (holds) => {
+                          const rules = howFor(
+                            mind.id,
+                            {
+                              given: "cited",
+                              folderId: mind.folderId,
+                              ...holds,
+                              notRead: checkNotRead !== null,
+                            },
+                            afterAlone ? "afterAlone" : "call",
+                          );
+                          return {
+                            how: rules.how,
+                            commit: () => {
+                              sent = rules.sent;
+                            },
+                          };
+                        },
+                      },
+                    }),
                   }
                 : undefined,
             );

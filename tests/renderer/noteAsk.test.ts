@@ -136,7 +136,7 @@ const {
 const { useNotices } = await import("../../src/renderer/src/notices");
 const { clientId } = await import("../../src/renderer/src/clientId");
 const { noteExtensions } = await import("../../src/renderer/src/editor/noteSchema");
-const { appliedIn, pendingIn, ProposalReview } = await import(
+const { appliedIn, pendingIn, ProposalReview, resolveInEditor } = await import(
   "../../src/renderer/src/editor/proposalReview"
 );
 const { registerMindEditor } = await import("../../src/renderer/src/editor/openEditors");
@@ -954,5 +954,73 @@ describe("a change made while the request runs (#3885)", () => {
     expect(useNoteColumns.getState().activeByPairing[claude.id]).toBeNull();
     tell(event({ conversationId: "c-second", turnId: "t-second", pairingId: claude.id }));
     expect(useNoteColumns.getState().activeByPairing[claude.id]).toBeNull();
+  });
+
+  test("applies landed writes during the closing turn once, allows Accept/Reject/typing/queuing immediately (#4213)", async () => {
+    bridge.start = { kind: "started", pairing: claude, conversationId: "c-land", turnId: "t-land" };
+    const { doc, editor } = openNote();
+    const unregister = registerMindEditor("m1", editor);
+    try {
+      await askInNote("m1", { words: "write summary", quote: "", selection: null });
+      const working = { conversationId: "c-land", turnId: "t-land" };
+      tell(event({ ...working }));
+
+      // 1) Landed write during closing turn triggers applyTurn immediately (before state === "landed").
+      proposed(doc, "r-landed");
+      const applied = [{ mindId: "m1", request: "r-landed", changed: 0, added: 1, tables: 0 }];
+      tell(event({ ...working, doing: { kind: "landed", what: "written" }, applied }));
+      await vi.waitFor(() => expect(applyTurn).toHaveBeenCalledTimes(1));
+      expect(applyTurn).toHaveBeenCalledWith(
+        "t-land",
+        expect.objectContaining({ mindId: "m1", requests: ["r-landed"], wrote: 1 }),
+        expect.any(Function),
+        expect.anything(),
+      );
+      expect(writingAsAsked(doc, "m1", "r-landed")).toBe(false);
+
+      // Subsequent closing-turn working events do not re-apply or re-hide it.
+      tell(event({ ...working, doing: { kind: "landed", what: "written" }, applied }));
+      await new Promise((r) => setTimeout(r, 15));
+      expect(applyTurn).toHaveBeenCalledTimes(1);
+
+      // 2) Waiting Proposals can be Accepted and Rejected immediately while state === "working".
+      proposed(doc, "wait-accept", { asked: false });
+      proposed(doc, "wait-reject", { asked: false });
+      expect(waiting(editor)).toEqual(["wait-accept", "wait-reject"]);
+      const toAccept = pendingIn(editor.state).find((p) => p.request === "wait-accept");
+      const toReject = pendingIn(editor.state).find((p) => p.request === "wait-reject");
+      expect(toAccept).toBeDefined();
+      expect(toReject).toBeDefined();
+      resolveInEditor(editor, new Set([toAccept?.id ?? ""]), "accept");
+      resolveInEditor(editor, new Set([toReject?.id ?? ""]), "reject");
+      expect(waiting(editor)).toEqual([]);
+      expect(editor.getText()).toContain("The 07:40 crossing leaves late.");
+
+      // 3) User can type directly in the Note while the closing turn is still running.
+      expect(editor.isEditable).toBe(true);
+      editor.commands.insertContent(" User typed during closing turn.");
+      expect(editor.getText()).toContain("User typed during closing turn.");
+
+      // 4) User can send the next request while the closing turn is still running (queues cleanly without error).
+      const errorsBefore = useNotices.getState().errors.length;
+      bridge.start = { kind: "sent", pairing: claude, conversationId: "c-land", turnId: "t-next" };
+      const queued = await askInNote(
+        "m1",
+        { words: "Check this note", quote: "", selection: null },
+        { conversationId: "c-land", intoRunning: true },
+      );
+      expect(queued).toBe("sent");
+      expect(ask("c-land")?.held).toContain("t-next");
+      expect(useNotices.getState().errors).toHaveLength(errorsBefore);
+
+      // When the closing turn finally finishes, applyTurn is NOT called a second time for r-landed.
+      tell(event({ ...working, state: "landed", applied, reply: "Done." }));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(applyTurn).toHaveBeenCalledTimes(1);
+      expect(editor.getText()).toContain("User typed during closing turn.");
+    } finally {
+      unregister();
+      editor.destroy();
+    }
   });
 });

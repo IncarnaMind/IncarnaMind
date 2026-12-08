@@ -928,7 +928,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     await Promise.all([...toClose.map((entry) => closeLeaseEntry(entry)), ...runnerTasks]);
   };
   const isWarmSessionClient = (client: OwnAiClient) =>
-    client === "claude-code" || client === "codex" || client === "opencode";
+    client === "claude-code" ||
+    client === "codex" ||
+    client === "opencode" ||
+    client === "antigravity";
   const isPrewarmableAcpClient = (client: OwnAiClient) => client === "opencode";
   const getOrCreatePrewarmLease = (
     pairingId: string,
