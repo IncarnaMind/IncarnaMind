@@ -377,16 +377,20 @@ describe("own-AI note conversation state lives in the core", () => {
     ]);
   });
 
-  // protects=first request after restart with a missing external AI program returns a missing problem instead of link fallback so typed words are kept (#4226); fails_when=askInNote returns kind link and drops words on cold missing binary
-  it("reports missing problem on first request after restart instead of link fallback", async () => {
+  // protects=first request after a Note opens with an installed external AI program that is then removed returns a missing problem instead of link fallback so typed words are kept (#4226); fails_when=askInNote returns kind link and drops words when a previously seen binary disappears
+  it("reports missing problem on first request when a seen program disappears instead of link fallback", async () => {
+    let present = true;
     const run = makeRunner(
       async () => ({ kind: "finished", reply: "Unused" }),
       async () => ({ kind: "missing" }),
     );
     const { core, claude, noteA, events } = await setup({
       ...run.adapter,
-      installed: async () => false,
+      installed: async () => present,
     });
+
+    expect((await core.listNoteAgents(noteA.id)).some((each) => each.id === claude.id)).toBe(true);
+    present = false;
 
     const start = await core.askInNote({
       mindId: noteA.id,

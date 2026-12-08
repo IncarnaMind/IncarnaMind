@@ -199,6 +199,8 @@ test("an agent's picture swap and corrected chart wait in the User's Note, old s
         .poll(async () => boxesOverlap(await boxOf(bar), await boxOf(pill)), `at ${width}`)
         .toBe(false);
     }
+    // Narrow review bar omits "from …"; wide layout (margin cards beside the Note) shows the author.
+    await setWindowSize(app, window, 1440, 900);
     await expect(window.getByTestId("changes-foot-from")).toHaveText("from Ferry agent");
     await shot(window, "agent-visuals-picture-en-light");
     // The old one's frame in view, with the new one under it.
