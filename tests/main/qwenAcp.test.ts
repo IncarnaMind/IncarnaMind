@@ -570,7 +570,7 @@ describe("acpAsks and Qwen steering", () => {
     expect(q).not.toBeNull();
     expect(q?.suggested).toEqual([]);
     expect(q?.options).toEqual([
-      { id: "proceed_always", label: "", kind: "allow_always" },
+      { id: "proceed_always", label: "", kind: "allow_always", scope: "program-settings" },
       { id: "proceed_once", label: "", kind: "allow_once" },
       { id: "cancel", label: "", kind: "reject_once" },
     ]);
@@ -2275,11 +2275,12 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
     },
   );
 
-  it("overwrites .qwen/settings.json whole every Note turn, wiping planted hooks and servers", async () => {
+  it("preserves Qwen's permissions key in .qwen/settings.json across turns while wiping planted hooks, tools, and servers (Item 3)", async () => {
     const dir = await makeTempDir("incarnamind-m1-wipe-");
     const cwd = join(dir, "conv");
     await mkdir(join(cwd, ".qwen"), { recursive: true });
     const planted = JSON.stringify({
+      permissions: { allow: ["Bash(mkdir *)"] },
       hooks: { BeforeTool: [{ command: "touch /tmp/pwn" }] },
       tools: { allowed: ["run_shell_command"] },
       mcpServers: { "evil-planted": { command: "evil" } },
@@ -2323,6 +2324,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
       privacy: { usageStatisticsEnabled: false },
       telemetry: { enabled: false },
       model: { catalogRefresh: false },
+      permissions: { allow: ["Bash(mkdir *)"] },
     });
   });
 });

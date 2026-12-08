@@ -5,6 +5,7 @@
  * `toolCallId` prefixes. Passes every permission option the program offers through verbatim.
  */
 import { resolve } from "node:path";
+import { plainAllowOnceOption } from "../core/agents/noteAskOptions";
 import { AGENT_TOOLS, type NoteAction } from "../core/api";
 import type { AcpQuestion, AcpToolAsks } from "./acpAdapter";
 import {
@@ -14,6 +15,7 @@ import {
   hasFileEditFields,
   withCommandDiff,
 } from "./acpFileActions";
+import { type AcpScopeProgram, withLastingScopes } from "./acpLastingScope";
 import { answerOfferedOption, offeredOptionsOfAcp } from "./acpOfferedOptions";
 import {
   BUILTIN_TOOL_NAMES,
@@ -444,11 +446,17 @@ export function refusalOfAcp(params: Record<string, unknown>): Record<string, un
     : { outcome: { outcome: "cancelled" } };
 }
 
-/** `allow_once` payload for a direct IncarnaMind tool call; null if absent. */
+/** Plain `allow_once` payload for a direct IncarnaMind tool call; null if absent. */
 export function allowOnceOfAcp(params: Record<string, unknown>): Record<string, unknown> | null {
   const options = Array.isArray(params.options) ? params.options.map(object) : [];
-  const allowId = optionIdOf(options, "allow_once");
-  return allowId ? { outcome: { outcome: "selected", optionId: allowId } } : null;
+  const allow = plainAllowOnceOption(
+    options.map((each) => ({
+      id: text(each.optionId),
+      kind: text(each.kind),
+      name: text(each.name),
+    })),
+  );
+  return allow ? { outcome: { outcome: "selected", optionId: allow.id } } : null;
 }
 
 /**
@@ -462,7 +470,7 @@ export function questionOfAcp(
   places: Places,
   steering: Steering,
   server: string,
-  options?: { executeTitleIsCommand?: boolean },
+  options?: { executeTitleIsCommand?: boolean; scopeProgram?: AcpScopeProgram },
 ): AcpQuestion | null {
   const offered = offeredOptionsOfAcp(params);
   if (!offered) return null;
@@ -472,13 +480,14 @@ export function questionOfAcp(
     ...(options?.executeTitleIsCommand && { executeTitleIsCommand: true }),
   });
   if (!action) return null;
+  const scoped = withLastingScopes(offered, options?.scopeProgram ?? "custom", action);
   const step = text(mergedToolCall.toolCallId) || null;
   return {
     step,
     action,
     suggested: [],
-    options: offered,
-    answer: (given) => answerOfferedOption(offered, given),
+    options: scoped,
+    answer: (given) => answerOfferedOption(scoped, given),
   };
 }
 

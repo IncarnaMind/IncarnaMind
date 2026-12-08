@@ -110,6 +110,7 @@ export interface AcpToolAsks {
     places: Places,
     steering: ReturnType<typeof agentSteering>,
     server: string,
+    options?: { forCard?: boolean },
   ): NoteAction | null;
   allowOnce(params: Record<string, unknown>): Record<string, unknown> | null;
   refusal(params: Record<string, unknown>): Record<string, unknown>;
@@ -1126,7 +1127,10 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       const merged =
         canAnswer && callId !== "" ? asks.mergeToolCall(toolCalls.get(callId), rawTool) : rawTool;
       const steers =
-        canAnswer && isSteeringAcpAction(asks.actionOfTool(merged, places, steering, serverName));
+        canAnswer &&
+        isSteeringAcpAction(
+          asks.actionOfTool(merged, places, steering, serverName, { forCard: true }),
+        );
       const decision = decideAcpPermission({
         canAnswer,
         state: permissionState,

@@ -13,6 +13,7 @@ import {
   type NoteAskOption,
   type NoteAskOptionKind,
   optionAnswerId,
+  plainAllowOnceOption,
 } from "../core/agents/noteAskOptions";
 import type { NoteAction, NoteAnswer } from "../core/api";
 import { object } from "./agentCommand";
@@ -60,6 +61,9 @@ export function offeredOptionsOfAcp(params: Record<string, unknown>): NoteAskOpt
   if (!Array.isArray(params.options) || params.options.length === 0) return null;
   const seen = new Set<string>();
   const requestWarning = warningFromMeta(params._meta);
+  const hasLasting = params.options.some((each) =>
+    isLastingOptionKind(text(object(each).kind) as NoteAskOptionKind),
+  );
   const offered: NoteAskOption[] = [];
   for (const each of params.options) {
     const rec = object(each);
@@ -69,9 +73,12 @@ export function offeredOptionsOfAcp(params: Record<string, unknown>): NoteAskOpt
     seen.add(id);
     const rawName = text(rec.name).trim();
     const label = rawName === "" || isStandardKind(rawName) ? "" : rawName;
-    const warning = isLastingOptionKind(kind)
-      ? (warningFromMeta(rec._meta) ?? requestWarning)
-      : undefined;
+    const optionWarning = warningFromMeta(rec._meta);
+    const warning =
+      optionWarning ??
+      (requestWarning && (isLastingOptionKind(kind) || (!hasLasting && isAllowOptionKind(kind)))
+        ? requestWarning
+        : undefined);
     offered.push({
       id,
       label,
@@ -104,7 +111,7 @@ export function answerOfferedOption(
       : refuse();
   }
   if (given === "once") {
-    const allowOnce = offered.find((each) => each.kind === "allow_once");
+    const allowOnce = plainAllowOnceOption(offered);
     return allowOnce ? { outcome: { outcome: "selected", optionId: allowOnce.id } } : refuse();
   }
   return refuse();

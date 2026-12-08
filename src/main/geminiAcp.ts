@@ -29,7 +29,7 @@ import {
   missingAcpSession,
   runAcpConversation,
 } from "./acpAdapter";
-import { directOurAcpTool, GENERAL_ACP_ASKS, questionOfAcp } from "./acpAsks";
+import { actionOfAcpTool, directOurAcpTool, GENERAL_ACP_ASKS, questionOfAcp } from "./acpAsks";
 import { formatAcpFirstPrompt } from "./acpManagedSettings";
 import { geminiCliMcpMetaOf } from "./acpToolNames";
 import { object } from "./agentCommand";
@@ -68,11 +68,17 @@ const GEMINI_ACP_ASKS: AcpToolAsks = {
   ...GENERAL_ACP_ASKS,
   directOurTool: geminiDirectOurTool,
   isOnlyOurServer: (toolCall, server) => geminiDirectOurTool(toolCall, server) !== null,
+  actionOfTool: (toolCall, places, steering, server, options) =>
+    actionOfAcpTool(toolCall, places, steering, server, {
+      ...options,
+      executeTitleIsCommand: true,
+    }),
   // Real Gemini CLI 0.71.1 shell asks carry `kind: "execute"`, the command in `title`, and no
   // `rawInput` or `_meta`, so take the command from `title` for Gemini cards (#4049).
   question: (params, mergedToolCall, places, steering, server) =>
     questionOfAcp(params, mergedToolCall, places, steering, server, {
       executeTitleIsCommand: true,
+      scopeProgram: "gemini",
     }),
 };
 

@@ -152,6 +152,42 @@ export const messages = {
   "ownAsk.option.reject_once": "Deny",
   "ownAsk.runs.background": "in the background",
   "ownAsk.runs.unsandboxed": "outside {agent}’s own sandbox",
+  "ownAsk.scope.gemini-saved-command":
+    "Matching commands, in every Gemini CLI session, also outside IncarnaMind.",
+  "ownAsk.scope.gemini-saved-file":
+    "Every file change, in every Gemini CLI session, also outside IncarnaMind.",
+  "ownAsk.scope.gemini-saved-tool":
+    "Every use of this tool, in every Gemini CLI session, also outside IncarnaMind.",
+  "ownAsk.scope.gemini-session-command": "Matching commands, until this request ends.",
+  "ownAsk.scope.gemini-session-file": "Every file change, until this request ends.",
+  "ownAsk.scope.gemini-session-server": "Every tool on this server, until this request ends.",
+  "ownAsk.scope.gemini-session-tool": "Every use of this tool, until this request ends.",
+  "ownAsk.scope.goose-command":
+    "Every shell command, in every Goose session, also outside IncarnaMind.",
+  "ownAsk.scope.goose-command-deny":
+    "Blocks every shell command in every Goose session, also outside IncarnaMind.",
+  "ownAsk.scope.goose-file": "Every file change, in every Goose session, also outside IncarnaMind.",
+  "ownAsk.scope.goose-file-deny":
+    "Blocks every file change in every Goose session, also outside IncarnaMind.",
+  "ownAsk.scope.goose-tool":
+    "Every use of this tool, in every Goose session, also outside IncarnaMind.",
+  "ownAsk.scope.goose-tool-deny":
+    "Blocks this tool in every Goose session, also outside IncarnaMind.",
+  "ownAsk.scope.kimi-action": "This exact action, for this conversation.",
+  "ownAsk.scope.kimi-command": "This exact command, for this conversation.",
+  "ownAsk.scope.kimi-path": "This exact path, for this conversation.",
+  "ownAsk.scope.opencode-action": "Every action of this kind in this project.",
+  "ownAsk.scope.opencode-command": "Matching commands in this project.",
+  "ownAsk.scope.opencode-file": "Every file change in this project.",
+  "ownAsk.scope.program-settings": "Kept by {agent} in its own settings.",
+  "ownAsk.scope.qwen-project": "Every action of this kind, for this conversation.",
+  "ownAsk.scope.qwen-project-command": "Commands starting the same way, for this conversation.",
+  "ownAsk.scope.qwen-session-file": "Every file change, until this request ends.",
+  "ownAsk.scope.qwen-user":
+    "Every action of this kind, in every Qwen Code session, also outside IncarnaMind.",
+  "ownAsk.scope.qwen-user-command":
+    "Commands starting the same way, in every Qwen Code session, also outside IncarnaMind.",
+  "ownAsk.scope.session-memory": "Until this request ends.",
   "ownAsk.showChange": "Show the change",
   "ownAsk.showDetails": "Show details",
   "ownAsk.steers": "This file changes how {agent} behaves from now on.",

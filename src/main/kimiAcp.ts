@@ -23,9 +23,9 @@ import {
   defaultAcpFailure,
   runAcpConversation,
 } from "./acpAdapter";
-import { GENERAL_ACP_ASKS } from "./acpAsks";
 import { formatAcpFirstPrompt, replaceWorkspaceSettingsFile } from "./acpManagedSettings";
 import { object } from "./agentCommand";
+import { KIMI_ACP_ASKS } from "./kimiAsks";
 
 /** Per-session server name in Kimi Code Note conversations. */
 export const KIMI_NOTE_SERVER = SERVER_KEY;
@@ -82,7 +82,7 @@ async function prepareKimiRun(run: AcpConversationRun): Promise<AcpPreparedRun> 
 export const KIMI_ACP_PROGRAM: AcpProgram = {
   agent: "Kimi Code",
   serverName: KIMI_NOTE_SERVER,
-  asks: GENERAL_ACP_ASKS,
+  asks: KIMI_ACP_ASKS,
   defaultMode: "default",
   // Kimi 2.3.1's `auto` never asks; `yolo` still asks before risky commands.
   permissionModes: {

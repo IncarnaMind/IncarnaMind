@@ -6,6 +6,7 @@
  */
 import { resolve } from "node:path";
 import type { OwnAiAsk } from "../core/adapters";
+import { plainAllowOnceOption } from "../core/agents/noteAskOptions";
 import { AGENT_TOOLS, type NoteAction, type NoteAnswer } from "../core/api";
 import {
   type AcpDiffEntry,
@@ -14,6 +15,7 @@ import {
   locationPathsOf,
   withCommandDiff,
 } from "./acpFileActions";
+import { withLastingScopes } from "./acpLastingScope";
 import { answerOfferedOption, offeredOptionsOfAcp } from "./acpOfferedOptions";
 import { isQuestionAcpCall, QUESTION_TOOL_NAMES } from "./acpToolNames";
 import { object } from "./agentCommand";
@@ -662,13 +664,19 @@ export function refusalOfOpenCode(params: Record<string, unknown>): Record<strin
     : { outcome: { outcome: "cancelled" } };
 }
 
-/** OpenCode ACP's `allow_once` payload for a direct IncarnaMind tool call; null if absent. */
+/** OpenCode ACP's plain `allow_once` payload for a direct IncarnaMind tool call; null if absent. */
 export function allowOnceOfOpenCode(
   params: Record<string, unknown>,
 ): Record<string, unknown> | null {
   const options = Array.isArray(params.options) ? params.options.map(object) : [];
-  const allowId = optionIdOf(options, "allow_once");
-  return allowId ? { outcome: { outcome: "selected", optionId: allowId } } : null;
+  const allow = plainAllowOnceOption(
+    options.map((each) => ({
+      id: text(each.optionId),
+      kind: text(each.kind),
+      name: text(each.name),
+    })),
+  );
+  return allow ? { outcome: { outcome: "selected", optionId: allow.id } } : null;
 }
 
 /**
@@ -690,12 +698,13 @@ export function questionOfOpenCode(
     isQuestion: isQuestionAcpCall(mergedToolCall, text(params.kind)),
   });
   if (!action) return null;
+  const scoped = withLastingScopes(options, "opencode", action);
   const step = text(mergedToolCall.toolCallId) || null;
   return {
     step,
     action,
     suggested: [],
-    options,
-    answer: (given) => answerOfferedOption(options, given),
+    options: scoped,
+    answer: (given) => answerOfferedOption(scoped, given),
   };
 }

@@ -1953,7 +1953,7 @@ function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
           onKeyDownCapture={(event) => {
             if (event.key !== "Enter" && event.key !== " ") return;
             const pressed = event.target;
-            if (pressed instanceof HTMLElement && pressed.parentElement === event.currentTarget) {
+            if (pressed instanceof HTMLElement && event.currentTarget.contains(pressed)) {
               early.current.key = keyHeldBack(event, pressed, waiting);
             }
           }}
@@ -1961,6 +1961,7 @@ function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
         >
           <PlainAskButtons
             options={question.options}
+            agent={agent}
             answers={question.answers}
             read={read}
             waiting={waiting}
@@ -2118,14 +2119,14 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
             ...question.answers.filter(isLasting).reverse(),
           ]
         : question.answers;
-  const defaultAt = offered ? defaultOfferedAnswer(offered) : "deny";
+  const defaultAt: NoteAnswer | null = offered ? defaultOfferedAnswer(offered) : "deny";
   const drawn = answers.filter(
     (kind) =>
       !(lastingGone && isLasting(kind)) &&
       (isRejectNoteAnswer(kind, offered ?? undefined) || fit.shown),
   );
-  const [chosenAt, setAt] = useState<NoteAnswer>(defaultAt);
-  const at = drawn.includes(chosenAt) ? chosenAt : defaultAt;
+  const [chosenAt, setAt] = useState<NoteAnswer | null>(defaultAt);
+  const at = chosenAt !== null && drawn.includes(chosenAt) ? chosenAt : defaultAt;
   const buttons = useRef(new Map<NoteAnswer, HTMLButtonElement>());
   const move = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Escape") {
@@ -2140,9 +2141,14 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
         : event.key === "ArrowLeft" || event.key === "ArrowUp"
           ? -1
           : 0;
-    if (step === 0) return;
+    if (step === 0 || drawn.length === 0) return;
     event.preventDefault();
-    const next = drawn[(drawn.indexOf(at) + step + drawn.length) % drawn.length] ?? at;
+    const index = at !== null ? drawn.indexOf(at) : -1;
+    const next =
+      index >= 0
+        ? drawn[(index + step + drawn.length) % drawn.length]
+        : drawn[step > 0 ? 0 : drawn.length - 1];
+    if (!next) return;
     setAt(next);
     focusInPlace(buttons.current.get(next));
   };
@@ -2589,6 +2595,7 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
           {offered ? (
             <OfferedAskButtons
               options={offered}
+              agent={agent}
               at={at}
               shown={fit.shown}
               reachable={fit.reachable}

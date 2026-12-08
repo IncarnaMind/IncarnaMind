@@ -285,7 +285,7 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
         },
         options: [
           { id: "once", label: "Allow once", kind: "allow_once" },
-          { id: "always", label: "Always allow", kind: "allow_always" },
+          { id: "always", label: "Always allow", kind: "allow_always", scope: "opencode-command" },
           { id: "reject", label: "Reject", kind: "reject_once" },
         ],
         suggested: [],

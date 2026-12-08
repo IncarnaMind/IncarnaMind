@@ -1347,12 +1347,18 @@ describe("Goose CLI over ACP v1 (#4049)", () => {
           answeredIds.add(question.id);
           const action = question.action as unknown as Record<string, unknown>;
           askedActions.push(action);
-          // Real Goose 1.61.1 offers all four standard options in its own order.
+          // Real Goose 1.61.1 offers all four standard options in its own order, with measured scopes.
+          const scopePrefix =
+            action.kind === "command"
+              ? "goose-command"
+              : action.kind === "write" || action.kind === "change"
+                ? "goose-file"
+                : "goose-tool";
           expect(question.options).toEqual([
-            { id: "allow_always", label: "", kind: "allow_always" },
+            { id: "allow_always", label: "", kind: "allow_always", scope: scopePrefix },
             { id: "allow_once", label: "", kind: "allow_once" },
             { id: "reject_once", label: "", kind: "reject_once" },
-            { id: "reject_always", label: "", kind: "reject_always" },
+            { id: "reject_always", label: "", kind: "reject_always", scope: `${scopePrefix}-deny` },
           ]);
           const decision =
             action.kind === "tool" && action.server === GOOSE_NOTE_SERVER

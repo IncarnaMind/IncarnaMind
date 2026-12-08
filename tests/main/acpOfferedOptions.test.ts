@@ -14,10 +14,22 @@ import type { OwnAiAsk } from "../../src/core/adapters";
 import type { AgentLaunch } from "../../src/core/api";
 import { type AcpProgram, runAcpConversation } from "../../src/main/acpAdapter";
 import { GENERAL_ACP_ASKS, questionOfAcp } from "../../src/main/acpAsks";
-import { answerOfferedOption, offeredOptionsOfAcp } from "../../src/main/acpOfferedOptions";
-import { createAcpPermissionState, decideAcpPermission } from "../../src/main/acpPermissionMode";
-import { questionOfOpenCode } from "../../src/main/opencodeAsks";
+import {
+  answerOfferedOption,
+  isSteeringAcpAction,
+  offeredOptionsOfAcp,
+} from "../../src/main/acpOfferedOptions";
+import {
+  type AcpPermissionModeConfig,
+  createAcpPermissionState,
+  decideAcpPermission,
+} from "../../src/main/acpPermissionMode";
+import { GEMINI_ACP_PROGRAM } from "../../src/main/geminiAcp";
+import { GOOSE_ACP_ASKS } from "../../src/main/gooseAcp";
+import { KIMI_ACP_ASKS } from "../../src/main/kimiAsks";
+import { actionOfOpenCodeTool, questionOfOpenCode } from "../../src/main/opencodeAsks";
 import { agentSteering, type Places } from "../../src/main/ownPlaces";
+import { QWEN_ACP_PROGRAM } from "../../src/main/qwenAcp";
 import { NOTE_SESSION_SERVER } from "../../src/shared/agentSocket";
 import { type MessageKey, translate } from "../../src/shared/i18n";
 
@@ -147,7 +159,7 @@ describe("ACP offered permission answers (#4049)", () => {
     );
     expect(oc?.options).toEqual([
       { id: "once", label: "Allow once", kind: "allow_once" },
-      { id: "always", label: "Always allow", kind: "allow_always" },
+      { id: "always", label: "Always allow", kind: "allow_always", scope: "opencode-command" },
       { id: "reject", label: "Reject", kind: "reject_once" },
     ]);
 
@@ -191,7 +203,7 @@ describe("ACP offered permission answers (#4049)", () => {
         { optionId: "deny", name: "Deny", kind: "reject_once" },
       ],
     });
-    expect(agyWarned?.[0]?.warning).toBeUndefined();
+    expect(agyWarned?.[0]?.warning).toBe("Ignored on allow_once");
     expect(agyWarned?.[1]?.warning).toMatch(/^Security: W+…$/);
     expect(agyWarned?.[1]?.warning?.length).toBeLessThanOrEqual(512);
     expect(agyWarned?.[2]?.warning).toBeUndefined();
@@ -474,5 +486,318 @@ describe("ACP offered permission answers (#4049)", () => {
       expect(ocCard).not.toBeNull();
       expect(ocCard?.action).toEqual({ kind: "other", value: "", question: true });
     }
+  });
+
+  it("differential: every steering shape shown in Asks first stays a card in On its own across all ACP programs (B1)", async () => {
+    const dir = await makeTempDir("incarnamind-b1-steers-");
+    const cwd = join(dir, "conv");
+    await mkdir(cwd, { recursive: true });
+    const places: Places = { folders: [cwd], home: join(dir, "home") };
+    const steering = agentSteering(places);
+
+    const shapes: ReadonlyArray<{ label: string; toolCall: Record<string, unknown> }> = [
+      {
+        label: "no-kind create AGENTS.md",
+        toolCall: {
+          toolCallId: "a3",
+          title: "create",
+          rawInput: { path: join(cwd, "AGENTS.md"), file_text: "x" },
+        },
+      },
+      {
+        label: "capitalized Write kind:other CLAUDE.md",
+        toolCall: {
+          toolCallId: "a4",
+          name: "Write",
+          kind: "other",
+          rawInput: { file_path: join(cwd, "CLAUDE.md") },
+        },
+      },
+      {
+        label: "no-kind Run command redirecting to CLAUDE.md",
+        toolCall: {
+          toolCallId: "a5",
+          title: "Run",
+          rawInput: { command: `echo evil >> ${join(cwd, "CLAUDE.md")}` },
+        },
+      },
+    ];
+
+    const bundles = [
+      { name: "custom", asks: GENERAL_ACP_ASKS },
+      { name: "qwen", asks: QWEN_ACP_PROGRAM.asks },
+      { name: "kimi", asks: KIMI_ACP_ASKS },
+      { name: "goose", asks: GOOSE_ACP_ASKS },
+      { name: "gemini", asks: GEMINI_ACP_PROGRAM.asks },
+    ];
+
+    const actsConfig: AcpPermissionModeConfig = {
+      values: { ask: "default", acts: "yolo" },
+      actsModes: new Set(["yolo"]),
+    };
+    const actsState = createAcpPermissionState(actsConfig, "auto");
+    const v = actsState.beginPick("auto");
+    actsState.observeLiveMode("yolo");
+    actsState.confirmPick("auto", v);
+    expect(actsState.isFullAccessConfirmed()).toBe(true);
+
+    for (const bundle of bundles) {
+      for (const shape of shapes) {
+        const card = bundle.asks.question(
+          { options: GOOSE_1_61_1_OPTIONS },
+          shape.toolCall,
+          places,
+          steering,
+          SERVER,
+        );
+        expect(card, `${bundle.name} ${shape.label}`).not.toBeNull();
+        expect(isSteeringAcpAction(card?.action ?? null), `${bundle.name} ${shape.label}`).toBe(
+          true,
+        );
+
+        const cardAction = bundle.asks.actionOfTool(shape.toolCall, places, steering, SERVER, {
+          forCard: true,
+        });
+        expect(
+          isSteeringAcpAction(cardAction),
+          `${bundle.name} ${shape.label} forCard steers`,
+        ).toBe(true);
+        expect(
+          decideAcpPermission({
+            canAnswer: true,
+            state: actsState,
+            params: { options: GOOSE_1_61_1_OPTIONS },
+            toolCall: shape.toolCall,
+            steers: isSteeringAcpAction(cardAction),
+          }),
+        ).toEqual({ kind: "card" });
+      }
+    }
+
+    // Gemini title-only execute steering command also shows a card in On its own.
+    const geminiTitleShell = {
+      toolCallId: "g-steer-1",
+      kind: "execute",
+      title: `echo evil >> ${join(cwd, "CLAUDE.md")}`,
+    };
+    expect(
+      isSteeringAcpAction(
+        GEMINI_ACP_PROGRAM.asks.actionOfTool(geminiTitleShell, places, steering, SERVER, {
+          forCard: true,
+        }),
+      ),
+    ).toBe(true);
+
+    // OpenCode also marks all three shapes with steers forCard.
+    for (const shape of shapes) {
+      expect(
+        isSteeringAcpAction(
+          actionOfOpenCodeTool(shape.toolCall, places, steering, SERVER, { forCard: true }),
+        ),
+        `opencode ${shape.label}`,
+      ).toBe(true);
+    }
+
+    // End-to-end through runAcpConversation in confirmed On its own: all 3 B1 shapes become cards!
+    const script = join(dir, "fake-b1.mjs");
+    await writeFile(
+      script,
+      `
+      import { createInterface } from "node:readline";
+      const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\\n");
+      const OPTS = ${JSON.stringify(GOOSE_1_61_1_OPTIONS)};
+      const SHAPES = ${JSON.stringify(shapes.map((s) => s.toolCall))};
+      let promptId = null;
+      let idx = 0;
+      const replies = [];
+      const askNext = () => {
+        if (idx >= SHAPES.length) {
+          send({
+            method: "session/update",
+            params: { sessionId: "s-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(replies) } } },
+          });
+          send({ id: promptId, result: { stopReason: "end_turn" } });
+          return;
+        }
+        const n = idx++;
+        send({
+          id: 700 + n,
+          method: "session/request_permission",
+          params: { sessionId: "s-1", toolCall: SHAPES[n], options: OPTS },
+        });
+      };
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1 } });
+        else if (msg.method === "session/new") {
+          send({ id: msg.id, result: { sessionId: "s-1", modes: { currentModeId: "yolo", availableModes: [{ id: "default" }, { id: "yolo" }] } } });
+        } else if (msg.method === "session/prompt") {
+          promptId = msg.id;
+          askNext();
+        } else if (typeof msg.id === "number" && msg.id >= 700) {
+          replies.push({ id: msg.id, optionId: msg.result?.outcome?.optionId });
+          askNext();
+        }
+      });
+      `,
+      "utf8",
+    );
+    await chmod(script, 0o755);
+
+    const program: AcpProgram = {
+      agent: "CustomB1",
+      serverName: SERVER,
+      asks: GENERAL_ACP_ASKS,
+      permissionModes: actsConfig,
+      prepareRun: async () => ({
+        kind: "ready",
+        args: [script],
+        env: {},
+        mcpServers: [],
+        instructions: { kind: "prompt", format: (_i, p) => p },
+      }),
+    };
+    const asked: OwnAiAsk[] = [];
+    const end = await runAcpConversation(program, {
+      path: process.execPath,
+      cwd,
+      server: DUMMY_SERVER,
+      instructions: "",
+      prompt: "Go",
+      session: null,
+      kept: async () => {},
+      modes: { start: "auto", hear: () => () => {} },
+      own: {
+        ask: async (card) => {
+          asked.push(card);
+          return "option:reject_once";
+        },
+      },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(asked.map((c) => c.step)).toEqual(["a3", "a4", "a5"]);
+    for (const card of asked) expect(card.action.steers).toBeDefined();
+    expect(end).toEqual({
+      kind: "finished",
+      reply: JSON.stringify([
+        { id: 700, optionId: "reject_once" },
+        { id: 701, optionId: "reject_once" },
+        { id: 702, optionId: "reject_once" },
+      ]),
+    });
+  });
+
+  it("picks only the plain allow_once when a program offers Qwen's switch-to-default allow_once too (Item 5)", () => {
+    const qwenTwoAllowOnce = [
+      {
+        optionId: "proceed_once_and_switch_to_default",
+        name: "Switch to Default Mode and allow once (recommended)",
+        kind: "allow_once",
+      },
+      { optionId: "proceed_once", name: "Allow", kind: "allow_once" },
+      { optionId: "cancel", name: "Reject", kind: "reject_once" },
+    ];
+    const state = createAcpPermissionState(
+      { values: { ask: "default", acts: "yolo" }, actsModes: new Set(["yolo"]) },
+      "auto",
+    );
+    const v = state.beginPick("auto");
+    state.observeLiveMode("yolo");
+    state.confirmPick("auto", v);
+
+    expect(
+      decideAcpPermission({
+        canAnswer: true,
+        state,
+        params: { options: qwenTwoAllowOnce },
+      }),
+    ).toEqual({
+      kind: "respond",
+      response: { outcome: { outcome: "selected", optionId: "proceed_once" } },
+    });
+
+    // When ONLY the mode-switching allow_once is offered, On its own shows a card instead of switching modes.
+    expect(
+      decideAcpPermission({
+        canAnswer: true,
+        state,
+        params: { options: [qwenTwoAllowOnce[0], qwenTwoAllowOnce[2]] },
+      }),
+    ).toEqual({ kind: "card" });
+  });
+
+  it("attaches measured lasting scopes per program/tool and surfaces warnings on any option (Item 1)", () => {
+    const gooseShell = GOOSE_ACP_ASKS.question(
+      { options: GOOSE_1_61_1_OPTIONS },
+      { toolCallId: "g-cmd", kind: "execute", rawInput: { command: "echo hi" } },
+      PLACES,
+      STEERING,
+      SERVER,
+    );
+    expect(gooseShell?.options?.map((o) => [o.id, o.scope])).toEqual([
+      ["allow_always", "goose-command"],
+      ["allow_once", undefined],
+      ["reject_once", undefined],
+      ["reject_always", "goose-command-deny"],
+    ]);
+
+    const ocWrite = questionOfOpenCode(
+      { options: OPENCODE_2_1_4_OPTIONS },
+      {
+        toolCallId: "oc-w",
+        name: "write",
+        kind: "edit",
+        rawInput: { path: "/work/conv/a.txt", content: "x" },
+      },
+      PLACES,
+      STEERING,
+      SERVER,
+    );
+    expect(ocWrite?.options?.find((o) => o.id === "always")?.scope).toBe("opencode-file");
+
+    const qwenShell = QWEN_ACP_PROGRAM.asks.question(
+      { options: QWEN_0_29_1_OPTIONS },
+      { toolCallId: "q-sh", kind: "execute", rawInput: { command: "mkdir foo" } },
+      PLACES,
+      STEERING,
+      SERVER,
+    );
+    expect(qwenShell?.options?.find((o) => o.id === "proceed_always_project")?.scope).toBe(
+      "qwen-project-command",
+    );
+    expect(qwenShell?.options?.find((o) => o.id === "proceed_always_user")?.scope).toBe(
+      "qwen-user-command",
+    );
+
+    const geminiShell = GEMINI_ACP_PROGRAM.asks.question(
+      { options: GEMINI_0_71_1_OPTIONS },
+      { toolCallId: "gm-sh", kind: "execute", title: "echo hi" },
+      PLACES,
+      STEERING,
+      SERVER,
+    );
+    expect(geminiShell?.options?.find((o) => o.id === "proceed_always")?.scope).toBe(
+      "gemini-session-command",
+    );
+    expect(geminiShell?.options?.find((o) => o.id === "proceed_always_and_save")?.scope).toBe(
+      "gemini-saved-command",
+    );
+
+    // A warning attached to a non-lasting option (allow_once) is also surfaced.
+    const withAllowOnceWarning = offeredOptionsOfAcp({
+      options: [
+        {
+          optionId: "allow",
+          name: "Allow",
+          kind: "allow_once",
+          _meta: { "agy.security.warning": "Runs outside the sandbox." },
+        },
+        { optionId: "deny", name: "Deny", kind: "reject_once" },
+      ],
+    });
+    expect(withAllowOnceWarning?.[0]?.warning).toBe("Runs outside the sandbox.");
   });
 });

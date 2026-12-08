@@ -125,8 +125,8 @@ export const GOOSE_ACP_ASKS: AcpToolAsks = {
   isOnlyOurServer(toolCall, server) {
     return directGooseTool(toolCall, server) !== null;
   },
-  actionOfTool(toolCall, places, steering, server) {
-    return actionOfAcpTool(withGooseToolMeta(toolCall, server), places, steering, server);
+  actionOfTool(toolCall, places, steering, server, options) {
+    return actionOfAcpTool(withGooseToolMeta(toolCall, server), places, steering, server, options);
   },
   question(params, mergedToolCall, places, steering, server) {
     return questionOfAcp(
@@ -135,6 +135,7 @@ export const GOOSE_ACP_ASKS: AcpToolAsks = {
       places,
       steering,
       server,
+      { scopeProgram: "goose" },
     );
   },
 };

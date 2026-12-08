@@ -12,6 +12,7 @@
  * request's tool name, call id, title or kind.
  */
 import type { OwnAiEnd } from "../core/adapters";
+import { plainAllowOnceOption } from "../core/agents/noteAskOptions";
 import { type AcpModeOptionTarget, type AcpModeSelector, parseAcpModeSelector } from "./acpConfig";
 import { isQuestionAcpCall } from "./acpToolNames";
 import { object } from "./agentCommand";
@@ -239,12 +240,18 @@ export function decideAcpPermission(input: {
     const allStandard =
       options.length > 0 && options.every((each) => STANDARD_OPTION_KINDS.has(text(each.kind)));
     const allow = allStandard
-      ? options.find((each) => each.kind === "allow_once" && text(each.optionId) !== "")
+      ? plainAllowOnceOption(
+          options.map((each) => ({
+            id: text(each.optionId),
+            kind: text(each.kind),
+            name: text(each.name),
+          })),
+        )
       : undefined;
     if (allow) {
       return {
         kind: "respond",
-        response: { outcome: { outcome: "selected", optionId: text(allow.optionId) } },
+        response: { outcome: { outcome: "selected", optionId: allow.id } },
       };
     }
   }

@@ -43,7 +43,10 @@ beforeAll(async () => {
     Event: window.Event,
     Node: window.Node,
     MutationObserver: window.MutationObserver,
-    requestAnimationFrame: () => 0,
+    requestAnimationFrame: (cb: FrameRequestCallback) => {
+      cb(0);
+      return 0;
+    },
     cancelAnimationFrame: () => undefined,
     ResizeObserver: class {
       observe() {}
@@ -191,5 +194,168 @@ describe("OwnAsk offered ACP options (#4049)", () => {
       useAppStore.setState({ settings: { language: "zh-CN" } } as never);
     });
     expect(el.textContent).toContain("Antigravity 向你提问");
+  });
+
+  it("shows one plain-words scope line under every lasting option in EN and zh-CN and shows warnings on any option (Item 1)", async () => {
+    const question: NoteQuestion = {
+      id: "q-scope",
+      action: { kind: "command", value: "echo hi" },
+      answers: ["option:allow_always", "option:allow_once", "option:reject_once"],
+      options: [
+        { id: "allow_always", label: "", kind: "allow_always", scope: "goose-command" },
+        {
+          id: "allow_once",
+          label: "Allow",
+          kind: "allow_once",
+          warning: "Runs outside sandbox.",
+        },
+        { id: "reject_once", label: "", kind: "reject_once" },
+      ],
+      suggested: [],
+      forRequest: [],
+    };
+    const el = await renderCard(question, "Goose");
+    const scopes = [...el.querySelectorAll('[data-testid="own-ask-option-scope"]')];
+    expect(scopes).toHaveLength(1);
+    expect(scopes[0]?.textContent).toBe(
+      "Every shell command, in every Goose session, also outside IncarnaMind.",
+    );
+    expect(scopes[0]?.getAttribute("data-for")).toBe("allow_always");
+
+    const warnings = [...el.querySelectorAll('[data-testid="own-ask-option-warning"]')];
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.textContent).toBe("Runs outside sandbox.");
+    expect(warnings[0]?.getAttribute("data-for")).toBe("allow_once");
+
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    await act(async () => {
+      useAppStore.setState({ settings: { language: "zh-CN" } } as never);
+    });
+    expect(el.querySelector('[data-testid="own-ask-option-scope"]')?.textContent).toBe(
+      "所有终端命令，在每次 Goose 会话中生效，包括 IncarnaMind 之外。",
+    );
+
+    // Unmeasured fallback: "Kept by <program> in its own settings."
+    await act(() => root?.unmount());
+    root = null;
+    container?.remove();
+    container = null;
+    useAppStore.setState({ settings: { language: "en" } } as never);
+    const unmeasured = await renderCard(
+      {
+        id: "q-custom",
+        action: { kind: "command", value: "ls" },
+        answers: ["option:always", "option:once"],
+        options: [
+          { id: "always", label: "Always", kind: "allow_always" },
+          { id: "once", label: "Once", kind: "allow_once" },
+        ],
+        suggested: [],
+        forRequest: [],
+      },
+      "MyTool",
+    );
+    expect(unmeasured.querySelector('[data-testid="own-ask-option-scope"]')?.textContent).toBe(
+      "Kept by MyTool in its own settings.",
+    );
+  });
+
+  it("never makes a lasting option the default action or first keyboard stop, even with [allow_always, allow_once] and no reject (Item 2)", async () => {
+    const { OfferedAskButtons, PlainAskButtons, defaultOfferedAnswer } = await import(
+      "../../src/renderer/src/components/noteAsk/OfferedAskButtons"
+    );
+    expect(
+      defaultOfferedAnswer([
+        { id: "allow_always", label: "Always", kind: "allow_always" },
+        { id: "allow_once", label: "Once", kind: "allow_once" },
+      ]),
+    ).toBe("option:allow_once");
+    expect(
+      defaultOfferedAnswer([
+        { id: "allow_once", label: "Once", kind: "allow_once" },
+        { id: "reject_always", label: "Always deny", kind: "reject_always" },
+      ]),
+    ).toBe("option:allow_once");
+    expect(
+      defaultOfferedAnswer([{ id: "allow_always", label: "Always", kind: "allow_always" }]),
+    ).toBeNull();
+
+    const noRejectOptions = [
+      { id: "allow_always", label: "Always allow", kind: "allow_always" as const },
+      { id: "allow_once", label: "Allow once", kind: "allow_once" as const },
+    ];
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        createElement(OfferedAskButtons, {
+          options: noRejectOptions,
+          agent: "TestACP",
+          at: defaultOfferedAnswer(noRejectOptions),
+          roving: true,
+          shown: true,
+          reachable: true,
+          waiting: false,
+          onAnswer: () => {},
+        }),
+      );
+    });
+    const tabbable = [...container.querySelectorAll("button")].filter(
+      (b) => b.getAttribute("tabindex") === "0",
+    );
+    expect(tabbable.map((b) => b.getAttribute("data-testid"))).toEqual([
+      "own-ask-option-allow_once",
+    ]);
+
+    // PlainAskButtons (used by PlainCard) also lands Tab and Shift+Tab on allow_once, never allow_always.
+    await act(async () => {
+      root?.render(
+        createElement(PlainAskButtons, {
+          options: noRejectOptions,
+          agent: "TestACP",
+          answers: ["option:allow_always", "option:allow_once"],
+          read: true,
+          waiting: false,
+          onAnswer: () => {},
+        }),
+      );
+    });
+    const plainTabbable = [...container.querySelectorAll("button")].filter(
+      (b) => b.getAttribute("tabindex") === "0",
+    );
+    expect(plainTabbable.map((b) => b.getAttribute("data-testid"))).toEqual([
+      "own-ask-option-allow_once",
+    ]);
+  });
+
+  it("highlights only the plain allow_once button as primary when Qwen offers a switch-to-default allow_once too (Item 5)", async () => {
+    const question: NoteQuestion = {
+      id: "q-qwen-two",
+      action: { kind: "command", value: "mkdir qwen_dir" },
+      answers: [
+        "option:proceed_once",
+        "option:proceed_once_and_switch_to_default",
+        "option:cancel",
+      ],
+      options: [
+        { id: "proceed_once", label: "Allow", kind: "allow_once" },
+        {
+          id: "proceed_once_and_switch_to_default",
+          label: "Switch to Default Mode and allow once (recommended)",
+          kind: "allow_once",
+        },
+        { id: "cancel", label: "Reject", kind: "reject_once" },
+      ],
+      suggested: [],
+      forRequest: [],
+    };
+    const el = await renderCard(question, "Qwen Code");
+    const primaries = [
+      ...el.querySelectorAll('[data-testid="own-ask-answers"] button.approval-button--primary'),
+    ];
+    expect(primaries.map((b) => b.getAttribute("data-testid"))).toEqual([
+      "own-ask-option-proceed_once",
+    ]);
   });
 });
