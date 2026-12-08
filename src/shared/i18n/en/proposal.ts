@@ -45,6 +45,7 @@ export const messages = {
   "proposal.foot.label": "Waiting changes",
   "proposal.foot.next": "Next change",
   "proposal.foot.position": "{index} of {count}",
+  "proposal.foot.positionCompact": "{index}/{count}",
   "proposal.foot.previous": "Previous change",
   "proposal.held.mostText": "Rewrites most of your text",
   "proposal.held.selection": "Takes text out of your selection",

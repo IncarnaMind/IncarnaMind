@@ -32,7 +32,7 @@ export const messages = {
   "documents.fileShort.missing": "文件缺失",
   "documents.fileShort.unavailable": "无法访问",
   "documents.forgetPasswordAction": "忘记密码",
-  "documents.more": "{name} 的更多操作",
+  "documents.more": "“{name}”的更多操作",
   "documents.moveTo": "移动到…",
   "documents.pagesUnread.all": "扫描件无法识别",
   "documents.pagesUnread.one": "第 {pages} 页扫描件无法识别",

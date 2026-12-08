@@ -221,7 +221,7 @@ test("English: Document reply carries Citations (including not-found), checks on
     ).toHaveCount(2);
     const replyCheckBtn = citedTurn.getByTestId("reply-check").getByTestId("note-check");
     await expect(replyCheckBtn).toHaveAttribute("data-state", "check");
-    await expect(replyCheckBtn.locator(".note-check-count")).toHaveText("2");
+    await expect(replyCheckBtn.locator(".note-check-count")).toHaveCount(0);
     const putBtn = citedTurn.getByTestId("note-column-put-in-note");
     await expect(putBtn).toHaveText("Put it in the note");
     await motionSettled(window);
@@ -256,7 +256,8 @@ test("English: Document reply carries Citations (including not-found), checks on
     await expect(editor.locator('[data-testid="citation-chip"]')).toHaveCount(2);
     await expect(frontMind(window).getByTestId("applied-line")).toBeVisible();
     await expect(noteCheck(group)).toHaveAttribute("data-state", "check");
-    await expect(noteCheck(group).locator(".note-check-count")).toHaveText("3");
+    await expect(noteCheck(group).locator(".note-check-count")).toHaveCount(0);
+    await expect(noteCheck(group)).toHaveAttribute("title", "3 sentences not checked yet");
     // Press Undo on the applied-edit line: removes the inserted reply in one step.
     await pointAndClick(window, frontMind(window).getByTestId("applied-undo"));
     await expect(editor).not.toContainText("07:40 crossing leaves late most weeks");
@@ -475,7 +476,7 @@ test("a reply kept when the run's time ran out with a server still running in th
     const kept = panel.getByTestId("note-column-turn").last();
     await expect(
       kept.getByTestId("reply-check").getByTestId("note-check").locator(".note-check-count"),
-    ).toHaveText("2");
+    ).toHaveCount(0);
     await expect(kept.getByTestId("note-column-reply")).toContainText(
       "The 07:40 crossing leaves late most weeks",
     );

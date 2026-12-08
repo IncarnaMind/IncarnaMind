@@ -293,10 +293,10 @@ test("waiting changes foot bar over Note input, compact change control, out-of-d
 
     // Keyboard arrow from foot bar wins over stationary pointer hovering change 1, and focuses editor.
     await editor.locator("ins.proposal-insert").first().hover();
-    await expect(footBar.getByTestId("changes-foot-position")).toHaveText("1 of 5");
+    await expect(footBar.getByTestId("changes-foot-position")).toHaveText("1/5");
     await footBar.getByTestId("changes-foot-prev").focus();
     await window.keyboard.press("Enter");
-    await expect(footBar.getByTestId("changes-foot-position")).toHaveText("5 of 5");
+    await expect(footBar.getByTestId("changes-foot-position")).toHaveText("5/5");
     await expect(editor).toBeFocused();
     await checkChangeBarGeometry("900 en arrow 5", editor.locator("ins.proposal-insert").last());
     await shot(window, "foot-arrow-keyboard-en-900");
@@ -322,7 +322,7 @@ test("waiting changes foot bar over Note input, compact change control, out-of-d
     await shot(window, "change-bar-grown-input-en-900");
 
     await setLanguage(window, "zh-CN");
-    await expect(footBar.getByTestId("changes-foot-position")).toHaveText("第 5 处，共 5 处");
+    await expect(footBar.getByTestId("changes-foot-position")).toHaveText("5/5");
     await expect(changeBar.getByTestId("change-bar-uncited")).toHaveText("1 句无引用");
     await expect(changeBar.getByTestId("change-bar-held")).toHaveText("会改写大部分内容");
     await checkChangeBarGeometry(
@@ -335,8 +335,8 @@ test("waiting changes foot bar over Note input, compact change control, out-of-d
     await expect(askCard).toHaveCount(0);
 
     await pointAndClick(window, editor.locator("ins.proposal-insert").first());
-    await expect(footBar.getByTestId("changes-foot-position")).toHaveText("第 1 处，共 5 处");
-    await expect(footBar.getByTestId("changes-foot-from")).toHaveText("来自 Claude Code");
+    await expect(footBar.getByTestId("changes-foot-position")).toHaveText("1/5");
+    await expect(footBar.getByTestId("changes-foot-from")).toHaveCount(0);
     await expect(changeBar.getByTestId("change-bar-uncited")).toHaveText("1 句无引用");
     await expect(changeBar.getByTestId("change-bar-held")).toHaveText("会改写大部分内容");
     await checkFootGeometry("900 zh");
@@ -348,13 +348,14 @@ test("waiting changes foot bar over Note input, compact change control, out-of-d
     await editor.locator("ins.proposal-insert").first().hover();
     await footBar.getByTestId("changes-foot-prev").focus();
     await window.keyboard.press("Enter");
-    await expect(footBar.getByTestId("changes-foot-position")).toHaveText("第 5 处，共 5 处");
+    await expect(footBar.getByTestId("changes-foot-position")).toHaveText("5/5");
     await expect(editor).toBeFocused();
     await shot(window, "foot-arrow-keyboard-zh-900");
     await pointAndClick(window, editor.locator("ins.proposal-insert").first());
 
     await setWindowSize(app, window, 1440, 900);
     await pointAndClick(window, editor.locator("ins.proposal-insert").first());
+    await expect(footBar.getByTestId("changes-foot-from")).toHaveText("来自 Claude Code");
     await shot(window, "five-changes-zh-light-1440");
     await setLanguage(window, "en");
 
@@ -615,7 +616,7 @@ test("Check popover single-line heading, single header Check button, applied Und
     // Check popover heading stays strictly one line at 900px in EN & ZH, and no bottom Check button exists.
     await expect(noteCheckOnLine(window)).toHaveCount(0);
     const headerCheck = noteCheck(window);
-    await expect(headerCheck).toBeVisible();
+    await expect(headerCheck).toBeEnabled();
     await shot(window, "single-check-button-en-light-1440");
 
     await setWindowSize(app, window, 900, 720);

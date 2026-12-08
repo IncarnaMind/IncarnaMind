@@ -11,6 +11,7 @@ import type { CheckNumbering, CheckShare } from "../answers/checks/judgedOutside
 import {
   AGENT_TOOLS,
   type AgentActivity,
+  type AgentClientId,
   type AgentHandedFileInfo,
   type AgentSavedFile,
   type AgentToolName,
@@ -21,6 +22,7 @@ import {
   type NoteSelectionBlock,
 } from "../api";
 import type { CheckReportUsage } from "../ownAiUsage";
+import { isSealedCheckClient } from "./clients";
 import type { OwnAiNoteCheck } from "./ownRun";
 import type { RunCallDeclaredScope, RunCallRead } from "./readCoverage";
 
@@ -107,6 +109,17 @@ export interface CheckRun {
 export const CONVERSATION_TOOLS: readonly AgentToolName[] = AGENT_TOOLS.filter(
   (tool) => tool !== "read_request",
 );
+
+/**
+ * Conversation tools tailored to `client`: omits `check_this_note` for clients that cannot run
+ * sealed background checks so they never spend a turn calling a tool that always answers unavailable.
+ */
+export const conversationToolsFor = (
+  client: string | null | undefined,
+): readonly AgentToolName[] =>
+  client && !isSealedCheckClient(client as AgentClientId)
+    ? CONVERSATION_TOOLS.filter((tool) => tool !== "check_this_note")
+    : CONVERSATION_TOOLS;
 
 /** The words selected in one top-level Block of the Note, by the plain text kept around them. */
 export type SelectedInBlock = NoteSelectionBlock;

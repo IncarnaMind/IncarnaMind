@@ -1900,7 +1900,6 @@ function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
       <div ref={body} className="own-ask-body">
         <div className="approval-head">
           <p id={titleId} className="approval-title">
-            <span aria-hidden="true" className="approval-dot" />
             <span className="approval-title-text own-ask-headline">
               {firstLine(t, action, agent)}
             </span>
@@ -2375,7 +2374,6 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
         >
           <div className="approval-head">
             <p id={titleId} className="approval-title">
-              <span aria-hidden="true" className="approval-dot" />
               <span className="approval-title-text own-ask-headline">{line}</span>
             </p>
             {command && (

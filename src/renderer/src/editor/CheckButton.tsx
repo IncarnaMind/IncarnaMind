@@ -1,11 +1,5 @@
 import { type CSSProperties, type RefObject, useLayoutEffect, useRef, useState } from "react";
-import {
-  CheckLineIcon,
-  CheckMarkIcon,
-  ClaimMarkIcon,
-  NotYetCitedIcon,
-  StopLineIcon,
-} from "../components/icons";
+import { CheckMarkIcon, ClaimMarkIcon, NotYetCitedIcon, StopLineIcon } from "../components/icons";
 import { useT } from "../i18n";
 import type { NoteStateMark } from "../noteState";
 import type { CheckButtonView } from "./checkButtonState";
@@ -31,7 +25,14 @@ function StateMark({ mark }: { mark: NoteStateMark }) {
 }
 
 function Mark({ mark }: { mark: CheckButtonView["mark"] }) {
-  if (mark === "check") return <CheckLineIcon className="note-check-mark" />;
+  if (mark === "check") {
+    return (
+      <ClaimMarkIcon
+        state="not-checked"
+        className="note-check-mark note-check-mark--compact-only"
+      />
+    );
+  }
   if (mark === "running") return <span aria-hidden="true" className="note-check-dot" />;
   return <StateMark mark={mark} />;
 }
@@ -76,7 +77,7 @@ export function CheckButton({
   const t = useT();
   const room = useRef<HTMLSpanElement>(null);
   const held = useHeldWidth(room, view.fresh);
-  const opensCard = view.kind !== "check";
+  const opensCard = view.kind !== "check" && !view.disabled;
   return (
     <span
       ref={room}
@@ -92,6 +93,8 @@ export function CheckButton({
         data-testid="note-check"
         data-state={view.kind}
         data-tone={view.tone}
+        data-outdated={view.outdated ? "" : undefined}
+        disabled={view.disabled}
         title={view.title === "" ? undefined : view.title}
         aria-haspopup={opensCard ? "dialog" : undefined}
         aria-expanded={opensCard ? open : undefined}

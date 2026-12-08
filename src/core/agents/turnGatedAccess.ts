@@ -1,4 +1,5 @@
 import type { AgentPeerProcess, HostedDescendantResult } from "../adapters";
+import type { AgentToolName } from "../api";
 import { type AgentAccess, AgentRefusedError } from "./access";
 import { CONVERSATION_TOOLS } from "./askedChecks";
 
@@ -11,6 +12,7 @@ export const createTurnGatedAccess = (
   getActive: () => AgentAccess | null,
   resultBound: AgentAccess["resultBound"],
   partBound: AgentAccess["partBound"],
+  allowedTools: readonly AgentToolName[] = CONVERSATION_TOOLS,
 ): AgentAccess => {
   const requireActive = (): AgentAccess => {
     const active = getActive();
@@ -23,7 +25,7 @@ export const createTurnGatedAccess = (
     get(_target, prop) {
       if (prop === "resultBound") return getActive()?.resultBound ?? resultBound;
       if (prop === "partBound") return getActive()?.partBound ?? partBound;
-      if (prop === "allowedTools") return getActive()?.allowedTools ?? CONVERSATION_TOOLS;
+      if (prop === "allowedTools") return getActive()?.allowedTools ?? allowedTools;
       if (prop === "requestTrace") return () => getActive()?.requestTrace?.();
       if (prop === "then" || typeof prop === "symbol") return undefined;
       const key = prop as keyof AgentAccess;
